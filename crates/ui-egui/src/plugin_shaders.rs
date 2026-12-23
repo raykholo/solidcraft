@@ -33,6 +33,9 @@ pub(crate) struct Loaded {
 
 pub(crate) type Pending = Arc<Mutex<Option<Result<Loaded, String>>>>;
 
+/// A decoded picture: its size and straight RGBA.
+pub(crate) type Pixels = ([u32; 2], Vec<u8>);
+
 /// A background ready to draw, and its target the size of the view.
 struct Active {
     key: String,
@@ -471,10 +474,29 @@ pub(crate) fn load_placed(
     limit: u32,
     path: solidcraft_engine::plugin::shader::PlacePath,
 ) -> Result<Loaded, String> {
-    let manifest = manifest(&folder)?;
+    let mut loaded = load_without_atlas(&folder, &key, &pictures, limit, path)?;
+    if loaded.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay {
+        let atlas = overlay_atlas(&folder, &loaded.shader, limit)?;
+        let mask = overlay_mask(&folder, &loaded.shader, atlas.0, limit)?;
+        loaded.textures.push(vec![atlas]);
+        loaded.textures.extend(mask.map(|mask| vec![mask]));
+    }
+    Ok(loaded)
+}
+
+/// [`load_placed`] without an overlay's atlas and mask, which are the slow part of reading a large
+/// one: [`overlay_atlas`] and [`overlay_mask`] read those.
+pub(crate) fn load_without_atlas(
+    folder: &str,
+    key: &str,
+    pictures: &BTreeMap<String, String>,
+    limit: u32,
+    path: solidcraft_engine::plugin::shader::PlacePath,
+) -> Result<Loaded, String> {
+    let manifest = manifest(folder)?;
     let shader_id = key.split_once('/').map(|(_, s)| s).unwrap_or_default();
     let shader = manifest.shaders.iter().find(|s| s.id == shader_id).ok_or_else(|| format!("{key} is not in the plugin any more"))?;
-    let dir = std::path::Path::new(&folder);
+    let dir = std::path::Path::new(folder);
     let read = |file: &str, max: usize| read_file(&dir.join(file), max);
     let source = read(&shader.source, solidcraft_engine::plugin::shader::MAX_SOURCE_BYTES)?;
     let source = String::from_utf8(source).map_err(|_| format!("{} is not UTF-8 text", shader.source))?;
@@ -489,7 +511,7 @@ pub(crate) fn load_placed(
     let side = limit.min(solidcraft_engine::plugin::shader::MAX_TEXTURE_SIDE);
     let max = solidcraft_engine::plugin::shader::MAX_TEXTURE_BYTES;
     let mut notes = Vec::new();
-    let mut textures = shader
+    let textures = shader
         .textures
         .iter()
         .map(|t| {
@@ -517,42 +539,6 @@ pub(crate) fn load_placed(
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if shader.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay {
-        let atlas = if let Some(name) = &shader.atlas {
-            // A package compiled into the app has no folder to resolve.
-            let built_in = crate::builtin_plugins::owns(dir);
-            let path = if built_in {
-                dir.join(name)
-            } else {
-                let root = dir.canonicalize().map_err(|e| e.to_string())?;
-                let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
-                if !path.starts_with(&root) {
-                    return Err(format!("{name}: atlas leaves the plugin package"));
-                }
-                path
-            };
-            let bytes = read_file(&path, 4 * 1024 * 1024)?;
-            // Up to the documented ceiling or this device's texture limit, whichever is smaller.
-            solidcraft_engine::plugin::shader::decode_atlas_within(&bytes, limit).map_err(|e| format!("{name}: {e} on this graphics card"))?
-        } else {
-            ([1, 1], vec![0; 4])
-        };
-        if let Some(name) = &shader.mask {
-            let path = dir.join(name);
-            if !crate::builtin_plugins::owns(dir) {
-                let root = dir.canonicalize().map_err(|e| e.to_string())?;
-                if !path.canonicalize().map_err(|e| e.to_string())?.starts_with(root) {
-                    return Err("mask: leaves the plugin package".into());
-                }
-            }
-            let bytes = read_file(&path, 4 * 1024 * 1024)?;
-            let mask = solidcraft_engine::plugin::shader::decode_mask(&bytes, atlas.0, limit)?;
-            textures.push(vec![atlas]);
-            textures.push(vec![mask]);
-        } else {
-            textures.push(vec![atlas]);
-        }
-    }
     Ok(Loaded {
         wgsl: compiled.wgsl,
         animated: shader.animated,
@@ -563,6 +549,46 @@ pub(crate) fn load_placed(
         state: shader.state.map(|s| [s.width, s.height]),
         place: path,
     })
+}
+
+/// An overlay's atlas (or the transparent pixel an overlay without one gets): its size and straight RGBA.
+pub(crate) fn overlay_atlas(folder: &str, shader: &solidcraft_engine::plugin::shader::Shader, limit: u32) -> Result<Pixels, String> {
+    let dir = std::path::Path::new(folder);
+    let Some(name) = &shader.atlas else { return Ok(([1, 1], vec![0; 4])) };
+    // A package compiled into the app has no folder to resolve.
+    let path = if crate::builtin_plugins::owns(dir) {
+        dir.join(name)
+    } else {
+        let root = dir.canonicalize().map_err(|e| e.to_string())?;
+        let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
+        if !path.starts_with(&root) {
+            return Err(format!("{name}: atlas leaves the plugin package"));
+        }
+        path
+    };
+    let bytes = read_file(&path, 4 * 1024 * 1024)?;
+    // Up to the documented ceiling or this device's texture limit, whichever is smaller.
+    solidcraft_engine::plugin::shader::decode_atlas_within(&bytes, limit).map_err(|e| format!("{name}: {e} on this graphics card"))
+}
+
+/// An overlay's mask, when it has one; it must be the size of its atlas.
+pub(crate) fn overlay_mask(
+    folder: &str,
+    shader: &solidcraft_engine::plugin::shader::Shader,
+    atlas: [u32; 2],
+    limit: u32,
+) -> Result<Option<Pixels>, String> {
+    let dir = std::path::Path::new(folder);
+    let Some(name) = &shader.mask else { return Ok(None) };
+    let path = dir.join(name);
+    if !crate::builtin_plugins::owns(dir) {
+        let root = dir.canonicalize().map_err(|e| e.to_string())?;
+        if !path.canonicalize().map_err(|e| e.to_string())?.starts_with(root) {
+            return Err("mask: leaves the plugin package".into());
+        }
+    }
+    let bytes = read_file(&path, 4 * 1024 * 1024)?;
+    solidcraft_engine::plugin::shader::decode_mask(&bytes, atlas, limit).map(Some)
 }
 
 /// What an error scope reports, once it can: the app waits for it on the desktop, and in the

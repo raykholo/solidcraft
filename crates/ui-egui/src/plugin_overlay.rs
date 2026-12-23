@@ -60,29 +60,168 @@ pub(crate) struct State {
     /// test harness has no graphics device to draw a real one).
     #[cfg(test)]
     pub(crate) stand_in: Option<egui::TextureId>,
+    /// The same for the still cats: each slot's picture is this one, drawn when its turn comes.
+    #[cfg(all(test, feature = "cat"))]
+    still_stand_in: Option<egui::TextureId>,
 }
+
+#[cfg(all(test, feature = "cat"))]
+impl State {
+    /// Still cats without a graphics device, for tests of when each is drawn.
+    pub(crate) fn pretend_stills(&mut self) {
+        self.still_stand_in = Some(egui::TextureId::User(1));
+    }
+
+    /// How many still cats have a picture.
+    pub(crate) fn stills_drawn(&self) -> usize {
+        self.preview.pace.drawn.len()
+    }
+}
+
+/// The still cat's pipeline, once its thread has made it.
+#[cfg(all(feature = "cat", not(target_arch = "wasm32")))]
+type PendingStill = Arc<Mutex<Option<Result<Gpu, String>>>>;
 
 /// A separate still pipeline keeps Preferences independent of the running overlay.
 #[cfg(feature = "cat")]
 #[derive(Default)]
 struct Preview {
-    pending: Option<Pending>,
+    /// The desktop makes the pipeline on its own thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pending: Option<PendingStill>,
+    /// The browser has no threads: it makes it a step a frame.
+    #[cfg(target_arch = "wasm32")]
+    making: Option<Making>,
     gpu: Option<Gpu>,
-    /// The pictures drawn so far, by slot: Preferences', and one for each look in the panel.
-    stills: std::collections::BTreeMap<usize, Still>,
+    /// The pictures so far, by slot: Preferences', and one for each look in the panel.
+    stills: std::collections::BTreeMap<usize, Target>,
+    pace: Pace,
     failed: bool,
 }
 
-/// One still picture and the palette it was drawn with.
+/// Which still picture is drawn in which frame: at most one in each, and in the browser none in a
+/// frame that made a part of the pipeline.
 #[cfg(feature = "cat")]
-struct Still {
-    target: Target,
-    drawn: Option<Vec<u8>>,
+#[derive(Default)]
+struct Pace {
+    /// The last frame a picture was asked for in.
+    frame: Option<(egui::ViewportId, u64)>,
+    /// Whether that frame has done its work.
+    used: bool,
+    /// The slot drawn last, while the ones after it have their turn first.
+    last: Option<usize>,
+    /// The palette each slot's picture was drawn with.
+    drawn: std::collections::BTreeMap<usize, Vec<u8>>,
 }
 
 #[cfg(feature = "cat")]
-fn preview_changed(drawn: Option<&[u8]>, palette: &[u8]) -> bool {
-    drawn != Some(palette)
+impl Pace {
+    /// Notes the frame drawn now. The slots start over after a frame that left nothing to do.
+    fn look(&mut self, ctx: &egui::Context) {
+        let (window, number) = (ctx.viewport_id(), ctx.cumulative_frame_nr());
+        if self.frame != Some((window, number)) {
+            if !self.used || self.frame != number.checked_sub(1).map(|before| (window, before)) {
+                self.last = None;
+            }
+            (self.frame, self.used) = (Some((window, number)), false);
+        }
+    }
+
+    /// Takes this frame's one piece of work for the pipeline, if it is still free.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    fn step(&mut self, ctx: &egui::Context) -> bool {
+        self.look(ctx);
+        !std::mem::replace(&mut self.used, true)
+    }
+
+    /// Whether to draw `slot` now, in `palette`. One that has to wait gets another frame, and the
+    /// slots take turns, so a size being dragged changes every picture and not only the first.
+    fn draws(&mut self, ctx: &egui::Context, slot: usize, palette: &[u8]) -> bool {
+        self.look(ctx);
+        if self.drawn.get(&slot).is_some_and(|drawn| drawn == palette) {
+            return false;
+        }
+        if self.used || self.last.is_some_and(|last| slot <= last) {
+            ctx.request_repaint();
+            return false;
+        }
+        (self.used, self.last) = (true, Some(slot));
+        self.drawn.insert(slot, palette.to_vec());
+        true
+    }
+}
+
+/// The still cat's pipeline on its way, made in steps ([`Making::step`]).
+#[cfg(feature = "cat")]
+struct Making {
+    folder: String,
+    limit: u32,
+    path: PlacePath,
+    /// The running cat's pictures, when it has them.
+    shared: Option<Shared>,
+    loaded: Option<Loaded>,
+    /// The picture read last, until it is on the graphics card.
+    pixels: Option<crate::plugin_shaders::Pixels>,
+    size: [u32; 2],
+    /// The atlas, then the mask, on the graphics card.
+    views: Vec<wgpu::TextureView>,
+}
+
+/// The running cat's atlas and mask on the graphics card, with their file names.
+#[cfg(feature = "cat")]
+struct Shared {
+    atlas: Option<String>,
+    mask: Option<String>,
+    views: Vec<wgpu::TextureView>,
+}
+
+/// The pictures of the cat that is running: the still one is drawn from the same two files.
+#[cfg(feature = "cat")]
+fn shared_pictures(active: Option<&Active>) -> Option<Shared> {
+    let active = active.filter(|active| crate::cat_overlay::ours(&active.key))?;
+    let views = std::iter::once(&active.gpu.binds.atlas).chain(&active.gpu.binds.mask).cloned().collect();
+    Some(Shared { atlas: active.shader.atlas.clone(), mask: active.shader.mask.clone(), views })
+}
+
+#[cfg(feature = "cat")]
+impl Making {
+    fn new(folder: String, limit: u32, path: PlacePath, shared: Option<Shared>) -> Self {
+        Self { folder, limit, path, shared, loaded: None, pixels: None, size: [0; 2], views: Vec::new() }
+    }
+
+    /// One heavy step: the shader read and checked, a picture decoded or uploaded, or the pipelines
+    /// built, which is the last. The pictures' steps fall away when the running cat has them.
+    fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Option<Gpu>, String> {
+        let Some(loaded) = &self.loaded else {
+            let key = crate::cat_overlay::STILL;
+            self.loaded = Some(crate::plugin_shaders::load_without_atlas(&self.folder, key, &Default::default(), self.limit, self.path)?);
+            return Ok(None);
+        };
+        let shader = &loaded.shader;
+        if let Some(shared) = self.shared.take_if(|shared| shared.atlas == shader.atlas && shared.mask == shader.mask) {
+            (self.views, self.pixels) = (shared.views, None);
+        }
+        if let Some(pixels) = self.pixels.take() {
+            // As `build` uploads them: the atlas is colors, the mask is numbers.
+            let format = if self.views.is_empty() { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm };
+            let scopes = error_scopes(device);
+            let view = crate::plugin_shaders::upload_format(device, queue, &[pixels], format);
+            scoped_error(scopes)?;
+            self.views.push(view);
+            return Ok(None);
+        }
+        if self.views.is_empty() {
+            let atlas = crate::plugin_shaders::overlay_atlas(&self.folder, shader, self.limit)?;
+            self.size = atlas.0;
+            self.pixels = Some(atlas);
+            return Ok(None);
+        }
+        if self.views.len() == 1 && shader.mask.is_some() {
+            self.pixels = crate::plugin_shaders::overlay_mask(&self.folder, shader, self.size, self.limit)?;
+            return Ok(None);
+        }
+        build_with(device, queue, loaded, std::mem::take(&mut self.views)).map(Some)
+    }
 }
 
 /// A still cat's picture, in pixels.
@@ -104,18 +243,35 @@ pub(crate) fn own_cat(_plugin: &str) -> bool {
 #[cfg(feature = "cat")]
 pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
     let coat = crate::cat_coat::themed(app, crate::cat_overlay::ID);
-    let Some(id) = cat_still(app, ui.ctx(), 0, &coat) else { return false };
-    ui.image((id, egui::vec2(STILL_SIZE[0] as f32, STILL_SIZE[1] as f32)));
-    true
+    let size = egui::vec2(STILL_SIZE[0] as f32, STILL_SIZE[1] as f32);
+    if let Some(id) = cat_still(app, ui.ctx(), 0, &coat) {
+        ui.image((id, size));
+        return true;
+    }
+    // A picture that comes in a frame or two leaves its place empty: the stand-in decodes the atlas.
+    let preview = &app.plugin_shaders.overlay.preview;
+    let coming = !preview.failed && preview.gpu.is_some();
+    #[cfg(target_arch = "wasm32")]
+    let coming = coming || (!preview.failed && preview.making.is_some());
+    if coming {
+        ui.allocate_space(size);
+    }
+    coming
 }
 
 /// A still picture of the real cat in `coat`, at the size chosen now. Each `slot` keeps its own
-/// picture, drawn again only when the coat or the size changes. `None` while the shader loads, or
-/// without a graphics device.
+/// picture, drawn again only when the coat or the size changes, one slot a frame ([`Pace`]). `None`
+/// until its first picture is drawn, or without a graphics device.
 #[cfg(feature = "cat")]
 pub(crate) fn cat_still(app: &mut SolveApp, ctx: &egui::Context, slot: usize, coat: &crate::cat_coat::Coat) -> Option<egui::TextureId> {
-    let rs = app.plugin_shaders.render_state().cloned()?;
     let palette = crate::cat_coat::palette_bytes(coat, app.preferences.cat_chonk);
+    #[cfg(test)]
+    if let Some(id) = app.plugin_shaders.overlay.still_stand_in {
+        let pace = &mut app.plugin_shaders.overlay.preview.pace;
+        pace.draws(ctx, slot, &palette);
+        return pace.drawn.contains_key(&slot).then_some(id);
+    }
+    let rs = app.plugin_shaders.render_state().cloned()?;
     if app.plugin_shaders.overlay.preview.failed {
         return None;
     }
@@ -126,6 +282,9 @@ pub(crate) fn cat_still(app: &mut SolveApp, ctx: &egui::Context, slot: usize, co
     load_preview(app, ctx, &rs)?;
     let preview = &mut app.plugin_shaders.overlay.preview;
     let gpu = preview.gpu.as_mut()?;
+    if !preview.pace.draws(ctx, slot, &palette) {
+        return preview.stills.get(&slot).map(|still| still.id);
+    }
     let still = match preview.stills.entry(slot) {
         std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
         std::collections::btree_map::Entry::Vacant(entry) => {
@@ -141,74 +300,103 @@ pub(crate) fn cat_still(app: &mut SolveApp, ctx: &egui::Context, slot: usize, co
             });
             let view = texture.create_view(&Default::default());
             let id = rs.renderer.write().register_native_texture(&rs.device, &view, wgpu::FilterMode::Linear);
-            entry.insert(Still { target: Target { size: STILL_SIZE, view, id }, drawn: None })
+            entry.insert(Target { size: STILL_SIZE, view, id })
         }
     };
-    if preview_changed(still.drawn.as_deref(), &palette) {
-        if let Some(buffer) = &gpu.binds.palette {
-            rs.queue.write_buffer(buffer, 0, &palette);
-        }
-        let tokens = solidcraft_theme::Tokens::get();
-        let legacy = crate::plugin_shaders::host_uniforms(STILL_SIZE, 0.0, 1.0, &app.cam, &tokens, (0.0, [0.0; 2]), [1.0; shader::MAX_SETTINGS]);
-        let uniforms =
-            shader::FrameValues { pointer: [-1.0; 2], reduced_motion: true, ..Default::default() }.uniforms(&legacy, ShaderKind::Overlay).ok()?;
-        // Reserve space around the same sprite box for the largest breed's silhouette.
-        let sprites = [Sprite { rect: [51.0, 33.0, 170.0, 110.0], show: true, clicks: false }];
-        let _ = frame(&rs.device, &rs.queue, gpu, &still.target.view, &uniforms, &sprites, [272.0, 176.0], false, false);
-        still.drawn = Some(palette);
+    if let Some(buffer) = &gpu.binds.palette {
+        rs.queue.write_buffer(buffer, 0, &palette);
     }
-    Some(still.target.id)
+    let tokens = solidcraft_theme::Tokens::get();
+    let legacy = crate::plugin_shaders::host_uniforms(STILL_SIZE, 0.0, 1.0, &app.cam, &tokens, (0.0, [0.0; 2]), [1.0; shader::MAX_SETTINGS]);
+    let uniforms =
+        shader::FrameValues { pointer: [-1.0; 2], reduced_motion: true, ..Default::default() }.uniforms(&legacy, ShaderKind::Overlay).ok()?;
+    // Reserve space around the same sprite box for the largest breed's silhouette.
+    let sprites = [Sprite { rect: [51.0, 33.0, 170.0, 110.0], show: true, clicks: false }];
+    let _ = frame(&rs.device, &rs.queue, gpu, &still.view, &uniforms, &sprites, [272.0, 176.0], false, false);
+    Some(still.id)
 }
 
-/// Load the still cat's shader once; `None` when that can't start.
-#[cfg(feature = "cat")]
+/// Makes the still cat's pipeline once, on a thread of its own; `None` when that can't start.
+#[cfg(all(feature = "cat", not(target_arch = "wasm32")))]
 fn load_preview(app: &mut SolveApp, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> Option<()> {
-    let folder = crate::plugin_shaders::folder_of(app, crate::cat_overlay::STILL);
-    let preview = &mut app.plugin_shaders.overlay.preview;
-    if preview.gpu.is_none() && preview.pending.is_none() {
-        let folder = folder?;
-        let pending: Pending = Arc::default();
+    if app.plugin_shaders.overlay.preview.gpu.is_some() {
+        return Some(());
+    }
+    if app.plugin_shaders.overlay.preview.pending.is_none() {
+        let mut making = start_making(app, rs)?;
+        let pending: PendingStill = Arc::default();
         let slot = pending.clone();
         let repaint = ctx.clone();
         let (device, queue) = (rs.device.clone(), rs.queue.clone());
-        let path = place_path(Caps::of(&rs.adapter));
         let load = move || {
-            let result = crate::plugin_shaders::load_placed(
-                folder,
-                crate::cat_overlay::STILL.into(),
-                Default::default(),
-                device.limits().max_texture_dimension_2d,
-                path,
-            )
-            .and_then(|loaded| build(&device, &queue, &loaded).map(|gpu| (loaded, gpu)));
+            let result = loop {
+                if let Some(done) = making.step(&device, &queue).transpose() {
+                    break done;
+                }
+            };
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
             repaint.request_repaint();
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let spawned = crate::worker::spawn("cat preview loader", load);
-        #[cfg(target_arch = "wasm32")]
-        let spawned = {
-            load();
-            Ok::<(), std::io::Error>(())
-        };
-        if spawned.is_err() {
+        let preview = &mut app.plugin_shaders.overlay.preview;
+        if crate::worker::spawn("cat preview loader", load).is_err() {
             preview.failed = true;
             return None;
         }
         preview.pending = Some(pending);
     }
+    let preview = &mut app.plugin_shaders.overlay.preview;
     let done = preview.pending.as_ref().and_then(|p| p.lock().unwrap_or_else(PoisonError::into_inner).take());
     if let Some(done) = done {
         preview.pending = None;
-        match done {
-            Ok((_, gpu)) => preview.gpu = Some(gpu),
-            Err(error) => {
-                log::warn!("cat preview: {error}");
-                preview.failed = true;
-            }
+        preview.made(done);
+    }
+    Some(())
+}
+
+/// Makes the still cat's pipeline once, one step a frame, since the browser has no thread for it;
+/// `None` when that can't start. Another frame is asked for until it is made.
+#[cfg(all(feature = "cat", target_arch = "wasm32"))]
+fn load_preview(app: &mut SolveApp, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> Option<()> {
+    if app.plugin_shaders.overlay.preview.gpu.is_some() {
+        return Some(());
+    }
+    if app.plugin_shaders.overlay.preview.making.is_none() {
+        app.plugin_shaders.overlay.preview.making = Some(start_making(app, rs)?);
+    }
+    let overlay = &mut app.plugin_shaders.overlay;
+    let preview = &mut overlay.preview;
+    ctx.request_repaint();
+    if preview.pace.step(ctx)
+        && let Some(making) = &mut preview.making
+    {
+        // The running cat may have loaded since the last step.
+        making.shared = shared_pictures(overlay.active.as_ref());
+        if let Some(done) = making.step(&rs.device, &rs.queue).transpose() {
+            preview.making = None;
+            preview.made(done);
         }
     }
     Some(())
+}
+
+#[cfg(feature = "cat")]
+fn start_making(app: &SolveApp, rs: &egui_wgpu::RenderState) -> Option<Making> {
+    let folder = crate::plugin_shaders::folder_of(app, crate::cat_overlay::STILL)?;
+    let shared = shared_pictures(app.plugin_shaders.overlay.active.as_ref());
+    Some(Making::new(folder, rs.device.limits().max_texture_dimension_2d, place_path(Caps::of(&rs.adapter)), shared))
+}
+
+#[cfg(feature = "cat")]
+impl Preview {
+    fn made(&mut self, done: Result<Gpu, String>) {
+        match done {
+            Ok(gpu) => self.gpu = Some(gpu),
+            Err(error) => {
+                log::warn!("cat preview: {error}");
+                self.failed = true;
+            }
+        }
+    }
 }
 
 struct Active {
@@ -427,6 +615,28 @@ fn check(adapter: Option<&wgpu::Adapter>, loaded: &Loaded) -> Result<(), String>
 /// The pipelines and bindings for `loaded`, made under error scopes: a module the graphics card
 /// refuses is an error here, never a crash.
 pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded) -> Result<Gpu, String> {
+    build_with(device, queue, loaded, Vec::new())
+}
+
+type Scopes = [wgpu::ErrorScopeGuard; 3];
+
+fn error_scopes(device: &wgpu::Device) -> Scopes {
+    [wgpu::ErrorFilter::Validation, wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal].map(|f| device.push_error_scope(f))
+}
+
+/// What went wrong since `scopes` were opened.
+fn scoped_error(scopes: Scopes) -> Result<(), String> {
+    let mut error = None;
+    for scope in scopes.into_iter().rev() {
+        if let Some(Some(e)) = crate::plugin_shaders::settled(scope.pop()) {
+            error = Some(e.to_string());
+        }
+    }
+    error.map_or(Ok(()), Err)
+}
+
+/// [`build`] with pictures already on the graphics card, which come after those `loaded` has.
+fn build_with(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded, uploaded: Vec<wgpu::TextureView>) -> Result<Gpu, String> {
     if loaded.kind != ShaderKind::Overlay {
         return Err("not an overlay".into());
     }
@@ -437,7 +647,7 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         return Err("overlay pictures and state exceed the 256 MiB GPU budget".into());
     }
     let sprites = loaded.shader.sprites.unwrap_or(1).clamp(1, MAX_SPRITES as u32) as usize;
-    let scopes = [wgpu::ErrorFilter::Validation, wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal].map(|f| device.push_error_scope(f));
+    let scopes = error_scopes(device);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("sc_plugin_overlay"),
         source: wgpu::ShaderSource::Wgsl(loaded.wgsl.as_str().into()),
@@ -623,6 +833,7 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
                 crate::plugin_shaders::upload(device, queue, levels)
             }
         })
+        .chain(uploaded)
         .collect();
     let fallback = crate::plugin_shaders::upload(device, queue, &[([1, 1], vec![0; 4])]);
     let atlas = views.get(loaded.shader.textures.len()).unwrap_or(&fallback);
@@ -664,15 +875,7 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         queue.write_buffer(buffer, 0, &bytes);
     }
     let groups = make_groups(device, &binds, &grids);
-    let mut error = None;
-    for scope in scopes.into_iter().rev() {
-        if let Some(Some(e)) = crate::plugin_shaders::settled(scope.pop()) {
-            error = Some(e.to_string());
-        }
-    }
-    if let Some(error) = error {
-        return Err(error);
-    }
+    scoped_error(scopes)?;
     let sim = match (loaded.state, step) {
         (Some(size), Some(pipeline)) => Some(Sim { pipeline, size, current: 0, frame: 0, stepped: None }),
         _ => None,
@@ -1335,13 +1538,83 @@ mod tests {
     #[test]
     fn cat_preview_redraws_for_chonk_and_coat() {
         use crate::cat_coat::{Coat, palette_bytes};
+        let ctx = egui::Context::default();
+        let mut pace = Pace::default();
+        // Whether slot 0 is drawn in the next two frames: a second change in a row waits for one.
+        let mut draws = |palette: &[u8]| {
+            let mut drawn = false;
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(Default::default(), |ui| drawn |= pace.draws(ui.ctx(), 0, palette));
+                out.textures_delta.clear();
+            }
+            drawn
+        };
         let original = palette_bytes(&Coat::default(), 0.3);
-        assert!(super::preview_changed(None, &original));
-        assert!(!super::preview_changed(Some(&original), &original));
-        assert!(super::preview_changed(Some(&original), &palette_bytes(&Coat::default(), 1.0)));
+        assert!(draws(&original));
+        assert!(!draws(&original));
+        assert!(draws(&palette_bytes(&Coat::default(), 1.0)));
         for name in ["tabby", "persian", "scottish-fold"] {
-            assert!(super::preview_changed(Some(&original), &palette_bytes(&Coat::selected(name, "").unwrap(), 0.3)));
+            assert!(draws(&palette_bytes(&Coat::selected(name, "").unwrap(), 0.3)), "{name}");
         }
+    }
+
+    /// While a size is dragged every picture changes in every frame: each slot gets its turn, one a
+    /// frame, a step of the pipeline takes a frame of its own, and at rest no frame is asked for.
+    #[cfg(feature = "cat")]
+    #[test]
+    fn still_cats_take_turns_one_a_frame() {
+        let ctx = egui::Context::default();
+        let mut pace = Pace::default();
+        let mut frame = |palette: u8, step: bool| {
+            let mut drawn = Vec::new();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                if step {
+                    assert!(pace.step(ui.ctx()) && !pace.step(ui.ctx()), "one step a frame");
+                }
+                drawn = (1..=6).filter(|slot| pace.draws(ui.ctx(), *slot, &[palette])).collect();
+            });
+            out.textures_delta.clear();
+            let asks = out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay.is_zero());
+            (drawn, asks)
+        };
+        assert_eq!(frame(0, true), (vec![], true), "the frame went to the pipeline");
+        let mut turns = std::collections::BTreeMap::new();
+        for palette in 1..=28 {
+            let (drawn, asks) = frame(palette, false);
+            assert!(drawn.len() <= 1 && asks, "{drawn:?}");
+            for slot in drawn {
+                *turns.entry(slot).or_insert(0) += 1;
+            }
+        }
+        assert_eq!(turns.into_iter().collect::<Vec<_>>(), (1..=6).map(|slot| (slot, 4)).collect::<Vec<_>>());
+        for _ in 0..8 {
+            frame(28, false);
+        }
+        assert_eq!(frame(28, false), (vec![], false), "at rest");
+    }
+
+    /// The still cat's pipeline is made in a few steps, two when the running cat has the pictures.
+    #[cfg(feature = "cat")]
+    #[test]
+    fn the_still_cat_is_made_in_steps_and_takes_the_running_cats_pictures() {
+        let Some((adapter, device, queue)) = crate::gpu::offscreen_device() else { return };
+        if device.limits().max_texture_dimension_2d < 4455 {
+            return;
+        }
+        crate::cat_overlay::register();
+        let folder = crate::builtin_plugins::folder(crate::cat_overlay::ID);
+        let steps = |shared: Option<Shared>| {
+            let mut making = Making::new(folder.clone(), device.limits().max_texture_dimension_2d, place_path(Caps::of(&adapter)), shared);
+            (1..=10).find_map(|step| making.step(&device, &queue).unwrap().map(|gpu| (step, gpu))).unwrap()
+        };
+        let (alone, gpu) = steps(None);
+        assert_eq!(alone, 6, "shader, atlas read and uploaded, mask read and uploaded, pipelines");
+        let views: Vec<_> = std::iter::once(&gpu.binds.atlas).chain(&gpu.binds.mask).cloned().collect();
+        let shared = |atlas: &str| Some(Shared { atlas: Some(atlas.into()), mask: Some("cat-mask.png".into()), views: views.clone() });
+        let (with_the_cat, again) = steps(shared("cat-atlas.png"));
+        assert_eq!(with_the_cat, 2, "shader, pipelines");
+        assert!(again.binds.atlas == gpu.binds.atlas && again.binds.mask == gpu.binds.mask, "the same pictures, not copies");
+        assert_eq!(steps(shared("another.png")).0, 6, "another cat's pictures are not taken");
     }
 
     const DOT: &str = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(10.0, 20.0, 30.0, 40.0), 1u, 1u); }
