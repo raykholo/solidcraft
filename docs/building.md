@@ -35,6 +35,11 @@ The release web build uses Cargo's `web-release` profile (root `Cargo.toml`), wh
 crates for size so that the WebAssembly file is smaller to download. The geometry, sketch solver
 and drawing crates stay built for speed.
 
+Where Chrome is installed (or `CHROME` names it), a release web build also opens the finished site
+and writes `programs-ahead.json`, the WebGL programs the app uses
+(`scripts/web-programs-ahead.py`, about a minute). The page links them while the app downloads, so
+a first visit with WebGL stops less. Without Chrome the build says so and ships without the file.
+
 To build the documentation, put `mdbook` on `PATH` and run `cargo xtask book`
 from the repository root. This command generates the command reference and
 screenshots before building the book into `target/book`. A fresh checkout needs

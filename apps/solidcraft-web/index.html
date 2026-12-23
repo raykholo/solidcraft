@@ -24,6 +24,8 @@
   <link data-trunk rel="rust" data-bin="solidcraft-web" data-cargo-profile-release="web-release" data-wasm-opt="z" data-weak-refs />
   <!-- The Forms compute worker runs the app's own wasm (src/compute_worker.rs). -->
   <link data-trunk rel="copy-file" href="compute-worker.js" />
+  <!-- Links the app's WebGL programs while the app downloads (the script further down starts it). -->
+  <link data-trunk rel="copy-file" href="programs-ahead.js" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/biz-udp-gothic/BIZUDPGothic-Regular.ttf" data-target-path="fonts" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/biz-udp-gothic/OFL.txt" data-target-path="fonts" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/craft-ui-sc/CraftUI-SC.otf" data-target-path="fonts" />
@@ -65,6 +67,33 @@
         text.textContent = "Some files didn\u2019t arrive. Check your connection, then reload the page.";
       }, true);
       addEventListener("TrunkApplicationStarted", () => { try { sessionStorage.removeItem(key); } catch {} });
+    })();
+  </script>
+  <script id="solidcraft_programs_ahead">
+    // Where the app will draw with WebGL, a worker links its programs while the app downloads
+    // (programs-ahead.js), so that a first visit doesn't stop for each. For tests, the page tells how
+    // many were asked for and are ready, and how many ms after it opened that was. Before the style
+    // sheet, which scripts after it wait for. Whatever fails here, the app starts as it does without.
+    (async () => {
+      const ahead = window.solidcraftProgramsAhead = { asked: 0, ready: 0, ms: 0 };
+      try {
+        // As the app chooses (src/main.rs `webgl`, src/channel.rs): `?webgl` now or earlier, else
+        // WebGPU where the browser has an adapter for it.
+        const edition = "", query = new URLSearchParams(location.search), embeds = query.getAll("embed");
+        const channel = location.pathname.match(/(?:^|\/)app-(rc|edge)\/*(?:index\.html)?$/);
+        const stored = !embeds.includes("editor") && !(embeds.length && query.has("open"));
+        const remembered = () => stored && localStorage.getItem(`${edition}${channel ? `${channel[1]}:` : ""}solidcraft.webgl`) !== null;
+        const webgl = query.has("webgl") || (!query.has("webgpu") && remembered());
+        if (!webgl && navigator.gpu && await navigator.gpu.requestAdapter()) {
+          ahead.skipped = "WebGPU";
+          return;
+        }
+        const worker = new Worker("programs-ahead.js");
+        worker.onmessage = (e) => Object.assign(ahead, e.data);
+        // Handled here, or the page would take it for a failed start.
+        worker.onerror = (e) => e.preventDefault();
+        worker.postMessage(performance.timeOrigin);
+      } catch {}
     })();
   </script>
   <link data-trunk rel="css" href="../../assets/styles/web/loading.css" />
