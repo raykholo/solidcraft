@@ -1,0 +1,72 @@
+{"sleep": 8}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "depth36345"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 40, "height": 1, "base": [-50, 0, 0], "axis": "Y", "operation": "new", "body_name": "LeftFront"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["LeftFront"], "color": "#d03030"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 40, "height": 1, "base": [-50, 2, 0], "axis": "Y", "operation": "new", "body_name": "LeftBack"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["LeftBack"], "color": "#30b040"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 40, "height": 1, "base": [50, 2, 0], "axis": "Y", "operation": "new", "body_name": "RightBack"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["RightBack"], "color": "#30b040"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 40, "height": 1, "base": [50, 0, 0], "axis": "Y", "operation": "new", "body_name": "RightFront"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["RightFront"], "color": "#d03030"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -1500, 0], "axis": "Y", "operation": "new", "body_name": "Row1"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row1"], "color": "#3060d0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -1400, 0], "axis": "Y", "operation": "new", "body_name": "Row2"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row2"], "color": "#e0a020"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -1300, 0], "axis": "Y", "operation": "new", "body_name": "Row3"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row3"], "color": "#8040c0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -1200, 0], "axis": "Y", "operation": "new", "body_name": "Row4"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row4"], "color": "#20a0a0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -1100, 0], "axis": "Y", "operation": "new", "body_name": "Row5"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row5"], "color": "#3060d0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -1000, 0], "axis": "Y", "operation": "new", "body_name": "Row6"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row6"], "color": "#e0a020"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -900, 0], "axis": "Y", "operation": "new", "body_name": "Row7"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row7"], "color": "#8040c0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -800, 0], "axis": "Y", "operation": "new", "body_name": "Row8"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row8"], "color": "#20a0a0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -700, 0], "axis": "Y", "operation": "new", "body_name": "Row9"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row9"], "color": "#3060d0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -600, 0], "axis": "Y", "operation": "new", "body_name": "Row10"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row10"], "color": "#e0a020"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -500, 0], "axis": "Y", "operation": "new", "body_name": "Row11"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row11"], "color": "#8040c0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -400, 0], "axis": "Y", "operation": "new", "body_name": "Row12"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row12"], "color": "#20a0a0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -300, 0], "axis": "Y", "operation": "new", "body_name": "Row13"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row13"], "color": "#3060d0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -200, 0], "axis": "Y", "operation": "new", "body_name": "Row14"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row14"], "color": "#e0a020"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, -100, 0], "axis": "Y", "operation": "new", "body_name": "Row15"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row15"], "color": "#8040c0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, 0, 0], "axis": "Y", "operation": "new", "body_name": "Row16"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row16"], "color": "#20a0a0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, 100, 0], "axis": "Y", "operation": "new", "body_name": "Row17"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row17"], "color": "#3060d0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, 200, 0], "axis": "Y", "operation": "new", "body_name": "Row18"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row18"], "color": "#e0a020"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, 300, 0], "axis": "Y", "operation": "new", "body_name": "Row19"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row19"], "color": "#8040c0"}}}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 20, "height": 1, "base": [140, 400, 0], "axis": "Y", "operation": "new", "body_name": "Row20"}}}
+{"method": "engine.execute", "params": {"command": "appearance.assign", "params": {"bodies": ["Row20"], "color": "#20a0a0"}}}
+{"method": "engine.execute", "params": {"command": "view.browser", "params": {"visible": false}}}
+{"method": "engine.execute", "params": {"command": "view.grid", "params": {"on": false}}}
+{"method": "engine.execute", "params": {"command": "view.ground_shadow", "params": {"mode": "off"}}}
+{"dump": "ui.help", "params": {}, "to": "@SHOTS@/help.json"}
+{"method": "engine.execute", "params": {"command": "view.perspective", "params": {"enabled": true}}}
+{"sleep": 2}
+{"method": "ui.camera", "params": {"target": [0, 0, 0], "yaw": 0.3, "pitch": 0.3, "roll": 0, "distance": 300}}
+{"sleep": 4}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/persp-300.png"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "view.perspective", "params": {"enabled": true}}}
+{"sleep": 2}
+{"method": "ui.camera", "params": {"target": [0, 0, 0], "yaw": 0.3, "pitch": 0.3, "roll": 0, "distance": 1000}}
+{"sleep": 4}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/persp-1000.png"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "view.perspective", "params": {"enabled": false}}}
+{"sleep": 2}
+{"method": "ui.camera", "params": {"target": [0, 0, 0], "yaw": 0.3, "pitch": 0.3, "roll": 0, "distance": 300}}
+{"sleep": 4}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/ortho-300.png"}}
+{"sleep": 2}
