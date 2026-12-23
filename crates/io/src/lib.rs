@@ -8,6 +8,11 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+/// SolidCat in the browser leaves some of the program out to make the download smaller. A
+/// constant rather than `cfg` on each item: every build type-checks the same code, and the
+/// optimiser and linker drop what a slim build can't reach.
+pub const SLIM_BROWSER: bool = cfg!(any(feature = "slim-test", all(target_arch = "wasm32", feature = "solidcat")));
+
 mod airfoil;
 pub mod blend;
 #[cfg(all(test, not(target_arch = "wasm32")))]

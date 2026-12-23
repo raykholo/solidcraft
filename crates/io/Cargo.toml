@@ -20,6 +20,11 @@ solidcore = ["solidcraft-kernel/solidcore"]
 # leaves the defaults off, the app roots turn it on, and the kernel stub build
 # (`--no-default-features`, its `--tests` pass included) leaves it out.
 cadir = ["solidcraft-cadmpeg/cadir"]
+# SolidCat. On wasm32 alone, the browser build leaves out what `SLIM_BROWSER` (src/lib.rs) names,
+# to make the download smaller; every other build is unchanged.
+solidcat = []
+# Tests only: leave out on any target what SolidCat in the browser leaves out.
+slim-test = []
 # Tests only: preserve frozen legacy DXF byte/error baselines during migration.
 dxf-legacy-baseline-tests = []
 # Tests only: simulate a Document Portal runtime directory for an export.
