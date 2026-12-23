@@ -1,1 +1,0 @@
-[["u", "ui.file", {"path": "@SRC@/examples/regressions/plate_hole_rim_spline_18_points.step"}], ["sleep", 5], ["cam", {"target": [15, 10, 8], "yaw": 0.5, "pitch": 0.75, "distance": 70}], ["typed", "solid.extrude", {"face": [2, 2, 10], "distance": 5, "operation": "join", "targets": ["Plate"], "face_body": "Plate"}]]

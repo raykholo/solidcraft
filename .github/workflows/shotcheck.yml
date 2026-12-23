@@ -35,7 +35,6 @@ jobs:
           repository: raykholo/solidcraft
           ref: ${{ env.SHA }}
           fetch-depth: 0
-          filter: blob:none
           path: src
       - name: Merge upstream main (CI tests a PR merged with main)
         working-directory: src
@@ -54,7 +53,7 @@ jobs:
         working-directory: src
         run: |
           while read -r h; do
-            git fetch -q --filter=blob:none origin "$h"
+            git fetch -q origin "$h"
             git -c user.name=shots -c user.email=shots@invalid merge -q --no-edit "$h" || { echo "=== MERGE conflict at $h"; git diff --name-only --diff-filter=U; exit 1; }
           done < ../ctl/HEADS
           echo "=== MERGE built $(git rev-parse 'HEAD^{tree}')"
@@ -113,6 +112,9 @@ jobs:
           # 12-10: SolidCraft builds only on CI, so PR screenshots come from here: the app built with the ci
           # profile, drawn by lavapipe under Xvfb, driven over its control channel by ctl/SHOTS.jsonl.
           [ "$RUNNER_ENVIRONMENT" = github-hosted ] && sudo apt-get install -y -qq --no-install-recommends xvfb libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libegl1 libgl1 libgl1-mesa-dri libegl-mesa0 > /dev/null
+          # 12-23: the runner was lost when two large rustc passed its memory: fewer jobs, a lighter build, a memory cap
+          export CARGO_BUILD_JOBS=2 CARGO_PROFILE_CI_OPT_LEVEL=1 CARGO_PROFILE_CI_LTO=off CARGO_PROFILE_CI_CODEGEN_UNITS=64
+          echo $$ | sudo tee /sys/fs/cgroup/tc-build/cgroup.procs > /dev/null || true
           nice -n 10 cargo build --profile ci -p solidcraft 2>&1 | grep -E "^error|^warning: unused" | head -20 || true
           [ -x target/ci/solidcraft ] || { echo "=== SHOT build failed"; exit 1; }
           mkdir -p "$GITHUB_WORKSPACE/shots" "$RUNNER_TEMP/home" "$GITHUB_WORKSPACE/ctl/files"

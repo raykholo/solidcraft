@@ -174,6 +174,11 @@ for op in json.load(open(case)):
                     o.writestr(entry, data)
             call("engine.execute", {"command": "doc.open", "params": {"path": moved}}); time.sleep(3)
             call("engine.execute", {"command": "sketch.edit", "params": {"sketch": "Sketch1"}}); time.sleep(2)
+        elif kind == "fixed_button":
+            print(f"=== SHOT {name} fixed handles {[h['name'] for h in handles('fixed')]}", flush=True)
+            hit = [h for h in handles("fixed_plane") if "hint" not in h["name"]]
+            x, y = (hit[0]["x"], hit[0]["y"]) if hit else (1083, 438)
+            call("ui.move", {"x": x, "y": y}); time.sleep(0.8); call("ui.click", {"x": x, "y": y}); time.sleep(2)
         elif kind == "png": write_png(sub(a[0]))
         elif kind == "click_world":
             r = call("ui.worldToScreen", {"points": [a[0]]}).get("result")
