@@ -1086,6 +1086,7 @@ mod tests {
             approval: "reviewed-cam".into(),
             disabled: false,
             groups: Default::default(),
+            folder_requests: Vec::new(),
             entries: runtime.entries,
             panel_entries: Default::default(),
             ribbon_groups: Vec::new(),
@@ -1093,6 +1094,9 @@ mod tests {
             declarations: runtime.ui.unwrap(),
             swatches: Default::default(),
             shaders: Vec::new(),
+            overlays: Vec::new(),
+            idle_turn_overlays: Default::default(),
+            depth_overlays: Vec::new(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),
@@ -1102,6 +1106,7 @@ mod tests {
             screen: None,
             screen_shader: None,
             screen_frames: false,
+            value_entries: Default::default(),
         }
     }
 
@@ -1274,6 +1279,10 @@ mod tests {
             [(solidcraft_engine::plugin::ui::DockZone::Right, vec!["operations".into(), "help".into(), "notes".into()])].into();
         h.app.plugin_menu.loaded = true;
         let mut package = solidcraft_engine::plugin::PanelPackage {
+            picture_names: Default::default(),
+            pictures: Default::default(),
+            point_at: None,
+            point_at_granted: true,
             name: plugin.name.clone(),
             approval: plugin.approval.clone(),
             declarations: plugin.declarations.clone(),
@@ -1336,6 +1345,10 @@ mod tests {
         let mut plugin = workspace_plugin();
         plugin.declarations.panels[0].initially_visible = false;
         let mut package = PanelPackage {
+            picture_names: Default::default(),
+            pictures: Default::default(),
+            point_at: None,
+            point_at_granted: true,
             name: plugin.name.clone(),
             approval: plugin.approval.clone(),
             declarations: plugin.declarations.clone(),

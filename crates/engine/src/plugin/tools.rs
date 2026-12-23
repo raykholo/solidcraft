@@ -20,9 +20,9 @@ pub fn tools(session: &mut Session, name: Option<&str>) -> Vec<PluginTool> {
             continue;
         }
         let Ok(manifest) = with_installed(session, &folder, || import::read_manifest(&folder)) else { continue };
-        let Some(runtime) = manifest.runtime.as_ref() else { continue };
+        let runtime = manifest.runtime.as_ref();
         // A command entry runs through `<plugin>.<entry>`, which needs the package's hash.
-        let approval = if runtime.is_importer() || runtime.is_exporter() || name.is_none() {
+        let approval = if runtime.is_some_and(|r| r.is_importer() || r.is_exporter()) || name.is_none() {
             None
         } else {
             let Ok(package) = with_installed(session, &folder, || read_package(&folder)) else { continue };
@@ -30,7 +30,7 @@ pub fn tools(session: &mut Session, name: Option<&str>) -> Vec<PluginTool> {
         };
         #[cfg(not(target_arch = "wasm32"))]
         session.plugin_state.register_discovered(id.clone(), folder.clone());
-        for entry in &runtime.entries {
+        for entry in runtime.map(|r| r.entries.as_slice()).unwrap_or_default() {
             let (kind, input_schema) = match entry.kind {
                 EntryKind::Command => (PluginToolKind::Command, tool_input(entry)),
                 EntryKind::Exporter => (PluginToolKind::Exporter, format_schema(entry)),
@@ -48,6 +48,23 @@ pub fn tools(session: &mut Session, name: Option<&str>) -> Vec<PluginTool> {
                 extensions: entry.extensions.clone(),
                 input_schema,
                 approval: (kind == PluginToolKind::Command).then(|| approval.clone()).flatten(),
+            });
+        }
+        // Value entries are read commands that run no plugin code (`shaders@0.3`).
+        for value in &manifest.entries {
+            let entry = value.to_entry();
+            found.push(PluginTool {
+                name: format!("{}.{}", manifest.id, entry.name),
+                kind: PluginToolKind::Command,
+                plugin: manifest.id.clone(),
+                entry: entry.name.clone(),
+                plugin_name: manifest.name.clone(),
+                plugin_version: manifest.version.clone(),
+                description: manifest.description.clone(),
+                effect: entry.effect,
+                extensions: Vec::new(),
+                input_schema: tool_input(&entry),
+                approval: approval.clone(),
             });
         }
     }
@@ -68,6 +85,17 @@ pub(super) fn describe(session: &Session, id: &str) -> Result<Option<Value>> {
     let folders = import::package_folders(session);
     let Some(folder) = folders.get(plugin) else { return Ok(None) };
     let manifest = with_installed(session, folder, || import::read_manifest(folder))?;
+    if let Some(value) = manifest.value_entry(name) {
+        let entry = value.to_entry();
+        let inputs = tool_input(&entry);
+        let input = entry_input_schema(inputs.clone());
+        return Ok(Some(json!({"id":id,"label":name,"kind":"command","plugin":plugin,
+            "params":format!("No inputs: {} the plugin's value `{}` for its overlay shaders (sc_value) and returns {{plugin, value, result}}; view state for this session, never in the design, or undo; runs no plugin code and needs no grant", match value.op { craft_plugin::shader::values::ValueOp::Set => "sets", craft_plugin::shader::values::ValueOp::Add => "adds to", craft_plugin::shader::values::ValueOp::Time => "puts the clock in" }, value.value),
+            "input":input,
+            "tool":{"name":id,"input":inputs},
+            "output":{"type":"object","properties":{"plugin":{"type":"string"},"value":{"type":"string"},"result":{"type":"number"}},"required":["plugin","value","result"]},
+            "effect":entry.effect,"slots":entry.slots})));
+    }
     let Some(runtime) = manifest.runtime else { return Ok(None) };
     let Some(entry) = runtime.entries.iter().find(|e| e.name == name) else { return Ok(None) };
     Ok(Some(match entry.kind {

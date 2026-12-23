@@ -135,15 +135,18 @@ pub fn breadcrumb(p: &egui::Painter, c: egui::Pos2, col: Color32) {
 }
 
 /// The SolidCraft mark in its colours, 20 points high, centred on `c` (the application bar).
+#[cfg(not(feature = "solidcat"))]
 pub fn brand_mark(p: &egui::Painter, c: Pos2) {
     brand_mark_styled(p, c, 20.0, solidcraft_theme::Tokens::get().logo, true);
 }
 
 /// The same original mark as a single quiet silhouette, without face seams or outlines.
+#[cfg(not(feature = "solidcat"))]
 pub fn brand_mark_silhouette(p: &egui::Painter, c: Pos2, height: f32, ink: Color32) {
     brand_mark_styled(p, c, height, [ink; 3], false);
 }
 
+#[cfg(not(feature = "solidcat"))]
 fn brand_mark_styled(p: &egui::Painter, c: Pos2, height: f32, colours: [Color32; 3], edges: bool) {
     let s = height / 412.217;
     let m = |pts: &[(f32, f32)]| -> Vec<egui::Pos2> { pts.iter().map(|&(x, y)| pos2(c.x + (x - 178.5) * s, c.y + (y - 206.1) * s)).collect() };
@@ -189,6 +192,40 @@ fn brand_mark_styled(p: &egui::Painter, c: Pos2, height: f32, colours: [Color32;
         ]),
         edge,
     ));
+}
+
+/// SolidCat's mark, the cat-ear cube (`assets/icons/app/solidcat`), in its colours, 20 points high,
+/// centred on `c` (the application bar). SolidCraft's mark is not compiled into SolidCat.
+#[cfg(feature = "solidcat")]
+pub fn brand_mark(p: &egui::Painter, c: Pos2) {
+    const EAR: Color32 = Color32::from_rgb(232, 122, 43);
+    const INNER: Color32 = Color32::from_rgb(253, 210, 176);
+    cat_mark(p, c, 20.0, [EAR, INNER, EAR, Color32::from_rgb(196, 96, 26), Color32::from_rgb(250, 168, 104)]);
+}
+
+/// The cat-ear cube as a single quiet silhouette.
+#[cfg(feature = "solidcat")]
+pub fn brand_mark_silhouette(p: &egui::Painter, c: Pos2, height: f32, ink: Color32) {
+    cat_mark(p, c, height, [ink, Color32::TRANSPARENT, ink, ink, ink]);
+}
+
+/// The ears, then the cube's faces, in the units of `loading-logo-solidcat.svg`.
+#[cfg(feature = "solidcat")]
+fn cat_mark(p: &egui::Painter, c: Pos2, height: f32, [ear, inner, left, right, top]: [Color32; 5]) {
+    let s = height / 370.0;
+    let face = |colour: Color32, pts: &[(f32, f32)]| {
+        let at = pts.iter().map(|&(x, y)| pos2(c.x + (x - 256.0) * s, c.y + (y - 269.0) * s)).collect();
+        p.add(egui::Shape::convex_polygon(at, colour, Stroke::NONE));
+    };
+    face(ear, &[(132.0, 84.0), (212.0, 155.0), (116.0, 211.0)]);
+    face(ear, &[(380.0, 84.0), (396.0, 211.0), (300.0, 155.0)]);
+    if inner != Color32::TRANSPARENT {
+        face(inner, &[(142.0, 118.0), (192.0, 162.0), (140.0, 192.0)]);
+        face(inner, &[(370.0, 118.0), (372.0, 192.0), (320.0, 162.0)]);
+    }
+    face(left, &[(116.0, 211.0), (256.0, 292.0), (256.0, 454.0), (116.0, 373.0)]);
+    face(right, &[(396.0, 211.0), (396.0, 373.0), (256.0, 454.0), (256.0, 292.0)]);
+    face(top, &[(256.0, 130.0), (396.0, 211.0), (256.0, 292.0), (116.0, 211.0)]);
 }
 
 /// [`Glyphs::cross`]: a cross filling `r`.

@@ -96,10 +96,17 @@ pub(crate) fn tick_tessellation(app: &mut crate::SolveApp) {
     }
 }
 
+/// A GPU allocation failure disables optional overlays for the rest of this session.
+pub(crate) static OVERLAY_DEVICE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// SolidCraft's report of a GPU error no error scope caught
 /// ([`solidcraft_viewport_egui::log_uncaptured_errors`] logs it too): a line on stderr, which a
 /// terminal or crash report shows beside the app's own lines.
 pub(crate) fn report_gpu_error(e: &wgpu::Error) {
+    if matches!(e, wgpu::Error::OutOfMemory { .. }) {
+        OVERLAY_DEVICE_FAILED.store(true, std::sync::atomic::Ordering::Release);
+        log::warn!("cat overlay disabled for this session: {e}");
+    }
     #[cfg(not(target_arch = "wasm32"))]
     solidcraft_engine::note!("SolidCraft graphics: {e}");
     #[cfg(target_arch = "wasm32")]

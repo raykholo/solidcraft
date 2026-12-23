@@ -1,0 +1,22 @@
+# Exact path<TAB>matched phrase<TAB>reason
+crates/ui-egui/src/cat_helper.rs	pressed, while the animation plays or lingers	Temporal clause followed by two alternative animation states.
+crates/ui-egui/src/cat_helper.rs	right, clear of the view's toasts and the	Position followed by a qualifier naming two obstacles.
+crates/ui-egui/src/cat_helper_tests.rs	nothing, comes when she may and never	Relative clause modifies comes; not three parallel items.
+crates/ui-egui/src/cat_pointer.rs	pointer, shared by native and web	Appositive naming two hosts.
+crates/ui-egui/src/cat_tree.rs	chosen, and any later change of style or body	Two coordinated clauses; style and body are two alternatives.
+crates/ui-egui/src/edition.rs	text, so links and the	Consequence clause with two subjects.
+crates/ui-egui/src/prefs/fields/general.rs	helper, may come now and then	Appositive followed by the idiom now and then.
+docs/control-protocol.md	run, after the window has been focused and left	Temporal clause containing two coordinated actions.
+docs/control-protocol.md	points, -1 none or not	Measurement unit followed by a sentinel description with two alternatives.
+crates/ui-egui/src/theme_pointer.rs	pointers, shared by desktop and web	Appositive naming two hosts.
+docs/plugin-api-notes/agent-cat.md	position, relative to the overlay rectangle and scaled	Qualifier with two coordinated participles, not a list.
+vendor/solidcat/README.md	in, stretches front and back	Verbs in a series ending "and gives"; "front and back" is a pair.
+vendor/solidcat/README.md	moment, then either walks over and sits	Temporal clause; "either A or B" alternatives follow.
+vendor/solidcat/README.md	tool, or hovering the model or a	The list already has its serial comma; "the model or a part" is a pair.
+vendor/solidcat/README.md	card, choose the animated or still	Location phrase followed by a pair of alternatives.
+vendor/solidcat/README.md	overlay, and the day or night	Second object of "choose"; "day or night" is a pair.
+vendor/solidcat/art/coat_mask.py	covers, legs and everything	not a list: legs and everything else are taken away
+vendor/solidcat/art/make_cat.py	copper, so antialiased edges carry no ginger or green	not a list: two colours after a clause
+vendor/solidcat/docs/coat-mask.md	pixels, and G is 1 for body fur or 3	not a list: two clauses
+vendor/solidcat/docs/coat-mask.md	belly, the Persian's fur moves with it and passes	not a list: one verb pair
+vendor/solidcat/docs/coat-mask.md	mask, and its frontal head and ruff	not a list: two clauses

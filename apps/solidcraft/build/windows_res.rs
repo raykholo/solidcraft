@@ -26,9 +26,19 @@ const ICON_FLAGS: u16 = 0x1010;
 const GROUP_ICON_FLAGS: u16 = 0x1030;
 const VERSION_FLAGS: u16 = 0x0030;
 
+/// The names the version resource gives the app.
+pub struct Product {
+    pub name: &'static str,
+    pub description: &'static str,
+}
+
+pub const SOLIDCRAFT: Product = Product { name: "SolidCraft", description: "SolidCraft, parametric 3D CAD" };
+/// The `solidcat` build of the app.
+pub const SOLIDCAT: Product = Product { name: "SolidCat", description: "SolidCat, SolidCraft with a cat" };
+
 /// The `.res` file: the icon images of `ico` (the bytes of a `.ico` file) and the version
-/// resource for the package version `version`.
-pub fn resource_file(ico: &[u8], version: &str) -> Result<Vec<u8>, String> {
+/// resource of `product` for the package version `version`.
+pub fn resource_file(ico: &[u8], version: &str, product: &Product) -> Result<Vec<u8>, String> {
     let images = icon_images(ico)?;
     let mut out = Vec::new();
     // Every `.res` starts with an empty entry (type 0, name 0), which marks the file as 32-bit.
@@ -46,7 +56,7 @@ pub fn resource_file(ico: &[u8], version: &str) -> Result<Vec<u8>, String> {
         put16(&mut group, u16::try_from(n + 1).map_err(|_| "too many icon images")?);
     }
     entry(&mut out, RT_GROUP_ICON, 1, GROUP_ICON_FLAGS, LANGUAGE, &group);
-    entry(&mut out, RT_VERSION, 1, VERSION_FLAGS, LANGUAGE, &version_info(version));
+    entry(&mut out, RT_VERSION, 1, VERSION_FLAGS, LANGUAGE, &version_info(version, product));
     Ok(out)
 }
 
@@ -107,7 +117,7 @@ fn entry(out: &mut Vec<u8>, kind: u16, name: u16, flags: u16, language: u16, dat
 /// { BLOCK "StringFileInfo" { BLOCK "040904B0" { VALUE "CompanyName", "SolidCraft contributors" ... } }
 ///   BLOCK "VarFileInfo" { VALUE "Translation", 0x0409, 1200 } }
 /// ```
-pub fn version_info(version: &str) -> Vec<u8> {
+pub fn version_info(version: &str, product: &Product) -> Vec<u8> {
     let mut numbers = version.split(['-', '+']).next().unwrap_or("").split('.').map(|p| p.parse::<u16>().unwrap_or(0));
     let mut next = || numbers.next().unwrap_or(0);
     let (major, minor, patch) = (u32::from(next()), u32::from(next()), u32::from(next()));
@@ -131,11 +141,11 @@ pub fn version_info(version: &str) -> Vec<u8> {
     }
     let strings = [
         ("CompanyName", "SolidCraft contributors"),
-        ("FileDescription", "SolidCraft, parametric 3D CAD"),
+        ("FileDescription", product.description),
         ("FileVersion", version),
         ("InternalName", "solidcraft"),
         ("OriginalFilename", "solidcraft.exe"),
-        ("ProductName", "SolidCraft"),
+        ("ProductName", product.name),
         ("ProductVersion", version),
     ];
     let strings: Vec<Vec<u8>> = strings.iter().map(|(key, text)| node(key, Value::Text(text), &[])).collect();

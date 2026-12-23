@@ -2025,6 +2025,7 @@ fn opened_url(h: &mut Harness) -> Option<String> {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report button")]
 fn title_bar_pills_open_their_pages_and_the_x_turns_off_only_that_pill() {
     let mut h = Harness::new();
     h.call("ui.resize", json!({"width":1280,"height":720}));
@@ -2081,10 +2082,14 @@ fn an_organizations_policy_says_managed_by_in_the_bar_preferences_and_about() {
     h.app.policy = crate::policy::Policy::from_json(r#"{"OrganizationName": "ACME"}"#);
     h.settle();
     let badge = rect_of("titlebar:managed").expect("the bar says it is managed");
-    let report = rect_of("titlebar:report").unwrap();
-    let (donate, discord) = (rect_of("titlebar:kofi").unwrap(), rect_of("titlebar:discord").unwrap());
     // Transients have ordinary End-stack slots; their old position before the links is no longer fixed.
-    for other in [report, donate, discord] {
+    for name in ["titlebar:report", "titlebar:kofi", "titlebar:discord"] {
+        // SolidCat has none of SolidCraft's own links.
+        if crate::edition::SOLIDCAT {
+            assert!(rect_of(name).is_none(), "{name}");
+            continue;
+        }
+        let other = rect_of(name).unwrap();
         assert!(!badge.intersects(other), "{badge:?} overlaps another bar item {other:?}");
     }
     assert!(h.widget("Managed by ACME").is_some(), "a wide bar names the organization");
@@ -2110,7 +2115,7 @@ fn an_organizations_policy_says_managed_by_in_the_bar_preferences_and_about() {
             assert!(badge.right() <= width, "{width}: {badge:?} leaves the bar");
             if let Some(report) = rect_of("titlebar:report") {
                 assert!(!badge.intersects(report), "{width}: {badge:?} overlaps Report a bug {report:?}");
-            } else {
+            } else if !crate::edition::SOLIDCAT {
                 // A narrow bar may overflow Report a bug, but must keep it reachable through More.
                 h.step(&json!({"click":{"handle":"appbar:overflow"}})).unwrap();
                 h.frames(2);
@@ -2129,6 +2134,17 @@ fn the_links_stay_in_help_about_and_home_when_the_pills_are_off() {
     h.app.home.open = false;
     h.settle();
     assert!(rect_of("titlebar:kofi").is_none() && rect_of("titlebar:discord").is_none());
+    // SolidCat doesn't have them anywhere.
+    if crate::edition::SOLIDCAT {
+        h.app.help.menu = true;
+        h.frames(2);
+        assert!(h.widget("Support SolidCraft on Ko-fi…").is_none() && h.widget("Join the Discord…").is_none());
+        h.app.help.menu = false;
+        h.app.home.open = true;
+        h.frames(3);
+        assert!(rect_of("home:kofi").is_none() && rect_of("home:discord").is_none());
+        return;
+    }
     for (label, url) in [("Support SolidCraft on Ko-fi…", "https://ko-fi.com/bherbruck"), ("Join the Discord…", "https://discord.gg/FtU4NQNVDH")]
     {
         h.app.help.menu = true;
@@ -2182,6 +2198,8 @@ fn status_bar_mouse_mapping_opens_the_mappings_and_picks_one_as_the_preferences_
     );
     let list = crate::ui_kit::Menu::level_rect(&h.ctx, egui::Id::unique("sc_context_menu"), 0).unwrap();
     assert!(list.bottom() <= button.top() + 0.5 && list.top() >= 0.0, "{list:?} {button:?}");
+    // SolidCat's cat says hello once while this runs, which is a setting, too.
+    h.app.preferences.cat_helper_greeted = true;
     // Each mapping, picked from the menu, sets what Preferences › Navigation sets for it.
     for preset in crate::prefs::NAV_PRESETS {
         let mut expected = h.app.preferences.clone();

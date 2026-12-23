@@ -1,0 +1,21 @@
+{
+  "en": {
+    "cat.chonk.label": "Chonk",
+    "cat.chonk.max": "Max chonk",
+    "cat.chonk.thin": "Thin",
+    "cat.coat.calico": "Calico",
+    "cat.coat.default": "Default",
+    "cat.coat.error": "This coat file can't be used: {reason}",
+    "cat.coat.file": "From file…",
+    "cat.coat.label": "Cat coat",
+    "cat.coat.make": "Make one that looks like your cat",
+    "cat.coat.tabby": "Tabby",
+    "cat.coat.tuxedo": "Tuxedo",
+    "cat.coat.tip": "The cat's fur, or a coat from your own file.",
+    "cat.chonk.tip": "How round the cat is."
+  },
+  "de": {
+    "cat.coat.tip": "Das Fell der Katze oder ein Fell aus Ihrer eigenen Datei.",
+    "cat.chonk.tip": "Wie rund die Katze ist."
+  }
+}

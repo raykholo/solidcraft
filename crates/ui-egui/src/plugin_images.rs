@@ -74,7 +74,75 @@ pub(crate) fn load_all(
 }
 
 /// Shared across the inventory and open dialogs. Files and decoding stay off the window thread.
-pub(crate) type Swatches = std::sync::Arc<std::sync::OnceLock<Artwork>>;
+pub(crate) type Swatches = std::sync::Arc<PendingArtwork>;
+
+#[derive(Debug, Default)]
+pub(crate) struct PendingArtwork {
+    ready: std::sync::OnceLock<Artwork>,
+    contexts: std::sync::Mutex<Vec<egui::Context>>,
+}
+
+#[cfg(test)]
+impl From<Artwork> for PendingArtwork {
+    fn from(artwork: Artwork) -> Self {
+        Self { ready: std::sync::OnceLock::from(artwork), contexts: Default::default() }
+    }
+}
+
+impl PendingArtwork {
+    pub(crate) fn get(&self) -> Option<&Artwork> {
+        self.ready.get()
+    }
+
+    pub(crate) fn set(&self, artwork: Artwork) -> Result<(), Artwork> {
+        self.ready.set(artwork)?;
+        if let Ok(mut contexts) = self.contexts.lock() {
+            for ctx in contexts.drain(..) {
+                ctx.request_repaint();
+            }
+        }
+        Ok(())
+    }
+
+    fn watch(&self, ctx: &egui::Context) {
+        if let Ok(mut contexts) = self.contexts.lock() {
+            if self.ready.get().is_some() {
+                return;
+            }
+            if !contexts.iter().any(|known| known == ctx) {
+                contexts.push(ctx.clone());
+            }
+        }
+    }
+}
+
+/// Replace registrations as soon as a new artwork generation is observed, even while pending.
+pub(crate) fn register_panel(ctx: &egui::Context, prefix: &str, artwork: Option<&Swatches>) {
+    type Registration = (Option<Swatches>, Vec<String>);
+    let key = egui::Id::unique(("plugin-panel-artwork", prefix));
+    let (previous, paths) = ctx.data_mut(|data| data.get_temp::<Registration>(key)).unwrap_or_default();
+    let same = match (&previous, artwork) {
+        (Some(previous), Some(current)) => std::sync::Arc::ptr_eq(previous, current),
+        (None, None) => true,
+        _ => false,
+    };
+    if !same {
+        for path in paths {
+            crate::ui_kit::plugin_ui::set_image(ctx, prefix, &path, None);
+        }
+    }
+    let mut paths = Vec::new();
+    if let Some(artwork) = artwork {
+        artwork.watch(ctx);
+        if let Some(ready) = artwork.get() {
+            for (path, picture) in &ready.pictures {
+                crate::ui_kit::plugin_ui::set_image(ctx, prefix, path, Some(picture.texture(ctx)));
+                paths.push(path.clone());
+            }
+        }
+    }
+    ctx.data_mut(|data| data.insert_temp(key, (artwork.cloned(), paths)));
+}
 
 /// The decoded package rasters, kept apart by the annotation that named them: a file accepted as
 /// a larger `x-solidcraft-image` picture may still have failed the swatch limits.
@@ -107,10 +175,14 @@ impl Swatch {
 }
 
 pub(crate) fn read_swatches(dir: &Path, entries: &[solidcraft_engine::plugin::Entry]) -> Artwork {
-    let report = solidcraft_engine::plugin::swatches::check(entries, |rel| solidcraft_engine::plugin::swatches::read_artwork(dir, rel));
-    for warning in report.warnings {
+    let report = solidcraft_engine::plugin::swatches::check(entries, |rel| solidcraft_engine::plugin::read_artwork(dir, rel));
+    for warning in &report.warnings {
         log::warn!("plugin {}: {warning}", dir.display());
     }
+    artwork(report)
+}
+
+fn artwork(report: solidcraft_engine::plugin::swatches::Report) -> Artwork {
     let texture = |(path, image): (String, solidcraft_engine::plugin::swatches::Swatch)| {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         image.size.hash(&mut hash);
@@ -121,7 +193,11 @@ pub(crate) fn read_swatches(dir: &Path, entries: &[solidcraft_engine::plugin::En
     Artwork { swatches: report.images.into_iter().map(texture).collect(), pictures: report.pictures.into_iter().map(texture).collect() }
 }
 
-pub(crate) fn load_swatches(dir: &Path, entries: &[solidcraft_engine::plugin::Entry]) -> Swatches {
+pub(crate) fn load_panel_artwork(
+    dir: &Path,
+    entries: &[solidcraft_engine::plugin::Entry],
+    declarations: &solidcraft_engine::plugin::ui::Declarations,
+) -> Swatches {
     let swatches = Swatches::default();
     let referenced = entries.iter().any(|entry| {
         entry.input_schema.get("properties").and_then(Value::as_object).into_iter().flat_map(|p| p.values()).any(|property| {
@@ -130,14 +206,25 @@ pub(crate) fn load_swatches(dir: &Path, entries: &[solidcraft_engine::plugin::En
             })
         })
     });
-    if !referenced {
+    if !referenced && declarations.panel_images().is_empty() {
         let _ = swatches.set(Artwork::default());
         return swatches;
     }
     let (dir, entries, result) = (dir.to_path_buf(), entries.to_vec(), swatches.clone());
-    if let Err(error) = std::thread::Builder::new().name("plugin-swatches".into()).spawn(move || {
-        let _ = result.set(read_swatches(&dir, &entries));
-    }) {
+    let declarations = declarations.clone();
+    let load = move || {
+        let mut loaded = read_swatches(&dir, &entries);
+        let report = solidcraft_engine::plugin::swatches::load_panel_images(&declarations, |rel| solidcraft_engine::plugin::read_artwork(&dir, rel));
+        for warning in &report.warnings {
+            log::warn!("plugin panel image: {warning}");
+        }
+        loaded.pictures.extend(artwork(report).pictures);
+        let _ = result.set(loaded);
+    };
+    // The web has no worker threads, and its packages are already in memory.
+    if cfg!(target_arch = "wasm32") {
+        load();
+    } else if let Err(error) = std::thread::Builder::new().name("plugin-swatches".into()).spawn(load) {
         log::warn!("could not load plugin swatches: {error}");
         let _ = swatches.set(Artwork::default());
     }
@@ -149,6 +236,20 @@ fn read(dir: &Path, plugin_id: &str, rel: &str) -> Result<String, String> {
     if !valid_path(rel) {
         return Err("not a relative .svg path inside the package".into());
     }
+    #[cfg(target_arch = "wasm32")]
+    let bytes = solidcraft_engine::plugin::read_package_file(dir, rel, MAX_BYTES as usize)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let bytes = read_plain_file(dir, rel)?;
+    let src = images::source(&bytes)?;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    src.hash(&mut hash);
+    let name = format!("plugin:{plugin_id}:{rel}:{:016x}", hash.finish());
+    solidcraft_ui_kit::icons::add(&name, src)?;
+    Ok(name)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_plain_file(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
     let path = dir.join(rel);
     // Every component a plain folder or file: no link leads out of the package.
     let mut at = dir.to_path_buf();
@@ -163,15 +264,37 @@ fn read(dir: &Path, plugin_id: &str, rel: &str) -> Result<String, String> {
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return Err(format!("not a file of at most {} KiB", MAX_BYTES / 1024));
     }
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    let src = images::source(&bytes)?;
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut hash);
-    let name = format!("plugin:{plugin_id}:{rel}:{:016x}", hash.finish());
-    solidcraft_ui_kit::icons::add(&name, src)?;
-    Ok(name)
+    std::fs::read(&path).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 #[path = "plugin_images_tests.rs"]
 mod tests;
+
+/// Runtime pictures arrive decoded from the command worker; the window only uploads pixels.
+pub(crate) fn register_runtime_panel(
+    ctx: &egui::Context,
+    prefix: &str,
+    pictures: &std::sync::Arc<BTreeMap<String, solidcraft_engine::plugin::swatches::Swatch>>,
+) {
+    type Cached = (std::sync::Arc<BTreeMap<String, solidcraft_engine::plugin::swatches::Swatch>>, std::sync::Arc<Artwork>);
+    let key = egui::Id::unique(("plugin-runtime-pictures", prefix));
+    let cached = ctx.data_mut(|data| data.get_temp::<Cached>(key));
+    if let Some((previous, _)) = &cached {
+        for path in previous.keys().filter(|path| !pictures.contains_key(*path)) {
+            crate::ui_kit::plugin_ui::set_image(ctx, prefix, path, None);
+        }
+    }
+    let loaded = match cached {
+        Some((previous, loaded)) if std::sync::Arc::ptr_eq(&previous, pictures) => loaded,
+        _ => {
+            let loaded =
+                std::sync::Arc::new(artwork(solidcraft_engine::plugin::swatches::Report { pictures: (**pictures).clone(), ..Default::default() }));
+            ctx.data_mut(|data| data.insert_temp(key, (pictures.clone(), loaded.clone())));
+            loaded
+        }
+    };
+    for (path, picture) in &loaded.pictures {
+        crate::ui_kit::plugin_ui::set_image(ctx, prefix, path, Some(picture.texture(ctx)));
+    }
+}

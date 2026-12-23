@@ -3,7 +3,8 @@ use super::CommandSpec;
 use crate::schema::plugin::{
     CheckParams, EditParams, FormValidation, GrantStatus, GrantsParams, GrantsResult, ImportParams, ImportedDesign, InspectParams, InspectResult,
     InstallParams, InstallResult, LastFailureParams, LastFailureResult, ListParams, ListResult, ListedPlugin, MeshParams, MeshResult, PreviewParams,
-    PreviewResult, RemoveParams, RemoveResult, RevokeParams, RevokeResult, RunParams, RunResult, StoredGrant, ToolsParams, ToolsResult,
+    PreviewResult, RemoveParams, RemoveResult, RevokeParams, RevokeResult, RunParams, RunResult, SetValueParams, SetValueResult, StoredGrant,
+    ToolsParams, ToolsResult,
 };
 use crate::{
     Result, Session, checked,
@@ -13,13 +14,25 @@ use crate::{
 };
 use serde_json::Value;
 
+use crate::schema::plugin::{OwnGrantsParams, OwnGrantsResult};
+
 pub static COMMANDS: &[CommandSpec] = &[
+    CommandSpec::new("ui.point_at", "Point at Host Control", checked!("ui.point_at", point_at)).icon("help").noundo().doc_only()
+        .contract(&TypedContract::<crate::schema::plugin::PointAtParams>::new())
+        .output(output_schema_for::<crate::schema::plugin::PointAtResult>)
+        .params("plugin, panel, target: host command id, browser, timeline-marker, or null to clear; requires point-at@0.1"),
+    CommandSpec::new("plugin.undo_own", "Undo Own Plugin Step", checked!("plugin.undo_own", undo_own)).icon("undo").noundo().doc_only()
+        .contract(&TypedContract::<PreviewParams>::new()).output(output_schema_for::<crate::schema::plugin::UndoOwnResult>)
+        .params("No parameters; requests undo of the calling plugin's newest step, with undo-own@0.1; run without other edits"),
     CommandSpec::new("file.import", "Import with Plugin", checked!("file.import", import)).icon("import").noundo()
         .contract(&TypedContract::<ImportParams>::new()).output(output_schema_for::<ImportedDesign>)
         .params("path, format?: installed importer plugin_id.entry (default: the one claiming the file's extension; see plugin.list importers), options?: the importer's declared options, named?: bool (refusals name the missing grant and how to approve it); opens the file as a new, unsaved design made by the importer plugin and returns its loss_report; never opens a dialog"),
     CommandSpec::new("model.mesh", "Read Body Mesh", checked!("model.mesh", mesh)).icon("inspect").noundo().read_only()
         .contract(&TypedContract::<MeshParams>::new()).output(output_schema_for::<MeshResult>)
         .params("body, tolerance?: finite positive chord tolerance in mm (default 0.05); evaluated component-local mesh, corners at the same point shared, at most 8192 vertices and 16384 triangles; no files or model changes"),
+    CommandSpec::new("plugin.approve", "Change Plugin Approvals", checked!("plugin.approve", approve)).icon("settings").noundo().doc_only()
+        .contract(&TypedContract::<crate::schema::plugin::ApproveParams>::new()).output(output_schema_for::<crate::schema::plugin::ApproveResult>)
+        .params("path: installed package folder, approval: reviewed package hash, approve: replacement approvals using the install approval shape; requested names and access only; never opens a dialog or executes code"),
     CommandSpec::new("plugin.check", "Check Plugin", checked!("plugin.check", check)).icon("inspect").noundo().read_only().doc_only()
         .contract(&TypedContract::<CheckParams>::new()).output(output_schema_for::<crate::schema::plugin::CheckResult>)
         .params("path: plugin package folder or .zip; checks it as Install and a call would (manifest, size limits, permissions, the component's WIT world and version) and lists each problem with how to fix it; runs no plugin code and installs nothing"),
@@ -41,6 +54,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("plugin.list", "List Plugins", checked!("plugin.list", list)).icon("inspect").noundo().doc_only()
         .contract(&TypedContract::<ListParams>::new()).output(output_schema_for::<ListResult>)
         .params("List inspected and installed plugin manifests, namespaced entries, declared effects and input schemas; no plugin code runs"),
+    CommandSpec::new("plugin.own_grants", "Plugin Own Grants", checked!("plugin.own_grants", own_grants)).icon("inspect").noundo().read_only()
+        .contract(&TypedContract::<OwnGrantsParams>::new()).output(output_schema_for::<OwnGrantsResult>)
+        .params("No parameters. Read the calling plugin's grants, with folder names only; null outside a plugin run. Needs no command group"),
     CommandSpec::new("plugin.precompile", "Precompile Plugin", checked!("plugin.precompile", precompile)).icon("import").noundo().doc_only()
         .contract(&TypedContract::<crate::schema::plugin::PrecompileParams>::new()).output(output_schema_for::<crate::schema::plugin::PrecompileResult>)
         .params("plugin: name or id of an installed plugin; synchronously compile into the plugin cache without executing guest code"),
@@ -65,10 +81,20 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("plugin.screens", "List Plugin Screens", checked!("plugin.screens", screens)).icon("inspect").noundo().read_only()
         .contract(&TypedContract::<crate::schema::plugin::ScreensParams>::new()).output(output_schema_for::<crate::schema::plugin::ScreensResult>)
         .params("No parameters → {screens: [{plugin, body, face, status: set | lost, problem?}]}: the faces live-screen plugins draw on (plugin.screen); lost: the face was cut away or its body removed. Read-only"),
+    CommandSpec::new("shaders.set-value", "Set Plugin Value", checked!("shaders.set-value", set_value)).icon("appearance").noundo().read_only().doc_only()
+        .contract(&TypedContract::<SetValueParams>::new()).output(output_schema_for::<SetValueResult>)
+        .params("plugin: id of an installed, turned-on plugin, id: one of the plugin's declared `values`, value: a finite number (kept within plus or minus a million) → {plugin, id, value}: sets the number its overlay shaders read as sc_value(i); view state for this session only, never in the design, undo, or a saved file, never given to plugin code. A plugin's own code sets only its own values. Needs no command group and opens nothing"),
     CommandSpec::new("plugin.tools", "List Plugin Tools", checked!("plugin.tools", tools)).icon("inspect").noundo().read_only().doc_only()
         .contract(&TypedContract::<ToolsParams>::new()).output(output_schema_for::<ToolsResult>)
         .params("name?: one tool, <plugin>.<entry>; every installed, enabled plugin's entries as tools for agents: name, kind (command, exporter or importer), the plugin's name, version and description, effect and strict input schema, and with name a command entry's approval hash; no plugin code runs"),
 ];
+fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "shaders.set-value";
+    let p: SetValueParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let value = plugin::set_value(s, &p.plugin, &p.id, p.value)?;
+    serde_json::to_value(SetValueResult { plugin: p.plugin, id: p.id, value, param_warnings: vec![] }).map_err(|e| bad(cmd, e.to_string()))
+}
+
 fn check(s: &mut Session, p: &Value) -> Result<Value> {
     let p: CheckParams = serde_json::from_value(p.clone()).map_err(|e| bad("plugin.check", e.to_string()))?;
     serde_json::to_value(plugin::check::check(s, &p.path)).map_err(|e| bad("plugin.check", e.to_string()))
@@ -191,16 +217,17 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
     let folder = dir.join(&manifest.id);
     s.plugin_state.refresh_stored();
     // Validate a prospective state before publishing any files. Omitted approval resets grants.
-    #[cfg(not(target_arch = "wasm32"))]
     let mut approved_state = {
         let mut scratch = s.scratch();
         plugin::store_grants(&mut scratch, &plugin, p.approve.map(Into::into).unwrap_or_default())?;
         scratch.plugin_state
     };
-    #[cfg(not(target_arch = "wasm32"))]
     let replaces = plugin::install::installed(&dir, &manifest.id).map(|(name, version)| format!("{name} {version}").trim().to_string());
-    #[cfg(target_arch = "wasm32")]
-    let replaces: Option<String> = None;
+    let previous_commands = solidcraft_io::vfs::read(&folder.join("plugin.json").to_string_lossy(), plugin::MAX_MANIFEST_BYTES)
+        .ok()
+        .and_then(|bytes| plugin::parse_package_manifest(&bytes, &manifest.id, &folder).ok())
+        .and_then(|previous| previous.runtime.map(|runtime| runtime.commands))
+        .unwrap_or_default();
     let installed = !p.dry_run;
     if installed {
         // The plugins folder is the app's own, but a scoped caller must have been given it.
@@ -213,6 +240,13 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
             std::mem::swap(&mut s.plugin_state.grants, &mut approved_state.grants);
             // Installed: a later session finds the approvals bound to this exact package.
             s.plugin_state.persist_stored().map_err(|e| crate::EngineError::Other(format!("“{}” is installed, but {e}", manifest.name)))?;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            plugin::install::install_locked(&plugin, &dir, p.replace).map_err(failed)?;
+            std::mem::swap(&mut s.plugin_state.grants, &mut approved_state.grants);
+            solidcraft_io::vfs::write(&format!("/plugin-archives/{}.zip", manifest.id), &zip)
+                .map_err(|error| bad("plugin.install", error.to_string()))?;
         }
         // Its entries resolve at once, as an inspected package's do.
         s.plugin_state.packages.insert(manifest.id.clone(), folder.to_string_lossy().into_owned());
@@ -241,6 +275,7 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
         limits: runtime.map(|r| r.limits.clone()),
         host_limits: s.plugin_limits,
         commands: runtime.map(|r| r.commands.iter().cloned().collect()).unwrap_or_default(),
+        command_patterns: runtime.map(|r| r.command_patterns.clone()).unwrap_or_default(),
         entries: runtime.map(|r| r.entries.iter().map(|e| format!("{}.{}", manifest.id, e.name)).collect()).unwrap_or_default(),
         entry_points: runtime.map(|r| r.entries.clone()).unwrap_or_default(),
         opens: runtime
@@ -253,8 +288,10 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
         shaders: keys(craft_plugin::shader::ShaderKind::Background),
         tints: keys(craft_plugin::shader::ShaderKind::Tint),
         panel_shaders: keys(craft_plugin::shader::ShaderKind::Panel),
+        overlay_shaders: keys(craft_plugin::shader::ShaderKind::Overlay),
         themes: manifest.themes.clone(),
         replaces,
+        previous_commands,
         installed,
         folder: folder.to_string_lossy().into_owned(),
         param_warnings: plugin.swatch_warnings(),
@@ -302,6 +339,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 form_validation: Some(FormValidation { revision, changed, errors }),
                 sketch_exits: vec![],
                 view: None,
+                drawing_steps: vec![],
                 param_warnings: vec![],
                 messages: vec![],
                 usage: None,
@@ -437,7 +475,7 @@ fn list(s: &mut Session, _p: &Value) -> Result<Value> {
         // An installed plugin is listed whatever folders the caller may use: the plugins folder
         // is the app's own (an inspected package elsewhere is read through the caller's scope).
         if let Ok(package) = plugin::with_installed(s, path, || plugin::read_package(path)) {
-            let commands = package
+            let mut commands: Vec<String> = package
                 .manifest
                 .runtime
                 .as_ref()
@@ -445,6 +483,7 @@ fn list(s: &mut Session, _p: &Value) -> Result<Value> {
                     r.entries.iter().filter(|e| e.kind == plugin::EntryKind::Command).map(|e| format!("{}.{}", package.manifest.id, e.name)).collect()
                 })
                 .unwrap_or_default();
+            commands.extend(package.manifest.entries.iter().map(|e| format!("{}.{}", package.manifest.id, e.name)));
             plugins.push(ListedPlugin { disabled: s.disabled_plugins.contains(&package.manifest.id), manifest: package.manifest, commands });
         }
     }
@@ -502,6 +541,45 @@ fn grants(s: &mut Session, _p: &Value) -> Result<Value> {
         })
         .collect();
     serde_json::to_value(GrantsResult { grants, param_warnings: vec![] }).map_err(|e| bad("plugin.grants", e.to_string()))
+}
+
+fn approve(s: &mut Session, p: &Value) -> Result<Value> {
+    use crate::schema::plugin::{ApproveParams, ApproveResult};
+    let cmd = "plugin.approve";
+    if !p.is_object()
+        || !p.get("approve").is_some_and(Value::is_object)
+        || p.pointer("/approve/folders").and_then(Value::as_array).is_some_and(|folders| folders.iter().any(|folder| !folder.is_object()))
+    {
+        return Err(bad(cmd, "parameters, approve, and folder approvals must be objects"));
+    }
+    let p: ApproveParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let package = plugin::with_installed(s, &p.path, || plugin::read_package(&p.path))?;
+    let installed = s.plugin_state.plugins_dir().map(|dir| dir.join(&package.manifest.id));
+    if !plugin::is_installed_folder(s, &p.path) || installed.as_ref().and_then(|path| path.canonicalize().ok()) != std::fs::canonicalize(&p.path).ok()
+    {
+        return Err(bad(cmd, "path must name the installed package"));
+    }
+    if p.approval != package.approval {
+        return Err(bad(cmd, "approval does not match this manifest and component; inspect and review again"));
+    }
+    let mut grants: plugin::Grants = p.approve.into();
+    plugin::validate_grants(&package.manifest, &grants)?;
+    grants.package_hash = Some(package.approval.clone());
+    grants.folders.sort_by(|a, b| a.name.cmp(&b.name));
+    s.plugin_state.refresh_stored();
+    if !s.plugin_state.grants.contains_key(&package.manifest.id) && s.plugin_state.grants.len() >= 256 {
+        return Err(bad(cmd, "at most 256 stored plugin grants"));
+    }
+    let previous = s.plugin_state.grants.insert(package.manifest.id.clone(), grants);
+    if let Err(error) = s.plugin_state.persist_stored() {
+        if let Some(previous) = previous {
+            s.plugin_state.grants.insert(package.manifest.id.clone(), previous);
+        } else {
+            s.plugin_state.grants.remove(&package.manifest.id);
+        }
+        return Err(error);
+    }
+    serde_json::to_value(ApproveResult { id: package.manifest.id, approval: package.approval }).map_err(|e| bad(cmd, e.to_string()))
 }
 
 fn revoke(s: &mut Session, p: &Value) -> Result<Value> {
@@ -582,8 +660,26 @@ fn remove(_s: &mut Session, p: &Value) -> Result<Value> {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = p;
-        Err(bad("plugin.remove", "plugin management is desktop only"))
+        if !plugin::valid_id(&p.id) {
+            return Err(bad("plugin.remove", "invalid plugin id"));
+        }
+        let folder = format!("/plugins/{}", p.id);
+        solidcraft_io::vfs::check(&folder).map_err(|error| bad("plugin.remove", error.to_string()))?;
+        if p.remove_user_data {
+            let settings = _s.plugin_state.user_settings_dir().ok_or_else(|| bad("plugin.remove", "no user settings directory"))?;
+            solidcraft_io::vfs::check_new(&settings.join("plugin-user-data").join(format!("{}.json", p.id)).to_string_lossy())
+                .map_err(|error| bad("plugin.remove", error.to_string()))?;
+            plugin::user_storage::remove(&settings, &p.id)?;
+        }
+        for (path, _) in solidcraft_io::vfs::list(&format!("{folder}/")) {
+            solidcraft_io::vfs::remove(&path).map_err(|error| bad("plugin.remove", error.to_string()))?;
+        }
+        solidcraft_io::vfs::write(&format!("/plugin-archives/{}.zip", p.id), &[]).map_err(|error| bad("plugin.remove", error.to_string()))?;
+        _s.plugin_state.grants.remove(&p.id);
+        _s.plugin_state.packages.remove(&p.id);
+        _s.disabled_plugins.remove(&p.id);
+        serde_json::to_value(crate::schema::plugin::RemoveResult { id: p.id, removed: true, param_warnings: vec![] })
+            .map_err(|error| bad("plugin.remove", error.to_string()))
     }
 }
 
@@ -624,4 +720,25 @@ fn precompile(s: &mut Session, p: &Value) -> Result<Value> {
         let _ = (s, p);
         Err(bad("plugin.precompile", "plugin precompilation requires the plugins feature and a native x86-64 or AArch64 build"))
     }
+}
+
+fn point_at(s: &mut Session, p: &Value) -> Result<Value> {
+    let p: crate::schema::plugin::PointAtParams = serde_json::from_value(p.clone()).map_err(|e| bad("ui.point_at", e.to_string()))?;
+    plugin::point_at_command(s, &p.plugin, &p.panel, p.target.as_deref()).map_err(|e| bad("ui.point_at", e.to_string()))?;
+    Ok(serde_json::json!({"marked": p.target.is_some()}))
+}
+
+fn undo_own(s: &mut Session, p: &Value) -> Result<Value> {
+    let _: PreviewParams = serde_json::from_value(p.clone()).map_err(|e| bad("plugin.undo_own", e.to_string()))?;
+    if s.plugin_state.undo_caller.is_none() || s.plugin_state.undo_requested {
+        return Err(bad("plugin.undo_own", "Only a plugin entry with undo-own@0.1 may request one undo."));
+    }
+    s.plugin_state.undo_requested = true;
+    Ok(serde_json::json!({"requested": true}))
+}
+
+fn own_grants(s: &mut Session, p: &Value) -> Result<Value> {
+    let _: OwnGrantsParams = serde_json::from_value(p.clone()).map_err(|e| bad("plugin.own_grants", e.to_string()))?;
+    serde_json::to_value(OwnGrantsResult { grants: s.plugin_state.ui_caller.as_ref().and(s.plugin_state.user.own_grants.clone()) })
+        .map_err(|e| bad("plugin.own_grants", e.to_string()))
 }

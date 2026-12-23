@@ -1,322 +1,36 @@
 //! The studio the modeling viewport lights finished faces with: dark walls, a lighter floor, a
-//! softbox over the part and two upright strip lights ([`studio`]), drawn once on the CPU and
+//! softbox over the part and two upright strip lights (`tables::studio`), drawn on the CPU and
 //! prefiltered for image-based lighting (split-sum): a specular map whose mip `k` is the studio
 //! seen through a GGX lobe of perceptual roughness `k / (SPECULAR_LEVELS - 1)`, and a small diffuse
 //! irradiance map (cosine-weighted), plus the GGX environment-BRDF table (`dfg`) the shader weights
 //! them with. A face looking up gets about unit light, upright faces a quarter to a half of it, and
 //! a metal reflects bright panels against dark walls, so a part reads by its shading (#19994).
 //!
+//! The tables depend on nothing but constants, so the build computes them, once: `build.rs` runs
+//! the maths in `environment/tables.rs`, and the program carries the finished texels.
+//!
 //! Both maps are equirectangular in the shader's frame, the view's (x right, y up, z toward the
 //! eye): a direction `(x, y, z)` sits at `u = 0.5 + atan2(x, -z) / 2π`, `v = acos(y) / π`.
 
-use std::f32::consts::PI;
+// Outside tests the crate takes only the sizes from it: the build script runs the maths.
+#[cfg_attr(not(test), allow(dead_code))]
+mod tables;
 
-/// The studio's map width, sampled 2 × 2 per texel: twice the specular map's, as `prefilter` reads.
-const STUDIO_WIDTH: usize = 2 * SPECULAR_WIDTH;
+use tables::{DFG_SIZE, IRRADIANCE_WIDTH, SPECULAR_LEVELS, SPECULAR_WIDTH, specular_width};
 
-/// The environment-BRDF table: `DFG_SIZE` × `DFG_SIZE` over (n·v, perceptual roughness), at
-/// texel centres as the Khronos glTF-IBL-Sampler writes its `LUT`; the size is Filament's (`FILAMENT_DFG_LUT_SIZE`).
-const DFG_SIZE: usize = 128;
-/// Hammersley samples per table texel: the fewest (of 512, 1024, 2048) within 0.01 of Khronos's table.
-const DFG_SAMPLES: u32 = 1024;
+/// The texels `build.rs` wrote, RGBA half floats in rows from the top: the specular mips one
+/// after another, the irradiance map, and the environment-BRDF table.
+const SPECULAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/studio_specular.bin"));
+const IRRADIANCE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/studio_irradiance.bin"));
+const DFG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/studio_dfg.bin"));
+/// The bytes of one texel in them.
+const TEXEL: usize = 8;
 
-/// Mips of the specular map: 256 × 128 (a mirror) down to 8 × 4 (roughness 1).
-pub const SPECULAR_LEVELS: u32 = 6;
-const SPECULAR_WIDTH: usize = 256;
-const IRRADIANCE_WIDTH: usize = 32;
-/// GGX samples per texel of each rough level.
-const SAMPLES: u32 = 128;
-
-/// An equirectangular image in linear RGB, `width` × `width / 2`.
-#[derive(Clone)]
-pub(crate) struct Equirect {
-    pub width: usize,
-    pub rgb: Vec<[f32; 3]>,
-}
-
-impl Equirect {
-    fn height(&self) -> usize {
-        self.width / 2
-    }
-
-    fn at(&self, x: usize, y: usize) -> [f32; 3] {
-        self.rgb.get(y.min(self.height() - 1) * self.width + x % self.width).copied().unwrap_or([0.0; 3])
-    }
-
-    /// Half the size, each texel the mean of four.
-    fn halved(&self) -> Equirect {
-        let width = (self.width / 2).max(2);
-        let mut rgb = Vec::with_capacity(width * width / 2);
-        for y in 0..width / 2 {
-            for x in 0..width {
-                let q = [self.at(2 * x, 2 * y), self.at(2 * x + 1, 2 * y), self.at(2 * x, 2 * y + 1), self.at(2 * x + 1, 2 * y + 1)];
-                rgb.push(std::array::from_fn(|c| q.iter().map(|t| t[c]).sum::<f32>() / 4.0));
-            }
-        }
-        Equirect { width, rgb }
-    }
-
-    /// Bilinear radiance along the unit direction `d`.
-    fn sample(&self, d: [f32; 3]) -> [f32; 3] {
-        let (u, v) = uv(d);
-        let (w, h) = (self.width as f32, self.height() as f32);
-        let (fx, fy) = (u * w - 0.5, (v * h - 0.5).clamp(0.0, h - 1.0));
-        let (x0, y0) = (fx.floor(), fy.floor());
-        let (tx, ty) = (fx - x0, fy - y0);
-        let x0 = (x0 as i64).rem_euclid(self.width as i64) as usize;
-        let y0 = y0 as usize;
-        let (a, b, c, e) = (self.at(x0, y0), self.at(x0 + 1, y0), self.at(x0, y0 + 1), self.at(x0 + 1, y0 + 1));
-        std::array::from_fn(|i| (a[i] * (1.0 - tx) + b[i] * tx) * (1.0 - ty) + (c[i] * (1.0 - tx) + e[i] * tx) * ty)
-    }
-}
-
-/// Where the unit direction `d` lands on an equirectangular map, in 0..1 (see the module).
-fn uv(d: [f32; 3]) -> (f32, f32) {
-    (0.5 + d[0].atan2(-d[2]) / (2.0 * PI), d[1].clamp(-1.0, 1.0).acos() / PI)
-}
-
-/// The direction at the centre of texel (`x`, `y`) of a `width` × `width / 2` map.
-fn direction(x: usize, y: usize, width: usize) -> [f32; 3] {
-    let phi = ((x as f32 + 0.5) / width as f32 - 0.5) * 2.0 * PI;
-    let theta = (y as f32 + 0.5) / (width / 2) as f32 * PI;
-    [theta.sin() * phi.sin(), theta.cos(), -theta.sin() * phi.cos()]
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn normalized(a: [f32; 3]) -> [f32; 3] {
-    let l = dot(a, a).sqrt().max(1e-12);
-    a.map(|c| c / l)
-}
-
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
-/// The `i`-th of `n` points of the Hammersley set in the unit square.
-fn hammersley(i: u32, n: u32) -> (f32, f32) {
-    (i as f32 / n as f32, i.reverse_bits() as f32 * (1.0 / 4_294_967_296.0))
-}
-
-/// The environment `source` seen through a GGX lobe of roughness `rough` about each texel's
-/// direction (the split-sum's prefiltered radiance, with n = v = r), at `width`.
-fn prefiltered(source: &Equirect, rough: f32, width: usize) -> Equirect {
-    let a = (rough * rough).max(1e-4);
-    let mut rgb = Vec::with_capacity(width * width / 2);
-    for y in 0..width / 2 {
-        for x in 0..width {
-            let n = direction(x, y, width);
-            let helper = if n[1].abs() < 0.999 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
-            let t = normalized(cross(helper, n));
-            let b = cross(n, t);
-            let (mut sum, mut weight) = ([0.0f32; 3], 0.0f32);
-            for i in 0..SAMPLES {
-                let (e1, e2) = hammersley(i, SAMPLES);
-                let phi = 2.0 * PI * e1;
-                let cos = ((1.0 - e2) / (1.0 + (a * a - 1.0) * e2)).sqrt();
-                let sin = (1.0 - cos * cos).max(0.0).sqrt();
-                let h: [f32; 3] = std::array::from_fn(|c| t[c] * sin * phi.cos() + b[c] * sin * phi.sin() + n[c] * cos);
-                let nh = dot(n, h);
-                let l: [f32; 3] = std::array::from_fn(|c| 2.0 * nh * h[c] - n[c]);
-                let nl = dot(n, l);
-                if nl > 0.0 {
-                    let s = source.sample(l);
-                    for c in 0..3 {
-                        sum[c] += s[c] * nl;
-                    }
-                    weight += nl;
-                }
-            }
-            rgb.push(sum.map(|s| s / weight.max(1e-6)));
-        }
-    }
-    Equirect { width, rgb }
-}
-
-/// `source` read (bilinear) at each texel's direction of a `width` map: a mirror's view.
-fn resampled(source: &Equirect, width: usize) -> Equirect {
-    let rgb = (0..width / 2).flat_map(|y| (0..width).map(move |x| (x, y))).map(|(x, y)| source.sample(direction(x, y, width))).collect();
-    Equirect { width, rgb }
-}
-
-/// Cosine-weighted irradiance over π (so a Lambertian face's radiance is albedo × this) at
-/// each texel's direction, from `source` (summed over its texels with their solid angles).
-fn irradiance(source: &Equirect, width: usize) -> Equirect {
-    let sw = source.width;
-    let texels: Vec<([f32; 3], f32)> = (0..sw / 2)
-        .flat_map(|y| (0..sw).map(move |x| (x, y)))
-        .map(|(x, y)| {
-            let theta = (y as f32 + 0.5) / (sw / 2) as f32 * PI;
-            (direction(x, y, sw), (2.0 * PI / sw as f32) * (PI / (sw / 2) as f32) * theta.sin())
-        })
-        .collect();
-    let mut rgb = Vec::with_capacity(width * width / 2);
-    for y in 0..width / 2 {
-        for x in 0..width {
-            let n = direction(x, y, width);
-            let mut sum = [0.0f32; 3];
-            for (k, (d, omega)) in texels.iter().enumerate() {
-                let c = dot(n, *d);
-                if c > 0.0 {
-                    let l = source.at(k % sw, k / sw);
-                    for i in 0..3 {
-                        sum[i] += l[i] * c * omega;
-                    }
-                }
-            }
-            rgb.push(sum.map(|s| s / PI));
-        }
-    }
-    Equirect { width, rgb }
-}
-
-/// The studio's dark walls (above the horizon) and its grey floor, lit by the panels.
-const STUDIO_WALL: f32 = 0.05;
-const STUDIO_FLOOR: f32 = 0.3;
-/// The softbox over the part, on the ceiling plane y = 1 (x right, z toward the eye): x from -0.8
-/// to 0.8, z from -0.6 to 0.9, so it leans toward the eye; and its radiance.
-const SOFTBOX: ([f32; 2], [f32; 2], f32) = ([-0.8, 0.8], [-0.6, 0.9], 1.58);
-/// Upright panels: azimuth centre and half width (degrees from the eye's direction, + to the
-/// right), elevation range (degrees) and radiance. A key strip in front on the left, and a wide
-/// backdrop behind the part, which flat faces seen from above reflect, and the floor the key
-/// strip lights, which gives upright curves a light band.
-const PANELS: [(f32, f32, [f32; 2], f32); 3] = [(-71.0, 9.0, [-5.0, 55.0], 2.1), (180.0, 70.0, [8.0, 60.0], 0.5), (-55.0, 30.0, [-60.0, -12.0], 0.3)];
-/// Panel edges fade over this much (in the panel's own measure) so the mirror map has no stair steps.
-const SOFT: f32 = 0.03;
-
-/// 1 inside `lo..hi`, 0 outside, fading over `soft` at each end.
-fn inside(t: f32, [lo, hi]: [f32; 2], soft: f32) -> f32 {
-    let ramp = |e: f32| (e / soft + 0.5).clamp(0.0, 1.0);
-    ramp(t - lo) * ramp(hi - t)
-}
-
-/// The radiance the studio shows along the unit direction `d` (the view's frame, see the module).
-fn studio_radiance(d: [f32; 3]) -> f32 {
-    let mut l = if d[1] < 0.0 { STUDIO_FLOOR } else { STUDIO_WALL };
-    if d[1] > 1e-3 {
-        let (x, z) = (d[0] / d[1], d[2] / d[1]);
-        l += SOFTBOX.2 * inside(x, SOFTBOX.0, SOFT * 4.0) * inside(z, SOFTBOX.1, SOFT * 4.0);
-    }
-    let azimuth = d[0].atan2(d[2]).to_degrees();
-    let elevation = d[1].clamp(-1.0, 1.0).asin().to_degrees();
-    for (centre, half, el, glow) in PANELS {
-        let off = (azimuth - centre + 540.0).rem_euclid(360.0) - 180.0;
-        l += glow * inside(off, [-half, half], SOFT * 60.0) * inside(elevation, el, SOFT * 60.0);
-    }
-    l
-}
-
-/// The studio as an equirectangular map in the view's frame, each texel the mean of 2 × 2 samples.
-fn studio() -> Equirect {
-    let fine = 2 * STUDIO_WIDTH;
-    let mut rgb = Vec::with_capacity(STUDIO_WIDTH * STUDIO_WIDTH / 2);
-    for y in 0..STUDIO_WIDTH / 2 {
-        for x in 0..STUDIO_WIDTH {
-            let l = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|(i, j)| studio_radiance(direction(2 * x + i, 2 * y + j, fine))).sum::<f32>() / 4.0;
-            rgb.push([l; 3]);
-        }
-    }
-    Equirect { width: STUDIO_WIDTH, rgb }
-}
-
-/// The specular mips (`SPECULAR_LEVELS`, mip 0 at `SPECULAR_WIDTH`) and the irradiance map of
-/// `studio`.
-pub(crate) fn prefilter(studio: Equirect) -> (Vec<Equirect>, Equirect) {
-    let mut pyramid = vec![studio];
-    while pyramid.last().is_some_and(|e| e.width > IRRADIANCE_WIDTH) {
-        if let Some(next) = pyramid.last().map(Equirect::halved) {
-            pyramid.push(next);
-        }
-    }
-    // The source a level reads: twice its width where there is one, so a lobe narrower than
-    // a texel of the level still averages several.
-    let source = |width: usize| {
-        pyramid
-            .iter()
-            .rev()
-            .find(|e| e.width >= 2 * width)
-            .or(pyramid.first())
-            .cloned()
-            .unwrap_or_else(|| Equirect { width: 4, rgb: vec![[0.0; 3]; 8] })
-    };
-    let mut levels = Vec::new();
-    for k in 0..SPECULAR_LEVELS {
-        let width = (SPECULAR_WIDTH >> k).max(4);
-        let level =
-            if k == 0 { resampled(&source(width), width) } else { prefiltered(&source(width), k as f32 / (SPECULAR_LEVELS - 1) as f32, width) };
-        levels.push(level);
-    }
-    let diffuse = irradiance(&source(IRRADIANCE_WIDTH / 2), IRRADIANCE_WIDTH);
-    (levels, diffuse)
-}
-
-/// The split-sum environment BRDF at (`nv`, perceptual `roughness`): the scale A and bias B on
-/// F0 (Khronos glTF-IBL-Sampler `LUT`, GGX with height-correlated Smith visibility), `samples`
-/// Hammersley GGX half vectors.
-fn dfg_at(nv: f32, roughness: f32, samples: u32) -> [f32; 2] {
-    let v = [(1.0 - nv * nv).max(0.0).sqrt(), 0.0, nv];
-    let alpha = roughness * roughness;
-    let a2 = alpha * alpha;
-    let (mut a, mut b) = (0.0f32, 0.0f32);
-    for i in 0..samples {
-        let (e1, e2) = hammersley(i, samples);
-        let phi = 2.0 * PI * e1;
-        let cos = ((1.0 - e2) / (1.0 + (a2 - 1.0) * e2)).sqrt();
-        let sin = (1.0 - cos * cos).max(0.0).sqrt();
-        let h = [sin * phi.cos(), sin * phi.sin(), cos];
-        let vh = dot(v, h);
-        let nl = (2.0 * vh * h[2] - v[2]).clamp(0.0, 1.0);
-        if nl > 0.0 {
-            let visibility = 0.5 / (nl * (nv * nv * (1.0 - a2) + a2).sqrt() + nv * (nl * nl * (1.0 - a2) + a2).sqrt());
-            let v_pdf = visibility * vh.clamp(0.0, 1.0) * nl / cos.max(1e-6);
-            let fc = (1.0 - vh.clamp(0.0, 1.0)).powi(5);
-            a += (1.0 - fc) * v_pdf;
-            b += fc * v_pdf;
-        }
-    }
-    [4.0 * a / samples as f32, 4.0 * b / samples as f32]
-}
-
-/// The environment-BRDF table: row `y` at roughness `(y + ½) / DFG_SIZE`, column `x` at n·v
-/// `(x + ½) / DFG_SIZE`, (A, B, 0) per texel.
-fn dfg() -> Vec<[f32; 3]> {
-    let at = |i: usize| (i as f32 + 0.5) / DFG_SIZE as f32;
-    (0..DFG_SIZE).flat_map(|y| (0..DFG_SIZE).map(move |x| (x, y))).map(|(x, y)| dfg_at(at(x), at(y), DFG_SAMPLES)).map(|[a, b]| [a, b, 0.0]).collect()
-}
-
-/// The IEEE half-float bits nearest `f` (non-negative radiance; past the largest half, the
-/// largest; below the normal range, zero).
-fn half(f: f32) -> u16 {
-    let f = f.clamp(0.0, 65504.0);
-    let bits = f.to_bits();
-    let exp = ((bits >> 23) & 0xff) as i32 - 127 + 15;
-    if exp <= 0 {
-        return 0;
-    }
-    let mantissa = (bits >> 13) & 0x3ff;
-    let round = (bits >> 12) & 1;
-    ((exp as u32) << 10 | mantissa).saturating_add(round).min(0x7bff) as u16
-}
-
-/// The texels as RGBA half floats (alpha 1).
-fn half_bytes(rgb: &[[f32; 3]]) -> Vec<u8> {
-    rgb.iter().flat_map(|p| [p[0], p[1], p[2], 1.0]).flat_map(|c| half(c).to_le_bytes()).collect()
-}
-
-/// What the studio's textures hold: the specular mips, the irradiance map and the BRDF table.
-pub(crate) struct Tables {
-    levels: Vec<Equirect>,
-    diffuse: Equirect,
-    dfg: Vec<[f32; 3]>,
-}
-
-/// Draw and prefilter the studio and build the environment-BRDF table: about 0.23 s of CPU (M-series,
-/// release), so the renderer builds them beside its pipelines ([`Environment::set`]).
-pub(crate) fn tables() -> Tables {
-    let (levels, diffuse) = prefilter(studio());
-    Tables { levels, diffuse, dfg: dfg() }
+/// The texels of the specular map's mip `k`.
+fn specular_mip(k: u32) -> &'static [u8] {
+    let bytes = |k: u32| specular_width(k) * specular_width(k) / 2 * TEXEL;
+    let start: usize = (0..k).map(bytes).sum();
+    SPECULAR.get(start..start + bytes(k)).unwrap_or_default()
 }
 
 /// The prefiltered studio and the environment-BRDF table on the GPU, with the sampler that
@@ -332,7 +46,6 @@ pub(crate) struct Environment {
     pub dfg: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
     uploaded: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ready: std::sync::Arc<std::sync::Mutex<Option<Tables>>>,
 }
 
 impl Environment {
@@ -370,37 +83,28 @@ impl Environment {
             dfg_t,
             sampler,
             uploaded: Default::default(),
-            ready: Default::default(),
         }
     }
 
-    /// Hand over the tables built ahead ([`tables`]), for [`Environment::upload`] to write.
-    pub fn set(&self, tables: Tables) {
-        if let Ok(mut ready) = self.ready.lock() {
-            *ready = Some(tables);
-        }
-    }
-
-    /// Write the tables, once (later calls return at once): those [`Environment::set`] handed
-    /// over, else built now.
+    /// Write the tables, once (later calls return at once).
     pub fn upload(&self, queue: &wgpu::Queue) {
         if self.uploaded.swap(true, std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        let Tables { levels, diffuse, dfg } = self.ready.lock().ok().and_then(|mut r| r.take()).unwrap_or_else(tables);
-        let write = |t: &wgpu::Texture, mip: u32, width: usize, height: usize, rgb: &[[f32; 3]]| {
+        let write = |t: &wgpu::Texture, mip: u32, width: usize, height: usize, texels: &[u8]| {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo { texture: t, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                &half_bytes(rgb),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8 * width as u32), rows_per_image: Some(height as u32) },
+                texels,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some((TEXEL * width) as u32), rows_per_image: Some(height as u32) },
                 wgpu::Extent3d { width: width as u32, height: height as u32, depth_or_array_layers: 1 },
             );
         };
-        for (k, level) in levels.iter().enumerate() {
-            write(&self.specular_t, k as u32, level.width, level.height(), &level.rgb);
+        for k in 0..SPECULAR_LEVELS {
+            let width = specular_width(k);
+            write(&self.specular_t, k, width, width / 2, specular_mip(k));
         }
-        write(&self.diffuse_t, 0, diffuse.width, diffuse.height(), &diffuse.rgb);
-        write(&self.dfg_t, 0, DFG_SIZE, DFG_SIZE, &dfg);
+        write(&self.diffuse_t, 0, IRRADIANCE_WIDTH, IRRADIANCE_WIDTH / 2, IRRADIANCE);
+        write(&self.dfg_t, 0, DFG_SIZE, DFG_SIZE, DFG);
     }
 
     /// The group-0 layout entries for the studio (bindings 3 to 6).
@@ -441,7 +145,20 @@ impl Environment {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::f32::consts::PI;
+
+    use super::tables::*;
+    use super::{DFG, IRRADIANCE, SPECULAR, TEXEL, specular_mip};
+
+    /// The environment BRDF at one n·v and roughness.
+    fn brdf(nv: f32, roughness: f32, samples: u32) -> [f32; 2] {
+        dfg_at(nv, &brdf_row(roughness, samples))
+    }
+
+    /// The half floats in `bytes`.
+    fn halves(bytes: &[u8]) -> Vec<u16> {
+        bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect()
+    }
 
     #[test]
     fn uv_and_direction_agree() {
@@ -521,12 +238,12 @@ mod tests {
     fn the_brdf_table_matches_known_values() {
         // Mirror: Schlick's Fresnel exactly, A + B = 1.
         for nv in [0.1f32, 0.25, 0.5, 1.0] {
-            let [a, b] = dfg_at(nv, 0.0, 64);
+            let [a, b] = brdf(nv, 0.0, 64);
             assert!((a + b - 1.0).abs() < 1e-3 && (b - (1.0 - nv).powi(5)).abs() < 1e-3, "{nv}: {a} {b}");
         }
         // Roughness 1: A + B = 1 - n·v ln((1 + n·v) / n·v), height-correlated Smith's closed form.
         for nv in [0.25f32, 0.5, 1.0] {
-            let [a, b] = dfg_at(nv, 1.0, DFG_SAMPLES);
+            let [a, b] = brdf(nv, 1.0, DFG_SAMPLES);
             let want = 1.0 - nv * ((1.0 + nv) / nv).ln();
             assert!((a + b - want).abs() < 0.01, "{nv}: {} want {want}", a + b);
         }
@@ -538,7 +255,7 @@ mod tests {
             (1.0, 1.0, [0.306, 0.0]),
             (0.0625, 0.75, [0.827, 0.063]),
         ] {
-            let got = dfg_at(nv, r, DFG_SAMPLES);
+            let got = brdf(nv, r, DFG_SAMPLES);
             assert!((got[0] - want[0]).abs() < 0.01 && (got[1] - want[1]).abs() < 0.01, "({nv}, {r}): {got:?} want {want:?}");
         }
         assert!(dfg().iter().all(|p| p.iter().all(|c| c.is_finite() && *c >= 0.0) && p[0] + p[1] <= 1.001));
@@ -549,5 +266,37 @@ mod tests {
         let (levels, diffuse) = prefilter(studio());
         assert_eq!(levels.first().map(|l| l.width), Some(SPECULAR_WIDTH));
         assert!(levels.iter().chain([&diffuse]).all(|l| l.rgb.iter().flatten().all(|c| c.is_finite() && *c >= 0.0)));
+    }
+
+    #[test]
+    fn the_included_tables_are_the_computed_ones() {
+        let specular: usize = (0..SPECULAR_LEVELS).map(|k| specular_width(k) * specular_width(k) / 2 * TEXEL).sum();
+        assert_eq!(SPECULAR.len(), specular);
+        assert_eq!(IRRADIANCE.len(), IRRADIANCE_WIDTH * IRRADIANCE_WIDTH / 2 * TEXEL);
+        assert_eq!(DFG.len(), DFG_SIZE * DFG_SIZE * TEXEL);
+
+        // A few texels of each, spread over it. The build may use another maths library than this
+        // test (a cross build), so a value may round to the half float beside.
+        let same = |what: &str, included: &[u8], computed: &[[f32; 3]]| {
+            assert_eq!(included.len(), computed.len() * TEXEL, "{what}");
+            for i in (0..9).map(|n| n * (computed.len() - 1) / 8) {
+                let (got, want) = (halves(&included[i * TEXEL..(i + 1) * TEXEL]), halves(&half_bytes(&computed[i..=i])));
+                assert!(got.iter().zip(&want).all(|(g, w)| g.abs_diff(*w) <= 1), "{what}, texel {i}: {got:x?} want {want:x?}");
+            }
+        };
+        let (levels, diffuse) = prefilter(studio());
+        for (k, level) in (0..SPECULAR_LEVELS).zip(&levels) {
+            same(&format!("specular mip {k}"), specular_mip(k), &level.rgb);
+        }
+        same("irradiance", IRRADIANCE, &diffuse.rgb);
+        same("brdf", DFG, &dfg());
+    }
+
+    #[test]
+    fn the_included_tables_hold_only_finite_values() {
+        // A half float whose exponent bits are all set is infinite or not a number.
+        for (what, bytes) in [("specular", SPECULAR), ("irradiance", IRRADIANCE), ("brdf", DFG)] {
+            assert!(!bytes.is_empty() && halves(bytes).iter().all(|h| h & 0x7c00 != 0x7c00), "{what}");
+        }
     }
 }

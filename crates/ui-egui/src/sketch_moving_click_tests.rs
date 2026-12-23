@@ -151,12 +151,13 @@ fn a_line_drag_draws_one_line_with_the_preference() {
     assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(1), "the chain is still open");
 }
 
-/// Off, as by default, a drag in the Line tool is a click that moved on the way (#2448): the
+/// Off, as by default outside SolidCat, a drag in the Line tool is a click that moved on the way (#2448): the
 /// chain's first point goes where it is let go, and nothing is drawn yet.
 #[test]
 fn without_the_preference_a_line_drag_is_a_click_where_it_is_let_go() {
     let mut h = harness("sketch.line");
-    assert!(!h.app.preferences.line_drag_draws_one, "off by default");
+    assert_eq!(h.app.preferences.line_drag_draws_one, crate::edition::SOLIDCAT, "off by default, on in SolidCat");
+    h.call("ui.prefs", json!({"line_drag_draws_one": false}));
     drag(&mut h, [-20.0, 0.0], [20.0, 10.0]);
     assert!(lines(&h).is_empty());
     let tool = h.app.tool.as_ref().unwrap();
@@ -170,6 +171,7 @@ fn without_the_preference_a_line_drag_is_a_click_where_it_is_let_go() {
 fn the_line_drag_preference_saves_and_follows_the_sketch_page() {
     use crate::prefs::control;
     let mut h = Harness::new();
+    h.call("ui.prefs", json!({"line_drag_draws_one": false}));
     h.call("ui.prefs", json!({"open": "Sketch"}));
     h.frames(4);
     crate::prefs::reveal_preference(&mut h, "prefs:line_drag_draws_one");
@@ -181,7 +183,7 @@ fn the_line_drag_preference_saves_and_follows_the_sketch_page() {
     other.load_prefs(&h.app.prefs());
     assert!(other.preferences.line_drag_draws_one, "saved");
     control(&mut h.app, &json!({"button": "defaults"})).unwrap();
-    assert!(!h.app.preferences.line_drag_draws_one);
+    assert_eq!(h.app.preferences.line_drag_draws_one, crate::edition::SOLIDCAT);
     control(&mut h.app, &json!({"button": "cancel"})).unwrap();
     assert!(h.app.preferences.line_drag_draws_one);
 }

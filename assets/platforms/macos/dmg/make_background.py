@@ -29,6 +29,7 @@ W, H = LAYOUT["window"]
 ICON = LAYOUT["icon_size"]
 AX, CY = LAYOUT["app"]
 BX, _ = LAYOUT["applications"]
+TITLE = "SolidCraft"
 SS = 6  # drawing scale: 3x the 2x output, reduced afterwards
 
 PAPER_TOP, PAPER_BOTTOM = (28, 84, 158), (18, 58, 118)
@@ -114,7 +115,7 @@ def draw_sheet():
         d.line([(px(t), px(H - 15)), (px(t), px(H - 10))], fill=(*LINE, 255), width=px(0.8))
 
     # Title, top left. The left icon's centre line sits to its right and starts below it.
-    text(d, (30, 24), "SolidCraft", sans(20, 600), (*LINE, 255))
+    text(d, (30, 24), TITLE, sans(20, 600), (*LINE, 255))
     text(d, (31, 49), "PARAMETRIC 3D CAD", mono(7), (*PALE, 255), tracking=0.9)
 
     # A circle round each icon, with centre lines that stop short of circles, plates and text.
@@ -155,8 +156,16 @@ def draw_sheet():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--preview", help="also write the 1x and 2x PNGs to this directory")
-    ap.add_argument("--out", default=str(HERE / "background.tiff"))
+    ap.add_argument("--solidcat", action="store_true", help="draw SolidCat's sheet, background-solidcat.tiff")
+    ap.add_argument("--out")
     args = ap.parse_args()
+    if args.solidcat:
+        # The same sheet under SolidCat's name, in its oranges.
+        global TITLE, PAPER_TOP, PAPER_BOTTOM, LINE, PALE, PLATE
+        TITLE = "SolidCat"
+        PAPER_TOP, PAPER_BOTTOM = (164, 82, 24), (116, 56, 16)
+        LINE, PALE, PLATE = (255, 242, 228), (252, 218, 188), (192, 134, 92)
+    args.out = args.out or str(HERE / ("background-solidcat.tiff" if args.solidcat else "background.tiff"))
 
     big = draw_sheet()
     with tempfile.TemporaryDirectory() as tmp:

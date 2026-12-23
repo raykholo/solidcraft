@@ -4,7 +4,14 @@ use super::*;
 pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     ui_kit::settings_page(ui, |ui| {
         ui_kit::settings_heading(ui, tr!(app, "prefs.privacy"), tr!(app, "prefs.privacy_note"));
-        ui_kit::settings_section(ui, "usage_statistics", tr!(app, "prefs.privacy.usage"), |ui| usage(app, ui));
+        ui_kit::settings_section(ui, "usage_statistics", tr!(app, "prefs.privacy.usage"), |ui| {
+            // SolidCat never collects any, whatever this build was compiled with.
+            if crate::edition::SOLIDCAT {
+                ui_kit::settings_inline_note(ui, tr!(app, "prefs.privacy.not_included"));
+            } else {
+                usage(app, ui);
+            }
+        });
     });
 }
 

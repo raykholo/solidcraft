@@ -43,8 +43,20 @@ pub mod browser_search;
 #[cfg(test)]
 mod browser_search_tests;
 mod brush_3d;
+pub(crate) mod builtin_plugins;
 pub mod canvas;
 mod card_resize;
+pub mod cat_coat;
+#[cfg(feature = "cat")]
+pub mod cat_helper;
+#[cfg(feature = "cat")]
+pub mod cat_overlay;
+#[cfg(feature = "cat")]
+pub mod cat_signals;
+#[cfg(feature = "cat")]
+pub mod cat_tree;
+#[cfg(feature = "solidcat")]
+mod cat_working;
 pub mod cli_link;
 #[cfg(test)]
 mod colour_tokens_tests;
@@ -137,6 +149,7 @@ pub mod drag_snap;
 pub mod easyprint_ui;
 pub mod edit_clipboard;
 pub mod edit_in_place;
+pub mod edition;
 pub mod end_plate_canvas;
 mod end_plate_geom;
 mod environment;
@@ -179,6 +192,8 @@ mod i18n_painted_tests;
 mod i18n_ui_tests;
 pub mod icon_svg;
 pub mod icons;
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+pub(crate) mod idle_turn;
 pub mod import_options;
 pub mod inference;
 pub mod input_sources;
@@ -382,13 +397,16 @@ mod plugin_events;
 mod plugin_images;
 pub mod plugin_install;
 pub(crate) mod plugin_menu;
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+pub(crate) mod plugin_overlay;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_panels;
+mod plugin_point_at;
 pub(crate) mod plugin_run_failures;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_screen_shader;
 pub(crate) mod plugin_screens;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
 pub(crate) mod plugin_shaders;
 mod plugin_slots;
 pub(crate) mod plugin_themes;
@@ -525,6 +543,7 @@ pub use solidcraft_ui_kit::theme_accent;
 pub use solidcraft_ui_kit::theme_files;
 #[cfg(test)]
 mod theme_files_tests;
+mod theme_pointer;
 use solidcraft_ui_kit::theme_options;
 #[cfg(test)]
 mod test_pictures;
@@ -1016,6 +1035,17 @@ pub struct SolveApp {
     notice_frame: notice_host::NoticeFrame,
     ui_runtime: ui_intent::Runtime<SolveApp>,
     module_presentation: module_host::DesktopState,
+    /// The built-in view navigators (cat tree, cube): the default, the person's choice and
+    /// where the cat's anchors are on screen.
+    #[cfg(feature = "cat")]
+    pub cat_tree: cat_tree::Tree,
+    /// When the last save and the last refusal happened, and the view's spin: what the host tells
+    /// the overlay cat besides the anchors ([`cat_signals`]).
+    #[cfg(feature = "cat")]
+    pub cat_signals: cat_signals::CatSignals,
+    /// The built-in cat overlay's switch state (`cat_overlay`).
+    #[cfg(feature = "cat")]
+    pub cat_overlay: crate::cat_overlay::State,
     /// Common panel foundation, internal opt-in; stays on the app across document tabs.
     pub(crate) panel_runtime: Option<panel_runtime::AppPanelRuntime>,
     /// Current immutable geometry while production content borrows the app.
@@ -1356,8 +1386,10 @@ pub struct SolveApp {
     /// Running live plugin screens (`screen@0.1`) and where their faces are.
     pub(crate) plugin_screens: plugin_screens::State,
     /// The view background a plugin draws (`shaders@0.1`), when one is chosen.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
     pub(crate) plugin_shaders: plugin_shaders::State,
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+    unsaved_clock: std::cell::RefCell<plugin_shaders::UnsavedClock>,
     /// The ribbon and panel tint a plugin gives (`shaders@0.2`), when one is chosen.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plugin_tint: plugin_tint::State,
@@ -1648,7 +1680,16 @@ impl SolveApp {
         #[cfg(not(target_arch = "wasm32"))]
         solidcraft_engine::slicer_files::clean_old();
         let tree = browser::TreeState::for_session(session.uid);
+        // Tests of the app register it themselves, for their own thread only.
+        #[cfg(all(feature = "cat", not(test)))]
+        crate::cat_overlay::register();
         let mut app = SolveApp {
+            #[cfg(feature = "cat")]
+            cat_tree: Default::default(),
+            #[cfg(feature = "cat")]
+            cat_signals: Default::default(),
+            #[cfg(feature = "cat")]
+            cat_overlay: Default::default(),
             panel_runtime: None,
             notice_frame: Default::default(),
             ui_runtime: modules::runtime(),
@@ -1820,8 +1861,10 @@ impl SolveApp {
             insert_design_keeps_components: false,
             plugin_menu: Default::default(),
             plugin_screens: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
             plugin_shaders: Default::default(),
+            #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+            unsaved_clock: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plugin_tint: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2060,7 +2103,7 @@ impl SolveApp {
         if safe_graphics::blur(self) {
             self.blur.install(rs, built.blur);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
         self.plugin_shaders.install(rs);
         #[cfg(not(target_arch = "wasm32"))]
         self.plugin_tint.install(rs);
@@ -2217,6 +2260,10 @@ impl SolveApp {
                 obj.insert(key, value);
             }
         }
+        #[cfg(feature = "cat")]
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("cat_navigator".into(), self.cat_tree.stored());
+        }
         // A setting the organization's policy sets is saved with the person's own value.
         policy::keep_own(self, &mut v);
         v.to_string()
@@ -2332,6 +2379,11 @@ impl SolveApp {
         if v.pointer("/preferences/navigator_style").and_then(Value::as_str) == Some("cube") {
             let note = tr!(self, "ui.navigator.cube_removed").to_string();
             self.set_status(note, false);
+        }
+        #[cfg(feature = "cat")]
+        {
+            let (style, shape) = (self.preferences.navigator_style, self.view_gizmo.shape.as_ref().map(|s| s.id));
+            self.cat_tree.loaded(&v, style, shape);
         }
         // Before a design given at start opens: its paths follow the network preferences.
         prefs::sync_surface_analysis(self);
@@ -2455,6 +2507,11 @@ impl SolveApp {
 
     /// Run a command programmatically (JSON parameters, no dialogs).
     pub fn run(&mut self, id: &str, mut params: Value) -> Result<Value, String> {
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        plugin_shaders::unsaved_values(self);
+        // A command (a render, an export, a print) never sees a view the idle turn has turned.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::before_command(self);
         // The rules below name registered ids; a command spelled in another case is the same
         // command (the engine runs it), so it meets the same rules.
         let id = solidcraft_engine_app::find_command(id).map_or(id, |spec| spec.id);
@@ -3211,6 +3268,8 @@ impl SolveApp {
             let before = self.settled_cam();
             self.open_sketch_camera(before, false);
         }
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        plugin_shaders::unsaved_values(self);
         self.finish_command(id, &r);
         plugin_events::command_completed(self, id, r.is_ok());
         if matches!(id, "select.mode" | "select.filter") {
@@ -4227,7 +4286,9 @@ impl SolveApp {
             // Like Insert SVG it asks the host for its own kind of file (on the web a file dialog,
             // not the window that also opens and downloads designs), so the file comes straight
             // back here and nothing has to remember which command asked.
-            self.pick_open_many_for(&["3mf", "stl", "obj", "ply", "glb", "gltf", "usd", "usda", "usdc", "usdz"], |app, paths| {
+            let mut extensions = vec!["3mf", "stl", "obj", "ply", "glb", "gltf", "usd", "usda", "usdc", "usdz"];
+            extensions.retain(|e| !solidcraft_engine::io::left_out_path(&format!("file.{e}")));
+            self.pick_open_many_for(&extensions, |app, paths| {
                 mesh_units::insert_chosen(app, paths);
             });
             return;
@@ -5051,6 +5112,17 @@ impl SolveApp {
                 app.animate_to(to);
             } else if turn {
                 dialogs::look_at_sketch(app);
+                // A face sketch opens before its panel has been measured. Use the same
+                // deferred, uncovered-canvas fit as Fit, rather than the full view.
+                if matches!(
+                    app.session.doc.feature(sketch).map(|feature| &feature.kind),
+                    Some(solidcraft_engine::doc::FeatureKind::Sketch { plane: solidcraft_engine::doc::PlaneRef::Face { .. }, .. })
+                ) {
+                    let to = app.settled_cam();
+                    let bounds = viewport::view_bounds(app);
+                    app.pending_fit = Some((to, bounds, true, false));
+                    app.fit_waits = 0;
+                }
             }
             let facing = app.settled_cam();
             app.sketch_camera_target = Some(facing);
@@ -5418,6 +5490,11 @@ impl SolveApp {
     pub(crate) fn set_localized_status(&mut self, text: String, error: bool) {
         self.notice_frame.status_revision = self.notice_frame.status_revision.wrapping_add(1);
         self.messages.push(&text, error, now_ms());
+        // The overlay cat reacts to a message that says something was refused.
+        #[cfg(feature = "cat")]
+        if error {
+            self.cat_signals.refused(now_ms() / 1000.0);
+        }
         self.status = Some((text, self.status_now_ms(), error));
         // Stickiness is matched by time; a frame clock gives two messages one time, so a new
         // message is never sticky until [`Self::set_status_sticky`] says so.
@@ -5585,6 +5662,7 @@ impl SolveApp {
                 tr!("ui.open_signature_invalid", reason = reason)
             }
             "unsupported" => tr!("ui.open_signature_unsupported").to_string(),
+            "unchecked" => solidcraft_engine::io::UNCHECKED_SIGNATURE.to_string(),
             _ => return,
         };
         self.set_status(text, status == "invalid");
@@ -5603,6 +5681,9 @@ impl SolveApp {
     /// (`units` of an STL or OBJ file). The web file loader uses it for its own formats that have
     /// no staged open, and answers its request with the result.
     pub fn open_path_with(&mut self, path: &str, options: &serde_json::Map<String, Value>) -> Result<(), String> {
+        if self.refuse_left_out(path) {
+            return Err(solidcraft_engine::io::BROWSER_REFUSAL.into());
+        }
         match documents::reuse_path(self, path) {
             Ok(true) => return Ok(()),
             Err(e) => {
@@ -5757,6 +5838,9 @@ impl SolveApp {
     /// `mesh`: insert it as a mesh whatever its extension says (a PLY with faces). The result is
     /// the insert command's, which the web file loader answers its request with.
     pub fn insert_path_with(&mut self, path: &str, options: &serde_json::Map<String, Value>, mesh: bool) -> Result<(), String> {
+        if self.refuse_left_out(path) {
+            return Err(solidcraft_engine::io::BROWSER_REFUSAL.into());
+        }
         let cmd = if mesh {
             "file.insert_mesh"
         } else if solidcraft_engine::io::is_point_cloud_path(path) {
@@ -5773,6 +5857,16 @@ impl SolveApp {
             self.set_status(summary, false);
         }
         Ok(())
+    }
+
+    /// Says so, and answers true, when `path` is a kind of file this build leaves out
+    /// (`solidcraft_engine::io::left_out_path`).
+    pub(crate) fn refuse_left_out(&mut self, path: &str) -> bool {
+        let left_out = solidcraft_engine::io::left_out_path(path);
+        if left_out {
+            self.set_status(solidcraft_engine::io::BROWSER_REFUSAL, true);
+        }
+        left_out
     }
 
     /// A dropped mesh joins the design shown, as Insert Mesh does, even when that design is new
@@ -5812,6 +5906,9 @@ impl SolveApp {
     }
 
     fn drop_one(&mut self, path: &str, alone: bool) {
+        if self.refuse_left_out(path) {
+            return;
+        }
         if plugin_install::available()
             && std::path::Path::new(path).extension().and_then(std::ffi::OsStr::to_str).is_some_and(|e| e.eq_ignore_ascii_case("zip"))
         {
@@ -6087,6 +6184,12 @@ impl SolveApp {
                 return;
             };
             self.fit_waits = 0;
+            if self.sketch_camera_target == Some(cam) {
+                self.sketch_camera_target = Some(to);
+                if let Some(pre) = self.pre_sketch_cam.as_mut().filter(|pre| pre.facing == cam) {
+                    pre.facing = to;
+                }
+            }
             if animate {
                 let screen_up_turn = self.cam_anim.as_ref().is_some_and(CameraAnim::is_screen_up_turn);
                 self.animate_to(to);
@@ -6347,6 +6450,9 @@ impl SolveApp {
     pub fn logic(&mut self, ctx: &egui::Context) {
         // The frame starts first: a frame stuck anywhere in its logic is written down (#32464).
         frame_watch::begin(self);
+        // Before anything reads this frame's input: the first touch puts an idle-turned view back.
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        idle_turn::begin_frame(self, ctx);
         if self.hovered_sketch_plane.is_some()
             && !solidcraft_ui_registry::rect_of("sketch_palette:plane").is_some_and(|rect| ctx.pointer_hover_pos().is_some_and(|p| rect.contains(p)))
         {
@@ -6371,6 +6477,8 @@ impl SolveApp {
         panel_runtime::tick_app(self, ctx);
         // A plugin screen with the keys takes them before any shortcut sees them.
         plugin_screens::tick(self, ctx, fresh_input);
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        plugin_shaders::unsaved_values(self);
         if fresh_input {
             render_ui::focus_shortcut(self, ctx);
             sketch_modify_ui::tab_between_picks(self, ctx);
@@ -6447,6 +6555,7 @@ impl SolveApp {
             self.fitted = true;
         }
         self.now = ctx.input(|i| i.time);
+        plugin_events::read_clock(self);
         if self.cam.up != self.ui.up_axis {
             self.set_up_axis(self.ui.up_axis);
         }
@@ -6459,6 +6568,8 @@ impl SolveApp {
         frame_watch::enters(self, "control jobs");
         self.poll_control_jobs(ctx);
         self.drain_control(ctx);
+        // Panel replies must progress even when a clean view hides the plugin UI.
+        plugin_menu::poll(self);
         frame_watch::step(self, "control jobs");
         self.follow_view_request(true);
         self.return_from_extrude_view();
@@ -6535,6 +6646,7 @@ impl SolveApp {
         let fresh_input = take_fresh_pass_input(ctx);
         let _language = solidcraft_ui_text::scope(&self.preferences.language);
         self.now = ctx.input(|i| i.time);
+        plugin_events::read_clock(self);
         if fresh_input {
             self.escape_owner = None;
             self.esc_handled = false;
@@ -6658,6 +6770,7 @@ impl SolveApp {
         self.viewport.pen_line_press = pen_press;
         self.viewport.pen_line_lost = false;
         let later = self.control_click.remap(&mut raw.events);
+        self.agent.human_input(&raw.events, self.now);
         self.synthetic_input(raw);
         finite_input(raw);
         self.hold_click_after_typing(raw);
@@ -6900,7 +7013,13 @@ impl SolveApp {
         semantic_content::begin(self, ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         plugin_tint::begin(self, ui.ctx());
+        #[cfg(feature = "solidcat")]
+        cat_helper::prepare(self, ui.ctx());
         self.cad_ui(ui, &mut report_input);
+        #[cfg(feature = "solidcat")]
+        cat_helper::show(self, ui.ctx());
+        #[cfg(feature = "solidcat")]
+        cat_working::show(self, ui.ctx());
         semantic_content::finalize(self, ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         if !self.view_windows.is_child() {
@@ -6965,6 +7084,8 @@ impl SolveApp {
             view_windows::show_clean(self, ui);
             if matches!(self.dialog.as_ref().map(|dialog| &dialog.kind), Some(dialogs::Kind::InsertDesign(_))) {
                 dialogs::show(self, ui.ctx());
+            } else {
+                dialogs::poll_apply(self, ui.ctx());
             }
             insert_design_options::show(self, ui.ctx());
             return;
@@ -7002,6 +7123,7 @@ impl SolveApp {
             app_bar_custom::home_escape(self, ui.ctx());
             home::show(self, ui);
             if self.home.open {
+                dialogs::poll_apply(self, ui.ctx());
                 // Agent detection runs in the background and is only received by `agent_chat::poll`
                 // Polling here is required for the detection to complete on Home
                 agent_chat::poll(self, ui.ctx());
@@ -7040,6 +7162,8 @@ impl SolveApp {
         // actively receiving identifier-editing input (#24011).
         params_dialog::publish_if_typing(self, ui.ctx());
         self.universal_workspace_ui(ui);
+        #[cfg(feature = "solidcat")]
+        home::reveal_lessons(self, ui.ctx());
         semantic_content::finalize(self, ui.ctx());
         browser::editors(self, ui);
         if render_workspace::active(self) {
@@ -7107,6 +7231,7 @@ impl SolveApp {
         view_tiles::placement_overlay(self, ui.ctx());
         self.resolve_fit(ui.ctx());
         panel_runtime::finish_app_host(self, ui);
+        theme_pointer::paint(self, ui.ctx());
         if view_tiles::focus_pressed(self) {
             ui.ctx().request_repaint();
         }
@@ -7214,6 +7339,9 @@ impl SolveApp {
 
     fn request_must_hold_for(&self, req: &ControlRequest, target: control_job::JobTarget, waits: bool, shot_waits: bool) -> bool {
         shot_waits
+            // Panel entries must snapshot the committed feature, even when its apply result
+            // is ready but the dialog has not adopted it yet in this frame.
+            || (self.applying.is_some() && plugin_menu::is_panel_run(self, req.serial))
             || (!control_job::is_read_only_request(req) && waits && control_job::changes_the_design(&req.method))
             // An in-place link or point-cloud reload updates the shown design asynchronously (e.g.
             // after `component.finish_edit`), so follow-up design inspections wait for it to land
@@ -7574,6 +7702,9 @@ impl SolveApp {
 
     /// Run a control request here, now, and reply (or queue the screenshot it asks for).
     pub(crate) fn run_control(&mut self, ctx: &egui::Context, req: ControlRequest) {
+        // A picture, an export, or a command from outside never sees an idle-turned view.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::before_command(self);
         let was = frame_watch::request_begins(self, &req);
         self.run_control_now(ctx, req);
         frame_watch::request_ends(self, was);
@@ -7936,3 +8067,170 @@ const STARTED_WITH_VALUES: &[&str] = &[
 /// Command id prefixes `SolveApp::start` handles as a group (Settings profiles open Preferences
 /// on their page), so command search lists their commands too (#9734).
 const STARTED_BY_PREFIX: &[&str] = &["settings.profile."];
+
+#[cfg(test)]
+mod slim_browser_tests {
+    #[test]
+    fn slim_browser_dropping_a_left_out_file_says_so() {
+        if !solidcraft_engine::io::SLIM_BROWSER {
+            return;
+        }
+        for name in ["part.fcstd", "part.3dm", "part.usdz", "part.iges"] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.drop_path(name);
+            let said = h.app.status.as_ref().map(|(text, _, error)| (text.clone(), *error));
+            assert_eq!(said, Some((solidcraft_engine::io::BROWSER_REFUSAL.to_string(), true)), "{name}");
+            let opened = h.app.run("doc.open", serde_json::json!({"path": name}));
+            assert_eq!(opened.err().as_deref(), Some(solidcraft_engine::io::BROWSER_REFUSAL), "{name}");
+        }
+    }
+
+    #[test]
+    fn slim_browser_keeps_parameter_checks_and_the_lessons_commands() {
+        use serde_json::json;
+        if !solidcraft_engine::io::SLIM_BROWSER {
+            return;
+        }
+        let mut h = crate::scenario::Harness::new();
+        let wrong = h.app.session.execute("solid.box", &json!({"length": true, "width": 1, "height": 1}));
+        let wrong = wrong.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(wrong.contains("length"), "{wrong}");
+        h.app.session.param_check = solidcraft_engine::schema::ParamCheck::Strict;
+        let typo = h.app.session.execute("solid.box", &json!({"length": 1, "width": 1, "height": 1, "hieght": 2}));
+        let typo = typo.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(typo.contains("unknown key `hieght`; did you mean `height`?"), "{typo}");
+        h.app.session.param_check = solidcraft_engine::schema::ParamCheck::Off;
+        let described = h.app.session.execute("engine.describe", &json!({"command": "solid.box"})).unwrap();
+        assert_eq!(described["output"], json!(true));
+        assert!(described["input"]["properties"]["height"].is_object(), "{described}");
+        for id in LESSON_COMMANDS {
+            assert!(solidcraft_engine::find_command(id).is_some(), "{id}");
+        }
+        h.app.session.execute("construct.plane", &json!({"refs": [{"plane": "XY"}], "with": {"offset": 10}})).unwrap();
+    }
+
+    const LESSON_COMMANDS: &[&str] = &[
+        "assembly.bom",
+        "assembly.mass_properties",
+        "browser.visibility",
+        "component.from_bodies",
+        "component.list",
+        "component.mirror",
+        "config.activate",
+        "config.column",
+        "config.row",
+        "config.table",
+        "construct.plane",
+        "construct.plane.at_angle",
+        "document.inspect",
+        "drawing.balloon.add",
+        "drawing.create",
+        "drawing.dimension.add",
+        "drawing.inspect",
+        "drawing.list",
+        "drawing.open",
+        "drawing.sheet.set",
+        "drawing.table.add",
+        "drawing.view.break",
+        "drawing.view.detail",
+        "drawing.view.inspect",
+        "drawing.view.section",
+        "explode.create",
+        "explode.list",
+        "explode.show",
+        "face.delete",
+        "frame.end_cap",
+        "frame.gusset",
+        "frame.member",
+        "frame.trim",
+        "gear.insert",
+        "inspect.clearance",
+        "inspect.holes",
+        "inspect.interference",
+        "joint.as_built",
+        "joint.create",
+        "joint.drive",
+        "joint.gear",
+        "joint.list",
+        "material.assign",
+        "occurrence.ground",
+        "parameters.add",
+        "parameters.change",
+        "parameters.list",
+        "parts.fastener",
+        "parts.resize",
+        "plastic.boss",
+        "plastic.lip",
+        "plastic.snap_fit",
+        "sheet.flange",
+        "sheet.flat_pattern",
+        "sheet.fold",
+        "sheet.hem",
+        "sheet.manage_rules",
+        "sheet.path_flange",
+        "sheet.refold",
+        "sheet.rules",
+        "sheet.tab",
+        "sheet.unfold",
+        "sketch.arc.tangent",
+        "sketch.arc.three_point",
+        "sketch.cancel",
+        "sketch.circle.center",
+        "sketch.create",
+        "sketch.dimension",
+        "sketch.fillet",
+        "sketch.finish",
+        "sketch.inspect",
+        "sketch.line",
+        "sketch.offset",
+        "sketch.pattern.circular",
+        "sketch.polygon.inscribed",
+        "sketch.rectangle.rounded",
+        "sketch.rectangle.two_point",
+        "sketch.slot.center_to_center",
+        "sketch.text",
+        "sketch.trim",
+        "solid.box",
+        "solid.chamfer",
+        "solid.coil",
+        "solid.combine",
+        "solid.cone",
+        "solid.cylinder",
+        "solid.draft",
+        "solid.extrude",
+        "solid.fillet",
+        "solid.hole",
+        "solid.loft",
+        "solid.mirror",
+        "solid.move",
+        "solid.offset_face",
+        "solid.pattern.circular",
+        "solid.pattern.path",
+        "solid.pattern.rectangular",
+        "solid.press_pull",
+        "solid.revolve",
+        "solid.rib",
+        "solid.scale",
+        "solid.shell",
+        "solid.sphere",
+        "solid.split_body",
+        "solid.sweep",
+        "solid.thread",
+        "solid.web",
+        "surface.extend",
+        "surface.extrude",
+        "surface.patch",
+        "surface.stitch",
+        "surface.thicken",
+        "timeline.edit",
+        "timeline.inspect",
+        "timeline.redefine",
+        "timeline.roll_to",
+        "view.fit",
+        "view.front",
+        "view.home",
+        "view.isometric",
+        "view.right",
+        "view.top",
+    ];
+}

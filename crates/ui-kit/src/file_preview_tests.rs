@@ -40,6 +40,36 @@ fn a_blur_spreads_the_footprint_without_moving_it() {
     assert_eq!(covered(&[0; 63], size), None);
 }
 
+/// The blur is worked out with running sums; every cell is what averaging its window three times
+/// along the rows and the columns gives.
+#[test]
+fn a_blur_is_the_plain_average_of_each_window() {
+    let size = [23, 11];
+    let mask: Vec<u8> = (0..size[0] * size[1]).map(|i| if i % 5 == 0 { 0 } else { (i * 97 % 256) as u8 }).collect();
+    for radius in [1, 6] {
+        let (cells, [w, h]) = blurred(&mask, size, radius).unwrap();
+        let mut plain = vec![0usize; w * h];
+        for (i, v) in mask.iter().enumerate() {
+            plain[(i / size[0] + BLUR_ROOM) * w + i % size[0] + BLUR_ROOM] = usize::from(*v);
+        }
+        let window = 2 * radius + 1;
+        let near = |i: usize, length: usize| i.saturating_sub(radius)..(i + radius + 1).min(length);
+        for _ in 0..3 {
+            let from = plain.clone();
+            for (i, cell) in plain.iter_mut().enumerate() {
+                let sum: usize = near(i % w, w).map(|x| from[i / w * w + x]).sum();
+                *cell = (sum + window / 2) / window;
+            }
+            let from = plain.clone();
+            for (i, cell) in plain.iter_mut().enumerate() {
+                let sum: usize = near(i / w, h).map(|y| from[y * w + i % w]).sum();
+                *cell = (sum + window / 2) / window;
+            }
+        }
+        assert!(cells.iter().map(|v| usize::from(*v)).eq(plain), "radius {radius}");
+    }
+}
+
 #[test]
 fn a_shrunk_picture_keeps_its_shape_and_averages_its_pixels() {
     let mut image = ColorImage::filled([512, 384], Color32::TRANSPARENT);

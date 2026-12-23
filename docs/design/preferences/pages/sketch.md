@@ -22,7 +22,7 @@ Two columns of checkboxes.
 
 | Label | Control | Edits | Default | Hover | Figure | Notes |
 |---|---|---|---|---|---|---|
-| Press and drag draws one line | Checkbox | `Prefs.line_drag_draws_one` | `false` | none | none | |
+| Press and drag draws one line | Checkbox | `Prefs.line_drag_draws_one` | `false` (`true` in SolidCat) | none | none | |
 | Rest on a line's last point to switch to a tangent arc | Checkbox | `Prefs.line_hover_tangent_arc` | `false` | Existing `prefs.line_hover_tangent_arc_note`: leaving, returning to and resting on the last point toggles line / tangent arc. | none | Retained newer control; immediately after press-and-drag, before centre-point arc. |
 | Centre-point arc follows the cursor | Checkbox | `Prefs.center_arc_follows_cursor` | `true` | none | none | |
 | Extended construction line tools | Checkbox | `Prefs.sketch_construction_lines` | `true` | none | none | |

@@ -1,0 +1,186 @@
+'use strict';
+// The page's part (index.html) and the worker (programs-ahead.js), with a made-up browser around them.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = (file) => fs.readFileSync(path.join(__dirname, file), 'utf8');
+const WORKER = read('programs-ahead.js');
+const pagePart = (html) => html.match(/<script id="solidcraft_programs_ahead">([\s\S]*?)<\/script>/)[1];
+const PAGE = pagePart(read('index.html'));
+const GLSL = 'WebGL GLSL ES 3.00';
+const SHADOW = 'GL_EXT_texture_shadow_lod';
+
+const variant = (more = {}) => ({
+  glsl: GLSL, with: [], without: [SHADOW], shaders: ['v0', 'f0', 'f1'],
+  programs: [{ vertex: 0, fragment: 1, attributes: [] }, { vertex: 0, fragment: 2, attributes: [[3, 'place']] }], ...more,
+});
+const whole = (...variants) => ({ version: 1, variants: variants.length ? variants : [variant()] });
+
+/** Runs the worker to its end. `polls`: how often a program answers that it isn't done yet. */
+async function work({ list = whole(), body = JSON.stringify(list), ok = true, webgl2 = true, parallel = true, renderer = 'ANGLE (Apple, M4)', polls = 2, lostAfter = Infinity, offscreen = true } = {}) {
+  const calls = [], told = [], fetched = [];
+  let left = polls, asked = 0, clock = 0;
+  const gl = {
+    VERTEX_SHADER: 'vertex', FRAGMENT_SHADER: 'fragment', LINK_STATUS: 'link', RENDERER: 'masked', SHADING_LANGUAGE_VERSION: 'glsl',
+    getExtension: (name) => ({
+      KHR_parallel_shader_compile: parallel ? { COMPLETION_STATUS_KHR: 'done' } : null,
+      WEBGL_debug_renderer_info: { UNMASKED_RENDERER_WEBGL: 'renderer' },
+      WEBGL_lose_context: { loseContext: () => calls.push('lose') },
+    })[name] ?? null,
+    getParameter: (name) => ({ renderer, glsl: `${GLSL} (OpenGL ES GLSL ES 3.0 Chromium)` })[name],
+    getSupportedExtensions: () => ['EXT_float_blend'],
+    getProgramParameter: (program, name) => {
+      if (name === 'done') return ++asked > lostAfter || left-- <= 0;
+      assert.ok(left < 0, 'a result is asked for only when it is there');
+      calls.push(`result ${program}`);
+      return true;
+    },
+    isContextLost: () => asked >= lostAfter,
+    createProgram: () => `p${calls.filter((c) => c.startsWith('link')).length}`,
+    createShader: (type) => ({ type }),
+    shaderSource: (shader, text) => { shader.text = text; },
+    compileShader: (shader) => calls.push(`compile ${shader.type} ${shader.text}`),
+    attachShader: () => {}, deleteShader: () => {}, flush: () => {},
+    bindAttribLocation: (program, index, name) => calls.push(`bind ${program} ${index} ${name}`),
+    linkProgram: (program) => calls.push(`link ${program}`),
+    deleteProgram: (program) => calls.push(`delete ${program}`),
+  };
+  let start;
+  const closed = new Promise((close) => {
+    const self = { addEventListener: (_, listener) => { start = listener; }, postMessage: (news) => told.push(news), close };
+    vm.runInNewContext(WORKER, {
+      self,
+      setTimeout: (done, ms) => { clock += ms; setImmediate(done); },
+      performance: { timeOrigin: 1000, now: () => clock },
+      fetch: async (file, options) => { fetched.push([file, options.priority]); return { ok, json: async () => JSON.parse(body) }; },
+      ...(offscreen && { OffscreenCanvas: class { getContext(kind) { return kind === 'webgl2' && webgl2 ? gl : null; } } }),
+    });
+  });
+  start({ data: 400 });
+  await closed;
+  return { calls, told: told.map((t) => ({ ...t })), fetched, seen: Object.assign({}, ...told) };
+}
+
+test('programs are linked in order, each text once, and cleaned up when all are done', async () => {
+  const { calls, seen, fetched } = await work();
+  assert.deepEqual(calls, [
+    'compile vertex v0', 'compile fragment f0', 'link p0', 'compile fragment f1', 'bind p1 3 place', 'link p1',
+    'result p0', 'result p1', 'delete p0', 'delete p1', 'lose',
+  ]);
+  assert.deepEqual(fetched, [['programs-ahead.json', 'low']]);
+  assert.deepEqual(seen, { asked: 2, ready: 2, ms: 800 });
+});
+
+test('nothing is linked or downloaded where it would not help', async () => {
+  for (const [browser, skipped] of [
+    [{ offscreen: false }, 'no WebGL2'],
+    [{ webgl2: false }, 'no WebGL2'],
+    [{ parallel: false }, 'no parallel linking'],
+    [{ renderer: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))' }, 'software renderer'],
+    [{ renderer: 'llvmpipe (LLVM 19, 256 bits)' }, 'software renderer'],
+    [{ renderer: 'ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11)' }, 'software renderer'],
+  ]) {
+    const { calls, seen, fetched } = await work(browser);
+    assert.equal(seen.skipped, skipped);
+    assert.deepEqual([calls.filter((c) => c !== 'lose'), fetched], [[], []]);
+  }
+});
+
+test('a missing or damaged list links nothing', async () => {
+  const damaged = [
+    { ok: false }, { body: JSON.stringify(whole()).slice(0, -9) }, { body: 'null' }, { body: '<html>' }, { list: { version: 2, variants: [variant()] } },
+    { list: { version: 1 } }, { list: whole(null) }, { list: whole(variant({ shaders: ['v0', 7, 'f1'] })) },
+    { list: whole(variant({ shaders: ['v0', 'f0'] })) }, { list: whole(variant({ programs: [null] })) },
+    { list: whole(variant({ programs: [{ vertex: 0, fragment: 1 }] })) }, { list: whole(variant({ programs: [{ vertex: 0, fragment: 1, attributes: [['3', 'x']] }] })) },
+  ];
+  for (const broken of damaged) {
+    const { calls, seen } = await work(broken);
+    assert.deepEqual([calls, seen.skipped], [['lose'], 'no list for this browser'], JSON.stringify(broken));
+  }
+});
+
+test('the variant fits the GLSL version and extensions', async () => {
+  const other = { shaders: ['v9', 'f9'], programs: [{ vertex: 0, fragment: 1, attributes: [] }] };
+  const list = whole(variant({ ...other, glsl: 'WebGL GLSL ES 3.10' }), variant({ ...other, with: [SHADOW], without: [] }), variant({ ...other, without: ['EXT_float_blend'] }), variant({ with: ['EXT_float_blend'] }));
+  assert.equal((await work({ list })).calls[0], 'compile vertex v0');
+  assert.equal((await work({ list: whole(variant({ with: [SHADOW], without: [] })) })).seen.skipped, 'no list for this browser');
+});
+
+test('a lost context and a program that never ends stop the work', async () => {
+  const lost = await work({ polls: 1e9, lostAfter: 5 });
+  assert.equal(lost.seen.ready, undefined);
+  assert.equal(lost.calls.at(-1), 'lose');
+  const endless = await work({ polls: 1e9 });
+  assert.equal(endless.seen.ready, undefined);
+  assert.deepEqual(endless.calls.slice(-3), ['delete p0', 'delete p1', 'lose']);
+});
+
+/** Runs the page's part; `adapter`: what WebGPU offers, undefined for a browser without WebGPU. */
+async function open(url, { adapter, stored = {}, Worker, localStorage, page = PAGE } = {}) {
+  const started = [], window = {};
+  class Counted { constructor(file) { this.file = file; started.push(this); } postMessage(data) { this.sent = data; } }
+  vm.runInNewContext(page, {
+    window, URLSearchParams, location: new URL(url), performance: { timeOrigin: 400 },
+    navigator: adapter === undefined ? {} : { gpu: { requestAdapter: async () => { if (adapter instanceof Error) throw adapter; return adapter; } } },
+    localStorage: localStorage ?? { getItem: (key) => stored[key] ?? null }, Worker: Worker ?? Counted,
+  });
+  await new Promise(setImmediate);
+  return { started, ahead: window.solidcraftProgramsAhead };
+}
+
+test('the worker starts only where the app will draw with WebGL', async () => {
+  const app = 'https://example.org/app/', key = 'solidcraft.webgl', gpu = { adapter: {} };
+  for (const [url, browser, starts] of [
+    [app, {}, 1], [app, gpu, 0], [app, { adapter: null }, 1],
+    [`${app}?webgl`, gpu, 1], [`${app}?webgpu`, { ...gpu, stored: { [key]: '1' } }, 0],
+    [app, { ...gpu, stored: { [key]: '1' } }, 1], [app, { ...gpu, stored: { [`rc:${key}`]: '1' } }, 0],
+    ['https://example.org/app-rc/', { ...gpu, stored: { [`rc:${key}`]: '1' } }, 1],
+    ['https://example.org/app-edge/index.html', { ...gpu, stored: { [`edge:${key}`]: '1' } }, 1],
+    ['https://example.org/app-rc/app/', { ...gpu, stored: { [`rc:${key}`]: '1' } }, 0],
+    // An embedded app doesn't read the browser's storage.
+    [`${app}?embed=editor`, { ...gpu, stored: { [key]: '1' } }, 0], [`${app}?embed&open=x`, { ...gpu, stored: { [key]: '1' } }, 0],
+    [`${app}?embed`, { ...gpu, stored: { [key]: '1' } }, 1],
+  ]) {
+    const { started, ahead } = await open(url, browser);
+    assert.equal(started.length, starts, `${url} ${JSON.stringify(browser)}`);
+    assert.equal(ahead.skipped, starts ? undefined : 'WebGPU');
+  }
+});
+
+test('the page shows the counts, and no failure reaches it', async () => {
+  const { started: [worker], ahead } = await open('https://example.org/');
+  assert.deepEqual([worker.file, worker.sent, { ...ahead }], ['programs-ahead.js', 400, { asked: 0, ready: 0, ms: 0 }]);
+  worker.onmessage({ data: { asked: 11, ms: 90 } });
+  worker.onmessage({ data: { ready: 11, ms: 950 } });
+  assert.deepEqual({ ...ahead }, { asked: 11, ready: 11, ms: 950 });
+  let handled = false;
+  worker.onerror({ preventDefault: () => { handled = true; } });
+  assert.ok(handled);
+  const refuses = class { constructor() { throw new Error('refused'); } };
+  const blocked = { getItem: () => { throw new Error('blocked'); } };
+  for (const browser of [{ Worker: refuses }, { localStorage: blocked, adapter: {} }, { adapter: new Error('no') }]) {
+    assert.equal((await open('https://example.org/', browser)).ahead.asked, 0);
+  }
+});
+
+test("SolidCat's page looks for the choice of WebGL under SolidCat's name", async (t) => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'solidcat-skin-'));
+  t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+  for (const file of ['index.html', 'manifest.webmanifest']) fs.copyFileSync(path.join(__dirname, file), path.join(site, file));
+  for (const size of [32, 256, 512]) fs.mkdirSync(path.join(site, 'icons', `${size}x${size}`), { recursive: true });
+  execFileSync('sh', [path.join(__dirname, '../../scripts/solidcat-web-skin.sh'), site]);
+  const page = pagePart(fs.readFileSync(path.join(site, 'index.html'), 'utf8'));
+  // src/channel.rs `name_in`
+  for (const [url, key, starts] of [
+    ['https://example.org/app/', 'solidcat:solidcraft.webgl', 1],
+    ['https://example.org/app-rc/', 'solidcat:rc:solidcraft.webgl', 1],
+    ['https://example.org/app/', 'solidcraft.webgl', 0],
+  ]) {
+    assert.equal((await open(url, { page, adapter: {}, stored: { [key]: '1' } })).started.length, starts, `${url} ${key}`);
+  }
+});

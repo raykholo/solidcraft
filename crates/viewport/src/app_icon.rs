@@ -10,6 +10,7 @@ struct Face {
     to: (P, [u8; 3]),
 }
 
+#[cfg(not(feature = "solidcat"))]
 const FACES: [Face; 5] = [
     // Inner side of the upper step.
     Face {
@@ -43,7 +44,30 @@ const FACES: [Face; 5] = [
     },
 ];
 
+/// A face of one colour.
+#[cfg(feature = "solidcat")]
+const fn flat(outline: &'static [P], colour: [u8; 3]) -> Face {
+    Face { outline, from: ((0.0, 0.0), colour), to: ((1.0, 0.0), colour) }
+}
+
+/// SolidCat's mark, the cat-ear cube, in the units of `assets/styles/web/loading-logo-solidcat.svg`:
+/// the ears, their insides, then the left, right, and top faces.
+#[cfg(feature = "solidcat")]
+const FACES: [Face; 7] = [
+    flat(&[(132.0, 84.0), (212.0, 155.0), (116.0, 211.0)], [232, 122, 43]),
+    flat(&[(380.0, 84.0), (396.0, 211.0), (300.0, 155.0)], [232, 122, 43]),
+    flat(&[(142.0, 118.0), (192.0, 162.0), (140.0, 192.0)], [253, 210, 176]),
+    flat(&[(370.0, 118.0), (372.0, 192.0), (320.0, 162.0)], [253, 210, 176]),
+    flat(&[(116.0, 211.0), (256.0, 292.0), (256.0, 454.0), (116.0, 373.0)], [232, 122, 43]),
+    flat(&[(396.0, 211.0), (396.0, 373.0), (256.0, 454.0), (256.0, 292.0)], [196, 96, 26]),
+    flat(&[(256.0, 130.0), (396.0, 211.0), (256.0, 292.0), (116.0, 211.0)], [250, 168, 104]),
+];
+
+#[cfg(feature = "solidcat")]
+const BOUNDS: (f32, f32, f32, f32) = (116.0, 84.0, 280.0, 370.0);
+
 /// The mark's extent in SVG units: left, top, width, height.
+#[cfg(not(feature = "solidcat"))]
 const BOUNDS: (f32, f32, f32, f32) = (116.406, 53.364, 791.188, 904.436);
 
 /// Render the application mark as row-major, straight-alpha RGBA pixels.
@@ -118,6 +142,19 @@ pub fn rgba(size: usize) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcats_mark_is_the_orange_cat_at_window_and_package_sizes() {
+        for size in [16, 24, 32, 48, 64, 128, 256] {
+            let pixels = super::rgba(size).expect("valid size");
+            assert_eq!(pixels.len(), size * size * 4);
+            assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
+            assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+            assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 0 || p[0] > p[2]), "no SolidCraft blue");
+        }
+    }
+
+    #[cfg(not(feature = "solidcat"))]
     #[test]
     fn shared_mark_has_transparency_and_original_colors_at_window_and_package_sizes() {
         for size in [16, 24, 32, 48, 64, 128, 256] {
@@ -126,6 +163,10 @@ mod tests {
             assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
             assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255 && p[2] > p[0]));
         }
+    }
+
+    #[test]
+    fn sizes_outside_the_range_are_refused() {
         assert!(super::rgba(0).is_err());
         assert!(super::rgba(2049).is_err());
     }
@@ -133,6 +174,7 @@ mod tests {
     /// Borderless: no white edge lines, and the gaps between faces are see-through. At 256 px
     /// the gap between the left and right faces (SVG x 494..530) is transparent on the row
     /// through the middle of the mark, and no opaque pixel is white.
+    #[cfg(not(feature = "solidcat"))]
     #[test]
     fn shared_mark_is_borderless() {
         let size = 256;

@@ -1490,6 +1490,9 @@ fn mesh_units(p: &Value, path: &str, cmd: &str) -> Result<Option<(&'static str, 
 fn insert_mesh(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.insert_mesh";
     let path = path_arg(p, cmd)?;
+    if solidcraft_io::left_out_path(path) {
+        return Err(EngineError::Other(solidcraft_io::BROWSER_REFUSAL.into()));
+    }
     if !solidcraft_io::is_mesh_path(path) && !solidcraft_io::is_ply_path(path) {
         return Err(bad(
             cmd,
@@ -1594,6 +1597,9 @@ fn mesh_origin(p: &Value, cmd: &str) -> Result<bool> {
 fn insert_step(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.insert_step";
     let path = path_arg(p, cmd)?;
+    if solidcraft_io::left_out_path(path) && str_(p, "format").is_none() {
+        return Err(EngineError::Other(solidcraft_io::BROWSER_REFUSAL.into()));
+    }
     if !solidcraft_io::is_step_path(path) {
         if crate::plugin::importer_for(s, path, str_(p, "format"))?.is_some() {
             match p.get("link") {
@@ -2502,6 +2508,9 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
         }
     } else if p.get("options").is_some_and(|v| !v.is_null()) {
         return Err(bad("doc.open", "`options` applies to files an importer plugin opens"));
+    }
+    if solidcraft_io::left_out_path(path) {
+        return Err(EngineError::Other(solidcraft_io::BROWSER_REFUSAL.into()));
     }
     if !solidcraft_io::is_step_path(path) && p.get("names").is_some_and(|v| !v.is_null()) {
         return Err(bad("doc.open", "`names` applies to STEP and IGES files only"));
@@ -3959,6 +3968,7 @@ fn signature_report(report: &solidcraft_io::ProvenanceReport) -> SignatureReport
         solidcraft_io::ProvenanceStatus::Unsupported(version) => {
             ("unsupported", Some(format!("a newer SolidCraft wrote this signature (format {version})")))
         }
+        solidcraft_io::ProvenanceStatus::Unchecked => ("unchecked", Some(solidcraft_io::UNCHECKED_SIGNATURE.to_string())),
     };
     let records = report
         .records
@@ -5595,6 +5605,9 @@ pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`options` applies to formats an exporter plugin writes"));
     }
     let format = Format::from_name(named.unwrap_or(path))?;
+    if solidcraft_io::SLIM_BROWSER && matches!(format, Format::Iges | Format::Usd | Format::Rhino | Format::FreeCad) {
+        return Err(EngineError::Other(solidcraft_io::BROWSER_REFUSAL.into()));
+    }
     // The path's extension picks the OpenUSD encoding; a `format` naming another one is refused
     // rather than ignored.
     if format == Format::Usd
@@ -5650,7 +5663,8 @@ pub(super) fn export(s: &mut Session, p: &Value) -> Result<Value> {
     if visible_only(p, cmd)? && crate::schema::file::refuses_visible_only(format) {
         return Err(bad(cmd, crate::schema::file::VISIBLE_ONLY_NOT_AVAILABLE));
     }
-    if writer == Some(crate::schema::file::ExportWriter::Cadmpeg) {
+    // A slim build has no cadmpeg: STEP is written by SolidCraft's own writer.
+    if writer == Some(crate::schema::file::ExportWriter::Cadmpeg) && !solidcraft_io::SLIM_BROWSER {
         mesh_parts(s, p, cmd, format)?;
         return export_cadmpeg(
             s,
@@ -6688,7 +6702,7 @@ fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = (spec, parts);
-            return Err(bad(cmd, "a slicer can't be started from the browser"));
+            return Err(bad(cmd, "a browser can't start a slicer. Export an STL or 3MF (File > Export > Mesh) and open that file in your slicer"));
         }
         #[cfg(not(target_arch = "wasm32"))]
         return send::send(
@@ -6720,7 +6734,11 @@ fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The browser build can't start a program.
 fn starts_programs(_: &Session) -> std::result::Result<(), String> {
-    if cfg!(target_arch = "wasm32") { Err("a slicer can't be started from the browser".into()) } else { Ok(()) }
+    if cfg!(target_arch = "wasm32") {
+        Err("a browser can't start a slicer. Export an STL or 3MF (File > Export > Mesh) and open that file in your slicer".into())
+    } else {
+        Ok(())
+    }
 }
 
 /// Save the bodies to this user's slicer folder and start the slicer with the file. The file
@@ -6730,7 +6748,7 @@ fn send_to_slicer(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (s, p);
-        Err(bad(cmd, "a slicer can't be started from the browser"))
+        Err(bad(cmd, "a browser can't start a slicer. Export an STL or 3MF (File > Export > Mesh) and open that file in your slicer"))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

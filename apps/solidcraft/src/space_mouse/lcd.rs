@@ -13,7 +13,11 @@ use std::collections::BTreeMap;
 const ENVIRONMENT: &str = "buttons";
 /// SolidCraft's icon in the display's header, by the id it is sent under.
 const APP_ICON: &str = "solidcraft";
+#[cfg(not(feature = "solidcat"))]
 const APP_SVG: &str = include_str!("../../../../assets/branding/logo/solidcraft-mark.svg");
+/// SolidCat's icon there: the cat-ear cube.
+#[cfg(feature = "solidcat")]
+const APP_SVG: &str = include_str!("../../../../assets/icons/app/solidcat/solidcat.svg");
 
 /// What the display shows: plain data, compared every frame, with icons by name only (their SVG is
 /// looked up when the page is sent).
@@ -114,7 +118,7 @@ pub fn messages(page: &Page) -> Vec<ClientMessage> {
             commands.push(command);
         }
     }
-    messages.push(ClientMessage::SetCommands { app: App::new("SolidCraft").with_icon(APP_ICON), commands });
+    messages.push(ClientMessage::SetCommands { app: App::new(solidcraft_ui_egui::edition::NAME).with_icon(APP_ICON), commands });
     messages.push(environments(page));
     messages.push(ClientMessage::SetEnvironment { id: ENVIRONMENT.into() });
     messages
@@ -246,7 +250,9 @@ mod tests {
         assert!(lines[1].contains(r#""id":"prefs_mouse3d""#) && lines[1].contains("<svg"), "{}", lines[1]);
         assert_eq!(
             lines[2].trim_end(),
-            r#"{"type":"set_commands","app":{"name":"SolidCraft","icon":"solidcraft"},"commands":[{"id":"settings","label":"Settings","icon":"prefs_mouse3d"},{"id":"view.front","label":"View(\"front\")"}]}"#
+            solidcraft_ui_egui::edition::named(
+                r#"{"type":"set_commands","app":{"name":"SolidCraft","icon":"solidcraft"},"commands":[{"id":"settings","label":"Settings","icon":"prefs_mouse3d"},{"id":"view.front","label":"View(\"front\")"}]}"#
+            )
         );
         assert_eq!(
             lines[3].trim_end(),

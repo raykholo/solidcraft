@@ -1,0 +1,10 @@
+{
+  "en": {
+    "plugin_install.folder_write_only": "Write files in the folder you choose for “{name}”",
+    "prefs.plugin_folder_browser": "A plugin can't use folders in a browser. Progress and settings it saves are kept in this browser."
+  },
+  "de": {
+    "plugin_install.folder_write_only": "Dateien in den Ordner schreiben, den Sie für „{name}“ wählen",
+    "prefs.plugin_folder_browser": "Im Browser kann ein Plugin keine Ordner nutzen. Sein gespeicherter Fortschritt und Einstellungen bleiben in diesem Browser."
+  }
+}

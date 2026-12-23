@@ -3,6 +3,10 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelPackage {
+    pub picture_names: BTreeSet<String>,
+    pub pictures: std::sync::Arc<BTreeMap<String, swatches::Swatch>>,
+    pub point_at_granted: bool,
+    pub point_at: Option<(String, String)>,
     pub name: String,
     pub approval: String,
     pub declarations: ui::Declarations,
@@ -14,6 +18,7 @@ pub struct PanelPackage {
 
 #[derive(Clone, Debug)]
 pub struct PanelSnapshot {
+    pub pictures: std::sync::Arc<BTreeMap<String, swatches::Swatch>>,
     pub plugin: String,
     pub units: String,
     pub plugin_name: String,
@@ -36,6 +41,10 @@ pub(super) fn register_package(session: &mut Session, package: &Package) -> Resu
     session.plugin_state.panels.insert(
         id.clone(),
         PanelPackage {
+            picture_names: declarations.panel_images().into_iter().collect(),
+            pictures: Default::default(),
+            point_at_granted: package.manifest.granted_capabilities().iter().any(|capability| capability == "point-at@0.1"),
+            point_at: None,
             name: package.manifest.name.clone(),
             approval: package.approval.clone(),
             declarations: declarations.clone(),
@@ -68,6 +77,20 @@ pub fn sync_panels(session: &mut Session) {
 }
 
 impl Session {
+    /// Host-only marker state; no coordinates are shared with a guest.
+    pub fn plugin_point_at_targets(&self) -> Vec<(String, String, String)> {
+        self.plugin_state
+            .panels
+            .iter()
+            .filter(|(id, _)| !self.disabled_plugins.contains(*id))
+            .filter_map(|(id, package)| package.point_at.as_ref().map(|(panel, target)| (id.clone(), panel.clone(), target.clone())))
+            .collect()
+    }
+    pub fn clear_plugin_point_at(&mut self, plugin: &str) {
+        if let Some(package) = self.plugin_state.panels.get_mut(plugin) {
+            package.point_at = None;
+        }
+    }
     /// Adopt successful command updates once at the start of a UI frame.
     pub fn merge_plugin_panel_data(&mut self) {
         for package in self.plugin_state.panels.values_mut() {
@@ -83,6 +106,7 @@ impl Session {
             .filter(|(id, _)| !self.disabled_plugins.contains(*id))
             .flat_map(|(id, package)| {
                 package.declarations.panels.iter().map(move |panel| PanelSnapshot {
+                    pictures: package.pictures.clone(),
                     plugin: id.clone(),
                     units: self.doc.units.clone(),
                     plugin_name: package.name.clone(),
@@ -113,6 +137,9 @@ fn caller<'a>(session: Option<&'a mut Session>, panel: &str) -> craft_plugin::Re
 }
 pub(super) fn set_data(session: Option<&mut Session>, panel: &str, updates: &[ui::Datum]) -> craft_plugin::Result<()> {
     let session = session.ok_or_else(|| HostError::InvalidInput { field: "ui".into(), reason: "no active transaction".into() })?;
+    if session.plugin_state.on_show_panel.as_deref().is_some_and(|own| own != panel) {
+        return Err(HostError::PermissionDenied { permission: "on_show may update only its own panel".into() });
+    }
     let mut candidate = session.scratch();
     let package = caller(Some(&mut candidate), panel)?;
     let layout = &package
@@ -128,6 +155,49 @@ pub(super) fn set_data(session: Option<&mut Session>, panel: &str, updates: &[ui
     check_retained_data(&candidate)?;
     session.plugin_state.panels = candidate.plugin_state.panels;
     Ok(())
+}
+
+pub(super) fn set_controls(
+    session: Option<&mut Session>,
+    panel: &str,
+    controls: &ui::ControlsSpec,
+    runtime: &RuntimeManifest,
+) -> craft_plugin::Result<()> {
+    let session = session.ok_or_else(|| HostError::InvalidInput { field: "ui".into(), reason: "no active transaction".into() })?;
+    if session.plugin_state.on_show_panel.as_deref().is_some_and(|own| own != panel) {
+        return Err(HostError::PermissionDenied { permission: "on_show may update only its own panel".into() });
+    }
+    let folder = session.plugin_state.ui_caller.as_ref().and_then(|id| session.plugin_state.packages.get(id)).cloned();
+    let package = caller(Some(session), panel)?;
+    let mut declarations = package.declarations.clone();
+    declarations.set_controls(panel, controls.clone(), runtime)?;
+    // The limit counts the pictures named now (declared ones and each panel's current tree), so a
+    // package may ship more pictures than that and show them a few at a time.
+    let names: BTreeSet<_> = declarations.panel_images().into_iter().collect();
+    if names.len() > 64 {
+        return Err(HostError::LimitExceeded { limit: "panel images: at most 64 distinct pictures named at once".into() });
+    }
+    let paths = names.iter().filter(|path| !package.pictures.contains_key(*path)).cloned().collect();
+    let loaded = swatches::check_panel_image_paths(paths, |path| {
+        let folder = folder.as_ref().ok_or_else(|| "package folder is unavailable".to_string())?;
+        super::read_artwork(Path::new(folder), path)
+    })
+    .map_err(|reason| HostError::InvalidInput { field: "ui.image".into(), reason })?;
+    let mut pictures = (*package.pictures).clone();
+    pictures.retain(|path, _| names.contains(path));
+    pictures.extend(loaded);
+    package.pictures = std::sync::Arc::new(pictures);
+    package.picture_names = names;
+    package.declarations = declarations;
+    Ok(())
+}
+
+pub(super) fn controls(session: &Session, panel: &str) -> Option<ui::ControlsSpec> {
+    let package = session.plugin_state.panels.get(session.plugin_state.ui_caller.as_ref()?)?;
+    package.declarations.panel(panel)?.layout.nodes.iter().find_map(|node| match &node.widget {
+        ui::Widget::Controls(controls) => Some(controls.clone()),
+        _ => None,
+    })
 }
 
 /// Count the logical snapshots, including pending frame updates, before retaining them.
@@ -164,6 +234,21 @@ pub(super) fn clear_data(session: Option<&mut Session>, panel: &str) -> craft_pl
     }
     Ok(())
 }
+pub(super) fn point_at(session: Option<&mut Session>, panel: &str, target: Option<&str>) -> craft_plugin::Result<()> {
+    if let Some(target) = target
+        && target != "browser"
+        && target != "timeline-marker"
+        && catalog_command(target).is_none()
+    {
+        return Err(HostError::InvalidInput { field: "ui.point_at.target".into(), reason: "unknown host control".into() });
+    }
+    let package = caller(session, panel)?;
+    if !package.point_at_granted {
+        return Err(HostError::PermissionDenied { permission: "point-at@0.1 is not granted".into() });
+    }
+    package.point_at = target.map(|target| (panel.into(), target.into()));
+    Ok(())
+}
 pub(super) fn show_panel(session: Option<&mut Session>, panel: &str, visible: bool) -> craft_plugin::Result<()> {
     let package = caller(session, panel)?;
     let revision = package
@@ -173,13 +258,16 @@ pub(super) fn show_panel(session: Option<&mut Session>, panel: &str, visible: bo
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| HostError::LimitExceeded { limit: "ui visibility requests".into() })?;
+    if !visible && package.point_at.as_ref().is_some_and(|(owner, _)| owner == panel) {
+        package.point_at = None;
+    }
     package.visible.insert(panel.into(), visible);
     package.visibility_revision.insert(panel.into(), revision);
     Ok(())
 }
 
 /// Only the host envelope opts into event delivery; entry input remains plugin-owned.
-#[cfg(any(test, all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+#[cfg(any(test, all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32"))))]
 pub(super) fn event_for(manifest: &Manifest, entry: &str, event: Option<&ui::UiEvent>) -> Result<Option<ui::UiEvent>> {
     let Some(event) = event else { return Ok(None) };
     let declarations = manifest
@@ -187,6 +275,17 @@ pub(super) fn event_for(manifest: &Manifest, entry: &str, event: Option<&ui::UiE
         .as_ref()
         .and_then(|runtime| runtime.ui.as_ref())
         .ok_or_else(|| HostError::InvalidInput { field: "ui_event".into(), reason: "the plugin does not declare a panel UI".into() })?;
+    event_for_declarations(manifest, declarations, entry, Some(event))
+}
+
+#[cfg(any(test, all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32"))))]
+pub(super) fn event_for_declarations(
+    manifest: &Manifest,
+    declarations: &ui::Declarations,
+    entry: &str,
+    event: Option<&ui::UiEvent>,
+) -> Result<Option<ui::UiEvent>> {
+    let Some(event) = event else { return Ok(None) };
     event.validate()?;
     let panel = declarations.panel(&event.panel).ok_or_else(|| error("unknown panel event target"))?;
     let command = format!("{}.{}", manifest.id, entry);

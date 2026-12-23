@@ -334,7 +334,7 @@ impl State {
     /// The hook's frame-wide uniform ([`PANEL_HOOK_GLOBAL_BYTES`]), written before the frame paints.
     pub fn set_panel_hook_globals(&self, bytes: &[u8]) {
         if let (Some(host), Some(hook)) = (&self.host, &self.hook)
-            && bytes.len() == PANEL_HOOK_GLOBAL_BYTES
+            && matches!(bytes.len(), PANEL_HOOK_GLOBAL_BYTES | PANEL_HOOK_FRAME_BYTES)
         {
             host.queue.write_buffer(&hook.globals, 0, bytes);
         }
@@ -343,6 +343,7 @@ impl State {
 
 /// The size of a panel hook's frame-wide uniform (binding 0).
 pub const PANEL_HOOK_GLOBAL_BYTES: usize = 160;
+const PANEL_HOOK_FRAME_BYTES: usize = 176;
 /// The size of a panel hook's per-panel uniform: rect, corners and state in pixels, then the
 /// blur radius and whether the target is sRGB.
 pub const PANEL_HOOK_PANEL_BYTES: usize = 64;
@@ -413,7 +414,14 @@ struct HookPipeline {
 impl HookPipeline {
     fn new(host: &Host, hook: &PanelHook) -> Self {
         let device = &host.device;
-        let entries = panel_hook_layout(hook.textures.len());
+        let mut entries = panel_hook_layout(hook.textures.len());
+        // The runtime buffer includes frame values; legacy hooks read its unchanged prefix.
+        // Keep the public legacy layout for callers that compile the original prelude.
+        if let Some(entry) = entries.first_mut()
+            && let wgpu::BindingType::Buffer { min_binding_size, .. } = &mut entry.ty
+        {
+            *min_binding_size = std::num::NonZeroU64::new(PANEL_HOOK_FRAME_BYTES as u64);
+        }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("panel hook"), entries: &entries });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("panel hook"),
@@ -458,7 +466,7 @@ impl HookPipeline {
         let textures = hook.textures.iter().map(|levels| upload(host, levels)).collect();
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("panel hook frame"),
-            size: PANEL_HOOK_GLOBAL_BYTES as u64,
+            size: PANEL_HOOK_FRAME_BYTES as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });

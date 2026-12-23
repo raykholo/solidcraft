@@ -1092,6 +1092,27 @@ fn command_list_reports_default_ribbon_placements() {
     assert_eq!(entry("sketch.solve")["ribbon"], json!([]));
 }
 
+/// The table of placements is made in one go; it says what laying out each section by itself says.
+#[test]
+fn placements_match_every_section_laid_out_by_itself() {
+    let specs = crate::command_specs();
+    let mut expected = std::collections::BTreeMap::<&str, Vec<(String, String, bool)>>::new();
+    for section in crate::ribbon::SECTIONS {
+        let (commands, promoted) = crate::ribbon::layout(section.tab, section.panel, &specs).unwrap();
+        for (index, command) in commands.iter().enumerate() {
+            let in_menu = index >= promoted;
+            let label = if in_menu { command.label } else { crate::ribbon::ribbon_button_label(command) };
+            expected.entry(command.id).or_default().push((section.panel.to_lowercase(), label.to_owned(), in_menu));
+        }
+    }
+    assert!(expected.len() > 100, "{}", expected.len());
+    for command in &specs {
+        let placed: Vec<_> = crate::ribbon::placements(command.id).into_iter().map(|p| (p.group.to_lowercase(), p.label, p.in_menu)).collect();
+        assert_eq!(placed, expected.remove(command.id).unwrap_or_default(), "{}", command.id);
+    }
+    assert!(expected.is_empty(), "{expected:?}");
+}
+
 #[test]
 fn every_default_ribbon_button_is_in_the_command_list() {
     let list = run(&mut Session::default(), "engine.commands", json!({}));

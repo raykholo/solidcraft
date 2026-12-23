@@ -25,6 +25,9 @@ mesh-convert = ["solidcraft-engine/mesh-convert"]
 cadir = ["solidcraft-engine/cadir"]
 bench-allocs = ["bench-support"]
 bench-support = []
+# The browser app keeps installed plugins (its own `plugins` feature turns this on). Desktop
+# builds always do.
+plugins = []
 # Anonymous usage statistics (docs/privacy.md, src/usage_stats.rs). Without it none of the
 # counting, the notice, the network code or the endpoint is compiled in.
 usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]
@@ -33,10 +36,18 @@ usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]
 # update installs (App Review guideline 2.5.2). Never a default feature; every other build is
 # unchanged.
 mas = ["solidcraft-engine/mas"]
+# The cat edition: the cat tree and cube navigators, the cat tree by default. SolidCat and
+# SolidCraft 3000 both build on it. Never a default feature; every other build is unchanged.
+cat = ["dep:chrono", "solidcraft-ui-kit/cat"]
+# SolidCat: SolidCraft with a cat. The cat edition under its own name and the orange cat theme.
+solidcat = ["cat", "solidcraft-engine/solidcat", "solidcraft-look/solidcat", "solidcraft-viewport/solidcat"]
 
 [dependencies]
 # det: the transcendental functions, the same bits on every platform (#13866).
 cad-geom = { workspace = true }
+# The cat edition: the machine's local time of day (the cat naps in the evening); the browser
+# build reads the page's own clock instead.
+chrono = { workspace = true, optional = true, features = ["clock"] }
 # Security-scoped bookmarks of opened files and linked designs (Mac App Store build, #26091);
 # does nothing in any other build.
 solidcraft-bookmarks = { workspace = true }
@@ -89,6 +100,7 @@ ttf-parser = { workspace = true }
 # The system's preferred languages on a first start (MIT OR Apache-2.0, maintained by
 # 1Password): the OS locale on desktop and, with `js`, `navigator.languages` in the browser (#10138).
 semver = { workspace = true }
+url = { workspace = true }
 # Updates: the downloaded package's SHA-256 (against the release's SHA256SUMS.txt), its optional
 # minisign signature (MIT), and the portable .zip's executables.
 sha2 = { workspace = true }
@@ -178,3 +190,10 @@ path = "tests/integration.rs"
 name = "ui_modules"
 harness = false
 required-features = ["bench-support"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+craft-plugin-wasm = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = ["Document", "Node", "Window", "Response", "ReadableStream", "ReadableStreamDefaultReader"] }

@@ -155,6 +155,14 @@ const ALLOWED_LITERALS: &[(&str, usize, &str)] = &[
     ),
     ("plugin_shaders.rs", 1, "the white tint that shows a plugin's background as its shader drew it"),
     ("plugin_tint.rs", 1, "the white tint that shows a plugin's panel tint as its shader answered it"),
+    ("plugin_overlay.rs", 2, "the white tint that shows the cat overlay's picture and its still frame as drawn"),
+    ("edition.rs", 1, "the white tint that shows SolidCat's brand mark as it is"),
+    ("ui_kit/overlay_edges.rs", 1, "the white tint that shows an overlay edge band's picture as it is"),
+    (
+        "timeline.rs",
+        6,
+        "the History bookend cat's own art: green eyes, dark pupils, a pink nose, white highlights, and fur shades blended from the accent token",
+    ),
     ("navigation.rs", 1, "the navigator's face shading, made from a token"),
     (
         "drawing_sheet_page.rs",

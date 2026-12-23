@@ -186,9 +186,28 @@
   (type (;8;) (func (param "slot" string) (param "options" $"#type4 json") (result 7)))
   (alias core export $main "__PACKAGE__/formats-provider@__VERSION__#export-file" (core func $__PACKAGE__/formats-provider@__VERSION__#export-file (;3;)))
   (func $export-file (;1;) (type 8) (canon lift (core func $__PACKAGE__/formats-provider@__VERSION__#export-file) (memory $memory) (realloc $realloc) string-encoding=utf8))
-  (instance $formats
-    (export "json" (type $json))
-    (export "plugin-error" (type $plugin-error))
-    (export "export-file" (func $export-file)))
+  ;; Export through a shim component, as wit-component does: a plain instance re-exports the imported
+  ;; types under their own identity, which WIT (and so the browser's transpiler) cannot describe.
+  (alias export $__PACKAGE__/types@__VERSION__ "command-failure" (type $shim-command-failure))
+  (alias export $__PACKAGE__/types@__VERSION__ "field-failure" (type $shim-field-failure))
+  (component $formats-shim
+    (type $def-json string)
+    (import "import-type-json" (type $import-json (eq $def-json)))
+    (type $def-command-failure (record (field "command" string) (field "reason" string)))
+    (import "import-type-command-failure" (type $import-command-failure (eq $def-command-failure)))
+    (type $def-field-failure (record (field "field" string) (field "reason" string)))
+    (import "import-type-field-failure" (type $import-field-failure (eq $def-field-failure)))
+    (type $def-plugin-error (variant (case "permission-denied" string) (case "command-failed" $import-command-failure) (case "limit-exceeded" string) (case "invalid-manifest" $import-field-failure) (case "invalid-input" $import-field-failure) (case "trap" string) (case "cancelled") (case "unsupported" string)))
+    (import "import-type-plugin-error" (type $import-plugin-error (eq $def-plugin-error)))
+    (import "import-func-export-file" (func $import-export-file (param "slot" string) (param "options" $import-json) (result (result (list u8) (error $import-plugin-error)))))
+    (export $export-json "json" (type $import-json))
+    (export $export-plugin-error "plugin-error" (type $import-plugin-error))
+    (export "export-file" (func $import-export-file) (func (param "slot" string) (param "options" $export-json) (result (result (list u8) (error $export-plugin-error))))))
+  (instance $formats (instantiate $formats-shim
+    (with "import-type-json" (type $json))
+    (with "import-type-command-failure" (type $shim-command-failure))
+    (with "import-type-field-failure" (type $shim-field-failure))
+    (with "import-type-plugin-error" (type $plugin-error))
+    (with "import-func-export-file" (func $export-file))))
   (export "__PACKAGE__/formats-provider@__VERSION__" (instance $formats))
 )

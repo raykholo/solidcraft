@@ -251,6 +251,14 @@ pub fn save_type(name: &str) -> (&'static str, &'static str, String) {
     }
 }
 
+/// Shown when the browser isn't allowed to write a design's file, on a save.
+pub const SAVE_NOT_ALLOWED: &str = "the browser wasn't given permission to write the file: use Save As to choose it again";
+
+/// Shown when the browser isn't allowed to use a recent design's file. No design is open then, so
+/// Save As is off: the way on is the same click again, or the Open dialog.
+pub const OPEN_NOT_ALLOWED: &str =
+    "the browser needs your permission to open this file: click the design again and choose Allow, or use Open to pick the file";
+
 /// Is this a cancelled dialog (the browser's `AbortError`)? Not an error to show.
 pub fn is_abort(error_name: &str) -> bool {
     error_name == "AbortError"
@@ -502,7 +510,7 @@ mod web {
     }
 
     async fn write_handle(handle: &FileSystemFileHandle, bytes: &[u8]) -> Result<(), String> {
-        ensure_readwrite(handle).await?;
+        ensure_readwrite(handle, super::SAVE_NOT_ALLOWED).await?;
         crate::files::write_handle(handle, bytes).await
     }
 
@@ -519,8 +527,8 @@ mod web {
     }
 
     /// Ask for write access if the browser doesn't hold it any more (after a reload): one prompt,
-    /// from the click that asked for the save.
-    async fn ensure_readwrite(handle: &FileSystemFileHandle) -> Result<(), String> {
+    /// from the click that asked for the file. `refused` is the error when the answer is no.
+    async fn ensure_readwrite(handle: &FileSystemFileHandle, refused: &str) -> Result<(), String> {
         let options = Object::new();
         let _ = Reflect::set(&options, &"mode".into(), &"readwrite".into());
         for method in ["queryPermission", "requestPermission"] {
@@ -534,7 +542,7 @@ mod web {
                 return Ok(());
             }
         }
-        Err("the browser wasn't given permission to write the file: use Save As to choose it again".into())
+        Err(refused.into())
     }
 
     // ---- IndexedDB: the handles, by id --------------------------------------------------
@@ -649,7 +657,7 @@ mod web {
         spawn_local(async move {
             let r = async {
                 let handle = handle_for(&id).await?;
-                ensure_readwrite(&handle).await?;
+                ensure_readwrite(&handle, super::OPEN_NOT_ALLOWED).await?;
                 read_handle(&handle).await
             };
             match r.await {
@@ -942,6 +950,16 @@ mod tests {
         assert_eq!(save_type("Plate.SCPRT"), ("SolidCraft Part", "application/octet-stream", ".scprt".to_string()));
         assert_eq!(save_type("Frame.scasm"), ("SolidCraft Assembly", "application/octet-stream", ".scasm".to_string()));
         assert_eq!(save_type("Frame.scdwg"), ("SolidCraft Drawing", "application/octet-stream", ".scdwg".to_string()));
+    }
+
+    #[test]
+    fn a_refused_open_names_only_what_the_start_page_offers() {
+        assert!(OPEN_NOT_ALLOWED.contains("Allow") && !OPEN_NOT_ALLOWED.contains("Save As"));
+        assert!(SAVE_NOT_ALLOWED.contains("Save As"));
+        // Neither may read as a file that is gone, which would drop it from the recent designs.
+        for text in [OPEN_NOT_ALLOWED, SAVE_NOT_ALLOWED] {
+            assert!(!["NotFoundError", "could not be found", "no longer remembers"].iter().any(|gone| text.contains(gone)));
+        }
     }
 
     #[test]

@@ -214,8 +214,16 @@ fn deliver_form_reply(app: &mut SolveApp, value: Value) {
     request.reply.send(value).unwrap();
     let source_guard =
         solidcraft_engine::schema::plugin::FormGuard { document_id: app.session.document_id.clone(), revision: app.session.design_revision() };
-    app.plugin_menu.dialogs.last_mut().unwrap().running =
-        Some(Running { serial: request.serial, reply, ticket: request.ticket, received: None, source_guard: Some(source_guard) });
+    app.plugin_menu.dialogs.last_mut().unwrap().running = Some(Running {
+        request: json!({}),
+        retried: false,
+        consent: None,
+        serial: request.serial,
+        reply,
+        ticket: request.ticket,
+        received: None,
+        source_guard: Some(source_guard),
+    });
 }
 
 #[test]
@@ -1461,7 +1469,7 @@ fn swatch_dialog_dropdown_and_filtered_grid_render_and_send_const_values() {
         let mut command = entry("finish", "read", json!([]));
         command.input_schema = schema(complete);
         let mut plugin = listed(if complete { "grid" } else { "dropdown" }, vec![command]);
-        plugin.swatches = Arc::new(std::sync::OnceLock::from(crate::plugin_images::read_swatches(&dir, &plugin.entries)));
+        plugin.swatches = Arc::new(crate::plugin_images::PendingArtwork::from(crate::plugin_images::read_swatches(&dir, &plugin.entries)));
         h.app.plugin_menu.listed = vec![plugin];
         h.app.plugin_menu.loaded = true;
         h.app.plugin_menu.dialogs.clear();
@@ -1552,7 +1560,7 @@ fn option_swatch_is_the_fallback_for_a_missing_picture_and_oversized_swatches_ar
     let artwork = crate::plugin_images::read_swatches(&dir, &plugin.entries);
     assert_eq!(artwork.swatches.keys().collect::<Vec<_>>(), ["small.png"], "the oversized swatch is refused");
     assert!(artwork.pictures.is_empty());
-    plugin.swatches = Arc::new(std::sync::OnceLock::from(artwork));
+    plugin.swatches = Arc::new(crate::plugin_images::PendingArtwork::from(artwork));
     h.app.plugin_menu.listed = vec![plugin];
     h.app.plugin_menu.loaded = true;
     h.app.plugin_menu.dialogs.clear();
@@ -2142,7 +2150,7 @@ fn dialog_hook_narrowing_preserves_an_edited_choice_until_the_user_selects_an_av
             if artwork == "complete" {
                 options[1]["x-solidcraft-swatch"] = json!("size.png");
             }
-            plugin.swatches = Arc::new(std::sync::OnceLock::from(crate::plugin_images::read_swatches(&h.dir, &plugin.entries)));
+            plugin.swatches = Arc::new(crate::plugin_images::PendingArtwork::from(crate::plugin_images::read_swatches(&h.dir, &plugin.entries)));
             assert_eq!(plugin.swatches.get().unwrap().swatches.len(), 1, "the swatch path must be exercised");
         }
         h.app.plugin_menu.dialogs.clear();
@@ -2804,6 +2812,7 @@ pub(crate) fn listed(id: &str, entries: Vec<solidcraft_engine::plugin::Entry>) -
         disabled: false,
         approval: String::new(),
         groups: BTreeSet::new(),
+        folder_requests: Vec::new(),
         entries,
         ribbon_groups: Vec::new(),
         panel_entries: Default::default(),
@@ -2811,6 +2820,9 @@ pub(crate) fn listed(id: &str, entries: Vec<solidcraft_engine::plugin::Entry>) -
         declarations: Default::default(),
         swatches: Default::default(),
         shaders: Vec::new(),
+        overlays: Vec::new(),
+        idle_turn_overlays: Default::default(),
+        depth_overlays: Vec::new(),
         tints: Vec::new(),
         panels: Vec::new(),
         shader_settings: Default::default(),
@@ -2820,6 +2832,7 @@ pub(crate) fn listed(id: &str, entries: Vec<solidcraft_engine::plugin::Entry>) -
         screen: None,
         screen_shader: None,
         screen_frames: false,
+        value_entries: Default::default(),
     }
 }
 
@@ -4706,7 +4719,7 @@ mod native {
         let asks = json!({"ok":true,"result":{"forms":[{"plugin":"boxes","entry":"make","params":{"length":7}}],"result":{}}});
         let opened = |h: &crate::scenario::Harness| h.app.plugin_menu.dialogs.iter().find(|d| d.entry == "make").map(|d| d.form_guard.clone());
         // The action is dispatched on this design: its reply opens the form.
-        run_panel(&mut h.app, "sample.make".into(), json!({})).unwrap();
+        run_panel(&mut h.app, "sample.make".into(), json!({}), None).unwrap();
         let request = h.app.control_held.pop_back().unwrap();
         check_dispatch(&mut h.app, &request).unwrap();
         request.reply.send(asks.clone()).unwrap();
@@ -4720,7 +4733,7 @@ mod native {
         h.app.plugin_menu.dialogs.clear();
         // Another design comes to the front before the reply: the form waits for its own design.
         let first = h.app.docs.current_tab();
-        run_panel(&mut h.app, "sample.make".into(), json!({})).unwrap();
+        run_panel(&mut h.app, "sample.make".into(), json!({}), None).unwrap();
         let request = h.app.control_held.pop_back().unwrap();
         check_dispatch(&mut h.app, &request).unwrap();
         crate::documents::open_tab(&mut h.app, solidcraft_engine_app::session()).unwrap();
@@ -4733,6 +4746,71 @@ mod native {
         assert!(opened(&h).is_some(), "opens when its design is back in front");
         assert!(h.app.plugin_menu.panel_runs.is_empty());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_panel_press_waits_for_the_finishing_feature_and_applies_once() {
+        panel_press_after_feature_in_view(false, false);
+    }
+
+    #[test]
+    fn a_panel_press_waits_for_the_finishing_feature_on_home_and_applies_once() {
+        panel_press_after_feature_in_view(true, false);
+    }
+
+    #[test]
+    fn a_panel_press_waits_for_the_finishing_feature_in_clean_view_and_applies_once() {
+        panel_press_after_feature_in_view(false, true);
+    }
+
+    fn panel_press_after_feature_in_view(home: bool, clean: bool) {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        let root = package("panel-after-feature");
+        h.app.session.plugin_state.plugins_dir = Some(root.clone());
+        let inspected = h.app.run("plugin.inspect", json!({"path":root.join("boxes")})).unwrap();
+        h.app.start("solid.box");
+        h.frames(2);
+        let commands = crate::dialogs::apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
+        let prepared = h.app.session.scratch().compute_commands(&commands, None).unwrap();
+        let (finish, done) = std::sync::mpsc::channel();
+        h.app.applying = Some(crate::dialogs::Applying {
+            done,
+            ready: None,
+            seen: true,
+            started: crate::now_ms(),
+            cmds: commands,
+            progress: Default::default(),
+            quality: Default::default(),
+        });
+        run_panel(&mut h.app, "boxes.make".into(), json!({"approval":inspected["approval"],"params":{"length":2,"width":3,"height":4}}), None)
+            .unwrap();
+        h.frames(1);
+        assert_eq!(h.app.control_held.len(), 1, "the press waits before taking its source snapshot");
+        assert!(h.app.plugin_menu.panel_runs[0].source_guard.is_none());
+        h.app.home.open = home;
+        if clean {
+            h.app.run("tab.window.clean", json!({"on":true})).unwrap();
+            assert!(crate::view_windows::is_clean(&h.app));
+        }
+        // A hidden dialog still holds the press until the feature commits.
+        h.frames(1);
+        assert_eq!(h.app.control_held.len(), 1);
+        assert!(h.app.plugin_menu.panel_runs[0].source_guard.is_none());
+        finish.send(Ok(prepared)).unwrap();
+        h.frames(1);
+        assert!(h.app.applying.is_none(), "the hidden apply is adopted before the next control drain");
+        assert_eq!(h.app.session.doc.features.len(), 1, "only the committed feature exists before the panel starts");
+        assert!(h.app.plugin_menu.panel_runs[0].source_guard.is_none());
+        assert_eq!(h.app.home.open, home, "adopting the feature preserves Home");
+        assert_eq!(crate::view_windows::is_clean(&h.app), clean, "adopting the feature preserves the clean view");
+        settle(&mut h);
+        h.frames(3);
+        assert!(h.app.applying.is_none() && h.app.dialog.is_none());
+        assert!(h.app.control_held.is_empty());
+        assert_eq!(h.app.home.open, home);
+        assert_eq!(crate::view_windows::is_clean(&h.app), clean);
+        assert_eq!(h.app.session.doc.features.len(), 2, "both the finishing feature and exactly one panel edit apply");
     }
 
     /// What a docked panel's event sends to [`run_panel`].
@@ -4754,7 +4832,7 @@ mod native {
     fn quick_changes_of_a_panel_field_wait_as_one_run_for_the_latest_value() {
         let mut h = crate::scenario::Harness::new();
         for step in 0..40 {
-            run_panel(&mut h.app, "sample.set".into(), panel_call("change", "/depth", json!(step))).expect("the queue never fills");
+            run_panel(&mut h.app, "sample.set".into(), panel_call("change", "/depth", json!(step)), None).expect("the queue never fills");
         }
         assert_eq!(waiting_panel_calls(&h), [("/depth".to_owned(), json!(39))]);
         assert_eq!((h.app.plugin_menu.panel_runs.len(), h.app.plugin_menu.pending.len()), (1, 1));
@@ -4762,7 +4840,7 @@ mod native {
         assert_eq!(request.params["params"]["ui_event"], request.params["params"]["params"], "the run and its event agree");
         // Once the run has left the queue, the next change waits as a run of its own.
         let started = h.app.control_held.pop_front().unwrap();
-        run_panel(&mut h.app, "sample.set".into(), panel_call("change", "/depth", json!(40))).unwrap();
+        run_panel(&mut h.app, "sample.set".into(), panel_call("change", "/depth", json!(40)), None).unwrap();
         assert_eq!(started.params["params"]["params"]["value"], json!(39));
         assert_eq!(waiting_panel_calls(&h), [("/depth".to_owned(), json!(40))]);
         assert_eq!(h.app.plugin_menu.panel_runs.len(), 2);
@@ -4774,7 +4852,7 @@ mod native {
     #[test]
     fn a_panel_change_replaces_no_other_waiting_run() {
         let mut h = crate::scenario::Harness::new();
-        let send = |h: &mut crate::scenario::Harness, command: &str, params: Value| run_panel(&mut h.app, command.into(), params).unwrap();
+        let send = |h: &mut crate::scenario::Harness, command: &str, params: Value| run_panel(&mut h.app, command.into(), params, None).unwrap();
         let depth = |value: i32| panel_call("change", "/depth", json!(value));
         send(&mut h, "sample.set", depth(1));
         send(&mut h, "sample.go", panel_call("press", "go", Value::Null));
@@ -4886,6 +4964,8 @@ mod native {
         h.app.session.plugin_state.plugins_dir = Some(h.dir.clone());
         h.app.services.tickets_http = Some(Arc::new(|_, _| {}));
         let inspected = h.app.run("plugin.inspect", json!({"path": folder.to_string_lossy()})).unwrap();
+        // SolidCat never offers Report…: its problem reports don't go to SolidCraft.
+        #[cfg(not(feature = "solidcat"))]
         assert!(crate::issue_report::toast_offers_report(&h.app), "precondition: error toasts offer Report… here");
 
         // The structured control-channel reply carries the invalid-input refusal details.
@@ -4931,13 +5011,18 @@ mod native {
 
         // A real plugin trap from a panel action still raises an error toast offering Report….
         h.app.status = None;
-        run_panel(&mut h.app, "sample.crash".into(), json!({"approval": inspected["approval"], "params": {}})).unwrap();
+        run_panel(&mut h.app, "sample.crash".into(), json!({"approval": inspected["approval"], "params": {}}), None).unwrap();
         settle(&mut h);
         let (msg, _, is_error) = h.app.status.clone().expect("error toast for plugin trap");
         assert!(is_error, "plugin trap must remain an error toast: {msg}");
         assert!(msg.contains("boom"), "trap reason stays visible: {msg}");
         h.frame();
-        assert!(has_text(&h.shapes, tr!("report.report_action")), "real plugin trap error toast still offers Report…");
+        // SolidCat sends no reports to SolidCraft, so it offers none.
+        assert_eq!(
+            has_text(&h.shapes, tr!("report.report_action")),
+            !crate::edition::SOLIDCAT,
+            "real plugin trap error toast still offers Report… where reports are on"
+        );
 
         // #30451: the plugin's own panel shows the failed run in a banner at its top, with Copy and
         // a close (×), after the toast is gone; closing hides it, and a successful run forgets it.
@@ -6599,4 +6684,82 @@ fn a_plugin_dialog_at_rest_stops_redrawing_on_the_frame_clock() {
     assert!(busy.count() < 30, "the preview settles within 30 frames (0.5 s of frame time)");
     let rest = h.frames_at_rest(1.0, 0.016);
     assert!(rest <= 2, "{rest} frames drawn in a second at rest");
+}
+
+#[test]
+fn entry_file_dialogs_return_cancelled_and_grant_only_the_chosen_file() {
+    let mut h = crate::scenario::Harness::new();
+    let path = h.dir.join("chosen.txt");
+    std::fs::write(&path, b"chosen").unwrap();
+    let mut command = entry("load", "read", json!([]));
+    command.input_schema = json!({"type":"object","properties":{"source":{"type":"object","x-solidcraft-file-dialog":"open"}}});
+    h.app.plugin_menu.listed = vec![listed("files", vec![command])];
+    open_entry(&mut h.app, 0, 0);
+    let id = h.app.plugin_menu.dialog().unwrap().id;
+    apply_browsed_run_file(&mut h.app, id, "source", None);
+    assert_eq!(h.app.plugin_menu.dialog().unwrap().ready(&h.app).unwrap()["source"], json!({"status":"cancelled"}));
+    assert!(h.app.plugin_menu.dialog().unwrap().folder_consent().unwrap().files.is_empty());
+    apply_browsed_run_file(&mut h.app, id, "source", Some(path.to_string_lossy().into_owned()));
+    let consent = h.app.plugin_menu.dialog().unwrap().folder_consent().unwrap();
+    assert_eq!(consent.files.len(), 1);
+    assert_eq!(consent.files[0].folder, std::fs::canonicalize(path).unwrap());
+    assert!(consent.files[0].read && !consent.files[0].write);
+    assert!(h.app.session.plugin_state.grants.is_empty() && h.app.preferences.plugin_grants.is_empty());
+}
+
+#[test]
+fn remembered_options_omit_run_file_answers() {
+    let mut h = crate::scenario::Harness::new();
+    let mut command = entry("load", "read", json!([]));
+    command.input_schema =
+        json!({"type":"object","properties":{"source":{"type":"object","x-solidcraft-file-dialog":"open"},"size":{"type":"number"}}});
+    h.app.plugin_menu.listed = vec![listed("files", vec![command])];
+    remember_options(&mut h.app, "files", "load", &json!({"source":{"status":"selected","path":"/tmp/private.txt"},"size":2}), true);
+    assert_eq!(remembered(&h.app, "files", "load").unwrap(), &json!({"size":2}));
+}
+
+#[test]
+fn optional_folder_window_recovery_uses_picker_and_retries_once() {
+    let mut h = Harness::new();
+    let mut plugin = listed("sample", vec![entry("make", "read", json!([]))]);
+    plugin.folder_requests.push(craft_plugin::FilePermission { name: "project".into(), read: true, write: false, optional: true });
+    h.app.plugin_menu.listed.push(plugin);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = calls.clone();
+    let path = h.dir.to_string_lossy().into_owned();
+    h.app.services.pick_folder = Some(Box::new(move |_| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(std::future::ready(Some(path.clone())))
+    }));
+    let failure =
+        json!({"ok":false,"error":"missing folder","plugin_error":{"kind":"permission_denied","plugin":"sample","permission":"files.read:project"}});
+    assert!(defer_folder(&mut h.app, &failure, None, json!({"command":"sample.make","params":{}}), None));
+    crate::file_picker::tick(&mut h.app, &h.ctx);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let approval = h.app.control_held.pop_front().unwrap();
+    assert_eq!(approval.params["command"], "plugin.approve");
+    assert_eq!(approval.params["params"]["approve"]["folders"][0]["name"], "project");
+    approval.reply.send(json!({"ok":true})).unwrap();
+    poll_deferred_folders(&mut h.app);
+    assert!(h.app.plugin_menu.panel_runs.last().unwrap().retried);
+    let run = h.app.control_held.pop_front().unwrap();
+    run.reply.send(failure).unwrap();
+    poll(&mut h.app);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn optional_folder_cancellation_keeps_missing_grant_error() {
+    let mut h = Harness::new();
+    let mut plugin = listed("sample", vec![]);
+    plugin.folder_requests.push(craft_plugin::FilePermission { name: "project".into(), read: true, write: false, optional: true });
+    h.app.plugin_menu.listed.push(plugin);
+    h.app.services.pick_folder = Some(Box::new(|_| Box::pin(std::future::ready(None))));
+    let failure =
+        json!({"ok":false,"error":"missing folder","plugin_error":{"kind":"permission_denied","plugin":"sample","permission":"files.read:project"}});
+    assert!(defer_folder(&mut h.app, &failure, None, json!({}), None));
+    crate::file_picker::tick(&mut h.app, &h.ctx);
+    assert!(h.app.plugin_menu.deferred.is_empty());
+    assert!(h.app.control_held.is_empty());
+    assert!(h.app.status.as_ref().is_some_and(|status| status.2));
 }

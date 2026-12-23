@@ -2,7 +2,7 @@
 //! picture of the design rendered from it. Shown on launch without a file and from the house
 //! button or the first document tab; selecting a design returns to its view.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use solidcraft_engine::Session;
 use solidcraft_engine::io::vfs::same_path_text;
@@ -10,6 +10,127 @@ use solidcraft_engine::io::vfs::same_path_text;
 use crate::SolveApp;
 use crate::start_page;
 use crate::ui_kit::{PreviewImage, PreviewShadow, PreviewTextures};
+
+/// Complete a host's startup after file and recovery discovery. Called once on desktop. The web
+/// app starts on Home instead, where the bowl is a sample: it takes seconds to build, and in the
+/// browser that would hold up the page's only thread just when it first shows.
+#[cfg(feature = "solidcat")]
+pub fn open_first_design(app: &mut SolveApp, blocked: bool) {
+    if std::mem::replace(&mut app.home.launch_checked, true) {
+        return;
+    }
+    // Someone with designs of their own comes back to Home, which lists them.
+    let first_visit = app.home.recent.is_empty() && app.recoverable.is_empty();
+    if !blocked && first_visit && app.file_load.idle() && crate::documents::active_is_blank(app) && app.docs.count() == 1 {
+        open_catbowl(app);
+        app.home.launch_bowl = Some((app.session.doc.clone(), app.session.revision));
+    }
+}
+
+/// Only the automatic, unchanged launch copy may yield its tab to a later file open.
+#[cfg(feature = "solidcat")]
+pub(crate) fn untouched_launch_bowl(app: &SolveApp) -> bool {
+    app.home.launch_bowl.as_ref().is_some_and(|(doc, revision)| {
+        std::sync::Arc::ptr_eq(doc, &app.session.doc) && *revision == app.session.revision && app.session.path.is_none() && !app.session.is_dirty()
+    })
+}
+
+/// Put an empty design in place of the untouched launch copy.
+#[cfg(feature = "solidcat")]
+pub(crate) fn clear_launch_bowl(app: &mut SolveApp) {
+    if untouched_launch_bowl(app) && crate::documents::adopt(app, Session::default()) {
+        app.home.launch_bowl = None;
+        crate::prefs::apply_new_design(app);
+    }
+}
+
+/// The bowl's number among the samples built beside the page.
+#[cfg(all(feature = "solidcat", target_arch = "wasm32"))]
+const BOWL: usize = usize::MAX;
+
+/// The bowl's tile: in the browser it is built in the worker, as the samples are.
+#[cfg(feature = "solidcat")]
+fn pick_catbowl(app: &mut SolveApp) {
+    #[cfg(target_arch = "wasm32")]
+    if app.browser_ahead.is_some() {
+        if app.home.samples.contains_key(&BOWL) {
+            open_sample(app, BOWL);
+        } else {
+            app.home.wanted = Some(BOWL);
+        }
+        return;
+    }
+    open_catbowl(app);
+}
+
+/// Whether the bowl was picked and is still being built beside the page.
+#[cfg(feature = "solidcat")]
+fn bowl_opening(app: &SolveApp) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return app.home.wanted == Some(BOWL);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = app;
+        false
+    }
+}
+
+#[cfg(feature = "solidcat")]
+fn open_catbowl(app: &mut SolveApp) {
+    match solidcraft_engine::io::read_design(include_bytes!("../assets/cat/catbowl.sc")) {
+        Ok(doc) => {
+            let mut copy = Session::opened(doc, None);
+            copy.doc_mut().name = tr!(app, "cat.bowl_title").into();
+            copy.mark_saved();
+            crate::documents::adopt(app, copy);
+            app.home.open = false;
+        }
+        Err(error) => app.set_status(error.to_string(), true),
+    }
+}
+
+/// The start page's lessons tile: ask to install SolidCraft Learn, or show its panel. Also run
+/// once an install begun at the tile has succeeded.
+#[cfg(feature = "solidcat")]
+pub(crate) fn open_lessons(app: &mut SolveApp, ctx: &egui::Context) {
+    crate::plugin_menu::ensure_listed(app);
+    let Some(plugin) = app.plugin_menu.listed.iter().find(|plugin| plugin.id == "learn").cloned() else {
+        crate::plugin_install::ask_learn(app);
+        return;
+    };
+    // Turned off by the user: turning it on again is theirs to do, on the Plugins page.
+    if !crate::plugin_menu::shown(app, &plugin) {
+        crate::prefs::open_at(app, crate::prefs::PAGE_PLUGINS);
+        return;
+    }
+    app.home.lessons_panel =
+        plugin.declarations.panels.first().and_then(|panel| crate::panel_runtime::plugin_instance(&plugin.id, panel).ok()).map(|id| (id, 30));
+    if crate::documents::active_is_blank(app) {
+        // Also puts an empty design in place of the untouched sample a first visit opens.
+        crate::documents::new_design(app);
+    } else {
+        app.home.open = false;
+    }
+    // The workspace, and the panel's retry, need a frame that no input may bring.
+    ctx.request_repaint();
+}
+
+/// The lesson panel may have been closed, or sit behind another tab. Its layout entry can only be
+/// opened once the workspace has drawn, so this tries for a few frames.
+#[cfg(feature = "solidcat")]
+pub(crate) fn reveal_lessons(app: &mut SolveApp, ctx: &egui::Context) {
+    let Some((panel, tries)) = app.home.lessons_panel.take() else { return };
+    crate::browser::reveal_shared_panel(app, &panel.0);
+    let in_front = app.panel_runtime().is_some_and(|runtime| {
+        let layout = runtime.layout().layout();
+        layout.instance(&panel).is_ok_and(|instance| instance.requested_open)
+            && layout.containing(&panel).is_ok_and(|section| !section.collapsed && section.active == panel)
+    });
+    if !in_front && tries > 1 {
+        app.home.lessons_panel = Some((panel, tries - 1));
+        ctx.request_repaint();
+    }
+}
 
 /// Recent designs kept.
 pub const MAX_RECENT: usize = 12;
@@ -51,10 +172,20 @@ type Made = (String, Option<PreviewImage>, Option<Session>);
 
 #[derive(Default)]
 pub struct HomeState {
+    #[cfg(feature = "solidcat")]
+    launch_checked: bool,
+    #[cfg(feature = "solidcat")]
+    launch_bowl: Option<(std::sync::Arc<solidcraft_engine::doc::Document>, u64)>,
+    /// The lesson panel still to be brought to the front, and the frames left to try.
+    #[cfg(feature = "solidcat")]
+    lessons_panel: Option<(solidcraft_engine::panels::InstanceId, u8)>,
     section: Section,
     pub open: bool,
     /// Recent design paths, newest first (kept in the preferences).
     pub recent: Vec<String>,
+    /// The web build has read its stored files (`recheck_recent`): only then is a design that
+    /// can't be found really missing.
+    files_read: bool,
     pub opened_at: std::collections::BTreeMap<String, u64>,
     /// Designs the user removed from the list. Kept in the preferences so a host that rebuilds
     /// the recent list from its stored designs (the web build, see `sync_recents`) does not add
@@ -64,6 +195,10 @@ pub struct HomeState {
     /// Recover still lists the designs.
     pub recovery_banner_hidden: bool,
     thumbs: HashMap<String, Option<PreviewTextures>>,
+    /// The app's own pictures on their way to their tiles, in the order the page shows them: the
+    /// picture's key, and the picture when a thread has unpacked it already. The page puts one up
+    /// in each frame ([`show_next_picture`]).
+    shipped: VecDeque<(String, Option<PreviewImage>)>,
     /// Keys whose picture could not be made (an empty or unreadable design). Terminal: the card
     /// shows a placeholder instead of spinning forever. Cleared when the design is opened or saved
     /// (see `add_recent`), which asks for the picture again.
@@ -86,6 +221,9 @@ pub struct HomeState {
     stop: std::sync::Arc<solidcraft_engine::doc::progress::Progress>,
     /// A sample picked before its design was ready.
     wanted: Option<usize>,
+    /// The sample the browser's worker is building, and where its design arrives.
+    #[cfg(target_arch = "wasm32")]
+    building: Option<(usize, std::sync::mpsc::Receiver<Option<Vec<u8>>>)>,
     /// Whether each recent file is there, found off the window thread (a stat of a slow or
     /// disconnected drive must not hold up the page); unknown counts as there.
     present: HashMap<String, bool>,
@@ -140,6 +278,12 @@ impl HomeState {
         self.wanted = None;
     }
 
+    /// Whether the start page waits for a picked sample's design.
+    #[cfg(feature = "solidcat")]
+    pub(crate) fn opening_sample(&self) -> bool {
+        self.open && self.wanted.is_some()
+    }
+
     /// Put a design at the top of the recent list.
     pub fn add_recent(&mut self, path: &str) {
         // Opened or saved just now, so reachable: the Mac App Store build keeps a bookmark to
@@ -169,6 +313,7 @@ impl HomeState {
     /// each reload) calls this once they are in: until then the answers were "missing", and
     /// they were kept, so a design stored in the browser stayed marked missing and got no picture.
     pub fn recheck_recent(&mut self) {
+        self.files_read = true;
         for path in &self.recent {
             self.present.remove(path);
             self.signed.remove(path);
@@ -467,6 +612,55 @@ fn sample_picture(i: usize) -> Option<PreviewImage> {
         .ok()
 }
 
+/// The bowl's key among the pictures.
+#[cfg(feature = "solidcat")]
+const BOWL_PICTURE: &str = "catbowl";
+
+/// Unpack the picture shipped with the app under this key.
+fn shipped_picture(key: &str) -> Option<PreviewImage> {
+    #[cfg(feature = "solidcat")]
+    if key == BOWL_PICTURE {
+        return decode_thumbnail(include_bytes!("../assets/cat/catbowl.png").to_vec());
+    }
+    sample_picture(key.strip_prefix("sample:")?.parse().ok()?)
+}
+
+/// Ask for the app's own pictures, once: the bowl's first, then the samples' in the order of
+/// their tiles, so those on the screen come before those further down.
+fn want_shipped(h: &mut HomeState) {
+    #[cfg(feature = "solidcat")]
+    if !h.thumbs.contains_key(BOWL_PICTURE) {
+        h.thumbs.insert(BOWL_PICTURE.into(), None);
+        h.shipped.push_front((BOWL_PICTURE.into(), None));
+    }
+    for i in 0..solidcraft_engine::sample::samples().len() {
+        let key = format!("sample:{i}");
+        if h.thumbs.contains_key(&key) {
+            continue;
+        }
+        h.thumbs.insert(key.clone(), None);
+        // Unpacked on the thumbnail thread where there is one; `poll` takes it up from there.
+        if cfg!(target_arch = "wasm32") {
+            h.shipped.push_back((key, None));
+        } else {
+            h.queued.push(format!("samplepic:{i}"));
+        }
+    }
+}
+
+/// Put up the next of the app's own pictures: one in a frame, since all of them at once held up
+/// a browser page's first picture. A frame drawn in several passes still takes only one.
+fn show_next_picture(h: &mut HomeState, ctx: &egui::Context) {
+    if ctx.current_pass_index() > 0 {
+        return;
+    }
+    let Some((key, unpacked)) = h.shipped.pop_front() else { return };
+    let picture = unpacked.or_else(|| shipped_picture(&key));
+    install(h, ctx, &key, picture);
+    // For the next one, or for the recent designs that waited for the last.
+    ctx.request_repaint();
+}
+
 /// Build what a key stands for (on the web, which has no threads; elsewhere [`make_watched`]).
 #[cfg(any(test, target_arch = "wasm32"))]
 fn make(key: &str) -> Made {
@@ -604,6 +798,78 @@ fn start_sample(h: &mut HomeState) {
     }
 }
 
+/// What the worker needs to build sample `i`: a design to start from and the commands to run on it.
+#[cfg(target_arch = "wasm32")]
+fn sample_request(app: &SolveApp, i: usize) -> Option<Vec<u8>> {
+    use solidcraft_engine::browser_ahead::{request, script_commands};
+    #[cfg(feature = "solidcat")]
+    if i == BOWL {
+        let mut doc = solidcraft_engine::io::read_design(include_bytes!("../assets/cat/catbowl.sc")).ok()?;
+        doc.name = tr!(app, "cat.bowl_title").into();
+        return request(&doc, &[]).ok();
+    }
+    #[cfg(not(feature = "solidcat"))]
+    let _ = app;
+    let samples = solidcraft_engine::sample::samples();
+    request(&Session::default().doc, &script_commands(&(samples.get(i)?.script)()).ok()?).ok()
+}
+
+/// The picked sample's design once it is built. The browser has no threads, and building one here
+/// stops the page for seconds, so the worker beside the page builds it ([`crate::deferred`]) and
+/// the page opens what comes back. Without the worker the page builds it, as before.
+#[cfg(target_arch = "wasm32")]
+fn build_wanted(app: &mut SolveApp, ctx: &egui::Context) -> Option<Made> {
+    let wait = std::time::Duration::from_millis(100);
+    let made = |i: usize, session: Option<Session>| (format!("sample:{i}"), None, session);
+    let here = |app: &mut SolveApp, i: usize| {
+        #[cfg(feature = "solidcat")]
+        if i == BOWL {
+            app.home.wanted = None;
+            open_catbowl(app);
+            return None;
+        }
+        let _ = app;
+        Some(make(&format!("sample:{i}")))
+    };
+    if let Some((i, reply)) = app.home.building.take() {
+        let reply = match reply.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                app.home.building = Some((i, reply));
+                ctx.request_repaint_after(wait);
+                return None;
+            }
+            reply => reply.ok().flatten(),
+        };
+        let session = reply.and_then(|bytes| match solidcraft_engine::browser_ahead::opened(&bytes) {
+            Ok(session) => Some(session),
+            Err(error) => {
+                log::warn!("the sample built beside the page does not open: {error}");
+                None
+            }
+        });
+        if let Some(mut session) = session {
+            if let Some(sample) = solidcraft_engine::sample::samples().get(i) {
+                session.doc_mut().name = sample.name.to_string();
+                session.mark_saved();
+            }
+            return Some(made(i, Some(session)));
+        }
+        return if app.home.wanted == Some(i) { here(app, i) } else { None };
+    }
+    let i = app.home.wanted.filter(|i| !app.home.samples.contains_key(i))?;
+    if let Some(host) = app.browser_ahead.clone()
+        && let Some(request) = sample_request(app, i)
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        if host.submit_design(request, tx) {
+            app.home.building = Some((i, rx));
+            ctx.request_repaint_after(wait);
+            return None;
+        }
+    }
+    here(app, i)
+}
+
 /// Take finished pictures and designs (one job per frame on the web, where there are no
 /// threads).
 fn poll(app: &mut SolveApp, ctx: &egui::Context) {
@@ -658,10 +924,13 @@ fn poll(app: &mut SolveApp, ctx: &egui::Context) {
         }
     }
     #[cfg(target_arch = "wasm32")]
-    if let Some(i) = app.home.wanted {
-        done.push(make(&format!("sample:{i}")));
-        ctx.request_repaint();
-    } else if !app.home.queued.is_empty() {
+    if app.home.wanted.is_some() || app.home.building.is_some() {
+        if let Some(made) = build_wanted(app, ctx) {
+            done.push(made);
+            ctx.request_repaint();
+        }
+    } else if app.home.shipped.is_empty() && !app.home.queued.is_empty() {
+        // The app's own pictures go first: a recent design can take seconds to build.
         let key = app.home.queued.remove(0);
         done.push(make(&key));
         ctx.request_repaint();
@@ -677,6 +946,10 @@ fn poll(app: &mut SolveApp, ctx: &egui::Context) {
         // settle into a terminal "failed" state so its card stops spinning (#4655); `install`
         // records that.
         let is_sample = key.starts_with("sample:");
+        if is_sample && session.is_none() && img.is_some() {
+            app.home.shipped.push_back((key, img));
+            continue;
+        }
         let already_ready = app.home.thumbs.get(&key).is_some_and(Option::is_some);
         if img.is_some() || (!is_sample && !already_ready) || !app.home.thumbs.contains_key(&key) {
             install(&mut app.home, ctx, &key, img);
@@ -830,11 +1103,20 @@ enum FileAction {
     ForgetRecent(usize),
     ShowInFolder(usize),
     Sample(usize),
+    #[cfg(feature = "solidcat")]
+    CatBowl,
+    #[cfg(feature = "solidcat")]
+    Lessons,
 }
 
 /// File view replaces the workspace while keeping the open design and its history intact.
 pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     poll(app, ui.ctx());
+    show_next_picture(&mut app.home, ui.ctx());
+    want_shipped(&mut app.home);
+    if !app.home.shipped.is_empty() {
+        ui.ctx().request_repaint();
+    }
     let file_menu_open = ui.ctx().data(|data| data.get_temp::<bool>(egui::Id::unique("sc_file_menu"))).unwrap_or(false);
     let interactive = !app.file_picker_busy() && !app.file_load_holds() && !file_menu_open;
     // Help windows draw before Home; remember their prior visibility so one Escape closes only the window.
@@ -885,21 +1167,6 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             return;
         }
     }
-    let samples = solidcraft_engine::sample::samples();
-    for i in 0..samples.len() {
-        let key = format!("sample:{i}");
-        if !app.home.thumbs.contains_key(&key) {
-            // Decoded on the thumbnail thread where there is one; the card shows its placeholder
-            // until the picture arrives.
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                app.home.queued.push(format!("samplepic:{i}"));
-                app.home.thumbs.insert(key, None);
-            }
-            #[cfg(target_arch = "wasm32")]
-            install(&mut app.home, ui.ctx(), &key, sample_picture(i));
-        }
-    }
     let recent = app.home.recent.clone();
     ask_present(&mut app.home, ui.ctx(), &recent);
     for path in &recent {
@@ -921,17 +1188,17 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         }),
         rail: rail(app),
         title: match app.home.section {
+            Section::Start if crate::edition::SOLIDCAT => crate::edition::NAME.into(),
             Section::Start => app.tr_label("Start").into(),
             Section::Recovery => app.tr_label("Recover").into(),
             Section::Export => tr!(app, "home.export").into(),
         },
-        hint: app
-            .tr_by_id(match app.home.section {
-                Section::Start => "home.start_hint",
-                Section::Recovery => "home.recovery_hint",
-                Section::Export => "home.export_hint",
-            })
-            .into(),
+        hint: crate::edition::named(app.tr_by_id(match app.home.section {
+            Section::Start => "home.start_hint",
+            Section::Recovery => "home.recovery_hint",
+            Section::Export => "home.export_hint",
+        }))
+        .into(),
         error: app.status.as_ref().filter(|(_, _, error)| *error).map(|(message, _, _)| message.as_str().into()),
         body: match app.home.section {
             Section::Start => start_page::Body::Start(Box::new(start_body(app))),
@@ -974,7 +1241,7 @@ fn rail(app: &SolveApp) -> Vec<start_page::RailItem<'_, FileAction>> {
         ("home:settings", tr!(app, "home.settings").into(), format!("{primary},"), None, true, FileAction::Settings),
         ("home:shortcuts", tr!(app, "home.shortcuts").into(), String::new(), None, true, FileAction::Shortcuts),
         ("home:crashes", tr!(app, "home.crashes").into(), String::new(), None, true, FileAction::Crashes),
-        ("home:about", app.tr_label("About SolidCraft").into(), String::new(), None, true, FileAction::About),
+        ("home:about", crate::edition::about_label().into(), String::new(), None, true, FileAction::About),
     ];
     let mut rail = Vec::with_capacity(nav.len() + 2 + crate::links::LINKS.len() + 1);
     for (index, (id, label, shortcut, section, enabled, chosen)) in nav.into_iter().enumerate() {
@@ -1031,7 +1298,10 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
     });
     let shortcut = if cfg!(target_os = "macos") { "⌘O" } else { "Ctrl+O" };
     let open_hint = tr!("home.open_hint", shortcut = shortcut);
-    let tiles = [
+    // The browser build of SolidCat has no IGES reader.
+    let import_hint = if solidcraft_engine::io::SLIM_BROWSER { tr!(app, "cat.import_hint_web") } else { tr!(app, "home.import_hint") };
+    #[cfg_attr(not(feature = "solidcat"), allow(unused_mut))]
+    let mut tiles: Vec<_> = [
         // A Unified design: everything in one .sc, as ever, first.
         ("home:new_mm", "new", tr!(app, "home.new_mm"), start_page::Label::from(tr!(app, "home.new_unified_hint")), true, FileAction::New("mm")),
         ("home:new_inches", "new", tr!(app, "home.new_inches"), tr!(app, "home.new_unified_inches_hint").into(), false, FileAction::New("in")),
@@ -1047,7 +1317,7 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
             FileAction::NewDrawingFile,
         ),
         ("home:open_tile", "open", tr!(app, "home.open"), open_hint.into(), false, FileAction::Open),
-        ("home:import", "import", tr!(app, "home.import"), tr!(app, "home.import_hint").into(), false, FileAction::Import),
+        ("home:import", "import", tr!(app, "home.import"), import_hint.into(), false, FileAction::Import),
     ]
     .into_iter()
     .map(|(id, icon, title, hint, primary, chosen)| start_page::Tile {
@@ -1059,8 +1329,24 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
         chosen,
     })
     .collect();
+    // First, where someone new to the app looks.
+    #[cfg(feature = "solidcat")]
+    if crate::plugin_install::offers_learn() {
+        tiles.insert(
+            0,
+            start_page::Tile {
+                id: "home:lessons".into(),
+                icon: start_page::Icon::Kit("help"),
+                title: tr!(app, "cat.lessons").into(),
+                hint: tr!(app, "cat.lessons_hint").into(),
+                primary: false,
+                chosen: FileAction::Lessons,
+            },
+        );
+    }
     let recent = app.home.recent.iter().enumerate().map(|(index, path)| recent_entry(app, index, path)).collect();
-    let samples = solidcraft_engine::sample::samples()
+    #[cfg_attr(not(feature = "solidcat"), allow(unused_mut))]
+    let mut samples: Vec<_> = solidcraft_engine::sample::samples()
         .iter()
         .enumerate()
         .map(|(index, sample)| start_page::Sample {
@@ -1071,12 +1357,23 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
             chosen: FileAction::Sample(index),
         })
         .collect();
+    #[cfg(feature = "solidcat")]
+    samples.insert(
+        0,
+        start_page::Sample {
+            title: tr!(app, "cat.bowl_title").into(),
+            description: (if bowl_opening(app) { tr!(app, "home.opening") } else { tr!(app, "cat.bowl_about") }).into(),
+            icon: start_page::Icon::Kit("box"),
+            thumbnail: texture(app.home.thumbs.get(BOWL_PICTURE).and_then(Option::as_ref)),
+            chosen: FileAction::CatBowl,
+        },
+    );
     start_page::Start {
         banner,
         actions_title: app.tr_label("New").into(),
         actions: start_page::Tiles { grid: "home_new", tiles },
         recent_title: tr!(app, "home.recent").into(),
-        recent_empty: tr!(app, "home.recent_empty").into(),
+        recent_empty: if crate::edition::SOLIDCAT { tr!(app, "cat.recent_empty") } else { tr!(app, "home.recent_empty") }.into(),
         recent,
         samples_title: tr!(app, "home.samples").into(),
         samples,
@@ -1086,7 +1383,7 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
 fn recent_entry<'a>(app: &'a SolveApp, index: usize, path: &'a str) -> start_page::Recent<'a, FileAction> {
     // Keep the extension so plate.step and plate.stl are not both "plate" (#9081).
     let title = std::path::Path::new(path).file_name().map_or_else(|| path.into(), |name| name.to_string_lossy());
-    let missing = !available(app, path);
+    let missing = !available(app, path) && (app.home.files_read || !cfg!(target_arch = "wasm32"));
     let when = if app.session.path.as_deref() == Some(path) { tr!(app, "home.open_now").to_string() } else { recent_time(app, path) };
     let shown_path: start_page::Label<'a> = if missing {
         format!("{} · {}", tr!(app, "home.missing"), friendly_path(path)).into()
@@ -1257,6 +1554,7 @@ fn export_tiles(app: &SolveApp) -> start_page::Tiles<'_, FileAction> {
         .into_iter()
         // cadmpeg's Rhino writer needs a temporary file, which the browser has not.
         .filter(|(id, ..)| *id != "3dm" || !cfg!(target_arch = "wasm32"))
+        .filter(|(id, ..)| !solidcraft_engine::io::left_out_path(&format!("file.{id}")))
         .map(|(id, format, hint, chosen)| start_page::Tile {
             id: format!("home:export:{id}").into(),
             icon: start_page::Icon::Kit("export"),
@@ -1376,6 +1674,10 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, action: FileAction) {
             }
         }
         FileAction::Sample(index) => open_sample(app, index),
+        #[cfg(feature = "solidcat")]
+        FileAction::CatBowl => pick_catbowl(app),
+        #[cfg(feature = "solidcat")]
+        FileAction::Lessons => open_lessons(app, ctx),
     }
 }
 
@@ -1965,6 +2267,68 @@ mod tests {
         assert!(h.app.home.samples.is_empty(), "no sample model was built");
     }
 
+    /// The bowl's picture and the samples', whether they come packed (the browser) or unpacked by
+    /// the thumbnail thread: a frame puts up one, however many passes it is drawn in, and as many
+    /// frames as there are pictures put up all of them, in the order of the tiles.
+    #[test]
+    fn each_frame_puts_up_one_of_the_apps_own_pictures_until_all_are_there() {
+        let samples = solidcraft_engine::sample::samples().len();
+        for unpacked in [false, true] {
+            let mut h = HomeState::default();
+            want_shipped(&mut h);
+            assert!(h.thumbs.values().all(Option::is_none), "asking for the pictures unpacks none");
+            let bowl = h.shipped.len();
+            assert_eq!(bowl, usize::from(crate::edition::SOLIDCAT));
+            h.shipped.extend((0..samples).map(|i| (format!("sample:{i}"), unpacked.then(|| sample_picture(i)).flatten())));
+            let order: Vec<String> = h.shipped.iter().map(|(key, _)| key.clone()).collect();
+            let ctx = egui::Context::default();
+            let up = |h: &HomeState| h.thumbs.values().filter(|textures| textures.is_some()).count();
+            for (frame, key) in order.iter().enumerate() {
+                let mut passes = 0;
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    show_next_picture(&mut h, ui.ctx());
+                    if ui.ctx().current_pass_index() == 0 {
+                        ui.ctx().request_discard("a second pass");
+                    }
+                    passes += 1;
+                });
+                output.textures_delta.clear();
+                assert_eq!(passes, 2);
+                assert_eq!(up(&h), frame + 1, "frame {frame}");
+                assert!(h.thumbs.get(key).is_some_and(Option::is_some), "frame {frame}: {key}");
+                assert!(ctx.has_requested_repaint(), "frame {frame} asks for the next");
+            }
+            assert_eq!(h.ready_samples(), samples);
+            assert!(h.shipped.is_empty() && h.failed.is_empty());
+        }
+    }
+
+    /// On the page: no picture in its first frame, then at most one more in each.
+    #[test]
+    fn the_start_page_puts_up_at_most_one_of_its_own_pictures_in_a_frame() {
+        let mut h = crate::scenario::Harness::new();
+        // As at launch: the harness has drawn a few frames already.
+        h.app.home = HomeState::default();
+        h.app.home.show(0);
+        let up = |h: &crate::scenario::Harness| h.app.home.thumbs.values().filter(|textures| textures.is_some()).count();
+        let all = solidcraft_engine::sample::samples().len() + usize::from(crate::edition::SOLIDCAT);
+        h.frames(1);
+        assert_eq!(up(&h), 0, "the first frame waits for no picture");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut before = 0;
+        while before < all && std::time::Instant::now() < deadline {
+            h.frames(1);
+            let now = up(&h);
+            assert!(now <= before + 1, "{before} pictures, then {now}");
+            if now == before {
+                // The thumbnail thread is still unpacking.
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            before = now;
+        }
+        assert_eq!(before, all);
+    }
+
     #[test]
     fn opening_a_sample_from_home_restores_the_assistant_contents() {
         let mut h = crate::scenario::Harness::new();
@@ -2486,5 +2850,102 @@ mod tests {
         let status = app.status.clone().map(|s| s.0).unwrap_or_default();
         assert_eq!(status, format!("{} is no longer there", crate::display_user_path(&path)));
         assert!(!status.contains(&stitch), "{status}");
+    }
+}
+
+#[cfg(all(test, feature = "solidcat"))]
+mod catbowl_tests {
+    #[test]
+    fn file_argument_and_safe_mode_suppress_launch_bowl() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        super::open_first_design(&mut app, true);
+        assert!(app.session.doc.features.is_empty());
+        super::open_first_design(&mut app, false);
+        assert!(app.session.doc.features.is_empty());
+    }
+
+    #[test]
+    fn file_argument_keeps_chosen_file_and_no_bowl() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        let mut file = solidcraft_engine::Session::default();
+        file.path = Some("argument.sc".into());
+        assert!(crate::documents::adopt(&mut app, file));
+        super::open_first_design(&mut app, true);
+        assert_eq!(app.session.path.as_deref(), Some("argument.sc"));
+        assert!(app.session.doc.features.is_empty());
+        assert_eq!(app.docs.count(), 1);
+    }
+
+    #[test]
+    fn pending_recovery_keeps_offer_without_bowl() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        app.recoverable.push(solidcraft_engine::recovery::Entry {
+            id: "pending".into(),
+            path: None,
+            name: "Recovered".into(),
+            saved_at: 0,
+            features: 3,
+        });
+        super::open_first_design(&mut app, false);
+        assert!(app.session.doc.features.is_empty());
+        assert_eq!(app.recoverable.len(), 1);
+    }
+
+    #[test]
+    fn someone_with_recent_designs_comes_back_to_home() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        app.home.recent.push("shelf.sc".into());
+        super::open_first_design(&mut app, false);
+        assert!(app.session.doc.features.is_empty());
+    }
+
+    #[test]
+    fn new_design_replaces_the_untouched_launch_bowl() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        super::open_first_design(&mut app, false);
+        crate::documents::new_design(&mut app);
+        assert!(app.session.doc.features.is_empty());
+        assert_eq!(app.docs.count(), 1);
+    }
+
+    #[test]
+    fn lessons_start_in_an_empty_design_but_keep_a_changed_bowl() {
+        for changed in [false, true] {
+            let mut app = crate::SolveApp::new(Default::default(), Default::default());
+            super::open_first_design(&mut app, false);
+            if changed {
+                app.session.doc_mut().name = "Mine".into();
+            }
+            super::clear_launch_bowl(&mut app);
+            assert_eq!(app.session.doc.features.is_empty(), !changed);
+        }
+    }
+
+    #[test]
+    fn late_open_replaces_untouched_launch_bowl() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        super::open_first_design(&mut app, false);
+        assert!(super::untouched_launch_bowl(&app));
+        let mut file = solidcraft_engine::Session::default();
+        file.path = Some("chosen.sc".into());
+        assert!(crate::documents::adopt_in_new_tab(&mut app, file));
+        assert_eq!(app.docs.count(), 1);
+        assert_eq!(app.session.path.as_deref(), Some("chosen.sc"));
+    }
+
+    #[test]
+    fn plain_launch_opens_named_bowl_with_history_and_design_view() {
+        crate::i18n::install();
+        let mut first = crate::SolveApp::new(Default::default(), Default::default());
+        super::open_first_design(&mut first, false);
+        assert!(!first.session.doc.features.is_empty());
+        assert!(first.session.path.is_none());
+        assert_eq!(first.session.doc.name, "Cat food bowl");
+        assert!(!first.home.open);
+        let stored = first.prefs();
+        let mut second = crate::SolveApp::new(Default::default(), Default::default());
+        second.load_prefs(&stored);
+        super::open_first_design(&mut second, false);
+        assert!(!second.session.doc.features.is_empty());
     }
 }

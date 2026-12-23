@@ -275,7 +275,7 @@ pub(super) fn selection_summary(app: &SolveApp) -> String {
         parts.push(locale.format("forms.selection.frozen", &[("count", &frozen.to_string())]));
     }
     if parts.is_empty() {
-        locale.text("forms.selection.none").to_owned()
+        locale.text(if crate::edition::SOLIDCAT { "cat.selection_empty" } else { "forms.selection.none" }).to_owned()
     } else {
         tr!(locale, "forms.selection.summary", items = &parts.join(locale.text("forms.selection.separator")))
     }

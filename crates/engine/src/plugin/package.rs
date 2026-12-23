@@ -1,5 +1,6 @@
 //! Validation and storage of approved grants, and native plugin removal.
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::schema::plugin::RemoveResult;
 
 fn invalid(reason: impl Into<String>) -> EngineError {
@@ -14,6 +15,7 @@ fn check(path: &Path) -> Result<()> {
 fn requested(manifest: &Manifest) -> Grants {
     manifest.runtime.as_ref().map_or_else(Grants::default, |rt| Grants {
         package_hash: None,
+        commands: None,
         command_groups: rt.permissions.command_groups.clone(),
         folders: rt
             .permissions
@@ -61,6 +63,7 @@ pub fn validate_grants(manifest: &Manifest, grants: &Grants) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn root(s: &Session) -> Result<PathBuf> {
     s.plugin_state.plugins_dir().ok_or_else(|| invalid("plugin directory is unavailable"))
 }
@@ -77,11 +80,13 @@ pub fn store_grants(s: &mut Session, package: &install::Unpacked, mut grants: Gr
     }
     grants.folders.sort_by(|a, b| a.name.cmp(&b.name));
     grants.package_hash = Some(package.approval.clone());
+    grants.commands = manifest.runtime.as_ref().filter(|rt| !rt.command_patterns.is_empty()).map(|rt| rt.commands.clone());
     s.plugin_state.grants.insert(manifest.id.clone(), grants);
     Ok(())
 }
 
 /// Deleting a whole folder must not bypass a caller's hidden-path restrictions.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn check_remove_tree(root: &Path) -> Result<()> {
     if solidcraft_io::vfs::current_scope().is_none() {
         return Ok(());
@@ -105,6 +110,7 @@ pub(super) fn check_remove_tree(root: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn remove(s: &mut Session, id: &str, remove_user_data: bool) -> Result<RemoveResult> {
     if !valid_id(id) {
         return Err(invalid("invalid plugin id"));

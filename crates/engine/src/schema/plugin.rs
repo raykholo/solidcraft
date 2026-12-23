@@ -106,6 +106,11 @@ pub struct RunResult {
     /// the run is accepted. Omitted when the plugin called none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<PluginView>,
+    /// The drawing commands the plugin called that change which sheets the window shows, in call
+    /// order. The window shows or closes those sheets after the run is accepted, as it does for
+    /// the same commands sent to it directly. Omitted when the plugin called none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawing_steps: Vec<PluginDrawingStep>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -113,6 +118,20 @@ pub struct RunResult {
     /// The fuel and host calls the entry used, each beside its limit. Omitted when no entry ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<craft_plugin::RunUsage>,
+}
+
+/// A drawing command a plugin called (`drawing.open`, `drawing.create`, `drawing.sheet.add` or
+/// `drawing.close`), for the window to show or close its sheets after the run lands.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct PluginDrawingStep {
+    /// The command's id.
+    pub command: String,
+    /// The drawing it opened, made, added a sheet to or closed (its id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<String>,
+    /// The sheet it shows: the drawing's first sheet, or the sheet added. Omitted for a close.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
 }
 
 /// A view command a plugin called, for the window to apply after the run lands.
@@ -419,6 +438,9 @@ pub struct InstallResult {
     pub host_limits: craft_plugin::HostLimits,
     /// App commands it calls.
     pub commands: Vec<String>,
+    /// Namespace patterns and the exact ids covered by this review.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub command_patterns: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Its entries, as namespaced commands (`id.entry`).
     pub entries: Vec<String>,
     /// Entry declarations, including where the host will show them.
@@ -441,12 +463,18 @@ pub struct InstallResult {
     /// Its panel shaders (`shaders@0.2`), as `id/shader`, checked the same way.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panel_shaders: Vec<String>,
+    /// View overlays (`shaders@0.3`), as `id/shader`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlay_shaders: Vec<String>,
     /// For a plugin with `themes@0.1`: the colour themes it adds to the theme picker.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<craft_plugin::theme::ThemeDecl>,
     /// The installed plugin of the same id, `name version`, when there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
+    /// Effective commands from the installed package, for approval comparisons.
+    #[serde(default)]
+    pub previous_commands: std::collections::BTreeSet<String>,
     /// Whether it was written (false for a dry run).
     pub installed: bool,
     /// Its folder.
@@ -528,6 +556,20 @@ pub struct RevokeResult {
     pub param_warnings: Vec<String>,
 }
 
+/// Replace approvals for an installed package without reinstalling or executing it.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApproveParams {
+    pub path: String,
+    pub approval: String,
+    pub approve: InstallApproval,
+}
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ApproveResult {
+    pub id: String,
+    pub approval: String,
+}
+
 /// A subset of the manifest's requested permissions; no unrequested access is accepted.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -562,6 +604,8 @@ impl From<InstallApproval> for crate::plugin::Grants {
     fn from(approve: InstallApproval) -> Self {
         Self {
             package_hash: None,
+            // Filled with the expanded namespace snapshot at install.
+            commands: None,
             command_groups: approve.command_groups,
             folders: approve
                 .folders
@@ -740,6 +784,29 @@ pub struct ScreenRunParams {
     pub action: ScreenAction,
 }
 
+/// Set one of a plugin's shader values (`shaders@0.3`).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetValueParams {
+    /// The plugin, by id. A plugin's own code sets only its own values.
+    pub plugin: String,
+    /// The value's id, as the plugin's manifest declares it in `values`.
+    pub id: String,
+    /// The number to keep: finite, clamped to plus, or minus a million.
+    pub value: f64,
+}
+
+/// What `shaders.set-value` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SetValueResult {
+    pub plugin: String,
+    pub id: String,
+    /// The number kept, after clamping.
+    pub value: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
 /// What `plugin.screen_run` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -756,4 +823,32 @@ pub struct ScreenRunResult {
     pub action: ScreenAction,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
+}
+
+/// Host-owned guidance, scoped to one declared plugin panel.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PointAtParams {
+    pub plugin: String,
+    pub panel: String,
+    /// Host command id, browser, or timeline-marker; null clears the marker.
+    pub target: Option<String>,
+}
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointAtResult {
+    pub marked: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UndoOwnResult {
+    pub requested: bool,
+}
+
+/// Read the authenticated plugin's own grants; no caller-supplied identity.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OwnGrantsParams {}
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct OwnGrantsResult {
+    pub grants: Option<Value>,
 }

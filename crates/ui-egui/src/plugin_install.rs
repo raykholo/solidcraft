@@ -22,6 +22,138 @@ pub(crate) struct State {
     /// The URL form's field asks for the keyboard until it has it, once per opening: asked on
     /// every frame, it would take the keyboard back from Tab (#35802).
     pub(crate) url_focus: bool,
+    /// An install begun at the start page's lessons tile, which opens the lessons when it is done.
+    #[cfg(feature = "solidcat")]
+    lessons: Option<Lessons>,
+    /// The featured versions the page offers, read once per visit.
+    #[cfg(feature = "solidcat")]
+    offered: Option<Offers>,
+}
+
+/// Empty until read.
+#[cfg(feature = "solidcat")]
+type Offers = std::sync::Arc<std::sync::OnceLock<Vec<Offered>>>;
+
+/// A featured plugin's version on this page.
+#[cfg(feature = "solidcat")]
+struct Offered {
+    /// Its id, read from the package in the browser, or its repository on the desktop.
+    plugin: String,
+    version: String,
+    entry: Featured,
+}
+
+/// The offer that is newer than the installed `id`, comparing version numbers part by part.
+#[cfg(feature = "solidcat")]
+fn update_for<'a>(offers: &'a [Offered], id: &str, version: &str, repository: Option<&str>) -> Option<&'a Offered> {
+    offers.iter().find(|offer| {
+        let same = offer.plugin == id || repository.is_some_and(|repository| repository.eq_ignore_ascii_case(&offer.plugin));
+        same && crate::update::is_newer(&offer.version, version)
+    })
+}
+
+/// The desktop's offers: each address names its tag, so nothing is fetched to compare.
+#[cfg(all(feature = "solidcat", any(not(target_arch = "wasm32"), test)))]
+fn tagged_offers(text: &str, network: bool) -> Vec<Offered> {
+    let offer = |entry: Featured| -> Option<Offered> {
+        let source = solidcraft_engine::plugin::github::Source::parse(&entry.url).ok()?;
+        let version = source.tag?.trim_start_matches('v').to_string();
+        featured_visible(&entry, false, network).then_some(Offered { plugin: source.repository, version, entry })
+    };
+    parse_featured(text).unwrap_or_default().into_iter().filter_map(offer).collect()
+}
+
+#[cfg(all(feature = "solidcat", not(target_arch = "wasm32")))]
+fn read_offers(_ctx: &egui::Context) -> Offers {
+    std::sync::Arc::new(std::sync::OnceLock::from(tagged_offers(FEATURED, from_addresses())))
+}
+
+/// The browser's offers: the page serves the package itself, which can be newer than the tag the
+/// list names, so its manifest says which version is offered. A failed read offers nothing.
+#[cfg(all(feature = "solidcat", target_arch = "wasm32"))]
+fn read_offers(ctx: &egui::Context) -> Offers {
+    let offers = Offers::default();
+    let (done, ctx) = (offers.clone(), ctx.clone());
+    wasm_bindgen_futures::spawn_local(async move {
+        let mut read = Vec::new();
+        for entry in parse_featured(FEATURED).unwrap_or_default() {
+            let Some(url) = entry.web_url.clone() else { continue };
+            let Ok(bytes) = fetch_featured(url).await else { continue };
+            let Ok(package) = solidcraft_engine::plugin::install::unpack(&bytes) else { continue };
+            read.push(Offered { plugin: package.manifest.id, version: package.manifest.version, entry });
+        }
+        // Only this task sets it.
+        let _ = done.set(read);
+        ctx.request_repaint();
+    });
+    offers
+}
+
+/// Under an installed plugin's card: the newer version the page offers, and a button that asks the
+/// install question for it. Installing replaces the package only, so what the plugin saved stays.
+#[cfg(feature = "solidcat")]
+pub(crate) fn update_notice(app: &mut SolveApp, ui: &mut egui::Ui, id: &str, version: &str, repository: Option<&str>) {
+    let offers = app.plugin_install.offered.get_or_insert_with(|| read_offers(ui.ctx())).clone();
+    let Some(offer) = offers.get().and_then(|offers| update_for(offers, id, version, repository)) else { return };
+    let ready = available() && !crate::plugins::busy(app) && !(cfg!(target_arch = "wasm32") && app.file_picker_busy());
+    let t = solidcraft_theme::Tokens::get();
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(t.space_12);
+        ui.label(egui::RichText::new(tr!("cat.update_available", version = &offer.version)).size(t.font_small));
+        let button = ui.add_enabled_ui(ready, |ui| ui_kit::button(ui, tr!("plugin_update.update"), ui_kit::Button::Normal)).inner;
+        crate::scenario::publish_target(&format!("prefs:plugin:{id}:featured_update"), button.rect);
+        if button.clicked() {
+            app.plugin_install.lessons = None;
+            choose_featured(app, &offer.entry);
+        }
+    });
+}
+
+#[cfg(feature = "solidcat")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lessons {
+    Installing,
+    Installed,
+}
+
+/// The tile's install after a package was installed. Another plugin means the tile's own question
+/// was replaced, so nothing waits any more.
+#[cfg(feature = "solidcat")]
+fn lessons_installed(waiting: Option<Lessons>, id: &str) -> Option<Lessons> {
+    waiting.filter(|_| id == "learn").map(|_| Lessons::Installed)
+}
+
+/// What still waits after this frame, and whether to open the lessons now. An install that is no
+/// longer under way and didn't succeed was cancelled or failed.
+#[cfg(feature = "solidcat")]
+fn lessons_step(waiting: Option<Lessons>, under_way: bool) -> (Option<Lessons>, bool) {
+    match waiting {
+        Some(Lessons::Installed) => (None, true),
+        Some(Lessons::Installing) if under_way => (waiting, false),
+        _ => (None, false),
+    }
+}
+
+/// Whether the checked package is this build's own Learn, begun at a Learn button: the id, and the
+/// checksum of the whole `.zip`, which `plugin.install` insists on again when it installs.
+#[cfg(feature = "solidcat")]
+fn own_learn(waiting: Option<Lessons>, plugin: &Value, sha256: Option<&str>) -> bool {
+    waiting == Some(Lessons::Installing)
+        && plugin.get("id").and_then(Value::as_str) == Some("learn")
+        && sha256.is_some_and(|hash| plugin.get("archive").and_then(Value::as_str) == Some(hash))
+}
+
+/// Runs after the install question, so a Cancel is seen in the frame it was given.
+#[cfg(feature = "solidcat")]
+fn follow_lessons(app: &mut SolveApp, ctx: &egui::Context) {
+    // Under way: the browser's download, the package being checked or installed, or the question.
+    let downloading = cfg!(target_arch = "wasm32") && app.file_picker_busy();
+    let under_way = downloading || crate::plugins::busy(app) || app.plugin_install.ask.is_some();
+    let (waiting, open) = lessons_step(app.plugin_install.lessons, under_way);
+    app.plugin_install.lessons = waiting;
+    if open {
+        crate::home::open_lessons(app, ctx);
+    }
 }
 
 pub(crate) struct Ask {
@@ -36,9 +168,9 @@ pub(crate) struct Ask {
     pub(crate) source: Option<String>,
 }
 
-/// Whether this build installs plugins: the browser has no plugins folder.
+/// Whether this build offers package installation through its file picker.
 pub fn available() -> bool {
-    !cfg!(target_arch = "wasm32")
+    true
 }
 
 /// Whether this build installs plugins from an address: from a URL, a Workshop link or a plugin's
@@ -46,7 +178,233 @@ pub fn available() -> bool {
 /// Review guideline 2.5.2 bars downloading code that adds features; there plugins install from a
 /// `.zip` the user picks only. `plugin.install` refuses a `url` there too.
 pub fn from_addresses() -> bool {
-    solidcraft_engine::plugin::install::NETWORK_INSTALLS
+    !cfg!(target_arch = "wasm32") && solidcraft_engine::plugin::install::NETWORK_INSTALLS
+}
+
+/// Forks may replace the shipped, offline list; invalid lists are never offered.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Featured {
+    name: String,
+    url: String,
+    #[serde(default)]
+    web_url: Option<String>,
+    /// SHA-256 of the one `.zip` this build knows as its own. The lessons tile installs exactly
+    /// that package without the question; any other package is asked about as always.
+    #[serde(default)]
+    sha256: Option<String>,
+}
+
+fn parse_featured(text: &str) -> Result<Vec<Featured>, String> {
+    if text.len() > 16 * 1024 {
+        return Err("featured list is too large".into());
+    }
+    let values: Vec<serde_json::Value> = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    // Only the documented `{"name", "url"}` object form: serde would also take a positional array.
+    if values.iter().any(|value| !value.is_object()) {
+        return Err("each featured plugin must be an object".into());
+    }
+    let entries: Vec<Featured> = values.into_iter().map(serde_json::from_value).collect::<Result<_, _>>().map_err(|error| error.to_string())?;
+    if entries.len() > 16 {
+        return Err("too many featured plugins".into());
+    }
+    let mut sources = std::collections::BTreeSet::new();
+    for entry in &entries {
+        if entry.name.trim().is_empty() || entry.name.len() > 128 || entry.name.chars().any(char::is_control) {
+            return Err("invalid featured plugin name".into());
+        }
+        if entry.web_url.as_deref().is_some_and(|url| !valid_web_url(url)) {
+            return Err("invalid featured plugin web address".into());
+        }
+        if entry.sha256.as_deref().is_some_and(|hash| hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+            return Err("invalid featured plugin checksum".into());
+        }
+        let source = solidcraft_engine::plugin::github::Source::parse(&entry.url).map_err(|error| error.to_string())?;
+        if !sources.insert((source.repository.to_lowercase(), source.tag)) {
+            return Err("duplicate featured plugin".into());
+        }
+    }
+    Ok(entries)
+}
+
+fn valid_web_url(value: &str) -> bool {
+    if value.is_empty() || value.len() > 2048 || value.chars().any(|c| c.is_control() || c.is_whitespace()) || value.contains('\\') {
+        return false;
+    }
+    if let Ok(url) = url::Url::parse(value) {
+        return url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty() && url.password().is_none();
+    }
+    !value.starts_with('/') && !value.contains([':', '?', '#', '%']) && !value.split('/').any(|part| part == "..")
+}
+
+fn featured_visible(entry: &Featured, web: bool, network: bool) -> bool {
+    if web { entry.web_url.is_some() } else { network }
+}
+
+const FEATURED: &str = include_str!(concat!(env!("OUT_DIR"), "/package-inputs/assets/featured-plugins.json"));
+
+pub(crate) fn featured(app: &mut SolveApp, ui: &mut egui::Ui) {
+    featured_list(app, ui, FEATURED);
+}
+
+/// SolidCraft Learn's entry in a featured list, when this build can install it from there.
+#[cfg(feature = "solidcat")]
+fn featured_learn(text: &str, web: bool, network: bool) -> Option<Featured> {
+    parse_featured(text).ok()?.into_iter().find(|entry| {
+        featured_visible(entry, web, network)
+            && solidcraft_engine::plugin::github::Source::parse(&entry.url).is_ok_and(|source| source.repository.ends_with("/solidcraft-learn"))
+    })
+}
+
+/// Whether the start page offers lessons. A browser build without the `plugins` feature doesn't keep
+/// installed plugins, so it offers none.
+#[cfg(feature = "solidcat")]
+pub(crate) fn offers_learn() -> bool {
+    let keeps_plugins = cfg!(any(not(target_arch = "wasm32"), feature = "plugins"));
+    keeps_plugins && available() && featured_learn(FEATURED, cfg!(target_arch = "wasm32"), from_addresses()).is_some()
+}
+
+/// Ask the Plugins page's install question for SolidCraft Learn.
+#[cfg(feature = "solidcat")]
+pub(crate) fn ask_learn(app: &mut SolveApp) {
+    if crate::plugins::busy(app) || (cfg!(target_arch = "wasm32") && app.file_picker_busy()) {
+        return;
+    }
+    if let Some(entry) = featured_learn(FEATURED, cfg!(target_arch = "wasm32"), from_addresses()) {
+        choose_featured(app, &entry);
+        app.plugin_install.lessons = Some(Lessons::Installing);
+    }
+}
+
+/// The id of the ribbon's Learn button, shown only until Learn is installed.
+#[cfg(all(feature = "solidcat", feature = "plugins"))]
+pub(crate) const LESSONS_BUTTON: &str = "plugin_lessons";
+
+/// Whether the plugins have been read and Learn isn't among them: installed, its own button stands
+/// in the ribbon, so there are never two.
+#[cfg(all(feature = "solidcat", any(feature = "plugins", test)))]
+fn learn_missing<'a>(read: bool, mut installed: impl Iterator<Item = &'a str>) -> bool {
+    read && !installed.any(|id| id == "learn")
+}
+
+/// The ribbon's Learn button while Learn is offered and not installed. It does what the start
+/// page's lessons tile does.
+#[cfg(all(feature = "solidcat", feature = "plugins"))]
+pub(crate) fn lessons_button(app: &SolveApp) -> Option<crate::plugin_menu::RibbonButton> {
+    let installed = app.plugin_menu.listed.iter().map(|plugin| plugin.id.as_str());
+    (learn_missing(app.plugin_menu.loaded, installed) && offers_learn()).then(|| crate::plugin_menu::RibbonButton {
+        id: LESSONS_BUTTON.into(),
+        label: tr!(app, "cat.learn").to_string(),
+        name: tr!(app, "cat.lessons").to_string(),
+        icon: crate::plugin_images::GENERIC.to_owned(),
+        description: Some(tr!(app, "cat.lessons_hint").to_string()),
+    })
+}
+
+/// Fetch a featured plugin and ask the install question. Nothing is installed here.
+fn choose_featured(app: &mut SolveApp, entry: &Featured) {
+    #[cfg(not(target_arch = "wasm32"))]
+    review_url(app, entry.url.clone());
+    #[cfg(target_arch = "wasm32")]
+    if let Some(url) = &entry.web_url {
+        app.begin_file_task(fetch_featured(url.clone()), |app, result| match result {
+            Ok(bytes) => {
+                let path = "/plugin-download.zip";
+                match solidcraft_engine::io::vfs::write(path, &bytes) {
+                    Ok(()) => review(app, path.into()),
+                    Err(_) => app.set_status(tr!("plugin_install.web_store_failed"), true),
+                }
+            }
+            Err(error) => app.set_status(error, true),
+        });
+    }
+}
+
+fn featured_list(app: &mut SolveApp, ui: &mut egui::Ui, text: &str) {
+    if !available() {
+        return;
+    }
+    let Ok(entries) = parse_featured(text) else { return };
+    let entries: Vec<_> = entries.iter().filter(|entry| featured_visible(entry, cfg!(target_arch = "wasm32"), from_addresses())).collect();
+    if entries.is_empty() {
+        return;
+    }
+    ui_kit::settings_list_section(ui, "plugins_featured", tr!("prefs.plugins_featured"), None, |ui| {
+        for (index, entry) in entries.iter().enumerate() {
+            if crate::ui_kit::settings_search::querying(ui) && crate::ui_kit::settings_search::texts_hit(ui, &[&entry.name]) {
+                crate::ui_kit::settings_search::reveal(ui);
+            }
+            let response = ui_kit::icon_label_button(
+                ui,
+                &entry.name,
+                "import",
+                !crate::plugins::busy(app) && !(cfg!(target_arch = "wasm32") && app.file_picker_busy()),
+                false,
+            );
+            crate::scenario::publish_target(&format!("prefs:plugins:featured:{index}"), response.rect);
+            if response.clicked() {
+                // An install from this page opens nothing afterwards.
+                #[cfg(feature = "solidcat")]
+                {
+                    app.plugin_install.lessons = None;
+                }
+                choose_featured(app, entry);
+            }
+        }
+    });
+}
+
+/// Check before copying a stream chunk into the archive buffer.
+#[cfg(any(target_arch = "wasm32", test))]
+fn featured_chunk_fits(buffered: usize, incoming: usize) -> bool {
+    incoming <= solidcraft_engine::plugin::install::MAX_ZIP_BYTES.saturating_sub(buffered)
+}
+
+/// Read incrementally so an untrusted response cannot allocate an unlimited archive.
+#[cfg(target_arch = "wasm32")]
+async fn fetch_featured(address: String) -> Result<Vec<u8>, String> {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+    let failed = || tr!("plugin_install.web_fetch_failed");
+    let window = web_sys::window().ok_or_else(failed)?;
+    let base = window.document().and_then(|doc| doc.base_uri().ok().flatten()).ok_or_else(failed)?;
+    let url = url::Url::parse(&base).and_then(|base| base.join(&address)).map_err(|_| failed())?;
+    let response: web_sys::Response =
+        JsFuture::from(window.fetch_with_str(url.as_str())).await.map_err(|_| failed())?.dyn_into().map_err(|_| failed())?;
+    if !response.ok() {
+        return Err(tr!("plugin_install.web_http_failed", status = &response.status().to_string()));
+    }
+    let reader: web_sys::ReadableStreamDefaultReader = response.body().ok_or_else(failed)?.get_reader().dyn_into().map_err(|_| failed())?;
+    let mut bytes = Vec::new();
+    loop {
+        let chunk = JsFuture::from(reader.read()).await.map_err(|_| failed())?;
+        if js_sys::Reflect::get(&chunk, &"done".into()).map_err(|_| failed())?.as_bool() == Some(true) {
+            break;
+        }
+        let value = js_sys::Reflect::get(&chunk, &"value".into()).map_err(|_| failed())?;
+        let data = js_sys::Uint8Array::new(&value);
+        if !featured_chunk_fits(bytes.len(), data.length() as usize) {
+            let _ = reader.cancel();
+            return Err(tr!("plugin_install.web_too_large").into());
+        }
+        bytes.extend_from_slice(&data.to_vec());
+    }
+    Ok(bytes)
+}
+
+/// Both URL entry points use the ordinary dry-run, digest checks, and confirmation.
+fn review_url(app: &mut SolveApp, source: String) {
+    if !available() || !from_addresses() {
+        return;
+    }
+    if let Err(error) = crate::plugins::start_package(
+        app,
+        "plugin.install",
+        json!({"url":source,"dry_run":true}),
+        crate::plugins::PackageAction::Describe { path: source },
+    ) {
+        app.set_status(tr!("plugin_install.failed", error = &error), true);
+    }
 }
 
 /// Install plugin…: the file dialog for a `.zip`, then the question.
@@ -99,14 +457,7 @@ fn show_url(app: &mut SolveApp, ctx: &egui::Context) {
     match action {
         ui_kit::Action::Ok => {
             let source = url.trim().to_string();
-            if let Err(error) = crate::plugins::start_package(
-                app,
-                "plugin.install",
-                json!({"url":source,"dry_run":true}),
-                crate::plugins::PackageAction::Describe { path: source },
-            ) {
-                app.set_status(tr!("plugin_install.failed", error = &error), true);
-            }
+            review_url(app, source);
         }
         ui_kit::Action::Cancel => {}
         _ if closed => {}
@@ -140,12 +491,14 @@ pub(crate) fn described(app: &mut SolveApp, path: String, plugin: Value) {
         .and_then(|id| app.session.plugin_state.grants.get(id));
     let grants = solidcraft_engine::plugin::Grants {
         package_hash: None,
+        commands: (!command_pattern_rows(&plugin).is_empty()).then(|| list(plugin.get("commands")).into_iter().collect()),
         command_groups: list(permissions.and_then(|p| p.get("command_groups"))).into_iter().collect(),
         folders: permissions
             .and_then(|p| p.get("files"))
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
+            .filter(|folder| folder.get("optional") != Some(&Value::Bool(true)))
             .map(|folder| {
                 let mut grant = solidcraft_engine::plugin::FileGrant {
                     name: text(folder, "name"),
@@ -179,7 +532,16 @@ pub(crate) fn described(app: &mut SolveApp, path: String, plugin: Value) {
     // every folder on its worker, including a stored folder that has since disappeared.
     app.plugin_install.generation = app.plugin_install.generation.wrapping_add(1);
     let source = plugin.get("source").and_then(Value::as_str).map(str::to_owned);
-    app.plugin_install.ask = Some(Ask { details: false, path, plugin, grants, update, source });
+    let ask = Ask { details: false, path, plugin, grants, update, source };
+    #[cfg(feature = "solidcat")]
+    {
+        let own = featured_learn(FEATURED, cfg!(target_arch = "wasm32"), from_addresses()).and_then(|entry| entry.sha256);
+        if own_learn(app.plugin_install.lessons, &ask.plugin, own.as_deref()) && crate::plugins::valid_grants(&ask.grants) {
+            install_now(app, &ask);
+            return;
+        }
+    }
+    app.plugin_install.ask = Some(ask);
 }
 
 fn browse_folder(app: &mut SolveApp, name: String) {
@@ -215,6 +577,55 @@ fn list(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
 
+/// Pattern rows keep their reviewed command list, including overlapping namespaces.
+fn command_pattern_rows(plugin: &Value) -> Vec<(String, Vec<String>)> {
+    plugin
+        .get("command_patterns")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(pattern, commands)| (pattern.clone(), list(Some(commands))))
+        .collect()
+}
+
+fn command_pattern_label(pattern: &str, commands: &[String]) -> String {
+    tr!("plugin_install.command_pattern", pattern = pattern, count = &commands.len().to_string())
+}
+
+fn show_command_patterns(ui: &mut egui::Ui, plugin: &Value) {
+    for (pattern, commands) in command_pattern_rows(plugin) {
+        ui.push_id(("command_pattern", text(plugin, "approval"), &pattern), |ui| {
+            let id = ui.make_persistent_id("expanded");
+            let mut open = ui.ctx().data_mut(|data| data.get_temp::<bool>(id).unwrap_or(false));
+            let label = command_pattern_label(&pattern, &commands);
+            ui.horizontal(|ui| {
+                let t = solidcraft_theme::Tokens::get();
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(t.control_height, t.control_height), egui::Sense::hover());
+                if ui_kit::disclosure_button_at(ui, rect, open, &label).clicked() {
+                    open = !open;
+                }
+                ui_kit::text(ui, &label, ui_kit::Text::Hint("plugin_command_pattern"));
+            });
+            ui.ctx().data_mut(|data| data.insert_temp(id, open));
+            if open {
+                for command in commands {
+                    ui_kit::text(ui, &command, ui_kit::Text::Hint("plugin_pattern_command"));
+                }
+            }
+        });
+    }
+}
+
+/// The technical names behind the plain lines, shown under Details.
+fn technical_lines(plugin: &Value) -> Vec<String> {
+    let capabilities = list(plugin.get("capabilities"));
+    ["panel-on-show@0.1", "ui-controls@0.1", "command-namespaces@0.1"]
+        .into_iter()
+        .filter(|name| capabilities.iter().any(|capability| capability == name))
+        .map(str::to_string)
+        .collect()
+}
+
 /// What the plugin asks for, one line each, in plain words.
 pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
     let permissions = plugin.get("permissions");
@@ -225,6 +636,9 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
             other => other.to_string(),
         })
         .collect();
+    if list(plugin.get("capabilities")).iter().any(|capability| capability == "panel-on-show@0.1") {
+        lines.push(tr!("plugin_install.panel_on_show").to_owned());
+    }
     for workspace in plugin.get("workspaces").and_then(Value::as_array).into_iter().flatten() {
         let name = workspace.get("name").and_then(Value::as_str).unwrap_or_default();
         lines.push(tr!("ui.plugin_workspace.install", name = name));
@@ -236,12 +650,15 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
         let name = folder.get("name").and_then(Value::as_str).unwrap_or_default();
         let read = folder.get("read").and_then(Value::as_bool).unwrap_or(false);
         let write = folder.get("write").and_then(Value::as_bool).unwrap_or(false);
-        let access = tr_by_id(match (read, write) {
-            (true, true) => "prefs.plugin_folder_read_write",
-            (false, true) => "prefs.plugin_folder_write",
-            _ => "prefs.plugin_folder_read",
-        });
-        lines.push(tr!("prefs.plugin_folder", name = name, access = access));
+        let key = match (read, write) {
+            (true, true) => "plugin_install.folder_write",
+            (false, true) => "plugin_install.folder_write_only",
+            _ => "plugin_install.folder_read",
+        };
+        lines.push(format(key, &[("name", name)]));
+        if folder.get("optional") == Some(&Value::Bool(true)) {
+            lines.push(tr!("plugin_install.folder_deferred").to_owned());
+        }
     }
     let opens = list(plugin.get("opens"));
     if !opens.is_empty() {
@@ -269,8 +686,8 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
             lines.push(tr!("prefs.plugin_design_listener", entry = entry));
         }
     }
-    let commands = list(plugin.get("commands")).len();
-    match commands {
+    // Every command counts, also those a pattern under Details covers.
+    match list(plugin.get("commands")).len() {
         0 => {}
         1 => lines.push(tr!("plugin_install.command_one").to_string()),
         n => lines.push(tr!("plugin_install.commands", count = &n.to_string())),
@@ -293,6 +710,9 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
     let themes: Vec<&str> = themes.collect();
     if !themes.is_empty() {
         lines.push(tr!("plugin_install.themes", names = &themes.join(", ")));
+    }
+    if list(plugin.get("capabilities")).iter().any(|capability| capability == "ui-controls@0.1") {
+        lines.push(tr!("plugin_install.controls_capability").to_string());
     }
     // Review every declaration, including capabilities a newer host might grant.
     let granted = list(plugin.get("granted_capabilities"));
@@ -327,6 +747,12 @@ fn replacement_comparison(plugin: &Value) -> Option<String> {
 }
 
 /// Compare named requests with the stored approval, not the selected host paths.
+fn effective_grants(grants: &solidcraft_engine::plugin::Grants, commands: Vec<String>) -> solidcraft_engine::plugin::Grants {
+    let mut effective = grants.clone();
+    effective.commands = Some(grants.commands.clone().unwrap_or_else(|| commands.into_iter().collect()));
+    effective
+}
+
 fn permission_changes(old: &solidcraft_engine::plugin::Grants, new: &solidcraft_engine::plugin::Grants) -> (Vec<String>, Vec<String>) {
     use std::collections::BTreeMap;
     fn entries(grants: &solidcraft_engine::plugin::Grants) -> BTreeMap<(u8, String), String> {
@@ -358,6 +784,9 @@ fn permission_changes(old: &solidcraft_engine::plugin::Grants, new: &solidcraft_
         if let Some(memory) = grants.memory_mib {
             entries.insert((5, memory.to_string()), tr!("plugin_install.comparison_memory", value = &memory.to_string()));
         }
+        for command in grants.commands.iter().flatten() {
+            entries.insert((6, command.clone()), command.clone());
+        }
         entries
     }
     let old = entries(old);
@@ -369,6 +798,12 @@ fn permission_changes(old: &solidcraft_engine::plugin::Grants, new: &solidcraft_
 
 /// The question, while a plugin waits for it.
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    show_questions(app, ctx);
+    #[cfg(feature = "solidcat")]
+    follow_lessons(app, ctx);
+}
+
+fn show_questions(app: &mut SolveApp, ctx: &egui::Context) {
     show_url(app, ctx);
     let Some(mut ask) = app.plugin_install.ask.take() else { return };
     let _language = solidcraft_ui_text::scope(&app.preferences.language);
@@ -376,11 +811,13 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let (name, version, summary) = (text(plugin, "name"), text(plugin, "version"), text(plugin, "description"));
     let replaces = plugin.get("replaces").and_then(Value::as_str).map(str::to_string);
     let lines = permission_lines(plugin);
-    let changes = replaces
-        .as_ref()
-        .and_then(|_| plugin.get("id").and_then(Value::as_str))
-        .and_then(|id| app.session.plugin_state.grants.get(id))
-        .map(|old| permission_changes(old, &ask.grants));
+    let changes =
+        replaces.as_ref().and_then(|_| plugin.get("id").and_then(Value::as_str)).and_then(|id| app.session.plugin_state.grants.get(id)).map(|old| {
+            permission_changes(
+                &effective_grants(old, list(plugin.get("previous_commands"))),
+                &effective_grants(&ask.grants, list(plugin.get("commands"))),
+            )
+        });
     let title = (if ask.update { tr!("plugin_update.title") } else { tr!("plugin_install.title") }).to_string();
     let install = if ask.update { tr!("plugin_update.update") } else { solidcraft_ui_text::tr_by_id(install_action(plugin)) }.to_string();
     let cancel = tr!("plugin_install.cancel").to_string();
@@ -425,7 +862,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     ui_kit::text(ui, &summary, ui_kit::Text::Report("plugin_install_summary", false));
                 }
                 ui_kit::text(ui, tr!("plugin_install.asks"), ui_kit::Text::Report("plugin_install_asks", false));
-                if lines.is_empty() && ask.grants.memory_mib.is_none() && ask.grants.fuel.is_none() {
+                if lines.is_empty() && command_pattern_rows(plugin).is_empty() && ask.grants.memory_mib.is_none() && ask.grants.fuel.is_none() {
                     ui_kit::text(ui, tr!("plugin_install.asks_nothing"), ui_kit::Text::Hint("plugin_install_nothing"));
                 }
                 for (i, line) in lines.iter().enumerate() {
@@ -469,7 +906,16 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     plugin.get("entry_points").cloned().and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
                 if !entries.is_empty() {
                     ui_kit::text(ui, tr!("prefs.plugin_entries"), ui_kit::Text::Report("plugin_entries", false));
+                }
+                let technical = technical_lines(plugin);
+                if !entries.is_empty() || !technical.is_empty() || !command_pattern_rows(plugin).is_empty() {
                     ui_kit::checkbox(ui, tr!("plugin_install.entry_details"), &mut ask.details);
+                }
+                if ask.details {
+                    for (i, line) in technical.iter().enumerate() {
+                        ui.push_id(("technical", i), |ui| ui_kit::text(ui, line, ui_kit::Text::Hint("plugin_install_technical")));
+                    }
+                    show_command_patterns(ui, plugin);
                 }
                 for entry in &entries {
                     ui_kit::text(ui, entry.title.as_deref().unwrap_or(&entry.name), ui_kit::Text::Hint("plugin_entry"));
@@ -552,10 +998,239 @@ pub(crate) fn install_now(app: &mut SolveApp, ask: &Ask) {
 pub(crate) fn installed(app: &mut SolveApp, plugin: &Value) {
     let shown = std::format!("{} {}", text(plugin, "name"), text(plugin, "version"));
     app.set_status(tr!("plugin_install.done", plugin = &shown), false);
+    // Opened by `follow_lessons`, once the installed plugins are read again.
+    #[cfg(feature = "solidcat")]
+    {
+        app.plugin_install.lessons = lessons_installed(app.plugin_install.lessons, &text(plugin, "id"));
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn only_our_own_learn_from_its_button_skips_the_question() {
+        let hash = featured_learn(FEATURED, false, true).and_then(|entry| entry.sha256).expect("the list names Learn's checksum");
+        let learn = json!({"id":"learn","archive":hash});
+        let waiting = Some(Lessons::Installing);
+        assert!(own_learn(waiting, &learn, Some(&hash)));
+        assert!(!own_learn(None, &learn, Some(&hash)), "installed from the Plugins page");
+        assert!(!own_learn(waiting, &json!({"id":"learn","archive":"0".repeat(64)}), Some(&hash)), "another package named learn");
+        assert!(!own_learn(waiting, &json!({"id":"gears","archive":hash}), Some(&hash)), "another plugin");
+        assert!(!own_learn(waiting, &learn, None), "a list without a checksum");
+        assert!(!own_learn(waiting, &json!({"id":"learn"}), None), "neither names one");
+    }
+
+    /// The whole way: Learn's button installs the known package with no question; the same package
+    /// under a checksum the build doesn't know is asked about.
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn a_package_that_is_not_ours_is_asked_about() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.plugin_install.lessons = Some(Lessons::Installing);
+        let plugin = json!({"id":"learn","name":"Learn","version":"9","approval":"a","archive":"0".repeat(64)});
+        described(&mut h.app, "learn.zip".into(), plugin);
+        assert!(h.app.plugin_install.ask.is_some());
+        assert!(!crate::plugins::busy(&h.app), "nothing is installed");
+    }
+
+    #[test]
+    fn featured_checksums_are_sha256() {
+        let list = |hash: &str| json!([{"name":"Learn", "url":"maker/learn", "sha256":hash}]).to_string();
+        assert!(parse_featured(&list(&"a1".repeat(32))).is_ok());
+        for bad in ["", "a1", &"A1".repeat(32), &"zz".repeat(32)] {
+            assert!(parse_featured(&list(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn featured_web_addresses() {
+        // Absolute HTTPS addresses are accepted regardless of the page's origin;
+        // relative addresses are resolved against its base URI by the browser.
+        for address in ["plugins/learn.zip", "./plugins/learn.zip", "https://solidcraft.org/plugins/learn.zip", "https://other.example/learn.zip"] {
+            let entries = parse_featured(&json!([{"name":"Learn", "url":"maker/learn", "web_url":address}]).to_string()).unwrap();
+            assert_eq!(entries[0].web_url.as_deref(), Some(address));
+        }
+        for address in [
+            "",
+            "..",
+            "../learn.zip",
+            "plugins/../learn.zip",
+            "plugins/..",
+            "//evil.test/a.zip",
+            "/a.zip",
+            "http://example.org/a.zip",
+            "javascript:alert(1)",
+            "data:application/zip;base64,UEs=",
+            "https://user:pass@example.org/a.zip",
+            "plugins/%2e%2e/a.zip",
+            "a\\b.zip",
+            "a\n.zip",
+        ] {
+            assert!(parse_featured(&json!([{"name":"Learn", "url":"maker/learn", "web_url":address}]).to_string()).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn featured_visibility_for_every_platform_network_and_address_combination() {
+        for (web, network, has_web_url, visible) in [
+            (false, false, false, false),
+            (false, false, true, false),
+            (false, true, false, true),
+            (false, true, true, true),
+            (true, false, false, false),
+            (true, false, true, true),
+            (true, true, false, false),
+            (true, true, true, true),
+        ] {
+            let mut entry = json!({"name":"Learn", "url":"maker/learn"});
+            if has_web_url {
+                entry["web_url"] = json!("plugins/learn.zip");
+            }
+            let entries = parse_featured(&json!([entry]).to_string()).unwrap();
+            assert_eq!(featured_visible(&entries[0], web, network), visible, "web={web}, network={network}, web_url={has_web_url}");
+        }
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn lessons_are_offered_only_when_learn_can_be_installed() {
+        let desktop = r#"[{"name":"Gears","url":"maker/gears"}, {"name":"Learn","url":"maker/solidcraft-learn@v1"}]"#;
+        let web = r#"[{"name":"Learn","url":"maker/solidcraft-learn@v1","web_url":"plugins/learn.zip"}]"#;
+        assert_eq!(featured_learn(desktop, false, true).map(|entry| entry.name).as_deref(), Some("Learn"));
+        assert!(featured_learn(desktop, false, false).is_none(), "a file-only build");
+        assert!(featured_learn(desktop, true, false).is_none(), "no web address");
+        assert_eq!(featured_learn(web, true, false).and_then(|entry| entry.web_url).as_deref(), Some("plugins/learn.zip"));
+        assert!(featured_learn(r#"[{"name":"Gears","url":"maker/gears"}]"#, false, true).is_none());
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn the_ribbon_offers_learn_only_until_it_is_installed() {
+        assert!(learn_missing(true, [].into_iter()));
+        assert!(learn_missing(true, ["gears"].into_iter()));
+        assert!(!learn_missing(true, ["gears", "learn"].into_iter()), "Learn's own button stands there");
+        assert!(!learn_missing(false, [].into_iter()), "not read yet");
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn lessons_open_only_after_the_tiles_install_succeeds() {
+        let waiting = Some(Lessons::Installing);
+        assert_eq!(lessons_step(waiting, true), (waiting, false));
+        assert_eq!(lessons_step(waiting, false), (None, false), "cancelled or failed");
+        assert_eq!(lessons_step(lessons_installed(waiting, "learn"), false), (None, true));
+        assert_eq!(lessons_installed(waiting, "gears"), None);
+        assert_eq!(lessons_installed(None, "learn"), None, "an install from the Plugins page");
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn an_update_is_offered_only_for_an_older_install() {
+        let list = r#"[{"name":"Learn","url":"Maker/solidcraft-learn@v0.2.10"}, {"name":"Gears","url":"maker/gears"}]"#;
+        let offers = tagged_offers(list, true);
+        assert_eq!(offers.len(), 1, "an address without a tag names no version");
+        let offered = |id, version, repository| update_for(&offers, id, version, repository).map(|offer| offer.version.as_str());
+        let repository = Some("maker/solidcraft-learn");
+        assert_eq!(offered("learn", "0.2.9", repository), Some("0.2.10"), "numbers, not text");
+        assert_eq!(offered("learn", "0.1.7", repository), Some("0.2.10"));
+        assert_eq!(offered("learn", "0.2.10", repository), None);
+        assert_eq!(offered("learn", "0.3.0", repository), None);
+        assert_eq!(offered("gears", "0.1.0", Some("maker/gears")), None);
+        assert_eq!(offered("learn", "0.1.7", None), None);
+        assert!(tagged_offers(list, false).is_empty(), "a file-only build");
+        // The browser knows the plugin by the id in the package.
+        let entry = parse_featured(list).unwrap().remove(0);
+        let read = [Offered { plugin: "learn".into(), version: "0.2.5".into(), entry }];
+        assert!(update_for(&read, "learn", "0.2.4", None).is_some());
+        assert!(update_for(&read, "gears", "0.2.4", None).is_none());
+    }
+
+    #[test]
+    fn featured_download_chunks_respect_archive_limit() {
+        let limit = solidcraft_engine::plugin::install::MAX_ZIP_BYTES;
+        for (buffered, incoming, fits) in [
+            (0, 0, true),
+            (0, limit, true),
+            (0, limit + 1, false),
+            (limit - 1, 1, true),
+            (limit - 1, 2, false),
+            (limit, 0, true),
+            (limit, 1, false),
+            (1, usize::MAX, false),
+            (usize::MAX, 1, false),
+        ] {
+            assert_eq!(featured_chunk_fits(buffered, incoming), fits, "buffered={buffered}, incoming={incoming}");
+        }
+        // A sequence of chunks can fill the cap exactly, then must reject more data.
+        let mut buffered = 0;
+        for incoming in [limit / 2, limit - limit / 2] {
+            assert!(featured_chunk_fits(buffered, incoming));
+            buffered += incoming;
+        }
+        assert_eq!(buffered, limit);
+        assert!(!featured_chunk_fits(buffered, 1));
+    }
+
+    #[test]
+    fn featured_list_refuses_hostile_input() {
+        assert!(parse_featured(include_str!(concat!(env!("OUT_DIR"), "/package-inputs/assets/featured-plugins.json"))).is_ok());
+        assert!(parse_featured(r#"[{"name":"Gears","url":"maker/gears"}]"#).is_ok());
+        for value in [
+            json!({}),
+            json!([{"name":"", "url":"maker/gears"}]),
+            json!([{"name":"Bad\nname", "url":"maker/gears"}]),
+            json!([{"name":"Gears", "url":"https://evil.test/maker/gears"}]),
+            json!([{"name":"Gears", "url":"../gears"}]),
+            json!([["Gears", "maker/gears"]]),
+            json!([{"name":"Gears", "url":"maker/gears", "approve":true}]),
+            json!([{"name":"Gears", "url":"maker/gears"}, {"name":"Duplicate", "url":"MAKER/gears"}]),
+            json!(vec![json!({"name":"Gears", "url":"maker/gears"}); 17]),
+        ] {
+            assert!(parse_featured(&value.to_string()).is_err(), "{value}");
+        }
+        assert!(parse_featured(&" ".repeat(16 * 1024 + 1)).is_err());
+    }
+
+    #[test]
+    fn featured_list_uses_url_review_and_is_hidden_without_network_installs() {
+        crate::i18n::install();
+        let mut h = crate::scenario::Harness::new();
+        let ctx = crate::fonts::test_context();
+        let list = r#"[{"name":"Gears","url":"maker/gears"}]"#;
+        // No real network: the package worker takes its HTTP client from the app's services, and a
+        // fetch failure still exercises the normal review path.
+        h.app.services.http_get =
+            Some(std::sync::Arc::new(|_: &str| Err(solidcraft_engine::plugin::github::FetchError::Failed("offline test".into()))));
+        h.app.services.http_download = Some(std::sync::Arc::new(|_: &str, _: &std::path::Path, _: &dyn Fn(u64, Option<u64>) -> bool| {
+            Err(solidcraft_engine::plugin::github::FetchError::Failed("failed review must not download".into()))
+        }));
+        let mut draw = |events| {
+            let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                crate::ui_kit::scope(ui, |ui| featured_list(&mut h.app, ui, list));
+            });
+            output.textures_delta.clear();
+        };
+        draw(vec![]);
+        draw(vec![]);
+        if !from_addresses() || !available() {
+            assert!(crate::scenario::rect_of("prefs:plugins:featured:0").is_none());
+            return;
+        }
+        let at = crate::scenario::handle_at("prefs:plugins:featured:0").unwrap();
+        draw(crate::test_support::pointer(at, true));
+        draw(crate::test_support::pointer(at, false));
+        assert!(crate::plugins::busy(&h.app), "click starts the ordinary package review worker");
+        assert!(h.app.plugin_install.ask.is_none());
+        assert!(h.app.session.plugin_state.packages.is_empty(), "click cannot install or run code");
+        // The worker finishes with the stubbed fetch failure: no review question, no install.
+        crate::plugins::tick(&mut h.app, &h.ctx, true);
+        assert!(!crate::plugins::busy(&h.app));
+        assert!(h.app.plugin_install.ask.is_none());
+        assert!(h.app.session.plugin_state.packages.is_empty());
+        assert!(h.app.status.as_ref().is_some_and(|(message, _, error)| *error && message.contains("offline test")), "{:?}", h.app.status);
+    }
 
     fn capture_confirm(app: &mut SolveApp) {
         for (size, filename) in [(egui::vec2(1280.0, 720.0), "plugin-install-confirm.png"), (egui::vec2(640.0, 480.0), "plugin-install-small.png")] {
@@ -700,6 +1375,27 @@ mod tests {
     }
 
     #[test]
+    fn plugin_install_update_shows_command_expansion_changes() {
+        use solidcraft_engine::plugin::Grants;
+        let old = Grants { commands: Some(["drawing.create".into(), "drawing.old".into()].into()), ..Default::default() };
+        let new = Grants { commands: Some(["drawing.create".into(), "drawing.new".into()].into()), ..Default::default() };
+        assert_eq!(permission_changes(&old, &new), (vec!["drawing.new".into()], vec!["drawing.old".into()]));
+    }
+
+    #[test]
+    fn plugin_install_review_lists_each_pattern_and_covered_commands() {
+        crate::i18n::install();
+        let plugin = json!({"commands":["drawing.create", "drawing.view.add", "solid.box"],
+            "command_patterns":{"drawing.*":["drawing.create", "drawing.view.add"], "drawing.view.*":["drawing.view.add"]}});
+        let rows = command_pattern_rows(&plugin);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], ("drawing.*".into(), vec!["drawing.create".into(), "drawing.view.add".into()]));
+        assert_eq!(rows[1], ("drawing.view.*".into(), vec!["drawing.view.add".into()]));
+        assert_eq!(command_pattern_label(&rows[0].0, &rows[0].1), "drawing.* - 2 commands");
+        assert_eq!(permission_lines(&plugin), permission_lines(&json!({"commands":["a", "b", "c"]})), "covered commands count too");
+    }
+
+    #[test]
     fn plugin_install_permissions_use_plain_words_and_exact_folder_access() {
         // Each test runs in its own process under nextest: load the catalogs, or `tr` returns ids.
         crate::i18n::install();
@@ -716,12 +1412,35 @@ mod tests {
                 "Open, recover or switch designs, and see where the open design is saved.",
                 "Read or write files within the approved folders.",
                 "Inspect, install, remove or run other plugins.",
-                "source (read)",
-                "output (write)",
-                "project (read and write)",
+                "Read files in the folder you choose for “source”",
+                "Write files in the folder you choose for “output”",
+                "Read and write files in the folder you choose for “project”",
                 "Refresh after design changes (refresh); cannot edit, write files or start jobs"
             ]
         );
+    }
+
+    #[test]
+    fn plugin_install_review_names_required_controls_capability_in_plain_words() {
+        crate::i18n::install();
+        let _language = solidcraft_ui_text::scope("en");
+        let plugin = json!({"capabilities":["commands@0.2", "ui@0.1", "ui-controls@0.1"]});
+        assert_eq!(permission_lines(&plugin), ["Shows its own buttons and fields in a panel"]);
+        assert_eq!(technical_lines(&plugin), ["ui-controls@0.1"]);
+        assert!(permission_lines(&json!({"capabilities":["commands@0.2", "ui@0.1"]})).is_empty());
+    }
+
+    #[test]
+    fn plugin_install_review_names_panel_on_show() {
+        // Each test runs in its own process under nextest: load the catalogs, or `tr` returns ids.
+        crate::i18n::install();
+        let _language = solidcraft_ui_text::scope("en");
+        let plugin = json!({"capabilities":["commands@0.2", "ui@0.1", "panel-on-show@0.1", "command-namespaces@0.1"], "commands":["solid.box"]});
+        assert_eq!(
+            permission_lines(&plugin),
+            ["Runs a step that only reads when its panel opens", "Runs 1 command, which may read or change your design"]
+        );
+        assert_eq!(technical_lines(&plugin), ["panel-on-show@0.1", "command-namespaces@0.1"]);
     }
 
     #[test]
@@ -827,7 +1546,12 @@ mod tests {
 
     fn review_folder_package(h: &mut crate::scenario::Harness, version: &str, files: Value) {
         h.app.session.plugin_state.plugins_dir = Some(h.dir.join("plugins"));
-        let manifest = json!({"id":"gears","name":"Gears","version":version,"capabilities":["commands@0.1"],
+        let capabilities = if files.as_array().is_some_and(|files| files.iter().any(|file| file["optional"] == true)) {
+            json!(["commands@0.1", "deferred-folders@0.1"])
+        } else {
+            json!(["commands@0.1"])
+        };
+        let manifest = json!({"id":"gears","name":"Gears","version":version,"capabilities":capabilities,
             "runtime":{"module":"gears.wasm","entries":[{"name":"make"}],"commands":["file.export_stl"],
             "permissions":{"command_groups":["file"],"files":files}}});
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -853,6 +1577,25 @@ mod tests {
         install_now(&mut h.app, &ask);
         crate::plugins::tick(&mut h.app, &h.ctx, true);
         assert!(h.app.session.plugin_state.packages.contains_key("gears"), "{:?}", h.app.status);
+    }
+
+    #[test]
+    fn plugin_install_required_folder_still_blocks_review() {
+        let mut h = crate::scenario::Harness::new();
+        review_folder_package(&mut h, "0.1.0", json!([{"name":"exports","write":true}]));
+        assert!(!crate::plugins::valid_grants(&h.app.plugin_install.ask.as_ref().unwrap().grants));
+    }
+
+    #[test]
+    fn plugin_install_optional_folder_can_be_deferred() {
+        let mut h = crate::scenario::Harness::new();
+        review_folder_package(&mut h, "0.1.0", json!([{"name":"exports","write":true,"optional":true}]));
+        let ask = h.app.plugin_install.ask.take().unwrap();
+        assert!(ask.grants.folders.is_empty());
+        assert!(crate::plugins::valid_grants(&ask.grants));
+        install_now(&mut h.app, &ask);
+        crate::plugins::tick(&mut h.app, &h.ctx, true);
+        assert!(h.app.session.plugin_state.grants["gears"].folders.is_empty());
     }
 
     #[test]
@@ -1153,4 +1896,16 @@ fn permission_comparison_checks_exact_access_and_ignores_paths() {
     assert!(added.iter().any(|line| line.contains("data") && line.contains("write")));
     assert!(removed[0].contains("data") && removed[0].contains("read"));
     assert!(added.iter().chain(&removed).all(|line| !line.contains("/private/")));
+}
+
+#[test]
+fn effective_command_changes_across_manifest_forms() {
+    use solidcraft_engine::plugin::Grants;
+    let exact = Grants::default();
+    let namespace = Grants { commands: Some(["solid.box".into()].into()), ..Default::default() };
+    let commands = vec!["solid.box".into()];
+    assert_eq!(permission_changes(&effective_grants(&namespace, vec![]), &effective_grants(&exact, commands.clone())), (vec![], vec![]));
+    assert_eq!(permission_changes(&effective_grants(&exact, commands.clone()), &effective_grants(&exact, commands.clone())), (vec![], vec![]));
+    let broader = Grants { commands: Some(["solid.box".into(), "solid.sphere".into()].into()), ..Default::default() };
+    assert_eq!(permission_changes(&effective_grants(&exact, commands), &effective_grants(&broader, vec![])), (vec!["solid.sphere".into()], vec![]));
 }

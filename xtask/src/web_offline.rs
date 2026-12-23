@@ -7,6 +7,7 @@
 //! same as `build.json` (which launches check to find a newly deployed build). The version is the
 //! workspace version plus a hash of all that, so any change to the build changes `sw.js`, which
 //! is what makes browsers install the update.
+//! As the hook, it first has scripts/web-programs-ahead.py add `programs-ahead.json` to the site.
 //! Debug builds (`trunk serve`) get the unbuilt template instead, a worker that keeps nothing and
 //! retires one a release build left on the same origin.
 
@@ -38,12 +39,24 @@ pub fn run(root: &Path, dir: Option<&str>) -> Result<(), String> {
                 println!("web-offline: debug build, {SW} retires a kept release build");
                 return Ok(());
             }
+            programs_ahead(root, &dir);
             dir
         }
     };
     let (version, n) = generate(root, &dir)?;
     println!("web-offline: {SW} keeps {n} files (version {version})");
     Ok(())
+}
+
+/// Have scripts/web-programs-ahead.py write the site's list of WebGL programs, which its page links
+/// while the app downloads. Here, not in a Trunk hook of its own: Trunk runs a stage's hooks at the
+/// same time, and the file must be there before the site's files are listed. The site works without
+/// it, so nothing that goes wrong fails the build; the script says so itself when it runs.
+fn programs_ahead(root: &Path, dir: &Path) {
+    let script = root.join("scripts/web-programs-ahead.py");
+    if let Err(e) = std::process::Command::new("python3").arg(&script).arg(dir).status() {
+        println!("web-offline: python3: {e}; the site ships without programs-ahead.json");
+    }
 }
 
 /// Write `dir/sw.js` and `dir/build.json` for the site in `dir`; returns its version and how many
@@ -171,6 +184,21 @@ mod tests {
         assert_eq!(build["version"], version.as_str());
         assert_eq!(build["files"][1], json!({ "file": "snippets/a.js", "sha256": sha256(b"abc"), "size": 3 }));
         assert_eq!(build["files"][0]["file"], "index.html");
+    }
+
+    #[test]
+    fn the_programs_linked_ahead_are_kept_offline() {
+        let page = std::fs::read_to_string(crate::root().join("apps/solidcraft-web/index.html")).unwrap();
+        assert!(page.contains(r#"rel="copy-file" href="programs-ahead.js""#), "the site has the worker");
+        let dir = std::env::temp_dir().join(format!("solidcraft-web-programs-unit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ["index.html", "programs-ahead.js", "programs-ahead.json"] {
+            std::fs::write(dir.join(file), file).unwrap();
+        }
+        let files = list(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let names: Vec<String> = files.unwrap().into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["index.html", "programs-ahead.js", "programs-ahead.json"]);
     }
 
     #[test]

@@ -903,6 +903,13 @@ fn click(app: &mut SolveApp, proj: &Proj, pos: Pos2, shift: bool) {
                             return;
                         }
                     }
+                    // One point (often a line's end, clicked instead of the line) has no size. Let
+                    // go of it, so that the next click on the line measures the line.
+                    Err(_) if tool.picks.len() == 1 && !sketch_curve_picked(app, &tool.picks[0]) => {
+                        tool.picks.clear();
+                        tool.point_picks.clear();
+                        app.set_status(tr!("sketch.dimension_one_point"), true);
+                    }
                     Err(error) => app.set_status(error, true),
                 }
             }
@@ -911,6 +918,11 @@ fn click(app: &mut SolveApp, proj: &Proj, pos: Pos2, shift: bool) {
     if !tool.finished && !crate::sketch_text::editing(app) && !crate::sketch_tools::image_placement_finished(&tool) {
         app.tool = Some(tool);
     }
+}
+
+/// Whether `id` is a curve of the sketch being edited (not a point, vertex or axis).
+fn sketch_curve_picked(app: &SolveApp, id: &str) -> bool {
+    app.session.active_sketch.and_then(|sid| app.session.doc.sketch(sid).ok()).is_some_and(|sk| sk.curve_index(id).is_some())
 }
 
 /// A single edge still measures its length; a second pick uses the snapped midpoints.
@@ -2110,6 +2122,27 @@ pub(crate) fn highlight_curve(
 }
 
 /// Highlight an affected sketch point or center with the viewport's normal selection style.
+/// Where the Dimension tool marks circle centres, over the dimensions already drawn: a diameter
+/// runs right across its circle's centre and hides the small dot there. Not on circles so small
+/// that the mark would cover them, and not in drawings with so many that they would be clutter.
+fn dimension_centres(sketch: &solidcraft_engine::sketch::Sketch, to: impl Fn(Vec2) -> Option<Pos2>) -> Vec<Pos2> {
+    const MOST: usize = 64;
+    let mut marks: Vec<Pos2> = Vec::new();
+    for curve in &sketch.curves {
+        let solidcraft_engine::sketch::CurveKind::Circle { c, r } = curve.kind else { continue };
+        let Some(centre) = sketch.point(c) else { continue };
+        let (Some(at), Some(rim)) = (to(centre), to(centre + Vec2::new(r, 0.0))) else { continue };
+        if at.distance(rim) < 16.0 || marks.iter().any(|mark| mark.distance(at) < 1.0) {
+            continue;
+        }
+        if marks.len() == MOST {
+            return Vec::new();
+        }
+        marks.push(at);
+    }
+    marks
+}
+
 pub(crate) fn highlight_point(painter: &egui::Painter, sp: Pos2) {
     let tk = solidcraft_theme::Tokens::view();
     painter.circle_filled(sp, 4.0, tk.sel_vertex);
@@ -2284,6 +2317,13 @@ pub fn preview(app: &SolveApp, t: &Tool, painter: &egui::Painter, proj: &Proj) {
     // Drawn straight onto the view: its side's colours (#4146).
     let tk = solidcraft_theme::Tokens::view();
     let stroke = Stroke::new(1.5, tk.sketch_accent);
+    if t.kind == Kind::Dimension {
+        for sp in dimension_centres(&ss.sketch, to) {
+            painter.circle_filled(sp, 5.0, tk.viewport_top);
+            painter.circle_filled(sp, 3.5, tk.sketch_accent);
+            painter.circle_stroke(sp, 6.0, stroke);
+        }
+    }
     if let Some((hp, snap)) = &t.hover
         && let Some(sp) = to(*hp)
     {
@@ -2479,6 +2519,32 @@ pub(crate) fn rounded_outline(a: Vec2, b: Vec2, r: f64) -> Vec<Vec2> {
         pts.push(first);
     }
     pts
+}
+
+#[cfg(test)]
+mod dimension_centre_tests {
+    use super::*;
+    use solidcraft_engine::sketch::Sketch;
+
+    fn to(p: Vec2) -> Option<Pos2> {
+        Some(egui::pos2(p.x as f32, p.y as f32))
+    }
+
+    fn circles(circles: &[(f64, f64)]) -> Sketch {
+        let mut session = solidcraft_engine::Session::default();
+        session.execute("sketch.create", &serde_json::json!({"plane": "XY"})).unwrap();
+        for (x, r) in circles {
+            session.execute("sketch.circle.center", &serde_json::json!({"center": [x, 0.0], "radius": r})).unwrap();
+        }
+        let id = session.active_sketch.unwrap();
+        session.model.state().sketch(id).unwrap().sketch.clone()
+    }
+
+    #[test]
+    fn centres_are_marked_once_and_not_on_tiny_circles() {
+        let marks = dimension_centres(&circles(&[(0.0, 40.0), (0.0, 20.0), (200.0, 5.0)]), to);
+        assert_eq!(marks, vec![egui::pos2(0.0, 0.0)]);
+    }
 }
 
 #[cfg(test)]

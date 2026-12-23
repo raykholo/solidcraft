@@ -274,6 +274,7 @@ backtrace = "0.3"
 block2 = "0.6"
 cap-std = "4"
 cavalier_contours = { version = "0.9.0", default-features = false }
+chrono = { version = "0.4.45", default-features = false }
 dhat = "0.3.3"
 egui-winit = { version = "0.38", default-features = false }
 either = { version = "1", default-features = false }
@@ -322,6 +323,10 @@ unicode-properties = { version = "0.1.5", default-features = false }
 ureq = { version = "3.4", default-features = false }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
+wasm-bindgen-test = "0.3"
+# As wasmtime's own, so the browser's plugin host builds no second copy.
+wasm-encoder = "0.254.2"
+wasmparser = "0.254.2"
 wasmtime = { version = "48.0.12", default-features = false }
 wat = "1"
 web-sys = "0.3"

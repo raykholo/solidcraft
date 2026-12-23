@@ -217,3 +217,129 @@ restarts. Nothing is drawn halfway.
 
 `shaders@0.2` is a superset of `shaders@0.1`: backgrounds work the same under it, and 0.1
 plugins keep working unchanged. While it is 0.x, a later minor version may change it, and SolidCraft then asks you to update the plugin rather than drawing it wrongly.
+
+### Text and package pictures (UI version 4)
+
+Declare `ui@0.4` and `runtime.ui.ui_version: 4` to use `paragraph`, `heading`,
+and `image` in a controls tree. Earlier UI versions keep their existing controls.
+The install confirmation lists the capability; an older host refuses an unsupported
+capability before running the plugin.
+
+`paragraph` takes `text`: plain plugin text that wraps within the panel, without
+links. `heading` takes `text` and introduces a section above the smaller
+`label` with `role: "heading"`. Neither accepts styling properties.
+
+`image` takes a literal `file` path inside the plugin package and optional `alt`
+text. It preserves the picture's proportions and fits within the panel width.
+Only still PNG and JPEG pictures are accepted: at most 512 KiB per file,
+1024 pixels per side before decoding, and 64 distinct pictures per package.
+Decoded pictures are kept at most 512 pixels per side, within a 64 MiB total.
+The host validates package paths when loading the manifest. It reads and decodes
+pictures in the background, using the picture limits independently of the 256 KiB
+layout-file limit. Missing files and invalid pictures produce warnings and show
+the declared alt text; the rest of the plugin keeps working. Pictures never read
+granted folders or URLs. Pictures anywhere in a `ui.set-controls` tree use the
+same package path, format, size, and still-image checks. An invalid runtime
+picture refuses the update and keeps the previous tree. The 64-picture limit
+counts the distinct pictures named at once: the declared ones and those in each
+panel's current tree. A package may ship more and show them a few at a time;
+a picture no tree names any more is released. Runtime pictures are decoded on the
+command worker; the window only uploads the checked pixels.
+
+For example, a column's children can include:
+
+```json
+[
+  {"control":"heading","id":"intro","text":"Make a bracket"},
+  {"control":"paragraph","id":"instructions","text":"Choose the dimensions, and then make the part."},
+  {"control":"image","id":"diagram","file":"pictures/bracket.png","alt":"The bracket and its two mounting holes"}
+]
+```
+
+This vocabulary addition builds on the version 3 file control in PR #25116.
+
+## Reading the view
+
+`view.camera {}` is a read command available to MCP and plugin entries. It returns
+`camera` (the complete existing camera state), `eye`, `target`, and `up` as world-space
+three-number arrays, and `projection` (`orthographic` or `perspective`). The camera
+contains distance, field of view in radians, yaw, pitch, roll, the world up axis,
+and any design view frame. In a headless session without a camera, it reports the home view.
+
+A panel can request `view@0.1` and declare
+`"listeners": [{"entry": "refresh", "on": ["view.changed"]}]` in `runtime`.
+The capability appears in installation review. Older hosts refuse it through the
+usual unsupported-capability message. The listener entry must have `effect: "read"`;
+it can query `view.camera` and update its own panel data, but cannot edit or write files.
+View changes settle for 100 ms before delivery. Only open panels or workspaces
+receive these events. One worker runs at a time, with changes during that call
+folded into one pending notification. A listener failure stays in its own diagnostics
+and never cancels camera navigation. Existing design listeners keep their subscriptions.
+
+While the last listener, timer or `on_show` entry to finish has failed, the plugin's panels
+show one line saying the page may be out of date. Any entry's success removes it, including a
+button's. The reason is in the line's tooltip, in Preferences > Plugins and in the log. A
+failure of a button the user pressed is shown in full.
+
+## Pointing at host controls
+
+A guided panel can request the optional `point-at@0.1` capability. The host lists
+this capability on the install confirmation, and an older host refuses a required
+capability with its usual unsupported-capability error. Existing UI capabilities
+and panel layouts are unchanged.
+
+Import `craft:host/guidance@0.1.0` and call `point-at(panel, some(target))`.
+The panel must belong to the calling plugin. A target is a registered host command
+ID (for its ribbon button or menu item), `browser`, or `timeline-marker`.
+An unknown target returns `refused(reason)` without drawing a marker. Errors are a
+`guidance-error`: `refused` when the host turns a request down, and `unsupported`
+when the app offers no guidance, so a plugin that can do without the outline
+can carry on. The host draws its
+own theme accent outline when the control is visible; it never opens a menu or
+switches a ribbon tab to reveal the target.
+
+Each plugin has at most one marker. Another successful request replaces it;
+`point-at(panel, none)` clears it. Acting on the control or closing the owning
+panel also clears it. The plugin receives no screen coordinates and cannot click
+the control. For example, an open tutorial panel named `lesson` can point at the
+Browser with `point-at("lesson", some("browser"))`, then clear the marker with
+`point-at("lesson", none)`.
+
+### Undoing an entry's own step
+
+A panel button may call an edit entry that lists `plugin.undo_own` in
+`runtime.commands` and declares `undo-own@0.1` in its capabilities. The entry
+calls `plugin.undo_own` with `{}` through the existing command interface. No
+additional command group is needed. The reply is `{"requested": true}`; the
+host applies the request only after the entry succeeds. The entry must make no
+other design edits and may request only one undo per run.
+
+The host undoes only the newest step, and only if that step was made by an
+entry of the same plugin. A user edit or another plugin's step blocks it with
+a plain refusal. It never searches older history or accepts a caller-supplied
+plugin identity. Close an active sketch editor before requesting it. Ordinary
+Redo restores the step, including its ownership. Ownership is transient history
+state, so loading a design grants no ownership over earlier work.
+
+The capability appears alongside the plugin's other requested capabilities on
+installation. Older hosts refuse it through the existing unsupported-capability
+message; existing manifests do not need to change. No new WIT interface is needed.
+
+Own-step undo requests from background plugin runs are checked against the live
+session when the window accepts the result. A newer user step causes refusal; a
+successful request preserves redo and does not append another edit.
+
+### Initial panel data
+
+A manifest panel may declare `"on_show": "refresh"` with the required
+`panel-on-show@0.1` capability (shown during installation). The entry must exist
+and be a read-only command. Hosts without this capability refuse the package
+before running code.
+
+The host invokes the entry once when the panel first opens, and again after it
+has been closed and reopened. No button press is needed. The input is
+`{"panel":"<panel id>"}`. The entry follows panel listener restrictions: it may
+run permitted read commands and call `ui.set-data` for that panel only. It cannot
+edit the design, clear data, or change panel visibility. Each invocation has its
+own bounded listener budget. An error appears in the panel and leaves it open.
+Existing panels without `on_show` retain their behaviour.

@@ -456,3 +456,14 @@ fn precompile_refuses_unknown_plugin() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("plugin"));
 }
+
+#[test]
+fn namespace_plugin_test_runs_with_install_snapshot() {
+    let scratch = Scratch::new();
+    let mut manifest = command_manifest();
+    manifest["capabilities"] = json!(["commands@0.1", "command-namespaces@0.1"]);
+    manifest["runtime"]["commands"] = json!(["solid.*", "sketch.*", "drawing.*"]);
+    let path = package(&scratch.0, &manifest, &command_component("call $box"), &[]);
+    let output = cli(&["plugin", "test", &path]);
+    assert!(output.status.success(), "{}\n{}", text(&output.stdout), text(&output.stderr));
+}

@@ -15,7 +15,6 @@ use crate::{SolveApp, plugins, ui_kit};
 /// meanwhile.
 #[cfg(not(target_arch = "wasm32"))]
 const WATCH_MS: u64 = 2000;
-#[cfg(not(target_arch = "wasm32"))]
 use solidcraft_engine::plugin::UiSlot;
 
 #[derive(Clone)]
@@ -118,7 +117,6 @@ pub(crate) fn menu_name(name: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-#[cfg(not(target_arch = "wasm32"))]
 fn declared(plugin: &plugins::Plugin) -> Vec<Item> {
     let mut items = Vec::new();
     for entry in &plugin.entries {
@@ -168,7 +166,6 @@ pub(crate) fn invalidate(app: &mut SolveApp) {
     app.plugin_menu.loaded = false;
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 fn discovered(app: &mut SolveApp, inventory: Inventory) {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -176,13 +173,12 @@ fn discovered(app: &mut SolveApp, inventory: Inventory) {
             let present = |id: &str| inventory.plugins.iter().any(|p| p.id == id) || inventory.skipped.iter().any(|s| s.folder == id);
             crate::plugin_shaders::drop_pictures_not_in(app, &present);
         }
-        app.plugin_slots.items = inventory.plugins.iter().flat_map(declared).take(8192).collect();
     }
+    app.plugin_slots.items = inventory.plugins.iter().flat_map(declared).take(8192).collect();
     crate::plugin_workspaces::discovered(app, &inventory.plugins);
     let root = inventory.root.clone();
     // The Plugins menu and the Model tab's ribbon list what this scan found, once, here: no frame
     // reads the plugin folders itself (#21594).
-    #[cfg(not(target_arch = "wasm32"))]
     if !app.plugin_menu.loaded {
         crate::plugin_menu::adopt(app, &inventory.plugins);
     }
@@ -191,7 +187,11 @@ fn discovered(app: &mut SolveApp, inventory: Inventory) {
 }
 pub(crate) fn refresh(app: &mut SolveApp) {
     #[cfg(target_arch = "wasm32")]
-    let _ = app;
+    if app.plugin_slots.scanned.is_none() {
+        let root = app.session.plugin_state.plugins_dir();
+        let (plugins, skipped) = plugins::inventory(root.as_deref(), app.session.plugin_state.packages.values());
+        discovered(app, Inventory { root, plugins, skipped });
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let root = app.session.plugin_state.plugins_dir();
@@ -559,6 +559,7 @@ mod tests {
             approval: String::new(),
             disabled: false,
             groups: Default::default(),
+            folder_requests: Vec::new(),
             ribbon_groups: Vec::new(),
             images: Default::default(),
             swatches: Default::default(),
@@ -567,12 +568,16 @@ mod tests {
             screen: None,
             screen_shader: None,
             screen_frames: false,
+            value_entries: Default::default(),
             entries: serde_json::from_value(json!([
                 {"name":"sheets","kind":"exporter","extensions":["dxf"],"output":"files","label":"Cut sheets"},
                 {"name":"list","kind":"exporter","extensions":["csv"]}
             ]))
             .unwrap(),
             shaders: Vec::new(),
+            overlays: Vec::new(),
+            idle_turn_overlays: Default::default(),
+            depth_overlays: Vec::new(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),
@@ -603,6 +608,7 @@ mod tests {
             approval: String::new(),
             disabled: false,
             groups: Default::default(),
+            folder_requests: Vec::new(),
             ribbon_groups: Vec::new(),
             panel_entries: Default::default(),
             images: Default::default(),
@@ -613,6 +619,7 @@ mod tests {
             screen: None,
             screen_shader: None,
             screen_frames: false,
+            value_entries: Default::default(),
             entries: serde_json::from_value(json!([
                 {"name":"report","effect":"read","slots":[
                     {"kind":"menu","name":"Manufacturing"}, {"kind":"menu","name":"Plugins"},
@@ -624,6 +631,9 @@ mod tests {
             ]))
             .unwrap(),
             shaders: Vec::new(),
+            overlays: Vec::new(),
+            idle_turn_overlays: Default::default(),
+            depth_overlays: Vec::new(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),
@@ -635,6 +645,10 @@ mod tests {
         assert_eq!(items[1].slot, Slot::Menu("File"));
         assert_eq!(items[2].slot, Slot::Menu("Help"));
         assert_eq!(menu_name("Manufacturing"), None);
+        let mut h = crate::scenario::Harness::new();
+        discovered(&mut h.app, Inventory { root: None, plugins: vec![plugin], skipped: Vec::new() });
+        assert_eq!(h.app.plugin_slots.items.len(), 3, "discovery publishes the declared placements");
+        assert!(h.app.plugin_menu.loaded, "discovery also publishes the menu inventory");
     }
 
     /// A plugin folder deleted by hand takes the pictures chosen for its backgrounds with it.

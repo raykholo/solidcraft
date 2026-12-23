@@ -9,6 +9,7 @@ use solidcraft_engine::panels::*;
 use solidcraft_engine::plugin::{PanelSnapshot, ui as model};
 
 use super::*;
+use crate::ui_kit::BackingTooltipExt as _;
 
 pub(super) const PREFIX: &str = "plugin.";
 const MAX_ACTIONS: usize = 16;
@@ -21,10 +22,12 @@ pub(super) const MAX_DEFAULT_HEIGHT: f32 = 1200.0;
 struct Snapshot {
     panels: BTreeMap<String, PanelSnapshot>,
     images: BTreeMap<String, BTreeMap<String, String>>,
+    artwork: BTreeMap<String, crate::plugin_images::Swatches>,
     actions: VecDeque<QueuedAction>,
     visibility: BTreeMap<(u64, String, String), u64>,
     document: String,
-    listener_failures: BTreeMap<String, String>,
+    /// Why each plugin's panels may be out of date; only those with no success since.
+    stale: BTreeMap<String, String>,
     /// Each plugin's last failed run, as the window keeps it (#30451).
     run_failures: solidcraft_engine::plugin::run_failures::RunFailures,
     /// The failure banners the user closed since the last frame's sync: plugin and the `seq` of
@@ -178,6 +181,11 @@ fn default_height(requested: Option<f32>, min_height: f32) -> f32 {
     }
 }
 
+fn stale_failures(session: &solidcraft_engine::Session) -> BTreeMap<String, String> {
+    let state = &session.plugin_state;
+    state.listener_failures.iter().filter(|(id, _)| state.listener_stale.contains(*id)).map(|(id, error)| (id.clone(), error.clone())).collect()
+}
+
 /// Merge writes and capture data once per egui frame. No plugin code runs here.
 pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
     // Restore the actual workspace before consuming a guest visibility request.
@@ -191,14 +199,16 @@ pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
     let actions = {
         let mut snapshot = state.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "plugin panel data borrowed"))?;
         snapshot.document = app.session.document_id.clone();
-        snapshot.listener_failures.clone_from(&app.session.plugin_state.listener_failures);
+        snapshot.stale = stale_failures(&app.session);
         for (plugin, seq) in std::mem::take(&mut snapshot.dismissed) {
             app.session.plugin_state.run_failures.dismiss(&plugin, seq);
         }
         snapshot.run_failures.clone_from(&app.session.plugin_state.run_failures);
         snapshot.panels = panels.into_iter().map(|panel| Ok((instance(&panel)?.0, panel))).collect::<PanelResult<_>>()?;
         snapshot.images.clear();
+        snapshot.artwork.clear();
         for plugin in app.plugin_menu.listed.iter().chain(crate::plugin_slots::discovered_plugins(app)) {
+            snapshot.artwork.insert(plugin.id.clone(), plugin.swatches.clone());
             if !plugin.images.is_empty() && snapshot.panels.values().any(|panel| panel.plugin == plugin.id) {
                 snapshot.images.insert(plugin.id.clone(), plugin.images.clone());
             }
@@ -214,12 +224,28 @@ pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
             current.panels.values().find(|panel| panel.plugin == plugin && panel.panel.id == event.panel && panel.approval == approval).cloned();
         drop(current);
         if let Some(panel) = panel {
+            let file = file_control(&panel.panel, &event.path);
+            // A change without a value asks the host to choose one: a file for a file control, a
+            // selection otherwise.
             if event.event == model::EventKind::Change && event.value.is_none() {
-                crate::plugin_menu::start_panel_picking(app, plugin, approval, entry, event);
+                match file {
+                    Some(file) => browse_file(app, plugin, approval, entry, event, file),
+                    None => crate::plugin_menu::start_panel_picking(app, plugin, approval, entry, event),
+                }
                 continue;
             }
+            let consent = match file.filter(|file| file.read) {
+                Some(_) => match file_consent(&plugin, &approval, &entry, &event) {
+                    Ok(consent) => consent,
+                    Err(reason) => {
+                        app.set_status(reason, true);
+                        continue;
+                    }
+                },
+                None => None,
+            };
             let params = json!({"approval":panel.approval,"params":event,"ui_event":event});
-            if let Err(reason) = crate::plugin_menu::run_panel(app, format!("{plugin}.{entry}"), params) {
+            if let Err(reason) = crate::plugin_menu::run_panel(app, format!("{plugin}.{entry}"), params, consent) {
                 app.set_status(reason, true);
             }
         }
@@ -252,7 +278,7 @@ pub(super) fn refresh_document_if_stale(app: &crate::SolveApp) -> PanelResult<()
     let panels = app.session.plugin_panels();
     let mut snapshot = integration.plugins.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "plugin panel data borrowed"))?;
     snapshot.document = app.session.document_id.clone();
-    snapshot.listener_failures.clone_from(&app.session.plugin_state.listener_failures);
+    snapshot.stale = stale_failures(&app.session);
     snapshot.panels = panels.into_iter().map(|panel| Ok((instance(&panel)?.0, panel))).collect::<PanelResult<_>>()?;
     Ok(())
 }
@@ -274,6 +300,9 @@ fn sync_visibility(app: &mut crate::SolveApp, state: &PluginState, id: String, p
     let open =
         (existing.is_none() && (panel.visible || request)) || (request && panel.visible && existing.is_some_and(|instance| !instance.requested_open));
     let close = request && !panel.visible && (existing.is_none() || existing.is_some_and(|instance| instance.requested_open));
+    if !open && existing.is_some_and(|instance| !instance.requested_open) {
+        app.session.clear_plugin_point_at(&panel.plugin);
+    }
     if !open && !close {
         state
             .0
@@ -349,6 +378,58 @@ fn claim_default_height(app: &mut crate::SolveApp, instance: &InstanceId, height
     Ok(())
 }
 
+/// A declared `file` control: what its file dialog shows, and whether it grants the chosen file.
+#[derive(Debug, PartialEq)]
+pub(super) struct FileControl {
+    pub(super) label: String,
+    pub(super) extensions: Vec<String>,
+    pub(super) read: bool,
+}
+
+pub(super) fn file_control(panel: &model::PanelSpec, id: &str) -> Option<FileControl> {
+    let node = panel.control_node(id).filter(|node| node.get("control").and_then(serde_json::Value::as_str) == Some("file"))?;
+    let text = |name: &str| node.get(name).and_then(serde_json::Value::as_str).unwrap_or_default();
+    Some(FileControl {
+        label: text("label").into(),
+        extensions: crate::ui_kit::plugin_ui::extensions(text("extensions")).unwrap_or_default(),
+        read: text("grant") == "read",
+    })
+}
+
+/// Open the file dialog for a file control; the chosen path goes back as its change.
+fn browse_file(app: &mut crate::SolveApp, plugin: String, approval: String, entry: String, event: model::UiEvent, file: FileControl) {
+    let extensions: Vec<&str> = file.extensions.iter().map(String::as_str).collect();
+    app.pick_file(&file.label, &extensions, move |app, path| {
+        if let Some(path) = path {
+            queue_selection(app, plugin, approval, entry, model::UiEvent { value: Some(model::UiValue::Text(path)), ..event });
+        }
+    });
+}
+
+/// The user chose or pasted this file in a file control with `grant: read`: consent to read it,
+/// for this one run of its entry. The engine checks the control again in the approved manifest.
+pub(super) fn file_consent(
+    plugin: &str,
+    approval: &str,
+    entry: &str,
+    event: &model::UiEvent,
+) -> Result<Option<solidcraft_engine::plugin::folders::DialogFolders>, String> {
+    use solidcraft_engine::plugin::folders;
+    let Some(model::UiValue::Text(path)) = event.value.as_ref().filter(|value| !matches!(value, model::UiValue::Text(path) if path.is_empty()))
+    else {
+        return Ok(None);
+    };
+    let file = folders::chosen(std::path::Path::new(path), folders::Chosen::File).map_err(|error| error.to_string())?;
+    Ok(Some(folders::DialogFolders {
+        plugin: plugin.into(),
+        approval: approval.into(),
+        entry: entry.into(),
+        folders: Vec::new(),
+        files: vec![solidcraft_engine::plugin::FileGrant { name: event.path.clone(), folder: file, read: true, write: false }],
+    }))
+}
+
+/// Queue an event that the host completed (a selection picked, a file chosen) as a panel action.
 pub(crate) fn queue_selection(app: &crate::SolveApp, plugin: String, approval: String, entry: String, event: model::UiEvent) {
     if let Some(integration) = app.panel_runtime.as_ref()
         && let Ok(mut state) = integration.plugins.0.try_borrow_mut()
@@ -430,8 +511,11 @@ impl PanelController for PluginController {
             return Ok(());
         }
         self.availability(&context.owner, services.models).require()?;
-        if let Some(failure) = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.listener_failures.get(&panel.plugin).cloned()) {
-            ui.label(tr!("prefs.plugin_listener_failed", error = &failure));
+        if let Some(failure) = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.stale.get(&panel.plugin).cloned()) {
+            // One quiet line: the whole reason is for the plugin's author, on hover, in Preferences and in the log.
+            let id = format!("plugin-stale:{}:{}", panel.plugin, panel.panel.id);
+            crate::ui_kit::text(ui, tr!("ui.plugin_page_stale"), crate::ui_kit::Text::Note(&id))
+                .backing_on_hover_text(tr!("prefs.plugin_listener_failed", error = &failure));
         }
         let run_failure = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.run_failures.shown(&panel.plugin).cloned());
         if let Some(failure) = run_failure
@@ -442,11 +526,19 @@ impl PanelController for PluginController {
             snapshot.run_failures.dismiss(&panel.plugin, failure.seq);
             snapshot.dismissed.insert((panel.plugin.clone(), failure.seq));
         }
+        let artwork = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.artwork.get(&panel.plugin).cloned());
+        let prefix = format!("plugin-panel:{}:{}", panel.plugin, panel.panel.id);
+        crate::plugin_images::register_runtime_panel(ui.ctx(), &prefix, &panel.pictures);
+        crate::plugin_images::register_panel(ui.ctx(), &prefix, artwork.as_ref());
         let units = panel.units.as_str();
         let images = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.images.get(&panel.plugin).cloned());
         let mut events = Vec::new();
         ui.push_id((&context.workspace.0, &self.id), |ui| {
-            draw_with_images(ui, &panel, images.as_ref(), panel.panel.layout.root, &mut events, units, 0);
+            if slot == ContentSlot::Body {
+                body(ui, &panel, images.as_ref(), &mut events, units);
+            } else {
+                draw_with_images(ui, &panel, images.as_ref(), panel.panel.layout.root, &mut events, units, 0);
+            }
         });
         if !context.preview_geometry {
             let mut snapshot = self.state.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "plugin panel actions borrowed"))?;
@@ -539,6 +631,22 @@ pub(crate) fn draw_with_images(
     depth: usize,
 ) {
     draw_above(ui, panel, images, index, actions, units, depth, 0.0);
+}
+
+/// Draws a whole panel in the height it has. What doesn't fit scrolls, and a cut end shows: a faded
+/// edge and a bar that stays in sight. A long table or list still scrolls in what the controls
+/// after it leave, and the panel only scrolls once those don't fit either.
+pub(super) fn body(ui: &mut egui::Ui, panel: &PanelSnapshot, images: Option<&BTreeMap<String, String>>, actions: &mut Actions, units: &str) {
+    let height = ui.available_height();
+    let bar = &mut ui.spacing_mut().scroll;
+    bar.dormant_handle_opacity = bar.dormant_handle_opacity.max(0.35);
+    let scroll = egui::ScrollArea::vertical().id_salt("plugin-body").auto_shrink([false, true]).show(ui, |ui| {
+        if height.is_finite() {
+            ui.set_max_height(height);
+        }
+        draw_with_images(ui, panel, images, panel.panel.layout.root, actions, units, 0);
+    });
+    crate::ui_kit::scroll_fade(ui, &scroll, solidcraft_theme::Tokens::get().panel, true);
 }
 
 /// Draws a node with `below` points kept free under it for the controls laid out after it, so a
@@ -717,11 +825,20 @@ fn kit_controls(ui: &mut egui::Ui, panel: &PanelSnapshot, controls: &model::Cont
     use crate::ui_kit::plugin_ui;
     let prefix = format!("plugin-panel:{}:{}", panel.plugin, panel.panel.id);
     let data = |path: &str| panel.data.get(path).map(ui_value_json);
-    let host = plugin_ui::Host { prefix: &prefix, data: &data };
+    // The browser build has no file dialog.
+    let browse = (!cfg!(target_arch = "wasm32")).then(|| tr!("ui.plugin_dialog_browse"));
+    let read_once = tr!("ui.plugin_panel_file_read_once");
+    let host = plugin_ui::Host { prefix: &prefix, data: &data, browse, read_once };
     // Every `on_*` prop was checked against the manifest's command entries at install.
     match plugin_ui::draw(ui, &controls.root, &host, &|_| true) {
-        Ok(fired) => {
-            for fired in fired {
+        Ok(drawn) => {
+            // Browse asks the host for a file: a change without a value, sent once chosen.
+            if let Some(browse) = drawn.browse
+                && let Some(entry) = controls.node(&browse.id).and_then(|node| node.get("on_change")).and_then(serde_json::Value::as_str)
+            {
+                actions.push((entry.into(), event(panel, model::EventKind::Change, &browse.id, None, None)));
+            }
+            for fired in drawn.fired {
                 let (kind, row) = match fired.kind {
                     plugin_ui::EventKind::Press => {
                         (model::EventKind::Press, ui.ctx().data_mut(|data| data.get_temp::<Option<String>>(panel_selection_id(panel))).flatten())

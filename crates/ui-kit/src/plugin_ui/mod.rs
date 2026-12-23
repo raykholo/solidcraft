@@ -8,7 +8,10 @@
 //! The tree is plain `serde_json` data, so this module needs nothing from the plugin host. The host
 //! gives a [`Host`]: the handle prefix, the panel's bound data and the plugin's declared entries.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
+use solidcraft_theme::Tokens;
 
 mod controls;
 #[cfg(test)]
@@ -20,7 +23,10 @@ mod tests;
 pub use controls::CONTROLS;
 
 /// The vocabulary's version: the plugin UI version the newest control or prop arrived in.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 4;
+/// The most extensions a `file` control's `extensions` lists, and the longest one.
+pub const MAX_EXTENSIONS: usize = 32;
+pub const MAX_EXTENSION_LEN: usize = 16;
 pub const MAX_NODES: usize = 512;
 pub const MAX_DEPTH: usize = 16;
 pub const MAX_PROPS: usize = 32;
@@ -34,6 +40,8 @@ pub enum Kind {
     Number,
     /// One of the listed values.
     Choice(&'static [&'static str]),
+    /// File extensions, comma-separated without dots: `stl,obj`.
+    Extensions,
 }
 
 /// A prop's value when the node leaves it out.
@@ -71,6 +79,9 @@ impl Prop {
         Self::new(name, Kind::Number, Fallback::Number(0.0), doc)
     }
     /// A choice; its first value is the default.
+    pub const fn extensions(name: &'static str, doc: &'static str) -> Self {
+        Self::new(name, Kind::Extensions, Fallback::Text(""), doc)
+    }
     pub const fn choice(name: &'static str, values: &'static [&'static str], doc: &'static str) -> Self {
         let first = match values {
             [first, ..] => *first,
@@ -261,6 +272,14 @@ fn bind_path(value: &Value) -> Option<&str> {
     object.get("bind")?.as_str().filter(|path| path.starts_with('/') && path.len() <= 1024)
 }
 
+/// A `file` control's extensions, lower case: 1 to [`MAX_EXTENSIONS`] names of 1 to
+/// [`MAX_EXTENSION_LEN`] letters or digits, comma-separated, without dots.
+pub fn extensions(text: &str) -> Option<Vec<String>> {
+    let list: Vec<String> = text.split(',').map(str::to_ascii_lowercase).collect();
+    let name = |name: &String| (1..=MAX_EXTENSION_LEN).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric());
+    (list.len() <= MAX_EXTENSIONS && list.iter().all(name)).then_some(list)
+}
+
 /// Resolve a literal or bound flag. An absent prop uses the default; an unresolved
 /// binding uses the caller's fallback for missing data.
 pub fn resolve_flag(value: Option<&Value>, data: &dyn Fn(&str) -> Option<Value>, default: bool, missing: bool) -> bool {
@@ -286,6 +305,9 @@ fn check_value(control: &Control, prop: &Prop, id: &str, value: &Value) -> Resul
         Kind::Text => value.as_str().filter(|text| printable(text)).map(|_| ()).ok_or(bad("text")),
         Kind::Flag => value.as_bool().map(|_| ()).ok_or(bad("true or false")),
         Kind::Number => value.as_f64().filter(|number| number.is_finite()).map(|_| ()).ok_or(bad("a number")),
+        Kind::Extensions => {
+            value.as_str().and_then(extensions).map(|_| ()).ok_or(bad("1 to 32 extensions of 1 to 16 letters or digits, comma-separated"))
+        }
         Kind::Choice(values) => {
             let text = value.as_str().ok_or(bad("one of its choices"))?;
             if values.contains(&text) {
@@ -303,6 +325,11 @@ pub struct Host<'a> {
     pub prefix: &'a str,
     /// The panel's data at a slash path, as JSON.
     pub data: &'a dyn Fn(&str) -> Option<Value>,
+    /// The words of a `file` control's Browse… button, when the host has a file dialog; the browser
+    /// build has none, so its `file` controls have no Browse. The host reads them from its catalogs.
+    pub browse: Option<&'a str>,
+    /// The note under a `file` control with `grant: "read"`, from the host's catalogs.
+    pub read_once: &'a str,
 }
 
 /// An event a drawn tree sent: the node, the kind, the entry its prop names and the new value.
@@ -312,6 +339,23 @@ pub struct Fired {
     pub kind: EventKind,
     pub entry: String,
     pub value: Option<Value>,
+}
+
+/// A `file` control's Browse was pressed: the host opens its file dialog with the control's label
+/// and extensions, and sends the chosen path as the control's change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Browse {
+    pub id: String,
+    pub label: String,
+    /// Lower case, without dots; empty offers any file.
+    pub extensions: Vec<String>,
+}
+
+/// What one drawn frame of a tree asks of the host.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drawn {
+    pub fired: Vec<Fired>,
+    pub browse: Option<Browse>,
 }
 
 /// One node while it is drawn: its props, read through the control's marker.
@@ -378,7 +422,24 @@ impl<'a> Node<'a> {
 pub struct Out<'a> {
     host: &'a Host<'a>,
     fired: Vec<Fired>,
+    browse: Option<Browse>,
+    reading: Reading,
 }
+
+/// What a panel's reader last saw, so that a scrolled panel shows what a press brought: a text that
+/// changes after one comes into view, and a new heading starts its page at the top.
+#[derive(Clone, Default)]
+struct Reading {
+    texts: BTreeMap<String, String>,
+    /// When a control was last used, until its answer has come into view.
+    pressed: Option<f64>,
+    /// The text to bring into view, and whether it is a heading, with the frame that found it: a
+    /// frame laid out again needs it again.
+    target: Option<(u64, String, bool)>,
+}
+
+/// How long after a press a changed text counts as its answer.
+const ANSWER_SECONDS: f64 = 5.0;
 
 /// A value the user is editing, kept until the plugin's value changes or, if the plugin keeps
 /// its old value, [`DRAFT_SECONDS`] after the user last touched it.
@@ -392,7 +453,7 @@ struct Draft {
 /// How long a draft the plugin didn't take stays on screen.
 const DRAFT_SECONDS: f64 = 1.0;
 
-impl Out<'_> {
+impl<'a> Out<'a> {
     fn draft_id(ui: &egui::Ui, node: &Node<'_>) -> egui::Id {
         ui.scope_id().with(("plugin-ui-draft", node.id))
     }
@@ -429,6 +490,24 @@ impl Out<'_> {
         solidcraft_ui_registry::publish_rect(&self.handle(node), response.rect);
     }
 
+    /// Bring a text that answers a press into view.
+    fn follow(&mut self, ui: &egui::Ui, node: &Node<'_>, heading: bool, rect: egui::Rect) {
+        let text = node.text("text", self);
+        let (frame, now) = (ui.ctx().cumulative_frame_nr(), ui.input(|input| input.time));
+        let changed = self.reading.texts.get(node.id).is_some_and(|old| *old != text);
+        self.reading.texts.insert(node.id.into(), text.clone());
+        let this_frame = self.reading.target.as_ref().filter(|(at, ..)| *at == frame);
+        let paged = this_frame.is_some_and(|(_, _, heading)| *heading);
+        let answers = self.reading.pressed.is_some_and(|at| now - at <= ANSWER_SECONDS);
+        if changed && !text.is_empty() && (heading || (answers && !paged)) {
+            self.reading.target = Some((frame, node.id.into(), heading));
+            self.reading.pressed = None;
+        }
+        if self.reading.target.as_ref().is_some_and(|(at, id, _)| *at == frame && id == node.id) {
+            ui.scroll_to_rect(rect.expand2(egui::vec2(0.0, Tokens::get().space_8)), heading.then_some(egui::Align::TOP));
+        }
+    }
+
     fn fire(&mut self, node: &Node<'_>, kind: EventKind, value: Option<Value>) {
         let Some(event) = node.control.events.iter().find(|event| event.kind == kind) else { return };
         if let Some(entry) = node.object.get(event.prop).and_then(Value::as_str) {
@@ -443,6 +522,22 @@ impl Out<'_> {
     pub fn change(&mut self, node: &Node<'_>, value: Value) {
         self.fire(node, EventKind::Change, Some(value));
     }
+
+    /// The Browse… button's words, when the host can open a file dialog.
+    pub fn browse_words(&self) -> Option<&'a str> {
+        self.host.browse
+    }
+
+    /// The note under a `file` control that grants read access.
+    pub fn read_once_words(&self) -> &'a str {
+        self.host.read_once
+    }
+
+    /// Ask the host for its file dialog, for this node's change.
+    pub fn browse(&mut self, node: &Node<'_>) {
+        let extensions = extensions(&node.text("extensions", self)).unwrap_or_default();
+        self.browse = Some(Browse { id: node.id.into(), label: node.text("label", self), extensions });
+    }
 }
 
 fn draw_node(ui: &mut egui::Ui, value: &Value, depth: usize, out: &mut Out<'_>) {
@@ -453,14 +548,36 @@ fn draw_node(ui: &mut egui::Ui, value: &Value, depth: usize, out: &mut Out<'_>) 
         return;
     }
     let node = Node { control, object, id, depth };
-    ui.push_id(id, |ui| (control.draw)(ui, &node, out));
+    let rect = ui.push_id(id, |ui| (control.draw)(ui, &node, out)).response.rect;
+    if matches!(name, "heading" | "paragraph" | "label") {
+        out.follow(ui, &node, name == "heading", rect);
+    }
 }
 
 /// Check `root` and draw it, returning the events the user sent this frame. A refused tree draws
 /// the refusal instead, in the panel's note style, and sends nothing.
-pub fn draw(ui: &mut egui::Ui, root: &Value, host: &Host<'_>, entry: &dyn Fn(&str) -> bool) -> Result<Vec<Fired>, Refusal> {
+pub fn draw(ui: &mut egui::Ui, root: &Value, host: &Host<'_>, entry: &dyn Fn(&str) -> bool) -> Result<Drawn, Refusal> {
     check(root, entry)?;
-    let mut out = Out { host, fired: Vec::new() };
+    let reading_id = egui::Id::unique(("plugin-ui-reading", host.prefix, root.get("id").and_then(Value::as_str)));
+    let reading = ui.ctx().data_mut(|data| data.remove_temp::<Reading>(reading_id)).unwrap_or_default();
+    let mut out = Out { host, fired: Vec::new(), browse: None, reading };
     draw_node(ui, root, 0, &mut out);
-    Ok(out.fired)
+    if !out.fired.is_empty() {
+        out.reading.pressed = Some(ui.input(|input| input.time));
+    }
+    ui.ctx().data_mut(|data| data.insert_temp(reading_id, out.reading));
+    Ok(Drawn { fired: out.fired, browse: out.browse })
+}
+
+/// Register or remove a package picture decoded and bounded by the host.
+/// The prefix is the same plugin-and-panel prefix supplied to [`Host`].
+pub fn set_image(ctx: &egui::Context, prefix: &str, file: &str, texture: Option<egui::load::SizedTexture>) {
+    let id = egui::Id::unique(("plugin-ui-image", prefix, file));
+    ctx.data_mut(|data| {
+        if let Some(texture) = texture {
+            data.insert_temp(id, texture);
+        } else {
+            data.remove::<egui::load::SizedTexture>(id);
+        }
+    });
 }

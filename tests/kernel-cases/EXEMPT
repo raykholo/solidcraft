@@ -519,6 +519,7 @@ plugin.inspect                    plugins: a package's manifest and entries, no 
 plugin.install                    plugins: unpacks a plugin .zip into the plugins folder, no geometry; crates/engine/src/plugin/tests.rs
 plugin.last_failure               plugins: the calling plugin's last failed run, no geometry; crates/engine/src/plugin/tests.rs
 plugin.list                       plugins: the installed plugins and their declared inputs; crates/engine/src/plugin/tests.rs
+plugin.own_grants                 plugins: the calling plugin's own approvals, folder names only, no geometry; crates/engine/src/plugin/tests.rs
 plugin.precompile                 plugins: compiles an installed plugin into the compile cache, no geometry; crates/craft-plugin-wasm/src/native/tests.rs
 plugin.preview                    plugins: whether the plugin run under way is a dialog's live preview, no geometry; crates/engine/src/plugin/tests.rs
 plugin.remove                     plugins: removes an installed plugin and its grants, no geometry; crates/engine/src/plugin/tests.rs
@@ -528,6 +529,7 @@ plugin.screen                     plugins: marks the face a live screen is drawn
 plugin.screen_run                 plugins: starts, pauses or stops a live screen in the app, no geometry; crates/ui-egui/src/plugin_screens.rs tests
 plugin.screens                    plugins: lists live screens and whether their faces are still there, no geometry; crates/engine/src/plugin/tests.rs
 plugin.tools                      plugins: lists installed plugin entries as tools for agents, no geometry; crates/engine/src/plugin/tests.rs
+plugin.undo_own                   plugins: undoes the calling plugin's own newest step, no geometry; crates/engine/src/plugin/tests.rs
 pointcloud.delete                 point clouds: points drawn, never a body
 pointcloud.deviation              point clouds: reads distances, changes nothing; tested in crates/engine/src/cmd/point_cloud_deviation.rs
 pointcloud.edit                   point clouds: points drawn, never a body
@@ -629,6 +631,7 @@ settings.profile.import           settings profiles: preferences saved, applied 
 settings.profile.list             settings profiles: preferences saved, applied and shared
 settings.profile.rename           settings profiles: preferences saved, applied and shared
 settings.profile.save             settings profiles: preferences saved, applied and shared
+shaders.set-value                 plugins: sets a number a plugin's overlay shader reads, view state with no geometry; crates/engine/src/plugin/tests.rs
 shaft_spline.insert               crates/engine/src/cmd/shaft_spline_tests.rs (volumes and faces against hand-derived values) and the tooth outline tests in crates/feature-shaft-spline/src/tests.rs
 sheet.bead                        formed beads pressed into a panel: crates/engine/src/cmd/sheet_surface_bead_tests.rs and crates/feature-sheet-metal/src/flat/bead_tests.rs
 sheet.bend_notes.add              bend notes: no geometry, tested in crates/engine/src/cmd/sheet_tests.rs
@@ -848,6 +851,7 @@ ui.appBarReset                    the view: restores the app bar's default layou
 ui.assistant                      the view: camera, layout, display
 ui.dialog_ok                      the view: runs OK of the open feature dialog; tested in crates/engine/src/cmd/edit_tests.rs and crates/ui-egui/src/dialogs.rs
 ui.palette                        the view: the command search; tested in crates/ui-egui/src/keymap.rs
+ui.point_at                       the view: marks a host control from a plugin panel, no geometry; crates/engine/src/plugin/tests.rs
 ui.toggle_visibility              the view: hides what the app has selected; tested in crates/ui-egui/src/keymap.rs
 view.ambient_occlusion            the view: camera, layout, display
 view.angle_readout                the view: camera, layout, display
@@ -855,6 +859,7 @@ view.apply                        the view: camera, layout, display
 view.back                         the view: camera, layout, display
 view.bottom                       the view: camera, layout, display
 view.browser                      the view: camera, layout, display
+view.camera                       the view: camera, layout, display
 view.delete                       the view: camera, layout, display
 view.fit                          the view: camera, layout, display
 view.frame                        the view: the design's own FRONT and TOP, no geometry (crates/engine/src/cmd/browser.rs tests)

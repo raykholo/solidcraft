@@ -125,7 +125,7 @@ fn command_name(report: &Summary) -> Option<&str> {
 
 fn card_title(report: &Summary, message: &str) -> String {
     if report.kind == "unclean_exit" {
-        return tr!("ui.crash_card.closed").to_owned();
+        return crate::edition::named(tr!("ui.crash_card.closed"));
     }
     match command_name(report) {
         Some(command) => solidcraft_ui_text::format(
@@ -167,7 +167,7 @@ pub fn announce(app: &mut SolveApp, fresh: &[Summary]) {
     app.crashes.open = true;
     app.crashes.refresh();
     let locale = solidcraft_ui_text::Locale::for_language(&app.preferences.language);
-    app.set_status(tr!(locale, "crash.previous_session"), true);
+    app.set_status(crate::edition::named(tr!(locale, "crash.previous_session")), true);
 }
 
 /// The graphics API to offer after the graphics failed in a run these new reports are about: the
@@ -272,6 +272,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                 ui_kit::ReportCardDetails { fields: &fields, code: &code },
                                 &mut expanded,
                                 tr!("crash.copy_path"),
+                                !crate::edition::SOLIDCAT,
                                 |action, button| {
                                     let (name, label) = match action {
                                         ui_kit::ReportCardAction::Delete => ("delete", tr!("ui.delete")),

@@ -5,7 +5,6 @@
 use super::Manifest;
 use craft_plugin::HostError;
 use solidcraft_io::safe_zip;
-#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
 /// The largest `.zip` read, and the most it may unpack to: room for an importer's component (up
@@ -229,7 +228,16 @@ fn check_shaders(manifest: &Manifest, files: &[safe_zip::File]) -> Result<(), In
                 reason: format!("{} is not UTF-8 text", shader.source),
             })
         })?;
-        craft_plugin::shader::compile(shader, text).map_err(InstallError::Manifest)?;
+        if manifest.capabilities.iter().any(|cap| cap == "shaders@0.3") {
+            craft_plugin::shader::compile_with_frame(shader, text).map_err(InstallError::Manifest)?;
+        } else {
+            craft_plugin::shader::compile(shader, text).map_err(InstallError::Manifest)?;
+        }
+        if let Some(name) = &shader.atlas {
+            let picture = file(name).ok_or_else(|| InstallError::MissingModule(name.clone()))?;
+            craft_plugin::shader::decode_atlas(&picture.bytes)
+                .map_err(|reason| InstallError::Manifest(HostError::InvalidManifest { field: format!("shaders.{}.atlas", shader.id), reason }))?;
+        }
         for texture in &shader.textures {
             // A texture the person chooses may ship no file at all.
             let Some(name) = &texture.file else { continue };
@@ -284,6 +292,26 @@ pub fn installed(plugins: &Path, id: &str) -> Option<(String, String)> {
         return None;
     }
     let text = std::fs::read(folder.join("plugin.json")).ok().filter(|t| t.len() <= super::MAX_MANIFEST_BYTES);
+    Some(match text.and_then(|t| super::parse_package_manifest(&t, id, &folder).ok()) {
+        Some(m) => (m.name, m.version),
+        None => (id.to_string(), String::new()),
+    })
+}
+
+/// [`installed`] in the browser, whose plugins live in the memory filesystem: without it a newer
+/// package is offered as a first install, which [`install_locked`] then refuses.
+#[cfg(target_arch = "wasm32")]
+pub fn installed(plugins: &Path, id: &str) -> Option<(String, String)> {
+    installed_in_vfs(plugins, id)
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(super) fn installed_in_vfs(plugins: &Path, id: &str) -> Option<(String, String)> {
+    let folder = plugins.join(id);
+    if !solidcraft_io::vfs::real_dir(&folder.to_string_lossy()).unwrap_or(false) {
+        return None;
+    }
+    let text = solidcraft_io::vfs::read(&folder.join("plugin.json").to_string_lossy(), super::MAX_MANIFEST_BYTES).ok();
     Some(match text.and_then(|t| super::parse_package_manifest(&t, id, &folder).ok()) {
         Some(m) => (m.name, m.version),
         None => (id.to_string(), String::new()),
@@ -397,4 +425,31 @@ pub fn install_locked(plugin: &Unpacked, plugins: &Path, replace: bool) -> Resul
         let _ = retry_while_held(|| std::fs::remove_dir_all(&old), held_for_a_moment, HELD_TRIES, HELD_PAUSE);
     }
     Ok(target)
+}
+
+/// Publish an already validated package to the browser's memory filesystem. The web host
+/// persists these writes to browser storage; no native filesystem is involved.
+#[cfg(target_arch = "wasm32")]
+pub fn install_locked(plugin: &Unpacked, plugins: &Path, replace: bool) -> Result<PathBuf, InstallError> {
+    let folder = plugins.join(&plugin.manifest.id);
+    let root = folder.to_string_lossy();
+    let existing = solidcraft_io::vfs::real_dir(&root).map_err(|error| InstallError::Io(error.to_string()))?;
+    if existing && !replace {
+        let id = plugin.manifest.id.clone();
+        let (name, version) = installed(plugins, &id).unwrap_or_else(|| (id.clone(), String::new()));
+        return Err(InstallError::AlreadyInstalled { id, name, version });
+    }
+    // Every fallible validation happens before publication. Browser VFS writes only copy bytes.
+    for file in &plugin.files {
+        solidcraft_io::safe_zip::checked_path(&file.path).map_err(|reason| InstallError::Io(reason.into()))?;
+    }
+    if existing {
+        for (path, _) in solidcraft_io::vfs::list(&format!("{root}/")) {
+            solidcraft_io::vfs::remove(&path).map_err(|error| InstallError::Io(error.to_string()))?;
+        }
+    }
+    for file in &plugin.files {
+        solidcraft_io::vfs::write(&folder.join(&file.path).to_string_lossy(), &file.bytes).map_err(|error| InstallError::Io(error.to_string()))?;
+    }
+    Ok(folder)
 }

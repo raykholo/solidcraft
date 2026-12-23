@@ -484,6 +484,8 @@ The change applies the next time SolidCraft starts.</string>
       <string id="Theme_cga">CGA</string>
       <string id="Theme_clay-dark">Clay Dark</string>
       <string id="Theme_clay">Clay</string>
+      <string id="Theme_solidcat-dark">SolidCat Dark</string>
+      <string id="Theme_solidcat">SolidCat</string>
       <string id="Theme_cupertino">Cupertino</string>
       <string id="Theme_graphite">Graphite</string>
       <string id="Theme_green-phosphor">Green Phosphor</string>

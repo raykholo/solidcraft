@@ -27,6 +27,8 @@
 set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
+# The Mac App Store build is SolidCraft only: it carries SolidCraft's icons.
+[ "${SOLIDCRAFT_EDITION:-}" != solidcat ] || { echo "error: mas.sh does not build SolidCat" >&2; exit 2; }
 MACOS_BUNDLE_ID=io.tangencylabs.solidcraft
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

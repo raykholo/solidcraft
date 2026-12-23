@@ -33,7 +33,7 @@ const SWATCH_LIMITS: Limits = Limits { bytes: MAX_BYTES, side: 256, kept_side: 2
 const IMAGE_LIMITS: Limits = Limits { bytes: IMAGE_MAX_BYTES, side: IMAGE_MAX_SIDE, kept_side: IMAGE_KEPT_SIDE, alloc: 32 * 1024 * 1024 };
 
 /// Decoded once at package load, independent of any UI or theme.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Swatch {
     pub size: [usize; 2],
     pub rgba: Vec<u8>,
@@ -183,4 +183,84 @@ fn read_file_up_to(dir: &Path, relative: &str, max: usize) -> Result<Vec<u8>, St
         return Err(format!("file is larger than {} KiB", max / 1024));
     }
     Ok(bytes)
+}
+
+/// Validate declarations without requiring optional artwork to be available.
+pub fn validate_panel_image_paths(ui: &crate::ui::Declarations) -> Result<(), String> {
+    let paths = ui.panel_images();
+    if paths.len() > 64 {
+        return Err("panel images: at most 64 distinct pictures".into());
+    }
+    for path in paths {
+        format_for(&path)?;
+    }
+    Ok(())
+}
+
+/// Load optional pictures independently, recording each refusal for diagnostics.
+pub fn load_panel_images(ui: &crate::ui::Declarations, mut read: impl FnMut(&str) -> Result<Vec<u8>, String>) -> Report {
+    let mut report = Report::default();
+    if let Err(why) = validate_panel_image_paths(ui) {
+        report.warnings.push(why);
+        return report;
+    }
+    let mut spent = 0usize;
+    for path in ui.panel_images() {
+        let result = read(&path).and_then(|bytes| decode_panel_image(&path, &bytes));
+        match result {
+            Ok(image) if spent.saturating_add(image.rgba.len()) <= 64 * 1024 * 1024 => {
+                spent += image.rgba.len();
+                report.pictures.insert(path, image);
+            }
+            Ok(_) => report.warnings.push(format!("panel image {path}: decoded pictures exceed 64 MiB")),
+            Err(why) => report.warnings.push(format!("panel image {path}: {why}")),
+        }
+    }
+    report
+}
+
+fn decode_panel_image(path: &str, bytes: &[u8]) -> Result<Swatch, String> {
+    let mut rest = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { bytes.get(8..).unwrap_or_default() } else { &[] };
+    while rest.len() >= 12 {
+        let length = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+        if rest.get(4..8) == Some(b"acTL") {
+            return Err("animated pictures are not allowed".into());
+        }
+        let Some(next) = length.checked_add(12).and_then(|length| rest.get(length..)) else { break };
+        rest = next;
+    }
+    decode_image(path, bytes)
+}
+
+/// Strict package pictures for panel controls. Decoding uses the same bounded static PNG/JPEG
+/// path as option pictures, and keeps at most 64 MiB of pixels across a panel declaration.
+pub fn check_panel_images(
+    ui: &crate::ui::Declarations,
+    read: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<BTreeMap<String, Swatch>, String> {
+    check_panel_image_paths(ui.panel_images(), read)
+}
+
+/// Check an explicit set of runtime or declared package pictures with identical limits.
+pub fn check_panel_image_paths(
+    paths: Vec<String>,
+    mut read: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<BTreeMap<String, Swatch>, String> {
+    if paths.len() > 64 {
+        return Err("panel images: at most 64 distinct pictures".into());
+    }
+    let mut pictures = BTreeMap::new();
+    let mut spent = 0usize;
+    for path in paths {
+        let image = format_for(&path)
+            .and_then(|_| read(&path))
+            .and_then(|bytes| decode_panel_image(&path, &bytes))
+            .map_err(|why| format!("panel image {path}: {why}"))?;
+        spent = spent.saturating_add(image.rgba.len());
+        if spent > 64 * 1024 * 1024 {
+            return Err("panel images: decoded pictures exceed 64 MiB".into());
+        }
+        pictures.insert(path, image);
+    }
+    Ok(pictures)
 }

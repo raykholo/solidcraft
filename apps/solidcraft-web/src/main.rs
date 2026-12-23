@@ -45,8 +45,64 @@ mod tickets;
 mod unnamed_keys;
 #[cfg(all(target_arch = "wasm32", feature = "usage-stats"))]
 mod usage;
+#[cfg(any(target_arch = "wasm32", test))]
+mod warm_up;
 #[cfg(target_arch = "wasm32")]
 mod wheel_samples;
+
+/// Host-selected package files included by the web build. Packages begin disabled and use the
+/// ordinary installation consent prompt when enabled.
+#[cfg(all(target_arch = "wasm32", feature = "plugins"))]
+struct BundledPlugin {
+    id: &'static str,
+    files: &'static [(&'static str, &'static [u8])],
+}
+#[cfg(all(target_arch = "wasm32", feature = "plugins"))]
+const BUNDLED_PLUGINS: &[BundledPlugin] = &[];
+#[cfg(all(target_arch = "wasm32", feature = "plugins"))]
+include!(concat!(env!("OUT_DIR"), "/bundled_plugins.rs"));
+
+/// Runs independently of the frame loop, which stops after a wasm panic.
+#[cfg(target_arch = "wasm32")]
+fn install_panic_card() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let reason = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("Unknown panic");
+        let show = || -> Result<(), wasm_bindgen::JsValue> {
+            let Some(document) = web_sys::window().and_then(|w| w.document()) else { return Ok(()) };
+            if document.get_element_by_id("panic-card").is_some() {
+                return Ok(());
+            }
+            let card = document.create_element("div")?;
+            card.set_id("panic-card");
+            card.set_attribute("role", "alert")?;
+            card.set_attribute("style", "position:fixed;inset:24px auto auto 24px;z-index:2147483647;max-width:480px;padding:16px;background:#fff;color:#222;border:1px solid #888;border-radius:8px;font:16px sans-serif;white-space:pre-wrap")?;
+            card.set_text_content(Some(&format!("SolidCat stopped: {}. Reload the page. ", reason.lines().next().unwrap_or("Unknown panic"))));
+            let button = document.create_element("button")?;
+            button.set_text_content(Some("Reload"));
+            let reload = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(|_| {
+                if let Some(window) = web_sys::window() {
+                    let _ = window.location().reload();
+                }
+            });
+            use wasm_bindgen::JsCast as _;
+            button.add_event_listener_with_callback("click", reload.as_ref().unchecked_ref())?;
+            card.append_child(&button)?;
+            if let Some(body) = document.body() {
+                body.append_child(&card)?;
+            }
+            reload.forget();
+            Ok(())
+        };
+        let _ = show();
+        previous(info);
+    }));
+}
 
 /// The folder the page serves its fonts from: index.html copies each there, and a drawing's text
 /// fetches its fonts from it (#4890).
@@ -202,6 +258,32 @@ fn suppress_recovery_after_leave(prefs: &solidcraft_ui_egui::prefs::Prefs) -> bo
     !prefs.recover_after_browser_leave && !prefs.keep_unsaved_in_browser
 }
 
+/// Seconds until the autosave may be written (`remove` false) or taken away, `now` in seconds.
+/// Writes keep their interval, whatever was taken away meanwhile. A saved design's leftover goes
+/// at once: a page closed soon after Save must not offer to recover it. Only a removal that failed
+/// waits, from when it was tried.
+#[cfg(any(target_arch = "wasm32", test))]
+fn autosave_wait(every: f64, now: f64, written_at: f64, removal_failed_at: Option<f64>, remove: bool) -> f64 {
+    let last = if remove { removal_failed_at } else { Some(written_at) };
+    last.map_or(0.0, |at| every - (now - at))
+}
+
+/// The recovery prompt's design line: the name, and how old the backup is when its metadata has the
+/// time (`saved_at` and `now` in ms since 1970).
+#[cfg(any(target_arch = "wasm32", test))]
+fn recovery_line(name: &str, saved_at: Option<f64>, now: f64) -> String {
+    let Some(at) = saved_at.filter(|at| *at > 0.0) else { return name.to_string() };
+    format!("{name} · {}", solidcraft_ui_egui::recovery_ui::ago_between((now / 1000.0) as u64, (at / 1000.0) as u64))
+}
+
+/// Whether the autosave this `meta` describes was written by a page other than `page`: tabs share
+/// the one archive, and a design saved in one tab leaves another tab's unsaved work there.
+/// Metadata that names no page is nobody else's.
+#[cfg(any(target_arch = "wasm32", test))]
+fn autosave_of_another_page(meta: &[u8], page: &str) -> bool {
+    serde_json::from_slice::<serde_json::Value>(meta).is_ok_and(|meta| recovery_owner(&meta).is_some_and(|owner| owner != page))
+}
+
 /// Suppress only coherent recovery from the page that left. No files are deleted: another tab
 /// may write the shared recovery while this page is starting. Reload exempts only its own prior
 /// page, identified by this tab's session storage, rather than every abandoned recovery.
@@ -212,6 +294,17 @@ fn autosave_given_up(meta: &serde_json::Value, bytes: &[u8], left: Option<&str>,
         && left == Some(owner)
         && reload_owner != Some(owner)
         && meta.get("recovery_sha256").and_then(serde_json::Value::as_str) == Some(recovery_digest(bytes).as_str())
+}
+
+/// The open design the single autosave holds, by `Session::uid`: the design shown (`active`) when
+/// it is unsaved, else the one the autosave already `held`, else the last other unsaved tab.
+/// `unsaved`: the unsaved designs in tab order, each with whether it is an import only looked at,
+/// whose file still holds all of it. `None`: nothing is left to keep.
+#[cfg(any(target_arch = "wasm32", test))]
+fn autosave_design(active: u64, held: Option<u64>, unsaved: &[(u64, bool)]) -> Option<u64> {
+    let is_unsaved = |uid: &u64| unsaved.iter().any(|(u, _)| u == uid);
+    let other = || unsaved.iter().rev().find(|(_, only_looked_at)| !only_looked_at).map(|(uid, _)| *uid);
+    Some(active).filter(is_unsaved).or_else(|| held.filter(is_unsaved)).or_else(other)
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -288,6 +381,11 @@ impl PrefsWriter {
         }
         self.trailing = true;
         true
+    }
+
+    /// The settings changed without input: the next frame saves.
+    fn changed(&mut self) {
+        self.trailing = true;
     }
 
     /// The browser's storage refused the settings: write them again at the next chance.
@@ -500,6 +598,8 @@ mod web {
 
     struct PendingAutosave {
         revision: Option<AutosaveRevision>,
+        /// When it was started (seconds).
+        started: f64,
         done: std::sync::mpsc::Receiver<bool>,
     }
 
@@ -563,8 +663,10 @@ mod web {
         form_check_worker: Rc<crate::form_check_worker::FormCheckWorker>,
         ahead_worker: Rc<crate::ahead_worker::AheadWorker>,
         files: Rc<Files>,
-        /// When the last autosave attempt was made (seconds).
+        /// When the autosave was last written, or tried (seconds).
         autosaved_at: f64,
+        /// When taking the autosave away was tried, if the last try failed (seconds).
+        autosave_removal_failed_at: Option<f64>,
         autosaved: Option<AutosaveRevision>,
         /// The write or deletion in flight, which must succeed before tracking changes.
         autosave_pending: Option<PendingAutosave>,
@@ -609,6 +711,8 @@ mod web {
         pointer_stream: Rc<std::cell::RefCell<solidcraft_ui_egui::input_sources::PointerFrame>>,
         /// The settings this tab wrote or loaded last, and those another tab wrote since (#8644).
         prefs_writer: crate::PrefsWriter,
+        /// The recent designs as `store_prefs` last saw them.
+        recent_seen: Vec<String>,
         prefs_warning: Option<String>,
         other_tab_prefs: PrefsInbox,
         /// The open designs followed for their kept copy, by `Session::uid` (#10220).
@@ -659,6 +763,12 @@ mod web {
         /// changed save ([`crate::PrefsWriter::due`]): a setting recorded a frame late is saved in
         /// that frame. eframe's own save still catches anything else.
         fn store_prefs(&mut self, ctx: &egui::Context) {
+            // A save ends some frames after the click that started it: its Recent entry is stored
+            // then, not with the next input, which may never come before the page closes.
+            if self.recent_seen != self.app.home.recent {
+                self.recent_seen.clone_from(&self.app.home.recent);
+                self.prefs_writer.changed();
+            }
             let motion_only = ctx.input(|i| i.events.iter().all(crate::pointer_motion_only));
             if !self.launch.persists() || !self.prefs_writer.due(motion_only) {
                 return;
@@ -731,6 +841,9 @@ mod web {
             if self.app.file_picker_busy() {
                 ctx.request_repaint();
                 return;
+            }
+            if self.files.plugins_changed.replace(false) {
+                self.app.refresh_plugin_inventory();
             }
             files::flush(&self.files);
             // A write to the computer's disk that failed: the design is not saved after all.
@@ -872,6 +985,9 @@ mod web {
                     Err(std::sync::mpsc::TryRecvError::Empty) => return,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
                 };
+                if pending.revision.is_none() {
+                    self.autosave_removal_failed_at = (!result).then_some(pending.started);
+                }
                 if result {
                     self.autosave_exists = pending.revision.is_some();
                     self.autosaved = pending.revision.take();
@@ -884,29 +1000,38 @@ mod web {
             if self.files.recovery.borrow().is_some() {
                 return;
             }
-            // A clean active tab leaves the previous owner's dirty design recoverable.
-            let owner =
-                self.autosaved.as_ref().filter(|_| !self.app.session.is_dirty()).and_then(|(uid, _, _)| {
-                    solidcraft_ui_egui::documents::open_sessions(&self.app).into_iter().find(|s| s.uid == *uid && s.is_dirty())
-                });
-            let session = owner.unwrap_or(&self.app.session);
+            // A clean active tab leaves another tab's unsaved design recoverable.
+            let open = solidcraft_ui_egui::documents::open_sessions(&self.app);
+            let unsaved: Vec<(u64, bool)> = open.iter().filter(|s| s.is_dirty()).map(|s| (s.uid, s.unchanged_import())).collect();
+            let held = self.autosaved.as_ref().map(|(uid, _, _)| *uid);
+            // The design in the archive was saved or closed.
+            let leftover = held.is_some_and(|uid| !unsaved.iter().any(|(u, _)| *u == uid));
+            let kept = crate::autosave_design(self.app.session.uid, held, &unsaved);
+            let session = open.into_iter().find(|s| Some(s.uid) == kept).unwrap_or(&self.app.session);
             let per_design = self.app.preferences.keep_unsaved_in_browser;
             let desired = (!per_design && !self.autosave_discard && session.is_dirty()).then(|| autosave_revision(session));
+            if leftover && desired.is_some() {
+                // Another design takes its place now, not after the usual wait: a page closed soon
+                // after Save must not offer the saved design. A write that fails waits as usual.
+                self.autosaved_at = f64::NEG_INFINITY;
+            }
             // Wait until the per-design copy is current before giving up the single archive.
             let remove = self.autosave_discard || (self.autosave_exists && desired.is_none() && (!per_design || self.all_kept));
             if !remove && (desired.is_none() || self.autosaved == desired) {
                 return;
             }
-            let wait = AUTOSAVE_S - (now - self.autosaved_at);
+            let wait = crate::autosave_wait(AUTOSAVE_S, now, self.autosaved_at, self.autosave_removal_failed_at, remove);
             if wait > 0.0 {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
             } else {
                 let (finished, done) = std::sync::mpsc::channel();
                 files::autosave(&self.files, desired.as_ref().map(|_| session), finished);
                 // If the archive succeeds and its metadata fails, it still needs removal later.
-                self.autosave_exists |= desired.is_some();
-                self.autosave_pending = Some(PendingAutosave { revision: desired, done });
-                self.autosaved_at = now;
+                if desired.is_some() {
+                    self.autosave_exists = true;
+                    self.autosaved_at = now;
+                }
+                self.autosave_pending = Some(PendingAutosave { revision: desired, started: now, done });
                 ctx.request_repaint();
             }
         }
@@ -1142,6 +1267,13 @@ mod web {
                     self.app.session.path = path;
                     self.app.session.doc_mut().name = name;
                     self.app.session.mark_unsaved();
+                    self.app.home.recent.retain(|p| p.strip_prefix(files::OPFS) != Some(files::RECOVERY));
+                    // Opening the backup may have pushed the design's own entry off a full list.
+                    if let Some(own) = self.app.session.path.as_deref()
+                        && (vfs::exists(own) || disk::parse(own).is_some())
+                    {
+                        self.app.home.add_recent(own);
+                    }
                     self.app.home.open = false;
                     *self.files.recovery.borrow_mut() = None;
                     self.autosave_exists = true;
@@ -1159,6 +1291,8 @@ mod web {
             let known = self.files.disk_known.borrow().clone();
             // A design on the computer's disk stays listed while its file is remembered.
             recent.retain(|p| vfs::exists(p) || disk::parse(p).is_some_and(|(id, _)| known.contains(id)));
+            // The autosave is offered under Recover; it isn't a design to open from the list.
+            recent.retain(|p| p.strip_prefix(files::OPFS) != Some(files::RECOVERY));
             for e in entries.iter().filter(|e| solidcraft_engine::io::is_design_path(&e.name)) {
                 let p = format!("{}{}", files::OPFS, e.name);
                 // A design the user removed from the list is not added back while it is stored.
@@ -1354,14 +1488,22 @@ mod web {
                 return;
             }
             let Some((name, path)) = self.files.recovery.borrow().clone() else { return };
+            let line = {
+                let _language = solidcraft_ui_text::scope(&self.app.preferences.language);
+                crate::recovery_line(&name, self.files.recovery_saved_at.get(), js_sys::Date::now())
+            };
+            let intro = solidcraft_ui_egui::edition::named(
+                self.app.tr_label("This design wasn't saved before SolidCraft closed. Its last autosave can be opened."),
+            );
             let mut answer = None;
             let _ = ui_kit::Window::new(egui::Id::unique("sc_browser_recovery"), "restore", self.app.tr_label("Recover unsaved design?"))
                 .required()
                 .show_body(ctx, |ui| {
-                    ui.label(self.app.tr_label("SolidCraft closed before these designs were saved. Their last autosave can be opened."));
-                    ui.label(&name);
+                    // The kit's report text wraps; a plain label is cut off at the card's edge.
+                    ui_kit::text(ui, &intro, ui_kit::Text::Report("intro", false));
+                    ui_kit::text(ui, &line, ui_kit::Text::Report("design", false));
                     ui.horizontal(|ui| {
-                        let restore = ui_kit::button(ui, self.app.tr_label("Recover"), ui_kit::Button::Normal);
+                        let restore = ui_kit::button(ui, self.app.tr_label("Recover"), ui_kit::Button::Primary);
                         let discard = ui_kit::button(ui, self.app.tr_label("Discard"), ui_kit::Button::Normal);
                         solidcraft_ui_egui::scenario::publish_handle("browser_recovery:recover", restore.rect.center());
                         solidcraft_ui_egui::scenario::publish_handle("browser_recovery:discard", discard.rect.center());
@@ -1616,6 +1758,8 @@ mod web {
             self.app.logic(ctx);
             self.form_check_worker.poll(ctx);
             self.ahead_worker.poll();
+            let input = ctx.input(|i| !i.events.is_empty() || i.pointer.any_down());
+            self.ahead_worker.warm_up(self.app.home.open && self.app.deferred.is_none(), input);
             self.api.poll();
             self.space_mouse.logic(&mut self.app, ctx);
             self.files_tick(ctx);
@@ -1662,6 +1806,12 @@ mod web {
                         let _ = window.open_with_url_and_target_and_features(url, "_blank", "noopener");
                     }
                 });
+            }
+            #[cfg(feature = "cat")]
+            {
+                self.app.cat_overlay.os_reduced_motion = web_sys::window()
+                    .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
+                    .is_some_and(|query| query.matches());
             }
             self.app.ui(ui);
             self.app.retain_view_pictures(frame.wgpu_render_state());
@@ -1758,6 +1908,7 @@ mod web {
 
     pub fn start() {
         eframe::WebLogger::init(log::LevelFilter::Info).ok();
+        crate::install_panic_card();
         solidcraft_ui_egui::i18n::install();
         solidcraft_look::install_tables();
         solidcraft_ui_egui::workspace::install_tabs();
@@ -1882,6 +2033,12 @@ mod web {
                             .with_control(receiver)
                             .with_browser_form_check(form_check_worker.clone())
                             .with_browser_ahead(ahead_worker.clone());
+                        #[cfg(feature = "plugins")]
+                        for package in crate::BUNDLED_PLUGINS.iter().chain(crate::BUILD_BUNDLED_PLUGINS.iter()) {
+                            if let Err(error) = app.register_bundled_plugin(package.id, package.files) {
+                                log::error!("bundled plugin {}: {error}", package.id);
+                            }
+                        }
                         app.embedded = launch.embed;
                         app.embed_editor = launch.editor;
                         // Listening before reading: settings another tab writes from now on are
@@ -1892,6 +2049,14 @@ mod web {
                         }
                         if launch.persists() && let Some(p) = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(&crate::channel::key(k)))) {
                             app.load_prefs(&p);
+                        }
+                        // The cat edition's navigator is the cat tree until the person chooses another one.
+                        #[cfg(feature = "cat")]
+                        solidcraft_ui_egui::cat_tree::apply_default(&mut app);
+                        // The overlay cat's local hour: the page's own zone (`getTimezoneOffset` is minutes west of UTC).
+                        #[cfg(feature = "cat")]
+                        {
+                            app.cat_signals.utc_offset_minutes = Some(-(js_sys::Date::new_0().get_timezone_offset().round() as i32));
                         }
                         // Before any design opens: it may get its remembered views back (#23271).
                         if launch.persists() {
@@ -1946,6 +2111,7 @@ mod web {
                             ahead_worker,
                             files,
                             autosaved_at: f64::NEG_INFINITY,
+                            autosave_removal_failed_at: None,
                             autosaved: None,
                             autosave_pending: None,
                             autosave_exists: false,
@@ -1971,6 +2137,7 @@ mod web {
                             mouse_buttons,
                             pointer_stream,
                             prefs_writer: crate::PrefsWriter::default(),
+                            recent_seen: Vec::new(),
                             prefs_warning: None,
                             other_tab_prefs,
                             keep_track: Default::default(),
@@ -2228,6 +2395,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_change_without_input_is_saved_on_the_next_frame() {
+        let mut writer = PrefsWriter::default();
+        assert!(!writer.due(true), "nothing changed");
+        writer.changed();
+        assert!(writer.due(true));
+        assert!(!writer.due(true), "once is enough");
+    }
+
+    #[test]
+    fn a_saved_designs_autosave_is_removed_without_waiting() {
+        let (written, failed) = (100.0, Some(110.0));
+        assert_eq!(autosave_wait(30.0, 104.0, written, None, true), 0.0, "soon after a write");
+        assert_eq!(autosave_wait(30.0, 114.0, written, failed, true), 26.0, "a removal that failed");
+        assert!(autosave_wait(30.0, 141.0, written, failed, true) <= 0.0);
+        // The next write is due by the last one, also when the archive went meanwhile.
+        assert_eq!(autosave_wait(30.0, 129.5, written, None, false), 0.5);
+        assert_eq!(autosave_wait(30.0, 129.5, written, failed, false), 0.5);
+        assert!(autosave_wait(30.0, 0.0, f64::NEG_INFINITY, None, false) <= 0.0, "nothing written yet");
+    }
+
+    #[test]
+    fn a_save_leaves_the_autosave_another_tab_wrote() {
+        let by = |owner: &str| serde_json::json!({"name": "Part", "recovery_owner": owner}).to_string();
+        assert!(autosave_of_another_page(by("b2").as_bytes(), "a1"));
+        assert!(!autosave_of_another_page(by("a1").as_bytes(), "a1"));
+        for meta in ["", "null", "{}", r#"{"recovery_owner":"../b2"}"#] {
+            assert!(!autosave_of_another_page(meta.as_bytes(), "a1"), "{meta}");
+        }
+    }
+
+    #[test]
+    fn the_recovery_line_says_how_old_the_backup_is_when_it_knows() {
+        solidcraft_ui_egui::i18n::install();
+        let now = 1_000_000_000.0;
+        assert_eq!(recovery_line("Bowl", Some(now - 5.0 * 60_000.0), now), "Bowl · 5 min ago");
+        for unknown in [None, Some(0.0)] {
+            assert_eq!(recovery_line("Bowl", unknown, now), "Bowl");
+        }
+    }
+
     /// With recovery explicitly disabled, a non-cached departure suppresses its own autosave offer.
     #[test]
     fn leaving_without_saving_gives_up_the_autosave() {
@@ -2262,6 +2470,19 @@ mod tests {
             hostile["recovery_sha256"] = invalid;
             assert!(!autosave_given_up(&hostile, b"abc", Some("a1"), None, true));
         }
+    }
+
+    #[test]
+    fn saving_the_shown_design_leaves_another_unsaved_tab_in_the_autosave() {
+        let tabs = [(1, false), (2, false), (3, false), (4, true)];
+        assert_eq!(autosave_design(2, Some(1), &tabs), Some(2), "the design shown comes first");
+        // Design 5 was shown, kept and has just been saved: the newest other design takes its place.
+        assert_eq!(autosave_design(5, Some(5), &tabs), Some(3), "an import only looked at is not it");
+        assert_eq!(autosave_design(5, Some(1), &tabs), Some(1), "the one already kept stays");
+        assert_eq!(autosave_design(5, Some(4), &tabs), Some(4));
+        assert_eq!(autosave_design(4, None, &tabs), Some(4), "shown, an import is kept as before");
+        assert_eq!(autosave_design(5, Some(5), &[(4, true)]), None);
+        assert_eq!(autosave_design(5, Some(5), &[]), None, "all saved: the autosave goes");
     }
 
     #[test]

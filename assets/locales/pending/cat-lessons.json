@@ -1,0 +1,12 @@
+{
+  "de": {
+    "cat.learn": "Lernen",
+    "cat.lessons": "Mit Lektionen lernen",
+    "cat.lessons_hint": "Modellieren lernen, Schritt für Schritt"
+  },
+  "en": {
+    "cat.learn": "Learn",
+    "cat.lessons": "Learn with lessons",
+    "cat.lessons_hint": "Learn to model, one step at a time"
+  }
+}

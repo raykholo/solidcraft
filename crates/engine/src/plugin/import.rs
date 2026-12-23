@@ -31,6 +31,9 @@ pub type Importer = FormatSlot;
 
 /// Reads `plugin.json` and its layout files from a package folder, through the caller's file scope.
 pub(super) fn read_manifest(folder: &str) -> Result<Manifest> {
+    if let Some(package) = super::bundled::read(folder) {
+        return Ok(package.manifest);
+    }
     let dir = Path::new(folder);
     let id = dir.file_name().and_then(|s| s.to_str()).ok_or_else(|| error("package needs an id folder"))?;
     let bytes = solidcraft_io::vfs::read(&dir.join("plugin.json").to_string_lossy(), MAX_MANIFEST_BYTES).map_err(|e| error(e.to_string()))?;
@@ -49,6 +52,14 @@ pub(super) fn package_folders(session: &Session) -> BTreeMap<String, String> {
             let name = entry.file_name().to_string_lossy().into_owned();
             if valid_id(&name) && entry.file_type().is_ok_and(|t| t.is_dir()) {
                 folders.entry(name).or_insert_with(|| entry.path().to_string_lossy().into_owned());
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(root) = session.plugin_state.plugins_dir() {
+        for path in solidcraft_io::vfs::dirs_in(&root.to_string_lossy(), 1024).unwrap_or_default() {
+            if let Some(id) = Path::new(&path).file_name().and_then(|name| name.to_str()).filter(|id| valid_id(id)) {
+                folders.entry(id.into()).or_insert(path);
             }
         }
     }
@@ -144,7 +155,8 @@ pub(super) fn slot_for(session: &Session, kind: EntryKind, path: &str, format: O
 /// this exact package and its limits within the user's.
 pub(super) fn checked_package(session: &mut Session, slot: &FormatSlot) -> Result<Package> {
     session.plugin_state.refresh_stored();
-    let package = with_installed(session, &slot.folder, || read_package(&slot.folder))?;
+    let mut package = with_installed(session, &slot.folder, || read_package(&slot.folder))?;
+    apply_command_snapshot(session, &mut package)?;
     if package.manifest.id != slot.plugin_id || session.disabled_plugins.contains(&slot.plugin_id) {
         return Err(error("plugin is disabled or was replaced; try again"));
     }
@@ -259,7 +271,8 @@ fn run_importer<R>(
         craft_plugin::prepare_input(&schema, &with_schema_defaults(&schema, options))?
     };
     let options = &prepared;
-    let input_folders = folders::for_entry(session, &package, &importer.entry, options, consent)?;
+    let input_folders: Vec<_> =
+        folders::for_entry(session, &package, &importer.entry, options, consent)?.into_iter().map(InputGrant::Folder).collect();
     // The caller's file scope covers the file, and with input_folder, the folder it is in. The
     // folder is read only when the manifest asks for it and the user approved it at install, for
     // this exact package (the grant above).
@@ -298,12 +311,14 @@ fn run_importer<R>(
         scratch.plugin_state.user.user_storage_caller = user_storage.then(|| package.manifest.id.clone());
         scratch.plugin_state.user.defer_user_settings = session.plugin_state.user.defer_user_settings;
         scratch.plugin_state.user.pending_user_settings = session.plugin_state.user.pending_user_settings.clone();
+        initialise_grant_view(&mut scratch, session, &package.manifest);
         let host = SolidCraftHost {
             session: scratch,
             input_folders,
             transaction: None,
             sketch_exits: Vec::new(),
             view: None,
+            drawing_steps: Vec::new(),
             groups: BTreeSet::new(),
             file_folders: Vec::new(),
             file_read_folders: Vec::new(),
@@ -514,12 +529,14 @@ pub fn import_dialog(
         scratch.plugin_state.user.user_settings_dir = session.plugin_state.user_settings_dir();
         scratch.plugin_state.user.user_storage_caller =
             package.manifest.granted_capabilities().iter().any(|c| c.starts_with("user-storage@")).then(|| package.manifest.id.clone());
+        initialise_grant_view(&mut scratch, session, &package.manifest);
         let host = SolidCraftHost {
             session: scratch,
             input_folders: Vec::new(),
             transaction: None,
             sketch_exits: Vec::new(),
             view: None,
+            drawing_steps: Vec::new(),
             groups: BTreeSet::new(),
             file_folders: Vec::new(),
             file_read_folders: Vec::new(),

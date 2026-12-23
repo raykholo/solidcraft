@@ -24,6 +24,8 @@
   <link data-trunk rel="rust" data-bin="solidcraft-web" data-cargo-profile-release="web-release" data-wasm-opt="z" data-weak-refs />
   <!-- The Forms compute worker runs the app's own wasm (src/compute_worker.rs). -->
   <link data-trunk rel="copy-file" href="compute-worker.js" />
+  <!-- Links the app's WebGL programs while the app downloads (the script further down starts it). -->
+  <link data-trunk rel="copy-file" href="programs-ahead.js" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/biz-udp-gothic/BIZUDPGothic-Regular.ttf" data-target-path="fonts" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/biz-udp-gothic/OFL.txt" data-target-path="fonts" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/craft-ui-sc/CraftUI-SC.otf" data-target-path="fonts" />
@@ -41,6 +43,59 @@
   <link data-trunk rel="copy-file" href="../../assets/fonts/noto-sans-sc/OFL.txt" data-target-path="fonts/noto-sans-sc" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/noto-sans-tc/NotoSansTC-Regular.otf" data-target-path="fonts/noto-sans-tc" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/noto-sans-tc/OFL.txt" data-target-path="fonts/noto-sans-tc" />
+  <script>
+    // A script or style of this page that doesn't arrive (a dropped connection, or an old copy of the
+    // page just after an update) gives no error that `fail` below sees, and the loading screen would
+    // stand still. Reload once in this tab, which also asks for a newer page; then say so.
+    (() => {
+      const key = "solidcraft.reloaded-for-files";
+      let reloading = false;
+      addEventListener("error", (e) => {
+        const script = e.target instanceof HTMLScriptElement, style = e.target instanceof HTMLLinkElement && e.target.rel === "stylesheet";
+        if (reloading || window.wasmBindings || !(script || style)) return;
+        try {
+          if (!sessionStorage.getItem(key)) {
+            sessionStorage.setItem(key, "1");
+            reloading = true;
+            setTimeout(() => location.reload(), 1000);
+            return;
+          }
+        } catch {}
+        const bar = document.getElementById("solidcraft_progress"), text = document.getElementById("solidcraft_progress_text");
+        if (!script || !text) return;
+        if (bar) bar.hidden = true;
+        text.textContent = "Some files didn\u2019t arrive. Check your connection, then reload the page.";
+      }, true);
+      addEventListener("TrunkApplicationStarted", () => { try { sessionStorage.removeItem(key); } catch {} });
+    })();
+  </script>
+  <script id="solidcraft_programs_ahead">
+    // Where the app will draw with WebGL, a worker links its programs while the app downloads
+    // (programs-ahead.js), so that a first visit doesn't stop for each. For tests, the page tells how
+    // many were asked for and are ready, and how many ms after it opened that was. Before the style
+    // sheet, which scripts after it wait for. Whatever fails here, the app starts as it does without.
+    (async () => {
+      const ahead = window.solidcraftProgramsAhead = { asked: 0, ready: 0, ms: 0 };
+      try {
+        // As the app chooses (src/main.rs `webgl`, src/channel.rs): `?webgl` now or earlier, else
+        // WebGPU where the browser has an adapter for it.
+        const edition = "", query = new URLSearchParams(location.search), embeds = query.getAll("embed");
+        const channel = location.pathname.match(/(?:^|\/)app-(rc|edge)\/*(?:index\.html)?$/);
+        const stored = !embeds.includes("editor") && !(embeds.length && query.has("open"));
+        const remembered = () => stored && localStorage.getItem(`${edition}${channel ? `${channel[1]}:` : ""}solidcraft.webgl`) !== null;
+        const webgl = query.has("webgl") || (!query.has("webgpu") && remembered());
+        if (!webgl && navigator.gpu && await navigator.gpu.requestAdapter()) {
+          ahead.skipped = "WebGPU";
+          return;
+        }
+        const worker = new Worker("programs-ahead.js");
+        worker.onmessage = (e) => Object.assign(ahead, e.data);
+        // Handled here, or the page would take it for a failed start.
+        worker.onerror = (e) => e.preventDefault();
+        worker.postMessage(performance.timeOrigin);
+      } catch {}
+    })();
+  </script>
   <link data-trunk rel="css" href="../../assets/styles/web/loading.css" />
   <link data-trunk rel="copy-file" href="../../assets/branding/logo/solidcraft-mark.svg" />
   <!-- Installable as an app (manifest.webmanifest); the icons are the Linux exports of the app mark. -->
@@ -59,6 +114,7 @@
   <link data-trunk rel="copy-file" href="../../assets/icons/app/linux/exports/hicolor/32x32/apps/io.tangencylabs.solidcraft.png" data-target-path="icons/32x32" />
   <link data-trunk rel="copy-file" href="../../assets/icons/app/linux/exports/hicolor/256x256/apps/io.tangencylabs.solidcraft.png" data-target-path="icons/256x256" />
   <link data-trunk rel="copy-file" href="../../assets/icons/app/linux/exports/hicolor/512x512/apps/io.tangencylabs.solidcraft.png" data-target-path="icons/512x512" />
+<link data-trunk rel="copy-dir" href="plugin-runtime" />
 </head>
 <body>
   <canvas id="solidcraft_canvas"></canvas>
@@ -100,6 +156,11 @@
     // the app's File ▸ Install app… item (src/install.rs). Installed, the browser makes no more offers.
     addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); window.solidcraftInstall = e; });
     addEventListener("appinstalled", () => { window.solidcraftInstall = null; });
+    // Ctrl+1 to Ctrl+9 (Cmd on a Mac) look at the model from a side here; the browser would
+    // switch to another tab.
+    addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[1-9]$/.test(e.key)) e.preventDefault();
+    });
   </script>
   <script>
     // The loading screen's numbers: the bytes of the app's wasm as they arrive, counted from the

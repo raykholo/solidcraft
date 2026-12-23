@@ -6,6 +6,7 @@ use craft_plugin::{MAX_USER_STORAGE_BYTES, Result, check_user_storage};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -15,22 +16,22 @@ pub type Data = BTreeMap<String, Value>;
 /// The CLI and headless MCP use this too; a plugins-folder override does not move preferences.
 pub fn settings_dir() -> Option<PathBuf> {
     if cfg!(target_arch = "wasm32") {
-        return None;
+        return Some(PathBuf::from("/plugin-settings"));
     }
     if let Some(path) = std::env::var_os("SOLIDCRAFT_SETTINGS_DIR") {
         let path = PathBuf::from(path);
         return path.is_absolute().then_some(path);
     }
     if cfg!(windows) {
-        std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("SolidCraft/data"))
+        std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join(crate::recovery::store_name(true)).join("data"))
     } else if cfg!(target_os = "macos") {
-        std::env::home_dir().map(|p| p.join("Library/Application Support/SolidCraft"))
+        std::env::home_dir().map(|p| p.join("Library/Application Support").join(crate::recovery::store_name(true)))
     } else {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::home_dir().map(|p| p.join(".local/share")))
-            .map(|p| p.join("solidcraft"))
+            .map(|p| p.join(crate::recovery::store_name(false)))
     }
 }
 
@@ -38,10 +39,13 @@ fn invalid(reason: impl std::fmt::Display) -> HostError {
     HostError::InvalidInput { field: "user-storage".into(), reason: reason.to_string() }
 }
 fn path(settings: &Path, id: &str) -> Result<PathBuf> {
-    if !valid_id(id) || !settings.is_absolute() {
+    // In the browser build `/plugin-settings` is rooted but not "absolute": wasm32-unknown-unknown has
+    // no platform path rules, and its Path::is_absolute is always false.
+    if !valid_id(id) || !(settings.is_absolute() || cfg!(target_arch = "wasm32") && settings.has_root()) {
         return Err(invalid("invalid plugin id or settings directory"));
     }
     let folder = settings.join("plugin-user-data");
+    #[cfg(not(target_arch = "wasm32"))]
     match std::fs::symlink_metadata(&folder) {
         Ok(meta) if !meta.is_dir() || meta.file_type().is_symlink() => return Err(invalid("user data folder must be a directory, not a link")),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(invalid(e)),
@@ -56,6 +60,7 @@ pub fn load(settings: &Path, id: &str) -> Result<Data> {
 }
 
 /// The parsed map, the hash of the exact bytes read, and those bytes (none when absent).
+#[cfg(not(target_arch = "wasm32"))]
 fn load_snapshot(settings: &Path, id: &str) -> Result<(Data, Option<[u8; 32]>, Option<Vec<u8>>)> {
     let path = path(settings, id)?;
     let meta = match std::fs::symlink_metadata(&path) {
@@ -88,6 +93,7 @@ fn conflict(id: &str) -> HostError {
 /// Hold a separate, persistent file while checking and replacing the record. Locking the JSON
 /// itself would lock the old inode after an atomic rename. The OS releases this lock on close
 /// or process exit; never unlink the lock file, since another process may already have it open.
+#[cfg(not(target_arch = "wasm32"))]
 fn lock_record(settings: &Path, id: &str) -> Result<std::fs::File> {
     let record = path(settings, id)?;
     let folder = record.parent().ok_or_else(|| invalid("missing user data folder"))?;
@@ -115,6 +121,7 @@ pub fn save(settings: &Path, id: &str, data: &Data) -> Result<()> {
     save_locked(settings, id, data)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn save_locked(settings: &Path, id: &str, data: &Data) -> Result<()> {
     check_user_storage(data)?;
     let path = path(settings, id)?;
@@ -125,6 +132,7 @@ fn save_locked(settings: &Path, id: &str, data: &Data) -> Result<()> {
 }
 
 /// Explicit uninstall choice. An absent record is already removed; other failures are reported.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn remove(settings: &Path, id: &str) -> Result<()> {
     let _lock = lock_record(settings, id)?;
     let path = path(settings, id)?;
@@ -229,11 +237,8 @@ pub(crate) fn publish_all(pending: &BTreeMap<String, (PathBuf, Pending)>) -> Res
             for (id, settings, old) in previous.iter().take(position + 1).rev() {
                 let _ = match old {
                     // The original bytes, not a re-serialised map, so the record hashes as before.
-                    Some(old) => path(settings, id).and_then(|p| solidcraft_io::safe_write::write_atomic_no_follow(&p, old).map_err(invalid)),
-                    None => path(settings, id).and_then(|p| match std::fs::remove_file(p) {
-                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(invalid(e)),
-                        _ => Ok(()),
-                    }),
+                    Some(old) => restore_record(settings, id, Some(old)),
+                    None => restore_record(settings, id, None),
                 };
             }
             return Err(error);
@@ -241,4 +246,56 @@ pub(crate) fn publish_all(pending: &BTreeMap<String, (PathBuf, Pending)>) -> Res
     }
     drop(locks);
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn restore_record(settings: &Path, id: &str, old: Option<&[u8]>) -> Result<()> {
+    let record = path(settings, id)?;
+    match old {
+        Some(bytes) => solidcraft_io::safe_write::write_atomic_no_follow(&record, bytes).map_err(invalid),
+        None => match std::fs::remove_file(record) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(invalid(error)),
+            _ => Ok(()),
+        },
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn load_snapshot(settings: &Path, id: &str) -> Result<(Data, Option<[u8; 32]>, Option<Vec<u8>>)> {
+    let record = path(settings, id)?;
+    let bytes = match solidcraft_io::vfs::read(&record.to_string_lossy(), MAX_USER_STORAGE_BYTES) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((Data::new(), None, None)),
+        Err(error) => return Err(invalid(error)),
+    };
+    let data: Data = serde_json::from_slice(&bytes).map_err(invalid)?;
+    check_user_storage(&data)?;
+    Ok((data, Some(Sha256::digest(&bytes).into()), Some(bytes)))
+}
+
+// Browser calls are synchronous on one JavaScript agent. No other call can interleave between
+// the version check and publication; origin persistence is performed by the web host afterwards.
+#[cfg(target_arch = "wasm32")]
+struct BrowserRecordLock;
+#[cfg(target_arch = "wasm32")]
+fn lock_record(settings: &Path, id: &str) -> Result<BrowserRecordLock> {
+    path(settings, id).map(|_| BrowserRecordLock)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn save_locked(settings: &Path, id: &str, data: &Data) -> Result<()> {
+    check_user_storage(data)?;
+    let bytes = serde_json::to_vec(data).map_err(invalid)?;
+    solidcraft_io::vfs::write(&path(settings, id)?.to_string_lossy(), &bytes).map_err(invalid)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn remove(settings: &Path, id: &str) -> Result<()> {
+    restore_record(settings, id, None)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn restore_record(settings: &Path, id: &str, old: Option<&[u8]>) -> Result<()> {
+    // An empty map is the persistent tombstone for a removed map.
+    solidcraft_io::vfs::write(&path(settings, id)?.to_string_lossy(), old.unwrap_or(b"{}")).map_err(invalid)
 }

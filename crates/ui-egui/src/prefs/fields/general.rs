@@ -22,6 +22,36 @@ macro_rules! general_preferences {
             /// Off (the default) keeps SolidCraft's own STEP and IGES writers, as before.
             cadmpeg_export: bool = false, PAGE_GENERAL => check_id_help("settings.cadmpeg_export", "settings.cadmpeg_export_tip");
             cadmpeg_import: bool = false, PAGE_GENERAL => check_id_help("settings.cadmpeg_import", "settings.cadmpeg_import_tip");
+            cat_agent: String = "theme".into(), PAGE_GENERAL;
+            cat_chonk: f32 = 0.3, PAGE_GENERAL, accept(0.0..=1.0);
+            cat_coat: String = "default".into(), PAGE_GENERAL;
+            cat_coat_json: String = String::new(), PAGE_GENERAL;
+            /// Visual activity of the cat, or activity chosen by the day background. SolidCat's cat
+            /// plays from the start (it follows the pointer); calm only naps.
+            cat_energy: String = if crate::edition::SOLIDCAT { "playful" } else { "calm" }.into(), PAGE_GENERAL;
+            /// SolidCat moved a saved calm cat to playful once, when playful became its default; a
+            /// choice made after that stays.
+            cat_energy_playful_moved: bool = false, 0;
+            /// SolidCat: Purrcy, the cat helper, may come now and then ([`crate::cat_helper`]). On under
+            /// SolidCat, off in SolidCraft, which has no such switch. Off removes the card for good.
+            cat_helper: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id_help("cat.prefs.helper", "cat.prefs.helper_help");
+            /// Purrcy has said hello on this computer before, so she waits for a quiet spell from now on.
+            cat_helper_greeted: bool = false, 0;
+            /// SolidCat: the overlay cat sleeps at night (the local hour). The cat's behaviours are
+            /// bits of the host signal's slot 14 ([`crate::cat_signals`]).
+            cat_night_naps: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id_help("cat.prefs.night_naps", "cat.prefs.night_naps_tip");
+            /// SolidCat: optional paw pointer, off by default.
+            cat_paw_pointer: bool = false, PAGE_GENERAL;
+            /// SolidCat: paw prints (off by default, even in SolidCat).
+            cat_paw_prints: bool = false, PAGE_GENERAL => check_id_help("cat.prefs.paw_prints", "cat.prefs.paw_prints_tip");
+            /// SolidCat: the overlay cat reacts where a command's refusal is shown.
+            cat_react_when_refused: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id_help("cat.prefs.react_when_refused", "cat.prefs.react_when_refused_tip");
+            cat_save_nudge: bool = true, PAGE_GENERAL => check_id_help("cat.prefs.save_nudge", "cat.prefs.save_nudge_tip");
+            cat_save_nudge_minutes: u32 = 10, PAGE_GENERAL, accept(1..=120) => number_help("cat.prefs.save_nudge_minutes", "cat.prefs.save_nudge_minutes_tip", 1..=120);
+            /// SolidCat: the overlay cat stretches after a save.
+            cat_stretch_after_saving: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id_help("cat.prefs.stretch_after_saving", "cat.prefs.stretch_after_saving_tip");
+            /// SolidCat: the overlay cat watches the view turn.
+            cat_watch_view_turn: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id_help("cat.prefs.watch_view_turn", "cat.prefs.watch_view_turn_tip");
             /// Check for updates at start and once a day (docs/updates.md).
             check_updates: bool = true, 0;
             /// With a dialog open, typing the first letter of a button's label presses it: O for OK,
@@ -69,6 +99,7 @@ macro_rules! general_preferences {
             network_locations: bool = false, PAGE_GENERAL => check_id_help("prefs.network_locations", "prefs.network_locations_note");
             /// Those designs' files, in tab order, as the last quit left them.
             open_designs: Vec<String> = Vec::new(), PAGE_GENERAL;
+            pointer_system: bool = false, PAGE_GENERAL;
             /// How strongly a print face stands out in the viewport (#8429): the share of the section
             /// colour in its tint, 0 to 1; its outline follows. 0 draws no highlight.
             print_face_highlight: f32 = 0.2, PAGE_GENERAL, accept(0.0..=1.0);
@@ -93,6 +124,7 @@ macro_rules! general_preferences {
             show_home_on_startup: bool = true, PAGE_GENERAL;
             /// Slicers that can load a file into the window that is already open do so (default on).
             slicer_single_instance: bool = true, 0;
+            theme_include_pointer_cat: bool = false, PAGE_GENERAL => check_id_help("prefs.theme_include_pointer_cat", "prefs.theme_include_pointer_cat_tip");
         }
     };
 }

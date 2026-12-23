@@ -2534,6 +2534,20 @@ fn folder_read_annotations_are_explicit_bounded_and_only_on_top_level_directorie
 }
 
 #[test]
+fn a_schema_file_field_is_plain_text_that_grants_nothing() {
+    // Read access to one chosen file is a panel `file` control's `grant`, not a schema annotation.
+    let file = json!({"type":"string","format":"file"});
+    let mut value = manifest();
+    value["capabilities"] = json!(["commands@0.2", "folders@0.1"]);
+    value["runtime"]["entries"] = json!([{"name":"make","input_schema":{"type":"object","properties":{"mesh":file}}}]);
+    assert!(parse(&value).is_ok());
+    assert!(directory_read_fields(&value["runtime"]["entries"][0]["input_schema"]).unwrap().is_empty());
+    value["runtime"]["entries"][0]["input_schema"] =
+        json!({"type":"object","properties":{"mesh":{"type":"string","format":"file","x-solidcraft-grant":"read"}}});
+    assert!(matches!(parse(&value), Err(HostError::InvalidManifest { .. })));
+}
+
+#[test]
 fn folder_read_annotations_under_other_schema_keywords_are_rejected_at_manifest_load() {
     let directory = json!({"type":"string","format":"directory","x-solidcraft-grant":"read"});
     let plain_directory = json!({"type":"string","format":"directory"});
@@ -2821,6 +2835,236 @@ fn panel_icons_collect_svg_paths_and_allow_up_to_package_path_limit() {
             ("runtime.ui.panels.ops.layout.nodes.2.widget.button.icon".into(), long_svg),
         ]
     );
+}
+
+#[test]
+fn panel_pictures_refuse_missing_bad_oversized_and_animated_files() {
+    let mut value = panel_manifest();
+    value["capabilities"] = json!(["commands@0.2", "ui@0.4"]);
+    value["runtime"]["ui"]["ui_version"] = json!(4);
+    value["runtime"]["ui"]["panels"][0]["layout"]["nodes"][0]["widget"] = json!({"controls":{"root":
+        {"control":"image", "id":"picture", "file":"step.png", "alt":"The next step"}
+    }});
+    let declarations: ui::Declarations = serde_json::from_value(value["runtime"]["ui"].clone()).unwrap();
+    assert_eq!(declarations.panel_images(), vec!["step.png"]);
+    assert!(swatches::check_panel_images(&declarations, |_| Err("not found in the package".into())).unwrap_err().contains("not found"));
+    assert!(swatches::check_panel_images(&declarations, |_| Ok(b"bad".to_vec())).is_err());
+    let encoded = |width, height| {
+        let pixels = image::RgbImage::from_pixel(width, height, image::Rgb([20, 40, 60]));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        pixels.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    };
+    let png = encoded(100, 50);
+    assert_eq!(swatches::check_panel_images(&declarations, |_| Ok(png.clone())).unwrap()["step.png"].size, [100, 50]);
+    assert!(swatches::check_panel_images(&declarations, |_| Ok(encoded(1025, 1))).is_err());
+    assert!(swatches::check_panel_images(&declarations, |_| Ok(vec![0; swatches::IMAGE_MAX_BYTES + 1])).is_err());
+    let mut animated = png;
+    animated.extend_from_slice(&[0, 0, 0, 8]);
+    animated.extend_from_slice(b"acTL");
+    animated.extend_from_slice(&[0; 12]);
+    assert!(swatches::check_panel_images(&declarations, |_| Ok(animated.clone())).unwrap_err().contains("animated"));
+    let mut hostile = declarations.clone();
+    let ui::Widget::Controls(tree) = &mut hostile.panels[0].layout.nodes[0].widget else { panic!("controls") };
+    tree.root["file"] = json!("../step.png");
+    assert!(swatches::check_panel_images(&hostile, |_| panic!("unsafe path reached reader")).is_err());
+    let ui::Widget::Controls(tree) = &mut hostile.panels[0].layout.nodes[0].widget else { panic!("controls") };
+    tree.root = json!({"control":"column", "id":"all", "children": (0..65).map(|index|
+        json!({"control":"image", "id":format!("picture-{index}"), "file":format!("picture-{index}.png")})
+    ).collect::<Vec<_>>()});
+    assert!(swatches::check_panel_images(&hostile, |_| panic!("over cap reached reader")).unwrap_err().contains("64 distinct"));
+    for control in ["paragraph", "heading", "image"] {
+        value["runtime"]["ui"]["ui_version"] = json!(3);
+        value["runtime"]["ui"]["panels"][0]["layout"]["nodes"][0]["widget"]["controls"]["root"]["control"] = json!(control);
+        let error = parse(&value).unwrap_err().to_string();
+        assert!(error.contains("runtime.ui.controls"), "{error}");
+        assert!(error.contains("UI version 4"), "{error}");
+        value["runtime"]["ui"]["ui_version"] = json!(4);
+        parse_manifest_with_layouts(&serde_json::to_vec(&value).unwrap(), "sample", "SolidCraft", "99.0.0", |_| {
+            panic!("pictures must use the artwork reader")
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn panel_file_control_requires_version_three() {
+    let mut value = panel_manifest();
+    value["capabilities"] = json!(["commands@0.2", "ui@0.4"]);
+    value["runtime"]["ui"]["panels"][0]["layout"]["nodes"][0]["widget"] = json!({"controls":{"root":
+        {"control":"file", "id":"input", "label":"Input"}
+    }});
+    for version in [2, 3, 4] {
+        value["runtime"]["ui"]["ui_version"] = json!(version);
+        if version == 2 {
+            let error = parse(&value).unwrap_err().to_string();
+            assert!(error.contains("runtime.ui.controls") && error.contains("UI version 3"), "{error}");
+        } else {
+            parse(&value).unwrap();
+        }
+    }
+}
+
+#[test]
+fn missing_panel_picture_keeps_manifest_and_records_warning() {
+    let mut value = panel_manifest();
+    value["capabilities"] = json!(["commands@0.2", "ui@0.4"]);
+    value["runtime"]["ui"]["ui_version"] = json!(4);
+    value["runtime"]["ui"]["panels"][0]["layout"]["nodes"][0]["widget"] = json!({"controls":{"root":
+        {"control":"image", "id":"picture", "file":"missing.png", "alt":"The next step"}
+    }});
+    let ui = parse(&value).unwrap().runtime.unwrap().ui.unwrap();
+    let report = swatches::load_panel_images(&ui, |_| Err("not found".into()));
+    assert!(report.pictures.is_empty());
+    assert_eq!(report.warnings.len(), 1);
+    assert!(report.warnings[0].contains("missing.png") && report.warnings[0].contains("not found"));
+    let invalid = swatches::load_panel_images(&ui, |_| Ok(b"bad picture".to_vec()));
+    assert!(invalid.pictures.is_empty());
+    assert_eq!(invalid.warnings.len(), 1);
+    let ui::Widget::Controls(tree) = &ui.panels[0].layout.nodes[0].widget else { panic!("controls") };
+    assert_eq!(tree.root["alt"], "The next step");
+    value["runtime"]["ui"]["panels"][0]["layout"]["nodes"][0]["widget"]["controls"]["root"]["file"] = json!("../missing.png");
+    assert!(parse(&value).is_err());
+}
+
+#[test]
+fn folder_errors_capability_is_additive_and_versioned() {
+    let mut value = manifest();
+    value["capabilities"] = json!(["commands@0.1", "folder-errors@0.1"]);
+    assert!(parse(&value).is_ok());
+    value["capabilities"] = json!(["commands@0.1", "folder-errors@0.2"]);
+    assert!(matches!(parse(&value), Err(HostError::UnsupportedCapability { .. })));
+    assert!(parse(&manifest()).is_ok());
+}
+
+#[test]
+fn file_dialog_fields_validate_modes_placement_and_typed_answers() {
+    let schema = json!({"type":"object","properties":{"source":{"type":"object","x-solidcraft-file-dialog":"open"},"target":{"type":"object","x-solidcraft-file-dialog":"save"}}});
+    assert_eq!(file_dialog_fields(&schema).unwrap(), BTreeMap::from([("source".into(), false), ("target".into(), true)]));
+    for answer in [json!({"status":"cancelled"}), json!({"status":"selected","path":"/tmp/chosen.txt"})] {
+        check_input(&schema, &json!({"source":answer})).unwrap();
+    }
+    for answer in [
+        json!("/tmp/file"),
+        json!({"status":"selected"}),
+        json!({"status":"cancelled","path":"/tmp/file"}),
+        json!({"status":"selected","path":"/tmp/file","extra":true}),
+    ] {
+        assert!(check_input(&schema, &json!({"source":answer})).is_err());
+    }
+    for property in [json!({"type":"object","x-solidcraft-file-dialog":"delete"}), json!({"type":"string","x-solidcraft-file-dialog":"open"})] {
+        assert!(file_dialog_fields(&json!({"properties":{"source":property}})).is_err());
+    }
+    assert!(
+        file_dialog_fields(&json!({"properties":{"nested":{"properties":{"source":{"type":"object","x-solidcraft-file-dialog":"open"}}}}})).is_err()
+    );
+}
+
+#[test]
+fn optional_file_permissions_are_boolean_and_require_the_capability() {
+    let mut value = manifest();
+    value["runtime"]["permissions"] = json!({"files":[{"name":"project","read":true}]});
+    assert!(!parse(&value).unwrap().runtime.unwrap().permissions.files[0].optional);
+    value["runtime"]["permissions"]["files"][0]["optional"] = json!(true);
+    assert!(parse(&value).is_err());
+    value["capabilities"] = json!(["commands@0.1", "deferred-folders@0.1"]);
+    assert!(parse(&value).unwrap().runtime.unwrap().permissions.files[0].optional);
+    for invalid in [json!(null), json!("true"), json!(1), json!([])] {
+        value["runtime"]["permissions"]["files"][0]["optional"] = invalid;
+        assert!(parse(&value).is_err());
+    }
+}
+
+#[test]
+fn controls_capability_patch_spelling_requires_ui_and_declarations() {
+    for capability in ["ui-controls@0.1", "ui-controls@0.1.0"] {
+        let mut value = manifest();
+        value["capabilities"] = json!(["commands@0.1", capability]);
+        assert!(parse(&value).unwrap_err().to_string().contains("requires ui@0.1"));
+        value["capabilities"] = json!(["commands@0.1", "ui@0.1", capability]);
+        assert!(parse(&value).unwrap_err().to_string().contains("static panel declarations"));
+        let mut value = panel_manifest();
+        value["capabilities"] = json!(["commands@0.2", "ui@0.1", capability]);
+        assert!(parse(&value).is_ok());
+    }
+}
+
+#[test]
+fn view_listeners_require_capability_and_read_effect() {
+    let mut value = manifest();
+    value["capabilities"] = json!(["commands@0.1", "view@0.1"]);
+    value["runtime"]["entries"] = json!([{"name":"refresh","effect":"read"}]);
+    value["runtime"]["listeners"] = json!([{"entry":"refresh","on":["view.changed"]}]);
+    assert!(parse(&value).is_ok());
+    value["capabilities"] = json!(["commands@0.1"]);
+    assert!(parse(&value).is_err());
+    value["capabilities"] = json!(["commands@0.1", "view@0.1"]);
+    value["runtime"]["entries"][0]["effect"] = json!("edit");
+    assert!(parse(&value).is_err());
+}
+
+#[test]
+fn timers_require_panels_and_background_timers_remain_refused() {
+    let mut value = panel_manifest();
+    value["capabilities"].as_array_mut().unwrap().push(json!("timer@0.1"));
+    assert!(parse(&value).is_ok());
+    value["runtime"]["role"] = json!("background");
+    assert!(matches!(parse(&value), Err(HostError::UnsupportedCapability { reason, .. }) if reason.contains("background")));
+    value["runtime"].as_object_mut().unwrap().remove("role");
+    value["runtime"].as_object_mut().unwrap().remove("ui");
+    value["capabilities"] = json!(["commands@0.2", "timer@0.1"]);
+    assert!(matches!(parse(&value), Err(HostError::UnsupportedCapability { reason, .. }) if reason.contains("panel")));
+    value["capabilities"] = json!(["commands@0.2", "timer@0.2"]);
+    assert!(matches!(parse(&value), Err(HostError::UnsupportedCapability { .. })));
+}
+
+#[test]
+fn own_undo_capability_is_additive_and_versioned() {
+    assert!(check_capabilities(&["commands@0.1".into(), "undo-own@0.1".into()], "Craft").is_ok());
+    assert!(matches!(check_capabilities(&["undo-own@0.2".into()], "Craft"), Err(HostError::UnsupportedCapability { .. })));
+}
+
+#[test]
+fn panel_on_show_requires_a_capability_and_a_read_command() {
+    let mut value = panel_manifest();
+    value["runtime"]["ui"]["panels"][0]["on_show"] = json!("make");
+    assert!(parse(&value).is_err());
+    value["capabilities"] = json!(["commands@0.2", "ui@0.1", "panel-on-show@0.1"]);
+    value["runtime"]["entries"] = json!([{"name":"make","effect":"read"}]);
+    assert!(parse(&value).is_ok());
+    value["runtime"]["entries"][0]["effect"] = json!("edit");
+    assert!(parse(&value).is_err());
+    value["runtime"]["ui"]["panels"][0]["on_show"] = json!("missing");
+    assert!(parse(&value).is_err());
+    value["capabilities"] = json!(["commands@0.2", "ui@0.1", "panel-on-show@0.2"]);
+    assert!(matches!(parse(&value), Err(HostError::UnsupportedCapability { .. })));
+}
+
+#[test]
+fn command_namespace_patterns_validate_segments_and_count_manifest_items() {
+    let mut value = manifest();
+    value["capabilities"] = json!(["commands@0.1", "command-namespaces@0.1"]);
+    for pattern in ["drawing.*", "drawing.sheet.*", "a_b-c.2.*"] {
+        value["runtime"]["commands"] = json!([pattern]);
+        assert!(parse(&value).is_ok(), "{pattern}");
+    }
+    for pattern in ["*", ".*", "drawing*", "drawing.*.edit", "drawing.**", "drawing..*", ".drawing.*", "Drawing.*"] {
+        value["runtime"]["commands"] = json!([pattern]);
+        assert!(matches!(parse(&value), Err(HostError::InvalidManifest { field, .. }) if field == "runtime.commands"), "{pattern}");
+    }
+    value["runtime"]["commands"] = json!(vec!["drawing.*"; 128]);
+    assert!(parse(&value).is_ok());
+    value["runtime"]["commands"] = json!(vec!["drawing.*"; 129]);
+    assert!(matches!(parse(&value), Err(HostError::InvalidManifest { field, .. }) if field == "runtime.commands"));
+}
+
+#[test]
+fn command_namespace_patterns_require_the_capability() {
+    let mut value = manifest();
+    value["runtime"]["commands"] = json!(["drawing.*"]);
+    let error = parse(&value).unwrap_err().to_string();
+    assert!(error.contains("command-namespaces@0.1"), "{error}");
+    assert!(check_capabilities(&["command-namespaces@0.1".into()], "SolidCraft").is_ok());
 }
 
 #[test]

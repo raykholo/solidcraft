@@ -156,24 +156,36 @@ fn blurred(mask: &[u8], [width, height]: [usize; 2], radius: usize) -> Option<(V
         let start = (y + BLUR_ROOM) * size[0] + BLUR_ROOM;
         cells.get_mut(start..start + width)?.copy_from_slice(row);
     }
-    let mut line = Vec::new();
+    // The average of a window for each sum it can have, so that no cell needs a division.
+    let window = 2 * radius + 1;
+    let averages: Vec<u8> = (0..=window * 255).map(|sum| ((sum + window / 2) / window).min(255) as u8).collect();
+    let average = |sum: u32| averages.get(sum as usize).copied().unwrap_or(u8::MAX);
+    let mut before = vec![0u8; cells.len()];
+    let mut sums = vec![0u32; size[0]];
     for _ in 0..3 {
-        // Along the rows, then along the columns.
-        for (length, step, lines, next) in [(size[0], 1, size[1], size[0]), (size[1], size[0], size[0], 1)] {
-            for l in 0..lines {
-                line.clear();
-                line.extend((0..length).filter_map(|i| cells.get(l * next + i * step).copied()));
-                let at = |i: usize| line.get(i).map_or(0, |v| u32::from(*v));
-                let window = (2 * radius + 1) as u32;
-                let mut sum: u32 = (0..=radius).map(at).sum();
-                for i in 0..length {
-                    if let Some(cell) = cells.get_mut(l * next + i * step) {
-                        *cell = ((sum + window / 2) / window).min(255) as u8;
-                    }
-                    sum += at(i + radius + 1);
-                    sum = sum.saturating_sub(i.checked_sub(radius).map_or(0, at));
-                }
+        // Along the rows.
+        before.copy_from_slice(&cells);
+        for (from, to) in before.chunks_exact(size[0]).zip(cells.chunks_exact_mut(size[0])) {
+            let at = |i: usize| from.get(i).map_or(0, |v| u32::from(*v));
+            let mut sum: u32 = (0..=radius).map(at).sum();
+            for (i, cell) in to.iter_mut().enumerate() {
+                *cell = average(sum);
+                sum += at(i + radius + 1);
+                sum = sum.saturating_sub(i.checked_sub(radius).map_or(0, at));
             }
+        }
+        // Along the columns, all of them together a row at a time: memory is read in order.
+        before.copy_from_slice(&cells);
+        let row = |y: usize| before.chunks_exact(size[0]).nth(y).unwrap_or_default();
+        sums.fill(0);
+        for y in 0..=radius {
+            sums.iter_mut().zip(row(y)).for_each(|(sum, v)| *sum += u32::from(*v));
+        }
+        for (y, to) in cells.chunks_exact_mut(size[0]).enumerate() {
+            to.iter_mut().zip(&sums).for_each(|(cell, sum)| *cell = average(*sum));
+            sums.iter_mut().zip(row(y + radius + 1)).for_each(|(sum, v)| *sum += u32::from(*v));
+            let leaving = y.checked_sub(radius).map(row).unwrap_or_default();
+            sums.iter_mut().zip(leaving).for_each(|(sum, v)| *sum = sum.saturating_sub(u32::from(*v)));
         }
     }
     Some((cells, size))

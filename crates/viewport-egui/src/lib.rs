@@ -191,8 +191,8 @@ pub fn log_uncaptured_errors(device: &wgpu::Device, report: impl Fn(&wgpu::Error
     device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
         if reported.fetch_add(1, Ordering::Relaxed) < 8 {
             log::error!("GPU: {e}");
-            report(&e);
         }
+        report(&e);
     }));
 }
 

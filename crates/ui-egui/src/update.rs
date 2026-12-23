@@ -31,8 +31,10 @@ use solidcraft_theme::Tokens;
 
 /// The Mac App Store build (the `mas` cargo feature, issue #26091): the store updates the app, so
 /// it never checks, offers, downloads or installs an update, and Help and Preferences leave the
-/// update entries out (App Review guideline 2.4.5(vii)). Every other build leaves it false.
-pub const STORE_BUILD: bool = cfg!(feature = "mas");
+/// update entries out (App Review guideline 2.4.5(vii)). The SolidCat edition has no updater either:
+/// the releases asked about are SolidCraft's, and installing one would replace SolidCat with it.
+/// Every other build leaves it false.
+pub const STORE_BUILD: bool = cfg!(feature = "mas") || crate::edition::SOLIDCAT;
 
 /// The repository releases come from.
 pub const REPO: &str = "tangency-labs/solidcraft";
@@ -861,6 +863,8 @@ pub fn available(app: &mut SolveApp) -> bool {
 /// again once a day (an hour after a failure), and a finished check is collected.
 pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     if STORE_BUILD {
+        // No updates here, but the graphics settings can restart the app.
+        forget_cancelled_restart(app);
         return;
     }
     poll_install(app);
@@ -868,11 +872,7 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     if app.updater.closing.is_some() {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
-    // Quitting to restart or install was cancelled (a "save changes?" answered Cancel).
-    if app.updater.launch.is_some() && app.docs.quitting.is_none() && !app.quit_requested {
-        app.updater.launch = None;
-        app.updater.graphics_restart = false;
-    }
+    forget_cancelled_restart(app);
     if !app.updater.started {
         app.updater.started = true;
         #[cfg(not(target_arch = "wasm32"))]
@@ -896,6 +896,15 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     {
         app.updater.launch_checked = true;
         start(app, ctx, false);
+    }
+}
+
+/// Quitting to restart or install was cancelled (a "save changes?" answered Cancel): the program
+/// to start is forgotten, or the next normal quit would start it.
+fn forget_cancelled_restart(app: &mut SolveApp) {
+    if app.updater.launch.is_some() && app.docs.quitting.is_none() && !app.quit_requested {
+        app.updater.launch = None;
+        app.updater.graphics_restart = false;
     }
 }
 

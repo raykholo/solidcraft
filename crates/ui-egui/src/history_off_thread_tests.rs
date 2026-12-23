@@ -2167,6 +2167,63 @@ fn design_notifications_without_threads_are_delivered_and_come_to_rest() {
     assert_eq!(app.plugins.events.take_due(2.11), Some(Some(app.session.design_token())), "a later edit still notifies");
 }
 
+/// On the web a listener blocks the window, so it stays out of a double-click: it waits while a
+/// button is down and for a moment after a click.
+#[test]
+fn design_notifications_without_threads_wait_for_a_double_click() {
+    let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    let ctx = egui::Context::default();
+    let pos = egui::pos2(20.0, 20.0);
+    let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    let frame = |app: &mut crate::SolveApp, time: f64, events: Vec<egui::Event>, threads: bool| {
+        app.now = time;
+        let mut output =
+            ctx.run_ui(egui::RawInput { time: Some(time), events, ..Default::default() }, |ui| crate::plugin_events::tick_on(app, ui.ctx(), threads));
+        output.textures_delta.clear();
+        app.plugins.events.waiting()
+    };
+    assert!(frame(&mut app, 1.0, vec![egui::Event::PointerMoved(pos), button(true)], false), "the change is noticed");
+    assert!(frame(&mut app, 1.2, vec![], false), "due, but the button is down");
+    assert!(frame(&mut app, 1.25, vec![button(false)], false), "due, but a second click may follow");
+    assert!(frame(&mut app, 1.6, vec![], false), "still inside a double-click");
+    assert!(!frame(&mut app, 1.8, vec![], false), "delivered once the click is over");
+}
+
+/// The answer comes in after the frame's panels are drawn: without another frame it would show
+/// only at the next mouse move.
+#[test]
+fn a_finished_listener_asks_for_one_frame_to_show_its_answer() {
+    let now = std::time::Duration::ZERO;
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    // A context of its own for each frame, so that every frame's request is seen.
+    let frame = || {
+        let ctx = egui::Context::default();
+        let asked = asked.clone();
+        ctx.set_request_repaint_callback(move |info| asked.lock().unwrap().push(info.delay));
+        ctx
+    };
+    let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    crate::plugin_events::observe(&mut app);
+    app.now = 0.11;
+    let (send, done) = std::sync::mpsc::channel();
+    let mut reply = None;
+    crate::plugin_events::tick_with_spawner_for_test(&mut app, &frame(), |scratch, _| {
+        reply = Some(scratch.plugin_state);
+        Some(done)
+    });
+    app.now = 0.12;
+    crate::plugin_events::tick_with_spawner_for_test(&mut app, &frame(), |_, _| None);
+    assert!(!asked.lock().unwrap().contains(&now), "nothing to show while the listener runs");
+    send.send(reply.unwrap()).unwrap();
+    app.now = 0.13;
+    crate::plugin_events::tick_with_spawner_for_test(&mut app, &frame(), |_, _| None);
+    assert!(asked.lock().unwrap().contains(&now), "the answer is shown at once");
+    asked.lock().unwrap().clear();
+    app.now = 0.14;
+    crate::plugin_events::tick_with_spawner_for_test(&mut app, &frame(), |_, _| None);
+    assert!(!asked.lock().unwrap().contains(&now), "one frame is enough");
+}
+
 #[test]
 fn design_notifications_retry_a_disconnected_worker_after_the_interval() {
     let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
@@ -2828,6 +2885,87 @@ fn accepted_plugin_sketch_exits_clear_the_window_tool() {
         assert!(h.app.tool.is_none(), "{command} must perform sketch window cleanup");
         let _ = std::fs::remove_dir_all(root);
     }
+}
+
+/// A plugin's `drawing.create` and `drawing.open` show the drawing's sheet in the window once the
+/// run is accepted, as the same commands sent directly do (#35874).
+#[test]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+fn an_accepted_plugin_drawing_command_shows_its_sheet() {
+    for command in ["drawing.create", "drawing.open"] {
+        let (mut h, tx) = agent_harness();
+        h.app.preferences.design_sub_tab_sheets = true;
+        let args = if command == "drawing.open" {
+            // A drawing made directly, then the window back on the model.
+            h.app.run("drawing.create", json!({"name":"Plate"})).unwrap();
+            let model = h.app.docs.views.views().iter().find(|view| view.kind == solidcraft_views::ViewKind::Model).unwrap().id;
+            crate::documents::view_activate(&mut h.app, model);
+            json!({"drawing":"Plate"}).to_string()
+        } else {
+            "{}".to_owned()
+        };
+        h.frames(1);
+        assert_eq!(h.app.docs.views.active().kind, solidcraft_views::ViewKind::Model, "{command}: starts on the model");
+        let root = plugin_package_for_worker_test(&format!("sheet-{command}"));
+        let path = root.join("sample");
+        let (package, version) = solidcraft_engine::plugin::API.rsplit_once('@').unwrap();
+        let wat = include_str!("../../engine/src/plugin/fixture.wat")
+            .replace("\r\n", "\n")
+            .replace("__PACKAGE__", package)
+            .replace("__VERSION__", version)
+            .replace("call $box\n      call $box", "call $box")
+            .replace(
+                "i32.const 9\n      i32.const 1024\n      i32.const 33",
+                &format!("i32.const {}\n      i32.const 1024\n      i32.const {}", command.len(), args.len()),
+            )
+            .replace("\"solid.box\"", &format!("\"{command}\""))
+            .replace(r#""{\22length\22:2,\22width\22:3,\22height\22:4}""#, &format!("\"{}\"", args.replace('"', r"\22")));
+        std::fs::write(path.join("plugin.wasm"), wat::parse_str(wat).unwrap()).unwrap();
+        let mut manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path.join("plugin.json")).unwrap()).unwrap();
+        manifest["runtime"]["commands"] = json!([command]);
+        std::fs::write(path.join("plugin.json"), manifest.to_string()).unwrap();
+        let inspected = h.app.run("plugin.inspect", json!({"path":path})).unwrap();
+        let request =
+            ask(&tx, "engine.execute", json!({"command":"plugin.run","params":{"path":path,"entry":"make","approval":inspected["approval"]}}));
+        let reply = reply_to(&mut h, &request);
+        assert_eq!(reply["ok"], true, "{command}: {reply}");
+        let open = h.app.session.open_drawing.expect("the plugin's drawing is open");
+        let drawing = h.app.session.doc.drawing(open).unwrap();
+        let shown = h.app.docs.views.active();
+        assert_eq!(shown.kind, solidcraft_views::ViewKind::Sheet, "{command}: the window shows the sheet");
+        assert_eq!(shown.subject.as_deref(), Some(crate::sheet_views::subject(drawing.id, drawing.sheets[0].id).as_str()), "{command}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// A run's drawing steps show what the run left (#35874): a sheet the run closed again, or of a
+/// drawing it deleted, is not shown, and the drawing stays closed.
+#[test]
+fn plugin_drawing_steps_show_only_the_sheets_the_run_left() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.preferences.design_sub_tab_sheets = true;
+    // A drawing needs something to draw.
+    h.app.run("solid.box", json!({"length":10,"width":10,"height":10})).unwrap();
+    let made = h.app.run("drawing.create", json!({"name":"Plate"})).unwrap();
+    h.app.run("drawing.close", json!({})).unwrap();
+    h.frames(1);
+    let sheet_views = |h: &crate::scenario::Harness| h.app.docs.views.views().iter().filter(|v| v.kind == solidcraft_views::ViewKind::Sheet).count();
+    assert_eq!(sheet_views(&h), 0, "the close took the sheet");
+    let (drawing, sheet) = (made["id"].clone(), made["sheets"][0]["id"].clone());
+    let gone = solidcraft_engine::doc::ids::encode(u64::MAX - 7);
+    h.app.status = None;
+    crate::sheet_views::plugin_steps(
+        &mut h.app,
+        &json!({"drawing_steps": [
+            {"command": "drawing.open", "drawing": drawing, "sheet": sheet},
+            {"command": "drawing.close", "drawing": drawing},
+            {"command": "drawing.create", "drawing": gone, "sheet": gone},
+        ]}),
+    );
+    h.frames(1);
+    assert_eq!(sheet_views(&h), 0, "no sheet of a drawing the run closed or does not have");
+    assert_eq!(h.app.session.open_drawing, None, "the drawing stays closed");
+    assert!(h.app.status.is_none(), "no error for a sheet the run left out: {:?}", h.app.status);
 }
 
 /// The agent's row of the operations panel and the rows queued behind it, as listed by
@@ -3583,6 +3721,10 @@ fn listener_panel_adoption_budgets_the_panels_still_open_at_completion() {
             data.insert(format!("panel{index}"), panel);
         }
         PanelPackage {
+            picture_names: Default::default(),
+            pictures: Default::default(),
+            point_at: None,
+            point_at_granted: true,
             name: "Budget test".into(),
             approval: "approved".into(),
             declarations: ui::Declarations::default(),
@@ -3634,4 +3776,25 @@ fn compute_all_is_built_beside_the_window_and_not_again_on_it() {
     }
     assert_eq!(want["features"], 3, "{want}");
     assert!((volume(&mut h) - volume(&mut direct)).abs() < 1e-6, "the same design");
+}
+
+#[test]
+fn panel_timers_are_cancelled_before_dispatch_when_the_panel_is_closed() {
+    let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    let ctx = egui::Context::default();
+    crate::plugin_events::observe(&mut app);
+    app.plugins.events.take_due(0.11);
+    app.session.plugin_state.timers.push(solidcraft_engine::plugin::PanelTimer {
+        plugin: "closed".into(),
+        entry: "refresh".into(),
+        approval: "approved".into(),
+        due_ms: 250,
+        interval_ms: Some(250),
+    });
+    app.now = 1.0;
+    crate::plugin_events::tick_with_spawner_for_test(&mut app, &ctx, |_, _| {
+        panic!("a closed panel cannot dispatch a timer");
+    });
+    assert!(app.session.plugin_state.timers.is_empty());
+    assert_eq!(app.session.plugin_state.timer_now_ms, 1000);
 }

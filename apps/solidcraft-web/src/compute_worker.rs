@@ -31,6 +31,11 @@ pub(crate) fn start() -> bool {
                 Kind::Transform => (Kind::Transformed, BrowserTransform::run(input).map_err(|error| error.to_string())?),
                 Kind::Gear => (Kind::GearPreviewed, BrowserGearPreview::run(input)?),
                 Kind::Ahead => (Kind::Aheaded, mirror.answer(input).map_err(|error| error.to_string())?),
+                Kind::WarmUp => {
+                    let piece = input.first().ok_or("no warm-up piece")?;
+                    solidcraft_engine::browser_ahead::warm_up(*piece).map_err(|error| error.to_string())?;
+                    (Kind::WarmedUp, input.to_vec())
+                }
                 _ => return Err("unexpected Form CAD worker request".into()),
             };
             frame(kind, id, &response).map_err(str::to_owned)

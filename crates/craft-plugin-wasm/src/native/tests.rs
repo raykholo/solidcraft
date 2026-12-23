@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 
 #[derive(Default)]
 struct App {
+    grant_queries: usize,
+    own_grants: Option<Value>,
     user_data: BTreeMap<String, Value>,
     saved_user_data: Option<BTreeMap<String, Value>>,
     cancel_after_set: bool,
@@ -16,6 +18,8 @@ struct App {
     rollbacks: usize,
     grants: Vec<FileGrant>,
     input_grants: Vec<FileGrant>,
+    /// Files chosen in a panel `file` control for this run.
+    input_files: Vec<FileGrant>,
     cancelled: bool,
     no_design: bool,
     fail_commit: bool,
@@ -26,6 +30,8 @@ struct App {
     panel_data: craft_plugin::ui::PanelData,
     saved_panel_data: Option<craft_plugin::ui::PanelData>,
     panel_visible: bool,
+    panel_controls: Option<craft_plugin::ui::ControlsSpec>,
+    saved_panel_controls: Option<craft_plugin::ui::ControlsSpec>,
     interactive: bool,
     forms: Vec<(String, Value)>,
     messages: Vec<(craft_plugin::LogLevel, String)>,
@@ -47,6 +53,10 @@ struct App {
     reply_bytes: usize,
 }
 impl PluginHost for App {
+    fn own_grants(&mut self) -> Result<Value> {
+        self.grant_queries += 1;
+        self.own_grants.clone().ok_or_else(|| HostError::PermissionDenied { permission: "grants unavailable".into() })
+    }
     fn time_limit_clock_stopped(&self) -> bool {
         !self.real_clock
     }
@@ -116,6 +126,7 @@ impl PluginHost for App {
         self.saved = Some(self.value);
         self.saved_user_data = Some(self.user_data.clone());
         self.saved_panel_data = Some(self.panel_data.clone());
+        self.saved_panel_controls = self.panel_controls.clone();
         self.begins += 1;
         Ok(())
     }
@@ -135,12 +146,16 @@ impl PluginHost for App {
         self.value = self.saved.take().unwrap();
         self.user_data = self.saved_user_data.take().unwrap();
         self.panel_data = self.saved_panel_data.take().unwrap();
+        self.panel_controls = self.saved_panel_controls.take();
         self.rollbacks += 1;
         self.forms.clear();
         Ok(())
     }
     fn granted_input_folders(&self) -> Vec<FileGrant> {
         self.input_grants.clone()
+    }
+    fn granted_input_files(&self) -> Vec<FileGrant> {
+        self.input_files.clone()
     }
     fn granted_folders(&self) -> Vec<FileGrant> {
         self.grants.clone()
@@ -151,6 +166,15 @@ impl PluginHost for App {
     fn ui_set_data(&mut self, panel: &str, updates: &[craft_plugin::ui::Datum]) -> Result<()> {
         assert_eq!(panel, "jobs");
         self.panel_data.set_data(updates)
+    }
+    fn ui_set_controls(&mut self, panel: &str, tree: &craft_plugin::ui::ControlsSpec, _runtime: &craft_plugin::RuntimeManifest) -> Result<()> {
+        assert_eq!(panel, "jobs");
+        self.panel_controls = Some(tree.clone());
+        Ok(())
+    }
+    fn ui_controls(&self, panel: &str) -> Option<craft_plugin::ui::ControlsSpec> {
+        assert_eq!(panel, "jobs");
+        self.panel_controls.clone()
     }
     fn ui_clear_data(&mut self, panel: &str) -> Result<()> {
         assert_eq!(panel, "jobs");
@@ -1340,6 +1364,7 @@ fn state<H: PluginHost>(app: H) -> State<H> {
         user_storage: false,
         design_tokens: false,
         folders: BTreeMap::new(),
+        requested_file_permissions: Vec::new(),
         staged: BTreeMap::new(),
         created_dirs: Vec::new(),
         clock: false,
@@ -1355,6 +1380,7 @@ fn state<H: PluginHost>(app: H) -> State<H> {
         stopped_at: None,
         import: None,
         panels: None,
+        ui_runtime: None,
     }
 }
 #[test]
@@ -1424,6 +1450,42 @@ fn files_are_denied_without_an_explicit_folder_grant() {
     assert!(matches!(state.write_file("output".into(), "file.txt".into(), vec![]), Err(PluginError::PermissionDenied(_))));
 }
 #[test]
+fn missing_folder_grants_are_catchable_only_with_the_capability() {
+    use files::Host;
+    let mut state = state(App::default());
+    state.granted_capabilities.push("folder-errors@0.1".into());
+    state.requested_file_permissions = vec![
+        FilePermission { optional: false, name: "input".into(), read: true, write: false },
+        FilePermission { optional: false, name: "output".into(), read: false, write: true },
+    ];
+    assert!(matches!(state.read_file("input".into(), "file.txt".into()), Err(PluginError::PermissionDenied(_))));
+    assert!(state.failed.is_none());
+    assert!(matches!(state.write_file("output".into(), "file.txt".into(), vec![]), Err(PluginError::PermissionDenied(_))));
+    assert!(state.failed.is_none());
+    assert!(matches!(state.read_file("input".into(), "../secret.txt".into()), Err(PluginError::PermissionDenied(_))));
+    assert!(state.failed.is_some(), "catching a missing grant cannot hide hostile paths");
+}
+
+#[test]
+fn missing_folder_recovery_refuses_undeclared_access_and_hostile_paths() {
+    use files::Host;
+    for (grant, path, write) in [
+        ("unknown", "file.txt".into(), false),
+        ("input", "file.txt".into(), true),
+        ("input", "bad\0name".into(), false),
+        ("input", "x".repeat(4097), false),
+        ("input", format!("{}x", "d/".repeat(MAX_PATH_COMPONENTS)), false),
+    ] {
+        let mut state = state(App::default());
+        state.granted_capabilities.push("folder-errors@0.1".into());
+        state.requested_file_permissions.push(FilePermission { optional: false, name: "input".into(), read: true, write: false });
+        let result = if write { state.write_file(grant.into(), path, vec![]) } else { state.read_file(grant.into(), path).map(|_| ()) };
+        assert!(result.is_err());
+        assert!(state.failed.is_some(), "{grant} write={write}");
+    }
+}
+
+#[test]
 fn files_inside_grant_work_and_escape_is_refused() {
     use files::Host;
     let root = std::env::temp_dir().join(format!("craft-plugin-test-{}-{}", std::process::id(), NEXT_FILE.fetch_add(1, Ordering::Relaxed)));
@@ -1431,7 +1493,7 @@ fn files_inside_grant_work_and_escape_is_refused() {
     let mut state = state(App::default());
     state.folders.insert(
         "data".into(),
-        Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
+        Folder { file: None, dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
     );
     state.write_file("data".into(), "hello.txt".into(), b"hello".to_vec()).unwrap();
     assert_eq!(state.read_file("data".into(), "hello.txt".into()).unwrap(), b"hello");
@@ -1471,7 +1533,13 @@ fn a_size_refusal_names_the_limit_and_the_size_at_hand() {
         let mut st = state(App::default());
         st.folders.insert(
             "data".into(),
-            Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
+            Folder {
+                file: None,
+                dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
+                path: root.clone(),
+                read: true,
+                write: true,
+            },
         );
         assert!(files::Host::read_file(&mut st, "data".into(), "big.bin".into()).is_err());
         assert_eq!(refused_limit(&mut st), "file read size (1048576 bytes): 1048577 bytes");
@@ -1480,7 +1548,13 @@ fn a_size_refusal_names_the_limit_and_the_size_at_hand() {
         let mut st = state(App::default());
         st.folders.insert(
             "data".into(),
-            Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
+            Folder {
+                file: None,
+                dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
+                path: root.clone(),
+                read: true,
+                write: true,
+            },
         );
         assert!(files::Host::write_file(&mut st, "data".into(), "copy.bin".into(), vec![0; over]).is_err());
         assert_eq!(refused_limit(&mut st), "file write size (1048576 bytes): 1048577 bytes");
@@ -1521,7 +1595,8 @@ fn reading_a_granted_fifo_without_a_writer_is_refused_without_blocking() {
     let root = std::env::temp_dir().join(format!("craft-plugin-fifo-{}-{}", std::process::id(), NEXT_FILE.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&root).unwrap();
     assert!(std::process::Command::new("mkfifo").arg(root.join("pipe")).status().unwrap().success());
-    let folder = Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: false };
+    let folder =
+        Folder { file: None, dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: false };
     let (tx, rx) = mpsc::channel();
     // Keep a regression from hanging the test process: no writer ever opens the pipe.
     let worker = std::thread::spawn(move || {
@@ -1549,7 +1624,13 @@ fn staged_writes_publish_in_guest_order_across_grant_aliases_and_normalize_separ
     for name in ["a", "z"] {
         state.folders.insert(
             name.into(),
-            Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
+            Folder {
+                file: None,
+                dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
+                path: root.clone(),
+                read: true,
+                write: true,
+            },
         );
     }
     state.write_file("z".into(), "nested//target.txt".into(), b"first".to_vec()).unwrap();
@@ -1687,6 +1768,26 @@ fn folder_or_files_source(writes: &[bool], swallow_error: bool, after: &str, fol
     source
 }
 #[test]
+fn missing_folder_recovery_can_commit_with_current_and_frozen_interfaces() {
+    for version in ["0.1.0", "0.2.0"] {
+        let mut manifest = manifest();
+        manifest.capabilities.push("folder-errors@0.1".into());
+        manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission {
+            optional: false,
+            name: "project".into(),
+            read: true,
+            write: false,
+        });
+        let mut app = App::default();
+        let source = files_component_source(&[false], true, "").replace("@0.2.0", &format!("@{version}"));
+        let source = if version == "0.1.0" { source.replace(r#" (case "unsupported" string)"#, "") } else { source };
+        let component = wat::parse_str(source).unwrap();
+        assert_eq!(run(&mut app, &manifest, &component, "make", &json!({})).unwrap(), json!({}));
+        assert_eq!((app.begins, app.commits, app.rollbacks), (1, 1, 0));
+    }
+}
+
+#[test]
 fn file_import_denial_rolls_back_even_when_guest_swallows_it_and_grants_enable_reads() {
     for swallow_error in [false, true] {
         let mut app = App::default();
@@ -1699,7 +1800,7 @@ fn file_import_denial_rolls_back_even_when_guest_swallows_it_and_grants_enable_r
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("secret.txt"), b"{}").unwrap();
     let mut manifest = manifest();
-    manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { name: "project".into(), read: true, write: false });
+    manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { optional: false, name: "project".into(), read: true, write: false });
     let failure = run(&mut app, &manifest, &files_component(false, false), "make", &json!({})).unwrap_err();
     assert_eq!(failure, HostError::PermissionDenied { permission: "files.read:project".into() });
     app.grants.push(FileGrant { name: "project".into(), folder: root.clone(), read: true, write: false });
@@ -1752,7 +1853,7 @@ fn dialog_hook_cannot_write_files_even_with_the_command_entries_approved_grants(
     );
     let root = import_folder(&[("secret.txt", b"original")]);
     let mut manifest = hook_manifest();
-    manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { name: "project".into(), read: true, write: true });
+    manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { optional: false, name: "project".into(), read: true, write: true });
     let app = App { grants: vec![FileGrant { name: "project".into(), folder: root.clone(), read: true, write: true }], ..Default::default() };
     let (_, result) = crate::dialog_fields(app, &manifest, &wat::parse_str(source).unwrap(), "make", &json!({}), craft_plugin::HostLimits::default());
     assert_eq!(result.unwrap_err(), craft_plugin::read_entry_refusal("write-file"));
@@ -1765,7 +1866,12 @@ fn component_file_writes_are_denied_without_a_host_grant() {
     for declared in [false, true] {
         let mut manifest = manifest();
         if declared {
-            manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { name: "project".into(), read: false, write: true });
+            manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission {
+                optional: false,
+                name: "project".into(),
+                read: false,
+                write: true,
+            });
         }
         let mut app = App { value: 7, ..Default::default() };
         let failure = run(&mut app, &manifest, &files_component(true, true), "make", &json!({})).unwrap_err();
@@ -1783,7 +1889,7 @@ fn a_read_entry_is_refused_write_file_even_with_a_write_grant() {
     let mut manifest = manifest();
     let runtime = manifest.runtime.as_mut().unwrap();
     runtime.entries[0].effect = Effect::Read;
-    runtime.permissions.files.push(FilePermission { name: "project".into(), read: true, write: true });
+    runtime.permissions.files.push(FilePermission { optional: false, name: "project".into(), read: true, write: true });
     let mut app = App { grants: vec![FileGrant { name: "project".into(), folder: root.clone(), read: true, write: true }], ..Default::default() };
     // The guest ignores the refusal and returns normally: the call still fails, naming the import.
     let failure = run(&mut app, &manifest, &files_component(true, true), "make", &json!({})).unwrap_err();
@@ -1801,7 +1907,7 @@ fn staged_file_writes_publish_after_commit_and_disappear_after_traps_or_commit_f
     std::fs::create_dir_all(&root).unwrap();
     let target = root.join("secret.txt");
     let mut manifest = manifest();
-    manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { name: "project".into(), read: false, write: true });
+    manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { optional: false, name: "project".into(), read: false, write: true });
     for (after, fail_commit) in [("unreachable", false), ("", true), ("", false)] {
         std::fs::write(&target, b"original").unwrap();
         let mut app = App {
@@ -1829,7 +1935,7 @@ fn reading_a_missing_file_is_an_answer_and_the_entry_can_then_write_it() {
     let mut state = state(App::default());
     state.folders.insert(
         "data".into(),
-        Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
+        Folder { file: None, dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
     );
     for path in ["jobs.json", "none/jobs.json"] {
         let missing = state.read_file("data".into(), path.into()).unwrap_err();
@@ -1853,7 +1959,7 @@ fn reading_a_missing_file_is_an_answer_and_the_entry_can_then_write_it() {
     // A whole entry: it reads the file that is not there, writes it, and the run publishes it.
     let target = root.join("secret.txt");
     let mut manifest = manifest();
-    manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { name: "project".into(), read: true, write: true });
+    manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { optional: false, name: "project".into(), read: true, write: true });
     let component = files_component_calls(&[false, true], true, "");
     let mut app = App { grants: vec![FileGrant { name: "project".into(), folder: root.clone(), read: true, write: true }], ..Default::default() };
     assert_eq!(run(&mut app, &manifest, &component, "make", &json!({})).unwrap(), json!({}));
@@ -1879,7 +1985,13 @@ fn a_write_into_a_missing_sub_folder_makes_it_and_a_discarded_run_removes_it_aga
     let granted = |host: &mut State<App>| {
         host.folders.insert(
             "projects".into(),
-            Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
+            Folder {
+                file: None,
+                dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
+                path: root.clone(),
+                read: true,
+                write: true,
+            },
         );
     };
 
@@ -1927,7 +2039,13 @@ fn a_link_in_the_middle_of_a_new_folder_path_is_refused_before_anything_is_made(
         let mut state = state(App::default());
         state.folders.insert(
             "data".into(),
-            Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
+            Folder {
+                file: None,
+                dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
+                path: root.clone(),
+                read: true,
+                write: true,
+            },
         );
         let refused = state.write_file("data".into(), path.into(), b"{}".to_vec()).unwrap_err();
         assert!(matches!(refused, PluginError::PermissionDenied(_)), "{path}: {refused:?}");
@@ -1946,7 +2064,7 @@ fn a_path_of_more_than_64_components_is_refused_before_any_folder_is_made() {
     let mut state = state(App::default());
     state.folders.insert(
         "data".into(),
-        Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
+        Folder { file: None, dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
     );
     let deep = |folders: usize| format!("{}x.json", "d/".repeat(folders));
     // 63 folders and the file are 64 components: allowed.
@@ -1975,7 +2093,13 @@ fn every_file_operation_refuses_hidden_names_inside_a_granted_folder() {
             let mut state = state(App::default());
             state.folders.insert(
                 "data".into(),
-                Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
+                Folder {
+                    file: None,
+                    dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
+                    path: root.clone(),
+                    read: true,
+                    write: true,
+                },
             );
             let result = if write {
                 state.write_file("data".into(), path.into(), b"changed".to_vec())
@@ -1999,7 +2123,13 @@ fn a_visible_link_to_a_hidden_folder_is_refused_for_reads_and_writes() {
     std::fs::write(root.join("plain.txt"), b"plain").unwrap();
     std::os::unix::fs::symlink(".hidden", root.join("public")).unwrap();
     std::os::unix::fs::symlink(".hidden/secret.txt", root.join("note.txt")).unwrap();
-    let folder = || Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true };
+    let folder = || Folder {
+        file: None,
+        dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
+        path: root.clone(),
+        read: true,
+        write: true,
+    };
     for path in ["public/secret.txt", "public/new.txt", "note.txt"] {
         for write in [false, true] {
             let mut state = state(App::default());
@@ -2028,7 +2158,7 @@ fn file_publication_failure_reports_possible_changes_and_cleans_staged_files() {
     std::fs::create_dir_all(root.join("secret.txt")).unwrap();
     let mut app = App { grants: vec![FileGrant { name: "project".into(), folder: root.clone(), read: false, write: true }], ..Default::default() };
     let mut manifest = manifest();
-    manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { name: "project".into(), read: false, write: true });
+    manifest.runtime.as_mut().unwrap().permissions.files.push(FilePermission { optional: false, name: "project".into(), read: false, write: true });
     let failure = run(&mut app, &manifest, &files_component(true, true), "make", &json!({})).unwrap_err();
     assert!(failure.to_string().contains("publication failed after app commit; files may have changed"), "{failure}");
     assert_eq!((app.commits, app.rollbacks), (1, 0));
@@ -2078,7 +2208,13 @@ fn file_access_authorizes_the_complete_path_for_reads_and_writes() {
         let mut state = state(ScopedHost { allowed: root.join("allowed.txt"), checks: Default::default() });
         state.folders.insert(
             "data".into(),
-            Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: true },
+            Folder {
+                file: None,
+                dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
+                path: root.clone(),
+                read: true,
+                write: true,
+            },
         );
         for path in ["allowed.txt", "denied.txt"] {
             let result = if write {
@@ -2723,7 +2859,7 @@ fn folder_reads_confine_paths_resolve_case_and_share_the_import_budgets() {
         let mut state = state(App::default());
         state.input_folders.insert(
             "library".into(),
-            Folder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), read: true, write: false },
+            folder_access::InputFolder { dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(), path: root.clone(), file: None },
         );
         state
     };
@@ -2790,8 +2926,13 @@ fn folder_reads_confine_paths_resolve_case_and_share_the_import_budgets() {
 }
 
 fn folder_import_component() -> Vec<u8> {
-    let (package, version) = API.split_once('@').unwrap();
     let source = folder_or_files_source(&[false], false, "i32.const 4 i32.load i32.const 8 i32.load i32.const 32 call $write", true);
+    wat::parse_str(folder_import_source(&source)).unwrap()
+}
+
+/// A folder-reading command's source turned into an importer that writes what it read.
+fn folder_import_source(source: &str) -> String {
+    let (package, version) = API.split_once('@').unwrap();
     let design = format!(
         r#"
 (type $design-type (instance
@@ -2804,7 +2945,7 @@ fn folder_import_component() -> Vec<u8> {
 (type $file-info (record (field "name" string) (field "size" u64)))
 "#
     );
-    let source = source
+    source
         .replace("  (core module $allocation", &format!("{design}  (core module $allocation"))
         .replace(
             "  (core instance $imports",
@@ -2815,8 +2956,7 @@ fn folder_import_component() -> Vec<u8> {
         .replace("(func (export \"execute\") (param i32 i32 i32 i32)", "(func (export \"execute\") (param i32 i32 i32 i32 i64 i32 i32)")
         .replace("(param \"params\" $json)", "(param \"file\" $file-info) (param \"options\" $json)")
         .replace("(export \"execute\" (func $execute))", "(export \"file-info\" (type $file-info)) (export \"import-file\" (func $execute))")
-        .replace(&format!("{package}/entry@{version}"), &format!("{package}/importer@{version}"));
-    wat::parse_str(source).unwrap()
+        .replace(&format!("{package}/entry@{version}"), &format!("{package}/importer@{version}"))
 }
 
 #[test]
@@ -2835,6 +2975,87 @@ fn an_importer_can_read_an_approved_external_library_without_widening_source() {
     let app = App { input_grants: vec![FileGrant { name: "project".into(), folder: library, read: true, write: false }], ..Default::default() };
     let (_, imported) = crate::run_import(app, &manifest, &component, "convert", &json!({}), &request);
     assert_eq!(imported.unwrap().design, b"{}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_chosen_file_is_read_by_the_empty_path_and_nothing_beside_it_is_reached() {
+    use folders::Host as _;
+    let root = import_folder(&[("Part.BIN", b"abcdef"), ("other.bin", b"other"), (".hidden.bin", b"hidden")]);
+    let make = |name: &str| {
+        let mut state = state(App::default());
+        state.input_folders.insert(
+            "mesh".into(),
+            folder_access::InputFolder {
+                dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
+                path: root.clone(),
+                file: Some(PathBuf::from(name)),
+            },
+        );
+        state
+    };
+    let mut chosen = make("Part.BIN");
+    assert_eq!(chosen.size("mesh".into(), "".into()).unwrap(), Some(6));
+    assert_eq!(chosen.read("mesh".into(), "".into(), 2, 3).unwrap(), b"cde");
+    assert_eq!(chosen.read("mesh".into(), "".into(), 6, 4).unwrap(), b"", "empty at the end of the file");
+    assert_eq!(chosen.resolve("mesh".into(), "".into()).unwrap(), Some("".into()));
+    for path in ["other.bin", "Part.BIN", "./Part.BIN", "../Part.BIN", "/Part.BIN", "sub/Part.BIN"] {
+        assert!(make("Part.BIN").read("mesh".into(), path.into(), 0, 1).is_err(), "{path}");
+        assert!(make("Part.BIN").size("mesh".into(), path.into()).is_err(), "{path}");
+        assert!(make("Part.BIN").resolve("mesh".into(), path.into()).is_err(), "{path}");
+    }
+    assert!(make("Part.BIN").read("mesh".into(), "".into(), 0, 0).is_err());
+    assert!(make("Part.BIN").read("mesh".into(), "".into(), 0, MAX_IMPORT_CHUNK_BYTES as u32 + 1).is_err());
+    // Whether a hidden file may be chosen is the host's decision, made on the full path.
+    assert!(make(".hidden.bin").read("mesh".into(), "".into(), 0, 16).is_err(), "this test host refuses hidden names");
+    assert!(files::Host::write_file(&mut make("Part.BIN"), "mesh".into(), "".into(), b"changed".to_vec()).is_err());
+    assert_eq!(std::fs::read(root.join("Part.BIN")).unwrap(), b"abcdef");
+    let mut cancelled = make("Part.BIN");
+    cancelled.host.cancelled = true;
+    assert!(matches!(cancelled.size("mesh".into(), "".into()), Err(PluginError::Cancelled)));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("other.bin"), root.join("linked.bin")).unwrap();
+        assert!(make("linked.bin").read("mesh".into(), "".into(), 0, 1).is_err(), "a link is not followed");
+    }
+    // Windows keeps a folder that a handle is open on.
+    drop((chosen, cancelled));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_entry_reads_a_chosen_file_by_its_grant_and_nothing_else_in_its_folder() {
+    let root = import_folder(&[("assembly.smp", b"source")]);
+    let library = root.join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::write(library.join("secret.txt"), b"{}").unwrap();
+    std::fs::write(library.join("chosen.txt"), b"{}").unwrap();
+    let mut manifest = importer_manifest(false);
+    manifest.capabilities = vec!["formats@0.2".into(), "folders@0.1".into()];
+    // The fixture reads grant `project` at path "secret.txt"; this one reads its path "".
+    let whole = folder_or_files_source(&[false], false, "i32.const 4 i32.load i32.const 8 i32.load i32.const 32 call $write", true);
+    let chosen =
+        wat::parse_str(folder_import_source(&whole).replace("i32.const 96 i32.const 10 i64.const 0", "i32.const 96 i32.const 0 i64.const 0"))
+            .unwrap();
+    let named = folder_import_component();
+    crate::check_component(&manifest, &chosen).unwrap();
+    let request = crate::ImportRequest { path: root.join("assembly.smp"), input_folder: false };
+    let file = |folder: PathBuf| FileGrant { name: "project".into(), folder, read: true, write: false };
+    let chose = |folder: PathBuf| App { input_files: vec![file(folder)], ..Default::default() };
+    let (_, imported) = crate::run_import(chose(library.join("chosen.txt")), &manifest, &chosen, "convert", &json!({}), &request);
+    assert_eq!(imported.unwrap().design, b"{}");
+    let (_, denied) = crate::run_import(chose(library.join("chosen.txt")), &manifest, &named, "convert", &json!({}), &request);
+    assert!(matches!(denied, Err(HostError::PermissionDenied { .. })), "a file grant reaches no other file in its folder");
+    // The host's list, not the disk, says the grant is one file: a folder in it is not opened as one.
+    let (_, denied) = crate::run_import(chose(library.clone()), &manifest, &chosen, "convert", &json!({}), &request);
+    assert!(matches!(denied, Err(HostError::PermissionDenied { .. })), "{denied:?}");
+    // A file and a folder grant can't share a name, and without folders@ nothing is opened.
+    let both = App { input_grants: vec![file(library.clone())], input_files: vec![file(library.join("chosen.txt"))], ..Default::default() };
+    let (_, denied) = crate::run_import(both, &manifest, &chosen, "convert", &json!({}), &request);
+    assert!(matches!(denied, Err(HostError::PermissionDenied { .. })), "{denied:?}");
+    manifest.capabilities = vec!["formats@0.2".into()];
+    let (_, denied) = crate::run_import(chose(library.join("chosen.txt")), &manifest, &chosen, "convert", &json!({}), &request);
+    assert!(denied.is_err(), "without folders@0.1 the chosen file is not granted");
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -3560,6 +3781,28 @@ fn ui_v2_toolbar_enabled_binding_describes_and_runs() {
         .replace("__ARGS_LEN__", "2")
         .replace("/ui@", "/ui-v2@")
         .replace("/ui-provider@", "/ui-provider-v2@");
+    // The provider's export shim restates the record, so it needs the new type too.
+    let button = r#"(type $def-button-spec (record (field "label" string) (field "icon" (option string)) (field "entry" string)"#;
+    for (from, to) in [
+        (
+            format!("{button}))"),
+            format!(
+                r#"(type $def-bindable-bool (variant (case "literal" bool) (case "bind" string)))
+(import "import-type-bindable-bool" (type $import-bindable-bool (eq $def-bindable-bool)))
+{button} (field "enabled" (option $import-bindable-bool))))"#
+            ),
+        ),
+        (
+            r#"(with "import-type-button-spec""#.into(),
+            r#"(with "import-type-bindable-bool" (type $shim-bindable-bool))
+(with "import-type-button-spec""#
+                .into(),
+        ),
+        ("(component $provider-shim".into(), "(alias export $ui \"bindable-bool\" (type $shim-bindable-bool))\n(component $provider-shim".into()),
+    ] {
+        assert!(source.contains(&from), "ui fixture changed: {from}");
+        source = source.replace(&from, &to);
+    }
     source = source
         .replace(
             "(type $button-spec (record",
@@ -3656,4 +3899,251 @@ fn previous_control_interface_without_usage_still_loads_and_runs() {
     let mut app = App::default();
     run(&mut app, &manifest(), &bytes, "make", &json!({})).unwrap();
     assert_eq!((app.value, app.commits), (2, 1));
+}
+
+#[test]
+fn a_run_file_grant_reads_or_stages_only_its_selected_file_and_rolls_back() {
+    use files::Host as _;
+    let root = import_folder(&[("chosen.txt", b"before"), ("other.txt", b"secret")]);
+    let make = |read, write| {
+        let mut state = state(App::default());
+        state.folders.insert(
+            "target".into(),
+            Folder {
+                file: Some("chosen.txt".into()),
+                dir: Dir::open_ambient_dir(&root, cap_std::ambient_authority()).unwrap(),
+                path: root.clone(),
+                read,
+                write,
+            },
+        );
+        state
+    };
+    assert_eq!(make(true, false).read_file("target".into(), "".into()).unwrap(), b"before");
+    assert!(make(true, false).read_file("target".into(), "other.txt".into()).is_err());
+    assert!(make(true, false).write_file("target".into(), "".into(), b"after".to_vec()).is_err());
+    assert!(make(false, true).read_file("target".into(), "".into()).is_err());
+    let mut saved = make(false, true);
+    saved.write_file("target".into(), "".into(), b"after".to_vec()).unwrap();
+    assert_eq!(std::fs::read(root.join("chosen.txt")).unwrap(), b"before");
+    saved.discard_writes();
+    assert_eq!(std::fs::read(root.join("chosen.txt")).unwrap(), b"before");
+    saved.write_file("target".into(), "".into(), b"after".to_vec()).unwrap();
+    saved.publish_writes().unwrap();
+    assert_eq!(std::fs::read(root.join("chosen.txt")).unwrap(), b"after");
+    assert_eq!(std::fs::read(root.join("other.txt")).unwrap(), b"secret");
+}
+
+#[test]
+fn optional_missing_folder_remains_a_typed_error_without_an_interactive_host() {
+    use files::Host;
+    let mut state = state(App::default());
+    state.requested_file_permissions.push(FilePermission { name: "project".into(), read: true, write: false, optional: true });
+    assert!(matches!(state.read_file("project".into(), "part.txt".into()), Err(PluginError::PermissionDenied(_))));
+    assert!(matches!(state.failed, Some(HostError::PermissionDenied { permission }) if permission == "files.read:project"));
+}
+
+#[test]
+fn controls_component_describes_receives_events_and_replaces_its_tree() {
+    let mut manifest = panel_manifest();
+    manifest.capabilities.push("ui-controls@0.1".into());
+    let root = json!({"control":"column","id":"root","children":[
+        {"control":"label","id":"title","text":"Initial","role":"heading"},
+        {"control":"slider","id":"depth","label":"Depth","min":0.0,"max":10.0,"value":3.0,"on_change":"make"},
+        {"control":"button","id":"make","label":"Make","on_press":"make"}
+    ]});
+    let declarations = manifest.runtime.as_mut().unwrap().ui.as_mut().unwrap();
+    declarations.ui_version = 2;
+    declarations.panels[0].layout = serde_json::from_value(json!({"root":0,"nodes":[{"widget":{"controls":{"root":root}}}]})).unwrap();
+    let (package, version) = API.split_once('@').unwrap();
+    let source = include_str!("../controls_fixture.wat")
+        .replace("__PACKAGE__", package)
+        .replace("__VERSION__", version)
+        .replace("__COMMAND__", "app.write")
+        .replace("__COMMAND_LEN__", "9")
+        .replace("__ARGS__", "{}")
+        .replace("__ARGS_LEN__", "2");
+    let component = wat::parse_str(source).unwrap();
+    check_component(&manifest, &component, RuntimeOptions::default()).unwrap();
+    let mut undeclared = manifest.clone();
+    undeclared.capabilities.retain(|cap| cap != "ui-controls@0.1");
+    assert!(matches!(check_component(&undeclared, &component, RuntimeOptions::default()), Err(HostError::PermissionDenied { .. })));
+    let mut newer = manifest.clone();
+    newer.capabilities.retain(|cap| cap != "ui-controls@0.1");
+    newer.capabilities.push("ui-controls@0.2".into());
+    assert!(matches!(check_component(&newer, &component, RuntimeOptions::default()), Err(HostError::UnsupportedCapability { .. })));
+    let (_, described) = crate::describe_ui(App::default(), &manifest, &component);
+    assert_eq!(described.unwrap(), manifest.runtime.as_ref().unwrap().ui.clone().unwrap());
+    for (kind, path, value) in [
+        (craft_plugin::ui::EventKind::Press, "make", None),
+        (craft_plugin::ui::EventKind::Change, "depth", Some(craft_plugin::ui::UiValue::Number(5.0))),
+    ] {
+        let event = craft_plugin::ui::UiEvent { panel: "jobs".into(), event: kind, path: path.into(), row: None, value };
+        let (app, result) = crate::run_ui_event(App::default(), &manifest, &component, "make", &json!({}), &event);
+        result.unwrap();
+        assert_eq!(app.panel_controls.unwrap().root["children"][0]["text"], "Updated");
+        assert_eq!((app.value, app.commits), (1, 1));
+    }
+}
+
+#[test]
+fn flat_controls_reject_invalid_graphs_and_hostile_props() {
+    use panel_v3_ui::{ControlNode, ControlTree, Prop, PropValue};
+    let node = |id: &str, children: Vec<u32>| ControlNode { control: "column".into(), id: id.into(), props: vec![], children };
+    let reject = |root, nodes| {
+        assert!(ui_v3::control_tree(ControlTree { root, nodes }).is_err());
+    };
+    reject(0, vec![]);
+    reject(1, vec![node("root", vec![])]);
+    reject(0, vec![node("root", vec![1])]);
+    reject(0, vec![node("root", vec![0])]);
+    reject(0, vec![node("root", vec![1]), node("child", vec![0])]);
+    reject(0, vec![node("root", vec![1, 1]), node("child", vec![])]);
+    reject(0, vec![node("root", vec![]), node("unreachable", vec![])]);
+    for name in ["control", "id", "children"] {
+        let mut root = node("root", vec![]);
+        root.props.push(Prop { name: name.into(), value: PropValue::Text("reserved".into()) });
+        reject(0, vec![root]);
+    }
+    let mut duplicate = node("root", vec![]);
+    duplicate.props =
+        vec![Prop { name: "enabled".into(), value: PropValue::Flag(true) }, Prop { name: "enabled".into(), value: PropValue::Flag(false) }];
+    reject(0, vec![duplicate]);
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut root = node("root", vec![]);
+        root.props.push(Prop { name: "value".into(), value: PropValue::Number(value) });
+        reject(0, vec![root]);
+    }
+    let mut too_many_props = node("root", vec![]);
+    too_many_props.props = (0..33).map(|i| Prop { name: format!("prop_{i}"), value: PropValue::Flag(true) }).collect();
+    reject(0, vec![too_many_props]);
+    reject(0, (0..513).map(|i| node(&format!("node-{i}"), vec![])).collect());
+    let chain = |count: u32| (0..count).map(|i| node(&format!("node-{i}"), if i + 1 < count { vec![i + 1] } else { vec![] })).collect();
+    assert!(ui_v3::control_tree(ControlTree { root: 0, nodes: chain(16) }).is_ok());
+    reject(0, chain(17));
+}
+
+fn controls_approval_case(root: Value, described: Value) -> Result<craft_plugin::ui::Declarations> {
+    let mut manifest = panel_manifest();
+    let runtime = manifest.runtime.as_mut().unwrap();
+    let declarations = runtime.ui.as_mut().unwrap();
+    declarations.ui_version = 2;
+    declarations.panels[0].layout = serde_json::from_value(json!({"root":0,"nodes":[{"widget":{"controls":{"root":root}}}]})).unwrap();
+    let mut value = declarations.clone();
+    value.panels[0].layout = serde_json::from_value(json!({"root":0,"nodes":[{"widget":{"controls":{"root":described}}}]})).unwrap();
+    ui::validate(value, runtime)
+}
+
+#[test]
+fn controls_approval_accepts_equivalent_integer_numbers() {
+    let root = json!({"control":"slider","id":"depth","label":"Depth","min":0,"max":10,"value":3,"on_change":"make"});
+    let mut described = root.clone();
+    described["min"] = json!(0.0);
+    described["max"] = json!(10.0);
+    described["value"] = json!(3.0);
+    assert!(controls_approval_case(root.clone(), described.clone()).is_ok());
+    described["value"] = json!(3.5);
+    assert!(controls_approval_case(root.clone(), described.clone()).is_err());
+    described["value"] = json!(4.0);
+    assert!(controls_approval_case(root, described).is_err());
+}
+
+#[test]
+fn controls_approval_accepts_empty_children_on_either_side() {
+    let root = json!({"control":"column","id":"root","children":[{"control":"label","id":"title","text":"Ready"}]});
+    let mut explicit = root.clone();
+    explicit["children"][0]["children"] = json!([]);
+    assert!(controls_approval_case(root.clone(), explicit.clone()).is_ok());
+    assert!(controls_approval_case(explicit.clone(), root.clone()).is_ok());
+    explicit["children"][0]["text"] = json!("Different");
+    assert!(controls_approval_case(root, explicit).is_err());
+}
+
+#[test]
+fn timer_import_checks_capability_delay_and_host_call_budget() {
+    let mut denied = state(App::default());
+    assert!(matches!(timer::Host::after(&mut denied, 250, "make".into()), Err(PluginError::PermissionDenied(_))));
+    let mut short = state(App::default());
+    short.granted_capabilities.push("timer@0.1".into());
+    short.panels = panel_manifest().runtime.unwrap().ui;
+    assert!(matches!(timer::Host::every(&mut short, 249, "make".into()), Err(PluginError::InvalidInput(_))));
+    let mut budget = state(App::default());
+    budget.granted_capabilities.push("timer@0.1".into());
+    budget.panels = panel_manifest().runtime.unwrap().ui;
+    budget.max_calls = 0;
+    assert!(matches!(timer::Host::after(&mut budget, 250, "make".into()), Err(PluginError::LimitExceeded(_))));
+    let mut closed = state(App::default());
+    closed.granted_capabilities.push("timer@0.1".into());
+    closed.panels = panel_manifest().runtime.unwrap().ui;
+    assert!(matches!(timer::Host::every(&mut closed, 250, "make".into()), Err(PluginError::PermissionDenied(_))));
+}
+
+#[test]
+fn own_grants_import_is_linked_only_with_host_capability() {
+    let source = include_str!("../fixture.wat");
+    let query = r#"
+  (import "craft:host/grants@0.1.0" (instance $grants-query
+    (export "get" (func (result string)))))
+  (alias export $grants-query "get" (func $get-grants))
+  (core func $get-grants-lowered (canon lower (func $get-grants)
+    (memory $memory) (realloc __REALLOC__) string-encoding=utf8))
+  (core module $grant-probe
+    (import "query" "get" (func $get (param i32)))
+    (func $check i32.const 128 call $get)
+    (start $check))
+  (core instance $grant-imports (export "get" (func $get-grants-lowered)))
+  (core instance $grant-probe (instantiate $grant-probe
+    (with "query" (instance $grant-imports))))
+"#;
+    let (package, version) = API.split_once('@').unwrap();
+    let source = source.replace("__PACKAGE__", package).replace("__VERSION__", version);
+    let realloc = if source.contains("(core func $cabi_realloc") { "$cabi_realloc" } else { "$realloc" };
+    let end = source.rfind(')').unwrap();
+    let bytes = wat::parse_str(format!("{}{}\n)", &source[..end], query.replace("__REALLOC__", realloc))).unwrap();
+    let mut manifest = manifest();
+    assert!(crate::check_component(&manifest, &bytes).is_err());
+    manifest.capabilities.push("host@0.1".into());
+    crate::check_component(&manifest, &bytes).unwrap();
+    let (_, result) = crate::run(App::default(), &manifest, &bytes, "make", &json!({}));
+    assert!(result.is_err());
+}
+
+#[test]
+fn panel_grants_import_describes_and_runs_with_host_capability() {
+    let mut manifest = panel_manifest();
+    manifest.capabilities.push("host@0.1".into());
+    let query = r#"
+  (import "craft:host/grants@0.1.0" (instance $grants-query
+    (export "get" (func (result string)))))
+  (alias export $grants-query "get" (func $get-grants))
+  (core func $get-grants-lowered (canon lower (func $get-grants)
+    (memory $memory) (realloc __REALLOC__) string-encoding=utf8))
+  (core module $grant-probe
+    (import "query" "get" (func $get (param i32)))
+    (func $check i32.const 128 call $get)
+    (start $check))
+  (core instance $grant-imports (export "get" (func $get-grants-lowered)))
+  (core instance $grant-probe (instantiate $grant-probe
+    (with "query" (instance $grant-imports))))
+"#;
+    let (package, version) = API.split_once('@').unwrap();
+    let source = include_str!("../ui_fixture.wat")
+        .replace("__PACKAGE__", package)
+        .replace("__VERSION__", version)
+        .replace("__COMMAND__", "app.write")
+        .replace("__COMMAND_LEN__", "9")
+        .replace("__ARGS__", "{}")
+        .replace("__ARGS_LEN__", "2");
+    let end = source.rfind(')').unwrap();
+    let bytes = wat::parse_str(format!("{}{}\n)", &source[..end], query.replace("__REALLOC__", "$realloc"))).unwrap();
+    let host = App { own_grants: Some(json!({"command_groups":[],"folders":[]})), ..App::default() };
+    let (app, result) = crate::describe_ui(host, &manifest, &bytes);
+    result.unwrap();
+    assert_eq!(app.grant_queries, 1);
+    assert_eq!(app.begins, 0);
+    let (app, result) = crate::run(app, &manifest, &bytes, "make", &json!({}));
+    result.unwrap();
+    assert_eq!(app.grant_queries, 2);
+    manifest.capabilities.retain(|c| c != "host@0.1");
+    assert!(crate::check_component(&manifest, &bytes).is_err());
 }

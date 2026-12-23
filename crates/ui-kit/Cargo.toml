@@ -9,11 +9,13 @@ license.workspace = true
 workspace = true
 
 [features]
+cat = ["dep:craft-plugin"]
 # The kit's test fixtures (its test context and catalog, headless frames, the CPU rasteriser, the
 # gallery and theme-file fixtures) for a host's own tests of the kit with its data.
-test-support = ["dep:image"]
+test-support = []
 
 [dependencies]
+craft-plugin = { workspace = true, optional = true }
 # The same palette-role SVG parser used by plugin validation.
 solidcraft-icon-svg = { workspace = true }
 # The token contract every control draws with.
@@ -38,7 +40,7 @@ log = { workspace = true }
 web-time = { workspace = true }
 # Rasterises the host's icon SVGs at the size they are drawn.
 tiny-skia = { workspace = true }
-image = { workspace = true, optional = true }
+image = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The blur's frame hook in our own window painter, and drawing a run of a frame (`render_run`).

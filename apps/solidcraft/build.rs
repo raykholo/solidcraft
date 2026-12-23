@@ -4,10 +4,14 @@
 mod windows_res;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/app/windows/exports/solidcraft-executable.ico");
+    // SolidCat's cat-ear cube replaces the mark in the executable's icon.
+    let solidcat = std::env::var_os("CARGO_FEATURE_SOLIDCAT").is_some();
+    let icon_file = if solidcat { "solidcat/solidcat.ico" } else { "windows/exports/solidcraft-executable.ico" };
+    let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/app").join(icon_file);
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build/windows_res.rs");
+    println!("cargo:rerun-if-changed=../../assets/icons/app/solidcat/solidcat.ico");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
     if std::env::var("CARGO_CFG_TARGET_OS")? != "windows" {
         return Ok(());
@@ -26,9 +30,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The icon and version resource as a compiled `.res`, written here (build/windows_res.rs)
         // with no resource compiler: the MSVC linker (and lld-link) takes a `.res` as an input as
         // it is. Releases build only the MSVC targets.
+        let product = if solidcat { &windows_res::SOLIDCAT } else { &windows_res::SOLIDCRAFT };
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").ok_or("missing OUT_DIR")?);
         let res = out.join("solidcraft.res");
-        std::fs::write(&res, windows_res::resource_file(&std::fs::read(&icon)?, &std::env::var("CARGO_PKG_VERSION")?)?)?;
+        std::fs::write(&res, windows_res::resource_file(&std::fs::read(&icon)?, &std::env::var("CARGO_PKG_VERSION")?, product)?)?;
         println!("cargo:rustc-link-arg-bin=solidcraft={}", res.display());
     }
     Ok(())

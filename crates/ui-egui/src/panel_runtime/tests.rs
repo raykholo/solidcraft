@@ -14490,6 +14490,7 @@ fn plugin_table_snapshot() -> solidcraft_engine::plugin::PanelSnapshot {
     data.set_data(&updates).unwrap();
     data.merge_frame();
     solidcraft_engine::plugin::PanelSnapshot {
+        pictures: Default::default(),
         plugin: "machining".into(),
         plugin_name: "Machining".into(),
         approval: "fixture".into(),
@@ -14501,6 +14502,7 @@ fn plugin_table_snapshot() -> solidcraft_engine::plugin::PanelSnapshot {
             zones: vec![DockZone::Bottom],
             initially_visible: true,
             default_height: None,
+            on_show: None,
             layout: solidcraft_engine::plugin::ui::Layout {
                 root: 0,
                 nodes: vec![Node {
@@ -15263,6 +15265,10 @@ fn plugin_panel_harness() -> crate::scenario::Harness {
 fn install_plugin_panel(app: &mut crate::SolveApp, panel: solidcraft_engine::plugin::PanelSnapshot) {
     use solidcraft_engine::plugin::{PanelPackage, ui::Declarations};
     let package = app.session.plugin_state.panels.entry(panel.plugin).or_insert_with(|| PanelPackage {
+        picture_names: Default::default(),
+        pictures: Default::default(),
+        point_at: None,
+        point_at_granted: true,
         name: panel.plugin_name,
         approval: panel.approval,
         declarations: Declarations { ui_version: panel.ui_version, panels: Vec::new(), workspaces: Vec::new() },
@@ -17635,6 +17641,146 @@ fn plugin_controls_panel_sends_presses_and_changes_by_node_id() {
     );
 }
 
+/// A small window cuts a plugin's page: the answer to a press at its end comes into view, the wheel
+/// scrolls the page, and a new page starts at its top.
+#[test]
+fn a_cut_plugin_panel_scrolls_and_shows_the_answer_to_a_press() {
+    use solidcraft_engine::plugin::ui::*;
+    let mut panel = plugin_table_snapshot();
+    panel.data = PanelData::default();
+    let set = |panel: &mut solidcraft_engine::plugin::PanelSnapshot, path: &str, text: &str| {
+        panel.data.set_data(&[Datum { path: path.into(), value: UiValue::Text(text.into()) }]).unwrap();
+        panel.data.merge_frame();
+    };
+    set(&mut panel, "/title", "Round one edge");
+    set(&mut panel, "/hint", "");
+    let mut children = vec![serde_json::json!({"control": "heading", "id": "title", "text": {"bind": "/title"}})];
+    children.extend(
+        (0..8).map(|n| serde_json::json!({"control": "paragraph", "id": format!("line{n}"), "text": "Click Fillet, then the upright edge."})),
+    );
+    children.push(serde_json::json!({"control": "button", "id": "ask", "label": "Hint", "on_press": "show"}));
+    children.push(serde_json::json!({"control": "paragraph", "id": "hint", "text": {"bind": "/hint"}}));
+    let root = serde_json::json!({"control": "column", "id": "lesson", "children": children});
+    panel.panel.layout = Layout { root: 0, nodes: vec![Node { widget: Widget::Controls(ControlsSpec { root }) }] };
+    let ctx = crate::fonts::test_context();
+    let mut actions = Vec::new();
+    let mut time = 0.0;
+    let mut frames = |panel: &solidcraft_engine::plugin::PanelSnapshot, height: f32, count: usize, mut events: Vec<egui::Event>| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(260.0, height));
+        for _ in 0..count {
+            time += 1.0 / 60.0;
+            crate::scenario::clear_handles();
+            let input = egui::RawInput { screen_rect: Some(screen), events: std::mem::take(&mut events), time: Some(time), ..Default::default() };
+            crate::test_support::frame(&ctx, input, |ui| super::plugin::body(ui, panel, None, &mut actions, "in"));
+        }
+    };
+    let rect = |id: &str| crate::scenario::rect_of(&format!("plugin-panel:machining:tools:{id}")).unwrap();
+    frames(&panel, 2_000.0, 3, Vec::new());
+    // Just high enough for the button, not for a hint under it.
+    let height = rect("ask").bottom() + 4.0;
+    frames(&panel, height, 3, Vec::new());
+    let top = rect("title").top();
+    assert!(top >= 0.0 && rect("ask").bottom() <= height);
+    frames(&panel, height, 1, crate::test_support::pointer(rect("ask").center(), true));
+    frames(&panel, height, 1, crate::test_support::pointer(rect("ask").center(), false));
+    set(&mut panel, "/hint", "Click the small house to see the part from the side. The upright edge at the far left is then a line you can click.");
+    frames(&panel, height, 60, Vec::new());
+    let hint = rect("hint");
+    assert!(hint.height() > 20.0 && hint.bottom() <= height + 0.5, "the whole hint is in view: {hint:?} of {height}");
+    let wheel = |by: f32| {
+        vec![
+            egui::Event::PointerMoved(egui::pos2(100.0, height / 2.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, by),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            },
+        ]
+    };
+    frames(&panel, height, 60, wheel(5_000.0));
+    assert!((rect("title").top() - top).abs() < 0.5, "the wheel goes back to the top");
+    // A text that changes without a press leaves the page where the reader put it.
+    set(&mut panel, "/hint", "Click the small house to see the part from the side. The upright edge is then a line you can click, at the far left.");
+    frames(&panel, height, 60, Vec::new());
+    assert!((rect("title").top() - top).abs() < 0.5, "nothing moves by itself");
+    frames(&panel, height, 60, wheel(-5_000.0));
+    assert!(rect("title").top() < top - 10.0, "the wheel goes down again");
+    set(&mut panel, "/title", "Save it");
+    frames(&panel, height, 60, Vec::new());
+    assert!((rect("title").top() - top).abs() < 1.0, "a new page starts at its top");
+}
+
+#[test]
+fn plugin_file_control_browses_through_the_host_and_grants_only_a_chosen_file() {
+    use solidcraft_engine::plugin::ui::*;
+    let mut panel = plugin_table_snapshot();
+    let root = serde_json::json!({"control": "column", "id": "setup", "children": [
+        {"control": "file", "id": "mesh", "label": "Mesh", "extensions": "STL,obj", "grant": "read", "on_change": "choose"},
+        {"control": "file", "id": "notes", "label": "Notes", "on_change": "choose"},
+        {"control": "checkbox", "id": "coolant", "label": "Coolant", "on_change": "choose"}
+    ]});
+    panel.panel.layout = Layout { root: 0, nodes: vec![Node { widget: Widget::Controls(ControlsSpec { root }) }] };
+    let ctx = crate::fonts::test_context();
+    let mut actions = Vec::new();
+    {
+        let mut frame = |events: Vec<egui::Event>| {
+            crate::test_support::frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| super::plugin::draw(ui, &panel, 0, &mut actions, "in", 0),
+            )
+        };
+        frame(Vec::new());
+        let field = crate::scenario::rect_of("plugin-panel:machining:tools:mesh").expect("the file field is drawn");
+        let browse = crate::scenario::rect_of("plugin-panel:machining:tools:mesh:browse").expect("Browse is offered on the desktop");
+        assert!(browse.left() >= field.right() - 1.0, "Browse sits right of the field");
+        let note = crate::scenario::rect_of("plugin-panel:machining:tools:mesh:read-once").expect("the read-once note is shown");
+        assert!(note.top() >= field.bottom() - 1.0 && note.top() < field.bottom() + 40.0, "the note sits just under its field");
+        assert!(crate::scenario::rect_of("plugin-panel:machining:tools:notes:read-once").is_none(), "no note without the grant");
+        frame(crate::test_support::pointer(browse.center(), true));
+        frame(crate::test_support::pointer(browse.center(), false));
+    }
+    // Browse is a change without a value: the host chooses the file, as it picks a selection.
+    assert_eq!(
+        actions,
+        vec![("choose".into(), UiEvent { panel: "tools".into(), event: EventKind::Change, path: "mesh".into(), row: None, value: None })]
+    );
+    let mesh = super::plugin::file_control(&panel.panel, "mesh").unwrap();
+    assert_eq!(mesh, super::plugin::FileControl { label: "Mesh".into(), extensions: vec!["stl".into(), "obj".into()], read: true });
+    assert!(!super::plugin::file_control(&panel.panel, "notes").unwrap().read);
+    assert!(super::plugin::file_control(&panel.panel, "coolant").is_none(), "a checkbox is not a file control");
+    assert!(super::plugin::file_control(&panel.panel, "missing").is_none());
+
+    // Consent names the one chosen file, as its real path, for this plugin, approval and entry.
+    let root = solidcraft_io::vfs::temp_dir().join(format!("sc-panel-file-consent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("part.stl"), b"solid").unwrap();
+    let part = std::fs::canonicalize(root.join("part.stl")).unwrap();
+    let chose = |value: Option<UiValue>| UiEvent { panel: "tools".into(), event: EventKind::Change, path: "mesh".into(), row: None, value };
+    let text = |path: &std::path::Path| Some(UiValue::Text(path.to_string_lossy().into()));
+    let consent = super::plugin::file_consent("machining", "approved", "choose", &chose(text(&part))).unwrap().unwrap();
+    assert_eq!((consent.plugin.as_str(), consent.approval.as_str(), consent.entry.as_str()), ("machining", "approved", "choose"));
+    assert!(consent.folders.is_empty());
+    assert_eq!(consent.files, vec![solidcraft_engine::plugin::FileGrant { name: "mesh".into(), folder: part, read: true, write: false }]);
+    // An empty path chooses nothing; a folder, a missing file or a relative path is refused before
+    // the run, with the reason on the status line.
+    assert_eq!(super::plugin::file_consent("machining", "approved", "choose", &chose(Some(UiValue::Text(String::new())))).unwrap(), None);
+    assert_eq!(super::plugin::file_consent("machining", "approved", "choose", &chose(None)).unwrap(), None);
+    let refused = super::plugin::file_consent("machining", "approved", "choose", &chose(text(&root))).unwrap_err();
+    assert!(refused.contains("not a file"), "{refused}");
+    for path in [root.join("missing.stl"), std::path::PathBuf::from("relative.stl")] {
+        assert!(super::plugin::file_consent("machining", "approved", "choose", &chose(text(&path))).is_err(), "{}", path.display());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// #23395: an item list with nothing selected leaves a button's event without a row; an empty
 /// row id would have the whole press refused.
 #[test]
@@ -17901,4 +18047,24 @@ fn design_tab_switch_after_tick_keeps_popped_out_assistant_window_without_suspen
         "switching design tabs must not suspend or recreate the popped-out Assistant window"
     );
     assert_eq!(h.app.panel_runtime().unwrap().layout().availability(&id("assistant")), Availability::Available);
+}
+
+#[test]
+fn plugin_point_at_closes_with_panel_and_clears_on_host_action() {
+    let mut h = plugin_panel_harness();
+    let panel = plugin_table_snapshot();
+    let instance = super::plugin::instance_for(&panel.plugin, &panel.panel).unwrap();
+    install_plugin_panel(&mut h.app, panel);
+    h.frames(2);
+    h.app.session.plugin_state.panels.get_mut("machining").unwrap().point_at = Some(("tools".into(), "browser".into()));
+    let ctx = h.ctx.clone();
+    crate::test_support::frame(&ctx, Default::default(), |ui| {
+        let rect = ui.available_rect_before_wrap();
+        crate::plugin_point_at::region(&mut h.app, ui, "browser", rect, true);
+    });
+    assert!(h.app.session.plugin_point_at_targets().is_empty());
+    h.app.session.plugin_state.panels.get_mut("machining").unwrap().point_at = Some(("tools".into(), "browser".into()));
+    h.app.dispatch_panel_layout(transaction(vec![Mutation::Close { instance }])).unwrap();
+    h.frames(2);
+    assert!(h.app.session.plugin_point_at_targets().is_empty());
 }

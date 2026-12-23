@@ -355,3 +355,16 @@ fn icon_toggle_paints_and_reports_its_on_state() {
         assert!(clicked.get(), "on {on}: a click reaches the caller");
     }
 }
+
+/// A theme can have a dark button and only dark inks (SolidCat's light themes): its label is white.
+#[test]
+fn a_label_reads_on_any_fill() {
+    let dark = egui::Color32::from_rgb(0x1e, 0x11, 0x07);
+    let orange = egui::Color32::from_rgb(0xa4, 0x47, 0x0a);
+    assert_eq!(super::readable_ink(dark, orange), egui::Color32::WHITE);
+    assert_eq!(super::readable_ink(dark, egui::Color32::from_rgb(0xe8, 0x79, 0x2b)), dark, "a readable ink stays");
+    for grey in 0..=255 {
+        let fill = egui::Color32::from_gray(grey);
+        assert!(solidcraft_theme::contrast_ratio(super::readable_ink(fill, fill), fill) >= 4.5, "on {fill:?}");
+    }
+}

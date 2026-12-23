@@ -64,9 +64,10 @@ macro_rules! sketch_preferences {
             /// size at every zoom, as before.
             hide_constraint_glyphs_zoomed_out: bool = true, PAGE_SKETCH;
             /// In the Line tool, a press, a drag and the release draw one line from the press to the
-            /// release and end there (#7247); clicks still draw a chain. Off (the default): a drag is a
-            /// click that moved on the way, placing a point where it is let go (#2448).
-            line_drag_draws_one: bool = false, PAGE_SKETCH;
+            /// release and end there (#7247); clicks still draw a chain. Off (the default,
+            /// but on in SolidCat): a drag is a click that moved on the way, placing a point where it is
+            /// let go (#2448).
+            line_drag_draws_one: bool = crate::edition::SOLIDCAT, PAGE_SKETCH;
             /// In the Line tool, leaving the chain's last point and resting back on it switches to a
             /// tangent arc, and the same again back to lines (#9489). Off (the default): resting there
             /// does nothing, and tangent arcs are the Arc tool's.

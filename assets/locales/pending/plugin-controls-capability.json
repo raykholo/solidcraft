@@ -1,0 +1,26 @@
+{
+  "en": {
+    "plugin_install.controls_capability": "Shows its own buttons and fields in a panel"
+  },
+  "ar": {
+    "plugin_install.controls_capability": "لوحات عناصر التحكم الأصلية"
+  },
+  "de": {
+    "plugin_install.controls_capability": "Zeigt eigene Schaltflächen und Felder in einem Bereich"
+  },
+  "he": {
+    "plugin_install.controls_capability": "לוחות עם פקדים מקוריים"
+  },
+  "ja": {
+    "plugin_install.controls_capability": "ネイティブコントロールのパネル"
+  },
+  "ko": {
+    "plugin_install.controls_capability": "기본 컨트롤 패널"
+  },
+  "vi": {
+    "plugin_install.controls_capability": "Bảng điều khiển gốc"
+  },
+  "zh": {
+    "plugin_install.controls_capability": "原生控件面板"
+  }
+}

@@ -28,6 +28,7 @@ pub(crate) fn note(session: &mut Session, request: &Value, reply: &Value) {
     let entry = params.get("entry").and_then(Value::as_str).unwrap_or_default();
     if reply.get("ok") == Some(&Value::Bool(true)) {
         session.plugin_state.run_failures.clear(plugin);
+        session.plugin_state.listener_stale.remove(plugin);
         return;
     }
     if reply.get("kind").and_then(Value::as_str) == Some("stale_revision") {
@@ -89,6 +90,17 @@ mod tests {
         assert_eq!(s.plugin_state.run_failures.get("gears"), Some(&failure));
         note(&mut s, &request(json!({})), &json!({"ok": true, "result": {}}));
         assert!(s.plugin_state.run_failures.is_empty());
+    }
+
+    #[test]
+    fn a_successful_run_ends_the_out_of_date_line() {
+        let mut s = Session::default();
+        s.plugin_state.listener_stale.insert("gears".into());
+        note(&mut s, &request(json!({"preview": true})), &json!({"ok": true, "result": {}}));
+        note(&mut s, &request(json!({})), &json!({"ok": false, "error": "x"}));
+        assert!(s.plugin_state.listener_stale.contains("gears"));
+        note(&mut s, &request(json!({})), &json!({"ok": true, "result": {}}));
+        assert!(s.plugin_state.listener_stale.is_empty());
     }
 
     #[test]

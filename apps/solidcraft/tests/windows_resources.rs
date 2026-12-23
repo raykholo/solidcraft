@@ -84,7 +84,7 @@ fn text(value: &[u8]) -> String {
 
 #[test]
 fn the_exe_carries_every_icon_image_and_a_group_that_lists_them() {
-    let res = windows_res::resource_file(ICO, "0.69.0").unwrap();
+    let res = windows_res::resource_file(ICO, "0.69.0", &windows_res::SOLIDCRAFT).unwrap();
     let entries = entries(&res);
     let images = u16_at(ICO, 4) as usize;
     assert!(images >= 7, "the .ico has its 16 to 256 pixel images");
@@ -110,7 +110,7 @@ fn the_exe_carries_every_icon_image_and_a_group_that_lists_them() {
 
 #[test]
 fn the_version_resource_reads_as_explorer_and_launchers_expect() {
-    let res = windows_res::resource_file(ICO, "0.26.0-rc.1").unwrap();
+    let res = windows_res::resource_file(ICO, "0.26.0-rc.1", &windows_res::SOLIDCRAFT).unwrap();
     let entries = entries(&res);
     let version = entries.last().unwrap();
     assert_eq!((version.kind, version.name, version.flags, version.language), (16, 1, 0x0030, 0x0409));
@@ -147,9 +147,23 @@ fn the_version_resource_reads_as_explorer_and_launchers_expect() {
 }
 
 #[test]
+fn the_cat_build_names_itself_and_its_icon_is_read() {
+    const CAT_ICO: &[u8] = include_bytes!("../../../assets/icons/app/solidcat/solidcat.ico");
+    let res = windows_res::resource_file(CAT_ICO, "0.70.0", &windows_res::SOLIDCAT).unwrap();
+    let entries = entries(&res);
+    assert_eq!(entries.len(), 1 + u16_at(CAT_ICO, 4) as usize + 2);
+    let root = node(entries.last().unwrap().data);
+    let strings = &root.children[0].children[0].children;
+    let value = |key: &str| strings.iter().find(|s| s.key == key).map(|s| text(&s.value));
+    assert_eq!(value("ProductName").as_deref(), Some("SolidCat"));
+    assert_eq!(value("FileDescription").as_deref(), Some("SolidCat, SolidCraft with a cat"));
+    assert_eq!(value("ProductVersion").as_deref(), Some("0.70.0"));
+}
+
+#[test]
 fn the_binary_version_takes_major_minor_patch() {
     let fixed = |version: &str| {
-        let root = node(&windows_res::version_info(version));
+        let root = node(&windows_res::version_info(version, &windows_res::SOLIDCRAFT));
         root.value.chunks(4).skip(2).take(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<_>>()
     };
     assert_eq!(fixed("1.2.3"), [1 << 16 | 2, 3 << 16, 1 << 16 | 2, 3 << 16]);
@@ -160,9 +174,9 @@ fn the_binary_version_takes_major_minor_patch() {
 
 #[test]
 fn a_file_that_is_not_an_icon_is_refused() {
-    assert!(windows_res::resource_file(b"not an icon", "0.69.0").is_err());
+    assert!(windows_res::resource_file(b"not an icon", "0.69.0", &windows_res::SOLIDCRAFT).is_err());
     // A directory entry that points past the end of the file.
     let mut cut = ICO[..6 + 16].to_vec();
     cut[4] = 1;
-    assert!(windows_res::resource_file(&cut, "0.69.0").is_err());
+    assert!(windows_res::resource_file(&cut, "0.69.0", &windows_res::SOLIDCRAFT).is_err());
 }

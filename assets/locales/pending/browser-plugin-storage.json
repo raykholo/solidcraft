@@ -1,0 +1,34 @@
+{
+  "en": {
+    "plugin_storage.restore_failed": "Could not restore browser plugins: {error}",
+    "plugin_storage.write_failed": "Could not save browser plugin data: {error}"
+  },
+  "ar": {
+    "plugin_storage.restore_failed": "تعذرت استعادة إضافات المتصفح: {error}",
+    "plugin_storage.write_failed": "تعذر حفظ بيانات إضافات المتصفح: {error}"
+  },
+  "he": {
+    "plugin_storage.restore_failed": "לא ניתן לשחזר את התוספים בדפדפן: {error}",
+    "plugin_storage.write_failed": "לא ניתן לשמור את נתוני התוספים בדפדפן: {error}"
+  },
+  "ja": {
+    "plugin_storage.restore_failed": "ブラウザーのプラグインを復元できませんでした: {error}",
+    "plugin_storage.write_failed": "ブラウザーのプラグインデータを保存できませんでした: {error}"
+  },
+  "vi": {
+    "plugin_storage.restore_failed": "Không thể khôi phục plugin của trình duyệt: {error}",
+    "plugin_storage.write_failed": "Không thể lưu dữ liệu plugin của trình duyệt: {error}"
+  },
+  "zh": {
+    "plugin_storage.restore_failed": "无法恢复浏览器插件：{error}",
+    "plugin_storage.write_failed": "无法保存浏览器插件数据：{error}"
+  },
+  "de": {
+    "plugin_storage.restore_failed": "Browser-Plugins konnten nicht wiederhergestellt werden: {error}",
+    "plugin_storage.write_failed": "Browser-Plugin-Daten konnten nicht gespeichert werden: {error}"
+  },
+  "ko": {
+    "plugin_storage.restore_failed": "브라우저 플러그인을 복원할 수 없습니다: {error}",
+    "plugin_storage.write_failed": "브라우저 플러그인 데이터를 저장할 수 없습니다: {error}"
+  }
+}

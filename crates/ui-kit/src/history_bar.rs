@@ -26,6 +26,9 @@ pub struct Handles<'a> {
 pub struct Bar<'a> {
     /// The marker's hover text.
     pub marker_tip: &'a str,
+    /// Whether the marker ends in its circle. Without it the line ends where the circle's top
+    /// would be, for a host that draws its own end mark there; it grabs the same place either way.
+    pub marker_foot: bool,
     pub accent: TabAccent,
     /// A dragged chip's colour and its drop bar's.
     pub drag_accent: TabAccent,
@@ -108,8 +111,12 @@ pub trait Contents {
 /// The strip drawn: what was chosen, and the step under the pointer.
 #[derive(Debug, Default)]
 pub struct StripOut {
+    /// Painted marker bounds, for non-interactive host decoration.
+    pub marker_rect: Option<Rect>,
     pub actions: Vec<Action>,
     pub hovered: Option<u64>,
+    /// The host may mark its own rollback control for a guided panel.
+    pub marker: Option<egui::Response>,
 }
 
 /// An open chip of the app's own: its first slot is both before its tray and after the chip,
@@ -257,6 +264,7 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
             Rect::from_center_size(mr.center(), vec2(t.space_4, mr.height()))
         }
     });
+    let mut marker_response = None;
     if let (Some(mr), Some(grab)) = (marker_rect, grab) {
         solidcraft_ui_registry::publish_rect(bar.handles.marker, mr);
         let resp = ui.interact(grab, ui.scope_id().with("tl_marker"), Sense::drag());
@@ -266,7 +274,13 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
-        crate::history_marker(&p, mr, false, bar.accent);
+        if bar.marker_foot {
+            crate::history_marker(&p, mr, false, bar.accent);
+        } else {
+            let end = pos2(mr.center().x, mr.bottom());
+            p.line_segment([mr.center_top(), end], egui::Stroke::new(t.space_2, bar.accent.color));
+        }
+        marker_response = Some(resp.clone());
         resp.backing_on_hover_text(bar.marker_tip);
     }
     let content_end = contents.trailing(ui, &p, end, rect).max(end);
@@ -338,7 +352,7 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
         }
     });
     actions.extend(edit.map(Action::Edit));
-    StripOut { actions, hovered }
+    StripOut { actions, hovered, marker_rect, marker: marker_response }
 }
 
 /// The marker's rect at `x` in the bar `rect`.

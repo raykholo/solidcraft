@@ -2,6 +2,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod cat_coat;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -220,24 +222,43 @@ fn exhausted(limit: &str, allowed: u64) -> String {
 /// a plugin names in its manifest's `capabilities` list. While a major version is 0, a minor
 /// version may break the one before it, so 0.x matches only the same minor.
 pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
+    ("command-namespaces", (0, 1)),
     ("commands", (0, 2)),
+    ("deferred-folders", (0, 1)),
     ("design", (0, 1)),
     ("dialog", (0, 1)),
     ("evaluate", (0, 2)),
+    ("file-dialogs", (0, 1)),
+    ("folder-errors", (0, 1)),
     ("folders", (0, 1)),
     ("formats", (0, 2)),
     ("forms", (0, 1)),
     ("host", (0, 1)),
+    ("panel-on-show", (0, 1)),
+    ("point-at", (0, 1)),
     ("screen", (0, 1)),
-    ("shaders", (0, 2)),
+    ("shaders", (0, 3)),
     ("storage", (0, 1)),
     ("themes", (0, 1)),
-    ("ui", (0, 1)),
+    ("timer", (0, 1)),
+    ("ui", (0, 4)),
+    ("ui-controls", (0, 1)),
+    ("undo-own", (0, 1)),
     ("user-storage", (0, 1)),
+    ("view", (0, 1)),
 ];
 /// Older versions of [`CAPABILITIES`] the host still serves: plugins built against
 /// `craft:plugin@0.1.0` ([`WIT_0_1`]) run unchanged.
-pub const OLDER_CAPABILITIES: &[(&str, (u32, u32))] = &[("commands", (0, 1)), ("evaluate", (0, 1)), ("formats", (0, 1)), ("shaders", (0, 1))];
+pub const OLDER_CAPABILITIES: &[(&str, (u32, u32))] = &[
+    ("ui", (0, 1)),
+    ("ui", (0, 2)),
+    ("ui", (0, 3)),
+    ("commands", (0, 1)),
+    ("evaluate", (0, 1)),
+    ("formats", (0, 1)),
+    ("shaders", (0, 1)),
+    ("shaders", (0, 2)),
+];
 /// The WIT versions a host runs, newest first: [`API`]'s and the frozen 0.1 one.
 pub const WIT_VERSIONS: &[&str] = &["0.2.0", "0.1.0"];
 /// `craft:plugin@0.1.0`, unchanged, for plugins built before 0.2.
@@ -407,6 +428,11 @@ impl FileGrant {
 /// An importer with user storage leaves its transaction pending after conversion; the app
 /// commits only when it accepts the validated design, or discards it on failure.
 pub trait PluginHost {
+    /// Path-free permissions of the authenticated caller. Existing hosts may refuse.
+    fn own_grants(&mut self) -> Result<Value> {
+        Err(HostError::PermissionDenied { permission: "grant query is unavailable".into() })
+    }
+
     /// Host-side notification of importer preparation and conversion. Not a guest capability.
     fn importer_stage(&mut self, _plugin: &str, _preparing: bool) {}
 
@@ -414,6 +440,11 @@ pub trait PluginHost {
     /// returned valid JSON and before the transaction commits. Not a guest capability; hosts
     /// that do not report it need not implement it.
     fn run_usage(&mut self, _usage: RunUsage) {}
+
+    /// Schedule an entry while this plugin's panel is open. The host owns its lifetime.
+    fn schedule_timer(&mut self, _ms: u64, _entry: &str, _repeating: bool) -> Result<()> {
+        Err(HostError::PermissionDenied { permission: "timers require an open plugin panel".into() })
+    }
 
     /// Request a populated form. Programs refuse; interactive hosts defer opening until success.
     fn open_form(&mut self, entry: &str, _params: &Value) -> Result<()> {
@@ -462,6 +493,16 @@ pub trait PluginHost {
         Ok(false)
     }
     fn granted_input_folders(&self) -> Vec<FileGrant> {
+        Vec::new()
+    }
+    /// Files chosen by an entry dialog for this invocation only. No grants by default.
+    fn granted_run_files(&self) -> Vec<FileGrant> {
+        Vec::new()
+    }
+    /// One file each, chosen in a panel `file` control with `grant: read` for the entry its change
+    /// runs, already authorised by the app for this call. Names are control ids; each `folder` is
+    /// the file's path. No grants by default.
+    fn granted_input_files(&self) -> Vec<FileGrant> {
         Vec::new()
     }
     /// Apply the caller's scope to a file beneath an input folder. Separate from the legacy
@@ -540,9 +581,21 @@ pub trait PluginHost {
     fn ui_set_data(&mut self, _panel: &str, _updates: &[ui::Datum]) -> Result<()> {
         Err(HostError::Unsupported { reason: "plugin panels are unavailable".into() })
     }
+    /// Replace the tree of a controls panel in the current transaction.
+    fn ui_set_controls(&mut self, _panel: &str, _controls: &ui::ControlsSpec, _runtime: &RuntimeManifest) -> Result<()> {
+        Err(HostError::Unsupported { reason: "plugin panels are unavailable".into() })
+    }
+    /// Return a retained tree for event routing after a successful earlier invocation.
+    fn ui_controls(&self, _panel: &str) -> Option<ui::ControlsSpec> {
+        None
+    }
     /// Clear a declared panel's data, under the same transaction as the entry.
     fn ui_clear_data(&mut self, _panel: &str) -> Result<()> {
         Err(HostError::Unsupported { reason: "plugin panels are unavailable".into() })
+    }
+    /// Ask the host to mark a control, or clear this plugin's marker.
+    fn ui_point_at(&mut self, _panel: &str, _target: Option<&str>) -> Result<()> {
+        Err(HostError::Unsupported { reason: "plugin guidance is unavailable".into() })
     }
     /// Change visibility only for a panel the calling plugin declared.
     fn ui_show_panel(&mut self, _panel: &str, _visible: bool) -> Result<()> {
@@ -704,6 +757,9 @@ impl Permissions {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FilePermission {
+    /// Ask for this folder only when an interactive entry first needs it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
     pub name: String,
     #[serde(default)]
     pub read: bool,
@@ -976,6 +1032,15 @@ pub struct Manifest {
     /// View backgrounds and tints (`shaders@0.2`); a plugin may ship shaders and no runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shaders: Vec<shader::Shader>,
+    /// Up to sixteen named numbers the plugin's overlay shaders read as `sc_value(i)`, in this
+    /// order (`shaders@0.3`). Set by `"kind": "value"` entries and the `shaders.set-value` command;
+    /// view state, never saved in a design, and never given to plugin code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<shader::values::ShaderValue>,
+    /// Commands that set one of the values and need no runtime (`"kind": "value"`); the plugin's
+    /// runtime entries, if it has a runtime, are declared in `runtime.entries` as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<shader::values::ValueEntry>,
     /// Colour themes for the theme picker (`themes@0.1`); a plugin may ship themes and no runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<theme::ThemeDecl>,
@@ -1010,6 +1075,16 @@ pub fn valid_github_repo(text: &str) -> bool {
 }
 
 impl Manifest {
+    /// The place of the declared value `id` in `values` (what `sc_value` takes).
+    pub fn value_index(&self, id: &str) -> Option<usize> {
+        self.values.iter().position(|value| value.id == id)
+    }
+
+    /// The value entry named `name`, if the plugin declares one.
+    pub fn value_entry(&self, name: &str) -> Option<&shader::values::ValueEntry> {
+        self.entries.iter().find(|entry| entry.name == name)
+    }
+
     /// Required capabilities followed by the optional capabilities this host supports, retaining
     /// their declared strings and order. This describes API availability, not user permissions.
     pub fn granted_capabilities(&self) -> Vec<String> {
@@ -1042,8 +1117,11 @@ pub struct RuntimeManifest {
     /// Opt-in notifications, under capability `design@0.1`. Missing for existing packages.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub listeners: Vec<Listener>,
-    /// Exact app command ids, intersected with the app catalog by the runtime.
+    /// Exact app command IDs or namespace patterns expanded by the app at install.
     pub commands: BTreeSet<String>,
+    /// Host-resolved pattern coverage for install review; never a package field.
+    #[serde(skip)]
+    pub command_patterns: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     pub limits: Limits,
     #[serde(default)]
@@ -1116,6 +1194,19 @@ impl RuntimeManifest {
         self.entries.iter().find(|e| e.claims(path))
     }
     pub fn validate(&self) -> Result<()> {
+        self.validate_commands(false)
+    }
+
+    /// Validate a host-resolved command set against the registered command catalogue.
+    pub fn validate_expanded_commands(&self, registered: &BTreeSet<String>) -> Result<()> {
+        self.validate_commands(true)?;
+        if self.commands.iter().any(|id| !valid_command_name(id) || !registered.contains(id)) {
+            return Err(invalid("runtime.commands", "requires registered exact command names"));
+        }
+        Ok(())
+    }
+
+    fn validate_commands(&self, expanded: bool) -> Result<()> {
         if !valid_id(self.module.strip_suffix(".wasm").unwrap_or("")) {
             return Err(invalid("runtime.module", "must be one lowercase .wasm file name"));
         }
@@ -1190,6 +1281,13 @@ impl RuntimeManifest {
             layout::validate(&entry.input_schema, &field)?;
             validate_list_inputs(&entry.input_schema, &field)?;
             directory_read_fields(&entry.input_schema)?;
+            let run_files = file_dialog_fields(&entry.input_schema)?;
+            if !run_files.is_empty() && entry.kind != EntryKind::Command {
+                return Err(invalid(format!("{field}.input_schema"), "file dialog fields belong to command entries"));
+            }
+            if run_files.values().any(|write| *write) && entry.effect == Effect::Read {
+                return Err(invalid(format!("{field}.input_schema"), "a read entry cannot ask for a save file"));
+            }
             conditions::validate_conditions(&entry.input_schema)?;
             if entry.slots.len() > 16
                 || entry.slots.iter().any(|slot| match slot {
@@ -1216,19 +1314,22 @@ impl RuntimeManifest {
             let entry = self.entries.iter().find(|entry| entry.name == listener.entry);
             let mut events = BTreeSet::new();
             let valid_events = !listener.on.is_empty()
-                && listener.on.iter().all(|event| matches!(event.as_str(), "design.changed" | "design.links_changed") && events.insert(event));
+                && listener
+                    .on
+                    .iter()
+                    .all(|event| matches!(event.as_str(), "design.changed" | "design.links_changed" | "view.changed") && events.insert(event));
             if !listeners.insert(&listener.entry)
                 || !valid_events
                 || entry.is_none_or(|entry| entry.kind != EntryKind::Command || entry.effect != Effect::Read)
             {
                 return Err(invalid(
                     "runtime.listeners",
-                    "distinct read command entries listening to a nonempty, unique selection of design.changed and design.links_changed are required",
+                    "distinct read command entries listening to a nonempty, unique selection of design.changed, design.links_changed, and view.changed are required",
                 ));
             }
         }
-        if self.commands.len() > 128 || self.commands.iter().any(|id| !valid_command_name(id)) {
-            return Err(invalid("runtime.commands", "requires at most 128 exact command names"));
+        if (!expanded && self.commands.len() > 128) || self.commands.iter().any(|id| !valid_command_request(id)) {
+            return Err(invalid("runtime.commands", "requires at most 128 exact command names or namespace patterns such as drawing.*"));
         }
         if let Some(ui) = &self.ui {
             if self.is_importer() {
@@ -1437,6 +1538,81 @@ impl LossReport {
     }
 }
 
+/// Top-level fields whose host dialog chooses one file for this invocation.
+/// The value is `{ "status": "selected", "path": "…" }` or `{ "status": "cancelled" }`.
+pub fn file_dialog_fields(schema: &Value) -> Result<BTreeMap<String, bool>> {
+    let mut pending = vec![schema];
+    let mut annotated = false;
+    while let Some(node) = pending.pop() {
+        if node.get("x-solidcraft-file-dialog").is_some() {
+            annotated = true;
+            break;
+        }
+        match node {
+            Value::Object(object) => pending.extend(object.values()),
+            Value::Array(array) => pending.extend(array),
+            _ => {}
+        }
+    }
+    if !annotated {
+        return Ok(BTreeMap::new());
+    }
+    fn visit(node: &Value, allowed: bool, depth: usize, steps: &mut usize) -> Result<()> {
+        *steps += 1;
+        if depth > 32 || *steps > 16384 {
+            return Err(invalid("input_schema", "file dialog annotations are nested too deeply or too numerous"));
+        }
+        if let Some(mode) = node.get("x-solidcraft-file-dialog")
+            && (!allowed || !matches!(mode.as_str(), Some("open" | "save")) || node.get("type").and_then(Value::as_str) != Some("object"))
+        {
+            return Err(invalid("input_schema", "x-solidcraft-file-dialog must be open or save on a top-level object property"));
+        }
+        if let Some(object) = node.as_object() {
+            if node.get("x-solidcraft-file-dialog").is_some()
+                && object.keys().any(|key| {
+                    !matches!(
+                        key.as_str(),
+                        "type" | "title" | "description" | "x-solidcraft-file-dialog" | "x-solidcraft-visible-when" | "x-solidcraft-enabled-when"
+                    )
+                })
+            {
+                return Err(invalid(
+                    "input_schema",
+                    "file dialog fields use the host's selected or cancelled answer without additional constraints or defaults",
+                ));
+            }
+            for (key, value) in object {
+                if depth == 0 && key == "properties" {
+                    if let Some(properties) = value.as_object() {
+                        for value in properties.values() {
+                            visit(value, true, depth + 1, steps)?;
+                        }
+                    }
+                } else {
+                    visit(value, false, depth + 1, steps)?;
+                }
+            }
+        } else if let Some(values) = node.as_array() {
+            for value in values {
+                visit(value, false, depth + 1, steps)?;
+            }
+        }
+        Ok(())
+    }
+    visit(schema, false, 0, &mut 0)?;
+    let fields: BTreeMap<_, _> = schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, property)| property.get("x-solidcraft-file-dialog").and_then(Value::as_str).map(|mode| (name.clone(), mode == "save")))
+        .collect();
+    if fields.len() > 32 || fields.keys().any(|key| !plain(key, 128)) {
+        return Err(invalid("input_schema", "at most 32 file dialogs with printable names of at most 128 characters"));
+    }
+    Ok(fields)
+}
+
 /// Top-level directory properties that request read access for the entry's current run.
 /// Other placements and access modes are refused rather than silently ignored.
 pub fn directory_read_fields(schema: &Value) -> Result<BTreeSet<String>> {
@@ -1562,6 +1738,12 @@ pub fn valid_id(id: &str) -> bool {
 fn valid_command_name(id: &str) -> bool {
     (1..=128).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
 }
+fn valid_command_request(id: &str) -> bool {
+    match id.strip_suffix(".*") {
+        Some(prefix) => id.len() <= 128 && prefix.split('.').all(|segment| !segment.is_empty() && valid_command_name(segment)),
+        None => valid_command_name(id),
+    }
+}
 fn plain(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
 }
@@ -1666,7 +1848,19 @@ pub fn parse_manifest_with_layouts(
         if let Some(capabilities) = value.get("capabilities")
             && let Ok(requested) = serde_json::from_value::<Vec<String>>(capabilities.clone())
         {
+            if requested.iter().any(|capability| capability.starts_with("timer@"))
+                && (value.get("role").and_then(Value::as_str) == Some("background")
+                    || value.get("runtime").and_then(|runtime| runtime.get("role")).and_then(Value::as_str) == Some("background"))
+            {
+                return Err(HostError::UnsupportedCapability {
+                    capability: "timer@0.1".into(),
+                    reason: "background timers are not supported".into(),
+                });
+            }
             check_capabilities(&requested, app)?;
+        }
+        if value.get("runtime").and_then(|runtime| runtime.get("commands")).and_then(Value::as_array).is_some_and(|commands| commands.len() > 128) {
+            return Err(invalid("runtime.commands", "requires at most 128 command names or namespace patterns as written"));
         }
     }
     // Shared field definitions are inlined first; a manifest without them keeps its exact
@@ -1715,6 +1909,14 @@ pub fn parse_manifest_with_layouts(
         return Err(invalid("updates.github", "must be a GitHub repository, owner/repo"));
     }
     if let Some(runtime) = &manifest.runtime {
+        if runtime.permissions.files.iter().any(|file| file.optional) && !manifest.capabilities.iter().any(|cap| cap == "deferred-folders@0.1") {
+            return Err(invalid("capabilities", "optional folders require deferred-folders@0.1"));
+        }
+        if runtime.entries.iter().any(|entry| file_dialog_fields(&entry.input_schema).is_ok_and(|fields| !fields.is_empty()))
+            && !manifest.capabilities.iter().any(|cap| cap.starts_with("file-dialogs@"))
+        {
+            return Err(invalid("capabilities", "file dialogs require file-dialogs@0.1"));
+        }
         if runtime.entries.iter().any(|entry| entry.dialog_hook) && !manifest.capabilities.iter().any(|c| c.starts_with("dialog@")) {
             return Err(invalid("capabilities", "a dialog hook needs the dialog capability: dialog@0.1"));
         }
@@ -1742,15 +1944,45 @@ pub fn parse_manifest_with_layouts(
             }
         }
         runtime.validate()?;
+        if let Some(ui) = &runtime.ui {
+            if ui.ui_version >= 4 && !granted.iter().any(|capability| capability.strip_prefix("ui@").and_then(capability_version) == Some((0, 4))) {
+                return Err(invalid("capabilities", "UI version 4 requires capability ui@0.4"));
+            }
+            swatches::validate_panel_image_paths(ui).map_err(|why| invalid("runtime.ui.images", why))?;
+        }
     }
-    if manifest.runtime.as_ref().is_some_and(|runtime| !runtime.listeners.is_empty())
+    if manifest.runtime.as_ref().is_some_and(|runtime| runtime.commands.iter().any(|id| id.ends_with(".*")))
+        && !manifest.capabilities.iter().any(|capability| capability.split('@').next() == Some("command-namespaces"))
+    {
+        return Err(invalid("runtime.commands", "namespace patterns require capability command-namespaces@0.1"));
+    }
+    if manifest
+        .runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.listeners.iter().any(|listener| listener.on.iter().any(|on| on.starts_with("design."))))
         && !granted.iter().any(|capability| capability.starts_with("design@"))
     {
         return Err(invalid("runtime.listeners", "design listeners require capability design@0.1"));
     }
+    if manifest.runtime.as_ref().is_some_and(|runtime| runtime.listeners.iter().any(|listener| listener.on.iter().any(|on| on == "view.changed")))
+        && !granted.iter().any(|capability| capability == "view@0.1")
+    {
+        return Err(invalid("runtime.listeners", "view listeners require capability view@0.1"));
+    }
+    if manifest.runtime.as_ref().and_then(|runtime| runtime.ui.as_ref()).is_some_and(|ui| ui.panels.iter().any(|panel| panel.on_show.is_some()))
+        && !granted.iter().any(|capability| capability == "panel-on-show@0.1")
+    {
+        return Err(invalid("runtime.ui.panels.on_show", "on_show requires capability panel-on-show@0.1"));
+    }
     check_storage(&manifest)?;
     check_screens(&manifest)?;
     let has_ui = manifest.capabilities.iter().any(|cap| cap.starts_with("ui@"));
+    if granted.iter().any(|capability| capability.starts_with("timer@")) && !has_ui {
+        return Err(HostError::UnsupportedCapability {
+            capability: "timer@0.1".into(),
+            reason: "timers require an open plugin panel; background timers are not supported".into(),
+        });
+    }
     if has_ui && manifest.runtime.as_ref().is_none_or(RuntimeManifest::is_importer) {
         return Err(invalid("capabilities", "ui requires a command plugin runtime"));
     }
@@ -1760,6 +1992,9 @@ pub fn parse_manifest_with_layouts(
     if manifest.runtime.as_ref().and_then(|runtime| runtime.ui.as_ref()).is_some() && !has_ui {
         return Err(invalid("runtime.ui", "panel declarations require ui@0.1"));
     }
+    if manifest.capabilities.iter().any(|cap| matches!(parse_capability(cap, "capabilities"), Ok(("ui-controls", (0, 1))))) && !has_ui {
+        return Err(invalid("capabilities", "ui-controls@0.1 requires ui@0.1 and static panel declarations"));
+    }
     if !manifest.shaders.is_empty() {
         if !manifest.capabilities.iter().any(|capability| capability.starts_with("shaders@")) {
             return Err(invalid(
@@ -1768,16 +2003,26 @@ pub fn parse_manifest_with_layouts(
             ));
         }
         // Tints, settings and chosen pictures came with 0.2: a 0.1 plugin keeps exactly what 0.1 offered.
+        if manifest.shaders.iter().any(|s| s.kind == shader::ShaderKind::Overlay) && !manifest.capabilities.iter().any(|c| c == "shaders@0.3") {
+            return Err(invalid("capabilities", "overlays need \"shaders@0.3\"; update SolidCraft or the plugin"));
+        }
         let newer = manifest.shaders.iter().any(|s| {
             s.kind != shader::ShaderKind::Background || !s.settings.is_empty() || s.textures.iter().any(|t| t.choose.is_some()) || s.state.is_some()
         });
-        if newer && !manifest.capabilities.iter().any(|capability| capability == "shaders@0.2") {
+        if newer && !manifest.capabilities.iter().any(|capability| matches!(capability.as_str(), "shaders@0.2" | "shaders@0.3")) {
             return Err(invalid(
                 "capabilities",
                 "tints, shader settings, chosen pictures and state grids need \"shaders@0.2\"; update SolidCraft or the plugin",
             ));
         }
         shader::validate(&manifest.shaders)?;
+    }
+    if !manifest.values.is_empty() || !manifest.entries.is_empty() {
+        if !manifest.capabilities.iter().any(|capability| capability == "shaders@0.3") {
+            return Err(invalid("capabilities", "values and value entries need \"shaders@0.3\"; update SolidCraft or the plugin"));
+        }
+        let runtime_names = manifest.runtime.iter().flat_map(|runtime| runtime.entries.iter().map(|entry| entry.name.as_str()));
+        shader::values::validate(&manifest.values, &manifest.entries, runtime_names)?;
     }
     let themed = manifest.capabilities.iter().any(|capability| capability.starts_with("themes@"));
     if !manifest.themes.is_empty() {

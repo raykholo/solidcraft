@@ -594,3 +594,75 @@ fn forms_tool_actions_stay_visible_while_settings_scroll() {
         assert_eq!(h.app.session.forms_prototype.as_ref().unwrap().definition(), original);
     }
 }
+
+#[cfg(feature = "solidcat")]
+#[test]
+fn solidcat_ribbon_cat_group() {
+    let dir = std::env::var_os("SOLIDCRAFT_SCENARIO_SHOTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.lane/ribbon-shots"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let previous = solidcraft_theme::is_dark();
+    for dark in [false, true] {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.call("ui.resize", json!({"width":1600,"height":900}));
+        h.call("ui.set", json!({"dark":dark}));
+        let mut textures: HashMap<TextureId, ColorImage> = HashMap::new();
+        for _ in 0..8 {
+            raster::paint(&mut h, &mut textures, vec![]);
+        }
+        let output = raster::paint(&mut h, &mut textures, vec![]);
+        let mode = if dark { "dark" } else { "light" };
+        raster::raster(&mut h, &textures, output).save(dir.join(format!("ribbon-cat-{mode}.png"))).unwrap();
+        if !dark {
+            h.step(&json!({"click":{"handle":"ribbon:cat:energy"}})).unwrap();
+            for _ in 0..3 {
+                raster::paint(&mut h, &mut textures, vec![]);
+            }
+            let output = raster::paint(&mut h, &mut textures, vec![]);
+            raster::raster(&mut h, &textures, output).save(dir.join("ribbon-cat-energy-open.png")).unwrap();
+        }
+    }
+    solidcraft_theme::set_dark(previous);
+}
+
+/// Run with --features solidcat to capture both positions in both palettes.
+#[cfg(feature = "solidcat")]
+#[test]
+fn bookend_end_and_mid_render_in_both_themes() {
+    let dir = std::env::var_os("SOLIDCRAFT_SCENARIO_SHOTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/bookend-review"));
+    std::fs::create_dir_all(&dir).unwrap();
+    for dark in [false, true] {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.call("ui.resize", json!({"width":1100,"height":720}));
+        h.call("ui.set", json!({"dark":dark}));
+        h.app.run("view.history_layout", json!({"dock":"bottom"})).unwrap();
+        for i in 0..5 {
+            h.app.run("construct.plane.offset", json!({"base":"XY","offset":i+1,"name":format!("Plane{i}")})).unwrap();
+        }
+        h.frames(4);
+        for state in ["end", "mid"] {
+            if state == "mid" {
+                let marker = scenario::rect_of("history:marker").unwrap().center();
+                let step = scenario::handle_at("timeline:Plane2").unwrap();
+                h.step(&json!({"drag":[[marker.x,marker.y],[step.x-14.0,step.y]]})).unwrap();
+                h.settle();
+                assert_eq!(h.app.session.doc.marker, Some(2));
+            }
+            h.ctx = egui::Context::default();
+            solidcraft_ui_egui::fonts::setup_fonts(&h.ctx);
+            solidcraft_theme::apply(&h.ctx);
+            let mut textures: HashMap<TextureId, ColorImage> = HashMap::new();
+            for _ in 0..8 {
+                raster::paint(&mut h, &mut textures, vec![]);
+            }
+            let output = raster::paint(&mut h, &mut textures, vec![]);
+            assert!(scenario::rect_of("history:bookend_cat").is_some());
+            raster::raster(&mut h, &textures, output).save(dir.join(format!("bookend-{state}-{}.png", if dark { "dark" } else { "light" }))).unwrap();
+        }
+    }
+}

@@ -989,7 +989,18 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
                 .filter(|f| matches!(f.kind, FeatureKind::Sketch { .. }))
                 .map(|f| act("ui.editSketch", &f.name, "sketch").with(json!({"sketch": f.id})))
                 .collect();
-            if items.is_empty() { vec![act("ui.editSketch", tr!(app, "ui.edit_sketch_empty"), "sketch").on(false)] } else { items }
+            if items.is_empty() {
+                vec![
+                    act(
+                        "ui.editSketch",
+                        if crate::edition::SOLIDCAT { tr!(app, "cat.sketches_empty") } else { tr!(app, "ui.edit_sketch_empty") },
+                        "sketch",
+                    )
+                    .on(false),
+                ]
+            } else {
+                items
+            }
         }
         Target::RestoreView => crate::browser::STANDARD_VIEWS
             .iter()
@@ -4298,6 +4309,11 @@ fn show_menu(app: &mut SolveApp, ctx: &egui::Context) {
     } else {
         Menu::popup(ctx, id, app.menu.opener.map_or(MenuAnchor::Point(at), MenuAnchor::Rect), &list, just_opened)
     };
+    for (item, response) in &output.rows {
+        if let Some(command) = solidcraft_engine::find_command(&item.id) {
+            crate::plugin_point_at::context_response(app, ctx, command.id, response);
+        }
+    }
     if target == Target::Quick && output.depth == 0 && output.rect.is_some_and(|rect| crate::quick_menu::left(rect, pointer)) {
         close(app);
         return;

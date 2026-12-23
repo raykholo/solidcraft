@@ -1,0 +1,12 @@
+{
+  "en": {
+    "cat.prefs.paw_pointer": "Paw pointer",
+    "cat.prefs.paw_pointer_help": "Replace the arrow with a paw. Text and other specialised pointers stay unchanged.",
+    "cat.prefs.pointer": "Pointer"
+  },
+  "de": {
+    "cat.prefs.paw_pointer": "Pfotenzeiger",
+    "cat.prefs.paw_pointer_help": "Den Pfeil durch eine Pfote ersetzen. Textzeiger und andere spezielle Zeiger bleiben unverändert.",
+    "cat.prefs.pointer": "Zeiger"
+  }
+}

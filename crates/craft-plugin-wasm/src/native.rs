@@ -43,9 +43,30 @@ include!(concat!(env!("OUT_DIR"), "/folders.rs"));
 
 mod folder_access;
 
+mod timer_bindings {
+    wasmtime::component::bindgen!({
+        path: "../craft-plugin/wit", world: "timer-host",
+        with: { "craft:plugin/types": super::bindings::craft::plugin::types },
+    });
+}
+use timer_bindings::craft::plugin::timer;
+
 // A separate package lets both frozen 0.1 and current 0.2 components negotiate capabilities.
 mod host_bindings {
     wasmtime::component::bindgen!({ path: "../craft-plugin/wit-host", world: "host-query" });
+}
+mod guidance_bindings {
+    wasmtime::component::bindgen!({ path: "../craft-plugin/wit-host", world: "guided-panel" });
+}
+use guidance_bindings::craft::host::guidance::GuidanceError;
+impl<H: PluginHost> guidance_bindings::craft::host::guidance::Host for State<H> {
+    fn point_at(&mut self, panel: String, target: Option<String>) -> std::result::Result<(), GuidanceError> {
+        self.check().map_err(|error| GuidanceError::Refused(format!("{error:?}")))?;
+        if self.panels.as_ref().and_then(|panels| panels.panel(&panel)).is_none() {
+            return Err(GuidanceError::Refused("unknown panel or declarations are not loaded".into()));
+        }
+        self.host.ui_point_at(&panel, target.as_deref()).map_err(|error| GuidanceError::Refused(error.to_string()))
+    }
 }
 use host_bindings::craft::host::capabilities;
 
@@ -63,8 +84,19 @@ struct ExecutionLimits {
 }
 
 fn link_host_query<H: PluginHost + 'static>(linker: &mut Linker<State<H>>, granted: &[String]) -> wasmtime::Result<()> {
+    if granted.iter().any(|capability| capability == "point-at@0.1") {
+        guidance_bindings::GuidedPanel::add_to_linker::<_, wasmtime::component::HasSelf<_>>(linker, |s| s)?;
+    }
+    if granted.iter().any(|capability| capability.starts_with("timer@")) {
+        timer_bindings::TimerHost::add_to_linker::<_, wasmtime::component::HasSelf<_>>(linker, |s| s)?;
+    }
     if granted.iter().any(|capability| capability.starts_with("host@")) {
         host_bindings::HostQuery::add_to_linker::<_, wasmtime::component::HasSelf<_>>(linker, |s| s)?;
+        linker.instance("craft:host/grants@0.1.0")?.func_wrap("get", |mut context: wasmtime::StoreContextMut<'_, State<H>>, (): ()| {
+            context.data_mut().check().map_err(|_| wasmtime::Error::msg("plugin grants query refused"))?;
+            let value = context.data_mut().host.own_grants().map_err(|e| wasmtime::Error::msg(e.to_string()))?;
+            Ok((serde_json::to_string(&value)?,))
+        })?;
         linker.instance("craft:host/limits@0.1.0")?.func_wrap("get", |mut context: wasmtime::StoreContextMut<'_, State<H>>, (): ()| {
             context.data_mut().check().map_err(|_| wasmtime::Error::msg("plugin limits query refused"))?;
             let limits = &context.data().execution_limits;
@@ -81,6 +113,7 @@ fn link_host_query<H: PluginHost + 'static>(linker: &mut Linker<State<H>>, grant
 }
 include!(concat!(env!("OUT_DIR"), "/panels.rs"));
 include!(concat!(env!("OUT_DIR"), "/panels_v2.rs"));
+include!(concat!(env!("OUT_DIR"), "/panels_v3.rs"));
 include!(concat!(env!("OUT_DIR"), "/exporter.rs"));
 
 /// An exporter reads the design through commands and reports progress as it goes. An import the
@@ -274,6 +307,7 @@ impl GuestDeadline {
 }
 
 struct Folder {
+    file: Option<PathBuf>,
     dir: Dir,
     path: PathBuf,
     read: bool,
@@ -293,7 +327,8 @@ struct State<H> {
     user_storage: bool,
     design_tokens: bool,
     folders: BTreeMap<String, Folder>,
-    input_folders: BTreeMap<String, Folder>,
+    requested_file_permissions: Vec<craft_plugin::FilePermission>,
+    input_folders: BTreeMap<String, folder_access::InputFolder>,
     folder_files: BTreeSet<(String, PathBuf)>,
     staged: BTreeMap<(String, PathBuf), PendingWrite>,
     /// Folders `write-file` made inside a grant for a staged file, in the order they were made.
@@ -315,6 +350,7 @@ struct State<H> {
     /// The file an importer reads and the design it writes; `None` for a command.
     import: Option<ImportState>,
     panels: Option<craft_plugin::ui::Declarations>,
+    ui_runtime: Option<craft_plugin::RuntimeManifest>,
 }
 struct ImportState {
     /// The folder of the file being imported, opened by the app's authority.
@@ -365,10 +401,52 @@ impl<H: PluginHost> State<H> {
         self.calls = self.calls.saturating_add(1);
         Ok(())
     }
+    fn selected_file_path(&mut self, grant: &str, path: String) -> std::result::Result<String, PluginError> {
+        if let Some(file) = self.folders.get(grant).and_then(|folder| folder.file.as_ref()) {
+            if !path.is_empty() {
+                return Err(self.fail(HostError::PermissionDenied { permission: "a selected file uses only the empty path".into() }));
+            }
+            return Ok(file.to_string_lossy().into_owned());
+        }
+        Ok(path)
+    }
     fn file_path(&mut self, grant: &str, path: &str, write: bool) -> std::result::Result<(), PluginError> {
         self.check()?;
-        let valid = !path.is_empty() && Path::new(path).components().all(|c| matches!(c, PathComponent::Normal(_)));
+        let valid = !path.is_empty()
+            && Path::new(path).components().all(|c| matches!(c, PathComponent::Normal(_)))
+            && self.folders.get(grant).is_none_or(|folder| folder.file.as_ref().is_none_or(|file| file == Path::new(path)));
         let granted = self.folders.get(grant).is_some_and(|f| if write { f.write } else { f.read });
+        // Opt-in recovery uses the existing typed permission-denied answer, including for
+        // guests linked against 0.1. It grants no authority and leaves legacy poisoning intact.
+        let requested = self
+            .requested_file_permissions
+            .iter()
+            .any(|permission| permission.name == grant && if write { permission.write } else { permission.read });
+        let bounded = path.len() <= 4096 && Path::new(path).components().count() <= MAX_PATH_COMPONENTS && !path.chars().any(char::is_control);
+        if (!valid || !bounded) && self.requested_file_permissions.iter().any(|permission| permission.optional && permission.name == grant) {
+            return Err(self.fail(HostError::InvalidInput {
+                field: "path".into(),
+                reason: "a file path must be bounded and stay inside its approved folder".into(),
+            }));
+        }
+        if valid
+            && bounded
+            && !self.folders.contains_key(grant)
+            && self
+                .requested_file_permissions
+                .iter()
+                .any(|permission| permission.optional && permission.name == grant && if write { permission.write } else { permission.read })
+        {
+            return Err(self.fail(HostError::PermissionDenied { permission: format!("files.{}:{grant}", if write { "write" } else { "read" }) }));
+        }
+        if valid
+            && bounded
+            && requested
+            && !self.folders.contains_key(grant)
+            && self.granted_capabilities.iter().any(|cap| cap.starts_with("folder-errors@"))
+        {
+            return Err(PluginError::PermissionDenied(format!("files.{}:{grant}", if write { "write" } else { "read" })));
+        }
         if !valid || !granted {
             return Err(self.fail(HostError::PermissionDenied { permission: format!("files.{}:{grant}", if write { "write" } else { "read" }) }));
         }
@@ -588,6 +666,32 @@ impl<H: PluginHost> control::Host for State<H> {
         cancelled
     }
 }
+impl<H: PluginHost> timer::Host for State<H> {
+    fn after(&mut self, ms: u64, entry: String) -> std::result::Result<(), PluginError> {
+        self.schedule_timer(ms, entry, false)
+    }
+    fn every(&mut self, ms: u64, entry: String) -> std::result::Result<(), PluginError> {
+        self.schedule_timer(ms, entry, true)
+    }
+}
+impl<H: PluginHost> State<H> {
+    fn schedule_timer(&mut self, ms: u64, entry: String, repeating: bool) -> std::result::Result<(), PluginError> {
+        self.check()?;
+        if !self.granted_capabilities.iter().any(|capability| {
+            capability.split_once('@').is_some_and(|(name, version)| name == "timer" && craft_plugin::capability_version(version) == Some((0, 1)))
+        }) || self.panels.is_none()
+        {
+            return Err(self.fail(HostError::PermissionDenied { permission: "timer@0.1 is not declared".into() }));
+        }
+        if ms < 250 || !craft_plugin::valid_id(&entry) {
+            return Err(
+                self.fail(HostError::InvalidInput { field: "timer".into(), reason: "timers need at least 250 ms and a valid read entry".into() })
+            );
+        }
+        self.host.schedule_timer(ms, &entry, repeating).map_err(|error| self.fail(error))
+    }
+}
+
 impl<H: PluginHost> forms::Host for State<H> {
     fn open(&mut self, entry: String, params: String) -> std::result::Result<(), PluginError> {
         self.check()?;
@@ -651,6 +755,7 @@ impl<H: PluginHost> State<H> {
 }
 impl<H: PluginHost> files::Host for State<H> {
     fn read_file(&mut self, grant: String, path: String) -> std::result::Result<Vec<u8>, PluginError> {
+        let path = self.selected_file_path(&grant, path)?;
         self.file_path(&grant, &path, false)?;
         // `None`: the path is allowed and nothing is there (and no write of this call is staged for it).
         let read = (|| -> std::io::Result<Option<Vec<u8>>> {
@@ -691,6 +796,7 @@ impl<H: PluginHost> files::Host for State<H> {
             self.check()?;
             return Err(self.fail(craft_plugin::read_entry_refusal("write-file")));
         }
+        let path = self.selected_file_path(&grant, path)?;
         self.file_path(&grant, &path, true)?;
         let path: PathBuf = Path::new(&path).components().collect();
         if data.len() > MAX_JSON_BYTES {
@@ -1187,7 +1293,7 @@ fn run_mode<H: PluginHost + 'static>(
             .runtime
             .as_ref()
             .ok_or_else(|| HostError::InvalidManifest { field: "runtime".into(), reason: "no executable runtime".into() })?;
-        runtime.validate()?;
+        runtime.validate_expanded_commands(&host.command_catalog().into_iter().map(|command| command.name).collect())?;
         ui::validate_manifest(manifest, runtime)?;
         if let Some(event) = event {
             event.validate()?;
@@ -1225,7 +1331,21 @@ fn run_mode<H: PluginHost + 'static>(
                     .map_err(|e| HostError::PermissionDenied { permission: format!("files:{}: {e}", granted.name) })?;
                 folders.insert(
                     granted.name,
-                    Folder { dir, path: granted.folder, read: request.read && granted.read, write: request.write && granted.write },
+                    Folder { file: None, dir, path: granted.folder, read: request.read && granted.read, write: request.write && granted.write },
+                );
+            }
+        }
+        if manifest.granted_capabilities().iter().any(|cap| cap.starts_with("file-dialogs@")) {
+            for granted in host.granted_run_files() {
+                if folders.contains_key(&granted.name) {
+                    return Err(HostError::PermissionDenied { permission: "file dialog name overlaps a folder grant".into() });
+                }
+                let parent = granted.folder.parent().ok_or_else(|| trap("file dialog target has no parent"))?;
+                let file = granted.folder.file_name().ok_or_else(|| trap("file dialog target has no name"))?;
+                let dir = Dir::open_ambient_dir(parent, cap_std::ambient_authority()).map_err(|e| trap(e.to_string()))?;
+                folders.insert(
+                    granted.name,
+                    Folder { dir, path: parent.to_path_buf(), file: Some(PathBuf::from(file)), read: granted.read, write: granted.write },
                 );
             }
         }
@@ -1247,6 +1367,7 @@ fn run_mode<H: PluginHost + 'static>(
     let user_storage = granted_capabilities.iter().any(|c| c.starts_with("user-storage@"));
     let (mut state, outcome) = execute(
         host,
+        manifest,
         runtime,
         entry,
         params,
@@ -1290,13 +1411,14 @@ fn run_mode<H: PluginHost + 'static>(
 #[allow(clippy::too_many_arguments)]
 fn execute<H: PluginHost + 'static>(
     host: H,
+    manifest: &Manifest,
     runtime: &craft_plugin::RuntimeManifest,
     entry: &craft_plugin::Entry,
     params: String,
     event: Option<&craft_plugin::ui::UiEvent>,
     (engine, component, stack): (Engine, Component, usize),
     (commands, groups, design_tokens): (BTreeMap<String, CommandSchema>, BTreeSet<String>, bool),
-    (folders, input_folders): (BTreeMap<String, Folder>, BTreeMap<String, Folder>),
+    (folders, input_folders): (BTreeMap<String, Folder>, BTreeMap<String, folder_access::InputFolder>),
     options: RuntimeOptions,
     granted_capabilities: Vec<String>,
     forms: bool,
@@ -1320,6 +1442,7 @@ fn execute<H: PluginHost + 'static>(
         user_storage,
         design_tokens,
         folders,
+        requested_file_permissions: runtime.permissions.files.clone(),
         input_folders,
         folder_files: BTreeSet::new(),
         staged: BTreeMap::new(),
@@ -1337,12 +1460,13 @@ fn execute<H: PluginHost + 'static>(
         limits: store_limits(limits, 10_000),
         import: None,
         panels: runtime.ui.clone(),
+        ui_runtime: None,
     };
     let mut store = Store::new(&engine, state);
     let outcome = (|| {
         prepare_store(&mut store, limits)?;
         let wit = check_imports(&engine, &component)?;
-        ui::check_imports(&engine, &component, runtime)?;
+        ui::check_imports(&engine, &component, runtime, manifest)?;
         if wit == Wit::V0_1 && ui::enabled(runtime) {
             return Err(component_error("ui requires the current WIT version"));
         }
@@ -1358,7 +1482,9 @@ fn execute<H: PluginHost + 'static>(
                 } else if runtime.is_exporter() {
                     exporter_bindings::ExporterPlugin::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)?;
                 } else if ui::enabled(runtime) {
-                    if panel_v2(&engine, &component) {
+                    if panel_v3(&engine, &component) {
+                        panel_v3_bindings::PanelPluginV3::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)?;
+                    } else if panel_v2(&engine, &component) {
                         panel_v2_bindings::PanelPluginV2::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)?;
                     } else {
                         panel_bindings::PanelPlugin::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)?;
@@ -1371,7 +1497,9 @@ fn execute<H: PluginHost + 'static>(
                 Ok(guest.craft_plugin_dialog_provider().call_update_fields(&mut store, &entry.name, &params)?.map_err(host_error))
             }
             Wit::Current if ui::enabled(runtime) => {
-                if panel_v2(&engine, &component) {
+                if panel_v3(&engine, &component) {
+                    ui_v3::call_entry(&engine, &mut store, &component, runtime, &entry.name, &params, event)
+                } else if panel_v2(&engine, &component) {
                     ui_v2::call_entry(&engine, &mut store, &component, runtime, &entry.name, &params, event)
                 } else {
                     ui::call_entry(&engine, &mut store, &component, runtime, &entry.name, &params, event)
@@ -1624,7 +1752,7 @@ fn check_dialog_export(manifest: &Manifest, engine: &Engine, component: &Compone
 pub(super) fn check_component(manifest: &Manifest, bytes: &[u8], options: RuntimeOptions) -> Result<()> {
     let runtime =
         manifest.runtime.as_ref().ok_or_else(|| HostError::InvalidManifest { field: "runtime".into(), reason: "no executable runtime".into() })?;
-    runtime.validate()?;
+    runtime.validate_expanded_commands(&runtime.commands)?;
     if runtime.screen.is_some() {
         if bytes.starts_with(&CORE_MODULE_HEADER) {
             return Err(component_error("this is a core WebAssembly module, not a component"));
@@ -1641,7 +1769,7 @@ pub(super) fn check_component(manifest: &Manifest, bytes: &[u8], options: Runtim
     let importer = runtime.is_importer();
     let (engine, component, _) = compile_fresh(bytes, stack_bytes(&runtime.limits, options, importer || runtime.is_exporter())?, cache().disk())?;
     let wit = check_imports(&engine, &component)?;
-    ui::check_imports(&engine, &component, runtime)?;
+    ui::check_imports(&engine, &component, runtime, manifest)?;
     let link = |e: wasmtime::Error| component_error(format!("{e:#}"));
     let hook = check_dialog_export(manifest, &engine, &component)?;
     if wit == Wit::V0_1 {
@@ -1665,7 +1793,9 @@ pub(super) fn check_component(manifest: &Manifest, bytes: &[u8], options: Runtim
         } else if ui::enabled(runtime)
             || manifest.capabilities.iter().any(|capability| capability.split_once('@').is_some_and(|(name, _)| name == "ui"))
         {
-            if panel_v2(&engine, &component) {
+            if panel_v3(&engine, &component) {
+                panel_v3_bindings::PanelPluginV3::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s).map_err(link)?;
+            } else if panel_v2(&engine, &component) {
                 panel_v2_bindings::PanelPluginV2::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s).map_err(link)?;
             } else {
                 panel_bindings::PanelPlugin::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s).map_err(link)?;
@@ -1691,12 +1821,16 @@ pub(super) fn check_component(manifest: &Manifest, bytes: &[u8], options: Runtim
         exporter_bindings::ExporterPluginPre::new(linker.instantiate_pre(&component).map_err(link)?).map_err(link)?;
     } else if ui::enabled(runtime) || manifest.capabilities.iter().any(|capability| capability.split_once('@').is_some_and(|(name, _)| name == "ui"))
     {
-        if panel_v2(&engine, &component) {
+        if panel_v3(&engine, &component) {
+            panel_v3_bindings::PanelPluginV3::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s).map_err(link)?;
+        } else if panel_v2(&engine, &component) {
             panel_v2_bindings::PanelPluginV2::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s).map_err(link)?;
         } else {
             panel_bindings::PanelPlugin::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s).map_err(link)?;
         }
-        if panel_v2(&engine, &component) {
+        if panel_v3(&engine, &component) {
+            panel_v3_bindings::PanelPluginV3Pre::new(linker.instantiate_pre(&component).map_err(link)?).map_err(link)?;
+        } else if panel_v2(&engine, &component) {
             panel_v2_bindings::PanelPluginV2Pre::new(linker.instantiate_pre(&component).map_err(link)?).map_err(link)?;
         } else {
             panel_bindings::PanelPluginPre::new(linker.instantiate_pre(&component).map_err(link)?).map_err(link)?;
@@ -1888,7 +2022,7 @@ fn compile_fresh_reporting(
 /// Foreground cache warming uses the same stack and engine configuration as execution.
 pub(super) fn precompile(manifest: &Manifest, bytes: &[u8], options: RuntimeOptions) -> Result<bool> {
     let runtime = manifest.runtime.as_ref().ok_or_else(|| component_error("no executable runtime"))?;
-    runtime.validate()?;
+    runtime.validate_expanded_commands(&runtime.commands)?;
     if bytes.is_empty() || bytes.len() > runtime.max_component_bytes() {
         return Err(component_error("missing or oversized component"));
     }
@@ -2186,7 +2320,7 @@ fn run_import_or_dialog<H: PluginHost + 'static>(
             .runtime
             .as_ref()
             .ok_or_else(|| HostError::InvalidManifest { field: "runtime".into(), reason: "no executable runtime".into() })?;
-        runtime.validate()?;
+        runtime.validate_expanded_commands(&host.command_catalog().into_iter().map(|command| command.name).collect())?;
         ui::validate_manifest(manifest, runtime)?;
         if !runtime.is_importer() {
             return Err(HostError::InvalidInput { field: "entry".into(), reason: "this plugin is not an importer".into() });
@@ -2291,6 +2425,7 @@ fn run_import_or_dialog<H: PluginHost + 'static>(
         user_storage,
         design_tokens: false,
         folders: BTreeMap::new(),
+        requested_file_permissions: runtime.permissions.files.clone(),
         input_folders,
         folder_files: BTreeSet::new(),
         staged: BTreeMap::new(),
@@ -2309,6 +2444,7 @@ fn run_import_or_dialog<H: PluginHost + 'static>(
         limits: store_limits(limits, 1_000_000),
         import: Some(import),
         panels: None,
+        ui_runtime: None,
     };
     let mut store = Store::new(&engine, state);
     let outcome = (|| {
@@ -2317,7 +2453,7 @@ fn run_import_or_dialog<H: PluginHost + 'static>(
         if dialog && wit != Wit::Current {
             return Err(component_error("dialog@0.1 needs the current WIT package"));
         }
-        ui::check_imports(&engine, &component, runtime)?;
+        ui::check_imports(&engine, &component, runtime, manifest)?;
         let response = with_interrupts(&engine, || match wit {
             Wit::V0_1 => v0_1::call_import(&engine, &mut store, &component, &entry.name, &file, &options),
             Wit::Current if dialog => {
@@ -2408,7 +2544,7 @@ pub(super) fn run_export<H: PluginHost + 'static>(
             .runtime
             .as_ref()
             .ok_or_else(|| HostError::InvalidManifest { field: "runtime".into(), reason: "no executable runtime".into() })?;
-        runtime.validate()?;
+        runtime.validate_expanded_commands(&host.command_catalog().into_iter().map(|command| command.name).collect())?;
         if !runtime.is_exporter() {
             return Err(HostError::InvalidInput { field: "format".into(), reason: "this plugin is not an exporter".into() });
         }
@@ -2455,6 +2591,7 @@ pub(super) fn run_export<H: PluginHost + 'static>(
         user_storage: false,
         design_tokens: false,
         folders: BTreeMap::new(),
+        requested_file_permissions: runtime.permissions.files.clone(),
         input_folders: BTreeMap::new(),
         folder_files: BTreeSet::new(),
         staged: BTreeMap::new(),
@@ -2472,6 +2609,7 @@ pub(super) fn run_export<H: PluginHost + 'static>(
         limits: store_limits(limits, 1_000_000),
         import: None,
         panels: None,
+        ui_runtime: None,
     };
     let mut store = Store::new(&engine, state);
     let outcome = (|| {
@@ -2513,6 +2651,14 @@ pub(crate) mod screen;
 #[cfg(test)]
 mod tests;
 pub(crate) mod ui;
+mod ui_v3 {
+    include!(concat!(env!("OUT_DIR"), "/ui_v3.rs"));
+}
+
+fn panel_v3(engine: &Engine, component: &Component) -> bool {
+    component.component_type().exports(engine).any(|(name, _)| name.starts_with("craft:plugin/ui-provider-v3@"))
+}
+
 mod ui_v2 {
     include!(concat!(env!("OUT_DIR"), "/ui_v2.rs"));
 }
@@ -2530,7 +2676,7 @@ pub(crate) fn ui_describe<H: PluginHost + 'static>(
 ) -> (H, Result<craft_plugin::ui::Declarations>) {
     let prepared = (|| {
         let runtime = manifest.runtime.as_ref().ok_or_else(|| component_error("no executable runtime"))?;
-        runtime.validate()?;
+        runtime.validate_expanded_commands(&host.command_catalog().into_iter().map(|command| command.name).collect())?;
         ui::validate_manifest(manifest, runtime)?;
         if bytes.len() > runtime.max_component_bytes() {
             return Err(limit("component size"));
@@ -2539,13 +2685,19 @@ pub(crate) fn ui_describe<H: PluginHost + 'static>(
             return Err(HostError::Cancelled);
         }
         let (engine, component) = compile(bytes, stack_bytes(&runtime.limits, options, false)?)?;
-        Ok(panel_v2(&engine, &component))
+        Ok((panel_v3(&engine, &component), panel_v2(&engine, &component)))
     })();
-    let v2 = match prepared {
+    let (v3, v2) = match prepared {
         Ok(v2) => v2,
         Err(error) => return (host, Err(error)),
     };
-    if v2 { ui_v2::describe(host, manifest, bytes, options) } else { ui::describe(host, manifest, bytes, options) }
+    if v3 {
+        ui_v3::describe(host, manifest, bytes, options)
+    } else if v2 {
+        ui_v2::describe(host, manifest, bytes, options)
+    } else {
+        ui::describe(host, manifest, bytes, options)
+    }
 }
 
 mod v0_1;

@@ -1,0 +1,11 @@
+{
+  "en": {
+    "cat.nudge.later": "Later",
+    "cat.nudge.question": "Unsaved for {n} min. Save now?",
+    "cat.nudge.save": "Save",
+    "cat.prefs.save_nudge": "Remind me to save",
+    "cat.prefs.save_nudge_minutes": "Save reminder interval (minutes)",
+    "cat.prefs.save_nudge_tip": "After a while with unsaved changes, the cat asks whether to save now.",
+    "cat.prefs.save_nudge_minutes_tip": "How long changes stay unsaved before the cat asks."
+  }
+}

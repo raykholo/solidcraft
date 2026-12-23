@@ -1,0 +1,50 @@
+{
+  "en": {
+    "plugin_install.web_fetch_failed": "Could not download the plugin. Check your connection and whether the server allows browser downloads.",
+    "plugin_install.web_http_failed": "Could not download the plugin: the server returned HTTP {status}.",
+    "plugin_install.web_store_failed": "Could not save the downloaded plugin for review.",
+    "plugin_install.web_too_large": "The plugin download exceeds the 80 MiB limit."
+  },
+  "ar": {
+    "plugin_install.web_fetch_failed": "تعذر تنزيل الإضافة. تحقق من اتصالك ومن أن الخادم يسمح بالتنزيل عبر المتصفح.",
+    "plugin_install.web_http_failed": "تعذر تنزيل الإضافة: أعاد الخادم HTTP {status}.",
+    "plugin_install.web_store_failed": "تعذر حفظ الإضافة التي تم تنزيلها للمراجعة.",
+    "plugin_install.web_too_large": "يتجاوز تنزيل الإضافة الحد البالغ 80 MiB."
+  },
+  "he": {
+    "plugin_install.web_fetch_failed": "לא ניתן להוריד את התוסף. יש לבדוק את החיבור ואם השרת מאפשר הורדות מהדפדפן.",
+    "plugin_install.web_http_failed": "לא ניתן להוריד את התוסף: השרת החזיר HTTP {status}.",
+    "plugin_install.web_store_failed": "לא ניתן לשמור את התוסף שהורד לבדיקה.",
+    "plugin_install.web_too_large": "הורדת התוסף חורגת מהמגבלה של 80 MiB."
+  },
+  "ja": {
+    "plugin_install.web_fetch_failed": "プラグインをダウンロードできませんでした。接続と、サーバーがブラウザーからのダウンロードを許可しているかを確認してください。",
+    "plugin_install.web_http_failed": "プラグインをダウンロードできませんでした: サーバーが HTTP {status} を返しました。",
+    "plugin_install.web_store_failed": "ダウンロードしたプラグインを確認用に保存できませんでした。",
+    "plugin_install.web_too_large": "プラグインのダウンロードが 80 MiB の上限を超えています。"
+  },
+  "vi": {
+    "plugin_install.web_fetch_failed": "Không thể tải plugin xuống. Hãy kiểm tra kết nối và xem máy chủ có cho phép tải xuống từ trình duyệt không.",
+    "plugin_install.web_http_failed": "Không thể tải plugin xuống: máy chủ trả về HTTP {status}.",
+    "plugin_install.web_store_failed": "Không thể lưu plugin đã tải xuống để xem xét.",
+    "plugin_install.web_too_large": "Bản tải xuống plugin vượt quá giới hạn 80 MiB."
+  },
+  "zh": {
+    "plugin_install.web_fetch_failed": "无法下载插件。请检查网络连接，以及服务器是否允许浏览器下载。",
+    "plugin_install.web_http_failed": "无法下载插件：服务器返回 HTTP {status}。",
+    "plugin_install.web_store_failed": "无法保存已下载的插件以供检查。",
+    "plugin_install.web_too_large": "插件下载超过 80 MiB 限制。"
+  },
+  "de": {
+    "plugin_install.web_fetch_failed": "Das Plugin konnte nicht heruntergeladen werden. Prüfen Sie Ihre Verbindung und ob der Server Browser-Downloads erlaubt.",
+    "plugin_install.web_http_failed": "Das Plugin konnte nicht heruntergeladen werden: Der Server antwortete mit HTTP {status}.",
+    "plugin_install.web_store_failed": "Das heruntergeladene Plugin konnte nicht zur Prüfung gespeichert werden.",
+    "plugin_install.web_too_large": "Der Plugin-Download überschreitet die Grenze von 80 MiB."
+  },
+  "ko": {
+    "plugin_install.web_fetch_failed": "플러그인을 다운로드할 수 없습니다. 연결 상태와 서버가 브라우저 다운로드를 허용하는지 확인하세요.",
+    "plugin_install.web_http_failed": "플러그인을 다운로드할 수 없습니다: 서버가 HTTP {status}을(를) 반환했습니다.",
+    "plugin_install.web_store_failed": "검토할 다운로드한 플러그인을 저장할 수 없습니다.",
+    "plugin_install.web_too_large": "플러그인 다운로드가 80 MiB 제한을 초과합니다."
+  }
+}

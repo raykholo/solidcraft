@@ -51,6 +51,9 @@ supplies an owned scratch session and adopts its edits only after a successful c
    was before that command, and the run goes on. A feature that fails to compute is not a refusal
    either: the command's reply carries the feature and its `error`, and the run goes on. The plugin
    can delete the feature or change it until it computes.
+   The additive `folder-errors@0.1` capability makes an absent declared folder grant
+   catchable for direct `files` calls, using the existing `permission-denied` result;
+   other refusals retain the transaction policy above.
 6. The result must be valid JSON, every feature the run added or changed must evaluate (unless it
    is suppressed), no feature may fail that did not fail the same way before the run, and the call
    must remain within its budget. Only then are the native results accepted as one undo step.
@@ -151,7 +154,17 @@ and pass them to the session and its worker copies; the plugins folder's grant s
 that id's stored grants with the manifest's requests; another plugin's grants never apply.
 A hand-installed package with no grant record receives no groups or folders. Removing a package
 through `plugin.remove` deletes its grant record; `plugin.revoke` deletes the record and keeps the
-package. These are host preferences, never design data.
+package. `plugin.approve` replaces the approvals for an installed package without
+reinstalling it, using the same validation and an exact reviewed package hash.
+Preferences > Plugins exposes folder addition, replacement, and removal through
+this command. These are host preferences, never design data.
+
+`file-dialogs@0.1` enables entry input properties annotated with
+`x-solidcraft-file-dialog: "open"` or `"save"`. The UI passes a typed selected or
+cancelled value and consent for one file for that invocation. The direct `files`
+interface uses that property's name and an empty relative path. Programmatic calls
+supply a path under existing approval and never open dialogs. See
+[one-run file access](plugins.md#open-or-save-one-file-for-an-entry-run).
 
 `doc.info` (group `doc`, effect `read`) reports the design a run started on, as it was before the
 run: `path`, `read_only`, `unsaved`, `disk` and `document_id`. `run_package` records them in
@@ -386,3 +399,25 @@ two edits grouped into one undo step, measured volume, undo/redo and cold reopen
 the package; guest traps, fuel/memory exhaustion, forbidden calls, stale approval, disabled plugins,
 and caller path scopes. The desktop tests cover worker scheduling and rejection of stale results.
 The PR records actual validation results; this guide is not a claim that a particular build passed.
+
+## Timers while a panel is open
+
+The additive `timer@0.1` capability requires `ui@0.1` (or a later supported UI version).
+It is listed with the other requested capabilities on installation. Older hosts refuse it
+with the existing unsupported-capability message; existing plugins are unchanged.
+
+Import `craft:plugin/timer@0.2.0` to call `after(ms, entry)` once or `every(ms, entry)`
+repeatedly. Both return a plugin result. The delay must be at least 250 ms, and a plugin
+may have at most eight active timers. The entry must be a declared `read` entry.
+A host-confirmed open panel is required; an active workspace alone is insufficient.
+Closing the last panel, disabling the plugin, or revoking its approval cancels its timers.
+Background-role manifests requesting timers remain refused.
+
+Callbacks receive the listener event envelope and run under the listener budget (100 ms,
+bounded fuel, and 16 MiB memory). They can read and update their own panel data, but cannot
+edit the design, write files, change panel visibility, or schedule further timers.
+Each timer has at most one pending call. Repeats skip missed intervals rather than catching
+up, and one-shots are consumed when dispatched, even if their output becomes stale.
+No timer or callback is saved in the design or undo history.
+An entry used only as a timer target should set `"host_ui": false`, so it gets no menu or ribbon
+button of its own; it stays callable by its timers.

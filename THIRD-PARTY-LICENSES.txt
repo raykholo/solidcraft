@@ -21645,3 +21645,22 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Browser component transpiler (vendored, outside Cargo.lock)
+
+@bytecodealliance/jco-transpile 0.26.0  (Apache-2.0 WITH LLVM-exception)
+The browser build stages checksum-verified js-component-bindgen glue and four core modules
+as site assets; generated binaries are not committed. Browser fuel instrumentation uses
+the existing wasm-encoder and wasmparser 0.254.2 packages listed above (MIT/Apache options).
+Licence text: crates/craft-plugin-wasm/src/browser/vendor/LICENSE
+Source: https://registry.npmjs.org/@bytecodealliance/jco-transpile/-/jco-transpile-0.26.0.tgz
+
+Browser test harness dependencies
+
+cast 0.3.0  (MIT OR Apache-2.0)
+nu-ansi-term 0.50.1  (MIT)
+oorandom 11.1.5  (MIT)
+minicov 0.3.8  (Apache-2.0/MIT)
+wasm-bindgen-test 0.3.79  (MIT OR Apache-2.0)
+wasm-bindgen-test-macro 0.3.79  (MIT OR Apache-2.0)
+wasm-bindgen-test-shared 0.2.129  (MIT OR Apache-2.0)

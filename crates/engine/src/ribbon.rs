@@ -752,16 +752,26 @@ pub fn layout_for<'a>(tab: &str, panel: &str, specs: &[&'a CommandSpec], legacy_
     } else {
         SECTIONS.iter().find(|s| s.tab == tab && s.panel == panel)?
     };
-    let mut out: Vec<_> = section.ids.iter().filter_map(|id| specs.iter().find(|c| c.id == *id).copied()).collect();
-    for c in specs.iter().filter(|c| {
+    let homed = specs.iter().copied().filter(|c| {
         destination(c) == Some((section.tab, section.panel))
             && !(legacy_surface && tab == "SURFACE" && panel == "CREATE" && c.id == "surface.thicken")
-    }) {
+    });
+    Some((arranged(section, |id| specs.iter().find(|c| c.id == id).copied(), homed), section.promoted))
+}
+
+/// A section's commands: those it lists, found by their id, then the others that have their home in it.
+fn arranged<'a>(
+    section: &Section,
+    named: impl Fn(&str) -> Option<&'a CommandSpec>,
+    homed: impl Iterator<Item = &'a CommandSpec>,
+) -> Vec<&'a CommandSpec> {
+    let mut out: Vec<_> = section.ids.iter().filter_map(|&id| named(id)).collect();
+    for c in homed {
         if !out.iter().any(|o| o.id == c.id) {
-            out.push(*c);
+            out.push(c);
         }
     }
-    Some((out, section.promoted))
+    out
 }
 
 /// Old keys may be split across sections. Resolve each saved button by the same command map;
@@ -809,29 +819,39 @@ fn word_cased(name: &str) -> String {
         .join(" ")
 }
 
-/// All built-in default placements; no window, translation, or session is needed.
+/// All built-in default placements; no window, translation, or session is needed. Worked out once
+/// a run, by the first command asked about. Each command's home is looked up once for all the
+/// sections: asking [`layout`] for every section looks up every home again each time, which held
+/// up a browser page for more than 30 ms.
 pub fn placements(id: &str) -> Vec<Placement> {
     static ALL: std::sync::OnceLock<std::collections::BTreeMap<&'static str, Vec<Placement>>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
         let specs = crate::command_specs();
+        let mut homes = std::collections::HashMap::<_, Vec<&CommandSpec>>::new();
+        for command in &specs {
+            if let Some(home) = destination(command) {
+                homes.entry(home).or_default().push(*command);
+            }
+        }
         let mut all = std::collections::BTreeMap::<_, Vec<_>>::new();
         for section in SECTIONS {
-            if let Some((commands, promoted)) = layout(section.tab, section.panel, &specs) {
-                for (index, command) in commands.iter().enumerate() {
-                    let in_menu = index >= promoted;
-                    all.entry(command.id).or_default().push(Placement {
-                        tab: word_cased(match section.tab {
-                            "DRAWING LAYOUT" => "Layout",
-                            "DRAWING ANNOTATE" => "Annotate",
-                            "DRAWING PARTS" => "Parts & Tables",
-                            "DRAWING REVIEW" => "Review",
-                            tab => tab,
-                        }),
-                        group: word_cased(section.panel),
-                        label: if in_menu { command.label } else { ribbon_button_label(command) }.into(),
-                        in_menu,
-                    });
-                }
+            let homed = homes.get(&(section.tab, section.panel)).into_iter().flatten().copied();
+            let tab = word_cased(match section.tab {
+                "DRAWING LAYOUT" => "Layout",
+                "DRAWING ANNOTATE" => "Annotate",
+                "DRAWING PARTS" => "Parts & Tables",
+                "DRAWING REVIEW" => "Review",
+                tab => tab,
+            });
+            let group = word_cased(section.panel);
+            for (index, command) in arranged(section, crate::find_command, homed).into_iter().enumerate() {
+                let in_menu = index >= section.promoted;
+                all.entry(command.id).or_default().push(Placement {
+                    tab: tab.clone(),
+                    group: group.clone(),
+                    label: if in_menu { command.label } else { ribbon_button_label(command) }.into(),
+                    in_menu,
+                });
             }
         }
         all

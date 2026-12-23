@@ -12,7 +12,9 @@ mod controls;
 pub use controls::{CONTROLS_SINCE, ControlsSpec, MAX_DEPTH as CONTROLS_MAX_DEPTH, event_prop};
 
 /// 2 adds the `controls` widget: a tree of the app's own UI kit controls.
-pub const UI_VERSION: u32 = 2;
+/// 3 adds the `file` control.
+/// 4 adds paragraphs, headings, and package pictures.
+pub const UI_VERSION: u32 = 4;
 pub const MAX_PANELS: usize = 8;
 pub const MAX_WIDGETS: usize = 512;
 pub const MAX_PANEL_BYTES: usize = 1024 * 1024;
@@ -51,7 +53,19 @@ pub struct PanelSpec {
     /// its own bounds, and the user's resizing wins afterwards. Without it the host's default holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_height: Option<f32>,
+    /// Read-only entry invoked on each opening, under panel listener restrictions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_show: Option<String>,
     pub layout: Layout,
+}
+impl PanelSpec {
+    /// The `controls` node with this id, in any of the panel's `controls` widgets.
+    pub fn control_node(&self, id: &str) -> Option<&serde_json::Map<String, Value>> {
+        self.layout.nodes.iter().find_map(|node| match &node.widget {
+            Widget::Controls(controls) => controls.node(id),
+            _ => None,
+        })
+    }
 }
 fn shown() -> bool {
     true
@@ -483,6 +497,23 @@ impl Declarations {
         icons
     }
 
+    /// Replace the panel's single controls tree only after validating the whole candidate.
+    pub fn set_controls(&mut self, panel: &str, controls: ControlsSpec, runtime: &RuntimeManifest) -> Result<()> {
+        controls.validate(runtime)?;
+        let mut candidate = self.clone();
+        let target = candidate.panels.iter_mut().find(|target| target.id == panel).ok_or_else(|| invalid("ui.panel", "unknown panel"))?;
+        let node = target
+            .layout
+            .nodes
+            .iter_mut()
+            .find(|node| matches!(node.widget, Widget::Controls(_)))
+            .ok_or_else(|| invalid("ui.panel", "set-controls requires a controls panel"))?;
+        node.widget = Widget::Controls(controls);
+        candidate.validate(runtime)?;
+        *self = candidate;
+        Ok(())
+    }
+
     pub fn validate(&self, runtime: &RuntimeManifest) -> Result<()> {
         check_bytes(self, "ui.declarations: at most 1 MiB")?;
         if self.panels.len() > MAX_PANELS {
@@ -501,6 +532,11 @@ impl Declarations {
             }
             if panel.default_height.is_some_and(|height| !(height.is_finite() && height > 0.0)) {
                 return Err(invalid("runtime.ui.panels.default_height", "a positive number of points required"));
+            }
+            if let Some(hook) = &panel.on_show
+                && !runtime.entries.iter().any(|entry| entry.name == *hook && entry.kind == EntryKind::Command && entry.effect == Effect::Read)
+            {
+                return Err(invalid("runtime.ui.panels.on_show", "on_show must name a declared read-only command entry"));
             }
             panel.layout.validate(runtime)?;
             let controls = panel.layout.nodes.iter().filter(|node| matches!(node.widget, Widget::Controls(_))).count();
@@ -534,6 +570,10 @@ impl Declarations {
     }
     pub fn panel(&self, id: &str) -> Option<&PanelSpec> {
         self.panels.iter().find(|panel| panel.id == id)
+    }
+    /// The declared `controls` node with this id in a panel.
+    pub fn control_node(&self, panel: &str, id: &str) -> Option<&serde_json::Map<String, Value>> {
+        self.panel(panel)?.control_node(id)
     }
     /// Resolve an action only through the declaration, never a plugin-supplied command id.
     pub fn action_command(&self, plugin: &str, node: u32, event: &UiEvent) -> Result<String> {
@@ -899,4 +939,32 @@ pub(crate) fn resolve_layout_files(manifest: &mut Value, read: &mut impl FnMut(&
         resolved.push((index, file));
     }
     Ok(resolved)
+}
+
+impl Declarations {
+    /// Package pictures named by panel control trees, in a stable, distinct order.
+    pub fn panel_images(&self) -> Vec<String> {
+        fn visit(node: &Value, paths: &mut BTreeSet<String>, depth: usize) {
+            if depth >= 16 {
+                return;
+            }
+            if node.get("control").and_then(Value::as_str) == Some("image")
+                && let Some(path) = node.get("file").and_then(Value::as_str)
+            {
+                paths.insert(path.to_owned());
+            }
+            for child in node.get("children").and_then(Value::as_array).into_iter().flatten() {
+                visit(child, paths, depth + 1);
+            }
+        }
+        let mut paths = BTreeSet::new();
+        for panel in &self.panels {
+            for node in &panel.layout.nodes {
+                if let Widget::Controls(tree) = &node.widget {
+                    visit(&tree.root, &mut paths, 0);
+                }
+            }
+        }
+        paths.into_iter().collect()
+    }
 }

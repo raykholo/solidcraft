@@ -1,7 +1,6 @@
 //! The Plugins menu, and the dialog each plugin entry gets from its input schema.
 //!
-//! The menu sits after File in the application bar (desktop builds only; the web build runs no
-//! plugins). "Install plugin…" comes first, then one row per command of each installed plugin
+//! The menu sits after File in the application bar. "Install plugin…" comes first, then one row per command of each installed plugin
 //! that is turned on in Preferences › Plugins, labelled by [`command_title`]. A plugin with more
 //! than one command gets a submenu named after the plugin. The Model tab of the ribbon has a
 //! Plugins group with individual commands or explicitly declared menus ([`ribbon_buttons`]).
@@ -78,6 +77,7 @@ pub(crate) struct State {
     folder_consents: std::collections::BTreeMap<u64, solidcraft_engine::plugin::folders::DialogFolders>,
     panel_pick: Option<PanelPick>,
     panel_runs: Vec<PanelRun>,
+    deferred: Vec<DeferredFolder>,
     /// The dialog the viewport previews this pass, found before the dialogs are taken out of
     /// `dialogs` to be drawn (`preview_commands` cannot find a dialog that is out of the list).
     previewed: Option<u64>,
@@ -85,7 +85,18 @@ pub(crate) struct State {
 
 /// A docked panel's action in the control queue (#22032): the design it was queued on, and that
 /// design's revision when it ran, which a form the action asks for with `forms.open` opens against.
+struct DeferredFolder {
+    reply: std::sync::mpsc::Receiver<Value>,
+    session: u64,
+    dialog: Option<u64>,
+    request: Value,
+    consent: Option<solidcraft_engine::plugin::folders::DialogFolders>,
+}
+
 struct PanelRun {
+    request: Value,
+    retried: bool,
+    consent: Option<solidcraft_engine::plugin::folders::DialogFolders>,
     serial: u64,
     session: u64,
     reply: std::sync::mpsc::Receiver<Value>,
@@ -187,6 +198,7 @@ pub(crate) struct Field {
     pub(crate) edited: bool,
     prefilled: bool,
     pub(crate) grant_read: bool,
+    pub(crate) file_dialog: Option<bool>,
     /// Actual folder interaction, separate from stored values protected as edits.
     folder_chosen: bool,
     controls: Option<Map<String, Value>>,
@@ -322,6 +334,7 @@ pub(crate) enum Problem {
 pub(crate) fn form(schema: &Value) -> Option<Vec<(Field, Input)>> {
     validate_conditions(schema).ok()?;
     solidcraft_engine::plugin::directory_read_fields(schema).ok()?;
+    craft_plugin::file_dialog_fields(schema).ok()?;
     let conditions = InputConditions::parse(schema).ok()?;
     let schema = schema.as_object()?;
     if schema.get("type").is_some_and(|t| t != "object") || ["$ref", "oneOf", "anyOf", "allOf", "if", "not"].iter().any(|k| schema.contains_key(*k)) {
@@ -360,6 +373,17 @@ pub(crate) fn form(schema: &Value) -> Option<Vec<(Field, Input)>> {
 }
 
 fn field(key: &str, property: &Value, required: bool) -> Option<(Field, Input)> {
+    if let Some(mode) = property.get("x-solidcraft-file-dialog").and_then(Value::as_str) {
+        let mut simple = json!({"type":"string"});
+        for key in ["title", "description"] {
+            if let Some(value) = property.get(key) {
+                simple[key] = value.clone();
+            }
+        }
+        let (mut field, input) = field(key, &simple, required)?;
+        field.file_dialog = Some(mode == "save");
+        return Some((field, input));
+    }
     let p = property.as_object()?;
     // Only keywords the dialog draws or checks before Run turns on; any other constraint
     // (`pattern`, `const`, `items`, `oneOf`, ...) would let an invalid value through.
@@ -526,6 +550,7 @@ fn field(key: &str, property: &Value, required: bool) -> Option<(Field, Input)> 
             available: Vec::new(),
             edited: false,
             prefilled: false,
+            file_dialog: None,
             grant_read: p.get("x-solidcraft-grant").is_some(),
             folder_chosen: false,
             controls: None,
@@ -614,6 +639,7 @@ fn selection_field(key: &str, p: &Map<String, Value>, required: bool) -> Option<
             available: Vec::new(),
             edited: false,
             prefilled: false,
+            file_dialog: None,
             grant_read: p.get("x-solidcraft-grant").is_some(),
             folder_chosen: false,
             controls: None,
@@ -861,6 +887,11 @@ pub(crate) fn params(fields: &[(Field, Input)]) -> Result<Value, Problem> {
         }
         let missing = || Problem::Missing(field.label.clone());
         let invalid = || Problem::Invalid(field.label.clone());
+        if field.file_dialog.is_some() {
+            let Input::Text(path) = input else { return Err(invalid()) };
+            out.insert(field.key.clone(), if path.is_empty() { json!({"status":"cancelled"}) } else { json!({"status":"selected","path":path}) });
+            continue;
+        }
         let value = match (&field.kind, input) {
             (Kind::Number { .. }, Input::Number(n)) => Some(json!(n)),
             (Kind::Integer { .. }, Input::Integer(n)) => Some(json!(n)),
@@ -1094,11 +1125,8 @@ fn individually_pinned(app: &SolveApp, plugin: &Listed, entry: &solidcraft_engin
 }
 
 /// Explicit menus replace only their own entries. Without declarations, the menu's original
-/// order, labels and individual buttons are preserved. Empty on the web build.
+/// order, labels, and individual buttons are preserved.
 pub(crate) fn ribbon_buttons(app: &SolveApp) -> Vec<RibbonButton> {
-    if cfg!(target_arch = "wasm32") {
-        return Vec::new();
-    }
     let mut buttons = Vec::new();
     for plugin in app.plugin_menu.listed.iter().filter(|p| shown(app, p)) {
         // A live-screen plugin's button opens its screen's menu (on Face, Stop).
@@ -1223,7 +1251,7 @@ pub(crate) fn toggle_ribbon_group(app: &mut SolveApp, ctx: &egui::Context, id: &
 /// Read the installed plugins now when no discovery has listed them since they last changed. For
 /// a plugin's own request (a form to open): never from a frame, which waits for the discovery.
 pub(crate) fn ensure_listed(app: &mut SolveApp) {
-    if !app.plugin_menu.loaded && !cfg!(target_arch = "wasm32") {
+    if !app.plugin_menu.loaded {
         refresh(app);
     }
 }
@@ -1396,7 +1424,6 @@ pub(crate) fn refresh(app: &mut SolveApp) {
     app.plugin_menu.loaded = true;
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 /// Take a background discovery's plugins as the listed ones. No file is read here but the panel
 /// declarations of the plugins that have panels, and only when the installed plugins changed.
 pub(crate) fn adopt(app: &mut SolveApp, plugins: &[Listed]) {
@@ -1511,6 +1538,21 @@ fn remembered<'a>(app: &'a SolveApp, plugin: &str, entry: &str) -> Option<&'a Va
 /// Bookkeeping changes only when a user starts an import, never on edits, previews or Cancel.
 /// With the dialog's checkbox on the entry keeps these values; with it off the entry forgets them.
 fn remember_options(app: &mut SolveApp, plugin: &str, entry: &str, options: &Value, remember: bool) {
+    let mut options = options.clone();
+    if let Some(declared) = app
+        .plugin_menu
+        .listed
+        .iter()
+        .find(|listed| listed.id == plugin)
+        .and_then(|listed| listed.entries.iter().find(|declared| declared.name == entry))
+        && let Ok(fields) = craft_plugin::file_dialog_fields(&declared.input_schema)
+        && let Some(object) = options.as_object_mut()
+    {
+        for name in fields.keys() {
+            object.remove(name);
+        }
+    }
+    let options = &options;
     let saved = &mut app.preferences.plugin_importer_options;
     if !remember {
         if let Some(entries) = saved.get_mut(plugin) {
@@ -1819,6 +1861,9 @@ fn poll_hooks(app: &mut SolveApp, ctx: &egui::Context) {
 
 /// A run waiting for its reply.
 pub(crate) struct Running {
+    request: Value,
+    retried: bool,
+    consent: Option<solidcraft_engine::plugin::folders::DialogFolders>,
     serial: u64,
     reply: std::sync::mpsc::Receiver<Value>,
     ticket: std::sync::Arc<solidcraft_control::Ticket>,
@@ -1902,6 +1947,13 @@ fn open_entry_at(app: &mut SolveApp, p: usize, e: usize, source: Option<String>,
     let Some(plugin) = app.plugin_menu.listed.get(p).cloned() else { return };
     let Some(entry) = plugin.entries.get(e) else { return };
     if !shown(app, &plugin) {
+        return;
+    }
+    // A value entry (`shaders@0.3`) takes no options and opens nothing: it sets its value at once.
+    if plugin.value_entries.contains(&entry.name) {
+        if let Err(error) = app.run(&format!("{}.{}", plugin.id, entry.name), json!({})) {
+            app.set_status(error, true);
+        }
         return;
     }
     // The entry's dialog is already open on this design: it keeps its values, and stays where it
@@ -2886,7 +2938,18 @@ impl EntryDialog {
 
     fn folder_consent(&self) -> Result<solidcraft_engine::plugin::folders::DialogFolders, String> {
         let mut folders = Vec::new();
+        let mut files = Vec::new();
         for (field, input) in self.fields.iter().flatten() {
+            if let Some(write) = field.file_dialog
+                && field.folder_chosen
+                && field.visible
+                && field.enabled
+                && let Input::Text(path) = input
+                && !path.is_empty()
+            {
+                let folder = solidcraft_engine::plugin::folders::run_file(Path::new(path), write).map_err(|error| error.to_string())?;
+                files.push(solidcraft_engine::plugin::FileGrant { name: field.key.clone(), folder, read: !write, write });
+            }
             if field.grant_read
                 && field.folder_chosen
                 && field.visible
@@ -2903,6 +2966,7 @@ impl EntryDialog {
             approval: self.plugin.approval.clone(),
             entry: self.entry.clone(),
             folders,
+            files,
         })
     }
 }
@@ -3098,16 +3162,16 @@ pub(crate) fn run_dialog(app: &mut SolveApp, id: u64) -> Result<(), String> {
 /// Queue dialog `id`'s request on the control channel's worker, for the design it was opened on.
 fn queue(app: &mut SolveApp, id: u64, request: Value, consent: Option<solidcraft_engine::plugin::folders::DialogFolders>) {
     let Some(session) = app.plugin_menu.dialogs.iter().find(|d| d.id == id).map(|d| d.session) else { return };
-    let (req, reply) = solidcraft_control::ControlRequest::new("engine.execute", request);
+    let (req, reply) = solidcraft_control::ControlRequest::new("engine.execute", request.clone());
     let ticket = req.ticket.clone();
     let serial = req.serial;
     app.plugin_menu.pending.push((serial, session));
-    if let Some(consent) = consent {
+    if let Some(consent) = consent.clone() {
         app.plugin_menu.folder_consents.insert(serial, consent);
     }
     app.control_held.push_back(req);
     if let Some(dialog) = app.plugin_menu.dialogs.iter_mut().find(|d| d.id == id) {
-        dialog.running = Some(Running { serial, reply, ticket, received: None, source_guard: None });
+        dialog.running = Some(Running { request, retried: false, consent, serial, reply, ticket, received: None, source_guard: None });
         dialog.revalidated = false;
         dialog.error = None;
         dialog.result = None;
@@ -3139,16 +3203,34 @@ fn replace_waiting_change(app: &mut SolveApp, command: &str, params: &Value) -> 
 }
 
 /// Panel actions enter the same namespaced command queue as the control channel.
-pub(crate) fn run_panel(app: &mut SolveApp, command: String, params: Value) -> Result<(), String> {
+pub(crate) fn run_panel(
+    app: &mut SolveApp,
+    command: String,
+    params: Value,
+    consent: Option<solidcraft_engine::plugin::folders::DialogFolders>,
+) -> Result<(), String> {
     if replace_waiting_change(app, &command, &params) {
         return Ok(());
     }
     if app.plugin_menu.panel_runs.len() >= 16 {
         return Err(tr!(app, "prefs.plugin_busy").into());
     }
-    let (request, reply) = solidcraft_control::ControlRequest::new("engine.execute", json!({"command":command,"params":params}));
+    let saved = json!({"command":command,"params":params});
+    let (request, reply) = solidcraft_control::ControlRequest::new("engine.execute", saved.clone());
     app.plugin_menu.pending.push((request.serial, app.session.uid));
-    app.plugin_menu.panel_runs.push(PanelRun { serial: request.serial, session: app.session.uid, reply, source_guard: None, received: None });
+    if let Some(consent) = consent.clone() {
+        app.plugin_menu.folder_consents.insert(request.serial, consent);
+    }
+    app.plugin_menu.panel_runs.push(PanelRun {
+        request: saved,
+        retried: false,
+        consent,
+        serial: request.serial,
+        session: app.session.uid,
+        reply,
+        source_guard: None,
+        received: None,
+    });
     app.control_held.push_back(request);
     Ok(())
 }
@@ -3156,6 +3238,11 @@ pub(crate) fn run_panel(app: &mut SolveApp, command: String, params: Value) -> R
 /// Whether a request is a run the user started from the Plugins menu, not an agent's.
 pub(crate) fn is_menu_run(app: &SolveApp, serial: u64) -> bool {
     app.plugin_menu.pending.iter().any(|(s, _)| *s == serial)
+}
+
+/// Whether this queued request came from a panel in the active design.
+pub(crate) fn is_panel_run(app: &SolveApp, serial: u64) -> bool {
+    app.plugin_menu.panel_runs.iter().any(|run| run.serial == serial && run.session == app.session.uid)
 }
 
 /// A queued run is for the design its dialog was opened on: refused, when its turn comes, if
@@ -3170,6 +3257,7 @@ pub(crate) fn check_dispatch(app: &mut SolveApp, req: &solidcraft_control::Contr
             solidcraft_engine::schema::plugin::FormGuard { document_id: app.session.document_id.clone(), revision: app.session.design_revision() };
         if let Some(run) = app.plugin_menu.panel_runs.iter_mut().find(|run| run.serial == req.serial) {
             run.source_guard = Some(guard.clone());
+            run.request = req.params.clone();
         }
         if let Some(running) = app.plugin_menu.dialogs.iter_mut().filter_map(|d| d.running.as_mut()).find(|r| Arc::ptr_eq(&r.ticket, &req.ticket)) {
             running.source_guard = Some(guard);
@@ -3187,9 +3275,93 @@ pub(crate) fn take_folder_consent(app: &mut SolveApp, serial: u64) -> Option<sol
     app.plugin_menu.folder_consents.remove(&serial)
 }
 
+fn defer_folder(
+    app: &mut SolveApp,
+    reply: &Value,
+    dialog: Option<u64>,
+    request: Value,
+    consent: Option<solidcraft_engine::plugin::folders::DialogFolders>,
+) -> bool {
+    let error = &reply["plugin_error"];
+    if error["kind"] != "permission_denied" || app.services.pick_folder.is_none() || app.file_picker_busy() {
+        return false;
+    }
+    let Some(permission) = error["permission"].as_str() else { return false };
+    let Some(name) = permission.strip_prefix("files.read:").or_else(|| permission.strip_prefix("files.write:")) else { return false };
+    let Some(plugin) = app.plugin_menu.listed.iter().find(|plugin| Some(plugin.id.as_str()) == error["plugin"].as_str()).cloned() else {
+        return false;
+    };
+    let Some(folder) = plugin
+        .folder_requests
+        .iter()
+        .find(|folder| folder.optional && folder.name == name && if permission.starts_with("files.write:") { folder.write } else { folder.read })
+        .cloned()
+    else {
+        return false;
+    };
+    if app.session.plugin_state.grants.get(&plugin.id).is_some_and(|grants| grants.folders.iter().any(|grant| grant.name == name)) {
+        return false;
+    }
+    let session = app.session.uid;
+    let cancelled = reply.clone();
+    app.pick_folder("", move |app, path| {
+        if session != app.session.uid {
+            return;
+        }
+        let Some(path) = path else {
+            if let Some(id) = dialog {
+                if let Some(dialog) = app.plugin_menu.dialogs.iter_mut().find(|dialog| dialog.id == id) {
+                    dialog.error = cancelled["error"].as_str().map(str::to_owned);
+                }
+            } else {
+                app.set_status(cancelled["error"].as_str().unwrap_or_default().to_owned(), true);
+            }
+            return;
+        };
+        let params = crate::plugins::folder_grant_params(app, &plugin, &folder, Some(path));
+        let (approval, reply) = solidcraft_control::ControlRequest::new("engine.execute", json!({"command":"plugin.approve","params":params}));
+        app.control_held.push_back(approval);
+        app.plugin_menu.deferred.push(DeferredFolder { reply, session, dialog, request, consent });
+    });
+    true
+}
+
+fn poll_deferred_folders(app: &mut SolveApp) {
+    for pending in std::mem::take(&mut app.plugin_menu.deferred) {
+        let reply = match pending.reply.try_recv() {
+            Ok(reply) => reply,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                app.plugin_menu.deferred.push(pending);
+                continue;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => continue,
+        };
+        if reply["ok"] != true {
+            app.set_status(reply["error"].as_str().unwrap_or_default().to_owned(), true);
+            continue;
+        }
+        if pending.session != app.session.uid {
+            continue;
+        }
+        if let Some(id) = pending.dialog {
+            queue(app, id, pending.request, pending.consent);
+            if let Some(running) = app.plugin_menu.dialogs.iter_mut().find(|dialog| dialog.id == id).and_then(|dialog| dialog.running.as_mut()) {
+                running.retried = true;
+            }
+        } else if let Some(command) = pending.request["command"].as_str() {
+            if let Err(error) = run_panel(app, command.to_owned(), pending.request["params"].clone(), pending.consent) {
+                app.set_status(error, true);
+            } else if let Some(run) = app.plugin_menu.panel_runs.last_mut() {
+                run.retried = true;
+            }
+        }
+    }
+}
+
 /// Take the finished runs' replies: an edit closes its dialog, a read shows its result, an error
 /// stays in its dialog. A panel action's run opens the forms it asked for, as a dialog's does.
 pub(crate) fn poll(app: &mut SolveApp) {
+    poll_deferred_folders(app);
     for mut run in std::mem::take(&mut app.plugin_menu.panel_runs) {
         let value = match run.received.take() {
             Some(value) => value,
@@ -3206,6 +3378,9 @@ pub(crate) fn poll(app: &mut SolveApp) {
             },
         };
         if value.get("ok") != Some(&Value::Bool(true)) {
+            if !run.retried && run.session == app.session.uid && defer_folder(app, &value, None, run.request, run.consent) {
+                continue;
+            }
             if let Some(reason) = panel_refusal_reason(&value) {
                 app.set_localized_status(reason, false);
             } else {
@@ -3294,7 +3469,14 @@ fn poll_dialog(app: &mut SolveApp, id: u64) {
     };
     app.plugin_menu.folder_consents.remove(&running.serial);
     if reply["ok"] != true {
+        let retry = (!running.retried && session == app.session.uid).then(|| (running.request.clone(), running.consent.clone()));
         dialog.running = None;
+        if let Some((request, consent)) = retry
+            && defer_folder(app, &reply, Some(id), request, consent)
+        {
+            return;
+        }
+        let dialog = &mut app.plugin_menu.dialogs[at];
         let error = reply["error"].as_str().unwrap_or_default();
         let error = error.strip_prefix("plugin: ").unwrap_or(error);
         let failed = tr!("ui.plugin_dialog_failed", error = error);
@@ -3373,15 +3555,22 @@ fn poll_dialog(app: &mut SolveApp, id: u64) {
         open_requested_forms(app, &reply, source_guard);
         return;
     }
-    let mut done = tr!("ui.plugin_dialog_done", entry = &dialog.label);
-    if let Some(last_warn) = reply
+    let last_warn = reply
         .pointer("/result/messages")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .rfind(|m| m.get("level").and_then(Value::as_str) == Some("warn") || m.get("level").and_then(Value::as_str) == Some("error"))
-        .and_then(|m| m.get("message").and_then(Value::as_str))
-    {
+        .and_then(|m| m.get("message").and_then(Value::as_str));
+    // A command with no dialog, from a plugin with its own panel, shows what it did there. "Learn
+    // finished." read as the end of the course to someone who had just started it.
+    if dialog.quiet && last_warn.is_none() && app.session.plugin_panels().iter().any(|panel| panel.plugin == dialog.plugin.id) {
+        app.plugin_menu.dialogs.remove(at);
+        open_requested_forms(app, &reply, source_guard);
+        return;
+    }
+    let mut done = tr!("ui.plugin_dialog_done", entry = &dialog.label);
+    if let Some(last_warn) = last_warn {
         done = format!("{done} · {last_warn}");
     }
     app.plugin_menu.dialogs.remove(at);
@@ -3689,11 +3878,17 @@ fn show_dialog(app: &mut SolveApp, ctx: &egui::Context, dialog: &mut EntryDialog
     }
     if let Some(key) = browse {
         let id = dialog.id;
-        app.pick_folder("", move |app, path| {
-            if let Some(path) = path {
-                apply_browsed_folder(app, id, &key, path);
-            }
-        });
+        let file_dialog =
+            dialog.fields.as_ref().and_then(|fields| fields.iter().find(|(field, _)| field.key == key)).and_then(|(field, _)| field.file_dialog);
+        match file_dialog {
+            Some(true) => app.pick_save("", &[], move |app, path| apply_browsed_run_file(app, id, &key, path)),
+            Some(false) => app.pick_file("", &[], move |app, path| apply_browsed_run_file(app, id, &key, path)),
+            None => app.pick_folder("", move |app, path| {
+                if let Some(path) = path {
+                    apply_browsed_folder(app, id, &key, path);
+                }
+            }),
+        }
     }
     let run = action == ui_kit::Action::Ok || (dialog.files_output && action == ui_kit::Action::Apply);
     if run && dialog.files_output {
@@ -3733,6 +3928,18 @@ fn restore_defaults(dialog: &mut EntryDialog) {
 }
 
 /// Write a picked folder into that dialog's directory field. A missing picker answers nothing.
+fn apply_browsed_run_file(app: &mut SolveApp, id: u64, key: &str, path: Option<String>) {
+    let Some(dialog) = app.plugin_menu.dialogs.iter_mut().find(|dialog| dialog.id == id) else { return };
+    let Some((field, Input::Text(text))) = dialog.fields.as_mut().and_then(|fields| fields.iter_mut().find(|(field, _)| field.key == key)) else {
+        return;
+    };
+    if field.file_dialog.is_some() {
+        *text = path.unwrap_or_default();
+        field.edited = true;
+        field.folder_chosen = true;
+    }
+}
+
 fn apply_browsed_folder(app: &mut SolveApp, id: u64, key: &str, path: String) {
     let Some(dialog) = app.plugin_menu.dialogs.iter_mut().find(|dialog| dialog.id == id) else { return };
     let Some(fields) = dialog.fields.as_mut() else { return };

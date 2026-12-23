@@ -1176,33 +1176,7 @@ impl<'a> Panel<'a> {
                         let scrolls = scroll.content_size.y > scroll.inner_rect.height() + 0.5;
                         d.insert_temp(self.id.with("body_scrollbar"), scrolls.then_some(scroll.inner_rect));
                     });
-                    // Content running on past either end of the viewport fades out into the card, so a
-                    // field cut by the header or the footer reads as "scroll for more" rather than as a
-                    // clipped dialog.
-                    let (view, offset) = (scroll.inner_rect, scroll.state.clamped_offset().y);
-                    let band = Self::body_fade().min(view.height() / 2.0);
-                    let edges = [
-                        (offset > 0.5 && !self.pinned_top, view.top(), view.top() + band, self.frame.fill, egui::Color32::TRANSPARENT),
-                        (
-                            offset + view.height() < scroll.content_size.y - 0.5,
-                            view.bottom() - band,
-                            view.bottom(),
-                            egui::Color32::TRANSPARENT,
-                            self.frame.fill,
-                        ),
-                    ];
-                    for (more, top, bottom, top_colour, bottom_colour) in edges {
-                        if more {
-                            let mut mesh = egui::Mesh::default();
-                            mesh.colored_vertex(egui::pos2(view.left(), top), top_colour);
-                            mesh.colored_vertex(egui::pos2(view.right(), top), top_colour);
-                            mesh.colored_vertex(egui::pos2(view.right(), bottom), bottom_colour);
-                            mesh.colored_vertex(egui::pos2(view.left(), bottom), bottom_colour);
-                            mesh.add_triangle(0, 1, 2);
-                            mesh.add_triangle(0, 2, 3);
-                            ui.painter().add(mesh);
-                        }
-                    }
+                    scroll_fade(ui, &scroll, self.frame.fill, !self.pinned_top);
                     solidcraft_ui_registry::publish_count("dialog:body:content_height", f64::from(scroll.content_size.y));
                     solidcraft_ui_registry::publish_count("dialog:body:scroll_y", f64::from(scroll.state.clamped_offset().y));
                     solidcraft_ui_registry::publish_rect("dialog:body:viewport", scroll.inner_rect);
@@ -1794,6 +1768,30 @@ pub fn page_list<S>(ui: &mut Ui, selected: &mut usize, pages: &[WindowPage<'_, S
     page_list_sized(ui, selected, pages, state, 16.0, egui::Margin::same(Tokens::get().space_16 as i8), None, None, false);
 }
 
+/// Content running on past either end of a scrolled viewport fades out into `fill`, so a row cut
+/// off there reads as "scroll for more" rather than as the end. `top` is off for a body that draws
+/// its own bar there.
+pub fn scroll_fade<R>(ui: &Ui, scroll: &egui::scroll_area::ScrollAreaOutput<R>, fill: egui::Color32, top: bool) {
+    let (view, offset) = (scroll.inner_rect, scroll.state.clamped_offset().y);
+    let band = Panel::body_fade().min(view.height() / 2.0);
+    let edges = [
+        (top && offset > 0.5, view.top(), view.top() + band, fill, egui::Color32::TRANSPARENT),
+        (offset + view.height() < scroll.content_size.y - 0.5, view.bottom() - band, view.bottom(), egui::Color32::TRANSPARENT, fill),
+    ];
+    for (more, top, bottom, top_colour, bottom_colour) in edges {
+        if more {
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(egui::pos2(view.left(), top), top_colour);
+            mesh.colored_vertex(egui::pos2(view.right(), top), top_colour);
+            mesh.colored_vertex(egui::pos2(view.right(), bottom), bottom_colour);
+            mesh.colored_vertex(egui::pos2(view.left(), bottom), bottom_colour);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            ui.painter().add(mesh);
+        }
+    }
+}
+
 fn page_list_sized<S>(
     ui: &mut Ui,
     selected: &mut usize,
@@ -1851,7 +1849,11 @@ fn page_list_sized<S>(
             data.insert_temp(selection_id, *selected);
             previous != Some(*selected)
         });
-        egui::ScrollArea::vertical().id_salt("window_pages").max_height(list.height()).show(ui, |ui| {
+        // A short screen cuts the list, maybe right under a group heading: keep the bar in sight
+        // without the pointer, and fade the cut edge.
+        let bar = &mut ui.spacing_mut().scroll;
+        bar.dormant_handle_opacity = bar.dormant_handle_opacity.max(0.35);
+        let scroll = egui::ScrollArea::vertical().id_salt("window_pages").max_height(list.height()).show(ui, |ui| {
             for (index, page) in pages.iter().enumerate() {
                 if let Some(group) = page.group {
                     ui.add_space(t.space_8);
@@ -1907,6 +1909,7 @@ fn page_list_sized<S>(
                 response.backing_on_hover_text(label);
             }
         });
+        scroll_fade(ui, &scroll, t.dialog_footer, true);
     });
     if let Some((_, footer)) = sidebar_footer {
         let rect = egui::Rect::from_min_max(egui::pos2(nav_inner.left(), list.bottom()), nav_inner.max);
