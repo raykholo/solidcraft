@@ -3698,8 +3698,11 @@ fn free_off_window(session: Session) {
 
 /// The Browser, History and other panel content of designs no tab holds any more, closed or
 /// replaced in their tab, are let go, so the panels keep room for the designs opened after them
-/// (#25366).
+/// (#25366). Within a batch that can still be undone, the batch does it when it ends.
 pub(crate) fn release_panels(app: &mut SolveApp) {
+    if app.hold_panel_release {
+        return;
+    }
     let open: Vec<String> = open_sessions(app).into_iter().map(|session| session.document_id.clone()).collect();
     let Some(runtime) = app.panel_runtime.as_mut() else { return };
     if let Err(e) = runtime.release_closed_documents(&open) {

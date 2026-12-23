@@ -1023,6 +1023,8 @@ pub struct SolveApp {
     pub cat_overlay: crate::cat_overlay::State,
     /// Common panel foundation, internal opt-in; stays on the app across document tabs.
     pub(crate) panel_runtime: Option<panel_runtime::AppPanelRuntime>,
+    /// A batch that can still be undone is running: [`documents::release_panels`] waits for its end.
+    pub(crate) hold_panel_release: bool,
     /// Current immutable geometry while production content borrows the app.
     pub(crate) panel_content_frame: Option<panel_runtime::HostFrame>,
     pub(crate) panel_layout_preferences: panel_runtime::PanelLayoutPreferences,
@@ -1647,6 +1649,7 @@ impl SolveApp {
             #[cfg(feature = "cat")]
             cat_overlay: Default::default(),
             panel_runtime: None,
+            hold_panel_release: false,
             notice_frame: Default::default(),
             ui_runtime: modules::runtime(),
             module_presentation: Default::default(),

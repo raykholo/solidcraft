@@ -7690,6 +7690,77 @@ fn sequential_application_routes_refresh_after_file_new_and_same_document_model_
     }
 }
 
+/// A batch that can be undone keeps the panels of the design it replaces until it has succeeded
+/// (raykholo/solidcat#31).
+#[test]
+fn a_batch_lets_go_of_a_replaced_designs_panels_only_when_it_is_not_undone() {
+    use solidcraft_engine::plugin::ui::{Datum, UiValue};
+    let new_design = serde_json::json!({"command":"file.new","params":{"name":"Other"}});
+    let missing = serde_json::json!({"command":"timeline.edit","params":{"feature":999,"set":{"height":"5"}}});
+    let parameter = |name: &str, expression: &str| serde_json::json!({"command":"parameters.change","params":{"name":name,"expression":expression}});
+    let setup = || {
+        let (mut app, probe) = current_context_app();
+        let mut plugin = plugin_table_snapshot();
+        plugin.data = Default::default();
+        plugin.data.set_data(&[Datum { path: "/settings/name".into(), value: UiValue::Text("typed".into()) }]).unwrap();
+        plugin.data.merge_frame();
+        install_plugin_panel(&mut app, plugin);
+        app.run("panel.open", panel_command_editor()).unwrap();
+        let old = ControllerKey { instance: id("editor"), owner: ContentOwner::Document(DocumentId::new("context-a").unwrap()) };
+        probe.edit(&old, |state| state.draft = "typed, not applied".into()).unwrap();
+        (app, probe, old)
+    };
+    let typed = |app: &crate::SolveApp| {
+        let data = &app.session.plugin_state.panels["machining"].data["tools"];
+        matches!(data.get("/settings/name"), Some(UiValue::Text(text)) if text == "typed")
+    };
+    for (case, commands) in [
+        ("one failing step", serde_json::json!([new_design, missing])),
+        ("a run of edits, replayed step by step", serde_json::json!([new_design, missing, missing])),
+        ("a run of parameter edits, replayed step by step", serde_json::json!([new_design, parameter("one", "1"), parameter("two", "1 +")])),
+        ("two new designs", serde_json::json!([new_design, new_design, missing])),
+    ] {
+        let (mut app, probe, old) = setup();
+        let controllers = app.panel_runtime().unwrap().controller_count();
+        let reply = context_control(&mut app, "engine.batch", serde_json::json!({"coalesce_parameters":true,"commands":commands}));
+        assert_eq!(reply["result"]["rolled_back"], true, "{case}: {reply}");
+        assert!(reply["result"]["completed"].as_u64().unwrap() >= 1, "{case}: the design was replaced first: {reply}");
+        assert_eq!(app.session.document_id, "context-a", "{case}");
+        let state = probe.state(&old).unwrap();
+        assert_eq!((state.draft.as_str(), state.cancels, state.destroys), ("typed, not applied", 0, 0), "{case}");
+        assert!(state.transaction_live, "{case}: the panel's edit is still open");
+        assert_eq!(app.panel_runtime().unwrap().controller_count(), controllers, "{case}: nothing of the undone design is left");
+        assert!(typed(&app), "{case}: a plugin panel keeps its values too");
+        // The batch is over: a design replaced now has its panel closed at once, as ever.
+        app.run("file.new", serde_json::json!({})).unwrap();
+        let state = probe.state(&old).unwrap();
+        assert_eq!((state.cancels, state.destroys), (1, 1), "{case}: after a later file.new");
+    }
+    for (case, rollback, commands) in [
+        (
+            "success",
+            true,
+            serde_json::json!([new_design, {"command":"parameters.change","params":{"name":"fixture_editable","expression":1,"unit":""}}]),
+        ),
+        ("failure without rollback", false, serde_json::json!([new_design, missing])),
+    ] {
+        let (mut app, probe, old) = setup();
+        let reply = context_control(&mut app, "engine.batch", serde_json::json!({"rollback":rollback,"commands":commands}));
+        assert_eq!(reply["result"].get("failed").is_some(), !rollback, "{case}: {reply}");
+        assert_ne!(app.session.document_id, "context-a", "{case}");
+        let state = probe.state(&old).unwrap();
+        assert_eq!((state.cancels, state.destroys), (1, 1), "{case}: the old panel is closed, once");
+        assert!(!typed(&app), "{case}: the new design's plugin panel starts empty");
+    }
+    // Refused before its first step: nothing is closed, and nothing stays held.
+    let (mut app, probe, old) = setup();
+    let reply = context_control(&mut app, "engine.batch", serde_json::json!({"commands":[new_design, {"command":"no.such.command"}]}));
+    assert_eq!(reply["result"]["completed"], 0, "{reply}");
+    assert_eq!(probe.state(&old).unwrap().destroys, 0);
+    app.run("file.new", serde_json::json!({})).unwrap();
+    assert_eq!(probe.state(&old).unwrap().destroys, 1);
+}
+
 #[derive(Clone)]
 struct SharedCommandNative(std::rc::Rc<std::cell::RefCell<FakeNativeAdapter>>);
 impl NativeHostAdapter for SharedCommandNative {
