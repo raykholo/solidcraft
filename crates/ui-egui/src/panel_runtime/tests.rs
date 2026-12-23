@@ -17606,6 +17606,78 @@ fn a_cut_plugin_panel_scrolls_and_shows_the_answer_to_a_press() {
     assert!((rect("title").top() - top).abs() < 1.0, "a new page starts at its top");
 }
 
+/// Controls taller than the panel scroll with the wheel, so the last one can be reached and pressed;
+/// a button laid out after them stays in the panel. Controls that fit do not move.
+#[test]
+fn plugin_controls_taller_than_the_panel_scroll_to_the_last_one() {
+    use solidcraft_engine::plugin::ui::*;
+    const HEIGHT: f32 = 300.0;
+    let next = |lines: usize, after: bool| {
+        let mut panel = plugin_table_snapshot();
+        let mut children: Vec<_> =
+            (0..lines).map(|i| serde_json::json!({"control": "label", "id": format!("line{i}"), "text": format!("Line {i}")})).collect();
+        children.push(serde_json::json!({"control": "button", "id": "next", "label": "Next", "on_press": "show"}));
+        let root = serde_json::json!({"control": "column", "id": "lesson", "children": children});
+        let controls = Node { widget: Widget::Controls(ControlsSpec { root }) };
+        panel.panel.layout = if after {
+            let button = ButtonSpec { label: "Close".into(), icon: None, entry: "choose".into(), enabled: None };
+            Layout { root: 0, nodes: vec![Node { widget: Widget::Group(vec![1, 2]) }, controls, Node { widget: Widget::Button(button) }] }
+        } else {
+            Layout { root: 0, nodes: vec![controls] }
+        };
+        let ctx = crate::fonts::test_context();
+        let mut actions = Vec::new();
+        let mut time = 0.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.1;
+            crate::test_support::frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, HEIGHT))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| super::plugin::draw(ui, &panel, 0, &mut actions, "in", 0),
+            );
+        };
+        let rect = |name: &str| crate::scenario::rect_of(&format!("plugin-panel:machining:tools:{name}")).unwrap();
+        frame(Vec::new());
+        frame(Vec::new());
+        let start = rect("next");
+        if after {
+            assert!(rect("button:choose").bottom() <= HEIGHT, "the button after the controls stays in: {:?}", rect("button:choose"));
+        }
+        for _ in 0..40 {
+            frame(vec![
+                egui::Event::PointerMoved(egui::pos2(100.0, 80.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -60.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ]);
+        }
+        for _ in 0..10 {
+            frame(Vec::new());
+        }
+        let end = rect("next");
+        frame(crate::test_support::pointer(end.center(), true));
+        frame(crate::test_support::pointer(end.center(), false));
+        (start, end, actions.iter().filter(|(entry, _)| entry == "show").count())
+    };
+    for after in [false, true] {
+        let (start, end, pressed) = next(60, after);
+        assert!(start.top() > HEIGHT, "Next starts below the panel: {start:?}");
+        assert!(end.top() >= 0.0 && end.bottom() <= HEIGHT, "the wheel brings Next into the panel: {end:?}");
+        assert_eq!(pressed, 1, "Next can be pressed there");
+    }
+    let (start, end, pressed) = next(3, false);
+    assert_eq!((start, pressed), (end, 1), "controls that fit stay where they are");
+}
+
 #[test]
 fn plugin_file_control_browses_through_the_host_and_grants_only_a_chosen_file() {
     use solidcraft_engine::plugin::ui::*;
@@ -17790,6 +17862,31 @@ fn designs_opened_one_after_another_keep_their_panels() {
         // The controllers kept stay as many as after the first design closed.
         let count = app.panel_runtime().unwrap().controller_count();
         assert_eq!(*retained.get_or_insert(count), count, "opening {opening}");
+    }
+}
+
+/// As above for a design that takes the place of the one in its tab (File > New over the control
+/// channel): nothing closes a tab, and the replaced design still gives its owner back. A design
+/// open in another tab keeps its panel content.
+#[test]
+fn designs_replaced_in_their_tab_keep_their_panels() {
+    let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    super::production::enable_production(&mut app).unwrap();
+    app.panel_runtime.as_mut().unwrap().reconcile(&app.session).unwrap();
+    let one_design = app.panel_runtime().unwrap().controller_count();
+    crate::documents::new_tab(&mut app);
+    app.panel_runtime.as_mut().unwrap().reconcile(&app.session).unwrap();
+    let two_designs = app.panel_runtime().unwrap().controller_count();
+    assert!(two_designs > one_design, "the design in the other tab keeps its content: {one_design}, {two_designs}");
+    for opening in 0..40 {
+        let before = app.session.document_id.clone();
+        app.run("file.new", serde_json::json!({})).unwrap();
+        assert_ne!(app.session.document_id, before, "opening {opening}");
+        assert_eq!(app.docs.count(), 2, "opening {opening}");
+        let listed = app.run("panel.list", serde_json::json!({}));
+        assert!(listed.is_ok(), "opening {opening}: {listed:?}");
+        app.panel_runtime.as_mut().unwrap().reconcile(&app.session).unwrap();
+        assert_eq!(app.panel_runtime().unwrap().controller_count(), two_designs, "opening {opening}");
     }
 }
 

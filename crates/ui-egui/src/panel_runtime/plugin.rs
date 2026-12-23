@@ -795,7 +795,7 @@ fn draw_above(
                 }
             });
         }),
-        model::Widget::Form(spec) => inset(ui, |ui| form(ui, panel, spec, actions, units)),
+        model::Widget::Form(spec) => scrolled(ui, below, "plugin-form", |ui| inset(ui, |ui| form(ui, panel, spec, actions, units))),
         model::Widget::Text(text) | model::Widget::EmptyState(text) => inset(ui, |ui| {
             let response = ui.label(text);
             crate::scenario::publish_rect(&format!("plugin-panel:{}:{}:text:{index}", panel.plugin, panel.panel.id), response.rect);
@@ -810,7 +810,9 @@ fn draw_above(
             crate::ui_kit::progress(ui, &format!("plugin_panel:{}:{}", panel.plugin, panel.panel.id), fraction);
             ui.label(format!("{:.0} %", fraction * 100.0));
         }),
-        model::Widget::Controls(controls) => inset(ui, |ui| kit_controls(ui, panel, controls, actions)),
+        model::Widget::Controls(controls) => {
+            scrolled(ui, below, "plugin-controls", |ui| inset(ui, |ui| kit_controls(ui, panel, controls, actions)));
+        }
         model::Widget::ItemTree(_) | model::Widget::Chart(_) | model::Widget::Unknown => inset(ui, |ui| {
             ui.label(tr!("ui.plugin_panel_newer"));
         }),
@@ -860,6 +862,14 @@ fn above(ui: &mut egui::Ui, below: f32, add: impl FnOnce(&mut egui::Ui)) {
     let least = crate::ui_kit::table_row_height() * 4.0;
     let height = (available - below).max(least.min(available));
     ui.allocate_ui(egui::vec2(ui.available_width(), height), add);
+}
+
+/// Draws controls that scroll once they are taller than the height left for them, so what is below
+/// the panel's edge can be reached. Shorter ones keep their own height.
+fn scrolled(ui: &mut egui::Ui, below: f32, salt: &str, add: impl FnOnce(&mut egui::Ui)) {
+    above(ui, below, |ui| {
+        egui::ScrollArea::vertical().id_salt(salt).min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, add);
+    });
 }
 
 /// A tree of kit controls (docs/design/plugin-ui.md): the kit checks it against its vocabulary and
