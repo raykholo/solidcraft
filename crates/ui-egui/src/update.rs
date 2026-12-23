@@ -778,6 +778,8 @@ pub fn available(app: &mut SolveApp) -> bool {
 /// again once a day (an hour after a failure), and a finished check is collected.
 pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     if STORE_BUILD {
+        // No updates here, but the graphics settings can restart the app.
+        forget_cancelled_restart(app);
         return;
     }
     poll_install(app);
@@ -785,11 +787,7 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     if app.updater.closing.is_some() {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
-    // Quitting to restart or install was cancelled (a "save changes?" answered Cancel).
-    if app.updater.launch.is_some() && app.docs.quitting.is_none() && !app.quit_requested {
-        app.updater.launch = None;
-        app.updater.graphics_restart = false;
-    }
+    forget_cancelled_restart(app);
     if !app.updater.started {
         app.updater.started = true;
         #[cfg(not(target_arch = "wasm32"))]
@@ -813,6 +811,15 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     {
         app.updater.launch_checked = true;
         start(app, ctx, false);
+    }
+}
+
+/// Quitting to restart or install was cancelled (a "save changes?" answered Cancel): the program
+/// to start is forgotten, or the next normal quit would start it.
+fn forget_cancelled_restart(app: &mut SolveApp) {
+    if app.updater.launch.is_some() && app.docs.quitting.is_none() && !app.quit_requested {
+        app.updater.launch = None;
+        app.updater.graphics_restart = false;
     }
 }
 
