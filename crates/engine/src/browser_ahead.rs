@@ -115,6 +115,30 @@ pub fn evaluated(reply: &[u8]) -> Result<Evaluated> {
     solidcraft_doc::Model::adopt_whole(&doc, &saved).map(Evaluated).map_err(|e| bad(e.to_string()))
 }
 
+/// The page's side of a whole design built in the worker ([`Mirror::answer`]): open, on the model
+/// that came with it, as a file saved with its model opens. Built here if the model isn't its own.
+pub fn opened(reply: &[u8]) -> Result<Session> {
+    if reply.len() > MAX_REPLY {
+        return Err(bad("reply too large"));
+    }
+    let (doc, saved) = solidcraft_io::read_design_with_model(reply).map_err(|e| bad(e.to_string()))?;
+    let saved = saved.ok_or_else(|| bad("the reply holds no model"))?;
+    let mut session = Session::opened(doc, Some(&saved));
+    session.mark_saved();
+    Ok(session)
+}
+
+/// A script's steps ([`crate::script_steps`]) as the commands a [`request`] sends.
+pub fn script_commands(script: &Value) -> Result<Vec<(String, Value)>> {
+    crate::script_steps(script)?
+        .iter()
+        .map(|step| {
+            let id = step.get("command").or_else(|| step.get("id")).and_then(Value::as_str).ok_or_else(|| bad("a step names no command"))?;
+            Ok((id.to_owned(), crate::step_params(step)?))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +230,28 @@ mod tests {
             let bounds = |s: &Session| s.model.state().bodies.iter().map(|b| (b.name.clone(), b.mesh().bounds())).collect::<Vec<_>>();
             assert_eq!(bounds(&s), bounds(&here), "{step}: the same bodies");
         }
+    }
+
+    /// Every built-in sample built in the worker opens on the page with nothing evaluated again,
+    /// and is the design its script builds here.
+    #[test]
+    fn a_sample_built_in_the_worker_opens_without_evaluating_it() {
+        let mut worker = Mirror::default();
+        for sample in crate::sample::samples() {
+            let name = sample.name;
+            let script = (sample.script)();
+            let commands = script_commands(&script).unwrap();
+            let reply = worker.answer(&request(&Session::default().doc, &commands).unwrap()).unwrap();
+            let there = opened(&reply).unwrap();
+            assert_eq!(there.model.last_recomputed, 0, "{name}: the worker's model is taken as it is");
+            assert!(there.undo.is_empty() && !there.is_dirty(), "{name}: a fresh, saved design");
+            let mut here = Session::default();
+            here.run_script(&script).unwrap();
+            assert_eq!(there.doc.features.len(), here.doc.features.len(), "{name}");
+            let bodies = |s: &Session| s.model.state().bodies.iter().map(|b| (b.name.clone(), b.mesh().bounds())).collect::<Vec<_>>();
+            assert_eq!(bodies(&there), bodies(&here), "{name}: the same bodies");
+        }
+        assert!(opened(b"").is_err());
     }
 
     /// A request or reply that isn't one, or is cut short, is refused, never a panic.

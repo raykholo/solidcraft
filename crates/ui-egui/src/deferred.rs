@@ -33,6 +33,9 @@ pub trait BrowserAheadHost {
     /// `done` (`None` when it could not answer: the page then evaluates the command itself).
     /// False when it could not be sent.
     fn submit_ahead(&self, request: Vec<u8>, done: std::sync::mpsc::Sender<Option<solidcraft_engine::Evaluated>>) -> bool;
+    /// The same for a whole design: the reply itself arrives, for
+    /// [`solidcraft_engine::browser_ahead::opened`].
+    fn submit_design(&self, request: Vec<u8>, done: std::sync::mpsc::Sender<Option<Vec<u8>>>) -> bool;
 }
 
 /// A command computing off the window thread.

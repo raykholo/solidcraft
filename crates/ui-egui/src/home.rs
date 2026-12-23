@@ -44,6 +44,37 @@ pub(crate) fn clear_launch_bowl(app: &mut SolveApp) {
     }
 }
 
+/// The bowl's number among the samples built beside the page.
+#[cfg(all(feature = "solidcat", target_arch = "wasm32"))]
+const BOWL: usize = usize::MAX;
+
+/// The bowl's tile: in the browser it is built in the worker, as the samples are.
+#[cfg(feature = "solidcat")]
+fn pick_catbowl(app: &mut SolveApp) {
+    #[cfg(target_arch = "wasm32")]
+    if app.browser_ahead.is_some() {
+        if app.home.samples.contains_key(&BOWL) {
+            open_sample(app, BOWL);
+        } else {
+            app.home.wanted = Some(BOWL);
+        }
+        return;
+    }
+    open_catbowl(app);
+}
+
+/// Whether the bowl was picked and is still being built beside the page.
+#[cfg(feature = "solidcat")]
+fn bowl_opening(app: &SolveApp) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return app.home.wanted == Some(BOWL);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = app;
+        false
+    }
+}
+
 #[cfg(feature = "solidcat")]
 fn open_catbowl(app: &mut SolveApp) {
     match solidcraft_engine::io::read_design(include_bytes!("../assets/cat/catbowl.sc")) {
@@ -186,6 +217,9 @@ pub struct HomeState {
     stop: std::sync::Arc<solidcraft_engine::doc::progress::Progress>,
     /// A sample picked before its design was ready.
     wanted: Option<usize>,
+    /// The sample the browser's worker is building, and where its design arrives.
+    #[cfg(target_arch = "wasm32")]
+    building: Option<(usize, std::sync::mpsc::Receiver<Option<Vec<u8>>>)>,
     /// Whether each recent file is there, found off the window thread (a stat of a slow or
     /// disconnected drive must not hold up the page); unknown counts as there.
     present: HashMap<String, bool>,
@@ -705,6 +739,78 @@ fn start_sample(h: &mut HomeState) {
     }
 }
 
+/// What the worker needs to build sample `i`: a design to start from and the commands to run on it.
+#[cfg(target_arch = "wasm32")]
+fn sample_request(app: &SolveApp, i: usize) -> Option<Vec<u8>> {
+    use solidcraft_engine::browser_ahead::{request, script_commands};
+    #[cfg(feature = "solidcat")]
+    if i == BOWL {
+        let mut doc = solidcraft_engine::io::read_design(include_bytes!("../assets/cat/catbowl.sc")).ok()?;
+        doc.name = tr!(app, "cat.bowl_title").into();
+        return request(&doc, &[]).ok();
+    }
+    #[cfg(not(feature = "solidcat"))]
+    let _ = app;
+    let samples = solidcraft_engine::sample::samples();
+    request(&Session::default().doc, &script_commands(&(samples.get(i)?.script)()).ok()?).ok()
+}
+
+/// The picked sample's design once it is built. The browser has no threads, and building one here
+/// stops the page for seconds, so the worker beside the page builds it ([`crate::deferred`]) and
+/// the page opens what comes back. Without the worker the page builds it, as before.
+#[cfg(target_arch = "wasm32")]
+fn build_wanted(app: &mut SolveApp, ctx: &egui::Context) -> Option<Made> {
+    let wait = std::time::Duration::from_millis(100);
+    let made = |i: usize, session: Option<Session>| (format!("sample:{i}"), None, session);
+    let here = |app: &mut SolveApp, i: usize| {
+        #[cfg(feature = "solidcat")]
+        if i == BOWL {
+            app.home.wanted = None;
+            open_catbowl(app);
+            return None;
+        }
+        let _ = app;
+        Some(make(&format!("sample:{i}")))
+    };
+    if let Some((i, reply)) = app.home.building.take() {
+        let reply = match reply.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                app.home.building = Some((i, reply));
+                ctx.request_repaint_after(wait);
+                return None;
+            }
+            reply => reply.ok().flatten(),
+        };
+        let session = reply.and_then(|bytes| match solidcraft_engine::browser_ahead::opened(&bytes) {
+            Ok(session) => Some(session),
+            Err(error) => {
+                log::warn!("the sample built beside the page does not open: {error}");
+                None
+            }
+        });
+        if let Some(mut session) = session {
+            if let Some(sample) = solidcraft_engine::sample::samples().get(i) {
+                session.doc_mut().name = sample.name.to_string();
+                session.mark_saved();
+            }
+            return Some(made(i, Some(session)));
+        }
+        return if app.home.wanted == Some(i) { here(app, i) } else { None };
+    }
+    let i = app.home.wanted.filter(|i| !app.home.samples.contains_key(i))?;
+    if let Some(host) = app.browser_ahead.clone()
+        && let Some(request) = sample_request(app, i)
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        if host.submit_design(request, tx) {
+            app.home.building = Some((i, rx));
+            ctx.request_repaint_after(wait);
+            return None;
+        }
+    }
+    here(app, i)
+}
+
 /// Take finished pictures and designs (one job per frame on the web, where there are no
 /// threads).
 fn poll(app: &mut SolveApp, ctx: &egui::Context) {
@@ -759,9 +865,11 @@ fn poll(app: &mut SolveApp, ctx: &egui::Context) {
         }
     }
     #[cfg(target_arch = "wasm32")]
-    if let Some(i) = app.home.wanted {
-        done.push(make(&format!("sample:{i}")));
-        ctx.request_repaint();
+    if app.home.wanted.is_some() || app.home.building.is_some() {
+        if let Some(made) = build_wanted(app, ctx) {
+            done.push(made);
+            ctx.request_repaint();
+        }
     } else if !app.home.queued.is_empty() {
         let key = app.home.queued.remove(0);
         done.push(make(&key));
@@ -1206,7 +1314,7 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
         0,
         start_page::Sample {
             title: tr!(app, "cat.bowl_title").into(),
-            description: tr!(app, "cat.bowl_about").into(),
+            description: (if bowl_opening(app) { tr!(app, "home.opening") } else { tr!(app, "cat.bowl_about") }).into(),
             icon: start_page::Icon::Kit("box"),
             thumbnail: texture(app.home.thumbs.get("catbowl").and_then(Option::as_ref)),
             chosen: FileAction::CatBowl,
@@ -1511,7 +1619,7 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, action: FileAction) {
         }
         FileAction::Sample(index) => open_sample(app, index),
         #[cfg(feature = "solidcat")]
-        FileAction::CatBowl => open_catbowl(app),
+        FileAction::CatBowl => pick_catbowl(app),
         #[cfg(feature = "solidcat")]
         FileAction::Lessons => open_lessons(app, ctx),
     }
