@@ -37,6 +37,7 @@ pub(crate) struct State {
     observed_uid: Option<u64>,
     observed_view: Option<serde_json::Value>,
     observed: Option<DesignToken>,
+    observed_sketch: Option<u64>,
     observed_links: Arc<BTreeMap<u64, LinkChange>>,
     pending: Option<(Notification, f64)>,
     job: Option<Job>,
@@ -49,6 +50,16 @@ impl State {
             return;
         }
         self.invalidate(token, now);
+    }
+
+    /// Opening or finishing a sketch can leave the geometry, and so the token, as it was. Listeners
+    /// that read the open sketch still need to hear of it.
+    fn observe_sketch(&mut self, sketch: Option<u64>, now: f64) {
+        if self.observed_sketch == sketch {
+            return;
+        }
+        self.observed_sketch = sketch;
+        self.invalidate(self.observed.clone(), now);
     }
 
     fn invalidate(&mut self, token: Option<DesignToken>, now: f64) {
@@ -173,9 +184,11 @@ pub(crate) fn observe(app: &mut SolveApp) {
         app.plugins.events.pending = None;
         app.plugins.events.opened.clear();
         app.plugins.events.observed_links = Default::default();
+        app.plugins.events.observed_sketch = app.session.active_sketch;
         app.plugins.events.invalidate(Some(token), app.now);
     } else {
         app.plugins.events.observe(Some(token), app.now);
+        app.plugins.events.observe_sketch(app.session.active_sketch, app.now);
     }
     let mut camera = app.cam;
     camera.fov = app.view_fov();
@@ -504,6 +517,19 @@ mod view_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_and_finishing_a_sketch_each_notify_once() {
+        let mut state = State::default();
+        state.observe_sketch(None, 0.0);
+        assert!(state.take_notification(0.2).is_none());
+        state.observe_sketch(Some(3), 1.0);
+        assert!(state.take_notification(1.2).unwrap().design_changed);
+        state.observe_sketch(Some(3), 2.0);
+        assert!(state.take_notification(2.2).is_none());
+        state.observe_sketch(None, 3.0);
+        assert!(state.take_notification(3.2).unwrap().design_changed);
+    }
 
     #[test]
     fn on_show_is_queued_once_per_opening() {
