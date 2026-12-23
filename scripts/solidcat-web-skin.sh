@@ -1,6 +1,6 @@
 #!/bin/sh
-# SolidCat's browser build: the name on the built site. Run by Trunk.solidcat.toml's post_build
-# hook, before `cargo xtask web-offline` lists the files, on the site in TRUNK_STAGING_DIR (or on
+# SolidCat's browser build: the name on the built site, and the cat's pictures beside the page. Run by
+# Trunk.solidcat.toml's post_build hook, before `cargo xtask web-offline` lists the files, on the site in TRUNK_STAGING_DIR (or on
 # the directory given as $1). The stock files are untouched, so the stock web build is the same.
 set -eu
 dir="${1:-${TRUNK_STAGING_DIR:?run as a Trunk hook, or give the built site's directory}}"
@@ -37,3 +37,6 @@ awk -v css="$styles/loading-solidcat.css" '
 ' "$dir/index.html" > "$dir/index.html.skin"
 cat "$dir/index.html.skin" > "$dir/index.html"
 rm "$dir/index.html.skin"
+
+# The cat's pictures, which this build's program fetches after its first frame.
+python3 "$here/solidcat-web-pictures.py" "$dir"

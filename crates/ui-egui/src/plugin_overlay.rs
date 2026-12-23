@@ -81,6 +81,9 @@ fn preview_changed(drawn: Option<&[u8]>, palette: &[u8]) -> bool {
 #[cfg(feature = "cat")]
 pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
     let Some(rs) = app.plugin_shaders.render_state().cloned() else { return false };
+    if !crate::cat_overlay::pictures_here() {
+        return false;
+    }
     let palette = crate::cat_coat::palette_bytes(&crate::cat_coat::themed(app, crate::cat_overlay::ID), app.preferences.cat_chonk);
     let folder = crate::plugin_shaders::folder_of(app, crate::cat_overlay::STILL);
     let preview = &mut app.plugin_shaders.overlay.preview;
@@ -950,6 +953,11 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let ctx = painter.ctx().clone();
     if app.plugin_shaders.overlay.active.as_ref().is_some_and(|a| a.key != shader) {
         retire(app);
+    }
+    // The cat's pictures can come after the page's first frame: no cat until they are here.
+    #[cfg(feature = "cat")]
+    if crate::cat_overlay::ours(&shader) && !crate::cat_overlay::pictures_here() {
+        return;
     }
     if app.plugin_shaders.overlay.active.is_none() {
         if app.plugin_shaders.overlay.loading.as_ref().is_none_or(|(k, _)| *k != shader) {
