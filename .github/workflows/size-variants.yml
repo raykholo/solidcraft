@@ -1,0 +1,107 @@
+name: Wasm size variants
+
+# One build per setting, same source and features as learn-preview.yml; only the profile changes.
+# Each uploads its sizes and its built site (for speed timing). Deploys nothing.
+# Start: push this file to a branch named size-variants-mix.
+on:
+  push:
+    branches: [size-variants-mix]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TRUNK_VERSION: v0.21.14
+
+jobs:
+  variant:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [kernel-fast, kernel-small]
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: ". -> target"
+          shared-key: learn-preview
+          cache-on-failure: true
+      - name: Give the runner 16 GB of swap
+        run: |
+          sudo swapoff -a
+          sudo rm -f /swapfile /mnt/swapfile
+          sudo fallocate -l 16G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+      - name: Install trunk
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: The variant's profile
+        run: |
+          python3 - "${{ matrix.variant }}" <<'PYTHON'
+          import re, sys
+          v = sys.argv[1]
+          t = open("Cargo.toml").read()
+          if v in ("all-s", "all-z"):
+              level = v[-1]
+              # every per-crate override under web-release, then the profile's own default
+              t, n = re.subn(r'(\[profile\.web-release\.package\.[^\]]+\]\nopt-level = )3', r'\g<1>"%s"' % level, t)
+              assert n >= 30, n
+              t, n = re.subn(r'(\[profile\.web-release\]\n(?:.*\n)*?opt-level = )"s"', r'\g<1>"%s"' % level, t, count=1)
+              assert n == 1
+          blocks = re.compile(r'(\[profile\.web-release\.package\.([^\]]+)\]\nopt-level = )3')
+          fast = {"solidcore-kernel", "solidcore-ops", "solidcore-tess", "solidcraft-geom", "solidcraft-math"}
+          small = {"solidcore-kernel", "solidcore-blend", "solidcore-offset", "solidcore-sweep"}
+          if v == "kernel-fast":
+              t, n = blocks.subn(lambda m: m.group(0) if m.group(2).strip('"') in fast else m.group(1) + '"s"', t)
+              assert n >= 30, n
+          if v == "kernel-small":
+              t, n = blocks.subn(lambda m: m.group(1) + '"s"' if m.group(2).strip('"') in small else m.group(0), t)
+              assert n >= 30, n
+              assert t.count('opt-level = "s"') >= 4
+          if v == "fat-lto":
+              t = t.replace("[profile.web-release]\n", '[profile.web-release]\nlto = "fat"\ncodegen-units = 1\n', 1)
+          open("Cargo.toml", "w").write(t)
+          PYTHON
+          git diff --stat
+      - name: Build the web app with SolidCat and plugins on
+        timeout-minutes: 270
+        working-directory: apps/solidcraft-web
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
+          echo "features: $features"
+          sudo -E env PATH="$PATH" HOME="$HOME" \
+            systemd-run --scope --quiet -p MemoryHigh=12500M -p MemoryMax=13G -- \
+            setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups -- \
+            nice -n 5 /usr/bin/time -v trunk --config Trunk.solidcat.toml build --release --no-default-features --features "$features" --dist ../../dist/variant --public-url ./
+      - name: Sizes
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq brotli
+          f=$(ls dist/variant/*_bg.wasm)
+          {
+            echo "variant ${{ matrix.variant }}"
+            echo "raw $(stat -c %s "$f")"
+            echo "gzip9 $(gzip -9 -c "$f" | wc -c)"
+            echo "brotli11 $(brotli -q 11 -w 24 -c "$f" | wc -c)"
+          } | tee "$RUNNER_TEMP/sizes.txt"
+          cat "$RUNNER_TEMP/sizes.txt" >> "$GITHUB_STEP_SUMMARY"
+          cp "$RUNNER_TEMP/sizes.txt" dist/variant/sizes.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: variant-${{ matrix.variant }}
+          path: dist/variant
+          retention-days: 14
