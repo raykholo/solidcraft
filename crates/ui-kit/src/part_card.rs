@@ -146,7 +146,7 @@ pub fn part_card(ui: &mut Ui, card: PartCard<'_>) -> Response {
 
 /// A card that is one picture the host drew itself (a texture `picture_size` in shape), with its
 /// name under it. The picture keeps its shape; `None` leaves the tile empty until it is drawn.
-pub fn picture_card(
+pub fn image_card(
     ui: &mut Ui,
     name: &str,
     picture: Option<egui::TextureId>,
