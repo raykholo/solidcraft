@@ -145,12 +145,14 @@ pub fn part_card(ui: &mut Ui, card: PartCard<'_>) -> Response {
 }
 
 /// A card that is one picture the host drew itself (a texture `picture_size` in shape), with its
-/// name under it. The picture keeps its shape; `None` leaves the tile empty until it is drawn.
+/// name under it. `shown` is the part of the picture to show, in its own points; it keeps its
+/// shape. `None` leaves the tile empty until it is drawn.
 pub fn image_card(
     ui: &mut Ui,
     name: &str,
     picture: Option<egui::TextureId>,
     picture_size: egui::Vec2,
+    shown: egui::Rect,
     width: f32,
     selected: bool,
     accent: TabAccent,
@@ -161,10 +163,11 @@ pub fn image_card(
     let tile = egui::Rect::from_min_size(rect.min, vec2(width, size.picture()));
     let painter = ui.painter_at(rect.expand(1.0));
     painter.rect_filled(tile, t.radius_md, if selected { accent.soft } else { t.dialog_footer });
-    if let Some(id) = picture.filter(|_| picture_size.x > 0.0 && picture_size.y > 0.0) {
-        let scale = (tile.width() / picture_size.x).min(tile.height() / picture_size.y);
-        let at = egui::Rect::from_center_size(tile.center(), picture_size * scale);
-        painter.image(id, at, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+    if let Some(id) = picture.filter(|_| picture_size.x > 0.0 && picture_size.y > 0.0 && shown.is_positive()) {
+        let scale = (tile.width() / shown.width()).min(tile.height() / shown.height());
+        let at = egui::Rect::from_center_size(tile.center(), shown.size() * scale);
+        let part = egui::Rect::from_min_max((shown.min.to_vec2() / picture_size).to_pos2(), (shown.max.to_vec2() / picture_size).to_pos2());
+        painter.image(id, at, part, egui::Color32::WHITE);
     }
     let edge = if selected {
         t.primary_border(accent.color)

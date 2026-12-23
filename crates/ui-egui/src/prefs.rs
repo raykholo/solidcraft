@@ -5022,6 +5022,11 @@ fn accent_colour(file: &crate::theme_files::ThemeFile, values: &BTreeMap<String,
     Some(crate::theme_accent::colour_of(&spec, value, &tokens, file.base.is_dark()).unwrap_or(tokens.accent).to_opaque())
 }
 
+/// The theme on screen: the chosen one, or the slot in use while the app follows the system.
+pub(crate) fn shown_theme(app: &SolveApp) -> &str {
+    if app.preferences.theme == "system" { theme_picker::slot_id(&app.preferences, app.ui.dark) } else { &app.preferences.theme }
+}
+
 /// Export the tile the user chose, without applying it or changing the dialog snapshot.
 fn theme_file(app: &SolveApp, id: &str, system_dark: bool) -> serde_json::Value {
     use crate::theme_files::{Base, export, find};

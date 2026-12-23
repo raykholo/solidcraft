@@ -6,6 +6,10 @@ use crate::{SolveApp, cat_coat, ui_kit};
 const DRAG_KEY: &str = "cat_looks";
 /// Preferences' own picture is slot 0 ([`crate::plugin_overlay::cat_still`]).
 const FIRST_SLOT: usize = 1;
+/// The part of a still picture the cat fills, at any size and in any breed, in the picture's points.
+const CAT_IN_PICTURE: [f32; 4] = [62.0, 56.0, 214.0, 154.0];
+/// The strip kept free under the panel, in points: the cat walks there, so a new look is seen on it.
+const CAT_ROOM: f32 = 120.0;
 /// The background choices, as the title bar's cat menu lists them, with their themes.
 const BACKGROUNDS: [(&str, &str); 5] =
     [("cream", "solidcat"), ("peach", "solidcat-peach"), ("apricot", "solidcat-apricot"), ("orange", "solidcat-orange"), ("night", "solidcat-dark")];
@@ -40,20 +44,17 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let moved = crate::frame::dock_offset(ctx, DRAG_KEY);
     let drag_bounds = crate::shell::tool_drag_rect(app, viewport);
     let anchor = crate::frame::offset_anchor(docked, moved, drag_bounds, side);
+    // On a short view the choices come first: the panel keeps this much height.
+    let mut room = drag_bounds;
+    room.max.y = room.bottom().min((viewport.bottom() - CAT_ROOM).max(anchor.y + 320.0));
     let title = tr!(app, "cat.ribbon.looks");
     // Three cards across where the view has the room for them.
     let card = ui_kit::PartCardSize::Medium.width() + ui_kit::PartCardSize::gap();
     let width = (card * 3.0 + t.space_12 * 3.0).min((docked.x - drag_bounds.left()).max(crate::frame::DIALOG_MIN_W));
-    let panel = ui_kit::Panel::new(
-        title,
-        egui::Id::unique("sc_cat_looks"),
-        anchor,
-        drag_bounds,
-        side,
-        ui_kit::Panel::feature_frame(ctx, app.ui.layout, side),
-    )
-    .actions("", tr!(app, "ui.close"))
-    .width(width);
+    let panel =
+        ui_kit::Panel::new(title, egui::Id::unique("sc_cat_looks"), anchor, room, side, ui_kit::Panel::feature_frame(ctx, app.ui.layout, side))
+            .actions("", tr!(app, "ui.close"))
+            .width(width);
     let mut closed = false;
     panel.window(ctx).show(ctx, |ui| {
         let heading = ui_kit::FeatureOptions { icon: "cat_looks", title, drag_key: DRAG_KEY, moved, docked, apply_label: None };
@@ -111,6 +112,8 @@ fn cards(app: &mut SolveApp, ui: &mut egui::Ui) {
     let columns = ui_kit::PartCardSize::Medium.columns_in(room).min(3);
     let width = ((room - gap * (columns - 1) as f32) / columns as f32).max(1.0);
     let [w, h] = crate::plugin_overlay::STILL_SIZE.map(|side| side as f32);
+    let [left, top, right, bottom] = CAT_IN_PICTURE;
+    let shown = egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
     let looks = looks(app);
     let mut picked = None;
     for (row, chunk) in looks.chunks(columns).enumerate() {
@@ -120,7 +123,7 @@ fn cards(app: &mut SolveApp, ui: &mut egui::Ui) {
                 let coat = cat_coat::of_look(app, id);
                 let picture = crate::plugin_overlay::cat_still(app, ui.ctx(), FIRST_SLOT + row * columns + column, &coat);
                 let selected = app.preferences.cat_coat == *id;
-                let card = ui_kit::image_card(ui, name, picture, egui::vec2(w, h), width, selected, accent);
+                let card = ui_kit::image_card(ui, name, picture, egui::vec2(w, h), shown, width, selected, accent);
                 crate::scenario::publish_target(&format!("cat_looks:{id}"), card.rect);
                 if card.clicked() {
                     picked = Some(*id);
@@ -156,7 +159,8 @@ fn background(app: &mut SolveApp, ui: &mut egui::Ui) {
         return;
     }
     let names: Vec<String> = BACKGROUNDS.iter().map(|(slug, _)| app.tr(&format!("cat.menu.{slug}")).to_owned()).collect();
-    let now = BACKGROUNDS.iter().position(|(_, theme)| app.preferences.theme == *theme);
+    let theme = crate::prefs::shown_theme(app).to_owned();
+    let now = BACKGROUNDS.iter().position(|(_, id)| theme == *id);
     let mut picked = None;
     ui.horizontal(|ui| {
         ui.label(app.tr("cat.ribbon.background"));
@@ -206,6 +210,22 @@ mod tests {
         h.step(&json!({"click":{"handle":"ribbon:cat:looks"}})).unwrap();
         h.frames(2);
         assert!(!h.app.home.open);
+    }
+
+    #[test]
+    fn a_new_profile_shows_which_background_it_has() {
+        let h = crate::scenario::Harness::new();
+        let theme = crate::prefs::shown_theme(&h.app);
+        assert!(super::BACKGROUNDS.iter().any(|(_, id)| theme == *id), "{theme} is none of the backgrounds");
+    }
+
+    #[test]
+    fn the_built_in_cat_sees_the_model_without_the_plugin_switch() {
+        crate::cat_overlay::register();
+        let h = crate::scenario::Harness::new();
+        assert!(!h.app.preferences.overlay_depth, "the switch for other plugins stays off");
+        assert!(crate::plugin_overlay::own_cat(crate::cat_overlay::ID));
+        assert!(!crate::plugin_overlay::own_cat("someone-elses-cat"));
     }
 
     #[test]
