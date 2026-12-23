@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 env:
-  SOLIDCRAFT_VERSION: 0.69.0-learn.6
-  TAG: v0.69.0-learn.6
+  SOLIDCRAFT_VERSION: 0.69.0-learn.7
+  TAG: v0.69.0-learn.7
   CARGO_PROFILE_RELEASE_DEBUG: "0"
   CARGO_PROFILE_RELEASE_LTO: "false"
 jobs:
