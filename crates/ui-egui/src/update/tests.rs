@@ -1205,6 +1205,7 @@ fn the_version_links_to_its_release_notes() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "no updater in SolidCat")]
 fn unavailable_preferences_show_disabled_update_controls_and_real_values() {
     use egui::accesskit::{Role, Toggled};
     let _language = solidcraft_ui_text::scope("en");

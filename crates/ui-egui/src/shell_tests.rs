@@ -2062,6 +2062,7 @@ fn title_bar_pills_open_their_pages_and_the_x_turns_off_only_that_pill() {
 /// #10260: an organization's policy shows "Managed by {name}" in the bar, Preferences and About;
 /// a computer without one shows none of it.
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "no report, Ko-fi, or Discord button in SolidCat")]
 fn an_organizations_policy_says_managed_by_in_the_bar_preferences_and_about() {
     let _language = solidcraft_ui_text::scope("en");
     let mut h = Harness::new();
@@ -2120,6 +2121,7 @@ fn an_organizations_policy_says_managed_by_in_the_bar_preferences_and_about() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "no Ko-fi or Discord link in SolidCat")]
 fn the_links_stay_in_help_about_and_home_when_the_pills_are_off() {
     let mut h = Harness::new();
     h.call("ui.resize", json!({"width":1280,"height":720}));
@@ -2155,6 +2157,11 @@ fn the_links_stay_in_help_about_and_home_when_the_pills_are_off() {
 fn status_bar_mouse_mapping_opens_the_mappings_and_picks_one_as_the_preferences_page_does() {
     use crate::context_menu::Target;
     let mut h = Harness::new();
+    // The cat greets once, by itself, and notes that among the preferences compared below.
+    #[cfg(feature = "cat")]
+    {
+        h.app.preferences.cat_helper_greeted = true;
+    }
     h.call("ui.resize", json!({"width":1400,"height":900}));
     h.call("ui.prefs", json!({"status_bar": true}));
     h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();

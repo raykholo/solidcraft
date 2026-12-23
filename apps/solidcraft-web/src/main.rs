@@ -2411,6 +2411,7 @@ mod tests {
 
     #[test]
     fn the_recovery_line_says_how_old_the_backup_is_when_it_knows() {
+        solidcraft_ui_egui::i18n::install();
         let now = 1_000_000_000.0;
         assert_eq!(recovery_line("Bowl", Some(now - 5.0 * 60_000.0), now), "Bowl · 5 min ago");
         for unknown in [None, Some(0.0)] {
