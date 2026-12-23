@@ -439,15 +439,19 @@ fn pointer_used(input: &egui::InputState) -> Option<&'static str> {
     })
 }
 
-/// The view control, the theme and the running tool, for `view.camera`'s `window`.
+/// The view control, the theme, the running tool or open form and whether the design is in its file, for
+/// `view.camera`'s `window`.
 fn window(app: &SolveApp, ctx: &egui::Context) -> serde_json::Value {
     let tool = app.tool.as_ref().map(|tool| serde_json::json!({"command": tool.cmd, "points": tool.pts.len(), "picks": tool.picks.len() + tool.point_picks.len()}));
+    let form = app.dialog.as_ref().map(|form| serde_json::json!({"command": form.command(), "picks": form.inputs.iter().map(|input| input.items.len()).sum::<usize>()}));
     serde_json::json!({
         "navigator": app.preferences.navigator_style,
         "theme": if ctx.global_style().visuals.dark_mode { "dark" } else { "light" },
         "navigation": app.preferences.nav,
         "tool": tool,
         "dialog": app.dialog.is_some(),
+        "form": form,
+        "saved": app.session.path.is_some() && !app.session.is_dirty(),
     })
 }
 

@@ -174,7 +174,9 @@ button of that plugin; the listener can ask again.
 A plugin's `view.camera` also answers `window`: the view control (`navigator`), the `theme` (`dark` or
 `light`), the mouse preset (`navigation`), what the user last scrolled with (`pointer`: `mouse`,
 `touchpad` or null), whether a command's `dialog` is open, and the running sketch `tool` as
-`{"command": "sketch.dimension", "points": 0, "picks": 1}` or null. A change in any of these but
+`{"command": "sketch.dimension", "points": 0, "picks": 1}` or null. `form` is the open
+dialog the same way, `{"command": "solid.extrude", "picks": 1}` or null, and `saved` tells whether the
+design is in its file with nothing changed since. A change in any of these but
 `pointer` calls the plugin's `design.changed` listeners too.
 
 A listener can refresh its own plugin's docked panel with `ui.set-data`, and rebuild
