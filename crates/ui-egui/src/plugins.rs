@@ -2977,24 +2977,24 @@ mod tests {
     #[test]
     fn choosing_a_theme_leaves_plugin_effects_on() {
         let mut h = appearance(true, |p| {
+            // SolidCat starts on the system theme, where a card sets the day or night theme instead.
+            p.theme = "dark".into();
             p.panel_shader = "test-glass/frost".into();
             p.background_shader = "test-glass/sky".into();
             p.tint_shader = "test-glass/amber".into();
         });
         for theme in ["light", "dark"] {
-            // The theme cards are a carousel: SolidCat's own themes can fill the first page. Page to the
-            // tile and click it, as theme_onyx_is_reachable_selectable_and_shows_its_options_in_both_views does.
-            let tile = format!("prefs:theme_tile:{theme}");
+            // SolidCat's own themes can fill the first page of cards.
+            let card = format!("prefs:theme:{theme}");
             while crate::scenario::rect_of("prefs:theme_previous").is_some() {
                 h.step(&serde_json::json!({"click":{"handle":"prefs:theme_previous"}})).unwrap();
                 h.frames(3);
             }
-            while crate::scenario::rect_of(&tile).is_none() && crate::scenario::rect_of("prefs:theme_next").is_some() {
+            while crate::scenario::rect_of(&card).is_none() && crate::scenario::rect_of("prefs:theme_next").is_some() {
                 h.step(&serde_json::json!({"click":{"handle":"prefs:theme_next"}})).unwrap();
                 h.frames(3);
             }
-            h.step(&serde_json::json!({"click":{"handle":tile}})).unwrap();
-            h.frames(4);
+            click(&mut h, &card);
             assert_eq!(h.app.preferences.theme, theme);
             assert_eq!(effects(&h), ["test-glass/frost", "test-glass/sky", "test-glass/amber"]);
             assert_eq!(effect_rows(), ["panel", "background", "tint"]);

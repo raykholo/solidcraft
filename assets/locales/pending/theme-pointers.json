@@ -7,5 +7,26 @@
     "prefs.pointer_theme": "From theme (default)",
     "prefs.pointer_system_choice": "System",
     "prefs.theme_include_pointer_cat_tip": "A theme file saved from your current look also keeps your pointer and cat."
+  },
+  "ar": {
+    "prefs.theme_include_pointer_cat_tip": "ملف السمة المحفوظ من مظهرك الحالي يحتفظ أيضًا بمؤشرك وقطتك."
+  },
+  "he": {
+    "prefs.theme_include_pointer_cat_tip": "קובץ ערכת נושא שנשמר מהמראה הנוכחי שומר גם את הסמן והחתול שלך."
+  },
+  "ja": {
+    "prefs.theme_include_pointer_cat_tip": "現在の外観から保存したテーマファイルに、ポインターと猫も含めます。"
+  },
+  "vi": {
+    "prefs.theme_include_pointer_cat_tip": "Tệp chủ đề được lưu từ giao diện hiện tại cũng giữ con trỏ và mèo của bạn."
+  },
+  "zh": {
+    "prefs.theme_include_pointer_cat_tip": "从当前外观保存的主题文件也会保留您的指针和猫。"
+  },
+  "de": {
+    "prefs.theme_include_pointer_cat_tip": "Eine Designdatei, die aus dem aktuellen Aussehen gespeichert wird, enthält auch Ihren Zeiger und Ihre Katze."
+  },
+  "ko": {
+    "prefs.theme_include_pointer_cat_tip": "현재 모양에서 저장한 테마 파일에 포인터와 고양이도 함께 저장됩니다."
   }
 }
