@@ -171,6 +171,12 @@ same checks as a click, when the wait is over (250 ms to 10 s), no mouse button 
 half drawn, no command is open and no text is being typed. It is dropped if the design, the open sketch or the view changes first, or the user presses a
 button of that plugin; the listener can ask again.
 
+A plugin's `view.camera` also answers `window`: the view control (`navigator`), the `theme` (`dark` or
+`light`), the mouse preset (`navigation`), what the user last scrolled with (`pointer`: `mouse`,
+`touchpad` or null), whether a command's `dialog` is open, and the running sketch `tool` as
+`{"command": "sketch.dimension", "points": 0, "picks": 1}` or null. A change in any of these but
+`pointer` calls the plugin's `design.changed` listeners too.
+
 A listener can refresh its own plugin's docked panel with `ui.set-data`, and rebuild
 its controls tree with `ui.set-controls`. The host
 adopts successful panel updates from the handler's scratch session and merges them
