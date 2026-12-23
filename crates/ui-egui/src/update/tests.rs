@@ -2003,6 +2003,7 @@ fn the_update_window_says_when_its_notes_are_only_in_english() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn the_update_window_shows_notes_in_the_interface_language_from_the_check() {
     let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
     let latest = json!({
