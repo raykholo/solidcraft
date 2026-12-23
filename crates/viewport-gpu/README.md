@@ -11,6 +11,9 @@ The crate reads no environment of an app's: the host chooses the adapter policy 
 are built on the CPU, and passes them in. wgpu's own `WGPU_BACKEND` and `WGPU_DX12_COMPILER` still
 apply.
 
+The studio that lights finished faces is computed by the build: `build.rs` runs the maths in
+`src/environment/tables.rs` and writes the texels the program includes, so no start computes them.
+
 ## Tests
 
 The GPU tests open their devices under `VIEWPORT_TEST_GPU` (`auto`, `hardware`, `software`, `cpu`;
