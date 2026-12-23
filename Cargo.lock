@@ -7711,6 +7711,7 @@ dependencies = [
  "flate2",
  "log",
  "serde_json",
+ "sha2 0.10.9",
  "sys-locale",
  "unicode-bidi",
 ]
@@ -7783,6 +7784,7 @@ dependencies = [
  "craft-plugin-wasm",
  "eframe",
  "egui",
+ "flate2",
  "js-sys",
  "log",
  "percent-encoding",
@@ -10033,6 +10035,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "solidcraft-ui-text",
  "syn 2.0.119",
  "toml 1.1.8+spec-1.1.0",
  "wit-component",

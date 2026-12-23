@@ -22,7 +22,8 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                                 &if app.preferences.language == solidcraft_ui_text::SYSTEM {
                                     tr!(app, "prefs.language_system").to_owned()
                                 } else {
-                                    solidcraft_ui_text::Locale::for_language(&app.preferences.language).display_name().into_owned()
+                                    // The choice, also while its file is still coming in the browser.
+                                    solidcraft_ui_text::Locale::chosen(&app.preferences.language).display_name().into_owned()
                                 },
                                 |ui| {
                                     if ui_kit::list_picker(

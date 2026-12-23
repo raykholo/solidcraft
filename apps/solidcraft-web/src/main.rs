@@ -27,6 +27,8 @@ mod form_check_worker;
 mod install;
 #[cfg(any(target_arch = "wasm32", test))]
 mod keep;
+#[cfg(any(target_arch = "wasm32", test))]
+mod language_files;
 #[cfg(target_arch = "wasm32")]
 mod linked;
 #[cfg(target_arch = "wasm32")]
@@ -643,6 +645,9 @@ mod web {
     /// The fetches of drawing fonts that have finished, for the next frame to hand on.
     type DrawingFontsDone = Rc<std::cell::RefCell<Vec<(solidcraft_engine::sketch::fallback::WebFont, Result<Vec<u8>, String>)>>>;
 
+    /// The fetches of language files that have ended, for the next frame to take.
+    type LanguageFilesDone = Rc<std::cell::RefCell<Vec<(&'static solidcraft_ui_text::Catalog, Result<Vec<u8>, String>)>>>;
+
     enum FormRestoreAfter {
         Kept { id: String, drop: bool },
         Recovery,
@@ -681,6 +686,9 @@ mod web {
         recents_synced: bool,
         /// The recent designs last checked for one file on the computer listed twice.
         recents_checked: Vec<String>,
+        /// The languages the program leaves out, each fetched when it is chosen.
+        languages: crate::language_files::LanguageFiles,
+        languages_done: LanguageFilesDone,
         /// On-demand script fonts: fetched only when a CJK language is selected.
         font: solidcraft_ui_egui::ui_kit::type_face::CjkFontLoader,
         font_result: FontLoadResult,
@@ -1592,6 +1600,36 @@ mod web {
             keep::asks_before_unload(self.launch.persists(), prefs.keep_unsaved_in_browser, prefs.keep_unsaved_also_asks, any, self.all_kept)
         }
 
+        /// Fetch the chosen language's file, and take it when it comes: the interface is English
+        /// until then, and stays English, saying so once, when it can't be had. The preference
+        /// keeps the choice either way, so the next visit asks again.
+        fn tick_language(&mut self, ctx: &egui::Context) {
+            let chosen = solidcraft_ui_text::Locale::chosen(&self.app.preferences.language).catalog();
+            let done = std::mem::take(&mut *self.languages_done.borrow_mut());
+            for (catalog, file) in done {
+                if let Err(why) = self.languages.arrived(chosen, catalog, file) {
+                    log::warn!("the language file {} is not available: {why}", catalog.file().unwrap_or_default());
+                    self.app.set_status(solidcraft_ui_egui::tr!("web.language_unavailable"), true);
+                }
+            }
+            if self.languages.wants(chosen)
+                && let Some(path) = crate::language_files::path(chosen)
+            {
+                let (done, ctx) = (self.languages_done.clone(), ctx.clone());
+                wasm_bindgen_futures::spawn_local(async move {
+                    let file = fetch_bytes(&format!("./{path}")).await;
+                    done.borrow_mut().push((chosen, file));
+                    ctx.request_repaint();
+                });
+            }
+            // An embed's language is not this browser's choice.
+            if self.launch.persists()
+                && let Some(language) = self.languages.in_use_changed(chosen)
+            {
+                keep_language_offline(language.as_ref());
+            }
+        }
+
         /// Whether the shell already has the on-demand face the live language needs.
         fn script_font_ready(&self) -> bool {
             match solidcraft_ui_egui::fonts::web_script_font_kind(solidcraft_ui_text::effective_language(&self.app.preferences.language)) {
@@ -1709,7 +1747,7 @@ mod web {
             let ctx = ctx.clone();
             let path = path.to_owned();
             wasm_bindgen_futures::spawn_local(async move {
-                let res = fetch_font_bytes(&path).await.map(|bytes| (path, bytes));
+                let res = fetch_bytes(&path).await.map(|bytes| (path, bytes));
                 *slot.borrow_mut() = Some(res);
                 ctx.request_repaint();
             });
@@ -1735,7 +1773,7 @@ mod web {
                 }
                 let (done, ctx) = (self.drawing_fonts_done.clone(), ctx.clone());
                 wasm_bindgen_futures::spawn_local(async move {
-                    let res = fetch_font_bytes(&format!("./{}/{}", crate::FONTS, font.file())).await;
+                    let res = fetch_bytes(&format!("./{}/{}", crate::FONTS, font.file())).await;
                     done.borrow_mut().push((font, res));
                     ctx.request_repaint();
                 });
@@ -1749,8 +1787,9 @@ mod web {
             // take a right-click for itself and open its own menu; the app then closes or skips
             // its own menu once.
             self.app.menu.browser_menu = self.mouse_buttons.borrow_mut().take_menu();
-            // First: a language another tab chose fetches its font this frame.
+            // First: a language another tab chose fetches its file and its font this frame.
             self.load_other_tabs_prefs();
+            self.tick_language(ctx);
             self.tick_font(ctx);
             self.fetch_drawing_fonts(ctx);
             self.app.logic(ctx);
@@ -1891,8 +1930,29 @@ mod web {
         log::info!("SolidCraft graphics: {backend:?}, MSAA {drawn}x (saved {}x)", app.preferences.msaa);
     }
 
-    /// Fetch font bytes asynchronously through the browser.
-    async fn fetch_font_bytes(url: &str) -> Result<Vec<u8>, String> {
+    /// Have the service worker keep the language in use for offline visits (index.html, sw.js).
+    fn keep_language_offline(language: Option<&crate::language_files::InUse>) {
+        let Some(window) = web_sys::window() else { return };
+        // Only where the page has a service worker.
+        let Some(keep) = js_sys::Reflect::get(&window, &"solidcraftKeepLanguage".into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        else {
+            return;
+        };
+        let told: wasm_bindgen::JsValue = match language {
+            Some(language) => {
+                let object = js_sys::Object::new();
+                for (key, value) in [("id", language.id), ("file", language.file.as_str()), ("sha256", language.sha256.as_str())] {
+                    let _ = js_sys::Reflect::set(&object, &key.into(), &value.into());
+                }
+                object.into()
+            }
+            None => wasm_bindgen::JsValue::NULL,
+        };
+        let _ = keep.call1(&window, &told);
+    }
+
+    /// Fetch a file's bytes asynchronously through the browser: a font, a language file.
+    async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
         let window = web_sys::window().ok_or("no window")?;
         let resp_val = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(url)).await.map_err(|e| format!("{e:?}"))?;
         let resp: web_sys::Response = resp_val.dyn_into().map_err(|_| "response cast failed")?;
@@ -2118,6 +2178,8 @@ mod web {
                             rename_focus: false,
                             recents_synced: false,
                             recents_checked: Vec::new(),
+                            languages: Default::default(),
+                            languages_done: Default::default(),
                             font: Default::default(),
                             font_result: Rc::new(std::cell::RefCell::new(None)),
                             cjk_bytes: None,

@@ -1550,6 +1550,9 @@ pub struct SolveApp {
     /// The language the installed font fallback chain is ordered for (`ui_kit::type_face::fallback_order`);
     /// changing `preferences.language` re-installs the fonts on the next frame.
     applied_fonts_language: String,
+    /// The language that resolved to then: in the browser a chosen language is English until its
+    /// file is there, and the fonts are set up again when it is.
+    applied_fonts_shown_language: &'static str,
     /// The interface font the fonts were last set up with (`Prefs::ui_font`).
     applied_ui_font: String,
     /// The fonts installed include the system's fallback faces.
@@ -1908,6 +1911,7 @@ impl SolveApp {
             view_windows: view_windows::Windows::default(),
             window_title: Default::default(),
             applied_fonts_language: "en".into(),
+            applied_fonts_shown_language: "en",
             applied_ui_font: String::new(),
             applied_system_fonts: false,
         };
@@ -6713,18 +6717,18 @@ impl SolveApp {
         // faces are read on a thread; the fonts are installed again once they are there.
         crate::fonts::load_system_fonts_in_background(ctx);
         let system_fonts = crate::fonts::system_fonts_ready();
+        let language = solidcraft_ui_text::effective_language(&self.preferences.language);
+        let arrived = cfg!(target_arch = "wasm32") && language != self.applied_fonts_shown_language;
         if self.preferences.language != self.applied_fonts_language
+            || arrived
             || self.preferences.ui_font != self.applied_ui_font
             || (system_fonts && !self.applied_system_fonts)
         {
             self.applied_fonts_language.clone_from(&self.preferences.language);
+            self.applied_fonts_shown_language = language;
             self.applied_ui_font.clone_from(&self.preferences.ui_font);
             self.applied_system_fonts = system_fonts;
-            crate::fonts::setup_fonts_without_waiting(
-                ctx,
-                solidcraft_ui_text::effective_language(&self.preferences.language),
-                &self.preferences.ui_font,
-            );
+            crate::fonts::setup_fonts_without_waiting(ctx, language, &self.preferences.ui_font);
         }
         solidcraft_ui_text::scope(&self.preferences.language)
     }

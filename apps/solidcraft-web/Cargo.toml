@@ -76,6 +76,10 @@ web-sys = { version = "0.3", features = [
     "DedicatedWorkerGlobalScope", "MessageEvent", "Worker", "WorkerGlobalScope", "WorkerOptions", "WorkerType",
 ] }
 
+[dev-dependencies]
+# Packs the language files the tests hand to the app (src/language_files.rs).
+flate2 = { workspace = true }
+
 [build-dependencies]
 serde_json = { workspace = true }
 zip = { workspace = true }

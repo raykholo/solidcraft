@@ -5,21 +5,46 @@
 use solidcraft_ui_text::{Catalog, Locale};
 
 /// A catalog's JSON, for the tests that read it (the catalogs' coverage and wording). The app
-/// reads every catalog but English from its table (`build.rs`, `numbered_tables`), embedded
+/// reads every catalog but English from its table (`catalogs.rs`, `pack`), embedded
 /// deflated and inflated when it is first read, so outside tests the JSON is left out of the
 /// program (but for the right-to-left catalogs, see `reading_json!`).
+#[cfg(not(target_arch = "wasm32"))]
 macro_rules! json {
     ($locale:literal) => {
         if cfg!(test) { include_str!(concat!(env!("OUT_DIR"), "/locales/", $locale, ".json")) } else { "" }
     };
 }
 
-/// A right-to-left catalog's JSON, embedded in every build: its table holds the lines in display
-/// order (as egui draws them), and what a design stores must be in reading order
+/// A right-to-left catalog's JSON, embedded in every desktop build: its table holds the lines in
+/// display order (as egui draws them), and what a design stores must be in reading order
 /// (`Locale::reading`, the finish field's picks).
+#[cfg(not(target_arch = "wasm32"))]
 macro_rules! reading_json {
     ($locale:literal) => {
         include_str!(concat!(env!("OUT_DIR"), "/locales/", $locale, ".json"))
+    };
+}
+
+/// A language other than English. The desktop builds embed it; the browser build embeds only the
+/// name of its file, which `cargo xtask web-offline` writes beside the page and the page fetches
+/// when the language is chosen (apps/solidcraft-web/src/language_files.rs), so that nobody
+/// downloads forty languages to read one.
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! language {
+    ($id:literal, $name:literal) => {
+        language!($id, $name, json!($id))
+    };
+    ($id:literal, $name:literal, right_to_left) => {
+        language!($id, $name, reading_json!($id))
+    };
+    ($id:literal, $name:literal, $json:expr) => {
+        Catalog::numbered($id, $name, $json, include_bytes!(concat!(env!("OUT_DIR"), "/locales/", $id, ".tbl.z")))
+    };
+}
+#[cfg(target_arch = "wasm32")]
+macro_rules! language {
+    ($id:literal, $name:literal $(, right_to_left)?) => {
+        Catalog::fetched($id, $name, include_str!(concat!(env!("OUT_DIR"), "/locales/", $id, ".name")))
     };
 }
 
@@ -29,53 +54,48 @@ static ENGLISH: Catalog = Catalog::numbered(
     include_str!(concat!(env!("OUT_DIR"), "/locales/en.json")),
     include_bytes!(concat!(env!("OUT_DIR"), "/locales/en.tbl.z")),
 );
-static ARABIC: Catalog = Catalog::numbered("ar", "العربية", reading_json!("ar"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/ar.tbl.z")));
-static BULGARIAN: Catalog = Catalog::numbered("bg", "Български", json!("bg"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/bg.tbl.z")));
-static BOSNIAN: Catalog = Catalog::numbered("bs", "Bosanski", json!("bs"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/bs.tbl.z")));
-static CATALAN: Catalog = Catalog::numbered("ca", "Català", json!("ca"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/ca.tbl.z")));
-static CZECH: Catalog = Catalog::numbered("cs", "Čeština", json!("cs"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/cs.tbl.z")));
-static DANISH: Catalog = Catalog::numbered("da", "Dansk", json!("da"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/da.tbl.z")));
-static GERMAN: Catalog = Catalog::numbered("de", "Deutsch", json!("de"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/de.tbl.z")));
+static ARABIC: Catalog = language!("ar", "العربية", right_to_left);
+static BULGARIAN: Catalog = language!("bg", "Български");
+static BOSNIAN: Catalog = language!("bs", "Bosanski");
+static CATALAN: Catalog = language!("ca", "Català");
+static CZECH: Catalog = language!("cs", "Čeština");
+static DANISH: Catalog = language!("da", "Dansk");
+static GERMAN: Catalog = language!("de", "Deutsch");
 /// English in UK spelling: only the messages whose spelling differs; the rest are English's.
-static ENGLISH_UK: Catalog =
-    Catalog::numbered("en-GB", "English (UK)", json!("en-GB"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/en-GB.tbl.z")));
-static SPANISH: Catalog = Catalog::numbered("es", "Español (España)", json!("es"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/es.tbl.z")));
-static BASQUE: Catalog = Catalog::numbered("eu", "Euskara", json!("eu"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/eu.tbl.z")));
-static FINNISH: Catalog = Catalog::numbered("fi", "Suomi", json!("fi"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/fi.tbl.z")));
-static FRENCH: Catalog = Catalog::numbered("fr", "Français", json!("fr"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/fr.tbl.z")));
-static GALICIAN: Catalog = Catalog::numbered("gl", "Galego", json!("gl"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/gl.tbl.z")));
-static HEBREW: Catalog = Catalog::numbered("he", "עברית", reading_json!("he"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/he.tbl.z")));
-static HINDI: Catalog = Catalog::numbered("hi", "हिन्दी", json!("hi"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/hi.tbl.z")));
-static CROATIAN: Catalog = Catalog::numbered("hr", "Hrvatski", json!("hr"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/hr.tbl.z")));
-static HUNGARIAN: Catalog = Catalog::numbered("hu", "Magyar", json!("hu"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/hu.tbl.z")));
-static INDONESIAN: Catalog = Catalog::numbered("id", "Bahasa Indonesia", json!("id"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/id.tbl.z")));
-static ITALIAN: Catalog = Catalog::numbered("it", "Italiano", json!("it"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/it.tbl.z")));
-static JAPANESE: Catalog = Catalog::numbered("ja", "日本語", json!("ja"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/ja.tbl.z")));
-static GEORGIAN: Catalog = Catalog::numbered("ka", "ქართული", json!("ka"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/ka.tbl.z")));
-static KOREAN: Catalog = Catalog::numbered("ko", "한국어", json!("ko"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/ko.tbl.z")));
-static LAO: Catalog = Catalog::numbered("lo", "ພາສາລາວ", json!("lo"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/lo.tbl.z")));
-static LATVIAN: Catalog = Catalog::numbered("lv", "Latviešu", json!("lv"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/lv.tbl.z")));
-static MALAY: Catalog = Catalog::numbered("ms", "Bahasa Melayu", json!("ms"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/ms.tbl.z")));
-static NORWEGIAN: Catalog = Catalog::numbered("nb", "Norsk bokmål", json!("nb"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/nb.tbl.z")));
-static DUTCH: Catalog = Catalog::numbered("nl", "Nederlands", json!("nl"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/nl.tbl.z")));
-static POLISH: Catalog = Catalog::numbered("pl", "Polski", json!("pl"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/pl.tbl.z")));
-static PORTUGUESE_BR: Catalog =
-    Catalog::numbered("pt-BR", "Português (Brasil)", json!("pt-BR"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/pt-BR.tbl.z")));
-static PORTUGUESE_PT: Catalog =
-    Catalog::numbered("pt-PT", "Português (Portugal)", json!("pt-PT"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/pt-PT.tbl.z")));
-static ROMANIAN: Catalog = Catalog::numbered("ro", "Română", json!("ro"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/ro.tbl.z")));
-static RUSSIAN: Catalog = Catalog::numbered("ru", "Русский", json!("ru"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/ru.tbl.z")));
-static SERBIAN: Catalog = Catalog::numbered("sr", "Српски", json!("sr"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/sr.tbl.z")));
+static ENGLISH_UK: Catalog = language!("en-GB", "English (UK)");
+static SPANISH: Catalog = language!("es", "Español (España)");
+static BASQUE: Catalog = language!("eu", "Euskara");
+static FINNISH: Catalog = language!("fi", "Suomi");
+static FRENCH: Catalog = language!("fr", "Français");
+static GALICIAN: Catalog = language!("gl", "Galego");
+static HEBREW: Catalog = language!("he", "עברית", right_to_left);
+static HINDI: Catalog = language!("hi", "हिन्दी");
+static CROATIAN: Catalog = language!("hr", "Hrvatski");
+static HUNGARIAN: Catalog = language!("hu", "Magyar");
+static INDONESIAN: Catalog = language!("id", "Bahasa Indonesia");
+static ITALIAN: Catalog = language!("it", "Italiano");
+static JAPANESE: Catalog = language!("ja", "日本語");
+static GEORGIAN: Catalog = language!("ka", "ქართული");
+static KOREAN: Catalog = language!("ko", "한국어");
+static LAO: Catalog = language!("lo", "ພາສາລາວ");
+static LATVIAN: Catalog = language!("lv", "Latviešu");
+static MALAY: Catalog = language!("ms", "Bahasa Melayu");
+static NORWEGIAN: Catalog = language!("nb", "Norsk bokmål");
+static DUTCH: Catalog = language!("nl", "Nederlands");
+static POLISH: Catalog = language!("pl", "Polski");
+static PORTUGUESE_BR: Catalog = language!("pt-BR", "Português (Brasil)");
+static PORTUGUESE_PT: Catalog = language!("pt-PT", "Português (Portugal)");
+static ROMANIAN: Catalog = language!("ro", "Română");
+static RUSSIAN: Catalog = language!("ru", "Русский");
+static SERBIAN: Catalog = language!("sr", "Српски");
 /// Serbian in Latin script: the Cyrillic catalog transliterated at build time (`build.rs`).
-static SERBIAN_LATIN: Catalog =
-    Catalog::numbered("sr-Latn", "Srpski (latinica)", json!("sr-Latn"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/sr-Latn.tbl.z")));
-static SWEDISH: Catalog = Catalog::numbered("sv", "Svenska", json!("sv"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/sv.tbl.z")));
-static TURKISH: Catalog = Catalog::numbered("tr", "Türkçe", json!("tr"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/tr.tbl.z")));
-static UKRAINIAN: Catalog = Catalog::numbered("uk", "Українська", json!("uk"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/uk.tbl.z")));
-static VIETNAMESE: Catalog = Catalog::numbered("vi", "Tiếng Việt", json!("vi"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/vi.tbl.z")));
-static CHINESE: Catalog = Catalog::numbered("zh", "中文", json!("zh"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/zh.tbl.z")));
-static CHINESE_TRADITIONAL: Catalog =
-    Catalog::numbered("zh-TW", "繁體中文", json!("zh-TW"), include_bytes!(concat!(env!("OUT_DIR"), "/locales/zh-TW.tbl.z")));
+static SERBIAN_LATIN: Catalog = language!("sr-Latn", "Srpski (latinica)");
+static SWEDISH: Catalog = language!("sv", "Svenska");
+static TURKISH: Catalog = language!("tr", "Türkçe");
+static UKRAINIAN: Catalog = language!("uk", "Українська");
+static VIETNAMESE: Catalog = language!("vi", "Tiếng Việt");
+static CHINESE: Catalog = language!("zh", "中文");
+static CHINESE_TRADITIONAL: Catalog = language!("zh-TW", "繁體中文");
 /// English first (the fallback), then by language id, one per line so that adding a language
 /// doesn't edit a line another addition edits.
 #[rustfmt::skip]
@@ -1832,6 +1852,38 @@ mod tests {
     /// The cat edition's strings (the `cat` feature) ship in English and German only,
     /// by design; keep this in step with `ENGLISH_AND_GERMAN_ONLY` in `xtask/src/i18n.rs`.
     const ENGLISH_AND_GERMAN_ONLY: &str = "cat.";
+
+    /// The browser build holds English only: every English message is found in it, by its place in
+    /// the table as by its id, with no language file.
+    #[test]
+    fn english_alone_has_every_message() {
+        install();
+        let english = Locale::for_language("en");
+        assert!(ENGLISH.is_ready() && ENGLISH.file().is_none());
+        for (id, text) in ENGLISH.messages() {
+            assert_eq!(english.text(id), text, "{id}");
+            assert_eq!(english.tr(Msg::of(id).unwrap()), text, "{id}");
+        }
+    }
+
+    /// Each language's file beside the web page gives every message as the catalog the desktop
+    /// builds embed does: as it is shown, and in reading order, English where the language lacks it.
+    #[test]
+    fn every_language_file_gives_the_messages_of_its_embedded_catalog() {
+        install();
+        let locales = std::path::Path::new(env!("OUT_DIR")).join("locales");
+        for embedded in LOCALES.iter().filter(|c| c.id != "en") {
+            let name = std::fs::read_to_string(locales.join(format!("{}.name", embedded.id))).unwrap();
+            let bytes = std::fs::read(locales.join(format!("{}.lang", embedded.id))).unwrap();
+            let fetched: &'static Catalog = Box::leak(Box::new(Catalog::fetched(embedded.id, embedded.name, Box::leak(name.into_boxed_str()))));
+            assert_eq!(fetched.provide(&bytes), Ok(()), "{}", embedded.id);
+            let (embedded, fetched) = (Locale::new(embedded), Locale::new(fetched));
+            for id in ENGLISH.messages().keys() {
+                assert_eq!(fetched.text(id), embedded.text(id), "{}: {id}", embedded.catalog().id);
+                assert_eq!(fetched.reading(id), embedded.reading(id), "{}: {id}", embedded.catalog().id);
+            }
+        }
+    }
 
     /// `text()` falls back to English silently, so a message a complete locale never received is
     /// shown in English inside an otherwise translated UI, with nothing in the build to say so.

@@ -162,8 +162,10 @@ wat = "1"
 serde_json = { workspace = true }
 # The catalogs packed as tables of numbered texts (`solidcraft_ui_text::numbered`), in display order.
 solidcraft-ui-text = { workspace = true }
-# Deflates the tables of the message catalogs the app embeds (build.rs).
+# Deflates the tables of the message catalogs the app embeds (catalogs.rs).
 flate2 = { workspace = true }
+# Names the browser build's language files after what they hold (catalogs.rs).
+sha2 = { workspace = true }
 
 # Most integration tests share one binary, tests/integration.rs, which takes each file in tests/ as
 # a module: every test binary links this crate and everything below it, which took minutes and about
