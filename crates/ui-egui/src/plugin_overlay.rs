@@ -90,6 +90,17 @@ fn preview_changed(drawn: Option<&[u8]>, palette: &[u8]) -> bool {
 pub(crate) const STILL_SIZE: [u32; 2] = [272, 176];
 
 /// The cat as it is set now, for Preferences. `false` when it can't be drawn here.
+/// Whether `plugin` is the cat that ships inside the app (not one a person installed).
+#[cfg(feature = "cat")]
+pub(crate) fn own_cat(plugin: &str) -> bool {
+    plugin == crate::cat_overlay::ID && crate::builtin_plugins::packages().iter().any(|package| package.id == plugin)
+}
+
+#[cfg(not(feature = "cat"))]
+pub(crate) fn own_cat(_plugin: &str) -> bool {
+    false
+}
+
 #[cfg(feature = "cat")]
 pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
     let coat = crate::cat_coat::themed(app, crate::cat_overlay::ID);
@@ -1214,12 +1225,13 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let place = active.in_flight.is_none();
     let points = [rect.width(), rect.height()];
     // The coarse depth picture of the model, only for an overlay that asked in its manifest and
-    // only while the person's switch is on; else its `sc_depth` stays the 1 by 1 zero picture.
+    // only while the person's switch is on; else its `sc_depth` stays the 1 by 1 zero picture. The
+    // built-in cat is part of the app and looks for holes to jump into: it needs no switch.
     let mut depth = None;
     if active.shader.depth {
         let slot = key.1.unwrap_or(0);
         if let Some(renderer) = rs.renderer.write().callback_resources.get_mut::<solidcraft_viewport_gpu::view::Renderer>() {
-            if app.preferences.overlay_depth {
+            if app.preferences.overlay_depth || own_cat(&plugin) {
                 renderer.request_depth_picture(slot, shader::depth_size(points, max));
                 depth = renderer.depth_picture(slot).map(|(view, _)| view);
             } else {

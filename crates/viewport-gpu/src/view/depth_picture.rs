@@ -122,8 +122,9 @@ pub(super) struct Kernel {
 impl Kernel {
     /// `None` (logged) where the device cannot build them: the picture stays all zero.
     pub(super) fn new(device: &wgpu::Device, samples: u32, reversed: bool) -> Option<Kernel> {
-        // WebGL2 cannot read the samples of a multisampled depth buffer.
-        if samples > 1 && cfg!(target_arch = "wasm32") {
+        // WebGL2 cannot read the samples of a multisampled depth buffer; WebGPU can. Only WebGL2
+        // has no compute at all.
+        if samples > 1 && cfg!(target_arch = "wasm32") && device.limits().max_compute_workgroups_per_dimension == 0 {
             return None;
         }
         let scopes = [wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal, wgpu::ErrorFilter::Validation].map(|f| device.push_error_scope(f));

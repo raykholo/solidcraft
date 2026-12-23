@@ -606,6 +606,7 @@ fn solidcat_menu(app: &mut SolveApp, ui: &mut egui::Ui) {
     if !ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
         return;
     }
+    let shown = crate::prefs::shown_theme(app).to_owned();
     let mut rows: Vec<Item> = vec![Item::heading(app.tr("cat.menu.background"))];
     for (slug, theme) in [
         ("cream", "solidcat"),
@@ -615,7 +616,7 @@ fn solidcat_menu(app: &mut SolveApp, ui: &mut egui::Ui) {
         ("night", "solidcat-dark"),
     ] {
         let id = format!("solidcat:background:{slug}");
-        rows.push(Item::action(&id, app.tr(&format!("cat.menu.{slug}")), "").checked(app.preferences.theme == theme).alias(&format!("menu:{id}")));
+        rows.push(Item::action(&id, app.tr(&format!("cat.menu.{slug}")), "").checked(shown == theme).alias(&format!("menu:{id}")));
     }
     rows.push(Item::heading(app.tr("cat.prefs.energy")));
     for energy in ["calm", "playful", "zoomies", "chaos", "background"] {

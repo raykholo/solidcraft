@@ -1483,7 +1483,8 @@ fn plugin_settings(app: &mut SolveApp, ui: &mut egui::Ui, plugin: &Plugin, on: b
                     app.preferences.overlay_shader = if value { key.clone() } else { String::new() };
                 }
                 if active {
-                    if plugin.depth_overlays.contains(key) {
+                    // The built-in cat always sees the model's shape; a switch here would do nothing.
+                    if plugin.depth_overlays.contains(key) && !crate::plugin_overlay::own_cat(key.split('/').next().unwrap_or_default()) {
                         let depth_label = tr!(app, "prefs.overlay_depth").to_owned();
                         let response = crate::ui_kit::checkbox(ui, &depth_label, &mut app.preferences.overlay_depth);
                         crate::scenario::publish_target(&format!("prefs:overlay_depth:{key}"), response.rect);
