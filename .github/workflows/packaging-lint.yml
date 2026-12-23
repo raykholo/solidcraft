@@ -6,9 +6,9 @@ name: Packaging lint
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/**", "packaging/**", "assets/**", "scripts/solidcat-*", "apps/solidcraft-web/index.html", "apps/solidcraft-web/manifest.webmanifest", "apps/solidcraft-web/Trunk.solidcat.toml"]
+    paths: [".github/workflows/**", "packaging/**", "assets/**", "scripts/solidcat-*", "crates/io/src/legacy_dir.rs", "crates/engine/src/agent_setup.rs", "apps/solidcraft-web/index.html", "apps/solidcraft-web/manifest.webmanifest", "apps/solidcraft-web/Trunk.solidcat.toml"]
   pull_request:
-    paths: [".github/workflows/**", "packaging/**", "assets/platforms/**", "assets/icons/app/**", "assets/branding/**", "assets/styles/web/**", "scripts/solidcat-*", "apps/solidcraft-web/index.html", "apps/solidcraft-web/manifest.webmanifest", "apps/solidcraft-web/Trunk.solidcat.toml"]
+    paths: [".github/workflows/**", "packaging/**", "assets/platforms/**", "assets/icons/app/**", "assets/branding/**", "assets/styles/web/**", "scripts/solidcat-*", "crates/io/src/legacy_dir.rs", "crates/engine/src/agent_setup.rs", "apps/solidcraft-web/index.html", "apps/solidcraft-web/manifest.webmanifest", "apps/solidcraft-web/Trunk.solidcat.toml"]
   workflow_dispatch:
 
 permissions:
@@ -29,7 +29,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends shellcheck desktop-file-utils appstream libxml2-utils python3-yaml jq
+          sudo apt-get install -y --no-install-recommends shellcheck desktop-file-utils appstream shared-mime-info libxml2-utils python3-yaml jq
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$RUNNER_TEMP/actionlint.tar.gz" \
             "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
@@ -47,7 +47,7 @@ jobs:
         run: python3 packaging/tests/apprun_test.py
       - name: Flatpak desktop smoke validation regression
         run: python3 packaging/tests/flatpak_test.py
-      - name: SolidCat carries none of SolidCraft's marks
+      - name: SolidCat's packages carry none of SolidCraft's marks, id, or names
         run: python3 -I packaging/tests/solidcat_marks_test.py
       - name: SolidCat's build steps stop on a missing file or a changed page
         run: python3 -I packaging/tests/solidcat_skin_test.py

@@ -38,8 +38,11 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 # The reverse-DNS id: Flatpak app id, desktop, metainfo and MIME file names, icon name and the
 # window's Wayland app_id / X11 class. Earlier releases used ai.storyteller.solidcraft (0.8 until
 # the move to Tangency Labs); the Flatpak repository rebases it to this one (packaging/flatpak-site.sh, docs/compatibility.md).
-APP_ID=io.tangencylabs.solidcraft
-export APP_ID
+STOCK_APP_ID=io.tangencylabs.solidcraft
+APP_ID=$STOCK_APP_ID
+# The name of the installed package, of its commands (solidcraft, solidcraft-cli), and of its folders
+# (lib/solidcraft, share/doc/solidcraft).
+PROGRAM=solidcraft
 
 # SOLIDCRAFT_EDITION: unset for SolidCraft, solidcat for SolidCat. Anything else is a typing mistake
 # that would package SolidCraft's icons, and SolidCat without its whole icon set stops here, before
@@ -50,9 +53,15 @@ case "${SOLIDCRAFT_EDITION:-}" in
     # shellcheck disable=SC1091
     . "$ROOT/scripts/solidcat-lib.sh"
     solidcat_icon_set "$ROOT"
+    # SolidCat is an app of its own, installed beside SolidCraft: its own id and commands. APP_ID in
+    # crates/io/src/legacy_dir.rs is the same id. The files under assets/platforms are named after
+    # STOCK_APP_ID; scripts/solidcat-lib.sh turns their copies into SolidCat's.
+    APP_ID=$SOLIDCAT_APP_ID
+    PROGRAM=solidcat
     ;;
   *) echo "error: SOLIDCRAFT_EDITION is \"$SOLIDCRAFT_EDITION\"; it must be solidcat, or not set for SolidCraft." >&2; exit 1 ;;
 esac
+export APP_ID STOCK_APP_ID PROGRAM
 
 # Emit a GitHub Actions warning (plain stderr outside Actions).
 warn() {
@@ -70,7 +79,7 @@ copy_docs() {
 
 # Copy canonical package exports; $1 is retained for callers' CLI argument compatibility.
 # SOLIDCRAFT_EDITION=solidcat takes SolidCat's cat-ear cube for every icon, the file types'
-# included, under the same file names: none of SolidCraft's marks go into a SolidCat package.
+# included, named after SolidCat's app id: none of SolidCraft's marks go into a SolidCat package.
 make_icons() {
   local out="$2" s kind png
   for s in 16 24 32 48 64 128 256 512; do
@@ -83,7 +92,7 @@ make_icons() {
         solidcat_copy "file type icons" "$png" "$out/hicolor/${s}x${s}/mimetypes/$APP_ID.$kind.png"
       done
     else
-      png="$ROOT/assets/icons/app/linux/exports/hicolor/${s}x${s}/apps/$APP_ID.png"
+      png="$ROOT/assets/icons/app/linux/exports/hicolor/${s}x${s}/apps/$STOCK_APP_ID.png"
       cp "$ROOT/assets/icons/documents/linux/exports/hicolor/${s}x${s}/mimetypes/"*.png "$out/hicolor/${s}x${s}/mimetypes/" || return
     fi
     cp "$png" "$out/hicolor/${s}x${s}/apps/$APP_ID.png" || return

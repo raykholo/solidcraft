@@ -104,7 +104,7 @@ fn hex(value: &str) -> Result<u64, String> {
 
 /// The index beside the executable, in the layout this package uses: beside the app (Windows,
 /// portable trees), `../Resources` (the macOS app bundle), `../lib/solidcraft` (Linux packages and
-/// the AppImage) and `../share/solidcraft` (FreeBSD).
+/// the AppImage) and `../share/solidcraft` (FreeBSD), or `solidcat` there in SolidCat.
 fn index_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
@@ -112,7 +112,7 @@ fn index_path() -> Option<PathBuf> {
     let arch = format!("SolidCraft-{}.sym.gz", std::env::consts::ARCH);
     let mut candidates = vec![dir.join(&arch), dir.join("SolidCraft.sym.gz")];
     for folder in ["lib", "share"] {
-        let at = dir.join("..").join(folder).join("solidcraft");
+        let at = dir.join("..").join(folder).join(solidcraft_io::PACKAGE_NAME);
         candidates.push(at.join(&arch));
         candidates.push(at.join("SolidCraft.sym.gz"));
     }

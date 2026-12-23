@@ -235,7 +235,9 @@ pub const LOG_FOLDER: &str = "LogFolder";
 /// The longest [`LOG_FOLDER`] read, in bytes; a longer one is not set.
 pub const MAX_LOG_FOLDER: usize = 4096;
 
-/// The macOS preference domain of the managed values: the app's bundle identifier.
+/// The macOS preference domain of the managed values: SolidCraft's bundle identifier. SolidCat, which
+/// has a bundle identifier of its own, reads the same one: an organization's rules hold for both
+/// editions, as they do on Windows and Linux.
 pub const MACOS_DOMAIN: &str = "io.tangencylabs.solidcraft";
 
 /// Where macOS keeps the managed preferences a profile installs: the computer's in this folder,

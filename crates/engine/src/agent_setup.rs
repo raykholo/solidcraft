@@ -114,12 +114,21 @@ pub fn current_exe() -> Result<String, String> {
 }
 
 /// The first line AppRun puts under `#!/bin/sh` in the `solidcraft-cli` wrapper it writes
-/// (packaging/linux/AppRun).
-const APPIMAGE_WRAPPER_MARKER: &str = "# solidcraft-cli wrapper written by the SolidCraft AppImage";
+/// (packaging/linux/AppRun; SolidCat's is `solidcat-cli`, by `solidcat_apprun` in scripts/solidcat-lib.sh).
+const APPIMAGE_WRAPPER_MARKER: &str = if cfg!(all(feature = "solidcat", not(windows))) {
+    "# solidcat-cli wrapper written by the SolidCat AppImage"
+} else {
+    "# solidcraft-cli wrapper written by the SolidCraft AppImage"
+};
 
 /// What to tell the user when [`lasting_cli`] finds nothing to register.
-pub const NO_LASTING_CLI: &str = "no lasting solidcraft-cli: this AppImage has not written its launcher in ~/.local/bin (desktop \
-integration is off, or another file is there), so no assistant was changed; see docs/mcp.md";
+pub const NO_LASTING_CLI: &str = if cfg!(feature = "solidcat") {
+    "no lasting solidcat-cli: this AppImage has not written its launcher in ~/.local/bin (desktop \
+integration is off, or another file is there), so no assistant was changed; see docs/mcp.md"
+} else {
+    "no lasting solidcraft-cli: this AppImage has not written its launcher in ~/.local/bin (desktop \
+integration is off, or another file is there), so no assistant was changed; see docs/mcp.md"
+};
 
 /// The command to write into a client's configuration for the CLI at `cli`. An AppImage runs from
 /// a mount (`$APPDIR`) that goes away with the window, so a CLI inside it is replaced by the
@@ -136,7 +145,7 @@ fn lasting_in(cli: &str, appdir: Option<&Path>, bin: Option<&Path>) -> Option<St
     if !appdir.is_some_and(|d| real(Path::new(cli)).starts_with(real(d))) {
         return Some(cli.to_owned());
     }
-    let wrapper = bin?.join("solidcraft-cli");
+    let wrapper = bin?.join(solidcraft_io::CLI_NAME);
     let ours = std::fs::read_to_string(&wrapper).is_ok_and(|t| t.lines().any(|l| l == APPIMAGE_WRAPPER_MARKER));
     ours.then(|| plain_path(&wrapper))
 }
@@ -285,6 +294,12 @@ enum Verdict {
 fn is_solidcraft_cli(command: &str) -> bool {
     let name = command.rsplit(['/', '\\']).next().unwrap_or(command).to_ascii_lowercase();
     let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    if cfg!(feature = "solidcat") {
+        // An older SolidCat had SolidCraft's names, so an entry under them is ours to correct once
+        // its program is gone. While the program is there, it may be an installed SolidCraft's.
+        let own = matches!(stem, "solidcat-cli" | "solidcat");
+        return own || (matches!(stem, "solidcraft-cli" | "solidcraft") && !Path::new(command).is_file());
+    }
     stem == "solidcraft-cli" || stem == "solidcraft"
 }
 
@@ -930,14 +945,29 @@ mod tests {
         std::fs::write(&inside, "").unwrap();
         let lasting = |cli: &str| lasting_in(cli, Some(&appdir), Some(&bin));
         assert_eq!(lasting(&inside), None, "no wrapper: nothing to register");
-        let wrapper = bin.join("solidcraft-cli");
+        let wrapper = bin.join(solidcraft_io::CLI_NAME);
         std::fs::write(&wrapper, "#!/bin/sh\necho mine\n").unwrap();
         assert_eq!(lasting(&inside), None, "a file the user put there is not ours");
         std::fs::write(&wrapper, format!("#!/bin/sh\n{APPIMAGE_WRAPPER_MARKER}\n")).unwrap();
         assert_eq!(lasting(&inside), Some(plain_path(&wrapper)));
         assert_eq!(lasting(EXE), Some(EXE.to_owned()), "a CLI outside the mount stays");
         assert_eq!(lasting_in(&inside, None, Some(&bin)), Some(inside.clone()), "not an AppImage");
+        // SolidCat's AppRun is made from this one: packaging/tests/solidcat_marks_test.py has its line.
+        #[cfg(not(feature = "solidcat"))]
         assert!(include_str!("../../../packaging/linux/AppRun").contains(&format!("CLI_MARKER=\"{APPIMAGE_WRAPPER_MARKER}\"")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcat_leaves_an_installed_solidcrafts_entry_and_corrects_its_own_old_one() {
+        let root = config_dir("both-installed");
+        let cli = root.join("solidcraft-cli");
+        std::fs::write(&cli, "").unwrap();
+        let entry = json!({"mcpServers": {"solidcraft": {"command": plain_path(&cli), "args": ["mcp"]}}}).to_string();
+        assert_eq!(edit(&entry, Shape::McpServers).1, [("solidcraft", Change::Custom)], "SolidCraft is installed: its entry");
+        std::fs::remove_file(&cli).unwrap();
+        assert_eq!(edit(&entry, Shape::McpServers).1, [("solidcraft", Change::Updated)], "an older SolidCat's, now gone");
         let _ = std::fs::remove_dir_all(&root);
     }
 

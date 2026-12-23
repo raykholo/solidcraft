@@ -50,8 +50,13 @@ WORK="$CARGO_TARGET_DIR/flatpak-bundle"
 rm -rf "$WORK"
 mkdir -p "$WORK/stage"
 tar -xzf "$TARBALL" -C "$WORK/stage" --strip-components=1
-[ -x "$WORK/stage/bin/solidcraft" ] || { echo "error: $TARBALL has no bin/solidcraft" >&2; exit 1; }
-cp "$HERE/flatpak/$APP_ID.bundle.yml" "$WORK/$APP_ID.yml"
+[ -x "$WORK/stage/bin/$PROGRAM" ] || { echo "error: $TARBALL has no bin/$PROGRAM" >&2; exit 1; }
+cp "$HERE/flatpak/$STOCK_APP_ID.bundle.yml" "$WORK/$APP_ID.yml"
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
+  solidcat_flatpak "$WORK/$APP_ID.yml"
+  solidcat_own_identity "$WORK/stage"
+  solidcat_own_identity "$WORK/$APP_ID.yml"
+fi
 
 flatpak remote-add --user --if-not-exists flathub "$FLATHUB"
 # --disable-rofiles-fuse: no FUSE in containers and CI runners.
@@ -66,8 +71,8 @@ echo "wrote $OUT"
 if [ "$TEST" = 1 ]; then
   flatpak install --user -y --noninteractive --reinstall "$OUT"
   flatpak info --user "$APP_ID"
-  flatpak run --command=solidcraft-cli "$APP_ID" --version
-  flatpak run --command=sh "$APP_ID" -c 'ls /app/share/applications /app/share/metainfo /app/share/mime/packages /app/share/icons/hicolor/256x256/apps /app/share/doc/solidcraft'
+  flatpak run --command="$PROGRAM-cli" "$APP_ID" --version
+  flatpak run --command=sh "$APP_ID" -c 'ls /app/share/applications /app/share/metainfo /app/share/mime/packages /app/share/icons/hicolor/256x256/apps /app/share/doc/"$1"' sh "$PROGRAM"
   python3 "$HERE/flatpak-smoke.py" --backend both
 fi
 echo "==> done"

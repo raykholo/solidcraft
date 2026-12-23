@@ -1729,12 +1729,13 @@ fn cli_override() -> Option<std::path::PathBuf> {
     solidcraft_engine::geom::env::var("CLI").map(std::path::PathBuf::from).filter(|p| p.is_file())
 }
 
-/// `solidcraft-cli` next to this program, else on the search path: the command an assistant
-/// outside SolidCraft is given (Help > Connect, the AI connect switch), which must outlive this
+/// The command line program next to this one ([`solidcraft_engine::io::CLI_NAME`]), else on the
+/// search path: the command an assistant outside SolidCraft is given (Help > Connect, the AI connect switch), which must outlive this
 /// window.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn find_cli() -> Option<std::path::PathBuf> {
-    let name = if cfg!(windows) { "solidcraft-cli.exe" } else { "solidcraft-cli" };
+    use solidcraft_engine::io::CLI_NAME;
+    let name = format!("{CLI_NAME}{}", std::env::consts::EXE_SUFFIX);
     if let Some(p) = cli_override() {
         return Some(p);
     }
@@ -1742,7 +1743,7 @@ pub(crate) fn find_cli() -> Option<std::path::PathBuf> {
         .ok()
         .and_then(|e| e.parent().map(|d| d.join(name)))
         .filter(|p| p.is_file())
-        .or_else(|| discover::find_in("solidcraft-cli", &discover::search_dirs()))
+        .or_else(|| discover::find_in(CLI_NAME, &discover::search_dirs()))
 }
 
 /// The agent's working folder: an empty folder of SolidCraft's own, so an agent's own file tools

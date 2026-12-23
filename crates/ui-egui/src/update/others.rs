@@ -69,6 +69,8 @@ fn our_program(exe: &Path) -> Option<bool> {
     match name.strip_suffix(".exe").unwrap_or(name) {
         "solidcraft" => Some(false),
         "solidcraft-cli" => Some(true),
+        "solidcat" if crate::edition::SOLIDCAT => Some(false),
+        "solidcat-cli" if crate::edition::SOLIDCAT => Some(true),
         _ => None,
     }
 }

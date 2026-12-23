@@ -19,7 +19,9 @@ import tempfile
 import time
 import zlib
 
-APP_ID = "io.tangencylabs.solidcraft"
+# packaging/env.sh exports both: SolidCat's bundle has its own id and commands.
+APP_ID = os.environ.get("APP_ID", "io.tangencylabs.solidcraft")
+PROGRAM = os.environ.get("PROGRAM", "solidcraft")
 MAX_PIXELS = 16_000_000
 MAX_PNG_BYTES = 70_000_000
 SANDBOX_PROBE = r'''
@@ -177,12 +179,12 @@ def frame_statistics(png):
 
 
 def probe(gl_saved_four=False):
-    shell = SANDBOX_PROBE
+    shell = SANDBOX_PROBE.replace('solidcraft --control', f'{PROGRAM} --control')
     if gl_saved_four:
-        shell = shell.replace('solidcraft --control',
-                              'mkdir -p "$XDG_DATA_HOME/solidcraft"\n'
-                              'printf \'{"msaa":4}\' >"$XDG_DATA_HOME/solidcraft/graphics.json"\n'
-                              'export WGPU_BACKEND=gl\nsolidcraft --control')
+        shell = shell.replace(f'{PROGRAM} --control',
+                              f'mkdir -p "$XDG_DATA_HOME/{PROGRAM}"\n'
+                              f'printf \'{{"msaa":4}}\' >"$XDG_DATA_HOME/{PROGRAM}/graphics.json"\n'
+                              f'export WGPU_BACKEND=gl\n{PROGRAM} --control')
     result = subprocess.run(["flatpak", "run", "--user", "--command=bash", APP_ID, "-c", shell],
                             text=True, capture_output=True, timeout=125)
     if result.returncode:

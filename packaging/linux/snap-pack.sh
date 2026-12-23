@@ -16,6 +16,8 @@
 set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
+# The snap is SolidCraft only: snapcraft.yaml has its name and its id.
+[ "${SOLIDCRAFT_EDITION:-}" != solidcat ] || { echo "error: snap-pack.sh does not build SolidCat" >&2; exit 2; }
 HERE="$ROOT/packaging/linux"
 
 MODE=(--use-lxd)

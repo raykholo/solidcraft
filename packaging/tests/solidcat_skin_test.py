@@ -346,28 +346,32 @@ class Packages(Case):
                 self.assertLess(script.rindex("solidcat_built"), script.index('rm -rf "$WORK"'), "before anything is packaged")
 
     def test_linux_names(self):
-        names = [f"{APP_ID}.desktop", f"{APP_ID}.workshop-links.desktop", f"{APP_ID}.metainfo.xml"]
+        cat = "io.github.raykholo.solidcat"
+        names = [f"applications/{cat}.desktop", f"mime/packages/{cat}.xml", f"metainfo/{cat}.metainfo.xml"]
         out = self.folder / "out"
-        out.mkdir(exist_ok=True)
 
         def fresh():
-            for name in names:
-                shutil.copy(ROOT / "assets/platforms/linux" / (name + ".in" if name.endswith(".xml") else name), out / name)
+            for name, source in zip(names, (".desktop", ".mime.xml", ".metainfo.xml.in")):
+                (out / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / f"assets/platforms/linux/{APP_ID}{source}", out / name)
 
-        rename = f'solidcat_freedesktop_names "$2" "$2/{APP_ID}.metainfo.xml" "$APP_ID"'
+        rename = 'solidcat_freedesktop "$2"'
         fresh()
         result = self.env(rename)
         self.assertEqual(result.returncode, 0, result.stderr)
-        entry, links, info = ((out / name).read_text(encoding="utf-8") for name in names)
+        entry, types, info = ((out / name).read_text(encoding="utf-8") for name in names)
         self.assertIn("\nName=SolidCat\nName[ru]=SolidCat\n", entry)
-        self.assertIn("\nName=SolidCat\nComment=Opens Workshop links in SolidCat\n", links)
+        self.assertIn(f"\nStartupWMClass={cat}\n", entry)
+        self.assertIn(f"\nIcon={cat}\n", entry)
+        self.assertIn("\nExec=solidcat %f\n", entry)
+        self.assertIn('<mime-type type="application/x-solidcraft">', types)
+        self.assertIn(f"<id>{cat}</id>", info)
         self.assertIn("<name>SolidCat</name>", info)
         self.assertNotIn("screenshot", info)
         self.assertTrue(info.endswith("</component>\n"))
         for name, old, step in (
             (names[0], "Name[ru]=SolidCraft", "desktop entry"),
-            (names[1], "Comment=Opens Workshop links in SolidCraft", "Workshop link entry"),
-            (names[2], "</screenshots>", "software center page"),
+            (names[2], "<name>SolidCraft</name>", "software center page"),
         ):
             with self.subTest(old):
                 fresh()
