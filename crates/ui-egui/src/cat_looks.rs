@@ -120,7 +120,7 @@ fn cards(app: &mut SolveApp, ui: &mut egui::Ui) {
                 let coat = cat_coat::of_look(app, id);
                 let picture = crate::plugin_overlay::cat_still(app, ui.ctx(), FIRST_SLOT + row * columns + column, &coat);
                 let selected = app.preferences.cat_coat == *id;
-                let card = ui_kit::picture_card(ui, name, picture, egui::vec2(w, h), width, selected, accent);
+                let card = ui_kit::image_card(ui, name, picture, egui::vec2(w, h), width, selected, accent);
                 crate::scenario::publish_target(&format!("cat_looks:{id}"), card.rect);
                 if card.clicked() {
                     picked = Some(*id);
