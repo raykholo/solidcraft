@@ -1,0 +1,1 @@
+[["c", "doc.open", {"path": "@FILES@/elbow.sc"}], ["sleep", 5], ["cam", {"yaw": 0.8, "pitch": 0.5, "fit": true}], ["sleep", 2], ["shot", "opened"], ["c", "edit.undo", {}], ["sleep", 3], ["cam", {"yaw": 0.8, "pitch": 0.5, "fit": true}], ["sleep", 1], ["shot", "undone"]]
