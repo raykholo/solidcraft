@@ -1,1 +1,0 @@
-[["c", "doc.open", {"path": "@FILES@/wall.step"}], ["sleep", 3], ["cam", {"target": [22, 15, 5], "yaw": 2.6, "pitch": 0.5, "distance": 90}], ["c", "solid.box", {"corner": [17, -5, 3], "length": 6, "width": 50, "height": 4, "operation": "cut"}], ["sleep", 3], ["shot", "result"], ["u", "ui.editFeature", {"feature": "Box1"}], ["sleep", 3], ["shot", "refused"]]

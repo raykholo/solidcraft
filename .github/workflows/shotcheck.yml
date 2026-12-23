@@ -50,57 +50,17 @@ jobs:
           # 12-10: app-geometry judges against the merge base; this merge's first parent is the branch, so
           # without a base main's own changes looked like the branch's. Keep upstream main as a ref for --base.
           git update-ref refs/remotes/upstream/main FETCH_HEAD
-      - name: Merge the open pull request heads (ctl/HEADS)
+      - name: A file the case imports, from its pull request head
         working-directory: src
         run: |
-          while read -r h; do
-            git fetch -q --filter=blob:none origin "$h"
-            git -c user.name=shots -c user.email=shots@invalid merge -q --no-edit "$h" || { echo "=== MERGE conflict at $h"; git diff --name-only --diff-filter=U; exit 1; }
-          done < ../ctl/HEADS
-          echo "=== MERGE built $(git rev-parse 'HEAD^{tree}')"
-      - uses: dtolnay/rust-toolchain@1.99.1
+          git fetch -q --filter=blob:none origin 48cb2e2a8048ab1af88364cc296dca682456aa2b
+          git checkout -q 48cb2e2a8048ab1af88364cc296dca682456aa2b -- examples/regressions/plate_hole_rim_spline_18_points.step
       # flyer (2026-12-04): the same workflow runs there when testcheck-route picks it. No sudo, no swap or apt steps; the runner's service caps memory.
       - name: flyer prep
         if: runner.environment == 'self-hosted'
         run: |
           rm -rf "$GITHUB_WORKSPACE/pkg" "$GITHUB_WORKSPACE/check.log" "$GITHUB_WORKSPACE/repo.log"
           echo "CARGO_BUILD_JOBS=6" >> "$GITHUB_ENV"
-      - name: Memory headroom
-        if: runner.environment == 'github-hosted'
-        env:
-          HB_TOKEN: ${{ github.token }}
-        # 11-29: hosted runners were stopped mid-compile (exit 143, "runner has received a shutdown signal")
-        # under memory pressure. Swap plus no systemd-oomd plus fewer parallel rustc keep the runner alive.
-        run: |
-          sudo systemctl stop systemd-oomd.service systemd-oomd.socket 2>/dev/null || true
-          # Disk too: workspace clippy plus a test build fill the default 14 GB; the preinstalled SDKs take ~30 GB.
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL 2>/dev/null || true
-          df -h / /mnt | tail -2
-          sudo fallocate -l 24G /mnt/tc-swap && sudo chmod 600 /mnt/tc-swap && sudo mkswap /mnt/tc-swap > /dev/null && sudo swapon /mnt/tc-swap || echo "swap not added"
-          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
-          sudo sysctl -q vm.swappiness=10 || true
-          free -g
-          # 12-04: runners were still "lost" with 24 GB of swap: builds that outgrow the 16 GB thrash the whole machine
-          # and starve the runner agent, so the job dies with no log. Every build and test step runs in this group:
-          # it may use 12.5 GB of RAM and swaps beyond that on its own, the rest stays for the agent; if it outgrows
-          # RAM plus swap the kernel kills cargo and the log survives.
-          if sudo mkdir -p /sys/fs/cgroup/tc-build && echo 12800M | sudo tee /sys/fs/cgroup/tc-build/memory.max > /dev/null; then echo "=== MEMCAP 12800M"; else echo "=== MEMCAP not available"; fi
-          # Heartbeat every 2 min into the log (and /tmp/hb.log) and as commit status "hb": logs of a lost runner are gone, statuses stay.
-          cat > /tmp/hb.sh <<'HB'
-          while true; do
-            m=$(free -m | awk '/Mem/{a=$7} /Swap/{s=$3} END{printf "avail=%sM swap=%sM", a, s}')
-            psi=$(awk '/^full/{sub("avg60=","",$3); print $3}' /proc/pressure/memory 2>/dev/null)
-            top=$(ps -eo comm,rss --sort=-rss | awk 'NR>1&&NR<5{printf "%s:%dM ", $1, $2/1024}')
-            oom=$(awk '/^oom_kill /{print $2}' /sys/fs/cgroup/tc-build/memory.events 2>/dev/null)
-            line="$(date -u +%T) $m psi=$psi oom=${oom:-0} load=$(cut -d' ' -f1 /proc/loadavg) $top"
-            echo "=== HB $line disk=$(df -h / | tail -1 | awk '{print $4}')/$(df -h /mnt | tail -1 | awk '{print $4}')mnt"
-            curl -s -m 20 -o /dev/null -X POST -H "Authorization: Bearer $HB_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
-              -d "$(printf '{"state":"success","context":"hb","description":"%.139s"}' "$line")" || true
-            sleep 120
-          done
-          HB
-          nohup bash /tmp/hb.sh >> /tmp/hb.log 2>&1 &
-          nohup tail -F /tmp/hb.log > /dev/null 2>&1 &
       - name: Graphics for the window tests
         if: runner.environment == 'github-hosted'
         run: |
@@ -113,8 +73,6 @@ jobs:
           # 12-10: SolidCraft builds only on CI, so PR screenshots come from here: the app built with the ci
           # profile, drawn by lavapipe under Xvfb, driven over its control channel by ctl/SHOTS.jsonl.
           [ "$RUNNER_ENVIRONMENT" = github-hosted ] && sudo apt-get install -y -qq --no-install-recommends xvfb libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libegl1 libgl1 libgl1-mesa-dri libegl-mesa0 > /dev/null
-          nice -n 10 cargo build --profile ci -p solidcraft 2>&1 | grep -E "^error|^warning: unused" | head -20 || true
-          [ -x target/ci/solidcraft ] || { echo "=== SHOT build failed"; exit 1; }
           mkdir -p "$GITHUB_WORKSPACE/shots" "$RUNNER_TEMP/home" "$GITHUB_WORKSPACE/ctl/files"
           # ctl/PREP.sh: run from the checkout first (e.g. build plugin packages); files it leaves in
           # .lane/shots/files are added to @FILES@.
@@ -129,11 +87,15 @@ jobs:
           Xvfb :99 -screen 0 1280x860x24 > /dev/null 2>&1 &
           sleep 3
           # "before" is the released 0.70.0 app, so one job takes both sides with one build
-          mkdir -p "$RUNNER_TEMP/bin"; old=
+          mkdir -p "$RUNNER_TEMP/rel" "$RUNNER_TEMP/bin"
+          curl -sSfL -o "$RUNNER_TEMP/rel.tar.gz" https://github.com/tangency-labs/solidcraft/releases/download/v0.70.0/solidcraft-0.70.0-linux-x86_64.tar.gz
+          tar -xzf "$RUNNER_TEMP/rel.tar.gz" -C "$RUNNER_TEMP/rel"
+          old=$(find "$RUNNER_TEMP/rel" -type f -name solidcraft -perm -u+x | head -1)
+          [ -n "$old" ] || { echo "=== SHOT no 0.70.0 app"; find "$RUNNER_TEMP/rel" | head -30; exit 1; }
           # the Decal tool asks for its image in a file dialog; with no desktop portal it runs zenity
           printf '#!/bin/sh\ncase "$1" in --version) echo 3.44.0;; *) echo "%s";; esac\n' "$GITHUB_WORKSPACE/ctl/files/decal.png" > "$RUNNER_TEMP/bin/zenity"
           chmod +x "$RUNNER_TEMP/bin/zenity"; export PATH="$RUNNER_TEMP/bin:$PATH" SRC="$PWD"
-          for side in a:after; do
+          for side in b:before; do
             p=${side%:*}; out="$GITHUB_WORKSPACE/shots/${side#*:}"; mkdir -p "$out"
             bin=target/ci/solidcraft; [ "$p" = b ] && bin=$old
             for case in "$GITHUB_WORKSPACE"/ctl/files/$p-*.json; do
