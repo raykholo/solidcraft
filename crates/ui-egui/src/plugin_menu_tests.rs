@@ -4994,7 +4994,12 @@ mod native {
         assert!(is_error, "plugin trap must remain an error toast: {msg}");
         assert!(msg.contains("boom"), "trap reason stays visible: {msg}");
         h.frame();
-        assert!(has_text(&h.shapes, tr!("report.report_action")), "real plugin trap error toast still offers Report…");
+        // SolidCat sends no reports to SolidCraft, so it offers none.
+        assert_eq!(
+            has_text(&h.shapes, tr!("report.report_action")),
+            !crate::edition::SOLIDCAT,
+            "real plugin trap error toast still offers Report… where reports are on"
+        );
 
         // #30451: the plugin's own panel shows the failed run in a banner at its top, with Copy and
         // a close (×), after the toast is gone; closing hides it, and a successful run forgets it.

@@ -290,7 +290,10 @@ fn a_newer_release_puts_update_beside_the_toggle_and_updates_keeping_the_folders
     assert!(ask.update);
     assert_eq!(ask.grants.folders[0].folder, h.dir, "the folder given to 1.0.0 stays");
     let text = review_dialog(&mut h, "plugin-update-review.png");
-    assert!(text.contains("Update plugin") && text.contains("Gears 1.1.0") && text.contains("replaces the installed Gears 1.0.0"), "{text}");
+    assert!(
+        text.contains("Update plugin") && text.contains("Gears 1.1.0") && text.contains("Installed: Gears 1.0.0. Incoming: Gears 1.1.0."),
+        "{text}"
+    );
     let ask = h.app.plugin_install.ask.take().unwrap();
     let cached = h.app.plugin_updates.pending.as_ref().unwrap().path.clone();
     assert!(cached.exists());
