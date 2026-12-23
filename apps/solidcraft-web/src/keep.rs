@@ -14,6 +14,8 @@
 //! never offers, or removes, the copies of a page that is still open.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
+use std::collections::HashSet;
+
 use serde_json::{Value, json};
 
 /// The start of every kept file's name.
@@ -93,11 +95,18 @@ pub struct Entry {
     pub changed_at: f64,
     /// This copy includes edits a concurrent save of an earlier revision cannot replace.
     pub preserve_from_save: bool,
+    /// The single backup (`recovery.sc`) this design came from or was last written to, by its
+    /// SHA-256: this copy holds that work and what came after, so that backup is not offered beside it.
+    pub replaces_backup: Option<String>,
 }
 
 impl Entry {
     pub fn to_json(&self) -> String {
-        json!({"name": self.name, "path": self.path, "changed_at": self.changed_at, "preserve_from_save": self.preserve_from_save}).to_string()
+        let mut meta = json!({"name": self.name, "path": self.path, "changed_at": self.changed_at, "preserve_from_save": self.preserve_from_save});
+        if let (Some(digest), Some(meta)) = (&self.replaces_backup, meta.as_object_mut()) {
+            meta.insert("replaces_backup".into(), json!(digest));
+        }
+        meta.to_string()
     }
 
     /// Read copy `id`'s metadata. Anything malformed, oversized or not finite is no copy.
@@ -113,7 +122,65 @@ impl Entry {
         };
         let changed_at = v.get("changed_at")?.as_f64().filter(|t| t.is_finite() && *t >= 0.0)?;
         let preserve_from_save = v.get("preserve_from_save").and_then(Value::as_bool).unwrap_or(false);
-        Some(Entry { id: id.to_string(), name, path, changed_at, preserve_from_save })
+        let replaces_backup = v.get("replaces_backup").and_then(Value::as_str).filter(|d| is_digest(d)).map(str::to_string);
+        Some(Entry { id: id.to_string(), name, path, changed_at, preserve_from_save, replaces_backup })
+    }
+}
+
+fn is_digest(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether one of `copies` already holds the work of the single backup whose bytes have the
+/// SHA-256 `backup`. Only the exact backup a copy names counts: two unsaved designs can have the
+/// same name, and neither may hide the other.
+pub fn holds_backup<'a>(copies: impl IntoIterator<Item = &'a Entry>, backup: &str) -> bool {
+    copies.into_iter().any(|copy| copy.replaces_backup.as_deref() == Some(backup))
+}
+
+/// The copies in `kept` that page `page` wrote for designs no longer in `wanted` (the numbers of
+/// its unsaved designs): saved, closed or discarded. Another page's copies are never among them.
+pub fn stale<'a>(kept: impl IntoIterator<Item = &'a String>, page: &str, wanted: &HashSet<u64>) -> Vec<String> {
+    kept.into_iter().filter(|id| page_of(id) == Some(page)).filter(|id| !wanted.iter().any(|uid| entry_id(page, *uid) == **id)).cloned().collect()
+}
+
+/// Why a copy could not be written, as far as the user can do something about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// The browser gives the site no more room.
+    Full,
+    Other,
+}
+
+/// What the browser's error `error` means. Browsers word a full storage differently, but all of
+/// them speak of the quota; local storage's own message is `files::write_file`'s.
+pub fn trouble(error: &str) -> Trouble {
+    let error = error.to_ascii_lowercase();
+    if error.contains("quota") || error.contains("storage is full") { Trouble::Full } else { Trouble::Other }
+}
+
+/// Tells the user once that not every unsaved design is kept, however many copies fail and however
+/// often they are tried again. Once every copy is current again, a later failure is told again.
+#[derive(Debug, Default)]
+pub struct Warning {
+    told: bool,
+}
+
+impl Warning {
+    /// Copies failed with `errors` since the last call, and `all_kept` says whether every unsaved
+    /// design's copy is current now. Answers what to tell the user, with the error it is about.
+    pub fn update(&mut self, errors: Vec<String>, all_kept: bool) -> Option<(Trouble, String)> {
+        if all_kept {
+            self.told = false;
+            return None;
+        }
+        if self.told {
+            return None;
+        }
+        // A full storage is what the user can act on, so it is named before anything else.
+        let error = errors.iter().find(|e| trouble(e) == Trouble::Full).or_else(|| errors.first())?;
+        self.told = true;
+        Some((trouble(error), error.clone()))
     }
 }
 
@@ -271,7 +338,82 @@ mod tests {
     }
 
     fn entry(id: &str, changed_at: f64, path: Option<&str>) -> Entry {
-        Entry { id: id.into(), name: "Bracket".into(), path: path.map(str::to_string), changed_at, preserve_from_save: false }
+        Entry { id: id.into(), name: "Bracket".into(), path: path.map(str::to_string), changed_at, preserve_from_save: false, replaces_backup: None }
+    }
+
+    /// A design recovered from the single backup, then kept as a copy of its own, is offered once:
+    /// the copy names the backup it came from, and only that one.
+    #[test]
+    fn a_copy_hides_only_the_backup_it_came_from() {
+        let (backup, other) = ("a1".repeat(32), "b2".repeat(32));
+        let mut copy = entry("p1-1", 2000.0, None);
+        assert!(!holds_backup([&copy], &backup), "a visitor with only the old backup is offered it");
+        assert!(!holds_backup([], &backup));
+        copy.replaces_backup = Some(backup.clone());
+        let read = Entry::parse(&copy.id, copy.to_json().as_bytes()).unwrap();
+        assert_eq!(read, copy);
+        // Another unsaved design of the same name doesn't hide the backup, nor does the copy hide a newer one.
+        assert!(holds_backup([&entry("p1-2", 1.0, None), &read], &backup));
+        assert!(!holds_backup([&read], &other));
+        // Damaged metadata costs the link, never the copy.
+        for bad in [json!(7), json!("x"), json!("g".repeat(64)), json!("a".repeat(65))] {
+            let meta = json!({"name": "Bracket", "changed_at": 1, "replaces_backup": bad}).to_string();
+            assert_eq!(Entry::parse("p1-1", meta.as_bytes()).unwrap().replaces_backup, None, "{bad}");
+        }
+        assert!(!entry("p1-1", 1.0, None).to_json().contains("replaces_backup"));
+    }
+
+    #[test]
+    fn a_saved_or_closed_designs_copy_goes_and_another_pages_never_does() {
+        let kept: Vec<String> = ["p1-1", "p1-2", "p1-12", "p2-1", "p12-1", "p1-3-1"].map(String::from).to_vec();
+        // Five tabs' worth of numbers, design 1 saved: only this page's copy of it goes.
+        assert_eq!(stale(&kept, "p1", &HashSet::from([2, 12])), ["p1-1"]);
+        assert_eq!(stale(&kept, "p1", &HashSet::from([1, 2, 12])), Vec::<String>::new());
+        // Nothing unsaved is left: all of this page's copies, and still no other page's.
+        assert_eq!(stale(&kept, "p1", &HashSet::new()), ["p1-1", "p1-2", "p1-12"]);
+        assert_eq!(stale(&kept, "p3", &HashSet::new()), Vec::<String>::new());
+    }
+
+    /// Five designs left unsaved, one of them saved before the page closed: the next visit offers four.
+    #[test]
+    fn every_unsaved_design_of_the_last_visit_is_offered() {
+        let saved_at = |uid: u64| (uid == 3).then_some(9000.0);
+        let offered = (1..=5).map(|uid| (uid, entry(&entry_id("p1", uid), 2000.0, Some("/opfs/Part.sc"))));
+        let offered: Vec<u64> = offered.filter(|(uid, e)| fate(e, &["p2".into()], saved_at(*uid)) == Fate::Offer).map(|(uid, _)| uid).collect();
+        assert_eq!(offered, [1, 2, 4, 5]);
+    }
+
+    #[test]
+    fn a_full_storage_is_told_once_and_again_only_after_everything_was_kept() {
+        let full = || vec!["The operation failed because it would cause the application to exceed its storage quota.".to_string()];
+        let mut warning = Warning::default();
+        assert_eq!(warning.update(Vec::new(), false), None, "copies are still being written");
+        assert_eq!(warning.update(full(), false).map(|(t, _)| t), Some(Trouble::Full));
+        // The same copy tried again, and another design's: said already.
+        assert_eq!(warning.update(full(), false), None);
+        assert_eq!(warning.update([full(), full()].concat(), false), None);
+        assert_eq!(warning.update(Vec::new(), true), None);
+        assert_eq!(warning.update(full(), false).map(|(t, _)| t), Some(Trouble::Full), "full again after a good spell");
+        // The failed design was closed meanwhile: nothing to warn about.
+        assert_eq!(Warning::default().update(full(), true), None);
+        // The storage being full is named first.
+        let mixed = [vec!["blocked".to_string()], full()].concat();
+        assert_eq!(Warning::default().update(mixed, false).map(|(t, _)| t), Some(Trouble::Full));
+    }
+
+    #[test]
+    fn browsers_words_for_a_full_storage_are_known() {
+        for full in [
+            "The operation failed because it would cause the application to exceed its storage quota.",
+            "The quota has been exceeded.",
+            "QuotaExceededError",
+            "local storage is full or blocked: x",
+        ] {
+            assert_eq!(trouble(full), Trouble::Full, "{full}");
+        }
+        for other in ["", "A requested file or directory could not be found.", "no writable stream"] {
+            assert_eq!(trouble(other), Trouble::Other, "{other}");
+        }
     }
 
     #[test]

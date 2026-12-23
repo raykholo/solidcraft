@@ -1,0 +1,34 @@
+{
+  "en": {
+    "web.keep_unsaved.full": "This browser's storage is full, so not all of your unsaved changes are kept. Save your designs to your computer before you close this page.",
+    "web.keep_unsaved.failed": "This browser couldn't keep all of your unsaved changes ({error}). Save your designs to your computer before you close this page."
+  },
+  "ar": {
+    "web.keep_unsaved.full": "مساحة تخزين هذا المتصفح ممتلئة، لذلك لم يُحتفظ بكل تغييراتك غير المحفوظة. احفظ تصاميمك على جهازك قبل إغلاق هذه الصفحة.",
+    "web.keep_unsaved.failed": "تعذّر على هذا المتصفح الاحتفاظ بكل تغييراتك غير المحفوظة ({error}). احفظ تصاميمك على جهازك قبل إغلاق هذه الصفحة."
+  },
+  "de": {
+    "web.keep_unsaved.full": "Der Speicher dieses Browsers ist voll, deshalb werden nicht alle ungespeicherten Änderungen behalten. Speichern Sie Ihre Entwürfe auf Ihrem Computer, bevor Sie diese Seite schließen.",
+    "web.keep_unsaved.failed": "Dieser Browser konnte nicht alle ungespeicherten Änderungen behalten ({error}). Speichern Sie Ihre Entwürfe auf Ihrem Computer, bevor Sie diese Seite schließen."
+  },
+  "he": {
+    "web.keep_unsaved.full": "האחסון של הדפדפן הזה מלא, ולכן לא כל השינויים שלא שמרת נשמרים בו. יש לשמור את התכנים במחשב לפני סגירת הדף.",
+    "web.keep_unsaved.failed": "הדפדפן הזה לא הצליח להחזיק את כל השינויים שלא שמרת ({error}). יש לשמור את התכנים במחשב לפני סגירת הדף."
+  },
+  "ja": {
+    "web.keep_unsaved.full": "このブラウザーの保存領域がいっぱいのため、未保存の変更の一部が保持されていません。このページを閉じる前に、デザインをコンピューターに保存してください。",
+    "web.keep_unsaved.failed": "このブラウザーは未保存の変更の一部を保持できませんでした({error})。このページを閉じる前に、デザインをコンピューターに保存してください。"
+  },
+  "ko": {
+    "web.keep_unsaved.full": "이 브라우저의 저장 공간이 가득 차서 저장되지 않은 변경 사항이 모두 보관되지는 않습니다. 이 페이지를 닫기 전에 디자인을 컴퓨터에 저장하세요.",
+    "web.keep_unsaved.failed": "이 브라우저에 저장되지 않은 변경 사항을 모두 보관하지 못했습니다({error}). 이 페이지를 닫기 전에 디자인을 컴퓨터에 저장하세요."
+  },
+  "vi": {
+    "web.keep_unsaved.full": "Bộ nhớ của trình duyệt này đã đầy nên không phải mọi thay đổi chưa lưu đều được giữ lại. Hãy lưu các thiết kế vào máy tính trước khi đóng trang này.",
+    "web.keep_unsaved.failed": "Trình duyệt này không thể giữ lại mọi thay đổi chưa lưu ({error}). Hãy lưu các thiết kế vào máy tính trước khi đóng trang này."
+  },
+  "zh": {
+    "web.keep_unsaved.full": "此浏览器的存储空间已满，因此并非所有未保存的更改都已保留。关闭此页面前，请将设计保存到您的电脑。",
+    "web.keep_unsaved.failed": "此浏览器无法保留所有未保存的更改（{error}）。关闭此页面前，请将设计保存到您的电脑。"
+  }
+}

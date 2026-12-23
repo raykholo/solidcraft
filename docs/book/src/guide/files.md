@@ -820,8 +820,8 @@ downloaded.
 
 By default, closing or reloading the tab while a design has unsaved changes shows your browser's
 own "Leave site?" box. To keep your work instead, turn on **Preferences → General → Saving →
-Keep unsaved work in this browser**. SolidCraft then keeps a copy of each open design's unsaved
-changes in this browser's private storage, updated about a second after each change and again
+Keep unsaved work in this browser** (in SolidCat it is on from the start). SolidCraft then keeps
+a copy of each open design's unsaved changes in this browser's private storage, updated about a second after each change and again
 when the tab is hidden. Turning it on alone doesn't skip the box: it is skipped only when **Still
 ask when the tab closes** is also off and every kept copy is current. A change made in the last
 moment before closing can still bring the box up while its copy is written. On your next visit,

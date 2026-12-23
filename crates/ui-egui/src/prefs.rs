@@ -6359,6 +6359,8 @@ mod tests {
         assert!(h.widget(&label).is_none());
         h.call("ui.prefs", json!({"button": "cancel"}));
         h.app.services.browser_files = Some(Box::new(|| {}));
+        // SolidCat keeps every design by default; this option is for when that is off.
+        h.app.preferences.keep_unsaved_in_browser = false;
         h.call("ui.prefs", json!({"open": "General"}));
         super::reveal_preference(&mut h, "prefs:recover_after_browser_leave");
         h.step(&json!({"click": {"handle": "prefs:recover_after_browser_leave"}})).unwrap();
@@ -6375,15 +6377,17 @@ mod tests {
         assert!(!h.app.preferences.recover_after_browser_leave, "Cancel restores the last applied option");
     }
 
-    /// #10220: off by default, offered on Preferences › General only where designs are kept in
-    /// a browser (the web app), set through `ui.prefs` and saved with the settings.
+    /// #10220: off by default (on in SolidCat), offered on Preferences › General only where designs
+    /// are kept in a browser (the web app), set through `ui.prefs` and saved with the settings.
     #[test]
-    fn keep_unsaved_in_browser_is_off_and_only_the_web_app_offers_it() {
+    fn keep_unsaved_in_browser_is_off_except_in_solidcat_and_only_the_web_app_offers_it() {
         crate::i18n::install();
         use serde_json::json;
-        assert!(!crate::prefs::Prefs::default().keep_unsaved_in_browser);
+        assert_eq!(crate::prefs::Prefs::default().keep_unsaved_in_browser, crate::edition::SOLIDCAT);
         let label = solidcraft_ui_text::tr_by_id("prefs.keep_unsaved_in_browser").to_string();
         let mut h = crate::scenario::Harness::new();
+        // Start from off in every edition: the row below it appears once it is turned on.
+        h.app.preferences.keep_unsaved_in_browser = false;
         h.call("ui.prefs", json!({"open":"General"}));
         h.frames(5);
         assert!(h.widget(&label).is_none(), "the desktop app keeps no designs in a browser");
@@ -6404,6 +6408,34 @@ mod tests {
         let mut restored = crate::SolveApp::new(Default::default(), Default::default());
         restored.load_prefs(&h.app.prefs());
         assert!(restored.preferences.keep_unsaved_in_browser, "it is saved with the settings");
+    }
+
+    /// Settings that never named `keep_unsaved_in_browser` (none saved yet, or saved before it
+    /// existed) take the edition's default; settings that say off stay off. Every save names it,
+    /// so settings saved while it was off by default read as off, whether the person chose it or not.
+    #[test]
+    fn keep_unsaved_in_browser_takes_the_default_only_when_the_settings_never_named_it() {
+        let load = |saved: &str| {
+            let mut app = crate::SolveApp::new(Default::default(), Default::default());
+            app.load_prefs(saved);
+            app.preferences.clone()
+        };
+        let unnamed = load(r#"{"preferences":{"default_units":"mm"}}"#);
+        assert_eq!(unnamed.keep_unsaved_in_browser, crate::edition::SOLIDCAT);
+        assert!(unnamed.keep_unsaved_also_asks, "closing the tab still asks");
+        assert_eq!(load("{}").keep_unsaved_in_browser, crate::edition::SOLIDCAT, "no preferences saved");
+        // A value that can't be read is dropped on its own, so it takes the default too.
+        assert_eq!(load(r#"{"preferences":{"keep_unsaved_in_browser":"no"}}"#).keep_unsaved_in_browser, crate::edition::SOLIDCAT);
+        for chosen in [false, true] {
+            let saved = json!({"preferences": {"keep_unsaved_in_browser": chosen}}).to_string();
+            assert_eq!(load(&saved).keep_unsaved_in_browser, chosen);
+            // The whole settings file as the app writes it names the setting, whatever its value.
+            let mut app = crate::SolveApp::new(Default::default(), Default::default());
+            app.preferences.keep_unsaved_in_browser = chosen;
+            let file: serde_json::Value = serde_json::from_str(&app.prefs()).unwrap();
+            assert_eq!(file["preferences"]["keep_unsaved_in_browser"], chosen);
+            assert_eq!(load(&file.to_string()).keep_unsaved_in_browser, chosen);
+        }
     }
 
     #[test]
