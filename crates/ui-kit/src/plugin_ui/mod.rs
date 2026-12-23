@@ -424,18 +424,32 @@ pub struct Out<'a> {
     fired: Vec<Fired>,
     browse: Option<Browse>,
     reading: Reading,
+    page: Page,
 }
 
 /// What a panel's reader last saw, so that a scrolled panel shows what a press brought: a text that
-/// changes after one comes into view, and a new heading starts its page at the top.
+/// changes after one comes into view, and a new page starts at its top.
 #[derive(Clone, Default)]
 struct Reading {
     texts: BTreeMap<String, String>,
     /// When a control was last used, until its answer has come into view.
     pressed: Option<f64>,
-    /// The text to bring into view, and whether it is a heading, with the frame that found it: a
-    /// frame laid out again needs it again.
+    /// The text to bring into view, and whether a new page starts there, with the frame that found
+    /// it: a frame laid out again needs it again.
     target: Option<(u64, String, bool)>,
+}
+
+/// The texts of the frame being drawn, for [`Out::read`].
+#[derive(Default)]
+struct Page {
+    /// The first text drawn, and whether the first heading has been drawn.
+    first: Option<String>,
+    headed: bool,
+    /// Whether the page's first text or first heading changed: a new page.
+    new: bool,
+    /// The last other text that changed: an answer to a press, or a heading further down.
+    changed: Option<String>,
+    rects: BTreeMap<String, egui::Rect>,
 }
 
 /// How long after a press a changed text counts as its answer.
@@ -490,21 +504,37 @@ impl<'a> Out<'a> {
         solidcraft_ui_registry::publish_rect(&self.handle(node), response.rect);
     }
 
-    /// Bring a text that answers a press into view.
+    /// Note a text that was drawn, and whether it changed.
     fn follow(&mut self, ui: &egui::Ui, node: &Node<'_>, heading: bool, rect: egui::Rect) {
         let text = node.text("text", self);
-        let (frame, now) = (ui.ctx().cumulative_frame_nr(), ui.input(|input| input.time));
-        let changed = self.reading.texts.get(node.id).is_some_and(|old| *old != text);
-        self.reading.texts.insert(node.id.into(), text.clone());
-        let this_frame = self.reading.target.as_ref().filter(|(at, ..)| *at == frame);
-        let paged = this_frame.is_some_and(|(_, _, heading)| *heading);
+        let now = ui.input(|input| input.time);
+        let changed = self.reading.texts.get(node.id).is_some_and(|old| *old != text) && !text.is_empty();
+        self.reading.texts.insert(node.id.into(), text);
+        self.page.rects.insert(node.id.into(), rect);
+        let starts = self.page.first.is_none() || (heading && !self.page.headed);
+        self.page.first.get_or_insert_with(|| node.id.into());
+        self.page.headed |= heading;
         let answers = self.reading.pressed.is_some_and(|at| now - at <= ANSWER_SECONDS);
-        if changed && !text.is_empty() && (heading || (answers && !paged)) {
-            self.reading.target = Some((frame, node.id.into(), heading));
+        if changed && starts && (heading || answers) {
+            self.page.new = true;
+        } else if changed && (heading || answers) {
+            self.page.changed = Some(node.id.into());
+        }
+    }
+
+    /// Bring what changed into view: a new page from its first text on, however many texts under
+    /// it changed too; else the text that answers, no further than needed.
+    fn read(&mut self, ui: &egui::Ui) {
+        let frame = ui.ctx().cumulative_frame_nr();
+        let found = if self.page.new { self.page.first.take() } else { self.page.changed.take() };
+        if let Some(id) = found {
+            self.reading.target = Some((frame, id, self.page.new));
             self.reading.pressed = None;
         }
-        if self.reading.target.as_ref().is_some_and(|(at, id, _)| *at == frame && id == node.id) {
-            ui.scroll_to_rect(rect.expand2(egui::vec2(0.0, Tokens::get().space_8)), heading.then_some(egui::Align::TOP));
+        if let Some((_, id, page)) = self.reading.target.as_ref().filter(|(at, ..)| *at == frame)
+            && let Some(rect) = self.page.rects.get(id)
+        {
+            ui.scroll_to_rect(rect.expand2(egui::vec2(0.0, Tokens::get().space_8)), page.then_some(egui::Align::TOP));
         }
     }
 
@@ -560,8 +590,9 @@ pub fn draw(ui: &mut egui::Ui, root: &Value, host: &Host<'_>, entry: &dyn Fn(&st
     check(root, entry)?;
     let reading_id = egui::Id::unique(("plugin-ui-reading", host.prefix, root.get("id").and_then(Value::as_str)));
     let reading = ui.ctx().data_mut(|data| data.remove_temp::<Reading>(reading_id)).unwrap_or_default();
-    let mut out = Out { host, fired: Vec::new(), browse: None, reading };
+    let mut out = Out { host, fired: Vec::new(), browse: None, reading, page: Page::default() };
     draw_node(ui, root, 0, &mut out);
+    out.read(ui);
     if !out.fired.is_empty() {
         out.reading.pressed = Some(ui.input(|input| input.time));
     }

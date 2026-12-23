@@ -254,6 +254,37 @@ fn toolbar_flags_resolve_with_disabled_missing_data() {
     assert!(super::resolve_flag(None, &data, true, false));
 }
 
+/// Four buttons in a panel too narrow for them: the last goes to the next line in one piece.
+#[test]
+fn a_button_that_does_not_fit_its_line_goes_to_the_next_one_whole() {
+    let ctx = context();
+    let prefix = "plugin-panel:guide:row";
+    let button =
+        |id: &str, label: &str, enabled: bool| json!({"control": "button", "id": id, "label": label, "enabled": enabled, "on_press": "post"});
+    let tree = json!({"control": "column", "id": "page", "children": [{"control": "line", "id": "row", "children": [
+        button("back", "Back", false), button("hint", "Hint", true), button("show", "Show me", true), button("why", "Why?", true)
+    ]}]});
+    let host = Host { prefix, data: &data, browse: None, read_once: "Read once." };
+    let rects = |width: f32| {
+        for _ in 0..3 {
+            frame(&ctx, Vec::new(), |ui| {
+                ui.set_max_width(width);
+                draw(ui, &tree, &host, &declared).unwrap();
+            });
+        }
+        ["back", "hint", "show", "why"].map(|id| solidcraft_ui_registry::rect_of(&format!("{prefix}:{id}")).unwrap())
+    };
+    let wide = rects(600.0);
+    assert!(wide.iter().all(|rect| (rect.center().y - wide[0].center().y).abs() < 1.0), "one line when there is room: {wide:?}");
+    // Enough for the first three and part of the fourth.
+    let limit = wide[3].left() - wide[0].left() + wide[3].width() * 0.6;
+    let narrow = rects(limit);
+    assert!((narrow[2].center().y - narrow[0].center().y).abs() < 1.0, "the first three stay together: {narrow:?}");
+    assert!(narrow[3].top() >= narrow[2].bottom(), "the last one is on the next line: {narrow:?}");
+    assert!((narrow[3].left() - narrow[0].left()).abs() < 1.0);
+    assert!((narrow[3].size() - wide[3].size()).length() < 1.0, "in one piece: {narrow:?}");
+}
+
 #[test]
 fn rich_controls_draw_through_the_kit_and_stay_within_the_panel() {
     let ctx = context();

@@ -17606,6 +17606,56 @@ fn a_cut_plugin_panel_scrolls_and_shows_the_answer_to_a_press() {
     assert!((rect("title").top() - top).abs() < 1.0, "a new page starts at its top");
 }
 
+/// A lesson's step has a line above its heading and a state under it that is a heading too. The next
+/// step changes them all: it is read from its first line on. A new state alone only comes into view.
+#[test]
+fn a_new_step_starts_at_the_top_though_a_later_heading_changed_too() {
+    use solidcraft_engine::plugin::ui::*;
+    let mut panel = plugin_table_snapshot();
+    panel.data = PanelData::default();
+    let set = |panel: &mut solidcraft_engine::plugin::PanelSnapshot, path: &str, text: &str| {
+        panel.data.set_data(&[Datum { path: path.into(), value: UiValue::Text(text.into()) }]).unwrap();
+        panel.data.merge_frame();
+    };
+    for (path, text) in [("/where", "Step 1 of 3"), ("/task", "Draw a line."), ("/state", "Your turn.")] {
+        set(&mut panel, path, text);
+    }
+    let mut children = vec![
+        serde_json::json!({"control": "paragraph", "id": "where", "text": {"bind": "/where"}}),
+        serde_json::json!({"control": "heading", "id": "task", "text": {"bind": "/task"}}),
+    ];
+    children
+        .extend((0..8).map(|n| serde_json::json!({"control": "paragraph", "id": format!("line{n}"), "text": "Click Line, then twice in the view."})));
+    children.push(serde_json::json!({"control": "heading", "id": "state", "text": {"bind": "/state"}}));
+    let root = serde_json::json!({"control": "column", "id": "lesson", "children": children});
+    panel.panel.layout = Layout { root: 0, nodes: vec![Node { widget: Widget::Controls(ControlsSpec { root }) }] };
+    let ctx = crate::fonts::test_context();
+    let mut actions = Vec::new();
+    let mut time = 0.0;
+    let mut frames = |panel: &solidcraft_engine::plugin::PanelSnapshot, height: f32| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(260.0, height));
+        for _ in 0..60 {
+            time += 1.0 / 60.0;
+            crate::scenario::clear_handles();
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(time), ..Default::default() };
+            crate::test_support::frame(&ctx, input, |ui| super::plugin::body(ui, panel, None, &mut actions, "in"));
+        }
+    };
+    let rect = |id: &str| crate::scenario::rect_of(&format!("plugin-panel:machining:tools:{id}")).unwrap();
+    frames(&panel, 2_000.0);
+    let height = rect("state").top() * 0.6;
+    frames(&panel, height);
+    let top = rect("where").top();
+    set(&mut panel, "/state", "Almost. Now press Esc.");
+    frames(&panel, height);
+    assert!(rect("where").top() < top - 10.0 && rect("state").bottom() <= height + 0.5, "the new state is in view");
+    for (path, text) in [("/where", "Step 2 of 3"), ("/task", "Draw a circle."), ("/state", "Your turn.")] {
+        set(&mut panel, path, text);
+    }
+    frames(&panel, height);
+    assert!((rect("where").top() - top).abs() < 1.0, "the next step starts at its first line: {:?}", rect("where"));
+}
+
 /// Controls taller than the panel scroll with the wheel, so the last one can be reached and pressed;
 /// a button laid out after them stays in the panel. Controls that fit do not move.
 #[test]
