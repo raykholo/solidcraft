@@ -36,6 +36,11 @@ pub const DEFAULT_THEME_DAY: &str = if SOLIDCAT { "solidcat" } else { "light" };
 /// The theme used when the operating system is dark.
 pub const DEFAULT_THEME_NIGHT: &str = if SOLIDCAT { "solidcat-dark" } else { "dark" };
 
+/// The `keep_unsaved_in_browser` preference's default. SolidCat keeps a copy of every unsaved design
+/// in the browser from the first visit, so closing the page loses none of them. Only the web app
+/// reads the preference.
+pub const KEEP_UNSAVED_IN_BROWSER: bool = SOLIDCAT;
+
 /// The line the About window adds for an edition of SolidCraft, built on `version`; none for
 /// SolidCraft itself.
 pub fn about_line(version: &str) -> Option<String> {

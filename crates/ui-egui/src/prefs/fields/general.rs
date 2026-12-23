@@ -72,7 +72,8 @@ macro_rules! general_preferences {
             /// Web app (#10220): keep each open design's unsaved changes current in the browser's
             /// private storage, so closing or reloading the tab doesn't ask through the browser's own
             /// "leave site?" box; the next visit offers them back. Off: the browser asks, as before.
-            keep_unsaved_in_browser: bool = false, PAGE_GENERAL;
+            /// On by default in SolidCat, which turns it on once for settings saved before that.
+            keep_unsaved_in_browser: bool = crate::edition::KEEP_UNSAVED_IN_BROWSER, PAGE_GENERAL;
             /// The kernel the designs are built on, by name: empty (the default) or `solidcore` for
             /// solidcore, the kernel we ship. Only a build with more than one kernel shows the row
             /// (General › Kernel) and can switch; choosing another rebuilds the open designs on it,

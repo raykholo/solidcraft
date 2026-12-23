@@ -91,6 +91,9 @@ pub struct Files {
     pub recovery_saved_at: Cell<Option<f64>>,
     /// This page began an autosave, which may still be writing when the page leaves.
     pub autosave_owned: Cell<bool>,
+    /// The open design (`Session::uid`) whose work the single backup holds, and the SHA-256 of that
+    /// backup's bytes: its kept copy names it, so the two are never both offered.
+    pub backup_of: RefCell<Option<(u64, String)>>,
     /// The current explicit opt-out of offering recovery after a non-cached departure.
     pub suppress_recovery_after_leave: Cell<bool>,
     /// The app's context, to wake it when a browser call finishes.
@@ -103,6 +106,8 @@ pub struct Files {
     pub keeping: RefCell<std::collections::HashSet<String>>,
     /// When (ms) the last write of a copy failed, to wait before trying again (`keep::may_write`).
     pub kept_failed: RefCell<std::collections::HashMap<String, f64>>,
+    /// Why copies could not be written since the shell last looked (SolidCat: `keep::Warning`).
+    pub kept_errors: RefCell<Vec<String>>,
     /// Copies earlier pages left, newer than their design's last save: offered at start.
     pub keep_offered: RefCell<Vec<keep::Entry>>,
     /// Renames whose copy is not stored yet, as (old name, new name): both names are held until
@@ -127,6 +132,18 @@ impl Files {
     pub fn say(&self, text: impl Into<String>, error: bool) {
         self.messages.borrow_mut().push((text.into(), error));
         self.wake();
+    }
+
+    /// A design's copy could not be kept in the browser. SolidCat tells it once, in plain words
+    /// (`keep::Warning`), as it keeps every design unasked; SolidCraft shows each error.
+    pub fn keep_failed(&self, error: impl std::fmt::Display) {
+        if solidcraft_ui_egui::edition::SOLIDCAT {
+            log::warn!("keeping unsaved work in this browser: {error}");
+            self.kept_errors.borrow_mut().push(error.to_string());
+            self.wake();
+        } else {
+            self.say(format!("keeping unsaved work in this browser: {error}"), true);
+        }
     }
 
     /// Writing the design at disk `path` failed: say so, and take its "saved" back.
@@ -421,6 +438,7 @@ pub fn start(files: &Rc<Files>, suppress_recovery_after_leave: bool) {
                     }
                     _ => false,
                 };
+                let superseded = kept_backup(&kept, &all);
                 let has_recovery = all.iter().any(|(n, _, _)| n == RECOVERY);
                 let legacy = (!has_recovery).then(|| LEGACY_RECOVERY.into_iter().find(|l| all.iter().any(|(n, _, _)| n == l))).flatten();
                 for (name, bytes, modified) in all {
@@ -456,6 +474,11 @@ pub fn start(files: &Rc<Files>, suppress_recovery_after_leave: bool) {
                 // tab can write shared recovery after our snapshot, so deleting here is unsafe.
                 if given_up {
                     *files.recovery.borrow_mut() = None;
+                }
+                // Its work is in a kept copy, offered below (or open in another tab).
+                if let Some((name, digest)) = superseded {
+                    *files.recovery.borrow_mut() = None;
+                    remove_backup(name, &digest).await;
                 }
                 sort_kept(&files, kept, &live_pages().await);
             }
@@ -684,10 +707,12 @@ pub fn autosave(files: &Rc<Files>, session: Option<&solidcraft_engine::Session>,
             };
             let stamp = js_sys::Date::now();
             files.autosave_owned.set(true);
+            let digest = crate::recovery_digest(&bytes);
+            *files.backup_of.borrow_mut() = Some((session.uid, digest.clone()));
             let meta = serde_json::json!({
                 "name": session.doc.name, "path": session.path, "saved_at": stamp,
                 "recovery_owner": files.keep_page.borrow().as_str(),
-                "recovery_sha256": crate::recovery_digest(&bytes),
+                "recovery_sha256": digest,
             })
             .to_string();
             spawn_local(async move {
@@ -726,6 +751,7 @@ pub fn autosave(files: &Rc<Files>, session: Option<&solidcraft_engine::Session>,
                 }
                 if deleted {
                     files.autosave_owned.set(false);
+                    *files.backup_of.borrow_mut() = None;
                     let _ = vfs::remove(&format!("{OPFS}{RECOVERY}"));
                 }
                 let _ = finished.send(deleted);
@@ -733,6 +759,38 @@ pub fn autosave(files: &Rc<Files>, session: Option<&solidcraft_engine::Session>,
             });
         }
     }
+}
+
+/// Design `uid` was opened from the single backup, which stays until the design's own copy is
+/// current: that copy is to name it.
+pub fn backup_restored(files: &Files, uid: u64) {
+    let bytes = vfs::read(&format!("{OPFS}{RECOVERY}"), solidcraft_engine::io::MAX_DESIGN_BYTES);
+    *files.backup_of.borrow_mut() = bytes.ok().map(|bytes| (uid, crate::recovery_digest(&bytes)));
+}
+
+/// The stored single backup, by file name and SHA-256, when a kept copy already holds its work:
+/// the page closed after writing the copy and before the backup was gone.
+fn kept_backup(found: &Found, all: &[(String, Vec<u8>, f64)]) -> Option<(&'static str, String)> {
+    let copies = || found.copies.iter().map(|(entry, _)| entry);
+    copies().find(|entry| entry.replaces_backup.is_some())?;
+    let (name, bytes) = [RECOVERY].into_iter().chain(LEGACY_RECOVERY).find_map(|n| all.iter().find(|(name, _, _)| name == n).map(|f| (n, &f.1)))?;
+    let digest = crate::recovery_digest(bytes);
+    keep::holds_backup(copies(), &digest).then_some((name, digest))
+}
+
+/// Remove the single backup if file `name` still holds the bytes with SHA-256 `digest`: another
+/// tab may have written its own since. The design goes first; metadata alone is never offered.
+async fn remove_backup(name: &str, digest: &str) {
+    if !read_file(name).await.is_ok_and(|bytes| crate::recovery_digest(&bytes) == digest) {
+        return;
+    }
+    for name in [RECOVERY].into_iter().chain(LEGACY_RECOVERY).chain([RECOVERY_META]) {
+        if let Err(error) = remove_file(name).await {
+            log::warn!("the backup a kept copy replaces stays: {error}");
+            return;
+        }
+    }
+    let _ = vfs::remove(&format!("{OPFS}{RECOVERY}"));
 }
 
 /// Fixed journal slots keep Leave intents bounded and separate between release channels.
@@ -1248,7 +1306,7 @@ pub fn write_kept(files: &Rc<Files>, entry: &keep::Entry, bytes: Vec<u8>, revisi
             }
             Err(e) => {
                 files.kept_failed.borrow_mut().insert(id.clone(), js_sys::Date::now());
-                files.say(format!("keeping unsaved work in this browser: {e}"), true)
+                files.keep_failed(e);
             }
         }
         files.keeping.borrow_mut().remove(&id);

@@ -61,6 +61,10 @@ macro_rules! unpaged_preferences {
             /// in Preferences stays.
             #[serde(default)]
             line_drag_migrated: bool = true;
+            /// Read with SolidCat keeping every unsaved design in the browser by default; missing in
+            /// preferences saved before that. As [`Prefs::line_drag_migrated`]: on once, then as chosen.
+            #[serde(default)]
+            keep_unsaved_migrated: bool = true;
             /// The distance the last new extrude was applied with, in mm (empty until one is); kept when
             /// defaults are restored.
             extrude_last_distance: String = String::new();

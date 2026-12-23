@@ -256,6 +256,14 @@ fn suppress_recovery_after_leave(prefs: &solidcraft_ui_egui::prefs::Prefs) -> bo
     !prefs.recover_after_browser_leave && !prefs.keep_unsaved_in_browser
 }
 
+/// Whether the single backup goes: the user gave it up (`discard`), or it is there (`exists`) and
+/// no design needs it (`wanted`). With a copy kept of each design (`per_design`) it stays until
+/// all of those are current (`all_kept`), so the work in it is always somewhere.
+#[cfg(any(target_arch = "wasm32", test))]
+fn autosave_goes(discard: bool, exists: bool, wanted: bool, per_design: bool, all_kept: bool) -> bool {
+    discard || (exists && !wanted && (!per_design || all_kept))
+}
+
 /// Seconds until the autosave may be written (`remove` false) or taken away, `now` in seconds.
 /// Writes keep their interval, whatever was taken away meanwhile. A saved design's leftover goes
 /// at once: a page closed soon after Save must not offer to recover it. Only a removal that failed
@@ -717,6 +725,8 @@ mod web {
         keep_track: std::collections::HashMap<u64, Track>,
         /// Every unsaved design's kept copy is current (and the preference is on).
         all_kept: bool,
+        /// Whether the user has been told that not every copy could be written.
+        keep_warning: keep::Warning,
         /// A kept copy or recovered work being opened, in stages with progress and Cancel
         /// (#10198): the answer to come and what follows it ([`Shell::restored`]).
         restoring: Option<(std::sync::mpsc::Receiver<serde_json::Value>, keep::AfterOpen)>,
@@ -1013,8 +1023,7 @@ mod web {
                 // after Save must not offer the saved design. A write that fails waits as usual.
                 self.autosaved_at = f64::NEG_INFINITY;
             }
-            // Wait until the per-design copy is current before giving up the single archive.
-            let remove = self.autosave_discard || (self.autosave_exists && desired.is_none() && (!per_design || self.all_kept));
+            let remove = crate::autosave_goes(self.autosave_discard, self.autosave_exists, desired.is_some(), per_design, self.all_kept);
             if !remove && (desired.is_none() || self.autosaved == desired) {
                 return;
             }
@@ -1042,14 +1051,13 @@ mod web {
             if !self.launch.persists() || !self.files.ready.get() {
                 return false;
             }
-            let Shell { app, files, keep_track, .. } = self;
+            let Shell { app, files, keep_track, keep_warning, .. } = self;
             let on = app.preferences.keep_unsaved_in_browser;
             let time = js_sys::Date::now();
             let page = files.keep_page.borrow().clone();
             let mut wanted = std::collections::HashSet::new();
             let mut all_kept = true;
             let mut wake: Option<f64> = None;
-            let mut error = None;
             let mut soon = |ms: f64| wake = Some(wake.map_or(ms, |w: f64| w.min(ms)));
             if on {
                 for s in solidcraft_ui_egui::documents::open_sessions(app).into_iter().filter(|s| s.is_dirty()) {
@@ -1080,19 +1088,23 @@ mod web {
                     if now || keep::due(time, first, t.last_change) {
                         match solidcraft_engine::recovery::capture_bytes(s) {
                             Ok(bytes) => {
+                                // SolidCraft offers the single backup and the copies as it always has.
+                                let backup =
+                                    files.backup_of.borrow().clone().filter(|(uid, _)| solidcraft_ui_egui::edition::SOLIDCAT && *uid == s.uid);
                                 let entry = keep::Entry {
                                     id,
                                     name: s.doc.name.clone(),
                                     path: s.path.clone(),
                                     changed_at: t.last_change,
                                     preserve_from_save: solidcraft_ui_egui::save_job::protects_host_recovery(app, s),
+                                    replaces_backup: backup.map(|(_, digest)| digest),
                                 };
                                 files::write_kept(files, &entry, bytes, revision);
                                 t.first_unwritten = None;
                             }
                             Err(e) => {
                                 files.kept_failed.borrow_mut().insert(id, time);
-                                error = Some(format!("keeping unsaved work in this browser: {e}"));
+                                files.keep_failed(e);
                             }
                         }
                         soon(100.0);
@@ -1102,21 +1114,19 @@ mod web {
                 }
             }
             // This page's copies no design needs any more: saved, closed, or the preference off.
-            let stale: Vec<String> = files
-                .kept
-                .borrow()
-                .keys()
-                .filter(|id| keep::page_of(id) == Some(page.as_str()))
-                .filter(|id| !wanted.iter().any(|uid| keep::entry_id(&page, *uid) == **id))
-                .cloned()
-                .collect();
+            let stale = keep::stale(files.kept.borrow().keys(), &page, &wanted);
             for id in stale {
                 files::remove_kept(files, &id);
                 soon(100.0);
             }
             keep_track.retain(|uid, _| wanted.contains(uid));
-            if let Some(e) = error {
-                app.set_status(e, true);
+            let errors = std::mem::take(&mut *files.kept_errors.borrow_mut());
+            if let Some((trouble, error)) = keep_warning.update(errors, all_kept) {
+                let text = match trouble {
+                    keep::Trouble::Full => solidcraft_ui_egui::tr!(app, "web.keep_unsaved.full").to_string(),
+                    keep::Trouble::Other => solidcraft_ui_egui::tr!(app, "web.keep_unsaved.failed", error = &error),
+                };
+                app.set_status_sticky(text);
             }
             if let (Some(ctx), Some(ms)) = (ctx, wake) {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(ms / 1000.0));
@@ -1275,6 +1285,7 @@ mod web {
                     self.app.home.open = false;
                     *self.files.recovery.borrow_mut() = None;
                     self.autosave_exists = true;
+                    files::backup_restored(&self.files, self.app.session.uid);
                 }
             }
         }
@@ -1576,6 +1587,7 @@ mod web {
                                 self.autosaved = Some(autosave_revision(&self.app.session));
                                 self.autosave_exists = true;
                                 *self.files.recovery.borrow_mut() = None;
+                                files::backup_restored(&self.files, self.app.session.uid);
                             }
                         }
                     }
@@ -2139,6 +2151,7 @@ mod web {
                             other_tab_prefs,
                             keep_track: Default::default(),
                             all_kept: false,
+                            keep_warning: Default::default(),
                             restoring: None,
                             form_restoring: None,
                             loading_tone: None,
@@ -2371,7 +2384,8 @@ mod tests {
 
     #[test]
     fn browser_leave_recovery_requires_an_explicit_opt_in_even_for_old_markers() {
-        let mut prefs = solidcraft_ui_egui::prefs::Prefs::default();
+        // Without a copy of each design, as in SolidCraft by default.
+        let mut prefs = solidcraft_ui_egui::prefs::Prefs { keep_unsaved_in_browser: false, ..Default::default() };
         let meta = serde_json::json!({"recovery_owner": "a1", "recovery_sha256": recovery_digest(b"abc")});
         assert!(!suppress_recovery_after_leave(&prefs));
         assert!(!autosave_given_up(&meta, b"abc", Some("a1"), None, suppress_recovery_after_leave(&prefs)));
@@ -2399,6 +2413,32 @@ mod tests {
         writer.changed();
         assert!(writer.due(true));
         assert!(!writer.due(true), "once is enough");
+    }
+
+    /// The tab asks before it closes with unsaved work on an edition's first visit, though SolidCat
+    /// keeps a copy of all of it; and the old single backup is offered there, not suppressed.
+    #[test]
+    fn a_first_visit_asks_on_close_and_offers_the_old_backup() {
+        let prefs = solidcraft_ui_egui::prefs::Prefs::default();
+        assert_eq!(prefs.keep_unsaved_in_browser, solidcraft_ui_egui::edition::SOLIDCAT);
+        for all_kept in [false, true] {
+            assert!(keep::asks_before_unload(true, prefs.keep_unsaved_in_browser, prefs.keep_unsaved_also_asks, true, all_kept));
+        }
+        assert!(!suppress_recovery_after_leave(&prefs));
+    }
+
+    #[test]
+    fn the_single_backup_stays_until_every_design_has_its_own_copy() {
+        // Recovered with a copy kept of each design: it goes once those are current, not before.
+        assert!(!autosave_goes(false, true, false, true, false));
+        assert!(autosave_goes(false, true, false, true, true));
+        // Discarded: at once.
+        assert!(autosave_goes(true, true, false, true, false));
+        // Nothing to take away.
+        assert!(!autosave_goes(false, false, false, true, true));
+        // One backup for all, as in SolidCraft by default: it goes when its design is saved.
+        assert!(autosave_goes(false, true, false, false, false));
+        assert!(!autosave_goes(false, true, true, false, false));
     }
 
     #[test]
