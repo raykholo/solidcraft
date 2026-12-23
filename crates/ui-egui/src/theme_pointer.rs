@@ -34,14 +34,12 @@ pub(crate) fn image(ctx: &egui::Context, painter: &egui::Painter, pos: egui::Pos
     let hotspot = block.get("hotspot").and_then(Value::as_array);
     let x = hotspot.and_then(|v| v.first()).and_then(Value::as_f64).unwrap_or(0.0) as f32;
     let y = hotspot.and_then(|v| v.get(1)).and_then(Value::as_f64).unwrap_or(0.0) as f32;
-    let size = block.get("size").and_then(Value::as_f64).unwrap_or(texture.size()[0] as f64) as f32;
+    let [w, h] = texture.resolution();
+    let size = block.get("size").and_then(Value::as_f64).unwrap_or(w as f64) as f32;
     let scale = ctx.pixels_per_point();
     painter.image(
         texture.id(),
-        egui::Rect::from_min_size(
-            pos - egui::vec2(x, y) / scale,
-            egui::vec2(size, size * texture.size()[1] as f32 / texture.size()[0] as f32) / scale,
-        ),
+        egui::Rect::from_min_size(pos - egui::vec2(x, y) / scale, egui::vec2(size, size * h as f32 / w as f32) / scale),
         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
         solidcraft_theme::Tokens::get().file_image_tint,
     );

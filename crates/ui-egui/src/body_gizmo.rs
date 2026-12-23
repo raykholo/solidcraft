@@ -627,7 +627,7 @@ mod tests {
         let [cr, cg, cb] = shape.colour_of(Some(1)).expect("the top has its own colour");
         let (k, spec) = model_light(Vec3::Z, cam.back());
         let want = |c: u8| (f32::from(c) * k + spec * 255.0).clamp(0.0, 255.0);
-        let got = img.pixels[y * px + x];
+        let got = img.pixels()[y * px + x];
         for (g, c) in [(got.r(), cr), (got.g(), cg), (got.b(), cb)] {
             assert!((f32::from(g) - want(c)).abs() <= 2.0, "idle top pixel {got:?} against the model view's {} {} {}", want(cr), want(cg), want(cb));
         }

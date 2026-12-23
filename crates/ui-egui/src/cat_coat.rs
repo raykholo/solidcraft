@@ -293,7 +293,7 @@ mod tests {
             assert!(!crate::plugin_overlay::cat_preview(&mut h.app, &mut ui));
             control(&mut h.app, &mut ui);
         });
-        assert!(output.textures_delta.set.iter().any(|(_, deltas)| deltas.iter().any(|delta| delta.image.size() == [255, 165])));
+        assert!(output.textures_delta.set.iter().any(|(_, deltas)| deltas.iter().any(|delta| delta.image.resolution() == [255, 165])));
         output.textures_delta.clear();
         let pixels = fallback_pixels().unwrap();
         assert!(pixels.as_chunks::<4>().0.iter().any(|rgba| rgba[3] > 0));

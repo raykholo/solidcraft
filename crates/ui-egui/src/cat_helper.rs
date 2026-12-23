@@ -328,15 +328,15 @@ fn decode(bytes: &[u8]) -> egui::ColorImage {
 
 /// The pet animation's frames: one row of 64 by 64 pictures.
 fn frames(strip: &egui::ColorImage) -> Vec<egui::ColorImage> {
-    let [width, height] = strip.size;
+    let [width, height] = strip.resolution();
     let side = height;
     (0..width / side)
         .map(|n| {
             let mut pixels = Vec::with_capacity(side * side);
             for row in 0..height {
-                pixels.extend_from_slice(&strip.pixels[row * width + n * side..row * width + (n + 1) * side]);
+                pixels.extend_from_slice(&strip.pixels()[row * width + n * side..row * width + (n + 1) * side]);
             }
-            egui::ColorImage { size: [side, side], source_size: egui::vec2(side as f32, side as f32), pixels }
+            egui::ColorImage::new([side, side], pixels)
         })
         .collect()
 }
