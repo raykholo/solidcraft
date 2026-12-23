@@ -135,8 +135,9 @@ pub(crate) fn transport_availability(app: &SolveApp, control: crate::ui_kit::His
         return playback_ready(app);
     }
     let command = solidcraft_engine::find_command("timeline.roll_to").ok_or_else(|| tr!("cmd.timeline_roll_to").to_owned())?;
-    let info = command.info(&app.session);
-    if info.enabled { Ok(()) } else { Err(info.disabled_reason.unwrap_or_else(|| info.label.to_owned())) }
+    // Only whether it can run: this is asked for every control at every frame, and the command's
+    // whole `info` also holds its places in the ribbon.
+    command.allowed(&app.session)
 }
 
 /// Whether the History panel is a vertical list: anywhere but the bottom row, where it is the strip
@@ -2138,6 +2139,36 @@ mod tests {
     use solidcraft_engine::doc::{FeatureKind, PlaneRef};
 
     use crate::scenario::Harness;
+
+    /// What the History controls say is what the command's own description says, in every state
+    /// that could hold it.
+    #[test]
+    fn the_history_controls_say_what_the_command_list_says_about_the_marker() {
+        use crate::ui_kit::HistoryTransport;
+        fn check(h: &Harness, state: &str) {
+            let info = solidcraft_engine_app::find_command("timeline.roll_to").unwrap().info(&h.app.session);
+            let expected = if info.enabled { Ok(()) } else { Err(info.disabled_reason.unwrap()) };
+            for control in HistoryTransport::ALL {
+                assert_eq!(super::transport_availability(&h.app, control), expected, "{state}: {}", control.id());
+            }
+            // Play has its own conditions, not the command's.
+            assert_eq!(super::transport_availability(&h.app, HistoryTransport::Play), super::playback_ready(&h.app), "{state}: play");
+        }
+        let mut h = Harness::new();
+        check(&h, "the start page");
+        h.app.home.open = false;
+        check(&h, "an empty design");
+        h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10})).unwrap();
+        check(&h, "a feature");
+        h.app.run("timeline.roll_to", json!({"position": 0})).unwrap();
+        check(&h, "rolled back");
+        h.app.run("timeline.roll_to", json!({})).unwrap();
+        h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+        check(&h, "a sketch being edited");
+        h.app.run("sketch.finish", json!({})).unwrap();
+        h.app.run("assemble.begin", json!({})).unwrap();
+        check(&h, "Assemble");
+    }
 
     #[test]
     fn a_folder_of_one_kind_of_feature_takes_its_icon_when_preferences_say_so() {
