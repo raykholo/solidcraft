@@ -2144,13 +2144,18 @@ fn camera_query(s: &mut Session, p: &Value) -> Result<Value> {
     let _: crate::schema::view_navigation::StatusItemsParams = serde_json::from_value(p.clone()).map_err(|e| bad("view.camera", e.to_string()))?;
     let camera = s.camera.or(s.plugin_state.view_camera).map(Ok).unwrap_or_else(|| crate::view::home_camera(s))?;
     let vector = |v: Vec3| [v.x, v.y, v.z];
-    Ok(json!(crate::schema::view_navigation::ViewCameraResult {
+    let mut result = json!(crate::schema::view_navigation::ViewCameraResult {
         camera,
         eye: vector(camera.eye()),
         target: vector(camera.target),
         up: vector(camera.basis().1),
         projection: if camera.fov > 0.0 { "perspective" } else { "orthographic" }.into(),
-    }))
+    });
+    // Only a plugin running in a window has one.
+    if let Some(window) = &s.plugin_state.window {
+        result["window"] = window.clone();
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

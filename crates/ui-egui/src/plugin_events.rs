@@ -42,6 +42,9 @@ pub(crate) struct State {
     pending: Option<(Notification, f64)>,
     job: Option<Job>,
     follow_ups: Vec<FollowUp>,
+    observed_window: Option<serde_json::Value>,
+    /// "mouse" or "touchpad": what the user last scrolled or pinched with, where that can be told.
+    pointer: Option<&'static str>,
 }
 
 /// What must stay as it is for a follow-up press to still make sense.
@@ -98,6 +101,17 @@ impl State {
         }
         self.observed_sketch = sketch;
         self.invalidate(self.observed.clone(), now);
+    }
+
+    /// Choosing a tool, clicking what it asks for, or another theme or view control changes nothing in
+    /// the design. Listeners that guide someone through a tool still need to hear of it.
+    fn observe_window(&mut self, window: serde_json::Value, now: f64) {
+        if self.observed_window.as_ref() == Some(&window) {
+            return;
+        }
+        if self.observed_window.replace(window).is_some() {
+            self.invalidate(self.observed.clone(), now);
+        }
     }
 
     fn invalidate(&mut self, token: Option<DesignToken>, now: f64) {
@@ -379,6 +393,29 @@ fn completed(app: &mut SolveApp, job: Job, mut state: AppState) {
     panel_data(app, data);
 }
 
+/// What scrolled or pinched last. A wheel moves by lines and a touchpad by points; a browser reports
+/// both by points, so there only a pinch tells.
+fn pointer_used(input: &egui::InputState) -> Option<&'static str> {
+    input.events.iter().rev().find_map(|event| match event {
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, .. } => Some("mouse"),
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, .. } if !cfg!(target_arch = "wasm32") => Some("touchpad"),
+        egui::Event::Zoom(_) => Some("touchpad"),
+        _ => None,
+    })
+}
+
+/// The view control, the theme and the running tool, for `view.camera`'s `window`.
+fn window(app: &SolveApp, ctx: &egui::Context) -> serde_json::Value {
+    let tool = app.tool.as_ref().map(|tool| serde_json::json!({"command": tool.cmd, "points": tool.pts.len(), "picks": tool.picks.len() + tool.point_picks.len()}));
+    serde_json::json!({
+        "navigator": app.preferences.navigator_style,
+        "theme": if ctx.global_style().visuals.dark_mode { "dark" } else { "light" },
+        "navigation": app.preferences.nav,
+        "tool": tool,
+        "dialog": app.dialog.is_some(),
+    })
+}
+
 fn seen(app: &SolveApp) -> Seen {
     let mut camera = app.cam;
     camera.fov = app.view_fov();
@@ -542,6 +579,11 @@ fn tick_with_spawner(
         crate::plugins::sync_policy(app);
     }
     app.session.plugin_state.timer_now_ms = (app.now * 1000.0).max(0.0) as u64;
+    app.plugins.events.pointer = ctx.input(pointer_used).or(app.plugins.events.pointer);
+    let mut window = window(app, ctx);
+    app.plugins.events.observe_window(window.clone(), app.now);
+    window["pointer"] = serde_json::json!(app.plugins.events.pointer);
+    app.session.plugin_state.window = Some(window);
     app.session.plugin_state.listener_open_plugins = Some(open_plugins(app));
     app.session.plugin_state.timer_open_plugins = Some(open_panels(app));
     solidcraft_engine::plugin::prune_panel_timers(&mut app.session);
@@ -648,6 +690,19 @@ mod tests {
         assert!(state.take_notification(2.2).is_none());
         state.observe_sketch(None, 3.0);
         assert!(state.take_notification(3.2).unwrap().design_changed);
+    }
+
+    #[test]
+    fn a_tool_and_its_clicks_notify_once_each() {
+        let mut state = State::default();
+        state.observe_window(serde_json::json!({"tool": null}), 0.0);
+        assert!(state.take_notification(0.2).is_none());
+        for (at, tool) in [(1.0, serde_json::json!({"command": "sketch.line", "points": 0})), (2.0, serde_json::json!({"command": "sketch.line", "points": 1})), (3.0, serde_json::json!(null))] {
+            state.observe_window(serde_json::json!({ "tool": tool }), at);
+            state.observe_window(serde_json::json!({ "tool": tool }), at + 0.05);
+            assert!(state.take_notification(at + 0.2).unwrap().design_changed);
+            assert!(state.take_notification(at + 0.4).is_none());
+        }
     }
 
     fn asked(after_ms: u64) -> serde_json::Value {
