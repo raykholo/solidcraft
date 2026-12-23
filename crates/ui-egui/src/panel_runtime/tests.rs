@@ -7663,8 +7663,8 @@ fn sequential_application_routes_refresh_after_file_new_and_same_document_model_
         assert_ne!(app.session.document_id, "context-a");
         assert_eq!(app.session.doc.name, "Same name");
         assert_eq!(app.panel_runtime().unwrap().environment().document.as_ref().unwrap().0, app.session.document_id);
-        assert_eq!(probe.state(&a).unwrap().draft, "same instance, outgoing owner");
-        assert_eq!(probe.state(&a).unwrap().cancels, 0);
+        assert_eq!(probe.state(&a).unwrap().draft, "same instance, outgoing owner", "the new design takes nothing from the old one's panel");
+        assert_eq!(probe.state(&a).unwrap().cancels, 1, "no tab holds the old design any more: its panel is closed, once");
         let success = context_control(
             &mut app,
             method,
