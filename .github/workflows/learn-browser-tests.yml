@@ -1,0 +1,49 @@
+name: Learn browser check
+# The plugin backend's browser tests, and a compile check of the web app the Learn preview is built from.
+on:
+  push:
+    branches: [lane/cat-learn-ident2-tests]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Shell, workflow, and package identity checks
+        run: |
+          sudo apt-get update -q; sudo apt-get install -y --no-install-recommends shellcheck desktop-file-utils appstream shared-mime-info libxml2-utils python3-yaml jq
+          v=$(grep -oE 'ACTIONLINT_VERSION: *"?[0-9.]+' .github/workflows/packaging-lint.yml | grep -oE '[0-9.]+$')
+          curl -fsSL --retry 5 --retry-all-errors -o a.tgz "https://github.com/rhysd/actionlint/releases/download/v$v/actionlint_${v}_linux_amd64.tar.gz" && tar -xzf a.tgz actionlint
+          shellcheck -x scripts/solidcat-lib.sh packaging/env.sh packaging/linux/package.sh packaging/macos/package.sh packaging/freebsd/package.sh packaging/linux/flatpak-bundle.sh packaging/linux/snap-pack.sh || bad=1
+          ./actionlint -ignore SC2015 .github/workflows/release.yml .github/workflows/packaging-lint.yml || bad=1
+          for t in apprun flatpak solidcat_marks solidcat_skin; do python3 packaging/tests/${t}_test.py || bad=1; done
+          exit ${bad:-0}
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          cache-on-failure: true
+      - name: Both editions, compiled and tested
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          export CARGO_BUILD_JOBS=2
+          for f in "--features solidcat" ""; do
+            echo "== edition: ${f:-stock}"
+            cargo test -p solidcraft-ui-egui $f --lib -- cli_link update policy agent_chat help issue_report links theme_files --skip a_running_mcp_server_holding_the_installation || bad=1
+            cargo check -p solidcraft -p solidcraft-cli ${f:+--features solidcraft/solidcat} || bad=1
+          done
+          cargo test -p solidcraft-io -p solidcraft-engine --lib -- legacy_dir agent_setup recovery crash || bad=1
+          cargo test -p solidcraft-io -p solidcraft-engine --features solidcraft-engine/solidcat --lib -- legacy_dir agent_setup recovery crash || bad=1
+          exit ${bad:-0}
