@@ -6,9 +6,9 @@ name: Packaging lint
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/**", "packaging/**", "assets/**"]
+    paths: [".github/workflows/**", "packaging/**", "assets/**", "scripts/solidcat-*", "apps/solidcraft-web/index.html", "apps/solidcraft-web/manifest.webmanifest", "apps/solidcraft-web/Trunk.solidcat.toml"]
   pull_request:
-    paths: [".github/workflows/**", "packaging/**", "assets/platforms/**"]
+    paths: [".github/workflows/**", "packaging/**", "assets/platforms/**", "assets/icons/app/**", "assets/branding/**", "assets/styles/web/**", "scripts/solidcat-*", "apps/solidcraft-web/index.html", "apps/solidcraft-web/manifest.webmanifest", "apps/solidcraft-web/Trunk.solidcat.toml"]
   workflow_dispatch:
 
 permissions:
@@ -36,7 +36,7 @@ jobs:
       - name: actionlint
         run: '"$RUNNER_TEMP/actionlint" -color'
       - name: shellcheck
-        run: shellcheck packaging/*.sh packaging/*/*.sh packaging/linux/AppRun
+        run: shellcheck packaging/*.sh packaging/*/*.sh packaging/linux/AppRun scripts/solidcat-*.sh
       - name: Nightly release selection regression
         run: python3 packaging/tests/nightly_test.py
       - name: Release notes ordering regression
@@ -49,6 +49,8 @@ jobs:
         run: python3 packaging/tests/flatpak_test.py
       - name: SolidCat carries none of SolidCraft's marks
         run: python3 -I packaging/tests/solidcat_marks_test.py
+      - name: SolidCat's build steps stop on a missing file or a changed page
+        run: python3 -I packaging/tests/solidcat_skin_test.py
       - name: PowerShell
         shell: pwsh
         run: |

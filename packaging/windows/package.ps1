@@ -80,6 +80,17 @@ $Dist = if ($env:DIST) { $env:DIST } else { Join-Path $Root 'dist\release' }
 $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'target' }
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 
+# SOLIDCRAFT_EDITION: unset for SolidCraft, solidcat for SolidCat. Anything else is a typing mistake
+# that would package SolidCraft's icons, and SolidCat without its icon stops here, before the build.
+$SolidCatIcon = Join-Path $Root 'assets/icons/app/solidcat/solidcat.ico'
+if ($env:SOLIDCRAFT_EDITION -and $env:SOLIDCRAFT_EDITION -cne 'solidcat') {
+  throw "SOLIDCRAFT_EDITION is ""$env:SOLIDCRAFT_EDITION""; it must be solidcat, or not set for SolidCraft."
+}
+if ($env:SOLIDCRAFT_EDITION) {
+  if (-not (Test-Path $SolidCatIcon -PathType Leaf)) { throw "SolidCat, icon set: $SolidCatIcon is missing." }
+  if ((Get-Item $SolidCatIcon).Length -eq 0) { throw "SolidCat, icon set: $SolidCatIcon is empty." }
+}
+
 Write-Output "SolidCraft $Version for Windows $Arch ($Target)"
 
 if (-not $SkipBuild -and $Phase -ne 'package') {
@@ -131,8 +142,8 @@ if ($Phase -ne 'package') {
   New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'icons') | Out-Null
   foreach ($kind in 'part', 'assembly', 'drawing', 'drawing-template') {
     # SolidCat's file types carry the cat-ear cube, not SolidCraft's document icons.
-    $docIcon = if ($env:SOLIDCRAFT_EDITION -eq 'solidcat') { 'assets/icons/app/solidcat/solidcat.ico' } else { "assets/icons/documents/windows/exports/$kind.ico" }
-    Copy-Item (Join-Path $Root $docIcon) (Join-Path $Stage "icons/$kind.ico")
+    $docIcon = if ($env:SOLIDCRAFT_EDITION -eq 'solidcat') { $SolidCatIcon } else { Join-Path $Root "assets/icons/documents/windows/exports/$kind.ico" }
+    Copy-Item $docIcon (Join-Path $Stage "icons/$kind.ico")
   }
 }
 $CheckDir = $Stage
@@ -159,6 +170,12 @@ foreach ($check in @(@('solidcraft.exe', 2), @('solidcraft-cli.exe', 3), @('soli
   Write-Output "ok $($check[0]): $Arch, PE subsystem $($h.Subsystem)"
 }
 & (Join-Path $PSScriptRoot 'check-icon.ps1') -Path (Join-Path $CheckDir 'solidcraft.exe')
+# The program carries its icon and its name from one switch (apps/solidcraft/build.rs): one built
+# without the solidcat feature has SolidCraft's.
+if ($env:SOLIDCRAFT_EDITION -eq 'solidcat') {
+  $product = (Get-Item (Join-Path $CheckDir 'solidcraft.exe')).VersionInfo.ProductName
+  if ($product -cne 'SolidCat') { throw "SolidCat, program icon: solidcraft.exe says it is ""$product"", so it was built without the solidcat feature." }
+}
 
 # Nothing that runs the CLI may import opengl32.dll at load time: Windows Server Core has none, and
 # the loader then refuses to start the program at all (0xC0000135, no output; #14971). The app and
@@ -198,7 +215,7 @@ if ($Phase -eq 'stage') {
 }
 
 $Icon = if ($env:SOLIDCRAFT_ICONS) { Join-Path $env:SOLIDCRAFT_ICONS 'solidcraft.ico' } else { Join-Path $Root 'assets/icons/app/windows/exports/solidcraft.ico' }
-if ($env:SOLIDCRAFT_EDITION -eq 'solidcat') { $Icon = Join-Path $Root 'assets/icons/app/solidcat/solidcat.ico' }
+if ($env:SOLIDCRAFT_EDITION -eq 'solidcat') { $Icon = $SolidCatIcon }
 if (-not (Test-Path $Icon)) { throw "Missing package icon: $Icon" }
 
 # ---- MSI ---------------------------------------------------------------------------------------

@@ -308,10 +308,12 @@ copy_docs "$APP/Contents/Resources/Licenses"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHORT_VERSION@/$SHORT_VERSION/g" "$ROOT/assets/platforms/macos/Info.plist.in" >"$APP/Contents/Info.plist"
 if [ "$BUNDLE_NAME" = SolidCat ]; then
   for key in CFBundleName CFBundleDisplayName CFBundleIconFile; do
-    /usr/libexec/PlistBuddy -c "Set :$key SolidCat" "$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :$key SolidCat" "$APP/Contents/Info.plist" ||
+      solidcat_fail "app name and icon" "$APP/Contents/Info.plist has no $key to set."
   done
   # No Composer catalog for this edition: resolve the ICNS via CFBundleIconFile.
-  /usr/libexec/PlistBuddy -c 'Delete :CFBundleIconName' "$APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Delete :CFBundleIconName' "$APP/Contents/Info.plist" ||
+    solidcat_fail "app name and icon" "$APP/Contents/Info.plist has no CFBundleIconName to remove."
 fi
 plutil -lint "$APP/Contents/Info.plist"
 printf 'APPL????' >"$APP/Contents/PkgInfo"
@@ -373,7 +375,9 @@ DMG_BACKGROUND=background.tiff
 DMG_README="$ROOT/assets/platforms/macos/README.txt"
 if [ "$BUNDLE_NAME" = SolidCat ]; then
   DMG_BACKGROUND=background-solidcat.tiff
-  sed -e 's/Install SolidCraft/Install SolidCat/' -e 's/SolidCraft\.app/SolidCat.app/g' "$DMG_README" >"$WORK/README.txt"
+  solidcat_copy "disk image read-me" "$DMG_README" "$WORK/README.txt"
+  solidcat_replace "disk image read-me" "$WORK/README.txt" 1 'Install SolidCraft' 'Install SolidCat'
+  solidcat_replace "disk image read-me" "$WORK/README.txt" 2 'SolidCraft.app' 'SolidCat.app'
   DMG_README="$WORK/README.txt"
 fi
 "$VENV/bin/dmgbuild" -s "$DMG_ART/settings.py" \

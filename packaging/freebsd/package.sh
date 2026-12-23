@@ -67,6 +67,9 @@ install -m 644 "$LINUX/$APP_ID.workshop-links.desktop" "$STAGE/share/application
 install -m 644 "$LINUX/$APP_ID.mime.xml" "$STAGE/share/mime/packages/$APP_ID.xml"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@DATE@/$SOLIDCRAFT_BUILD_DATE/g" \
   "$LINUX/$APP_ID.metainfo.xml.in" >"$STAGE/share/metainfo/$APP_ID.metainfo.xml"
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
+  solidcat_freedesktop_names "$STAGE/share/applications" "$STAGE/share/metainfo/$APP_ID.metainfo.xml" "$APP_ID"
+fi
 make_icons "$BIN/solidcraft-cli" "$WORK/icons"
 cp -R "$WORK/icons/hicolor" "$STAGE/share/icons/"
 copy_docs "$STAGE/share/doc/solidcraft"

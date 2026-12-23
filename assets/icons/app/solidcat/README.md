@@ -63,6 +63,16 @@ the Linux icon staging. Check a finished web build or an unpacked package with:
 python3 scripts/solidcat-no-sc-marks.py <directory or file>...
 ```
 
+The build stops when one of these icons is missing
+or when something of SolidCraft's that a step replaces isn't there as expected. The error names the step
+and the file (`scripts/solidcat-lib.sh`, `scripts/solidcat-web-skin.sh`, `packaging/env.sh`). After changing
+`apps/solidcraft-web/index.html`, its manifest, or the Linux desktop files, this checks in seconds
+that every step still fits:
+
+```sh
+python3 -I packaging/tests/solidcat_skin_test.py
+```
+
 ## Optional paw pointer
 
 `cursor-32.png` is the approved original SolidCat paw pointer, copied unchanged
