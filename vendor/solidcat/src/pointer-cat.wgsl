@@ -478,6 +478,7 @@ fn overlay(px: ScSpritePixel) -> vec4f {
     let ac = act_load(false);
     if (ac.a.x != 0. && (ac.a.x == A_AGENT || ac.a.x == A_HAND_BACK || sc.reduced_motion < .5)) {
         let d = act_draw(ac);
+        if (!d.show) { return vec4f(0.); }   // the box from before stays for some frames after the cat is gone
         var uv = px.uv;
         let at = px.position/sc.scale;
         if (d.occl) { let box = draw_box(d); uv = (at-box.xy)/box.zw; }
