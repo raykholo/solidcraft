@@ -86,6 +86,8 @@ pub struct Files {
     pub panel: Cell<bool>,
     /// An autosave left by an earlier session: its design's name and file.
     pub recovery: RefCell<Option<(String, Option<String>)>>,
+    /// When that autosave was written (ms since 1970), if its metadata says.
+    pub recovery_saved_at: Cell<Option<f64>>,
     /// This page began an autosave, which may still be writing when the page leaves.
     pub autosave_owned: Cell<bool>,
     /// The current explicit opt-out of offering recovery after a non-cached departure.
@@ -426,6 +428,7 @@ pub fn start(files: &Rc<Files>, suppress_recovery_after_leave: bool) {
                         let meta: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
                         let n = meta["name"].as_str().unwrap_or("Untitled").to_string();
                         *files.recovery.borrow_mut() = Some((n, meta["path"].as_str().map(str::to_string)));
+                        files.recovery_saved_at.set(meta["saved_at"].as_f64());
                         continue;
                     }
                     if name != RECOVERY && keep::parse_name(&name).is_none() {
