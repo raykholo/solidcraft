@@ -1,0 +1,119 @@
+{
+  "ar": {
+    "ui.working": "جارٍ العمل…"
+  },
+  "bg": {
+    "ui.working": "Работи…"
+  },
+  "bs": {
+    "ui.working": "Radi se…"
+  },
+  "ca": {
+    "ui.working": "Treballant…"
+  },
+  "cs": {
+    "ui.working": "Pracuje…"
+  },
+  "da": {
+    "ui.working": "Arbejder…"
+  },
+  "de": {
+    "ui.working": "Arbeitet…"
+  },
+  "en": {
+    "ui.working": "Working…"
+  },
+  "es": {
+    "ui.working": "Trabajando…"
+  },
+  "eu": {
+    "ui.working": "Lanean…"
+  },
+  "fi": {
+    "ui.working": "Työskennellään…"
+  },
+  "fr": {
+    "ui.working": "Travail en cours…"
+  },
+  "gl": {
+    "ui.working": "Traballando…"
+  },
+  "he": {
+    "ui.working": "עובד…"
+  },
+  "hi": {
+    "ui.working": "काम चल रहा है…"
+  },
+  "hr": {
+    "ui.working": "Radi se…"
+  },
+  "hu": {
+    "ui.working": "Dolgozik…"
+  },
+  "id": {
+    "ui.working": "Bekerja…"
+  },
+  "it": {
+    "ui.working": "Elaborazione…"
+  },
+  "ja": {
+    "ui.working": "作業中…"
+  },
+  "ka": {
+    "ui.working": "მუშაობს…"
+  },
+  "ko": {
+    "ui.working": "작업 중…"
+  },
+  "lo": {
+    "ui.working": "ກຳລັງເຮັດວຽກ…"
+  },
+  "lv": {
+    "ui.working": "Strādā…"
+  },
+  "ms": {
+    "ui.working": "Bekerja…"
+  },
+  "nb": {
+    "ui.working": "Jobber…"
+  },
+  "nl": {
+    "ui.working": "Bezig…"
+  },
+  "pl": {
+    "ui.working": "Pracuje…"
+  },
+  "pt-BR": {
+    "ui.working": "Trabalhando…"
+  },
+  "pt-PT": {
+    "ui.working": "A trabalhar…"
+  },
+  "ro": {
+    "ui.working": "Lucrează…"
+  },
+  "ru": {
+    "ui.working": "Работает…"
+  },
+  "sr": {
+    "ui.working": "Ради се…"
+  },
+  "sv": {
+    "ui.working": "Arbetar…"
+  },
+  "tr": {
+    "ui.working": "Çalışıyor…"
+  },
+  "uk": {
+    "ui.working": "Працює…"
+  },
+  "vi": {
+    "ui.working": "Đang xử lý…"
+  },
+  "zh": {
+    "ui.working": "工作中…"
+  },
+  "zh-TW": {
+    "ui.working": "工作中…"
+  }
+}

@@ -54,6 +54,9 @@ pub struct State {
     logged: Option<String>,
     /// Why the built-in package can't be read, checked once (`Some(None)`: it reads).
     unreadable: Option<Option<String>>,
+    /// The "Working…" note ([`crate::cat_working`]).
+    #[cfg(feature = "solidcat")]
+    pub(crate) working: crate::cat_working::State,
 }
 
 pub(crate) fn ours(key: &str) -> bool {
@@ -77,6 +80,13 @@ fn mark_chosen(app: &mut SolveApp) {
 /// Whether the cat shows: its overlay is the chosen one and its plugin is on.
 pub(crate) fn is_on(app: &SolveApp) -> bool {
     ours(&app.preferences.overlay_shader) && crate::plugins::enabled(app, ID)
+}
+
+/// Whether the person turned the cat off. Not the same as not [`is_on`]: where the overlay cannot
+/// run, nobody has said no to the cat.
+#[cfg(feature = "solidcat")]
+pub(crate) fn switched_off(app: &SolveApp) -> bool {
+    !crate::plugins::enabled(app, ID) || (chosen(app) && !is_on(app))
 }
 
 /// Whether reduced motion is asked for, by the system, or by the app's own animation setting.

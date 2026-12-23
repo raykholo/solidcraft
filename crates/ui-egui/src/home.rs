@@ -274,6 +274,12 @@ impl HomeState {
         self.wanted = None;
     }
 
+    /// Whether the start page waits for a picked sample's design.
+    #[cfg(feature = "solidcat")]
+    pub(crate) fn opening_sample(&self) -> bool {
+        self.open && self.wanted.is_some()
+    }
+
     /// Put a design at the top of the recent list.
     pub fn add_recent(&mut self, path: &str) {
         // Opened or saved just now, so reachable: the Mac App Store build keeps a bookmark to

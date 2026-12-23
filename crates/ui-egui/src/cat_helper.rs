@@ -341,12 +341,18 @@ fn frames(strip: &egui::ColorImage) -> Vec<egui::ColorImage> {
         .collect()
 }
 
+/// The pet animation's frames as textures, named from `name`.
+pub(crate) fn pet_textures(ctx: &egui::Context, name: &str) -> Vec<egui::TextureHandle> {
+    let load = |(n, image)| ctx.load_texture(format!("{name}_{n}"), image, egui::TextureOptions::LINEAR);
+    frames(&decode(PET_STRIP)).into_iter().enumerate().map(load).collect()
+}
+
 fn textures(ctx: &egui::Context) -> Textures {
     let load = |name: &str, image| ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
     Textures {
         face_64: load("cat_helper_face_64", decode(FACE_64)),
         face_32: load("cat_helper_face_32", decode(FACE_32)),
-        pet: frames(&decode(PET_STRIP)).into_iter().enumerate().map(|(n, f)| load(&format!("cat_helper_pet_{n}"), f)).collect(),
+        pet: pet_textures(ctx, "cat_helper_pet"),
     }
 }
 

@@ -55,6 +55,8 @@ pub mod cat_overlay;
 pub mod cat_signals;
 #[cfg(feature = "cat")]
 pub mod cat_tree;
+#[cfg(feature = "solidcat")]
+mod cat_working;
 pub mod cli_link;
 #[cfg(test)]
 mod colour_tokens_tests;
@@ -6791,6 +6793,8 @@ impl SolveApp {
         self.cad_ui(ui, &mut report_input);
         #[cfg(feature = "solidcat")]
         cat_helper::show(self, ui.ctx());
+        #[cfg(feature = "solidcat")]
+        cat_working::show(self, ui.ctx());
         semantic_content::finalize(self, ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         if !self.view_windows.is_child() {
