@@ -305,15 +305,15 @@ fn dep_f(i: i32, j: i32, f: vec2<f32>) -> vec2<f32> {
     let v = dep(i,j);
     return vec2<f32>(v*(f.x*f.y),select(0.,f.x*f.y,v > .5));
 }
-// The host draws the sprite in the box of the frame before.  A dive falls up to 27 points a frame: unless that is
-// made up for, everything lands that much too high.  From a point `uv` of the late box to one of this frame's.
-fn hole_uv(d: Draw, uv: vec2<f32>) -> vec2<f32> {
-    let was = act_load(true);
-    if (was.a.x != A_HOLE) { return uv; }
-    let e = hole_draw(was);
-    if (!e.show) { return uv; }
-    let b = draw_box(e); let n = draw_box(d);
-    return (b.xy+uv*b.zw-n.xy)/n.zw;
+// The host draws the sprite in a box it read back a few frames ago, and a dive falls up to 27 points a picture.
+// So the box also holds the cat's next picture, and `overlay` works from the point on the screen, not in the box.
+fn hole_box(ac: Act, d: Draw) -> vec4<f32> {
+    var on = ac;
+    on.a.z += 1./HOLE_FPS;
+    let a = draw_box(d); let b = draw_box(hole_draw(on));
+    let l = min(a.x,b.x); let t = min(a.y,b.y);
+    // (The host takes a box of 256 points at the most.)
+    return vec4<f32>(l,t,min(max(a.x+a.z,b.x+b.z)-l,256.),min(max(a.y+a.w,b.y+b.w)-t,256.));
 }
 // How much of the cat shows at the view point X: 1 in the open, 0 where the model is nearer than the cat.
 // The cat is a vertical billboard: its depth is the plane's at its standing point plus the wall's rate per

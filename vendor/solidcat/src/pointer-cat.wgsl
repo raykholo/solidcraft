@@ -374,7 +374,9 @@ fn place(i: u32) -> ScSprite {
     if (ac.a.x != 0. && (ac.a.x == A_AGENT || ac.a.x == A_HAND_BACK || sc.reduced_motion < .5)) {
         // an act: its own box, and no clicks (a pointer that is ridden must not be caught)
         let d = act_draw(ac);
-        return ScSprite(draw_box(d),u32(d.show),u32(d.show && ac.a.x == A_CLIMB && ac.g.z > .5 && !yarn_target()));
+        var box = draw_box(d);
+        if (d.occl) { box = hole_box(ac,d); }
+        return ScSprite(box,u32(d.show),u32(d.show && ac.a.x == A_CLIMB && ac.g.z > .5 && !yarn_target()));
     }
     let b = textureLoad(sc_state,vec2<i32>(0,0),0); let s = cat_size();
     var x = cat_x(b); var show = b.y != 0.;
@@ -477,11 +479,11 @@ fn overlay(px: ScSpritePixel) -> vec4f {
     if (ac.a.x != 0. && (ac.a.x == A_AGENT || ac.a.x == A_HAND_BACK || sc.reduced_motion < .5)) {
         let d = act_draw(ac);
         var uv = px.uv;
-        if (d.occl) { uv = hole_uv(d,uv); }
+        let at = px.position/sc.scale;
+        if (d.occl) { let box = draw_box(d); uv = (at-box.xy)/box.zw; }
         var c = draw_sample(d,uv);
         if (d.occl && c.a > 0. && depth_ok()) {
-            let box = draw_box(d);
-            let vs = hole_visible(ac,d,box.xy+uv*box.zw);
+            let vs = hole_visible(ac,d,at);
             c = vec4f(c.rgb*vs.y,c.a)*vs.x;
         }
         if (ac.a.x == A_TREE) { c = c*tree_clip(ac,draw_box(d).xy+px.uv*draw_box(d).zw); }
