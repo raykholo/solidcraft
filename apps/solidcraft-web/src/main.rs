@@ -280,6 +280,17 @@ fn autosave_given_up(meta: &serde_json::Value, bytes: &[u8], left: Option<&str>,
         && meta.get("recovery_sha256").and_then(serde_json::Value::as_str) == Some(recovery_digest(bytes).as_str())
 }
 
+/// The open design the single autosave holds, by `Session::uid`: the design shown (`active`) when
+/// it is unsaved, else the one the autosave already `held`, else the last other unsaved tab.
+/// `unsaved`: the unsaved designs in tab order, each with whether it is an import only looked at,
+/// whose file still holds all of it. `None`: nothing is left to keep.
+#[cfg(any(target_arch = "wasm32", test))]
+fn autosave_design(active: u64, held: Option<u64>, unsaved: &[(u64, bool)]) -> Option<u64> {
+    let is_unsaved = |uid: &u64| unsaved.iter().any(|(u, _)| u == uid);
+    let other = || unsaved.iter().rev().find(|(_, only_looked_at)| !only_looked_at).map(|(uid, _)| *uid);
+    Some(active).filter(is_unsaved).or_else(|| held.filter(is_unsaved)).or_else(other)
+}
+
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LeaveMarker {
@@ -970,14 +981,21 @@ mod web {
             if self.files.recovery.borrow().is_some() {
                 return;
             }
-            // A clean active tab leaves the previous owner's dirty design recoverable.
-            let owner =
-                self.autosaved.as_ref().filter(|_| !self.app.session.is_dirty()).and_then(|(uid, _, _)| {
-                    solidcraft_ui_egui::documents::open_sessions(&self.app).into_iter().find(|s| s.uid == *uid && s.is_dirty())
-                });
-            let session = owner.unwrap_or(&self.app.session);
+            // A clean active tab leaves another tab's unsaved design recoverable.
+            let open = solidcraft_ui_egui::documents::open_sessions(&self.app);
+            let unsaved: Vec<(u64, bool)> = open.iter().filter(|s| s.is_dirty()).map(|s| (s.uid, s.unchanged_import())).collect();
+            let held = self.autosaved.as_ref().map(|(uid, _, _)| *uid);
+            // The design in the archive was saved or closed.
+            let leftover = held.is_some_and(|uid| !unsaved.iter().any(|(u, _)| *u == uid));
+            let kept = crate::autosave_design(self.app.session.uid, held, &unsaved);
+            let session = open.into_iter().find(|s| Some(s.uid) == kept).unwrap_or(&self.app.session);
             let per_design = self.app.preferences.keep_unsaved_in_browser;
             let desired = (!per_design && !self.autosave_discard && session.is_dirty()).then(|| autosave_revision(session));
+            if leftover && desired.is_some() {
+                // Another design takes its place now, not after the usual wait: a page closed soon
+                // after Save must not offer the saved design. A write that fails waits as usual.
+                self.autosaved_at = f64::NEG_INFINITY;
+            }
             // Wait until the per-design copy is current before giving up the single archive.
             let remove = self.autosave_discard || (self.autosave_exists && desired.is_none() && (!per_design || self.all_kept));
             if !remove && (desired.is_none() || self.autosaved == desired) {
@@ -2434,6 +2452,19 @@ mod tests {
             hostile["recovery_sha256"] = invalid;
             assert!(!autosave_given_up(&hostile, b"abc", Some("a1"), None, true));
         }
+    }
+
+    #[test]
+    fn saving_the_shown_design_leaves_another_unsaved_tab_in_the_autosave() {
+        let tabs = [(1, false), (2, false), (3, false), (4, true)];
+        assert_eq!(autosave_design(2, Some(1), &tabs), Some(2), "the design shown comes first");
+        // Design 5 was shown, kept and has just been saved: the newest other design takes its place.
+        assert_eq!(autosave_design(5, Some(5), &tabs), Some(3), "an import only looked at is not it");
+        assert_eq!(autosave_design(5, Some(1), &tabs), Some(1), "the one already kept stays");
+        assert_eq!(autosave_design(5, Some(4), &tabs), Some(4));
+        assert_eq!(autosave_design(4, None, &tabs), Some(4), "shown, an import is kept as before");
+        assert_eq!(autosave_design(5, Some(5), &[(4, true)]), None);
+        assert_eq!(autosave_design(5, Some(5), &[]), None, "all saved: the autosave goes");
     }
 
     #[test]
