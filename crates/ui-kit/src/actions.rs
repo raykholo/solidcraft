@@ -865,6 +865,12 @@ fn button_widget(label: egui::WidgetText, options: Button) -> impl egui::Widget 
     }
 }
 
+/// How wide [`button`] is with `label` on one line, its border included. Tokens: the button text style and padding.
+pub(crate) fn button_width(ui: &Ui, label: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    ui.painter().layout_no_wrap(label.into(), font, Tokens::get().form_ink).size().x.ceil() + 2.0 * (ui.spacing().button_padding.x + 1.0)
+}
+
 pub fn button(ui: &mut Ui, label: impl Into<egui::WidgetText>, options: Button) -> Response {
     let label = label.into();
     let key = label.text().to_owned();

@@ -783,12 +783,18 @@ impl ControlJob {
 pub(crate) const MAX_NEXT_SHOWN: usize = 12;
 
 /// A plugin run's names in the operations panel: the plugin's and the entry's, from the dialog that
-/// runs it, else the plugin's folder and the entry as the request names them (an agent's run).
+/// runs it, else from the plugin's declarations (a button in its panel): an entry with no title of
+/// its own shows the plugin's name alone, never the entry's id. A package that isn't installed has
+/// only its folder and the entry as the request names them (an agent's run).
 fn plugin_names(app: &SolveApp, params: &Value) -> (String, String) {
     let path = params.get("path").and_then(Value::as_str).unwrap_or_default();
     let entry = params.get("entry").and_then(Value::as_str).unwrap_or_default();
     if let Some(dialog) = app.plugin_menu.dialogs.iter().find(|d| d.plugin.path == path && d.entry == entry) {
         return (dialog.plugin.name.clone(), dialog.label.clone());
+    }
+    if let Some(plugin) = app.plugin_menu.listed.iter().find(|plugin| plugin.path == path) {
+        let title = plugin.entries.iter().find(|declared| declared.name == entry).map(|declared| crate::plugin_menu::command_title(plugin, declared));
+        return (plugin.name.clone(), title.filter(|title| title != entry).unwrap_or_default());
     }
     let folder = std::path::Path::new(path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     (folder, entry.to_string())
