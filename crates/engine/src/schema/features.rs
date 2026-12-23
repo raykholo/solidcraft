@@ -1088,7 +1088,7 @@ impl<'de> Deserialize<'de> for ScaleParams {
 fn scale_bodies_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<StringList>, D::Error> {
     match Value::deserialize(d)? {
         Value::Null => Err(D::Error::custom(whole("`bodies` must list bodies"))),
-        v => StringList::deserialize(v).map(Some).map_err(D::Error::custom),
+        v => solidcraft_doc::value_reader::of::<StringList>(v).map(Some).map_err(D::Error::custom),
     }
 }
 
@@ -1242,7 +1242,10 @@ impl<'de> Deserialize<'de> for PathEdgePoints {
         }
         items
             .iter()
-            .map(|item| Point3::deserialize(item).map_err(|_| D::Error::custom(whole("each `path_edges` entry must be a point [x,y,z]"))))
+            .map(|item| {
+                solidcraft_doc::value_reader::of::<Point3>(item)
+                    .map_err(|_| D::Error::custom(whole("each `path_edges` entry must be a point [x,y,z]")))
+            })
             .collect::<Result<_, _>>()
             .map(PathEdgePoints)
     }
@@ -1273,7 +1276,7 @@ const NO_TOOLS: &str = "`tools` must list bodies";
 fn tool_bodies_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<NameList>, D::Error> {
     match Value::deserialize(d)? {
         Value::Null => Err(D::Error::custom(whole(NO_TOOLS))),
-        v => match NameList::deserialize(v).map_err(D::Error::custom)? {
+        v => match solidcraft_doc::value_reader::of::<NameList>(v).map_err(D::Error::custom)? {
             NameList(names) if names.is_empty() => Err(D::Error::custom(whole(NO_TOOLS))),
             names => Ok(Some(names)),
         },
@@ -1633,13 +1636,17 @@ pub struct FilletResult {
 /// A pattern's alignment under `key`, as `cmd::alignment_param` reads it, with its message.
 /// `null` is refused, as the reader refuses it.
 fn alignment_at<'de, D: Deserializer<'de>>(d: D, key: &str) -> Result<Option<solidcraft_sketch::PatternAlignment>, D::Error> {
-    serde_json::from_value(Value::deserialize(d)?).map(Some).map_err(|_| D::Error::custom(whole(format!("`{key}` must be left, center or right"))))
+    solidcraft_doc::value_reader::from_value(Value::deserialize(d)?)
+        .map(Some)
+        .map_err(|_| D::Error::custom(whole(format!("`{key}` must be left, center or right"))))
 }
 
 /// A reversal flag under `key`, as `cmd::reversed_param` reads it, with its message. `null` is
 /// refused, as the reader refuses it.
 fn reversed_at<'de, D: Deserializer<'de>>(d: D, key: &str) -> Result<Option<bool>, D::Error> {
-    serde_json::from_value(Value::deserialize(d)?).map(Some).map_err(|_| D::Error::custom(whole(format!("`{key}` must be true or false"))))
+    solidcraft_doc::value_reader::from_value(Value::deserialize(d)?)
+        .map(Some)
+        .map_err(|_| D::Error::custom(whole(format!("`{key}` must be true or false"))))
 }
 
 // serde's `deserialize_with` takes a path, not a closure, so each key has its own reader.
@@ -2093,7 +2100,7 @@ pub enum PatternDistanceParam {
 fn distance_at<'de, D: Deserializer<'de>>(d: D, key: &str) -> Result<Option<PatternDistanceParam>, D::Error> {
     match Value::deserialize(d)? {
         Value::Null => Ok(None),
-        v => serde_json::from_value(v)
+        v => solidcraft_doc::value_reader::from_value(v)
             .map(Some)
             .map_err(|_| D::Error::custom(whole(format!("`{key}` must be count_spacing, count_extent, spacing_extent, count_list or count_total")))),
     }
@@ -2128,7 +2135,7 @@ fn copy_at_end2<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Erro
 fn spacing_list_at<'de, D: Deserializer<'de>>(d: D, key: &str) -> Result<Option<Vec<LengthExpr>>, D::Error> {
     match Value::deserialize(d)? {
         Value::Null => Ok(None),
-        v => serde_json::from_value(v)
+        v => solidcraft_doc::value_reader::from_value(v)
             .map(Some)
             .map_err(|_| D::Error::custom(whole(format!("`{key}` must be a list of spacings, each a number or an expression")))),
     }
@@ -2323,7 +2330,7 @@ impl<'de> Deserialize<'de> for ShellFaces {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         match Value::deserialize(d)? {
             Value::Array(list) if list.is_empty() => Ok(ShellFaces(None)),
-            v => FaceRefs::deserialize(v).map(|faces| ShellFaces(Some(faces))).map_err(D::Error::custom),
+            v => solidcraft_doc::value_reader::of::<FaceRefs>(v).map(|faces| ShellFaces(Some(faces))).map_err(D::Error::custom),
         }
     }
 }

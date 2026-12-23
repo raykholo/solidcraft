@@ -1630,7 +1630,7 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
     }
 
     fn loaded_asking(source: &str, depth: bool, place: PlacePath) -> Loaded {
-        let shader: shader::Shader = serde_json::from_value(
+        let shader: shader::Shader = solidcraft_engine::doc::value_reader::from_value(
             serde_json::json!({"id": "dot", "name": "Dot", "kind": "overlay", "source": "dot.wgsl", "sprites": 1, "depth": depth}),
         )
         .unwrap();

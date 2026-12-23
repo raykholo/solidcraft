@@ -802,7 +802,7 @@ impl Drawing {
         image::take_back(&mut v);
         sketch::check_raw(&v).map_err(damaged)?;
         fill::check_raw(&v).map_err(damaged)?;
-        let d: Drawing = serde_json::from_value(v).map_err(damaged)?;
+        let d: Drawing = crate::value_reader::from_value(v).map_err(damaged)?;
         Self::finish_decode(d)
     }
 

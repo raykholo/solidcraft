@@ -1241,7 +1241,7 @@ pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
 
 pub(super) fn alignment_param(p: &Value, key: &str, cmd: &str) -> Result<solidcraft_sketch::PatternAlignment> {
     p.get(key).map_or(Ok(solidcraft_sketch::PatternAlignment::default()), |value| {
-        serde_json::from_value(value.clone()).map_err(|_| crate::params::bad(cmd, format!("`{key}` must be left, center or right")))
+        solidcraft_doc::value_reader::from_value(value.clone()).map_err(|_| crate::params::bad(cmd, format!("`{key}` must be left, center or right")))
     })
 }
 
@@ -1289,6 +1289,6 @@ pub(super) fn pattern_spacing_list_param(p: &Value, key: &str, cmd: &str) -> Res
 
 pub(super) fn reversed_param(p: &Value, key: &str, cmd: &str) -> Result<bool> {
     p.get(key).map_or(Ok(false), |value| {
-        serde_json::from_value(value.clone()).map_err(|_| crate::params::bad(cmd, format!("`{key}` must be true or false")))
+        solidcraft_doc::value_reader::from_value(value.clone()).map_err(|_| crate::params::bad(cmd, format!("`{key}` must be true or false")))
     })
 }

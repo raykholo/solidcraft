@@ -706,7 +706,9 @@ impl<'de> Deserialize<'de> for ReplaceLook {
             }
             // The same five keys `appearance.favorite` takes, read by the same type, so a look
             // object that is not one of those five is refused as the favourite's is.
-            Value::Object(_) => FavoriteLook::deserialize(value).map(ReplaceLook::Look).map_err(|e| D::Error::custom(e.to_string())),
+            Value::Object(_) => {
+                solidcraft_doc::value_reader::of::<FavoriteLook>(value).map(ReplaceLook::Look).map_err(|e| D::Error::custom(e.to_string()))
+            }
             _ => Err(D::Error::custom(whole("from and to must be library names or look objects"))),
         }
     }

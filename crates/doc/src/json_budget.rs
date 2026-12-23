@@ -505,132 +505,71 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for BudgetedDeserializer<'_, D
         self.inner.deserialize_any(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
     }
 
+    // A switch, a number, or `null` costs the budget nothing, so it's read as it is. Text always goes
+    // through the budget, which charges it only inside `deserialize_any`. Either way each visitor is
+    // compiled once, not once for each value of `in_any`.
     fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_bool(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_bool(visitor)
-        }
+        self.inner.deserialize_bool(visitor)
     }
 
     fn deserialize_i8<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_i8(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_i8(visitor)
-        }
+        self.inner.deserialize_i8(visitor)
     }
 
     fn deserialize_i16<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_i16(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_i16(visitor)
-        }
+        self.inner.deserialize_i16(visitor)
     }
 
     fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_i32(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_i32(visitor)
-        }
+        self.inner.deserialize_i32(visitor)
     }
 
     fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_i64(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_i64(visitor)
-        }
+        self.inner.deserialize_i64(visitor)
     }
 
     fn deserialize_u8<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_u8(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_u8(visitor)
-        }
+        self.inner.deserialize_u8(visitor)
     }
 
     fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_u16(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_u16(visitor)
-        }
+        self.inner.deserialize_u16(visitor)
     }
 
     fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_u32(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_u32(visitor)
-        }
+        self.inner.deserialize_u32(visitor)
     }
 
     fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_u64(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_u64(visitor)
-        }
+        self.inner.deserialize_u64(visitor)
     }
 
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_f32(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_f32(visitor)
-        }
+        self.inner.deserialize_f32(visitor)
     }
 
     fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_f64(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_f64(visitor)
-        }
+        self.inner.deserialize_f64(visitor)
     }
 
     fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_char(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_char(visitor)
-        }
+        self.inner.deserialize_char(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: self.in_any })
     }
 
     fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_str(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_str(visitor)
-        }
+        self.inner.deserialize_str(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: self.in_any })
     }
 
     fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_string(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_string(visitor)
-        }
+        self.inner.deserialize_string(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: self.in_any })
     }
 
     fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_bytes(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_bytes(visitor)
-        }
+        self.inner.deserialize_bytes(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: self.in_any })
     }
 
     fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_byte_buf(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_byte_buf(visitor)
-        }
+        self.inner.deserialize_byte_buf(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: self.in_any })
     }
 
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
@@ -638,19 +577,11 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for BudgetedDeserializer<'_, D
     }
 
     fn deserialize_unit<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_unit(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_unit(visitor)
-        }
+        self.inner.deserialize_unit(visitor)
     }
 
     fn deserialize_unit_struct<V: Visitor<'de>>(self, name: &'static str, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_unit_struct(name, BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_unit_struct(name, visitor)
-        }
+        self.inner.deserialize_unit_struct(name, visitor)
     }
 
     fn deserialize_newtype_struct<V: Visitor<'de>>(self, name: &'static str, visitor: V) -> std::result::Result<V::Value, D::Error> {
@@ -692,11 +623,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for BudgetedDeserializer<'_, D
     }
 
     fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
-        if self.in_any {
-            self.inner.deserialize_identifier(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: true })
-        } else {
-            self.inner.deserialize_identifier(visitor)
-        }
+        self.inner.deserialize_identifier(BudgetedVisitor { inner: visitor, remaining: self.remaining, in_any: self.in_any })
     }
 
     fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> std::result::Result<V::Value, D::Error> {
@@ -1771,5 +1698,39 @@ mod tests {
         let ok = from_str_bounded_typed::<Outer>(r#"{"id":1,"type":"ping","v":2}"#, 1 << 20).unwrap();
         assert_eq!(ok.id, 1);
         assert!(matches!(ok.inner, Inner::Ping { v: 2 }));
+    }
+
+    #[test]
+    fn bounded_typed_charges_text_only_where_a_value_is_buffered() {
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        struct Plain {
+            name: String,
+            on: bool,
+            size: f32,
+            count: Option<u8>,
+        }
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        struct Buffered {
+            #[serde(flatten)]
+            rest: std::collections::BTreeMap<String, Value>,
+        }
+        let long = "n".repeat(4096);
+        let text = format!(r#"{{"name":"{long}","on":true,"size":0.1,"count":7}}"#);
+        // A field of a known type holds its own text: the budget doesn't count it.
+        let plain = from_str_bounded_typed::<Plain>(&text, 1024).unwrap();
+        assert_eq!(plain, Plain { name: long.clone(), on: true, size: 0.1, count: Some(7) });
+        // The same text kept as a loose value counts.
+        let refused = from_str_bounded_typed::<Buffered>(&text, 1024).unwrap_err().to_string();
+        assert!(refused.contains("memory budget"), "{refused}");
+        assert_eq!(from_str_bounded_typed::<Buffered>(&text, 1 << 20).unwrap().rest["name"], Value::from(long));
+        // A wrong type says what serde_json says.
+        for bad in [
+            r#"{"name":1,"on":true,"size":1,"count":null}"#,
+            r#"{"name":"a","on":"b","size":1,"count":null}"#,
+            r#"{"name":"a","on":true,"size":1,"count":300}"#,
+        ] {
+            let expected = serde_json::from_str::<Plain>(bad).unwrap_err().to_string();
+            assert_eq!(from_str_bounded_typed::<Plain>(bad, 1024).unwrap_err().to_string(), expected);
+        }
     }
 }

@@ -45,7 +45,7 @@ impl<'de> Deserialize<'de> for ContentParam {
         match Value::deserialize(d)? {
             Value::String(text) => Ok(ContentParam(Content(vec![Part::Text(text)]))),
             parts => {
-                let content: Content = serde_json::from_value(parts).map_err(D::Error::custom)?;
+                let content: Content = solidcraft_doc::value_reader::from_value(parts).map_err(D::Error::custom)?;
                 // Refused when given; a drawing saved with one still opens, and the field reads unknown.
                 match solidcraft_doc::drawing::fields::unknown_field(&content) {
                     Some(why) => Err(D::Error::custom(why)),

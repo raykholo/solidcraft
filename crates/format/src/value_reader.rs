@@ -6,11 +6,12 @@
 //! made three copies of every type's reader, or more: many megabytes of the browser app. Here
 //! all of them are [`Reader`], one deserializer that is not generic, so a type read from a `Value`
 //! has one reader however many callers it has. Read a `Value` with these functions, not with
-//! `serde_json::from_value`.
+//! `serde_json::from_value` or `T::deserialize(value)`.
 //!
 //! What is accepted, every error's words and every path are those of `serde_json` 1 and
 //! `serde_path_to_error` 0.1 (`value_reader_tests.rs` compares them).
 
+use std::borrow::Borrow;
 use std::cell::{Cell, RefCell};
 use std::fmt;
 
@@ -46,6 +47,11 @@ impl std::error::Error for Located {}
 /// `value` as a `T`: what `serde_json::from_value` gives, its errors included.
 pub fn from_value<T: DeserializeOwned>(value: Value) -> Result<T, Error> {
     from_ref(&value)
+}
+
+/// A value or a borrowed one as a `T`: what `T::deserialize(value)` gives.
+pub fn of<T: DeserializeOwned>(value: impl Borrow<Value>) -> Result<T, Error> {
+    from_ref(value.borrow())
 }
 
 /// `value` as a `T`, without taking or cloning it.

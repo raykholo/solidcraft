@@ -387,7 +387,7 @@ fn apply(s: &Session, d: &Drawing, table: &mut SheetTable, set: TableSet, cmd: &
         apply_list(s, d, old, list, cmd)?;
     }
     if let Some(place) = set.place {
-        table.place = serde_json::from_value(place).map_err(|e| bad(cmd, format!("`place`: {e}")))?;
+        table.place = solidcraft_doc::value_reader::from_value(place).map_err(|e| bad(cmd, format!("`place`: {e}")))?;
     }
     table.table = merged(
         &table.table,
@@ -438,7 +438,7 @@ fn merged<T: serde::Serialize + serde::de::DeserializeOwned, const N: usize>(rec
     if let Some(saved) = v.as_object_mut() {
         saved.extend(fields.into_iter().filter_map(|(key, value)| Some((key.to_string(), value?))));
     }
-    serde_json::from_value(v).map_err(|e| bad(cmd, e.to_string()))
+    solidcraft_doc::value_reader::from_value(v).map_err(|e| bad(cmd, e.to_string()))
 }
 
 /// Table `id` of the open drawing, with `list`'s view numbered when it is new here.

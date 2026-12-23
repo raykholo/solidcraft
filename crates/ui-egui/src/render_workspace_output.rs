@@ -1148,7 +1148,7 @@ fn quality_hover(app: &SolveApp) -> String {
                     let sampling = &plan["cpu_options"]["progressive"];
                     let samples = sampling["samples_per_pixel"].as_u64().and_then(|n| u32::try_from(n).ok())?;
                     let seed = sampling["seed"].as_u64().and_then(|n| u32::try_from(n).ok())?;
-                    let budget = serde_json::from_value(plan["cpu_options"]["budget"].clone()).ok()?;
+                    let budget = solidcraft_engine::doc::value_reader::from_value(plan["cpu_options"]["budget"].clone()).ok()?;
                     let summary = cpu_quality_summary(app, field("settings", "width")?, field("settings", "height")?, samples, seed, budget);
                     return Some(format!("{}: {summary}", app.tr_by_id(label)));
                 }
@@ -1583,8 +1583,10 @@ fn apply_cpu_quality(app: &mut SolveApp, plan: &Value) -> Result<(), String> {
     let integer = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| tr!(app, "render.error_quality_projection").to_string());
     let width = integer(&plan["settings"]["width"])?;
     let height = integer(&plan["settings"]["height"])?;
-    let progressive: CpuProgressiveOptions = serde_json::from_value(plan["cpu_options"]["progressive"].clone()).map_err(|error| error.to_string())?;
-    let budget: CpuBudget = serde_json::from_value(plan["cpu_options"]["budget"].clone()).map_err(|error| error.to_string())?;
+    let progressive: CpuProgressiveOptions =
+        solidcraft_engine::doc::value_reader::from_value(plan["cpu_options"]["progressive"].clone()).map_err(|error| error.to_string())?;
+    let budget: CpuBudget =
+        solidcraft_engine::doc::value_reader::from_value(plan["cpu_options"]["budget"].clone()).map_err(|error| error.to_string())?;
     if !CpuBudget::ALL.into_iter().skip_while(|b| *b != view.raytrace.budget).any(|b| b == budget) {
         return Err(tr!(app, "render.error_quality_bounds").to_string());
     }

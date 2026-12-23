@@ -248,7 +248,7 @@ fn bodies(m: &Map<String, Value>) -> Result<NameList, String> {
     let names = match m.get("bodies") {
         None | Some(Value::Null) => NameList::default(),
         // Each of its messages starts with "must": the key goes in front, as `string_list` has it.
-        Some(v) => NameList::deserialize(v).map_err(|e| whole(format!("`bodies` {e}")))?,
+        Some(v) => solidcraft_doc::value_reader::of::<NameList>(v).map_err(|e| whole(format!("`bodies` {e}")))?,
     };
     if names.0.is_empty() { Err(whole(BODIES_MESSAGE)) } else { Ok(names) }
 }
@@ -257,7 +257,7 @@ fn bodies(m: &Map<String, Value>) -> Result<NameList, String> {
 /// refuses it).
 fn plane(m: &Map<String, Value>, key: &str) -> Result<Option<Value>, String> {
     // The reader's own message is a whole sentence, marked as such.
-    m.get(key).map(|v| PlaneParam::deserialize(v).map(|p| p.0).map_err(|e| e.to_string())).transpose()
+    m.get(key).map(|v| solidcraft_doc::value_reader::of::<PlaneParam>(v).map(|p| p.0).map_err(|e| e.to_string())).transpose()
 }
 
 /// What is wrong with the frame `v` of `key` (`from_frame`), as the handler says it, marked
@@ -273,7 +273,7 @@ fn frame_problem(v: &Value, key: &str) -> Option<String> {
         };
     }
     // A joint origin, which the handler reads as `joint.create` reads one.
-    JointOriginArg::deserialize(v).err().map(|e| e.to_string())
+    solidcraft_doc::value_reader::of::<JointOriginArg>(v).err().map(|e| e.to_string())
 }
 
 /// `<key>_frame`, when it is given and not `null`.
@@ -321,7 +321,9 @@ impl<'de> Deserialize<'de> for AlignParams {
         // angle and the axes; then `add_feature`'s keys.
         let body_features = match m.get("body_features") {
             None | Some(Value::Null) => None,
-            Some(v) => Some(super::types::FeatureRefList::<true>::deserialize(v).map_err(|e| fail(whole(format!("`body_features` {e}"))))?),
+            Some(v) => Some(
+                solidcraft_doc::value_reader::of::<super::types::FeatureRefList<true>>(v).map_err(|e| fail(whole(format!("`body_features` {e}"))))?,
+            ),
         };
         let bodies = match (m.get("bodies"), &body_features) {
             (None, Some(_)) => None,
@@ -333,7 +335,7 @@ impl<'de> Deserialize<'de> for AlignParams {
         let (to, to_face) = side(&m, "to", to_plane.is_some() || to_frame.is_some()).map_err(fail)?;
         let angle = match m.get("angle") {
             None | Some(Value::Null) => None,
-            Some(v) => Some(AngleExpr::deserialize(v).map_err(|e| fail(whole(format!("`angle` {e}"))))?),
+            Some(v) => Some(solidcraft_doc::value_reader::of::<AngleExpr>(v).map_err(|e| fail(whole(format!("`angle` {e}"))))?),
         };
         let axes = match m.get("axes") {
             None | Some(Value::Null) => None,
@@ -355,7 +357,7 @@ impl<'de> Deserialize<'de> for AlignParams {
         let mut lists = Vec::new();
         for key in ["participants", "body_names"] {
             if let Some(v) = m.remove(key).filter(|v| !v.is_null()) {
-                lists.push(StringList(NameList::deserialize(v).map_err(|e| fail(whole(format!("`{key}` {e}"))))?.0));
+                lists.push(StringList(solidcraft_doc::value_reader::of::<NameList>(v).map_err(|e| fail(whole(format!("`{key}` {e}"))))?.0));
             } else {
                 lists.push(StringList::default());
             }

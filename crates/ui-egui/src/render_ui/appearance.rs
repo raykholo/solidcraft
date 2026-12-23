@@ -133,7 +133,7 @@ fn decode_look(value: &Value) -> Option<Look> {
         name: value.get("name")?.as_str()?.into(),
         color: dialogs_appearance::parse_color(value.get("color")?)?,
         opacity: value.get("opacity")?.as_f64()?,
-        pbr: value.get("pbr").filter(|v| !v.is_null()).and_then(|p| serde_json::from_value(p.clone()).ok()),
+        pbr: value.get("pbr").filter(|v| !v.is_null()).and_then(|p| solidcraft_engine::doc::value_reader::from_value(p.clone()).ok()),
     })
 }
 pub(super) fn chains(app: &mut SolveApp, targets: &Targets) -> Result<Vec<[Option<Look>; 4]>, String> {

@@ -9129,7 +9129,7 @@ mod tests {
         run(&mut source, "file.save", json!({"path": part}));
         let mut s = Session::default();
         let inserted = run(&mut s, "component.insert_design", json!({"path": part}));
-        let bodies: Vec<String> = serde_json::from_value(inserted["bodies"].clone()).unwrap();
+        let bodies: Vec<String> = solidcraft_doc::value_reader::from_value(inserted["bodies"].clone()).unwrap();
         let shown: Vec<&String> = bodies.iter().filter(|b| s.body_visible(b)).collect();
         assert_eq!(shown.len(), 1, "only the plate is shown: {bodies:?} {:?}", s.visibility.hidden_bodies);
         let comp = inserted["component"].as_u64().unwrap();

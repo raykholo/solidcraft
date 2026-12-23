@@ -275,7 +275,7 @@ pub struct LineGroupParam(pub LineGroup);
 
 impl<'de> Deserialize<'de> for LineGroupParam {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        serde_json::from_value(Value::deserialize(d)?).map(LineGroupParam).map_err(|_| {
+        solidcraft_doc::value_reader::from_value(Value::deserialize(d)?).map(LineGroupParam).map_err(|_| {
             let (last, rest) = LineGroup::NAMES.split_last().map_or(("", &[][..]), |(last, rest)| (*last, rest));
             serde::de::Error::custom(format!("must be one of {} or {last}", rest.join(", ")))
         })
@@ -298,7 +298,7 @@ pub struct EndStyleParam(pub EndStyle);
 
 impl<'de> Deserialize<'de> for EndStyleParam {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        serde_json::from_value(Value::deserialize(d)?).map(EndStyleParam).map_err(|_| {
+        solidcraft_doc::value_reader::from_value(Value::deserialize(d)?).map(EndStyleParam).map_err(|_| {
             let (last, rest) = EndStyle::NAMES.split_last().map_or(("", &[][..]), |(last, rest)| (*last, rest));
             serde::de::Error::custom(format!("must be one of {} or {last}", rest.join(", ")))
         })

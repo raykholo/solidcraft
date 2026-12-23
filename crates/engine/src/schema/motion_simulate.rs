@@ -97,11 +97,11 @@ impl<'de> Deserialize<'de> for IntegratorParam {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = serde_json::Value::deserialize(d)?;
         match v {
-            serde_json::Value::String(_) => serde_json::from_value(v)
+            serde_json::Value::String(_) => solidcraft_doc::value_reader::from_value(v)
                 .map(IntegratorParam::Fixed)
                 .map_err(|_| D::Error::custom("`integrator` must be \"rk4\" or {\"type\": \"adaptive\", ...}")),
             serde_json::Value::Object(_) => {
-                serde_json::from_value(v).map(IntegratorParam::Adaptive).map_err(|e| D::Error::custom(format!("`integrator`: {e}")))
+                solidcraft_doc::value_reader::from_value(v).map(IntegratorParam::Adaptive).map_err(|e| D::Error::custom(format!("`integrator`: {e}")))
             }
             _ => Err(D::Error::custom("`integrator` must be \"rk4\" or {\"type\": \"adaptive\", ...}")),
         }
@@ -177,9 +177,9 @@ impl<'de> Deserialize<'de> for DriveParam {
         let v = serde_json::Value::deserialize(d)?;
         let (has_study, has_joint) = (v.get("study").is_some(), v.get("joint").is_some());
         if has_study && !has_joint {
-            serde_json::from_value(v).map(DriveParam::Study).map_err(|e| D::Error::custom(format!("a study drive: {e}")))
+            solidcraft_doc::value_reader::from_value(v).map(DriveParam::Study).map_err(|e| D::Error::custom(format!("a study drive: {e}")))
         } else if has_joint && !has_study {
-            serde_json::from_value(v).map(DriveParam::Joint).map_err(|e| D::Error::custom(format!("a drive: {e}")))
+            solidcraft_doc::value_reader::from_value(v).map(DriveParam::Joint).map_err(|e| D::Error::custom(format!("a drive: {e}")))
         } else {
             Err(D::Error::custom("a drive is {joint, index?, profile} or {study, duration?}"))
         }

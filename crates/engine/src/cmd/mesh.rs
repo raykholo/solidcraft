@@ -451,7 +451,7 @@ fn convert(s: &mut Session, p: &Value) -> Result<Value> {
     check_expr(s, &tolerance, Kind::Length, cmd, "tolerance")?;
     let method = match p.get("method") {
         None | Some(Value::Null) => MeshConvertMethod::Standard,
-        Some(v) => serde_json::from_value(v.clone()).map_err(|_| bad(cmd, "`method` must be standard or reconstruct"))?,
+        Some(v) => solidcraft_doc::value_reader::from_value(v.clone()).map_err(|_| bad(cmd, "`method` must be standard or reconstruct"))?,
     };
     // Conversion edits the component definition, independent of its occurrence placement.
     let active_component = std::mem::replace(&mut s.active_component, owner);

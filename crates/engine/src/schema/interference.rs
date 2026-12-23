@@ -114,8 +114,8 @@ impl<'de> Deserialize<'de> for ExcludedPair {
         match Value::deserialize(d)? {
             Value::Array(items) => match items.as_slice() {
                 [a, b] | [a, b, Value::String(_)] if items.get(2).is_none_or(|r| r.as_str().is_some_and(|r| !r.trim().is_empty())) => {
-                    PartRef::deserialize(a.clone()).map_err(D::Error::custom)?;
-                    PartRef::deserialize(b.clone()).map_err(D::Error::custom)?;
+                    solidcraft_doc::value_reader::of::<PartRef>(a.clone()).map_err(D::Error::custom)?;
+                    solidcraft_doc::value_reader::of::<PartRef>(b.clone()).map_err(D::Error::custom)?;
                     Ok(ExcludedPair)
                 }
                 _ => Err(D::Error::custom(message)),

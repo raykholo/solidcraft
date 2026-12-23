@@ -208,7 +208,8 @@ fn parse_featured(text: &str) -> Result<Vec<Featured>, String> {
     if values.iter().any(|value| !value.is_object()) {
         return Err("each featured plugin must be an object".into());
     }
-    let entries: Vec<Featured> = values.into_iter().map(serde_json::from_value).collect::<Result<_, _>>().map_err(|error| error.to_string())?;
+    let entries: Vec<Featured> =
+        values.into_iter().map(solidcraft_engine::doc::value_reader::from_value).collect::<Result<_, _>>().map_err(|error| error.to_string())?;
     if entries.len() > 16 {
         return Err("too many featured plugins".into());
     }
@@ -955,8 +956,11 @@ fn show_questions(app: &mut SolveApp, ctx: &egui::Context) {
                 if !ask.grants.folders.is_empty() {
                     ui_kit::text(ui, tr!("prefs.plugin_folder_note"), ui_kit::Text::Hint("plugin_folder"));
                 }
-                let entries: Vec<solidcraft_engine::plugin::Entry> =
-                    plugin.get("entry_points").cloned().and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
+                let entries: Vec<solidcraft_engine::plugin::Entry> = plugin
+                    .get("entry_points")
+                    .cloned()
+                    .and_then(|value| solidcraft_engine::doc::value_reader::from_value(value).ok())
+                    .unwrap_or_default();
                 if !entries.is_empty() {
                     ui_kit::text(ui, tr!("prefs.plugin_entries"), ui_kit::Text::Report("plugin_entries", false));
                 }

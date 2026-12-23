@@ -13,7 +13,8 @@ pub(super) const CONTRACT: crate::schema::TypedContract<crate::schema::render::E
 pub(super) fn set(s: &mut crate::Session, params: &serde_json::Value) -> Result<serde_json::Value> {
     use solidcraft_doc::render_settings::{RenderJob, SkyEnvironment};
     let command = "render.environment.set";
-    let input: crate::schema::render::EnvironmentParams = serde_json::from_value(params.clone()).map_err(|e| bad(command, e.to_string()))?;
+    let input: crate::schema::render::EnvironmentParams =
+        solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(command, e.to_string()))?;
     if input.rotation_deg.is_none() && input.intensity.is_none() {
         return Err(bad(command, "rotation_deg or intensity is required"));
     }

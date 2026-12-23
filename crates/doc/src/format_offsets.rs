@@ -16,7 +16,7 @@ fn selection_from_value(value: &Value, kinds: &[&str]) -> Result<ProfileSel> {
         return Err(invalid());
     }
     crate::format::validate_profile_selection(&value.to_string())?;
-    serde_json::from_value(value.clone()).map_err(|_| invalid())
+    crate::value_reader::from_value(value.clone()).map_err(|_| invalid())
 }
 
 /// Validate a complete-source profile reference before copying or decoding it.

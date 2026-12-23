@@ -1146,7 +1146,7 @@ struct SavedFaceInfo(Vec<String>, std::collections::BTreeSet<String>, bool, Vec<
 /// `T` read from a saved record where it is: `serde_json::from_value` would take a copy of the
 /// record's whole JSON first.
 fn decode<'a, T: serde::Deserialize<'a>>(v: &'a Json) -> serde_json::Result<T> {
-    T::deserialize(v)
+    crate::value_reader::from_ref::<T>(v)
 }
 
 impl SavedModel {
@@ -1538,7 +1538,7 @@ impl SavedModel {
                 sketch_keys,
                 blend_edges: decode(field("blend_edges")?).map_err(invalid)?,
                 feature_bodies: match s.get("feature_bodies") {
-                    Some(v) => serde_json::from_value(v.clone()).map_err(invalid)?,
+                    Some(v) => crate::value_reader::from_value(v.clone()).map_err(invalid)?,
                     None => BTreeMap::new(),
                 },
                 fitted: decode(field("fitted")?).map_err(invalid)?,
@@ -1572,7 +1572,7 @@ impl SavedModel {
                 // Older saved models have none: their joins named no piece they split off.
                 split_off: match s.get("split_off") {
                     Some(v) => {
-                        let map: BTreeMap<u64, Vec<String>> = serde_json::from_value(v.clone()).map_err(invalid)?;
+                        let map: BTreeMap<u64, Vec<String>> = crate::value_reader::from_value(v.clone()).map_err(invalid)?;
                         if map.values().any(|names| names.len() > MAX_ITEMS) {
                             return Err(bad("saved model: split pieces"));
                         }
@@ -1634,7 +1634,7 @@ impl SavedModel {
         let mut made: Vec<Option<(usize, Vec<(usize, f64)>, solidcraft_kernel::FilletTurn)>> = vec![None; self.bodies.len()];
         for r in list {
             let (body, before) = (place(r.get("body")).ok_or_else(refused)?, place(r.get("before")).ok_or_else(refused)?);
-            let edges: Vec<(usize, f64)> = serde_json::from_value(r.get("edges").cloned().ok_or_else(refused)?).map_err(|_| refused())?;
+            let edges: Vec<(usize, f64)> = crate::value_reader::from_value(r.get("edges").cloned().ok_or_else(refused)?).map_err(|_| refused())?;
             let turn = match r.get("turn") {
                 None => solidcraft_kernel::FilletTurn::Mitre,
                 Some(v) => match v.as_str() {
@@ -2192,7 +2192,7 @@ impl Model {
             }
             let error_code = match r.get("error_code") {
                 Some(_) if !errored => return Err(bad("saved model: error code")),
-                Some(v) => Some(serde_json::from_value::<kernel::ErrorCode>(v.clone()).map_err(|_| bad("saved model: error code"))?),
+                Some(v) => Some(crate::value_reader::from_value::<kernel::ErrorCode>(v.clone()).map_err(|_| bad("saved model: error code"))?),
                 None => None,
             };
             // Its error without its state, or its state without its error: evaluated again.
@@ -2255,7 +2255,11 @@ impl Model {
                 warning: r.get("warning").map(|w| text(Some(w))).transpose()?,
                 import_report: r
                     .get("import_report")
-                    .map(|v| serde_json::from_value::<kernel::ImportReport>(v.clone()).map(Arc::new).map_err(|_| bad("saved model: import report")))
+                    .map(|v| {
+                        crate::value_reader::from_value::<kernel::ImportReport>(v.clone())
+                            .map(Arc::new)
+                            .map_err(|_| bad("saved model: import report"))
+                    })
                     .transpose()?,
                 repair: None,
                 lost_projections: match r.get("lost_projections") {

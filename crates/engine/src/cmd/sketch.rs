@@ -5350,7 +5350,9 @@ pub(super) fn line_pts(sk: &Sketch, l: usize) -> Option<(Vec2, Vec2)> {
 fn dimension(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.dimension";
     let tolerance: Option<ToleranceParam> = match p.get("tolerance").filter(|v| !v.is_null()) {
-        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| bad(cmd, "`tolerance` is {plus, minus}, {upper, lower} or {fit}"))?),
+        Some(v) => {
+            Some(solidcraft_doc::value_reader::from_value(v.clone()).map_err(|_| bad(cmd, "`tolerance` is {plus, minus}, {upper, lower} or {fit}"))?)
+        }
         None => None,
     };
     let made = dimension_result(s, p)?;
@@ -6994,8 +6996,8 @@ fn detach_point(s: &mut Session, p: &Value) -> Result<Value> {
 fn unlink_curve_group(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.unlink_curve_group";
     let curve_id = str_(p, "curve").ok_or_else(|| bad(cmd, "missing `curve`"))?.to_owned();
-    let kind: CurveGroupKind =
-        serde_json::from_value(p.get("kind").cloned().unwrap_or(Value::Null)).map_err(|_| bad(cmd, "`kind` must be `equal` or `parallel`"))?;
+    let kind: CurveGroupKind = solidcraft_doc::value_reader::from_value(p.get("kind").cloned().unwrap_or(Value::Null))
+        .map_err(|_| bad(cmd, "`kind` must be `equal` or `parallel`"))?;
     let ((removed, added), info) = edit_solve(s, p, cmd, false, |sk, _| {
         let ci = sk.curve_index(&curve_id).ok_or_else(|| bad(cmd, format!("unknown curve `{curve_id}`")))?;
         super::sketch_group::refuse_members(sk, std::slice::from_ref(&curve_id), cmd)?;
@@ -7290,7 +7292,7 @@ fn drag_end(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // A new constraint changed the document: `execute` evaluates the model after this.
     if !std::sync::Arc::ptr_eq(&start, &s.doc) {
-        let sketch = constraint.get("sketch").and_then(|solve| serde_json::from_value(solve.clone()).ok());
+        let sketch = constraint.get("sketch").and_then(|solve| solidcraft_doc::value_reader::from_value(solve.clone()).ok());
         return reply(cmd, DragEndResult { constraint, sketch, param_warnings: Vec::new() });
     }
     if s.model.is_stale() {

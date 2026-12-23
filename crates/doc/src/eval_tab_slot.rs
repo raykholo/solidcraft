@@ -654,7 +654,7 @@ mod tests {
         v["type"] = "tab_slot".into();
         v["tab_plates"] = serde_json::json!([{"key": 1, "body": "Wall"}]);
         v["slot_plates"] = serde_json::json!([{"key": 2, "body": "Bottom"}]);
-        serde_json::from_value(v).unwrap()
+        crate::value_reader::from_value(v).unwrap()
     }
 
     fn spec(v: serde_json::Value) -> Result<TabSlotSpec> {
@@ -912,7 +912,7 @@ mod tests {
         st.bodies.push(super::super::ModelBody::new("Bottom".into(), bottom, 0));
         st.bodies.push(super::super::ModelBody::new("Thin".into(), thin, 0));
         st.bodies.push(super::super::ModelBody::new("Thick".into(), thick, 0));
-        let k: FeatureKind = serde_json::from_value(serde_json::json!({
+        let k: FeatureKind = crate::value_reader::from_value(serde_json::json!({
             "type": "tab_slot",
             "tab_plates": [{"key": 1, "body": "Thin"}, {"key": 2, "body": "Thick"}],
             "slot_plates": [{"key": 3, "body": "Bottom"}],
@@ -977,7 +977,7 @@ mod tests {
         let thick = kernel::box_solid(Vec3::new(20.0, 60.0, 6.0), Vec3::new(140.0, 70.0, 66.0)).unwrap();
         st.bodies.push(super::super::ModelBody::new("Bottom".into(), bottom, 0));
         st.bodies.push(super::super::ModelBody::new("Thick".into(), thick, 0));
-        let k: FeatureKind = serde_json::from_value(serde_json::json!({
+        let k: FeatureKind = crate::value_reader::from_value(serde_json::json!({
             "type": "tab_slot",
             "tab_plates": [{"key": 1, "body": "Thick"}],
             "slot_plates": [{"key": 2, "body": "Bottom"}],
@@ -1043,7 +1043,7 @@ mod tests {
     #[test]
     fn tab_slot_sheet_picks_wait_for_the_sheet_metal_route() {
         let v = serde_json::json!({"type": "tab_slot", "tab_plates": [], "slot_plates": [], "sheet_picks": [{"kind": "joint", "key": 1, "name": "Joint 1"}], "clearance": "0.1"});
-        let k: FeatureKind = serde_json::from_value(v.clone()).unwrap();
+        let k: FeatureKind = crate::value_reader::from_value(v.clone()).unwrap();
         let mut back = serde_json::to_value(&k).unwrap();
         back["next_plate_key"] = 0.into();
         let mut want = v;
@@ -1075,7 +1075,7 @@ mod tests {
         let picks = |names: &[&str], from: usize| -> Vec<serde_json::Value> {
             names.iter().enumerate().map(|(i, n)| serde_json::json!({"key": from + i, "body": n})).collect()
         };
-        serde_json::from_value(serde_json::json!({
+        crate::value_reader::from_value(serde_json::json!({
             "type": "tab_slot",
             "tab_plates": picks(tabs, 1),
             "slot_plates": picks(slots, 1 + tabs.len()),

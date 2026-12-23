@@ -695,8 +695,9 @@ pub(crate) fn detach(app: &mut SolveApp, view: u64, request: &Value) -> Result<V
     let target = match request.get("window").and_then(Value::as_u64).and_then(|id| WindowId::try_from(id).ok()) {
         Some(window) => {
             if let Some(placement) = request.get("placement") {
-                let placement = serde_json::from_value::<solidcraft_engine::schema::tab_views::TabViewPlacement>(placement.clone())
-                    .map_err(|error| error.to_string())?;
+                let placement =
+                    solidcraft_engine::doc::value_reader::from_value::<solidcraft_engine::schema::tab_views::TabViewPlacement>(placement.clone())
+                        .map_err(|error| error.to_string())?;
                 WindowTarget::Dock { window, placement: placement.into() }
             } else {
                 WindowTarget::Existing { window, index: request.get("index").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()) }
@@ -884,7 +885,7 @@ pub(crate) fn child_options(app: &SolveApp) -> WindowOptions {
 
 fn options_command(app: &mut SolveApp, command: &str, request: Value) -> Result<Value, String> {
     use solidcraft_engine::schema::tab_windows::{TabWindowOptionsReply, TabWindowSetOptionsParams};
-    let change: TabWindowSetOptionsParams = serde_json::from_value(request).map_err(|error| error.to_string())?;
+    let change: TabWindowSetOptionsParams = solidcraft_engine::doc::value_reader::from_value(request).map_err(|error| error.to_string())?;
     let tab = app.docs.current_tab();
     let window = change
         .window
@@ -940,8 +941,8 @@ pub(crate) fn command(app: &mut SolveApp, command: &str, request: Value) -> Resu
             Ok(json!({"windows":rows}))
         }
         "tab.window.clean" => {
-            let params =
-                serde_json::from_value::<solidcraft_engine::schema::tab_windows::TabWindowCleanParams>(request).map_err(|error| error.to_string())?;
+            let params = solidcraft_engine::doc::value_reader::from_value::<solidcraft_engine::schema::tab_windows::TabWindowCleanParams>(request)
+                .map_err(|error| error.to_string())?;
             with_strip(app, params.window, |app| {
                 let key = (app.docs.current_tab(), app.view_windows.current_window());
                 let on = params.on.unwrap_or_else(|| !app.view_windows.clean.contains(&key));

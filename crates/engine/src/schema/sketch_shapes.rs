@@ -749,7 +749,7 @@ impl<'de> Deserialize<'de> for CornerOrSnap {
         match snap_form(&v) {
             Some(true) => Ok(CornerOrSnap(v)),
             Some(false) => Err(D::Error::custom(crate::cmd::CORNER_MUST)),
-            None => serde_json::from_value::<CornerPoint>(v).map(|c| CornerOrSnap(c.0)).map_err(D::Error::custom),
+            None => solidcraft_doc::value_reader::from_value::<CornerPoint>(v).map(|c| CornerOrSnap(c.0)).map_err(D::Error::custom),
         }
     }
 }

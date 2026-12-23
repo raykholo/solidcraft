@@ -1845,7 +1845,7 @@ impl<'de> Deserialize<'de> for EditTextParams {
         };
         match value.get("edits") {
             None | Some(Value::Null) => {
-                let single = TextEdit::deserialize(&value).map_err(|e| D::Error::custom(e.to_string()))?;
+                let single = solidcraft_doc::value_reader::of::<TextEdit>(&value).map_err(|e| D::Error::custom(e.to_string()))?;
                 Ok(EditTextParams { edits: None, single: Some(single), live })
             }
             Some(Value::Array(edits)) => {

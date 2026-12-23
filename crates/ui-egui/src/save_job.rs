@@ -906,7 +906,8 @@ pub(crate) fn run_save_all(app: &mut SolveApp, p: &Value) -> Result<Value, Strin
     if !p_obj.is_object() {
         return Err("invalid parameters for `file.save_all`: parameters must be a JSON object".into());
     }
-    let SaveAllParams {} = serde_json::from_value(p_obj).map_err(|e| format!("invalid parameters for `file.save_all`: {e}"))?;
+    let SaveAllParams {} =
+        solidcraft_engine::doc::value_reader::from_value(p_obj).map_err(|e| format!("invalid parameters for `file.save_all`: {e}"))?;
     if app.docs.save_prompt_busy() {
         return Err("finish the save prompt before saving all designs".into());
     }
@@ -971,7 +972,7 @@ pub(crate) fn run_save_all(app: &mut SolveApp, p: &Value) -> Result<Value, Strin
                             recent_paths.push(path);
                         }
                         saved_events.push((session.document_id.clone(), session.path.clone(), session.disk, previous_path));
-                        if let Ok(res) = serde_json::from_value::<SaveResult>(v) {
+                        if let Ok(res) = solidcraft_engine::doc::value_reader::from_value::<SaveResult>(v) {
                             saved.push(res);
                         }
                     }

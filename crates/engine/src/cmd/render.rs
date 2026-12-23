@@ -307,7 +307,7 @@ fn set_camera(s: &mut Session, params: &Value) -> Result<Value> {
         solidcraft_viewport::stated_frame(camera).map_err(|e| bad(cmd, e))?;
     }
     // Reuse strict saved-camera decoding and its numeric limits, without saving a setup.
-    let setup: RenderSetup = serde_json::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let setup: RenderSetup = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     setup.validate().map_err(|e| bad(cmd, e.to_string()))?;
     s.camera = Some(setup.camera);
     s.render_camera = Some(setup.camera);
@@ -396,7 +396,7 @@ fn render_object(cmd: &str, value: &impl serde::Serialize) -> Result<RenderObjec
 }
 
 fn apply_settings(s: &mut Session, params: &Value) -> Result<Value> {
-    let request: GetSettings = serde_json::from_value(params.clone()).map_err(|e| bad("render.settings.apply", e.to_string()))?;
+    let request: GetSettings = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad("render.settings.apply", e.to_string()))?;
     let name = request.name.ok_or_else(|| bad("render.settings.apply", "`name` is required"))?;
     RenderSettings::validate_name(&name).map_err(|e| bad("render.settings.apply", e.to_string()))?;
     let setup = s.doc.render.setups.get(&name).ok_or_else(|| bad("render.settings.apply", "no saved render setup with that name"))?;
@@ -415,7 +415,7 @@ struct GetSettings {
 
 fn get_settings(s: &mut Session, params: &Value) -> Result<Value> {
     let cmd = "render.settings.get";
-    let request: GetSettings = serde_json::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let request: GetSettings = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     let info = match request.name {
         None => {
             let setups = s.doc.render.setups.iter().map(|(name, setup)| Ok((name.clone(), setup_fields(cmd, setup)?))).collect::<Result<_>>()?;
@@ -447,7 +447,7 @@ struct SetSettings {
 
 fn set_settings(s: &mut Session, params: &Value) -> Result<Value> {
     let cmd = "render.settings.set";
-    let request: SetSettings = serde_json::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let request: SetSettings = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     let setup = patched_settings(s, &request.name, &request.set, cmd)?;
     let reply = RenderSettingsSaved { name: request.name.clone(), setup: setup_fields(cmd, &setup)?, param_warnings: Vec::new() };
     if s.doc.render.setups.get(&request.name) == Some(&setup) {
@@ -475,7 +475,7 @@ fn patched_settings(s: &Session, name: &str, set: &Value, cmd: &str) -> Result<R
     for (key, value) in patch {
         object.insert(key.clone(), value.clone());
     }
-    let setup: RenderSetup = serde_json::from_value(value).map_err(|e| bad(cmd, e.to_string()))?;
+    let setup: RenderSetup = solidcraft_doc::value_reader::from_value(value).map_err(|e| bad(cmd, e.to_string()))?;
     setup.validate().map_err(|e| bad(cmd, e.to_string()))?;
     Ok(setup)
 }

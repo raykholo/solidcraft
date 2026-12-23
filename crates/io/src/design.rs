@@ -1144,7 +1144,7 @@ fn read_preview<R: Read + Seek>(reader: &mut PackageReader<R>) -> Result<DesignP
         }
         mesh.name = entry.get("name").and_then(Value::as_str).filter(|n| n.len() <= 1024).ok_or_else(|| invalid("preview name"))?.into();
         if !entry.get("color").is_none_or(Value::is_null) {
-            let color: [f32; 3] = serde_json::from_value(entry.get("color").cloned().unwrap_or(Value::Null)).map_err(invalid)?;
+            let color: [f32; 3] = solidcraft_doc::value_reader::from_value(entry.get("color").cloned().unwrap_or(Value::Null)).map_err(invalid)?;
             if color.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v)) {
                 return Err(invalid("preview color"));
             }
@@ -3063,7 +3063,7 @@ fn hydrate_hdr_resources<R: Read + Seek>(
     }
     let mut total = 0usize;
     for (key, value) in resources {
-        let id: HdrId = serde_json::from_value(Value::String(key.clone())).map_err(invalid)?;
+        let id: HdrId = solidcraft_doc::value_reader::from_value(Value::String(key.clone())).map_err(invalid)?;
         if !value.as_object().is_some_and(|fields| fields.len() == 3)
             || value.get("kind").and_then(Value::as_str) != Some("radiance_hdr")
             || value.get("data").and_then(Value::as_str) != Some("")
@@ -3196,7 +3196,7 @@ fn hydrate_texture_resources<R: Read + Seek>(
     }
     let mut total = 0usize;
     for (key, value) in resources {
-        let id: HdrId = serde_json::from_value(Value::String(key.clone())).map_err(invalid)?;
+        let id: HdrId = solidcraft_doc::value_reader::from_value(Value::String(key.clone())).map_err(invalid)?;
         if !value.as_object().is_some_and(|fields| fields.len() == 4)
             || value.get("kind").and_then(Value::as_str) != Some("opaque_texture")
             || value.get("data").and_then(Value::as_str) != Some("")

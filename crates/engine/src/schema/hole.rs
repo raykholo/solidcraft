@@ -284,7 +284,7 @@ fn blank_or_length<'de, D: Deserializer<'de>>(d: D) -> Result<Option<LengthExpr>
     if v.is_null() || is_blank(&v) {
         return Ok(None);
     }
-    LengthExpr::deserialize(v).map(Some).map_err(D::Error::custom)
+    solidcraft_doc::value_reader::of::<LengthExpr>(v).map(Some).map_err(D::Error::custom)
 }
 
 fn blank_or_length_schema(generator: &mut SchemaGenerator) -> Schema {
@@ -299,7 +299,7 @@ fn blank_or_angle<'de, D: Deserializer<'de>>(d: D) -> Result<Option<AngleExpr>, 
     if v.is_null() || is_blank(&v) {
         return Ok(None);
     }
-    AngleExpr::deserialize(v).map(Some).map_err(D::Error::custom)
+    solidcraft_doc::value_reader::of::<AngleExpr>(v).map(Some).map_err(D::Error::custom)
 }
 
 fn blank_or_angle_schema(generator: &mut SchemaGenerator) -> Schema {

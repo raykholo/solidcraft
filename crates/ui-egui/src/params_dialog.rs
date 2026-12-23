@@ -212,7 +212,8 @@ fn rows(app: &mut SolveApp) -> Vec<Row> {
 
 fn read_rows(app: &mut SolveApp, include_groups: bool) -> (Vec<Row>, Vec<solidcraft_engine::doc::UserParameterGroup>) {
     let mut list = app.session.execute("parameters.list", &json!({"include_user_groups": include_groups})).unwrap_or_default();
-    let groups = list.get_mut("user_groups").and_then(|value| serde_json::from_value(value.take()).ok()).unwrap_or_default();
+    let groups =
+        list.get_mut("user_groups").and_then(|value| solidcraft_engine::doc::value_reader::from_value(value.take()).ok()).unwrap_or_default();
     // Sketch dimension parameters: the sketch that owns each.
     let mut owner: std::collections::BTreeMap<String, String> = Default::default();
     let mut measures = std::collections::BTreeMap::new();

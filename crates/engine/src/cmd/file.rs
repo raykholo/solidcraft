@@ -3146,7 +3146,7 @@ fn reply(result: OpenResult) -> Result<Value> {
 
 /// What a command takes from the reply of the command that did the work (`from`).
 pub(super) fn reply_from<T: serde::de::DeserializeOwned>(reply: Value, from: &str) -> Result<T> {
-    serde_json::from_value(reply).map_err(|e| EngineError::Other(format!("the reply of {from} cannot be read: {e}")))
+    solidcraft_doc::value_reader::from_value(reply).map_err(|e| EngineError::Other(format!("the reply of {from} cannot be read: {e}")))
 }
 
 /// What `sketch.insert_dxf` and `sketch.insert_svg` reply, as far as `doc.open` passes it on.
@@ -4815,7 +4815,7 @@ fn save_all(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "parameters must be a JSON object"));
     }
     let p = if p.is_null() { Value::Object(Default::default()) } else { p.clone() };
-    let SaveAllParams {} = serde_json::from_value(p).map_err(|e| bad(cmd, e.to_string()))?;
+    let SaveAllParams {} = solidcraft_doc::value_reader::from_value(p).map_err(|e| bad(cmd, e.to_string()))?;
     let mut saved = Vec::new();
     let mut skipped = Vec::new();
     if s.is_dirty() && !s.unchanged_import() {
@@ -4831,7 +4831,7 @@ fn save_all(s: &mut Session, p: &Value) -> Result<Value> {
         } else {
             match save(s, &json!({})) {
                 Ok(v) => {
-                    let result: SaveResult = serde_json::from_value(v).map_err(|e| bad(cmd, e.to_string()))?;
+                    let result: SaveResult = solidcraft_doc::value_reader::from_value(v).map_err(|e| bad(cmd, e.to_string()))?;
                     saved.push(result);
                 }
                 Err(e) => {
@@ -5675,7 +5675,7 @@ fn export_step(s: &mut Session, p: &Value) -> Result<Value> {
         Some(value) => value.as_bool().ok_or_else(|| bad(cmd, "`pmi` must be true or false"))?,
     };
     let mut names: solidcraft_io::StepFaceNames = match p.get("face_names").filter(|value| !value.is_null()) {
-        Some(value) => serde_json::from_value(value.clone()).map_err(|e| bad(cmd, format!("face_names: {e}")))?,
+        Some(value) => solidcraft_doc::value_reader::from_value(value.clone()).map_err(|e| bad(cmd, format!("face_names: {e}")))?,
         None => solidcraft_io::StepFaceNames::new(),
     };
     let persistent = match p.get("persistent_face_names") {

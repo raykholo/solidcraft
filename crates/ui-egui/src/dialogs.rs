@@ -6692,7 +6692,11 @@ fn solid_pattern_alignment_row(host: &mut impl tool_body::ToolBody, extra: &mut 
     use solidcraft_engine::sketch::PatternAlignment;
     let (label, alignment_key, reversed_key) =
         if index == 0 { ("Alignment", "alignment", "reversed") } else { ("Alignment 2", "alignment2", "reversed2") };
-    let alignment = extra.get(alignment_key).cloned().and_then(|v| serde_json::from_value::<PatternAlignment>(v).ok()).unwrap_or_default();
+    let alignment = extra
+        .get(alignment_key)
+        .cloned()
+        .and_then(|v| solidcraft_engine::doc::value_reader::from_value::<PatternAlignment>(v).ok())
+        .unwrap_or_default();
     let mut reversed = extra.get(reversed_key).and_then(Value::as_bool).unwrap_or(false);
     // Retain programmatic Left placement until the user changes its alignment.
     let mut centered = alignment == PatternAlignment::Center;
@@ -9023,7 +9027,11 @@ fn saved_rows_key(key: &str) -> String {
 /// picked sends its own reference, so a fixed point or a component origin stays what it was.
 fn saved_rows(d: &Dialog, key: &str) -> Vec<(Sel, Value)> {
     let list = |k: &str| d.extra.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
-    list(&saved_rows_key(key)).into_iter().zip(list(key)).filter_map(|(shown, saved)| Some((serde_json::from_value(shown).ok()?, saved))).collect()
+    list(&saved_rows_key(key))
+        .into_iter()
+        .zip(list(key))
+        .filter_map(|(shown, saved)| Some((solidcraft_engine::doc::value_reader::from_value(shown).ok()?, saved)))
+        .collect()
 }
 
 /// Whether input `index` still asks for a pick. A Construct input with no pick is filled by the
@@ -10324,7 +10332,11 @@ fn section_base(s: &Session, d: &Dialog) -> Result<solidcraft_kernel::api::Plane
     match sels(d, 0).first() {
         None => {
             let p = d.extra.get("plane").ok_or("select a plane first")?;
-            let v = |k: &str| p.get(k).and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()).map(|[x, y, z]| Vec3::new(x, y, z));
+            let v = |k: &str| {
+                p.get(k)
+                    .and_then(|v| solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(v.clone()).ok())
+                    .map(|[x, y, z]| Vec3::new(x, y, z))
+            };
             on(v("origin").unwrap_or(Vec3::ZERO), v("normal").ok_or("select a plane first")?)
         }
         // The construction plane picked, by its feature id: another can share its name (#28984).
@@ -10362,7 +10374,7 @@ pub(crate) fn section_triad(app: &SolveApp, d: &Dialog) -> Option<crate::gizmo::
     let base = section_base(&app.session, d).ok()?;
     // While a ring is dragged the rings keep the turn they had when the drag began: a ring drawn
     // on a frame that turns with its own angle follows the pointer only half way.
-    let a = match d.extra.get("turn0").and_then(|v| serde_json::from_value::<[f64; 2]>(v.clone()).ok()) {
+    let a = match d.extra.get("turn0").and_then(|v| solidcraft_engine::doc::value_reader::from_value::<[f64; 2]>(v.clone()).ok()) {
         Some([a0, _]) => a0,
         None => section_angles(&app.session, d).ok()?[0],
     };
@@ -10396,7 +10408,7 @@ pub(crate) fn section_shown(app: &SolveApp, d: &Dialog) -> Option<(Vec3, Vec3)> 
 
 /// The point the section's plane turns about, once set.
 fn section_pivot(d: &Dialog) -> Option<Vec3> {
-    let [x, y, z] = d.extra.get("pivot").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok())?;
+    let [x, y, z] = d.extra.get("pivot").and_then(|v| solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(v.clone()).ok())?;
     Some(Vec3::new(x, y, z))
 }
 
@@ -10419,7 +10431,8 @@ pub(crate) fn section_pivot_drag(app: &SolveApp, d: &mut Dialog, g: crate::gizmo
     if g.started || !d.extra.contains_key("pivot_grab") {
         d.extra.insert("pivot_grab".into(), json!([c.x - hit.x, c.y - hit.y, c.z - hit.z]));
     }
-    let [gx, gy, gz] = d.extra.get("pivot_grab").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()).unwrap_or_default();
+    let [gx, gy, gz] =
+        d.extra.get("pivot_grab").and_then(|v| solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(v.clone()).ok()).unwrap_or_default();
     d.extra.insert("pivot".into(), json!([hit.x + gx, hit.y + gy, hit.z + gz]));
     if g.done {
         d.extra.remove("pivot_grab");
@@ -10438,7 +10451,7 @@ pub(crate) fn section_ring_drag(app: &SolveApp, d: &mut Dialog, g: crate::gizmo:
             d.extra.insert("pivot".into(), json!([c.x, c.y, c.z]));
         }
     }
-    let a0: [f64; 2] = d.extra.get("turn0").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+    let a0: [f64; 2] = d.extra.get("turn0").and_then(|v| solidcraft_engine::doc::value_reader::from_value(v.clone()).ok()).unwrap_or_default();
     if let Kind::Section { rx, ry, .. } = &mut d.kind
         && let (Some(field), Some(from)) = ([rx, ry].into_iter().nth(axis), a0.get(axis))
     {
@@ -11510,7 +11523,11 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         }
         Kind::PatternRect { count, spacing, count2, spacing2, extent, extent2, list, list2 } => {
             need(0, "objects")?;
-            let kept = d.extra.get("dir1").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()).map(|a| Vec3::new(a[0], a[1], a[2]));
+            let kept = d
+                .extra
+                .get("dir1")
+                .and_then(|v| solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(v.clone()).ok())
+                .map(|a| Vec3::new(a[0], a[1], a[2]));
             let d1 = match (sels(d, 1).first(), kept) {
                 (Some(x), _) => picked_axis(app, x).ok_or("the direction must be an axis, a sketch line or a straight edge")?.1,
                 (None, Some(k)) => k,
@@ -11524,7 +11541,11 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
                 pattern_values(&s.doc, &mut p, "1", distance1, (count, spacing, extent, list));
             }
             pattern_objects(s, sels(d, 0), edits_components(d, s), &mut p);
-            let kept2 = d.extra.get("dir2").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()).map(|a| Vec3::new(a[0], a[1], a[2]));
+            let kept2 = d
+                .extra
+                .get("dir2")
+                .and_then(|v| solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(v.clone()).ok())
+                .map(|a| Vec3::new(a[0], a[1], a[2]));
             let d2 = match sels(d, 2).first() {
                 Some(x) => Some(picked_axis(app, x).ok_or("the second direction must be an axis, a sketch line or a straight edge")?.1),
                 None => kept2,
@@ -13989,7 +14010,10 @@ pub(crate) fn angle_axis(app: &SolveApp, d: &Dialog) -> Option<(Vec3, Vec3)> {
     let stored = d.extra.get("axis")?;
     // The numbers an edited feature stored: an origin and a direction.
     if let (Some(origin), Some(dir)) = (stored.get("origin"), stored.get("dir"))
-        && let (Ok(o), Ok(v)) = (serde_json::from_value::<[f64; 3]>(origin.clone()), serde_json::from_value::<[f64; 3]>(dir.clone()))
+        && let (Ok(o), Ok(v)) = (
+            solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(origin.clone()),
+            solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(dir.clone()),
+        )
     {
         return Some((Vec3::new(o[0], o[1], o[2]), Vec3::new(v[0], v[1], v[2])));
     }
@@ -13998,7 +14022,7 @@ pub(crate) fn angle_axis(app: &SolveApp, d: &Dialog) -> Option<(Vec3, Vec3)> {
         Value::String(name) => Some(Sel::Axis { name: name.clone(), feature: None }),
         other => {
             use solidcraft_engine::doc::construct::GeoRef;
-            let reference = serde_json::from_value::<GeoRef>(other.clone()).ok()?;
+            let reference = solidcraft_engine::doc::value_reader::from_value::<GeoRef>(other.clone()).ok()?;
             match &reference {
                 GeoRef::Axis { feature } => construction_pick(&app.session, feature.0, gone_axis),
                 GeoRef::World { axis } => Some(Sel::Axis { name: axis.clone(), feature: None }),

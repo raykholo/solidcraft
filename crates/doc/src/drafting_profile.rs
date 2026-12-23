@@ -72,7 +72,7 @@ impl DraftingProfile {
                 }
             }
         }
-        let profile: Self = serde_json::from_value(value).map_err(|e| invalid(&format!("invalid drafting profile: {e}")))?;
+        let profile: Self = crate::value_reader::from_value(value).map_err(|e| invalid(&format!("invalid drafting profile: {e}")))?;
         profile.validate()?;
         Ok(profile)
     }

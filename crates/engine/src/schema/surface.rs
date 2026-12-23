@@ -84,7 +84,7 @@ const BODIES_MESSAGE: &str = "`bodies` must list bodies";
 /// list with that message.
 fn surface_bodies<'de, D: Deserializer<'de>>(d: D) -> Result<Option<NameList>, D::Error> {
     let v = Value::deserialize(d)?;
-    let names = if v.is_null() { NameList::default() } else { NameList::deserialize(v).map_err(D::Error::custom)? };
+    let names = if v.is_null() { NameList::default() } else { solidcraft_doc::value_reader::of::<NameList>(v).map_err(D::Error::custom)? };
     if names.0.is_empty() { Err(D::Error::custom(whole(BODIES_MESSAGE))) } else { Ok(Some(names)) }
 }
 
@@ -727,7 +727,7 @@ fn loft_section_problem(section: &Value, index: usize) -> Option<String> {
             Ok(_) => {}
             Err(e) => return Some(whole(message(e))),
         }
-        if let Some(Err(e)) = section.get("profiles").map(|v| ProfilesParam::deserialize(v.clone())) {
+        if let Some(Err(e)) = section.get("profiles").map(|v| solidcraft_doc::value_reader::of::<ProfilesParam>(v.clone())) {
             return Some(e.to_string());
         }
         if body.is_some() {
@@ -1071,7 +1071,7 @@ fn solid_loft_section(section: &Value, index: usize) -> Result<(), String> {
                 return Err(whole("`tip` goes with a section's `point`"));
             }
             if let Some(profiles) = section.get("profiles") {
-                ProfilesParam::deserialize(profiles.clone()).map_err(|e| e.to_string())?;
+                solidcraft_doc::value_reader::of::<ProfilesParam>(profiles.clone()).map_err(|e| e.to_string())?;
                 if let Some(i) = profiles.as_array().and_then(|picks| picks.iter().position(|pick| !loft_profile_ids_valid(pick))) {
                     return Err(whole(format!("`sections[{index}].profiles[{i}]` must list curve ids as text")));
                 }

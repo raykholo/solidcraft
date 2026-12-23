@@ -1493,7 +1493,8 @@ pub fn validate_face_anchor_json(value: &Value) -> Result<()> {
         if placement.as_array().is_none_or(|rows| rows.len() != 4 || rows.iter().any(|row| row.as_array().is_none_or(|row| row.len() != 4))) {
             return Err(DocError::Invalid("face anchor placement requires a 4x4 matrix".into()));
         }
-        let matrix: crate::Mat = serde_json::from_value(placement.clone()).map_err(|_| DocError::Invalid("invalid face anchor placement".into()))?;
+        let matrix: crate::Mat =
+            crate::value_reader::from_value(placement.clone()).map_err(|_| DocError::Invalid("invalid face anchor placement".into()))?;
         if !crate::valid_transfer_matrix(&matrix) {
             return Err(DocError::Invalid("face anchor placement must be a finite rigid transform".into()));
         }

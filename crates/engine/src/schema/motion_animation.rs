@@ -359,7 +359,7 @@ fn validate_camera_map(fields: &Map<String, Value>) -> Result<(), String> {
             o.insert(k.clone(), x.clone());
         }
     }
-    let cam: Camera = serde_json::from_value(v).map_err(|e| format!("bad camera: {e}"))?;
+    let cam: Camera = solidcraft_doc::value_reader::from_value(v).map_err(|e| format!("bad camera: {e}"))?;
     if !cam.is_valid() || cam.distance > 1e15 || cam.pitch.abs() > std::f64::consts::FRAC_PI_2 || !(0.0..3.0).contains(&cam.fov) {
         return Err(BAD_CAMERA.into());
     }
@@ -385,7 +385,7 @@ pub(crate) fn parse_camera_keys(given: &Value) -> Result<Vec<CameraKeySpec>, Str
         prev_at = Some(at);
         let easing = match obj.get("easing") {
             None => CameraEasing::Linear,
-            Some(v) => serde_json::from_value::<CameraEasing>(v.clone())
+            Some(v) => solidcraft_doc::value_reader::from_value::<CameraEasing>(v.clone())
                 .map_err(|_| format!("`camera_keys[{i}].easing` must be `linear`, `ease_in`, `ease_out`, `ease_in_out`, or `step`"))?,
         };
         let mut fields = Map::new();

@@ -247,7 +247,7 @@ impl<'de> Deserialize<'de> for SketchPlane {
         let numbers = match &value {
             Value::Object(o) if !o.contains_key("face") => match o.get("origin") {
                 Some(origin @ Value::Array(a)) if a.iter().any(Value::is_string) => {
-                    PointExpr3::deserialize(origin)
+                    solidcraft_doc::value_reader::of::<PointExpr3>(origin)
                         .map_err(|_| D::Error::custom(whole("`origin` must be a point [x, y, z] of numbers or length expressions")))?;
                     let mut at_zero = value.clone();
                     at_zero["origin"] = json!([0, 0, 0]);
@@ -257,7 +257,7 @@ impl<'de> Deserialize<'de> for SketchPlane {
             },
             _ => value.clone(),
         };
-        CanvasPlane::deserialize(&numbers).map_err(|e| D::Error::custom(e.to_string()))?;
+        solidcraft_doc::value_reader::of::<CanvasPlane>(&numbers).map_err(|e| D::Error::custom(e.to_string()))?;
         Ok(SketchPlane(value))
     }
 }
@@ -447,12 +447,12 @@ impl<'de> Deserialize<'de> for CreateParams {
             return Err(refuse(FRAME_NOT_EXPLICIT));
         }
         if let Some(plane) = value.get("plane") {
-            SketchPlane::deserialize(plane).map_err(|e| D::Error::custom(e.to_string()))?;
+            solidcraft_doc::value_reader::of::<SketchPlane>(plane).map_err(|e| D::Error::custom(e.to_string()))?;
         }
         match value.get("flip") {
             None | Some(Value::Null) => {}
             Some(flip) => {
-                let flip = Flip::deserialize(flip).map_err(|e| D::Error::custom(e.to_string()))?;
+                let flip = solidcraft_doc::value_reader::of::<Flip>(flip).map_err(|e| D::Error::custom(e.to_string()))?;
                 if flip.turns() && face {
                     return Err(refuse(FLIP_ON_FACE));
                 }

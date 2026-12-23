@@ -2757,7 +2757,9 @@ pub(super) fn extent_param(s: &Session, p: &Value, cmd: &str) -> Result<Extent> 
     }
     let corner = match p.get("corner") {
         None => None,
-        Some(value) => Some(serde_json::from_value(value.clone()).map_err(|_| bad(cmd, "`corner` must be preserve_curvature, tangent or round"))?),
+        Some(value) => Some(
+            solidcraft_doc::value_reader::from_value(value.clone()).map_err(|_| bad(cmd, "`corner` must be preserve_curvature, tangent or round"))?,
+        ),
     };
     let direction = match str_(p, "direction").map(str::to_ascii_lowercase).as_deref() {
         None | Some("positive") | Some("one_side") => Direction::Positive,
@@ -2808,7 +2810,9 @@ pub(super) fn extent_param(s: &Session, p: &Value, cmd: &str) -> Result<Extent> 
     // plane, for solid and surface extrudes alike.
     let convention = match p.get("convention") {
         None => solidcraft_doc::ExtrudeConvention::TotalDistance,
-        Some(value) => serde_json::from_value(value.clone()).map_err(|_| bad(cmd, "`convention` must be total_distance or legacy_per_side"))?,
+        Some(value) => {
+            solidcraft_doc::value_reader::from_value(value.clone()).map_err(|_| bad(cmd, "`convention` must be total_distance or legacy_per_side"))?
+        }
     };
     let extend = match p.get("extend_to_face") {
         None | Some(Value::Null) => false,
@@ -2983,7 +2987,8 @@ fn revolve_body(s: &mut Session, p: &Value) -> Result<Value> {
         matches!(str_(p, "direction").map(str::to_ascii_lowercase).as_deref(), Some("symmetric")) || bool_(p, "symmetric").unwrap_or(false);
     let convention = match p.get("convention") {
         None => solidcraft_doc::RevolveConvention::SketchNormal,
-        Some(value) => serde_json::from_value(value.clone()).map_err(|_| bad(cmd, "`convention` must be sketch_normal or legacy_axis_start"))?,
+        Some(value) => solidcraft_doc::value_reader::from_value(value.clone())
+            .map_err(|_| bad(cmd, "`convention` must be sketch_normal or legacy_axis_start"))?,
     };
     let join_profile_arcs = match p.get("join_profile_arcs") {
         None => true,
@@ -5059,7 +5064,7 @@ fn move_body_feature(s: &mut Session, p: &Value) -> Result<Value> {
         p.get("_copy_frames")
             .cloned()
             .or_else(crate::frames::take_copy_frames)
-            .map(|v| serde_json::from_value(v).map_err(|_| bad(cmd, "invalid copy placements")))
+            .map(|v| solidcraft_doc::value_reader::from_value(v).map_err(|_| bad(cmd, "invalid copy placements")))
             .transpose()?
             .unwrap_or_else(|| vec![solidcraft_doc::IDENTITY; bodies.len()])
     } else {
@@ -7405,7 +7410,7 @@ fn split_body_feature(s: &mut Session, p: &Value) -> Result<Value> {
         let keep_piece = trim_piece
             .map(|value| {
                 let piece: TrimPieceParams =
-                    serde_json::from_value(value.clone()).map_err(|error| bad(cmd, format!("invalid `trim_piece` ({error})")))?;
+                    solidcraft_doc::value_reader::from_value(value.clone()).map_err(|error| bad(cmd, format!("invalid `trim_piece` ({error})")))?;
                 if piece.sides.len() != planes.len() {
                     return Err(bad(cmd, "`trim_piece.sides` needs one side per trim plane"));
                 }

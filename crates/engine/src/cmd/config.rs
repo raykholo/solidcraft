@@ -169,7 +169,7 @@ fn column_of(s: &Session, p: &Value, cmd: &str) -> Result<Column> {
         if let Some(target) = value.get("target") {
             solidcraft_doc::config::validate_face_target_json(target).map_err(|error| bad(cmd, error.to_string()))?;
             let target: solidcraft_doc::config::ConfigFaceTarget =
-                serde_json::from_value(target.clone()).map_err(|error| bad(cmd, error.to_string()))?;
+                solidcraft_doc::value_reader::from_value(target.clone()).map_err(|error| bad(cmd, error.to_string()))?;
             let state = s.model.state();
             let body = state.body(&target.body).ok_or_else(|| bad(cmd, "no face definition"))?;
             s.doc.configuration_face_indices(body, &target).map_err(|error| bad(cmd, error.to_string()))?;
@@ -730,7 +730,8 @@ fn put_rule(s: &mut Session, value: &Value, cmd: &str) -> Result<()> {
     resolve_feature_names(s, &mut value, cmd)?;
     let value = &value;
     solidcraft_doc::config::validate_rules_json(&json!({"configs":{"rules":[value]}})).map_err(|e| bad(cmd, e.to_string()))?;
-    let mut rule: solidcraft_doc::config::ConfigRule = serde_json::from_value(value.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let mut rule: solidcraft_doc::config::ConfigRule =
+        solidcraft_doc::value_reader::from_value(value.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     if rule.length_unit.is_none() {
         rule.length_unit = s
             .doc

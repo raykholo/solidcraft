@@ -29,7 +29,7 @@ fn text<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
 /// A paper size, as `SheetSize` reads it.
 fn size<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
     let v = Value::deserialize(d)?;
-    match serde_json::from_value::<solidcraft_geom::drawing_sheet::SheetSize>(v.clone()) {
+    match solidcraft_doc::value_reader::from_value::<solidcraft_geom::drawing_sheet::SheetSize>(v.clone()) {
         Ok(_) => Ok(Some(v)),
         Err(_) => Err(serde::de::Error::custom(whole("`size` is {\"standard\": \"a3\"} or {\"custom\": {\"sides_mm\": [w, h]}}"))),
     }
@@ -47,7 +47,7 @@ fn orientation<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Err
 fn title_block<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
     let v = Value::deserialize(d)?;
     if !v.is_null() && !matches!(v.as_str(), Some("built-in" | "compact")) {
-        serde_json::from_value::<solidcraft_geom::title_block::TitleBlock>(v.clone())
+        solidcraft_doc::value_reader::from_value::<solidcraft_geom::title_block::TitleBlock>(v.clone())
             .map_err(|e| serde::de::Error::custom(whole(format!("`title_block`: {e}"))))?;
     }
     Ok(Some(v))

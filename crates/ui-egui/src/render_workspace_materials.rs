@@ -308,7 +308,7 @@ pub(super) fn read_targets(app: &mut SolveApp) -> Result<Vec<Target>, String> {
     if values.len() > solidcraft_engine::render::job::MAX_GPU_PATH_BODIES {
         return Err(tr!("render.error_scene_body_limit").into());
     }
-    let targets: Vec<Target> = serde_json::from_value(Value::Array(values.clone())).map_err(|e| e.to_string())?;
+    let targets: Vec<Target> = solidcraft_engine::doc::value_reader::from_value(Value::Array(values.clone())).map_err(|e| e.to_string())?;
     if targets.iter().any(|t| {
         t.ordinal >= solidcraft_engine::render::job::MAX_GPU_PATH_BODIES
             || t.name.is_empty()
@@ -493,7 +493,7 @@ pub(super) fn params(app: &SolveApp, params: &mut Value) -> Result<(), String> {
     // A file HDR can select this lane even when every Glass row is stable.
     // Preserve those rows in settings, not a second ordinal representation.
     if view.bindings.iter().any(|binding| binding.stable_optics() && binding.active() && (view.enabled || binding.saved_source.is_some())) {
-        let mut settings = serde_json::from_value(params["settings"].clone()).map_err(|error| error.to_string())?;
+        let mut settings = solidcraft_engine::doc::value_reader::from_value(params["settings"].clone()).map_err(|error| error.to_string())?;
         overlay_optics(app, &mut settings)?;
         params["settings"] = json!(settings);
     }
@@ -618,7 +618,7 @@ pub(super) fn params(app: &SolveApp, params: &mut Value) -> Result<(), String> {
         // numerical override type produced by stable saved-optics lowering.
         params["raytrace"]["dielectrics"] = json!(glass);
         let options: solidcraft_engine::render::job::RaytraceOptions =
-            serde_json::from_value(params["raytrace"].clone()).map_err(|error| error.to_string())?;
+            solidcraft_engine::doc::value_reader::from_value(params["raytrace"].clone()).map_err(|error| error.to_string())?;
         options.validate().map_err(|error| error.to_string())?;
     } else {
         params["raytrace"] = json!({"dielectrics":glass,"textures":textures});
@@ -1062,7 +1062,7 @@ pub(super) fn install_library_surface(
         json!({"id":id,"body_index":target.ordinal,"body_name":target.name,"plane":plane,"scale":scale,"rotation_rad":rotation_rad}),
     )?;
     let texture = &reply["texture"];
-    let frame: PlanarFrame = serde_json::from_value(texture["frame"].clone()).map_err(|e| e.to_string())?;
+    let frame: PlanarFrame = solidcraft_engine::doc::value_reader::from_value(texture["frame"].clone()).map_err(|e| e.to_string())?;
     let path = |key: &str| texture[key].as_str().map(str::to_string).ok_or_else(|| tr!("render.error_surface_reply").to_string());
     let maps = Maps {
         color: path("base_color_srgb")?,

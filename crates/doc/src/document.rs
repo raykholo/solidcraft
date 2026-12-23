@@ -5912,7 +5912,7 @@ fn read_box_turn<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<
     use serde::Deserialize;
     match Option::<serde_json::Value>::deserialize(d)? {
         None => Ok(None),
-        Some(v) => crate::Mat::deserialize(v)
+        Some(v) => crate::value_reader::of::<crate::Mat>(v)
             .map(Some)
             .map_err(|e| serde::de::Error::custom(format!("a box's `turn` must be a rotation: a 4 x 4 matrix of numbers ({e})"))),
     }

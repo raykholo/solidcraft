@@ -258,7 +258,11 @@ pub fn anchor(app: &SolveApp, d: &Dialog) -> Option<(Vec3, Option<Vec3>)> {
             let heading = pattern_heading(&d.extra, 0);
             let dir1 = match d.inputs.get(1).and_then(|i| i.items.first()) {
                 Some(x) => crate::dialogs::picked_axis(app, x).map(|a| a.1),
-                None => d.extra.get("dir1").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()).map(|a| Vec3::new(a[0], a[1], a[2])),
+                None => d
+                    .extra
+                    .get("dir1")
+                    .and_then(|v| solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(v.clone()).ok())
+                    .map(|a| Vec3::new(a[0], a[1], a[2])),
             };
             (at, dir1.map(|n| n * heading))
         }
@@ -284,7 +288,11 @@ fn pattern_dir2(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
         Kind::PatternRect { .. } if d.pattern_reference_input(1).is_some() => None,
         Kind::PatternRect { .. } => match d.inputs.get(2).and_then(|i| i.items.first()) {
             Some(x) => crate::dialogs::picked_axis(app, x).map(|a| a.1),
-            None => d.extra.get("dir2").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()).map(|a| Vec3::new(a[0], a[1], a[2])),
+            None => d
+                .extra
+                .get("dir2")
+                .and_then(|v| solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(v.clone()).ok())
+                .map(|a| Vec3::new(a[0], a[1], a[2])),
         }
         .map(|n| n * pattern_heading(&d.extra, 1)),
         Kind::SketchModify(_) => crate::sketch_modify_ui::arrow2(app, d),
@@ -556,7 +564,8 @@ fn stored_plane(d: &Dialog) -> Option<(Vec3, Option<Vec3>)> {
         _ => return None,
     };
     let plane = d.extra.get(key)?;
-    let point = |key: &str| serde_json::from_value::<[f64; 3]>(plane.get(key)?.clone()).ok().map(|[x, y, z]| Vec3::new(x, y, z));
+    let point =
+        |key: &str| solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(plane.get(key)?.clone()).ok().map(|[x, y, z]| Vec3::new(x, y, z));
     let normal = point("normal").or_else(|| Some(point("x_dir")?.cross(point("y_dir")?)))?.normalized()?;
     // A section's distance runs against the plane's normal, into the part from a face.
     let toward = if matches!(d.kind, Kind::Section { .. }) { -normal } else { normal };
@@ -1143,8 +1152,8 @@ fn sketch_move_drag(
         d.extra.insert("drag0".into(), serde_json::json!([len(x), len(y), len(z), deg]));
         d.extra.insert("drag0_fields".into(), serde_json::json!([x, y, z]));
     }
-    let v0: [f64; 4] = d.extra.get("drag0").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-    let f0: Option<[String; 3]> = d.extra.get("drag0_fields").and_then(|v| serde_json::from_value(v.clone()).ok());
+    let v0: [f64; 4] = d.extra.get("drag0").and_then(|v| solidcraft_engine::doc::value_reader::from_value(v.clone()).ok()).unwrap_or_default();
+    let f0: Option<[String; 3]> = d.extra.get("drag0_fields").and_then(|v| solidcraft_engine::doc::value_reader::from_value(v.clone()).ok());
     let fmt_drag = |mm: f64| {
         if crate::tool_modifiers::manipulator_free() {
             format_len(&app.session.doc, mm)
@@ -1336,7 +1345,7 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
         d.extra
             .get("convention")
             .cloned()
-            .and_then(|v| serde_json::from_value::<solidcraft_engine::doc::ExtrudeConvention>(v).ok())
+            .and_then(|v| solidcraft_engine::doc::value_reader::from_value::<solidcraft_engine::doc::ExtrudeConvention>(v).ok())
             .unwrap_or(solidcraft_engine::doc::ExtrudeConvention::TotalDistance)
             .symmetric_half_distance(1.0)
     } else {
@@ -2946,7 +2955,7 @@ fn behind_ink(ink: Color32) -> Color32 {
 /// extra parameters.
 fn pattern_layout(extra: &serde_json::Map<String, serde_json::Value>, index: usize) -> (solidcraft_engine::sketch::PatternAlignment, bool) {
     let (alignment, reversed) = if index == 0 { ("alignment", "reversed") } else { ("alignment2", "reversed2") };
-    let alignment = extra.get(alignment).cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+    let alignment = extra.get(alignment).cloned().and_then(|v| solidcraft_engine::doc::value_reader::from_value(v).ok()).unwrap_or_default();
     (alignment, extra.get(reversed).and_then(serde_json::Value::as_bool).unwrap_or(false))
 }
 
@@ -4799,7 +4808,7 @@ fn path_plane_samples(app: &SolveApp, ctx: &egui::Context, d: &Dialog) -> Option
     let saved = d
         .extra
         .get("path")
-        .and_then(|saved| serde_json::from_value::<GeoRef>(saved.clone()).ok())
+        .and_then(|saved| solidcraft_engine::doc::value_reader::from_value::<GeoRef>(saved.clone()).ok())
         .filter(|saved| matches!(saved, GeoRef::Edge { .. }));
     let path = match d.inputs.first()?.items.first()? {
         Sel::Edge { point, .. } => saved.clone().unwrap_or(GeoRef::Edge { at: *point, name: None }),
@@ -4945,7 +4954,7 @@ fn draw_path_plane(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, p
 fn revolve_convention(d: &Dialog) -> solidcraft_engine::doc::RevolveConvention {
     d.extra
         .get("convention")
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .and_then(|value| solidcraft_engine::doc::value_reader::from_value(value.clone()).ok())
         .unwrap_or(solidcraft_engine::doc::RevolveConvention::SketchNormal)
 }
 

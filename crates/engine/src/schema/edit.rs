@@ -526,7 +526,7 @@ fn marker_position<'de, D: Deserializer<'de>>(d: D) -> Result<Option<MarkerPosit
     match Value::deserialize(d)? {
         // The handler reads `null` as "end", as if `position` were left out.
         Value::Null => Ok(None),
-        v => MarkerPosition::deserialize(v).map(Some).map_err(|e: serde_json::Error| D::Error::custom(e.to_string())),
+        v => solidcraft_doc::value_reader::of::<MarkerPosition>(v).map(Some).map_err(|e: serde_json::Error| D::Error::custom(e.to_string())),
     }
 }
 

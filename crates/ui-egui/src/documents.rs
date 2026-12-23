@@ -2174,7 +2174,7 @@ pub(crate) fn view_command(app: &mut SolveApp, command: &str, v: Value) -> Resul
 
 pub(crate) fn set_compass(app: &mut SolveApp, request: Value) -> Result<Value, String> {
     let options: solidcraft_engine::schema::tab_views::ViewCompassParams =
-        serde_json::from_value(request.clone()).map_err(|error| error.to_string())?;
+        solidcraft_engine::doc::value_reader::from_value(request.clone()).map_err(|error| error.to_string())?;
     if !app.docs.views.set_compass(options.view, options.on) {
         return Err("no_such_3d_view".into());
     }
@@ -2260,7 +2260,8 @@ fn view_command_local(app: &mut SolveApp, command: &str, mut v: Value) -> Result
             None
         }
         "tab.view.link" => {
-            let params = serde_json::from_value::<solidcraft_engine::schema::tab_views::TabViewLinkParams>(v).map_err(|error| error.to_string())?;
+            let params = solidcraft_engine::doc::value_reader::from_value::<solidcraft_engine::schema::tab_views::TabViewLinkParams>(v)
+                .map_err(|error| error.to_string())?;
             app.docs.views.set_camera_link(params.mode.into());
             align_linked_cameras(app);
             return serde_json::to_value(params).map_err(|error| error.to_string());
@@ -2272,8 +2273,9 @@ fn view_command_local(app: &mut SolveApp, command: &str, mut v: Value) -> Result
         }
         "tab.view.beside" => {
             let id = if let Some(placement) = v.get("placement") {
-                let placement = serde_json::from_value::<solidcraft_engine::schema::tab_views::TabViewPlacement>(placement.clone())
-                    .map_err(|error| error.to_string())?;
+                let placement =
+                    solidcraft_engine::doc::value_reader::from_value::<solidcraft_engine::schema::tab_views::TabViewPlacement>(placement.clone())
+                        .map_err(|error| error.to_string())?;
                 if !change_views(app, |views| views.place_tile(asked, placement.into())) {
                     return Err("the requested view cannot be placed in that cell".into());
                 }
@@ -3079,7 +3081,7 @@ pub(crate) fn take_new_tab(params: &mut Value) -> bool {
 /// `p` as the contract type `T`; no parameters at all (`null`) is the empty object.
 fn read_params<T: serde::de::DeserializeOwned>(command: &str, p: &Value) -> Result<T, String> {
     let p = if p.is_null() { json!({}) } else { p.clone() };
-    serde_json::from_value(p).map_err(|e| format!("{command}: {e}"))
+    solidcraft_engine::doc::value_reader::from_value(p).map_err(|e| format!("{command}: {e}"))
 }
 
 /// The `note` of a `document.activate` the Assistant sent while Follow tabs opened by the Assistant

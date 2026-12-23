@@ -723,7 +723,7 @@ fn list(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn group_input<T: serde::de::DeserializeOwned>(cmd: &str, p: &Value) -> Result<T> {
-    serde_json::from_value(p.clone()).map_err(|why| bad(cmd, why.to_string()))
+    solidcraft_doc::value_reader::from_value(p.clone()).map_err(|why| bad(cmd, why.to_string()))
 }
 
 fn create_group(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1051,7 +1051,7 @@ fn evaluate(s: &mut Session, p: &Value) -> Result<Value> {
     // A kind by the name `Kind` has for itself (`length`, `mass`…), or `number` for a unit-less one.
     let kind = match (str_(p, "kind"), unit) {
         (Some("number"), _) => Some(Kind::Unitless),
-        (Some(name), _) => Some(serde_json::from_value::<Kind>(json!(name)).map_err(|_| {
+        (Some(name), _) => Some(solidcraft_doc::value_reader::from_value::<Kind>(json!(name)).map_err(|_| {
             let names: Vec<String> = Kind::ALL.iter().filter_map(|k| json!(k).as_str().map(str::to_string)).collect();
             bad(cmd, format!("unknown kind `{name}` ({} or number)", names.join(", ")))
         })?),

@@ -146,7 +146,7 @@ fn render_camera<'de, D: Deserializer<'de>>(d: D) -> Result<Option<RenderCamera>
     let camera = Value::deserialize(d)?;
     // A saved setup reads a bad frame as none; a camera given now is refused for one.
     solidcraft_viewport::stated_frame(&camera).map_err(|e| D::Error::custom(whole(e)))?;
-    let setup: RenderSetup = serde_json::from_value(json!({"camera": camera})).map_err(|e| D::Error::custom(whole(e)))?;
+    let setup: RenderSetup = solidcraft_doc::value_reader::from_value(json!({"camera": camera})).map_err(|e| D::Error::custom(whole(e)))?;
     setup.validate().map_err(|e| D::Error::custom(whole(e)))?;
     Ok(Some(RenderCamera(setup.camera)))
 }

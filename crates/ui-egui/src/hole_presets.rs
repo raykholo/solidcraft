@@ -400,7 +400,7 @@ impl<'de> Deserialize<'de> for Library {
                 let mut library = Library::default();
                 for _ in 0..MAX_PRESETS {
                     let Some(row) = seq.next_element::<serde_json::Value>()? else { return Ok(library) };
-                    if let Ok(preset) = serde_json::from_value::<Preset>(row)
+                    if let Ok(preset) = solidcraft_engine::doc::value_reader::from_value::<Preset>(row)
                         && preset.validate().is_ok()
                         && library.find(&preset.name).is_none()
                     {
@@ -486,7 +486,7 @@ pub struct LastHole(Option<Preset>);
 impl<'de> Deserialize<'de> for LastHole {
     fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let row = serde_json::Value::deserialize(deserializer)?;
-        Ok(Self(serde_json::from_value::<Preset>(row).ok().filter(|preset| preset.validate().is_ok())))
+        Ok(Self(solidcraft_engine::doc::value_reader::from_value::<Preset>(row).ok().filter(|preset| preset.validate().is_ok())))
     }
 }
 

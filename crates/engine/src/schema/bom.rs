@@ -344,7 +344,7 @@ fn set_form(p: &Map<String, Value>) -> Result<ComponentMetadataSetParams, serde_
     form.bom_quantity = p.get("bom_quantity").cloned();
     form.r#virtual = p.get("virtual").cloned();
     form.properties = key_with(p, "properties", free_properties)?;
-    form.name_split = p.get("name_split").cloned().map(serde_json::from_value).transpose()?;
+    form.name_split = p.get("name_split").cloned().map(solidcraft_doc::value_reader::from_value).transpose()?;
     Ok(form)
 }
 

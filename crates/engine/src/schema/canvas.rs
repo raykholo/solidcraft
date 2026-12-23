@@ -399,10 +399,10 @@ pub enum TracePoints {
 
 /// A key that is left out, `null`, or parses as `T`: `null` is the same as leaving it out, as
 /// `pick` in `cmd/canvas_sketch.rs` reads a canvas.
-fn absent_or<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+fn absent_or<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
     match Value::deserialize(d)? {
         Value::Null => Ok(None),
-        given => T::deserialize(given).map(Some).map_err(D::Error::custom),
+        given => solidcraft_doc::value_reader::from_value::<T>(given).map(Some).map_err(D::Error::custom),
     }
 }
 

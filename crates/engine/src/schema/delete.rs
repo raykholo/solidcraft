@@ -86,7 +86,7 @@ impl<'de> Deserialize<'de> for SelectionItems {
         match Value::deserialize(d)? {
             Value::Array(a) if a.len() <= MAX_LIST => a
                 .into_iter()
-                .map(|v| serde_json::from_value(v.clone()).map_err(|e| D::Error::custom(whole(format!("bad item {v}: {e}")))))
+                .map(|v| solidcraft_doc::value_reader::from_value(v.clone()).map_err(|e| D::Error::custom(whole(format!("bad item {v}: {e}")))))
                 .collect::<Result<_, _>>()
                 .map(SelectionItems),
             _ => Err(D::Error::custom(whole("`items` must be a list of selection items"))),

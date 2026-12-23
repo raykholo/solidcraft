@@ -588,7 +588,7 @@ pub fn series_from_name(name: &str) -> Option<ThreadItem> {
     if name.is_empty() || name.len() > MAX_TEXT {
         return None;
     }
-    serde_json::from_value(serde_json::Value::String(name.to_ascii_lowercase()))
+    crate::value_reader::from_value(serde_json::Value::String(name.to_ascii_lowercase()))
         .ok()
         .or_else(|| kernel_threads::items().into_iter().find(|i| i.name.eq_ignore_ascii_case(name)).map(|i| i.item))
 }

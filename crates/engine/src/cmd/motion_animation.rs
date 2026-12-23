@@ -399,7 +399,7 @@ fn apply_camera_fields(base: Camera, fields: &Map<String, Value>, cmd: &str) -> 
             o.insert(k.clone(), x.clone());
         }
     }
-    let mut cam: Camera = serde_json::from_value(v).map_err(|e| bad(cmd, format!("bad camera: {e}")))?;
+    let mut cam: Camera = solidcraft_doc::value_reader::from_value(v).map_err(|e| bad(cmd, format!("bad camera: {e}")))?;
     if !cam.is_valid() || cam.distance > 1e15 || cam.pitch.abs() > std::f64::consts::FRAC_PI_2 || !(0.0..3.0).contains(&cam.fov) {
         return Err(bad(
             cmd,

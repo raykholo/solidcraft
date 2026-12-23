@@ -256,7 +256,7 @@ fn flag(o: &Map<String, Value>, key: &str, message: Option<&str>) -> Result<Opti
 fn typed<'a, T: Deserialize<'a>>(o: &'a Map<String, Value>, key: &str) -> Result<Option<T>, String> {
     match given(o, key) {
         None => Ok(None),
-        Some(v) => T::deserialize(v).map(Some).map_err(|e| format!("`{key}` {e}")),
+        Some(v) => solidcraft_doc::value_reader::from_ref::<T>(v).map(Some).map_err(|e| format!("`{key}` {e}")),
     }
 }
 

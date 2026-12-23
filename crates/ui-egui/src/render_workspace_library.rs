@@ -260,13 +260,14 @@ fn current_target(app: &SolveApp, view: &View) -> bool {
 }
 fn refresh_targets(app: &mut SolveApp, view: &mut View) -> Result<(), String> {
     let reply = app.run("render.library.targets", json!({"query":view.target_query,"limit":128}))?;
-    view.targets = serde_json::from_value(reply["items"].clone()).map_err(|e| e.to_string())?;
+    view.targets = solidcraft_engine::doc::value_reader::from_value(reply["items"].clone()).map_err(|e| e.to_string())?;
     view.target = None;
     view.target_revision = Some(app.session.revision);
     view.target_document = Some(Arc::downgrade(&app.session.doc));
-    if let (Ok(min), Ok(max)) =
-        (serde_json::from_value::<Vec3>(reply["bounds"]["min"].clone()), serde_json::from_value::<Vec3>(reply["bounds"]["max"].clone()))
-    {
+    if let (Ok(min), Ok(max)) = (
+        solidcraft_engine::doc::value_reader::from_value::<Vec3>(reply["bounds"]["min"].clone()),
+        solidcraft_engine::doc::value_reader::from_value::<Vec3>(reply["bounds"]["max"].clone()),
+    ) {
         let c = (min + max) * 0.5;
         let size = max - min;
         let extent = size.x.max(size.y).max(size.z);
@@ -1499,7 +1500,7 @@ fn source_preview(app: &mut SolveApp, ui: &mut egui::Ui, view: &mut View, id: &s
         view.preview = None;
         let result = (|| -> Result<SourcePreview, String> {
             let reply = app.run("render.library.preview", json!({"id":id}))?;
-            let bytes: Vec<u8> = serde_json::from_value(reply["bytes"].clone()).map_err(|e| e.to_string())?;
+            let bytes: Vec<u8> = solidcraft_engine::doc::value_reader::from_value(reply["bytes"].clone()).map_err(|e| e.to_string())?;
             if bytes.len() > 2 * 1024 * 1024 {
                 return Err(tr!("render.error_source_preview").into());
             }

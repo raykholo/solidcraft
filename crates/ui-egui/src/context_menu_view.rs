@@ -111,7 +111,7 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
         }
         "ui.sectionView" => {
             // A face, or an origin or construction plane by its name (#28448).
-            let face = p.get("face").and_then(|f| serde_json::from_value::<Sel>(f.clone()).ok());
+            let face = p.get("face").and_then(|f| solidcraft_engine::doc::value_reader::from_value::<Sel>(f.clone()).ok());
             let plane = p.get("plane").and_then(Value::as_str).map(|name| Sel::Plane { name: name.to_string(), feature: None });
             if let Some(on) = face.or(plane) {
                 section_view(app, on);
@@ -132,7 +132,7 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
         "ui.fit" => app.animate_view("fit"),
         // Only the row right-clicked is framed unless it is one of several selected rows.
         "ui.zoomTo" => {
-            let items: Vec<Sel> = p.get("items").cloned().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+            let items: Vec<Sel> = p.get("items").cloned().and_then(|v| solidcraft_engine::doc::value_reader::from_value(v).ok()).unwrap_or_default();
             if !items.is_empty()
                 && !items.iter().all(|i| app.session.selection.contains(i))
                 && app.run("select.set", json!({ "items": items })).is_err()
@@ -190,12 +190,12 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 crate::cat_tree::choose(app, &name);
                 #[cfg(not(feature = "cat"))]
                 let _ = name;
-            } else if let Some(style) = p.get("style").and_then(|s| serde_json::from_value(s.clone()).ok()) {
+            } else if let Some(style) = p.get("style").and_then(|s| solidcraft_engine::doc::value_reader::from_value(s.clone()).ok()) {
                 crate::view_gizmo::pick_style(app, style);
             }
         }
         "ui.navigatorPosition" => {
-            if let Some(position) = p.get("position").and_then(|v| serde_json::from_value(v.clone()).ok()) {
+            if let Some(position) = p.get("position").and_then(|v| solidcraft_engine::doc::value_reader::from_value(v.clone()).ok()) {
                 app.preferences.navigator_position = position;
             }
         }

@@ -29,7 +29,7 @@ pub static COMMANDS: &[CommandSpec] = &[
 
 fn joint_plate_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "frame.joint_plate";
-    let args: JointPlateParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let args: JointPlateParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     let allowed = CONTRACT.allowed_keys();
     if let Some(key) = p.as_object().and_then(|object| object.keys().find(|key| !allowed.contains(key.as_str()))) {
         return Err(bad(cmd, format!("unknown parameter `{key}`")));
@@ -113,7 +113,7 @@ fn joint_plate_cmd(s: &mut Session, p: &Value) -> Result<Value> {
 /// The checks of a joint plate, read from the state before it: nothing is built or changed.
 fn check(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "frame.joint_plate.check";
-    let args: JointPlateCheckParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let args: JointPlateCheckParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     let id = s.doc.resolve_feature_name(&args.feature.0).map_err(|e| bad(cmd, e.to_string()))?.id;
     let f = s
         .doc

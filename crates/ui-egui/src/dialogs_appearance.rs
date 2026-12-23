@@ -68,7 +68,7 @@ fn library_look(x: &Value) -> Option<Look> {
         .to_string(),
         color: parse_color(x.get("color")?)?,
         opacity: x.get("opacity").and_then(Value::as_f64).unwrap_or(1.0),
-        pbr: x.get("pbr").and_then(|p| serde_json::from_value(p.clone()).ok()),
+        pbr: x.get("pbr").and_then(|p| solidcraft_engine::doc::value_reader::from_value(p.clone()).ok()),
     })
 }
 
@@ -378,7 +378,7 @@ fn in_design(app: &mut SolveApp) -> Vec<(Look, usize, Vec<String>)> {
                         category: "In This Design".into(),
                         color: parse_color(x.get("color")?)?,
                         opacity: x.get("opacity").and_then(Value::as_f64).unwrap_or(1.0),
-                        pbr: x.get("pbr").and_then(|p| serde_json::from_value(p.clone()).ok()),
+                        pbr: x.get("pbr").and_then(|p| solidcraft_engine::doc::value_reader::from_value(p.clone()).ok()),
                     },
                     count(x),
                     x.get("sources").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),

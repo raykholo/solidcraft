@@ -729,7 +729,7 @@ fn edit_in_place(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "that component is not linked to a design"));
     }
     let path = match p.get("path") {
-        Some(_) => serde_json::from_value::<Vec<u64>>(p["path"].clone()).map_err(|_| bad(cmd, "`path` must be occurrence ids"))?,
+        Some(_) => solidcraft_doc::value_reader::from_value::<Vec<u64>>(p["path"].clone()).map_err(|_| bad(cmd, "`path` must be occurrence ids"))?,
         None => s.doc.first_path(id),
     };
     if s.occurrence_placement(&path).map_err(|e| bad(cmd, e.to_string()))?.component != id {
@@ -1837,7 +1837,7 @@ fn keep_joints(s: &mut Session, p: &Value, id: u64, next: &Mat, cmd: &str) -> Re
 /// A move's `base_transform`: a 4×4 matrix that is finite, affine and invertible, or what is
 /// wrong with it. The parameters contract reads it the same way.
 pub(crate) fn base_transform(value: &Value) -> std::result::Result<Mat, &'static str> {
-    let base: Mat = serde_json::from_value(value.clone()).map_err(|_| "base_transform must be a 4x4 affine matrix")?;
+    let base: Mat = solidcraft_doc::value_reader::from_value(value.clone()).map_err(|_| "base_transform must be a 4x4 affine matrix")?;
     if !valid_position(&base)
         || base[0][3].abs() > 1e-12
         || base[1][3].abs() > 1e-12
@@ -1960,7 +1960,7 @@ fn capture(s: &mut Session, p: &Value) -> Result<Value> {
     let explicit = p.get("moves").is_some_and(|v| !v.is_null()) || p.get("joints").is_some_and(|v| !v.is_null());
     let has_name = p.get("name").is_some_and(|v| !v.is_null());
     let params = if explicit || has_name {
-        serde_json::from_value::<CapturePositionParams>(p.clone()).map_err(|e| bad(cmd, e.to_string()))?
+        solidcraft_doc::value_reader::from_value::<CapturePositionParams>(p.clone()).map_err(|e| bad(cmd, e.to_string()))?
     } else {
         CapturePositionParams::default()
     };

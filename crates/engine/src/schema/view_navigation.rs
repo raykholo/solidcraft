@@ -498,7 +498,7 @@ pub(super) fn read_with<'de, D: Deserializer<'de>, T>(d: D, message: &str, read:
 
 /// A value `T` deserializes from, or the handler's message.
 pub(super) fn read_as<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D, message: &str) -> Result<Option<T>, D::Error> {
-    read_with(d, message, |v| serde_json::from_value(v.clone()).ok())
+    read_with(d, message, |v| solidcraft_doc::value_reader::from_value(v.clone()).ok())
 }
 
 /// A deserializer for a key, with the handler's message for a value it refuses.

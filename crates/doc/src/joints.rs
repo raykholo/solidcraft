@@ -280,7 +280,7 @@ impl<'de> Deserialize<'de> for XRef {
         use serde::de::Error;
         let value = crate::json_budget::deserialize_bounded_value(d, crate::json_budget::MAX_SMALL_VALUE_BYTES)?;
         if value.get("reference").is_some() {
-            let typed: SecondaryAlignmentX = serde_json::from_value(value).map_err(D::Error::custom)?;
+            let typed: SecondaryAlignmentX = crate::value_reader::from_value(value).map_err(D::Error::custom)?;
             return Ok(Self::Reference { reference: typed.reference, reverse: typed.reverse });
         }
         if value.get("planar_face").is_some() {
@@ -291,7 +291,7 @@ impl<'de> Deserialize<'de> for XRef {
                 #[serde(default)]
                 reverse: bool,
             }
-            let p: Planar = serde_json::from_value(value).map_err(D::Error::custom)?;
+            let p: Planar = crate::value_reader::from_value(value).map_err(D::Error::custom)?;
             return Ok(Self::Planar { planar_face: p.planar_face, reverse: p.reverse });
         }
         #[derive(Deserialize)]
@@ -304,7 +304,7 @@ impl<'de> Deserialize<'de> for XRef {
                 pick: Option<Vec3>,
             },
         }
-        match serde_json::from_value::<Legacy>(value).map_err(D::Error::custom)? {
+        match crate::value_reader::from_value::<Legacy>(value).map_err(D::Error::custom)? {
             Legacy::Dir(v) => Ok(Self::Dir(v)),
             Legacy::Face { face, pick } => Ok(Self::Face { face, pick }),
         }

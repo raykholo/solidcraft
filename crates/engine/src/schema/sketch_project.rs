@@ -219,7 +219,7 @@ impl<'de> Deserialize<'de> for ProjectParams {
             Some(_) => return Err(D::Error::custom(whole("`strict_occurrence_references` must be a boolean"))),
         };
         let sketch = match o.get("sketch").filter(|v| !v.is_null()) {
-            Some(v) => Some(SketchTarget::deserialize(v).map_err(|e| D::Error::custom(whole(format!("`sketch` {e}"))))?),
+            Some(v) => Some(solidcraft_doc::value_reader::of::<SketchTarget>(v).map_err(|e| D::Error::custom(whole(format!("`sketch` {e}"))))?),
             None => None,
         };
         Ok(ProjectParams { sketch, strict_occurrence_references, refs, reference, projection_link, construction })

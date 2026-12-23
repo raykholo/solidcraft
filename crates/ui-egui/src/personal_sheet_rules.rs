@@ -298,7 +298,7 @@ impl<'de> Deserialize<'de> for Library {
                 let mut library = Library::default();
                 for _ in 0..MAX_RULES {
                     let Some(row) = seq.next_element::<serde_json::Value>()? else { return Ok(library) };
-                    if let Ok(rule) = serde_json::from_value::<Rule>(row)
+                    if let Ok(rule) = solidcraft_engine::doc::value_reader::from_value::<Rule>(row)
                         && rule.validate().is_ok()
                         && library.find(&rule.name).is_none()
                     {

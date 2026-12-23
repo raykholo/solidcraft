@@ -29,7 +29,7 @@ use crate::render_jobs::RenderQueueState;
 /// The value as a `T`, with serde's message passed on whole: the handler parses the same type
 /// from the same JSON and gives that message after its prefix, so strict gives it too.
 fn as_handler<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<T, D::Error> {
-    serde_json::from_value(Value::deserialize(d)?).map_err(|e| D::Error::custom(whole(e)))
+    solidcraft_doc::value_reader::from_value(Value::deserialize(d)?).map_err(|e| D::Error::custom(whole(e)))
 }
 
 /// A render job's identity, as `render.start` returns it and the render crate's `JobId` reads

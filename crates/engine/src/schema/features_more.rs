@@ -39,7 +39,7 @@ const MAX_FACES: usize = 1000;
 /// `string_list` reads `null` as no names, so `null` gets that message too.
 pub(super) fn names_in<'de, D: Deserializer<'de>>(d: D, range: std::ops::RangeInclusive<usize>, message: &str) -> Result<Option<NameList>, D::Error> {
     let v = Value::deserialize(d)?;
-    let names = if v.is_null() { NameList::default() } else { NameList::deserialize(v).map_err(D::Error::custom)? };
+    let names = if v.is_null() { NameList::default() } else { solidcraft_doc::value_reader::of::<NameList>(v).map_err(D::Error::custom)? };
     if range.contains(&names.0.len()) { Ok(Some(names)) } else { Err(D::Error::custom(whole(message))) }
 }
 

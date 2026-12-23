@@ -537,7 +537,7 @@ pub(crate) fn saved_job_refusal(params: &Value) -> Option<String> {
         return Some("choose either setup or settings".into());
     }
     let inline = inline.filter(|value| value.get("job").is_some_and(|job| !job.is_null()))?;
-    let setup = match serde_json::from_value::<RenderSetup>(inline.clone()) {
+    let setup = match solidcraft_doc::value_reader::from_value::<RenderSetup>(inline.clone()) {
         Ok(setup) => setup,
         Err(e) => return Some(e.to_string()),
     };
@@ -589,7 +589,7 @@ fn normalize_saved_job(s: &Session, params: &Value, command: &str) -> Result<Opt
         if value.get("job").is_none_or(Value::is_null) {
             return Ok(None);
         }
-        let mut parsed = serde_json::from_value::<RenderSetup>(value.clone()).map_err(|e| bad(command, e.to_string()))?;
+        let mut parsed = solidcraft_doc::value_reader::from_value::<RenderSetup>(value.clone()).map_err(|e| bad(command, e.to_string()))?;
         if value.as_object().is_some_and(|o| !o.contains_key("camera"))
             && let Some(camera) = s.effective_render_camera()
         {
@@ -690,7 +690,7 @@ pub(crate) fn prepare_with_metadata(
     if let Some(message) = form_refusal(params, false) {
         return Err(bad(command, message));
     }
-    let mut input: Start = serde_json::from_value(params.clone()).map_err(|e| bad(command, e.to_string()))?;
+    let mut input: Start = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(command, e.to_string()))?;
     let explicit_settings_camera = has_explicit_settings_camera(params);
     let coats = input.settings.as_mut().map_or_else(Default::default, |settings| std::mem::take(&mut settings.coats));
     // A checked file HDR uses the runtime request lane, but its optical targets
@@ -1174,7 +1174,7 @@ fn prepare_progressive(
     if let Some(message) = form_refusal(params, true) {
         return Err(bad(command, message));
     }
-    let mut input: ProgressiveStart = serde_json::from_value(params.clone()).map_err(|e| bad(command, e.to_string()))?;
+    let mut input: ProgressiveStart = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(command, e.to_string()))?;
     let explicit_settings_camera = has_explicit_settings_camera(params);
     let explicit_v2 = matches!(input.experimental_executor, Some(ExperimentalExecutor::WavefrontV2));
     let require_gpu_path = require_gpu_path && !explicit_v2;
@@ -1629,7 +1629,7 @@ struct Regrade {
 }
 pub(super) fn regrade(s: &mut Session, params: &Value) -> Result<Value> {
     let cmd = "render.result.regrade";
-    let input: Regrade = serde_json::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let input: Regrade = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     input.presentation.validate().map_err(job_error)?;
     let job = result_source(s, input.job, cmd)?;
     let status = s.render_jobs.regrade(job, input.presentation).map_err(job_error)?;
@@ -1650,7 +1650,7 @@ fn job_state(cmd: &str, status: &solidcraft_render::job::JobStatus) -> Result<Jo
 /// JSON (`schema::render_jobs`). The JSON doesn't change; a value `T` can't read back is refused
 /// rather than sent out unlike its schema.
 fn retyped<T: serde::de::DeserializeOwned>(cmd: &str, value: &impl serde::Serialize) -> Result<T> {
-    serde_json::to_value(value).and_then(serde_json::from_value).map_err(|e| bad(cmd, e.to_string()))
+    serde_json::to_value(value).and_then(solidcraft_doc::value_reader::from_value).map_err(|e| bad(cmd, e.to_string()))
 }
 
 fn result_source(s: &mut Session, job: Option<JobId>, command: &str) -> Result<JobId> {
@@ -1690,7 +1690,7 @@ fn unnamed_result(s: &mut Session, command: &str) -> Result<JobId> {
 
 pub(super) fn status(s: &mut Session, params: &Value) -> Result<Value> {
     let cmd = "render.status";
-    let input: ResultJob = serde_json::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let input: ResultJob = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     s.advance_render_batch()?;
     let Some(job) = input.job else {
         return super::typed_reply(cmd, RenderProgress::Queue(QueueReply { queue: s.render_queue_state(), param_warnings: Vec::new() }));
@@ -1707,7 +1707,7 @@ struct Pin {
 }
 pub(super) fn pin(s: &mut Session, params: &Value) -> Result<Value> {
     let cmd = "render.result.pin";
-    let input: Pin = serde_json::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let input: Pin = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     let job = if params.get("job").is_some_and(Value::is_null) { None } else { Some(result_source(s, input.job, cmd)?) };
     let frame = s.render_jobs.pin(job).map_err(job_error)?.map(|info| retyped(cmd, &info)).transpose()?;
     super::typed_reply(cmd, ResultPinned { frame, param_warnings: Vec::new() })
@@ -1720,7 +1720,7 @@ struct ResultJob {
 }
 
 pub(super) fn copy(s: &mut Session, params: &Value) -> Result<Value> {
-    let input: ResultJob = serde_json::from_value(params.clone()).map_err(|e| bad("render.result.copy", e.to_string()))?;
+    let input: ResultJob = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad("render.result.copy", e.to_string()))?;
     let job = result_source(s, input.job, "render.result.copy")?;
     let frame = s
         .render_jobs
@@ -1739,7 +1739,7 @@ pub(super) fn copy(s: &mut Session, params: &Value) -> Result<Value> {
 pub(crate) fn cancel_params(params: &Value) -> Result<Option<JobId>> {
     let empty = Value::Object(Default::default());
     let params = if params.is_null() { &empty } else { params };
-    let input: ResultJob = serde_json::from_value(params.clone()).map_err(|e| bad("render.cancel", e.to_string()))?;
+    let input: ResultJob = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad("render.cancel", e.to_string()))?;
     Ok(input.job)
 }
 pub(super) fn cancel(s: &mut Session, params: &Value) -> Result<Value> {
@@ -1768,7 +1768,7 @@ struct Export {
 }
 
 pub(super) fn export(s: &mut Session, params: &Value) -> Result<Value> {
-    let input: Export = serde_json::from_value(params.clone()).map_err(|e| bad("render.export", e.to_string()))?;
+    let input: Export = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad("render.export", e.to_string()))?;
     let path = std::path::Path::new(&input.path);
     if input.path.len() > 4096
         || input.path.chars().any(char::is_control)
@@ -1845,7 +1845,11 @@ fn validate_studio_weights(weights: Option<[f64; 3]>, command: &str) -> Result<O
 /// a `Start`, with serde's message. The contract of `render.start` and `render.preflight`
 /// (`schema::render_start`) calls it, so it accepts what these readers accept.
 pub(crate) fn read_request(params: Value, progressive: bool) -> serde_json::Result<()> {
-    if progressive { serde_json::from_value::<ProgressiveStart>(params).map(drop) } else { serde_json::from_value::<Start>(params).map(drop) }
+    if progressive {
+        solidcraft_doc::value_reader::from_value::<ProgressiveStart>(params).map(drop)
+    } else {
+        solidcraft_doc::value_reader::from_value::<Start>(params).map(drop)
+    }
 }
 
 #[cfg(test)]

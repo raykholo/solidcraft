@@ -881,7 +881,7 @@ fn along_axis(s: &mut Session, p: &Value) -> Result<Value> {
     if lines.is_empty() || lines.len() > 1000 {
         return Err(bad(cmd, "`line` or `lines` must name 1 to 1000 drawn 3D lines"));
     }
-    let axis = match serde_json::from_value::<AxisName>(p.get("axis").cloned().unwrap_or(Value::Null)) {
+    let axis = match solidcraft_doc::value_reader::from_value::<AxisName>(p.get("axis").cloned().unwrap_or(Value::Null)) {
         Ok(AxisName::X) => Axis::X,
         Ok(AxisName::Y) => Axis::Y,
         Ok(AxisName::Z) => Axis::Z,

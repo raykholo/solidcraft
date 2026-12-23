@@ -484,7 +484,7 @@ pub fn parse(text: &str) -> Result<Set, String> {
     if format > u64::from(FORMAT) {
         return Err(format!("this markup set was made by a newer SolidCraft (format {format}; this one reads format {FORMAT}): open it there"));
     }
-    let set: Set = serde_json::from_value(v).map_err(|e| format!("not a markup set: {e}"))?;
+    let set: Set = solidcraft_doc::value_reader::from_value(v).map_err(|e| format!("not a markup set: {e}"))?;
     set.check()?;
     Ok(set)
 }

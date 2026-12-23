@@ -305,7 +305,7 @@ fn bodies_empty(d: &Dialog) -> bool {
 
 /// The move made under earlier types, which the current type moves the bodies on from.
 fn chain(d: &Dialog) -> Option<Mat> {
-    let m: Mat = serde_json::from_value(d.extra.get("chain")?.clone()).ok()?;
+    let m: Mat = solidcraft_engine::doc::value_reader::from_value(d.extra.get("chain")?.clone()).ok()?;
     (!is_identity(&m)).then_some(m)
 }
 
@@ -1276,7 +1276,7 @@ fn pivot(app: &SolveApp, d: &Dialog) -> Option<Vec3> {
     if saved_pivot_cleared(d) {
         return bodies_center(app, d);
     }
-    if let Some(a) = d.extra.get("pivot").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()) {
+    if let Some(a) = d.extra.get("pivot").and_then(|v| solidcraft_engine::doc::value_reader::from_value::<[f64; 3]>(v.clone()).ok()) {
         return Some(Vec3::new(a[0], a[1], a[2]));
     }
     bodies_center(app, d)
@@ -1346,7 +1346,7 @@ fn angles(app: &SolveApp, d: &Dialog) -> Result<[f64; 3], String> {
 
 /// The order the angles apply in (see [`gizmo::turn_of`]).
 fn order(d: &Dialog) -> [usize; 3] {
-    d.extra.get("order").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or(gizmo::ANGLE_ORDER)
+    d.extra.get("order").and_then(|v| solidcraft_engine::doc::value_reader::from_value(v.clone()).ok()).unwrap_or(gizmo::ANGLE_ORDER)
 }
 
 /// Put the current turn into the move made so far (`chain`) and start the angles from zero; the
@@ -1661,7 +1661,7 @@ fn rotate_pivot(app: &SolveApp, d: &Dialog) -> Result<Option<(Vec3, Value)>, Str
     // Fields left as the edit filled them send the stored origin itself.
     if saved == Some(&json!(typed))
         && let Some(origin) = d.extra.get("origin")
-        && let Ok([x, y, z]) = serde_json::from_value::<[String; 3]>(origin.clone())
+        && let Ok([x, y, z]) = solidcraft_engine::doc::value_reader::from_value::<[String; 3]>(origin.clone())
     {
         let at = |e: &str| app.session.doc.eval(e, ValueKind::Length).map_err(|e| e.to_string());
         return Ok(Some((Vec3::new(at(&x)?, at(&y)?, at(&z)?), origin.clone())));
@@ -1801,8 +1801,8 @@ fn kept_axis<'a>(inputs: &[SelInput], extra: &'a serde_json::Map<String, Value>)
 /// [`kept_axis`] as a line in the world: a point on it and its direction.
 fn kept_axis_line(app: &SolveApp, d: &Dialog) -> Option<(Vec3, Vec3)> {
     let (axis, origin) = kept_axis(&d.inputs, &d.extra)?;
-    let [ax, ay, az]: [f64; 3] = serde_json::from_value(axis.clone()).ok()?;
-    let [ox, oy, oz]: [String; 3] = serde_json::from_value(origin.clone()).ok()?;
+    let [ax, ay, az]: [f64; 3] = solidcraft_engine::doc::value_reader::from_value(axis.clone()).ok()?;
+    let [ox, oy, oz]: [String; 3] = solidcraft_engine::doc::value_reader::from_value(origin.clone()).ok()?;
     Some((Vec3::new(len(app, &ox).ok()?, len(app, &oy).ok()?, len(app, &oz).ok()?), Vec3::new(ax, ay, az)))
 }
 
@@ -1986,8 +1986,8 @@ pub fn drag(app: &SolveApp, d: &mut Dialog, g: Drag, grid_ctx: solidcraft_engine
     }
     // Once the ring has turned, a drag back to where it started is a real zero.
     let turning = d.extra.contains_key("ring_set");
-    let v0: [f64; 6] = d.extra.get("drag0").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-    let f0: Option<[String; 3]> = d.extra.get("drag0_fields").and_then(|v| serde_json::from_value(v.clone()).ok());
+    let v0: [f64; 6] = d.extra.get("drag0").and_then(|v| solidcraft_engine::doc::value_reader::from_value(v.clone()).ok()).unwrap_or_default();
+    let f0: Option<[String; 3]> = d.extra.get("drag0_fields").and_then(|v| solidcraft_engine::doc::value_reader::from_value(v.clone()).ok());
     let fmt_drag = |mm: f64| {
         if crate::tool_modifiers::manipulator_free() {
             crate::length_input::model(&app.session.doc, mm)

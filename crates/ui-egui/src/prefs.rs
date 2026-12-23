@@ -4211,7 +4211,7 @@ fn theme_from_preferences(value: &serde_json::Value, strict: bool) -> Result<cra
         object.remove("overlays");
         object.remove("tabs");
     }
-    let mut theme: crate::theme_files::ThemeFile = serde_json::from_value(base).map_err(|e| e.to_string())?;
+    let mut theme: crate::theme_files::ThemeFile = solidcraft_engine::doc::value_reader::from_value(base).map_err(|e| e.to_string())?;
     if let Err(error) = theme.set_tabs(value) {
         if strict {
             return Err(error);
@@ -4242,7 +4242,7 @@ fn places_that_read<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Vec<so
     }
     Ok(saved
         .into_iter()
-        .filter_map(|row| match serde_json::from_value::<solidcraft_engine::io::library::PlaceRow>(row) {
+        .filter_map(|row| match solidcraft_engine::doc::value_reader::from_value::<solidcraft_engine::io::library::PlaceRow>(row) {
             Ok(row) if row.place.path().is_some() => Some(row),
             Ok(_) => {
                 log::warn!("preferences: a library place for the built-in library is left out; it is always listed");
@@ -4283,7 +4283,7 @@ fn calibrations_that_read<'de, D: serde::Deserializer<'de>>(
     let saved = std::collections::BTreeMap::<String, serde_json::Value>::deserialize(saved)?;
     Ok(saved
         .into_iter()
-        .filter_map(|(device, calibration)| match serde_json::from_value(calibration) {
+        .filter_map(|(device, calibration)| match solidcraft_engine::doc::value_reader::from_value(calibration) {
             Ok(calibration) => Some((device, calibration)),
             Err(error) => {
                 log::warn!("preferences: the 3D mouse calibration for `{device}` can't be read ({error}); reading the device as it reports");
@@ -4318,7 +4318,8 @@ fn button_jobs_that_read<'de, D: serde::Deserializer<'de>>(
             let jobs = jobs
                 .into_iter()
                 .filter_map(|(number, job)| {
-                    let read = number.parse::<u8>().ok().and_then(|number| Some((number, serde_json::from_value(job).ok()?)));
+                    let read =
+                        number.parse::<u8>().ok().and_then(|number| Some((number, solidcraft_engine::doc::value_reader::from_value(job).ok()?)));
                     if read.is_none() {
                         log::warn!("preferences: button {number} of the 3D mouse `{device}` can't be read; leaving it empty");
                     }
@@ -4647,7 +4648,7 @@ fn effective_theme_options(
             notices.push(ThemeOptionNotice { id: id.clone(), kind: Kind::OutOfRange });
             continue;
         }
-        match serde_json::from_value::<OptionValue>(value.clone()) {
+        match solidcraft_engine::doc::value_reader::from_value::<OptionValue>(value.clone()) {
             Ok(value) => {
                 saved.insert(id.clone(), value);
             }
@@ -4892,7 +4893,8 @@ fn merge_theme_options(prefs: &mut Prefs, followed: Option<&crate::theme_files::
                 }
                 continue;
             }
-            let mut parsed: OptionValue = serde_json::from_value(value.clone()).map_err(|_| format!("`{key}`: wrong type"))?;
+            let mut parsed: OptionValue =
+                solidcraft_engine::doc::value_reader::from_value(value.clone()).map_err(|_| format!("`{key}`: wrong type"))?;
             let mut value = value.clone();
             // An accent may arrive as `#rrggbb`: it becomes a Custom hue and vividness inside the theme's limits.
             if let (OptionKind::Accent(spec), OptionValue::Choice(hex)) = (&definition.kind, &parsed) {
@@ -5290,7 +5292,7 @@ fn pop_out_window_defaults<'de, D: serde::Deserializer<'de>>(deserializer: D) ->
     if let Some(fields) = value.as_object_mut() {
         fields.entry("ribbon").or_insert(serde_json::Value::Bool(true));
     }
-    serde_json::from_value(value).map_err(serde::de::Error::custom)
+    solidcraft_engine::doc::value_reader::from_value(value).map_err(serde::de::Error::custom)
 }
 
 /// The entries of a saved list or table that still read, each tried on its own, so one from a newer
@@ -5300,7 +5302,7 @@ fn entries_that_read(key: &str, saved: &serde_json::Value, default: Option<&serd
     use serde_json::Value;
     const MAX_ENTRIES: usize = 10_000;
     let reads = |one: Value| {
-        let read = serde_json::from_value::<Prefs>(Value::Object([(key.to_owned(), one)].into_iter().collect()));
+        let read = solidcraft_engine::doc::value_reader::from_value::<Prefs>(Value::Object([(key.to_owned(), one)].into_iter().collect()));
         if let Err(error) = &read {
             log::warn!("preferences: an entry of `{key}` can't be read ({error}); leaving it out");
         }
@@ -5328,7 +5330,7 @@ fn entries_that_read(key: &str, saved: &serde_json::Value, default: Option<&serd
 /// its default on its own instead of discarding all of them; a list or table keeps the entries
 /// that read.
 pub fn lenient(saved: &serde_json::Value) -> Prefs {
-    if let Ok(p) = serde_json::from_value::<Prefs>(saved.clone()) {
+    if let Ok(p) = solidcraft_engine::doc::value_reader::from_value::<Prefs>(saved.clone()) {
         return limit_toolbar_tabs(limit_disabled_plugins(migrate(p)));
     }
     let Ok(mut cur) = serde_json::to_value(Prefs::default()) else { return Prefs::default() };
@@ -5345,10 +5347,10 @@ pub fn lenient(saved: &serde_json::Value) -> Prefs {
                 continue;
             }
             let old = o.insert(k.clone(), v.clone());
-            if serde_json::from_value::<Prefs>(serde_json::Value::Object(o.clone())).is_err() {
+            if solidcraft_engine::doc::value_reader::from_value::<Prefs>(serde_json::Value::Object(o.clone())).is_err() {
                 if let Some(kept) = entries_that_read(k, v, old.as_ref()) {
                     o.insert(k.clone(), kept);
-                    if serde_json::from_value::<Prefs>(serde_json::Value::Object(o.clone())).is_ok() {
+                    if solidcraft_engine::doc::value_reader::from_value::<Prefs>(serde_json::Value::Object(o.clone())).is_ok() {
                         continue;
                     }
                 }
@@ -5361,7 +5363,7 @@ pub fn lenient(saved: &serde_json::Value) -> Prefs {
             }
         }
     }
-    serde_json::from_value(cur).map(migrate).map(limit_disabled_plugins).map(limit_toolbar_tabs).unwrap_or_default()
+    solidcraft_engine::doc::value_reader::from_value(cur).map(migrate).map(limit_disabled_plugins).map(limit_toolbar_tabs).unwrap_or_default()
 }
 
 /// Validate a proposed preference state without applying it or performing writes.
@@ -5418,7 +5420,9 @@ fn prepare_preferences(
                 let rows: Vec<PlaceRow> = rows
                     .iter()
                     .enumerate()
-                    .map(|(i, row)| serde_json::from_value(row.clone()).map_err(|error| format!("`library_places[{i}]`: {error}")))
+                    .map(|(i, row)| {
+                        solidcraft_engine::doc::value_reader::from_value(row.clone()).map_err(|error| format!("`library_places[{i}]`: {error}"))
+                    })
                     .collect::<Result<_, _>>()?;
                 asked_places = Some(rows);
             } else if k != "theme_options" {
@@ -5508,12 +5512,12 @@ fn prepare_preferences(
     for key in colours {
         if let Some(v) = p.get(key)
             && !v.is_null()
-            && serde_json::from_value::<[u8; 3]>(v.clone()).is_err()
+            && solidcraft_engine::doc::value_reader::from_value::<[u8; 3]>(v.clone()).is_err()
         {
             return Err(format!("`{key}` must be null or three numbers 0…255"));
         }
     }
-    let mut new: Prefs = serde_json::from_value(cur).map_err(|e| e.to_string())?;
+    let mut new: Prefs = solidcraft_engine::doc::value_reader::from_value(cur).map_err(|e| e.to_string())?;
     if let Some(rows) = asked_places {
         new.library_places = rows;
     }

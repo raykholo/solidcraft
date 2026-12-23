@@ -289,7 +289,9 @@ pub(crate) fn jobs_that_read<'de, D: serde::Deserializer<'de>>(saved: D) -> Resu
     Ok(saved
         .into_iter()
         .filter_map(|(button, job)| {
-            let read = serde_json::from_value(serde_json::Value::String(button.clone())).ok().zip(serde_json::from_value(job).ok());
+            let read = solidcraft_engine::doc::value_reader::from_value(serde_json::Value::String(button.clone()))
+                .ok()
+                .zip(solidcraft_engine::doc::value_reader::from_value(job).ok());
             if read.is_none() {
                 log::warn!("preferences: the pen's `{button}` job can't be read; leaving it as the system reports it");
             }

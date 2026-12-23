@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 use solidcraft_doc::{IDENTITY, Mat};
 use solidcraft_kernel::api::record::Vec3;
@@ -60,7 +59,10 @@ fn brush_3d(s: &mut Session, p: &Value) -> Result<Value> {
     let color = p
         .get("color")
         .filter(|value| !value.is_null())
-        .map(|value| serde_json::from_value::<[u8; 3]>(value.clone()).map_err(|_| bad(cmd, "`color` must be [r, g, b] with values from 0 to 255")))
+        .map(|value| {
+            solidcraft_doc::value_reader::from_value::<[u8; 3]>(value.clone())
+                .map_err(|_| bad(cmd, "`color` must be [r, g, b] with values from 0 to 255"))
+        })
         .transpose()?;
     let diameter = p
         .get("diameter")
@@ -98,7 +100,7 @@ fn add_ink(sketch: &mut Sketch, points: &[Vec3], diameter: f64, color: Option<[u
 
 fn paste_ink(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.paste_ink";
-    let params = PasteInkParams::deserialize(p).map_err(|err| bad(cmd, err.to_string()))?;
+    let params = solidcraft_doc::value_reader::of::<PasteInkParams>(p).map_err(|err| bad(cmd, err.to_string()))?;
     let existing = if params.sketch.is_some() || sketch_store::active(s).is_some() { Some(sketch_store::target(s, p, cmd)?) } else { None };
     let (mut sketch, owner) = if let Some(id) = existing {
         (sketch_store::read(&s.doc, id)?.clone(), owner_frame(s, id, cmd)?)
@@ -138,7 +140,7 @@ fn paste_ink(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn move_ink(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.move_ink";
-    let params = MoveInkParams::deserialize(p).map_err(|err| bad(cmd, err.to_string()))?;
+    let params = solidcraft_doc::value_reader::of::<MoveInkParams>(p).map_err(|err| bad(cmd, err.to_string()))?;
     let transform = match (params.matrix, params.by) {
         (Some(matrix), None) => component::matrix::rigid(&matrix.0, 1e-9, cmd)?,
         (None, Some(delta)) => {
@@ -154,7 +156,7 @@ fn move_ink(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn scale_ink(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.scale_ink";
-    let params = ScaleInkParams::deserialize(p).map_err(|err| bad(cmd, err.to_string()))?;
+    let params = solidcraft_doc::value_reader::of::<ScaleInkParams>(p).map_err(|err| bad(cmd, err.to_string()))?;
     if !(0.01..=100.0).contains(&params.factor) {
         return Err(bad(cmd, "`factor` must be from 0.01 to 100"));
     }
@@ -183,7 +185,7 @@ fn stroke_groups(s: &Session, strokes: Vec<InkStroke>, cmd: &str) -> Result<BTre
 
 fn edit_ink_style(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.edit_ink";
-    let style = EditInkParams::deserialize(p).map_err(|err| bad(cmd, err.to_string()))?;
+    let style = solidcraft_doc::value_reader::of::<EditInkParams>(p).map_err(|err| bad(cmd, err.to_string()))?;
     if let Some(diameter) = style.diameter
         && !(1e-9..=1e9).contains(&diameter)
     {
@@ -211,7 +213,7 @@ fn edit_ink_style(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn erase_ink(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.erase_ink";
-    let params = EraseInkParams::deserialize(p).map_err(|err| bad(cmd, err.to_string()))?;
+    let params = solidcraft_doc::value_reader::of::<EraseInkParams>(p).map_err(|err| bad(cmd, err.to_string()))?;
     let mut strokes = 0;
     for (id, ids) in stroke_groups(s, params.strokes, cmd)? {
         strokes += ids.len();

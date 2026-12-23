@@ -247,15 +247,15 @@ fn compute_value(
     level: solidcraft_engine::schema::ParamCheck,
 ) -> solidcraft_engine::Result<serde_json::Value> {
     solidcraft_engine::schema::run_read_query_checked(level, params, "form.prototype.validate", || {
-        let args: solidcraft_engine::schema::forms_prototype::Validate =
-            serde_json::from_value(params.clone()).map_err(|error| solidcraft_engine::EngineError::Other(error.to_string()))?;
+        let args: solidcraft_engine::schema::forms_prototype::Validate = solidcraft_engine::doc::value_reader::from_value(params.clone())
+            .map_err(|error| solidcraft_engine::EngineError::Other(error.to_string()))?;
         Ok(json!(input.check(&args)?))
     })
 }
 #[cfg(any(not(target_arch = "wasm32"), test))]
 fn compute(input: Arc<Input>, params: &serde_json::Value, level: solidcraft_engine::schema::ParamCheck) -> Outcome {
     let value = compute_value(input, params, level).map_err(|error| error.to_string())?;
-    serde_json::from_value(value).map_err(|error| error.to_string())
+    solidcraft_engine::doc::value_reader::from_value(value).map_err(|error| error.to_string())
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn start(app: &mut SolveApp, ctx: &egui::Context) {

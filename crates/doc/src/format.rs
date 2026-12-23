@@ -887,7 +887,7 @@ pub(crate) fn check_piece(mut v: Value, version: u32, applied: Option<&[String]>
     take_drawings(&mut v, None)?;
     DESIGN.upgrade(&mut v, version, applied)?;
     validate_design_value(&v)?;
-    let d: Document = serde_json::from_value(v).map_err(|e| DocError::Invalid(format!("design file: {e}")))?;
+    let d: Document = crate::value_reader::from_value(v).map_err(|e| DocError::Invalid(format!("design file: {e}")))?;
     check_typed_numbers(&d)
 }
 
@@ -905,7 +905,7 @@ pub(crate) fn decode(
     let unit_words = solidcraft_format::take_names(&mut v, UNIT_WORD_PARAMS, "design")?.unwrap_or_default();
     let recovered = solidcraft_format::take_names(&mut v, "recovered_unit_word_params", "design")?.unwrap_or_default();
     validate_design_value(&v)?;
-    let d: Document = serde_json::from_value(v).map_err(|e| DocError::Invalid(format!("design file: {e}")))?;
+    let d: Document = crate::value_reader::from_value(v).map_err(|e| DocError::Invalid(format!("design file: {e}")))?;
     finish_decode(d, drawings, legacy_wires, &unit_words, &recovered)
 }
 

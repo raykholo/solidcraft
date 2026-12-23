@@ -2678,7 +2678,7 @@ fn first_hole_size(s: &Session, family: &str, p: &Value, cmd: &str) -> Result<St
 /// `parts.insert` itself uses, so a dialog shows the part a script would insert.
 fn hole_size(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "parts.hole_size";
-    let args: PartsHoleSizeParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let args: PartsHoleSizeParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     if args.picks.is_empty() || args.picks.len() > MAX_HOLES {
         return Err(bad(cmd, "`picks` takes 1 to 1000 bore wall or rim picks"));
     }
@@ -3280,7 +3280,7 @@ fn structured_picks(p: &Value, cmd: &str) -> Result<Vec<BorePick>> {
     let Some(val) = p.get("picks").filter(|v| !v.is_null()) else {
         return Ok(Vec::new());
     };
-    let picks: Vec<BorePick> = serde_json::from_value(val.clone()).map_err(|e| bad(cmd, format!("`picks`: {e}")))?;
+    let picks: Vec<BorePick> = solidcraft_doc::value_reader::from_value(val.clone()).map_err(|e| bad(cmd, format!("`picks`: {e}")))?;
     if picks.is_empty() || picks.len() > MAX_HOLES {
         return Err(bad(cmd, format!("`picks` takes 1 to {MAX_HOLES} face or edge picks")));
     }
@@ -3696,7 +3696,7 @@ fn curved_mouth(body: &solidcraft_doc::ModelBody, pick: &BorePick) -> Option<(Ho
 
 fn resolve_seats(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "parts.seats";
-    let args: PartsSeatsParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let args: PartsSeatsParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     if args.picks.is_empty() || args.picks.len() > MAX_HOLES {
         return Err(bad(cmd, "`picks` takes 1 to 1000 bore wall or rim picks"));
     }

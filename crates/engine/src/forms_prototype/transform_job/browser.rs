@@ -234,7 +234,7 @@ impl BrowserTransform {
         }
         let before = form.source_revision();
         let metadata = schema::run_detached_checked(check, &input.params, space.command(), || {
-            let mut params: schema::forms_prototype::SetVertices = serde_json::from_value(input.params.clone()).map_err(error)?;
+            let mut params: schema::forms_prototype::SetVertices = solidcraft_doc::value_reader::from_value(input.params.clone()).map_err(error)?;
             params.checkpoint = false;
             form.require_editable()?;
             form.apply_transform_targets(&params, space)?;
@@ -344,7 +344,7 @@ impl FormTransformJob {
             mesh.smooth_edges = smooth_edges;
             mesh.sharp_edges = sharp_edges;
             let index = MeshIndex::from_wire(index, &mesh).ok_or_else(|| error("invalid browser Form display index"))?;
-            let params: schema::forms_prototype::SetVertices = serde_json::from_value(self.params.clone()).map_err(error)?;
+            let params: schema::forms_prototype::SetVertices = solidcraft_doc::value_reader::from_value(self.params.clone()).map_err(error)?;
             if params.checkpoint {
                 form.checkpoint();
             }

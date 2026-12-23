@@ -110,7 +110,7 @@ fn body_points<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<super::types::Poin
     if points.is_empty() || points.len() > MAX_CLASSIFY_POINTS {
         return Err(D::Error::custom("must contain 1 to 256 points"));
     }
-    points.iter().map(|p| serde_json::from_value(p.clone()).map_err(D::Error::custom)).collect()
+    points.iter().map(|p| solidcraft_doc::value_reader::from_value(p.clone()).map_err(D::Error::custom)).collect()
 }
 
 /// Measure signed distances from world-space points to a closed, exact body.

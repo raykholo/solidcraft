@@ -46,10 +46,10 @@ pub enum SelectItem {
 pub fn read_item(value: Value) -> Result<SelectItem, String> {
     let kind = value.get("type").and_then(Value::as_str);
     if !matches!(kind, Some("face" | "edge")) || (value.get("index").is_some() && value.get("point").is_some()) {
-        return serde_json::from_value(value).map(SelectItem::Exact).map_err(|e| e.to_string());
+        return solidcraft_doc::value_reader::from_value(value).map(SelectItem::Exact).map_err(|e| e.to_string());
     }
     let face = kind == Some("face");
-    serde_json::from_value(value).map(|pick| SelectItem::Pick { face, pick }).map_err(|e| e.to_string())
+    solidcraft_doc::value_reader::from_value(value).map(|pick| SelectItem::Pick { face, pick }).map_err(|e| e.to_string())
 }
 
 impl<'de> Deserialize<'de> for SelectItem {

@@ -57,7 +57,8 @@ fn load(
     }
     let maximum = (*remaining).min(solidcraft_render::texture_input::MAX_TEXTURE_BYTES as u64);
     let bytes = if let Some(key) = path.strip_prefix("embedded://") {
-        let id: solidcraft_doc::render_resources::HdrId = serde_json::from_value(serde_json::json!(key)).map_err(|e| bad(command, e.to_string()))?;
+        let id: solidcraft_doc::render_resources::HdrId =
+            solidcraft_doc::value_reader::from_value(serde_json::json!(key)).map_err(|e| bad(command, e.to_string()))?;
         let resource = resources
             .ok_or_else(|| bad(command, "embedded texture resources are unavailable"))?
             .required(&id)

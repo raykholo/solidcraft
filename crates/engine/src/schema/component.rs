@@ -113,7 +113,7 @@ impl<'de> Deserialize<'de> for OccurrencePaths {
         let items = v.as_array().filter(|a| !a.is_empty() && a.len() <= 64).ok_or_else(|| D::Error::custom("must list 1..64 occurrence paths"))?;
         items
             .iter()
-            .map(|item| OccurrencePath::deserialize(item).map(|p| p.0).map_err(D::Error::custom))
+            .map(|item| solidcraft_doc::value_reader::of::<OccurrencePath>(item).map(|p| p.0).map_err(D::Error::custom))
             .collect::<Result<Vec<_>, _>>()
             .map(OccurrencePaths)
     }
@@ -143,10 +143,15 @@ impl<'de> Deserialize<'de> for OccurrenceList {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let fail = || D::Error::custom("must be an occurrence id/name or a list of 1..64 ids/names");
         match Value::deserialize(d)? {
-            v @ (Value::Number(_) | Value::String(_)) => IdOrName::deserialize(v).map(|x| OccurrenceList(vec![x.0])).map_err(|_| fail()),
-            Value::Array(a) if !a.is_empty() && a.len() <= 64 => {
-                a.into_iter().map(|v| IdOrName::deserialize(v).ok().map(|x| x.0)).collect::<Option<Vec<_>>>().map(OccurrenceList).ok_or_else(fail)
+            v @ (Value::Number(_) | Value::String(_)) => {
+                solidcraft_doc::value_reader::of::<IdOrName>(v).map(|x| OccurrenceList(vec![x.0])).map_err(|_| fail())
             }
+            Value::Array(a) if !a.is_empty() && a.len() <= 64 => a
+                .into_iter()
+                .map(|v| solidcraft_doc::value_reader::of::<IdOrName>(v).ok().map(|x| x.0))
+                .collect::<Option<Vec<_>>>()
+                .map(OccurrenceList)
+                .ok_or_else(fail),
             _ => Err(fail()),
         }
     }
@@ -240,7 +245,7 @@ impl<'de> Deserialize<'de> for AlignPlaneParam {
             Value::Number(n) if n.as_u64().is_some() => Ok(AlignPlaneParam(v)),
             Value::Object(o) => {
                 if let Some(origin) = o.get("origin") {
-                    PointExpr3::deserialize(origin).map_err(|_| D::Error::custom("plane `origin` must be [x, y, z]"))?;
+                    solidcraft_doc::value_reader::of::<PointExpr3>(origin).map_err(|_| D::Error::custom("plane `origin` must be [x, y, z]"))?;
                 }
                 let has_xy = o.get("x_dir").and_then(params::direction3).is_some() && o.get("y_dir").and_then(params::direction3).is_some();
                 let has_n = o.get("normal").and_then(params::direction3).is_some();
@@ -1398,7 +1403,7 @@ pub enum MoveTranslate {
 fn move_translate_key<'de, D: Deserializer<'de>>(d: D) -> Result<Option<MoveTranslate>, D::Error> {
     let v = Value::deserialize(d)?;
     if matches!(&v, Value::Array(a) if a.len() == 3 && a.iter().any(Value::is_string)) {
-        return PointExpr3::deserialize(&v)
+        return solidcraft_doc::value_reader::of::<PointExpr3>(&v)
             .map(|p| Some(MoveTranslate::Exprs(p)))
             .map_err(|_| D::Error::custom(whole("translate entries must be numbers or length expressions")));
     }
@@ -1410,7 +1415,7 @@ move_point!(axis_key, "axis", false, Direction3);
 fn move_origin_key<'de, D: Deserializer<'de>>(d: D) -> Result<Option<MoveTranslate>, D::Error> {
     let v = Value::deserialize(d)?;
     if matches!(&v, Value::Array(a) if a.len() == 3 && a.iter().any(Value::is_string)) {
-        return PointExpr3::deserialize(&v)
+        return solidcraft_doc::value_reader::of::<PointExpr3>(&v)
             .map(|p| Some(MoveTranslate::Exprs(p)))
             .map_err(|_| D::Error::custom(whole("origin entries must be numbers or length expressions")));
     }
@@ -2324,7 +2329,9 @@ impl<'de> Deserialize<'de> for DragParams {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(d)?;
         if value.is_object() {
-            if value.get("occurrence").is_none() && value.get("path").is_none_or(|path| OccurrencePath::deserialize(path).is_err()) {
+            if value.get("occurrence").is_none()
+                && value.get("path").is_none_or(|path| solidcraft_doc::value_reader::of::<OccurrencePath>(path).is_err())
+            {
                 return Err(D::Error::custom(whole("give `occurrence` or `path` (1..64 occurrence ids)")));
             }
             read_stages::<DragKeys, D::Error>(&value, &[&["occurrence", "path"]])?;

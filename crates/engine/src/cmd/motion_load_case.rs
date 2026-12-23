@@ -580,7 +580,7 @@ struct Bolts {
 }
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
-    let params: LoadCaseParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: LoadCaseParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let sim = &params.simulation;
     for (given, key) in [
         (sim.output_path.is_some(), "output_path"),

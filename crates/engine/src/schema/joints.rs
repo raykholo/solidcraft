@@ -84,7 +84,7 @@ impl AlignmentArg {
             return Err("unknown alignment field".into());
         }
         if let Some(o) = m.get("occurrence") {
-            serde_json::from_value::<IdOrName>(o.clone()).map_err(|e| e.to_string())?;
+            solidcraft_doc::value_reader::from_value::<IdOrName>(o.clone()).map_err(|e| e.to_string())?;
         }
         let reverse = match m.get("reverse") {
             None => false,
@@ -93,9 +93,10 @@ impl AlignmentArg {
         };
         let x = match (m.get("face"), m.get("reference")) {
             (Some(Value::String(face)), None) => solidcraft_doc::joints::XRef::Planar { planar_face: face.clone(), reverse },
-            (None, Some(r)) => {
-                solidcraft_doc::joints::XRef::Reference { reference: serde_json::from_value(r.clone()).map_err(|e| e.to_string())?, reverse }
-            }
+            (None, Some(r)) => solidcraft_doc::joints::XRef::Reference {
+                reference: solidcraft_doc::value_reader::from_value(r.clone()).map_err(|e| e.to_string())?,
+                reverse,
+            },
             _ => return Err("select one named face or typed alignment reference".into()),
         };
         if !x.is_finite() {
@@ -2807,7 +2808,8 @@ fn origin_x(m: &Map<String, Value>) -> Result<(), String> {
         None | Some(Value::Null) => Ok(()),
         Some(v) if face_name(v) => Ok(()),
         Some(Value::Object(o)) if o.contains_key("reference") || o.contains_key("planar_face") => {
-            let r: solidcraft_doc::joints::XRef = serde_json::from_value(Value::Object(o.clone())).map_err(|e| format!("`x`: {e}"))?;
+            let r: solidcraft_doc::joints::XRef =
+                solidcraft_doc::value_reader::from_value(Value::Object(o.clone())).map_err(|e| format!("`x`: {e}"))?;
             if r.is_finite() { Ok(()) } else { Err("invalid secondary reference".into()) }
         }
         Some(Value::Object(o)) => match o.get("face") {
@@ -2881,7 +2883,7 @@ impl MakeJointOriginParams {
         }
         // Then the path, by the same rule `occurrence.move` uses; `null` is left out.
         if let Some(path) = m.get("path").filter(|p| !p.is_null()) {
-            OccurrencePath::deserialize(path).map_err(|_| "`path` must list 1..64 occurrence ids")?;
+            solidcraft_doc::value_reader::of::<OccurrencePath>(path).map_err(|_| "`path` must list 1..64 occurrence ids")?;
         }
         if faces_from_fields(|k| m.get(k))?.is_some() {
             return check_between_faces_origin(m);
@@ -3137,7 +3139,7 @@ impl<'de> Deserialize<'de> for ReachParams {
         let occurrence = given(&m, "occurrence", OccurrenceKey::read)?;
         let path = m.get("path").filter(|path| !path.is_null()).cloned();
         if let Some(path) = &path {
-            OccurrencePath::deserialize(path).map_err(|_| D::Error::custom(whole("`path` must list 1..64 occurrence ids")))?;
+            solidcraft_doc::value_reader::of::<OccurrencePath>(path).map_err(|_| D::Error::custom(whole("`path` must list 1..64 occurrence ids")))?;
         }
         let point = reach_vector(&m, "point", false)?;
         let at = reach_vector(&m, "at", false)?;
@@ -3146,7 +3148,10 @@ impl<'de> Deserialize<'de> for ReachParams {
         let joints = given(&m, "joints", JointKeyList::read)?;
         let scope = match m.get("scope").filter(|v| !v.is_null()) {
             None => None,
-            Some(v) => Some(ReachScopeName::deserialize(v).map_err(|_| D::Error::custom(whole("`scope` must be chain, subassembly or joint")))?),
+            Some(v) => Some(
+                solidcraft_doc::value_reader::of::<ReachScopeName>(v)
+                    .map_err(|_| D::Error::custom(whole("`scope` must be chain, subassembly or joint")))?,
+            ),
         };
         let from = given(&m, "from", ReachStarts::read)?;
         Ok(ReachParams { occurrence, path, point, at, z, axis, joints, scope, from, quiet: flag(&m, "quiet")?, continuous: flag(&m, "continuous")? })

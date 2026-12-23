@@ -383,7 +383,7 @@ impl<'de> Deserialize<'de> for RevolveToPoint {
                 Err(why) => Err(D::Error::custom(whole(why))),
             };
         }
-        RevolveToObject::deserialize(v).map(|RevolveToObject(v)| RevolveToPoint(v)).map_err(D::Error::custom)
+        solidcraft_doc::value_reader::of::<RevolveToObject>(v).map(|RevolveToObject(v)| RevolveToPoint(v)).map_err(D::Error::custom)
     }
 }
 
@@ -512,7 +512,7 @@ impl<'de> Deserialize<'de> for CoilAxis {
                         .as_object()
                         .is_some_and(|object| ["origin", "dir", "curve", "edge", "face", "type"].iter().any(|key| object.contains_key(*key))) =>
             {
-                RevolveAxis::deserialize(value).map(|axis| Self(axis.0)).map_err(D::Error::custom)
+                solidcraft_doc::value_reader::of::<RevolveAxis>(value).map(|axis| Self(axis.0)).map_err(D::Error::custom)
             }
             Err(why) => Err(D::Error::custom(whole(why))),
         }
@@ -1203,7 +1203,11 @@ impl<'de> Deserialize<'de> for ToolFacesParam {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = Value::deserialize(d)?;
         let faces = v.as_array().filter(|a| !a.is_empty() && a.len() <= 1000).ok_or_else(|| D::Error::custom(whole(TOOL_FACES_MESSAGE)))?;
-        faces.iter().map(|f| FaceRef::deserialize(f).map_err(D::Error::custom)).collect::<Result<Vec<_>, _>>().map(ToolFacesParam)
+        faces
+            .iter()
+            .map(|f| solidcraft_doc::value_reader::of::<FaceRef>(f).map_err(D::Error::custom))
+            .collect::<Result<Vec<_>, _>>()
+            .map(ToolFacesParam)
     }
 }
 
@@ -1371,7 +1375,9 @@ pub struct ConventionParam(pub solidcraft_doc::ExtrudeConvention);
 
 impl<'de> Deserialize<'de> for ConventionParam {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        serde_json::from_value(Value::deserialize(d)?).map(ConventionParam).map_err(|_| D::Error::custom("must be total_distance or legacy_per_side"))
+        solidcraft_doc::value_reader::from_value(Value::deserialize(d)?)
+            .map(ConventionParam)
+            .map_err(|_| D::Error::custom("must be total_distance or legacy_per_side"))
     }
 }
 
@@ -1393,7 +1399,7 @@ pub struct DraftCornerParam(pub solidcraft_kernel::DraftCorner);
 
 impl<'de> Deserialize<'de> for DraftCornerParam {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        serde_json::from_value(Value::deserialize(d)?)
+        solidcraft_doc::value_reader::from_value(Value::deserialize(d)?)
             .map(DraftCornerParam)
             .map_err(|_| D::Error::custom("must be preserve_curvature, tangent or round"))
     }
@@ -1679,7 +1685,7 @@ macro_rules! pick_list {
                 if items.is_empty() || items.len() > $max {
                     return Err(D::Error::custom(whole($count(items.len()))));
                 }
-                items.iter().map(|item| <$item>::deserialize(item).map_err(D::Error::custom)).collect::<Result<_, _>>().map($name)
+                items.iter().map(|item| solidcraft_doc::value_reader::of::<$item>(item).map_err(D::Error::custom)).collect::<Result<_, _>>().map($name)
             }
         }
 
@@ -1943,7 +1949,7 @@ pub(crate) fn plane_problem_named(v: &Value, key: &str) -> Option<String> {
         Value::Object(o) => {
             // The handler evaluates each coordinate after reading it; an expression that doesn't
             // evaluate is its to report.
-            if o.get("origin").is_some_and(|origin| PointExpr3::deserialize(origin).is_err()) {
+            if o.get("origin").is_some_and(|origin| solidcraft_doc::value_reader::of::<PointExpr3>(origin).is_err()) {
                 return Some(whole("`origin` must be a point [x, y, z] of numbers or length expressions"));
             }
             crate::cmd::explicit_plane(v, Vec3::ZERO).map_or_else(|| Some(whole(format!("`{key}` needs x_dir and y_dir, or normal"))), |_| None)
@@ -2155,7 +2161,7 @@ impl<'de> Deserialize<'de> for OffsetBase {
             Some(Value::Number(n)) if n.as_u64().is_some() => {}
             Some(Value::String(name)) if !name.trim().is_empty() => {}
             Some(_) => return Err(D::Error::custom(whole("`base.sketch` must be a sketch id or name"))),
-            None => return PlaneOrFace::deserialize(v).map(|base| OffsetBase(base.0)).map_err(D::Error::custom),
+            None => return solidcraft_doc::value_reader::of::<PlaneOrFace>(v).map(|base| OffsetBase(base.0)).map_err(D::Error::custom),
         }
         match v.as_object().map(|o| o.len()) {
             Some(1) => Ok(OffsetBase(v)),
@@ -2214,7 +2220,7 @@ impl<'de> Deserialize<'de> for AxisLine {
             match &v {
                 Value::String(_) => None,
                 Value::Object(o) if o.contains_key("origin") => {
-                    if serde_json::from_value::<PointExpr3>(o.get("origin").cloned().unwrap_or(Value::Null)).is_err() {
+                    if solidcraft_doc::value_reader::from_value::<PointExpr3>(o.get("origin").cloned().unwrap_or(Value::Null)).is_err() {
                         Some(whole("`axis.origin` must be a point [x, y, z] of numbers or length expressions"))
                     } else if v.get("dir").and_then(params::direction3).and_then(solidcraft_geom::Vec3Geom::normalized).is_none() {
                         Some(whole("axis needs a non-zero `dir`"))
@@ -2266,7 +2272,7 @@ fn deserialize_axis_or_sketch_line<'de, D: Deserializer<'de>>(d: D) -> Result<Va
     use crate::cmd::{GeoForm, SketchPart};
     let v = Value::deserialize(d)?;
     if !crate::cmd::is_sketch_curve_ref(&v) {
-        return AxisLine::deserialize(v).map(|axis| axis.0).map_err(D::Error::custom);
+        return solidcraft_doc::value_reader::of::<AxisLine>(v).map(|axis| axis.0).map_err(D::Error::custom);
     }
     let problem = geo_problem(&v).or_else(|| match crate::cmd::geo_form(&v) {
         Ok(GeoForm::Sketch { part: Some(SketchPart::Curve(_)), .. } | GeoForm::Saved(solidcraft_doc::construct::GeoRef::SketchCurve { .. })) => None,
@@ -2371,7 +2377,7 @@ fn revolve_axis_object_problem(o: &Value) -> Option<String> {
         return None;
     }
     if let Some(origin) = o.get("origin")
-        && serde_json::from_value::<PointExpr3>(origin.clone()).is_err()
+        && solidcraft_doc::value_reader::from_value::<PointExpr3>(origin.clone()).is_err()
     {
         return Some(whole("`origin` must be a point [x, y, z] of numbers or length expressions"));
     }
@@ -2483,7 +2489,7 @@ pub struct RevolveConventionParam(pub solidcraft_doc::RevolveConvention);
 
 impl<'de> Deserialize<'de> for RevolveConventionParam {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        serde_json::from_value(Value::deserialize(d)?)
+        solidcraft_doc::value_reader::from_value(Value::deserialize(d)?)
             .map(RevolveConventionParam)
             .map_err(|_| D::Error::custom("must be sketch_normal or legacy_axis_start"))
     }

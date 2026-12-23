@@ -99,7 +99,7 @@ pub fn read<'de, D: Deserializer<'de>>(d: D) -> Result<Option<LibraryOrigin>, D:
     if value.is_null() {
         return Ok(None);
     }
-    Ok(Some(LibraryOrigin::deserialize(value).unwrap_or_else(|_| LibraryOrigin::damaged())))
+    Ok(Some(crate::value_reader::of::<LibraryOrigin>(value).unwrap_or_else(|_| LibraryOrigin::damaged())))
 }
 
 /// Whether a receipt stays out of the file: there is none, or it was damaged.

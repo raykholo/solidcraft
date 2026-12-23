@@ -98,7 +98,7 @@ pub(crate) fn settings_of(s: &Session, p: &Value) -> Result<WeldSettings> {
 fn parse(s: &Session, p: &Value) -> Result<(WeldSettings, Option<Symbol>, Option<u64>)> {
     const CMD: &str = "weld.create";
     // Deserialize the contract even in schema-off mode: wrong types must never turn into defaults.
-    let _: WeldCreateParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let _: WeldCreateParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     // the weld an edit replaces is not a setting: taken out before main's settings_from reads them
     let replace = p.get("replace").and_then(Value::as_u64);
     let mut p = p.clone();
@@ -348,7 +348,7 @@ fn create_parsed(s: &mut Session, mut settings: WeldSettings, symbol: Option<Sym
 /// comes back in the builder's words.
 fn size_up_to(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.size_up_to";
-    let _: WeldSizeUpToParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let _: WeldSizeUpToParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let mut weld = p.get("weld").and_then(Value::as_object).cloned().ok_or_else(|| bad(CMD, "weld must be an object"))?;
     // the weld's own sizes and symbol are not read: a size half typed never stops the measure
     weld.remove("size");
@@ -357,7 +357,7 @@ fn size_up_to(s: &mut Session, p: &Value) -> Result<Value> {
     let key = p.get("size").and_then(Value::as_str).ok_or_else(|| bad(CMD, "size must be a size name"))?;
     let mut target = p.get("target").cloned().ok_or_else(|| bad(CMD, "target is required"))?;
     exact_coordinates(CMD, &mut target)?;
-    let target: WeldPick = serde_json::from_value(target).map_err(|e| bad(CMD, e.to_string()))?;
+    let target: WeldPick = solidcraft_doc::value_reader::from_value(target).map_err(|e| bad(CMD, e.to_string()))?;
     let state = s.world_state().map_err(|e| bad(CMD, e.to_string()))?;
     let mut names: Vec<&str> = settings.picks.values().flatten().chain([&target]).filter_map(|pick| pick.body.as_deref()).collect();
     names.sort_unstable();
@@ -375,7 +375,7 @@ fn size_up_to(s: &mut Session, p: &Value) -> Result<Value> {
 /// on a copy of the design: nothing is saved, the bodies built are dropped.
 fn status(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.status";
-    let params: WeldStatusParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldStatusParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let mut doc = (*s.doc).clone();
     if let Some(id) = params.id {
         let record = doc.welds.iter().find(|w| w.id == id).cloned().ok_or_else(|| bad(CMD, "weld graphic does not exist"))?;
@@ -516,7 +516,7 @@ fn settings_from(s: &Session, cmd: &str, p: &Value) -> Result<(WeldSettings, Opt
     let symbol = raw
         .remove("symbol")
         .filter(|v| !v.is_null())
-        .map(serde_json::from_value::<solidcraft_feature_weld::symbol_drawing::Weld>)
+        .map(solidcraft_doc::value_reader::from_value::<solidcraft_feature_weld::symbol_drawing::Weld>)
         .transpose()
         .map_err(|e| bad(cmd, e.to_string()))?;
     if let Some(symbol) = &symbol {
@@ -591,7 +591,7 @@ fn settings_from(s: &Session, cmd: &str, p: &Value) -> Result<(WeldSettings, Opt
     if let Some(path) = raw.get_mut("path").and_then(Value::as_object_mut) {
         contours_by_curves(s, cmd, path)?;
     }
-    let mut settings: WeldSettings = serde_json::from_value(Value::Object(raw)).map_err(|e| bad(cmd, e.to_string()))?;
+    let mut settings: WeldSettings = solidcraft_doc::value_reader::from_value(Value::Object(raw)).map_err(|e| bad(cmd, e.to_string()))?;
     settings.validate().map_err(|e| bad(cmd, e))?;
     // the default look saves nothing
     settings.symbol_look = settings.symbol_look.filter(|look| !look.is_default());
@@ -605,7 +605,7 @@ fn settings_from(s: &Session, cmd: &str, p: &Value) -> Result<(WeldSettings, Opt
 /// named by their outer loop's curves (`path.contours`), which find them again after an edit.
 fn contours_by_curves(s: &Session, cmd: &str, path: &mut serde_json::Map<String, Value>) -> Result<()> {
     let Some(profiles) = path.remove("profiles").filter(|v| !v.is_null()) else { return Ok(()) };
-    let indices: Vec<usize> = serde_json::from_value(profiles).map_err(|e| bad(cmd, format!("path.profiles: {e}")))?;
+    let indices: Vec<usize> = solidcraft_doc::value_reader::from_value(profiles).map_err(|e| bad(cmd, format!("path.profiles: {e}")))?;
     let sketch = path.get("sketch").and_then(Value::as_u64).ok_or_else(|| bad(cmd, "path needs its sketch"))?;
     let state = s.model.state();
     let solved = state.sketch(sketch).ok_or_else(|| bad(cmd, format!("there is no sketch {sketch}")))?;
@@ -619,7 +619,7 @@ fn contours_by_curves(s: &Session, cmd: &str, path: &mut serde_json::Map<String,
 }
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.delete";
-    let params: WeldDeleteParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldDeleteParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let ids = named_welds(s, CMD, params.id.into_iter().chain(params.ids).collect())?;
     s.doc_mut().welds.retain(|w| !ids.contains(&w.id));
     // Deleted welds leave the sequence; the welds after them move up.
@@ -650,7 +650,7 @@ fn named_welds(s: &Session, cmd: &str, mut ids: Vec<u64>) -> Result<Vec<u64>> {
 /// W87: suppress welds (no bead built or drawn, no symbol) or bring them back, one undo step.
 fn suppress(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.suppress";
-    let params: WeldSuppressParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldSuppressParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let ids = named_welds(s, CMD, params.ids)?;
     // Asking for what they already are changes nothing (no undo step).
     if s.doc.welds.iter().any(|w| ids.contains(&w.id) && w.suppressed != params.suppressed) {
@@ -678,7 +678,7 @@ fn bead_base(bead: &solidcraft_doc::ModelBody) -> Result<solidcraft_doc::Feature
 /// ([`Session::converted_welds`]). The bodies are in the root component, where the beads are drawn.
 fn to_bodies(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.to_bodies";
-    let params: WeldToBodiesParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldToBodiesParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let asked = if params.ids.is_empty() { s.doc.welds.iter().map(|w| w.id).collect() } else { params.ids };
     let ids = named_welds(s, CMD, asked)?;
     let world = s.world_state()?;
@@ -737,7 +737,7 @@ fn to_bodies(s: &mut Session, p: &Value) -> Result<Value> {
 /// W87: delete welds' symbols from the model (the beads stay), or bring them back, one undo step.
 fn symbol_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.symbol.delete";
-    let params: WeldSymbolDeleteParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldSymbolDeleteParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let ids = named_welds(s, CMD, params.ids)?;
     let deleted = !params.restore.unwrap_or(false);
     if s.doc.welds.iter().any(|w| ids.contains(&w.id) && w.symbol_deleted != deleted) {
@@ -751,7 +751,7 @@ fn symbol_delete(s: &mut Session, p: &Value) -> Result<Value> {
 /// changes nothing (no undo step).
 fn sequence(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.sequence";
-    let params: WeldSequenceParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldSequenceParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let order = match (params.order, params.clear.unwrap_or(false)) {
         (Some(_), true) => return Err(bad(CMD, "give order or clear, not both")),
         (Some(order), false) => {
@@ -788,7 +788,7 @@ const EDITABLE: &[&str] = &["process", "position", "quality", "wps", "filler", "
 /// from the weld's settings is built again from the new ones; one the weld was given stays.
 fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.edit";
-    let params: WeldEditParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldEditParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     if params.ids.is_empty() || params.ids.len() > MAX_WELDS {
         return Err(bad(CMD, "ids must name 1 to 1000 welds"));
     }
@@ -827,7 +827,7 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         let name = record.name();
-        let settings: WeldSettings = serde_json::from_value(raw).map_err(|e| bad(CMD, format!("{name}: {e}")))?;
+        let settings: WeldSettings = solidcraft_doc::value_reader::from_value(raw).map_err(|e| bad(CMD, format!("{name}: {e}")))?;
         settings.validate().map_err(|e| bad(CMD, format!("{name}: {e}")))?;
         let built = record.symbol.is_some() && record.symbol == record.settings.symbol().ok();
         let symbol = if built { settings.symbol().ok() } else { record.symbol.clone() };
@@ -848,7 +848,7 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
 fn execution_class(s: &mut Session, p: &Value) -> Result<Value> {
     use solidcraft_doc::weld::ExecutionClass;
     const CMD: &str = "weld.execution_class";
-    let params: WeldExecutionClassParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldExecutionClassParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let class = match (params.class.as_deref(), params.clear.unwrap_or(false)) {
         (Some(_), true) => return Err(bad(CMD, "give class or clear, not both")),
         (Some(name), false) => Some(ExecutionClass::named(name).ok_or_else(|| bad(CMD, "class must be EXC1, EXC2, EXC3 or EXC4"))?),
@@ -863,7 +863,7 @@ fn execution_class(s: &mut Session, p: &Value) -> Result<Value> {
 }
 fn symbol_place(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.symbol.place";
-    let params: WeldSymbolPlaceParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldSymbolPlaceParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let index = s.doc.welds.iter().position(|w| w.id == params.id).ok_or_else(|| bad(CMD, "weld graphic does not exist"))?;
     let mut place = if params.reset.unwrap_or(false) { Placement::default() } else { s.doc.welds[index].symbol_place.unwrap_or_default() };
     if params.offset.is_some() {
@@ -887,7 +887,7 @@ fn symbol_place(s: &mut Session, p: &Value) -> Result<Value> {
 // cache's settings comparison in weld_beads.rs.
 fn symbol_look(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.symbol.look";
-    let params: WeldSymbolLookParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldSymbolLookParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     let look = params.look.filter(|look| !look.is_default());
     if let Some(look) = &look {
         look.validate().map_err(|e| bad(CMD, e))?;
@@ -910,7 +910,7 @@ fn symbol_look(s: &mut Session, p: &Value) -> Result<Value> {
 const MAX_VISIBILITY_IDS: usize = 10_000;
 fn symbol_visibility(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "weld.symbol.visibility";
-    let params: WeldSymbolVisibilityParams = serde_json::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
+    let params: WeldSymbolVisibilityParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(CMD, e.to_string()))?;
     if params.ids.is_empty() || params.ids.len() > MAX_VISIBILITY_IDS {
         return Err(bad(CMD, format!("`ids` must list 1..{MAX_VISIBILITY_IDS} welds")));
     }

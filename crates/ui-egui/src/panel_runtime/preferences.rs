@@ -350,14 +350,16 @@ fn bounded_record(value: &Value) -> PanelResult<()> {
 /// do not read are left out, and an invalid selection becomes a registered workspace.
 fn lenient_fields(object: &mut serde_json::Map<String, Value>, defaults: &commands::CatalogueState) {
     if object.get("legacy").is_some_and(|legacy| {
-        !legacy.is_null() && !serde_json::from_value::<LegacyPanelPlacements>(legacy.clone()).is_ok_and(|legacy| legacy.validate().is_ok())
+        !legacy.is_null()
+            && !solidcraft_engine::doc::value_reader::from_value::<LegacyPanelPlacements>(legacy.clone())
+                .is_ok_and(|legacy| legacy.validate().is_ok())
     }) {
         log::warn!("saved panel layouts: the legacy placement snapshot does not read and is left out");
         object.remove("legacy");
     }
     if let Some(unread) = object.get_mut("unread") {
         match unread.as_array_mut() {
-            Some(entries) => entries.retain(|entry| serde_json::from_value::<UnreadEntry>(entry.clone()).is_ok()),
+            Some(entries) => entries.retain(|entry| solidcraft_engine::doc::value_reader::from_value::<UnreadEntry>(entry.clone()).is_ok()),
             None => *unread = Value::Array(Vec::new()),
         }
     }
@@ -403,7 +405,8 @@ impl PreferenceRecord {
                 lenient_fields(object, defaults);
             }
         }
-        let mut record: Self = serde_json::from_value(fields).map_err(|_| error(Rule::Schema, "invalid application panel preferences"))?;
+        let mut record: Self =
+            solidcraft_engine::doc::value_reader::from_value(fields).map_err(|_| error(Rule::Schema, "invalid application panel preferences"))?;
         record.catalogue = catalogue;
         // Explicit JSON null is rejected source data, not an absent sidecar.
         record.rejected = value.get("rejected").cloned();

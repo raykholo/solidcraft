@@ -72,7 +72,7 @@ pub(in crate::cmd) fn favorite(_s: &mut Session, p: &Value) -> Result<Value> {
         look: Value,
         favorite: bool,
     }
-    let request: Request = serde_json::from_value(p.clone()).map_err(|e| bad("appearance.favorite", e.to_string()))?;
+    let request: Request = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad("appearance.favorite", e.to_string()))?;
     let look = super::appearance_look("appearance.favorite", &request.look)?.ok_or_else(|| bad("appearance.favorite", "give a look"))?;
     Ok(json!({"look":super::look_json(&look), "favorite":request.favorite}))
 }

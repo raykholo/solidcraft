@@ -48,7 +48,7 @@ pub fn step(v: &mut Value) -> Result<()> {
     }
     let occurrences: Vec<Occurrence> = match v.get("occurrences").cloned() {
         None | Some(Value::Null) => Vec::new(),
-        Some(value) => match serde_json::from_value(value) {
+        Some(value) => match crate::value_reader::from_value(value) {
             Ok(occurrences) => occurrences,
             Err(_) => return Ok(()),
         },

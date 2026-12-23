@@ -238,7 +238,7 @@ impl NewerDrawing {
         plan.take(value, &raw, self);
 
         if let Some(revisions) = value.get("revisions")
-            && RevisionRecord::deserialize(revisions).map_or(true, |record| record.per_sheet)
+            && crate::value_reader::of::<RevisionRecord>(revisions).map_or(true, |record| record.per_sheet)
             && let Some(mut revisions) = value.as_object_mut().and_then(|top| top.remove("revisions"))
         {
             // A newer revision header makes the entire record unreadable. Its rows and tags
@@ -465,7 +465,7 @@ impl Salvage {
                 if path == "sketches" {
                     super::sketch::check_raw_support(raw).map_err(damaged)?;
                 }
-                T::deserialize(raw).map_err(damaged)
+                crate::value_reader::from_ref::<T>(raw).map_err(damaged)
             });
             match readable {
                 Ok(record) => {

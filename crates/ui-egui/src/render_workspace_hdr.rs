@@ -95,7 +95,7 @@ pub(super) fn inspect(app: &mut SolveApp, target: Target, path: String) -> Resul
         return Err(tr!(app, "render.studio_hdr_required").to_string());
     }
     let reply = app.run("render.hdr.inspect", json!({"path":path}))?;
-    let metadata: Metadata = serde_json::from_value(reply).map_err(|error| error.to_string())?;
+    let metadata: Metadata = solidcraft_engine::doc::value_reader::from_value(reply).map_err(|error| error.to_string())?;
     set_input(app, target, Input::FileCaptured { path, metadata });
     Ok(())
 }

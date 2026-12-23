@@ -492,8 +492,10 @@ fn snapshot_of(session: &solidcraft_engine::Session, name: &str) -> Result<Shape
 /// the whole navigator. A refused body changes nothing.
 pub(crate) fn command(app: &mut SolveApp, v: &Value) -> Result<Value, String> {
     let field = |key: &str| v.get(key).filter(|x| !x.is_null()).cloned();
-    let style: Option<NavigatorStyle> = field("style").map(serde_json::from_value).transpose().map_err(|e| e.to_string())?;
-    let texture: Option<NavigatorTexture> = field("texture").map(serde_json::from_value).transpose().map_err(|e| e.to_string())?;
+    let style: Option<NavigatorStyle> =
+        field("style").map(solidcraft_engine::doc::value_reader::from_value).transpose().map_err(|e| e.to_string())?;
+    let texture: Option<NavigatorTexture> =
+        field("texture").map(solidcraft_engine::doc::value_reader::from_value).transpose().map_err(|e| e.to_string())?;
     match v.get("body") {
         None => {}
         Some(Value::Null) => set_body(app, None)?,
@@ -531,7 +533,7 @@ pub(crate) fn profile_settings(app: &SolveApp) -> Value {
 /// A profile's navigator settings cut down to the ones this version reads.
 pub(crate) fn checked_profile_settings(v: &Value) -> Value {
     let mut out = serde_json::Map::new();
-    if let Some(t) = v.get("texture").filter(|t| serde_json::from_value::<NavigatorTexture>((*t).clone()).is_ok()) {
+    if let Some(t) = v.get("texture").filter(|t| solidcraft_engine::doc::value_reader::from_value::<NavigatorTexture>((*t).clone()).is_ok()) {
         out.insert("texture".into(), t.clone());
     }
     for key in ["arrows", "home"] {
@@ -545,7 +547,7 @@ pub(crate) fn checked_profile_settings(v: &Value) -> Value {
 /// Apply a profile's (checked) navigator settings; a missing one keeps its current value.
 pub(crate) fn apply_profile_settings(app: &mut SolveApp, v: &Value) {
     let p = &mut app.preferences;
-    if let Some(t) = v.get("texture").and_then(|t| serde_json::from_value(t.clone()).ok()) {
+    if let Some(t) = v.get("texture").and_then(|t| solidcraft_engine::doc::value_reader::from_value(t.clone()).ok()) {
         p.navigator_texture = t;
     }
     if let Some(on) = v.get("arrows").and_then(Value::as_bool) {

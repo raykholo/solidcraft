@@ -12,12 +12,12 @@ const MAX_POINTS: usize = 1000;
 /// A method's params as `T`; no params (`null`) reads as `{}`.
 pub(crate) fn parse<T: DeserializeOwned>(p: &Value) -> Result<T, String> {
     let p = if p.is_null() { Value::Object(Default::default()) } else { p.clone() };
-    serde_json::from_value(p).map_err(|e| format!("bad params: {e}"))
+    solidcraft_engine::doc::value_reader::from_value(p).map_err(|e| format!("bad params: {e}"))
 }
 
 /// A field as `T`, `None` when it is absent.
 fn field<T: DeserializeOwned>(p: &Value, k: &str) -> Result<Option<T>, String> {
-    p.get(k).map(|v| serde_json::from_value(v.clone()).map_err(|e| format!("bad `{k}`: {e}"))).transpose()
+    p.get(k).map(|v| solidcraft_engine::doc::value_reader::from_value(v.clone()).map_err(|e| format!("bad `{k}`: {e}"))).transpose()
 }
 
 fn yes() -> bool {
@@ -532,7 +532,7 @@ pub(crate) struct Points<T> {
 
 fn first_points<'de, D: serde::Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
     let all = Vec::<Value>::deserialize(d)?;
-    all.into_iter().take(MAX_POINTS).map(|v| serde_json::from_value(v).map_err(serde::de::Error::custom)).collect()
+    all.into_iter().take(MAX_POINTS).map(|v| solidcraft_engine::doc::value_reader::from_value(v).map_err(serde::de::Error::custom)).collect()
 }
 
 /// What `ui.at` finds the screen point of: one of these, tried in this order.

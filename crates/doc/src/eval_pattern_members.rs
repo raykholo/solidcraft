@@ -234,7 +234,7 @@ mod tests {
         let sketch = doc.add_feature(FeatureKind::Sketch { plane: PlaneRef::Origin { name: "XY".into() }, sketch }, None).unwrap();
         let source = doc
             .add_feature(
-                serde_json::from_value(
+                crate::value_reader::from_value(
                     serde_json::json!({"type":"extrude","sketch":sketch,"profiles":{"type":"all"},"extent":{"distance":"2"},"operation":"new_body"}),
                 )
                 .unwrap(),

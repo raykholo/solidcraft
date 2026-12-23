@@ -1562,7 +1562,7 @@ impl<'de> Deserialize<'de> for WeldToMeasure {
         let mut weld = serde_json::Map::<String, serde_json::Value>::deserialize(d)?;
         weld.remove("size");
         weld.remove("symbol");
-        WeldCreateParams::deserialize(serde_json::Value::Object(weld)).map(Self).map_err(serde::de::Error::custom)
+        solidcraft_doc::value_reader::of::<WeldCreateParams>(serde_json::Value::Object(weld)).map(Self).map_err(serde::de::Error::custom)
     }
 }
 /// The size measured, for the size field.

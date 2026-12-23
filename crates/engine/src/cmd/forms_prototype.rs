@@ -243,7 +243,7 @@ fn keeps_net(s: &Session) -> Result<()> {
     Ok(())
 }
 fn parse<T: serde::de::DeserializeOwned>(p: &Value) -> Result<T> {
-    serde_json::from_value(p.clone()).map_err(|e| EngineError::Other(e.to_string()))
+    solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| EngineError::Other(e.to_string()))
 }
 fn form(s: &mut Session) -> Result<&mut crate::forms_prototype::Form> {
     let f = raw_form(s)?;

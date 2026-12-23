@@ -413,7 +413,7 @@ pub struct LibraryPreview {
 /// anything it refuses gets serde's own message, whole (no key put in front), as the handler
 /// words it.
 fn read_value<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<T, D::Error> {
-    serde_json::from_value(Value::deserialize(d)?).map_err(|e| D::Error::custom(whole(e)))
+    solidcraft_doc::value_reader::from_value(Value::deserialize(d)?).map_err(|e| D::Error::custom(whole(e)))
 }
 
 /// A deserializer for a key the handler reads as a `$ty`: a value `null` or of another type is

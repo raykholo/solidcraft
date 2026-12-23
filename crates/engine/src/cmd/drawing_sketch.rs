@@ -49,7 +49,7 @@ pub(crate) fn refuse_outside_drawing(s: &Session, spec: &CommandSpec) -> Result<
 }
 
 fn parsed<T: DeserializeOwned>(cmd: &str, p: &Value) -> Result<T> {
-    T::deserialize(p).map_err(|e| bad(cmd, e.to_string()))
+    solidcraft_doc::value_reader::from_ref::<T>(p).map_err(|e| bad(cmd, e.to_string()))
 }
 fn id(cmd: &str, text: &str) -> Result<u64> {
     ids::decode(text).ok_or_else(|| bad(cmd, "an exact encoded drawing object id is required"))

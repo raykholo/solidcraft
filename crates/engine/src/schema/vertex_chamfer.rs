@@ -22,7 +22,11 @@ impl<'de> Deserialize<'de> for VertexPoints {
         if items.is_empty() || items.len() > 1000 {
             return Err(D::Error::custom(super::check::whole(VERTICES_MESSAGE)));
         }
-        items.iter().map(|item| Point3::deserialize(item).map_err(D::Error::custom)).collect::<Result<_, _>>().map(VertexPoints)
+        items
+            .iter()
+            .map(|item| solidcraft_doc::value_reader::of::<Point3>(item).map_err(D::Error::custom))
+            .collect::<Result<_, _>>()
+            .map(VertexPoints)
     }
 }
 

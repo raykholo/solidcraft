@@ -153,7 +153,7 @@ pub static COMMANDS: &[CommandSpec] = &[
 fn plate(s: &mut Session, p: &Value) -> Result<Value> {
     use solidcraft_doc::frame::{PlateHoles, PlateShape};
     let cmd = "frame.plate";
-    let args: PlateParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let args: PlateParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     let required = |value: Option<crate::schema::LengthExpr>, name: &str| {
         value.map(|v| v.0).ok_or_else(|| bad(cmd, format!("`{name}` is required for this plate shape")))
     };
@@ -236,7 +236,7 @@ fn profile_spec(cmd: &str, p: &Value) -> Result<ProfileSpec> {
     if frame::size_with_dimensions(v) {
         return Err(bad(cmd, format!("`profile`: {}", frame::SIZE_ALONE)));
     }
-    serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("`profile`: {e}")))
+    solidcraft_doc::value_reader::from_value(v.clone()).map_err(|e| bad(cmd, format!("`profile`: {e}")))
 }
 
 /// The profile a spec makes in this design: a bare length in the design's units, a bare angle in
@@ -333,7 +333,7 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let anchor: Anchor = match p.get("anchor") {
         None | Some(Value::Null) => Anchor::default(),
-        Some(v) => serde_json::from_value(v.clone()).map_err(|_| {
+        Some(v) => solidcraft_doc::value_reader::from_value(v.clone()).map_err(|_| {
             bad(cmd, "`anchor` must be origin, center, centroid, top_left, top, top_right, left, right, bottom_left, bottom or bottom_right")
         })?,
     };
@@ -353,9 +353,9 @@ fn insert(s: &mut Session, p: &Value) -> Result<Value> {
         for l in std::iter::once(&placed.outer).chain(&placed.holes) {
             add_loop(sk, l, fixed, cmd)?;
         }
-        serde_json::from_value::<CreatedIds>(super::sketch_created(Some(&before), sk)).map_err(|e| bad(cmd, e.to_string()))
+        solidcraft_doc::value_reader::from_value::<CreatedIds>(super::sketch_created(Some(&before), sk)).map_err(|e| bad(cmd, e.to_string()))
     })?;
-    let sketch = serde_json::from_value(info).map_err(|e| bad(cmd, e.to_string()))?;
+    let sketch = solidcraft_doc::value_reader::from_value(info).map_err(|e| bad(cmd, e.to_string()))?;
     frame_reply(cmd, ProfileInsertResult { created, section, sketch, param_warnings: Vec::new() })
 }
 
@@ -525,7 +525,7 @@ fn member_group(s: &Session, cmd: &str, p: &Value, at: &str, several: bool) -> R
     }
     let anchor: Anchor = match p.get("anchor") {
         None | Some(Value::Null) => Anchor::default(),
-        Some(v) => serde_json::from_value(v.clone()).map_err(|_| {
+        Some(v) => solidcraft_doc::value_reader::from_value(v.clone()).map_err(|_| {
             bad(
                 cmd,
                 format!("{at}`anchor` must be origin, center, centroid, top_left, top, top_right, left, right, bottom_left, bottom or bottom_right"),
@@ -609,7 +609,7 @@ fn feature_in_active(s: &Session, cmd: &str, kind: &FeatureKind) -> Result<Featu
     if let Some(o) = v.as_object_mut() {
         o.extend([("id".to_string(), json!(0)), ("name".to_string(), json!("")), ("component".to_string(), json!(s.active_component))]);
     }
-    serde_json::from_value(v).map_err(|e| bad(cmd, e.to_string()))
+    solidcraft_doc::value_reader::from_value(v).map_err(|e| bad(cmd, e.to_string()))
 }
 
 /// A `frame.member`'s parameters, checked: the feature (its member names not yet pinned and its
@@ -691,7 +691,7 @@ fn parse_member(s: &Session, p: &Value) -> Result<Parsed> {
     };
     let anchor: Anchor = match p.get("anchor") {
         None | Some(Value::Null) => Anchor::default(),
-        Some(v) => serde_json::from_value(v.clone()).map_err(|_| {
+        Some(v) => solidcraft_doc::value_reader::from_value(v.clone()).map_err(|_| {
             bad(cmd, "`anchor` must be origin, center, centroid, top_left, top, top_right, left, right, bottom_left, bottom or bottom_right")
         })?,
     };
@@ -709,7 +709,7 @@ fn parse_member(s: &Session, p: &Value) -> Result<Parsed> {
     };
     let mut corner: CornerType = match p.get("corner") {
         None | Some(Value::Null) => CornerType::None,
-        Some(v) => serde_json::from_value(v.clone()).map_err(|_| bad(cmd, "`corner` must be auto, none, mitre or butt"))?,
+        Some(v) => solidcraft_doc::value_reader::from_value(v.clone()).map_err(|_| bad(cmd, "`corner` must be auto, none, mitre or butt"))?,
     };
     let fit_ends = match p.get("fit_ends") {
         None | Some(Value::Null) => false,
@@ -761,7 +761,7 @@ fn parse_member(s: &Session, p: &Value) -> Result<Parsed> {
     };
     let up: UpAxis = match p.get("up") {
         None | Some(Value::Null) => UpAxis::default(),
-        Some(v) => serde_json::from_value(v.clone()).map_err(|_| bad(cmd, UP_MESSAGE))?,
+        Some(v) => solidcraft_doc::value_reader::from_value(v.clone()).map_err(|_| bad(cmd, UP_MESSAGE))?,
     };
     let kept: BTreeMap<String, String> = match p.get("names") {
         None | Some(Value::Null) => BTreeMap::new(),
@@ -1233,8 +1233,8 @@ fn trim_target(s: &Session, v: &Value, cmd: &str, faces: &mut Vec<solidcraft_doc
     match v {
         // A plane as the design saves it, as Edit Feature passes a trim's planes back.
         Value::Object(o) if o.contains_key("plane_ref") => {
-            let plane =
-                serde_json::from_value(o.get("plane_ref").cloned().unwrap_or(Value::Null)).map_err(|e| bad(cmd, format!("`plane_ref`: {e}")))?;
+            let plane = solidcraft_doc::value_reader::from_value(o.get("plane_ref").cloned().unwrap_or(Value::Null))
+                .map_err(|e| bad(cmd, format!("`plane_ref`: {e}")))?;
             Ok(TrimTarget::Plane { plane })
         }
         Value::Object(o) if o.contains_key("plane") => {
@@ -1290,7 +1290,9 @@ fn trim_target(s: &Session, v: &Value, cmd: &str, faces: &mut Vec<solidcraft_doc
             let member = member_ref(s, o.get("member").unwrap_or(&Value::Null), cmd)?;
             let side: Option<Side> = match o.get("side") {
                 None | Some(Value::Null) => None,
-                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| bad(cmd, "`side` must be right, left, top or bottom"))?),
+                Some(v) => {
+                    Some(solidcraft_doc::value_reader::from_value(v.clone()).map_err(|_| bad(cmd, "`side` must be right, left, top or bottom"))?)
+                }
             };
             Ok(TrimTarget::Member { member, side })
         }
@@ -1326,7 +1328,7 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let end: TrimEnd = match p.get("end") {
         None | Some(Value::Null) => TrimEnd::Auto,
-        Some(v) => serde_json::from_value(v.clone()).map_err(|_| bad(cmd, "`end` must be auto, start or end"))?,
+        Some(v) => solidcraft_doc::value_reader::from_value(v.clone()).map_err(|_| bad(cmd, "`end` must be auto, start or end"))?,
     };
     let gap = match p.get("gap") {
         None | Some(Value::Null) => None,

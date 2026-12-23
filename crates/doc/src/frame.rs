@@ -252,7 +252,7 @@ impl ProfileSpec {
             let n = serde_json::Number::from_f64(v).ok_or_else(|| invalid(format!("profile `{name}` is not a finite {what}")))?;
             o.insert(name.clone(), serde_json::Value::Number(n));
         }
-        serde_json::from_value(serde_json::Value::Object(o)).map_err(|e| invalid(format!("profile: {e}")))
+        crate::value_reader::from_value(serde_json::Value::Object(o)).map_err(|e| invalid(format!("profile: {e}")))
     }
 
     /// The spec of a standard size: its kind and each dimension with its unit.

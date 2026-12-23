@@ -2217,12 +2217,13 @@ impl SolveApp {
             self.personal_materials = materials
                 .iter()
                 .take(solidcraft_engine::doc::MAX_USER_MATERIALS)
-                .filter_map(|value| serde_json::from_value::<solidcraft_engine::doc::UserMaterial>(value.clone()).ok())
+                .filter_map(|value| solidcraft_engine::doc::value_reader::from_value::<solidcraft_engine::doc::UserMaterial>(value.clone()).ok())
                 .filter(|m| !m.name.trim().is_empty() && m.name.chars().count() <= 128 && solidcraft_engine::doc::valid_density(m.density))
                 .collect();
         }
         let flag = |k: &str| v.get(k).and_then(Value::as_bool);
-        self.home.opened_at = v.get("recent_opened_at").and_then(|x| serde_json::from_value(x.clone()).ok()).unwrap_or_default();
+        self.home.opened_at =
+            v.get("recent_opened_at").and_then(|x| solidcraft_engine::doc::value_reader::from_value(x.clone()).ok()).unwrap_or_default();
         if let Some(d) = flag("dark") {
             self.ui.dark = d;
         }
@@ -2345,14 +2346,19 @@ impl SolveApp {
         if let Some(g) = flag("ground_shadow") {
             self.ui.ground_shadow = g;
         }
-        if let Some(a) = v.get("agent_cursor").and_then(|a| serde_json::from_value(a.clone()).ok()) {
+        if let Some(a) = v.get("agent_cursor").and_then(|a| solidcraft_engine::doc::value_reader::from_value(a.clone()).ok()) {
             self.ui.agent_cursor = a;
         }
         // Colours that do not read (not three bytes) are left out; the list is capped.
         self.ui.recent_colors = v
             .get("recent_colors")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|c| serde_json::from_value::<[u8; 3]>(c.clone()).ok()).take(recent_colors::MAX_RECENT_COLORS).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|c| solidcraft_engine::doc::value_reader::from_value::<[u8; 3]>(c.clone()).ok())
+                    .take(recent_colors::MAX_RECENT_COLORS)
+                    .collect()
+            })
             .unwrap_or_default();
         panel_runtime::load_preferences(self, &v);
         // Loaded preferences are the person's own; the organization's policy still sets its
@@ -2556,7 +2562,7 @@ impl SolveApp {
         dialogs_library::sync(&mut self.session, &self.preferences);
         if id == "timeline.play" {
             let reply = self.session.execute(id, &params).map_err(|e| e.to_string())?;
-            let action = serde_json::from_value(reply["action"].clone()).map_err(|e| e.to_string())?;
+            let action = solidcraft_engine::doc::value_reader::from_value(reply["action"].clone()).map_err(|e| e.to_string())?;
             timeline::request_playback(self, action)?;
             return Ok(reply);
         }
@@ -3089,7 +3095,7 @@ impl SolveApp {
                 self.preferences.origin_axes_across_view = v.get("enabled").and_then(Value::as_bool).unwrap_or(false);
             }
             if id == "view.isolate_others" {
-                if let Some(show) = v.get("show").and_then(|s| serde_json::from_value(s.clone()).ok()) {
+                if let Some(show) = v.get("show").and_then(|s| solidcraft_engine::doc::value_reader::from_value(s.clone()).ok()) {
                     self.preferences.isolate_others = show;
                 }
                 if let Some(pick) = v.get("pick").and_then(Value::as_bool) {
@@ -3100,7 +3106,7 @@ impl SolveApp {
                 self.preferences.scale_bar = v.get("enabled").and_then(Value::as_bool).unwrap_or(false);
             }
             if id == "select.mode"
-                && let Some(mode) = v.get("mode").and_then(|m| serde_json::from_value(m.clone()).ok())
+                && let Some(mode) = v.get("mode").and_then(|m| solidcraft_engine::doc::value_reader::from_value(m.clone()).ok())
             {
                 self.ui.pick_mode = mode;
             }
@@ -3113,7 +3119,8 @@ impl SolveApp {
                 }
             }
             if id == "view.navigate" {
-                let to: Camera = serde_json::from_value(v.get("camera").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
+                let to: Camera =
+                    solidcraft_engine::doc::value_reader::from_value(v.get("camera").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
                 // A locked view angle (#4581) never moves with the mouse or the arrow keys.
                 let to = crate::view_angles::keep_locked(self, self.cam, to);
                 if v.get("continuous").and_then(Value::as_bool).unwrap_or(false) {

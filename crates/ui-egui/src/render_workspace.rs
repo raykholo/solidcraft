@@ -4109,7 +4109,8 @@ pub(crate) fn apply_command(app: &mut SolveApp, id: &str, reply: &serde_json::Va
         }
         "render.batch" => follow_batch(app),
         "render.start" | "render.result.regrade" => {
-            let job = serde_json::from_value(reply["job"].clone()).map_err(|e| format!("invalid render job identity: {e}"))?;
+            let job =
+                solidcraft_engine::doc::value_reader::from_value(reply["job"].clone()).map_err(|e| format!("invalid render job identity: {e}"))?;
             let shot = if id == "render.result.regrade" {
                 app.render_workspace
                     .view
@@ -4158,7 +4159,8 @@ pub(crate) fn apply_command(app: &mut SolveApp, id: &str, reply: &serde_json::Va
                 return Err(tr!(app, "render.result_reduced_display").into());
             }
             let mask_job = if view == "denoise_mask" {
-                let job = serde_json::from_value(reply["job"].clone()).map_err(|error| format!("invalid guide mask job identity: {error}"))?;
+                let job = solidcraft_engine::doc::value_reader::from_value(reply["job"].clone())
+                    .map_err(|error| format!("invalid guide mask job identity: {error}"))?;
                 sync_results(app);
                 if app.render_workspace.view.completed != Some(job) {
                     return Err(tr!(app, "render.error_provisional_identity").to_string());
@@ -4198,7 +4200,7 @@ pub(crate) fn apply_command(app: &mut SolveApp, id: &str, reply: &serde_json::Va
             if quality::mask_active(app) {
                 return Err(tr!(app, "render.denoise_mask_copy_help").to_string());
             }
-            let job = serde_json::from_value(reply["frame"]["job"].clone()).map_err(|e| e.to_string())?;
+            let job = solidcraft_engine::doc::value_reader::from_value(reply["frame"]["job"].clone()).map_err(|e| e.to_string())?;
             let frame = app
                 .session
                 .render_job_handle(job)

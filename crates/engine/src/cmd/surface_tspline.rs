@@ -71,7 +71,7 @@ pub static COMMANDS: &[CommandSpec] = &[
 /// `surface.tspline`: a flat grid on a plane.
 fn create(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "surface.tspline";
-    let q: TsplineParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let q: TsplineParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     if q.size.iter().any(|w| !(w.is_finite() && *w > 0.0 && *w <= MAX_SIZE)) {
         return Err(bad(cmd, format!("`size` must be a width and a height, each more than 0 and at most {MAX_SIZE} mm")));
     }
@@ -162,7 +162,7 @@ fn write(s: &mut Session, cmd: &str, id: u64, name: String, definition: &Definit
 /// `surface.tspline.move_points`: move the picked control points by one vector, or each to a point.
 fn move_points(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "surface.tspline.move_points";
-    let q: MovePointsParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let q: MovePointsParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     let (id, name, definition, to_frame) = tspline_feature(s, p, cmd)?;
     if q.points.is_empty() || q.points.len() > MAX_POINTS {
         return Err(bad(cmd, format!("`points` must pick 1 to {MAX_POINTS} control points")));
@@ -201,7 +201,7 @@ fn move_points(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The squares `p` names and its feature, checked.
 fn squares(s: &Session, p: &Value, cmd: &str) -> Result<(u64, String, Definition, Vec<[f64; 2]>)> {
-    let q: SquaresParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let q: SquaresParams = solidcraft_doc::value_reader::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
     let (id, name, definition, _) = tspline_feature(s, p, cmd)?;
     if q.squares.iter().flatten().any(|x| !x.is_finite()) {
         return Err(bad(cmd, "`squares` must be parameter points [s, t] of finite numbers"));

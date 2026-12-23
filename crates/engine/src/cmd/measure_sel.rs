@@ -1016,7 +1016,7 @@ struct Pick {
 /// Resolves a face or edge pick to the [`Sel`] it means, merging the two kernel halves of one
 /// visible item (a split cylinder's patches, a circle's two arcs) into one measurement target.
 fn resolve_pick(st: &solidcraft_doc::ModelState, face: bool, value: &Value) -> std::result::Result<Sel, String> {
-    let Pick { body, point, index } = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+    let Pick { body, point, index } = solidcraft_doc::value_reader::from_value(value.clone()).map_err(|e| e.to_string())?;
     let b = st.body(&body).ok_or_else(|| format!("no body named '{body}'"))?;
     let m = b.mesh();
     let point = match (point, index) {
@@ -1092,7 +1092,7 @@ pub(crate) fn measure_items(s: &Session, items: &Value) -> Result<Value> {
     for value in list {
         let sel = match value.get("type").and_then(Value::as_str) {
             Some(kind @ ("face" | "edge")) => resolve_pick(&st, kind == "face", value).map_err(|e| bad(cmd, e))?,
-            _ => serde_json::from_value::<Sel>(value.clone()).map_err(|e| bad(cmd, e.to_string()))?,
+            _ => solidcraft_doc::value_reader::from_value::<Sel>(value.clone()).map_err(|e| bad(cmd, e.to_string()))?,
         };
         let duplicate = sels.iter().any(|x| match (x, &sel) {
             (Sel::Edge { body: a, index: i, .. }, Sel::Edge { body: b, index: j, .. })

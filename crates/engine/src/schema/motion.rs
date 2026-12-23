@@ -592,7 +592,7 @@ pub(crate) fn parse_study_segments(key: &Value, seg_count: usize) -> Result<(Vec
             }
             let mut out = Vec::with_capacity(list.len());
             for item in list {
-                let easing = serde_json::from_value::<StudyEasing>(item.clone())
+                let easing = solidcraft_doc::value_reader::from_value::<StudyEasing>(item.clone())
                     .map_err(|_| "each easing must be `linear`, `ease_in`, `ease_out`, `ease_in_out`, or `step`".to_string())?;
                 out.push(easing);
             }

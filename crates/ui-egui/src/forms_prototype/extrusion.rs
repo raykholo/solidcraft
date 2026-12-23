@@ -235,7 +235,8 @@ fn stale(app: &mut SolveApp) {
     app.set_status(tr!(app, "forms.prototype.changed_during_fit").to_owned(), true);
 }
 fn displacement(parameters: &serde_json::Value) -> Result<Vec3, String> {
-    let args: solidcraft_engine::schema::forms_prototype::ExtrudeDrag = serde_json::from_value(parameters.clone()).map_err(|e| e.to_string())?;
+    let args: solidcraft_engine::schema::forms_prototype::ExtrudeDrag =
+        solidcraft_engine::doc::value_reader::from_value(parameters.clone()).map_err(|e| e.to_string())?;
     Ok(Vec3::new(args.displacement[0], args.displacement[1], args.displacement[2]))
 }
 fn feedback(gesture: &mut Gesture, enabled: bool) {
@@ -430,7 +431,7 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context) {
             if prepare_preview {
                 let preview = (|| {
                     let args: solidcraft_engine::schema::forms_prototype::ExtrudeDrag =
-                        serde_json::from_value(preview_parameters).map_err(|e| e.to_string())?;
+                        solidcraft_engine::doc::value_reader::from_value(preview_parameters).map_err(|e| e.to_string())?;
                     let form = copy.forms_prototype.as_ref().ok_or_else(|| "No Form remains for extrusion feedback".to_owned())?;
                     let displacement = Vec3::new(args.displacement[0], args.displacement[1], args.displacement[2]);
                     let (faces, edges) = (&args.faces, &args.edges);

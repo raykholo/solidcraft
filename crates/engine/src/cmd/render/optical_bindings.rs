@@ -36,7 +36,7 @@ pub(super) fn resolve(s: &Session, scene: &ProductScene, bindings: &OpticalBindi
         let mut value = serde_json::to_value(optics).map_err(|e| bad(command, e.to_string()))?;
         value["body_index"] = json!(index);
         value["body_name"] = json!(name);
-        serde_json::from_value(value).map_err(|e| bad(command, e.to_string()))
+        solidcraft_doc::value_reader::from_value(value).map_err(|e| bad(command, e.to_string()))
     })
 }
 
@@ -67,7 +67,7 @@ pub(super) const UNBIND_CONTRACT: TypedContract<OpticsUnbindParams> = TypedContr
 
 pub(super) fn bind(s: &mut Session, params: &Value) -> Result<Value> {
     let command = "render.optics.bind";
-    let input: OpticsBindParams = serde_json::from_value(params.clone()).map_err(|e| bad(command, e.to_string()))?;
+    let input: OpticsBindParams = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(command, e.to_string()))?;
     input.optics.validate().map_err(|e| bad(command, e.to_string()))?;
     if input.expected_revision != s.revision {
         return Err(bad(command, "optical binding review is stale"));
@@ -122,7 +122,7 @@ pub(super) fn bind(s: &mut Session, params: &Value) -> Result<Value> {
 }
 pub(super) fn unbind(s: &mut Session, params: &Value) -> Result<Value> {
     let command = "render.optics.unbind";
-    let input: OpticsUnbindParams = serde_json::from_value(params.clone()).map_err(|e| bad(command, e.to_string()))?;
+    let input: OpticsUnbindParams = solidcraft_doc::value_reader::from_value(params.clone()).map_err(|e| bad(command, e.to_string()))?;
     input.target.validate().map_err(|e| bad(command, e.to_string()))?;
     if input.expected_revision != s.revision {
         return Err(bad(command, "optical removal review is stale"));
