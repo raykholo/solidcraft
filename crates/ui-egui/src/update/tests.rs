@@ -1192,6 +1192,18 @@ fn the_version_links_to_its_release_notes() {
 fn unavailable_preferences_show_disabled_update_controls_and_real_values() {
     use egui::accesskit::{Role, Toggled};
     let _language = solidcraft_ui_text::scope("en");
+    // SolidCat has no update check of its own, so its Preferences don't offer one.
+    if crate::edition::SOLIDCAT {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.call("ui.prefs", json!({"open":"General"}));
+        h.settle();
+        assert!(crate::scenario::rect_of("prefs:page_body").is_some());
+        for handle in ["prefs:check_updates", "prefs:check_now"] {
+            assert!(crate::scenario::rect_of(handle).is_none() && crate::scenario::handle_at(handle).is_none(), "{handle}");
+        }
+        return;
+    }
     for kind in [InstallKind::Dev, InstallKind::Web, InstallKind::Flatpak("io.solidcraft.SolidCraft".into())] {
         for checked in [false, true] {
             let mut h = crate::scenario::Harness::new();
