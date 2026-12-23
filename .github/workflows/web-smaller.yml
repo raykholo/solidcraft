@@ -1,0 +1,132 @@
+name: Web smaller
+# Checks and size builds for the parts the SolidCat browser build leaves out. Deploys nothing.
+on:
+  push:
+    branches: [lane/cat-web-smaller]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  TRUNK_VERSION: v0.21.14
+jobs:
+  check-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-browser-check
+          cache-on-failure: true
+      - name: The SolidCat web build's features, then the same without SolidCat
+        working-directory: apps/solidcraft-web
+        run: |
+          features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
+          cargo check --target wasm32-unknown-unknown --no-default-features --features "$features"
+          cargo check --target wasm32-unknown-unknown --no-default-features --features "${features#solidcat,}"
+  check-desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: web-smaller-desktop
+          cache-on-failure: true
+      - name: The desktop app, stock and SolidCat
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+          CARGO_BUILD_JOBS=2 cargo check -p solidcraft
+          CARGO_BUILD_JOBS=2 cargo check -p solidcraft --features solidcat
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-window-tests
+          cache-on-failure: true
+      - name: The left-out parts, and the unchanged format and signature tests
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          export CARGO_BUILD_JOBS=2
+          cargo test -p solidcraft-io --features slim-test --lib -- slim_browser
+          cargo test -p solidcraft-io --lib -- formats:: provenance::
+          cargo test -p solidcraft-ui-egui --features solidcraft-io/slim-test --lib -- slim_browser
+  size:
+    needs: [check-web, check-desktop]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: formats
+            ref: c53e1d084953cd79cee506399a493c91a2fc03dc
+          - name: formats-and-signatures
+            ref: b1273ad2f58182a3f8d0a6915636c7d8cccb0713
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: ". -> target"
+          shared-key: learn-preview
+          cache-on-failure: true
+      - name: Give the runner 16 GB of swap
+        run: |
+          sudo swapoff -a
+          sudo rm -f /swapfile /mnt/swapfile
+          sudo fallocate -l 16G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+      - name: Install trunk
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build the web app with SolidCat and plugins on
+        timeout-minutes: 270
+        working-directory: apps/solidcraft-web
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
+          echo "features: $features"
+          sudo -E env PATH="$PATH" HOME="$HOME" \
+            systemd-run --scope --quiet -p MemoryHigh=12500M -p MemoryMax=13G -- \
+            setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups -- \
+            nice -n 5 /usr/bin/time -v trunk --config Trunk.solidcat.toml build --release --no-default-features --features "$features" --dist ../../dist/web --public-url ./
+      - name: Sizes
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq brotli
+          f=$(ls dist/web/*_bg.wasm)
+          {
+            echo "build ${{ matrix.name }}"
+            echo "raw $(stat -c %s "$f")"
+            echo "gzip9 $(gzip -9 -c "$f" | wc -c)"
+            echo "brotli11 $(brotli -q 11 -w 24 -c "$f" | wc -c)"
+          } | tee "$RUNNER_TEMP/sizes.txt"
+          cat "$RUNNER_TEMP/sizes.txt" >> "$GITHUB_STEP_SUMMARY"
+          cp "$RUNNER_TEMP/sizes.txt" dist/web/sizes.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-${{ matrix.name }}
+          path: dist/web
+          retention-days: 14
