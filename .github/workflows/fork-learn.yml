@@ -29,3 +29,5 @@ jobs:
             dist/release/*.tar.gz
           compression-level: 0
           if-no-files-found: error
+      - name: Tests of what this build changes
+        run: cargo test -p solidcraft-ui-egui --lib plugin_events
