@@ -8075,7 +8075,7 @@ mod slim_browser_tests {
         if !solidcraft_engine::io::SLIM_BROWSER {
             return;
         }
-        for name in ["part.fcstd", "part.3dm", "part.usdz", "part.iges"] {
+        for name in ["part.fcstd", "part.3dm", "part.usdz", "part.iges", "part.prt.3"] {
             let mut h = crate::scenario::Harness::new();
             h.app.drop_path(name);
             let said = h.app.status.as_ref().map(|(text, _, error)| (text.clone(), *error));

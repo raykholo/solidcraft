@@ -16,13 +16,13 @@ pub const SLIM_BROWSER: bool = cfg!(any(feature = "slim-test", all(target_arch =
 /// What a slim build answers for a file of a kind it leaves out.
 pub const BROWSER_REFUSAL: &str = "SolidCat in the browser can't open this kind of file; the desktop version can.";
 
-/// The extensions of the formats a slim build leaves out: IGES, FreeCAD, Rhino and OpenUSD.
-const LEFT_OUT_EXTS: [&str; 8] = ["igs", "iges", "fcstd", "3dm", "usd", "usda", "usdc", "usdz"];
+/// The extensions of the formats a slim build leaves out: IGES, FreeCAD, Rhino, Creo and OpenUSD.
+const LEFT_OUT_EXTS: [&str; 10] = ["igs", "iges", "fcstd", "3dm", "prt", "asm", "usd", "usda", "usdc", "usdz"];
 
-/// Is `path` a file of a kind this build leaves out (any case)? Always false outside a slim build.
+/// Is `path` a file of a kind this build leaves out (any case, a Creo version number allowed)?
+/// Always false outside a slim build.
 pub fn left_out_path(path: &str) -> bool {
-    SLIM_BROWSER
-        && std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| LEFT_OUT_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+    SLIM_BROWSER && cad_extension(path).is_some_and(|e| LEFT_OUT_EXTS.contains(&e.as_str()))
 }
 
 mod airfoil;
@@ -5723,7 +5723,7 @@ mod slim_browser_tests {
 
     #[test]
     fn slim_browser_refuses_the_left_out_formats_with_one_sentence() {
-        for name in ["a.igs", "a.IGES", "a.FCStd", "a.3dm", "a.usd", "a.usda", "a.usdc", "a.usdz"] {
+        for name in ["a.igs", "a.IGES", "a.FCStd", "a.3dm", "a.prt", "a.ASM", "a.prt.3", "a.usd", "a.usda", "a.usdc", "a.usdz"] {
             assert!(left_out_path(name), "{name}");
             let error = if is_usd_path(name) {
                 mesh_import_feature(b"junk", name).err().map(|e| e.to_string())
