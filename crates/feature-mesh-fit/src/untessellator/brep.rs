@@ -12,6 +12,7 @@ use super::paint::Painted;
 use super::surface::Surface;
 use super::watch::{Error, Stage, Watch};
 use cad_geom::det::DetMath;
+use cad_geom::facet_side::rim_axis;
 use std::collections::HashMap;
 
 /// The solid: its bodies' faces, their edges and those edges' end vertices, every curve and surface with its
@@ -511,15 +512,11 @@ fn assemble(tol: f64, tv: &[[u32; 3]], body: &[usize], bodies: usize, l: Layout,
     for f in 0..nf {
         let (surface, same_sense) = match l.surfaces[f] {
             Some(s) => {
-                let along: f64 = tris_of[f]
-                    .iter()
-                    .map(|&t| {
-                        let [a, b, c] = corners(t);
-                        dot(cross(sub(b, a), sub(c, a)), s.normal(scale(add(add(a, b), c), 1.0 / 3.0)))
-                    })
-                    .sum();
-                let pts: Vec<V3> = tris_of[f].iter().flat_map(|&t| corners(t)).collect();
-                (placed(&s, &pts), along >= 0.0)
+                let facets: Vec<[V3; 3]> = tris_of[f].iter().map(|&t| corners(t)).collect();
+                let along: f64 =
+                    facets.iter().map(|&[a, b, c]| dot(cross(sub(b, a), sub(c, a)), s.normal(scale(add(add(a, b), c), 1.0 / 3.0)))).sum();
+                let surface = seated(&s, &facets, &l.loops[f], &l, tol).unwrap_or_else(|| placed(&s, facets.as_flattened()));
+                (surface, along >= 0.0)
             }
             None => {
                 let [a, b, c] = corners(tris_of[f][0]);
@@ -878,6 +875,26 @@ fn placed(s: &Surface, pts: &[V3]) -> FaceSurface {
         Surface::Sphere { center, radius } => FaceSurface::Sphere { frame: Frame::new(center, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]), radius },
         Surface::Torus { axis, center, major, minor } => FaceSurface::Torus { frame: Frame::new(center, axis, perp(axis)), major, minor },
     }
+}
+
+/// A sphere under a face bounded by one loop, its axis through the loop where the axis z leaves open which side of the
+/// loop the face is: a face that holds both poles (the large part of a ball whose rim lies about x) reads as well as
+/// the small part turned over, and a ball beside it cannot tell. The facets the face replaces say which it is
+/// (`rim_axis`). None for any other face, and where the axis z tells.
+fn seated(s: &Surface, facets: &[[V3; 3]], loops: &[Vec<(usize, bool)>], l: &Layout, tol: f64) -> Option<FaceSurface> {
+    let (Surface::Sphere { center, radius }, [rim]) = (*s, loops) else { return None };
+    let points: Vec<&[V3]> = rim.iter().map(|&(e, _)| l.edges[e].as_slice()).collect();
+    let circles: Vec<V3> = rim
+        .iter()
+        .filter_map(|&(e, _)| match l.known[e] {
+            Some(Curve::Circle { axis, .. }) => Some(axis),
+            _ => None,
+        })
+        .take(8)
+        .collect();
+    let axis = rim_axis(center, radius, facets, &points, &circles, tol)?;
+    let start = l.edges[rim.first()?.0].first()?;
+    Some(FaceSurface::Sphere { frame: Frame::new(center, axis, sub(*start, center)), radius })
 }
 
 /// A known line or circle, run the way `p` goes along it, through both its end vertices exactly (they are on it to
