@@ -1,0 +1,1 @@
+[["c", "solid.cylinder", {"radius": 10, "height": 10}], ["c", "solid.chamfer", {"edges": [[10, 0, 10]], "distance": 4}], ["c", "file.export", {"path": "@FILES@/noangle.step"}], ["step", "noangle", "@FILES@/noangle.step"]]

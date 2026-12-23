@@ -1,0 +1,1 @@
+[["u", "ui.file", {"path": "@FILES@/curves.step"}], ["sleep", 5], ["cam", {"yaw": 0.6, "pitch": 0.5, "fit": true}], ["u", "ui.messages", {"open": true}], ["sleep", 2], ["shot", "warning"]]

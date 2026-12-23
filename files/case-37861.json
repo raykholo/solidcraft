@@ -1,0 +1,1 @@
+[["u", "ui.file", {"path": "@FILES@/gap.step"}], ["sleep", 4], ["c", "body.repair", {"body": "gap"}], ["sleep", 2], ["cam", {"target": [10, 5, 1.5], "yaw": 0.3, "pitch": 1.0, "distance": 42}], ["sleep", 2], ["shot", "repaired"], ["typed", "file.export", {"path": "@SHOTS@/gap.stl"}]]

@@ -1,0 +1,1 @@
+[["c", "solid.sphere", {"radius": 10}], ["c", "file.export", {"path": "@FILES@/curves.step"}], ["step", "curves", "@FILES@/curves.step"]]
