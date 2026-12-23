@@ -2456,6 +2456,55 @@ fn a_page_window_shows_its_whole_list_when_the_screen_has_room() {
     }
 }
 
+/// A screen too short for the page list fades its cut bottom edge; one with room paints no fade.
+#[test]
+fn a_cut_page_list_fades_where_more_pages_follow() {
+    let draw = |ui: &mut Ui, _: &mut ()| {
+        text(ui, "Body", Text::Inline);
+    };
+    let handles: Vec<String> = (0..20).map(|i| format!("test:page:{i}")).collect();
+    let list: Vec<WindowPage<'_, ()>> = handles
+        .iter()
+        .map(|handle| WindowPage { group: None, icon: Icon::Kit("settings"), label: "ui.general", handle, scroll: true, draw: &draw })
+        .collect();
+    for (screen, cut) in [(egui::vec2(1366.0, 768.0), true), (egui::vec2(1600.0, 1200.0), false)] {
+        let ctx = crate::test_support::context();
+        let (mut selected, mut fades) = (0, 0);
+        for _ in 0..4 {
+            registry::clear_handles();
+            let output = crate::test_support::raw_frame(
+                &ctx,
+                egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), focused: true, ..Default::default() },
+                |ui| {
+                    Window::new(ui.scope_id().with("cut"), "settings", "Preferences").page_rows(24.0).show_pages(
+                        ui.ctx(),
+                        &mut selected,
+                        &list,
+                        &mut (),
+                        |_| {},
+                    );
+                },
+            );
+            let nav = registry::rect_of("dialog:pages").expect("the page list is published");
+            let fill = Tokens::get().dialog_footer;
+            fades = 0;
+            for clipped in &output.shapes {
+                crate::test_support::each_shape(&clipped.shape, &mut |shape| {
+                    if let egui::Shape::Mesh(mesh) = shape
+                        && mesh.vertices.len() == 4
+                        && mesh.vertices[0].color == egui::Color32::TRANSPARENT
+                        && mesh.vertices[2].color == fill
+                        && nav.contains_rect(mesh.calc_bounds())
+                    {
+                        fades += 1;
+                    }
+                });
+            }
+        }
+        assert_eq!(fades, usize::from(cut), "{screen:?}");
+    }
+}
+
 /// What a card reports it wanted beyond its room (`Panel::wanted_height`, which places a card
 /// docked by its bottom edge): the body the room cut off; nothing for a body held to a set height
 /// or row count, which hides the rest by design; nothing once the card is folded.
