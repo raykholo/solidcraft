@@ -542,12 +542,17 @@ pub fn import_for_path(path: &str) -> Option<&'static FormatSpec> {
 
 /// The importing rows, without the cadmpeg ones when `native` is false.
 pub fn importable(native: bool) -> impl Iterator<Item = &'static FormatSpec> {
-    FORMATS.iter().filter(move |f| f.import.as_ref().is_some_and(|i| native || !i.native_only))
+    FORMATS.iter().filter(move |f| f.import.as_ref().is_some_and(|i| native || !i.native_only) && offered(f))
+}
+
+/// Is this row offered here? A slim build leaves some formats out ([`crate::left_out_path`]).
+fn offered(f: &FormatSpec) -> bool {
+    !f.extensions.first().is_some_and(|e| crate::left_out_path(&format!("file.{e}")))
 }
 
 /// The exporting rows.
 pub fn exportable() -> impl Iterator<Item = &'static FormatSpec> {
-    FORMATS.iter().filter(|f| f.export.is_some())
+    FORMATS.iter().filter(|f| f.export.is_some() && offered(f))
 }
 
 /// Every extension `doc.open` reads (designs, CAD files, boards, meshes, scans and sketch

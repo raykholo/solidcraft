@@ -201,14 +201,17 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         ui_kit::settings_section(ui, "freecad", tr!(app, "prefs.freecad_files"), |ui| {
             setting::freecad_history(app, ui);
         });
-        ui_kit::settings_section(ui, "cadmpeg", tr!(app, "prefs.cadmpeg_import"), |ui| {
-            let cadmpeg = setting::cadmpeg_import(app, ui);
-            crate::scenario::publish_target("prefs:cadmpeg_import", cadmpeg.rect);
-        });
-        ui_kit::settings_section(ui, "cadmpeg_export", tr!(app, "prefs.cadmpeg_export"), |ui| {
-            let cadmpeg = setting::cadmpeg_export(app, ui);
-            crate::scenario::publish_target("prefs:cadmpeg_export", cadmpeg.rect);
-        });
+        // A slim build has no cadmpeg to choose.
+        if !solidcraft_engine::io::SLIM_BROWSER {
+            ui_kit::settings_section(ui, "cadmpeg", tr!(app, "prefs.cadmpeg_import"), |ui| {
+                let cadmpeg = setting::cadmpeg_import(app, ui);
+                crate::scenario::publish_target("prefs:cadmpeg_import", cadmpeg.rect);
+            });
+            ui_kit::settings_section(ui, "cadmpeg_export", tr!(app, "prefs.cadmpeg_export"), |ui| {
+                let cadmpeg = setting::cadmpeg_export(app, ui);
+                crate::scenario::publish_target("prefs:cadmpeg_export", cadmpeg.rect);
+            });
+        }
         ui_kit::settings_section(ui, "dialogs", tr!(app, "prefs.dialogs"), |ui| {
             let right_click = setting::right_click_confirms(app, ui);
             crate::scenario::publish_target("prefs:right_click_confirms", right_click.rect);

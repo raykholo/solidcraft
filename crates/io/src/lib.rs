@@ -13,6 +13,18 @@
 /// optimiser and linker drop what a slim build can't reach.
 pub const SLIM_BROWSER: bool = cfg!(any(feature = "slim-test", all(target_arch = "wasm32", feature = "solidcat")));
 
+/// What a slim build answers for a file of a kind it leaves out.
+pub const BROWSER_REFUSAL: &str = "SolidCat in the browser can't open this kind of file; the desktop version can.";
+
+/// The extensions of the formats a slim build leaves out: IGES, FreeCAD, Rhino and OpenUSD.
+const LEFT_OUT_EXTS: [&str; 8] = ["igs", "iges", "fcstd", "3dm", "usd", "usda", "usdc", "usdz"];
+
+/// Is `path` a file of a kind this build leaves out (any case)? Always false outside a slim build.
+pub fn left_out_path(path: &str) -> bool {
+    SLIM_BROWSER
+        && std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| LEFT_OUT_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
 mod airfoil;
 pub mod blend;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -784,6 +796,11 @@ pub fn step_import_feature_selection(
     reader: StepReader,
     body_index: Option<usize>,
 ) -> Result<StepFeature> {
+    if left_out_path(file) {
+        return Err(IoError::Invalid(BROWSER_REFUSAL.into()));
+    }
+    // A slim build has no cadmpeg: a STEP file is read by SolidCraft's own reader.
+    let reader = if SLIM_BROWSER { StepReader::SolidCraft } else { reader };
     if body_index.is_some() && !reader.supports_body_selection(file) {
         return Err(IoError::Invalid("`body_index` requires a STEP file and the SolidCraft reader".into()));
     }
@@ -800,9 +817,9 @@ pub fn step_import_feature_selection(
     }
     // STEP is 7-bit text with escapes; tolerate stray 8-bit bytes. IGES and the cadmpeg formats
     // are restated as STEP (the feature keeps that STEP text).
-    let (text, iges_warnings) = if is_native_cad_path(file) {
+    let (text, iges_warnings) = if !SLIM_BROWSER && is_native_cad_path(file) {
         native_cad_to_step(bytes, file).map_err(IoError::Invalid)?
-    } else if is_iges_path(file) {
+    } else if !SLIM_BROWSER && is_iges_path(file) {
         solidcraft_kernel::iges_to_step_bytes(bytes, &iges_decoder(bytes)).map_err(IoError::Invalid)?
     } else {
         (step_text(bytes), Vec::new())
@@ -2806,6 +2823,7 @@ pub fn export_with_parts_as_noted(
             let (bytes, notes, _) = export_step_bodies(&sel, name, meta, None, None)?;
             (bytes, notes)
         }
+        Format::Iges if SLIM_BROWSER => return Err(IoError::Invalid(BROWSER_REFUSAL.into())),
         Format::Iges => {
             let (exact, notes) = exact_bodies(&sel, "IGES")?;
             let bs: Vec<solidcraft_kernel::ExportBody> =
@@ -5477,3 +5495,30 @@ mod tests {
 pub const BRACKET_FCSTD: &[u8] = include_bytes!("native_cad/fixtures/bracket.FCStd");
 /// Path for file-based readers of `crates/io/src/native_cad/fixtures/bracket.FCStd`.
 pub const BRACKET_FCSTD_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/native_cad/fixtures/bracket.FCStd");
+
+#[cfg(all(test, feature = "slim-test"))]
+mod slim_browser_tests {
+    use super::*;
+
+    #[test]
+    fn slim_browser_refuses_the_left_out_formats_with_one_sentence() {
+        for name in ["a.igs", "a.IGES", "a.FCStd", "a.3dm", "a.usd", "a.usda", "a.usdc", "a.usdz"] {
+            assert!(left_out_path(name), "{name}");
+            let error = if is_usd_path(name) {
+                mesh_import_feature(b"junk", name).err().map(|e| e.to_string())
+            } else {
+                step_import_feature(b"junk", name).err().map(|e| e.to_string())
+            };
+            assert_eq!(error.as_deref(), Some(BROWSER_REFUSAL), "{name}");
+        }
+        for name in ["a.step", "a.stp", "a.stl", "a.3mf", "a.obj", "a.dxf", "a.svg", "a.glb", "a.gltf", "a.sc"] {
+            assert!(!left_out_path(name), "{name}");
+        }
+        let offered: Vec<&str> =
+            formats::open_extensions(true).into_iter().chain(formats::exportable().flat_map(|f| f.extensions.iter().copied())).collect();
+        assert!(offered.contains(&"step") && offered.contains(&"stl"));
+        for e in LEFT_OUT_EXTS {
+            assert!(!offered.contains(&e), "{e} is offered");
+        }
+    }
+}
