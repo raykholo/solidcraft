@@ -1,0 +1,11 @@
+{"method":"ui.resize","params":{"width":1280,"height":720}}
+{"sleep":2}
+{"method":"ui.handles","params":{"prefix":"plugin-panel:long-page:"}}
+{"method":"ui.screenshot","params":{"path":"@SHOTS@/top.png"}}
+{"sleep":1}
+{"method":"ui.scroll","params":{"x":1150,"y":500,"delta":-3000,"unit":"point"}}
+{"sleep":1}
+{"method":"ui.scroll","params":{"x":1150,"y":500,"delta":-3000,"unit":"point"}}
+{"sleep":2}
+{"method":"ui.handles","params":{"prefix":"plugin-panel:long-page:"}}
+{"method":"ui.screenshot","params":{"path":"@SHOTS@/end.png"}}

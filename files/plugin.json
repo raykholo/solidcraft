@@ -1,0 +1,115 @@
+{
+  "id": "long-page",
+  "name": "Long page",
+  "version": "1.0.0",
+  "capabilities": [
+    "commands@0.1",
+    "ui@0.1"
+  ],
+  "runtime": {
+    "module": "long-page.wasm",
+    "entries": [
+      {
+        "name": "done",
+        "effect": "read",
+        "input_schema": {
+          "type": "object"
+        }
+      }
+    ],
+    "commands": [],
+    "ui": {
+      "ui_version": 2,
+      "panels": [
+        {
+          "id": "steps",
+          "title": "Steps",
+          "zones": [
+            "right"
+          ],
+          "default_height": 320,
+          "layout": {
+            "root": 0,
+            "nodes": [
+              {
+                "widget": {
+                  "controls": {
+                    "root": {
+                      "control": "column",
+                      "id": "page",
+                      "children": [
+                        {
+                          "control": "label",
+                          "id": "title",
+                          "text": "Make a small plate",
+                          "role": "heading"
+                        },
+                        {
+                          "control": "label",
+                          "id": "step1",
+                          "text": "1. Start a new design and give it a name you will remember."
+                        },
+                        {
+                          "control": "label",
+                          "id": "step2",
+                          "text": "2. Choose a flat face to draw on, then begin a sketch there."
+                        },
+                        {
+                          "control": "label",
+                          "id": "step3",
+                          "text": "3. Draw a rectangle from the middle and set its width and height."
+                        },
+                        {
+                          "control": "label",
+                          "id": "step4",
+                          "text": "4. Finish the sketch and pull the shape up into a block."
+                        },
+                        {
+                          "control": "label",
+                          "id": "step5",
+                          "text": "5. Pick the top face and draw a small circle near one corner."
+                        },
+                        {
+                          "control": "label",
+                          "id": "step6",
+                          "text": "6. Cut the circle all the way through to make a hole."
+                        },
+                        {
+                          "control": "label",
+                          "id": "step7",
+                          "text": "7. Repeat the hole so there is one near every corner."
+                        },
+                        {
+                          "control": "label",
+                          "id": "step8",
+                          "text": "8. Round the four upright edges so they are kind to hands."
+                        },
+                        {
+                          "control": "label",
+                          "id": "step9",
+                          "text": "9. Look at the part from each side and check the sizes."
+                        },
+                        {
+                          "control": "label",
+                          "id": "step10",
+                          "text": "10. Save your work, then export a copy to share."
+                        },
+                        {
+                          "control": "button",
+                          "id": "done",
+                          "label": "Done",
+                          "on_press": "done"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "workspaces": []
+    }
+  }
+}
