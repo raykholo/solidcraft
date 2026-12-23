@@ -12,7 +12,8 @@ AppImage, .dmg, .msi, .deb, or .rpm has to be unpacked first. It looks for Solid
   * the mark inside other files: its SVG paths, the coordinates the app draws it from, and
     pieces of its images as a Windows executable or an icon container holds them.
 
-Exit status: 0 clean, 1 found (each place is listed), 2 it could not check.
+Exit status: 0 clean, 1 found (each place is listed), 2 it could not check, or one of the
+directories given has no files to look at.
 """
 import fnmatch
 import hashlib
@@ -28,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # and the disk image art with its name.
 STOCK = [
     "assets/branding/logo/*",
-    "assets/branding/web/*",
+    "assets/branding/web/**/*",
     "assets/icons/app/linux/**/*",
     "assets/icons/app/macos/**/*",
     "assets/icons/app/windows/**/*",
@@ -66,7 +67,10 @@ DRAWN = {
 def files_of(patterns):
     found = []
     for pattern in patterns:
-        found += [p for p in ROOT.glob(pattern) if p.is_file() and p.suffix.lower() in IMAGES]
+        files = [p for p in ROOT.glob(pattern) if p.is_file() and p.suffix.lower() in IMAGES]
+        if not files:
+            raise OSError(f"no SolidCraft images match {ROOT}/{pattern}, so its marks can't be recognized")
+        found += files
     return found
 
 
@@ -106,8 +110,8 @@ class Marks:
         self.hashes = {}
         self.signatures = [(label, sig) for label, sigs in DRAWN.items() for sig in sigs]
         stock = files_of(STOCK)
-        if not stock or not ours:
-            raise OSError(f"no icons under {ROOT}/assets: run the script from the repository")
+        if not ours:
+            raise OSError(f"no icons in {ROOT}/assets/icons/app/solidcat: run the script from the repository")
         for path in stock:
             data = path.read_bytes()
             name = path.relative_to(ROOT).as_posix()
@@ -173,11 +177,11 @@ def main(arguments):
             top = Path(argument)
             # Symbolic links are skipped: a file they name inside the tree is checked as itself.
             paths = sorted(p for p in top.rglob("*") if p.is_file() and not p.is_symlink()) if top.is_dir() else [top]
+            if not paths:
+                raise OSError(f"{argument} has no files to look at")
             for path in paths:
                 n, p = scan(marks, str(path), path.read_bytes())
                 checked, problems = checked + n, problems + p
-        if not checked:
-            raise OSError("nothing to check")
     except (OSError, zipfile.BadZipFile, tarfile.TarError) as error:
         print(f"could not check: {error}", file=sys.stderr)
         return 2

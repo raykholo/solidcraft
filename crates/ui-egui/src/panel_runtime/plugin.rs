@@ -223,6 +223,7 @@ pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
         let panel =
             current.panels.values().find(|panel| panel.plugin == plugin && panel.panel.id == event.panel && panel.approval == approval).cloned();
         drop(current);
+        app.plugins.events.pressed(&plugin);
         if let Some(panel) = panel {
             let file = file_control(&panel.panel, &event.path);
             // A change without a value asks the host to choose one: a file for a file control, a
@@ -474,7 +475,11 @@ impl PanelController for PluginController {
             title: panel
                 .as_ref()
                 .map(|panel| {
-                    let title = format!("{} · {} · {}", tr!("ui.plugin_panel_badge"), panel.plugin_name, panel.panel.title);
+                    let title = if lessons(&panel.plugin) {
+                        panel.panel.title.clone()
+                    } else {
+                        format!("{} · {} · {}", tr!("ui.plugin_panel_badge"), panel.plugin_name, panel.panel.title)
+                    };
                     if title.len() <= 256 {
                         title
                     } else {
@@ -534,6 +539,12 @@ impl PanelController for PluginController {
         let images = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.images.get(&panel.plugin).cloned());
         let mut events = Vec::new();
         ui.push_id((&context.workspace.0, &self.id), |ui| {
+            let _larger = lessons(&panel.plugin).then(|| {
+                for font in ui.style_mut().text_styles.values_mut() {
+                    font.size *= LESSON_TEXT;
+                }
+                solidcraft_theme::scoped_panel_tokens(lesson_tokens(solidcraft_theme::Tokens::get()))
+            });
             if slot == ContentSlot::Body {
                 body(ui, &panel, images.as_ref(), &mut events, units);
             } else {
@@ -560,6 +571,38 @@ impl PanelController for PluginController {
     fn action(&mut self, _owner: &ContentOwner, _action: &ControlId, _services: &mut ContentServices<'_>) -> PanelResult<()> {
         Err(error(Rule::Capability, "plugin panel has no header actions"))
     }
+}
+
+/// Whether this is the Learn course in SolidCat: a page to read while working, so it has a short
+/// title and larger text.
+fn lessons(plugin: &str) -> bool {
+    cfg!(feature = "solidcat") && plugin == "learn"
+}
+
+/// How much larger the course's text is than other panels'.
+const LESSON_TEXT: f32 = 1.4;
+
+/// `t` with larger text, room for it in buttons and fields, and no faint text.
+fn lesson_tokens(mut t: solidcraft_theme::Tokens) -> solidcraft_theme::Tokens {
+    for size in [
+        &mut t.font_badge,
+        &mut t.font_micro,
+        &mut t.font_panel,
+        &mut t.font_small,
+        &mut t.font_caption,
+        &mut t.font_body,
+        &mut t.font_label,
+        &mut t.font_button,
+        &mut t.font_heading,
+    ] {
+        *size *= LESSON_TEXT;
+    }
+    for height in [&mut t.control_height, &mut t.form_button_height, &mut t.form_checkbox_height] {
+        *height *= 1.25;
+    }
+    t.text_dim = t.text;
+    t.form_dim = t.form_dim.lerp_to_gamma(t.form_ink, 0.5);
+    t
 }
 
 fn event(panel: &PanelSnapshot, kind: model::EventKind, path: &str, row: Option<String>, value: Option<model::UiValue>) -> model::UiEvent {

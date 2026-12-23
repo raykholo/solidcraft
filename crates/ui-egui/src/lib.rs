@@ -50,7 +50,11 @@ pub mod cat_coat;
 #[cfg(feature = "cat")]
 pub mod cat_helper;
 #[cfg(feature = "cat")]
+pub(crate) mod cat_looks;
+#[cfg(feature = "cat")]
 pub mod cat_overlay;
+#[cfg(feature = "cat")]
+pub mod cat_pictures;
 #[cfg(feature = "cat")]
 pub mod cat_signals;
 #[cfg(feature = "cat")]
@@ -7104,6 +7108,8 @@ impl SolveApp {
         insert_design_options::show(self, ui.ctx());
         revision_dialog::show(self, ui.ctx());
         parts_gallery::show(self, ui.ctx());
+        #[cfg(feature = "cat")]
+        cat_looks::show(self, ui.ctx());
         open_meshing::show(self, ui.ctx());
         documents::prompt(self, ui.ctx());
         open_elsewhere::show(self, ui.ctx());

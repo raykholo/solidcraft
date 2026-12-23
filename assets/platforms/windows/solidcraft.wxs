@@ -24,6 +24,9 @@
   install is updated in its own context (the wizard finds it, the in-app updater passes the two
   properties); Windows keeps the two contexts apart, so a per-user and a per-machine install
   can live side by side, each updated on its own.
+  SolidCat is the same installer with `-d SolidCat=1 -loc solidcat.en-us.wxl`: read SolidCat for
+  SolidCraft above, except that it never makes itself the owner of a file type or of
+  `solidcraft://` links. It is offered for them, and Windows' Default apps can choose it.
   Adapted from PhotoCraft's (storytold/photocraft, Apache-2.0; see ATTRIBUTION.md).
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
@@ -31,17 +34,55 @@
   <!-- This install is per-user ("just for me"). Windows Installer clears ALLUSERS for a per-user
        install, or leaves ALLUSERS=2 with MSIINSTALLPERUSER=1; both mean the user's own context. -->
   <?define PerUser = (NOT ALLUSERS OR (ALLUSERS=2 AND MSIINSTALLPERUSER=1)) ?>
-  <!-- Never change the UpgradeCode: it is what lets a new MSI replace every earlier install,
-       including those from before the product was renamed (docs/compatibility.md). -->
+  <!-- The two editions of this installer: SolidCraft, and SolidCat with `-d SolidCat=1` (package.ps1
+       passes it when SOLIDCRAFT_EDITION=solidcat). Windows tells products apart by the UpgradeCode, and
+       what they installed by the component GUIDs, the folder, the shortcut's name, and the registry
+       keys. All of them differ, so either can be installed, updated, or removed beside the other.
+       Never change an UpgradeCode: it is what lets a new MSI replace every earlier install of its
+       edition; for SolidCraft that includes those from before the product was renamed
+       (docs/compatibility.md). -->
+  <?ifdef SolidCat ?>
+  <?define AppName = "SolidCat" ?>
+  <?define Publisher = "SolidCat contributors" ?>
+  <?define AboutUrl = "https://raykholo.github.io/solidcat/" ?>
+  <?define UpdatesUrl = "https://github.com/raykholo/solidcat/releases" ?>
+  <?define HelpUrl = "https://github.com/raykholo/solidcat/issues" ?>
+  <?define UpgradeCode = "469002FC-2544-4AA1-9F67-B2B93850FD28" ?>
+  <?define AppGuid = "582F3112-2E3C-4155-8358-6EB916FFFA05" ?>
+  <?define RegistryMachineGuid = "9D795743-C99C-4A7F-AF0E-4E353A638727" ?>
+  <?define RegistryUserGuid = "B04FFF9C-A78F-42E2-AA87-A550641E12F1" ?>
+  <?define DocumentIconsGuid = "CB903FD3-3E01-4658-A5BF-A2493FC762BD" ?>
+  <?define DxcCompilerGuid = "2C84C39B-8788-49D3-B8D9-F9C0220605BC" ?>
+  <?define DxcValidatorGuid = "15F1AF73-DB39-4A39-9686-D8E116D05528" ?>
+  <?define PathMachineGuid = "C5843FAE-41E2-419A-8930-45B8A21A7A3A" ?>
+  <?define PathUserGuid = "7BFC78F2-4707-4372-8679-B751A94F1D2B" ?>
+  <?define LicencesGuid = "93791B0C-1377-42B3-BF92-CED15E0A9E82" ?>
+  <?else?>
+  <?define AppName = "SolidCraft" ?>
+  <?define Publisher = "SolidCraft contributors" ?>
+  <?define AboutUrl = "https://docs.solidcraft.io/" ?>
+  <?define UpdatesUrl = "https://github.com/bherbruck/solidcraft/releases" ?>
+  <?define HelpUrl = "https://github.com/bherbruck/solidcraft/issues" ?>
+  <?define UpgradeCode = "6A145FD6-D285-428D-AE84-A69570CDF4DB" ?>
+  <?define AppGuid = "A379D509-D776-4B34-A3A4-71FBF5724971" ?>
+  <?define RegistryMachineGuid = "3E8C2B71-5D0A-4E9B-A6F4-71C9D2E58B03" ?>
+  <?define RegistryUserGuid = "9B47D6E2-0C3F-4A18-8E5D-26F1B9A7C4E6" ?>
+  <?define DocumentIconsGuid = "5D2A8E61-3B7C-4F90-9A1E-C47B6D02F3A8" ?>
+  <?define DxcCompilerGuid = "C698BCF7-518E-4F7D-A96F-59866E65C93F" ?>
+  <?define DxcValidatorGuid = "91072396-78F9-49B0-B992-79A045ADAC26" ?>
+  <?define PathMachineGuid = "6F0F3B0E-2D8B-4C47-9C3E-8B1B6E0B6A11" ?>
+  <?define PathUserGuid = "0C5B8E43-7A1D-4F06-B2E9-3D5A9C4F7E28" ?>
+  <?define LicencesGuid = "CDEDEE8D-4BE9-4872-A2EA-EE623A6C7E91" ?>
+  <?endif?>
   <Package
-      Name="SolidCraft"
-      Manufacturer="SolidCraft contributors"
+      Name="$(var.AppName)"
+      Manufacturer="$(var.Publisher)"
       Version="$(var.Version)"
-      UpgradeCode="6A145FD6-D285-428D-AE84-A69570CDF4DB"
+      UpgradeCode="$(var.UpgradeCode)"
       Scope="perMachine"
       Compressed="yes"
       Language="1033">
-    <SummaryInformation Description="SolidCraft parametric 3D CAD" Manufacturer="SolidCraft contributors" />
+    <SummaryInformation Description="$(var.AppName) parametric 3D CAD" Manufacturer="$(var.Publisher)" />
     <!-- Same-version upgrades let successive pre-releases of one X.Y.Z replace each other.
          The new version is installed first and the old one removed afterwards
          (afterInstallExecute), so solidcraft.exe and the Start menu shortcut stay at their path
@@ -52,7 +93,7 @@
          advertised, so removing the old product leaves it in place (see StartMenuShortcut for the
          one upgrade path that still loses it). -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallExecute"
-        DowngradeErrorMessage="A newer version of SolidCraft is already installed." />
+        DowngradeErrorMessage="A newer version of $(var.AppName) is already installed." />
     <!-- With the old files still in place during the install, the default rules ("o": replace
          only an older file version) would keep the old solidcraft.exe of a pre-release or nightly
          of the same X.Y.Z, whose file version is the same. "a" replaces every file,
@@ -70,12 +111,12 @@
          ProductCode, then removes that old path on upgrade (#9366). -->
     <Icon Id="SolidcraftIcon.exe" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="SolidcraftIcon.exe" />
-    <Property Id="ARPURLINFOABOUT" Value="https://docs.solidcraft.io/" />
-    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/bherbruck/solidcraft/releases" />
-    <Property Id="ARPHELPLINK" Value="https://github.com/bherbruck/solidcraft/issues" />
+    <Property Id="ARPURLINFOABOUT" Value="$(var.AboutUrl)" />
+    <Property Id="ARPURLUPDATEINFO" Value="$(var.UpdatesUrl)" />
+    <Property Id="ARPHELPLINK" Value="$(var.HelpUrl)" />
 
     <StandardDirectory Id="ProgramFiles6432Folder">
-      <Directory Id="INSTALLFOLDER" Name="SolidCraft" />
+      <Directory Id="INSTALLFOLDER" Name="$(var.AppName)" />
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
 
@@ -85,20 +126,20 @@
          UpgradeCode) removes the old folder and installs into Program Files\SolidCraft
          (docs/compatibility.md). -->
     <Property Id="SOLIDCRAFTMACHINEDIR">
-      <RegistrySearch Id="PreviousInstallFolder" Root="HKLM" Key="Software\SolidCraft" Name="InstallDir" Type="raw" />
+      <RegistrySearch Id="PreviousInstallFolder" Root="HKLM" Key="Software\$(var.AppName)" Name="InstallDir" Type="raw" />
     </Property>
     <Property Id="SOLIDCRAFTUSERDIR">
-      <RegistrySearch Id="PreviousUserInstallFolder" Root="HKCU" Key="Software\SolidCraft" Name="InstallDir" Type="raw" />
+      <RegistrySearch Id="PreviousUserInstallFolder" Root="HKCU" Key="Software\$(var.AppName)" Name="InstallDir" Type="raw" />
     </Property>
     <Property Id="SOLIDCRAFTUSERVERSION">
-      <RegistrySearch Id="PreviousUserVersion" Root="HKCU" Key="Software\SolidCraft" Name="SortableVersion" Type="raw" />
+      <RegistrySearch Id="PreviousUserVersion" Root="HKCU" Key="Software\$(var.AppName)" Name="SortableVersion" Type="raw" />
     </Property>
     <Property Id="SOLIDCRAFTUSERPRODUCT">
-      <RegistrySearch Id="PreviousUserProductCode" Root="HKCU" Key="Software\SolidCraft" Name="ProductCode" Type="raw" />
+      <RegistrySearch Id="PreviousUserProductCode" Root="HKCU" Key="Software\$(var.AppName)" Name="ProductCode" Type="raw" />
     </Property>
     <!-- The program itself in that folder: a record alone (a folder deleted by hand) is no install. -->
     <Property Id="SOLIDCRAFTUSEREXE">
-      <RegistrySearch Id="PreviousUserInstallExe" Root="HKCU" Key="Software\SolidCraft" Name="InstallDir" Type="directory">
+      <RegistrySearch Id="PreviousUserInstallExe" Root="HKCU" Key="Software\$(var.AppName)" Name="InstallDir" Type="directory">
         <FileSearch Id="PreviousUserInstallExeFile" Name="solidcraft.exe" />
       </RegistrySearch>
     </Property>
@@ -108,7 +149,7 @@
     <SetProperty Id="INSTALLFOLDER" Action="SetInstallFolderUser" Value="[SOLIDCRAFTUSERDIR]" After="SetInstallFolderMachine" Sequence="both"
         Condition="SOLIDCRAFTUSERDIR AND $(var.PerUser)" />
     <!-- Just for me, a first install: the user's own programs folder (FOLDERID_UserProgramFiles). -->
-    <SetProperty Id="INSTALLFOLDER" Action="SetInstallFolderUserDefault" Value="[LocalAppDataFolder]Programs\SolidCraft\" After="SetInstallFolderUser" Sequence="both"
+    <SetProperty Id="INSTALLFOLDER" Action="SetInstallFolderUserDefault" Value="[LocalAppDataFolder]Programs\$(var.AppName)\" After="SetInstallFolderUser" Sequence="both"
         Condition="NOT INSTALLFOLDER AND $(var.PerUser)" />
 
     <!-- The wizard (full UI only; `/qn` and `/passive` skip it and take the command line as it is).
@@ -125,7 +166,7 @@
          here (SortableVersion is zero-padded, so strings compare as versions). -->
     <SetProperty Id="SolidcraftUserDowngrade" Action="SetSolidcraftUserDowngrade" Value="1" After="SetSolidcraftUserUpgrade" Sequence="ui"
         Condition="SOLIDCRAFTUSEREXE AND NOT SOLIDCRAFTMACHINEDIR AND NOT WIX_UPGRADE_DETECTED AND NOT SolidcraftScopeFixed AND SOLIDCRAFTUSERVERSION &gt; &quot;$(var.SortableVersion)&quot;" />
-    <Launch Condition="NOT SolidcraftUserDowngrade" Message="A newer version of SolidCraft is already installed." />
+    <Launch Condition="NOT SolidcraftUserDowngrade" Message="A newer version of $(var.AppName) is already installed." />
     <SetProperty Id="ALLUSERS" Action="SetPerUserUpgradeAllUsers" Value="2" After="SetSolidcraftUserUpgrade" Sequence="ui"
         Condition="SolidcraftUserUpgrade" />
     <SetProperty Id="MSIINSTALLPERUSER" Action="SetPerUserUpgradeInstall" Value="1" After="SetPerUserUpgradeAllUsers" Sequence="ui"
@@ -134,10 +175,10 @@
         Condition="SolidcraftUserUpgrade" />
     <!-- The two folders the scope page switches between; an earlier install's folder in each. -->
     <SetProperty Id="SolidcraftMachineFolder" Action="SetSolidcraftMachineFolder" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="ui" Condition="NOT $(var.PerUser)" />
-    <SetProperty Id="SolidcraftUserFolder" Action="SetSolidcraftUserFolder" Value="[LocalAppDataFolder]Programs\SolidCraft\" After="SetSolidcraftMachineFolder" Sequence="ui" />
+    <SetProperty Id="SolidcraftUserFolder" Action="SetSolidcraftUserFolder" Value="[LocalAppDataFolder]Programs\$(var.AppName)\" After="SetSolidcraftMachineFolder" Sequence="ui" />
     <Property Id="SolidcraftScope" Value="machine" />
 
-    <Feature Id="Main" Title="SolidCraft" Level="1">
+    <Feature Id="Main" Title="$(var.AppName)" Level="1">
       <ComponentGroupRef Id="SolidcraftFiles" />
     </Feature>
 
@@ -158,8 +199,8 @@
     </UI>
 
     <Property Id="SolidcraftVersion" Value="$(var.DisplayVersion)" />
-    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="SolidCraft $(var.DisplayVersion) is installed. You can start it any time from the Start menu." />
-    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch SolidCraft" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="$(var.AppName) $(var.DisplayVersion) is installed. You can start it any time from the Start menu." />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch $(var.AppName)" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
     <Property Id="WixShellExecTarget" Value="[#SolidcraftExe]" />
     <!-- Runs in the wizard's own (unelevated) process, so the app starts as the user. -->
@@ -207,7 +248,7 @@
     <ComponentGroup Id="SolidcraftFiles" Directory="INSTALLFOLDER">
       <!-- A new GUID with the rename: the key file changed name. The UpgradeCode above is
            unchanged, so this MSI major-upgrades a pre-rename install. -->
-      <Component Id="SolidcraftApp" Guid="A379D509-D776-4B34-A3A4-71FBF5724971">
+      <Component Id="SolidcraftApp" Guid="$(var.AppGuid)">
         <File Id="SolidcraftExe" Source="$(var.BinDir)\solidcraft.exe" KeyPath="yes">
           <!-- The shortcut is "SolidCraft.lnk" again. Releases 0.30.1 and earlier advertised their
                shortcut, and an advertised shortcut is removed with its feature, by file name: when
@@ -218,9 +259,12 @@
                write a non-advertised shortcut of this name, which the old removal does not touch,
                and an update keeps it in place. 0.42 shipped it as "SolidCraft CAD"; the RemoveFile
                below deletes that leftover so an install or upgrade does not leave two entries. -->
-          <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="SolidCraft"
-              Description="SolidCraft parametric 3D CAD" WorkingDirectory="INSTALLFOLDER" Advertise="no" />
+          <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="$(var.AppName)"
+              Description="$(var.AppName) parametric 3D CAD" WorkingDirectory="INSTALLFOLDER" Advertise="no" />
         </File>
+        <!-- SolidCat leaves that entry, and the file types below, to SolidCraft: solidcat-registry.wxi
+             offers SolidCat for them without taking them over. -->
+        <?ifndef SolidCat ?>
         <RemoveFile Id="RemoveStartMenuShortcutCad" Directory="ProgramMenuFolder" Name="SolidCraft CAD.lnk" On="both" />
 
         <!-- .sc: SolidCraft's own format; SolidCraft is its default app. -->
@@ -254,6 +298,7 @@
         <!-- STEP, IGES and meshes: offered under "Open with", never forced as the default
              (the rest of their registration is in solidcraft-registry.wxi). -->
         <ProgId Id="Solidcraft.Model" Description="3D model" Icon="SolidcraftExe" IconIndex="0" />
+        <?endif?>
       </Component>
 
       <!-- Everything else SolidCraft registers, under HKMU: HKLM for all users, HKCU just for me.
@@ -261,31 +306,39 @@
            contexts at once (both kinds of install on one PC) keeps its per-user registry values
            when the per-user install is removed, which would leave this user's .sc files and
            solidcraft:// links pointing at a deleted program. -->
-      <Component Id="SolidcraftRegistryMachine" Guid="3E8C2B71-5D0A-4E9B-A6F4-71C9D2E58B03" Condition="NOT $(var.PerUser)">
+      <Component Id="SolidcraftRegistryMachine" Guid="$(var.RegistryMachineGuid)" Condition="NOT $(var.PerUser)">
+        <?ifdef SolidCat ?>
+        <?include solidcat-registry.wxi ?>
+        <?else?>
         <?include solidcraft-registry.wxi ?>
+        <?endif?>
       </Component>
-      <Component Id="SolidcraftRegistryUser" Guid="9B47D6E2-0C3F-4A18-8E5D-26F1B9A7C4E6" Condition="$(var.PerUser)">
+      <Component Id="SolidcraftRegistryUser" Guid="$(var.RegistryUserGuid)" Condition="$(var.PerUser)">
+        <?ifdef SolidCat ?>
+        <?include solidcat-registry.wxi ?>
+        <?else?>
         <?include solidcraft-registry.wxi ?>
+        <?endif?>
         <!-- The same goes for the Start menu shortcut (part of SolidcraftApp): removed with the
              per-user install, from the user's own Start menu only. -->
         <!-- Which version is installed, for the wizard's per-user update (SetPerUserUpgradeProduct). -->
-        <RegistryValue Root="HKMU" Key="Software\SolidCraft" Name="ProductCode" Value="[ProductCode]" Type="string" />
-        <RegistryValue Root="HKMU" Key="Software\SolidCraft" Name="SortableVersion" Value="$(var.SortableVersion)" Type="string" />
-        <RemoveFile Id="RemoveUserStartMenuShortcut" Directory="ProgramMenuFolder" Name="SolidCraft.lnk" On="uninstall" />
+        <RegistryValue Root="HKMU" Key="Software\$(var.AppName)" Name="ProductCode" Value="[ProductCode]" Type="string" />
+        <RegistryValue Root="HKMU" Key="Software\$(var.AppName)" Name="SortableVersion" Value="$(var.SortableVersion)" Type="string" />
+        <RemoveFile Id="RemoveUserStartMenuShortcut" Directory="ProgramMenuFolder" Name="$(var.AppName).lnk" On="uninstall" />
       </Component>
 
       <!-- The document icons the file types above show (several unversioned files: an explicit GUID, WIX0367). -->
-      <Component Id="SolidcraftDocumentIcons" Guid="5D2A8E61-3B7C-4F90-9A1E-C47B6D02F3A8" Subdirectory="icons">
+      <Component Id="SolidcraftDocumentIcons" Guid="$(var.DocumentIconsGuid)" Subdirectory="icons">
         <File Id="PartIcon" Source="$(var.BinDir)\icons\part.ico" KeyPath="yes" />
         <File Id="AssemblyIcon" Source="$(var.BinDir)\icons\assembly.ico" />
         <File Id="DrawingIcon" Source="$(var.BinDir)\icons\drawing.ico" />
         <File Id="DrawingTemplateIcon" Source="$(var.BinDir)\icons\drawing-template.ico" />
       </Component>
 
-      <Component Id="DxcCompiler" Guid="C698BCF7-518E-4F7D-A96F-59866E65C93F">
+      <Component Id="DxcCompiler" Guid="$(var.DxcCompilerGuid)">
         <File Id="DxcCompilerDll" Source="$(var.BinDir)\dxcompiler.dll" KeyPath="yes" />
       </Component>
-      <Component Id="DxcValidator" Guid="91072396-78F9-49B0-B992-79A045ADAC26">
+      <Component Id="DxcValidator" Guid="$(var.DxcValidatorGuid)">
         <File Id="DxcValidatorDll" Source="$(var.BinDir)\dxil.dll" KeyPath="yes" />
       </Component>
       <!-- WiX v5 harvests every licence without depending on the archive's file names. -->
@@ -296,16 +349,16 @@
       <!-- The install folder on the PATH, so MCP clients and shells find `solidcraft-cli` by name;
            removed again on uninstall. The system PATH for all users, the user's own PATH just for
            me (writing the system one needs an administrator). -->
-      <Component Id="SolidcraftPathMachine" Guid="6F0F3B0E-2D8B-4C47-9C3E-8B1B6E0B6A11" Condition="NOT $(var.PerUser)">
-        <RegistryValue Root="HKMU" Key="Software\SolidCraft" Name="CliOnPath" Value="system" Type="string" KeyPath="yes" />
+      <Component Id="SolidcraftPathMachine" Guid="$(var.PathMachineGuid)" Condition="NOT $(var.PerUser)">
+        <RegistryValue Root="HKMU" Key="Software\$(var.AppName)" Name="CliOnPath" Value="system" Type="string" KeyPath="yes" />
         <Environment Id="SolidcraftPath" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="yes" Permanent="no" />
       </Component>
-      <Component Id="SolidcraftPathUser" Guid="0C5B8E43-7A1D-4F06-B2E9-3D5A9C4F7E28" Condition="$(var.PerUser)">
-        <RegistryValue Root="HKMU" Key="Software\SolidCraft" Name="CliOnPath" Value="user" Type="string" KeyPath="yes" />
+      <Component Id="SolidcraftPathUser" Guid="$(var.PathUserGuid)" Condition="$(var.PerUser)">
+        <RegistryValue Root="HKMU" Key="Software\$(var.AppName)" Name="CliOnPath" Value="user" Type="string" KeyPath="yes" />
         <Environment Id="SolidcraftUserPath" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="no" Permanent="no" />
       </Component>
       <!-- Several unversioned files: an explicit GUID (WIX0367). -->
-      <Component Id="SolidcraftLicences" Guid="CDEDEE8D-4BE9-4872-A2EA-EE623A6C7E91">
+      <Component Id="SolidcraftLicences" Guid="$(var.LicencesGuid)">
         <File Id="LicenseMit" Source="$(var.BinDir)\LICENSE-MIT" KeyPath="yes" />
         <File Id="LicenseApache" Source="$(var.BinDir)\LICENSE-APACHE" />
         <File Id="Notice" Source="$(var.BinDir)\NOTICE" />

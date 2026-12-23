@@ -60,6 +60,16 @@ macro_rules! unpaged_preferences {
             /// last ticked, across restarts too. Set by the menu's own tick; no Preferences page shows or
             /// resets it. Off until the person first ticks it: every body, as before.
             export_visible_only: bool = false;
+            /// Read with a line drag drawing a line by default in SolidCat. Missing (false) only in
+            /// preferences saved before that, which carry `line_drag_draws_one: false` whether it was
+            /// chosen or not: [`migrate`] turns it on once in SolidCat and sets this, so turning it off
+            /// in Preferences stays.
+            #[serde(default)]
+            line_drag_migrated: bool = true;
+            /// Read with SolidCat keeping every unsaved design in the browser by default; missing in
+            /// preferences saved before that. As [`Prefs::line_drag_migrated`]: on once, then as chosen.
+            #[serde(default)]
+            keep_unsaved_migrated: bool = true;
             /// The distance the last new extrude was applied with, in mm (empty until one is); kept when
             /// defaults are restored.
             extrude_last_distance: String = String::new();

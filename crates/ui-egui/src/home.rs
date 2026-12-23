@@ -620,18 +620,22 @@ const BOWL_PICTURE: &str = "catbowl";
 fn shipped_picture(key: &str) -> Option<PreviewImage> {
     #[cfg(feature = "solidcat")]
     if key == BOWL_PICTURE {
-        return decode_thumbnail(include_bytes!("../assets/cat/catbowl.png").to_vec());
+        return decode_thumbnail(crate::cat_pictures::bytes(crate::cat_pictures::BOWL)?.to_vec());
     }
     sample_picture(key.strip_prefix("sample:")?.parse().ok()?)
 }
 
 /// Ask for the app's own pictures, once: the bowl's first, then the samples' in the order of
-/// their tiles, so those on the screen come before those further down.
+/// their tiles, so those on the screen come before those further down. In the browser the bowl's
+/// can come after the page's first frame, and its tile has the plain icon until then.
 fn want_shipped(h: &mut HomeState) {
     #[cfg(feature = "solidcat")]
     if !h.thumbs.contains_key(BOWL_PICTURE) {
-        h.thumbs.insert(BOWL_PICTURE.into(), None);
-        h.shipped.push_front((BOWL_PICTURE.into(), None));
+        crate::cat_pictures::ask(crate::cat_pictures::BOWL);
+        if crate::cat_pictures::bytes(crate::cat_pictures::BOWL).is_some() {
+            h.thumbs.insert(BOWL_PICTURE.into(), None);
+            h.shipped.push_front((BOWL_PICTURE.into(), None));
+        }
     }
     for i in 0..solidcraft_engine::sample::samples().len() {
         let key = format!("sample:{i}");
@@ -2301,6 +2305,22 @@ mod tests {
             assert_eq!(h.ready_samples(), samples);
             assert!(h.shipped.is_empty() && h.failed.is_empty());
         }
+    }
+
+    /// In the browser the bowl's picture comes after the page: its tile waits without a mark that
+    /// it failed, and gets the picture in the next frame there is.
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn the_bowls_picture_can_come_after_the_page() {
+        crate::cat_pictures::beside_the_page();
+        let mut h = crate::scenario::Harness::new();
+        h.app.home = HomeState::default();
+        h.app.home.show(0);
+        h.frames(12);
+        assert!(!h.app.home.thumbs.contains_key(BOWL_PICTURE) && h.app.home.failed.is_empty());
+        assert!(crate::cat_pictures::fetch_for_test() > 0, "the page asked for it");
+        h.frames(12);
+        assert!(h.app.home.thumbs.get(BOWL_PICTURE).is_some_and(Option::is_some));
     }
 
     /// On the page: no picture in its first frame, then at most one more in each.

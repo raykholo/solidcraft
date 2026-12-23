@@ -260,7 +260,7 @@ fn the_art_decodes_into_a_face_and_fifteen_frames() {
     let face = decode(FACE_64);
     assert_eq!(face.resolution(), [64, 64]);
     assert_eq!(decode(FACE_32).resolution(), [32, 32]);
-    let pet = frames(&decode(PET_STRIP));
+    let pet = frames(&decode(crate::cat_pictures::bytes(crate::cat_pictures::PET).unwrap()));
     assert_eq!(pet.len(), PET_FRAMES);
     assert!(pet.iter().all(|f| f.resolution() == [64, 64] && f.pixels().iter().any(|p| p.a() > 0)), "every frame has a cat in it");
 }

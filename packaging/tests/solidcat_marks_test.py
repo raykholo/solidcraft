@@ -144,7 +144,9 @@ class MacAndWindowsPackages(unittest.TestCase):
         for needed in ("solidcat/solidcat.icns", "background-solidcat.tiff", '[ "$BUNDLE_NAME" != SolidCat ] || doc_icon="$BUNDLE_ICON"'):
             self.assertIn(needed, macos)
         windows = (ROOT / "packaging/windows/package.ps1").read_text(encoding="utf-8")
-        self.assertEqual(windows.count("assets/icons/app/solidcat/solidcat.ico"), 2)
+        self.assertEqual(windows.count("assets/icons/app/solidcat/solidcat.ico"), 1)
+        for needed in ("solidcat') { $SolidCatIcon } else", "solidcat') { $Icon = $SolidCatIcon }"):
+            self.assertIn(needed, windows)
         art = (ROOT / "assets/platforms/macos/dmg/background-solidcat.tiff").read_bytes()
         self.assertNotEqual(art, (ROOT / "assets/platforms/macos/dmg/background.tiff").read_bytes())
 

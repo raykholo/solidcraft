@@ -3,8 +3,9 @@
 Source: the cat plugin raykholo/sc-cat, 0f6915c (the cat walks everywhere again; main at 38a1284 plus the yarn click fix and the new walk; house cats only: default, tabby, tuxedo, calico, Persian, and Scottish Fold, with chonk; theme pointer) (`src/`, `art/`, `coats/`, and `docs/`; `dist/pkg/` is what its `build.sh` writes with `CAT_DIST` set to this folder).
 
 The app compiles the package in `dist/pkg/` into every `cat` build (see
-`crates/ui-egui/src/cat_overlay.rs`), so the web build needs no Python. `dist/pkg/` is generated
-and committed.
+`crates/ui-egui/src/cat_overlay.rs`). SolidCat's browser build is the exception for the two large
+pictures, `cat-atlas.png` and `cat-mask.png`: they are files beside the page, and the program holds
+their SHA-256 (`crates/ui-egui/src/cat_pictures.rs`). `dist/pkg/` is generated and committed.
 
 Regenerate from an sc-cat checkout at that commit (needs python3, zip, and ImageMagick), not here:
 

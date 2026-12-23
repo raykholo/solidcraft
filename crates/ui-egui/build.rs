@@ -22,6 +22,40 @@ fn main() {
         eprintln!("keyboard profiles: {e}");
         std::process::exit(1);
     }
+    if std::env::var_os("CARGO_FEATURE_CAT").is_some()
+        && let Err(e) = cat_pictures()
+    {
+        eprintln!("cat pictures: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// `$OUT_DIR/cat_pictures.rs`: `BESIDE` and `PICTURES` for src/cat_pictures.rs, from the list in
+/// `assets/cat/web-pictures.txt`. SolidCat's browser build gets each picture's name beside the page
+/// (scripts/solidcat-web-pictures.py writes the file) and its hash; every other build its bytes too.
+fn cat_pictures() -> Result<(), String> {
+    use sha2::Digest;
+    let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|v| v == value);
+    let beside = is("CARGO_CFG_TARGET_ARCH", "wasm32") && std::env::var_os("CARGO_FEATURE_SOLIDCAT").is_some();
+    let here = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").map_err(|e| e.to_string())?);
+    let list = here.join("assets/cat/web-pictures.txt");
+    println!("cargo:rerun-if-changed={}", list.display());
+    let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+    let mut out = format!("const BESIDE: bool = {beside};\n/// The pictures.\npub static PICTURES: &[Picture] = &[\n");
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
+        let path = here.join("../..").join(line);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let sha256: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let name = path.file_name().and_then(|n| n.to_str()).ok_or("a picture's file name is not UTF-8")?;
+        let stem = name.strip_suffix(".png").ok_or_else(|| format!("{line}: not a PNG"))?;
+        let file = format!("cat/{stem}-{}.png", sha256.get(..16).unwrap_or(&sha256));
+        let inside = if beside { "None".to_owned() } else { format!("Some(include_bytes!({:?}))", path.display().to_string()) };
+        out += &format!("    Picture {{ name: {name:?}, file: {file:?}, sha256: {sha256:?}, size: {}, inside: {inside} }},\n", bytes.len());
+    }
+    out += "];\n";
+    let dest = std::path::Path::new(&std::env::var("OUT_DIR").map_err(|e| e.to_string())?).join("cat_pictures.rs");
+    std::fs::write(dest, out).map_err(|e| e.to_string())
 }
 
 /// `$OUT_DIR/keyboard_profiles.rs`: `BUILTIN`, `(id, JSON text)` for each file in

@@ -37,7 +37,6 @@ pub const PET_LINGER: f64 = 1.0;
 
 const FACE_64: &[u8] = include_bytes!("../assets/cat/cat-face-64.png");
 const FACE_32: &[u8] = include_bytes!("../assets/cat/cat-face-32.png");
-const PET_STRIP: &[u8] = include_bytes!("../assets/cat/pet-me-frames.png");
 
 /// What the person did on the card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -341,10 +340,11 @@ fn frames(strip: &egui::ColorImage) -> Vec<egui::ColorImage> {
         .collect()
 }
 
-/// The pet animation's frames as textures, named from `name`.
+/// The pet animation's frames as textures, named from `name`: none until its picture is here.
 pub(crate) fn pet_textures(ctx: &egui::Context, name: &str) -> Vec<egui::TextureHandle> {
     let load = |(n, image)| ctx.load_texture(format!("{name}_{n}"), image, egui::TextureOptions::LINEAR);
-    frames(&decode(PET_STRIP)).into_iter().enumerate().map(load).collect()
+    let Some(strip) = crate::cat_pictures::bytes(crate::cat_pictures::PET) else { return Vec::new() };
+    frames(&decode(strip)).into_iter().enumerate().map(load).collect()
 }
 
 fn textures(ctx: &egui::Context) -> Textures {
@@ -568,7 +568,7 @@ fn card(helper: &mut Helper, ctx: &egui::Context, now: f64) {
                     let side = t.space_24 * 2.0;
                     let (face, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
                     let texture = match frame {
-                        Some(n) => &textures.pet[n.min(textures.pet.len() - 1)],
+                        Some(n) => textures.pet.get(n).or(textures.pet.last()).unwrap_or(&textures.face_64),
                         None if side * ctx.pixels_per_point() < 48.0 => &textures.face_32,
                         None => &textures.face_64,
                     };

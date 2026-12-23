@@ -17,7 +17,8 @@
          updater runs it (`/passive` with the same properties);
        - both side by side;
        - just for me as a standard user with no administrator rights;
-       - (optional, -FromRelease) the latest published release, then the new MSI over it.
+       - (optional, -FromRelease) the latest published release, then the new MSI over it;
+       - SolidCat's MSI beside SolidCraft's, both ways: each is updated and removed on its own.
     4. (optional, -Ui) drives the full wizard with keystrokes and saves screenshots of its pages.
 
   Exits non-zero on the first failed check.
@@ -62,12 +63,12 @@ foreach ($kind in 'part', 'assembly', 'drawing', 'drawing-template') {
 }
 $Icon = Join-Path $Root 'assets/icons/app/windows/exports/solidcraft.ico'
 
-function Build-Msi([string] $Version, [string] $Wxs, [string] $Name) {
+function Build-Msi([string] $Version, [string] $Wxs, [string] $Name, [string[]] $Edition = @()) {
   $msi = Join-Path $Out $Name
   $sortable = (($Version -split '\.') | ForEach-Object { $_.PadLeft(5, '0') }) -join '.'
   & wix build $Wxs -arch $Arch -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext `
     -culture en-US -loc (Join-Path $Root 'assets/platforms/windows/solidcraft.en-us.wxl') `
-    -d "Version=$Version" -d "DisplayVersion=$Version" -d "SortableVersion=$sortable" -d "BinDir=$Stage" -d "IconPath=$Icon" -o $msi 2>&1 | Out-Host
+    -d "Version=$Version" -d "DisplayVersion=$Version" -d "SortableVersion=$sortable" -d "BinDir=$Stage" -d "IconPath=$Icon" @Edition -o $msi 2>&1 | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "wix build $Name failed ($LASTEXITCODE)" }
   return $msi
 }
@@ -162,12 +163,12 @@ $UserMenu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\SolidCraft.lnk"
 # The installed SolidCraft versions in one Windows Installer context: 4 all users, 2 this user
 # (unmanaged). Windows lists both in Programs and Features, and keeps a per-user product's
 # uninstall entry under HKLM too, so the context is what tells them apart.
-function Get-Installed([int] $Context) {
+function Get-Installed([int] $Context, [string] $Name = 'SolidCraft') {
   # PowerShell unrolls the returned collection into its items.
   $found = @()
   foreach ($product in @(Invoke-Com $Installer 'ProductsEx' 'GetProperty' @('', '', $Context))) {
     if ($null -eq $product) { continue }
-    if ((Invoke-Com $product 'InstallProperty' 'GetProperty' @('ProductName')) -eq 'SolidCraft') {
+    if ((Invoke-Com $product 'InstallProperty' 'GetProperty' @('ProductName')) -eq $Name) {
       $found += Invoke-Com $product 'InstallProperty' 'GetProperty' @('VersionString')
     }
   }
@@ -352,6 +353,61 @@ if ($FromRelease) {
   Assert-NoUser
   Check ((Invoke-Msi @('/x', "`"$V1`"", '/qn') 'uninstall after release upgrade') -eq 0) 'uninstall'
   Assert-NoMachine
+}
+
+# ---- SolidCat beside SolidCraft ----------------------------------------------------------------
+# A product of its own (solidcraft.wxs, `-d SolidCat=1`): neither installer may touch what the other
+# installed. SolidCat packages from before it had its own installer are SolidCraft to Windows, so
+# this is also what happens to those: they stay until they are removed.
+Write-Output '==> SolidCat beside SolidCraft'
+$CatEdition = @('-d', 'SolidCat=1', '-loc', (Join-Path $Root 'assets/platforms/windows/solidcat.en-us.wxl'))
+$Cat1 = Build-Msi '99.0.1' $Wxs 'cat1.msi' $CatEdition
+$Cat2 = Build-Msi '99.0.2' $Wxs 'cat2.msi' $CatEdition
+$CatNew = @(Get-IceFindings $Cat1 'solidcat' | Where-Object { $_ -like 'error *' -and $_ -notin $Findings })
+Check ($CatNew.Count -eq 0) "SolidCat: no ICE error that SolidCraft's MSI does not have ($($CatNew -join '; '))"
+$CatMachine = @{ Hive = 'HKLM:'; Context = 4; Scope = 'Machine'; Dir = ($MachineDir -replace 'SolidCraft$', 'SolidCat'); Menu = ($MachineMenu -replace 'SolidCraft\.lnk$', 'SolidCat.lnk') }
+$CatUser = @{ Hive = 'HKCU:'; Context = 2; Scope = 'User'; Dir = ($UserDir -replace 'SolidCraft$', 'SolidCat'); Menu = ($UserMenu -replace 'SolidCraft\.lnk$', 'SolidCat.lnk') }
+function Assert-Cat($At, [string] $Version) {
+  Check (Test-Path "$($At.Dir)\solidcraft.exe") "SolidCat: $($At.Dir)\solidcraft.exe"
+  Check (Test-Path $At.Menu) "SolidCat: $($At.Menu)"
+  Check ((Get-ItemProperty "$($At.Hive)\Software\SolidCat" -ErrorAction SilentlyContinue).InstallDir -like "$($At.Dir)*") "SolidCat: $($At.Hive)\Software\SolidCat InstallDir"
+  Check ((Get-Command-Value "$($At.Hive)\Software\Classes\Solidcat.Design\shell\open\command") -like "*$($At.Dir)*") 'SolidCat: opens designs under its own id'
+  Check ((Get-PathEntries $At.Scope $At.Dir) -eq 1) 'SolidCat: install folder once on the PATH'
+  $v = Get-Installed $At.Context 'SolidCat'
+  Check ($v.Count -eq 1 -and $v[0] -eq $Version) "SolidCat: one installed product, version $Version (found $($v -join ', '))"
+}
+function Assert-NoCat($At) {
+  Check (-not (Test-Path "$($At.Dir)\solidcraft.exe")) 'SolidCat: no files left'
+  Check (-not (Test-Path $At.Menu)) 'SolidCat: no Start menu entry left'
+  Check (-not (Test-Path "$($At.Hive)\Software\SolidCat")) "SolidCat: no $($At.Hive)\Software\SolidCat left"
+  Check (-not (Test-Path "$($At.Hive)\Software\Classes\Solidcat.Design")) 'SolidCat: no Solidcat.Design left'
+  Check ((Get-PathEntries $At.Scope $At.Dir) -eq 0) 'SolidCat: not on the PATH'
+  Check ((Get-Installed $At.Context 'SolidCat').Count -eq 0) 'SolidCat: no product left'
+}
+foreach ($way in @(@{ Name = 'all users'; Arguments = @(); At = $CatMachine }, @{ Name = 'just for me'; Arguments = $PerUser; At = $CatUser })) {
+  $machine = $way.At.Context -eq 4
+  function Assert-Stock([string] $Version) { if ($machine) { Assert-Machine $Version } else { Assert-User $Version } }
+  Check ((Invoke-Msi (@('/i', "`"$V1`"", '/qn') + $way.Arguments) "SolidCraft $($way.Name) before SolidCat") -eq 0) "$($way.Name): SolidCraft installs"
+  Check ((Invoke-Msi (@('/i', "`"$Cat1`"", '/qn') + $way.Arguments) "SolidCat $($way.Name)") -eq 0) "$($way.Name): SolidCat installs beside SolidCraft"
+  Assert-Stock '99.0.1'
+  Assert-Cat $way.At '99.0.1'
+  Check ((Invoke-Msi (@('/i', "`"$Cat2`"", '/qn') + $way.Arguments) "SolidCat $($way.Name) upgrade") -eq 0) "$($way.Name): SolidCat updates SolidCat"
+  Assert-Stock '99.0.1'
+  Assert-Cat $way.At '99.0.2'
+  Check ((Invoke-Msi @('/x', "`"$V1`"", '/qn') "SolidCraft $($way.Name) uninstall beside SolidCat") -eq 0) "$($way.Name): SolidCraft uninstalls"
+  if ($machine) { Assert-NoMachine } else {
+    # Not Assert-NoUser: SolidCat's "Open with" entries keep the .sc key itself.
+    Check (-not (Test-Path "$UserDir\solidcraft.exe")) 'just for me: SolidCraft left no files beside SolidCat'
+    Check (-not (Test-Path $UserMenu)) 'just for me: SolidCraft left no Start menu entry beside SolidCat'
+    Check (-not (Test-Path 'HKCU:\Software\SolidCraft')) 'just for me: SolidCraft left no HKCU\Software\SolidCraft'
+    Check ((Get-Installed 2).Count -eq 0) 'just for me: no SolidCraft product beside SolidCat'
+  }
+  Assert-Cat $way.At '99.0.2'
+  Check ((Invoke-Msi (@('/i', "`"$V1`"", '/qn') + $way.Arguments) "SolidCraft $($way.Name) after SolidCat") -eq 0) "$($way.Name): SolidCraft installs beside SolidCat"
+  Check ((Invoke-Msi @('/x', "`"$Cat2`"", '/qn') "SolidCat $($way.Name) uninstall") -eq 0) "$($way.Name): SolidCat uninstalls"
+  Assert-NoCat $way.At
+  Assert-Stock '99.0.1'
+  Check ((Invoke-Msi @('/x', "`"$V1`"", '/qn') "SolidCraft $($way.Name) cleanup") -eq 0) "$($way.Name): SolidCraft uninstalls"
 }
 
 # ---- the wizard ----------------------------------------------------------------------------

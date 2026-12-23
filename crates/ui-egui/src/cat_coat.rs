@@ -4,7 +4,7 @@ use crate::ui_kit::BackingTooltipExt as _;
 pub use solidcraft_engine::plugin::cat_coat::Coat;
 
 #[cfg(any(feature = "cat", test))]
-const PICKER_COATS: &[(&str, &str)] = &[
+pub(crate) const PICKER_COATS: &[(&str, &str)] = &[
     ("default", "cat.coat.default"),
     ("tabby", "cat.coat.tabby"),
     ("tuxedo", "cat.coat.tuxedo"),
@@ -32,8 +32,54 @@ pub(crate) fn selected(prefs: &crate::prefs::Prefs, plugin: &str) -> (Coat, Opti
 }
 
 #[cfg(feature = "cat")]
+const ERROR_ID: &str = "cat_coat_error";
+
+/// Ask for a coat file and wear it, or keep why it can't be used for [`file_error`].
+#[cfg(feature = "cat")]
+pub(crate) fn choose_file(app: &mut crate::SolveApp, ctx: &egui::Context) {
+    let ctx = ctx.clone();
+    app.pick_file(tr!("cat.coat.label"), &["json"], move |app, path| {
+        let Some(path) = path else { return };
+        let result = solidcraft_engine::io::vfs::read(&path, 8192)
+            .map_err(|e| format!("coat: {}", e.to_string().replace(['\n', '\r'], " ")))
+            .and_then(|bytes| {
+                let text = String::from_utf8(bytes).map_err(|_| "coat: expected UTF-8".to_owned())?;
+                Coat::parse(&text)?;
+                Ok(text)
+            });
+        let error = match result {
+            Ok(text) => {
+                app.preferences.cat_coat = "file".into();
+                app.preferences.cat_coat_json = text;
+                None
+            }
+            Err(e) => Some(e),
+        };
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(ERROR_ID), error));
+    });
+}
+
+/// Why the chosen coat file can't be used, when it can't.
+#[cfg(feature = "cat")]
+pub(crate) fn file_error(app: &crate::SolveApp, ui: &mut egui::Ui) {
+    let error = ui
+        .ctx()
+        .data(|d| d.get_temp::<Option<String>>(egui::Id::unique(ERROR_ID)))
+        .flatten()
+        .or_else(|| selected(&app.preferences, "cat-chases-mouse").1);
+    if let Some(reason) = error {
+        ui.label(tr!(app, "cat.coat.error", reason = reason.as_str()));
+    }
+}
+
+/// The page that says how to draw a coat like one's own cat.
+#[cfg(feature = "cat")]
+pub(crate) fn make_link(app: &crate::SolveApp, ui: &mut egui::Ui) {
+    ui.hyperlink_to(tr!(app, "cat.coat.make"), "https://raw.githubusercontent.com/raykholo/sc-cat/main/docs/your-own-cat.md");
+}
+
+#[cfg(feature = "cat")]
 pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
-    let error_id = egui::Id::unique("cat_coat_error");
     let mut choose = false;
     ui.label(tr!(app, "cat.coat.label"));
     let key = match app.preferences.cat_coat.as_str() {
@@ -66,32 +112,11 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     })
     .backing_on_hover_text(tr!(app, "cat.coat.tip"));
     if choose {
-        let ctx = ui.ctx().clone();
-        app.pick_file(tr!("cat.coat.label"), &["json"], move |app, path| {
-            let Some(path) = path else { return };
-            let result = solidcraft_engine::io::vfs::read(&path, 8192)
-                .map_err(|e| format!("coat: {}", e.to_string().replace(['\n', '\r'], " ")))
-                .and_then(|bytes| {
-                    let text = String::from_utf8(bytes).map_err(|_| "coat: expected UTF-8".to_owned())?;
-                    Coat::parse(&text)?;
-                    Ok(text)
-                });
-            let error = match result {
-                Ok(text) => {
-                    app.preferences.cat_coat = "file".into();
-                    app.preferences.cat_coat_json = text;
-                    None
-                }
-                Err(e) => Some(e),
-            };
-            ctx.data_mut(|d| d.insert_temp(error_id, error));
-        });
+        choose_file(app, ui.ctx());
     }
-    let error = ui.ctx().data(|d| d.get_temp::<Option<String>>(error_id)).flatten().or_else(|| selected(&app.preferences, "cat-chases-mouse").1);
-    if let Some(reason) = error {
-        ui.label(tr!(app, "cat.coat.error", reason = reason.as_str()));
-    }
-    ui.hyperlink_to(tr!(app, "cat.coat.make"), "https://raw.githubusercontent.com/raykholo/sc-cat/main/docs/your-own-cat.md");
+    file_error(app, ui);
+    make_link(app, ui);
+    crate::cat_overlay::ask_for_pictures();
     if crate::plugin_overlay::cat_preview(app, ui) {
         return;
     }
@@ -144,7 +169,7 @@ pub(crate) fn chonk_control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
 /// The cached sitting cell remains available without a graphics device.
 #[cfg(feature = "cat")]
 fn fallback_pixels() -> Option<Vec<u8>> {
-    let (size, rgba) = solidcraft_engine::plugin::shader::decode_atlas(include_bytes!("../../../vendor/solidcat/dist/pkg/cat-atlas.png")).ok()?;
+    let (size, rgba) = solidcraft_engine::plugin::shader::decode_atlas(crate::cat_pictures::bytes(crate::cat_pictures::ATLAS)?).ok()?;
     let width = size[0] as usize;
     let mut pixels: Vec<u8> = Vec::new();
     for y in 825..990 {
@@ -156,16 +181,24 @@ fn fallback_pixels() -> Option<Vec<u8>> {
 #[cfg(feature = "cat")]
 pub(crate) const EXPORTED_DEFAULT: &str = include_str!("../../../assets/solidcat/coats/default.json");
 
+/// The coat the cat wears in the `cat_coat` setting `id`: a theme may bring its own default.
 #[cfg(feature = "cat")]
-pub(crate) fn themed(app: &crate::SolveApp, plugin: &str) -> Coat {
-    if plugin == "cat-chases-mouse"
-        && app.preferences.cat_coat == "default"
+pub(crate) fn of_look(app: &crate::SolveApp, id: &str) -> Coat {
+    if id == "default"
         && let Some(coat) = crate::prefs::active_theme_file(app)
             .and_then(|f| f.cat.as_ref())
             .and_then(|v| v.get("coat"))
             .and_then(|v| Coat::parse(&v.to_string()).ok())
     {
         return coat;
+    }
+    Coat::selected(id, &app.preferences.cat_coat_json).unwrap_or_default()
+}
+
+#[cfg(feature = "cat")]
+pub(crate) fn themed(app: &crate::SolveApp, plugin: &str) -> Coat {
+    if plugin == "cat-chases-mouse" && app.preferences.cat_coat == "default" {
+        return of_look(app, "default");
     }
     selected(&app.preferences, plugin).0
 }

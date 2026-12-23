@@ -2007,9 +2007,17 @@ fn end_process() -> ! {
 /// ([`solidcraft_cli::register_kernel`], `docs/design/kernel-layer.md` §3).
 pub use solidcraft_cli::register_kernel;
 
+/// What the packaging scripts look for in the program file to know it is SolidCat (`solidcat_built`
+/// in `scripts/solidcat-lib.sh`): they can't run a program built for another system.
+#[cfg(feature = "solidcat")]
+const SOLIDCAT_MARK: &str = "solidcraft-edition:solidcat";
+
 /// Runs the desktop app, or the CLI when started as `solidcraft-cli` or with `--cli`: the whole
 /// `solidcraft` program. A binary that adds its own kernel ([`register_kernel`]) calls this after.
 pub fn run() -> eframe::Result {
+    // `black_box` keeps the text in the finished file: nothing else reads it.
+    #[cfg(feature = "solidcat")]
+    let _ = std::hint::black_box(SOLIDCAT_MARK);
     if std::env::args_os().nth(1).is_some_and(|a| a == "--check-coat") {
         let path = std::env::args().nth(2);
         cli_exit(solidcraft_cli::check_coat(path.as_deref()));

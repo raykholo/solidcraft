@@ -165,6 +165,8 @@ serde_json = { workspace = true }
 solidcraft-ui-text = { workspace = true }
 # Deflates the tables of the message catalogs the app embeds (build.rs).
 flate2 = { workspace = true }
+# The hashes of the cat's pictures, by which the browser build checks the ones it fetches (build.rs).
+sha2 = { workspace = true }
 
 # Most integration tests share one binary, tests/integration.rs, which takes each file in tests/ as
 # a module: every test binary links this crate and everything below it, which took minutes and about

@@ -52,6 +52,28 @@ payload = b''.join(chunks)
 PY
 ```
 
+The Linux, FreeBSD, and macOS scripts stop when the program they're given was built without the
+`solidcat` feature: they look in the file for the text `SOLIDCAT_MARK` (`apps/solidcraft/src/lib.rs`).
+The Windows script reads the program's product name.
+
+## Windows installer
+
+`packaging/windows/package.ps1` gives WiX `-d SolidCat=1` when `SOLIDCRAFT_EDITION=solidcat`. The
+installer is then a product of its own: the name SolidCat in the Start menu and in the list of
+installed apps, the folder `Program Files\SolidCat` (or `%LocalAppData%\Programs\SolidCat`), and its own
+upgrade code, component ids, and registry keys. It can be installed beside SolidCraft, and each is
+updated and removed on its own. SolidCat is offered for design files and `solidcraft://` links ("Open
+with" and Default apps), but never makes itself their owner.
+
+SolidCat installers from before this are SolidCraft to Windows: the new one can't tell them from a
+real SolidCraft, so it leaves them installed. Remove the old "SolidCraft" entry by hand.
+
+## Web package and link preview
+
+`SOLIDCRAFT_EDITION=solidcat packaging/web/package.sh` builds and zips SolidCat's site.
+`link-preview.png` is what chat apps and social sites show for a link to it. After changing the cube
+or the cat, draw it again with `python3 assets/icons/app/solidcat/make_link_preview.py`.
+
 ## No SolidCraft marks
 
 SolidCat shows and ships none of SolidCraft's logo or icons. The in-app marks are under
@@ -61,6 +83,16 @@ the Linux icon staging. Check a finished web build or an unpacked package with:
 
 ```sh
 python3 scripts/solidcat-no-sc-marks.py <directory or file>...
+```
+
+The build stops when one of these icons is missing
+or when something of SolidCraft's that a step replaces isn't there as expected. The error names the step
+and the file (`scripts/solidcat-lib.sh`, `scripts/solidcat-web-skin.sh`, `packaging/env.sh`). After changing
+`apps/solidcraft-web/index.html`, its manifest, or the Linux desktop files, this checks in seconds
+that every step still fits:
+
+```sh
+python3 -I packaging/tests/solidcat_skin_test.py
 ```
 
 ## Optional paw pointer

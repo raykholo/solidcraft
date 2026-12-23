@@ -53,6 +53,82 @@ fn both_shaders_pass_the_checks_an_installed_overlay_passes() {
     }
 }
 
+/// Both overlays load from what is here now, as `plugin_overlay` loads them.
+fn loads() -> bool {
+    let load = |key: &str| crate::plugin_shaders::load(crate::builtin_plugins::folder(ID), key.to_owned(), Default::default(), 8192);
+    [ANIMATED, STILL].into_iter().all(|key| load(key).is_ok())
+}
+
+#[test]
+fn the_cat_waits_for_pictures_that_arrive_late() {
+    let mut h = harness();
+    // After the harness, whose own frames ask for other pictures.
+    crate::cat_pictures::beside_the_page();
+    want_pictures(&h.app, Some(true));
+    assert!(crate::cat_pictures::take_wanted().is_empty(), "no cat is on yet");
+    apply(&mut h.app, false, Some(true));
+    assert!(is_on(&h.app), "the cat is on before its pictures");
+    want_pictures(&h.app, Some(true));
+    assert!(!pictures_here() && !loads());
+    assert!(state(&h.app, Some(true)).ends_with("waiting for its pictures"));
+    assert!(crate::builtin_plugins::manifest(ID).is_ok(), "the package itself is there");
+    assert_eq!(crate::cat_pictures::fetch_for_test(), 2);
+    assert!(pictures_here() && loads());
+    assert!(state(&h.app, Some(true)).starts_with("running"));
+}
+
+#[test]
+fn pictures_that_never_arrive_leave_no_cat_and_no_message() {
+    let mut h = harness();
+    // After the harness, whose own frames ask for other pictures.
+    crate::cat_pictures::beside_the_page();
+    apply(&mut h.app, false, Some(true));
+    want_pictures(&h.app, Some(true));
+    for file in crate::cat_pictures::take_wanted() {
+        crate::cat_pictures::arrived(file, Err("HTTP 404".into()));
+    }
+    for _ in 0..3 {
+        apply(&mut h.app, false, Some(true));
+        want_pictures(&h.app, Some(true));
+        log_state(&mut h.app, Some(true));
+    }
+    assert!(!pictures_here() && h.app.status.is_none(), "the log alone says so");
+    assert!(is_on(&h.app) && !chosen(&h.app), "nobody switched the cat off");
+    assert!(crate::cat_pictures::take_wanted().is_empty(), "no try in every frame");
+    assert!(crate::cat_pictures::came_back());
+    assert_eq!(crate::cat_pictures::fetch_for_test(), 2);
+    assert!(pictures_here() && loads());
+}
+
+#[test]
+fn pictures_that_arrive_after_the_cat_was_switched_off_do_not_bring_it_back() {
+    let mut h = harness();
+    // After the harness, whose own frames ask for other pictures.
+    crate::cat_pictures::beside_the_page();
+    apply(&mut h.app, false, Some(true));
+    want_pictures(&h.app, Some(true));
+    set_on(&mut h.app, false, false);
+    assert_eq!(crate::cat_pictures::fetch_for_test(), 2);
+    apply(&mut h.app, false, Some(true));
+    assert!(!is_on(&h.app) && h.app.preferences.overlay_shader.is_empty());
+    set_on(&mut h.app, true, false);
+    assert!(is_on(&h.app) && pictures_here(), "switched on again, it has them at once");
+}
+
+#[test]
+fn a_cat_that_is_off_or_cannot_run_is_not_downloaded() {
+    let mut h = harness();
+    // After the harness, whose own frames ask for other pictures.
+    crate::cat_pictures::beside_the_page();
+    apply(&mut h.app, false, Some(true));
+    for compute in [None, Some(false)] {
+        want_pictures(&h.app, compute);
+    }
+    set_on(&mut h.app, false, false);
+    want_pictures(&h.app, Some(true));
+    assert!(crate::cat_pictures::take_wanted().is_empty());
+}
+
 #[test]
 fn a_device_too_small_for_the_atlas_refuses_it_by_name() {
     let h = harness();

@@ -41,6 +41,47 @@ pub(crate) struct State {
     observed_links: Arc<BTreeMap<u64, LinkChange>>,
     pending: Option<(Notification, f64)>,
     job: Option<Job>,
+    follow_ups: Vec<FollowUp>,
+    observed_window: Option<serde_json::Value>,
+    /// "mouse" or "touchpad": what the user last scrolled or pinched with, where that can be told.
+    pointer: Option<&'static str>,
+}
+
+/// What must stay as it is for a follow-up press to still make sense.
+#[derive(Clone, PartialEq)]
+struct Seen {
+    token: Option<DesignToken>,
+    sketch: Option<u64>,
+    view: Option<serde_json::Value>,
+}
+
+/// A button of its own panel that a listener asked to have pressed once the user pauses
+/// (`follow_up` in its reply). The press takes the same path, with the same checks, as a click.
+struct FollowUp {
+    plugin: String,
+    panel: String,
+    button: String,
+    entry: String,
+    due: f64,
+    seen: Seen,
+}
+
+/// The shortest and longest wait a listener may ask for, in seconds.
+const FOLLOW_UP_WAIT: (f64, f64) = (0.25, 10.0);
+
+/// `{"follow_up": {"panel": …, "button": …, "entry": …, "after_ms": …}}` in a listener's reply.
+fn follow_up(plugin: &str, reply: &serde_json::Value, seen: &Seen, now: f64) -> Option<FollowUp> {
+    let ask = reply.get("follow_up")?;
+    let text = |key: &str| ask.get(key).and_then(serde_json::Value::as_str).filter(|text| !text.is_empty() && text.len() <= 128).map(str::to_owned);
+    let wait = ask.get("after_ms").and_then(serde_json::Value::as_f64).unwrap_or(1000.0) / 1000.0;
+    Some(FollowUp {
+        plugin: plugin.to_owned(),
+        panel: text("panel")?,
+        button: text("button")?,
+        entry: text("entry")?,
+        due: now + wait.clamp(FOLLOW_UP_WAIT.0, FOLLOW_UP_WAIT.1),
+        seen: seen.clone(),
+    })
 }
 
 impl State {
@@ -60,6 +101,17 @@ impl State {
         }
         self.observed_sketch = sketch;
         self.invalidate(self.observed.clone(), now);
+    }
+
+    /// Choosing a tool, clicking what it asks for, or another theme or view control changes nothing in
+    /// the design. Listeners that guide someone through a tool still need to hear of it.
+    fn observe_window(&mut self, window: serde_json::Value, now: f64) {
+        if self.observed_window.as_ref() == Some(&window) {
+            return;
+        }
+        if self.observed_window.replace(window).is_some() {
+            self.invalidate(self.observed.clone(), now);
+        }
     }
 
     fn invalidate(&mut self, token: Option<DesignToken>, now: f64) {
@@ -165,6 +217,24 @@ impl State {
         self.pending.is_some()
     }
 
+    /// Any press in this plugin's panels answers what its listener was waiting for.
+    pub(crate) fn pressed(&mut self, plugin: &str) {
+        self.follow_ups.retain(|follow_up| follow_up.plugin != plugin);
+    }
+
+    /// The follow-ups whose wait is over. One is dropped when something changed since its listener
+    /// asked: the listener hears of the change and asks again if it still wants to. While the user
+    /// is `busy` (a mouse button down, a shape half drawn, a value being typed) they wait.
+    fn due_follow_ups(&mut self, now: f64, seen: &Seen, busy: bool) -> Vec<FollowUp> {
+        self.follow_ups.retain(|follow_up| follow_up.seen == *seen);
+        if busy {
+            return Vec::new();
+        }
+        let (due, waiting) = std::mem::take(&mut self.follow_ups).into_iter().partition(|follow_up| now >= follow_up.due);
+        self.follow_ups = waiting;
+        due
+    }
+
     #[cfg(test)]
     pub(crate) fn take_due(&mut self, now: f64) -> Option<Option<DesignToken>> {
         self.take_notification(now).map(|notification| notification.token)
@@ -183,6 +253,7 @@ pub(crate) fn observe(app: &mut SolveApp) {
         app.plugins.events.observed_uid = Some(app.session.uid);
         app.plugins.events.pending = None;
         app.plugins.events.opened.clear();
+        app.plugins.events.follow_ups.clear();
         app.plugins.events.observed_links = Default::default();
         app.plugins.events.observed_sketch = app.session.active_sketch;
         app.plugins.events.invalidate(Some(token), app.now);
@@ -317,7 +388,87 @@ fn completed(app: &mut SolveApp, job: Job, mut state: AppState) {
             }
         }
     }
-    panel_data(app, candidate.plugin_state.listener_data);
+    let mut data = candidate.plugin_state.listener_data;
+    take_follow_ups(app, &mut data);
+    panel_data(app, data);
+}
+
+/// What scrolled or pinched last. A wheel moves by lines and a touchpad by points; a browser reports
+/// both by points, so there only a pinch tells.
+fn pointer_used(input: &egui::InputState) -> Option<&'static str> {
+    input.events.iter().rev().find_map(|event| match event {
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, .. } => Some("mouse"),
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, .. } if !cfg!(target_arch = "wasm32") => Some("touchpad"),
+        egui::Event::Zoom(_) => Some("touchpad"),
+        _ => None,
+    })
+}
+
+/// The view control, the theme and the running tool, for `view.camera`'s `window`.
+fn window(app: &SolveApp, ctx: &egui::Context) -> serde_json::Value {
+    let tool = app.tool.as_ref().map(|tool| serde_json::json!({"command": tool.cmd, "points": tool.pts.len(), "picks": tool.picks.len() + tool.point_picks.len()}));
+    serde_json::json!({
+        "navigator": app.preferences.navigator_style,
+        "theme": if ctx.global_style().visuals.dark_mode { "dark" } else { "light" },
+        "navigation": app.preferences.nav,
+        "tool": tool,
+        "dialog": app.dialog.is_some(),
+    })
+}
+
+fn seen(app: &SolveApp) -> Seen {
+    let mut camera = app.cam;
+    camera.fov = app.view_fov();
+    Seen { token: Some(app.session.design_token()), sketch: app.session.active_sketch, view: serde_json::to_value(camera).ok() }
+}
+
+/// Moves the listeners' `follow_up` requests out of their replies, so each is taken once.
+fn take_follow_ups(app: &mut SolveApp, data: &mut Arc<BTreeMap<String, serde_json::Value>>) {
+    if !data.values().any(|reply| reply.get("follow_up").is_some()) {
+        return;
+    }
+    let seen = seen(app);
+    for (key, reply) in Arc::make_mut(data) {
+        let Some((plugin, _)) = key.split_once('.') else { continue };
+        let asked = follow_up(plugin, reply, &seen, app.now);
+        if let Some(reply) = reply.as_object_mut() {
+            reply.remove("follow_up");
+        }
+        if let Some(asked) = asked {
+            // One at a time for each plugin: the newest answer counts.
+            app.plugins.events.pressed(plugin);
+            app.plugins.events.follow_ups.push(asked);
+        }
+    }
+}
+
+/// Presses the buttons whose time has come, through the panel's own queue: approval, panel and
+/// entry are checked there as for a click.
+fn press_follow_ups(app: &mut SolveApp, ctx: &egui::Context) {
+    if app.plugins.events.follow_ups.is_empty() {
+        return;
+    }
+    // A shape half drawn (a line's chain runs until Esc) or an open command is not finished yet.
+    let drawing = app.tool.as_ref().is_some_and(|tool| !tool.pts.is_empty() || !tool.picks.is_empty());
+    let busy = drawing || app.dialog.is_some() || ctx.input(|input| input.pointer.any_down()) || ctx.text_edit_focused();
+    let seen = seen(app);
+    let due = app.plugins.events.due_follow_ups(app.now, &seen, busy);
+    if due.is_empty() {
+        return;
+    }
+    let panels = app.session.plugin_panels();
+    for FollowUp { plugin, panel, button, entry, .. } in due {
+        let Some(open) = panels.iter().find(|open| open.plugin == plugin && open.panel.id == panel) else { continue };
+        let event = solidcraft_engine::plugin::ui::UiEvent {
+            panel,
+            event: solidcraft_engine::plugin::ui::EventKind::Press,
+            path: button,
+            row: None,
+            value: None,
+        };
+        crate::panel_runtime::queue_selection(app, plugin, open.approval.clone(), entry, event);
+    }
+    ctx.request_repaint();
 }
 
 /// Validate the exact combination that will be published, including closed panels' live data.
@@ -428,6 +579,11 @@ fn tick_with_spawner(
         crate::plugins::sync_policy(app);
     }
     app.session.plugin_state.timer_now_ms = (app.now * 1000.0).max(0.0) as u64;
+    app.plugins.events.pointer = ctx.input(pointer_used).or(app.plugins.events.pointer);
+    let mut window = window(app, ctx);
+    app.plugins.events.observe_window(window.clone(), app.now);
+    window["pointer"] = serde_json::json!(app.plugins.events.pointer);
+    app.session.plugin_state.window = Some(window);
     app.session.plugin_state.listener_open_plugins = Some(open_plugins(app));
     app.session.plugin_state.timer_open_plugins = Some(open_panels(app));
     solidcraft_engine::plugin::prune_panel_timers(&mut app.session);
@@ -491,7 +647,12 @@ fn tick_with_spawner(
             }
         }
     }
-    if app.plugins.events.pending.is_some() || app.plugins.events.job.is_some() || !app.session.plugin_state.timers.is_empty() {
+    press_follow_ups(app, ctx);
+    if app.plugins.events.pending.is_some()
+        || app.plugins.events.job.is_some()
+        || !app.plugins.events.follow_ups.is_empty()
+        || !app.session.plugin_state.timers.is_empty()
+    {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
 }
@@ -529,6 +690,60 @@ mod tests {
         assert!(state.take_notification(2.2).is_none());
         state.observe_sketch(None, 3.0);
         assert!(state.take_notification(3.2).unwrap().design_changed);
+    }
+
+    #[test]
+    fn a_tool_and_its_clicks_notify_once_each() {
+        let mut state = State::default();
+        state.observe_window(serde_json::json!({"tool": null}), 0.0);
+        assert!(state.take_notification(0.2).is_none());
+        for (at, tool) in [(1.0, serde_json::json!({"command": "sketch.line", "points": 0})), (2.0, serde_json::json!({"command": "sketch.line", "points": 1})), (3.0, serde_json::json!(null))] {
+            state.observe_window(serde_json::json!({ "tool": tool }), at);
+            state.observe_window(serde_json::json!({ "tool": tool }), at + 0.05);
+            assert!(state.take_notification(at + 0.2).unwrap().design_changed);
+            assert!(state.take_notification(at + 0.4).is_none());
+        }
+    }
+
+    fn asked(after_ms: u64) -> serde_json::Value {
+        serde_json::json!({"follow_up": {"panel": "main", "button": "next", "entry": "next", "after_ms": after_ms}})
+    }
+
+    fn at(sketch: Option<u64>) -> Seen {
+        Seen { token: None, sketch, view: None }
+    }
+
+    #[test]
+    fn a_follow_up_is_pressed_once_after_its_wait() {
+        let mut state = State::default();
+        state.follow_ups.extend(follow_up("p", &asked(1000), &at(None), 5.0));
+        assert!(state.due_follow_ups(5.9, &at(None), false).is_empty());
+        let due = state.due_follow_ups(6.0, &at(None), false);
+        assert_eq!((due.len(), due[0].button.as_str(), due[0].entry.as_str()), (1, "next", "next"));
+        assert!(state.due_follow_ups(9.0, &at(None), false).is_empty());
+    }
+
+    #[test]
+    fn a_follow_up_waits_for_the_user_and_is_dropped_when_something_changes() {
+        let mut state = State::default();
+        state.follow_ups.extend(follow_up("p", &asked(1000), &at(None), 0.0));
+        assert!(state.due_follow_ups(3.0, &at(None), true).is_empty(), "a mouse button is down");
+        assert_eq!(state.due_follow_ups(3.1, &at(None), false).len(), 1);
+        state.follow_ups.extend(follow_up("p", &asked(1000), &at(None), 4.0));
+        assert!(state.due_follow_ups(4.5, &at(Some(2)), false).is_empty());
+        assert!(state.due_follow_ups(6.0, &at(None), false).is_empty(), "a sketch was opened in between");
+        state.follow_ups.extend(follow_up("p", &asked(1000), &at(None), 7.0));
+        state.pressed("other");
+        state.pressed("p");
+        assert!(state.due_follow_ups(9.0, &at(None), false).is_empty(), "the user pressed a button themselves");
+    }
+
+    #[test]
+    fn a_follow_up_needs_all_its_names_and_a_sensible_wait() {
+        assert!(follow_up("p", &serde_json::json!({}), &at(None), 0.0).is_none());
+        assert!(follow_up("p", &serde_json::json!({"follow_up": {"panel": "main", "button": "next"}}), &at(None), 0.0).is_none());
+        assert_eq!(follow_up("p", &asked(0), &at(None), 0.0).unwrap().due, 0.25);
+        assert_eq!(follow_up("p", &asked(3_600_000), &at(None), 0.0).unwrap().due, 10.0);
     }
 
     #[test]

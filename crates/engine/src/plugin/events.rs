@@ -69,6 +69,10 @@ pub fn design_notifications(session: &mut Session, design: Option<DesignToken>, 
     view_notifications(session, design, changed, links, false);
 }
 
+/// How long a listener may compute. Fuel bounds its work; this only stops one that hangs, so a busy
+/// computer that gives it little time doesn't turn into an error message in the panel.
+const LISTENER_DEADLINE_MS: u64 = 2_000;
+
 /// Deliver coalesced view and design events through the same read-only listener boundary.
 pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, changed: bool, links: &[LinkChange], view_changed: bool) {
     session.plugin_state.refresh_stored();
@@ -413,10 +417,6 @@ pub fn advance_panel_timers(session: &mut Session, now_ms: u64) -> Vec<PanelTime
     });
     due
 }
-
-/// How long a plugin may take over a change or a newly opened panel. A browser runs new code
-/// slowly until it has compiled it, so a first run gets more there; the fuel limit still applies.
-const LISTENER_DEADLINE_MS: u64 = if cfg!(target_arch = "wasm32") { 1000 } else { 100 };
 
 /// Initialise a newly opened panel. Failure is diagnostic data, never an opening failure.
 pub fn panel_shown(session: &mut Session, plugin: &str, panel: &str) {

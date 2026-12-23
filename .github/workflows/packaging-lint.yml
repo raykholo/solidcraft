@@ -6,9 +6,9 @@ name: Packaging lint
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/**", "packaging/**", "assets/**"]
+    paths: [".github/workflows/**", "packaging/**", "assets/**", "scripts/solidcat-*", "apps/solidcraft-web/index.html", "apps/solidcraft-web/manifest.webmanifest", "apps/solidcraft-web/Trunk.solidcat.toml"]
   pull_request:
-    paths: [".github/workflows/**", "packaging/**", "assets/platforms/**"]
+    paths: [".github/workflows/**", "packaging/**", "assets/platforms/**", "assets/icons/app/**", "assets/branding/**", "assets/styles/web/**", "scripts/solidcat-*", "apps/solidcraft-web/index.html", "apps/solidcraft-web/manifest.webmanifest", "apps/solidcraft-web/Trunk.solidcat.toml"]
   workflow_dispatch:
 
 permissions:
@@ -36,7 +36,7 @@ jobs:
       - name: actionlint
         run: '"$RUNNER_TEMP/actionlint" -color'
       - name: shellcheck
-        run: shellcheck packaging/*.sh packaging/*/*.sh packaging/linux/AppRun
+        run: shellcheck packaging/*.sh packaging/*/*.sh packaging/linux/AppRun scripts/solidcat-*.sh
       - name: Nightly release selection regression
         run: python3 packaging/tests/nightly_test.py
       - name: Release notes ordering regression
@@ -49,6 +49,10 @@ jobs:
         run: python3 packaging/tests/flatpak_test.py
       - name: SolidCat carries none of SolidCraft's marks
         run: python3 -I packaging/tests/solidcat_marks_test.py
+      - name: SolidCat's build steps stop on a missing file or a changed page
+        run: python3 -I packaging/tests/solidcat_skin_test.py
+      - name: SolidCat's web site gets the cat's pictures beside the page
+        run: python3 -I packaging/tests/solidcat_web_pictures_test.py
       - name: PowerShell
         shell: pwsh
         run: |
@@ -60,7 +64,7 @@ jobs:
           }
       - name: XML, desktop entry, AppStream, Flatpak manifest
         run: |
-          xmllint --noout assets/platforms/windows/solidcraft.wxs assets/platforms/windows/solidcraft-registry.wxi assets/platforms/windows/solidcraft.en-us.wxl assets/platforms/macos/*.plist* assets/platforms/linux/*.xml* packaging/windows/policies/*.admx packaging/windows/policies/*/*.adml packaging/macos/policies/*.mobileconfig
+          xmllint --noout assets/platforms/windows/solidcraft.wxs assets/platforms/windows/*.wxi assets/platforms/windows/*.wxl assets/platforms/macos/*.plist* assets/platforms/linux/*.xml* packaging/windows/policies/*.admx packaging/windows/policies/*/*.adml packaging/macos/policies/*.mobileconfig
           # An MSI update installs before it removes the old version, so Start menu pins survive (#9366).
           grep -q 'Schedule="afterInstallExecute"' assets/platforms/windows/solidcraft.wxs
           grep -q 'Id="REINSTALLMODE" Value="amus"' assets/platforms/windows/solidcraft.wxs
@@ -68,7 +72,7 @@ jobs:
           # No advertised shortcuts: their Start menu app ID follows the ProductCode, which changes every build, so pins are dropped on update (#9366).
           ! grep -q 'Advertise="yes"' assets/platforms/windows/solidcraft.wxs || { echo '::error file=assets/platforms/windows/solidcraft.wxs::Advertise="yes": an advertised shortcut loses its Start menu pin on every update; use Advertise="no" (#9366)'; exit 1; }
           # The Start menu shortcut is named "SolidCraft"; a leftover "SolidCraft CAD.lnk" from 0.42 is removed on install. Upgrading straight from 0.30.1 or older can lose the entry until a repair: accepted.
-          grep -q 'Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="SolidCraft"' assets/platforms/windows/solidcraft.wxs || { echo '::error file=assets/platforms/windows/solidcraft.wxs::the Start menu shortcut must stay Name="SolidCraft"'; exit 1; }
+          grep -q 'Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name=".(var.AppName)"' assets/platforms/windows/solidcraft.wxs && grep -qF 'define AppName = "SolidCraft"' assets/platforms/windows/solidcraft.wxs || { echo '::error file=assets/platforms/windows/solidcraft.wxs::the Start menu shortcut must stay Name="SolidCraft"'; exit 1; }
           grep -q 'RemoveFile Id="RemoveStartMenuShortcutCad".*Name="SolidCraft CAD.lnk"' assets/platforms/windows/solidcraft.wxs
           desktop-file-validate assets/platforms/linux/io.tangencylabs.solidcraft.desktop
           desktop-file-validate assets/platforms/linux/io.tangencylabs.solidcraft.workshop-links.desktop

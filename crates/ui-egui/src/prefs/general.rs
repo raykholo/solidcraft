@@ -236,29 +236,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
 
         #[cfg(feature = "cat")]
         ui_kit::settings_section(ui, "cat", tr!(app, "cat.prefs.group"), |ui| {
-            if crate::edition::SOLIDCAT {
-                ui.horizontal(|ui| {
-                    ui.label(app.tr("cat.prefs.energy"));
-                    let choices = [
-                        ("calm", "cat.energy.calm"),
-                        ("playful", "cat.energy.playful"),
-                        ("zoomies", "cat.energy.zoomies"),
-                        ("chaos", "cat.energy.chaos"),
-                        ("background", "cat.energy.background"),
-                    ];
-                    let key = choices.iter().find(|(id, _)| *id == app.preferences.cat_energy).map_or("cat.energy.calm", |(_, key)| *key);
-                    let selected = app.tr(key).to_owned();
-                    ui_kit::dropdown_menu(ui, "cat_energy", &selected, |ui| {
-                        for (id, key) in choices {
-                            let label = app.tr(key).to_owned();
-                            if ui_kit::list_picker(ui, id, &label, app.preferences.cat_energy == id).clicked() {
-                                app.preferences.cat_energy = id.into();
-                            }
-                        }
-                    })
-                    .backing_on_hover_text(tr!(app, "cat.prefs.energy_tip"));
-                });
-            }
+            cat_energy(app, ui);
             crate::cat_coat::chonk_control(app, ui);
             crate::cat_coat::control(app, ui);
             let helper = setting::cat_helper(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.helper_help"));
@@ -286,16 +264,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 setting::cat_save_nudge(app, ui);
                 setting::cat_save_nudge_minutes(app, ui);
             }
-            let stretch = setting::cat_stretch_after_saving(app, ui);
-            crate::scenario::publish_target("prefs:cat_stretch_after_saving", stretch.rect);
-            let refused = setting::cat_react_when_refused(app, ui);
-            crate::scenario::publish_target("prefs:cat_react_when_refused", refused.rect);
-            let turn = setting::cat_watch_view_turn(app, ui);
-            crate::scenario::publish_target("prefs:cat_watch_view_turn", turn.rect);
-            let paws = setting::cat_paw_prints(app, ui);
-            crate::scenario::publish_target("prefs:cat_paw_prints", paws.rect);
-            let naps = setting::cat_night_naps(app, ui);
-            crate::scenario::publish_target("prefs:cat_night_naps", naps.rect);
+            cat_habits(app, ui);
         });
         if !crate::edition::SOLIDCAT {
             ui_kit::settings_section(ui, "community", tr!(app, "prefs.community"), |ui| {
@@ -495,4 +464,47 @@ fn kernel_section(app: &mut SolveApp, ui: &mut egui::Ui, labels: f32) {
             ui_kit::text(ui, tr!(app, "prefs.kernel_note"), ui_kit::Text::Note("kernel"));
         });
     });
+}
+
+/// How lively the cat is. Shared by this page and the ribbon's Cat looks panel.
+#[cfg(feature = "cat")]
+pub(crate) fn cat_energy(app: &mut SolveApp, ui: &mut egui::Ui) {
+    if crate::edition::SOLIDCAT {
+        ui.horizontal(|ui| {
+            ui.label(app.tr("cat.prefs.energy"));
+            let choices = [
+                ("calm", "cat.energy.calm"),
+                ("playful", "cat.energy.playful"),
+                ("zoomies", "cat.energy.zoomies"),
+                ("chaos", "cat.energy.chaos"),
+                ("background", "cat.energy.background"),
+            ];
+            let key = choices.iter().find(|(id, _)| *id == app.preferences.cat_energy).map_or("cat.energy.calm", |(_, key)| *key);
+            let selected = app.tr(key).to_owned();
+            ui_kit::dropdown_menu(ui, "cat_energy", &selected, |ui| {
+                for (id, key) in choices {
+                    let label = app.tr(key).to_owned();
+                    if ui_kit::list_picker(ui, id, &label, app.preferences.cat_energy == id).clicked() {
+                        app.preferences.cat_energy = id.into();
+                    }
+                }
+            })
+            .backing_on_hover_text(tr!(app, "cat.prefs.energy_tip"));
+        });
+    }
+}
+
+/// What the cat does on its own. Shared by this page and the ribbon's Cat looks panel.
+#[cfg(feature = "cat")]
+pub(crate) fn cat_habits(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let stretch = setting::cat_stretch_after_saving(app, ui);
+    crate::scenario::publish_target("prefs:cat_stretch_after_saving", stretch.rect);
+    let refused = setting::cat_react_when_refused(app, ui);
+    crate::scenario::publish_target("prefs:cat_react_when_refused", refused.rect);
+    let turn = setting::cat_watch_view_turn(app, ui);
+    crate::scenario::publish_target("prefs:cat_watch_view_turn", turn.rect);
+    let paws = setting::cat_paw_prints(app, ui);
+    crate::scenario::publish_target("prefs:cat_paw_prints", paws.rect);
+    let naps = setting::cat_night_naps(app, ui);
+    crate::scenario::publish_target("prefs:cat_night_naps", naps.rect);
 }

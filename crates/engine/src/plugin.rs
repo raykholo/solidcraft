@@ -112,6 +112,9 @@ pub struct UserState {
 pub struct AppState {
     /// Latest window camera snapshot, never saved in the design.
     pub view_camera: Option<solidcraft_viewport::Camera>,
+    /// What the window shows and what the user is in the middle of, for `view.camera`'s `window`: the
+    /// view control, the theme, and the running tool with how much it has been given.
+    pub window: Option<serde_json::Value>,
     /// Host-owned panel timers, outside designs and undo history.
     pub timers: Vec<PanelTimer>,
     /// Monotonic panel-host time used when registering a timer.

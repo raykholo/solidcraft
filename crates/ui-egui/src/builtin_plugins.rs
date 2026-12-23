@@ -102,7 +102,11 @@ pub(crate) fn read(path: &Path, max: usize) -> Option<Result<Vec<u8>, String>> {
     }
     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
     let Some((package, file)) = split(path) else { return Some(Err(format!("{name}: not in a built-in package"))) };
-    let Some((_, bytes)) = package.files.iter().find(|(known, _)| *known == file) else { return Some(Err(format!("{name}: no such file"))) };
+    let bytes = package.files.iter().find(|(known, _)| *known == file).map(|(_, bytes)| *bytes);
+    // The cat's pictures are kept apart from its other files: the browser gets them after it starts.
+    #[cfg(feature = "cat")]
+    let bytes = bytes.or_else(|| crate::cat_overlay::picture(package.id, &file));
+    let Some(bytes) = bytes else { return Some(Err(format!("{name}: no such file"))) };
     if bytes.len() > max {
         return Some(Err(format!("{name}: larger than {} KiB", max / 1024)));
     }
