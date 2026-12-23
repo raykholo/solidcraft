@@ -5695,6 +5695,16 @@ impl SolveApp {
         Ok(())
     }
 
+    /// Says so, and answers true, when `path` is a kind of file this build leaves out
+    /// (`solidcraft_engine::io::left_out_path`).
+    pub(crate) fn refuse_left_out(&mut self, path: &str) -> bool {
+        let left_out = solidcraft_engine::io::left_out_path(path);
+        if left_out {
+            self.set_status(solidcraft_engine::io::BROWSER_REFUSAL, true);
+        }
+        left_out
+    }
+
     /// A dropped mesh joins the design shown, as Insert Mesh does, even when that design is new
     /// and empty: dropping two meshes at once leaves one design holding both, not a tab each with
     /// only the newest one shown (#25908). Another CAD, drawing or point cloud file joins a design
@@ -5706,16 +5716,6 @@ impl SolveApp {
     /// instead of trying to open it as a design (#18761).
     /// A dropped SVG shows the SVG placement window first, as Insert SVG and File Open do
     /// ([`Self::drop_starts_svg_command`]).
-    /// Says so, and answers true, when `path` is a kind of file this build leaves out
-    /// (`solidcraft_engine::io::left_out_path`).
-    pub(crate) fn refuse_left_out(&mut self, path: &str) -> bool {
-        let left_out = solidcraft_engine::io::left_out_path(path);
-        if left_out {
-            self.set_status(solidcraft_engine::io::BROWSER_REFUSAL, true);
-        }
-        left_out
-    }
-
     pub fn drop_path(&mut self, path: &str) {
         self.drop_paths(&[path.to_string()]);
     }
