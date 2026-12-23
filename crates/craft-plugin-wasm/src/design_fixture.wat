@@ -117,9 +117,28 @@
   (type (;7;) (func (param "entry" string) (param "params" $"#type4 json") (result 6)))
   (alias core export $main "__PACKAGE__/entry@__VERSION__#execute" (core func $__PACKAGE__/entry@__VERSION__#execute (;3;)))
   (func $execute (;1;) (type 7) (canon lift (core func $__PACKAGE__/entry@__VERSION__#execute) (memory $memory) (realloc $realloc) string-encoding=utf8))
-  (instance $command
-    (export "json" (type $json))
-    (export "plugin-error" (type $plugin-error))
-    (export "execute" (func $execute)))
+  ;; Export through a shim component, as wit-component does: a plain instance re-exports the imported
+  ;; types under their own identity, which WIT (and so the browser's transpiler) cannot describe.
+  (alias export $__PACKAGE__/types@__VERSION__ "command-failure" (type $shim-command-failure))
+  (alias export $__PACKAGE__/types@__VERSION__ "field-failure" (type $shim-field-failure))
+  (component $command-shim
+    (type $def-json string)
+    (import "import-type-json" (type $import-json (eq $def-json)))
+    (type $def-command-failure (record (field "command" string) (field "reason" string)))
+    (import "import-type-command-failure" (type $import-command-failure (eq $def-command-failure)))
+    (type $def-field-failure (record (field "field" string) (field "reason" string)))
+    (import "import-type-field-failure" (type $import-field-failure (eq $def-field-failure)))
+    (type $def-plugin-error (variant (case "permission-denied" string) (case "command-failed" $import-command-failure) (case "limit-exceeded" string) (case "invalid-manifest" $import-field-failure) (case "invalid-input" $import-field-failure) (case "trap" string) (case "cancelled") (case "unsupported" string)))
+    (import "import-type-plugin-error" (type $import-plugin-error (eq $def-plugin-error)))
+    (import "import-func-execute" (func $import-execute (param "entry" string) (param "params" $import-json) (result (result $import-json (error $import-plugin-error)))))
+    (export $export-json "json" (type $import-json))
+    (export $export-plugin-error "plugin-error" (type $import-plugin-error))
+    (export "execute" (func $import-execute) (func (param "entry" string) (param "params" $export-json) (result (result $export-json (error $export-plugin-error))))))
+  (instance $command (instantiate $command-shim
+    (with "import-type-json" (type $json))
+    (with "import-type-command-failure" (type $shim-command-failure))
+    (with "import-type-field-failure" (type $shim-field-failure))
+    (with "import-type-plugin-error" (type $plugin-error))
+    (with "import-func-execute" (func $execute))))
   (export "__PACKAGE__/entry@__VERSION__" (instance $command))
 )

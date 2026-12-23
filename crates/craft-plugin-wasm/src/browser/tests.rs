@@ -744,3 +744,32 @@ fn jco_declarations_preserve_camel_case_records_and_kebab_tags() {
     assert_eq!(values[0].value, craft_plugin::ui::UiValue::GeometryRef("face-1".into()));
     assert_eq!(values[1].value, craft_plugin::ui::UiValue::None);
 }
+
+#[wasm_bindgen_test]
+fn a_commands_own_error_is_an_answer_and_a_refused_permission_ends_the_run() {
+    let manifest = manifest();
+    let runtime = manifest.runtime.as_ref().unwrap();
+    let state = |refusal: HostError| {
+        let host = Host { value: 7, refuse_next: Some(refusal), ..Host::default() };
+        let mut state = state::State::new(host, &manifest, runtime, Effect::Edit, false);
+        state.begin().unwrap();
+        state
+    };
+    let write = r#"["app.write","{}"]"#;
+
+    let failed = HostError::CommandFailed { command: "app.write".into(), reason: "no body `Nope`".into() };
+    let mut answered = state(failed.clone());
+    assert_eq!(answered.dispatch("commands.run", write).unwrap_err(), failed);
+    answered.dispatch("commands.run", write).unwrap();
+    let (host, result) = answered.finish(Ok(Value::Null), true);
+    result.unwrap();
+    assert_eq!((host.value, host.commits, host.rollbacks), (8, 1, 0));
+
+    let refused = HostError::PermissionDenied { permission: "command app.write".into() };
+    let mut ended = state(refused.clone());
+    assert_eq!(ended.dispatch("commands.run", write).unwrap_err(), refused);
+    assert_eq!(ended.dispatch("commands.run", write).unwrap_err(), refused);
+    let (host, result) = ended.finish(Ok(Value::Null), true);
+    assert_eq!(result.unwrap_err(), refused);
+    assert_eq!((host.value, host.commits, host.rollbacks), (7, 0, 1));
+}
