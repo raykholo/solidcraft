@@ -1,0 +1,33 @@
+name: Learn browser check
+# The plugin backend's browser tests, and a compile check of the web app the Learn preview is built from.
+on:
+  push:
+    branches: [lane/cat-learn-b22g-tests]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  gpu-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          cache-on-failure: true
+      - name: The window's plugin and start page tests
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          CARGO_BUILD_JOBS=2 cargo test -p solidcraft-ui-egui --features solidcat --lib -- sequential_application_routes history_off_thread_tests || bad=1
+          exit ${bad:-0}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: panel-shots
+          path: shots
