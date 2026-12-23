@@ -5500,6 +5500,7 @@ impl SolveApp {
                 tr!("ui.open_signature_invalid", reason = reason)
             }
             "unsupported" => tr!("ui.open_signature_unsupported").to_string(),
+            "unchecked" => solidcraft_engine::io::UNCHECKED_SIGNATURE.to_string(),
             _ => return,
         };
         self.set_status(text, status == "invalid");
