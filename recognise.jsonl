@@ -1,0 +1,36 @@
+{"sleep": 8}
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XZ", "name": "Section"}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[40, 0], [0, 0]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.arc.three_point", "params": {"start": [0, 0], "through": [-0.5, 0.5], "end": [0, 1]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[0, 1], [4, 1], [4, 2], [0, 2]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.arc.three_point", "params": {"start": [0, 2], "through": [-1.5, 0.5], "end": [0, -1]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[0, -1], [40, -1], [40, 0]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.extrude", "params": {"sketch": "Section", "distance": 20, "direction": "negative", "body_name": "Part"}}}
+{"method": "engine.execute", "params": {"command": "solid.revolve", "params": {"sketch": "Section", "axis": {"origin": [0, 0, -6], "dir": [1, 0, 0]}, "angle": 90, "operation": "join", "body_name": "Part"}}}
+{"sleep": 3}
+{"method": "ui.camera", "params": {"target": [8, 6, -2], "yaw": 2.2, "pitch": 0.55, "distance": 100}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/part.png"}}
+{"method": "ui.start", "params": {"command": "sheet.recognize"}}
+{"sleep": 4}
+{"click_handle": "dialog:New Rule"}
+{"sleep": 2}
+{"method": "ui.text", "params": {"text": "Read"}}
+{"sleep": 2}
+{"method": "ui.key", "params": {"key": "tab"}}
+{"sleep": 1}
+{"click_handle": "dialog:Body"}
+{"sleep": 1}
+{"click_world": [20, 10, 1]}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/picked.png"}}
+{"method": "ui.key", "params": {"key": "enter"}}
+{"sleep": 8}
+{"method": "ui.move", "params": {"x": 60, "y": 600}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/result.png"}}
+{"dump": "engine.execute", "params": {"command": "document.inspect"}, "to": "@SHOTS@/doc.json"}
+{"sleep": 3}
