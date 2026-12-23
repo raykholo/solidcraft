@@ -476,10 +476,12 @@ fn overlay(px: ScSpritePixel) -> vec4f {
     let ac = act_load(false);
     if (ac.a.x != 0. && (ac.a.x == A_AGENT || ac.a.x == A_HAND_BACK || sc.reduced_motion < .5)) {
         let d = act_draw(ac);
-        var c = draw_sample(d,px.uv);
+        var uv = px.uv;
+        if (d.occl) { uv = hole_uv(d,uv); }
+        var c = draw_sample(d,uv);
         if (d.occl && c.a > 0. && depth_ok()) {
             let box = draw_box(d);
-            let vs = hole_visible(ac,d,box.xy+px.uv*box.zw);
+            let vs = hole_visible(ac,d,box.xy+uv*box.zw);
             c = vec4f(c.rgb*vs.y,c.a)*vs.x;
         }
         if (ac.a.x == A_TREE) { c = c*tree_clip(ac,draw_box(d).xy+px.uv*draw_box(d).zw); }

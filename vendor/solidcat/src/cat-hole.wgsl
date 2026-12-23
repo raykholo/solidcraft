@@ -277,7 +277,8 @@ fn hole_draw(ac: Act) -> Draw {
         let cell_ = select(POUNCE.x+cl[n],DUCK.x+cl[n],duck);
         d = draw_stand(cell_,px,py+yoff,side);
         d.kk = k*select(1.,1.366,duck);
-        d.pp = vec2<f32>(px,py);
+        // On its way in the cat stands ever less on the face: over the hole, the front rim alone cuts it.
+        d.pp = vec2<f32>(px,py-8.*s2*rs);
     } else if (ph == 5.) {
         let tx = c.x+8.*rs; let ty = c.y+8.*rs;
         var yoff = 26.*rs; var cell_ = TAIL_UP.x+1.;
@@ -304,12 +305,22 @@ fn dep_f(i: i32, j: i32, f: vec2<f32>) -> vec2<f32> {
     let v = dep(i,j);
     return vec2<f32>(v*(f.x*f.y),select(0.,f.x*f.y,v > .5));
 }
+// The host draws the sprite in the box of the frame before.  A dive falls up to 27 points a frame: unless that is
+// made up for, everything lands that much too high.  From a point `uv` of the late box to one of this frame's.
+fn hole_uv(d: Draw, uv: vec2<f32>) -> vec2<f32> {
+    let was = act_load(true);
+    if (was.a.x != A_HOLE) { return uv; }
+    let e = hole_draw(was);
+    if (!e.show) { return uv; }
+    let b = draw_box(e); let n = draw_box(d);
+    return (b.xy+uv*b.zw-n.xy)/n.zw;
+}
 // How much of the cat shows at the view point X: 1 in the open, 0 where the model is nearer than the cat.
 // The cat is a vertical billboard: its depth is the plane's at its standing point plus the wall's rate per
 // point of screen height; the picture's depth at X is compared with it (see hole.py in the study).
 fn hole_visible(ac: Act, d: Draw, X: vec2<f32>) -> vec2<f32> {
     let rs = ride_scale();
-    let pl = vec4<f32>(ac.g.x,ac.g.y,ac.g.z,ac.g.w);
+    let pl = ac.g;
     let mid = vec2<f32>((ac.e.x+ac.e.y)*.5,(ac.e.z+ac.e.w)*.5);
     let cxi = floor(mid.x); let cyi = floor(mid.y);   // the texel the plane was measured about (its centre)
     let tx = X.x*.25-.5; let ty = X.y*.25-.5;
