@@ -4207,6 +4207,7 @@ fn tab_badges(app: &SolveApp) -> Vec<Option<crate::app_bar::TabBadge>> {
                     solidcraft_engine::io::ProvenanceStatus::NotCovered => TabBadge::NotCovered,
                     solidcraft_engine::io::ProvenanceStatus::Invalid(_) => TabBadge::Invalid,
                     solidcraft_engine::io::ProvenanceStatus::Unsupported(_) => TabBadge::Unsupported,
+                    solidcraft_engine::io::ProvenanceStatus::Unchecked => TabBadge::Signed,
                 });
             }
             let signed = session.provenance_chain.as_ref().is_some_and(|chain| !chain.records.is_empty());
@@ -4232,6 +4233,7 @@ pub(crate) fn signature_line(report: &solidcraft_engine::io::ProvenanceReport, t
         solidcraft_engine::io::ProvenanceStatus::NotCovered => tr!("ui.open_signature_not_covered").to_string(),
         solidcraft_engine::io::ProvenanceStatus::Invalid(why) => tr!("ui.open_signature_invalid", reason = why),
         solidcraft_engine::io::ProvenanceStatus::Unsupported(_) => tr!("ui.open_signature_unsupported").to_string(),
+        solidcraft_engine::io::ProvenanceStatus::Unchecked => solidcraft_engine::io::UNCHECKED_SIGNATURE.to_string(),
     }
 }
 

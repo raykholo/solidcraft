@@ -158,7 +158,13 @@ pub enum ProvenanceStatus {
     Invalid(String),
     /// A newer SolidCraft wrote the entry, in a format this build does not read.
     Unsupported(u64),
+    /// The chain holds together, but it has OpenPGP signatures and this build can't check them
+    /// (SolidCat in the browser, [`crate::SLIM_BROWSER`]). The records are kept as they are.
+    Unchecked,
 }
+
+/// What [`ProvenanceStatus::Unchecked`] says.
+pub const UNCHECKED_SIGNATURE: &str = "SolidCat in the browser can't check OpenPGP signatures; the desktop version can.";
 
 /// The key a record was signed with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -694,7 +700,13 @@ pub(super) fn verify_with_contents<R: Read + Seek>(reader: &mut PackageReader<R>
                 records.push(record);
             }
             let covered = records.last().is_some_and(|record| record.covered);
-            let status = if covered { ProvenanceStatus::Valid } else { ProvenanceStatus::NotCovered };
+            let status = if records.iter().any(|record| !record.signature_valid) {
+                ProvenanceStatus::Unchecked
+            } else if covered {
+                ProvenanceStatus::Valid
+            } else {
+                ProvenanceStatus::NotCovered
+            };
             Some((ProvenanceReport { chain: ProvenanceChain { records: raw, truncated }, records, status }, contents))
         }
         Err(why) => invalid_report(why),
@@ -872,6 +884,13 @@ fn read_openpgp_record(bytes: &[u8]) -> std::result::Result<(ProvenanceRecord, M
     }
     let manifest: Manifest = decode(&wire.manifest).map_err(|error| format!("payload is not a manifest: {error}"))?;
     check_manifest(&manifest)?;
+    if crate::SLIM_BROWSER {
+        // Kept, so that saving the design loses none of its history, and marked unchecked.
+        let signer = ProvenanceSigner::OpenPgp { fingerprint: String::new(), user_id: Some("OpenPGP key (not checked)".into()) };
+        let mut record = record_fields(&manifest, signer)?;
+        record.signature_valid = false;
+        return Ok((record, manifest));
+    }
     let (fingerprint, user_id) = verify_openpgp(&wire.key, &wire.signature, &wire.manifest)?;
     let record = record_fields(&manifest, ProvenanceSigner::OpenPgp { fingerprint, user_id })?;
     Ok((record, manifest))
@@ -1553,6 +1572,22 @@ mod tests {
             other => panic!("expected an OpenPGP signer, got {other:?}"),
         }
         assert_eq!(read_design(&bytes).unwrap().name, "Plate");
+    }
+
+    #[cfg(feature = "slim-test")]
+    #[test]
+    fn slim_browser_keeps_the_openpgp_records_it_cannot_check() {
+        let doc = Document::new("Plate");
+        let bytes = signed_pgp(&doc, &TestPgpSigner::new(11), &ProvenanceChain::default());
+        let found = report(&bytes).unwrap();
+        assert_eq!(found.status, ProvenanceStatus::Unchecked);
+        let mut reader = crate::DesignContainerReader::new(Cursor::new(bytes)).unwrap();
+        let chain = reader.provenance_chain().unwrap();
+        assert_eq!(chain.records.len(), 1);
+        let saved =
+            crate::write_design_container_with_provenance(&doc, crate::DesignCompression::Fast, None, None, None, &save(None, &chain, None, None))
+                .unwrap();
+        assert_eq!(report(&saved).unwrap().chain.records, chain.records);
     }
 
     #[test]

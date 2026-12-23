@@ -19,7 +19,7 @@ pub use import_cache::ImportCache;
 pub use native_cache::{CacheStanding, read_design_geometry, take_last_cache_partial, take_last_cache_refusal};
 pub use provenance::{
     OpenPgpSignature, OpenPgpSigner, ProvenanceChain, ProvenanceRecord, ProvenanceReport, ProvenanceSave, ProvenanceSigner, ProvenanceStatus,
-    ProvenanceSummary, SignatureSource, Signer,
+    ProvenanceSummary, SignatureSource, Signer, UNCHECKED_SIGNATURE,
 };
 pub use text::{design_text, large_file_text};
 pub use thumbnail::{THUMBNAIL_SIZE, read_design_thumbnail, read_design_thumbnail_file};

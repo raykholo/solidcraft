@@ -3895,6 +3895,7 @@ fn signature_report(report: &solidcraft_io::ProvenanceReport) -> SignatureReport
         solidcraft_io::ProvenanceStatus::Unsupported(version) => {
             ("unsupported", Some(format!("a newer SolidCraft wrote this signature (format {version})")))
         }
+        solidcraft_io::ProvenanceStatus::Unchecked => ("unchecked", Some(solidcraft_io::UNCHECKED_SIGNATURE.to_string())),
     };
     let records = report
         .records
