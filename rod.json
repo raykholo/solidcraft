@@ -1,0 +1,4 @@
+{"commands":[
+{"command":"solid.cylinder","params":{"center":[0,0,0],"diameter":6.35,"height":190}},
+{"command":"solid.thread","params":{"face":[3.175,0,95],"series":"acme","designation":"1/4-16 ACME"}}
+]}

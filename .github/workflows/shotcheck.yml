@@ -1,0 +1,55 @@
+name: shotcheck
+on:
+  push:
+    branches: ["shotcheck/**"]
+permissions:
+  contents: read
+jobs:
+  shots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      SOLIDCRAFT_GPU: software
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_CI_DEBUG: "0"
+    steps:
+      # This commit's parent is the change; the change's parent is the base.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - name: Keep the rod and name the commits
+        run: |
+          cp rod.json "$RUNNER_TEMP/rod.json"
+          echo "AFTER=$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+          echo "BEFORE=$(git rev-parse HEAD^^)" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Memory, disk and graphics
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          sudo fallocate -l 16G /mnt/tc-swap && sudo chmod 600 /mnt/tc-swap && sudo mkswap /mnt/tc-swap > /dev/null && sudo swapon /mnt/tc-swap || echo "swap not added"
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers libvulkan1 > /dev/null
+      - name: Build solidcraft-cli before and after
+        run: |
+          for side in before after; do
+            if [ "$side" = before ]; then git checkout -q "$BEFORE"; else git checkout -q "$AFTER"; fi
+            nice -n 10 cargo build --profile ci -p solidcraft-cli
+            cp target/ci/solidcraft-cli "$RUNNER_TEMP/cli-$side"
+          done
+      - name: Take the pictures
+        run: |
+          mkdir -p shots
+          top='{"target":[0,0,184],"yaw":0.6,"pitch":0.45,"distance":30}'
+          for side in before after; do
+            threads=()
+            [ "$side" = after ] && threads=(--threads)
+            "$RUNNER_TEMP/cli-$side" snapshot "$RUNNER_TEMP/rod.json" "${threads[@]}" --out "shots/$side.png" --width 900 --height 700
+            "$RUNNER_TEMP/cli-$side" snapshot "$RUNNER_TEMP/rod.json" "${threads[@]}" --out "shots/$side-top.png" --width 900 --height 700 --camera "$top"
+          done
+          ls -l shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots/
