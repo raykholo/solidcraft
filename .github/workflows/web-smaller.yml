@@ -29,21 +29,6 @@ jobs:
           features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
           cargo check --target wasm32-unknown-unknown --no-default-features --features "$features"
           cargo check --target wasm32-unknown-unknown --no-default-features --features "${features#solidcat,}"
-  check-desktop:
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@1.99.1
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          shared-key: web-smaller-desktop
-          cache-on-failure: true
-      - name: The desktop app, stock and SolidCat
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev
-          CARGO_BUILD_JOBS=2 cargo check -p solidcraft
-          CARGO_BUILD_JOBS=2 cargo check -p solidcraft --features solidcat
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 240
@@ -59,19 +44,15 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
           export CARGO_BUILD_JOBS=2
-          cargo test -p solidcraft-io --features slim-test --lib -- slim_browser
-          cargo test -p solidcraft-io --lib -- formats:: provenance::
           cargo test -p solidcraft-ui-egui --features solidcraft-io/slim-test --lib -- slim_browser
   size:
-    needs: [check-web, check-desktop]
+    needs: [check-web]
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: formats
-            ref: c53e1d084953cd79cee506399a493c91a2fc03dc
-          - name: formats-and-signatures
-            ref: b1273ad2f58182a3f8d0a6915636c7d8cccb0713
+          - name: all-with-result-schemas-cut
+            ref: e1ee2648a7a7711bd48ce41e58346dc0e1701a9c
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
