@@ -1,0 +1,68 @@
+name: Speed build with names
+
+# Measures what is in SolidCat's web wasm. The same build as learn-preview.yml with wasm-opt off, so
+# the name section survives, then `cargo xtask web-size` and a per-crate / per-function breakdown.
+# Uploads the tables only, never the site. Deploys nothing.
+# Start: push this file to a branch named size-names (cut from the branch to measure).
+on:
+  push:
+    branches: [speed-names-b10]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TRUNK_VERSION: v0.21.14
+
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: ". -> target"
+          shared-key: learn-preview
+          cache-on-failure: true
+      - name: Give the runner 16 GB of swap
+        run: |
+          sudo swapoff -a
+          sudo rm -f /swapfile /mnt/swapfile
+          sudo fallocate -l 16G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+      - name: Install trunk
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Turn wasm-opt off (it strips the names)
+        run: |
+          sed -i 's|data-wasm-opt="z"|data-wasm-opt="0"|' apps/solidcraft-web/index.html
+          grep -q 'data-wasm-opt="0"' apps/solidcraft-web/index.html
+      - name: Build the web app with SolidCat and plugins on
+        timeout-minutes: 270
+        working-directory: apps/solidcraft-web
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
+          echo "features: $features"
+          sudo -E env PATH="$PATH" HOME="$HOME" \
+            systemd-run --scope --quiet -p MemoryHigh=12500M -p MemoryMax=13G -- \
+            setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups -- \
+            nice -n 5 /usr/bin/time -v trunk --config Trunk.solidcat.toml build --release --no-default-features --features "$features" --dist ../../dist/names --public-url ./
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-with-names
+          path: dist/names
+          retention-days: 14
