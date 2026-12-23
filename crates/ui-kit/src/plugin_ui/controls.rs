@@ -76,10 +76,14 @@ pub static CONTROLS: &[Control] = &[
         since: 4,
         summary: "A panel heading above a label's heading role.",
         children: false,
-        props: &[Prop::text("text", "The heading's words.").required()],
+        props: &[
+            Prop::text("text", "The heading's words.").required(),
+            Prop::choice("size", &["normal", "large"], "`large` for the one line that has to be read first.").fixed(),
+        ],
         events: &[],
         draw: |ui, node, out| {
-            let response = crate::heading(ui, &node.text("text", out));
+            let shown = node.text("text", out);
+            let response = if node.text("size", out) == "large" { crate::large_heading(ui, &shown) } else { crate::heading(ui, &shown) };
             out.publish(node, &response);
         },
     },

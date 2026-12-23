@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 env:
-  SOLIDCRAFT_VERSION: 0.69.0-learn.8
-  TAG: v0.69.0-learn.8
+  SOLIDCRAFT_VERSION: 0.69.0-learn.9
+  TAG: v0.69.0-learn.9
   CARGO_PROFILE_RELEASE_DEBUG: "0"
   CARGO_PROFILE_RELEASE_LTO: "false"
 jobs:
@@ -30,4 +30,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: Tests of what this build changes
-        run: cargo test -p solidcraft-ui-egui --lib plugin_events
+        run: |
+          cargo test -p solidcraft-ui-kit --lib plugin_ui
+          cargo test -p solidcraft-ui-egui --lib plugin_events
+          cargo test -p solidcraft-ui-egui --lib plugin_panel

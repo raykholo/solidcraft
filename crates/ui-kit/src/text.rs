@@ -140,6 +140,12 @@ pub fn heading(ui: &mut Ui, text: &str) -> egui::Response {
     ui.add(egui::Label::new(egui::RichText::new(text).size(t.font_heading).color(t.form_ink).strong()).wrap())
 }
 
+/// A heading one step larger, for the one line that has to be read first.
+pub fn large_heading(ui: &mut Ui, text: &str) -> egui::Response {
+    let t = Tokens::get();
+    ui.add(egui::Label::new(egui::RichText::new(text).size(t.font_intro).color(t.form_ink).strong()).wrap())
+}
+
 /// A host-decoded still picture, preserving its aspect ratio within the panel.
 pub fn picture(ui: &mut Ui, texture: egui::load::SizedTexture, alt: &str) -> egui::Response {
     ui.add(egui::Image::new(texture).max_width(ui.available_width().max(0.0)).maintain_aspect_ratio(true).alt_text(alt))

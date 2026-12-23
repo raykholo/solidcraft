@@ -293,6 +293,8 @@ fn rich_controls_draw_through_the_kit_and_stay_within_the_panel() {
     set_image(&ctx, prefix, "step.png", Some(egui::load::SizedTexture::from_handle(&texture)));
     let tree = json!({"control":"column", "id":"guide", "children":[
         {"control":"heading", "id":"title", "text":"A guided operation"},
+        {"control":"heading", "id":"small", "text":"One line"},
+        {"control":"heading", "id":"large", "text":"One line", "size":"large"},
         {"control":"paragraph", "id":"words", "text":"https://example.invalid is plain text. These words wrap within the panel. ".repeat(8)},
         {"control":"image", "id":"picture", "file":"step.png", "alt":"A step"}
     ]});
@@ -307,5 +309,7 @@ fn rich_controls_draw_through_the_kit_and_stay_within_the_panel() {
     }
     let words = solidcraft_ui_registry::rect_of(&format!("{prefix}:words")).unwrap();
     assert!(words.height() > 40.0);
+    let height = |id: &str| solidcraft_ui_registry::rect_of(&format!("{prefix}:{id}")).unwrap().height();
+    assert!(height("large") > height("small"));
     set_image(&ctx, prefix, "step.png", None);
 }

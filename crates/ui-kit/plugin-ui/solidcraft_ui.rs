@@ -148,6 +148,11 @@ impl Heading {
         self.0.insert("text".into(), value.into_value());
         self
     }
+    /// `large` for the one line that has to be read first.
+    pub fn size(mut self, value: impl PropValue) -> Self {
+        self.0.insert("size".into(), value.into_value());
+        self
+    }
     pub fn into_json(self) -> Value {
         Value::Object(self.0)
     }

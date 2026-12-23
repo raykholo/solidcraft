@@ -644,9 +644,26 @@ fn draw_above(
         model::Widget::Group(children) => {
             let spacing = ui.spacing().item_spacing.y;
             let heights: Vec<f32> = children.iter().map(|child| last_height(ui, *child)).collect();
-            for (at, child) in children.iter().enumerate() {
-                let after: f32 = heights.iter().skip(at + 1).map(|height| height + spacing).sum();
-                measured(ui, *child, |ui| draw_above(ui, panel, images, *child, actions, units, depth + 1, below + after));
+            // What the group needs at least: a table or list gives up all but a few rows. More than there is
+            // room for, and the whole group scrolls, so its last buttons can be reached.
+            let least: f32 = children
+                .iter()
+                .zip(&heights)
+                .map(|(child, height)| if shrinks(panel, *child, depth + 1) { height.min(least_scrolled()) } else { *height } + spacing)
+                .sum();
+            let available = ui.available_height();
+            let all = |ui: &mut egui::Ui, actions: &mut Actions, below: f32| {
+                for (at, child) in children.iter().enumerate() {
+                    let after: f32 = heights.iter().skip(at + 1).map(|height| height + spacing).sum();
+                    measured(ui, *child, |ui| draw_above(ui, panel, images, *child, actions, units, depth + 1, below + after));
+                }
+            };
+            if available.is_finite() && least - spacing > available - below + 1.0 {
+                above(ui, below, |ui| {
+                    egui::ScrollArea::vertical().id_salt("plugin-group").auto_shrink([false, true]).show(ui, |ui| all(ui, actions, 0.0));
+                });
+            } else {
+                all(ui, actions, below);
             }
         }
         model::Widget::Tabs(tabs) => {
@@ -779,6 +796,21 @@ fn measured(ui: &mut egui::Ui, child: u32, add: impl FnOnce(&mut egui::Ui)) {
     }
 }
 
+/// The least a scrolling table or list is given: a few rows.
+fn least_scrolled() -> f32 {
+    crate::ui_kit::table_row_height() * 4.0
+}
+
+/// Whether a node scrolls inside less height than it would like.
+fn shrinks(panel: &PanelSnapshot, index: u32, depth: usize) -> bool {
+    let Some(node) = usize::try_from(index).ok().and_then(|index| panel.panel.layout.nodes.get(index)).filter(|_| depth < model::MAX_WIDGETS) else { return false };
+    match &node.widget {
+        model::Widget::Table(_) | model::Widget::ItemList(_) | model::Widget::Form(_) | model::Widget::Controls(_) => true,
+        model::Widget::Group(children) => children.iter().any(|child| shrinks(panel, *child, depth + 1)),
+        _ => false,
+    }
+}
+
 /// Gives a scrolling table or list the height that is left after `below`, never less than a
 /// few rows, so it scrolls inside it instead of pushing the controls after it out of the panel.
 fn above(ui: &mut egui::Ui, below: f32, add: impl FnOnce(&mut egui::Ui)) {
@@ -787,8 +819,7 @@ fn above(ui: &mut egui::Ui, below: f32, add: impl FnOnce(&mut egui::Ui)) {
         add(ui);
         return;
     }
-    let least = crate::ui_kit::table_row_height() * 4.0;
-    let height = (available - below).max(least.min(available));
+    let height = (available - below).max(least_scrolled().min(available));
     ui.allocate_ui(egui::vec2(ui.available_width(), height), add);
 }
 

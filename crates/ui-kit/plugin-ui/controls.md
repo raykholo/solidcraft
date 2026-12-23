@@ -41,6 +41,7 @@ A panel heading above a label's heading role. Since version 4.
 | Prop | Kind | Default | |
 |---|---|---|---|
 | `text` | text, bindable | required | The heading's words. |
+| `size` | `normal`, `large` | `"normal"` | `large` for the one line that has to be read first. |
 
 ## `image`
 
