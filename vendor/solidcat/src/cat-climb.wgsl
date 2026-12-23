@@ -5,8 +5,10 @@
 // and off.  The cat sits and walks 2 points inside the top outline and grips a wall 2 points inside its side
 // outline, so it draws over the frame and in the band the host allows, never further in.
 //   ph 0 walk to the foot, 1 climb up, 2 hop onto the top, 3 walk to the middle, 4 rest, 5 walk to the end,
-//   6 the corner, 7 down the side, 8 step off, 9 drop (the edge went away).
-const CLIMB_MAX = 300.;      // points of wall at size .66 it will climb
+//   6 the corner, 7 down the side, 8 step off, 9 drop (the edge went away, or the end of a wall climb),
+//   14 walk to a jump, 11 up, 12 across, 13 down (floor_cross).
+// A wall climb (g.w > 0: its height in points) goes up a side of the window, or of a panel, and leaps off again.
+const CLIMB_MAX = 360.;      // points of wall at size .66 it will climb
 const CLIMB_LOW = 100.;      // cell points: lower than this it hops instead
 const LEAP_AIR = .5;
 const LEAP_LEN = 1.14;        // the arc, then the landing cells
@@ -117,6 +119,45 @@ fn save_rect() -> vec4<f32> {
     }
     return EDGE_NONE;
 }
+// The wall of the window or of a panel to climb, nearest first when `near`: an act with a.x = 0 for none.
+fn wall_start(x: f32, near: bool) -> Act {
+    var ac = act_zero(); let v = view_pt(); let k = cat_k(); let gy = floor_y(); let rs = ride_scale();
+    let reach = 148.*k; let half = 85.*k; let n = min(sc.edge_count,16u);
+    var best = 1.0e9;
+    for (var i = 0u; i < 2u*n+2u; i++) {
+        var side = select(-1.,1.,(i&1u) == 0u);
+        // The window's own walls are rectangles just outside it.
+        var r = vec4<f32>(select(v.x-5.,-95.,side > 0.),0.,100.,v.y);
+        if (i > 1u) {
+            let e = sc_edge(i/2u-1u); r = e.rect;
+            if (e.kind != 0u || r.y > gy-130.*rs || r.y+r.w < gy-1.) { continue; }
+        }
+        let wall = select(r.x,r.x+r.z,side > 0.); let out = wall+side*reach;
+        if (min(wall,out) < -8. || max(wall,out) > v.x+8.) { continue; }
+        let foot = clamp(wall-side*CLIMB_BAND+side*(76.*k+6.),half,v.x-half);
+        let far = abs(x-foot)*select(rnd(20.+f32(i)),1.,near);
+        if (far >= best) { continue; }
+        let way = floor_obstacle(x,foot);
+        if (way.z > 0. && any(abs(way-r) >= vec4<f32>(1.))) { continue; }
+        // How high the way is open.
+        var top = max(r.y,gy-CLIMB_MAX*rs);
+        for (var j = 0u; j < n; j++) {
+            let o = sc_edge(j).rect;
+            if (max(wall,out) > o.x && min(wall,out) < o.x+o.z && o.y < gy-1. && any(abs(o-r) >= vec4<f32>(1.))) { top = max(top,o.y+o.w+8.); }
+        }
+        if (gy-top < 130.*rs) { continue; }
+        best = far;
+        ac.a = vec4<f32>(A_CLIMB,0.,0.,select(-1.,1.,foot >= x));
+        ac.e = r; ac.g = vec4<f32>(side,0.,0.,gy-top);
+    }
+    if (ac.a.x == 0.) { return ac; }
+    return act_at(ac,x,gy);
+}
+fn wall_ok(r: vec4<f32>, side: f32, high: f32) -> bool {
+    let k = cat_k(); let gy = floor_y();
+    let wall = select(r.x,r.x+r.z,side > 0.); let out = wall+side*148.*k;
+    return box_clear(vec4<f32>(max(min(wall,out),0.),gy-high,min(max(wall,out),view_pt().x),gy-1.),r);
+}
 fn climb_h(ac: Act, x0: f32, y0: f32, x1: f32, y1: f32) -> Act { var o = ac; o.h = vec4<f32>(x0,y0,x1,y1); return o; }
 fn climb_face(ac: Act, f: f32) -> Act { var o = ac; o.a.w = f; return o; }
 fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
@@ -127,18 +168,24 @@ fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
     let roaming = ac.g.z > .5;
     var ph = ac.a.y; let side = ac.g.x;
     var pos = act_pos(ac);
+    let high = ac.g.w;
+    if (high > 0. && (ac.e.x < 0. || ac.e.x+ac.e.z > view.x)) { found = ac.e; }   // the window's wall stays
     if (found.z > 0.) { ac.e = found; }
     let r = ac.e;
     let wallx = select(r.x+CLIMB_BAND,r.x+r.z-CLIMB_BAND,side > 0.);
     // The occupied rectangle begins at the surface; CLIMB_BAND is only a wall inset.
-    let topy = r.y;
+    let topy = select(r.y,gy-high,high > 0.);
     let low = gy-topy < CLIMB_LOW*k;
-    if (ph < 8. && found.z > 0. && !ledge_ok(found,side)) { found.z = 0.; }
+    if (ph < 8. && found.z > 0.) {
+        if (high > 0.) { if (!wall_ok(found,side,high) || (ph == 1. && pos.y <= topy+66.*k)) { found.z = 0.; } }
+        else if (!ledge_ok(found,side)) { found.z = 0.; }
+    }
     if (found.z <= 0. && ph < 8.) {
         // the edge is gone: if the cat was on it, it drops to the floor where it is
         if (ph == 0.) { return act_end(ac,1.); }
-        let c0 = select(vec2<f32>(pos.x,pos.y-49.*k),vec2<f32>(pos.x+side*50.*k,pos.y+select(26.*k,-26.*k,ph == 1.)),ph == 1. || ph == 7.);
-        let x1 = select(clamp(c0.x,half,view.x-half),free_near(c0.x),free_near(c0.x) >= 0.);
+        let c0 = select(vec2<f32>(pos.x,pos.y-49.*k),vec2<f32>(pos.x+side*62.*k,pos.y+select(26.*k,-26.*k,ph == 1.)),ph == 1. || ph == 7.);
+        let aim = c0.x+select(0.,side*90.*k,high > 0.); let near = free_near(aim);
+        let x1 = select(clamp(c0.x,half,view.x-half),near,near >= 0.);
         ac = act_ph(ac,9.);
         return climb_h(climb_face(ac,select(-1.,1.,x1 >= c0.x)),c0.x,c0.y,x1,gy-49.*k);
     }
@@ -180,7 +227,7 @@ fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
         ac.g.y += stp;
         pos = vec2<f32>(wallx,gy-25.*k-ac.g.y);
         ac = act_at(ac,pos.x,pos.y);
-        if (pos.y <= topy+66.*k) {
+        if (high <= 0. && pos.y <= topy+66.*k) {
             ac = act_ph(ac,2.);
             ac = climb_h(ac,wallx+side*82.*k,pos.y-26.*k,wallx-side*30.*k,topy-49.*k);
             ac = climb_face(ac,-side);

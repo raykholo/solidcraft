@@ -73,7 +73,7 @@ fn act_ph(r: Act, ph: f32) -> Act { var o = r; o.a.y = ph; o.a.z = 0.; return o;
 // An act is over: the visit goes on sitting where the cat is (code 1) or the cat is gone (code 2).
 fn act_end(r: Act, code: f32) -> Act { var o = r; o.a = vec4f(0.,0.,0.,r.a.w); o.m.w = code; return o; }
 
-fn cat_k() -> f32 { return cat_size().x/170.; }
+fn cat_k() -> f32 { return cat_scale(); }
 // The ground line of the bottom strip, in view points.
 fn floor_y() -> f32 { return cat_y()+GROUND*cat_k(); }
 fn depth_ok() -> bool { let d = textureDimensions(sc_depth); return d.x > 1u && d.y > 1u; }

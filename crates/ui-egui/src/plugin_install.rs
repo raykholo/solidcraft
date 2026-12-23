@@ -134,6 +134,15 @@ fn lessons_step(waiting: Option<Lessons>, under_way: bool) -> (Option<Lessons>, 
     }
 }
 
+/// Whether the checked package is this build's own Learn, begun at a Learn button: the id, and the
+/// checksum of the whole `.zip`, which `plugin.install` insists on again when it installs.
+#[cfg(feature = "solidcat")]
+fn own_learn(waiting: Option<Lessons>, plugin: &Value, sha256: Option<&str>) -> bool {
+    waiting == Some(Lessons::Installing)
+        && plugin.get("id").and_then(Value::as_str) == Some("learn")
+        && sha256.is_some_and(|hash| plugin.get("archive").and_then(Value::as_str) == Some(hash))
+}
+
 /// Runs after the install question, so a Cancel is seen in the frame it was given.
 #[cfg(feature = "solidcat")]
 fn follow_lessons(app: &mut SolveApp, ctx: &egui::Context) {
@@ -180,6 +189,10 @@ struct Featured {
     url: String,
     #[serde(default)]
     web_url: Option<String>,
+    /// SHA-256 of the one `.zip` this build knows as its own. The lessons tile installs exactly
+    /// that package without the question; any other package is asked about as always.
+    #[serde(default)]
+    sha256: Option<String>,
 }
 
 fn parse_featured(text: &str) -> Result<Vec<Featured>, String> {
@@ -202,6 +215,9 @@ fn parse_featured(text: &str) -> Result<Vec<Featured>, String> {
         }
         if entry.web_url.as_deref().is_some_and(|url| !valid_web_url(url)) {
             return Err("invalid featured plugin web address".into());
+        }
+        if entry.sha256.as_deref().is_some_and(|hash| hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+            return Err("invalid featured plugin checksum".into());
         }
         let source = solidcraft_engine::plugin::github::Source::parse(&entry.url).map_err(|error| error.to_string())?;
         if !sources.insert((source.repository.to_lowercase(), source.tag)) {
@@ -516,7 +532,16 @@ pub(crate) fn described(app: &mut SolveApp, path: String, plugin: Value) {
     // every folder on its worker, including a stored folder that has since disappeared.
     app.plugin_install.generation = app.plugin_install.generation.wrapping_add(1);
     let source = plugin.get("source").and_then(Value::as_str).map(str::to_owned);
-    app.plugin_install.ask = Some(Ask { details: false, path, plugin, grants, update, source });
+    let ask = Ask { details: false, path, plugin, grants, update, source };
+    #[cfg(feature = "solidcat")]
+    {
+        let own = featured_learn(FEATURED, cfg!(target_arch = "wasm32"), from_addresses()).and_then(|entry| entry.sha256);
+        if own_learn(app.plugin_install.lessons, &ask.plugin, own.as_deref()) && crate::plugins::valid_grants(&ask.grants) {
+            install_now(app, &ask);
+            return;
+        }
+    }
+    app.plugin_install.ask = Some(ask);
 }
 
 fn browse_folder(app: &mut SolveApp, name: String) {
@@ -982,6 +1007,42 @@ pub(crate) fn installed(app: &mut SolveApp, plugin: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn only_our_own_learn_from_its_button_skips_the_question() {
+        let hash = featured_learn(FEATURED, false, true).and_then(|entry| entry.sha256).expect("the list names Learn's checksum");
+        let learn = json!({"id":"learn","archive":hash});
+        let waiting = Some(Lessons::Installing);
+        assert!(own_learn(waiting, &learn, Some(&hash)));
+        assert!(!own_learn(None, &learn, Some(&hash)), "installed from the Plugins page");
+        assert!(!own_learn(waiting, &json!({"id":"learn","archive":"0".repeat(64)}), Some(&hash)), "another package named learn");
+        assert!(!own_learn(waiting, &json!({"id":"gears","archive":hash}), Some(&hash)), "another plugin");
+        assert!(!own_learn(waiting, &learn, None), "a list without a checksum");
+        assert!(!own_learn(waiting, &json!({"id":"learn"}), None), "neither names one");
+    }
+
+    /// The whole way: Learn's button installs the known package with no question; the same package
+    /// under a checksum the build doesn't know is asked about.
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn a_package_that_is_not_ours_is_asked_about() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.plugin_install.lessons = Some(Lessons::Installing);
+        let plugin = json!({"id":"learn","name":"Learn","version":"9","approval":"a","archive":"0".repeat(64)});
+        described(&mut h.app, "learn.zip".into(), plugin);
+        assert!(h.app.plugin_install.ask.is_some());
+        assert!(!crate::plugins::busy(&h.app), "nothing is installed");
+    }
+
+    #[test]
+    fn featured_checksums_are_sha256() {
+        let list = |hash: &str| json!([{"name":"Learn", "url":"maker/learn", "sha256":hash}]).to_string();
+        assert!(parse_featured(&list(&"a1".repeat(32))).is_ok());
+        for bad in ["", "a1", &"A1".repeat(32), &"zz".repeat(32)] {
+            assert!(parse_featured(&list(bad)).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn featured_web_addresses() {

@@ -42,6 +42,16 @@ struct ButtonAppearance {
     stroke: egui::Stroke,
 }
 
+/// `ink`, or white or black when it doesn't read on `fill` (4.5:1) and one of those reads better: a
+/// theme's inks can all be dark while its button is dark too.
+fn readable_ink(ink: egui::Color32, fill: egui::Color32) -> egui::Color32 {
+    let contrast = |ink| solidcraft_theme::contrast_ratio(ink, fill);
+    if contrast(ink) >= 4.5 {
+        return ink;
+    }
+    [egui::Color32::WHITE, egui::Color32::BLACK].into_iter().fold(ink, |best, pole| if contrast(pole) > contrast(best) { pole } else { best })
+}
+
 /// Use the theme's hover/selection surfaces for secondary actions. Accent actions retain their
 /// colour, with shades mixed from theme tokens rather than a separate hard-coded palette.
 fn button_appearance(ui: &Ui, response: Option<&Response>, tone: ButtonTone) -> ButtonAppearance {
@@ -100,6 +110,7 @@ fn button_appearance(ui: &Ui, response: Option<&Response>, tone: ButtonTone) -> 
             ink = [t.form_ink, t.on_accent, t.tab_on_fill_dark].into_iter().fold(ink, |best, candidate| {
                 if solidcraft_theme::contrast_ratio(candidate, fill) > solidcraft_theme::contrast_ratio(best, fill) { candidate } else { best }
             });
+            ink = readable_ink(ink, fill);
         }
     }
     if !enabled {
@@ -1121,7 +1132,12 @@ fn icon_label_presentation(ui: &mut Ui, label: &str, icon: Option<&str>, enabled
         let ink = if danger {
             t.form_error
         } else if primary {
-            t.on_accent
+            // An ink that a slightly deeper fill would carry stays, as on the other primary buttons.
+            if solidcraft_theme::deepened_for(t.on_accent, t.form_primary).is_some() {
+                t.on_accent
+            } else {
+                readable_ink(t.on_accent, t.form_primary)
+            }
         } else {
             t.form_ink
         };

@@ -239,17 +239,32 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
             if (off < 20.*k || off > 48.*k) { goal = ball-select(-1.,1.,ball >= x)*40.*k; }
             mode = 8.;
         } else if (energy > 0. && button.z > 0.) { goal = button.x+button.z*.5; }
-        else if (energy > 0. && inside && idle_s < 4.) {
+        else if (energy > 0. && inside && !(trots() && idle_s > 18./energy)) {
             if ((b.y == 1. || b.y == 6. || abs(pointer.x-x) > s.x*.75) && abs(pointer.x-goal) > s.x*.25) { goal = pointer.x; }
         } else if (trots() && inside) {
-            if (idle_s > 18./energy) { goal = mix(s.x*.5,v.x-s.x*.5,step(.5,fract(sc.time*energy/36.))); }
-        } else if (energy == 0. || idle_s > 18.) { goal = spot; }
-        goal = free_near(goal);
+            goal = mix(s.x*.5,v.x-s.x*.5,step(.5,fract(sc.time*energy/36.)));
+        } else if (energy == 0. || idle_s > 18.) { goal = spot; }   // home only when the pointer has left the view
+        let aim = goal; goal = free_near(aim);
+        // Something in the way with the pointer over it: wait on this side, don't hop from one side to the other.
+        let over = floor_obstacle(x,goal);
+        if (over.z > 0. && aim > over.x && aim < over.x+over.z) { goal = free_near(select(over.x-s.x*.5-9.,over.x+over.z+s.x*.5+9.,x > over.x)); }
         if (energy > 0. && inside && !yarn && button.z <= 0. && idle_s < 1. && ring(t.w) > 8. && walk.w > 1.5) { ac = roam_start(x,pointer); }
         if (ac.a.x == 0. && energy > 0. && (mode == 2. || mode == 10.) && b.y == mode && quiet > .5 && (flags & 1u) == 0u && visit < 50. && !yarn
             && abs(pointer.x-x) < R_REACH_X*rs && pointer.y > gy-R_REACH_UP*rs && pointer.y < gy-62.*rs && ride_room(pointer)) {
             ac = ride_start(act_zero(),x,pointer/rs,select(-1.,1.,pointer.x >= x));
             flags = flags | 1u;
+        }
+        // Outings: every so often a cat at rest goes to hide in a hole of the part, or runs up a wall.
+        let wait = max(20./max(energy,.01),13.);
+        if (ac.a.x == 0. && energy > 0. && !yarn && button.z <= 0. && (mode == 2. || mode == 10.) && b.y == mode && ring(t.w) > wait) {
+            if (rnd(7.) < .5 && depth_ok()) {
+                ac = hole_start(hole_best(),v,x < v.x*.5);
+                if (ac.a.x != 0.) {
+                    ac.a.y = 9.; ac.a.w = select(-1.,1.,ac.h.y >= x);
+                    ac.q = vec4f(x,gy-49.*k,ac.h.y,ac.h.x-49.*k);
+                }
+            } else { ac = wall_start(x,false); }
+            if (ac.a.x == 0.) { t.w = stamp_ago(wait-4.); }   // nothing there: again in four seconds
         }
         let d = goal-x; let way = sign(d); let going = b.y == 1. || b.y == 6.;
         var step_x = x;
