@@ -255,7 +255,7 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
             ac = ride_start(act_zero(),x,pointer/rs,select(-1.,1.,pointer.x >= x));
             flags = flags | 1u;
         }
-        // Outings: every so often a cat at rest, or one that runs laps and never rests for long, goes to hide in a hole of the part, or runs up a wall.
+        // Outings: every so often a resting cat goes to hide in a hole of the part, or runs up a wall. A cat that runs laps hardly ever rests, so it leaves from the run.
         let wait = max(20./max(energy,.01),13.);
         if (ac.a.x == 0. && energy > 0. && !yarn && button.z <= 0. && ring(t.w) > wait && walk.w > 1.5
             && (((mode == 2. || mode == 10.) && b.y == mode) || (trots() && inside && idle_s > 18./energy && (b.y == 1. || b.y == 6.)))) {

@@ -267,7 +267,8 @@ fn hole_draw(ac: Act) -> Draw {
     } else if (ph == 3.) {
         var cl = array<f32,18>(5.,6.,6.,7.,7.,0.,1.,1.,2.,2.,3.,3.,4.,4.,4.,4.,4.,4.);
         let n = u32(min(fr,17.));
-        let xin = c.x-4.*rs; let yin = c.y+4.*rs;
+        // The head goes in first and sticks out ahead of the cat's middle: what crosses the rim is kept over the centre.
+        let xin = c.x-side*clamp(79.-6.*fr,-4.,13.)*rs; let yin = c.y+4.*rs;
         let s = min(1.,(fr+1.)/8.); let s2 = s*s*(3.-2.*s);
         let px = xs+(xin-xs)*s2; let py = yw+(yin-yw)*s2;
         let kk = max(0.,fr+1.-8.);
