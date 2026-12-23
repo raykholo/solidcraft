@@ -5570,7 +5570,8 @@ fn the_agent_list_keeps_the_panels_side_margin() {
             });
         }
         let at = |label: &str| texts.iter().find(|(text, r)| text == label && panel.contains(r.center())).map(|(_, r)| *r);
-        let margin = solidcraft_theme::Tokens::get().space_12 - 0.5;
+        // Text sits on whole pixels, and a floating panel's edge can be between two: half a pixel, and rounding.
+        let margin = solidcraft_theme::Tokens::get().space_12 - 0.55;
         let agent = at(tr_by_id("ui.agent_chat_pick")).expect("the Agent row");
         assert!(agent.left() >= panel.left() + margin, "{layout:?}: Agent at {agent:?} in {panel:?}");
         let refresh = at(tr_by_id("ui.agent_chat_refresh")).expect("Refresh");

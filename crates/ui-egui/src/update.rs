@@ -77,7 +77,8 @@ const MAX_ASSETS: usize = 400;
 const TAB_ROOM: f32 = 300.0;
 
 /// The Linux app ID (Flatpak, desktop files).
-pub const APP_ID: &str = "io.tangencylabs.solidcraft";
+pub use solidcraft_engine::io::APP_ID;
+use solidcraft_engine::io::PACKAGE_NAME;
 
 pub use solidcraft_engine::plugin::github::{FetchError, HttpGet};
 
@@ -219,10 +220,10 @@ pub fn detect(p: &Probe) -> InstallKind {
             }
             if exe.starts_with("/usr") {
                 // nfpm installs both packages under /usr; dpkg keeps a file list per package.
-                if (p.exists)(Path::new("/var/lib/dpkg/info/solidcraft.list")) {
+                if (p.exists)(Path::new(&format!("/var/lib/dpkg/info/{PACKAGE_NAME}.list"))) {
                     // The source file the install instructions add (one-line or deb822 format).
-                    let repo = (p.exists)(Path::new("/etc/apt/sources.list.d/solidcraft.list"))
-                        || (p.exists)(Path::new("/etc/apt/sources.list.d/solidcraft.sources"));
+                    let repo = (p.exists)(Path::new(&format!("/etc/apt/sources.list.d/{PACKAGE_NAME}.list")))
+                        || (p.exists)(Path::new(&format!("/etc/apt/sources.list.d/{PACKAGE_NAME}.sources")));
                     return InstallKind::Deb { repo };
                 }
                 if (p.exists)(Path::new("/var/lib/rpm")) || (p.exists)(Path::new("/usr/lib/sysimage/rpm")) {

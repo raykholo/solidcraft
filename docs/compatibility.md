@@ -105,6 +105,10 @@ Resources are listed as `solidcraft://design` and `solidcraft://commands`.
 | macOS bundle ID | changed to `ai.storyteller.solidcraft`, then to `io.tangencylabs.solidcraft`; the CLI's signing identifier is `io.tangencylabs.solidcraft.cli` (was `ai.storyteller.solidcraft-cli`) | No updater depends on it; the app is drag-installed and replaces the old `SolidCraft.app`. Settings live in folders named after the product, not the bundle ID, so they stay. macOS ties privacy permissions (such as access to Documents or Downloads) to the bundle ID, so it asks for them once more after the update. |
 | MSI `UpgradeCode` | **kept** (also through the `io.tangencylabs` move; the Windows build sets no AppUserModelID and its ProgIDs `Solidcraft.Design` / `Solidcraft.Model` don't carry the app ID, so nothing there changes) | So the new MSI upgrades the old install in place. Product name is SolidCraft; the default folder becomes `Program Files\SolidCraft` (the major upgrade removes the old folder). A custom install folder isn't remembered across this one upgrade. |
 
+SolidCat, the edition built with the `solidcat` feature, is an app of its own: `io.github.raykholo.solidcat`,
+the package `solidcat`, and the commands `solidcat` and `solidcat-cli`. Its first Mac and Linux packages
+carried SolidCraft's ID; what is left of them is in [SolidCat's earlier packages](#solidcats-earlier-packages).
+
 ## Linux app ID
 
 Releases before the move to Tangency Labs used `ai.storyteller.solidcraft`; releases since use `io.tangencylabs.solidcraft` everywhere (Flatpak,
@@ -125,6 +129,21 @@ deb and rpm need no shim: the package (`solidcraft`) is unchanged, and an upgrad
 because the new version doesn't ship them; the post-install script refreshes the desktop, MIME
 and icon caches, so no stale menu entry is left. The Snap is unaffected apart from its
 `common-id`: snapd names its menu entry after the snap.
+
+## SolidCat's earlier packages
+
+SolidCat's settings, autosaves, and locks are in folders named `SolidCat` or `solidcat`, not after the app
+ID, so they stay where they are, except in the Flatpak sandbox. These shims are only in SolidCat:
+
+| Shim | Where | What it does |
+|---|---|---|
+| Read-only access to the old Flatpak folder | `solidcat_flatpak` in `scripts/solidcat-lib.sh`; `PREVIOUS_APP_IDS` in `crates/io/src/legacy_dir.rs` | The first launch copies settings and autosaves from `~/.var/app/io.tangencylabs.solidcraft/data/solidcat`. SolidCraft's own folder there isn't visible to it. |
+| Old AppImage menu entries | `solidcat_apprun` in `scripts/solidcat-lib.sh` | The first run removes the entries named SolidCat that an earlier AppImage wrote under SolidCraft's ID, and their icons. |
+| Old command link on macOS | `remove_former_link` in `crates/ui-egui/src/cli_link.rs` | Removes a `solidcraft-cli` link that points to the program this app no longer has. |
+| Old AI assistant entries | `is_solidcraft_cli` in `crates/engine/src/agent_setup.rs` | An entry that starts a `solidcraft-cli` that's gone gets SolidCat's command. One that still works may be SolidCraft's, and stays. |
+
+An earlier SolidCat .deb, .rpm, or Arch package has SolidCraft's package name, so the new one can't replace it:
+remove it by hand.
 
 Flatpak installed from a downloaded `.flatpak` bundle (no update feed): install the new bundle,
 launch it once (settings and autosaves are copied), then

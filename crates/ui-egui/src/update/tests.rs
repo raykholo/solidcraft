@@ -67,16 +67,11 @@ fn install_kinds_are_told_apart() {
     );
     // An empty variable doesn't count.
     assert_eq!(probe("linux", true, &[("APPIMAGE", "")], "/opt/sc/bin/solidcraft", &[]), InstallKind::LinuxTarball);
-    assert_eq!(
-        probe("linux", true, &[], "/usr/bin/solidcraft", &["/var/lib/dpkg/info/solidcraft.list", "/var/lib/rpm"]),
-        InstallKind::Deb { repo: false }
-    );
+    let list = format!("/var/lib/dpkg/info/{PACKAGE_NAME}.list");
+    assert_eq!(probe("linux", true, &[], "/usr/bin/solidcraft", &[&list, "/var/lib/rpm"]), InstallKind::Deb { repo: false });
     // The apt repository's source, in either format: apt updates it.
-    for source in ["/etc/apt/sources.list.d/solidcraft.list", "/etc/apt/sources.list.d/solidcraft.sources"] {
-        assert_eq!(
-            probe("linux", true, &[], "/usr/bin/solidcraft", &["/var/lib/dpkg/info/solidcraft.list", source]),
-            InstallKind::Deb { repo: true }
-        );
+    for source in ["list", "sources"].map(|kind| format!("/etc/apt/sources.list.d/{PACKAGE_NAME}.{kind}")) {
+        assert_eq!(probe("linux", true, &[], "/usr/bin/solidcraft", &[&list, &source]), InstallKind::Deb { repo: true });
     }
     assert_eq!(probe("linux", true, &[], "/usr/bin/solidcraft", &["/var/lib/rpm"]), InstallKind::Rpm);
     assert_eq!(probe("linux", true, &[], "/usr/bin/solidcraft", &["/usr/lib/sysimage/rpm"]), InstallKind::Rpm);
@@ -267,7 +262,7 @@ fn each_installation_gets_its_own_file() {
         InstallKind::Snap { store: false }.update_command(Some("solidcraft-linux-x86_64.snap")).as_deref(),
         Some("sudo snap install --dangerous ./solidcraft-linux-x86_64.snap")
     );
-    assert_eq!(InstallKind::Flatpak(APP_ID.into()).update_command(None).as_deref(), Some("flatpak update io.tangencylabs.solidcraft"));
+    assert_eq!(InstallKind::Flatpak(APP_ID.into()).update_command(None), Some(format!("flatpak update {APP_ID}")));
     assert_eq!(
         InstallKind::Deb { repo: false }.update_command(Some("solidcraft-linux-x86_64.deb")).as_deref(),
         Some("sudo apt install ./solidcraft-linux-x86_64.deb")

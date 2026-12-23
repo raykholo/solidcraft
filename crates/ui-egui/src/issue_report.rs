@@ -1217,6 +1217,7 @@ mod tests {
     /// An organization's policy that turns problem reports off (#10260): no report opens, from the
     /// app bar, a failed operation, a crash or an agent, and the status bar says where to look.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat sends no problem reports; links.rs tests that")]
     fn a_policy_that_turns_problem_reports_off_opens_no_report() {
         crate::i18n::install();
         let _language = solidcraft_ui_text::scope("en");
@@ -1239,6 +1240,7 @@ mod tests {
 
     /// With problem reports turned off, a failed operation's toast offers no Report… (#10260).
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat sends no problem reports; links.rs tests that")]
     fn an_error_toast_offers_report_only_while_the_policy_allows_reports() {
         let (mut app, _, _, _) = ticket_app(true, None);
         assert!(toast_offers_report(&app));
@@ -2015,6 +2017,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat sends no problem reports; links.rs tests that")]
     fn issue_report_help_supports_successful_geometry_without_mutating_it() {
         let mut app = app();
         app.run("solid.box", json!({"length":10,"width":10,"height":10,"body_name":"Stock"})).unwrap();

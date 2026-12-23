@@ -5,11 +5,21 @@
 
 use std::path::{Path, PathBuf};
 
-/// The Linux app id (Flatpak, desktop entry, AppStream, Wayland `app_id`).
-pub const APP_ID: &str = "io.tangencylabs.solidcraft";
+/// The app id (Flatpak, desktop entry, AppStream, Wayland `app_id`, macOS bundle). SolidCat is
+/// installed beside SolidCraft, so it has its own; its packages take it from `SOLIDCAT_APP_ID` in
+/// scripts/solidcat-lib.sh.
+pub const APP_ID: &str = if cfg!(feature = "solidcat") { "io.github.raykholo.solidcat" } else { "io.tangencylabs.solidcraft" };
 /// Every earlier app id, newest first (compatibility shim, docs/compatibility.md): 0.8 until the
-/// move to Tangency Labs used `ai.storyteller.solidcraft`.
-pub const PREVIOUS_APP_IDS: [&str; 1] = ["ai.storyteller.solidcraft"];
+/// move to Tangency Labs used `ai.storyteller.solidcraft`. SolidCat's packages had SolidCraft's id
+/// at first; its folder there, `data/solidcat`, was never SolidCraft's.
+pub const PREVIOUS_APP_IDS: [&str; 1] = [if cfg!(feature = "solidcat") { "io.tangencylabs.solidcraft" } else { "ai.storyteller.solidcraft" }];
+
+/// The command line program a package installs beside the app, without Windows' `.exe`. SolidCat's
+/// Windows installer keeps SolidCraft's name in a folder of its own, off PATH; everywhere else the
+/// two would meet on PATH.
+pub const CLI_NAME: &str = if cfg!(all(feature = "solidcat", not(windows))) { "solidcat-cli" } else { "solidcraft-cli" };
+/// The name of the .deb and .rpm, and of the package's folder under `lib` and `share`.
+pub const PACKAGE_NAME: &str = if cfg!(feature = "solidcat") { "solidcat" } else { "solidcraft" };
 
 /// Most files and nesting copied from a legacy folder (it holds preferences, autosaves and
 /// small caches; anything bigger is not ours).
@@ -103,14 +113,21 @@ mod tests {
     #[test]
     fn flatpak_twins_map_our_sandbox_data_to_the_old_app_ids() {
         let home = Path::new("/home/u");
-        let ours = home.join(".var/app/io.tangencylabs.solidcraft/data/solidcraft");
+        let (now, before) = if cfg!(feature = "solidcat") {
+            ("io.github.raykholo.solidcat/data/solidcat", "io.tangencylabs.solidcraft/data/solidcat")
+        } else {
+            ("io.tangencylabs.solidcraft/data/solidcraft", "ai.storyteller.solidcraft/data/solidcraft")
+        };
+        let ours = home.join(".var/app").join(now);
         let id = std::ffi::OsStr::new(APP_ID);
-        assert_eq!(flatpak_twins(&ours, id, home), [home.join(".var/app/ai.storyteller.solidcraft/data/solidcraft")]);
+        assert_eq!(flatpak_twins(&ours, id, home), [home.join(".var/app").join(before)]);
         // Outside our sandbox folder, or in another app's sandbox, there is nothing to map.
         assert!(flatpak_twins(&home.join(".local/share/solidcraft"), id, home).is_empty());
         assert!(flatpak_twins(&ours, std::ffi::OsStr::new("org.example.Other"), home).is_empty());
     }
 
+    // SolidCat's files are made from these when it is packaged: packaging/tests/solidcat_marks_test.py.
+    #[cfg(not(feature = "solidcat"))]
     #[test]
     fn the_desktop_entry_is_named_after_the_app_id() {
         // The window's Wayland app_id / X11 class is APP_ID; the desktop names it and its file

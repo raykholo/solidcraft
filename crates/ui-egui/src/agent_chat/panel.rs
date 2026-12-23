@@ -2062,7 +2062,13 @@ fn switcher(chat: &mut AgentChat, view: &PanelView, ui: &mut egui::Ui) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-const FLATPAK_OVERRIDE: &str = "flatpak override --user io.tangencylabs.solidcraft --filesystem=~/.nvm:ro --filesystem=~/.local/bin:ro --filesystem=~/.local/share/claude:ro --filesystem=~/.claude --filesystem=~/.claude.json --share=network";
+const FLATPAK_PERMISSIONS: &str = "--filesystem=~/.nvm:ro --filesystem=~/.local/bin:ro --filesystem=~/.local/share/claude:ro --filesystem=~/.claude --filesystem=~/.claude.json --share=network";
+
+/// The command that gives this Flatpak those permissions.
+#[cfg(not(target_arch = "wasm32"))]
+fn flatpak_override() -> String {
+    format!("flatpak override --user {} {FLATPAK_PERMISSIONS}", solidcraft_engine::io::APP_ID)
+}
 
 /// The strictly confined Snap can neither see nor start the agents installed on the computer, and
 /// no permission the user can grant changes that (#1458).
@@ -2099,9 +2105,9 @@ pub(super) fn no_agents(ui: &mut egui::Ui) {
         let copy = ui_kit::button(ui, tr!("ui.agent_chat_copy"), ui_kit::Button::Small);
         solidcraft_ui_registry::publish_handle("agent_chat:flatpak_override", copy.rect.center());
         if copy.clicked() {
-            ui.ctx().copy_text(FLATPAK_OVERRIDE.to_string());
+            ui.ctx().copy_text(flatpak_override());
         }
-        ui_kit::text(ui, FLATPAK_OVERRIDE, ui_kit::Text::Report("flatpak_override", false));
+        ui_kit::text(ui, &flatpak_override(), ui_kit::Text::Report("flatpak_override", false));
     }
 }
 
@@ -4060,7 +4066,7 @@ mod tests {
                 for _ in 0..2 {
                     let mut output = ctx.run_ui(input.clone(), |ui| picker(&mut app.agent_chat, &view, ui));
                     assert!(crate::test_support::text_shapes(&output).any(|text| text.galley.text() == message));
-                    assert!(crate::test_support::text_shapes(&output).any(|text| text.galley.text() == FLATPAK_OVERRIDE));
+                    assert!(crate::test_support::text_shapes(&output).any(|text| text.galley.text() == flatpak_override()));
                     output.textures_delta.clear();
                 }
                 let at = solidcraft_ui_registry::handle_at("agent_chat:flatpak_override").expect("copy override");
@@ -4073,7 +4079,7 @@ mod tests {
                         .platform_output
                         .commands
                         .iter()
-                        .any(|command| matches!(command, egui::OutputCommand::CopyText(text) if text == FLATPAK_OVERRIDE));
+                        .any(|command| matches!(command, egui::OutputCommand::CopyText(text) if *text == flatpak_override()));
                     output.textures_delta.clear();
                 }
                 assert!(copied, "Copy preserves the complete override command");

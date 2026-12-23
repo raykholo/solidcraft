@@ -235,7 +235,9 @@ pub const LOG_FOLDER: &str = "LogFolder";
 /// The longest [`LOG_FOLDER`] read, in bytes; a longer one is not set.
 pub const MAX_LOG_FOLDER: usize = 4096;
 
-/// The macOS preference domain of the managed values: the app's bundle identifier.
+/// The macOS preference domain of the managed values: SolidCraft's bundle identifier. SolidCat, which
+/// has a bundle identifier of its own, reads the same one: an organization's rules hold for both
+/// editions, as they do on Windows and Linux.
 pub const MACOS_DOMAIN: &str = "io.tangencylabs.solidcraft";
 
 /// Where macOS keeps the managed preferences a profile installs: the computer's in this folder,
@@ -1362,10 +1364,12 @@ mod tests {
             assert!(!off.allows(feature) && off.managed(), "{policy}");
             assert_eq!(off.turned_off(), [*feature]);
             assert!(off.locked().is_empty(), "{policy} locks no preference");
-            assert!(Policy::from_json(&format!(r#"{{"{policy}": 1}}"#)).allows(feature), "{policy}");
+            // SolidCat sends no problem reports, whatever the policy says.
+            let offered = !(crate::edition::SOLIDCAT && *feature == "problem_reports");
+            assert_eq!(Policy::from_json(&format!(r#"{{"{policy}": 1}}"#)).allows(feature), offered, "{policy}");
             for hostile in [r#"2"#, r#""0""#, r#"-1"#, r#"null"#] {
                 let policy = Policy::from_json(&format!(r#"{{"{policy}": {hostile}}}"#));
-                assert!(policy.allows(feature) && !policy.managed(), "{hostile}");
+                assert!(policy.allows(feature) == offered && !policy.managed(), "{hostile}");
             }
             let recommended = Policy::from_json(&format!(r#"{{"Recommended": {{"{policy}": 0}}}}"#));
             assert!(recommended.allows(feature), "a recommended value turns nothing off");
@@ -1758,7 +1762,9 @@ mod tests {
             (p.language.as_str(), p.default_units.as_str(), p.reopen_designs, p.show_donate_button, p.show_discord_button),
             ("en", "in", false, false, true)
         );
-        assert_eq!(crate::links::title_bar(&h.app).map(|l| l.id).collect::<Vec<_>>(), ["discord"], "the policy hides Donate and shows Discord");
+        // SolidCat shows neither.
+        let links: &[&str] = if crate::edition::SOLIDCAT { &[] } else { &["discord"] };
+        assert_eq!(crate::links::title_bar(&h.app).map(|l| l.id).collect::<Vec<_>>(), links, "the policy hides Donate and shows Discord");
         // Saved: the person's own choices, back when the policy goes.
         let own = json!({"language": "de", "default_units": "mm", "reopen_designs": true, "show_donate_button": true, "show_discord_button": false});
         for (pref, value) in own.as_object().into_iter().flatten() {
