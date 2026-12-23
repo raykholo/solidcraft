@@ -455,9 +455,7 @@ opt-level = "s"
 # the web build installs no crash hook that would read them. Without them the wasm the linker
 # writes is 304 MB instead of 1.08 GB, and the link needs about 5 GB less memory.
 debug = false
-# No function names either: wasm-bindgen drops them too, but only after reading them, which takes
-# more memory than a hosted runner has (48 of a build's 99 minutes went into swapping).
-strip = "symbols"
+# The names stay: with `strip = "symbols"` the linker also drops the list of used features, and wasm-opt refuses the file.
 
 [profile.web-release.package.solidcore]
 opt-level = 3
