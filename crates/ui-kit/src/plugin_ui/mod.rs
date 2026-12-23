@@ -578,6 +578,14 @@ fn draw_node(ui: &mut egui::Ui, value: &Value, depth: usize, out: &mut Out<'_>) 
         return;
     }
     let node = Node { control, object, id, depth };
+    // In a `line`, a button that doesn't fit beside the others goes to the next line whole. Its own
+    // scope below only gets the width that is left, and would break the label there.
+    if name == "button" && ui.layout().main_wrap && ui.cursor().left() > ui.max_rect().left() + 1.0 {
+        let width = crate::actions::button_width(ui, &node.text("label", out));
+        if ui.available_size_before_wrap().x < width {
+            ui.end_row();
+        }
+    }
     let rect = ui.push_id(id, |ui| (control.draw)(ui, &node, out)).response.rect;
     if matches!(name, "heading" | "paragraph" | "label") {
         out.follow(ui, &node, name == "heading", rect);

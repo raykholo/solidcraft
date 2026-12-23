@@ -115,12 +115,6 @@ pub static CONTROLS: &[Control] = &[
         draw: |ui, node, out| {
             let label = node.text("label", out);
             let options = if node.text("tone", out) == "primary" { Button::Primary } else { Button::Normal };
-            // In a `line`, a button that doesn't fit beside the others goes to the next line whole.
-            // The enabling scope below only gets the width that is left and would break the label.
-            let width = crate::actions::button_width(ui, &label);
-            if ui.layout().main_wrap && ui.available_size_before_wrap().x < width && ui.cursor().left() > ui.max_rect().left() + 1.0 {
-                ui.end_row();
-            }
             // Not `Button::Enabled`: that one looks the label up in the app's catalogues.
             let response = ui.add_enabled_ui(node.flag("enabled", out), |ui| button(ui, label, options)).inner;
             out.publish(node, &response);
