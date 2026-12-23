@@ -839,7 +839,8 @@ fn initialise_grant_view(scratch: &mut Session, session: &Session, manifest: &Ma
 
 /// The most files and folders one plugin folder holds, and the most entries its `.zip` has; install,
 /// `plugin check` and removal all stop there.
-pub(super) const MAX_FILES: usize = 1024;
+/// A course with a picture for each of its steps, light and dark, has about 2,500.
+pub(super) const MAX_FILES: usize = 4096;
 
 // Keep inline approvals unchanged. File layouts are part of the reviewed package too.
 pub(super) fn resolved_package_hash(text: &[u8], component: &[u8], manifest: &Manifest) -> String {

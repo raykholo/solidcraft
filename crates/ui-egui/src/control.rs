@@ -544,7 +544,7 @@ pub(crate) fn defers_to_next_edit(steps: &[Value], i: usize) -> bool {
     edit(i) && edit(i + 1)
 }
 
-/// The checkpoint and slice bounds of an active deferred `timeline.edit` run in [`batch_steps`].
+/// The checkpoint and slice bounds of an active deferred `timeline.edit` run in [`run_batch_steps`].
 #[derive(Copy, Clone)]
 struct ActiveEditRun {
     plan_idx: usize,
@@ -553,11 +553,49 @@ struct ActiveEditRun {
     rows_len: usize,
 }
 
+/// What a design's plugin panels show and hold, by plugin: the approval it was given under, and
+/// each panel's values. A design that takes its place in the tab starts without them, and an
+/// engine checkpoint doesn't keep them.
+type PanelValues = std::collections::BTreeMap<String, (String, std::collections::BTreeMap<String, solidcraft_engine::plugin::ui::PanelData>)>;
+
+fn panel_values(session: &solidcraft_engine::Session) -> PanelValues {
+    session.plugin_state.panels.iter().map(|(id, package)| (id.clone(), (package.approval.clone(), package.data.clone()))).collect()
+}
+
+/// The design is back at its batch's checkpoint: its plugin panels get their values back too.
+fn restore_panel_values(session: &mut solidcraft_engine::Session, values: &PanelValues) {
+    for (id, (approval, data)) in values {
+        if let Some(package) = session.plugin_state.panels.get_mut(id).filter(|package| package.approval == *approval) {
+            package.data.clone_from(data);
+        }
+    }
+}
+
+/// [`run_batch_steps`]. While the batch can still be undone, the panels of a design it replaces in
+/// its tab (`file.new`) stay, with what was typed in them. However it ends, those of the design
+/// that is then in no tab are let go: the replaced one's, or after a rollback the new one's.
+fn batch_steps(app: &mut SolveApp, q: &params::Batch, defer: bool) -> Outcome {
+    if !q.rollback {
+        return run_batch_steps(app, q, defer, &PanelValues::new());
+    }
+    let uid = app.session.uid;
+    let values = panel_values(&app.session);
+    let held = std::mem::replace(&mut app.hold_panel_release, true);
+    let outcome = run_batch_steps(app, q, defer, &values);
+    app.hold_panel_release = held;
+    // A replaced design has another `uid`, also once the batch is undone.
+    if app.session.uid != uid {
+        crate::documents::release_panels(app);
+    }
+    outcome
+}
+
 /// The steps of [`batch`], checked. With `defer`, each run of edits evaluates the design once; a
 /// run that fails puts the design back to its checkpoint before the run and replays only that run
 /// step by step so earlier steps are not re-executed, then restores the batch checkpoint on error
-/// so the reply names the step that failed and rolls back the whole batch.
-fn batch_steps(app: &mut SolveApp, q: &params::Batch, defer: bool) -> Outcome {
+/// so the reply names the step that failed and rolls back the whole batch. `values`: what the
+/// plugin panels held before the batch, for a rollback.
+fn run_batch_steps(app: &mut SolveApp, q: &params::Batch, defer: bool, values: &PanelValues) -> Outcome {
     let steps = &q.commands;
     let rollback = q.rollback;
     let profile = q.profile;
@@ -649,13 +687,16 @@ fn batch_steps(app: &mut SolveApp, q: &params::Batch, defer: bool) -> Outcome {
                         let _ = app.run("edit.restore_checkpoint", json!({"checkpoint": run.checkpoint, "forget": true}));
                     }
                     let restored = checkpoint.is_some_and(|id| app.run("edit.restore_checkpoint", json!({"checkpoint": id})).is_ok());
+                    if restored {
+                        restore_panel_values(&mut app.session, values);
+                    }
                     if in_run && restored {
                         // Back at the checkpoint (`forget` alone drops it without restoring): run
                         // again step by step from there, under a checkpoint of its own.
                         if let Some(id) = checkpoint {
                             let _ = app.run("edit.restore_checkpoint", json!({"checkpoint": id, "forget": true}));
                         }
-                        return batch_steps(app, q, false);
+                        return run_batch_steps(app, q, false, values);
                     }
                     let failed = json!({"index": i, "command": command(step), "error": e});
                     // `rolled_back`: the design really is back at its checkpoint.
@@ -3076,6 +3117,7 @@ pub(crate) fn batch_on(
     let mut rows = Vec::new();
     let clock = timing::Clock::start();
     let mut ahead_ms = 0.0;
+    let values = if rollback { panel_values(session) } else { PanelValues::new() };
     let checkpoint = if rollback { session.execute("edit.checkpoint", &json!({})).ok().and_then(|v| v["checkpoint"].as_u64()) } else { None };
     let failing_before = solidcraft_engine::batch_failing::Before::read(session);
     let mut results = Vec::with_capacity(steps.len());
@@ -3112,6 +3154,9 @@ pub(crate) fn batch_on(
                 Ok(v) => results.push(v),
                 Err(e) => {
                     let restored = checkpoint.is_some_and(|id| session.execute("edit.restore_checkpoint", &json!({"checkpoint": id})).is_ok());
+                    if restored {
+                        restore_panel_values(session, &values);
+                    }
                     let failed = json!({"index": i, "command": command(step), "error": e});
                     let reply = json!({"completed": i, "results": results, "failed": failed, "undone": if restored { i } else { 0 }, "rolled_back": restored});
                     return with_timings(reply, timed, rows, clock.ms() + ahead_ms);

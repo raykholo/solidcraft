@@ -1136,7 +1136,8 @@ If the desktop batch endpoint is unavailable or the request is too large to send
 the MCP server must recognize every command before it runs a rollback batch step by step.
 Use an MCP server that recognizes the command, run it separately, or use `rollback: false`.
 A checkpoint restores the design data across `file.new` in the same tab or a headless
-`doc.open`, while the file path follows the current session.
+`doc.open`, while the file path follows the current session. In the desktop app the design's panels
+come back with it, with what was typed in them and not applied yet.
 
 A long batch, such as a polyline of hundreds of points, can be written to a JSON file and run with
 `path` instead of `commands`, so the steps don't have to go through the chat. The file holds an array
