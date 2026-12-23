@@ -57,6 +57,11 @@ pub fn input_schema_for<T: JsonSchema>() -> Schema {
 
 /// The JSON Schema (2020-12) of what `T` serializes to: a command's result.
 pub fn output_schema_for<T: JsonSchema>() -> Schema {
+    // SolidCat in the browser describes no results (`true`, any value), which leaves their schema
+    // code out. Parameter schemas stay: command search and `construct.*` read them.
+    if solidcraft_io::SLIM_BROWSER {
+        return true.into();
+    }
     let schema = SchemaSettings::draft2020_12().for_serialize().into_generator().into_root_schema_for::<T>();
     let mut value = schema.clone().to_value();
     // All object replies share optional command-dispatch metadata. Describe it here rather
