@@ -170,7 +170,7 @@ struct Shown {
 /// The frame of a loop of `fps` pictures a second at `time`, and the seconds left of it.
 fn beat(time: f64, fps: f64) -> (usize, f64) {
     let frame = (time.max(0.0) * fps).floor();
-    (frame as usize, (frame + 1.0) / fps - time.max(0.0))
+    (frame as usize, ((frame + 1.0) / fps - time.max(0.0)).max(0.0))
 }
 
 impl Cat {
@@ -600,7 +600,7 @@ pub(crate) fn show(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rect
     if let Some((texture, cell, body)) = shown {
         let uv = if face < 0.0 { [1.0, 0.0] } else { [0.0, 1.0] };
         let uv = egui::Rect::from_min_max(egui::pos2(uv[0], 0.0), egui::pos2(uv[1], 1.0));
-        painter.with_clip_rect(rect.intersect(painter.clip_rect())).image(
+        painter.with_clip_rect(rect).image(
             texture,
             cell.translate(rect.min.to_vec2()),
             uv,
