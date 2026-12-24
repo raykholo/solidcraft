@@ -29,6 +29,7 @@ struct Making {
     /// Those not begun, in turn.
     waiting: VecDeque<(Key, Arc<Mesh>)>,
     /// The one a pick asked for last: it goes before the others.
+    #[cfg_attr(not(any(test, feature = "solidcat")), allow(dead_code))]
     wanted: Option<Key>,
     now: Option<(Key, Arc<Mesh>, MeshIndexSteps)>,
     /// Tests: in steps here too.
@@ -179,6 +180,13 @@ impl PickIndexes {
             map.insert(key, (mesh.clone(), None));
             making.waiting.push_back((key, mesh.clone()));
         }
+    }
+
+    /// Whether an index is still to be made in steps: a pick may ask for one long after those of
+    /// the model shown were made (a body shown again, a tool that picks display outlines).
+    #[cfg(any(test, feature = "solidcat"))]
+    pub(crate) fn unfinished(&self) -> bool {
+        self.1.lock().is_ok_and(|making| making.now.is_some() || !making.waiting.is_empty())
     }
 
     /// Go on with the indexes made in steps, for around a millisecond: false when none is left.
@@ -344,6 +352,12 @@ impl CloudPickIndexes {
         if let Ok(mut map) = self.0.lock() {
             map.entry(Arc::as_ptr(values).cast::<f32>() as usize).or_insert_with(|| (values.clone(), None));
         }
+    }
+
+    /// Whether an index is still to be made in steps ([`PickIndexes::unfinished`]).
+    #[cfg(any(test, feature = "solidcat"))]
+    pub(crate) fn unfinished(&self) -> bool {
+        self.0.lock().is_ok_and(|map| map.values().any(|(_, index)| index.is_none()))
     }
 
     /// Go on with the indexes made in steps, for around a millisecond: false when none is left.

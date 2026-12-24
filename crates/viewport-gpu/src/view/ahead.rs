@@ -22,10 +22,11 @@ use super::lazy_pipeline::Kept;
 use super::{Renderer, far_depth, gpu_cull, ground_shadow, spatial_cells};
 
 /// The pipelines worth making ahead, by label, in the order they are made: the first body's, then
-/// hover's, selection's and a section's for bodies built on the CPU, then those for instanced and
-/// planned bodies. Labels a device or target has no pipeline for are passed over. The others
-/// (finished materials, glass, point clouds, previews) still wait for their first use.
-const ORDER: [(&str, Bind); 37] = [
+/// hover's, selection's, a section's and a command's preview's for bodies built on the CPU, then
+/// those for instanced and planned bodies. Labels a device or target has no pipeline for are
+/// passed over. The others (finished materials, glass, faded bodies, point clouds) still wait for
+/// their first use.
+const ORDER: [(&str, Bind); 42] = [
     ("sc_tris_whole", Bind::Scene),
     ("sc_lines", Bind::Scene),
     ("sc_lines_hidden", Bind::Scene),
@@ -41,7 +42,11 @@ const ORDER: [(&str, Bind); 37] = [
     ("sc_lines_lit", Bind::Scene),
     ("sc_lines_lit_hidden", Bind::Scene),
     ("sc_overlay", Bind::Scene),
+    // Every ink batch is drawn with both.
     ("sc_ink", Bind::Scene),
+    ("sc_ink_fractional", Bind::Scene),
+    ("sc_guide_lines", Bind::Scene),
+    ("sc_guide_trans", Bind::Scene),
     // Selection.
     ("sc_tris_hl_selected_built", Bind::Scene),
     ("sc_trans", Bind::Scene),
@@ -54,6 +59,10 @@ const ORDER: [(&str, Bind); 37] = [
     ("sc_tris_fill", Bind::Scene),
     ("sc_tris_cap", Bind::Scene),
     ("sc_tris_rest", Bind::Scene),
+    // The preview of a first body made with a dialog: what it takes away, and its faces again over
+    // a picked profile.
+    ("sc_ghost", Bind::Scene),
+    ("sc_preview_over", Bind::Scene),
     // The same for bodies placed many times.
     ("sc_tris_instanced_whole", Bind::Scene),
     ("sc_tris_hl_hover_instanced", Bind::Scene),

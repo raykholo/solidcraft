@@ -1762,6 +1762,34 @@ pub fn section_segments(m: &solidcraft_geom::Mesh, o: Vec3, n: Vec3) -> Vec<(Vec
     out
 }
 
+/// [`section_segments`] of `m` where the rigid `placement` puts it, with no moved copy of the
+/// mesh made: the plane is carried back to the mesh, and its cut to where the mesh is placed.
+/// `index`, if there is one, is of `m` itself and serves every placement of it. `None` for a
+/// placement that can't be undone.
+pub fn placed_section_segments(
+    m: &solidcraft_geom::Mesh,
+    index: Option<&SectionIndex>,
+    placement: &solidcraft_doc::Mat,
+    o: Vec3,
+    n: Vec3,
+) -> Option<Vec<(Vec3, Vec3)>> {
+    let cut = |o: Vec3, n: Vec3| match index {
+        Some(index) => index.segments(m, o, n),
+        None if o.is_finite() && n.is_finite() => section_segments(m, o, n),
+        None => Vec::new(),
+    };
+    if *placement == solidcraft_doc::IDENTITY {
+        return Some(cut(o, n));
+    }
+    let back = solidcraft_doc::mat_inverse(placement)?;
+    let mut segments = cut(solidcraft_doc::apply_point(&back, o), solidcraft_doc::apply_vector(&back, n));
+    for (a, b) in &mut segments {
+        *a = solidcraft_doc::apply_point(placement, *a);
+        *b = solidcraft_doc::apply_point(placement, *b);
+    }
+    Some(segments)
+}
+
 /// The part of a cut outline segment `a`–`b` of plane `own` (from [`section_segments`]) that
 /// bounds what the section keeps: where every other plane keeps it too (the section hides what
 /// lies on the positive side of any of its planes). On another plane, the side of the cut face

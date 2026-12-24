@@ -69,9 +69,11 @@ fn an_index_made_in_steps_never_builds_in_the_pick() {
     let (first, second, gone) = (mesh(), mesh(), mesh());
     let indexes = super::PickIndexes::in_steps();
     assert!(!indexes.step(), "nothing to make");
+    assert!(!indexes.unfinished());
     indexes.ahead(&gone);
     indexes.ahead(&first);
     assert!(indexes.of(&second).is_none(), "not made in the pick");
+    assert!(indexes.unfinished(), "but asked for");
     let address = std::sync::Arc::as_ptr(&gone) as usize;
     indexes.retain(|mesh| mesh != address);
     let mut steps = 0;
@@ -87,6 +89,31 @@ fn an_index_made_in_steps_never_builds_in_the_pick() {
     assert_eq!(made.raycast(&first, o, -Vec3::Z), first.raycast(o, -Vec3::Z));
     assert!(std::sync::Arc::ptr_eq(&made, &indexes.of(&first).unwrap()), "and not made again");
     assert_eq!(indexes.len(), 2);
+    assert!(!indexes.unfinished());
+}
+
+/// A cloud's index made ahead in steps is the one a pick then gets, and a cloud gone from the
+/// design is no longer worked on.
+#[test]
+fn a_cloud_index_is_made_in_steps_ahead_of_the_pick() {
+    let cloud = |n: usize| -> std::sync::Arc<[f32]> { (0..3 * n).map(|k| (k % 97) as f32).collect() };
+    let (kept, gone) = (cloud(20_000), cloud(20_000));
+    let indexes = super::CloudPickIndexes::default();
+    assert!(!indexes.unfinished() && !indexes.step());
+    indexes.ahead(&gone);
+    assert!(indexes.unfinished() && indexes.step());
+    let address = std::sync::Arc::as_ptr(&gone).cast::<f32>() as usize;
+    indexes.retain(|cloud| cloud != address);
+    assert!(!indexes.unfinished(), "it went with its cloud");
+    indexes.ahead(&kept);
+    let mut steps = 0;
+    while indexes.step() {
+        steps += 1;
+    }
+    assert!(steps > 1, "in steps");
+    let made = indexes.of(&kept).expect("made ahead");
+    assert_eq!(made.point_count(), 20_000);
+    assert!(std::sync::Arc::ptr_eq(&made, &indexes.of(&kept).unwrap()), "and not made again");
 }
 
 /// Overlapping bodies with flat and curved faces, filleted edges and seams.

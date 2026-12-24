@@ -19,7 +19,7 @@ use solidcraft_engine::view::{SectionIndex, SectionIndexSteps};
 use solidcraft_viewport::Camera;
 
 use crate::SolveApp;
-use crate::viewport::{EdgeNormalSteps, edge_normals_ahead};
+use crate::viewport::{EdgeNormalSteps, drop_unused_edge_normals, edge_normals_ahead, edge_normals_asked, lit_mesh_made};
 
 /// How long nothing happens before the first piece: past the full-quality frame that follows a
 /// camera move.
@@ -136,6 +136,10 @@ impl SolveApp {
     /// Make one more piece of what a first gesture needs, if nothing is going on. For the web
     /// shell, after each frame; `programs` is asked only when the renderer's turn has come.
     pub fn make_ahead(&mut self, ctx: &egui::Context, state: Option<&egui_wgpu::RenderState>, programs: impl FnOnce() -> Programs) {
+        if self.home.open {
+            // The start page lets go of the design's lookups: the same design opened again has none.
+            self.made_ahead.model = Weak::new();
+        }
         let moved = self.made_ahead.cam.replace(self.cam) != Some(self.cam);
         let input = moved || ctx.input(|i| !i.raw.events.is_empty() || i.pointer.any_down());
         let free = free(self);
@@ -155,12 +159,13 @@ impl SolveApp {
         if finished(self) {
             return;
         }
-        sections_again(self);
         let started = web_time::Instant::now();
         let spent = || started.elapsed().as_secs_f64() * 1000.0;
         let mut waiting = false;
         let mut made = false;
+        // A lookup a gesture already waits for goes before the renderer's pieces.
         if !self.made_ahead.drawn
+            && !asked(self)
             && let Some(state) = state
         {
             match programs() {
@@ -193,6 +198,7 @@ fn free(app: &SolveApp) -> bool {
         && app.deferred_queue.is_empty()
         && !app.control_waits()
         && !crate::open_meshing::framing(app)
+        && !crate::file_load::browser_preview(app)
         && !app.viewport.mesh_lods.busy()
         && app.cam_anim.is_none()
         && app.pending_fit.is_none()
@@ -203,19 +209,31 @@ fn finished(app: &SolveApp) -> bool {
     let ahead = &app.made_ahead;
     ahead.drawn
         && matches!(ahead.lookups, Lookups::Done)
-        && !app.viewport.section_index_wanted.load(Ordering::Relaxed)
+        && !asked(app)
         && shown(app).is_some_and(|world| std::ptr::eq(ahead.model.as_ptr(), Arc::as_ptr(&world)))
+}
+
+/// Whether a gesture went without a lookup: of a body or a cloud shown since the model's were made,
+/// or because it came first.
+fn asked(app: &SolveApp) -> bool {
+    app.viewport.pick_index.unfinished()
+        || app.viewport.cloud_pick_index.unfinished()
+        || app.viewport.section_unindexed.load(Ordering::Relaxed)
+        || edge_normals_asked().is_some()
 }
 
 fn shown(app: &SolveApp) -> Option<Arc<ModelState>> {
     (!app.home.open).then(|| crate::open_meshing::shown_world(app))
 }
 
-/// Start over for a model other than the last: the lookups it shares with that one are kept where
-/// they are, and passed over.
+/// Start over for a model other than the last, or go on where a gesture asked for more: the lookups
+/// already there are kept where they are, and passed over.
 fn follow_model(app: &mut SolveApp) {
     let Some(world) = shown(app) else { return };
     if std::ptr::eq(app.made_ahead.model.as_ptr(), Arc::as_ptr(&world)) {
+        if matches!(app.made_ahead.lookups, Lookups::Done) && asked(app) {
+            app.made_ahead.lookups = Lookups::Picking;
+        }
         return;
     }
     let ahead = &mut app.made_ahead;
@@ -223,20 +241,6 @@ fn follow_model(app: &mut SolveApp) {
     ahead.lookups = Lookups::Begin;
     ahead.cutting = None;
     ahead.drawn = false;
-}
-
-/// A section went through meshes that have no index yet: a placed copy's moved mesh is made only
-/// when it is first cut, after the model's lookups were done.
-fn sections_again(app: &mut SolveApp) {
-    if matches!(app.made_ahead.lookups, Lookups::Done) && app.viewport.section_index_wanted.swap(false, Ordering::Relaxed) {
-        app.made_ahead.lookups = Lookups::Sections(0);
-    }
-}
-
-/// The mesh a section cuts `body` through, if the body is shown and the mesh is made: a placed
-/// copy's is a moved one of its own.
-fn cut_mesh(app: &SolveApp, body: &ModelBody) -> Option<Arc<Mesh>> {
-    body.cached_mesh().filter(|_| app.body_drawn(&body.name))
 }
 
 /// The mesh `body` is picked by, with where it is placed, if the body is shown and already
@@ -247,7 +251,11 @@ fn meshed(app: &SolveApp, body: &ModelBody) -> Option<(Arc<Mesh>, solidcraft_eng
 
 /// One slice of the lookups; false when there are none left.
 fn next_lookup(app: &mut SolveApp) -> bool {
-    let Some(world) = app.made_ahead.model.upgrade() else { return false };
+    let Some(world) = app.made_ahead.model.upgrade() else {
+        // A picture made for one frame alone: nothing to make for it.
+        app.made_ahead.lookups = Lookups::Done;
+        return false;
+    };
     let next = match std::mem::take(&mut app.made_ahead.lookups) {
         Lookups::Begin => {
             let meshes: Vec<Arc<Mesh>> = world.bodies.iter().filter_map(|body| meshed(app, body)).map(|(mesh, _)| mesh).collect();
@@ -259,10 +267,11 @@ fn next_lookup(app: &mut SolveApp) -> bool {
             }
             // Sections of a model that is gone: only a section drawn lets go of them otherwise.
             if let Ok(mut kept) = app.viewport.section_index.lock() {
-                let shown: std::collections::HashSet<usize> =
-                    world.bodies.iter().filter_map(|body| cut_mesh(app, body)).map(|mesh| Arc::as_ptr(&mesh) as usize).collect();
+                let there = world.bodies.iter().filter(|body| body.mesh_in_place_made());
+                let shown: std::collections::HashSet<usize> = there.map(|body| Arc::as_ptr(&body.mesh_in_place().0) as usize).collect();
                 kept.retain(|mesh, _| shown.contains(mesh));
             }
+            drop_unused_edge_normals();
             Lookups::Picking
         }
         Lookups::Picking => {
@@ -270,7 +279,7 @@ fn next_lookup(app: &mut SolveApp) -> bool {
                 Lookups::Picking
             } else {
                 let mut meshes: Vec<Arc<Mesh>> = Vec::new();
-                for (mesh, _) in world.bodies.iter().filter_map(|body| meshed(app, body)) {
+                for mesh in world.bodies.iter().filter_map(|body| lit_mesh_made(app, body)) {
                     if !meshes.iter().any(|other| Arc::ptr_eq(other, &mesh)) {
                         let at = meshes.partition_point(|other| other.positions.len() >= mesh.positions.len());
                         meshes.insert(at, mesh);
@@ -278,6 +287,8 @@ fn next_lookup(app: &mut SolveApp) -> bool {
                     }
                 }
                 meshes.reverse();
+                // One an edge is lit without comes first (the last is taken first).
+                meshes.extend(edge_normals_asked());
                 Lookups::Lit(meshes, None)
             }
         }
@@ -297,7 +308,10 @@ fn next_lookup(app: &mut SolveApp) -> bool {
                 }
                 Lookups::Edges(at + 1)
             }
-            None => Lookups::Sections(0),
+            None => {
+                app.viewport.section_unindexed.store(false, Ordering::Relaxed);
+                Lookups::Sections(0)
+            }
         },
         Lookups::Sections(at) => match world.bodies.get(at) {
             Some(body) => Lookups::Sections(if cut(app, body) { at } else { at + 1 }),
@@ -309,10 +323,10 @@ fn next_lookup(app: &mut SolveApp) -> bool {
     !matches!(app.made_ahead.lookups, Lookups::Done)
 }
 
-/// One slice of `body`'s section index: false when it has one, or gets none. A placed copy gets
-/// one once a section has made its moved mesh, which isn't made for this.
+/// One slice of `body`'s section index: false when it has one, or gets none. It is of the mesh the
+/// section cuts, which every placed copy of a part shares.
 fn cut(app: &mut SolveApp, body: &ModelBody) -> bool {
-    let Some(mesh) = cut_mesh(app, body) else { return false };
+    let Some((mesh, _)) = meshed(app, body) else { return false };
     let key = Arc::as_ptr(&mesh) as usize;
     let Ok(mut kept) = app.viewport.section_index.lock() else { return false };
     if kept.contains_key(&key) {
@@ -383,6 +397,14 @@ mod tests {
         let key = Arc::as_ptr(mesh) as usize;
         assert!(app.viewport.section_index.lock().unwrap().contains_key(&key));
 
+        // Lookups let go of, and a section drawn without them: it goes on for the same model.
+        app.viewport.section_index.lock().unwrap().clear();
+        app.viewport.section_unindexed.store(true, Ordering::Relaxed);
+        assert!(!finished(&app), "a gesture asked for more");
+        make_all(&mut app);
+        assert!(app.viewport.section_index.lock().unwrap().contains_key(&key));
+        assert!(!asked(&app), "and has it");
+
         app.session.execute("solid.box", &json!({"length": 5, "width": 5, "height": 50, "operation": "join"})).unwrap();
         assert!(!finished(&app), "another model");
         let changed = make_all(&mut app);
@@ -391,40 +413,33 @@ mod tests {
         assert_eq!(kept.len(), changed.len(), "the old design's are let go");
     }
 
-    /// A placed copy has no moved mesh to index until a section goes through it; then it gets its
-    /// index too.
+    /// A part placed many times has one lookup of each kind, of its own mesh, and no copy of the
+    /// mesh is moved to where a placement stands.
     #[test]
-    fn a_placed_copy_gets_its_section_index_once_it_is_cut() {
+    fn copies_of_a_part_share_its_lookups() {
         let mut s = solidcraft_engine_app::session();
-        s.execute("solid.box", &json!({"length": 40, "width": 30, "height": 20, "name": "Seed"})).unwrap();
-        s.execute("solid.pattern.rectangular", &json!({"bodies": ["Seed"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 60})).unwrap();
+        let part = s.execute("component.create", &json!({"name": "Part", "grounded": false})).unwrap()["component"].clone();
+        s.execute("solid.cylinder", &json!({"base": [0, 0, 0], "radius": 5, "height": 20})).unwrap();
+        s.execute("component.activate", &json!({"component": 0})).unwrap();
+        for k in 1..=3 {
+            s.execute("occurrence.copy", &json!({"component": part, "translate": [0, 40 * k, 0]})).unwrap();
+        }
         let mut app = SolveApp::new(s, crate::Services::default());
         app.home.open = false;
-        let make_all = |app: &mut SolveApp| {
-            let mut slices = 0;
-            while next_lookup(app) {
-                slices += 1;
-                assert!(slices < 10_000, "it comes to an end");
-            }
-        };
         let world = shown(&app).unwrap();
-        let copy = world.bodies.iter().find(|body| body.placed_definition().is_some()).expect("a placed copy");
-        for body in &world.bodies {
-            body.mesh_in_place();
-        }
-        assert!(copy.cached_mesh().is_none(), "its moved mesh isn't made yet");
+        assert_eq!(world.bodies.len(), 4);
+        let copies: Vec<_> = world.bodies.iter().filter(|body| body.placed_definition().is_some()).collect();
+        assert_eq!(copies.len(), 3);
+        let (mesh, _) = copies[0].mesh_in_place();
         follow_model(&mut app);
-        make_all(&mut app);
-        assert!(copy.cached_mesh().is_none(), "nor made for this");
-        app.made_ahead.drawn = true;
-        assert!(finished(&app));
-
-        let key = Arc::as_ptr(&copy.mesh()) as usize;
-        app.viewport.section_index_wanted.store(true, Ordering::Relaxed);
-        assert!(!finished(&app), "a section went through it");
-        sections_again(&mut app);
-        make_all(&mut app);
-        assert!(finished(&app));
-        assert!(app.viewport.section_index.lock().unwrap().contains_key(&key));
+        let mut slices = 0;
+        while next_lookup(&mut app) {
+            slices += 1;
+            assert!(slices < 10_000, "it comes to an end");
+        }
+        let kept = app.viewport.section_index.lock().unwrap();
+        assert_eq!(kept.keys().copied().collect::<Vec<_>>(), [Arc::as_ptr(&mesh) as usize], "one for all of them");
+        assert_eq!(app.viewport.pick_index.len(), 1);
+        assert!(copies.iter().all(|body| body.cached_mesh().is_none()), "no moved copy is made");
     }
 }
