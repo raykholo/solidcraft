@@ -1,0 +1,108 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 5}
+{"click_match": "toast:usage"}
+{"method": "ui.start", "params": {"command": "file.new"}}
+{"sleep": 4}
+{"method": "engine.execute", "params": {"command": "component.create", "params": {"name": "Plate"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [-30, -20, 0], "length": 60, "width": 40, "height": 10, "body_name": "Plate"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "component.activate", "params": {"component": "root"}}}
+{"sleep": 2}
+{"dump": "engine.execute", "params": {"command": "document.inspect", "params": {}}, "to": "@SHOTS@/doc.json"}
+{"method": "engine.execute", "params": {"command": "component.metadata.set", "params": {"component": "Plate", "values": {"part_number": "PL-1", "description": "Base plate"}}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "component.insert_design", "params": {"path": "/tmp/lib/M6/washer.sc", "translate": [-15, 0, 10]}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "component.insert_design", "params": {"path": "/tmp/lib/M6/cap-screw-25.sc", "translate": [-15, 0, -13.4]}}}
+{"sleep": 2}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 3}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/h-start.json"}
+{"click_match": "row:cap-screw-25:1"}
+{"sleep": 2}
+{"method": "ui.start", "params": {"command": "component.properties"}}
+{"sleep": 4}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/properties.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/h-props.json"}
+{"method": "ui.scroll", "params": {"x": 1140, "y": 500, "delta": -2000}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/properties-scrolled.png"}}
+{"method": "ui.key", "params": {"key": "Escape"}}
+{"sleep": 1}
+{"method": "ui.key", "params": {"key": "Escape"}}
+{"sleep": 1}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/closed.png"}}
+{"click_first": ["properties:close", "window:properties:close", "dialog:close"]}
+{"sleep": 1}
+{"method": "ui.start", "params": {"command": "assembly.bom"}}
+{"sleep": 4}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/bom-off.png"}}
+{"click_handle": "bom:sources"}
+{"sleep": 3}
+{"method": "ui.drag", "params": {"x0": 1024, "y0": 480, "x1": 420, "y1": 480, "steps": 20}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/bom-on.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/h-bom.json"}
+{"method": "ui.start", "params": {"command": "assembly.bom"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/bom-toggled.png"}}
+{"method": "engine.execute", "params": {"command": "drawing.create", "params": {}}}
+{"sleep": 2}
+{"sleep": 4}
+{"method": "ui.start", "params": {"command": "drawing.parts_list"}}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 430, "y": 260}}
+{"sleep": 1}
+{"method": "ui.click", "params": {"x": 430, "y": 260}}
+{"sleep": 4}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/list-off.png"}}
+{"method": "ui.scroll", "params": {"x": 1140, "y": 500, "delta": -1500}}
+{"sleep": 1}
+{"method": "ui.scroll", "params": {"x": 1140, "y": 500, "delta": -1500}}
+{"sleep": 1}
+{"method": "ui.scroll", "params": {"x": 1140, "y": 500, "delta": -1500}}
+{"sleep": 1}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/list-scrolled.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/h-list.json"}
+{"click_handle": "drawing:parts_list:sources"}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/list-ticked.png"}}
+{"click_first": ["dialog:button:primary:OK", "dialog:button::OK", "dialog:button:OK", "dialog:OK"]}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/list-ok.png"}}
+{"method": "ui.click", "params": {"x": 1160, "y": 688}}
+{"sleep": 3}
+{"method": "ui.scroll", "params": {"x": 430, "y": 262, "delta": 120}}
+{"sleep": 1}
+{"method": "ui.scroll", "params": {"x": 430, "y": 262, "delta": 120}}
+{"sleep": 1}
+{"method": "ui.scroll", "params": {"x": 430, "y": 262, "delta": 120}}
+{"sleep": 1}
+{"method": "ui.scroll", "params": {"x": 430, "y": 262, "delta": 120}}
+{"sleep": 1}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/list-on.png"}}
