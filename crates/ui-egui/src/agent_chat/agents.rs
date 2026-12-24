@@ -32,7 +32,7 @@ impl Mode {
         Mode::ALL.into_iter().find(|m| m.id() == s)
     }
     pub fn label(self) -> &'static str {
-        solidcraft_ui_text::locale().tr(match self {
+        solidcraft_ui_text::tr(match self {
             Mode::Ask => msg!("ui.ai_mode_ask"),
             Mode::Edits => msg!("ui.ai_mode_edits"),
             Mode::All => msg!("ui.ai_mode_all"),
@@ -127,7 +127,7 @@ impl ServiceTier {
     }
 
     pub(super) fn label(self) -> &'static str {
-        solidcraft_ui_text::locale().tr(match self {
+        solidcraft_ui_text::tr(match self {
             Self::Default => msg!("ui.agent_chat_service_tier_default"),
             Self::Fast => msg!("ui.agent_chat_service_tier_fast"),
             Self::Ultrafast => msg!("ui.agent_chat_service_tier_ultrafast"),
@@ -428,6 +428,10 @@ pub const OPENAI_PRESETS: &[ApiPreset] = &[
     ApiPreset { name: "LLMTR", base_url: "https://llmtr.com/v1" },
     ApiPreset { name: "Morse", base_url: "https://inference.trymorse.ai/v1" },
     ApiPreset { name: "Atlas Cloud", base_url: "https://api.atlascloud.ai/v1" },
+    ApiPreset { name: "Atlara", base_url: "https://api.atlara.ai/v1" },
+    ApiPreset { name: "bf16.ai", base_url: "https://api.bf16.ai/v1" },
+    ApiPreset { name: "Hopscotch", base_url: "https://api.hopscotchlabs.ai/v1" },
+    ApiPreset { name: "Verda", base_url: "https://inference.verda.com/v1" },
     // AI/ML API lists image, video and speech models too; the picker keeps the chat ones (#20006).
     ApiPreset { name: "AI/ML API", base_url: "https://api.aimlapi.com/v1" },
     ApiPreset { name: "OpenRouter", base_url: "https://openrouter.ai/api/v1" },
@@ -629,6 +633,17 @@ mod tests {
                 .iter()
                 .any(|p| p.name == "Atlas Cloud" && p.base_url == "https://api.atlascloud.ai/v1" && key_safe_for(p.base_url))
         );
+        assert!(presets(Protocol::OpenAi).iter().any(|p| p.name == "Atlara" && p.base_url == "https://api.atlara.ai/v1" && key_safe_for(p.base_url)));
+        assert!(presets(Protocol::OpenAi).iter().any(|p| p.name == "bf16.ai" && p.base_url == "https://api.bf16.ai/v1" && key_safe_for(p.base_url)));
+        assert!(
+            presets(Protocol::OpenAi)
+                .iter()
+                .any(|p| p.name == "Hopscotch" && p.base_url == "https://api.hopscotchlabs.ai/v1" && key_safe_for(p.base_url))
+        );
+        assert!(
+            presets(Protocol::OpenAi).iter().any(|p| p.name == "Verda" && p.base_url == "https://inference.verda.com/v1" && key_safe_for(p.base_url))
+        );
+        assert!(!presets(Protocol::Anthropic).iter().any(|p| p.name == "Verda"));
         // #11816: Google's OpenAI-compatible endpoint, with the key sent only over HTTPS.
         assert!(presets(Protocol::OpenAi).iter().any(|p| p.name == "Google Gemini"
             && p.base_url == "https://generativelanguage.googleapis.com/v1beta/openai"

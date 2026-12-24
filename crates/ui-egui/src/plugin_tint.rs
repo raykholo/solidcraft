@@ -69,7 +69,7 @@ fn fail(app: &mut SolveApp, key: &str, error: &str) {
     app.plugin_tint.failed = Some(key.to_owned());
     app.plugin_tint.active = None;
     app.plugin_tint.loading = None;
-    let message = format!("{} {key}: {error}", solidcraft_ui_text::locale().tr(UNREADABLE));
+    let message = format!("{} {key}: {error}", solidcraft_ui_text::tr(UNREADABLE));
     log::warn!("{message}");
     app.set_status(message, true);
 }
@@ -246,7 +246,7 @@ pub(crate) fn panels(ctx: &egui::Context, fills: &[egui::Color32], texture: &mut
     if !any {
         return;
     }
-    let image = egui::ColorImage { size: [width, height], source_size: egui::vec2(width as f32, height as f32), pixels };
+    let image = egui::ColorImage::new([width, height], pixels);
     match texture {
         Some(handle) => handle.set(image, egui::TextureOptions::LINEAR),
         None => *texture = Some(ctx.load_texture("sc_plugin_tint_panels", image, egui::TextureOptions::LINEAR)),
