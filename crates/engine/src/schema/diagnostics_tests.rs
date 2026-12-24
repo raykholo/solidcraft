@@ -232,6 +232,14 @@ fn solidcat_refuses_an_issue_report_and_says_why() {
     assert!(refused.contains("SolidCat has no issue reports") && refused.contains("nothing was sent"), "{refused}");
     assert!(!refused.contains("mcp --connect") && !refused.contains("not supported yet"), "{refused}");
     assert!(crate::report_issue::take_requests(s.uid).is_empty());
-    let params = crate::find_command("diagnostics.report_issue").unwrap().params;
-    assert!(params.contains("SolidCat has no issue reports") && !params.contains("tickets.solidcraft.io"), "{params}");
+    let status = s.execute("diagnostics.report_issue_status", &json!({"report": "r1"})).unwrap_err().to_string();
+    assert!(status.contains("SolidCat has no issue reports"), "{status}");
+    let schemas = [input_schema_for::<ReportIssueParams>(), input_schema_for::<ReportIssueStatusParams>()];
+    for (id, schema) in ["diagnostics.report_issue", "diagnostics.report_issue_status"].into_iter().zip(schemas) {
+        let params = crate::find_command(id).unwrap().params;
+        let schema = schema.as_value().to_string();
+        for text in [params, schema.as_str()] {
+            assert!(text.contains("SolidCat has no issue reports") && !text.contains("tickets.solidcraft.io"), "{id}: {text}");
+        }
+    }
 }

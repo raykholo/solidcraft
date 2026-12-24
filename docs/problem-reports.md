@@ -71,7 +71,8 @@ person can tick the boxes and press Send report. The ticket's `consent` records 
 `"saved_choice"` when the design went on that choice, `"user"` when the person sent it from the
 dialog. `repro` sends the failed command's parameters as they are, file paths included, even
 without the design. The command needs the app; a headless session refuses it. SolidCat has no issue reports:
-there the command always refuses and says so.
+there both commands always refuse and say so, `skill_reference` doesn't serve the `solidcraft-reporting` guide, and the
+macOS Help menu has no **Report an Issue…**.
 
 ## Replaying a failure
 

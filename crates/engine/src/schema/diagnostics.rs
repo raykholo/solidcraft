@@ -412,6 +412,7 @@ mod tests;
 /// the report dialog for the person to tick them.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
+#[cfg_attr(feature = "solidcat", schemars(description = "SolidCat has no issue reports: this always refuses, and nothing is sent."))]
 pub struct ReportIssueParams {
     /// A short title for the problem.
     pub title: String,
@@ -484,6 +485,7 @@ pub struct ReportIssueReply {
 /// Where a report from `diagnostics.report_issue` is now.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
+#[cfg_attr(feature = "solidcat", schemars(description = "SolidCat has no issue reports: there is never one to ask about."))]
 pub struct ReportIssueStatusParams {
     /// The report's id, as `diagnostics.report_issue` returned it.
     pub report: String,

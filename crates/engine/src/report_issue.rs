@@ -14,6 +14,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde_json::Value;
 
+/// Whether this build takes problem reports at all. SolidCat has none: its commands refuse, and its
+/// agents aren't given the guide to filing one.
+pub const AVAILABLE: bool = !cfg!(feature = "solidcat");
+
 /// A report an agent asked for, waiting for the app.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Request {

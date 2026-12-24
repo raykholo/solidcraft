@@ -22,7 +22,7 @@ const REPORT_STATUS_CONTRACT: TypedContract<ReportIssueStatusParams> = TypedCont
 
 /// What agents read about `diagnostics.report_issue`. SolidCat files no reports, so it says so and
 /// promises nothing the command won't do.
-const REPORT_PARAMS: &str = if cfg!(feature = "solidcat") {
+const REPORT_PARAMS: &str = if !crate::report_issue::AVAILABLE {
     "title: string; description?: string; type?: bug | feature | question; app?: slug; system?, repro?, log?, screenshot?, design?, \
      crash?: bool. SolidCat has no issue reports: this always refuses, whatever it is given, and nothing is sent. The person finds \
      crash reports in Help > Crash Reports, and Help > About SolidCat > Copy diagnostic information copies the version and system \
@@ -38,6 +38,15 @@ const REPORT_PARAMS: &str = if cfg!(feature = "solidcat") {
      dropped?}; follow it with diagnostics.report_issue_status. Needs the SolidCraft app (not headless)"
 };
 
+/// What agents read about `diagnostics.report_issue_status`, by edition as [`REPORT_PARAMS`] is.
+const REPORT_STATUS_PARAMS: &str = if !crate::report_issue::AVAILABLE {
+    "report: id. SolidCat has no issue reports: there is never one to ask about, so this always refuses"
+} else {
+    "report: id from diagnostics.report_issue. Returns {report, status, message?, url?, ticket?, dropped?}: status pending, \
+     awaiting_user (the report dialog waits for the person), sending, opened (in their browser to file), filed, queued \
+     (offline) or failed"
+};
+
 /// SolidCat's answer to `diagnostics.report_issue`, instead of one that sends the agent to look for
 /// an app that takes reports.
 const NO_REPORTS: &str = "SolidCat has no issue reports: nothing was sent, and there is nothing to connect to. Tell the person what \
@@ -50,19 +59,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .noundo()
         .contract(&REPORT_CONTRACT)
         .output(output_schema_for::<ReportIssueReply>)
-        .params(
-            REPORT_PARAMS,
-        ),
+        .params(REPORT_PARAMS),
     CommandSpec::new("diagnostics.report_issue_status", "Report Status", crate::checked!("diagnostics.report_issue_status", report_issue_status))
         .icon("bug_report")
         .noundo()
         .contract(&REPORT_STATUS_CONTRACT)
         .output(output_schema_for::<ReportIssueReply>)
-        .params(
-            "report: id from diagnostics.report_issue. Returns {report, status, message?, url?, ticket?, dropped?}: status pending, \
-             awaiting_user (the report dialog waits for the person), sending, opened (in their browser to file), filed, queued \
-             (offline) or failed",
-        ),
+        .params(REPORT_STATUS_PARAMS),
     CommandSpec::new("diagnostics.crash_reports", "Crash Reports", crate::checked!("diagnostics.crash_reports", list))
         .any_part()
         .icon("bug_report")
@@ -311,7 +314,7 @@ fn report_issue(s: &mut Session, p: &Value) -> Result<Value> {
     if title.chars().count() > 200 {
         return Err(bad(cmd, "`title` is at most 200 characters"));
     }
-    if cfg!(feature = "solidcat") {
+    if !crate::report_issue::AVAILABLE {
         return Err(bad(cmd, NO_REPORTS));
     }
     if !crate::report_issue::host_attached() {
@@ -338,5 +341,8 @@ fn report_issue(s: &mut Session, p: &Value) -> Result<Value> {
 fn report_issue_status(_: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "diagnostics.report_issue_status";
     let id = str_(p, "report").ok_or_else(|| bad(cmd, "`report` is required (as diagnostics.report_issue returned it)"))?;
+    if !crate::report_issue::AVAILABLE {
+        return Err(bad(cmd, NO_REPORTS));
+    }
     crate::report_issue::status(id).ok_or_else(|| bad(cmd, format!("no report `{id}` in this session")))
 }
