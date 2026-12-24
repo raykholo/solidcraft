@@ -80,6 +80,12 @@ const HELP_ID: &str = "ui.help";
 /// The Help menu's items (`help::run`), top to bottom.
 const HELP: [&str; 7] = ["docs", "updates", "shortcuts", "messages", "report", "crashes", "install_cli"];
 
+/// Whether this build's Help menu has `item`: SolidCat has no issue reports, and the Mac App Store
+/// build and SolidCat no Check for Updates. The command line install is macOS's, as this menu is.
+fn help_offers(item: &str) -> bool {
+    item == "install_cli" || solidcraft_ui_egui::help::listed(item)
+}
+
 fn help_label<'a>(app: &'a SolveApp, item: &str) -> &'a str {
     match item {
         "docs" => app.tr_label("Documentation"),
@@ -200,17 +206,16 @@ fn menu_bar(app: &SolveApp, recent: &[String]) -> MenuBar {
     file.extend(EXPORTS.iter().map(|(label, action)| item(app.tr_label(label), action)));
     file.extend([Item::sep(), item(app.tr_label("Design Properties"), &DESIGN_PROPERTIES)]);
     let window = vec![item(app.tr_label("Agent Chat"), &FileAction::AgentChat)];
-    // The Mac App Store build has no Check for Updates (`update::STORE_BUILD`).
     let help = HELP
         .iter()
-        .filter(|h| **h != "updates" || !solidcraft_ui_egui::update::STORE_BUILD)
+        .filter(|h| help_offers(h))
         .map(|h| Item::action(HELP_ID, help_label(app, h), "").with(json!({ "item": h })))
         .collect();
     MenuBar {
-        title: "SolidCraft".into(),
+        title: solidcraft_ui_egui::edition::NAME.into(),
         version: env!("CARGO_PKG_VERSION").into(),
         app: vec![item(&more("ui.preferences"), &FileAction::Settings), item(&more("ui.keyboard_shortcuts"), &FileAction::Shortcuts)],
-        quit: item(&format!("{} SolidCraft", solidcraft_ui_egui::tr!(app, "ui.quit")), &FileAction::Quit),
+        quit: item(&format!("{} {}", solidcraft_ui_egui::tr!(app, "ui.quit"), solidcraft_ui_egui::edition::NAME), &FileAction::Quit),
         menus: vec![
             submenu("menu.file", solidcraft_ui_egui::tr!(app, "ui.file"), file),
             submenu(native_menu::EDIT, app.tr_label("Edit"), Vec::new()),
@@ -397,12 +402,26 @@ mod tests {
         entries.retain(|i| i.id != "-" && !i.id.starts_with("menu."));
         // App menu 2 + Quit; File: New, New Drawing, New Part, New Assembly, New Drawing File, Open,
         // 1 recent, Clear, 3 inserts, Save, Save As, Save All, Revert, JSON, Verify Signature,
-        // 9 exports, Properties; Edit none of its own (the system's); Window 1; Help 7.
-        assert_eq!(entries.len(), 3 + 8 + 3 + 5 + 1 + 9 + 1 + 1 + 7, "{:?}", entries.iter().map(|i| &i.id).collect::<Vec<_>>());
+        // 9 exports, Properties; Edit none of its own (the system's); Window 1; Help 7, in SolidCat
+        // without the update check and the issue report.
+        let help = if solidcraft_ui_egui::edition::SOLIDCAT { 5 } else { 7 };
+        assert_eq!(entries.len(), 3 + 8 + 3 + 5 + 1 + 9 + 1 + 1 + help, "{:?}", entries.iter().map(|i| &i.id).collect::<Vec<_>>());
         for item in &entries {
             assert!(entry_of(&item.id, item.params.as_ref()).is_some(), "`{}` {:?} runs nothing", item.id, item.params);
         }
         assert!(bar.menus.iter().all(|m| m.id.starts_with("menu.")), "menu ids are never actions");
+    }
+
+    /// SolidCat's menu bar goes by its own name and offers no issue report, which would open nothing.
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcats_menu_bar_names_solidcat_and_offers_no_report() {
+        let app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        let bar = menu_bar(&app, &[]);
+        assert_eq!((bar.title.as_str(), bar.quit.label.as_str()), ("SolidCat", "Quit SolidCat"));
+        let help = bar.menus.iter().find(|m| m.id == "menu.help").expect("a Help menu");
+        let items: Vec<&str> = help.children.iter().filter_map(|i| i.params.as_ref()?["item"].as_str()).collect();
+        assert_eq!(items, ["docs", "shortcuts", "messages", "crashes", "install_cli"]);
     }
 
     /// The Edit menu is the one that takes the system's editing entries, named in the app's
@@ -438,7 +457,9 @@ mod tests {
         // install_cli links into the system; its menu and control paths are the same `help::run`.
         for item in HELP.into_iter().filter(|h| *h != "install_cli") {
             let out = h.call(HELP_ID, json!({ "item": item }));
-            assert_eq!(out["ok"], true, "{item}: {out}");
+            // SolidCat's menu leaves out what it hasn't got, and the control channel refuses it.
+            let runs = !solidcraft_ui_egui::edition::SOLIDCAT || help_offers(item);
+            assert_eq!(out["ok"], runs, "{item}: {out}");
         }
         assert_eq!(h.call(HELP_ID, json!({"item": "nothing"}))["ok"], false, "an unknown help item is an error");
         let out = h.call(&id_of(&FileAction::Quit).0, json!({}));

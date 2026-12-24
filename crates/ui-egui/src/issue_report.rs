@@ -4341,6 +4341,13 @@ mod tests {
         let refused = h.call("ui.help", json!({"item": "report"}));
         assert_eq!(refused["ok"], json!(false), "{refused}");
         assert!(refused["error"].as_str().is_some_and(|e| e.contains("SolidCat has no issue reports")), "{refused}");
+        // Another item SolidCat's Help menu hasn't got is refused too, not answered as if it had opened.
+        let refused = h.call("ui.help", json!({"item": "updates"}));
+        assert_eq!(refused["ok"], json!(false), "{refused}");
+        assert!(refused["error"].as_str().is_some_and(|e| e.contains("nothing was opened")), "{refused}");
+        assert_eq!(h.call("ui.help", json!({"item": "crashes"}))["ok"], json!(true), "what it has still opens");
+        assert!(h.app.crashes.open);
+        h.app.crashes.open = false;
         for design in [false, true] {
             let refused = h.app.run("diagnostics.report_issue", json!({"title": "Needs the model", "design": design})).unwrap_err();
             assert!(refused.contains("SolidCat has no issue reports"), "{refused}");

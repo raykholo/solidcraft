@@ -2289,6 +2289,10 @@ fn ui_help(app: &mut SolveApp, ctx: &egui::Context, q: params::Help) -> Outcome 
         Some(i) if !ITEMS.contains(&i) => return err(format!("unknown help item `{i}` ({})", ITEMS.join(", "))),
         // SolidCat's Help menu has no such item: say so rather than answer as if a report had opened.
         Some("report") if crate::edition::SOLIDCAT => return err("SolidCat has no issue reports: nothing was opened"),
+        // Nor an update check of its own, nor, off macOS, the command line install.
+        Some(i) if crate::edition::SOLIDCAT && !crate::help::listed(i) => {
+            return err(format!("SolidCat's Help menu has no `{i}` on this computer: nothing was opened"));
+        }
         Some(i) => crate::help::run(app, ctx, i),
         None => {}
     }
