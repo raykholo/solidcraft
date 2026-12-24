@@ -340,7 +340,7 @@ pub(crate) struct UnsavedClock {
 }
 
 impl UnsavedClock {
-    fn update(&mut self, document: &str, dirty: bool, now: web_time::Instant) -> (u32, f32) {
+    pub(crate) fn update(&mut self, document: &str, dirty: bool, now: web_time::Instant) -> (u32, f32) {
         if self.document != document {
             self.document = document.to_owned();
             self.since = None;
@@ -1541,7 +1541,7 @@ mod tests {
         h.app.preferences.overlay_shader = "demo/dot".into();
         h.frames(3);
         let frame = super::view_frame_values(&h.app, &h.ctx, view);
-        assert!(frame.edge_count <= 16);
+        assert!((1..=16).contains(&frame.edge_count), "{} listed", frame.edge_count);
         let reach = view.expand(24.0);
         for ([x, y, w, hgt], kind) in frame.edges.iter().zip(&frame.edge_kinds).take(frame.edge_count as usize) {
             let rect = egui::Rect::from_min_size(view.min + egui::vec2(*x, *y), egui::vec2(*w, *hgt));

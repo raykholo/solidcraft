@@ -362,14 +362,22 @@ fn save_target_keeps_its_kind_and_position_outside_the_view() {
     assert_eq!(edges[0].rect, [100.0, -190.0, 28.0, 28.0]);
 }
 
+/// A design with changes that are 20 minutes old asks to be saved in SolidCat, and stops when the
+/// preference is off or the design is saved.
 #[test]
 fn saved_design_and_disabled_preference_do_not_signal_a_save_nudge() {
     let mut h = harness();
-    h.app.preferences.cat_save_nudge = false;
-    assert!(!crate::cat_helper::save_nudge(&h.app));
-    h.app.session.mark_saved();
+    h.app.run("solid.box", serde_json::json!({"length":2,"width":3,"height":4})).unwrap();
+    let Some(before) = web_time::Instant::now().checked_sub(std::time::Duration::from_secs(20 * 60)) else { return };
+    h.app.unsaved_clock.borrow_mut().update(&h.app.session.document_id, true, before);
     h.app.preferences.cat_save_nudge = true;
-    assert!(!crate::cat_helper::save_nudge(&h.app));
+    h.app.preferences.cat_save_nudge_minutes = 10;
+    assert_eq!(crate::cat_helper::save_nudge(&h.app), crate::edition::SOLIDCAT, "old changes ask");
+    h.app.preferences.cat_save_nudge = false;
+    assert!(!crate::cat_helper::save_nudge(&h.app), "switched off");
+    h.app.preferences.cat_save_nudge = true;
+    h.app.session.mark_saved();
+    assert!(!crate::cat_helper::save_nudge(&h.app), "saved");
     if crate::edition::SOLIDCAT {
         let mask = crate::cat_signals::current(&h.app)[14] as u32;
         assert_eq!(mask & crate::cat_signals::SAVE_NUDGE, 0);
@@ -435,4 +443,23 @@ fn the_cat_stays_off_on_opengl_and_software_renderers() {
     for backend in [Backend::Dx12, Backend::Vulkan, Backend::Metal] {
         assert!(!unsafe_kind(backend, DeviceType::IntegratedGpu) && !unsafe_kind(backend, DeviceType::DiscreteGpu));
     }
+}
+
+/// The updater's test of this is skipped in SolidCat, which has no updater, but not what it's for: a
+/// frame that reads egui's context inside its own read of it can stop the window for good.
+#[cfg(feature = "solidcat")]
+#[test]
+fn solidcats_window_never_locks_its_context_inside_its_own_lock() {
+    let ((), nested) = egui::Context::record_nested_locks(|| {
+        let mut h = harness();
+        h.frames(3);
+        h.app.home.open = false;
+        h.app.run("solid.box", serde_json::json!({"length":2,"width":3,"height":4})).unwrap();
+        h.frames(3);
+        for page in ["Plugins", "Interface", "Graphics"] {
+            assert_eq!(h.call("ui.prefs", serde_json::json!({"open": page}))["ok"], true, "{page}");
+            h.frames(2);
+        }
+    });
+    assert!(nested.is_empty(), "{} nested context locks, the first:\n{}", nested.len(), nested.first().map_or("", String::as_str));
 }

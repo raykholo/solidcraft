@@ -5778,6 +5778,42 @@ mod header_report_tests {
         assert!(h.app.updater.open, "the overflow row opens the same Update card");
     }
 
+    /// What the title bar's skipped tests check of the controls SolidCat keeps: their order, that they
+    /// stay in the bar in both title bars, and that they work.
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcats_title_bar_keeps_its_controls_in_order_and_working() {
+        use crate::scenario::rect_of;
+        for (native, width) in [(false, 1400), (true, 1400), (false, 900)] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.home.open = false;
+            h.app.custom_titlebar = true;
+            h.app.native_file_menu = native;
+            h.app.integrated_titlebar = native;
+            h.app.run("solid.box", json!({"length":2,"width":3,"height":4})).unwrap();
+            h.call("ui.resize", json!({"width":width,"height":720}));
+            h.frames(3);
+            let order = ["appbar:file", "titlebar:save", "appbar:undo", "appbar:redo", "tab:design:0", "titlebar:preferences", "appbar:help"];
+            let rects = order.map(|name| rect_of(name).unwrap_or_else(|| panic!("native={native} {width}: {name}")));
+            for (names, pair) in order.windows(2).zip(rects.windows(2)) {
+                assert!(pair[0].right() <= pair[1].left() + 0.5, "native={native} {width}: {names:?} {pair:?}");
+            }
+            for (name, rect) in order.iter().zip(rects) {
+                assert!(rect.top() >= 0.0 && rect.bottom() <= APP_BAR_HEIGHT && rect.right() <= width as f32, "{name}: {rect:?}");
+            }
+            for gone in ["titlebar:report", "titlebar:kofi", "titlebar:discord"] {
+                assert!(rect_of(gone).is_none(), "{gone} is SolidCraft's");
+            }
+            let depth = h.app.session.undo.len();
+            h.step(&json!({"click":{"handle":"appbar:undo"}})).unwrap();
+            assert_eq!(h.app.session.undo.len(), depth - 1);
+            h.step(&json!({"click":{"handle":"appbar:redo"}})).unwrap();
+            assert_eq!(h.app.session.undo.len(), depth);
+            h.step(&json!({"click":{"handle":"appbar:help"}})).unwrap();
+            assert!(h.app.help.menu, "native={native} {width}: ? opens the Help menu");
+        }
+    }
+
     /// The 34 px bar groups brand/home, File/Save/Undo/Redo, documents, then the right cluster.
     #[test]
     #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]

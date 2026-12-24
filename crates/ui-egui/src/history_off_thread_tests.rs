@@ -2158,7 +2158,7 @@ fn design_notifications_without_threads_are_delivered_and_come_to_rest() {
     for step in 1..=20 {
         app.now = 0.12 + f64::from(step) * 0.05;
         crate::plugin_events::tick_on(&mut app, &ctx, false);
-        assert!(app.plugins.events.take_due(10.0).is_none(), "nothing comes due again at rest ({step})");
+        assert!(!app.plugins.events.waiting(), "nothing comes due again at rest, a turned view included ({step})");
     }
     assert_eq!(app.session.design_token(), token);
     app.run("document.metadata.set", json!({"key":"description","value":"An edit"})).unwrap();
