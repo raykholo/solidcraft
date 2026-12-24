@@ -3972,6 +3972,16 @@ fn a_kept_lookup_lights_every_edge_of_a_mesh_from_one_pass() {
     let kept: Vec<_> = m.edges.iter().map(|e| edge_normals(&m, e)).collect();
     assert_eq!(MESH_PASSES.with(std::cell::Cell::get), 1, "one pass for every edge");
     assert_eq!(kept, fresh, "the same normals as the one-edge lookup");
+
+    // Made ahead, a slice at a time, it is the lookup the first lit edge then finds.
+    let ahead = std::sync::Arc::new((*m).clone());
+    let mut steps = None;
+    while edge_normals_ahead(&ahead, &mut steps) {}
+    MESH_PASSES.with(|c| c.set(0));
+    edge_normals_of(&ahead);
+    let made: Vec<_> = ahead.edges.iter().map(|e| edge_normals(&ahead, e)).collect();
+    assert_eq!(MESH_PASSES.with(std::cell::Cell::get), 0, "no pass left for the hover");
+    assert_eq!(made, fresh);
 }
 
 /// A tool's window at the right edge that ends above the corner leaves the toasts in the corner,

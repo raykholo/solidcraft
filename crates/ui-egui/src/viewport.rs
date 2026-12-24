@@ -4285,19 +4285,32 @@ fn section_outlines(sc: &mut GpuScene, app: &SolveApp, st: &solidcraft_engine::d
         let mesh = b.mesh();
         let key = std::sync::Arc::as_ptr(&mesh) as usize;
         let index = match kept.remove(&key).filter(|(m, _)| std::sync::Arc::ptr_eq(m, &mesh)) {
-            Some((_, index)) => index,
-            None => std::sync::Arc::new(solidcraft_engine::view::SectionIndex::new(&mesh)),
+            Some((_, index)) => Some(index),
+            // SolidCat's web version makes it while the view is still (`made_ahead`): until then
+            // every triangle is looked at once, which finds the same cut and takes less than the
+            // index does.
+            None if cfg!(all(target_arch = "wasm32", feature = "solidcat")) => None,
+            None => Some(std::sync::Arc::new(solidcraft_engine::view::SectionIndex::new(&mesh))),
         };
+        let nudge = index.as_ref().map_or_else(|| solidcraft_engine::view::section_nudge(&mesh), |index| index.nudge());
         let mut segments = Vec::new();
         for (i, cut) in planes.iter().enumerate() {
-            let own = index.segments(&mesh, cut.origin, cut.normal);
-            let creases = solidcraft_engine::view::section_creases(&own, &planes, i, index.nudge());
+            let own = match &index {
+                Some(index) => index.segments(&mesh, cut.origin, cut.normal),
+                None if cut.origin.is_finite() && cut.normal.is_finite() => {
+                    solidcraft_engine::view::section_segments(&mesh, cut.origin, cut.normal)
+                }
+                None => Vec::new(),
+            };
+            let creases = solidcraft_engine::view::section_creases(&own, &planes, i, nudge);
             for (a, c) in own.into_iter().filter_map(|(a, c)| solidcraft_engine::view::outline_part(a, c, &planes, i)).chain(creases) {
                 sc.line(a.to_f32(), c.to_f32(), col, 1.8, false);
                 segments.push((a, c));
             }
         }
-        made.insert(key, (mesh, index));
+        if let Some(index) = index {
+            made.insert(key, (mesh, index));
+        }
         let solid = b.is_closed() && !body_faded(app, b, &active_bodies) && s.doc.model_body_opacity(b) * display >= 0.999;
         if by_part && solid && !segments.is_empty() {
             cuts.push((b.name.as_str(), segments));
@@ -10155,6 +10168,67 @@ fn edge_normals_of(m: &std::sync::Arc<solidcraft_engine::geom::Mesh>) {
     });
 }
 
+/// [`edge_normals_of`] `m` before an edge of it is lit, a slice at a time: true while there is more
+/// to do. It takes no place from a mesh that was drawn lit, so it does nothing once all are taken.
+#[cfg(any(test, feature = "solidcat"))]
+pub(crate) fn edge_normals_ahead(m: &std::sync::Arc<solidcraft_engine::geom::Mesh>, steps: &mut Option<EdgeNormalSteps>) -> bool {
+    EDGE_NORMALS.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if kept.len() >= EDGE_NORMALS_KEPT || kept.iter().any(|(mesh, _)| std::sync::Arc::ptr_eq(mesh, m)) {
+            *steps = None;
+            return false;
+        }
+        let going = steps.get_or_insert_with(|| EdgeNormalSteps::new(m));
+        if going.step(m) {
+            return true;
+        }
+        if let Some(made) = steps.take() {
+            kept.push((std::sync::Arc::clone(m), made.index));
+        }
+        false
+    })
+}
+
+/// An [`EdgeNormalIndex`] over every edge of a mesh, built a slice at a time.
+#[cfg(any(test, feature = "solidcat"))]
+pub(crate) struct EdgeNormalSteps {
+    index: EdgeNormalIndex,
+    /// How many edges, then how many of the mesh's vertices, are in it.
+    edges: usize,
+    vertices: usize,
+}
+
+#[cfg(any(test, feature = "solidcat"))]
+impl EdgeNormalSteps {
+    /// Points a slice looks at.
+    const SLICE: usize = 8192;
+
+    fn new(m: &solidcraft_engine::geom::Mesh) -> Self {
+        Self { index: EdgeNormalIndex::new_at(EdgeNormalIndex::tolerance(m), []), edges: 0, vertices: 0 }
+    }
+
+    fn step(&mut self, m: &solidcraft_engine::geom::Mesh) -> bool {
+        let mut points = 0;
+        while points < Self::SLICE
+            && let Some(edge) = m.edges.get(self.edges)
+        {
+            self.index.list_edge(edge);
+            self.edges += 1;
+            points += edge.len().max(1);
+        }
+        if self.edges < m.edges.len() {
+            return true;
+        }
+        let vertices = m.positions.iter().zip(&m.normals);
+        let left = vertices.len().saturating_sub(self.vertices);
+        for (p, n) in vertices.skip(self.vertices).take(Self::SLICE) {
+            self.index.add(*p, *n);
+        }
+        self.vertices += Self::SLICE;
+        left > Self::SLICE
+    }
+}
+
 #[cfg(test)]
 std::thread_local! {
     /// The passes [`EdgeNormalIndex::new`] made over a mesh's vertices on this thread (a test's).
@@ -10187,17 +10261,38 @@ impl EdgeNormalIndex {
     fn new<'a>(m: &solidcraft_engine::geom::Mesh, edges: impl IntoIterator<Item = &'a [Vec3]>) -> Self {
         #[cfg(test)]
         MESH_PASSES.with(|c| c.set(c.get() + 1));
-        let tol = m.bounds().diagonal().max(1.0) * 1e-7;
-        let mut at: std::collections::HashMap<(i64, i64, i64), Vec<Vec3>> =
-            edges.into_iter().flatten().map(|p| (Self::key_at(tol, *p), Vec::new())).collect();
+        let mut index = Self::new_at(Self::tolerance(m), edges);
         for (p, n) in m.positions.iter().zip(&m.normals) {
-            if let Some(list) = at.get_mut(&Self::key_at(tol, *p))
-                && list.len() < 8
-            {
-                list.push(*n);
-            }
+            index.add(*p, *n);
         }
-        Self { tol, at }
+        index
+    }
+
+    /// How close two points of `m` are the same one.
+    fn tolerance(m: &solidcraft_engine::geom::Mesh) -> f64 {
+        m.bounds().diagonal().max(1.0) * 1e-7
+    }
+
+    /// The points of `edges`, with no normals yet.
+    fn new_at<'a>(tol: f64, edges: impl IntoIterator<Item = &'a [Vec3]>) -> Self {
+        Self { tol, at: edges.into_iter().flatten().map(|p| (Self::key_at(tol, *p), Vec::new())).collect() }
+    }
+
+    /// The points of one more edge, before any [`EdgeNormalIndex::add`].
+    #[cfg(any(test, feature = "solidcat"))]
+    fn list_edge(&mut self, edge: &[Vec3]) {
+        for p in edge {
+            self.at.entry(Self::key_at(self.tol, *p)).or_default();
+        }
+    }
+
+    /// The mesh's vertex `p`, whose normal is `n`.
+    fn add(&mut self, p: Vec3, n: Vec3) {
+        if let Some(list) = self.at.get_mut(&Self::key_at(self.tol, p))
+            && list.len() < 8
+        {
+            list.push(n);
+        }
     }
 
     fn key_at(tol: f64, p: Vec3) -> (i64, i64, i64) {

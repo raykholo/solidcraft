@@ -9,7 +9,8 @@ use solidcraft_viewport::{Camera, UpAxis};
 use wgpu::util::DeviceExt;
 
 use super::{
-    Batch, Batches, IMG_SIZE, LevelDraw, Maker, Pipe, Tally, TriClass, color_layout, instance_layout, planned_layout, scene_bind, shared_layout, tri_layout,
+    Batch, Batches, IMG_SIZE, LevelDraw, Maker, Pipe, Tally, TriClass, color_layout, instance_layout, planned_layout, scene_bind, shared_layout,
+    tri_layout,
 };
 
 const SIZE: u32 = 256;

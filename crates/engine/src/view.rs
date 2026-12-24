@@ -2059,8 +2059,8 @@ impl SectionIndexSteps {
                                 b.add(p);
                             }
                         }
-                        self.reach =
-                            self.reach.max(b.min.x.abs().max(b.min.y.abs()).max(b.min.z.abs()).max(b.max.x.abs()).max(b.max.y.abs()).max(b.max.z.abs()));
+                        let farthest = |p: Vec3| p.x.abs().max(p.y.abs()).max(p.z.abs());
+                        self.reach = self.reach.max(farthest(b.min).max(farthest(b.max)));
                         self.cells.push((b.center(), b.size() * 0.5, a, e));
                     }
                     done = done.saturating_add(1 + (e - a) as usize);

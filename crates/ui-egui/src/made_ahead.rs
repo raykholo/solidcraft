@@ -18,6 +18,7 @@ use solidcraft_engine::view::{SectionIndex, SectionIndexSteps};
 use solidcraft_viewport::Camera;
 
 use crate::SolveApp;
+use crate::viewport::{EdgeNormalSteps, edge_normals_ahead};
 
 /// How long nothing happens before the first piece: past the full-quality frame that follows a
 /// camera move.
@@ -32,6 +33,8 @@ const REST_TIMES: f64 = 4.0;
 const REST_MS: f64 = 1000.0;
 /// How often to ask whether the programs are ready.
 const ASK_AGAIN_MS: f64 = 250.0;
+/// How many meshes the edge highlight's lookup is made for, the largest first: it keeps a few.
+const LIT_MESHES: usize = 4;
 /// Triangles a slice of a section index looks at.
 const SECTION_TRIANGLES: usize = 8192;
 
@@ -93,11 +96,13 @@ impl Still {
 type Cutting = (Arc<Mesh>, SectionIndexSteps);
 
 /// Which of the model's lookups come next.
-#[derive(Debug, Default)]
+#[derive(Default)]
 enum Lookups {
     #[default]
     Begin,
     Picking,
+    /// What a lit edge is drawn with, for these meshes (the last one first).
+    Lit(Vec<Arc<Mesh>>, Option<EdgeNormalSteps>),
     /// Where one edge runs on into the next, from this body on.
     Edges(usize),
     /// The section indexes, from this body on.
@@ -241,9 +246,27 @@ fn next_lookup(app: &mut SolveApp) -> bool {
             if app.viewport.pick_index.step() {
                 Lookups::Picking
             } else {
-                Lookups::Edges(0)
+                let mut meshes: Vec<Arc<Mesh>> = Vec::new();
+                for (mesh, _) in world.bodies.iter().filter_map(|body| meshed(app, body)) {
+                    if !meshes.iter().any(|other| Arc::ptr_eq(other, &mesh)) {
+                        let at = meshes.partition_point(|other| other.positions.len() >= mesh.positions.len());
+                        meshes.insert(at, mesh);
+                        meshes.truncate(LIT_MESHES);
+                    }
+                }
+                meshes.reverse();
+                Lookups::Lit(meshes, None)
             }
         }
+        Lookups::Lit(mut meshes, mut steps) => match meshes.last() {
+            Some(mesh) => {
+                if !edge_normals_ahead(mesh, &mut steps) {
+                    meshes.pop();
+                }
+                Lookups::Lit(meshes, steps)
+            }
+            None => Lookups::Edges(0),
+        },
         Lookups::Edges(at) => match world.bodies.get(at) {
             Some(body) => {
                 if !body.running_on_ready() && meshed(app, body).is_some() {
@@ -272,7 +295,8 @@ fn cut(app: &mut SolveApp, body: &ModelBody) -> bool {
     if kept.contains_key(&key) {
         return false;
     }
-    let (source, mut steps) = app.made_ahead.cutting.take().filter(|(source, _)| Arc::ptr_eq(source, &mesh)).unwrap_or_else(|| (mesh.clone(), SectionIndexSteps::default()));
+    let begun = app.made_ahead.cutting.take().filter(|(source, _)| Arc::ptr_eq(source, &mesh));
+    let (source, mut steps) = begun.unwrap_or_else(|| (mesh.clone(), SectionIndexSteps::default()));
     if steps.step(&source, SECTION_TRIANGLES) {
         app.made_ahead.cutting = Some((source, steps));
         return true;

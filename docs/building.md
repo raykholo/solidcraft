@@ -37,7 +37,7 @@ and drawing crates stay built for speed.
 
 Where Chrome is installed (or `CHROME` names it), a release web build also opens the finished site
 and writes `programs-ahead.json`, the WebGL programs the app uses
-(`scripts/web-programs-ahead.py`, about a minute). The page links them while the app downloads, so
+(`scripts/web-programs-ahead.py`, a few minutes at most). The page links them while the app downloads, so
 a first visit with WebGL stops less. Without Chrome the build says so and ships without the file.
 
 To build the documentation, put `mdbook` on `PATH` and run `cargo xtask book`
