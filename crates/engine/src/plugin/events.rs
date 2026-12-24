@@ -72,6 +72,8 @@ pub fn design_notifications(session: &mut Session, design: Option<DesignToken>, 
 /// How long a listener may compute. Fuel bounds its work; this only stops one that hangs, so a busy
 /// computer that gives it little time doesn't turn into an error message in the panel.
 const LISTENER_DEADLINE_MS: u64 = 2_000;
+/// Reading one reply about a sketch with a dozen dimensions costs a listener about a million.
+const LISTENER_FUEL: u64 = 5_000_000;
 
 /// Deliver coalesced view and design events through the same read-only listener boundary.
 pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, changed: bool, links: &[LinkChange], view_changed: bool) {
@@ -241,7 +243,7 @@ fn invoke_listener(session: &mut Session, package: &Package, id: &str, entry: &s
     let mut manifest = package.manifest.clone();
     let runtime = manifest.runtime.as_mut().ok_or_else(|| error("no executable runtime"))?;
     // These independent budgets never borrow time/fuel from the action that notified us.
-    runtime.limits.fuel = runtime.limits.fuel.min(FIXED_ENTRY_FUEL);
+    runtime.limits.fuel = runtime.limits.fuel.min(LISTENER_FUEL);
     runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
     runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(LISTENER_DEADLINE_MS);
     runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
@@ -393,7 +395,7 @@ pub fn panel_shown(session: &mut Session, plugin: &str, panel: &str) {
         let Some(entry) = runtime.ui.as_ref().and_then(|ui| ui.panel(panel)).and_then(|panel| panel.on_show.clone()) else {
             return Ok(());
         };
-        runtime.limits.fuel = runtime.limits.fuel.min(FIXED_ENTRY_FUEL);
+        runtime.limits.fuel = runtime.limits.fuel.min(LISTENER_FUEL);
         runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
         runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(LISTENER_DEADLINE_MS);
         runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));

@@ -156,7 +156,7 @@ listener declaring only `design.changed` never receives `links` or disk-only
 notifications.
 
 Handlers run on the command worker, away from the window thread, with their own
-budget: at most 1,000,000 fuel, 16 MiB memory, 512 KiB stack and 2,000 ms execution time, further
+budget: at most 5,000,000 fuel, 16 MiB memory, 512 KiB stack and 2,000 ms execution time, further
 limited by their requested budgets. They may refresh caches.
 Editing, file writes and starting jobs are refused with existing typed permission
 errors. A failure is shown in Preferences › Plugins and never fails the action
