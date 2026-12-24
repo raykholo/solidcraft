@@ -116,6 +116,20 @@ fn pictures_that_arrive_after_the_cat_was_switched_off_do_not_bring_it_back() {
 }
 
 #[test]
+fn the_start_page_does_not_ask_for_the_cat_and_the_first_design_does() {
+    let mut h = harness();
+    // After the harness, whose own frames ask for other pictures.
+    crate::cat_pictures::beside_the_page();
+    apply(&mut h.app, false, Some(true));
+    h.app.home.open = true;
+    want_pictures(&h.app, Some(true));
+    assert!(is_on(&h.app) && crate::cat_pictures::take_wanted().is_empty());
+    h.app.home.open = false;
+    want_pictures(&h.app, Some(true));
+    assert_eq!(crate::cat_pictures::fetch_for_test(), 2);
+}
+
+#[test]
 fn a_cat_that_is_off_or_cannot_run_is_not_downloaded() {
     let mut h = harness();
     // After the harness, whose own frames ask for other pictures.

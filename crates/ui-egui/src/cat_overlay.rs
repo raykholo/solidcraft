@@ -33,7 +33,7 @@ const FILES: &[(&str, &[u8])] = &[
     ("night.json", include_bytes!("../../../vendor/solidcat/dist/pkg/night.json")),
 ];
 
-/// The package's pictures, which the browser gets after its first frame ([`crate::cat_pictures`]).
+/// The package's pictures, which the browser gets when a design opens ([`crate::cat_pictures`]).
 const PICTURES: [&str; 2] = [crate::cat_pictures::ATLAS, crate::cat_pictures::MASK];
 
 /// The picture `file` of the package `id`, when it is one of the cat's and it is here.
@@ -149,10 +149,11 @@ pub(crate) fn sync(app: &mut SolveApp, ctx: &egui::Context) {
     tell(app);
 }
 
-/// Asks for the pictures of a cat that is on, where it can run: a person without the cat doesn't
-/// download it.
+/// Asks for the pictures of a cat that is on, where it can run, once a design is on the screen: a
+/// person without the cat doesn't download it, and the start page, which shows none, doesn't wait
+/// for it. What draws the cat elsewhere (its settings) asks for itself.
 fn want_pictures(app: &SolveApp, compute: Option<bool>) {
-    if compute == Some(true) && is_on(app) {
+    if compute == Some(true) && is_on(app) && crate::toolbar::design_shown(app) {
         ask_for_pictures();
     }
 }

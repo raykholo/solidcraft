@@ -169,7 +169,7 @@ pub(crate) fn chonk_control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
 /// The cached sitting cell remains available without a graphics device.
 #[cfg(feature = "cat")]
 fn fallback_pixels() -> Option<Vec<u8>> {
-    let (size, rgba) = solidcraft_engine::plugin::shader::decode_atlas(crate::cat_pictures::bytes(crate::cat_pictures::ATLAS)?).ok()?;
+    let (size, rgba) = crate::cat_pictures::decode(crate::cat_pictures::bytes(crate::cat_pictures::ATLAS)?, u32::MAX).ok()?;
     let width = size[0] as usize;
     let mut pixels: Vec<u8> = Vec::new();
     for y in 825..990 {

@@ -153,8 +153,17 @@
       });
       // The app says which language it uses (src/language_files.rs), null for one it holds itself: the
       // worker keeps that language's file for offline visits. On a first visit there is no worker yet.
-      window.solidcraftKeepLanguage = (language) => {
-        navigator.serviceWorker.ready.then((registration) => registration.active.postMessage({ language })).catch(() => {});
+      const tell = (message) => {
+        navigator.serviceWorker.ready.then((registration) => registration.active.postMessage(message)).catch(() => {});
+      };
+      window.solidcraftKeepLanguage = (language) => tell({ language });
+      // A file only some visits use was used (the plugin runtime, the cat's drawing): the worker keeps it,
+      // and those that go with it, from now on. After an update it asks for some of them only once the
+      // app has started, so the app says when that is, and says it again to a worker that takes over.
+      window.solidcraftKeep = (file) => tell({ keep: file });
+      window.solidcraftStarted = () => {
+        tell({ started: true });
+        navigator.serviceWorker.addEventListener("controllerchange", () => tell({ started: true }));
       };
     }
     // Install as an app: the browser's offer can come before the app runs, so it is kept here for

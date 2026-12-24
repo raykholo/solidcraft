@@ -1,6 +1,6 @@
 'use strict';
-// The service worker (sw.js) and the language files: the one in use is kept for offline visits, and
-// an update brings its own. With a made-up browser around the real worker; `cargo xtask
+// The service worker (sw.js): what a first visit downloads, and what is kept for offline visits and
+// updated: the language file in use, and the plugin runtime and the cat's drawing once used. With a made-up browser around the real worker; `cargo xtask
 // web-offline-test` runs it in Chrome.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -13,8 +13,13 @@ const SOURCE = fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8');
 const SCOPE = 'https://app.example/cad/';
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
-/** A deployed build: its site (path to text), and what `cargo xtask web-offline` lists of it. */
-function build(version, languages = ['de', 'fr']) {
+const RUNTIME = ['plugin-runtime/glue.js', 'plugin-runtime/tool.wasm'];
+
+/**
+ * A deployed build: its site (path to text), and what `cargo xtask web-offline` lists of it. The plugin
+ * runtime's text is `runtime`, so builds can have the same; the cat's drawing is named after `cat`.
+ */
+function build(version, languages = ['de', 'fr'], { runtime = 'jco 1', cat = '1' } = {}) {
   const site = { 'index.html': `page ${version}`, [`app-${version}.wasm`]: `wasm ${version}` };
   const entry = (file) => ({ file, sha256: sha256(site[file]), size: site[file].length });
   const files = Object.keys(site).map(entry);
@@ -23,8 +28,13 @@ function build(version, languages = ['de', 'fr']) {
     site[file] = `${id} ${version}`;
     return { id, ...entry(file) };
   });
-  site['build.json'] = JSON.stringify({ version, files, languages: listed });
-  return { version, files, languages: listed, site, german: listed.find((l) => l.id === 'de'), french: listed.find((l) => l.id === 'fr') };
+  const drawing = [`cat/cat-atlas-${cat}.webp`, `cat/cat-mask-${cat}.webp`];
+  for (const file of RUNTIME) site[file] = `${file} ${runtime}`;
+  for (const file of drawing) site[file] = `drawing ${file}`;
+  site['link-preview.png'] = 'preview';
+  const optional = [...drawing.map((file) => ({ group: 'cat', ...entry(file) })), ...RUNTIME.map((file) => ({ group: 'plugins', ...entry(file) }))];
+  site['build.json'] = JSON.stringify({ version, files, languages: listed, optional });
+  return { version, files, languages: listed, optional, drawing, site, german: listed.find((l) => l.id === 'de'), french: listed.find((l) => l.id === 'fr') };
 }
 
 /** The browser's part that outlives a worker: its caches, open pages and network. */
@@ -56,6 +66,10 @@ function browser() {
     const text = world.deployed.site[file];
     return text === undefined ? new Response('', { status: 404 }) : new Response(text);
   };
+  /** All a build's cache holds of its site, and what was asked of the network since the last call. */
+  world.files = (version) => [...(stores.get(`solidcraft-app /cad/ ${version}`)?.keys() ?? [])]
+    .map((url) => url.slice(SCOPE.length)).filter((file) => !file.startsWith('build-')).sort();
+  world.askedNow = () => [...new Set(world.asked.splice(0))].sort();
   /** The language files kept for a build. */
   world.kept = (version) => [...(stores.get(`solidcraft-app /cad/ ${version}`)?.keys() ?? [])]
     .filter((url) => url.includes('/languages/')).map((url) => url.slice(SCOPE.length));
@@ -64,7 +78,7 @@ function browser() {
 
 /** A worker with `of` written into it (as web_offline.rs does), or the unbuilt one. */
 function worker(world, of) {
-  const line = of && `/* @build */ const VERSION = ${JSON.stringify(of.version)}, FILES = ${JSON.stringify(of.files)}, LANGUAGES = ${JSON.stringify(of.languages)};`;
+  const line = of && `/* @build */ const VERSION = ${JSON.stringify(of.version)}, FILES = ${JSON.stringify(of.files)}, LANGUAGES = ${JSON.stringify(of.languages)}, OPTIONAL = ${JSON.stringify(of.optional)};`;
   const source = of ? SOURCE.replace(/^\/\* @build \*\/.*$/m, () => line) : SOURCE;
   const listeners = {};
   const self = {
@@ -90,6 +104,8 @@ function worker(world, of) {
   return {
     start: async () => { await send('install'); await send('activate'); },
     say: (language, page = 'page') => send('message', { data: { language }, source: { id: page } }),
+    used: (file, page = 'page') => send('message', { data: { keep: file }, source: { id: page } }),
+    appStarted: (page = 'page') => send('message', { data: { started: true }, source: { id: page } }),
     launch: (page) => send('fetch', { request: { method: 'GET', url: SCOPE, mode: 'navigate' }, resultingClientId: page }),
     get: (file, page = 'page') => send('fetch', { request: { method: 'GET', url: SCOPE + file, mode: 'cors' }, clientId: page }),
   };
@@ -184,6 +200,139 @@ test('the unbuilt worker drops what was remembered of the language', async () =>
   const w = worker(world, v1);
   await w.start();
   await w.say(v1.german);
+  await w.used(RUNTIME[0]);
   await worker(world, null).start();
   assert.deepEqual([...world.stores.keys()], []);
+});
+
+/** What every visit downloads of a build. */
+const program = ({ version }) => [`app-${version}.wasm`, 'index.html'];
+const text = async (response) => (await response).text();
+
+/** A first visit of `v1`, whose page came from the network; then `use`, and the app is up. */
+async function firstVisit(v1, use = []) {
+  const world = browser();
+  world.deployed = v1;
+  const w = worker(world, v1);
+  await w.start();
+  await w.appStarted();
+  const first = world.askedNow();
+  for (const file of use) {
+    assert.equal(await text(w.get(file)), v1.site[file]);
+    await w.used(file);
+  }
+  return { world, w, first };
+}
+
+/** `v2` is deployed, and found by a launch (page "next") or by the worker of a page left open. */
+async function update(world, w1, v2, found) {
+  world.deployed = v2;
+  world.askedNow();
+  if (found === 'launch') assert.equal(await text(w1.launch('next')), `page ${v2.version}`);
+  const w2 = worker(world, v2);
+  await w2.start();
+  return w2;
+}
+
+test('a first visit without a plugin downloads the program alone, and works offline', async () => {
+  const v1 = build('v1'), { world, w, first } = await firstVisit(v1);
+  assert.deepEqual(first, program(v1), 'no plugin runtime, no cat, no link preview');
+  assert.deepEqual(world.files('v1'), program(v1));
+  world.online = false;
+  assert.equal(await text(w.launch('next')), 'page v1');
+  for (const file of [...RUNTIME, ...v1.drawing]) assert.equal((await w.get(file, 'next')).status, 503, file);
+  await assert.rejects(w.get(RUNTIME[0]), 'the first page, whose files come from the network');
+  world.online = true;
+  assert.equal(await text(w.get(RUNTIME[0], 'next')), v1.site[RUNTIME[0]], 'the next try, online again');
+});
+
+test('a visit that uses a plugin keeps the whole runtime, and nothing else with it', async () => {
+  const v1 = build('v1'), { world, w, first } = await firstVisit(v1, [RUNTIME[0]]);
+  assert.deepEqual(first, program(v1));
+  assert.deepEqual(world.files('v1'), [...program(v1), ...RUNTIME]);
+  world.online = false;
+  await w.launch('next');
+  for (const file of RUNTIME) assert.equal(await text(w.get(file, 'next')), v1.site[file]);
+  assert.equal((await w.get(v1.drawing[0], 'next')).status, 503);
+});
+
+test('the cat’s drawing is kept once a page has shown it', async () => {
+  const v1 = build('v1'), { world, w } = await firstVisit(v1, [v1.drawing[0]]);
+  assert.deepEqual(world.files('v1'), [...program(v1), ...v1.drawing].sort());
+  world.online = false;
+  await w.launch('next');
+  for (const file of v1.drawing) assert.equal(await text(w.get(file, 'next')), v1.site[file]);
+});
+
+test('a file that is not optional, or not the build’s, is not kept by asking', async () => {
+  const v1 = build('v1'), { world, w } = await firstVisit(v1);
+  for (const file of ['link-preview.png', 'cat/catbowl-1.png', '', 7, null]) await w.used(file);
+  assert.deepEqual(world.files('v1'), program(v1));
+  v1.site[RUNTIME[1]] = 'something else';
+  await w.used(RUNTIME[0]);
+  assert.ok(!world.files('v1').includes(RUNTIME[1]));
+});
+
+test('an update brings the runtime to those who have it, downloaded only when it changed', async () => {
+  for (const found of ['launch', 'worker']) {
+    for (const runtime of ['jco 1', 'jco 2']) {
+      const v1 = build('v1'), v2 = build('v2', [], { runtime }), { world, w } = await firstVisit(v1, [RUNTIME[0]]);
+      const w2 = await update(world, w, v2, found);
+      const downloaded = world.askedNow().filter((file) => file !== 'build.json');
+      assert.deepEqual(downloaded, [...program(v2), ...(runtime === 'jco 1' ? [] : RUNTIME)], `${found}, ${runtime}`);
+      world.online = false;
+      assert.equal(await text(w2.launch('last')), 'page v2');
+      for (const file of RUNTIME) assert.equal(await text(w2.get(file, 'last')), v2.site[file], `${found}, ${runtime}`);
+    }
+  }
+});
+
+test('an update without a plugin ever used downloads no runtime, and offline says so', async () => {
+  for (const found of ['launch', 'worker']) {
+    const v1 = build('v1'), v2 = build('v2', [], { runtime: 'jco 2' }), { world, w } = await firstVisit(v1);
+    const w2 = await update(world, w, v2, found);
+    await w2.appStarted();
+    assert.deepEqual(world.files('v2'), program(v2), found);
+    assert.ok(!world.askedNow().some((file) => RUNTIME.includes(file) || v2.drawing.includes(file)), found);
+    world.online = false;
+    await w2.launch('last');
+    assert.equal((await w2.get(RUNTIME[0], 'last')).status, 503, found);
+  }
+});
+
+test('an update brings a changed drawing of the cat only once the app has started', async () => {
+  for (const found of ['launch', 'worker']) {
+    const v1 = build('v1'), v2 = build('v2', [], { cat: '2' }), { world, w } = await firstVisit(v1, v1.drawing);
+    const w2 = await update(world, w, v2, found);
+    assert.ok(!world.askedNow().some((file) => file.startsWith('cat/')), found);
+    await w2.appStarted();
+    assert.deepEqual(world.askedNow(), v2.drawing, found);
+    world.online = false;
+    await w2.launch('last');
+    for (const file of v2.drawing) assert.equal(await text(w2.get(file, 'last')), v2.site[file], found);
+  }
+});
+
+test('whoever has a build from before the runtime was optional goes on having it', async () => {
+  for (const found of ['launch', 'worker']) {
+    const v1 = build('v1'), v2 = build('v2', [], { cat: '2' }), { world, w } = await firstVisit(v1);
+    // As an earlier worker left it: every file kept, and no list of optional ones.
+    const kept = await world.caches.open('solidcraft-app /cad/ v1');
+    for (const file of [...RUNTIME, ...v1.drawing]) await kept.put(SCOPE + file, new Response(v1.site[file]));
+    await kept.delete(`${SCOPE}build-optional`);
+    const w2 = await update(world, w, v2, found);
+    assert.ok(!world.askedNow().some((file) => RUNTIME.includes(file)), `${found}: the same runtime isn't downloaded again`);
+    await w2.appStarted();
+    world.online = false;
+    await w2.launch('last');
+    for (const file of [...RUNTIME, ...v2.drawing]) assert.equal(await text(w2.get(file, 'last')), v2.site[file], found);
+  }
+});
+
+test('a page never gets another build’s runtime', async () => {
+  const v1 = build('v1'), v2 = build('v2', [], { runtime: 'jco 2' }), { world, w } = await firstVisit(v1);
+  await w.launch('next');
+  world.deployed = v2;
+  assert.equal((await w.get(RUNTIME[0], 'next')).status, 503);
+  assert.deepEqual(world.files('v1'), program(v1));
 });

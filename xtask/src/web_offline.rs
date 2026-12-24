@@ -9,7 +9,8 @@
 //! is what makes browsers install the update.
 //! Either way it first writes the language files the program leaves out (`languages/`,
 //! crates/ui-egui/catalogs.rs), which the page fetches one of; the worker is told of them all and
-//! keeps the one in use.
+//! keeps the one in use. So it is with the files only some visits use (OPTIONAL), which it keeps
+//! once they have been used.
 //! As the hook, it then has scripts/web-programs-ahead.py add `programs-ahead.json` to the site.
 //! Debug builds (`trunk serve`) get the unbuilt template instead, a worker that keeps nothing and
 //! retires one a release build left on the same origin.
@@ -35,6 +36,11 @@ const BUILD: &str = "build.json";
 const ON_DEMAND: &[&str] = &["fonts/"];
 /// The language files, on demand as well: listed apart, so the worker can keep the one in use.
 const LANGUAGES: &str = "languages/";
+/// Files only some visits use, as (group, how their names start): listed apart, so the worker keeps a
+/// group once this browser has used it. The plugin runtime, and SolidCat's drawing of the cat.
+const OPTIONAL: &[(&str, &str)] = &[("cat", "cat/cat-atlas-"), ("cat", "cat/cat-mask-"), ("plugins", "plugin-runtime/")];
+/// The picture other sites show for a link to SolidCat's page: no visitor's browser needs it.
+const UNLISTED: &[&str] = &["link-preview.png"];
 /// The version that makes sw.js retire (the template's own).
 const RETIRE_VERSION: &str = "dev";
 
@@ -128,7 +134,17 @@ pub fn generate(root: &Path, dir: &Path) -> Result<(String, usize), String> {
         return Err(format!("web-offline: {} has no index.html", dir.display()));
     }
     let entry = |name: &str, bytes: &[u8]| json!({ "file": name, "sha256": sha256(bytes), "size": bytes.len() });
+    let group = |name: &str| OPTIONAL.iter().find(|(_, start)| name.starts_with(*start)).map(|(group, _)| *group);
+    let (optional, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|(name, _)| group(name).is_some());
     let manifest: Value = files.iter().map(|(name, bytes)| entry(name, bytes)).collect();
+    let optional: Value = optional
+        .iter()
+        .map(|(name, bytes)| {
+            let mut file = entry(name, bytes);
+            file["group"] = Value::from(group(name));
+            file
+        })
+        .collect();
     let languages = languages(dir)?;
     let languages: Value = languages
         .iter()
@@ -138,12 +154,12 @@ pub fn generate(root: &Path, dir: &Path) -> Result<(String, usize), String> {
             language
         })
         .collect();
-    let digest = sha256(format!("{manifest}{languages}").as_bytes());
+    let digest = sha256(format!("{manifest}{languages}{optional}").as_bytes());
     let version = format!("{}-{}", env!("CARGO_PKG_VERSION"), digest.get(..16).unwrap_or(&digest));
     let template = template(root)?;
-    let sw = render(&template, &version, &manifest, &languages)?;
+    let sw = render(&template, &version, &manifest, &languages, &optional)?;
     std::fs::write(dir.join(SW), sw).map_err(|e| format!("{}: {e}", dir.join(SW).display()))?;
-    let build = json!({ "version": version, "files": manifest, "languages": languages }).to_string();
+    let build = json!({ "version": version, "files": manifest, "languages": languages, "optional": optional }).to_string();
     std::fs::write(dir.join(BUILD), build).map_err(|e| format!("{}: {e}", dir.join(BUILD).display()))?;
     Ok((version, files.len()))
 }
@@ -151,7 +167,7 @@ pub fn generate(root: &Path, dir: &Path) -> Result<(String, usize), String> {
 /// Write `dir/sw.js` as the worker that keeps nothing and retires a kept release build.
 pub fn retire(root: &Path, dir: &Path) -> Result<(), String> {
     let template = template(root)?;
-    let sw = render(&template, RETIRE_VERSION, &json!([]), &json!([]))?;
+    let sw = render(&template, RETIRE_VERSION, &json!([]), &json!([]), &json!([]))?;
     std::fs::write(dir.join(SW), sw).map_err(|e| format!("{}: {e}", dir.join(SW).display()))
 }
 
@@ -179,7 +195,7 @@ fn languages(dir: &Path) -> Result<Vec<(String, String, Vec<u8>)>, String> {
     Ok(out)
 }
 
-/// Every file under `dir` (but `sw.js`, `build.json`, LANGUAGES and ON_DEMAND ones) as (URL path relative to `dir`, contents), sorted.
+/// Every file under `dir` (but `sw.js`, `build.json`, UNLISTED, LANGUAGES, and ON_DEMAND ones) as (URL path relative to `dir`, contents), sorted.
 fn list(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
         let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -189,7 +205,12 @@ fn list(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, &format!("{name}/"), out)?;
-            } else if name != SW && name != BUILD && !name.starts_with(LANGUAGES) && !ON_DEMAND.iter().any(|p| name.starts_with(p)) {
+            } else if name != SW
+                && name != BUILD
+                && !UNLISTED.contains(&name.as_str())
+                && !name.starts_with(LANGUAGES)
+                && !ON_DEMAND.iter().any(|p| name.starts_with(p))
+            {
                 out.push((name, std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?));
             }
         }
@@ -206,9 +227,9 @@ fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The template with its marker line replaced by the version, the files and the language files.
-fn render(template: &str, version: &str, files: &Value, languages: &Value) -> Result<String, String> {
-    let build = format!("{MARKER} const VERSION = {}, FILES = {files}, LANGUAGES = {languages};", Value::from(version));
+/// The template with its marker line replaced by the version, the files, the language files, and the optional ones.
+fn render(template: &str, version: &str, files: &Value, languages: &Value, optional: &Value) -> Result<String, String> {
+    let build = format!("{MARKER} const VERSION = {}, FILES = {files}, LANGUAGES = {languages}, OPTIONAL = {optional};", Value::from(version));
     let mut found = false;
     let lines: Vec<&str> = template
         .lines()
@@ -235,18 +256,21 @@ mod tests {
     fn render_replaces_the_marker_line_only() {
         let t = "// head\n/* @build */ const VERSION = \"dev\", FILES = [];\nconst X = 1;\n";
         let files = json!([{ "file": "a \"b\".js", "sha256": "00" }]);
-        let out = render(t, "0.3.2-00ff", &files, &json!([])).unwrap_or_default();
+        let out = render(t, "0.3.2-00ff", &files, &json!([]), &json!([])).unwrap_or_default();
         assert_eq!(
             out,
-            "// head\n/* @build */ const VERSION = \"0.3.2-00ff\", FILES = [{\"file\":\"a \\\"b\\\".js\",\"sha256\":\"00\"}], LANGUAGES = [];\nconst X = 1;\n"
+            "// head\n/* @build */ const VERSION = \"0.3.2-00ff\", FILES = [{\"file\":\"a \\\"b\\\".js\",\"sha256\":\"00\"}], LANGUAGES = [], OPTIONAL = [];\nconst X = 1;\n"
         );
-        assert!(render("no marker\n", "v", &json!([]), &json!([])).is_err());
+        assert!(render("no marker\n", "v", &json!([]), &json!([]), &json!([])).is_err());
     }
 
     #[test]
     fn the_template_has_the_marker() {
         let t = std::fs::read_to_string(crate::root().join("apps/solidcraft-web").join(SW)).unwrap_or_default();
-        assert!(render(&t, "v", &json!(["x"]), &json!(["y"])).is_ok_and(|s| s.contains("FILES = [\"x\"], LANGUAGES = [\"y\"];")));
+        assert!(
+            render(&t, "v", &json!(["x"]), &json!(["y"]), &json!(["z"]))
+                .is_ok_and(|s| s.contains("FILES = [\"x\"], LANGUAGES = [\"y\"], OPTIONAL = [\"z\"];"))
+        );
     }
 
     #[test]
@@ -277,6 +301,29 @@ mod tests {
         assert_eq!(build["files"][0]["file"], "index.html");
         let language = json!({ "id": "pt-BR", "file": "languages/pt-BR-0011223344556677.lang", "sha256": sha256(b"abc"), "size": 3 });
         assert_eq!(build["languages"], json!([language]));
+    }
+
+    /// What only some visits use is listed apart by group, and the link preview nowhere.
+    #[test]
+    fn the_plugin_runtime_and_the_cats_drawing_are_not_in_the_first_download() {
+        let dir = std::env::temp_dir().join(format!("solidcraft-web-optional-unit-{}", std::process::id()));
+        for folder in ["cat", "plugin-runtime"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        let optional = ["cat/cat-atlas-00.webp", "cat/cat-mask-00.webp", "plugin-runtime/tool.wasm"];
+        for file in ["index.html", "link-preview.png", "cat/catbowl-00.png", "cat/pet-me-frames-00.png"].iter().chain(&optional) {
+            std::fs::write(dir.join(file), file).unwrap();
+        }
+        generate(&crate::root(), &dir).unwrap();
+        let build: Value = serde_json::from_slice(&std::fs::read(dir.join(BUILD)).unwrap()).unwrap();
+        let sw = std::fs::read_to_string(dir.join(SW)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let names = |list: &str| build[list].as_array().unwrap().iter().map(|f| f["file"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(names("files"), ["cat/catbowl-00.png", "cat/pet-me-frames-00.png", "index.html"]);
+        assert_eq!(names("optional"), optional);
+        let groups: Vec<_> = build["optional"].as_array().unwrap().iter().map(|f| f["group"].as_str().unwrap()).collect();
+        assert_eq!(groups, ["cat", "cat", "plugins"]);
+        assert!(sw.contains(&format!("OPTIONAL = {};", build["optional"])) && !sw.contains("link-preview.png"));
     }
 
     /// Every language but English gets one file, named as the program names it; a file an earlier

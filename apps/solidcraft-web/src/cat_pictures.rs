@@ -10,7 +10,11 @@ pub(crate) fn fetch_wanted(ctx: &egui::Context) {
         let ctx = ctx.clone();
         wasm_bindgen_futures::spawn_local(async move {
             let result = crate::web::fetch_file(&format!("./{file}")).await;
+            let came = result.is_ok();
             cat_pictures::arrived(file, result);
+            if came {
+                crate::web::keep_offline(file);
+            }
             ctx.request_repaint();
         });
     }

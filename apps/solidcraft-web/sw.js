@@ -5,8 +5,16 @@
 // SHA-256, and the same as `build.json` next to it. Files the app only fetches when it needs
 // them (the CJK font) aren't kept: they come from the network. Of the language files
 // (`languages/`) only the one in use is kept: the page says which that is (LANGUAGE), and an
-// update keeps the new build's file for it with the rest. Every download is checked
-// against its SHA-256: a deployment that lands mid-download (another build's `index.html`) fails
+// update keeps the new build's file for it with the rest.
+//
+// OPTIONAL files aren't kept with the build either, but once something in this browser has used them:
+// the plugin runtime (group "plugins") and the cat's drawing (group "cat"). The page says so (`keep`
+// and one of the files), and the whole group is kept, for offline visits and in every later build
+// (USED). An update brings the plugin runtime with the rest of the build, and the cat's drawing once
+// the app has started (`started`). Each build's cache lists its own (OPTIONAL_LIST), so a page only
+// ever gets the ones of the build it started. Offline, one never used is answered with a 503.
+//
+// Every download is checked against its SHA-256: a deployment that lands mid-download (another build's `index.html`) fails
 // the download instead of mixing into the kept build. A new build changes this file, so the
 // browser installs the new worker, which keeps the whole new build before taking over.
 //
@@ -30,7 +38,7 @@
 // Unbuilt (VERSION "dev", as debug builds get it), the worker retires: it drops what a release
 // build kept and unregisters, so `trunk serve` after `trunk serve --release --no-autoreload`
 // shows the development build. Deploying this file unbuilt switches the worker off for everyone.
-/* @build */ const VERSION = "dev", FILES = [], LANGUAGES = [];
+/* @build */ const VERSION = "dev", FILES = [], LANGUAGES = [], OPTIONAL = [];
 const RETIRE = VERSION === "dev";
 
 const PATH = new URL(self.registration.scope).pathname;
@@ -41,6 +49,12 @@ const PAGES = `solidcraft-app-pages ${PATH}`;
 /** The id of the language the app was last used in, when that language is a file of its own. */
 const LANGUAGE = `solidcraft-app-language ${PATH}`;
 const LANGUAGE_ENTRY = "~language";
+/** The groups of optional files used in this browser: an entry each. */
+const USED = `solidcraft-app-used ${PATH}`;
+/** The group an update brings before it starts; the others wait until the app has started. */
+const WITH_BUILD = "plugins";
+/** The entry with the optional files of a build (group, file and SHA-256). */
+const OPTIONAL_LIST = "build-optional";
 /** A page that came from the network gets its files from there too. */
 const NETWORK = "network";
 const NAVIGATE_TIMEOUT_MS = 4000;
@@ -68,13 +82,14 @@ const drop = (name, unwanted) =>
   navigator.locks.request(name, { ifAvailable: true }, async (free) => free && (await unwanted()) && caches.delete(name));
 
 const hex = (buffer) => Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, "0")).join("");
+const digest = async (body) => hex(await crypto.subtle.digest("SHA-256", body));
 
 /** A file's bytes and headers, fetched with HTTP cache mode `mode`; fails unless they are this build's. */
 async function download(file, sha256, mode, signal) {
   const response = await fetch(new Request(url(file), { cache: mode }), { signal });
   if (!response.ok) throw new Error(`${file}: HTTP ${response.status}`);
   const body = await response.arrayBuffer();
-  if (hex(await crypto.subtle.digest("SHA-256", body)) !== sha256) throw new Error(`${file}: not this build's`);
+  if ((await digest(body)) !== sha256) throw new Error(`${file}: not this build's`);
   return [body, response.headers];
 }
 
@@ -88,6 +103,89 @@ async function fetched(file, sha256, signal) {
   return new Response(body, { headers });
 }
 
+/** The same file as an earlier build kept it, or undefined: most updates leave the optional files as they were. */
+async function keptBefore(file, sha256) {
+  for (const name of await caches.keys()) {
+    const kept = name.startsWith(CACHE_PREFIX) && (await caches.match(url(file), { cacheName: name }));
+    if (kept && (await digest(await kept.clone().arrayBuffer())) === sha256) return kept;
+  }
+}
+
+/** Put the files of a build that `cache` lacks into it. The first one that fails cancels the others. */
+async function fill(cache, files) {
+  const cancel = new AbortController();
+  const results = await Promise.allSettled(
+    files.map(async ({ file, sha256, group }) => {
+      try {
+        if (await cache.match(url(file))) return;
+        const before = group && (await keptBefore(file, sha256));
+        await cache.put(url(file), before || (await fetched(file, sha256, cancel.signal)));
+      } catch (error) {
+        cancel.abort();
+        throw error;
+      }
+    }),
+  );
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
+/** The optional files of the kept build `name`; null when an earlier worker kept it, which wrote no list. */
+const optionalOf = (name) => caches.match(url(OPTIONAL_LIST), { cacheName: name }).then((list) => (list ? list.json() : null));
+
+const remember = async (group) => (await caches.open(USED)).put(url(group), new Response(""));
+
+/**
+ * The groups among the files `optional` that were used in this browser. A build with no list is from
+ * before they were optional: it has them all, so whoever has that build goes on having them.
+ */
+async function usedOf(optional) {
+  let all = false;
+  for (const name of await caches.keys()) {
+    if (name.startsWith(CACHE_PREFIX) && (await whole(name)) && !(await optionalOf(name))) all = true;
+  }
+  const used = [];
+  for (const group of new Set(optional.map((f) => f.group))) {
+    if (all) await remember(group);
+    if (all || (await has(USED, group))) used.push(group);
+  }
+  return used;
+}
+
+/** The downloads of a group under way: a page asks for a group's files all at once. */
+const filling = new Map();
+
+/** Keep the optional files `group` of the kept build `name`. */
+function keepGroup(name, group) {
+  const key = `${name} ${group}`;
+  if (!filling.has(key)) {
+    const kept = using(name, async () => {
+      if (!(await whole(name))) return;
+      const files = ((await optionalOf(name)) ?? []).filter((f) => f.group === group);
+      await fill(await caches.open(name), files);
+    });
+    filling.set(key, kept.finally(() => filling.delete(key)));
+  }
+  return filling.get(key);
+}
+
+/**
+ * The page `client` has used the optional file `file`: keep its group from now on. Or, with no file, its
+ * app has started: keep the groups in use that an update left for later. In the page's build, and in this
+ * worker's, which the next launch starts.
+ */
+async function keepOptional(client, file) {
+  const page = await startedBy(client).catch(() => null);
+  const builds = new Map();
+  for (const name of [page, CACHE]) if (name && name !== NETWORK) builds.set(name, (await optionalOf(name)) ?? []);
+  const listed = [...builds.values()].flat();
+  const group = listed.find((f) => f.file === file)?.group;
+  if (file && !group) return;
+  if (group) await remember(group);
+  const groups = group ? [group] : await usedOf(listed);
+  for (const name of builds.keys()) for (const each of groups) await keepGroup(name, each).catch(() => {});
+}
+
 /** The entry of `languages` (a build's language files) for the language in use, if it has a file. */
 async function languageInUse(languages) {
   const id = await caches.match(url(LANGUAGE_ENTRY), { cacheName: LANGUAGE }).then((r) => r?.text());
@@ -95,31 +193,25 @@ async function languageInUse(languages) {
 }
 
 /**
- * Keep every file of a build and the file of the language in use (an earlier partial download is
+ * Keep every file of a build, the file of the language in use, and the plugin runtime where it was used (an earlier partial download is
  * resumed, and what a first visit's page already kept is used: index.html puts only files with this
  * build's SHA-256 here); resolves to its cache's name. The first file that fails cancels the others.
  */
-function keep(version, files, languages = []) {
+function keep(version, files, languages, optional) {
   const name = CACHE_PREFIX + version;
   return using(name, async () => {
     const cache = await caches.open(name);
     await cache.delete(url(RETIRED)); // Back in use (a rollback).
-    if (await has(name, COMPLETE)) return name;
-    const cancel = new AbortController();
+    const used = await usedOf(optional);
+    await cache.put(url(OPTIONAL_LIST), new Response(JSON.stringify(optional)));
+    // Also for a complete build: the worker before this one may have kept it without them.
+    const runtime = optional.filter((f) => f.group === WITH_BUILD && used.includes(f.group));
+    if (await has(name, COMPLETE)) {
+      await fill(cache, runtime);
+      return name;
+    }
     const language = await languageInUse(languages).catch(() => null);
-    const results = await Promise.allSettled(
-      (language ? [...files, language] : files).map(async ({ file, sha256 }) => {
-        try {
-          if (await cache.match(url(file))) return;
-          await cache.put(url(file), await fetched(file, sha256, cancel.signal));
-        } catch (error) {
-          cancel.abort();
-          throw error;
-        }
-      }),
-    );
-    const failed = results.find((r) => r.status === "rejected");
-    if (failed) throw failed.reason;
+    await fill(cache, [...files, ...(language ? [language] : []), ...runtime]);
     await cache.put(url(COMPLETE), new Response(version));
     return name;
   });
@@ -168,7 +260,11 @@ async function keepLanguage(client, language) {
 /** One at a time, in the order they were said, so the last one is what stays. */
 let languageKept = Promise.resolve();
 self.addEventListener("message", (event) => {
-  const language = event.data?.language;
+  const { keep: file, started: running, language } = event.data ?? {};
+  if (!RETIRE && (running === true || (file && typeof file === "string"))) {
+    event.waitUntil(keepOptional(event.source?.id, file).catch(() => {}));
+    return;
+  }
   const valid = language === null || ["id", "file", "sha256"].every((key) => typeof language?.[key] === "string");
   if (RETIRE || !valid) return;
   languageKept = languageKept.then(() => keepLanguage(event.source?.id, language)).catch(() => {});
@@ -199,7 +295,7 @@ async function sweep() {
 
 self.addEventListener("install", (event) => {
   // Clean up first: a page open for days sees updates (and failed ones) without any launch.
-  const install = () => sweep().catch(() => {}).then(() => keep(VERSION, FILES, LANGUAGES));
+  const install = () => sweep().catch(() => {}).then(() => keep(VERSION, FILES, LANGUAGES, OPTIONAL));
   event.waitUntil(RETIRE ? self.skipWaiting() : install().then(() => self.skipWaiting()));
 });
 
@@ -207,7 +303,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       if (RETIRE) {
-        for (const name of await caches.keys()) if (name.startsWith(CACHE_PREFIX) || name === PAGES || name === LANGUAGE) await caches.delete(name);
+        for (const name of await caches.keys()) if (name.startsWith(CACHE_PREFIX) || [PAGES, LANGUAGE, USED].includes(name)) await caches.delete(name);
         return self.registration.unregister();
       }
       const older = (await caches.keys()).filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE);
@@ -251,7 +347,9 @@ async function deployed() {
   const valid = build && typeof build.version === "string" && Array.isArray(build.files);
   if (!valid) return null;
   const languages = Array.isArray(build.languages) ? build.languages : [];
-  return [...build.files, ...languages].every((f) => typeof f.file === "string" && typeof f.sha256 === "string") ? { ...build, languages } : null;
+  const optional = Array.isArray(build.optional) ? build.optional : [];
+  const listed = [...build.files, ...languages, ...optional].every((f) => typeof f.file === "string" && typeof f.sha256 === "string");
+  return listed && optional.every((f) => typeof f.group === "string") ? { ...build, languages, optional } : null;
 }
 
 /** Keep the worker alive for `promise` (allowed while the launch is being answered). */
@@ -275,7 +373,7 @@ async function launch(event) {
     return page && page.ok ? [page, NETWORK] : [kept, CACHE];
   }
   if (!build || build.version === VERSION) return [kept, CACHE];
-  const download = keep(build.version, build.files, build.languages);
+  const download = keep(build.version, build.files, build.languages, build.optional);
   extend(event, download);
   const name = await within(UPDATE_TIMEOUT_MS, download);
   const page = name && (await caches.match(url("index.html"), { cacheName: name }));
@@ -309,6 +407,13 @@ async function asset(event) {
   if (build && build !== NETWORK) {
     const kept = await caches.match(event.request, options);
     if (kept) return kept;
+    // An optional file not kept yet. Never just the network's: that may be another build's by now.
+    const file = event.request.url.split(/[?#]/)[0];
+    const group = (await optionalOf(build).catch(() => null))?.find((f) => url(f.file) === file)?.group;
+    if (group) {
+      const now = await keepGroup(build, group).then(() => caches.match(event.request, options)).catch(() => null);
+      return now || new Response("This part of the app needs the internet the first time it is used.", { status: 503, headers: { "Content-Type": "text/plain" } });
+    }
   }
   // A worker whose page isn't known (a browser that doesn't say which worker a worker script
   // starts): this service worker's build's copy, else the network. The app's script is named after

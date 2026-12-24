@@ -28,13 +28,36 @@ class Pictures(unittest.TestCase):
         self.assertIn("cat-atlas", " ".join(self.names))
         for name in self.names:
             digest = hashlib.sha256((self.site / name).read_bytes()).hexdigest()
-            self.assertTrue(name.endswith(f"-{digest[:16]}.png"), name)
+            large = name.startswith(("cat/cat-atlas-", "cat/cat-mask-"))
+            self.assertTrue(name.endswith(f"-{digest[:16]}{'.webp' if large else '.png'}"), name)
         self.assertEqual(pictures.write(self.site), self.names, "a second run on the same site")
 
     def test_a_program_that_asks_for_other_pictures_fails_the_build(self):
         self.program(self.names[1:])
         with self.assertRaises(SystemExit):
             pictures.write(self.site)
+
+    def listed(self, line):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with open(Path(folder.name) / "list.txt", "w", encoding="utf-8") as file:
+            file.write(line)
+        self.addCleanup(setattr, pictures, "LIST", pictures.LIST)
+        pictures.LIST = Path(file.name)
+        return list(pictures.pictures())
+
+    def test_a_missing_picture_or_one_made_from_another_png_fails_the_build(self):
+        lines = (line.split() for line in pictures.LIST.read_text(encoding="utf-8").splitlines() if not line.startswith("#"))
+        png, webp, made_from = next(line for line in lines if len(line) == 3)
+        self.assertEqual(len(self.listed(f"{png} {webp} {made_from}")), 1)
+        for line in ("cat/none.png", f"{png} cat/none.webp {made_from}", f"{png} {webp} {'0' * 64}", f"{png} {webp}"):
+            with self.subTest(line), self.assertRaises(SystemExit):
+                self.listed(line)
+
+    def test_the_service_worker_leaves_the_large_pictures_for_later(self):
+        source = (ROOT / "xtask/src/web_offline.rs").read_text(encoding="utf-8")
+        for name in (name for name in self.names if name.endswith(".webp")):
+            self.assertIn(f'("cat", "{name.rsplit("-", 1)[0]}-")', source)
 
     def test_a_folder_without_a_program_fails_the_build(self):
         with self.assertRaises(SystemExit):

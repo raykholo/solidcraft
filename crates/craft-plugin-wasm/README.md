@@ -155,6 +155,9 @@ instantiation glue, four core modules, and licence as same-origin `plugin-runtim
 No generated runtime binary is committed. The script accepts `SOLIDCRAFT_PLUGIN_RUNTIME_OUT`
 for a browser-test server's asset root; serve that directory as `plugin-runtime/` relative
 to the test document. Python 3 and network access (on the first build) are required.
+The page fetches these files when a plugin first needs them, and the service worker keeps them from
+then on, for offline use and across updates. Offline before that, preparing a plugin fails with a
+message that says it needs the internet once.
 
 This retains jco's synchronous component instantiation and existing WIT adapter. A switch
 to wasm_component_layer has not been validated against the panel-v2 and Learn worlds;

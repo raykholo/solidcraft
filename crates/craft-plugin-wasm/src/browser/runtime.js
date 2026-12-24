@@ -40,23 +40,40 @@ function same(a, b) {
   return true;
 }
 function hit(bytes, memory) { return cache.find(e => e.memory === memory && same(bytes, e.bytes)); }
+// The transpiler is fetched when a plugin first needs it, and kept for offline use from then on.
+const NEEDS_INTERNET = 'plugin runtime unreachable: Plugins need the internet the first time one is used in this browser. Connect to the internet, then try again or reload the page.';
+async function runtimeFile(name) {
+  const offline = () => { throw new Error(NEEDS_INTERNET); };
+  const response = await fetch(new URL(`plugin-runtime/${name}`, document.baseURI)).catch(offline);
+  // 503 is the service worker's answer for a file it neither has nor can get.
+  if (response.status === 503) offline();
+  if (!response.ok) throw new Error('missing pinned plugin runtime assets');
+  // A connection that drops halfway fails here.
+  return response.arrayBuffer().catch(offline);
+}
+async function loadTool() {
+  const glue = 'js-component-bindgen-component-instantiation.js';
+  // The script is read, not imported from its address: a browser may remember an import that failed
+  // until the page is reloaded.
+  const [source, ...modules] = testTool
+    ? [testTool.source, ...await Promise.all(testTool.tools.map(bytes => WebAssembly.compile(bytes)))]
+    : await Promise.all([
+      runtimeFile(glue),
+      ...['', '2', '3', '4'].map(async suffix => WebAssembly.compile(await runtimeFile(`js-component-bindgen-component.core${suffix}.wasm`))),
+    ]);
+  const sourceUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+  let instantiateTool;
+  try { ({ instantiate: instantiateTool } = await import(/* @vite-ignore */ sourceUrl)); } finally { URL.revokeObjectURL(sourceUrl); }
+  const tool = await instantiateTool(path => modules[Number(/core(\d*)\.wasm$/.exec(path)[1] || 1) - 1], toolImports());
+  if (!testTool) globalThis.solidcraftKeep?.(`plugin-runtime/${glue}`);
+  return tool;
+}
 // `background` is the smaller memory the app allows a run nobody pressed for; each size is compiled apart.
 export async function prepare(bytes, memory, background, meter) {
   bytes = bytes.slice();
   if (hit(bytes, memory)) return true;
-  if (!toolPromise) toolPromise = (async () => {
-    const base = new URL('plugin-runtime/', document.baseURI);
-    const sourceUrl = testTool ? URL.createObjectURL(new Blob([testTool.source], { type: 'text/javascript' })) : undefined;
-    let instantiateTool;
-    try { ({ instantiate: instantiateTool } = await import(sourceUrl || new URL('js-component-bindgen-component-instantiation.js', base).href)); }
-    finally { if (sourceUrl) URL.revokeObjectURL(sourceUrl); }
-    const modules = testTool ? await Promise.all(testTool.tools.map(bytes => WebAssembly.compile(bytes))) : await Promise.all(['', '2', '3', '4'].map(async suffix => {
-      const response = await fetch(new URL(`js-component-bindgen-component.core${suffix}.wasm`, base));
-      if (!response.ok) throw new Error('missing pinned plugin runtime assets');
-      return WebAssembly.compile(await response.arrayBuffer());
-    }));
-    return instantiateTool(path => modules[Number(/core(\d*)\.wasm$/.exec(path)[1] || 1) - 1], toolImports());
-  })();
+  // One that failed is tried again by the next plugin, or the next try.
+  toolPromise ??= loadTool().catch(error => { toolPromise = undefined; throw error; });
   const tool = await toolPromise;
   let output;
   try { output = tool.generate(bytes, { name: 'plugin', instantiation: { tag: 'sync' }, noTypescript: true, noNodejsCompat: true, base64Cutoff: 0 }); }

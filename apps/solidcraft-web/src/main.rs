@@ -493,6 +493,9 @@ mod web {
             return;
         }
         let _ = el.set_attribute("class", "done");
+        if let Some((window, started)) = page_function("solidcraftStarted") {
+            let _ = started.call0(&window);
+        }
         let gone = wasm_bindgen::closure::Closure::once_into_js(move || el.remove());
         if let Some(window) = web_sys::window() {
             let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(gone.unchecked_ref(), LOADING_FADE_MS);
@@ -1953,14 +1956,25 @@ mod web {
         log::info!("SolidCraft graphics: {backend:?}, MSAA {drawn}x (saved {}x)", app.preferences.msaa);
     }
 
+    /// A function index.html has for the service worker, where the page has one.
+    fn page_function(name: &str) -> Option<(web_sys::Window, js_sys::Function)> {
+        let window = web_sys::window()?;
+        let function = js_sys::Reflect::get(&window, &name.into()).ok()?.dyn_into().ok()?;
+        Some((window, function))
+    }
+
+    /// Have the service worker keep `file`, which this page has used, for offline visits. It keeps
+    /// only what isn't kept for everyone already (`cargo xtask web-offline` lists those files).
+    #[cfg(feature = "solidcat")]
+    pub(crate) fn keep_offline(file: &str) {
+        if let Some((window, keep)) = page_function("solidcraftKeep") {
+            let _ = keep.call1(&window, &file.into());
+        }
+    }
+
     /// Have the service worker keep the language in use for offline visits (index.html, sw.js).
     fn keep_language_offline(language: Option<&crate::language_files::InUse>) {
-        let Some(window) = web_sys::window() else { return };
-        // Only where the page has a service worker.
-        let Some(keep) = js_sys::Reflect::get(&window, &"solidcraftKeepLanguage".into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok())
-        else {
-            return;
-        };
+        let Some((window, keep)) = page_function("solidcraftKeepLanguage") else { return };
         let told: wasm_bindgen::JsValue = match language {
             Some(language) => {
                 let object = js_sys::Object::new();

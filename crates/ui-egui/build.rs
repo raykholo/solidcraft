@@ -35,6 +35,7 @@ fn main() {
 /// `$OUT_DIR/cat_pictures.rs`: `BESIDE` and `PICTURES` for src/cat_pictures.rs, from the list in
 /// `assets/cat/web-pictures.txt`. SolidCat's browser build gets each picture's name beside the page
 /// (scripts/solidcat-web-pictures.py writes the file) and its hash; every other build its bytes too.
+/// Where the list gives a WebP, that is the browser's picture.
 fn cat_pictures() -> Result<(), String> {
     use sha2::Digest;
     let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|v| v == value);
@@ -45,13 +46,27 @@ fn cat_pictures() -> Result<(), String> {
     let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
     let mut out = format!("const BESIDE: bool = {beside};\n/// The pictures.\npub static PICTURES: &[Picture] = &[\n");
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
-        let path = here.join("../..").join(line);
-        println!("cargo:rerun-if-changed={}", path.display());
-        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let sha256: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-        let name = path.file_name().and_then(|n| n.to_str()).ok_or("a picture's file name is not UTF-8")?;
+        let read = |file: &str| {
+            let path = here.join("../..").join(file);
+            println!("cargo:rerun-if-changed={}", path.display());
+            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let sha256: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+            Ok::<_, String>((path, bytes, sha256))
+        };
+        let mut fields = line.split_whitespace();
+        let png = fields.next().unwrap_or(line);
+        let (mut path, mut bytes, mut sha256) = read(png)?;
+        let name = png.rsplit('/').next().unwrap_or(png);
         let stem = name.strip_suffix(".png").ok_or_else(|| format!("{line}: not a PNG"))?;
-        let file = format!("cat/{stem}-{}.png", sha256.get(..16).unwrap_or(&sha256));
+        let mut extension = "png";
+        if let Some(webp) = fields.next().filter(|_| beside) {
+            if fields.next() != Some(sha256.as_str()) {
+                return Err(format!("{webp} was made from another {png}: make it again as {} says", list.display()));
+            }
+            (path, bytes, sha256) = read(webp)?;
+            extension = "webp";
+        }
+        let file = format!("cat/{stem}-{}.{extension}", sha256.get(..16).unwrap_or(&sha256));
         let inside = if beside { "None".to_owned() } else { format!("Some(include_bytes!({:?}))", path.display().to_string()) };
         out += &format!("    Picture {{ name: {name:?}, file: {file:?}, sha256: {sha256:?}, size: {}, inside: {inside} }},\n", bytes.len());
     }

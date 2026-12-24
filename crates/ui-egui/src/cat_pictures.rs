@@ -166,6 +166,25 @@ pub(crate) fn beside_the_page() {
     stages(Stages::clear);
 }
 
+/// Unpacks a picture of the cat's overlay: its size and straight RGBA, at most `side` pixels on a side.
+/// The browser's are WebP, which is smaller and has every pixel the PNG has, those under full
+/// transparency too. A plugin's own pictures stay PNG only, so this is for the cat's alone.
+pub(crate) fn decode(bytes: &[u8], side: u32) -> Result<([u32; 2], Vec<u8>), String> {
+    use image::ImageDecoder as _;
+    use solidcraft_engine::plugin::shader::{MAX_TEXTURE_SIDE, decode_atlas_within};
+    if !image::guess_format(bytes).is_ok_and(|format| format == image::ImageFormat::WebP) {
+        return decode_atlas_within(bytes, side);
+    }
+    let side = side.clamp(1, MAX_TEXTURE_SIDE);
+    let decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not a valid WebP: {e}"))?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 || width > side || height > side {
+        return Err(format!("must be at most {side} × {side} pixels"));
+    }
+    let rgba = image::DynamicImage::from_decoder(decoder).map_err(|e| format!("WebP: {e}"))?.into_rgba8();
+    Ok(([width, height], rgba.into_raw()))
+}
+
 /// Fetches what was asked for, as the page does; gives how many files that was.
 #[cfg(test)]
 pub(crate) fn fetch_for_test() -> usize {
@@ -191,6 +210,23 @@ mod tests {
         }
         ask(ATLAS);
         assert!(take_wanted().is_empty(), "nothing to fetch");
+    }
+
+    /// The browser's WebP pictures are the PNGs of every other build, to the last hidden pixel, and what
+    /// unpacks a plugin's pictures still takes PNG only.
+    #[test]
+    fn the_browsers_pictures_have_the_same_pixels() {
+        let pairs: [(&str, &[u8]); 2] =
+            [(ATLAS, include_bytes!("../assets/cat/cat-atlas.webp")), (MASK, include_bytes!("../assets/cat/cat-mask.webp"))];
+        for (name, webp) in pairs {
+            let png = bytes(name).unwrap();
+            assert!(webp.len() < png.len(), "{name}");
+            // Not assert_eq: a difference would print 36 MB.
+            assert!(decode(webp, 8192).unwrap() == decode(png, 8192).unwrap(), "{name}: make its WebP again, see assets/cat/web-pictures.txt");
+            assert!(decode(webp, 1024).unwrap_err().contains("1024"), "{name}");
+            assert!(decode(&webp[..webp.len() / 2], 8192).is_err(), "{name}, cut short");
+            assert!(solidcraft_engine::plugin::shader::decode_atlas(webp).is_err(), "{name}");
+        }
     }
 
     #[test]

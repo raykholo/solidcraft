@@ -63,6 +63,9 @@ fn browser_error(error: JsValue) -> HostError {
         .unwrap_or_else(|| format!("{error:?}"));
     if let Some(capability) = message.strip_prefix("unsupported component import: ") {
         HostError::UnsupportedCapability { capability: capability.into(), reason: message }
+    } else if let Some(reason) = message.strip_prefix("plugin runtime unreachable: ") {
+        // Shown as it is: nothing is wrong with the plugin.
+        HostError::UnsupportedCapability { capability: "plugin-runtime".into(), reason: reason.into() }
     } else {
         HostError::Trap { reason: message }
     }

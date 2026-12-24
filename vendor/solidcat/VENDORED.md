@@ -5,7 +5,8 @@ Source: the cat plugin raykholo/sc-cat, c318504 (the cat walks everywhere again;
 The app compiles the package in `dist/pkg/` into every `cat` build (see
 `crates/ui-egui/src/cat_overlay.rs`). SolidCat's browser build is the exception for the two large
 pictures, `cat-atlas.png` and `cat-mask.png`: they are files beside the page, and the program holds
-their SHA-256 (`crates/ui-egui/src/cat_pictures.rs`). `dist/pkg/` is generated and committed.
+their SHA-256 (`crates/ui-egui/src/cat_pictures.rs`), as lossless WebP made from these two. After a
+change to either, make its WebP again as `crates/ui-egui/assets/cat/web-pictures.txt` says. `dist/pkg/` is generated and committed.
 
 Regenerate from an sc-cat checkout at that commit (needs python3, zip, and ImageMagick), not here:
 

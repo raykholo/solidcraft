@@ -1,8 +1,13 @@
-# The cat's pictures that SolidCat's browser build keeps beside the page and fetches after the first
-# frame; every other build has them inside the program. One path from the repository's root a line.
+# The cat's pictures that SolidCat's browser build keeps beside the page and fetches when they are first
+# needed; every other build has them inside the program. One path from the repository's root a line.
 # Read by crates/ui-egui/build.rs (the program's list, with each picture's SHA-256) and by
 # scripts/solidcat-web-pictures.py (the files beside the page).
-vendor/solidcat/dist/pkg/cat-atlas.png
-vendor/solidcat/dist/pkg/cat-mask.png
+#
+# A large picture also has a WebP, which the browser gets instead: smaller, and the same in every
+# pixel, those under full transparency too. After it comes the SHA-256 of the PNG it was made from:
+# where that is no longer the PNG's, the browser build stops. To make it again, and then update the hash:
+#   cwebp -lossless -exact -z 9 cat-atlas.png -o cat-atlas.webp
+vendor/solidcat/dist/pkg/cat-atlas.png crates/ui-egui/assets/cat/cat-atlas.webp 71c0ad434c3b0bbcb8c433202a2e362e6b2bd4ec0158ba91e7f5e3535f6ae4a9
+vendor/solidcat/dist/pkg/cat-mask.png crates/ui-egui/assets/cat/cat-mask.webp efc19b2bf2b357e741d935034046367a1e5c20d0e2382955ced9f09494821348
 crates/ui-egui/assets/cat/catbowl.png
 crates/ui-egui/assets/cat/pet-me-frames.png

@@ -4,10 +4,10 @@
     python3 scripts/solidcat-web-pictures.py <the built site's folder>
 
 The pictures are those of crates/ui-egui/assets/cat/web-pictures.txt. Each goes to
-cat/<name>-<the first 16 digits of its SHA-256>.png, the name crates/ui-egui/build.rs gives the
+cat/<name>-<the first 16 digits of its SHA-256>.png (.webp where the list has one), the name crates/ui-egui/build.rs gives the
 program. Trunk.solidcat.toml's hook runs this before `cargo xtask web-offline` lists the site's
-files, so the pictures are kept for offline use as the others are. A program that doesn't name every
-picture is another build's, and would show no cat: that fails the build. Python's standard library only.
+files, so the service worker knows them. A program that doesn't name every picture is another build's,
+and would show no cat: that fails the build, and so does a missing picture, or a WebP made from another PNG. Python's standard library only.
 """
 import hashlib
 from pathlib import Path
@@ -17,12 +17,26 @@ ROOT = Path(__file__).resolve().parents[1]
 LIST = ROOT / "crates/ui-egui/assets/cat/web-pictures.txt"
 
 
+def read(file):
+    try:
+        return (ROOT / file).read_bytes()
+    except OSError as error:
+        raise SystemExit(f"cat pictures: {file}: {error.strerror}") from error
+
+
 def pictures():
     """(name beside the page, bytes) of each picture in the list."""
     lines = (line.strip() for line in LIST.read_text(encoding="utf-8").splitlines())
-    for path in (ROOT / line for line in lines if line and not line.startswith("#")):
-        data = path.read_bytes()
-        yield f"cat/{path.stem}-{hashlib.sha256(data).hexdigest()[:16]}.png", data
+    for line in lines:
+        if not line or line.startswith("#"):
+            continue
+        png, *webp = line.split()
+        data, path = read(png), Path(png)
+        if webp:
+            if webp[1:] != [hashlib.sha256(data).hexdigest()]:
+                raise SystemExit(f"cat pictures: {webp[0]} was made from another {png}: make it again as {LIST.name} says")
+            data, path = read(webp[0]), Path(webp[0])
+        yield f"cat/{Path(png).stem}-{hashlib.sha256(data).hexdigest()[:16]}{path.suffix}", data
 
 
 def write(site):

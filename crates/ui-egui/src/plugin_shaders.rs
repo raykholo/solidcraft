@@ -551,6 +551,16 @@ pub(crate) fn load_without_atlas(
     })
 }
 
+/// Unpack a PNG of the package in `dir`; the cat's own pictures are WebP in SolidCat's browser build.
+fn decode_picture(dir: &std::path::Path, bytes: &[u8], limit: u32) -> Result<Pixels, String> {
+    #[cfg(feature = "cat")]
+    if crate::builtin_plugins::owns(dir) {
+        return crate::cat_pictures::decode(bytes, limit);
+    }
+    let _ = dir;
+    solidcraft_engine::plugin::shader::decode_atlas_within(bytes, limit)
+}
+
 /// An overlay's atlas (or the transparent pixel an overlay without one gets): its size and straight RGBA.
 pub(crate) fn overlay_atlas(folder: &str, shader: &solidcraft_engine::plugin::shader::Shader, limit: u32) -> Result<Pixels, String> {
     let dir = std::path::Path::new(folder);
@@ -568,7 +578,7 @@ pub(crate) fn overlay_atlas(folder: &str, shader: &solidcraft_engine::plugin::sh
     };
     let bytes = read_file(&path, 4 * 1024 * 1024)?;
     // Up to the documented ceiling or this device's texture limit, whichever is smaller.
-    solidcraft_engine::plugin::shader::decode_atlas_within(&bytes, limit).map_err(|e| format!("{name}: {e} on this graphics card"))
+    decode_picture(dir, &bytes, limit).map_err(|e| format!("{name}: {e} on this graphics card"))
 }
 
 /// An overlay's mask, when it has one; it must be the size of its atlas.
@@ -588,7 +598,11 @@ pub(crate) fn overlay_mask(
         }
     }
     let bytes = read_file(&path, 4 * 1024 * 1024)?;
-    solidcraft_engine::plugin::shader::decode_mask(&bytes, atlas, limit).map(Some)
+    let mask = decode_picture(dir, &bytes, limit).map_err(|e| format!("mask: {e}"))?;
+    if mask.0 != atlas {
+        return Err("mask: dimensions must match atlas".into());
+    }
+    Ok(Some(mask))
 }
 
 /// What an error scope reports, once it can: the app waits for it on the desktop, and in the
