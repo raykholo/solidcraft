@@ -129,6 +129,11 @@ struct Write {
 }
 
 impl Files {
+    /// Whether a file is still being written, or a copy of unsaved work written or removed.
+    pub fn saving(&self) -> bool {
+        self.writing.get() || !self.keeping.borrow().is_empty()
+    }
+
     pub fn say(&self, text: impl Into<String>, error: bool) {
         self.messages.borrow_mut().push((text.into(), error));
         self.wake();

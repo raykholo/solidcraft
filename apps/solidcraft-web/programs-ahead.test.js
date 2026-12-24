@@ -121,16 +121,17 @@ test('a lost context and a program that never ends stop the work', async () => {
 });
 
 /** Runs the page's part; `adapter`: what WebGPU offers, undefined for a browser without WebGPU. */
-async function open(url, { adapter, stored = {}, Worker, localStorage, page = PAGE } = {}) {
-  const started = [], window = {};
+async function open(url, { adapter, stored = {}, tab = {}, Worker, localStorage, page = PAGE } = {}) {
+  const started = [], window = {}, asks = [];
   class Counted { constructor(file) { this.file = file; started.push(this); } postMessage(data) { this.sent = data; } }
   vm.runInNewContext(page, {
     window, URLSearchParams, location: new URL(url), performance: { timeOrigin: 400 },
-    navigator: adapter === undefined ? {} : { gpu: { requestAdapter: async () => { if (adapter instanceof Error) throw adapter; return adapter; } } },
+    navigator: adapter === undefined ? {} : { gpu: { requestAdapter: async () => { asks.push(url); if (adapter instanceof Error) throw adapter; return adapter; } } },
     localStorage: localStorage ?? { getItem: (key) => stored[key] ?? null }, Worker: Worker ?? Counted,
+    sessionStorage: { getItem: (key) => tab[key] ?? null },
   });
   await new Promise(setImmediate);
-  return { started, ahead: window.solidcraftProgramsAhead };
+  return { started, ahead: window.solidcraftProgramsAhead, webgpu: window.solidcraftWebgpu, asks };
 }
 
 test('the worker starts only where the app will draw with WebGL', async () => {
@@ -168,6 +169,24 @@ test('the page shows the counts, and no failure reaches it', async () => {
   }
 });
 
+test('the app reads what the page found, and the browser is asked once', async () => {
+  for (const [adapter, kind] of [
+    [undefined, 'none'], [null, 'none'], [{}, 'card'], [{ info: { vendor: 'nvidia', architecture: 'lovelace' } }, 'card'],
+    [{ info: { vendor: 'google', architecture: 'swiftshader' } }, 'software'], [{ info: { description: 'llvmpipe (LLVM 19)' } }, 'software'],
+    [{ info: { vendor: 'microsoft', architecture: 'warp' } }, 'software'],
+    [{ info: { isFallbackAdapter: true } }, 'software'], [{ isFallbackAdapter: true }, 'software'],
+  ]) {
+    const { webgpu, asks } = await open('https://example.org/', { adapter });
+    assert.equal(await webgpu(), kind, JSON.stringify(adapter));
+    assert.equal(asks.length, adapter === undefined ? 0 : 1);
+  }
+  // With WebGL chosen the page doesn't ask, and the app doesn't either.
+  assert.equal((await open('https://example.org/?webgl', { adapter: {} })).asks.length, 0);
+  // Stock draws with WebGPU in software, as it always has, and remembers no failed start.
+  const software = { adapter: { info: { isFallbackAdapter: true } }, tab: { 'solidcraft.webgpu-failed': '1' } };
+  assert.equal((await open('https://example.org/', software)).started.length, 0);
+});
+
 test("SolidCat's page looks for the choice of WebGL under SolidCat's name", async (t) => {
   const site = fs.mkdtempSync(path.join(os.tmpdir(), 'solidcat-skin-'));
   t.after(() => fs.rmSync(site, { recursive: true, force: true }));
@@ -190,5 +209,14 @@ test("SolidCat's page looks for the choice of WebGL under SolidCat's name", asyn
     ['https://example.org/app/', 'solidcraft.webgl', 0],
   ]) {
     assert.equal((await open(url, { page, adapter: {}, stored: { [key]: '1' } })).started.length, starts, `${url} ${key}`);
+  }
+  // src/graphics.rs `choose`: WebGL where WebGPU has no graphics card or failed in this tab, unless WebGPU was chosen.
+  const software = { info: { isFallbackAdapter: true } }, failed = { 'solidcat:solidcraft.webgpu-failed': '1' };
+  const webgpu = { 'solidcat:solidcraft.webgpu': '1' };
+  for (const [query, browser, starts] of [
+    ['', { adapter: software }, 1], ['?webgpu', { adapter: software }, 0], ['', { adapter: software, stored: webgpu }, 0],
+    ['', { adapter: {}, tab: failed }, 1], ['?webgpu', { adapter: {}, tab: failed }, 0], ['', { adapter: {}, stored: webgpu, tab: failed }, 1],
+  ]) {
+    assert.equal((await open(`https://example.org/app/${query}`, { page, ...browser })).started.length, starts, `${query} ${JSON.stringify(browser)}`);
   }
 });

@@ -31,6 +31,12 @@ Windows builds: `cargo xwin build --release --target x86_64-pc-windows-msvc -p s
 In the browser: `cd apps/solidcraft-web && trunk build --release --public-url ./` (WebGPU, or
 WebGL2 with `?webgl`; `?sample` opens the sample part).
 
+SolidCat's page (`--config Trunk.solidcat.toml`) picks by itself: WebGL2 where the browser's WebGPU
+draws in software, or stopped while the page was starting earlier in the same tab
+(`apps/solidcraft-web/src/graphics.rs`). `?webgl`, `?webgpu`, and the Graphics API choice in
+Preferences, Graphics decide instead. To see the software case, start Chrome with
+`--use-webgpu-adapter=swiftshader --enable-unsafe-webgpu`.
+
 The release web build uses Cargo's `web-release` profile (root `Cargo.toml`), which builds most
 crates for size so that the WebAssembly file is smaller to download. The geometry, sketch solver
 and drawing crates stay built for speed.
