@@ -482,8 +482,8 @@ impl Strip<'_, '_> {
         self.quiet = None;
         let ui = &mut *self.ui;
         let chip_id = ui.scope_id().with(("feat", step.id));
-        let sense = if self.bar.reorder { Sense::click_and_drag() } else { Sense::click() };
-        let resp = ui.interact(br, chip_id, sense);
+        let sense = if self.bar.reorder { crate::row_sense() } else { Sense::click() };
+        let resp = ui.interact(crate::touch_reach(br), chip_id, sense);
         if resp.hovered() {
             self.hovered = Some(step.id);
         }
