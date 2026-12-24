@@ -26,8 +26,9 @@ use cad_geom::det::DetMath;
 use egui::{Color32, Pos2, Stroke, vec2};
 use serde_json::{Map, Value, json};
 use solidcraft_engine::doc::expr::Kind as ValueKind;
-use solidcraft_engine::doc::{LoftConnector, LoftConnectorPoint, LoftEndLeave, LoftHandleAt, LoftHandleSection, LoftHandles};
+use solidcraft_engine::doc::{LoftConnector, LoftConnectorPoint, LoftEndLeave, LoftEndTangency, LoftHandleAt, LoftHandleSection, LoftHandles};
 use solidcraft_engine::geom::prelude::*;
+use solidcraft_kernel::Continuity;
 use solidcraft_kernel::api::Vec3;
 use solidcraft_theme::Tokens;
 use std::sync::Arc;
@@ -37,6 +38,9 @@ use std::sync::Arc;
 const CONNECTORS: &str = "connectors";
 /// The dialog parameter that holds the first and the last section's `{angle, strength}` (or null).
 const LEAVE: &str = "leave";
+/// The dialog parameter that holds the first and the last section's `{weight, angle, length}` (or
+/// null), kept while an end is at g0 and sent only for one above it.
+const TANGENCY: &str = "tangency";
 /// Each end's crown, which an edited Surface Loft keeps and its dialog does not show.
 const CROWN: &str = "crown";
 /// The most connectors a loft takes (the engine's `MAX_LOFT_CONNECTORS`).
@@ -87,6 +91,8 @@ pub(crate) struct LoftShape {
     /// Each end's typed angle and strength (`[end][0 angle, 1 strength]`), with the value each
     /// text was last written for: the text follows the value while it is not what was typed.
     typed: [[(String, Option<f64>); 2]; 2],
+    /// Each tangent end's typed weight and angle (`[end][0 weight, 1 angle]`), as `typed`.
+    tangent_typed: TangentTyped,
     /// What the drag in progress goes back to where the loft is refused at its drop: the
     /// connectors and end leaves when it began (or when the drop before it began, while that
     /// one was not answered), and how many drags that takes back.
@@ -95,8 +101,18 @@ pub(crate) struct LoftShape {
     dropped: Option<Dropped>,
 }
 
+/// The texts of the tangent ends' weights and angles, each with the value it was last written for.
+pub(crate) type TangentTyped = [[(String, Option<f64>); 2]; 2];
+
 /// The dialog's stored connectors and end leaves, each `None` when it has none.
 type Kept = [Option<Value>; 2];
+
+impl LoftShape {
+    /// The texts of the tangent ends' rows, for [`tangency_rows`].
+    pub(crate) fn tangent_typed_mut(&mut self) -> &mut TangentTyped {
+        &mut self.tangent_typed
+    }
+}
 
 /// A drop the preview has not answered for yet: what goes back where the loft is refused, the
 /// loft parameters it was dropped at, and how many drags led there (each an Undo step).
@@ -329,6 +345,114 @@ pub(crate) fn restore(extra: &mut Map<String, Value>, connectors: &[LoftConnecto
     }
 }
 
+/// Keep an edited loft's stored tangency in its dialog's `extra`.
+pub(crate) fn restore_tangency(extra: &mut Map<String, Value>, tangency: &[Option<LoftEndTangency>; 2]) {
+    if LoftEndTangency::any_set(tangency)
+        && let Ok(v) = serde_json::to_value(tangency)
+    {
+        extra.insert(TANGENCY.into(), v);
+    }
+}
+
+/// Put the dialog's tangency into the command's parameters `p`: each end's where its `continuity`
+/// is above g0, none at the other. Nothing is put in when the dialog has none.
+pub(crate) fn tangency_params(extra: &Map<String, Value>, continuity: [Continuity; 2], p: &mut Value) {
+    let (Value::Object(m), Some(Value::Array(list))) = (p, extra.get(TANGENCY)) else { return };
+    let end = |k: usize, g: Continuity| if g == Continuity::G0 { Value::Null } else { list.get(k).cloned().unwrap_or(Value::Null) };
+    let [first, last] = continuity;
+    m.insert(TANGENCY.into(), json!([end(0, first), end(1, last)]));
+}
+
+/// A tangent end's weight, angle (degrees) and whether it leaves with one common length, in the
+/// dialog: 1, 0 and not when it has none.
+fn tangency_of(extra: &Map<String, Value>, end: usize) -> (f64, f64, bool) {
+    let entry = extra.get(TANGENCY).and_then(Value::as_array).and_then(|l| l.get(end));
+    let number = |key: &str, default: f64| entry.and_then(|e| e.get(key)).and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(default);
+    let common = entry.and_then(|e| e.get("length")).and_then(Value::as_str) == Some("common");
+    (number("weight", 1.0), number("angle", 0.0), common)
+}
+
+/// Set a tangent end's weight, angle and length in the dialog; the defaults are none.
+fn set_tangency(extra: &mut Map<String, Value>, end: usize, (weight, angle, common): (f64, f64, bool)) {
+    let mut list = match extra.get(TANGENCY) {
+        Some(Value::Array(l)) if l.len() == 2 => l.clone(),
+        _ => vec![Value::Null, Value::Null],
+    };
+    let entry = if weight == 1.0 && angle == 0.0 && !common {
+        Value::Null
+    } else {
+        json!({"weight": weight, "angle": angle, "length": if common { "common" } else { "each" }})
+    };
+    if let Some(slot) = list.get_mut(end) {
+        *slot = entry;
+    }
+    extra.insert(TANGENCY.into(), Value::Array(list));
+}
+
+/// The weight, angle and length rows of end `end` (0 the first section, 1 the last) of a solid
+/// loft, under its continuity where that is above g0. True when Enter was pressed in one.
+pub(crate) fn tangency_rows(
+    doc: &solidcraft_engine::doc::Document,
+    host: &mut impl ToolBody,
+    extra: &mut Map<String, Value>,
+    typed: &mut TangentTyped,
+    end: usize,
+) -> bool {
+    let mut enter = false;
+    let labels = if end == 0 { ["ui.loft_start_weight", "ui.loft_start_lean"] } else { ["ui.loft_end_weight", "ui.loft_end_lean"] };
+    for (field, label) in labels.into_iter().enumerate() {
+        let (weight, angle, common) = tangency_of(extra, end);
+        let (current, default) = if field == 0 { (weight, 1.0) } else { (angle, 0.0) };
+        // A text that is empty is the default; anything else must be a value in range.
+        let read = |text: &str| -> Option<f64> {
+            if text.trim().is_empty() {
+                return Some(default);
+            }
+            if field == 0 {
+                crate::length_input::eval(doc, text, ValueKind::Unitless).ok().filter(|w| w.is_finite() && *w > 0.0)
+            } else {
+                let a = crate::length_input::eval(doc, text, ValueKind::Angle).ok()?.to_degrees();
+                (a.is_finite() && a.abs() <= ANGLE).then_some(a)
+            }
+        };
+        let Some(slot) = typed.get_mut(end).and_then(|f| f.get_mut(field)) else { continue };
+        // The value changed elsewhere (another section order, Undo): the text shows it.
+        if slot.1 != Some(current) && read(&slot.0) != Some(current) {
+            slot.0 = if field == 0 { format!("{current}") } else { format!("{current} deg") };
+            slot.1 = Some(current);
+        }
+        let mut text = slot.0.clone();
+        let warning = read(&text).is_none().then(|| {
+            if field == 0 {
+                tr!("ui.loft_weight_out_of_range").to_string()
+            } else {
+                tr!("ui.loft_angle_out_of_range", min = &format!("{}", -ANGLE), max = &format!("{ANGLE}")).to_string()
+            }
+        });
+        let hint = if field == 0 { "1" } else { "0 deg" };
+        let mut focused = false;
+        enter |= host.show([Field::accessory(
+            label,
+            Accessory::ValidatedExpression { label, value: &mut text, placeholder: hint, warning: warning.as_deref(), focused: &mut focused },
+        )]);
+        if text != slot.0 {
+            if let Some(v) = read(&text).filter(|v| *v != current) {
+                set_tangency(extra, end, if field == 0 { (v, angle, common) } else { (weight, v, common) });
+                slot.1 = Some(v);
+            }
+            slot.0 = text;
+        }
+    }
+    let (weight, angle, common) = tangency_of(extra, end);
+    let mut length = usize::from(common);
+    let label = if end == 0 { "ui.loft_start_length" } else { "ui.loft_end_length" };
+    enter |= host.show([Field::choice(label, label, &mut length, &["ui.loft_length_each", "ui.loft_length_common"]).with_help(tr!("ui.loft_length_help"))]);
+    if (length == 1) != common {
+        set_tangency(extra, end, (weight, angle, length == 1));
+    }
+    enter
+}
+
 /// What is set for each end of a loft, `[first, last]`, after its sections are put in the order `order` names: it
 /// stays with its section while that is still an end, and an end whose section wasn't one before has `none`.
 pub(crate) fn ends_reordered<T: Clone>(ends: [T; 2], order: &[usize], none: &T) -> [T; 2] {
@@ -343,7 +467,7 @@ pub(crate) fn ends_reordered<T: Clone>(ends: [T; 2], order: &[usize], none: &T) 
 
 /// The dialog's sections put in the order `order` names (new section k is old section
 /// `order[k]`, #34781): each stored connector's points go with their sections, and an end's
-/// leave and crown as [`ends_reordered`] says.
+/// leave, tangency and crown as [`ends_reordered`] says.
 pub(crate) fn reordered(extra: &mut Map<String, Value>, order: &[usize]) {
     let n = order.len();
     if let Some(Value::Array(list)) = extra.get_mut(CONNECTORS) {
@@ -358,7 +482,7 @@ pub(crate) fn reordered(extra: &mut Map<String, Value>, order: &[usize]) {
             }
         }
     }
-    for (key, none) in [(LEAVE, Value::Null), (CROWN, json!(0.0))] {
+    for (key, none) in [(LEAVE, Value::Null), (TANGENCY, Value::Null), (CROWN, json!(0.0))] {
         if let Some(Value::Array(list)) = extra.get(key) {
             let end = |k: usize| list.get(k).cloned().unwrap_or_else(|| none.clone());
             let ends = ends_reordered([end(0), end(1)], order, &none);
@@ -367,11 +491,11 @@ pub(crate) fn reordered(extra: &mut Map<String, Value>, order: &[usize]) {
     }
 }
 
-/// Drop the dialog's stored connectors, end leaves and crowns: its sections changed so that they no
-/// longer have a section each. They stay as none, not left out: an edit that names none keeps the
+/// Drop the dialog's stored connectors, end leaves, tangency and crowns: its sections changed so
+/// that they no longer have a section each. They stay as none, not left out: an edit that names none keeps the
 /// feature's own, which the changed sections are then refused for.
 pub(crate) fn forget(extra: &mut Map<String, Value>) {
-    for (key, none) in [(CONNECTORS, json!([])), (LEAVE, json!([null, null])), (CROWN, json!([0.0, 0.0]))] {
+    for (key, none) in [(CONNECTORS, json!([])), (LEAVE, json!([null, null])), (TANGENCY, json!([null, null])), (CROWN, json!([0.0, 0.0]))] {
         if let Some(held) = extra.get_mut(key) {
             *held = none;
         }

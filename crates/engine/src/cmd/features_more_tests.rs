@@ -10613,7 +10613,7 @@ fn a_loft_s_tangent_end_leaves_with_its_weight() {
 /// 20, so the walls are quadratic across the loft. Each side leaves along the plane leaning so
 /// and each corner along the line two of them share, so the half side starts with ±20·0.28 = ±5.6
 /// and the height with 20·0.96 = 19.2: half side 10 ± 5.6u + (-5 ∓ 5.6)u², height 19.2u + 0.8u².
-/// ∫ 4 (half side)² dz is 7040.64 leaning out and 4507.9466… 
+/// ∫ 4 (half side)² dz is 7040.64 leaning out and 4507.9466…
 /// leaning in.
 #[test]
 fn a_loft_s_tangent_end_leans_by_its_angle() {

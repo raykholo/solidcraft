@@ -1,0 +1,101 @@
+{
+  "en": {
+    "ui.loft_start_weight": "Start weight",
+    "ui.loft_end_weight": "End weight",
+    "ui.loft_start_lean": "Start lean",
+    "ui.loft_end_lean": "End lean",
+    "ui.loft_start_length": "Start length",
+    "ui.loft_end_length": "End length",
+    "ui.loft_length_each": "Each point its own",
+    "ui.loft_length_common": "One for the section",
+    "ui.loft_length_help": "What the weight scales. Each point its own: the way from that point to the one it is joined to in the next section. One for the section: the distance between the two sections' centers, so a loft between two circles about one axis is round all along.",
+    "ui.loft_weight_out_of_range": "The weight must be a number above 0."
+  },
+  "en-GB": {
+    "ui.loft_length_help": "What the weight scales. Each point its own: the way from that point to the one it is joined to in the next section. One for the section: the distance between the two sections' centres, so a loft between two circles about one axis is round all along."
+  },
+  "de": {
+    "ui.loft_start_weight": "Startgewichtung",
+    "ui.loft_end_weight": "Endgewichtung",
+    "ui.loft_start_lean": "Startneigung",
+    "ui.loft_end_lean": "Endneigung",
+    "ui.loft_start_length": "Startlänge",
+    "ui.loft_end_length": "Endlänge",
+    "ui.loft_length_each": "Je Punkt eine eigene",
+    "ui.loft_length_common": "Eine für den Querschnitt",
+    "ui.loft_length_help": "Was die Gewichtung skaliert. Je Punkt eine eigene: der Weg von diesem Punkt zu dem Punkt, mit dem er im nächsten Querschnitt verbunden ist. Eine für den Querschnitt: der Abstand zwischen den Mittelpunkten der beiden Querschnitte, sodass eine Erhebung zwischen zwei Kreisen um eine Achse überall rund ist.",
+    "ui.loft_weight_out_of_range": "Die Gewichtung muss eine Zahl über 0 sein."
+  },
+  "ja": {
+    "ui.loft_start_weight": "開始の重み",
+    "ui.loft_end_weight": "終了の重み",
+    "ui.loft_start_lean": "開始の傾き",
+    "ui.loft_end_lean": "終了の傾き",
+    "ui.loft_start_length": "開始の長さ",
+    "ui.loft_end_length": "終了の長さ",
+    "ui.loft_length_each": "点ごとの長さ",
+    "ui.loft_length_common": "断面全体で 1 つ",
+    "ui.loft_length_help": "重みを掛ける長さです。点ごとの長さ: その点から次の断面で結ばれる点までの距離。断面全体で 1 つ: 2 つの断面の中心間の距離。同じ軸の 2 つの円を結ぶロフトは全長にわたって円形になります。",
+    "ui.loft_weight_out_of_range": "重みは 0 より大きい数値にしてください。"
+  },
+  "ko": {
+    "ui.loft_start_weight": "시작 가중치",
+    "ui.loft_end_weight": "끝 가중치",
+    "ui.loft_start_lean": "시작 기울기",
+    "ui.loft_end_lean": "끝 기울기",
+    "ui.loft_start_length": "시작 길이",
+    "ui.loft_end_length": "끝 길이",
+    "ui.loft_length_each": "점마다 따로",
+    "ui.loft_length_common": "단면 전체에 하나",
+    "ui.loft_length_help": "가중치가 곱해지는 길이입니다. 점마다 따로: 그 점에서 다음 단면의 이어진 점까지의 거리입니다. 단면 전체에 하나: 두 단면 중심 사이의 거리로, 한 축을 둔 두 원 사이의 로프트가 전체에서 둥글게 됩니다.",
+    "ui.loft_weight_out_of_range": "가중치는 0보다 큰 숫자여야 합니다."
+  },
+  "zh": {
+    "ui.loft_start_weight": "起始权重",
+    "ui.loft_end_weight": "结束权重",
+    "ui.loft_start_lean": "起始倾斜",
+    "ui.loft_end_lean": "结束倾斜",
+    "ui.loft_start_length": "起始长度",
+    "ui.loft_end_length": "结束长度",
+    "ui.loft_length_each": "每点各自的长度",
+    "ui.loft_length_common": "整个截面共用一个",
+    "ui.loft_length_help": "权重所乘的长度。每点各自的长度：该点到下一截面中与其相连的点的距离。整个截面共用一个：两个截面中心之间的距离，因此同轴两圆之间的放样处处为圆形。",
+    "ui.loft_weight_out_of_range": "权重必须是大于 0 的数。"
+  },
+  "vi": {
+    "ui.loft_start_weight": "Trọng số đầu",
+    "ui.loft_end_weight": "Trọng số cuối",
+    "ui.loft_start_lean": "Độ nghiêng đầu",
+    "ui.loft_end_lean": "Độ nghiêng cuối",
+    "ui.loft_start_length": "Độ dài đầu",
+    "ui.loft_end_length": "Độ dài cuối",
+    "ui.loft_length_each": "Riêng cho từng điểm",
+    "ui.loft_length_common": "Một cho cả mặt cắt",
+    "ui.loft_length_help": "Độ dài mà trọng số nhân vào. Riêng cho từng điểm: khoảng cách từ điểm đó đến điểm nối với nó ở mặt cắt kế tiếp. Một cho cả mặt cắt: khoảng cách giữa tâm hai mặt cắt, nhờ đó khối vuốt nối giữa hai đường tròn cùng trục luôn tròn.",
+    "ui.loft_weight_out_of_range": "Trọng số phải là một số lớn hơn 0."
+  },
+  "ar": {
+    "ui.loft_start_weight": "وزن البداية",
+    "ui.loft_end_weight": "وزن النهاية",
+    "ui.loft_start_lean": "ميل البداية",
+    "ui.loft_end_lean": "ميل النهاية",
+    "ui.loft_start_length": "طول البداية",
+    "ui.loft_end_length": "طول النهاية",
+    "ui.loft_length_each": "لكل نقطة طولها",
+    "ui.loft_length_common": "طول واحد للمقطع",
+    "ui.loft_length_help": "الطول الذي يُضرب فيه الوزن. لكل نقطة طولها: المسافة من تلك النقطة إلى النقطة المتصلة بها في المقطع التالي. طول واحد للمقطع: المسافة بين مركزي المقطعين، فيكون التشكيل الانتقالي بين دائرتين حول محور واحد دائريًا على امتداده.",
+    "ui.loft_weight_out_of_range": "يجب أن يكون الوزن رقمًا أكبر من 0."
+  },
+  "he": {
+    "ui.loft_start_weight": "משקל התחלה",
+    "ui.loft_end_weight": "משקל סיום",
+    "ui.loft_start_lean": "הטיית התחלה",
+    "ui.loft_end_lean": "הטיית סיום",
+    "ui.loft_start_length": "אורך התחלה",
+    "ui.loft_end_length": "אורך סיום",
+    "ui.loft_length_each": "לכל נקודה משלה",
+    "ui.loft_length_common": "אחד לכל החתך",
+    "ui.loft_length_help": "האורך שהמשקל מוכפל בו. לכל נקודה משלה: המרחק מהנקודה אל הנקודה המחוברת אליה בחתך הבא. אחד לכל החתך: המרחק בין מרכזי שני החתכים, כך שלופט בין שני מעגלים סביב ציר אחד עגול לכל אורכו.",
+    "ui.loft_weight_out_of_range": "המשקל חייב להיות מספר גדול מ-0."
+  }
+}

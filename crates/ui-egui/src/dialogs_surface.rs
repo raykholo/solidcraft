@@ -326,10 +326,15 @@ pub(crate) fn continuity_row(host: &mut impl ToolBody, label: &str, id: &str, va
 /// active kernel builds for a loft's ends (`Construction::LoftEnds`). A saved level outside them
 /// stays shown and kept ([`continuity_row`]). `id` prefixes the rows' ids.
 pub(crate) fn loft_continuity_rows(host: &mut impl ToolBody, id: &str, continuity: &mut [Continuity; 2]) {
-    let [first, last] = continuity;
-    let offered = Construction::LoftEnds.offered();
-    continuity_row(host, "Start continuity", &format!("{id}_cont0"), first, &offered);
-    continuity_row(host, "End continuity", &format!("{id}_cont1"), last, &offered);
+    for (end, g) in continuity.iter_mut().enumerate() {
+        loft_continuity_row(host, id, end, g);
+    }
+}
+
+/// The row of [`loft_continuity_rows`] for end `end`: 0 the first section, 1 the last.
+pub(crate) fn loft_continuity_row(host: &mut impl ToolBody, id: &str, end: usize, continuity: &mut Continuity) {
+    let label = if end == 0 { "Start continuity" } else { "End continuity" };
+    continuity_row(host, label, &format!("{id}_cont{end}"), continuity, &Construction::LoftEnds.offered());
 }
 
 /// [`continuity_row`] with a feature's own line under the orders' hover lines (what a patch does

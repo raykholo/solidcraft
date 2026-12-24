@@ -1417,6 +1417,21 @@ plate's end meets a slot plate's face, and one feature can make several.
 - **Elsewhere:** tab and slot, slot and tab joint, tab-and-slot construction.
 - **For translators:** a tab is a tongue of a plate, not a tab of the window or the ribbon; see
   *Words with more than one meaning*, "Tab" and "Clearance".
+### tangency (of a loft's end)
+
+How strongly, and at what lean, a loft leaves a section where it meets that section's extrusion
+smoothly (continuity above G0).
+
+- **In SolidCraft:** the `tangency` key of `solid.loft` and of the design file, one entry for the
+  first section and one for the last: `weight` (above 0, 1 when left out), `angle` (the lean, in
+  degrees from the section's normal, outward when positive), and `length` (what the weight scales:
+  `each` point's own way to the next section, the default, or one `common` length, the distance
+  between the two sections' centres). The Loft dialog shows them as Weight, Lean, and Length under
+  an end's continuity.
+- **Don't use:** leave, strength (those turn an end at G0), draft angle, tension.
+- **Elsewhere:** tangent weight, tangent magnitude, take-off.
+- **For translators:** "weight" is a factor, not a mass; "lean" is a tilt from the normal.
+
 ### thin-film interference
 
 Interference between coherent optical waves reflected at the interfaces of a thin layer.

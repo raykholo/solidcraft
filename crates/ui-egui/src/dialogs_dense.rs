@@ -2472,7 +2472,14 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                     crate::dialogs_sweep::rail_fit_row(host, "lf", rail_fit);
                 }
                 // How smoothly each end meets its section's extrusion (#20545).
-                crate::dialogs_surface::loft_continuity_rows(host, "lf", continuity);
+                // Under an end above g0, the weight, angle and length it leaves with.
+                for (end, g) in continuity.iter_mut().enumerate() {
+                    crate::dialogs_surface::loft_continuity_row(host, "lf", end, g);
+                    if *g != solidcraft_engine::kernel::Continuity::G0 {
+                        enter |=
+                            crate::loft_handles::tangency_rows(&app.session.doc, host, &mut d.extra, d.loft_shape.tangent_typed_mut(), end);
+                    }
+                }
             }
         }
         Kind::Sweep { operation, opts } => {

@@ -1162,6 +1162,11 @@ fn reversing_a_loft_with_two_different_ends_keeps_its_shape() {
         if let Some(crown) = crown {
             loft["crown"] = json!(crown);
         }
+        // What a solid loft's tangent end states goes with it too.
+        let end = json!({"weight": 1.5, "length": "common"});
+        if command == "solid.loft" {
+            loft["tangency"] = json!([end, null]);
+        }
         h.app.run(command, loft).unwrap();
         // The area, and the volume of a solid.
         let size = |h: &mut Harness| {
@@ -1174,6 +1179,10 @@ fn reversing_a_loft_with_two_different_ends_keeps_its_shape() {
             other => panic!("{other:?}"),
         };
         let kind = |h: &Harness| h.app.session.doc.find_feature("Loft").unwrap().kind.clone();
+        let tangency = |h: &Harness| match kind(h) {
+            FeatureKind::Loft { tangency, .. } => json!(tangency),
+            _ => json!(null),
+        };
         let (start, before) = (kind(&h), size(&mut h));
         let (continuity, crowns) = ends(&h);
         for turned in [true, false] {
@@ -1184,6 +1193,7 @@ fn reversing_a_loft_with_two_different_ends_keeps_its_shape() {
             assert!(before.iter().zip(&after).all(|(b, a)| (b - a).abs() <= 1e-6 * b.abs()), "{command} {crown:?}: {before:?} became {after:?}");
             if turned {
                 assert_eq!(ends(&h), ([continuity[1], continuity[0]], [crowns[1], crowns[0]]), "{command} {crown:?}");
+                assert_eq!(tangency(&h), if command == "solid.loft" { json!([null, end]) } else { json!(null) });
             } else {
                 assert_eq!(kind(&h), start, "{command} {crown:?}");
             }

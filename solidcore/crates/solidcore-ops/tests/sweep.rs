@@ -3632,6 +3632,33 @@ fn an_open_planar_loft_sheet_with_square_ends_leaves_square_to_its_planes() {
     );
 }
 
+/// One length for a whole end section ([`LoftEnd::Common`]): the weight times the distance
+/// between the sections' centres. Between circles of radius 20 and 30 about one axis, 40 apart,
+/// both ends leave with 40 along it, so the height is 40 u and the radius 20 + 10 S, S = 3 u^2 -
+/// 2 u^3: the volume is 40 pi (400 + 400 / 2 + 100 * 13 / 35) = 178400 pi / 7. A tube of radii 20
+/// and 30 outside, 5 and 10 inside, takes that one length on both loops: less 40 pi (25 + 50 / 2 +
+/// 25 * 13 / 35) = 16600 pi / 7. Each point by its own way, the walls are not round.
+#[test]
+fn a_loft_end_of_one_length_keeps_circles_round() {
+    let ring = |z: f64, r: f64| circle([0.0, 0.0, z], Z, [1.0, 0.0, 0.0], r);
+    let common = LoftEnd::Common {
+        angle: 0.0,
+        weight: 1.0,
+        order: 1,
+    };
+    let sections = [vec![ring(0.0, 20.0)], vec![ring(40.0, 30.0)]];
+    let volume = |sections: &[Vec<Curve>], ends| lofted(sections, ends).volume(1e-8).unwrap();
+    let outer = 178_400.0 * PI / 7.0;
+    assert!(rel(volume(&sections, [common; 2]), outer) < 1e-8);
+    assert!(rel(volume(&sections, [square_end(1.0); 2]), outer) > 1e-6);
+    let hole = |z: f64, r: f64| circle([0.0, 0.0, z], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], r);
+    let tube = [
+        vec![ring(0.0, 20.0), hole(0.0, 5.0)],
+        vec![ring(40.0, 30.0), hole(40.0, 10.0)],
+    ];
+    assert!(rel(volume(&tube, [common; 2]), outer - 16_600.0 * PI / 7.0) < 1e-8);
+}
+
 /// What `loft_with_ends` refuses: no square end, a weight that is not a number above 0, and an
 /// end with no side to leave to (the next section in the end section's own plane).
 #[test]
@@ -3650,6 +3677,15 @@ fn a_loft_s_hostile_ends_are_refused() {
             Err(Error::Argument)
         ));
         assert!(refused(&stacked, [LoftEnd::Free, square_end(weight)]));
+        let common = LoftEnd::Common {
+            angle: 0.0,
+            weight,
+            order: 1,
+        };
+        assert!(matches!(
+            loft_with_ends(&stacked, true, [common, LoftEnd::Free], false),
+            Err(Error::Argument)
+        ));
     }
     assert!(refused(&stacked[..1], [square_end(1.0); 2]));
     // An order outside 1 to 3.
