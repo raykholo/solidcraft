@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct DeviceLost {
     lost: Arc<AtomicBool>,
     reason: Arc<std::sync::Mutex<Option<String>>>,
+    /// What to call once, when the device is lost ([`DeviceLost::on_lost`]).
+    then: Arc<std::sync::Mutex<Option<fn()>>>,
 }
 
 impl DeviceLost {
@@ -32,6 +34,27 @@ impl DeviceLost {
             kept.get_or_insert_with(|| reason.to_owned());
         }
         self.lost.store(true, Ordering::Release);
+        self.tell();
+    }
+
+    /// Call `then` once, when the device is lost: at once if it already is. For a host that draws
+    /// only when something happens, and so may never look at [`DeviceLost::is_lost`] again (a
+    /// browser page). It replaces a call asked for before.
+    pub fn on_lost(&self, then: fn()) {
+        if let Ok(mut kept) = self.then.lock() {
+            *kept = Some(then);
+        }
+        if self.is_lost() {
+            self.tell();
+        }
+    }
+
+    fn tell(&self) {
+        // Taken first, so the call runs without the lock, and only once.
+        let then = self.then.lock().ok().and_then(|mut then| then.take());
+        if let Some(then) = then {
+            then();
+        }
     }
 
     /// The device was lost.
@@ -82,5 +105,25 @@ mod device_lost_tests {
         assert!(painter.is_lost());
         assert!(flag.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(painter.reason().as_deref(), Some("Unknown: Device lost"));
+    }
+
+    /// The host hears of a loss once, whether it comes after it asked or came before.
+    #[test]
+    fn a_loss_is_told_once() {
+        static TOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let told = || TOLD.load(std::sync::atomic::Ordering::Relaxed);
+        let count: fn() = || {
+            TOLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        };
+        let lost = super::DeviceLost::default();
+        lost.clone().on_lost(count);
+        assert_eq!(told(), 0, "nothing is lost yet");
+        lost.mark("Unknown: Device lost");
+        lost.mark("Unknown: again");
+        assert_eq!(told(), 1);
+        let already = super::DeviceLost::default();
+        already.mark("Unknown: Device lost");
+        already.on_lost(count);
+        assert_eq!(told(), 2, "a loss before the host asked");
     }
 }
