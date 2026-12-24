@@ -30,6 +30,8 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: Tests of what this build changes
+        env:
+          CARGO_BUILD_JOBS: "4"
         run: |
           cargo test -p solidcraft-ui-kit --lib plugin_ui
           cargo test -p solidcraft-ui-egui --lib plugin_events
