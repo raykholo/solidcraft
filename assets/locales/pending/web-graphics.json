@@ -1,0 +1,18 @@
+{
+  "de": {
+    "web.graphics.help": "WebGPU zeichnet mit der Grafikkarte, und die laufende Katze braucht es. WebGL2 geht auch auf Computern ohne Grafikkarte. Automatisch wählt für diesen Computer.",
+    "web.graphics.next": "Laden Sie die Seite neu, um {selected} zu verwenden.",
+    "web.graphics.running": "Aktuell: {current}.",
+    "web.graphics.why_failed": "WebGPU ist beim Start stehen geblieben. Dieser Tab verwendet daher WebGL2.",
+    "web.graphics.why_missing": "Dieser Browser bietet hier kein WebGPU an, daher wird WebGL2 verwendet.",
+    "web.graphics.why_software": "WebGPU hat hier keine Grafikkarte, daher wird WebGL2 verwendet."
+  },
+  "en": {
+    "web.graphics.help": "WebGPU draws with the graphics card, and the walking cat needs it. WebGL2 also works on computers without one. Automatic picks for this computer.",
+    "web.graphics.next": "Reload the page to use {selected}.",
+    "web.graphics.running": "In use: {current}.",
+    "web.graphics.why_failed": "WebGPU stopped while the page was starting, so this tab uses WebGL2.",
+    "web.graphics.why_missing": "This browser doesn't offer WebGPU here, so WebGL2 is used.",
+    "web.graphics.why_software": "WebGPU has no graphics card here, so WebGL2 is used."
+  }
+}

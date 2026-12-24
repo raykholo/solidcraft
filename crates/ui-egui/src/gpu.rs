@@ -99,6 +99,12 @@ pub(crate) fn tick_tessellation(app: &mut crate::SolveApp) {
 /// A GPU allocation failure disables optional overlays for the rest of this session.
 pub(crate) static OVERLAY_DEVICE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether the graphics device refused memory in this session. The web page of SolidCat asks while it
+/// starts: software WebGPU that can't make the first buffers may still draw with WebGL2.
+pub fn out_of_memory() -> bool {
+    OVERLAY_DEVICE_FAILED.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// SolidCraft's report of a GPU error no error scope caught
 /// ([`solidcraft_viewport_egui::log_uncaptured_errors`] logs it too): a line on stderr, which a
 /// terminal or crash report shows beside the app's own lines.

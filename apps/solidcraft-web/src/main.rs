@@ -1,9 +1,9 @@
 //! SolidCraft in the browser.
 //!
 //! Runs the same [`solidcraft_ui_egui::SolveApp`] as the desktop app through eframe's web runner
-//! (wgpu: WebGPU where available, WebGL2 otherwise). Build with `trunk build --release` from this
-//! directory (output in `dist/web`). URL flags: `?webgl` forces WebGL2 (remembered until
-//! `?webgpu`), `?sample` opens the sample part, `?embed=editor` runs it as an editing embed in a
+//! (wgpu: WebGPU where available, WebGL2 otherwise; SolidCat decides in src/graphics.rs). Build
+//! with `trunk build --release` from this directory (output in `dist/web`). URL flags: `?webgl`
+//! forces WebGL2 (remembered until `?webgpu`), `?sample` opens the sample part, `?embed=editor` runs it as an editing embed in a
 //! host page (no application bar or start page; nothing kept in the browser; #8517).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -25,6 +25,8 @@ mod easyprint;
 mod files;
 #[cfg(target_arch = "wasm32")]
 mod form_check_worker;
+#[cfg(any(target_arch = "wasm32", test))]
+mod graphics;
 #[cfg(target_arch = "wasm32")]
 mod install;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -77,35 +79,40 @@ fn install_panic_card() {
             .map(String::as_str)
             .or_else(|| info.payload().downcast_ref::<&str>().copied())
             .unwrap_or("Unknown panic");
-        let show = || -> Result<(), wasm_bindgen::JsValue> {
-            let Some(document) = web_sys::window().and_then(|w| w.document()) else { return Ok(()) };
-            if document.get_element_by_id("panic-card").is_some() {
-                return Ok(());
-            }
-            let card = document.create_element("div")?;
-            card.set_id("panic-card");
-            card.set_attribute("role", "alert")?;
-            card.set_attribute("style", "position:fixed;inset:24px auto auto 24px;z-index:2147483647;max-width:480px;padding:16px;background:#fff;color:#222;border:1px solid #888;border-radius:8px;font:16px sans-serif;white-space:pre-wrap")?;
-            card.set_text_content(Some(&format!("SolidCat stopped: {}. Reload the page. ", reason.lines().next().unwrap_or("Unknown panic"))));
-            let button = document.create_element("button")?;
-            button.set_text_content(Some("Reload"));
-            let reload = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(|_| {
-                if let Some(window) = web_sys::window() {
-                    let _ = window.location().reload();
-                }
-            });
-            use wasm_bindgen::JsCast as _;
-            button.add_event_listener_with_callback("click", reload.as_ref().unchecked_ref())?;
-            card.append_child(&button)?;
-            if let Some(body) = document.body() {
-                body.append_child(&card)?;
-            }
-            reload.forget();
-            Ok(())
-        };
-        let _ = show();
+        // WebGPU that fails at the start is no news to anybody: the page starts again with WebGL2.
+        if !graphics::panicked(info.location().map_or("", |at| at.file()), reason) {
+            show_stop_card(&format!("SolidCat stopped: {}. Reload the page. ", reason.lines().next().unwrap_or("Unknown panic")));
+        }
         previous(info);
     }));
+}
+
+/// Say over the page why it stopped, with a button that loads it again. The first such card stays.
+#[cfg(target_arch = "wasm32")]
+fn show_stop_card(text: &str) {
+    let show = || -> Result<(), wasm_bindgen::JsValue> {
+        let Some(document) = web_sys::window().and_then(|w| w.document()) else { return Ok(()) };
+        if document.get_element_by_id("panic-card").is_some() {
+            return Ok(());
+        }
+        let card = document.create_element("div")?;
+        card.set_id("panic-card");
+        card.set_attribute("role", "alert")?;
+        card.set_attribute("style", "position:fixed;inset:24px auto auto 24px;z-index:2147483647;max-width:480px;padding:16px;background:#fff;color:#222;border:1px solid #888;border-radius:8px;font:16px sans-serif;white-space:pre-wrap")?;
+        card.set_text_content(Some(text));
+        let button = document.create_element("button")?;
+        button.set_text_content(Some("Reload"));
+        let reload = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(|_| graphics::reload());
+        use wasm_bindgen::JsCast as _;
+        button.add_event_listener_with_callback("click", reload.as_ref().unchecked_ref())?;
+        card.append_child(&button)?;
+        if let Some(body) = document.body() {
+            body.append_child(&card)?;
+        }
+        reload.forget();
+        Ok(())
+    };
+    let _ = show();
 }
 
 /// The folder the page serves its fonts from: index.html copies each there, and a drawing's text
@@ -533,7 +540,8 @@ mod web {
     /// unsaved design's copy is current (`keep::asks_before_unload`, #10220).
     fn ask_before_unload(window: &web_sys::Window) {
         let on_unload = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::BeforeUnloadEvent)>::new(|e: web_sys::BeforeUnloadEvent| {
-            if UNSAVED.with(std::cell::Cell::get) {
+            // A page that restarts by itself does so only once every copy is written.
+            if UNSAVED.with(std::cell::Cell::get) && !crate::graphics::leaving() {
                 e.prevent_default();
                 e.set_return_value("unsaved");
             }
@@ -595,6 +603,39 @@ mod web {
         // The listeners live as long as the page.
         on_hide.forget();
         on_visibility.forget();
+    }
+
+    /// How long a lost device's page waits for the copies of unsaved designs to be written (ms), and
+    /// how often it looks.
+    const KEEP_WAIT_MS: f64 = 10_000.0;
+    const KEEP_POLL_MS: i32 = 100;
+
+    /// The graphics device was lost (SolidCat). While the page is starting it loads itself again with
+    /// WebGL2, once the browser holds every unsaved design; later, or where a design can't be kept,
+    /// it says so, over a page that can't draw any more. The app itself still runs: Ctrl+S saves.
+    async fn graphics_lost(runner: eframe::WebRunner) {
+        let again = crate::graphics::starting();
+        let webgl_next = crate::graphics::starting_as_asked() && crate::graphics::use_webgl_next();
+        let until = crate::graphics::clock() + KEEP_WAIT_MS;
+        loop {
+            // No app yet: nothing is open, and nothing is unsaved.
+            if let Some(mut shell) = runner.app_mut::<Shell>() {
+                shell.keep_tick(None, true);
+                crate::graphics::set_unkept(shell.has_unkept_work());
+            }
+            if !crate::graphics::unkept() || crate::graphics::clock() > until {
+                break;
+            }
+            crate::graphics::wait(KEEP_POLL_MS).await;
+        }
+        let unkept = crate::graphics::unkept();
+        if again && webgl_next && !unkept {
+            crate::graphics::restart();
+            return;
+        }
+        log::error!("graphics: the device was lost");
+        let work = if unkept { "A design has changes that this browser doesn't keep: save it first (Ctrl+S, or Cmd+S on a Mac). " } else { "" };
+        crate::show_stop_card(&format!("The browser stopped SolidCat's graphics. {work}Reload the page. "));
     }
 
     /// One open design followed for its kept copy: its revision, when that last changed, and since
@@ -748,6 +789,8 @@ mod web {
         form_restoring: Option<FormRestoring>,
         /// The tone last kept for the loading screen ([`Shell::store_loading_tone`]).
         loading_tone: Option<bool>,
+        /// The choice of graphics the browser keeps ([`Shell::store_graphics_choice`]).
+        graphics_choice: crate::graphics::Saved,
     }
 
     impl Shell {
@@ -830,6 +873,34 @@ mod web {
             if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
                 let _ = storage.set_item(LOADING_TONE_KEY, if dark { "dark" } else { "light" });
             }
+        }
+
+        /// The choice of graphics on the Graphics page of Preferences (SolidCat) goes where the next
+        /// start looks for it, before there is an app to read the settings.
+        fn store_graphics_choice(&mut self) {
+            if self.app.services.browser_graphics.is_none() || !self.launch.persists() {
+                return;
+            }
+            if let Some(choice) = crate::graphics::Saved::of(&self.app.preferences.graphics_backend)
+                && choice != self.graphics_choice
+            {
+                self.graphics_choice = choice;
+                crate::graphics::save(choice);
+            }
+        }
+
+        /// Whether loading the page again now would lose something: a design with changes that no
+        /// copy in the browser holds, or a file still being written.
+        fn has_unkept_work(&self) -> bool {
+            if self.files.saving() {
+                return true;
+            }
+            let keeps = self.launch.persists() && self.app.preferences.keep_unsaved_in_browser;
+            let (page, kept) = (self.files.keep_page.borrow(), self.files.kept.borrow());
+            solidcraft_ui_egui::documents::open_sessions(&self.app).into_iter().filter(|s| s.is_dirty()).any(|s| {
+                let revision = (s.revision, solidcraft_engine::recovery::form_revision(s));
+                !keeps || kept.get(&keep::entry_id(&page, s.uid)).copied().flatten() != Some(revision)
+            })
         }
 
         fn store_view_memory(&mut self) {
@@ -1808,6 +1879,7 @@ mod web {
             self.app.menu.browser_menu = self.mouse_buttons.borrow_mut().take_menu();
             // First: a language another tab chose fetches its file and its font this frame.
             self.load_other_tabs_prefs();
+            self.store_graphics_choice();
             self.tick_language(ctx);
             self.tick_font(ctx);
             self.fetch_drawing_fonts(ctx);
@@ -1826,6 +1898,14 @@ mod web {
             self.files.suppress_recovery_after_leave.set(crate::suppress_recovery_after_leave(&self.app.preferences));
             UNSAVED.with(|u| u.set(self.asks_before_unload()));
             DESIGN_SHOWN.with(|d| d.set(solidcraft_ui_egui::toolbar::design_shown(&self.app)));
+            // Refused memory with no design open: these are the first buffers, and more will fail.
+            if solidcraft_ui_egui::gpu::out_of_memory()
+                && !DESIGN_SHOWN.with(std::cell::Cell::get)
+                && crate::graphics::starting()
+                && crate::graphics::use_webgl_next()
+            {
+                crate::graphics::lost();
+            }
         }
         fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
             // First, so everything after sees the buttons the browser holds.
@@ -1890,6 +1970,11 @@ mod web {
                 ctx.request_repaint();
             }
             self.store_prefs(&ctx);
+            // This frame is painted next, which is where graphics that don't work stop the app: what
+            // would be lost with a restart has to be known before.
+            if crate::graphics::starting() {
+                crate::graphics::set_unkept(self.has_unkept_work());
+            }
         }
         #[cfg(target_arch = "wasm32")]
         fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
@@ -1910,31 +1995,8 @@ mod web {
         }
     }
 
-    fn query() -> String {
+    pub(crate) fn query() -> String {
         web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default()
-    }
-
-    /// Where `?webgl` is remembered. The installed app starts from its manifest's start URL, which
-    /// has no query, so the choice has to outlive the page it was made on.
-    const WEBGL_KEY: &str = "solidcraft.webgl"; // stored under crate::channel::key
-
-    /// Render with WebGL2: asked for now (`?webgl`, remembered) or before (until `?webgpu`).
-    fn webgl() -> bool {
-        let storage = crate::Launch::parse(&query()).persists().then(|| web_sys::window().and_then(|w| w.local_storage().ok().flatten())).flatten();
-        let q = query();
-        if crate::query_flag(&q, "webgl") {
-            if let Some(s) = &storage {
-                let _ = s.set_item(&crate::channel::key(WEBGL_KEY), "1");
-            }
-            return true;
-        }
-        if crate::query_flag(&q, "webgpu") {
-            if let Some(s) = &storage {
-                let _ = s.remove_item(&crate::channel::key(WEBGL_KEY));
-            }
-            return false;
-        }
-        storage.and_then(|s| s.get_item(&crate::channel::key(WEBGL_KEY)).ok().flatten()).is_some()
     }
 
     /// How long programs-ahead.js may go on linking programs, from when the page opened: it gives up
@@ -1985,7 +2047,7 @@ mod web {
     }
 
     /// A function index.html has for the service worker, where the page has one.
-    fn page_function(name: &str) -> Option<(web_sys::Window, js_sys::Function)> {
+    pub(crate) fn page_function(name: &str) -> Option<(web_sys::Window, js_sys::Function)> {
         let window = web_sys::window()?;
         let function = js_sys::Reflect::get(&window, &name.into()).ok()?.dyn_into().ok()?;
         Some((window, function))
@@ -2049,11 +2111,12 @@ mod web {
                 log::error!("missing <canvas id=\"{CANVAS_ID}\">");
                 return;
             };
+            let choice = crate::graphics::begin().await;
             // The window's pass (egui's) has no depth buffer: the scene has its own
             // (`install_viewport`).
             let mut options = eframe::WebOptions { depth_buffer: 0, ..Default::default() };
             if let eframe::egui_wgpu::WgpuSetup::CreateNew(create) = &mut options.wgpu_options.wgpu_setup {
-                if webgl() {
+                if choice.webgl {
                     create.instance_descriptor.backends = eframe::wgpu::Backends::GL;
                 }
                 // Indirect draws that start at an instance, where the browser has them: instanced
@@ -2067,6 +2130,7 @@ mod web {
             }
             let mouse_canvas = canvas.clone();
             let runner = eframe::WebRunner::new();
+            let running = runner.clone();
             let result = runner
                 .start(
                     canvas,
@@ -2147,6 +2211,8 @@ mod web {
                             ..Default::default()
                         }};
                         services.browser_safari = crate::install::safari();
+                        services.browser_graphics =
+                            cc.wgpu_render_state.as_ref().and_then(|rs| crate::graphics::made(choice, rs.adapter.get_info().backend));
                         // Thumbnails of saves and start-page cards.
                         solidcraft_ui_egui::gpu::install_cpu_picture_renderer();
                         let (sender, receiver) = std::sync::mpsc::channel();
@@ -2173,6 +2239,11 @@ mod web {
                         if launch.persists() && let Some(p) = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(&crate::channel::key(k)))) {
                             app.load_prefs(&p);
                         }
+                        // The browser keeps the choice of graphics apart from the settings: that copy counts.
+                        let graphics_choice = crate::graphics::saved();
+                        if launch.persists() && app.services.browser_graphics.is_some() {
+                            app.preferences.graphics_backend = graphics_choice.id().into();
+                        }
                         // The cat edition's navigator is the cat tree until the person chooses another one.
                         #[cfg(feature = "cat")]
                         solidcraft_ui_egui::cat_tree::apply_default(&mut app);
@@ -2197,6 +2268,10 @@ mod web {
                         }
                         if let Some(rs) = &cc.wgpu_render_state {
                             install_viewport(&mut app, rs);
+                            if solidcraft_ui_egui::edition::SOLIDCAT {
+                                crate::graphics::on_loss(move || wasm_bindgen_futures::spawn_local(graphics_lost(running)));
+                                solidcraft_ui_egui::gpu::window_device(rs).lost.on_lost(crate::graphics::lost);
+                            }
                         }
                         if launch.open.is_none() && crate::query_flag(&query(), "sample") {
                             if let Err(e) = app.session.run_script(&solidcraft_engine::sample::script()) {
@@ -2273,6 +2348,7 @@ mod web {
                             restoring: None,
                             form_restoring: None,
                             loading_tone: None,
+                            graphics_choice,
                         }))
                     }),
                 )
@@ -2282,6 +2358,9 @@ mod web {
                 && let Some(window) = web_sys::window()
             {
                 keep_when_hidden(&window, &runner);
+            }
+            if result.is_err() && crate::graphics::start_failed() {
+                return;
             }
             if let Some(el) = document.get_element_by_id(LOADING_ID) {
                 match result {

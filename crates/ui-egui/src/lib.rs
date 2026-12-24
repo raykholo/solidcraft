@@ -37,6 +37,7 @@ pub mod broken_view_preview;
 pub mod browser;
 pub mod browser_canvas;
 mod browser_defects;
+pub mod browser_graphics;
 pub mod browser_links;
 pub mod browser_prompts;
 pub mod browser_search;
@@ -810,6 +811,9 @@ pub struct Services {
     pub agent_http_stream: Option<agent_chat::backend::HttpStreamFn>,
     /// Show the designs the browser keeps for itself; None: the host has no such store.
     pub browser_files: Option<Box<dyn Fn()>>,
+    /// What the page draws with, and why, where the page lets the person choose (SolidCat's web app);
+    /// None: no such choice. The choice itself is the `graphics_backend` preference.
+    pub browser_graphics: Option<browser_graphics::BrowserGraphics>,
     /// The page runs in Safari, the one browser that reports a two-finger twist (Preferences
     /// offers the twist there only, #22848).
     pub browser_safari: bool,

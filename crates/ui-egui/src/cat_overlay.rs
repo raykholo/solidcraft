@@ -132,6 +132,19 @@ fn compute(app: &SolveApp) -> Option<bool> {
         .map(|rs| rs.adapter.get_downlevel_capabilities().flags.contains(egui_wgpu::wgpu::DownlevelFlags::COMPUTE_SHADERS) && !unsafe_on(&rs.adapter))
 }
 
+/// Why the cat can't run here, for the places a person looks for it; `None` where it can. A page that
+/// draws with WebGL2 says so, as that can be changed; elsewhere it's the graphics card.
+fn cannot_run(app: &SolveApp) -> Option<&'static str> {
+    (compute(app) == Some(false)).then(|| {
+        let webgl = app.services.browser_graphics.is_some_and(|graphics| graphics.webgl);
+        app.tr_by_id(no_cat_message(webgl))
+    })
+}
+
+fn no_cat_message(webgl: bool) -> &'static str {
+    if webgl { "cat.overlay.no_webgpu" } else { "cat.overlay.no_compute" }
+}
+
 /// Every frame, before the view is drawn: gives a new profile the cat, follows reduced motion, and
 /// notices when the person turned the overlay off or changed it elsewhere.
 pub(crate) fn sync(app: &mut SolveApp, ctx: &egui::Context) {
@@ -209,7 +222,8 @@ fn log_state(app: &mut SolveApp, compute: Option<bool>) {
     }
     let now = state(app, compute);
     if app.cat_overlay.logged.as_deref() != Some(now.as_str()) {
-        if now.starts_with("disabled") {
+        // A graphics card that can't run the cat is no fault of the start: its settings say so.
+        if now.starts_with("disabled") && compute != Some(false) {
             log::warn!("cat: {now}");
         } else {
             log::info!("cat: {now}");
@@ -269,6 +283,10 @@ pub(crate) fn set_on(app: &mut SolveApp, on: bool, reduced: bool) {
         app.preferences.overlay_shader.clear();
     }
     app.cat_overlay.seen = Some(app.preferences.overlay_shader.clone());
+    // Turned on where it can't walk: say why, now that the person looks for it.
+    if on && let Some(why) = cannot_run(app) {
+        app.set_status(why, false);
+    }
 }
 
 /// The overlay's own key when it is the cat that is drawn.
@@ -287,7 +305,7 @@ pub(crate) fn report(app: &SolveApp, rect: egui::Rect) {
 // how), and nothing in the shaders' inputs is added for them in the app.
 pub(crate) fn settings(app: &mut SolveApp, ui: &mut egui::Ui) {
     let title = app.tr_by_id("cat.overlay.title");
-    let (label, help, no_compute) = (app.tr_by_id("cat.overlay.on"), app.tr_by_id("cat.overlay.help"), app.tr_by_id("cat.overlay.no_compute"));
+    let (label, help) = (app.tr_by_id("cat.overlay.on"), app.tr_by_id("cat.overlay.help"));
     let reduced = reduced_motion(app, ui.ctx());
     crate::ui_kit::settings_page(ui, |ui| {
         crate::ui_kit::settings_section(ui, "cat_overlay", title, |ui| {
@@ -299,8 +317,8 @@ pub(crate) fn settings(app: &mut SolveApp, ui: &mut egui::Ui) {
                 set_on(app, on, reduced);
             }
             ui.horizontal_wrapped(|ui| crate::ui_kit::settings_inline_note(ui, help));
-            if compute(app) == Some(false) {
-                ui.horizontal_wrapped(|ui| crate::ui_kit::settings_inline_note(ui, no_compute));
+            if let Some(why) = cannot_run(app) {
+                ui.horizontal_wrapped(|ui| crate::ui_kit::settings_inline_note(ui, why));
             }
             if is_on(app) {
                 size_slider(app, ui);
@@ -361,7 +379,7 @@ pub(crate) fn action(app: &mut SolveApp, pet: bool) -> bool {
     }
     let off = !is_on(app);
     log::warn!("cat: {what} -> no cat running ({})", if off { "it is off" } else { "it is on but its overlay is not drawing" });
-    let message = app.tr_by_id(if off { "cat.overlay.asleep" } else { "cat.overlay.not_running" });
+    let message = cannot_run(app).unwrap_or_else(|| app.tr_by_id(if off { "cat.overlay.asleep" } else { "cat.overlay.not_running" }));
     app.set_status(message, false);
     false
 }

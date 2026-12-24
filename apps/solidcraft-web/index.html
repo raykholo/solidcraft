@@ -76,15 +76,30 @@
     // sheet, which scripts after it wait for. Whatever fails here, the app starts as it does without.
     (async () => {
       const ahead = window.solidcraftProgramsAhead = { asked: 0, ready: 0, ms: 0 };
+      // What the browser's WebGPU draws with: "card", "software", or "none". The browser is asked once,
+      // by whoever wants to know first: the lines below, or the app (src/graphics.rs `adapter`).
+      const software = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render|\bwarp\b/i;
+      let adapter;
+      const webgpu = window.solidcraftWebgpu = () => adapter ??= (async () => {
+        const found = navigator.gpu && await navigator.gpu.requestAdapter();
+        if (!found) return "none";
+        // A browser may leave any of the names empty; Chrome names its own renderer in `architecture`.
+        const info = found.info ?? {}, names = [info.vendor, info.architecture, info.device, info.description].join(" ");
+        return info.isFallbackAdapter || found.isFallbackAdapter || software.test(names) ? "software" : "card";
+      })();
       try {
-        // As the app chooses (src/main.rs `webgl`, src/channel.rs): `?webgl` now or earlier, else
-        // WebGPU where the browser has an adapter for it.
+        // As the app chooses (src/graphics.rs `choose`, src/channel.rs): `?webgl` now or earlier, else
+        // WebGPU where the browser has an adapter for it. The cat's edition also draws with WebGL where
+        // WebGPU failed at a start in this tab or has no graphics card, unless WebGPU was chosen.
         const edition = "", query = new URLSearchParams(location.search), embeds = query.getAll("embed");
         const channel = location.pathname.match(/(?:^|\/)app-(rc|edge)\/*(?:index\.html)?$/);
         const stored = !embeds.includes("editor") && !(embeds.length && query.has("open"));
-        const remembered = () => stored && localStorage.getItem(`${edition}${channel ? `${channel[1]}:` : ""}solidcraft.webgl`) !== null;
-        const webgl = query.has("webgl") || (!query.has("webgpu") && remembered());
-        if (!webgl && navigator.gpu && await navigator.gpu.requestAdapter()) {
+        const holds = (storage, name) => storage.getItem(`${edition}${channel ? `${channel[1]}:` : ""}solidcraft.${name}`) !== null;
+        const failed = () => edition && holds(sessionStorage, "webgpu-failed");
+        const webgl = query.has("webgl") || (!query.has("webgpu") && (failed() || (stored && holds(localStorage, "webgl"))));
+        const chosen = () => !edition || query.has("webgpu") || (stored && holds(localStorage, "webgpu"));
+        const kind = webgl ? "none" : await webgpu();
+        if (kind === "card" || (kind === "software" && chosen())) {
           ahead.skipped = "WebGPU";
           return;
         }
