@@ -17,8 +17,8 @@ renderer here, whatever the computer has, and wgpu writes the same text for ever
 only on a machine too slow for the still view's time is the list shorter, and a warning says so.
 
 apps/solidcraft-web/pipelines-ahead.js does the same with WebGPU's pipelines. Chrome's software
-renderer doesn't get through a whole visit with WebGPU, so nothing is drawn after the start page, and
-where the visit ends early the list has what was made until then.
+renderer doesn't get through a visit with WebGPU, so nothing is drawn there, and where the visit ends
+early the list has what was made until then.
 
 Chrome comes from CHROME or the usual places. Without it, or when a step fails, that file isn't left
 behind, one line says so, and the site works as before. Python's standard library only.
@@ -51,7 +51,7 @@ VERTEX_SHADER, FRAGMENT_SHADER = 0x8B31, 0x8B30
 TEXT_EXTENSIONS = ["GL_EXT_texture_shadow_lod"]
 # The software renderer takes seconds for a large program; the whole visit takes a few minutes at most.
 TIME_LIMIT = 480
-PIPELINES_TIME_LIMIT = 240
+PIPELINES_TIME_LIMIT = 600
 # A step is over when nothing was linked for this long, with frames drawn meanwhile.
 QUIET = 2.0
 # The app rests up to a second between programs it links in a still view, and a frame can take as long.
@@ -78,10 +78,14 @@ NOTE_PROGRAMS = """(() => {
 # The same for WebGPU: every pipeline as plain values, with its shader texts and layouts beside it.
 NOTE_PIPELINES = """(() => {
   const device = GPUDevice.prototype, given = new WeakMap();
-  const seen = window.__programs = { canvas: navigator.gpu.getPreferredCanvasFormat(), adapter: null, features: [], limits: {}, links: [] };
-  // WebGPU drawn in software stops for good at a design's first picture. What is asked for is noted
-  // all the same without drawing it.
-  seen.started = () => { GPUQueue.prototype.submit = () => {}; };
+  // The canvas has a format here that nothing else the app draws into has, on every computer: the page
+  // puts the visitor's own in its place, and only there.
+  const canvas = "bgra8unorm";
+  GPU.prototype.getPreferredCanvasFormat = () => canvas;
+  const seen = window.__programs = { canvas, adapter: null, features: [], limits: {}, links: [] };
+  // WebGPU drawn in software takes seconds a picture, and stops for good at a design's first. What is
+  // asked for is noted all the same without drawing it.
+  GPUQueue.prototype.submit = () => {};
   const plain = (value) => JSON.parse(JSON.stringify(value ?? null));
   for (const name of ["createShaderModule", "createBindGroupLayout", "createPipelineLayout"]) {
     const real = device[name];
@@ -303,7 +307,6 @@ def visit(tab, url, note=NOTE_PROGRAMS, so_far=lambda seen: None):
     settle(tab)
     tab.eval("window.__programs.start = window.__programs.links.length")
     so_far(tab.eval("window.__programs"))
-    tab.eval("window.__programs.started?.()")
     tab.eval("window.solidcraft.request('ui.home', { open: false }).then(() => null)")
     settle(tab)
     so_far(tab.eval("window.__programs"))
