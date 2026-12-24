@@ -4046,7 +4046,7 @@ impl WindowTitle {
         self.design = name.map(|name| (name.to_owned(), language.to_owned(), dirty));
         self.kernel = kernel.map(str::to_owned);
         // The kernel the designs are built on, when it is not solidcore (Preferences' Kernel).
-        let product = if cfg!(feature = "sc3000") { "SolidCraft 3000" } else { "SolidCraft" };
+        let product = crate::PRODUCT;
         let app = match kernel {
             Some(kernel) => format!("{product} ({kernel})"),
             None => product.into(),

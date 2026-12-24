@@ -99,3 +99,54 @@ fn english_lists_use_serial_commas() {
         assert_eq!(super::english_list(&["one", "two", "three", "four"], conj), format!("one, two, three, {conj} four"));
     }
 }
+
+#[test]
+fn the_agent_opens_from_help_even_when_its_panel_is_folded_or_closed() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.preferences.language = "en".into();
+    h.app.preferences.agent_chat_popped = false;
+    h.call("ui.resize", json!({"width":1600,"height":900}));
+    h.frames(3);
+    let ctx = h.ctx.clone();
+    crate::help::run(&mut h.app, &ctx, "round5_agent");
+    h.frames(3);
+    assert!(rect_of("sc3000_agent:input").is_some(), "Help opens the agent's panel");
+    h.app.run_panel_command("panel.collapse", &json!({"target":{"type":"instance","id":"assistant"},"collapsed":true})).unwrap();
+    h.frames(3);
+    assert!(rect_of("sc3000_agent:input").is_none(), "the panel is folded");
+    crate::help::run(&mut h.app, &ctx, "round5_agent");
+    h.frames(3);
+    assert!(rect_of("sc3000_agent:input").is_some(), "Help unfolds it");
+    crate::help::run(&mut h.app, &ctx, "round5_agent");
+    h.frames(3);
+    assert!(rect_of("sc3000_agent:input").is_some(), "Help never hides an open agent");
+    crate::agent_chat::toggle(&mut h.app);
+    h.frames(3);
+    assert!(rect_of("sc3000_agent:input").is_none(), "the toolbar's button closes it");
+}
+
+#[test]
+fn new_chat_clears_the_conversation_and_keeps_the_meter() {
+    let mut h = Harness::new();
+    h.app.help.sc3000_round5.send("Make it lighter".into());
+    h.app.help.sc3000_round5.input = "half a sentence".into();
+    crate::agent_chat::request_new_chat(&mut h.app);
+    let agent = &h.app.help.sc3000_round5;
+    assert!(agent.lines.is_empty() && agent.input.is_empty());
+    assert_eq!(agent.tokens(), 610, "a new chat is no free refill");
+}
+
+#[test]
+fn messages_name_this_build() {
+    assert_eq!(crate::product_text("About SolidCraft"), "About SolidCraft 3000");
+    assert_eq!(crate::product_text("SolidCraft 3000"), "SolidCraft 3000", "named once");
+    assert_eq!(crate::product_text("Start"), "Start");
+    let _language = solidcraft_ui_text::scope("en");
+    let mut h = Harness::new();
+    h.app.preferences.language = "en".into();
+    h.app.home.open = false;
+    h.app.help.about = true;
+    h.frames(3);
+    assert!(h.widget("About SolidCraft 3000").is_some(), "the About window's title");
+}

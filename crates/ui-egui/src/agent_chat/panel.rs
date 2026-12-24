@@ -423,11 +423,6 @@ const THUMB_MAX: (f32, f32) = (150.0, 56.0);
 const PREVIEW_MAX: (f32, f32) = (560.0, 380.0);
 
 /// Show or hide the panel (a folded panel unfolds first).
-#[cfg(feature = "sc3000")]
-pub fn toggle(app: &mut SolveApp) {
-    app.agent_chat.open = !app.agent_chat.open;
-}
-#[cfg(not(feature = "sc3000"))]
 pub fn toggle(app: &mut SolveApp) {
     toggle_or_reveal(app, false);
 }
@@ -969,6 +964,9 @@ pub const NEW_CHAT_SHORTCUT: egui::KeyboardShortcut =
 
 /// Clear the chat, asking first when something would be lost.
 pub(crate) fn request_new_chat(app: &mut SolveApp) {
+    // SolidCraft 3000: the agent in the panel is the local one, so its conversation is what clears.
+    #[cfg(feature = "sc3000")]
+    app.help.sc3000_round5.new_chat();
     if new_chat_needs_confirm(app) {
         app.agent_chat.confirm_new = true;
     } else {

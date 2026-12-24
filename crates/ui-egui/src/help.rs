@@ -131,7 +131,7 @@ pub fn run(app: &mut SolveApp, ctx: &egui::Context, item: &str) {
         #[cfg(feature = "sc3000")]
         "round5_help" => app.help.sc3000_round5.request(crate::sc3000_round5::Page::Help),
         #[cfg(feature = "sc3000")]
-        "round5_agent" => app.agent_chat.open = true,
+        "round5_agent" => crate::agent_chat::reveal(app),
         // SolidCraft 3000 parody: Documentation opens Community Support instead.
         #[cfg(feature = "sc3000")]
         "docs" => crate::sc3000_support::request(ctx),
@@ -313,9 +313,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
             items.push(Item::action("round5_help", crate::tr!(app, "sc3000.round5.help_entry"), "help").alias("sc3000_helploop:open"));
             items.push(Item::action("round5_agent", crate::tr!(app, "sc3000.round5.agent"), "help").alias("sc3000_agent:open"));
         }
+        // The menu translates its rows itself; the edition's name goes into the finished text.
+        let about_row =
+            crate::product_text(if cfg!(feature = "sc3000") { solidcraft_ui_text::tr_label("About SolidCraft") } else { "About SolidCraft" });
         for (id, label, icon) in [
             ("docs", "Documentation", "library"),
-            ("about", "About SolidCraft", "help"),
+            ("about", &*about_row, "help"),
             ("updates", tr!("update.check_for_updates"), "update"),
             ("shortcuts", "Keyboard Shortcuts", "list"),
             ("messages", "Messages…", "list"),
@@ -377,7 +380,7 @@ fn about(app: &mut SolveApp, ctx: &egui::Context) {
     let version = VERSION;
     #[cfg(feature = "sc3000")]
     let version = if app.sc3000_odd_version { crate::tr!("sc3000.web.version") } else { version };
-    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_about"), "help", solidcraft_ui_text::tr_label("About SolidCraft"))
+    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_about"), "help", &crate::product_text(solidcraft_ui_text::tr_label("About SolidCraft")))
         .cards(2.0)
         .actions("", "ui.close", None)
         .show(ctx, true, |ui| {

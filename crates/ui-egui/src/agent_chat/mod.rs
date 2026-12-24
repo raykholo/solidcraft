@@ -1775,7 +1775,6 @@ pub(crate) fn connect_on(
     #[cfg(feature = "sc3000")]
     {
         let _ = (chat, preferences, services, entry, starter, ctx);
-        return;
     }
     #[cfg(not(feature = "sc3000"))]
     connect_on_real(chat, preferences, services, entry, starter, ctx);

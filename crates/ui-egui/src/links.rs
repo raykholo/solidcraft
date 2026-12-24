@@ -168,6 +168,8 @@ mod tests {
     }
 
     #[test]
+    // SolidCraft 3000 has no Donate pill.
+    #[cfg(not(feature = "sc3000"))]
     fn both_buttons_are_on_by_default_and_the_switches_hide_only_their_own() {
         let mut app = SolveApp::new(Default::default(), Default::default());
         assert_eq!(title_bar(&app).map(|l| l.id).collect::<Vec<_>>(), ["kofi", "discord"]);

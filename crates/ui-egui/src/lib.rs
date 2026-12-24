@@ -605,6 +605,18 @@ use solidcraft_viewport::{Camera, CameraAnim, StandardView};
 
 pub(crate) use control::ControlRequest;
 
+/// The name this build shows for itself.
+pub const PRODUCT: &str = if cfg!(feature = "sc3000") { "SolidCraft 3000" } else { "SolidCraft" };
+
+/// `text`, a finished message naming SolidCraft, with the name this build goes by ([`PRODUCT`]).
+/// SolidCraft itself gets its text back as it is.
+pub fn product_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(not(feature = "sc3000")) || text.contains(PRODUCT) {
+        return text.into();
+    }
+    text.replace("SolidCraft", PRODUCT).into()
+}
+
 /// How close (radians) the camera must be to a standard axis view for the #2682 mode
 /// (`auto_ortho_faces`) to snap the projection to orthographic. One degree: exact axis views
 /// and Shift-snapped orbits land inside it, free orbiting does not linger in it.
@@ -2612,6 +2624,9 @@ impl SolveApp {
         // The file the design had before a save, for the `design.saved` event.
         let saved_from = if matches!(id, "file.save" | "file.save_as") { self.session.path.clone() } else { None };
         let sketch_picks = (id == "sketch.create").then(|| plugin_menu::before_sketch(self));
+        // SolidCraft 3000: the price is read off the model the command starts from.
+        #[cfg(feature = "sc3000")]
+        let quoted = sc3000_credits::price(self, id, &params);
         let r = if removes_open_file {
             Err("Close designs using this file before renaming, moving, or trashing it".into())
         } else {
@@ -2644,7 +2659,14 @@ impl SolveApp {
             }
             reply
         });
-        self.after_command(id, &params, revision, selected_before, r)
+        let done = self.after_command(id, &params, revision, selected_before, r);
+        // SolidCraft 3000: a priced command's note, after it has run (it never stops one).
+        #[cfg(feature = "sc3000")]
+        if done.is_ok() {
+            sc3000_credits::after_command(self, id, &params, quoted);
+            self.help.sc3000_helper.command(id);
+        }
+        done
     }
 
     /// Commit already prepared rendering through the same window post-hooks,
@@ -2686,12 +2708,6 @@ impl SolveApp {
             self.cam_anim = self.cam_anim.map(|animation| Self::screen_up_turn(animation).about(pivot));
         }
         issue_report::ticket::step_params(self, id, params);
-        // SolidCraft 3000: a priced command's note, after it has run (it never stops one).
-        #[cfg(feature = "sc3000")]
-        if done.is_ok() {
-            crate::sc3000_credits::after_command(self, id, params);
-            self.help.sc3000_helper.command(id);
-        }
         if self.session.revision != revision {
             timeline::stop_playback(self);
         }

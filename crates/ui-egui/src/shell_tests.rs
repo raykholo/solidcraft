@@ -2067,6 +2067,8 @@ fn title_bar_pills_open_their_pages_and_the_x_turns_off_only_that_pill() {
 /// #10260: an organization's policy shows "Managed by {name}" in the bar, Preferences and About;
 /// a computer without one shows none of it.
 #[test]
+// SolidCraft 3000 has no Donate pill.
+#[cfg(not(feature = "sc3000"))]
 fn an_organizations_policy_says_managed_by_in_the_bar_preferences_and_about() {
     let _language = solidcraft_ui_text::scope("en");
     let mut h = Harness::new();

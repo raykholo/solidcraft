@@ -253,9 +253,11 @@ impl Product {
                 entries
             }
             Self::Assistant => vec![
+                // SolidCraft 3000: the local agent follows no tab and its chat is never exported.
+                #[cfg(not(feature = "sc3000"))]
                 ("follow-opened-tabs", "ui.agent_follow_opened_tabs_tip", "eye"),
                 ("new-chat", "ui.agent_chat_new", "new"),
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(all(not(target_arch = "wasm32"), not(feature = "sc3000")))]
                 ("export-chat", "ui.agent_chat_export", "export"),
             ],
             Self::RenderBrowser => vec![
@@ -292,6 +294,12 @@ impl Product {
             presentation.status = Some(if waiting > 0 { tr!("ui.assistant_waiting", count = &waiting.to_string()) } else { state.label().into() });
             presentation.attention = waiting > 0
                 || matches!(state, crate::agent_chat::State::NeedsAuth | crate::agent_chat::State::Exited | crate::agent_chat::State::Failed);
+        }
+        // SolidCraft 3000: the local agent has no connection to report.
+        #[cfg(feature = "sc3000")]
+        if self == Self::Assistant {
+            presentation.status = None;
+            presentation.attention = false;
         }
         if self == Self::DrawingInspector {
             presentation.title = crate::drawing_workspace::inspector_title(app).into();

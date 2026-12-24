@@ -235,6 +235,8 @@ mod tests {
     }
 
     #[test]
+    // SolidCraft 3000 has no Donate pill.
+    #[cfg(not(feature = "sc3000"))]
     fn the_link_pills_leave_the_caption_buttons_and_the_controls_alone() {
         for width in [1280.0, 1600.0] {
             let mut w = Win::new(width);

@@ -944,22 +944,20 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             Section::Recovery => app.tr_label("Recover").into(),
             Section::Export => tr!(app, "home.export").into(),
         },
-        hint: app
-            .tr_by_id(match app.home.section {
-                Section::Start => {
-                    #[cfg(feature = "sc3000")]
-                    {
-                        "sc3000.tagline"
-                    }
-                    #[cfg(not(feature = "sc3000"))]
-                    {
-                        "home.start_hint"
-                    }
+        hint: crate::product_text(app.tr_by_id(match app.home.section {
+            Section::Start => {
+                #[cfg(feature = "sc3000")]
+                {
+                    "sc3000.tagline"
                 }
-                Section::Recovery => "home.recovery_hint",
-                Section::Export => "home.export_hint",
-            })
-            .into(),
+                #[cfg(not(feature = "sc3000"))]
+                {
+                    "home.start_hint"
+                }
+            }
+            Section::Recovery => "home.recovery_hint",
+            Section::Export => "home.export_hint",
+        })),
         error: app.status.as_ref().filter(|(_, _, error)| *error).map(|(message, _, _)| message.as_str().into()),
         body: match app.home.section {
             Section::Start => start_page::Body::Start(Box::new(start_body(app))),
@@ -1002,7 +1000,7 @@ fn rail(app: &SolveApp) -> Vec<start_page::RailItem<'_, FileAction>> {
         ("home:settings", tr!(app, "home.settings").into(), format!("{primary},"), None, true, FileAction::Settings),
         ("home:shortcuts", tr!(app, "home.shortcuts").into(), String::new(), None, true, FileAction::Shortcuts),
         ("home:crashes", tr!(app, "home.crashes").into(), String::new(), None, true, FileAction::Crashes),
-        ("home:about", app.tr_label("About SolidCraft").into(), String::new(), None, true, FileAction::About),
+        ("home:about", crate::product_text(app.tr_label("About SolidCraft")), String::new(), None, true, FileAction::About),
     ];
     let mut rail = Vec::with_capacity(nav.len() + 2 + crate::links::LINKS.len() + 1);
     for (index, (id, label, shortcut, section, enabled, chosen)) in nav.into_iter().enumerate() {

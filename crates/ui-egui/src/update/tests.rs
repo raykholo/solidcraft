@@ -1003,6 +1003,8 @@ fn the_pill_shortens_in_a_narrow_title_bar() {
 /// Update, Donate and Discord are one kind of chip: the same height in both panel layouts, never
 /// crossing each other or Report a bug, at a wide and at narrow window widths.
 #[test]
+// SolidCraft 3000 has no Donate pill.
+#[cfg(not(feature = "sc3000"))]
 fn the_update_chip_matches_the_link_chips_in_both_layouts() {
     let dir = scratch();
     let (feed, _) = next_release_feed(&dir.0);

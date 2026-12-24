@@ -54,21 +54,50 @@ fn an_extrude_made_in_its_dialog_shows_its_price_too() {
     let mut h = harness();
     h.app.run("sketch.create", json!({"plane": "XY", "name": "Base"})).unwrap();
     h.app.run("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 10]})).unwrap();
-    h.app.run("sketch.finish", json!({})).unwrap();
+    h.app.finish_sketch();
     assert_eq!(h.app.help.sc3000_credits.note, None, "a sketch is free");
     h.app.start("solid.extrude");
     h.frames(3);
     h.step(&json!({"widget": "OK"})).unwrap();
-    for _ in 0..200 {
-        if h.app.dialog.is_none() {
+    // OK may compute off the window's thread: give it a few seconds.
+    for _ in 0..500 {
+        if h.app.dialog.is_none() && h.app.applying.is_none() {
             break;
         }
         h.frames(1);
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(h.app.dialog.is_none(), "OK made the extrude");
     let note = h.app.help.sc3000_credits.note.clone().expect("the dialog's extrude has its note");
     assert!(note.text.starts_with("This extrude cost "), "{}", note.text);
     assert!((h.app.help.sc3000_credits.charged - note.amount).abs() < 1e-9, "charged once");
+}
+
+/// The top face of a 10 mm box extruded to a plane at 25 mm: 15 mm. The join uses that face up, so
+/// the length can only be read before the command runs.
+#[test]
+fn an_extrude_up_to_a_plane_is_priced_before_it_uses_up_its_face() {
+    let _language = solidcraft_ui_text::scope("en");
+    let mut h = harness();
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Stock"})).unwrap();
+    h.app.run("construct.plane.offset", json!({"base": "XY", "offset": "25 mm", "name": "Above"})).unwrap();
+    let params = json!({"faces": [[5, 5, 10]], "face_body": "Stock", "to": {"plane": "Above"}, "operation": "join"});
+    h.app.run("solid.extrude", params.clone()).unwrap();
+    assert_eq!(price(&h.app, "solid.extrude", &params), None, "the face is gone from the finished model");
+    let note = h.app.help.sc3000_credits.note.clone().expect("the extrude's note");
+    assert_eq!(note.text, "This extrude cost 1.50 SolidCredits (15.00 mm at 0.10 per mm).");
+    assert!((h.app.help.sc3000_credits.charged - 1.5).abs() < 1e-9, "charged once");
+}
+
+#[test]
+fn a_command_that_fails_costs_nothing() {
+    let _language = solidcraft_ui_text::scope("en");
+    let mut h = harness();
+    plate(&mut h);
+    h.app.help.sc3000_credits = Credits::default();
+    assert!(h.app.run("solid.fillet", json!({"edges": [[20, 5, 5]], "radius": 900})).is_err());
+    assert_eq!(h.app.help.sc3000_credits.note, None);
+    assert_eq!(h.app.help.sc3000_credits.charged, 0.0);
 }
 
 #[test]

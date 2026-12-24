@@ -18,6 +18,11 @@ for old, new in [
     ("<title>SolidCraft</title>", "<title>SolidCraft 3000</title>"),
     ('property="og:site_name" content="SolidCraft"', 'property="og:site_name" content="SolidCraft 3000"'),
     ('property="og:title" content="SolidCraft:', 'property="og:title" content="SolidCraft 3000:'),
+    ('name="twitter:title" content="SolidCraft:', 'name="twitter:title" content="SolidCraft 3000:'),
+    # A shared link leads back to this page, not to SolidCraft's.
+    ('rel="canonical" href="https://solidcraft.io/"', 'rel="canonical" href="https://raykholo.github.io/solidcraft3000/"'),
+    ('property="og:url" content="https://app.solidcraft.io/"', 'property="og:url" content="https://raykholo.github.io/solidcraft3000/"'),
+    ('`SolidCraft failed to start:', '`SolidCraft 3000 failed to start:'),
     ('alt="SolidCraft"', 'alt="SolidCraft 3000"'),
     ('aria-label="Loading SolidCraft"', 'aria-label="Loading SolidCraft 3000"'),
 ]:

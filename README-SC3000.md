@@ -5,7 +5,7 @@ fictional maintenance notices, updates, expired sessions, cloud sync conflicts, 
 account, and saving works as usual. The parody uses original wording and the existing SolidCraft icon, and it does not
 imitate or name another company or product. The real SolidCraft is at https://github.com/tangency-labs/solidcraft.
 
-The `sc3000` Cargo feature is **off by default**; a normal build keeps SolidCraft's behaviour.
+The `sc3000` Cargo feature is **off by default**; a normal build keeps SolidCraft's behavior.
 
 Phone number verification gag requested by: **oursland** (cadmpeg).
 
@@ -34,6 +34,8 @@ The splash line and the parody note are English until the app starts, then follo
 
 ## What appears
 
+- The title, About, the installed app, the recovery question, and every view window say SolidCraft 3000, and a shared
+  link leads to this page. Other messages still say SolidCraft, the program underneath.
 - The title and splash read “SolidCraft 3000” and “Now 100% in the cloud”, the splash from the first moment of the
   download.
 - Windows that open by themselves (the updates, the expired session, the recovery report, and the opening paywall)
@@ -121,7 +123,7 @@ team, marked Solved. Two community members chime in with “same problem here, a
 It is all local. The chat makes no request and stores nothing; what you type is gone when the window closes. The top
 line says “Parody. Not a real support channel. Real SolidCraft support is on the SolidCraft Discord”, linking SolidCraft’s
 own Discord (https://discord.gg/FtU4NQNVDH, the same one Join the Discord opens), and that link is the only
-way out, opened only when clicked. Ko-fi still opens its real page. The tests are in
+way out, opened only when clicked. The edition has no Donate link anywhere. The tests are in
 `crates/ui-egui/src/sc3000_support_tests.rs`.
 
 ## Cloud Account
@@ -166,7 +168,7 @@ Some features now carry a price in SolidCredits, a made-up unit with no money be
 - Brass, Copper, and Titanium appearances are in the "Appearance Pack" (3.00), and their library swatches carry a
   small PRO tag.
 
-The price note comes **after** the command has run, from a script or from its dialog’s OK (editing a feature is free): “Your balance is 0.00, so it went on your free trial (0 days
+The price is read off the model the command starts from, and its note comes **after** the command has run, from a script or from its dialog’s OK (editing a feature is free): “Your balance is 0.00, so it went on your free trial (0 days
 left). It worked anyway.” Nothing is ever refused, delayed, or undone. OK closes the note; Top up opens a page that
 says top-ups are paused while the credit vault moves to the cloud, and that there is nothing to buy. It has no
 fields, no prices in any currency, and no payment of any kind. The Cloud Account's page shows the balance (always
@@ -227,4 +229,4 @@ Help (?) > Help Center leads to the Community Forum and back, counting visits fo
 
 ## A loyal agent
 
-Help (?) > SolidCraft 3000 Agent opens the local chat, including in the web app. Its only agent answers with rotating advice and never runs commands. Use your own agent offers a fictional subscription. The token meter falls from 1000 to 610, 250, 40, and zero; the next message opens a dismissible upgrade notice, whose dismissal refills it. Nothing is sent or charged. All four additions use English and German and keep their state only in memory.
+Help (?) > SolidCraft 3000 Agent opens the local chat, including in the web app. Its only agent answers with rotating advice and never runs commands. Use your own agent offers a fictional subscription. New chat in the panel's header clears the conversation, not the meter. The token meter falls from 1000 to 610, 250, 40, and zero; the next message opens a dismissible upgrade notice, whose dismissal refills it. Nothing is sent or charged. All four additions use English and German and keep their state only in memory.

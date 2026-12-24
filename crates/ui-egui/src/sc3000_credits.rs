@@ -66,7 +66,8 @@ fn number(app: &SolveApp, value: Option<&Value>) -> Option<f64> {
     }
 }
 
-/// The price of command `id` with `params`, which has just run, or `None` for one that is free.
+/// The price of command `id` with `params`, or `None` for one that is free. Read it before the command
+/// runs: an extrude up to a face can use up the very face its length is measured to.
 pub fn price(app: &SolveApp, id: &str, params: &Value) -> Option<Charge> {
     let charge = |text: String, amount: f64| Some(Charge { text, amount });
     match id {
@@ -95,9 +96,10 @@ pub fn price(app: &SolveApp, id: &str, params: &Value) -> Option<Charge> {
     }
 }
 
-/// After a command ran: put its price, if it has one, on the trial and show the note.
-pub fn after_command(app: &mut SolveApp, id: &str, params: &Value) {
-    if let Some(charge) = price(app, id, params) {
+/// After a command ran: put its price, if it has one, on the trial and show the note. `quoted` is
+/// what [`price`] said before it ran; one it could not tell then is read off the result.
+pub fn after_command(app: &mut SolveApp, id: &str, params: &Value, quoted: Option<Charge>) {
+    if let Some(charge) = quoted.or_else(|| price(app, id, params)) {
         let credits = &mut app.help.sc3000_credits;
         credits.charged += charge.amount;
         credits.note = Some(charge);

@@ -344,7 +344,18 @@ fn the_pages_parody_note_speaks_every_shipped_language() {
     assert!(script.contains(&format!("<p id=\"sc3000-splash\">{splash}</p>")), "the page's splash line is the app's");
     // What the script renames is still in the page SolidCraft ships.
     let page = include_str!("../../../apps/solidcraft-web/index.html");
-    for text in ["<title>SolidCraft</title>", "alt=\"SolidCraft\"", "aria-label=\"Loading SolidCraft\"", "<p id=\"solidcraft_progress_text\""] {
+    for text in [
+        "<title>SolidCraft</title>",
+        "alt=\"SolidCraft\"",
+        "aria-label=\"Loading SolidCraft\"",
+        "<p id=\"solidcraft_progress_text\"",
+        "property=\"og:site_name\" content=\"SolidCraft\"",
+        "property=\"og:title\" content=\"SolidCraft:",
+        "name=\"twitter:title\" content=\"SolidCraft:",
+        "rel=\"canonical\" href=\"https://solidcraft.io/\"",
+        "property=\"og:url\" content=\"https://app.solidcraft.io/\"",
+        "`SolidCraft failed to start:",
+    ] {
         assert!(page.contains(text) && script.contains(text), "{text}");
     }
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/locales");

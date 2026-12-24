@@ -59,6 +59,11 @@ impl Round5 {
             self.lines.drain(..2);
         }
     }
+    /// New chat in the panel's header: the conversation goes, the tokens already spent don't come back.
+    pub fn new_chat(&mut self) {
+        self.lines.clear();
+        self.input.clear();
+    }
     fn next_help(&mut self, page: Page) {
         self.active = Some(page);
         self.visited = self.visited.saturating_add(1);

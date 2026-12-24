@@ -949,7 +949,7 @@ pub(crate) fn file_rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
     }
     rows.push(Item::sep());
     if crate::install::offered(app).is_some() {
-        rows.push(button("install", tr!("install.menu"), "new", Some(tr!("install.button_tip"))));
+        rows.push(button("install", tr!("install.menu"), "new", Some(&crate::product_text(tr!("install.button_tip")))));
     }
     rows.push(row("quit", tr!(app, "ui.quit"), "", "close", true));
     rows
@@ -5644,7 +5644,7 @@ mod header_report_tests {
         h.step(&json!({"click":{"handle":"appbar:help"}})).unwrap();
         assert!(h.app.help.menu);
         let version = tr!("help.version", version = crate::update::current_version());
-        assert!(h.widget("About SolidCraft").is_some());
+        assert!(h.widget(&crate::product_text("About SolidCraft")).is_some());
         assert!(h.widget(&version).is_none(), "the Help menu has no version row");
     }
 
@@ -5687,7 +5687,7 @@ mod header_report_tests {
         h.step(&json!({"click":{"handle":"appbar:help"}})).unwrap();
         assert!(h.app.help.menu);
         let version = tr!("help.version", version = crate::update::current_version());
-        let [_, about] = h.widget("About SolidCraft").unwrap();
+        let [_, about] = h.widget(&crate::product_text("About SolidCraft")).unwrap();
         let [_, row] = h.widget(&version).expect("the Help menu lists the version");
         let [_, shortcuts] = h.widget("Keyboard Shortcuts").unwrap();
         assert!(about < row && row < shortcuts, "between About and Keyboard Shortcuts");
@@ -8234,6 +8234,8 @@ mod app_bar_tests {
     }
 
     #[test]
+    // SolidCraft 3000 has no Donate pill.
+    #[cfg(not(feature = "sc3000"))]
     fn a_pill_the_policy_shows_stays_on_the_bar_through_every_hide() {
         let _language = solidcraft_ui_text::scope("en");
         let mut h = crate::scenario::Harness::new();
@@ -8303,6 +8305,8 @@ mod app_bar_tests {
     }
 
     #[test]
+    // SolidCraft 3000 has no Donate pill.
+    #[cfg(not(feature = "sc3000"))]
     fn app_bar_layout_and_legacy_visibility_switches_both_gate_drawing() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;

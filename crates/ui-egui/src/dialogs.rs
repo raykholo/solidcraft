@@ -1281,7 +1281,13 @@ fn adopt_dialog(app: &mut SolveApp, mut prepared: solidcraft_engine::ComputedCom
     }
     // SolidCraft 3000: what OK is about to run, for its price note. An edit is free.
     #[cfg(feature = "sc3000")]
-    let priced = if d.editing.is_none() { apply_commands(app, d).unwrap_or_default() } else { Vec::new() };
+    let about_to_run = if d.editing.is_none() { apply_commands(app, d).unwrap_or_default() } else { Vec::new() };
+    // The prices are read off the model the commands start from.
+    #[cfg(feature = "sc3000")]
+    let priced: Vec<_> = about_to_run
+        .into_iter()
+        .map(|(id, params)| (crate::sc3000_credits::price(app, &id, &params), id, params))
+        .collect();
     let revision = app.session.revision;
     let replies = app.session.accept_commands(prepared).map_err(|e| e.to_string())?;
     // Before the replies, so a notice one of them raises keeps its own Undo.
@@ -1306,9 +1312,9 @@ fn adopt_dialog(app: &mut SolveApp, mut prepared: solidcraft_engine::ComputedCom
     }
     crate::hole_place::group_made(app, d, made);
     #[cfg(feature = "sc3000")]
-    for (id, params) in &priced {
-        crate::sc3000_credits::after_command(app, id, params);
-        app.help.sc3000_helper.command(id);
+    for (quoted, id, params) in priced {
+        crate::sc3000_credits::after_command(app, &id, &params, quoted);
+        app.help.sc3000_helper.command(&id);
     }
     Ok(())
 }

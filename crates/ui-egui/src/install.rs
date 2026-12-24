@@ -93,14 +93,14 @@ pub fn start(app: &mut SolveApp, offer: Offer) {
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let Some(steps) = app.install_steps else { return };
     let (lines, after) = steps.messages();
-    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_install_steps"), "web", tr!("install.title"))
+    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_install_steps"), "web", &crate::product_text(tr!("install.title")))
         .actions("", tr!("install.done"), None)
         .show(ctx, true, |ui| {
             ui_kit::text(ui, tr!("install.steps_intro"), ui_kit::Text::Report("intro", false));
             for (i, id) in lines.iter().enumerate() {
                 ui_kit::text(ui, &format!("{}. {}", i + 1, solidcraft_ui_text::tr_by_id(id)), ui_kit::Text::Report(&format!("step:{i}"), false));
             }
-            ui_kit::text(ui, solidcraft_ui_text::tr_by_id(after), ui_kit::Text::Note("after"));
+            ui_kit::text(ui, &crate::product_text(solidcraft_ui_text::tr_by_id(after)), ui_kit::Text::Note("after"));
         });
     if closed || action != ui_kit::Action::None {
         app.install_steps = None;
