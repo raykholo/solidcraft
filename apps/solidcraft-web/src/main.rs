@@ -218,6 +218,8 @@ fn linked_file(url: &url::Url) -> (String, String) {
         Some((stem, ext))
             if !stem.is_empty()
                 && (solidcraft_engine::io::is_design_ext(ext)
+                    // A kind a slim build leaves out keeps its extension, so that Open says why.
+                    || solidcraft_engine::io::left_out_path(&decoded)
                     || solidcraft_engine::io::formats::open_extensions(true).iter().any(|known| ext.eq_ignore_ascii_case(known))) =>
         {
             (stem, ext.to_ascii_lowercase())
