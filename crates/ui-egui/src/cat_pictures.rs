@@ -189,12 +189,12 @@ pub(crate) fn decode(bytes: &[u8], side: u32) -> Result<([u32; 2], Vec<u8>), Str
 pub(crate) const COLUMNS: usize = 8;
 pub(crate) const CELL: [usize; 2] = [255, 165];
 const SHEET: [u32; 2] = [2040, 4455];
-/// The rows of cells the simple cat ([`crate::cat_simple`]) and the still pictures read: walk, sit,
-/// loaf, stretch, nap, watch, eat, and at the end the Persian's heads and the mask's tables.
-const KEPT_ROWS: [usize; 13] = [0, 1, 5, 6, 7, 8, 9, 10, 11, 20, 21, 25, 26];
+/// The rows of cells the simple cat ([`crate::cat_simple`]) and the still pictures read: walk, run, sit,
+/// loaf, groom, stretch, nap, bat, watch, eat, and at the end the yarn, the Persian's heads, and the
+/// mask's tables.
+const KEPT_ROWS: [usize; 16] = [0, 1, 2, 5, 6, 7, 8, 9, 10, 11, 19, 20, 21, 24, 25, 26];
 
-/// The drawing or its mask, unpacked once and kept: only the rows in [`KEPT_ROWS`], which is half of
-/// it. The other cells read as empty.
+/// The drawing or its mask, unpacked once and kept: only the rows in [`KEPT_ROWS`], 16 of its 27. The other cells read as empty.
 pub(crate) struct Sheet {
     /// Straight RGBA, one entry for each row of cells; empty for a row that isn't kept.
     rows: Vec<Vec<u8>>,
@@ -298,7 +298,7 @@ mod tests {
         }
     }
 
-    /// The kept half of the drawing has the pixels of the drawing, and its other rows are empty.
+    /// The kept part of the drawing has the pixels of the drawing, and its other rows are empty.
     #[test]
     fn a_kept_sheet_has_the_drawings_own_pixels_and_is_unpacked_once() {
         let kept = sheet(ATLAS).unwrap();

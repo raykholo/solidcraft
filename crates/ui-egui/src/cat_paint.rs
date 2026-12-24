@@ -23,6 +23,8 @@ const INK: [f32; 3] = [0.29, 0.15, 0.08];
 const PERSIAN_HEAD: usize = 207;
 const FUR_CELLS: usize = 211;
 const HEAD_TABLE: usize = 215;
+/// The ball of yarn, which wears no coat.
+const YARN_CELLS: std::ops::Range<usize> = crate::cat_yarn::PICTURES.0..crate::cat_yarn::PICTURES.0 + crate::cat_yarn::PICTURES.1;
 /// What reading the drawing between its pixels costs, in reads of the mask.
 const SAMPLE_COST: u32 = 6;
 const WARP_COST: u32 = 8;
@@ -183,7 +185,7 @@ impl Painting {
             }
             self.scan(look);
         }
-        let plain = as_drawn(&look.palette);
+        let plain = as_drawn(&look.palette) || YARN_CELLS.contains(&self.cell);
         let [left, top, right, bottom] = self.reach;
         while self.next < WIDTH * HEIGHT {
             if self.spent >= work {
@@ -273,6 +275,11 @@ fn shown(c: Paint) -> Color32 {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     let channel = |i: usize| byte(encode((c[i].clamp(0.0, 1.0) / alpha).min(1.0)) * alpha);
     Color32::from_rgba_premultiplied(channel(0), channel(1), channel(2), byte(alpha))
+}
+
+/// The color of the thread behind the ball of yarn, as `yarn_overlay` has it.
+pub(crate) fn thread() -> Color32 {
+    shown([0.69, 0.38, 0.74, 1.0])
 }
 
 /// The functions of `coat.wgsl` over one cell.

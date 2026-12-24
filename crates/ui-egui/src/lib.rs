@@ -65,6 +65,8 @@ mod cat_simple;
 pub mod cat_tree;
 #[cfg(feature = "solidcat")]
 mod cat_working;
+#[cfg(feature = "cat")]
+mod cat_yarn;
 pub mod cli_link;
 #[cfg(test)]
 mod colour_tokens_tests;
