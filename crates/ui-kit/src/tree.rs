@@ -329,7 +329,7 @@ pub(crate) fn tree_row_with_badges(
     // A stable id per row (not the layout position), so a press and its release stay on the
     // same row while rows above open or close.
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let resp = ui.interact(r, id, Sense::click_and_drag());
+    let resp = ui.interact(r, id, super::row_sense());
     // While something is dragged (an appearance swatch, drawn under the pointer) `hovered` is
     // off; the row under the pointer still counts, so a drop lands on it.
     let dragged_over = egui::DragAndDrop::has_any_payload(ui.ctx()) && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));

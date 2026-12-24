@@ -2061,6 +2061,26 @@ pub fn panel_motion_ease(progress: f32) -> f32 {
 mod tests {
     use super::*;
 
+    /// After a finger every control is at least 40 points tall, under a frame's published palette
+    /// too, and nothing that was taller shrinks; after a mouse the tokens are as they were.
+    #[test]
+    fn a_finger_gets_taller_controls_and_a_mouse_the_usual_ones() {
+        let mouse = Tokens::get();
+        set_published(Some(PublishedTab { environment: Environment::current(), tokens: mouse, view: mouse, tab_surfaces: false }));
+        set_touch(true);
+        let (finger, small, tall) = (Tokens::get(), target(26.0), target(64.0));
+        set_touch(false);
+        let after = Tokens::get();
+        set_published(None);
+        let heights = |t: Tokens| [t.control_height, t.form_button_height, t.form_checkbox_height, t.form_close_size, t.file_nav_height];
+        for (finger, mouse) in heights(finger).into_iter().zip(heights(mouse)) {
+            assert_eq!(finger, mouse.max(TOUCH_TARGET));
+        }
+        assert!(finger.form_header_height > TOUCH_TARGET && finger.form_footer_height > TOUCH_TARGET);
+        assert_eq!((small, tall), (TOUCH_TARGET, 64.0));
+        assert_eq!(heights(after), heights(mouse));
+    }
+
     /// A surface's isoparms show on its faces less than its edges do, and stay visible against the
     /// view's background (seen at the sheet's silhouette), on both bases.
     #[test]

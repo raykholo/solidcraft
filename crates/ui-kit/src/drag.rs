@@ -55,6 +55,26 @@ pub fn in_held_drag_reach(ui: &egui::Ui, pointer: egui::Pos2) -> bool {
     ui.clip_rect().expand2(egui::vec2(0.0, Tokens::get().space_24)).contains(pointer)
 }
 
+/// What a list's row that can be dragged to another place senses. A finger has no wheel and hardly
+/// hits a scroll bar, so its drag over the rows scrolls the list ([`list_scroll_source`]) and the
+/// rows only take taps; after a mouse, a drag moves the row.
+pub fn row_sense() -> egui::Sense {
+    if solidcraft_theme::touch() { egui::Sense::click() } else { egui::Sense::click_and_drag() }
+}
+
+/// What scrolls a list whose rows sense [`row_sense`]: its bar and the wheel, and a finger's drag.
+pub fn list_scroll_source() -> egui::scroll_area::ScrollSource {
+    use egui::scroll_area::{DragScroll, ScrollSource};
+    let drag = if solidcraft_theme::touch() { DragScroll::Always } else { DragScroll::Never };
+    ScrollSource { scroll_bar: true, mouse_wheel: true, drag }
+}
+
+/// Where a finger taps something `rect` tall whose looks keep their size: as tall as
+/// [`solidcraft_theme::TOUCH_TARGET`], about its middle. After a mouse, `rect` itself.
+pub fn touch_reach(rect: egui::Rect) -> egui::Rect {
+    egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), solidcraft_theme::target(rect.height())))
+}
+
 /// A gap before the first centre to the right of the pointer; hostile coordinates append.
 pub fn drop_index(x: f32, centres: impl IntoIterator<Item = f32>) -> usize {
     let mut count = 0;
@@ -65,4 +85,29 @@ pub fn drop_index(x: f32, centres: impl IntoIterator<Item = f32>) -> usize {
         count += 1;
     }
     count
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::*;
+    use egui::scroll_area::DragScroll;
+
+    /// After a mouse a drag moves the row and never the list; after a finger it's the other way
+    /// around, and a small chip is tapped over a finger's height. Rows grow with it.
+    #[test]
+    fn a_finger_scrolls_a_list_by_its_rows() {
+        let chip = egui::Rect::from_min_size(egui::pos2(10.0, 6.0), egui::vec2(28.0, 28.0));
+        assert!(row_sense().senses_drag() && list_scroll_source().drag == DragScroll::Never);
+        assert_eq!((touch_reach(chip), crate::tree_row_height()), (chip, crate::TREE_ROW_HEIGHT));
+        let docked = crate::history_width(false);
+        solidcraft_theme::set_touch(true);
+        let (sense, source, reach, row) = (row_sense(), list_scroll_source(), touch_reach(chip), crate::tree_row_height());
+        let docked_after = crate::history_width(false);
+        solidcraft_theme::set_touch(false);
+        assert_eq!(docked_after, docked, "the panel layout keeps this width");
+        assert!(sense.senses_click() && !sense.senses_drag());
+        assert!(source.drag == DragScroll::Always && source.scroll_bar && source.mouse_wheel);
+        assert_eq!((reach.center(), reach.size()), (chip.center(), egui::vec2(28.0, 40.0)));
+        assert_eq!(row, solidcraft_theme::TOUCH_TARGET);
+    }
 }

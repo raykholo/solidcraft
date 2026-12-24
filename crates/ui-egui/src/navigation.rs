@@ -8358,6 +8358,32 @@ mod tests {
         assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(0), "the lifts place nothing");
     }
 
+    /// SolidCat: controls get a finger's size once its tap is over, so nothing moves under it, and
+    /// their usual size back with the first move of a mouse.
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn controls_grow_after_a_finger_and_not_under_it() {
+        use crate::input_sources::{Phase, PointerEvent, PointerFrame, Source};
+        let at = egui::pos2(500.0, 400.0);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let stream = |source, phase| {
+            let mut input = PointerFrame::default();
+            input.push(PointerEvent::new(source, 1, phase, at, 0.0));
+            input
+        };
+        let mut h = crate::scenario::Harness::new();
+        h.frames(3);
+        h.frame_with_input(vec![egui::Event::PointerMoved(at), button(true)], stream(Source::Touch, Phase::Down));
+        assert!(!solidcraft_theme::touch(), "the press");
+        h.frame_with_input(vec![button(false)], stream(Source::Touch, Phase::Up));
+        assert!(!solidcraft_theme::touch(), "the lift, whose tap is judged where it was");
+        h.frames(2);
+        assert!(solidcraft_theme::touch() && h.ctx.global_style().interaction.interact_radius > 5.0);
+        h.frame_with_input(vec![egui::Event::PointerMoved(at)], stream(Source::Mouse, Phase::Move));
+        h.frames(1);
+        assert!(!solidcraft_theme::touch(), "a mouse");
+    }
+
     #[test]
     fn touchscreen_tap_selects_and_drag_navigates_through_the_real_viewport() {
         use egui::TouchPhase::{End, Move, Start};

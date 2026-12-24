@@ -37,7 +37,8 @@ On X11 (and XWayland, the default on KDE and GNOME) the mouse and pen come from 
 - A finger in SolidCat (`two_fingers.rs`, `navigation.rs`; stock SolidCraft takes a finger as before):
   - With no tool open one finger turns the model, two fingers pan and pinch-zoom together, a tap selects, and a still hold opens the context menu when it lifts. The first finger turns touchscreen navigation on, unless the person set that preference.
   - With a tool or a dialog open one finger draws or picks. A second finger takes back what the first one's press had started, and until every finger is up only the view moves.
-  - After a finger, controls are at least 40 points high. After a mouse they are their usual size, and a pen changes nothing. Sizes never change while a press is down.
+  - After a finger, controls are at least 40 points high. After a mouse they are their usual size, and a pen changes nothing. Sizes never change while a press is down or in the frame it ends.
+  - After a finger, a drag over the Browser's or the History's rows scrolls them (`ui_kit::row_sense`). After a mouse it moves the row, as before.
 - Small windows (`small_window.rs`): in SolidCat a plugin's side panel, such as the lessons, folds behind a button as the Browser does. It stays open while it is hidden, and a phone shows one side panel at a time.
 - The web app's canvas follows the visual viewport (`apps/solidcraft-web/src/visible_area.rs`), so the page ends above an on-screen keyboard.
 

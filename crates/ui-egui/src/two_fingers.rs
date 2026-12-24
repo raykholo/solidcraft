@@ -53,8 +53,8 @@ const REACH: f32 = 8.0;
 
 /// After a finger, what is tapped is at least [`solidcraft_theme::TOUCH_TARGET`] tall; after a
 /// mouse it is as it was. A pen changes nothing, so a hand and a pen can take turns without the
-/// window moving, and neither does anything while a press is down: a button never leaves the
-/// finger that is on it.
+/// window moving, and neither does anything while a press is down or in the frame it ends: what is
+/// under the finger stays there until its tap has been judged.
 pub(crate) fn sizes(app: &SolveApp, ctx: &egui::Context) {
     if !crate::edition::SOLIDCAT {
         return;
@@ -69,9 +69,14 @@ pub(crate) fn sizes(app: &SolveApp, ctx: &egui::Context) {
     if touch == before || !app.pointers.contacts().is_empty() || ctx.input(|i| i.pointer.any_down()) {
         return;
     }
+    if ctx.input(|i| i.pointer.any_released()) {
+        ctx.request_repaint();
+        return;
+    }
     solidcraft_theme::set_touch(touch);
     let radius = if touch { REACH } else { egui::style::Interaction::default().interact_radius };
-    ctx.global_style_mut(|s| s.interaction.interact_radius = radius);
+    // Both styles, or the reach would be lost when the theme goes from dark to light.
+    ctx.all_styles_mut(|s| s.interaction.interact_radius = radius);
     ctx.request_repaint();
 }
 

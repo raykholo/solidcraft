@@ -1397,15 +1397,19 @@ pub(crate) const SKETCH_CONTENTS: &str = "sketch-contents";
 
 /// The height of a one-row strip docked along the bottom (the History, the Render shots): the
 /// strip's 28-point chip with a six-point inset on each side, and the shared content slot's own
-/// two-point inset, or a form header's height if that is more.
+/// two-point inset, or a form header's height if that is more. The panel layout keeps it, so it is
+/// the same after a finger and after a mouse (`Tokens::base`).
 pub(crate) fn strip_height() -> f32 {
-    let tokens = solidcraft_theme::Tokens::get();
+    let tokens = solidcraft_theme::Tokens::base();
     tokens.form_header_height.max(tokens.space_24 + tokens.space_4 + 2.0 * tokens.space_6 + 2.0 * tokens.space_2)
 }
 
 /// The 2D Timeline's grid heights plus the host's header and content inset above and below it.
 fn chrome_2d() -> f32 {
-    super::HostMetrics::default().header_height + 2.0 * solidcraft_theme::Tokens::get().space_2
+    // The host's own header height (`HostMetrics`), before a finger makes it taller: the panel
+    // layout keeps the heights worked out from it.
+    let tokens = solidcraft_theme::Tokens::base();
+    tokens.form_header_height - tokens.space_8 + 2.0 * tokens.space_2
 }
 
 /// The smallest bottom height that shows the 2D Timeline: History's own panel, tall.
@@ -1490,7 +1494,7 @@ pub(crate) fn set_timeline_tall(app: &mut crate::SolveApp, tall: bool) -> PanelR
 fn registry() -> PanelResult<PanelRegistry> {
     use crate::timeline_2d::canvas::{DOCK_TOTAL_HEIGHT, MIN_DOCK_HEIGHT};
     let mut registry = PanelRegistry::default();
-    let tokens = solidcraft_theme::Tokens::get();
+    let tokens = solidcraft_theme::Tokens::base();
     let chrome_2d = chrome_2d();
     let bottom_height = strip_height();
     for product in Product::ALL.iter().copied() {
