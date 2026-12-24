@@ -1360,7 +1360,8 @@ pub(crate) fn sized_panels(app: &crate::SolveApp) -> Option<SizedPanels> {
     };
     // On a phone or tablet a plugin's panel (the lessons) gives its room back as the Browser does.
     let plugin = |id: &InstanceId| {
-        (crate::edition::SOLIDCAT && layout.instance(id).is_ok_and(|instance| instance.requested_open)).then(|| integration.plugins.sized(id)).flatten()
+        let open = crate::edition::SOLIDCAT && layout.instance(id).is_ok_and(|instance| instance.requested_open);
+        if open { integration.plugins.sized(id) } else { None }
     };
     let mut sides: Vec<&Column> = layout.columns.iter().filter(|column| column.zone.side()).collect();
     sides.sort_by_key(|column| column.zone);
