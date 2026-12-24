@@ -197,6 +197,11 @@ pub fn default_dir() -> Option<PathBuf> {
     crate::recovery::default_dir().and_then(|d| d.parent().map(|p| p.join("crashes")))
 }
 
+/// The app a report's message names, which the person reads in Help > Crash Reports: the one they ran.
+fn app_name() -> &'static str {
+    crate::recovery::store_name(true)
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -534,7 +539,7 @@ fn device_lost_report(reason: &str, recovered: bool) -> Option<String> {
     let said = if reason.is_empty() { "no reason given".to_string() } else { reason.clone() };
     let (message, location, kind) = if recovered {
         (
-            format!("The graphics device was lost and SolidCraft made a new one; the session went on: {said}"),
+            format!("The graphics device was lost and {} made a new one; the session went on: {said}", app_name()),
             "graphics device lost, replaced",
             "device_lost_recovered",
         )
@@ -1638,14 +1643,14 @@ fn unclean_exit(dir: &Path, build: &Build, journal: &Path) {
                 frames.extend(walk.iter().filter_map(Value::as_str).take(MAX_FRAMES).map(|f| limited(f, 300)));
             }
             (
-                format!("SolidCraft {was} (started {when}) crashed with {name} ({code}) in {at} {during}"),
+                format!("{} {was} (started {when}) crashed with {name} ({code}) in {at} {during}", app_name()),
                 format!("native exception in {at}"),
                 format!("{code} {short} {}", startup_signature.map_or(signature_command.as_deref().unwrap_or("idle"), |(p, _)| p.as_str())),
                 frames,
             )
         }
         None => (
-            format!("SolidCraft {was} (started {when}) ended without a clean exit {during}"),
+            format!("{} {was} (started {when}) ended without a clean exit {during}", app_name()),
             match (&starting, doing) {
                 (Some((p, _)), _) => format!("unclean exit during startup: {p}"),
                 (None, c) => format!("unclean exit in {}", c.unwrap_or("(between commands)")),

@@ -621,6 +621,9 @@ fn a_journal_left_behind_by_a_second_install_is_not_reported_as_an_unclean_exit(
     let _ = fs::remove_dir_all(&d);
 }
 
+/// The app the reports name: the one the person ran.
+const APP: &str = if cfg!(feature = "solidcat") { "SolidCat" } else { "SolidCraft" };
+
 /// An idle session of another version that ended without a clean exit was most likely closed by
 /// an update or an installer: it is not reported (#17890). The same version idle, or another
 /// version in a command, while starting up, before its first startup step or with a journal
@@ -648,9 +651,9 @@ fn an_idle_unclean_exit_of_another_version_is_not_reported() {
     let mut messages: Vec<String> = list(&d).into_iter().map(|s| s.message).collect();
     messages.sort();
     assert_eq!(messages.len(), 3, "{messages:?}");
-    assert!(messages.iter().any(|m| m.starts_with("SolidCraft 9.9.8") && m.contains("while running `solid.fillet`")), "{messages:?}");
-    assert!(messages.iter().any(|m| m.starts_with("SolidCraft 9.9.8") && m.contains("during startup (device creation")), "{messages:?}");
-    assert!(messages.iter().any(|m| m.starts_with("SolidCraft 9.9.9") && m.contains("between commands")), "{messages:?}");
+    assert!(messages.iter().any(|m| m.starts_with(&format!("{APP} 9.9.8")) && m.contains("while running `solid.fillet`")), "{messages:?}");
+    assert!(messages.iter().any(|m| m.starts_with(&format!("{APP} 9.9.8")) && m.contains("during startup (device creation")), "{messages:?}");
+    assert!(messages.iter().any(|m| m.starts_with(&format!("{APP} 9.9.9")) && m.contains("between commands")), "{messages:?}");
     let _ = fs::remove_dir_all(&d);
     // Each on its own, as they would share the report above (the signature leaves out numbers):
     // a run with no startup step recorded never got up, so it did not end idle; and a journal
@@ -665,7 +668,7 @@ fn an_idle_unclean_exit_of_another_version_is_not_reported() {
         fs::write(&p, lines.join("\n")).unwrap();
         unclean_exit(&d, &build(), &p);
         let messages: Vec<String> = list(&d).into_iter().map(|s| s.message).collect();
-        assert!(messages.len() == 1 && messages[0].starts_with("SolidCraft 9.9.8"), "{name}: {messages:?}");
+        assert!(messages.len() == 1 && messages[0].starts_with(&format!("{APP} 9.9.8")), "{name}: {messages:?}");
         let _ = fs::remove_dir_all(&d);
     }
 }
