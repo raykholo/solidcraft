@@ -22,7 +22,8 @@ mod perf_tests;
 pub const FOLDER: &str = ".grants";
 /// The most records read, as many as preferences keep.
 pub const MAX_RECORDS: usize = 256;
-/// The largest record read.
+/// The largest record read. A record names every command its plugin may run, and one that may run
+/// most of them needs far more than the 64 KiB that were enough for command groups.
 const MAX_RECORD_BYTES: u64 = 1 << 20;
 /// The most folder entries looked at while reading the store.
 const MAX_ENTRIES: usize = 1024;

@@ -1,4 +1,14 @@
 {
+  "ar": {
+    "prefs.theme_include_pointer_cat_tip": "ملف السمة المحفوظ من مظهرك الحالي يحتفظ أيضًا بمؤشرك وقطتك.",
+    "prefs.pointer_tip": "استخدم مؤشر السمة أو المؤشر الذي يرسمه نظامك."
+  },
+  "de": {
+    "cat.agent.theme": "Vom Thema (Standard)",
+    "cat.coat.theme": "Standard (vom Thema: {name})",
+    "prefs.pointer_tip": "Den Zeiger aus dem Design verwenden oder den Ihres Systems.",
+    "prefs.theme_include_pointer_cat_tip": "Eine Designdatei, die aus dem aktuellen Aussehen gespeichert wird, enthält auch Ihren Zeiger und Ihre Katze."
+  },
   "en": {
     "prefs.theme_include_pointer_cat": "Include my pointer and cat",
     "cat.agent.theme": "From theme (default)",
@@ -9,10 +19,6 @@
     "prefs.theme_include_pointer_cat_tip": "A theme file saved from your current look also keeps your pointer and cat.",
     "prefs.pointer_tip": "Use the pointer from the theme, or the one your system draws."
   },
-  "ar": {
-    "prefs.theme_include_pointer_cat_tip": "ملف السمة المحفوظ من مظهرك الحالي يحتفظ أيضًا بمؤشرك وقطتك.",
-    "prefs.pointer_tip": "استخدم مؤشر السمة أو المؤشر الذي يرسمه نظامك."
-  },
   "he": {
     "prefs.theme_include_pointer_cat_tip": "קובץ ערכת נושא שנשמר מהמראה הנוכחי שומר גם את הסמן והחתול שלך.",
     "prefs.pointer_tip": "שימוש בסמן של ערכת הנושא או בסמן של המערכת."
@@ -21,6 +27,10 @@
     "prefs.theme_include_pointer_cat_tip": "現在の外観から保存したテーマファイルに、ポインターと猫も含めます。",
     "prefs.pointer_tip": "テーマのポインター、またはシステムのポインターを使います。"
   },
+  "ko": {
+    "prefs.theme_include_pointer_cat_tip": "현재 모양에서 저장한 테마 파일에 포인터와 고양이도 함께 저장됩니다.",
+    "prefs.pointer_tip": "테마의 포인터를 사용하거나 시스템 포인터를 사용합니다."
+  },
   "vi": {
     "prefs.theme_include_pointer_cat_tip": "Tệp chủ đề được lưu từ giao diện hiện tại cũng giữ con trỏ và mèo của bạn.",
     "prefs.pointer_tip": "Dùng con trỏ của chủ đề hoặc con trỏ của hệ thống."
@@ -28,13 +38,5 @@
   "zh": {
     "prefs.theme_include_pointer_cat_tip": "从当前外观保存的主题文件也会保留您的指针和猫。",
     "prefs.pointer_tip": "使用主题的指针，或系统的指针。"
-  },
-  "de": {
-    "prefs.theme_include_pointer_cat_tip": "Eine Designdatei, die aus dem aktuellen Aussehen gespeichert wird, enthält auch Ihren Zeiger und Ihre Katze.",
-    "prefs.pointer_tip": "Den Zeiger aus dem Design verwenden oder den Ihres Systems."
-  },
-  "ko": {
-    "prefs.theme_include_pointer_cat_tip": "현재 모양에서 저장한 테마 파일에 포인터와 고양이도 함께 저장됩니다.",
-    "prefs.pointer_tip": "테마의 포인터를 사용하거나 시스템 포인터를 사용합니다."
   }
 }

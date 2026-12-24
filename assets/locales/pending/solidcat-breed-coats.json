@@ -1,4 +1,8 @@
 {
+  "de": {
+    "cat.coat.persian": "Perser",
+    "cat.coat.scottish-fold": "Scottish Fold"
+  },
   "en": {
     "cat.coat.persian": "Persian",
     "cat.coat.scottish-fold": "Scottish Fold"

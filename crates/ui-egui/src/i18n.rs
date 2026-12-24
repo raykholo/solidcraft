@@ -1901,6 +1901,18 @@ mod tests {
         }
     }
 
+    /// The cat's messages are left out above because they ship in English and German: so German has them all.
+    #[test]
+    fn german_carries_every_message_of_the_cat() {
+        install();
+        let english: Messages = serde_json::from_str(ENGLISH.source).unwrap();
+        let german: Messages = serde_json::from_str(LOCALES.iter().find(|c| c.id == "de").unwrap().source).unwrap();
+        let cats: Vec<&str> = english.keys().filter(|id| id.starts_with(ENGLISH_AND_GERMAN_ONLY)).map(String::as_str).collect();
+        assert!(!cats.is_empty());
+        let missing: Vec<&str> = cats.into_iter().filter(|id| !german.contains_key(*id)).collect();
+        assert!(missing.is_empty(), "German is missing {}", missing.join(", "));
+    }
+
     /// A toolbar tab or panel reaches the UI as a bare source string (`toolbar::TABS`,
     /// `CommandSpec::tab` / `.panel`) and is resolved only by `label()`'s English-text lookup, so
     /// a heading missing from `en.json` can never translate in any locale. There are a dozen of

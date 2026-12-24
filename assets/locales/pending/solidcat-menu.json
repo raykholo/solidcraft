@@ -1,5 +1,9 @@
 {
   "de": {
+    "cat.looks.look": "Aussehen",
+    "cat.looks.mood": "Laune und Gewohnheiten",
+    "cat.looks.surprise": "Überrasch mich",
+    "cat.looks.yours": "Ihre Katze",
     "cat.menu.apricot": "Aprikose",
     "cat.menu.background": "Hintergrund",
     "cat.menu.cream": "Creme",
@@ -10,11 +14,13 @@
     "cat.menu.peach": "Sanftes Pfirsich",
     "cat.menu.pet": "Purrcy streicheln",
     "cat.menu.purr": "Schnurr…",
+    "cat.ribbon.background": "Hintergrund",
+    "cat.ribbon.feed": "Füttern",
+    "cat.ribbon.group": "Katze",
     "cat.ribbon.looks": "Aussehen",
-    "cat.looks.surprise": "Überrasch mich",
-    "cat.looks.yours": "Ihre Katze",
-    "cat.looks.mood": "Laune und Gewohnheiten",
-    "cat.looks.look": "Aussehen"
+    "cat.ribbon.pet": "Streicheln",
+    "cat.ribbon.purrcy": "Purrcy",
+    "cat.ribbon.toggle": "Katze ein/aus"
   },
   "en": {
     "cat.menu.apricot": "Apricot",

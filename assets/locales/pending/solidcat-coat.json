@@ -1,4 +1,19 @@
 {
+  "de": {
+    "cat.chonk.label": "Rundlichkeit",
+    "cat.chonk.max": "Kugelrund",
+    "cat.chonk.thin": "Schlank",
+    "cat.chonk.tip": "Wie rund die Katze ist.",
+    "cat.coat.calico": "Dreifarbig",
+    "cat.coat.default": "Standard",
+    "cat.coat.error": "Diese Felldatei kann nicht verwendet werden: {reason}",
+    "cat.coat.file": "Aus Datei…",
+    "cat.coat.label": "Fell der Katze",
+    "cat.coat.make": "Ein Fell wie das Ihrer Katze erstellen",
+    "cat.coat.tabby": "Getigert",
+    "cat.coat.tip": "Das Fell der Katze oder ein Fell aus Ihrer eigenen Datei.",
+    "cat.coat.tuxedo": "Smoking"
+  },
   "en": {
     "cat.chonk.label": "Chonk",
     "cat.chonk.max": "Max chonk",
@@ -13,9 +28,5 @@
     "cat.coat.tuxedo": "Tuxedo",
     "cat.coat.tip": "The cat's fur, or a coat from your own file.",
     "cat.chonk.tip": "How round the cat is."
-  },
-  "de": {
-    "cat.coat.tip": "Das Fell der Katze oder ein Fell aus Ihrer eigenen Datei.",
-    "cat.chonk.tip": "Wie rund die Katze ist."
   }
 }

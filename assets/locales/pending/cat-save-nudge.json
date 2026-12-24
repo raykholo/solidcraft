@@ -1,4 +1,13 @@
 {
+  "de": {
+    "cat.nudge.later": "Später",
+    "cat.nudge.question": "Seit {n} Min. nicht gespeichert. Jetzt speichern?",
+    "cat.nudge.save": "Speichern",
+    "cat.prefs.save_nudge": "Ans Speichern erinnern",
+    "cat.prefs.save_nudge_minutes": "Abstand der Erinnerung (Minuten)",
+    "cat.prefs.save_nudge_minutes_tip": "Wie lange Änderungen ungespeichert bleiben, bevor die Katze fragt.",
+    "cat.prefs.save_nudge_tip": "Sind Änderungen eine Weile nicht gespeichert, fragt die Katze, ob sie jetzt gespeichert werden sollen."
+  },
   "en": {
     "cat.nudge.later": "Later",
     "cat.nudge.question": "Unsaved for {n} min. Save now?",

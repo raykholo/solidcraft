@@ -1,4 +1,11 @@
 {
+  "de": {
+    "cat.agent.cat": "Die Katze ist der Zeiger des Agenten",
+    "cat.agent.chase": "Jagen, solange mein Zeiger ruht",
+    "cat.agent.ignore": "Zeiger des Agenten ignorieren",
+    "cat.prefs.agent": "Wenn ein Agent die App bedient",
+    "cat.prefs.agent_help": "Gilt, solange der Zeiger des Agenten angezeigt wird (Ansichtseinstellungen)."
+  },
   "en": {
     "cat.agent.cat": "The cat is the agent pointer",
     "cat.agent.chase": "Chase while my pointer is idle",

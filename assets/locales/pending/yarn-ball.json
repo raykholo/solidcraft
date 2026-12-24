@@ -1,4 +1,8 @@
 {
+  "de": {
+    "cat.yarn.away": "Wollknäuel wegräumen",
+    "cat.yarn.ball": "Wollknäuel"
+  },
   "en": {
     "cat.yarn.away": "Put the yarn away",
     "cat.yarn.ball": "Yarn ball"
