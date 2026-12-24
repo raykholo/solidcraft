@@ -87,6 +87,27 @@
         const info = found.info ?? {}, names = [info.vendor, info.architecture, info.device, info.description].join(" ");
         return info.isFallbackAdapter || found.isFallbackAdapter || software.test(names) ? "software" : "card";
       })();
+      // WebGPU compiles a pipeline asked for the plain way in the process that draws every page: a
+      // large one stops the picture for a quarter of a second. Between only(true) and only(false) the
+      // app's pipelines are compiled in the background instead, and what it gets can't be drawn with.
+      // Once `busy` is 0 it asks again, and Chrome finds the finished ones. Other browsers would
+      // compile them a second time, so there the app makes them at their first use.
+      const inBackground = () => {
+        const device = window.GPUDevice?.prototype;
+        if (!/\bChrom(e|ium)\//.test(navigator.userAgent) || !device?.createRenderPipelineAsync || !device.createComputePipelineAsync) return;
+        const kinds = ["createRenderPipeline", "createComputePipeline"], plain = kinds.map((kind) => device[kind]);
+        // Held on to, so that the browser still has them when the app asks again.
+        const kept = [], page = window.solidcraftInBackground = { busy: 0, only(on) {
+          kinds.forEach((kind, i) => {
+            device[kind] = !on ? plain[i] : function (wanted) {
+              page.busy += 1;
+              // A refused one is noticed when the app asks for it the plain way.
+              this[`${kind}Async`](wanted).then((made) => kept.push(made), () => {}).then(() => { page.busy -= 1; });
+              return {};
+            };
+          });
+        } };
+      };
       try {
         // As the app chooses (src/graphics.rs `choose`, src/channel.rs): `?webgl` now or earlier, else
         // WebGPU where the browser has an adapter for it. The cat's edition also draws with WebGL where
@@ -100,6 +121,7 @@
         const chosen = () => !edition || query.has("webgpu") || (stored && holds(localStorage, "webgpu"));
         const kind = webgl ? "none" : await webgpu();
         if (kind === "card" || (kind === "software" && chosen())) {
+          if (edition) inBackground();
           ahead.skipped = "WebGPU";
           return;
         }

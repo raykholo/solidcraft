@@ -117,6 +117,12 @@ impl Kept {
         self.made.get_or_init(|| self.recipe.make())
     }
 
+    /// Ask the device for the pipeline without keeping it, where that only has the browser compile
+    /// it (`ahead::Behind`).
+    pub(crate) fn make_and_drop(&self) {
+        drop(self.recipe.make());
+    }
+
     pub(crate) fn is_made(&self) -> bool {
         self.made.get().is_some()
     }

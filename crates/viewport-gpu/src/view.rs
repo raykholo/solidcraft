@@ -19,6 +19,7 @@ use crate::environment::Environment;
 use crate::pbr;
 
 mod ahead;
+pub use ahead::Behind;
 mod ao;
 pub mod bead_texture;
 pub use ao::GroundAo;
@@ -9775,7 +9776,7 @@ mod glass_tests {
         render_frame(&mut renderer, &device, &queue, &test_frame(scene(), 1.0), false);
         let mut before = renderer.maker.made().len();
         let mut calls = 0;
-        while renderer.make_ahead(&device, &queue, true) {
+        while renderer.make_ahead(&device, &queue, true, None) {
             let made = renderer.maker.made().len();
             assert!(made <= before + 1, "one piece makes at most one pipeline");
             before = made;
@@ -9796,7 +9797,7 @@ mod glass_tests {
         ] {
             assert!(once(&made, name), "{name} made once: {made:?}");
         }
-        assert!(!renderer.make_ahead(&device, &queue, true), "nothing is left");
+        assert!(!renderer.make_ahead(&device, &queue, true, None), "nothing is left");
 
         // The first section after it: drawn with what is there.
         let mut frame = test_frame(scene(), 1.0);
@@ -9806,8 +9807,58 @@ mod glass_tests {
         assert_eq!(renderer.maker.made(), made, "the gesture makes none");
 
         let mut other = Renderer::with_pipelines(&device, target, window, None, true);
-        assert!(other.make_ahead(&device, &queue, true), "a new device's renderer starts over");
+        assert!(other.make_ahead(&device, &queue, true, None), "a new device's renderer starts over");
         assert!(once(&other.maker.made(), "sc_tris_whole vs_tri fs_solid_whole"));
+    }
+
+    /// Where the browser compiles in the background, everything unmade is asked for at once and not
+    /// kept, nothing is made while the browser is busy, and then all is made as without it.
+    #[test]
+    fn nothing_is_made_ahead_while_the_browser_still_compiles_it() {
+        use std::cell::Cell;
+        thread_local! {
+            static ONLY: Cell<bool> = const { Cell::new(false) };
+            static ASKED: Cell<u32> = const { Cell::new(0) };
+            static BUSY: Cell<bool> = const { Cell::new(true) };
+        }
+        let (_, device, queue) = match crate::open_headless(crate::test_env::policy()) {
+            Ok(opened) => opened,
+            Err(error) if crate::test_env::skip_unless_required(crate::test_env::required(), &error) => return,
+            Err(error) => panic!("required GPU unavailable: {error}"),
+        };
+        let behind = Behind {
+            only: |on| {
+                ONLY.set(on);
+                ASKED.set(ASKED.get() + u32::from(on));
+            },
+            busy: || BUSY.get(),
+        };
+        let window = GpuTarget { format: wgpu::TextureFormat::Rgba8Unorm, depth: None, samples: 1, tess: false, oit: false, edges: false };
+        let target = GpuTarget { depth: Some(crate::depth_format(&device, true)), ..window };
+        let mut renderer = Renderer::with_pipelines(&device, target, window, None, true);
+        // Some are made with the renderer or with the shadow's shaders, on every device.
+        assert!(renderer.shadow_kit(&device).is_some());
+        let first = renderer.maker.made().len();
+        assert!(renderer.make_ahead(&device, &queue, true, Some(behind)));
+        let mut asked = renderer.maker.made().split_off(first);
+        assert!(asked.iter().any(|m| m == "sc_ground_shadow vs_blur fs_blur"), "the shadow's are asked for: {asked:?}");
+        assert!(!ONLY.get(), "what follows is made to be drawn with");
+        assert!(renderer.maker.labeled("sc_tris_whole").iter().all(|kept| !kept.is_made()), "what was asked for isn't kept");
+        for _ in 0..3 {
+            assert!(renderer.make_ahead(&device, &queue, true, Some(behind)), "it isn't done yet");
+        }
+        assert_eq!(renderer.maker.made().split_off(first), asked, "nothing is made while the browser is busy");
+        BUSY.set(false);
+        let mut calls = 0;
+        while renderer.make_ahead(&device, &queue, true, Some(behind)) {
+            calls += 1;
+            assert!(calls < 1000, "it comes to an end");
+        }
+        let mut made = renderer.maker.made().split_off(first + asked.len());
+        asked.sort();
+        made.sort();
+        assert_eq!(made, asked, "what was asked for is made once more, to be drawn with");
+        assert_eq!(ASKED.get(), 1, "the browser is asked once");
     }
 
     #[test]

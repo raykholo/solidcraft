@@ -220,9 +220,9 @@ impl egui_wgpu::CallbackTrait for ViewportCallback {
 
 /// Make one more piece of what a first hover, selection or section draws with
 /// ([`Renderer::make_ahead`]): false when nothing is left, or the view has no pipelines yet.
-pub fn make_ahead(rs: &egui_wgpu::RenderState, draws: bool) -> bool {
+pub fn make_ahead(rs: &egui_wgpu::RenderState, draws: bool, behind: Option<solidcraft_viewport_gpu::view::Behind>) -> bool {
     let mut renderer = rs.renderer.write();
-    renderer.callback_resources.get_mut::<Renderer>().is_some_and(|view| view.make_ahead(&rs.device, &rs.queue, draws))
+    renderer.callback_resources.get_mut::<Renderer>().is_some_and(|view| view.make_ahead(&rs.device, &rs.queue, draws, behind))
 }
 
 impl egui_wgpu::CallbackTrait for TileCallback {

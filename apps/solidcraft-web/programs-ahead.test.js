@@ -121,17 +121,17 @@ test('a lost context and a program that never ends stop the work', async () => {
 });
 
 /** Runs the page's part; `adapter`: what WebGPU offers, undefined for a browser without WebGPU. */
-async function open(url, { adapter, stored = {}, tab = {}, Worker, localStorage, page = PAGE } = {}) {
-  const started = [], window = {}, asks = [];
+async function open(url, { adapter, stored = {}, tab = {}, Worker, localStorage, page = PAGE, GPUDevice, userAgent = 'Chrome/158.0' } = {}) {
+  const started = [], window = { GPUDevice }, asks = [];
   class Counted { constructor(file) { this.file = file; started.push(this); } postMessage(data) { this.sent = data; } }
   vm.runInNewContext(page, {
     window, URLSearchParams, location: new URL(url), performance: { timeOrigin: 400 },
-    navigator: adapter === undefined ? {} : { gpu: { requestAdapter: async () => { asks.push(url); if (adapter instanceof Error) throw adapter; return adapter; } } },
+    navigator: adapter === undefined ? { userAgent } : { userAgent, gpu: { requestAdapter: async () => { asks.push(url); if (adapter instanceof Error) throw adapter; return adapter; } } },
     localStorage: localStorage ?? { getItem: (key) => stored[key] ?? null }, Worker: Worker ?? Counted,
     sessionStorage: { getItem: (key) => tab[key] ?? null },
   });
   await new Promise(setImmediate);
-  return { started, ahead: window.solidcraftProgramsAhead, webgpu: window.solidcraftWebgpu, asks };
+  return { started, ahead: window.solidcraftProgramsAhead, webgpu: window.solidcraftWebgpu, background: window.solidcraftInBackground, asks };
 }
 
 test('the worker starts only where the app will draw with WebGL', async () => {
@@ -151,6 +151,40 @@ test('the worker starts only where the app will draw with WebGL', async () => {
     assert.equal(started.length, starts, `${url} ${JSON.stringify(browser)}`);
     assert.equal(ahead.skipped, starts ? undefined : 'WebGPU');
   }
+});
+
+test("SolidCat's page has WebGPU's pipelines compiled in the background, and only while asked to", async () => {
+  const page = PAGE.replace('const edition = ""', 'const edition = "solidcat:"'), url = 'https://example.org/app/';
+  const device = () => {
+    const asked = [], settle = [];
+    class GPUDevice {
+      createRenderPipeline(wanted) { asked.push(`plain ${wanted}`); return `made ${wanted}`; }
+      createComputePipeline(wanted) { return this.createRenderPipeline(wanted); }
+      createRenderPipelineAsync(wanted) { asked.push(`behind ${wanted}`); return new Promise((ok, no) => settle.push([ok, no])); }
+      createComputePipelineAsync(wanted) { return this.createRenderPipelineAsync(wanted); }
+    }
+    return { GPUDevice, asked, settle };
+  };
+  const { GPUDevice, asked, settle } = device();
+  const { background } = await open(url, { page, adapter: {}, GPUDevice });
+  const app = new GPUDevice();
+  assert.equal(app.createRenderPipeline('a'), 'made a', 'until it is asked, nothing changes');
+  background.only(true);
+  assert.notEqual(app.createRenderPipeline('b'), 'made b');
+  app.createComputePipeline('c');
+  background.only(false);
+  assert.equal(background.busy, 2);
+  assert.equal(app.createComputePipeline('d'), 'made d');
+  assert.deepEqual(asked, ['plain a', 'behind b', 'behind c', 'plain d']);
+  settle[0][0]('b');
+  settle[1][1](new Error('refused'));
+  await new Promise(setImmediate);
+  assert.equal(background.busy, 0, 'a refused one counts as done');
+  // Not in stock, not with WebGL, not where the browser wouldn't find them again.
+  for (const [name, browser] of Object.entries({
+    stock: { adapter: {} }, WebGL: { page, adapter: null }, Safari: { page, adapter: {}, userAgent: 'Version/26.0 Safari/605.1.15' },
+    old: { page, adapter: {}, GPUDevice: class {} },
+  })) assert.equal((await open(url, { GPUDevice: device().GPUDevice, ...browser })).background, undefined, name);
 });
 
 test('the page shows the counts, and no failure reaches it', async () => {

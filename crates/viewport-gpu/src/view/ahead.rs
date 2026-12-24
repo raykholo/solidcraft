@@ -12,8 +12,10 @@
 //!
 //! wgpu has no way to ask for a render or compute pipeline without waiting
 //! (`createRenderPipelineAsync`, `KHR_parallel_shader_compile`), so one link is the smallest
-//! piece there is. In a browser it is short only when the program is in the browser's cache
-//! already, which `programs-ahead.js` sees to on another thread.
+//! piece there is. In a browser it is short only when the browser has the program already: with
+//! WebGL `programs-ahead.js` sees to that on another thread, with WebGPU the page compiles the
+//! same pipelines in the background first ([`Behind`]). Then the renderer makes them as always, so
+//! one the device refuses is noticed as always.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -79,6 +81,18 @@ const ORDER: [(&str, Bind); 42] = [
     ("sc_tris_planned", Bind::Scene),
 ];
 
+/// How a page has pipelines compiled out of the picture's way (WebGPU, index.html's
+/// `solidcraftInBackground`). Asked for the plain way, one large pipeline stops everything the
+/// browser draws for a quarter of a second.
+#[derive(Clone, Copy)]
+pub struct Behind {
+    /// Between `true` and `false`, pipelines asked for are only compiled in the background: what
+    /// comes back can't be drawn with, and is dropped.
+    pub only: fn(bool),
+    /// Whether some of them are still being compiled.
+    pub busy: fn() -> bool,
+}
+
 /// What a pipeline in [`ORDER`] is drawn with.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bind {
@@ -90,6 +104,8 @@ enum Bind {
 
 /// One piece of work.
 enum Piece {
+    /// Have everything that isn't made yet compiled in the background ([`Behind`]).
+    Ask,
     /// The ground shadow's shaders and layouts; its pipelines are pieces of their own.
     ShadowKit,
     /// The pipelines that cull placements on the GPU.
@@ -122,15 +138,29 @@ const ZEROS: wgpu::BufferAddress = 1024;
 
 impl Renderer {
     /// Make one more piece of what a first gesture draws with, and return true; false when there
-    /// is nothing left. `draws`: also draw once with each pipeline, for a browser. Call it between
-    /// frames while nothing moves. One call is one piece, but a piece can't be cut short: the
-    /// caller counts the time.
-    pub fn make_ahead(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, draws: bool) -> bool {
+    /// is nothing left. `draws`: also draw once with each pipeline, for a browser. `behind`: have
+    /// the browser compile them first; a call that finds it still busy makes nothing, and returns
+    /// true. Call it between frames while nothing moves. One call is one piece, but a piece can't
+    /// be cut short: the caller counts the time.
+    pub fn make_ahead(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, draws: bool, behind: Option<Behind>) -> bool {
         if !self.ahead.planned {
             self.ahead.planned = true;
             self.plan_ahead(device, draws);
+            if behind.is_some() {
+                self.ahead.todo.push_front(Piece::Ask);
+            }
         }
         while let Some(piece) = self.ahead.todo.pop_front() {
+            if let Some(behind) = behind {
+                if matches!(piece, Piece::Ask) {
+                    self.ask_behind(device, behind);
+                    return true;
+                }
+                if (behind.busy)() {
+                    self.ahead.todo.push_front(piece);
+                    return true;
+                }
+            }
             if self.make_piece(device, queue, draws, piece) {
                 return true;
             }
@@ -161,9 +191,34 @@ impl Renderer {
         }
     }
 
+    /// Have the pipelines that aren't made yet compiled in the background.
+    fn ask_behind(&mut self, device: &wgpu::Device, behind: Behind) {
+        // The shadow's pipelines are known once its shaders are.
+        let _ = self.shadow_kit(device);
+        let unmade: Vec<_> = ORDER.iter().flat_map(|(label, _)| self.maker.labeled(label)).filter(|kept| !kept.is_made()).collect();
+        let cull = gpu_cull::supported(device) && self.cull_kernel_wanted();
+        (behind.only)(true);
+        for kept in &unmade {
+            kept.make_and_drop();
+        }
+        if cull {
+            drop(gpu_cull::Kernel::new(device));
+        }
+        (behind.only)(false);
+    }
+
+    /// Whether the pipelines that cull placements are still to be made. A scene culled on the GPU
+    /// has them already, in its cull.
+    fn cull_kernel_wanted(&self) -> bool {
+        let model = &self.pic.model;
+        model.cull_kernel.is_none() && !model.cull_kernel_failed && model.gpu_cull.is_none()
+    }
+
     /// Whether `piece` still had to be made.
     fn make_piece(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, draws: bool, piece: Piece) -> bool {
         match piece {
+            // Nothing compiles in the background here.
+            Piece::Ask => false,
             Piece::ShadowKit => {
                 let fresh = self.shadow_kit.is_none();
                 if self.shadow_kit(device).is_none() {
@@ -175,11 +230,10 @@ impl Renderer {
                 fresh
             }
             Piece::CullKernel => {
-                let model = &mut self.pic.model;
-                // A scene culled on the GPU has them already, in its cull.
-                if model.cull_kernel.is_some() || model.cull_kernel_failed || model.gpu_cull.is_some() {
+                if !self.cull_kernel_wanted() {
                     return false;
                 }
+                let model = &mut self.pic.model;
                 model.cull_kernel = gpu_cull::Kernel::new(device).map(Arc::new);
                 model.cull_kernel_failed = model.cull_kernel.is_none();
                 true

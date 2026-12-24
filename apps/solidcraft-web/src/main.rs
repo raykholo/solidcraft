@@ -2017,6 +2017,7 @@ mod web {
         let get = |name: &str| js_sys::Reflect::get(&told, &name.into()).ok();
         match get("skipped").and_then(|why| why.as_string()).as_deref() {
             Some("software renderer") => return Programs::Slow,
+            Some("WebGPU") => return behind().map_or(Programs::Slow, Programs::Behind),
             Some(_) => return Programs::Ready,
             None => {}
         }
@@ -2025,6 +2026,27 @@ mod web {
         let linked = count("ready") > 0.0 && count("ready") >= count("asked");
         let late = window.performance().is_none_or(|p| p.now() > PROGRAMS_MS);
         if linked || late { Programs::Ready } else { Programs::Coming }
+    }
+
+    /// index.html's `solidcraftInBackground`, in browsers that compile a WebGPU pipeline out of the
+    /// picture's way and then find it again.
+    #[cfg(feature = "solidcat")]
+    fn behind() -> Option<solidcraft_viewport_gpu::view::Behind> {
+        fn page() -> Option<wasm_bindgen::JsValue> {
+            js_sys::Reflect::get(&web_sys::window()?, &"solidcraftInBackground".into()).ok().filter(|page| page.is_object())
+        }
+        page()?;
+        Some(solidcraft_viewport_gpu::view::Behind {
+            only: |on| {
+                if let Some(page) = page()
+                    && let Ok(only) = js_sys::Reflect::get(&page, &"only".into())
+                    && let Some(only) = only.dyn_ref::<js_sys::Function>()
+                {
+                    let _ = only.call1(&page, &on.into());
+                }
+            },
+            busy: || page().and_then(|page| js_sys::Reflect::get(&page, &"busy".into()).ok()).and_then(|n| n.as_f64()).is_some_and(|n| n > 0.0),
+        })
     }
 
     /// Install the GPU viewport the desktop's way: the scene is drawn offscreen with its own depth

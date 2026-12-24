@@ -40,13 +40,16 @@ const LIT_MESHES: usize = 4;
 const SECTION_TRIANGLES: usize = 8192;
 
 /// Whether making the renderer's programs now is quick.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub enum Programs {
     /// The browser has them, or there is nothing to wait for.
     Ready,
+    /// The browser compiles them in the background when asked, and then has them.
+    Behind(solidcraft_viewport_gpu::view::Behind),
     /// Something else is linking them: they are quick later.
     Coming,
-    /// Each would take seconds (a software renderer): they wait for their first use.
+    /// Each would stop the picture (a software renderer, or a browser that can't compile them in
+    /// the background): they wait for their first use.
     Slow,
 }
 
@@ -168,13 +171,18 @@ impl SolveApp {
             && !asked(self)
             && let Some(state) = state
         {
-            match programs() {
-                Programs::Ready => {
-                    made = solidcraft_viewport_egui::make_ahead(state, true);
-                    self.made_ahead.drawn = !made;
+            let behind = match programs() {
+                Programs::Ready => Some(None),
+                Programs::Behind(behind) => Some(Some(behind)),
+                Programs::Coming => {
+                    waiting = true;
+                    None
                 }
-                Programs::Coming => waiting = true,
-                Programs::Slow => {}
+                Programs::Slow => None,
+            };
+            if let Some(behind) = behind {
+                made = solidcraft_viewport_egui::make_ahead(state, true, behind);
+                self.made_ahead.drawn = !made;
             }
         }
         // One of the renderer's pieces is a frame's work; the lookups' slices are far smaller.
