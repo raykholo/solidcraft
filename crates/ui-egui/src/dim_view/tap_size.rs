@@ -2,6 +2,9 @@
 use super::*;
 use solidcraft_engine::sketch::{CurveKind, Sketch};
 
+/// The button's size: a comfortable target for a finger.
+const TAP_SIZE: egui::Vec2 = vec2(88.0, 44.0);
+
 fn selected(app: &SolveApp) -> Option<(u64, String)> {
     let sketch = app.session.active_sketch?;
     let [Sel::SketchCurve { id, sketch: owner }] = app.session.selection.as_slice() else { return None };
@@ -156,15 +159,17 @@ pub(crate) fn show(app: &mut SolveApp, ui: &egui::Ui, proj: &Proj) {
         app.preferences.angle_decimals,
     );
     let text = canvas_label(text, &app.session.doc.units, app.ui.dimension_hide_design_unit);
-    let drawable =
-        app.viewport.layout.as_ref().map(|layout| layout.drawable).filter(|rect| rect.is_finite() && rect.is_positive()).unwrap_or(proj.rect);
-    let at = (anchor + vec2(20.0, -56.0)).clamp(drawable.min, (drawable.max - vec2(100.0, 48.0)).max(drawable.min));
+    let layout = app.viewport.layout.as_ref();
+    let drawable = layout.map(|layout| layout.drawable).filter(|rect| rect.is_finite() && rect.is_positive()).unwrap_or(proj.rect);
+    // Anywhere clear of the panels, not only in the largest free piece: that one can start below a
+    // docked panel, which put the button on or under the curve it belongs to.
+    let at = kept_in_usable(anchor + vec2(20.0, -56.0), TAP_SIZE, Some(drawable), layout.and_then(|layout| layout.usable.as_ref()));
     let mut clicked = None;
     Container::new(ui.ctx(), Surface::Canvas).area(egui::Id::unique("sc_tap_size")).fixed_pos(at).order(egui::Order::Background).show(
         ui.ctx(),
         |ui| {
             crate::ui_kit::scope(ui, |ui| {
-                let rect = ui.allocate_space(vec2(88.0, 44.0)).1;
+                let rect = ui.allocate_space(TAP_SIZE).1;
                 let response = crate::ui_kit::button_at(ui, "tap_size", rect, &text, crate::ui_kit::Button::Normal)
                     .backing_on_hover_text(tr!("ui.sketch_tap_size"));
                 crate::scenario::publish_target("sketch:tap_size", response.rect);

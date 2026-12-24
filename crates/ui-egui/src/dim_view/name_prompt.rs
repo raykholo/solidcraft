@@ -169,11 +169,12 @@ fn draw(app: &SolveApp, ctx: &egui::Context, naming: &mut Naming, param: Option<
     let t = Tokens::get();
     let id = egui::Id::unique(FIELD);
     let area = egui::Id::unique("sc_dim_name_area");
-    let drawable = app.viewport.layout.as_ref().map(|l| l.drawable).filter(|r| r.is_finite() && r.is_positive());
+    let layout = app.viewport.layout.as_ref();
+    let drawable = layout.map(|l| l.drawable).filter(|r| r.is_finite() && r.is_positive());
     let width = drawable.map_or(240.0, |rect| (rect.width() - 8.0).clamp(24.0, 240.0));
     let drawn = ctx.memory(|m| m.area_rect(area)).map(|r| r.size()).filter(|s| s.is_finite());
     let size = drawn.map_or(vec2(width, super::EDIT_HEIGHT), |s| s.max(vec2(width, super::EDIT_HEIGHT)));
-    let anchor = super::edit_anchor(naming.at, drawable, size);
+    let anchor = super::edit_anchor_in(naming.at, drawable, layout.and_then(|l| l.usable.as_ref()), size);
     let mut answer: Option<bool> = None;
     Container::new(ctx, Surface::Canvas).area(area).fixed_pos(anchor).order(egui::Order::Foreground).show(ctx, |ui| {
         let frame = Container::popup_frame(ui.style()).fill(t.dialog_body).inner_margin(t.space_4);
