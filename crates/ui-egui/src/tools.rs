@@ -904,8 +904,9 @@ fn click(app: &mut SolveApp, proj: &Proj, pos: Pos2, shift: bool) {
                         }
                     }
                     // One point (often a line's end, clicked instead of the line) has no size. Let
-                    // go of it, so that the next click on the line measures the line.
-                    Err(_) if tool.picks.len() == 1 && !sketch_curve_picked(app, &tool.picks[0]) => {
+                    // go of it, so that the next click on the line measures the line (SolidCat; stock
+                    // SolidCraft keeps the point and says why it can't be measured).
+                    Err(_) if crate::edition::SOLIDCAT && tool.picks.len() == 1 && !sketch_curve_picked(app, &tool.picks[0]) => {
                         tool.picks.clear();
                         tool.point_picks.clear();
                         app.set_status(tr!("sketch.dimension_one_point"), true);
@@ -2121,8 +2122,7 @@ pub(crate) fn highlight_curve(
     paint_curve(sk, ci, plane, painter, proj, Stroke::new(3.5, tk.sel_edge), budget);
 }
 
-/// Highlight an affected sketch point or center with the viewport's normal selection style.
-/// Where the Dimension tool marks circle centres, over the dimensions already drawn: a diameter
+/// Where SolidCat's Dimension tool marks circle centres, over the dimensions already drawn: a diameter
 /// runs right across its circle's centre and hides the small dot there. Not on circles so small
 /// that the mark would cover them, and not in drawings with so many that they would be clutter.
 fn dimension_centres(sketch: &solidcraft_engine::sketch::Sketch, to: impl Fn(Vec2) -> Option<Pos2>) -> Vec<Pos2> {
@@ -2143,6 +2143,7 @@ fn dimension_centres(sketch: &solidcraft_engine::sketch::Sketch, to: impl Fn(Vec
     marks
 }
 
+/// Highlight an affected sketch point or center with the viewport's normal selection style.
 pub(crate) fn highlight_point(painter: &egui::Painter, sp: Pos2) {
     let tk = solidcraft_theme::Tokens::view();
     painter.circle_filled(sp, 4.0, tk.sel_vertex);
@@ -2335,7 +2336,7 @@ pub fn preview(app: &SolveApp, t: &Tool, painter: &egui::Painter, proj: &Proj) {
     // Drawn straight onto the view: its side's colours (#4146).
     let tk = solidcraft_theme::Tokens::view();
     let stroke = Stroke::new(1.5, tk.sketch_accent);
-    if t.kind == Kind::Dimension {
+    if crate::edition::SOLIDCAT && t.kind == Kind::Dimension {
         for sp in dimension_centres(&ss.sketch, to) {
             painter.circle_filled(sp, 5.0, tk.viewport_top);
             painter.circle_filled(sp, 3.5, tk.sketch_accent);

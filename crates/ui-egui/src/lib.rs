@@ -5190,10 +5190,13 @@ impl SolveApp {
                 dialogs::look_at_sketch(app);
                 // A face sketch opens before its panel has been measured. Use the same
                 // deferred, uncovered-canvas fit as Fit, rather than the full view.
-                if matches!(
-                    app.session.doc.feature(sketch).map(|feature| &feature.kind),
-                    Some(solidcraft_engine::doc::FeatureKind::Sketch { plane: solidcraft_engine::doc::PlaneRef::Face { .. }, .. })
-                ) {
+                // Stock SolidCraft keeps the full view.
+                if crate::edition::SOLIDCAT
+                    && matches!(
+                        app.session.doc.feature(sketch).map(|feature| &feature.kind),
+                        Some(solidcraft_engine::doc::FeatureKind::Sketch { plane: solidcraft_engine::doc::PlaneRef::Face { .. }, .. })
+                    )
+                {
                     let to = app.settled_cam();
                     let bounds = viewport::view_bounds(app);
                     app.pending_fit = Some((to, bounds, true, false));

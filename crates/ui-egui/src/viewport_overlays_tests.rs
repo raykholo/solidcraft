@@ -981,7 +981,9 @@ fn status_toast_keeps_the_messages_handle_and_opens_the_message_history() {
 
 /// The running tool's own hint lies over the view it takes points in: a click on it places the
 /// Line's point there instead of opening Messages. Its × still closes it, and once no tool is
-/// running a click on it opens Messages as on any other status.
+/// running a click on it opens Messages as on any other status. SolidCat only: a stock hint always
+/// opens Messages.
+#[cfg(feature = "solidcat")]
 #[test]
 fn a_click_on_the_running_tools_hint_goes_to_the_tool() {
     let mut h = Harness::new();

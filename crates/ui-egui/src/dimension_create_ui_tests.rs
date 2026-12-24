@@ -112,7 +112,8 @@ fn dimensioning_another_sketchs_curve_projects_it() {
 }
 
 /// A click on a line's end instead of the line: the next click says what to do and lets go of the
-/// point, so the line can be measured right after.
+/// point, so the line can be measured right after. SolidCat only: stock SolidCraft keeps the point.
+#[cfg(feature = "solidcat")]
 #[test]
 fn one_point_alone_says_to_click_the_line_and_is_let_go() {
     let mut h = line([10.0, 0.0]);

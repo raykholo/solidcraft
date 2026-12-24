@@ -225,9 +225,10 @@ impl Notices {
 }
 
 /// Whether the status is the running tool's own hint. It lies over the view the tool takes its points
-/// in, so a click there is the tool's; only the × is the hint's. Results and errors open Messages.
+/// in, so in SolidCat a click there is the tool's; only the × is the hint's. Results and errors open
+/// Messages, and in stock SolidCraft every status does.
 fn tip_over_running_tool(app: &SolveApp, error: bool) -> bool {
-    app.status_is_tool_hint && !error && app.tool.is_some()
+    crate::edition::SOLIDCAT && app.status_is_tool_hint && !error && app.tool.is_some()
 }
 
 impl Module<SolveApp> for Notices {

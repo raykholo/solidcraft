@@ -18,13 +18,13 @@ pub const BUILD_NOTE: &str = if SOLIDCAT { " (SolidCat build)" } else { "" };
 /// (`assets/icons/app/solidcat`); none for SolidCraft itself, whose icon is drawn by the viewport crate.
 pub const WINDOW_ICON_64: Option<&[u8]> = if SOLIDCAT { Some(include_bytes!("../../../assets/icons/app/solidcat/solidcat-64.rgba")) } else { None };
 
-/// The label of the About command and the About window's title.
 /// `text` with the product name this build ships as: SolidCat says "SolidCat" where a message names the app.
 pub fn named(text: impl AsRef<str>) -> String {
     let text = text.as_ref();
     if SOLIDCAT { text.replace("SolidCraft", NAME) } else { text.to_owned() }
 }
 
+/// The label of the About command and the About window's title.
 pub fn about_label() -> &'static str {
     if SOLIDCAT { "About SolidCat" } else { solidcraft_ui_text::tr_label("About SolidCraft") }
 }

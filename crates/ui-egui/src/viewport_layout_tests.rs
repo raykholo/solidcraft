@@ -1640,6 +1640,8 @@ fn gizmo_orbit_keeps_tracking_after_the_cursor_hits_the_window_edge() {
     assert!(h.app.viewport.axis_warp.is_none());
 }
 
+/// SolidCat only: stock SolidCraft opens a face sketch in the full view.
+#[cfg(feature = "solidcat")]
 #[test]
 fn opening_a_face_sketch_frames_its_bounds_between_docked_panels() {
     for mode in [crate::ui_kit::LayoutMode::Floating, crate::ui_kit::LayoutMode::Docked] {
