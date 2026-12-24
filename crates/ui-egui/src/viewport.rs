@@ -322,6 +322,8 @@ pub struct ViewportState {
     pub(crate) section_index: std::sync::Mutex<
         std::collections::HashMap<usize, (std::sync::Arc<solidcraft_engine::geom::Mesh>, std::sync::Arc<solidcraft_engine::view::SectionIndex>)>,
     >,
+    /// A section was drawn through a mesh without an index, which `made_ahead` is to make.
+    pub(crate) section_index_wanted: std::sync::atomic::AtomicBool,
     /// The section the open Section Analysis dialog would leave, with what it was worked out from
     /// ([`section_preview_state`]). The model's key, picking, the clip, the dialog's arrow, rings
     /// and panel all read it every frame: it is worked out once for each change (#28122).
@@ -4291,7 +4293,10 @@ fn section_outlines(sc: &mut GpuScene, app: &SolveApp, st: &solidcraft_engine::d
             // SolidCat's web version makes it while the view is still (`made_ahead`): until then
             // every triangle is looked at once, which finds the same cut and takes less than the
             // index does.
-            None if cfg!(all(target_arch = "wasm32", feature = "solidcat")) => None,
+            None if cfg!(all(target_arch = "wasm32", feature = "solidcat")) => {
+                app.viewport.section_index_wanted.store(true, std::sync::atomic::Ordering::Relaxed);
+                None
+            }
             None => Some(std::sync::Arc::new(solidcraft_engine::view::SectionIndex::new(&mesh))),
         };
         let nudge = index.as_ref().map_or_else(|| solidcraft_engine::view::section_nudge(&mesh), |index| index.nudge());

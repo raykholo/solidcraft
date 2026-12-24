@@ -12,7 +12,8 @@ release build, before it lists the site's files.
 
 The same site gives the same file, byte for byte: Chrome always draws with its own software
 renderer here, whatever the computer has, and wgpu writes the same text for every WebGL2 browser
-(programs-ahead.js says what could change it). Every step waits until nothing more is linked.
+(programs-ahead.js says what could change it). Every step waits until nothing more is linked;
+only on a machine too slow for the still view's time is the list shorter, and a warning says so.
 
 Chrome comes from CHROME or the usual places. Without it, or when a step fails, no file is left
 behind, one line says so, and the site works as before. Python's standard library only.
@@ -221,7 +222,7 @@ def serve(folder):
 
 
 def settle(tab, quiet=QUIET, limit=TIME_LIMIT):
-    """Wait until frames are drawn and nothing was linked for `quiet` seconds, or `limit` is over."""
+    """Wait until frames are drawn and nothing was linked for `quiet` seconds, or `limit` is over; whether it was quiet."""
     count, since = tab.eval(FRAMES), time.monotonic()
     end = since + limit
     while time.monotonic() - since < quiet and time.monotonic() < end:
@@ -231,6 +232,7 @@ def settle(tab, quiet=QUIET, limit=TIME_LIMIT):
             count, since = now, time.monotonic()
         if time.monotonic() > tab.deadline:
             raise Failed("the page went on linking programs")
+    return time.monotonic() - since >= quiet
 
 
 def visit(tab, url):
@@ -269,7 +271,8 @@ def visit(tab, url):
     # seconds, unless it's told another reason why nothing was linked ahead. The move draws a frame.
     tab.eval("(window.solidcraftProgramsAhead ??= {}).skipped = 'the list is being written'")
     tab.mouse("mouseMoved", x + 5, y + 5)
-    settle(tab, STILL_QUIET, min(STILL_LIMIT, tab.deadline - time.monotonic() - 30))
+    if not settle(tab, STILL_QUIET, min(STILL_LIMIT, tab.deadline - time.monotonic() - 30)):
+        print("web-programs-ahead: warning: time ran out in the still view, so the list lacks some programs; those link when first used", file=sys.stderr)
     return tab.eval("window.__programs")
 
 

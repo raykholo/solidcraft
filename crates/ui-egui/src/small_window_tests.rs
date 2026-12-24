@@ -261,6 +261,15 @@ fn a_phone_shows_one_hidden_panel_at_a_time() {
     }
 }
 
+/// The window's width decides that, in SolidCat alone.
+#[test]
+fn a_window_narrower_than_a_small_tablet_is_a_phone() {
+    let mut h = sample(599.0, 800.0);
+    assert_eq!(h.app.shell.small_window.one_panel, crate::edition::SOLIDCAT);
+    resize(&mut h, 600.0, 800.0);
+    assert!(!h.app.shell.small_window.one_panel);
+}
+
 #[test]
 fn reveal_buttons_take_as_few_columns_as_fit() {
     // A pitch of 36 and an inset of 4: a column of four buttons is 40 wide and 148 tall.

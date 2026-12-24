@@ -158,7 +158,11 @@ fn runs(app: &SolveApp) -> Option<bool> {
 
 /// Why the cat can't run here, for the places a person looks for it; `None` where it can.
 fn cannot_run(app: &SolveApp) -> Option<&'static str> {
-    (runs(app) == Some(false)).then(|| app.tr_by_id("cat.overlay.no_compute"))
+    why_not(app, runs(app))
+}
+
+fn why_not(app: &SolveApp, runs: Option<bool>) -> Option<&'static str> {
+    (runs == Some(false)).then(|| app.tr_by_id("cat.overlay.no_compute"))
 }
 
 /// Every frame, before the view is drawn: gives a new profile the cat, follows reduced motion, and

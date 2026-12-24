@@ -188,6 +188,9 @@ fn where_a_cat_can_be_drawn_its_settings_name_nothing_missing() {
     assert_eq!(cannot_run(&h.app), None);
     h.app.cat_overlay.pretend_simple = true;
     assert_eq!(cannot_run(&h.app), None);
+    assert_eq!(why_not(&h.app, Some(true)), None);
+    let why = why_not(&h.app, Some(false)).expect("a device that can't run the cat says so");
+    assert!(!why.is_empty() && why != "cat.overlay.no_compute", "{why}");
 }
 
 /// Without compute shaders SolidCat draws the cat itself: a new profile has it, and downloads the

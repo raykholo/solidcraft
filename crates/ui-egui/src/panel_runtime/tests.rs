@@ -15214,6 +15214,9 @@ fn plugin_panels_fold_behind_a_button_on_a_phone() {
     h.step(&serde_json::json!({"click":{"handle":button}})).unwrap();
     h.frames(3);
     assert!(open(&h) && shown(&h), "its button shows it");
+    h.step(&serde_json::json!({"click":{"handle":format!("small_window:{}", instance.0)}})).unwrap();
+    h.frames(3);
+    assert!(open(&h) && !shown(&h), "and hides it again");
     h.call("ui.resize", serde_json::json!({"width":1600,"height":1000}));
     h.frames(3);
     assert!(shown(&h), "a window with room for it shows it anyway");

@@ -1878,6 +1878,7 @@ fn armed_hold_moved_on_lift_does_not_open_select_other() {
         assert!(super::holding(&h.app));
         lift_hold(&mut h, from + egui::vec2(30.0, 20.0), pen);
         assert!(!super::is_open(&h.app), "a moved hold must not open Select Other on lift, pen={pen}");
+        assert!(h.app.viewport.context_menu.is_none(), "nor the view's menu, pen={pen}");
     }
 }
 
@@ -1898,7 +1899,9 @@ fn a_finger_held_still_opens_the_list_when_it_lifts() {
     hold_then_drag(&mut h, p, p, false);
     if crate::edition::SOLIDCAT {
         assert!(h.app.viewport.context_menu.is_some(), "the lift opened the view's menu");
-        return;
+        assert!(!crate::select_other::is_open(&h.app));
+        let r = h.call("ui.menuPick", json!({"item": "ui.selectOther"}));
+        assert_eq!(r["ok"], true, "the menu offers Select Other: {r}");
     }
     assert!(crate::select_other::is_open(&h.app), "the lift opened Select Other");
     assert!(labels(&h).len() >= 2, "{:?}", labels(&h));
