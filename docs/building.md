@@ -44,7 +44,9 @@ and drawing crates stay built for speed.
 Where Chrome is installed (or `CHROME` names it), a release web build also opens the finished site
 and writes `programs-ahead.json`, the WebGL programs the app uses
 (`scripts/web-programs-ahead.py`, a few minutes at most). The page links them while the app downloads, so
-a first visit with WebGL stops less. Without Chrome the build says so and ships without the file.
+a first visit with WebGL stops less. For SolidCat's page it also writes `pipelines-ahead.json`, which does
+the same with WebGPU's pipelines in Chrome (`pipelines-ahead.js`). Without Chrome the build says so and
+ships without these files.
 
 To build the documentation, put `mdbook` on `PATH` and run `cargo xtask book`
 from the repository root. This command generates the command reference and

@@ -121,7 +121,7 @@ test('a lost context and a program that never ends stop the work', async () => {
 });
 
 /** Runs the page's part; `adapter`: what WebGPU offers, undefined for a browser without WebGPU. */
-async function open(url, { adapter, stored = {}, tab = {}, Worker, localStorage, page = PAGE, GPUDevice, userAgent = 'Chrome/158.0' } = {}) {
+async function open(url, { adapter, stored = {}, tab = {}, Worker, localStorage, page = PAGE, GPUDevice, userAgent = 'Chrome/158.0', timers = {} } = {}) {
   const started = [], window = { GPUDevice }, asks = [];
   class Counted { constructor(file) { this.file = file; started.push(this); } postMessage(data) { this.sent = data; } }
   vm.runInNewContext(page, {
@@ -129,9 +129,10 @@ async function open(url, { adapter, stored = {}, tab = {}, Worker, localStorage,
     navigator: adapter === undefined ? { userAgent } : { userAgent, gpu: { requestAdapter: async () => { asks.push(url); if (adapter instanceof Error) throw adapter; return adapter; } } },
     localStorage: localStorage ?? { getItem: (key) => stored[key] ?? null }, Worker: Worker ?? Counted,
     sessionStorage: { getItem: (key) => tab[key] ?? null },
+    setTimeout: (late, ms) => { timers.late = late; timers.ms = ms; return 1; }, clearTimeout: () => { timers.late = null; },
   });
   await new Promise(setImmediate);
-  return { started, ahead: window.solidcraftProgramsAhead, webgpu: window.solidcraftWebgpu, background: window.solidcraftInBackground, asks };
+  return { started, ahead: window.solidcraftProgramsAhead, webgpu: window.solidcraftWebgpu, background: window.solidcraftInBackground, pipelines: window.solidcraftPipelinesAhead, asks };
 }
 
 test('the worker starts only where the app will draw with WebGL', async () => {
@@ -185,6 +186,94 @@ test("SolidCat's page has WebGPU's pipelines compiled in the background, and onl
     stock: { adapter: {} }, WebGL: { page, adapter: null }, Safari: { page, adapter: {}, userAgent: 'Version/26.0 Safari/605.1.15' },
     old: { page, adapter: {}, GPUDevice: class {} },
   })) assert.equal((await open(url, { GPUDevice: device().GPUDevice, ...browser })).background, undefined, name);
+});
+
+test("SolidCat's app gets its answer once the first picture's pipelines are there", async () => {
+  const page = PAGE.replace('const edition = ""', 'const edition = "solidcat:"'), url = 'https://example.org/app/';
+  class GPUDevice { createRenderPipelineAsync() {} createComputePipelineAsync() {} }
+  const start = async (more = {}) => {
+    const timers = {}, opened = await open(url, { page, adapter: {}, GPUDevice, timers, ...more }), said = [];
+    opened.webgpu().then((kind) => said.push(kind));
+    await new Promise(setImmediate);
+    return { ...opened, timers, worker: opened.started[0], said, after: async () => { await new Promise(setImmediate); return said; } };
+  };
+  const usual = await start();
+  assert.deepEqual([usual.worker.file, usual.worker.sent, usual.said], ['pipelines-ahead.js', 400, []]);
+  usual.worker.onmessage({ data: { asked: 71, ready: 70, ms: 900 } });
+  assert.deepEqual(await usual.after(), [], 'one is still missing');
+  usual.worker.onmessage({ data: { ready: 71, start: true, ms: 950 } });
+  assert.deepEqual([await usual.after(), usual.timers.late], [['card'], null]);
+  usual.worker.onmessage({ data: { ready: 84, over: true, ms: 1500 } });
+  assert.deepEqual({ ...usual.pipelines }, { asked: 71, ready: 84, ms: 1500, start: true, over: true });
+  // Nothing keeps the app from starting: no list, a worker that fails, one that falls silent, none at all.
+  for (const [name, go] of Object.entries({
+    'no list': (s) => s.worker.onmessage({ data: { skipped: 'no list' } }), failed: (s) => s.worker.onerror({ preventDefault() {} }), silent: (s) => s.timers.late(),
+  })) { const s = await start(); go(s); assert.deepEqual(await s.after(), ['card'], name); }
+  const silent = await start();
+  silent.timers.late = 'the first wait';
+  silent.worker.onmessage({ data: { ready: 1 } });
+  assert.equal(typeof silent.timers.late, 'function', 'the wait begins anew with each word');
+  assert.deepEqual((await start({ Worker: class { constructor() { throw new Error('refused'); } } })).said, ['card']);
+  // Not in stock, not in software, not in a browser that wouldn't find them again.
+  for (const [name, more] of Object.entries({
+    stock: { page: PAGE }, software: { page, adapter: { info: { architecture: 'swiftshader' } }, tab: {}, stored: { 'solidcat:solidcraft.webgpu': '1' } },
+    Safari: { userAgent: 'Version/26.0 Safari/605.1.15' },
+  })) { const s = await start(more); assert.deepEqual([s.started.length, s.pipelines, s.said.length], [0, undefined, 1], name); }
+});
+
+/** Runs pipelines-ahead.js to its end, with a made-up WebGPU. */
+async function compile({ list, ok = true, canvas = 'bgra8unorm', features = ['x'], refuse = [], gpu = true } = {}) {
+  const calls = [], told = [];
+  let start;
+  const made = (kind) => (wanted) => { calls.push([kind, JSON.parse(JSON.stringify(wanted))]); return `${kind} ${calls.length}`; };
+  const pipeline = (kind) => async (wanted) => { made(kind)(wanted); if (refuse.includes(wanted.label)) throw new Error('refused'); return wanted.label; };
+  const device = {
+    createShaderModule: made('shader'), createBindGroupLayout: made('group'), createPipelineLayout: made('layout'),
+    createRenderPipelineAsync: pipeline('Render'), createComputePipelineAsync: pipeline('Compute'), destroy: () => calls.push(['destroy']),
+  };
+  const adapter = { features: new Set(features), limits: { big: 10, small: 1 }, requestDevice: async (wanted) => { calls.push(['device', JSON.parse(JSON.stringify(wanted))]); return device; } };
+  const closed = new Promise((close) => {
+    const self = {
+      addEventListener: (_, listener) => { start = listener; }, postMessage: (news) => told.push({ ...news }), close,
+      navigator: gpu ? { gpu: { requestAdapter: async (o) => { calls.push(['adapter', o && { ...o }]); return adapter; }, getPreferredCanvasFormat: () => canvas } } : {},
+    };
+    vm.runInNewContext(read('pipelines-ahead.js'), { self, performance: { timeOrigin: 1000, now: () => 5 }, fetch: async () => ({ ok, json: async () => JSON.parse(JSON.stringify(list)) }) });
+  });
+  start({ data: 400 });
+  await closed;
+  return { calls, told, of: (kind) => calls.filter((c) => c[0] === kind).map((c) => c[1]), seen: Object.assign({}, ...told) };
+}
+const drawn = (label, more = {}) => ({ kind: 'Render', layout: 0, wanted: { label, vertex: { module: 0 }, fragment: { module: 1, targets: [{ format: 'bgra8unorm' }, null, { format: 'r32uint' }] }, ...more } });
+const pipelines = (more = {}) => ({
+  version: 1, canvas: 'bgra8unorm', adapter: { powerPreference: 'high-performance' }, features: ['x', 'y'], limits: { big: 9, small: 9 },
+  shaders: ['v', 'f'], groups: [{ entries: [] }], layouts: [{ bindGroupLayouts: [0, null] }], start: 2,
+  pipelines: [drawn('a'), { kind: 'Compute', layout: 'auto', wanted: { label: 'b', compute: { module: 1 } } }, drawn('c')], ...more,
+});
+
+test('pipelines are asked for as the app does, the first picture first, on a device given back after', async () => {
+  const { calls, of, told, seen } = await compile({ list: pipelines(), canvas: 'rgba8unorm' });
+  assert.deepEqual(calls[0], ['adapter', { powerPreference: 'high-performance' }]);
+  assert.deepEqual(of('device'), [{ requiredFeatures: ['x'], requiredLimits: { big: 9 } }], 'only what this browser has');
+  assert.deepEqual([of('shader').length, of('group').length, of('layout')], [2, 1, [{ bindGroupLayouts: ['group 5', null] }]], 'each text and layout once');
+  assert.deepEqual(of('Render').map((p) => p.label), ['a', 'c']);
+  assert.deepEqual(of('Render')[0].fragment.targets, [{ format: 'rgba8unorm' }, null, { format: 'r32uint' }], "this browser's canvas");
+  assert.equal(of('Compute')[0].layout, 'auto');
+  const at = told.findIndex((t) => t.start);
+  assert.equal(Object.assign({}, ...told.slice(0, at)).ready, 2, 'the first picture has all of its own by then');
+  assert.deepEqual([calls.at(-1), seen], [['destroy'], { asked: 3, ready: 3, start: true, over: true, ms: 605 }]);
+});
+
+test('a refused pipeline and a damaged list stop nothing', async () => {
+  const refused = await compile({ list: pipelines(), refuse: ['a'] });
+  assert.deepEqual([refused.seen.start, refused.seen.over, refused.seen.ready, refused.calls.at(-1)], [true, true, 2, ['destroy']]);
+  for (const broken of [
+    { ok: false }, { list: null }, { list: pipelines({ version: 2 }) }, { list: pipelines({ shaders: ['v'] }) }, { list: pipelines({ layouts: [] }) },
+    { list: pipelines({ start: undefined }) }, { list: pipelines({ pipelines: [null] }) }, { list: pipelines({ pipelines: [{ ...drawn('a'), kind: 'Other' }] }) },
+  ]) {
+    const { calls, seen } = await compile(broken);
+    assert.deepEqual([calls, seen.skipped, seen.over], [[], 'no list', true], JSON.stringify(broken));
+  }
+  assert.equal((await compile({ list: pipelines(), gpu: false })).seen.skipped, 'no WebGPU here');
 });
 
 test('the page shows the counts, and no failure reaches it', async () => {

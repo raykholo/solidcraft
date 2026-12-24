@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Write a built web app's programs-ahead.json: the WebGL programs it links, in the order it links them.
+For SolidCat's page also pipelines-ahead.json: the WebGPU pipelines it makes, in the order it makes them.
 
     python3 scripts/web-programs-ahead.py <the built site's folder>
 
@@ -15,7 +16,11 @@ renderer here, whatever the computer has, and wgpu writes the same text for ever
 (programs-ahead.js says what could change it). Every step waits until nothing more is linked;
 only on a machine too slow for the still view's time is the list shorter, and a warning says so.
 
-Chrome comes from CHROME or the usual places. Without it, or when a step fails, no file is left
+apps/solidcraft-web/pipelines-ahead.js does the same with WebGPU's pipelines. Chrome's software
+renderer doesn't get through a whole visit with WebGPU, so nothing is drawn after the start page, and
+where the visit ends early the list has what was made until then.
+
+Chrome comes from CHROME or the usual places. Without it, or when a step fails, that file isn't left
 behind, one line says so, and the site works as before. Python's standard library only.
 """
 import base64
@@ -25,6 +30,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import struct
@@ -36,12 +42,16 @@ import time
 import urllib.request
 
 FILE = "programs-ahead.json"
+PIPELINES_FILE = "pipelines-ahead.json"
 VERSION = 1
+# Only an edition's page asks for the pipelines (index.html `edition`; empty in stock SolidCraft).
+EDITION = re.compile(r'const edition = "[^"]')
 VERTEX_SHADER, FRAGMENT_SHADER = 0x8B31, 0x8B30
 # The extensions that change the text wgpu writes for WebGL2 (programs-ahead.js explains).
 TEXT_EXTENSIONS = ["GL_EXT_texture_shadow_lod"]
 # The software renderer takes seconds for a large program; the whole visit takes a few minutes at most.
 TIME_LIMIT = 480
+PIPELINES_TIME_LIMIT = 240
 # A step is over when nothing was linked for this long, with frames drawn meanwhile.
 QUIET = 2.0
 # The app rests up to a second between programs it links in a still view, and a frame can take as long.
@@ -63,6 +73,47 @@ NOTE_PROGRAMS = """(() => {
     }
     seen.links.push(structuredClone(of(program)));
   });
+})()"""
+
+# The same for WebGPU: every pipeline as plain values, with its shader texts and layouts beside it.
+NOTE_PIPELINES = """(() => {
+  const device = GPUDevice.prototype, given = new WeakMap();
+  const seen = window.__programs = { canvas: navigator.gpu.getPreferredCanvasFormat(), adapter: null, features: [], limits: {}, links: [] };
+  // WebGPU drawn in software stops for good at a design's first picture. What is asked for is noted
+  // all the same without drawing it.
+  seen.started = () => { GPUQueue.prototype.submit = () => {}; };
+  const plain = (value) => JSON.parse(JSON.stringify(value ?? null));
+  for (const name of ["createShaderModule", "createBindGroupLayout", "createPipelineLayout"]) {
+    const real = device[name];
+    device[name] = function (wanted) {
+      const made = real.call(this, wanted);
+      given.set(made, name === "createPipelineLayout" ? { ...wanted, bindGroupLayouts: [...wanted.bindGroupLayouts] } : wanted);
+      return made;
+    };
+  }
+  const adapter = GPU.prototype.requestAdapter, ask = GPUAdapter.prototype.requestDevice;
+  GPU.prototype.requestAdapter = function (options) { if (options) seen.adapter = plain(options); return adapter.call(this, options); };
+  GPUAdapter.prototype.requestDevice = function (wanted) {
+    seen.features = [...(wanted?.requiredFeatures ?? [])].sort();
+    seen.limits = plain(wanted?.requiredLimits ?? {});
+    return ask.call(this, wanted);
+  };
+  for (const kind of ["Render", "Compute"]) {
+    const name = `create${kind}Pipeline`, real = device[name];
+    device[name] = function (wanted) {
+      const { layout, ...rest } = wanted, texts = {};
+      for (const stage of ["vertex", "fragment", "compute"]) {
+        if (!rest[stage]) continue;
+        const { module, ...more } = rest[stage];
+        texts[stage] = given.get(module)?.code;
+        rest[stage] = more;
+      }
+      const placed = typeof layout === "string" ? layout : given.get(layout);
+      seen.links.push(plain({ kind, texts, wanted: rest, layout: typeof placed === "string" ? placed
+        : { ...placed, bindGroupLayouts: placed.bindGroupLayouts.map((group) => group && given.get(group)) } }));
+      return real.call(this, wanted);
+    };
+  }
 })()"""
 
 READY = "!!window.solidcraft && !document.getElementById('solidcraft_loading')"
@@ -235,12 +286,12 @@ def settle(tab, quiet=QUIET, limit=TIME_LIMIT):
     return time.monotonic() - since >= quiet
 
 
-def visit(tab, url):
-    """Use the app as a first visit does; returns what NOTE_PROGRAMS noted."""
+def visit(tab, url, note=NOTE_PROGRAMS, so_far=lambda seen: None):
+    """Use the app as a first visit does; returns what `note` noted. `so_far` gets it after each step."""
     width, height = 1366, 768
     tab.call("Page.enable")
     tab.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
-    tab.call("Page.addScriptToEvaluateOnNewDocument", source=NOTE_PROGRAMS)
+    tab.call("Page.addScriptToEvaluateOnNewDocument", source=note)
     tab.call("Page.navigate", url=url)
     while not tab.eval(READY):
         failure = tab.eval(FAILED)
@@ -250,11 +301,16 @@ def visit(tab, url):
             raise Failed("the app didn't start")
         time.sleep(0.2)
     settle(tab)
+    tab.eval("window.__programs.start = window.__programs.links.length")
+    so_far(tab.eval("window.__programs"))
+    tab.eval("window.__programs.started?.()")
     tab.eval("window.solidcraft.request('ui.home', { open: false }).then(() => null)")
     settle(tab)
+    so_far(tab.eval("window.__programs"))
     tab.eval("window.solidcraft.execute('solid.box', { length: 40, width: 30, height: 20 }).then(() => null)")
     tab.eval("window.solidcraft.request('ui.camera', { fit: true }).then(() => null)")
     settle(tab)
+    so_far(tab.eval("window.__programs"))
     # The model is in the middle of the view, which the panels on the left push to the right.
     x, y = round(width * 0.6), round(height * 0.55)
     for step in range(8):
@@ -302,6 +358,36 @@ def listed(seen):
     return {"version": VERSION, "variants": [{**browser, "shaders": shaders, "programs": programs}]}
 
 
+def listed_pipelines(seen):
+    """The same for what NOTE_PIPELINES noted. Each shader text, layout, and pipeline is there once."""
+    shaders, groups, layouts, pipelines, start = [], [], [], [], 0
+
+    def index(of, value):
+        if value not in of:
+            of.append(value)
+        return of.index(value)
+
+    for number, link in enumerate(seen["links"]):
+        wanted = dict(link["wanted"])
+        for stage, text in link["texts"].items():
+            if not isinstance(text, str):
+                raise Failed("a pipeline's shader isn't known")
+            wanted[stage] = {**wanted[stage], "module": index(shaders, text)}
+        layout = link["layout"]
+        if not isinstance(layout, str):
+            if not isinstance(layout, dict):
+                raise Failed("a pipeline's layout isn't known")
+            places = [None if group is None else index(groups, group) for group in layout["bindGroupLayouts"]]
+            layout = index(layouts, {**layout, "bindGroupLayouts": places})
+        index(pipelines, {"kind": link["kind"], "layout": layout, "wanted": wanted})
+        if number < seen["start"]:
+            start = len(pipelines)
+    if not start:
+        raise Failed("the app made no WebGPU pipelines")
+    about = {name: seen[name] for name in ("canvas", "adapter", "features", "limits")}
+    return {"version": VERSION, **about, "shaders": shaders, "groups": groups, "layouts": layouts, "start": start, "pipelines": pipelines}
+
+
 def written(contents):
     return (json.dumps(contents, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
 
@@ -319,27 +405,53 @@ def record(site, chrome):
         server.server_close()
 
 
+def record_pipelines(site, chrome):
+    deadline = time.monotonic() + PIPELINES_TIME_LIMIT
+    server, noted = serve(site), []
+    try:
+        # `?webgpu`: SolidCat takes WebGL where WebGPU is drawn in software, unless it is chosen.
+        with Chrome(chrome, ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-unsafe-swiftshader"], deadline) as browser:
+            url = f"http://127.0.0.1:{server.server_address[1]}/?webgpu"
+            try:
+                noted.append(visit(browser.tab(), url, NOTE_PIPELINES, noted.append))
+            except (Failed, OSError) as error:
+                if not noted:
+                    raise
+                print(f"web-programs-ahead: warning: {error}, so {PIPELINES_FILE} has only what was made until then", file=sys.stderr)
+            return listed_pipelines(noted[-1])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def main(arguments):
     if len(arguments) != 1 or not Path(arguments[0], "index.html").is_file():
         print("web-programs-ahead: give the built site's folder", file=sys.stderr)
         return 2
     site = Path(arguments[0])
-    out = site / FILE
-    # An older build's list would only be downloaded for nothing.
-    out.unlink(missing_ok=True)
+    wanted = [(FILE, record, "programs")]
+    if EDITION.search((site / "index.html").read_text(encoding="utf-8")):
+        wanted.append((PIPELINES_FILE, record_pipelines, "pipelines"))
+    # An older build's lists would only be downloaded for nothing.
+    for name in (FILE, PIPELINES_FILE):
+        (site / name).unlink(missing_ok=True)
     chrome = find_chrome()
     if chrome is None:
         print(f"web-programs-ahead: no Chrome here (set CHROME to its executable), so the site ships without {FILE}")
         return 0
-    try:
-        contents = record(site, chrome)
-    except (Failed, OSError, ValueError, KeyError) as error:
-        print(f"web-programs-ahead: {error}; the site ships without {FILE}", file=sys.stderr)
-        return 1
-    data = written(contents)
-    out.write_bytes(data)
-    print(f"web-programs-ahead: {FILE} has {len(contents['variants'][0]['programs'])} programs ({len(data) // 1000} KB)")
-    return 0
+    failed = 0
+    for name, note, kind in wanted:
+        try:
+            contents = note(site, chrome)
+        except (Failed, OSError, ValueError, KeyError) as error:
+            print(f"web-programs-ahead: {error}; the site ships without {name}", file=sys.stderr)
+            failed = 1
+            continue
+        data = written(contents)
+        (site / name).write_bytes(data)
+        count = len((contents["variants"][0] if name == FILE else contents)[kind])
+        print(f"web-programs-ahead: {name} has {count} {kind} ({len(data) // 1000} KB)")
+    return failed
 
 
 if __name__ == "__main__":

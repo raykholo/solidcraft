@@ -71,6 +71,45 @@ class ListTest(unittest.TestCase):
         self.assertEqual((code, file), (0, ahead.written(contents)))
         self.assertIn("1 programs", said)
 
+    def test_an_editions_page_gets_the_pipelines_too(self):
+        contents = ahead.listed(seen(link("v", "f")))
+        pipelines = {"pipelines": [1, 2]}
+        for page, wanted in (('const edition = "";', False), ('const edition = "cat:";', True)):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.multiple(
+                ahead, find_chrome=lambda: "chrome", record=lambda *_: contents, record_pipelines=lambda *_: pipelines
+            ):
+                Path(folder, "index.html").write_text(page)
+                Path(folder, ahead.PIPELINES_FILE).write_text("an older build's")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(ahead.main([folder]), 0)
+                self.assertTrue(Path(folder, ahead.FILE).exists())
+                self.assertEqual(Path(folder, ahead.PIPELINES_FILE).exists(), wanted)
+
+
+class PipelinesTest(unittest.TestCase):
+    def pipeline(self, label, text="a", groups=({"entries": [1]}, None), layout=None):
+        placed = layout or {"bindGroupLayouts": list(groups)}
+        return {"kind": "Render", "texts": {"vertex": text, "fragment": text}, "layout": placed,
+                "wanted": {"label": label, "vertex": {"entryPoint": "v"}, "fragment": {"entryPoint": "f", "targets": []}}}
+
+    def seen(self, *links, start=1):
+        return {"canvas": "bgra8unorm", "adapter": None, "features": ["x"], "limits": {"y": 1}, "start": start, "links": list(links)}
+
+    def test_each_part_is_there_once_and_the_order_stays(self):
+        first, second, other = self.pipeline("1"), self.pipeline("2", layout="auto"), self.pipeline("3", "b", ({"entries": [2]},))
+        contents = ahead.listed_pipelines(self.seen(first, first, second, other, start=3))
+        self.assertEqual((contents["shaders"], contents["groups"]), (["a", "b"], [{"entries": [1]}, {"entries": [2]}]))
+        self.assertEqual(contents["layouts"], [{"bindGroupLayouts": [0, None]}, {"bindGroupLayouts": [1]}])
+        self.assertEqual([(p["wanted"]["label"], p["layout"], p["wanted"]["fragment"]["module"]) for p in contents["pipelines"]],
+                         [("1", 0, 0), ("2", "auto", 0), ("3", 1, 1)])
+        self.assertEqual(contents["start"], 2, "the first picture's, each counted once")
+        self.assertEqual((contents["canvas"], contents["features"], contents["limits"]), ("bgra8unorm", ["x"], {"y": 1}))
+
+    def test_an_unusable_visit_is_refused(self):
+        for links, start in (([], 0), ([self.pipeline("1", None)], 1), ([self.pipeline("1", layout=7)], 1), ([self.pipeline("1")], 0)):
+            with self.assertRaises(ahead.Failed):
+                ahead.listed_pipelines(self.seen(*links, start=start))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,7 @@
   <link data-trunk rel="copy-file" href="compute-worker.js" />
   <!-- Links the app's WebGL programs while the app downloads (the script further down starts it). -->
   <link data-trunk rel="copy-file" href="programs-ahead.js" />
+  <link data-trunk rel="copy-file" href="pipelines-ahead.js" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/biz-udp-gothic/BIZUDPGothic-Regular.ttf" data-target-path="fonts" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/biz-udp-gothic/OFL.txt" data-target-path="fonts" />
   <link data-trunk rel="copy-file" href="../../assets/fonts/craft-ui-sc/CraftUI-SC.otf" data-target-path="fonts" />
@@ -79,14 +80,17 @@
       // What the browser's WebGPU draws with: "card", "software", or "none". The browser is asked once,
       // by whoever wants to know first: the lines below, or the app (src/graphics.rs `adapter`).
       const software = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render|\bwarp\b/i;
-      let adapter;
-      const webgpu = window.solidcraftWebgpu = () => adapter ??= (async () => {
+      let adapter, startReady = null;
+      const webgpu = () => adapter ??= (async () => {
         const found = navigator.gpu && await navigator.gpu.requestAdapter();
         if (!found) return "none";
         // A browser may leave any of the names empty; Chrome names its own renderer in `architecture`.
         const info = found.info ?? {}, names = [info.vendor, info.architecture, info.device, info.description].join(" ");
         return info.isFallbackAdapter || found.isFallbackAdapter || software.test(names) ? "software" : "card";
       })();
+      // The app asks before it makes anything to draw with: it gets the answer once the first picture's
+      // pipelines are there. Made while they are still being compiled, they would be compiled twice.
+      window.solidcraftWebgpu = async () => { const kind = await webgpu(); await startReady; return kind; };
       // WebGPU compiles a pipeline asked for the plain way in the process that draws every page: a
       // large one stops the picture for a quarter of a second. Between only(true) and only(false) the
       // app's pipelines are compiled in the background instead, and what it gets can't be drawn with.
@@ -107,7 +111,25 @@
             };
           });
         } };
+        return true;
       };
+      // A worker compiles the first picture's pipelines while the app downloads (pipelines-ahead.js).
+      // Resolves when they are there, or when it says nothing more for WAIT_MS: then the app starts as
+      // it does without.
+      const compileAhead = () => new Promise((there) => {
+        const WAIT_MS = 5000, pipelines = window.solidcraftPipelinesAhead = { asked: 0, ready: 0, ms: 0 };
+        let worker, late;
+        const heard = () => { clearTimeout(late); late = setTimeout(there, WAIT_MS); };
+        try { worker = new Worker("pipelines-ahead.js"); } catch { return there(); }
+        worker.onmessage = (e) => {
+          Object.assign(pipelines, e.data);
+          heard();
+          if (e.data.start || e.data.over || e.data.skipped) { clearTimeout(late); there(); worker.onmessage = (e) => Object.assign(pipelines, e.data); }
+        };
+        worker.onerror = (e) => { e.preventDefault(); clearTimeout(late); there(); };
+        heard();
+        worker.postMessage(performance.timeOrigin);
+      });
       try {
         // As the app chooses (src/graphics.rs `choose`, src/channel.rs): `?webgl` now or earlier, else
         // WebGPU where the browser has an adapter for it. The cat's edition also draws with WebGL where
@@ -121,7 +143,7 @@
         const chosen = () => !edition || query.has("webgpu") || (stored && holds(localStorage, "webgpu"));
         const kind = webgl ? "none" : await webgpu();
         if (kind === "card" || (kind === "software" && chosen())) {
-          if (edition) inBackground();
+          if (edition && inBackground() && kind === "card") startReady = compileAhead();
           ahead.skipped = "WebGPU";
           return;
         }
