@@ -6281,7 +6281,9 @@ impl SolveApp {
                 return;
             };
             self.fit_waits = 0;
-            if self.sketch_camera_target == Some(cam) {
+            // SolidCat frames a face sketch as it opens (`open_sketch_camera`), and linked views
+            // don't follow that. In stock SolidCraft a fit is never the sketch's: they follow it.
+            if crate::edition::SOLIDCAT && self.sketch_camera_target == Some(cam) {
                 self.sketch_camera_target = Some(to);
                 if let Some(pre) = self.pre_sketch_cam.as_mut().filter(|pre| pre.facing == cam) {
                     pre.facing = to;

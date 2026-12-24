@@ -1424,6 +1424,34 @@ fn sketch_camera_round_trip_changes_only_its_owner_even_with_linked_cameras() {
     }
 }
 
+/// SolidCat frames a face sketch itself as it opens, with the same request as Fit, so only stock
+/// SolidCraft can tell the two apart.
+#[cfg(not(feature = "solidcat"))]
+#[test]
+fn linked_views_follow_a_fit_pressed_right_after_a_sketch_opens() {
+    use serde_json::json;
+    let mut h = crate::scenario::Harness::new();
+    h.app.preferences.look_at_anim = false;
+    h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
+    h.app.run("tab.view.layout", json!({"layout":"side_by_side"})).unwrap();
+    h.settle();
+    let owner = h.app.docs.views.active().id;
+    let other = h.app.docs.views.ids().find(|id| *id != owner).unwrap();
+    h.app.cam.distance *= 3.0;
+    h.settle();
+    h.app.docs.views.set_camera_link(solidcraft_views::CameraLinkMode::Zoom);
+    h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+    h.settle();
+    let height = |h: &crate::scenario::Harness| h.app.docs.views.get(other).unwrap().spec.unwrap().camera.half_height();
+    let before = height(&h);
+    h.app.fit_view();
+    h.settle();
+    assert!(h.app.session.active_sketch.is_some() && h.app.pending_fit.is_none());
+    let fitted = h.app.cam.half_height();
+    assert!((fitted - before).abs() > 1e-6, "the fit changed the zoom");
+    assert!((height(&h) - fitted).abs() < 1e-6 * fitted, "{} beside {fitted}", height(&h));
+}
+
 #[test]
 fn model_sketch_fallback_preserves_render_and_sheet_ground_views() {
     use solidcraft_views::ViewKind;
