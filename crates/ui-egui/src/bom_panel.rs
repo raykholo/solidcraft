@@ -883,7 +883,10 @@ mod tests {
                 assert!(panel.contains(egui::pos2(x as f32, y as f32)), "{label} stays inside the whole panel at {width}");
             }
             let quantity = solidcraft_ui_registry::rect_of("dialog:column:bom:Qty").unwrap();
-            assert!(viewport.expand(1.0).contains_rect(quantity), "quantity is visible at panel width {width}");
+            assert!(
+                viewport.expand(1.0).contains_rect(quantity),
+                "quantity is visible at panel width {width}: {quantity:?} in {viewport:?}, {panel:?}"
+            );
             let part = solidcraft_ui_registry::rect_of("dialog:column:bom:Part number").unwrap();
             assert!(viewport.expand(1.0).contains_rect(part), "part numbers are visible at panel width {width}");
             if width == 900 {

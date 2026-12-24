@@ -1,3 +1,8 @@
+# SolidCat's looks are cards with the real cat's picture, laid out as a gallery, not tool fields.
+cat_looks.rs::background 4
+cat_looks.rs::cards 2
+cat_looks.rs::contents 5
+cat_looks.rs::standalone_feature_header 1
 # The destructive confirmation lists affected features in its own modal.
 dialogs.rs::show 2
 # Joint glyphs are drawn in the model viewport.

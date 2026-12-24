@@ -27,6 +27,15 @@ fn reveal_inspector_target(h: &mut Harness, target: &str) -> egui::Rect {
     panic!("inspector target {target} is still clipped");
 }
 
+/// Where a shape paints `expected`, for a failing test's message.
+fn text_places(shape: &egui::Shape, expected: &str) -> Option<egui::Rect> {
+    match shape {
+        egui::Shape::Text(text) if text.galley.text() == expected => Some(text.galley.rect.translate(text.pos.to_vec2())),
+        egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| text_places(shape, expected)),
+        _ => None,
+    }
+}
+
 fn click_host_control(h: &mut Harness, bounds: solidcraft_engine::panels::LogicalRect) {
     let at = crate::panel_runtime::egui_rect(bounds).center();
     h.step(&json!({"click":[at.x, at.y]})).unwrap();
@@ -2768,7 +2777,8 @@ fn appearance_editor_e2_sections_are_ordered_collapsed_and_expand_for_each_metho
                 })
         });
         let painted = h.shapes.iter().any(|shape| painted_reason(&shape.shape, expected, scope, shape.clip_rect.intersect(h.ctx.content_rect())));
-        assert_eq!(accessible, painted, "{key}: Glass note metadata and clipped paint disagree in {scope:?}");
+        let texts: Vec<_> = h.shapes.iter().filter_map(|shape| text_places(&shape.shape, expected).map(|rect| (rect, shape.clip_rect))).collect();
+        assert_eq!(accessible, painted, "{key}: Glass note metadata and clipped paint disagree in {scope:?}: {texts:?}");
         accessible && painted
     };
     for method in [ImageMethod::Raster, ImageMethod::GpuRaytrace, ImageMethod::CpuRaytrace] {
@@ -4644,7 +4654,8 @@ fn check_capability_notes_are_method_specific_painted_accessible_and_read_only()
         for key in expected {
             reveal_inspector_target(&mut h, &format!("dialog:note:{key}"));
             let value = h.app.tr_by_id(key);
-            assert!(painted(&h, value), "the visible Check panel must paint the complete {key} note");
+            let texts: Vec<_> = h.shapes.iter().filter_map(|shape| text_places(&shape.shape, value).map(|rect| (rect, shape.clip_rect))).collect();
+            assert!(painted(&h, value), "the visible Check panel must paint the complete {key} note: {texts:?}");
             assert!(accessible(&h, value), "the same {key} note must be available through accessibility");
         }
         for key in ["render.transmission_scope", "render.advanced_material_scope"] {

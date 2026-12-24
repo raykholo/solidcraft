@@ -2834,8 +2834,9 @@ fn window_tool_hint_clears_both_tiles_navigation_rows_regardless_of_the_last_til
 /// share of its six seconds left, and behind an issue report the × does nothing.
 #[test]
 fn the_status_toast_closes_with_its_x_and_shows_its_time_left() {
-    let t = Tokens::get();
     let mut h = Harness::new();
+    // The window's theme, which SolidCat sets as it starts.
+    let t = Tokens::get();
     h.app.home.open = false;
     // Half its time gone.
     h.app.status = Some(("Opened".into(), h.app.status_now_ms() - STATUS_TOAST_MS / 2.0, false));

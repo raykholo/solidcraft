@@ -6,5 +6,25 @@
   "de": {
     "plugin_install.folder_write_only": "Dateien in den Ordner schreiben, den Sie für „{name}“ wählen",
     "prefs.plugin_folder_browser": "Im Browser kann ein Plugin keine Ordner nutzen. Sein gespeicherter Fortschritt und Einstellungen bleiben in diesem Browser."
+  },
+  "ar": {
+    "plugin_install.folder_write_only": "كتابة الملفات في المجلد الذي تختاره لـ «{name}»",
+    "prefs.plugin_folder_browser": "لا يمكن للإضافة استخدام المجلدات في المتصفح. يُحفظ ما تسجله من تقدّم وإعدادات في هذا المتصفح."
+  },
+  "he": {
+    "plugin_install.folder_write_only": "כתיבת קבצים בתיקייה שתבחרו עבור „{name}”",
+    "prefs.plugin_folder_browser": "תוסף לא יכול להשתמש בתיקיות בדפדפן. ההתקדמות וההגדרות שהוא שומר נשמרות בדפדפן הזה."
+  },
+  "ja": {
+    "plugin_install.folder_write_only": "「{name}」用に選んだフォルダーにファイルを書き込む",
+    "prefs.plugin_folder_browser": "ブラウザーではプラグインはフォルダーを使用できません。保存した進行状況と設定はこのブラウザーに保管されます。"
+  },
+  "vi": {
+    "plugin_install.folder_write_only": "Ghi tệp vào thư mục bạn chọn cho “{name}”",
+    "prefs.plugin_folder_browser": "Plugin không thể dùng thư mục trong trình duyệt. Tiến độ và cài đặt mà nó lưu được giữ trong trình duyệt này."
+  },
+  "zh": {
+    "plugin_install.folder_write_only": "将文件写入您为“{name}”选择的文件夹",
+    "prefs.plugin_folder_browser": "插件在浏览器中无法使用文件夹。它保存的进度和设置保留在此浏览器中。"
   }
 }
