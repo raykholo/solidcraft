@@ -1763,7 +1763,9 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
     /// poll may run this one's callback: poll until the flag is set, not once.
     fn wait(device: &wgpu::Device, gpu: &Gpu, flight: &Arc<Mutex<Option<bool>>>) -> Option<Vec<Sprite>> {
         for _ in 0..200 {
-            device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(30)) }).unwrap();
+            // Long: without a graphics card, and with other tests drawing on the same device, a
+            // large view's frame can take over half a minute.
+            device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(300)) }).unwrap();
             if let Some(read) = collect(device, gpu, flight) {
                 return read.map(|(sprites, _)| sprites);
             }

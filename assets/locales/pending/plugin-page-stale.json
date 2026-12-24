@@ -5,5 +5,6 @@
   "he": { "ui.plugin_page_stale": "ייתכן שהדף אינו עדכני. הוא יתעדכן בצעד הבא שלך." },
   "ja": { "ui.plugin_page_stale": "ページが最新でない可能性があります。次の操作で更新されます。" },
   "ko": { "ui.plugin_page_stale": "페이지가 최신 상태가 아닐 수 있습니다. 다음 단계에서 새로 고쳐집니다." },
+  "vi": { "ui.plugin_page_stale": "Trang có thể đã cũ. Trang sẽ được làm mới ở bước tiếp theo của bạn." },
   "zh": { "ui.plugin_page_stale": "页面可能不是最新的。你进行下一步时会刷新。" }
 }
