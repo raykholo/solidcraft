@@ -53,6 +53,42 @@ fn a_large_mesh_is_indexed_on_the_worker_and_a_small_one_in_the_frame() {
     assert_eq!(indexes.pending(), 0);
 }
 
+/// With no worker to give it to, a large mesh's index is made in steps: a pick that comes first
+/// builds nothing and scans, the mesh a pick asked for goes before the others, and an index made
+/// ahead is the one the pick then gets. A mesh gone from the model is no longer worked on.
+#[test]
+fn an_index_made_in_steps_never_builds_in_the_pick() {
+    use cad_values::Vec3;
+    let mesh = || {
+        std::sync::Arc::new(solidcraft_engine::geom::Mesh {
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            triangles: vec![[0, 1, 2]; 4 * super::AT_ONCE],
+            ..Default::default()
+        })
+    };
+    let (first, second, gone) = (mesh(), mesh(), mesh());
+    let indexes = super::PickIndexes::in_steps();
+    assert!(!indexes.step(), "nothing to make");
+    indexes.ahead(&gone);
+    indexes.ahead(&first);
+    assert!(indexes.of(&second).is_none(), "not made in the pick");
+    let address = std::sync::Arc::as_ptr(&gone) as usize;
+    indexes.retain(|mesh| mesh != address);
+    let mut steps = 0;
+    while indexes.of(&second).is_none() {
+        assert!(indexes.step(), "there is more to do");
+        steps += 1;
+    }
+    assert!(steps > 1, "in steps");
+    assert_eq!(indexes.pending(), 1, "the one asked for came first");
+    while indexes.step() {}
+    let made = indexes.of(&first).expect("made ahead");
+    let o = Vec3::new(0.25, 0.25, 1.0);
+    assert_eq!(made.raycast(&first, o, -Vec3::Z), first.raycast(o, -Vec3::Z));
+    assert!(std::sync::Arc::ptr_eq(&made, &indexes.of(&first).unwrap()), "and not made again");
+    assert_eq!(indexes.len(), 2);
+}
+
 /// Overlapping bodies with flat and curved faces, filleted edges and seams.
 fn assembly() -> SolveApp {
     let mut s = solidcraft_engine_app::session();

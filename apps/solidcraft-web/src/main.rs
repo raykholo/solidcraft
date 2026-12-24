@@ -1873,6 +1873,8 @@ mod web {
             }
             self.app.ui(ui);
             self.app.retain_view_pictures(frame.wgpu_render_state());
+            #[cfg(feature = "solidcat")]
+            self.app.make_ahead(ui.ctx(), frame.wgpu_render_state(), programs);
             self.files.suppress_recovery_after_leave.set(crate::suppress_recovery_after_leave(&self.app.preferences));
             let ctx = ui.ctx().clone();
             self.restore_form(&ctx);
@@ -1933,6 +1935,32 @@ mod web {
             return false;
         }
         storage.and_then(|s| s.get_item(&crate::channel::key(WEBGL_KEY)).ok().flatten()).is_some()
+    }
+
+    /// How long programs-ahead.js may go on linking programs, from when the page opened: it gives up
+    /// a minute after it asked for the last.
+    #[cfg(feature = "solidcat")]
+    const PROGRAMS_MS: f64 = 90_000.0;
+
+    /// Whether the browser has the view's programs by now, as index.html's
+    /// `solidcraftProgramsAhead` tells: linking one before programs-ahead.js has would stop the page.
+    #[cfg(feature = "solidcat")]
+    fn programs() -> solidcraft_ui_egui::made_ahead::Programs {
+        use solidcraft_ui_egui::made_ahead::Programs;
+        let Some(window) = web_sys::window() else { return Programs::Ready };
+        let told = js_sys::Reflect::get(&window, &"solidcraftProgramsAhead".into()).ok().filter(|told| told.is_object());
+        let Some(told) = told else { return Programs::Ready };
+        let get = |name: &str| js_sys::Reflect::get(&told, &name.into()).ok();
+        match get("skipped").and_then(|why| why.as_string()).as_deref() {
+            Some("software renderer") => return Programs::Slow,
+            Some(_) => return Programs::Ready,
+            None => {}
+        }
+        let count = |name: &str| get(name).and_then(|n| n.as_f64()).unwrap_or(0.0);
+        // It counts what is ready only once it has asked for all.
+        let linked = count("ready") > 0.0 && count("ready") >= count("asked");
+        let late = window.performance().is_none_or(|p| p.now() > PROGRAMS_MS);
+        if linked || late { Programs::Ready } else { Programs::Coming }
     }
 
     /// Install the GPU viewport the desktop's way: the scene is drawn offscreen with its own depth

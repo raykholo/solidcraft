@@ -5,8 +5,9 @@
 
 apps/solidcraft-web/programs-ahead.js compiles these while the app is still downloading, so that a
 first visit finds them in the browser's program cache. The script opens the site in headless Chrome
-with WebGL, uses it (start page, empty design, box, mouse-over, selection, section view), and notes
-the text and attribute bindings of every program linked. `cargo xtask web-offline` runs it after a
+with WebGL, uses it (start page, empty design, box, mouse-over, selection, section view, then a still
+view, where SolidCat makes the programs a gesture may need), and notes the text and attribute
+bindings of every program linked. `cargo xtask web-offline` runs it after a
 release build, before it lists the site's files.
 
 The same site gives the same file, byte for byte: Chrome always draws with its own software
@@ -38,10 +39,12 @@ VERSION = 1
 VERTEX_SHADER, FRAGMENT_SHADER = 0x8B31, 0x8B30
 # The extensions that change the text wgpu writes for WebGL2 (programs-ahead.js explains).
 TEXT_EXTENSIONS = ["GL_EXT_texture_shadow_lod"]
-# The software renderer takes seconds for a large program; the whole visit takes under a minute.
-TIME_LIMIT = 300
+# The software renderer takes seconds for a large program; the whole visit takes a few minutes at most.
+TIME_LIMIT = 480
 # A step is over when nothing was linked for this long, with frames drawn meanwhile.
 QUIET = 2.0
+# The app rests up to a second between programs it links in a still view, and a frame can take as long.
+STILL_QUIET, STILL_LIMIT = 6.0, 180
 
 # Runs in the page before its own scripts.
 NOTE_PROGRAMS = """(() => {
@@ -217,10 +220,11 @@ def serve(folder):
     return server
 
 
-def settle(tab):
-    """Wait until frames are drawn and nothing was linked for QUIET seconds."""
+def settle(tab, quiet=QUIET, limit=TIME_LIMIT):
+    """Wait until frames are drawn and nothing was linked for `quiet` seconds, or `limit` is over."""
     count, since = tab.eval(FRAMES), time.monotonic()
-    while time.monotonic() - since < QUIET:
+    end = since + limit
+    while time.monotonic() - since < quiet and time.monotonic() < end:
         time.sleep(0.1)
         now = tab.eval(FRAMES)
         if now != count:
@@ -261,6 +265,11 @@ def visit(tab, url):
     settle(tab)
     tab.eval("window.solidcraft.execute('inspect.section', { plane: { origin: [0, 0, 10], normal: [0, 0, 1] } }).then(() => null)")
     settle(tab)
+    # SolidCat links the rest while nothing moves, but not on a software renderer, where each takes
+    # seconds, unless it's told another reason why nothing was linked ahead. The move draws a frame.
+    tab.eval("(window.solidcraftProgramsAhead ??= {}).skipped = 'the list is being written'")
+    tab.mouse("mouseMoved", x + 5, y + 5)
+    settle(tab, STILL_QUIET, min(STILL_LIMIT, tab.deadline - time.monotonic() - 30))
     return tab.eval("window.__programs")
 
 

@@ -231,6 +231,8 @@ mod loft_rails_dialog_tests;
 pub mod log_file;
 #[cfg(test)]
 mod look_at_tests;
+#[cfg(feature = "solidcat")]
+pub mod made_ahead;
 #[cfg(test)]
 mod manage_dialogs_tests;
 mod material_card_review;
@@ -1396,6 +1398,9 @@ pub struct SolveApp {
     pub(crate) plugin_shaders: plugin_shaders::State,
     #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
     unsaved_clock: std::cell::RefCell<plugin_shaders::UnsavedClock>,
+    /// What the web version makes while the view stands still.
+    #[cfg(feature = "solidcat")]
+    made_ahead: made_ahead::MadeAhead,
     /// The ribbon and panel tint a plugin gives (`shaders@0.2`), when one is chosen.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plugin_tint: plugin_tint::State,
@@ -1875,6 +1880,8 @@ impl SolveApp {
             plugin_shaders: Default::default(),
             #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
             unsaved_clock: Default::default(),
+            #[cfg(feature = "solidcat")]
+            made_ahead: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plugin_tint: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2129,6 +2136,8 @@ impl SolveApp {
         let (installed, stats, tess_ready) = solidcraft_viewport_egui::adopt(rs, built.built);
         self.viewport.gpu = Some(installed);
         self.viewport.gpu_preparing = false;
+        #[cfg(feature = "solidcat")]
+        self.made_ahead.renderer_replaced();
         self.viewport.tess_ready = tess_ready;
         self.viewport.draw_stats = Some(stats);
         // The device's own limits (what it was created with), not the adapter's: uploads are split

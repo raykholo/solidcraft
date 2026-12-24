@@ -319,7 +319,7 @@ pub struct ViewportState {
     mesh_bounds: std::sync::Mutex<MeshBounds>,
     /// Each shown body mesh's section index (the mesh held, so its address stays its own): a
     /// Section Analysis dragged or tilted cuts through it.
-    section_index: std::sync::Mutex<
+    pub(crate) section_index: std::sync::Mutex<
         std::collections::HashMap<usize, (std::sync::Arc<solidcraft_engine::geom::Mesh>, std::sync::Arc<solidcraft_engine::view::SectionIndex>)>,
     >,
     /// The section the open Section Analysis dialog would leave, with what it was worked out from

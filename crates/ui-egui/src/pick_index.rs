@@ -5,22 +5,47 @@
 //! cursor's ray and for the edge segments near that ray, then runs its exact screen tests on
 //! those alone. A mesh over [`AT_ONCE`] elements gets its index on a worker thread. While it
 //! builds, explicit picks can scan the mesh. Hover and origin feedback defer the scan for very
-//! large meshes.
+//! large meshes. SolidCat's web version has no worker to give it to: there a still view makes it a
+//! little at a time (`made_ahead`), and picks scan until it is whole.
 
 use solidcraft_engine::geom::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use cad_values::Vec3;
 use egui::{Pos2, vec2};
-use solidcraft_engine::geom::{Mesh, MeshIndex, PointCloudIndex};
+use solidcraft_engine::geom::{Mesh, MeshIndex, MeshIndexSteps, PointCloudIndex};
 
 use crate::viewport::Proj;
 
 /// Indexes by mesh address, each with its mesh held (so the address stays its own); `None`
-/// while a worker is still making it.
+/// while it is still being made, by a worker or in steps ([`Making`]).
 #[derive(Default)]
-pub(crate) struct PickIndexes(Arc<Mutex<Indexes>>, #[cfg(test)] Arc<TestGate>);
+pub(crate) struct PickIndexes(Arc<Mutex<Indexes>>, Mutex<Making>, #[cfg(test)] Arc<TestGate>);
+
+/// The indexes made in steps ([`PickIndexes::step`]).
+#[derive(Default)]
+struct Making {
+    /// Those not begun, in turn.
+    waiting: VecDeque<(Key, Arc<Mesh>)>,
+    /// The one a pick asked for last: it goes before the others.
+    wanted: Option<Key>,
+    now: Option<(Key, Arc<Mesh>, MeshIndexSteps)>,
+    /// Tests: in steps here too.
+    #[cfg(test)]
+    chosen: bool,
+}
+
+impl Making {
+    /// Whether large indexes are made in steps, not by a worker or at once.
+    fn in_steps(&self) -> bool {
+        #[cfg(test)]
+        if self.chosen {
+            return true;
+        }
+        cfg!(all(target_arch = "wasm32", feature = "solidcat"))
+    }
+}
 
 /// Lets a test hold the worker before it starts making an index, so "still being made" can be
 /// observed without racing the clock. Open unless a test closes it.
@@ -51,7 +76,10 @@ enum Kind {
     DisplayOutlines,
 }
 
-type Indexes = HashMap<(usize, Kind), (Arc<Mesh>, Option<Arc<MeshIndex>>)>;
+/// A mesh by its address, and which of its indexes.
+type Key = (usize, Kind);
+
+type Indexes = HashMap<Key, (Arc<Mesh>, Option<Arc<MeshIndex>>)>;
 
 /// Meshes up to this many triangles and edge points get their index at once; larger ones on a
 /// worker. A build costs about a microsecond an element (measured on imported parts: 400 in
@@ -60,7 +88,6 @@ type Indexes = HashMap<(usize, Kind), (Arc<Mesh>, Option<Arc<MeshIndex>>)>;
 /// on the first hover of a part. A mesh this small still answers at once rather than start a
 /// thread a hover. A larger one without its index yet is picked by scanning, which is cheaper
 /// than building it (a 7,000-triangle scan is tens of microseconds).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const AT_ONCE: usize = 512;
 
 impl PickIndexes {
@@ -91,20 +118,33 @@ impl PickIndexes {
         };
         let Ok(mut map) = self.0.lock() else { return Some(Arc::new(build(mesh))) };
         if let Some((_, index)) = map.get(&key) {
+            if index.is_none()
+                && let Ok(mut making) = self.1.lock()
+            {
+                making.wanted = Some(key);
+            }
             return index.clone();
         }
-        #[cfg(not(target_arch = "wasm32"))]
         let size = match kind {
             Kind::DisplayOutlines => mesh.edges.iter().map(Vec::len).sum(),
             Kind::Body if mesh.display_only_edges => mesh.triangles.len(),
             Kind::Body => mesh.triangles.len() + mesh.edges.iter().map(Vec::len).sum::<usize>(),
         };
+        if size > AT_ONCE
+            && let Ok(mut making) = self.1.lock()
+            && making.in_steps()
+        {
+            map.insert(key, (mesh.clone(), None));
+            making.waiting.push_back((key, mesh.clone()));
+            making.wanted = Some(key);
+            return None;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if size > AT_ONCE {
             map.insert(key, (mesh.clone(), None));
             let (indexes, source) = (self.0.clone(), mesh.clone());
             #[cfg(test)]
-            let gate = self.1.clone();
+            let gate = self.2.clone();
             let started = std::thread::Builder::new().name("pick-index".into()).spawn(move || {
                 #[cfg(test)]
                 gate.wait_open();
@@ -125,16 +165,75 @@ impl PickIndexes {
         Some(index)
     }
 
+    /// Have the index of `mesh` made in steps, before a pick asks for it.
+    #[cfg(any(test, feature = "solidcat"))]
+    pub(crate) fn ahead(&self, mesh: &Arc<Mesh>) {
+        let key = (Arc::as_ptr(mesh) as usize, Kind::Body);
+        if let Ok(mut map) = self.0.lock()
+            && !map.contains_key(&key)
+            && let Ok(mut making) = self.1.lock()
+        {
+            map.insert(key, (mesh.clone(), None));
+            making.waiting.push_back((key, mesh.clone()));
+        }
+    }
+
+    /// Go on with the indexes made in steps, for around a millisecond: false when none is left.
+    #[cfg(any(test, feature = "solidcat"))]
+    pub(crate) fn step(&self) -> bool {
+        let Ok(mut making) = self.1.lock() else { return false };
+        if making.now.is_none() {
+            let wanted = making.wanted.take();
+            let at = making.waiting.iter().position(|(key, _)| Some(*key) == wanted).unwrap_or(0);
+            making.now = making.waiting.remove(at).map(|(key, mesh)| {
+                let steps = match key.1 {
+                    Kind::DisplayOutlines => MeshIndexSteps::new(false, true),
+                    Kind::Body => MeshIndexSteps::new(true, !mesh.display_only_edges),
+                };
+                (key, mesh, steps)
+            });
+        }
+        let Some((_, mesh, steps)) = making.now.as_mut() else { return false };
+        if steps.step(mesh) {
+            return true;
+        }
+        let made = making.now.take();
+        // The two locks are always taken in the other order.
+        drop(making);
+        if let Some((key, _, steps)) = made
+            && let Ok(mut map) = self.0.lock()
+            && let Some(slot) = map.get_mut(&key)
+            && slot.1.is_none()
+        {
+            slot.1 = Some(Arc::new(steps.finish()));
+        }
+        true
+    }
+
     /// Drops the indexes of meshes `keep` no longer names (a new model state).
     pub(crate) fn retain(&self, keep: impl Fn(usize) -> bool) {
         if let Ok(mut map) = self.0.lock() {
             map.retain(|(mesh, _), _| keep(*mesh));
         }
+        if let Ok(mut making) = self.1.lock() {
+            making.waiting.retain(|((mesh, _), _)| keep(*mesh));
+            if making.now.as_ref().is_some_and(|((mesh, _), ..)| !keep(*mesh)) {
+                making.now = None;
+            }
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn gate(&self) -> Arc<TestGate> {
-        self.1.clone()
+        self.2.clone()
+    }
+
+    /// Indexes whose large ones are made in steps, as in SolidCat's web version.
+    #[cfg(test)]
+    pub(crate) fn in_steps() -> Self {
+        let indexes = Self::default();
+        indexes.1.lock().unwrap().chosen = true;
+        indexes
     }
 
     /// Indexes still being made by a worker.
