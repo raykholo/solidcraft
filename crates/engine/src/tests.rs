@@ -5667,6 +5667,10 @@ fn section_index_cuts_like_every_triangle() {
     hostile.triangles.extend([[0, 1, nan], [0, 1, u32::MAX]]);
     for m in [&*m, &hostile] {
         let index = view::SectionIndex::new(m);
+        // The same index made a few triangles at a time, as a browser's still view makes it.
+        let mut steps = view::SectionIndexSteps::default();
+        while steps.step(m, 7) {}
+        let stepped = steps.finish(m);
         let mut normals = vec![Vec3::Z, -Vec3::Y, Vec3::new(1.0, 2.0, 3.0).normalized().unwrap(), Vec3::new(-0.3, 0.1, 0.9).normalized().unwrap()];
         // A tilt drag: the normal turns a little every frame.
         normals.extend((0..30).map(|k| {
@@ -5681,7 +5685,9 @@ fn section_index_cuts_like_every_triangle() {
             cuts.extend([lo, hi]);
             for at in cuts {
                 let o = n * at;
-                assert_eq!(bits(index.segments(m, o, n)), bits(view::section_segments(m, o, n)), "{n:?} at {at}");
+                let every = bits(view::section_segments(m, o, n));
+                assert_eq!(bits(index.segments(m, o, n)), every, "{n:?} at {at}");
+                assert_eq!(bits(stepped.segments(m, o, n)), every, "in steps, {n:?} at {at}");
             }
         }
     }

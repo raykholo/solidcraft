@@ -1921,91 +1921,201 @@ pub struct SectionIndex {
 const SECTION_CELL_WIDTHS: f64 = 4.0;
 const SECTION_GRID: usize = 1 << 22;
 
-impl SectionIndex {
-    pub fn new(m: &solidcraft_geom::Mesh) -> SectionIndex {
-        let finite_tri = |t: &[u32; 3]| m.tri(t).filter(|p| p.iter().all(|q| q.is_finite()));
-        let mut always = Vec::new();
-        let mut centres = Aabb3::EMPTY;
-        let (mut widths, mut count) = (0.0, 0usize);
-        for (i, t) in m.triangles.iter().enumerate() {
-            match finite_tri(t) {
-                Some([a, b, c]) => {
-                    let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
-                    centres.add((lo + hi) * 0.5);
-                    widths += (hi - lo).len();
-                    count += 1;
-                }
-                None if m.tri(t).is_some() => always.extend(u32::try_from(i)),
-                None => {}
-            }
+/// A [`SectionIndex`] built a little at a time, for a caller with no thread to spare: the same
+/// index as [`SectionIndex::new`]'s, which is this one built in one go.
+#[derive(Clone, Debug)]
+pub struct SectionIndexSteps {
+    stage: SectionStage,
+    always: Vec<u32>,
+    /// The box around the triangles' centres, the sum of their widths and how many there are.
+    centres: Aabb3,
+    widths: f64,
+    count: usize,
+    /// The grid: how many cells each way, and in all.
+    dims: [usize; 3],
+    grid: usize,
+    /// The cell of each triangle, by mesh order.
+    of: Vec<Option<usize>>,
+    /// Each cell's first slot in `tris` (the last entry: the total); while triangles are put in
+    /// cells, how many each has.
+    starts: Vec<u32>,
+    /// Each cell's next free slot.
+    fill: Vec<u32>,
+    tris: Vec<u32>,
+    cells: Vec<(Vec3, Vec3, u32, u32)>,
+    reach: f64,
+}
+
+/// What a [`SectionIndexSteps`] does next, from which triangle (or cell) on.
+#[derive(Clone, Copy, Debug)]
+enum SectionStage {
+    Measure(usize),
+    Sort(usize),
+    Fill(usize),
+    Boxes(usize),
+    Done,
+}
+
+/// The corners of triangle `t` when each is finite.
+fn finite_triangle(m: &solidcraft_geom::Mesh, t: &[u32; 3]) -> Option<[Vec3; 3]> {
+    m.tri(t).filter(|p| p.iter().all(|q| q.is_finite()))
+}
+
+impl Default for SectionIndexSteps {
+    fn default() -> Self {
+        SectionIndexSteps {
+            stage: SectionStage::Measure(0),
+            always: Vec::new(),
+            centres: Aabb3::EMPTY,
+            widths: 0.0,
+            count: 0,
+            dims: [1; 3],
+            grid: 1,
+            of: Vec::new(),
+            starts: Vec::new(),
+            fill: Vec::new(),
+            tris: Vec::new(),
+            cells: Vec::new(),
+            reach: 0.0,
         }
-        // Cells as wide as a few triangles, on the axes the part spans: a part's triangles lie
-        // on its surface, so cells sized from the part's volume would hold far more.
-        let size = if centres.is_empty() { Vec3::ZERO } else { centres.size() };
-        let ext = [size.x, size.y, size.z];
+    }
+}
+
+impl SectionIndexSteps {
+    /// Go on for about `most` triangles of `m`, the same mesh each time: true while there is more
+    /// to do.
+    pub fn step(&mut self, m: &solidcraft_geom::Mesh, most: usize) -> bool {
+        let most = most.max(1);
+        let triangles = m.triangles.len();
+        // The next triangle to take, or the stage after this one.
+        let after = |from: usize, this: fn(usize) -> SectionStage| {
+            let next = from.saturating_add(most);
+            (next < triangles).then(|| this(next))
+        };
+        self.stage = match self.stage {
+            SectionStage::Measure(from) => {
+                for (i, t) in m.triangles.iter().enumerate().skip(from).take(most) {
+                    match finite_triangle(m, t) {
+                        Some([a, b, c]) => {
+                            let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
+                            self.centres.add((lo + hi) * 0.5);
+                            self.widths += (hi - lo).len();
+                            self.count += 1;
+                        }
+                        None if m.tri(t).is_some() => self.always.extend(u32::try_from(i)),
+                        None => {}
+                    }
+                }
+                after(from, SectionStage::Measure).unwrap_or_else(|| {
+                    self.lay_grid();
+                    self.of.reserve_exact(triangles);
+                    SectionStage::Sort(0)
+                })
+            }
+            SectionStage::Sort(from) => {
+                for t in m.triangles.iter().skip(from).take(most) {
+                    let cell = self.cell_of(m, t);
+                    // Counted per cell first.
+                    if let Some(s) = cell.and_then(|c| self.starts.get_mut(c)) {
+                        *s += 1;
+                    }
+                    self.of.push(cell);
+                }
+                after(from, SectionStage::Sort).unwrap_or_else(|| {
+                    let mut total = 0u32;
+                    for s in &mut self.starts {
+                        (*s, total) = (total, total.saturating_add(*s));
+                    }
+                    self.fill = self.starts.clone();
+                    self.tris = vec![0u32; total as usize];
+                    SectionStage::Fill(0)
+                })
+            }
+            SectionStage::Fill(from) => {
+                for (i, c) in self.of.iter().enumerate().skip(from).take(most) {
+                    let (Some(c), Ok(i)) = (c, u32::try_from(i)) else { continue };
+                    if let Some(at) = self.fill.get_mut(*c) {
+                        if let Some(slot) = self.tris.get_mut(*at as usize) {
+                            *slot = i;
+                        }
+                        *at += 1;
+                    }
+                }
+                after(from, SectionStage::Fill).unwrap_or_else(|| {
+                    self.of = Vec::new();
+                    self.fill = Vec::new();
+                    SectionStage::Boxes(0)
+                })
+            }
+            SectionStage::Boxes(from) => {
+                let (mut cell, mut done) = (from, 0usize);
+                while done < most
+                    && let (Some(&a), Some(&e)) = (self.starts.get(cell), self.starts.get(cell + 1))
+                {
+                    if e > a {
+                        let mut b = Aabb3::EMPTY;
+                        for i in self.tris.get(a as usize..e as usize).unwrap_or(&[]) {
+                            for p in m.triangles.get(*i as usize).and_then(|t| m.tri(t)).into_iter().flatten() {
+                                b.add(p);
+                            }
+                        }
+                        self.reach =
+                            self.reach.max(b.min.x.abs().max(b.min.y.abs()).max(b.min.z.abs()).max(b.max.x.abs()).max(b.max.y.abs()).max(b.max.z.abs()));
+                        self.cells.push((b.center(), b.size() * 0.5, a, e));
+                    }
+                    done = done.saturating_add(1 + (e - a) as usize);
+                    cell += 1;
+                }
+                if cell + 1 < self.starts.len() { SectionStage::Boxes(cell) } else { SectionStage::Done }
+            }
+            SectionStage::Done => SectionStage::Done,
+        };
+        !matches!(self.stage, SectionStage::Done)
+    }
+
+    /// Cells as wide as a few triangles, on the axes the part spans: a part's triangles lie on
+    /// its surface, so cells sized from the part's volume would hold far more.
+    fn lay_grid(&mut self) {
+        let ext = self.extent();
         let dims_for = |side: f64| ext.map(|e| if e > 0.0 && side > 0.0 { (e / side).ceil().clamp(1.0, SECTION_GRID as f64) as usize } else { 1 });
         let cells_of = |d: [usize; 3]| d.iter().fold(1usize, |p, k| p.saturating_mul(*k));
-        let mut side = widths / count.max(1) as f64 * SECTION_CELL_WIDTHS;
+        let mut side = self.widths / self.count.max(1) as f64 * SECTION_CELL_WIDTHS;
         while cells_of(dims_for(side)) > SECTION_GRID && side.is_finite() {
             side *= 1.25;
         }
-        let dims = dims_for(side);
-        let cells = cells_of(dims).min(SECTION_GRID);
+        self.dims = dims_for(side);
+        self.grid = cells_of(self.dims).min(SECTION_GRID);
+        self.starts = vec![0u32; self.grid + 1];
+    }
+
+    fn extent(&self) -> [f64; 3] {
+        let size = if self.centres.is_empty() { Vec3::ZERO } else { self.centres.size() };
+        [size.x, size.y, size.z]
+    }
+
+    fn cell_of(&self, m: &solidcraft_geom::Mesh, t: &[u32; 3]) -> Option<usize> {
+        let (ext, dims, min) = (self.extent(), self.dims, self.centres.min);
         let at = |v: f64, lo: f64, e: f64, d: usize| {
             let k = if e > 0.0 { ((v - lo) / e * d as f64).floor() } else { 0.0 };
             if k.is_finite() { (k.max(0.0) as usize).min(d.saturating_sub(1)) } else { 0 }
         };
-        let of: Vec<Option<usize>> = m
-            .triangles
-            .iter()
-            .map(|t| {
-                let [a, b, c] = finite_tri(t)?;
-                let p = (a.min(b).min(c) + a.max(b).max(c)) * 0.5;
-                let [x, y, z] =
-                    [at(p.x, centres.min.x, ext[0], dims[0]), at(p.y, centres.min.y, ext[1], dims[1]), at(p.z, centres.min.z, ext[2], dims[2])];
-                Some(((z * dims[1] + y) * dims[0] + x).min(cells.saturating_sub(1)))
-            })
-            .collect();
-        // Counted per cell, then each cell's first slot (the last entry: the total).
-        let mut starts = vec![0u32; cells + 1];
-        for c in of.iter().flatten() {
-            if let Some(s) = starts.get_mut(*c) {
-                *s += 1;
-            }
-        }
-        let mut total = 0u32;
-        for s in &mut starts {
-            (*s, total) = (total, total.saturating_add(*s));
-        }
-        let mut fill = starts.clone();
-        let mut tris = vec![0u32; total as usize];
-        for (i, c) in of.iter().enumerate() {
-            let (Some(c), Ok(i)) = (c, u32::try_from(i)) else { continue };
-            if let Some(at) = fill.get_mut(*c) {
-                if let Some(slot) = tris.get_mut(*at as usize) {
-                    *slot = i;
-                }
-                *at += 1;
-            }
-        }
-        let mut reach: f64 = 0.0;
-        let cells = starts
-            .windows(2)
-            .filter_map(|w| match *w {
-                [a, e] if e > a => {
-                    let mut b = Aabb3::EMPTY;
-                    for i in tris.get(a as usize..e as usize).unwrap_or(&[]) {
-                        for p in m.triangles.get(*i as usize).and_then(|t| m.tri(t)).into_iter().flatten() {
-                            b.add(p);
-                        }
-                    }
-                    reach = reach.max(b.min.x.abs().max(b.min.y.abs()).max(b.min.z.abs()).max(b.max.x.abs()).max(b.max.y.abs()).max(b.max.z.abs()));
-                    Some((b.center(), b.size() * 0.5, a, e))
-                }
-                _ => None,
-            })
-            .collect();
-        SectionIndex { cells, tris, always, reach, eps: section_nudge(m), tol: section_tol(m) }
+        let [a, b, c] = finite_triangle(m, t)?;
+        let p = (a.min(b).min(c) + a.max(b).max(c)) * 0.5;
+        let [x, y, z] = [at(p.x, min.x, ext[0], dims[0]), at(p.y, min.y, ext[1], dims[1]), at(p.z, min.z, ext[2], dims[2])];
+        Some(((z * dims[1] + y) * dims[0] + x).min(self.grid.saturating_sub(1)))
+    }
+
+    /// The index of `m`, once [`SectionIndexSteps::step`] says there is nothing more to do.
+    pub fn finish(self, m: &solidcraft_geom::Mesh) -> SectionIndex {
+        SectionIndex { cells: self.cells, tris: self.tris, always: self.always, reach: self.reach, eps: section_nudge(m), tol: section_tol(m) }
+    }
+}
+
+impl SectionIndex {
+    pub fn new(m: &solidcraft_geom::Mesh) -> SectionIndex {
+        let mut steps = SectionIndexSteps::default();
+        while steps.step(m, usize::MAX) {}
+        steps.finish(m)
     }
 
     /// How far its segments are nudged to the kept side ([`section_nudge`]).

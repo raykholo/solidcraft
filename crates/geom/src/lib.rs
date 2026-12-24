@@ -72,6 +72,7 @@ pub use ball::Ball;
 pub use blend::hermite_bezier;
 pub use bvh::Bvh;
 pub use bvh::MeshIndex;
+pub use bvh::MeshIndexSteps;
 pub use bvh::MeshIndexWire;
 pub use bvh::NearestBoxes;
 pub use bvh::PointCloudIndex;

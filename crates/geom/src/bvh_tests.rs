@@ -384,3 +384,45 @@ fn nearest_boxes_meets_the_items_as_sorting_every_gap_does() {
     let one = [Aabb3 { min: Vec3::ZERO, max: Vec3::new(1.0, 1.0, 1.0) }];
     assert_eq!(Bvh::new(&one).nearest_boxes(&one, Aabb3::EMPTY).next_within(f64::INFINITY), None);
 }
+
+/// A mesh index built in steps picks what the one built at once does, also where its nodes are
+/// halved unseen (more triangles than one step looks at).
+#[test]
+fn an_index_built_in_steps_answers_as_the_one_built_at_once() {
+    let mut rng = Lcg(77);
+    for n in [4, 90] {
+        let mut m = mesh(n, 40, &mut rng);
+        m.edges = (0..STEP_ITEMS / 40).map(|_| (0..rng.range(1.0, 60.0) as usize).map(|_| rng.vec(12.0)).collect()).collect();
+        let whole = MeshIndex::new(&m);
+        let mut steps = MeshIndexSteps::new(true, true);
+        let mut count = 1;
+        while steps.step(&m) {
+            count += 1;
+            assert!(count < 10_000, "it comes to an end");
+        }
+        assert!(count > 4, "in steps");
+        let stepped = steps.finish();
+        for _ in 0..200 {
+            let (o, d) = (rng.vec(30.0), rng.vec(1.0));
+            assert_eq!(stepped.raycast(&m, o, d), whole.raycast(&m, o, d));
+            // Each reports every segment whose own box is within reach, and may add neighbors.
+            let inv = Vec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+            let near = |index: &MeshIndex| {
+                let mut found = Vec::new();
+                index.segments_near(o, d, 0.5, 0.01, |e, s| {
+                    let own = segment_boxes(&m.edges[e]).nth(s).unwrap().1;
+                    if ray_box(o, d, inv, &own, 0.5 + 0.01 * farthest_along(o, d, &own)).is_some() {
+                        found.push((e, s));
+                    }
+                });
+                found.sort_unstable();
+                found
+            };
+            assert_eq!(near(&stepped), near(&whole));
+        }
+    }
+    let empty = Mesh::default();
+    let mut steps = MeshIndexSteps::new(true, true);
+    while steps.step(&empty) {}
+    assert_eq!(steps.finish().raycast(&empty, Vec3::ZERO, Vec3::Z), None);
+}

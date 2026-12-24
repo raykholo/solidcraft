@@ -32,40 +32,57 @@ pub struct Bvh {
     order: Vec<u32>,
 }
 
-impl Bvh {
-    /// The hierarchy over `boxes` (empty boxes are left out).
-    pub fn new(boxes: &[Aabb3]) -> Bvh {
-        Self::try_new(boxes).unwrap_or_default()
+/// Whether a [`Bvh`] holds `b`: an empty or unbounded box is left out.
+fn listed(b: &Aabb3) -> bool {
+    !b.is_empty() && finite(b)
+}
+
+/// A [`Bvh`] being built, one node at a time.
+#[derive(Clone, Debug, Default)]
+struct Growing {
+    nodes: Vec<Node>,
+    order: Vec<u32>,
+    /// (node, start, end) in `order` still to be filled in.
+    todo: Vec<(usize, usize, usize)>,
+    /// Nodes whose items were halved without being looked at; their boxes come last, from their
+    /// children's. A child is always listed after its parent.
+    halved: Vec<usize>,
+}
+
+impl Growing {
+    /// The hierarchy over the boxes `order` lists.
+    fn new(order: Vec<u32>) -> Result<Growing, std::collections::TryReserveError> {
+        let mut growing = Growing { order, ..Default::default() };
+        if growing.order.is_empty() {
+            return Ok(growing);
+        }
+        // A binary tree with at least 1 leaf per `LEAF` items needs roughly `2 * n / LEAF` nodes.
+        growing.nodes.try_reserve((growing.order.len() / LEAF).saturating_mul(2).max(1))?;
+        growing.nodes.push(Node { bounds: Aabb3::EMPTY, first: 0, count: 0 });
+        growing.todo.try_reserve(64)?;
+        growing.todo.push((0, 0, growing.order.len()));
+        Ok(growing)
     }
 
-    /// Fallible [`Bvh::new`]: returns `Err` instead of aborting the process if reserving the node
-    /// or index buffers fails under memory pressure.
-    pub fn try_new(boxes: &[Aabb3]) -> Result<Bvh, std::collections::TryReserveError> {
-        let count = boxes.len().min(u32::MAX as usize);
-        let mut order: Vec<u32> = Vec::new();
-        order.try_reserve_exact(count)?;
-        for i in 0..count {
-            if boxes.get(i).is_some_and(|b| !b.is_empty() && finite(b)) {
-                order.push(i as u32);
-            }
-        }
-        if order.is_empty() {
-            return Ok(Bvh::default());
-        }
-        order.shrink_to_fit();
-        let item = |i: u32| boxes.get(i as usize).copied().unwrap_or(Aabb3::EMPTY);
-        let centre = |i: u32| item(i).center();
-        let mut nodes: Vec<Node> = Vec::new();
-        // A binary tree with at least 1 leaf per `LEAF` items needs roughly `2 * n / LEAF` nodes.
-        nodes.try_reserve((order.len() / LEAF).saturating_mul(2).max(1))?;
-        nodes.push(Node { bounds: Aabb3::EMPTY, first: 0, count: 0 });
-        // (node, start, end) in `order` still to be filled in.
-        let mut todo: Vec<(usize, usize, usize)> = Vec::new();
-        todo.try_reserve(64)?;
-        todo.push((0usize, 0usize, order.len()));
-        while let Some((n, start, end)) = todo.pop() {
-            let Some(span) = order.get_mut(start..end) else { continue };
-            let mut bounds = Aabb3::EMPTY;
+    /// Fill in one more node, and tell how many items were looked at for it; `None` when every
+    /// node is filled in. More than `most` items (at least [`LEAF`]) are halved in the order they
+    /// are listed, without a look at any: a mesh lists neighbors together, so its halves are
+    /// about as good as sorted ones, and a node of a million items takes no longer than one of
+    /// `most`.
+    fn grow(&mut self, boxes: &[Aabb3], most: usize) -> Result<Option<usize>, std::collections::TryReserveError> {
+        let Growing { nodes, order, todo, halved } = self;
+        let Some((n, start, end)) = todo.pop() else { return Ok(None) };
+        let Some(span) = order.get_mut(start..end) else { return Ok(Some(0)) };
+        let len = span.len();
+        let mid = len / 2;
+        let whole = len > most.max(LEAF);
+        let mut bounds = Aabb3::EMPTY;
+        if whole {
+            halved.try_reserve(1)?;
+            halved.push(n);
+        } else {
+            let item = |i: u32| boxes.get(i as usize).copied().unwrap_or(Aabb3::EMPTY);
+            let centre = |i: u32| item(i).center();
             let mut centres = Aabb3::EMPTY;
             for &i in span.iter() {
                 bounds = bounds.union(&item(i));
@@ -80,30 +97,65 @@ impl Bvh {
                 2
             };
             let extent = [size.x, size.y, size.z][axis];
-            if span.len() <= LEAF || !(extent > 0.0) {
+            if len <= LEAF || !(extent > 0.0) {
                 if let Some(node) = nodes.get_mut(n) {
-                    *node = Node { bounds, first: start as u32, count: span.len() as u32 };
+                    *node = Node { bounds, first: start as u32, count: len as u32 };
                 }
-                continue;
+                return Ok(Some(len));
             }
             let key = |i: &u32| {
                 let c = centre(*i);
                 [c.x, c.y, c.z][axis]
             };
-            let mid = span.len() / 2;
             span.select_nth_unstable_by(mid, |a, b| key(a).total_cmp(&key(b)));
-            let left = nodes.len();
-            nodes.try_reserve(2)?;
-            nodes.push(Node { bounds: Aabb3::EMPTY, first: 0, count: 0 });
-            nodes.push(Node { bounds: Aabb3::EMPTY, first: 0, count: 0 });
-            if let Some(node) = nodes.get_mut(n) {
-                *node = Node { bounds, first: left as u32, count: 0 };
-            }
-            todo.try_reserve(2)?;
-            todo.push((left, start, start + mid));
-            todo.push((left + 1, start + mid, end));
         }
-        Ok(Bvh { nodes, order })
+        let left = nodes.len();
+        nodes.try_reserve(2)?;
+        nodes.push(Node { bounds: Aabb3::EMPTY, first: 0, count: 0 });
+        nodes.push(Node { bounds: Aabb3::EMPTY, first: 0, count: 0 });
+        if let Some(node) = nodes.get_mut(n) {
+            *node = Node { bounds, first: left as u32, count: 0 };
+        }
+        todo.try_reserve(2)?;
+        todo.push((left, start, start + mid));
+        todo.push((left + 1, start + mid, end));
+        Ok(Some(if whole { 0 } else { len }))
+    }
+
+    fn finish(self) -> Bvh {
+        let Growing { mut nodes, order, halved, .. } = self;
+        for n in halved.into_iter().rev() {
+            let Some(first) = nodes.get(n).map(|node| node.first as usize) else { continue };
+            let bounds = nodes.iter().skip(first).take(2).fold(Aabb3::EMPTY, |all, child| all.union(&child.bounds));
+            if let Some(node) = nodes.get_mut(n) {
+                node.bounds = bounds;
+            }
+        }
+        Bvh { nodes, order }
+    }
+}
+
+impl Bvh {
+    /// The hierarchy over `boxes` (empty boxes are left out).
+    pub fn new(boxes: &[Aabb3]) -> Bvh {
+        Self::try_new(boxes).unwrap_or_default()
+    }
+
+    /// Fallible [`Bvh::new`]: returns `Err` instead of aborting the process if reserving the node
+    /// or index buffers fails under memory pressure.
+    pub fn try_new(boxes: &[Aabb3]) -> Result<Bvh, std::collections::TryReserveError> {
+        let count = boxes.len().min(u32::MAX as usize);
+        let mut order: Vec<u32> = Vec::new();
+        order.try_reserve_exact(count)?;
+        for i in 0..count {
+            if boxes.get(i).is_some_and(listed) {
+                order.push(i as u32);
+            }
+        }
+        order.shrink_to_fit();
+        let mut growing = Growing::new(order)?;
+        while growing.grow(boxes, usize::MAX)?.is_some() {}
+        Ok(growing.finish())
     }
 
     /// Rough heap footprint of this hierarchy in bytes.
@@ -619,6 +671,171 @@ fn pad_pick_bounds(mut bounds: Aabb3) -> Aabb3 {
     bounds
 }
 
+/// The box a [`MeshIndex`] keeps for triangle `t`.
+fn triangle_box(mesh: &Mesh, t: &[u32; 3]) -> Aabb3 {
+    let mut bounds = Aabb3::EMPTY;
+    for p in mesh.tri(t).into_iter().flatten() {
+        bounds.add(p);
+    }
+    if bounds.is_empty() { bounds } else { pad_pick_bounds(bounds) }
+}
+
+/// The boxes a [`MeshIndex`] keeps for the segments of polyline `e`, each with its first point.
+fn segment_boxes(e: &[Vec3]) -> impl Iterator<Item = (usize, Aabb3)> + '_ {
+    // A one-point edge still has its vertex: it stands as a segment from it to itself.
+    let n = if e.len() == 1 { 1 } else { e.len().saturating_sub(1) };
+    (0..n).filter_map(|si| {
+        let (a, b) = (e.get(si)?, e.get(si + 1).or(e.get(si))?);
+        let mut bx = Aabb3::EMPTY;
+        bx.add(*a);
+        bx.add(*b);
+        Some((si, pad_pick_bounds(bx)))
+    })
+}
+
+/// A [`MeshIndex`] built a little at a time, for a caller with no thread to spare: its picks are
+/// those of the index built at once, though its hierarchies may be cut elsewhere.
+#[derive(Clone, Debug)]
+pub struct MeshIndexSteps {
+    index: MeshIndex,
+    segments: bool,
+    stage: Stage,
+    /// The boxes made so far, and those of them the hierarchy lists.
+    boxes: Vec<Aabb3>,
+    order: Vec<u32>,
+}
+
+/// What a [`MeshIndexSteps`] does next.
+#[derive(Clone, Debug)]
+enum Stage {
+    /// The box of this triangle and those after it.
+    TriangleBoxes(usize),
+    TriangleTree(Growing),
+    /// The boxes of this edge's segments and of those after it.
+    SegmentBoxes(usize),
+    SegmentTree(Growing),
+    Done,
+}
+
+/// Most items one node of a [`MeshIndexSteps`] looks at (around a millisecond in a browser).
+const STEP_ITEMS: usize = 8192;
+
+impl MeshIndexSteps {
+    /// An index of the triangles, the edge segments, or both.
+    pub fn new(triangles: bool, segments: bool) -> MeshIndexSteps {
+        MeshIndexSteps {
+            index: MeshIndex::default(),
+            segments,
+            stage: if triangles {
+                Stage::TriangleBoxes(0)
+            } else if segments {
+                Stage::SegmentBoxes(0)
+            } else {
+                Stage::Done
+            },
+            boxes: Vec::new(),
+            order: Vec::new(),
+        }
+    }
+
+    /// Go on for a few thousand triangles or segments of `mesh`, the same one each time: true
+    /// while there is more to do.
+    pub fn step(&mut self, mesh: &Mesh) -> bool {
+        self.stage = match std::mem::replace(&mut self.stage, Stage::Done) {
+            Stage::TriangleBoxes(from) => {
+                if from == 0 {
+                    self.boxes.reserve_exact(mesh.triangles.len());
+                    self.order.reserve_exact(mesh.triangles.len());
+                }
+                for t in mesh.triangles.iter().skip(from).take(STEP_ITEMS) {
+                    self.add(triangle_box(mesh, t));
+                }
+                let next = from.saturating_add(STEP_ITEMS);
+                if next < mesh.triangles.len() {
+                    Stage::TriangleBoxes(next)
+                } else {
+                    self.index.triangle_count = mesh.triangles.len();
+                    self.index.position_count = mesh.positions.len();
+                    Stage::TriangleTree(self.tree())
+                }
+            }
+            Stage::TriangleTree(mut growing) => {
+                if self.grow(&mut growing) {
+                    Stage::TriangleTree(growing)
+                } else {
+                    self.index.triangle_tree = growing.finish();
+                    self.boxes = Vec::new();
+                    if self.segments { Stage::SegmentBoxes(0) } else { Stage::Done }
+                }
+            }
+            Stage::SegmentBoxes(from) => {
+                let mut next = from;
+                let mut done = 0;
+                while done < STEP_ITEMS
+                    && let Some(e) = mesh.edges.get(next)
+                {
+                    for (si, segment) in segment_boxes(e) {
+                        self.add(segment);
+                        self.index.segment_of.push((next as u32, si as u32));
+                    }
+                    self.index.edge_lengths.push(e.len());
+                    done += e.len().max(1);
+                    next += 1;
+                }
+                if next < mesh.edges.len() { Stage::SegmentBoxes(next) } else { Stage::SegmentTree(self.tree()) }
+            }
+            Stage::SegmentTree(mut growing) => {
+                if self.grow(&mut growing) {
+                    Stage::SegmentTree(growing)
+                } else {
+                    self.index.segments = growing.finish();
+                    self.boxes = Vec::new();
+                    Stage::Done
+                }
+            }
+            Stage::Done => Stage::Done,
+        };
+        !matches!(self.stage, Stage::Done)
+    }
+
+    /// The index, once [`MeshIndexSteps::step`] says there is nothing more to do.
+    pub fn finish(self) -> MeshIndex {
+        self.index
+    }
+
+    fn add(&mut self, bounds: Aabb3) {
+        if listed(&bounds)
+            && let Ok(i) = u32::try_from(self.boxes.len())
+        {
+            self.order.push(i);
+        }
+        self.boxes.push(bounds);
+    }
+
+    /// The hierarchy to grow over the boxes made; empty when there is no memory for one, as
+    /// [`Bvh::new`]'s is.
+    fn tree(&mut self) -> Growing {
+        Growing::new(std::mem::take(&mut self.order)).unwrap_or_default()
+    }
+
+    /// Fill in nodes until about [`STEP_ITEMS`] items were looked at: false when it is grown.
+    fn grow(&self, growing: &mut Growing) -> bool {
+        let mut items = 0;
+        while items < STEP_ITEMS {
+            match growing.grow(&self.boxes, STEP_ITEMS) {
+                // A node costs something even when it is only halved.
+                Ok(Some(looked_at)) => items += looked_at.max(16),
+                Ok(None) => return false,
+                Err(_) => {
+                    *growing = Growing::default();
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
 impl MeshIndex {
     /// The index of `mesh`.
     pub fn new(mesh: &Mesh) -> MeshIndex {
@@ -632,17 +849,7 @@ impl MeshIndex {
 
     /// Index the triangles without the display outlines of an imported mesh.
     pub fn triangles_only(mesh: &Mesh) -> MeshIndex {
-        let boxes: Vec<Aabb3> = mesh
-            .triangles
-            .iter()
-            .map(|t| {
-                let mut bounds = Aabb3::EMPTY;
-                for p in mesh.tri(t).into_iter().flatten() {
-                    bounds.add(p);
-                }
-                if bounds.is_empty() { bounds } else { pad_pick_bounds(bounds) }
-            })
-            .collect();
+        let boxes: Vec<Aabb3> = mesh.triangles.iter().map(|t| triangle_box(mesh, t)).collect();
         MeshIndex {
             triangle_tree: Bvh::new(&boxes),
             triangle_count: mesh.triangles.len(),
@@ -656,14 +863,8 @@ impl MeshIndex {
         let mut segment_of = Vec::new();
         let mut seg_boxes = Vec::new();
         for (ei, e) in mesh.edges.iter().enumerate() {
-            // A one-point edge still has its vertex: it stands as a segment from it to itself.
-            let n = if e.len() == 1 { 1 } else { e.len().saturating_sub(1) };
-            for si in 0..n {
-                let (Some(a), Some(b)) = (e.get(si), e.get(si + 1).or(e.get(si))) else { continue };
-                let mut bx = Aabb3::EMPTY;
-                bx.add(*a);
-                bx.add(*b);
-                seg_boxes.push(pad_pick_bounds(bx));
+            for (si, segment) in segment_boxes(e) {
+                seg_boxes.push(segment);
                 segment_of.push((ei as u32, si as u32));
             }
         }
