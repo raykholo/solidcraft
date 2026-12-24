@@ -8401,7 +8401,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let drag_bounds = if matches!(d.kind, Kind::EndPlate(_)) { crate::shell::bottom_readout_rect(app, drag_bounds) } else { drag_bounds };
     // In a window too low for the card to show a field between its header and OK, it starts higher.
     let low = ctx.content_rect().height() < crate::small_window::FULL_LAYOUT.y;
-    let roof = ctx.content_rect().top() + crate::app_bar::HEIGHT;
+    let roof = ctx.content_rect().top() + crate::app_bar::height(false);
     let raised = low.then(|| {
         // The card ends above a history docked under it, as `height_bottom` below holds it.
         let right = side.anchor_x(placement);

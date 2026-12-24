@@ -3441,7 +3441,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let work = r.work().filter(|(_, d, t)| export || (phase == 0 && d < t));
     let screen = ctx.content_rect();
     // Leave the title bar to the window. The resize edges are a foreground layer above this.
-    let cover = egui::Rect::from_min_max(egui::pos2(screen.left(), screen.top() + crate::toolbar::APP_BAR_HEIGHT), screen.max);
+    let cover = egui::Rect::from_min_max(egui::pos2(screen.left(), screen.top() + crate::app_bar::height(false)), screen.max);
     if cover.width() <= 0.0 || cover.height() <= 0.0 {
         return;
     }

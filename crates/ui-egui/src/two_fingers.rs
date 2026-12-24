@@ -48,6 +48,33 @@ pub(crate) fn turns_on_touch(prefs: &mut crate::prefs::Prefs, input: &crate::inp
     }
 }
 
+/// How far beside a small control a finger still taps it, in points.
+const REACH: f32 = 8.0;
+
+/// After a finger, what is tapped is at least [`solidcraft_theme::TOUCH_TARGET`] tall; after a
+/// mouse it is as it was. A pen changes nothing, so a hand and a pen can take turns without the
+/// window moving, and neither does anything while a press is down: a button never leaves the
+/// finger that is on it.
+pub(crate) fn sizes(app: &SolveApp, ctx: &egui::Context) {
+    if !crate::edition::SOLIDCAT {
+        return;
+    }
+    let before = solidcraft_theme::touch();
+    let touch = match app.pointers.latest() {
+        Some((Source::Touch, _)) => true,
+        Some((Source::Mouse, _)) => false,
+        Some(_) => before,
+        None => app.touch_first,
+    };
+    if touch == before || !app.pointers.contacts().is_empty() || ctx.input(|i| i.pointer.any_down()) {
+        return;
+    }
+    solidcraft_theme::set_touch(touch);
+    let radius = if touch { REACH } else { egui::style::Interaction::default().interact_radius };
+    ctx.global_style_mut(|s| s.interaction.interact_radius = radius);
+    ctx.request_repaint();
+}
+
 /// Before the frame, once the platform's pointer events are read: take the second finger's
 /// presses, moves and lifts out of it, and end what the first finger had started.
 pub(crate) fn filter(app: &mut SolveApp, ctx: &egui::Context, raw: &mut RawInput, lost: bool) {

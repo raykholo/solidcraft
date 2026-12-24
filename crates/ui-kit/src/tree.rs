@@ -4,7 +4,6 @@ use crate::icons;
 use crate::icons::glyphs::badge;
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use solidcraft_theme::Tokens;
-const ROW_H: f32 = super::TREE_ROW_HEIGHT;
 const INDENT: f32 = 14.0;
 /// Horizontal offset from a row's indent start to its fold chevron centre.
 const FOLD_CENTER_OFFSET: f32 = 6.0;
@@ -300,7 +299,7 @@ fn paint_indent_guides(painter: &egui::Painter, rect: Rect, compact: bool, depth
 /// Geometry used by Browser culling and the shared row painter.
 pub fn tree_row_rect(ui: &egui::Ui, row: &Row<'_>) -> Rect {
     let t = Tokens::get();
-    let row_height = if row.compact { t.control_height } else { ROW_H };
+    let row_height = if row.compact { t.control_height } else { super::tree_row_height() };
     let height = row_height + if row.compact || row.subtitle.is_empty() { 0.0 } else { t.font_small + t.space_4 };
     Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height))
 }
@@ -322,7 +321,7 @@ pub(crate) fn tree_row_with_badges(
     // Rows scrolled out of view only take their space: no widgets, no painting.
     let r = tree_row_rect(ui, row);
     let height = r.height();
-    let row_height = if row.compact { t.control_height } else { ROW_H };
+    let row_height = if row.compact { t.control_height } else { super::tree_row_height() };
     if !ui.is_rect_visible(r) {
         ui.allocate_space(r.size());
         return RowResp { rect: Some(r), ..Default::default() };
@@ -568,7 +567,7 @@ pub(crate) fn tree_row_with_badges(
         job.wrap.max_rows = 1;
         job.wrap.overflow_character = Some('\u{2026}');
         let galley = ui.painter().layout_job(job);
-        ui.painter().with_clip_rect(ui.clip_rect().intersect(r)).galley(pos2(x, r.top() + ROW_H), galley, t.text_dim);
+        ui.painter().with_clip_rect(ui.clip_rect().intersect(r)).galley(pos2(x, r.top() + super::tree_row_height()), galley, t.text_dim);
     }
     let available = Rect::from_min_max(pos2(x.min(right), r.top()), pos2(right, r.bottom()));
     right -= badges(ui, available).clamp(0.0, available.width());

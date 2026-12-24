@@ -7,6 +7,11 @@ use solidcraft_theme::{TabAccent, Tokens};
 /// Browser and named history rows use the same density.
 pub const TREE_ROW_HEIGHT: f32 = 26.0;
 
+/// A tree row's height now: [`TREE_ROW_HEIGHT`], or taller while a finger taps the rows.
+pub fn tree_row_height() -> f32 {
+    solidcraft_theme::target(TREE_ROW_HEIGHT)
+}
+
 /// Shared bottom-strip title: History's typography, centred baseline and trailing gap.
 pub struct StripHeading(std::sync::Arc<egui::Galley>);
 
@@ -48,7 +53,7 @@ impl HistoryStyle {
         match self {
             Self::Bottom => t.control_height,
             Self::Icons => t.control_height + t.space_10,
-            Self::Names => TREE_ROW_HEIGHT,
+            Self::Names => tree_row_height(),
         }
     }
 }

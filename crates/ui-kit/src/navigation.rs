@@ -90,10 +90,11 @@ pub struct NavigationMetrics {
 }
 impl NavigationMetrics {
     pub fn for_size(size: NavigationSize) -> Self {
-        match size {
+        let metrics = match size {
             NavigationSize::Regular => Self { button: 32.0, icon: 18.0, radius: 10, button_radius: 7 },
             NavigationSize::Compact => Self { button: 26.0, icon: 16.0, radius: 9, button_radius: 6 },
-        }
+        };
+        Self { button: solidcraft_theme::target(metrics.button), ..metrics }
     }
     pub fn height(self) -> f32 {
         self.button + 2.0 * (NAV_BORDER + NAV_PADDING)

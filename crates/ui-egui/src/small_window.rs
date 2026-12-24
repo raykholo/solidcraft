@@ -192,10 +192,10 @@ impl Fit {
 /// The bands' heights in the ribbon's three forms, with the History's `history` band and `gap`.
 fn band_heights(history: Option<f32>, gap: f32) -> BandHeights {
     BandHeights {
-        bar: crate::ui_kit::app_bar::HEIGHT,
+        bar: crate::ui_kit::app_bar::height(false),
         labelled: crate::toolbar::ribbon_height(true),
         icons: crate::toolbar::ribbon_height(false),
-        tabs: crate::toolbar::TAB_ROW_HEIGHT + 1.0,
+        tabs: crate::ui_kit::ribbon::tab_row_height() + 1.0,
         history,
         gap,
     }
@@ -231,7 +231,7 @@ pub(crate) fn update(app: &mut SolveApp, ctx: &egui::Context) {
     fit.hidden = hidden;
 }
 
-/// Each button's side: as large as a navigation bar button.
+/// Each button's side with a mouse: as large as a navigation bar button.
 const TARGET: f32 = 32.0;
 
 /// The fewest columns, from one up to one per button, that `count` buttons can be laid out in
@@ -259,7 +259,8 @@ pub(crate) fn show_buttons(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     let t = Tokens::get();
-    let pitch = TARGET + t.space_4;
+    let target = solidcraft_theme::target(TARGET);
+    let pitch = target + t.space_4;
     let Some(content) = app.viewport.layout.as_ref().map(|layout| layout.content).filter(|r| r.is_finite() && r.is_positive()) else { return };
     let Ok(region) = crate::shell::host_usable(app) else { return };
     let corner = content.left_top() + vec2(t.space_4, t.space_4);
@@ -286,7 +287,7 @@ pub(crate) fn show_buttons(app: &mut SolveApp, ctx: &egui::Context) {
         Container::paint_frame(ui.painter(), frame, outer.shrink(frame.stroke.width));
         for (index, panel) in panels.iter().enumerate() {
             let (column, row) = (index / rows, index % rows);
-            let at = Rect::from_min_size(outer.min + vec2(t.space_4 + column as f32 * pitch, t.space_4 + row as f32 * pitch), vec2(TARGET, TARGET));
+            let at = Rect::from_min_size(outer.min + vec2(t.space_4 + column as f32 * pitch, t.space_4 + row as f32 * pitch), vec2(target, target));
             let key = format!("small_window:{}", panel.id);
             let label = solidcraft_ui_text::tr(panel.title_key);
             let on = app.shell.small_window.revealed.contains(panel.id);

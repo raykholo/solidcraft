@@ -1045,7 +1045,19 @@ impl<'t> TextEdit<'t> {
                 let primary_cursor_rect = cursor_rect(&galley, &cursor_range.primary, row_height)
                     .translate(galley_pos.to_vec2() - vec2(galley.rect.left(), 0.0));
 
-                if response.changed() || selection_changed {
+                // SolidCraft: an on-screen keyboard makes the screen shorter after the field took
+                // the focus; the field scrolls back into what is left.
+                let screen_height = ui.ctx().content_rect().height();
+                let last_height = ui
+                    .data_mut(|d| {
+                        let last_height = d.get_temp::<f32>(id.with("sc_screen_height"));
+                        d.insert_temp(id.with("sc_screen_height"), screen_height);
+                        last_height
+                    })
+                    .unwrap_or(screen_height);
+                let screen_shrank = screen_height < last_height;
+
+                if response.changed() || selection_changed || screen_shrank {
                     // Scroll to keep primary cursor in view:
                     ui.scroll_to_rect(primary_cursor_rect, None);
                 }

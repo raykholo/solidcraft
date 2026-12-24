@@ -529,7 +529,7 @@ fn groups(app: &mut SolveApp, ui: &mut egui::Ui, rect: egui::Rect, workspace: &W
         more_tip: solidcraft_ui_text::tr_label("More toolbar panels"),
         handles: crate::toolbar::RIBBON_HANDLES,
     };
-    let below = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + ribbon::TAB_ROW_HEIGHT), rect.max);
+    let below = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + ribbon::tab_row_height()), rect.max);
     let out = ribbon::show(ui, &row, below, &mut |_| None);
     let button_of = |id: &str| built.iter().flat_map(|(_, buttons)| buttons).find(|b| b.id == id);
     for drawn in &out.buttons {

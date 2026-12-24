@@ -1469,7 +1469,7 @@ pub(crate) fn menu(app: &mut SolveApp, ctx: &egui::Context) {
         app.plugin_menu.open = false;
         return;
     }
-    let at = egui::pos2(app.plugin_menu.x, app.plugin_menu.y.unwrap_or(crate::app_bar::HEIGHT));
+    let at = egui::pos2(app.plugin_menu.x, app.plugin_menu.y.unwrap_or(crate::app_bar::height(false)));
     let over_group_button =
         app.plugin_menu.ribbon_group_anchor.is_some_and(|rect| ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| rect.contains(p))));
     let just_opened = app.plugin_menu.opened_pass == ctx.cumulative_pass_nr() || over_group_button;
