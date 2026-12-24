@@ -1,0 +1,79 @@
+name: Learn browser check
+# The plugin backend's browser tests, and a compile check of the web app the Learn preview is built from.
+on:
+  push:
+    branches: [lane/cat-learn-b28d-tests]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  app-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-browser-check
+          cache-on-failure: true
+      - name: Compile check
+        working-directory: apps/solidcraft-web
+        run: |
+          features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
+          cargo check --target wasm32-unknown-unknown --no-default-features --features "$features"
+          cargo check --target wasm32-unknown-unknown --no-default-features --features "${features#solidcat,}"
+  window:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          cache-on-failure: true
+          save-if: false
+      - name: Tests, with a memory limit so the runner itself keeps enough
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          cat > "$RUNNER_TEMP/tests.sh" <<'TESTS'
+          export CARGO_BUILD_JOBS=2; bad=0
+          cargo test -p solidcraft-ui-egui --features solidcat --lib -- cat_ bowl builtin_plugins own_pictures solidcat_pet control_job keep_unsaved line_drag double_esc cat_overlay cat_working kit_host edition featured dimension_centre sketch_moving_click settings_profiles hint the_history_controls recover messages notices home:: catbowl plugin_ lessons shell::tests update::tests preferences about brand deferred history_off_thread panel_runtime documents:: prefs:: toolbar:: plugin_events ||  bad=1
+          exit $bad
+          TESTS
+          sudo -E env PATH="$PATH" HOME="$HOME" systemd-run --scope --quiet -p MemoryHigh=11G -p MemoryMax=13G -- \
+            setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups -- nice -n 5 bash "$RUNNER_TEMP/tests.sh"
+  parts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          cache-on-failure: true
+          save-if: false
+      - name: Tests, with a memory limit so the runner itself keeps enough
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          cat > "$RUNNER_TEMP/tests.sh" <<'TESTS'
+          export CARGO_BUILD_JOBS=2; bad=0
+          cargo test -p solidcraft-viewport-gpu --lib -- pipeline environment depth_picture || bad=1
+          node --test apps/solidcraft-web/programs-ahead.test.js || bad=1
+          cargo test -p craft-plugin -p solidcraft-ui-kit -p solidcraft-look --lib || bad=1
+          cargo test -p solidcraft-engine --lib -- browser_ahead placements ribbon plugin:: || bad=1
+          cargo test -p xtask i18n || bad=1
+          (cd apps/solidcraft-web && cargo test --no-default-features --features solidcat,plugins -- warm autosave protocol recover keep) || bad=1
+          exit $bad
+          TESTS
+          sudo -E env PATH="$PATH" HOME="$HOME" systemd-run --scope --quiet -p MemoryHigh=11G -p MemoryMax=13G -- \
+            setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups -- nice -n 5 bash "$RUNNER_TEMP/tests.sh"
