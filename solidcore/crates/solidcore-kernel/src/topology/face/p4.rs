@@ -3194,7 +3194,7 @@ impl<O: LoopObject> MergeIntervalBrep<O> for BrepSeamObjects<'_, O, &mut Brep> {
 
 /// The identity of edge `e`'s curve of type `type_code` made by a seam merge: the
 /// edge's [`loopuse::notify_ref`] key in a kind of its own.
-fn merge_curve_ref(e: EdgeId, type_code: i64) -> ObjectRef {
+pub(super) fn merge_curve_ref(e: EdgeId, type_code: i64) -> ObjectRef {
     ObjectRef {
         type_code,
         key: ObjectKey(1 + (11_u64 << 32) + u64::from(e.index())),

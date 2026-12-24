@@ -26,6 +26,7 @@
 //! | [`move_seam`], [`move_seam_notified`], [`MoveSeamOptions`], [`MoveSeamResult`], [`SeamProblem`] | `SmFace::MoveSeam` |
 //! | [`split_at_seam`], [`SeamSplit`]             | `SmFace::SplitAtSeam`                        |
 //! | [`complete_merged_face_seam`]                | (the fork's WR-599: `HasSeamProblem`, then `SplitAtSeam`, after a face merge) |
+//! | [`split_edges_at_sphere_poles`]              | (none: `SmHealer::Fix_SplitEdgesAtSeam`'s pole splits, after a face merge) |
 //! | [`shrink_geometry`], [`shrink_geometry_with`] | `SmFace::ShrinkGeometry`                    |
 //! | [`FixSeamPlanType`]                          | `SmFixSeamPlanType` (`SmTypes.h`)            |
 //!
@@ -2960,6 +2961,102 @@ pub fn complete_merged_face_seam(
         &|o: HealLoopHandle| o.as_topology(),
     )?;
     Ok(())
+}
+
+/// Not upstream (tangency-labs/solidcraft#37387): puts a vertex on each pole of the sphere of
+/// face `f` that an edge of `f` passes through between its ends, by splitting the edge there.
+/// Returns the split edges, each with the new edge that is its other piece. Nothing happens on
+/// another surface: cones, tori, and surfaces of revolution lie on each other only with one
+/// axis, so a merge brings no border over a pole of theirs that had none.
+///
+/// A face merged onto the sphere of another ball brings borders that ran nowhere near a pole of
+/// its own sphere (its own seam among them). Through a pole of the kept one the longitude jumps
+/// by half a turn, so such an edge has no continuous UV trim curve: the one fitted to it starts
+/// on either side of the seam, and the loop can then enclose the rest of the sphere instead of
+/// the face. With a vertex on the pole each piece has its own trim, as the healer leaves it
+/// (`Fix_SplitEdgesAtSeam`, by the same test, `edge::pole_inside_edge`).
+/// To be called before [`complete_merged_face_seam`], whose seam ends at the poles.
+///
+/// # Errors
+///
+/// Those of [`crate::topology::brep::p9::make_vertex_split_edge`] and of the test.
+pub fn split_edges_at_sphere_poles(
+    k: &mut Kernel,
+    b: &mut Brep,
+    env: Option<&mut crate::topology::edge::NotifyEnv<'_>>,
+    f: FaceId,
+) -> Result<Vec<[EdgeId; 2]>> {
+    let poles = match b.face(f)?.surface.as_ref().map(Surface::kind) {
+        Some(SurfaceKind::Sphere(sphere)) => sphere.pole_points(),
+        _ => return Ok(Vec::new()),
+    };
+    // as the seam's splits (`split_at_seam`): the B-rep open for editing meanwhile
+    let editing = b.editing_enabled();
+    b.set_editing_enabled(true);
+    let split = match env {
+        Some(env) => split_edges_at_points(k, b, env, f, poles),
+        None => {
+            let mut records = crate::topology::topology::NotifyRecords::new();
+            let mut attributes = crate::geom::attribute::AttributeStore::default();
+            let mut env = crate::topology::edge::NotifyEnv {
+                records: &mut records,
+                attributes: &mut attributes,
+                context: None,
+                key_of: &lu1::notify_ref,
+            };
+            split_edges_at_points(k, b, &mut env, f, poles)
+        }
+    };
+    b.set_editing_enabled(editing);
+    split
+}
+
+/// The splits of [`split_edges_at_sphere_poles`] at `poles`. Each pole is tested once on each
+/// edge and once on each piece made: a piece ends on the pole it was split at, so it is not
+/// split there again, and the walk ends.
+fn split_edges_at_points(
+    k: &mut Kernel,
+    b: &mut Brep,
+    env: &mut crate::topology::edge::NotifyEnv<'_>,
+    f: FaceId,
+    poles: [Point3; 2],
+) -> Result<Vec<[EdgeId; 2]>> {
+    use crate::topology::brep::p9;
+    let face_tol = crate::geom::tol::zone_tol3d(k, fp2::tolerance(b, f)?);
+    let mut edges = face_edges(b, f)?;
+    let mut pieces = Vec::new();
+    for pole in poles {
+        let mut next = 0;
+        while let Some(&e) = edges.get(next) {
+            next += 1;
+            let Some(parameter) =
+                crate::topology::edge::pole_inside_edge(k, b, e, face_tol, pole, None)?
+            else {
+                continue;
+            };
+            // A trim fitted over the pole is not to be split in two: both pieces get their own.
+            for eu in crate::topology::edge::edgeuses(b, e, None, None)? {
+                if eu1::face(b, eu)? == Some(f) {
+                    eu1::delete_uv_trim_curve(b, eu)?;
+                }
+            }
+            // The new curve's identity is the context's own, or one of the edge where the
+            // caller has no context.
+            let identity = if env.context.is_some() {
+                p9::CurveIdentity::Actual(&p9::issue_curve_identity)
+            } else {
+                p9::CurveIdentity::Legacy(&super::p4::merge_curve_ref)
+            };
+            let split =
+                p9::make_vertex_split_edge_with_curve_identity(k, b, e, parameter, env, identity)?;
+            // (a split declined because the pole is at an end leaves the edge whole)
+            if let Some([old, new]) = split.edges.filter(|_| split.split) {
+                edges.push(new);
+                pieces.push([old, new]);
+            }
+        }
+    }
+    Ok(pieces)
 }
 
 /// Test-only fault injection for [`complete_imported_face_seams`], compiled out of every

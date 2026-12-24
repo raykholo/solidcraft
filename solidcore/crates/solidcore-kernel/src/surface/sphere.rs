@@ -663,6 +663,15 @@ impl Sphere {
         self.pole_placed
     }
 
+    /// Not upstream (solidcraft#37387): the two points where the axis meets the sphere, south
+    /// (latitude -90) first, whether or not the sphere's domain reaches them.
+    #[must_use]
+    pub fn pole_points(&self) -> [Point3; 2] {
+        let position = &self.base.position;
+        let to_north = position.z_axis() * self.radius;
+        [position.origin() - to_north, position.origin() + to_north]
+    }
+
     /// The `SmSurfOfRevolution` base object.
     #[must_use]
     pub const fn base(&self) -> &SurfOfRevolution {
@@ -3729,6 +3738,21 @@ mod tests {
 
     fn canonical(k: &Kernel, radius: f64) -> Sphere {
         Sphere::create_canonical(k, &frame(), radius).expect("sphere")
+    }
+
+    /// The poles of the ball of radius 2.5 about (1, 2, 0.5) with its axis along z: 2.5 below
+    /// and above the centre.
+    #[test]
+    fn the_poles_stand_a_radius_from_the_centre_on_the_axis() {
+        let [south, north] = canonical(&Kernel::default(), 2.5).pole_points();
+        assert!(
+            south.distance(Vec3::new(1.0, 2.0, -2.0)) < 1e-12,
+            "{south:?}"
+        );
+        assert!(
+            north.distance(Vec3::new(1.0, 2.0, 3.0)) < 1e-12,
+            "{north:?}"
+        );
     }
 
     /// `meridian_rounding` for radius 2.5 against its count written out (so a change to the

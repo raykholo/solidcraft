@@ -2088,6 +2088,123 @@ fn cover_other_coincident_face(
     Ok((cover.max_dist, None, cover.merged_domain))
 }
 
+/// The parameter at which edge `e` passes `pole`, a pole of the surface of one of its faces,
+/// between its two ends: `None` where it passes farther off than its tolerance and the face's
+/// (`face_tol`, a zone tolerance) allow, or where a vertex already stands on the pole. `within`
+/// asks for an edge that comes as near as that instead, where it is the larger.
+///
+/// The one test for an edge that needs a vertex on a pole: the healer's
+/// ([`crate::heal::face_props::FaceProps`], upstream's `SetProps_Stage2`) and the merge's
+/// ([`crate::topology::face::p1::split_edges_at_sphere_poles`]).
+///
+/// # Errors
+///
+/// [`SolidError::InvalidInput`] for an edge without vertices or curve; what
+/// [`crate::error::ignored`] passes on from the drop.
+pub(crate) fn pole_inside_edge(
+    k: &Kernel,
+    b: &Brep,
+    e: EdgeId,
+    face_tol: f64,
+    pole: Point3,
+    within: Option<f64>,
+) -> Result<Option<f64>> {
+    use crate::geom::tol::{xsect_tol_3d_from_zones, zone_tol3d};
+    let (start, end) = start_end_vertices(b, e)?;
+    for v in [start, end] {
+        let v = v.ok_or_else(|| null("an edge beside a pole has no vertex at an end"))?;
+        let zone = zone_tol3d(k, crate::topology::vertex::tolerance(b, v)?);
+        let tol = xsect_tol_3d_from_zones(k, zone, face_tol);
+        if crate::topology::vertex::point(b, v)?.distance(pole) <= tol {
+            return Ok(None);
+        }
+    }
+    let crossing = xsect_tol_3d_from_zones(k, zone_tol3d(k, tolerance(b, e)?), face_tol);
+    let tol = within.map_or(crossing, |w| w.max(crossing));
+    let interval = interval(b, e)?;
+    // Drop the pole to the edge curve. INTERSECT will be faster than MINIMIZE by culling out
+    // points that are too far away. (A failing status is ignored, read as no drop point.)
+    let drop = crate::error::ignored(
+        curve(b, e)?
+            .ok_or_else(|| null("an edge beside a pole has no curve"))?
+            .drop_point(
+                k,
+                &interval,
+                pole,
+                None,
+                tol,
+                None,
+                crate::geom::global_solver::SolverOperation::Intersect,
+            ),
+    )?
+    .unwrap_or_default();
+    let inside = drop.success
+        && drop.distance <= tol
+        && drop.parameter > interval.min()
+        && drop.parameter < interval.max();
+    Ok(inside.then_some(drop.parameter))
+}
+
+/// How near a border may pass a sphere's pole, in radians seen from the centre, before the
+/// cover's walk along it no longer tells the passage from a step over the seam. The walk has 14
+/// steps on a side, of 12.86 degrees on half a great circle, and takes a turn of over 144
+/// degrees of longitude in one step (`MAX_STEP_RATIO` of 360) for a step over the seam. A step
+/// centred on the passage reaches 6.43 degrees to either side and turns that far where the
+/// pole is within 6.43 / tan(72 degrees) = 2.09 degrees = 0.0365 radians of it.
+const NEAR_POLE: f64 = 0.0365;
+
+/// Whether a border of face `f`, other than the edge `apart`, passes a pole of `sphere` closer
+/// than [`NEAR_POLE`] with no vertex on it.
+fn border_passes_pole(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    apart: EdgeId,
+    sphere: &crate::surface::sphere::Sphere,
+) -> Result<bool> {
+    let face_tol = crate::geom::tol::zone_tol3d(k, face2::tolerance(b, f)?);
+    let near = Some(NEAR_POLE * sphere.radius());
+    for e in crate::topology::face::p4::edges(b, f, None, false, None)? {
+        if e == apart {
+            continue;
+        }
+        for pole in sphere.pole_points() {
+            if pole_inside_edge(k, b, e, face_tol, pole, near)?.is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Not upstream (tangency-labs/solidcraft#37387): the two faces of edge `e` in the order their
+/// surfaces are to be tried as the covering one, `faces` as they come but for two spheres. Two
+/// balls turned against each other have their poles apart, and either sphere covers the other
+/// face. The one kept is better one whose poles stay clear of the other face's borders: round a
+/// pole beside a border the longitude turns by half a turn along a stretch as short as the pole
+/// is near, which the walks along that border step over. This only orders the two: the second
+/// is tried where the first does not cover.
+fn covering_order(
+    k: &Kernel,
+    b: &Brep,
+    e: EdgeId,
+    faces: [FaceId; 2],
+    surfs: [&Surface; 2],
+) -> Result<[FaceId; 2]> {
+    use crate::surface::surface::SurfaceKind;
+    let [face0, face1] = faces;
+    let (SurfaceKind::Sphere(sphere0), SurfaceKind::Sphere(sphere1)) =
+        (surfs[0].kind(), surfs[1].kind())
+    else {
+        return Ok(faces);
+    };
+    if border_passes_pole(k, b, face1, e, sphere0)? && !border_passes_pole(k, b, face0, e, sphere1)?
+    {
+        return Ok([face1, face0]);
+    }
+    Ok(faces)
+}
+
 /// Whether the two faces' surfaces may go on to the cover test: both `extendable`
 /// (analytic, or planar within the test's tolerance), as upstream. Not upstream
 /// (tangency-labs/solidcraft#23831): under `cover_spline_by_analytic` also exactly one
@@ -2401,6 +2518,10 @@ fn is_topological_with(
             approx_tol = gain.plane(half_min);
         }
 
+        // (an order that cannot be told leaves the faces as they come)
+        let [first, second] =
+            crate::error::ignored(covering_order(k, b, e, [face1, face2_], surfs))?
+                .unwrap_or([face1, face2_]);
         // See if this surface can 'cover' the part of the other surface that its face uses.
         // Not upstream (tangency-labs/solidcore#3399): a test that grows no tolerance fits the
         // trims it builds for the faces' domains tightly where a loose fit would raise an edge
@@ -2416,7 +2537,7 @@ fn is_topological_with(
                 .and_then(|r| r.surface.as_ref())
                 .is_some_and(|s| s.step_uv_domain().u_interval().length() >= 360.0 - EFF_ZERO_SQRT)
         });
-        let covered = cover_other_coincident_face(k, b, face1, face2_, approx_tol, false);
+        let covered = cover_other_coincident_face(k, b, first, second, approx_tol, false);
         k.caches.refit_raising_trims.set(refit);
         let (dist, keep, merged) = match covered {
             Ok(r) => r,

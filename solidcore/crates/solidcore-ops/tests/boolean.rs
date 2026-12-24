@@ -3629,6 +3629,122 @@ fn issue_37410_turned_balls_with_quarters_side_by_side_or_apart_make_a_whole_bal
     }
 }
 
+/// The volume of the balls of solidcraft#37387, of radius 20: 4/3 pi 20^3 = 33510.322. A quarter
+/// of its longitudes, about any axis through the centre, is a quarter of it: 8377.580.
+const BALL_20: f64 = 4.0 / 3.0 * PI * 8000.0;
+
+/// Turns `body` by `degrees` about the z axis, or about the y axis where not `z`.
+#[allow(clippy::disallowed_methods)] // the test's operand, not ops computing geometry
+fn turn_about(body: &Body, z: bool, degrees: f64) {
+    // (rows are the images of x, y and z)
+    let (s, c) = det::sin_cos(degrees.to_radians());
+    let rows = if z {
+        [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+    } else {
+        [[c, 0.0, -s, 0.0], [0.0, 1.0, 0.0, 0.0], [s, 0.0, c, 0.0]]
+    };
+    body.transform(&[rows[0], rows[1], rows[2], [0.0, 0.0, 0.0, 1.0]])
+        .unwrap();
+}
+
+/// The r 20 ball about the origin, turned about z, y and z by `turns`, in degrees.
+fn turned_ball_20(turns: [f64; 3]) -> Body {
+    let b = make_sphere([0.0; 3], 20.0).unwrap();
+    for (z, degrees) in [true, false, true].into_iter().zip(turns) {
+        turn_about(&b, z, degrees);
+    }
+    b
+}
+
+/// [`turned_ball_20`] less the quarter of longitudes about z from `from` to `from` + 90 degrees.
+fn turned_ball_20_less_a_quarter(turns: [f64; 3], from: f64) -> Body {
+    let quarter = make_box([0.0, 0.0, -100.0], [180.0, 180.0, 200.0]).unwrap();
+    turn_about(&quarter, true, from);
+    let cut = boolean(turned_ball_20(turns), quarter, BooleanOp::Subtract);
+    cut.unwrap().unwrap()
+}
+
+/// `a` and `b` joined as an application joins them: tried a second way where the first answer
+/// does not stand ([`session::settling_latitudes`]).
+fn balls_joined(a: &Body, b: &Body) -> Body {
+    let valid = |body: &Body| body.check(CheckLevel::All).is_ok_and(|c| c.is_valid());
+    session::settling_latitudes(
+        || boolean(a.copy().unwrap(), b.copy().unwrap(), BooleanOp::Union),
+        |r| matches!(r, Ok(Some(body)) if valid(body)),
+    )
+    .unwrap()
+    .unwrap()
+}
+
+/// Asserts that `r` is one valid solid of volume `want`.
+fn one_solid_of(r: &Body, want: f64, case: &str) {
+    let report = r.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{case}: {}", report.text);
+    assert_eq!(r.solid_count().unwrap(), 1, "{case}");
+    assert!(near(volume(r), want), "{case}: {} for {want}", volume(r));
+}
+
+/// solidcraft#37387: a ball of radius 20 with its axis 45 degrees off z, less the longitudes
+/// -45..45 about z, and a whole ball with its axis on z. The second one's seam (longitude 0) runs
+/// through the first one's pole at (14.142, 0, 14.142). The first lies in the second, so the
+/// join is the whole ball (33510.322), what both have is the first (three quarters, 25132.741),
+/// the second less the first is the quarter cut out (8377.580), and the first less the second is
+/// nothing. The join came out as a shell of no volume.
+#[test]
+fn issue_37387_a_ball_whose_seam_runs_through_the_other_ones_pole() {
+    all_fixes();
+    let a = turned_ball_20_less_a_quarter([0.0, 45.0, 0.0], -45.0);
+    let b = turned_ball_20([0.0; 3]);
+    one_solid_of(&a, 0.75 * BALL_20, "cut ball");
+    one_solid_of(&balls_joined(&a, &b), BALL_20, "a + b");
+    one_solid_of(&balls_joined(&b, &a), BALL_20, "b + a");
+    let of = |x: &Body, y: &Body, op| boolean(x.copy().unwrap(), y.copy().unwrap(), op).unwrap();
+    let both = of(&a, &b, BooleanOp::Intersect).unwrap();
+    one_solid_of(&both, 0.75 * BALL_20, "a and b");
+    let rest = of(&b, &a, BooleanOp::Subtract).unwrap();
+    one_solid_of(&rest, 0.25 * BALL_20, "b - a");
+    assert!(of(&a, &b, BooleanOp::Subtract).is_none());
+}
+
+/// solidcraft#37387: the same two balls where a border misses the pole by a millionth, a
+/// thousandth, and one degree on either side: first the whole ball's seam, the first ball turned
+/// that much about z with its quarter left where it was, then the cut itself, the quarter starting
+/// that far from the pole's longitude 0 (and, once, on it). The first ball lies in the whole one
+/// each time, so each join is the whole ball.
+#[test]
+fn issue_37387_a_border_that_nearly_runs_through_a_balls_pole() {
+    all_fixes();
+    let b = turned_ball_20([0.0; 3]);
+    for off in [0.0, 1e-6, -1e-6, 1e-3, -1e-3, 1.0, -1.0] {
+        for (turn, from) in [(off, -45.0), (0.0, off)] {
+            let case = format!("turned {turn}, quarter from {from}");
+            let a = turned_ball_20_less_a_quarter([0.0, 45.0, turn], from);
+            one_solid_of(&a, 0.75 * BALL_20, &case);
+            one_solid_of(&balls_joined(&a, &b), BALL_20, &case);
+        }
+    }
+}
+
+/// solidcraft#37387: the two turned balls as reported, the first without the longitudes 30..120
+/// and the second without 135..225. Nothing is lacking in both, so the join is the whole ball;
+/// 180 degrees are in both (half the ball, 16755.161), and each has the quarter the other lacks.
+#[test]
+fn issue_37387_two_turned_balls_each_less_another_quarter() {
+    all_fixes();
+    let a = turned_ball_20_less_a_quarter([240.0, 45.0, 90.0], 30.0);
+    let b = turned_ball_20_less_a_quarter([150.0, 180.0, 200.0], 135.0);
+    one_solid_of(&balls_joined(&a, &b), BALL_20, "a + b");
+    let of = |x: &Body, y: &Body, op| {
+        let r = boolean(x.copy().unwrap(), y.copy().unwrap(), op);
+        r.unwrap().unwrap()
+    };
+    // (the 180 degrees are 120..135 and 225..390, two wedges that meet in the axis alone)
+    let both = of(&a, &b, BooleanOp::Intersect);
+    assert!(near(volume(&both), 0.5 * BALL_20), "{}", volume(&both));
+    one_solid_of(&of(&a, &b, BooleanOp::Subtract), 0.25 * BALL_20, "a - b");
+    one_solid_of(&of(&b, &a, BooleanOp::Subtract), 0.25 * BALL_20, "b - a");
+}
+
 /// The volume of the r 6 ball about (0, `c`, 20) inside the radius `radius(z)` about the z axis:
 /// the integral over z of the lens areas of the ball's section (radius √(36 - (z-20)²), centred
 /// `c` from the axis) within that radius, by tanh-sinh quadrature over the pieces between the

@@ -1444,6 +1444,23 @@ pub fn boolean_post_process_with_notifications(
                 matches!(s.kind(), crate::surface::surface::SurfaceKind::Plane(_))
             });
         if !is_plane {
+            // Not upstream (tangency-labs/solidcraft#37387): a border the merge brought over the
+            // kept sphere's pole gets a vertex there. Left whole, it had no UV trim that follows
+            // it, and the merged face could read as the rest of the ball: a join of two balls
+            // came out with no volume. The new piece is checked like the edge it was cut from,
+            // but for an edge that is to stay.
+            for [split, piece] in crate::topology::face::p1::split_edges_at_sphere_poles(
+                k,
+                brep,
+                notifications.as_deref_mut(),
+                keep,
+            )? {
+                if queued.contains(&split) && !relations.kept_edges.contains(&split) {
+                    queued.insert(piece);
+                    edges.push(piece);
+                    left_inside_face.insert(piece);
+                }
+            }
             let before_seam: BTreeSet<EdgeId> = face_edges(brep, keep)?.into_iter().collect();
             crate::topology::face::p1::complete_merged_face_seam(
                 k,

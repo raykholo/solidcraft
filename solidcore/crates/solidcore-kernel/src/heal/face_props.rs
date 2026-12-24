@@ -77,8 +77,7 @@
 //!   queries still leave the B-rep unchanged; no geometry or topology is copied back.
 
 use crate::error::heal::HealFailure;
-use crate::error::{ignored, EntityRef, Result, SolidError};
-use crate::geom::global_solver::SolverOperation;
+use crate::error::{EntityRef, Result, SolidError};
 use crate::geom::tol::{brep_size_zone_tol_3d, xsect_tol_3d_from_zones, zone_tol3d};
 use crate::geom::vector3d::{Point3, Vec3};
 use crate::intersect::curve_class::p1::{
@@ -2189,60 +2188,13 @@ impl<O: LoopObject> FaceProps<O> {
 
             // for every edge on this face
             for &edge in &edges {
-                // loop locals
-                let tol = xsect_tol_3d_from_zones(
-                    k,
-                    zone_tol3d(k, edge_mod::tolerance(b, edge)?),
-                    face_tol,
-                );
-                let interval = edge_mod::interval(b, edge)?;
-
-                let (start_vertex, end_vertex) = edge_mod::start_end_vertices(b, edge)?;
-                let start_vertex =
-                    start_vertex.ok_or_else(|| null(OP_STAGE2, "edge without start vertex"))?;
-                let end_vertex =
-                    end_vertex.ok_or_else(|| null(OP_STAGE2, "edge without end vertex"))?;
-                let start_tol = xsect_tol_3d_from_zones(
-                    k,
-                    zone_tol3d(k, vertex_mod::tolerance(b, start_vertex)?),
-                    face_tol,
-                );
-                let end_tol = xsect_tol_3d_from_zones(
-                    k,
-                    zone_tol3d(k, vertex_mod::tolerance(b, end_vertex)?),
-                    face_tol,
-                );
-
-                if vertex_mod::point(b, start_vertex)?.distance(pole) <= start_tol
-                    || vertex_mod::point(b, end_vertex)?.distance(pole) <= end_tol
-                {
-                    continue;
-                }
-
-                // Drop the pole to the edge curve. INTERSECT will be faster than MINIMIZE
-                // by culling out points that are too far away. (`SE`: a failing status
-                // is ignored, read as no drop point.)
-                let curve = edge_mod::curve(b, edge)?
-                    .ok_or_else(|| null(OP_STAGE2, "edge without curve"))?;
-                let drop = ignored(curve.drop_point(
-                    k,
-                    &interval,
-                    pole,
-                    None,
-                    tol,
-                    None,
-                    SolverOperation::Intersect,
-                ))?
-                .unwrap_or_default();
-
-                if drop.success
-                    && drop.distance <= tol
-                    && drop.parameter > interval.min()
-                    && drop.parameter < interval.max()
+                // (an edge with a vertex on the pole, and a failed drop, cross nothing)
+                if let Some(parameter) =
+                    edge_mod::pole_inside_edge(k, b, edge, face_tol, pole, None)?
                 {
                     self.bad_crossed_pole = Tri::True;
                     self.crossed_pole_edge = Some(edge);
-                    self.crossed_pole_parameter = drop.parameter;
+                    self.crossed_pole_parameter = parameter;
                     break;
                 }
             }

@@ -1,0 +1,1 @@
+offset: where two faces of one sphere turned against each other merge and a border runs through or close beside a pole, the sphere with its poles clear of it is kept, and a border still through a pole gets a vertex there, so the merged ball keeps its volume (#37387)

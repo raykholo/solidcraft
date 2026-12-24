@@ -3215,11 +3215,13 @@ fn remove_topological_in(
     let previous = set_editing_enabled(b, true);
     let mut joined = Vec::new();
     let result = (|| {
-        let edges = match joins {
+        let mut edges = match joins {
             Some((edges, _)) => edges.to_vec(),
             None => brep_edges(b)?,
         };
-        for edge in edges {
+        let mut next = 0;
+        while let Some(&edge) = edges.get(next) {
+            next += 1;
             // An edge of the list a seam completion below removed is gone.
             if b.edge(edge).is_err() {
                 continue;
@@ -3299,6 +3301,19 @@ fn remove_topological_in(
             let current_face = delete_edge_keep_surface(k, b, edge, keep, Some(env))?;
             let domain = topological.merged_face_domain.unwrap_or_default();
             crate::topology::face::p2::set_uv_domain(b, current_face, &domain)?;
+            // Not upstream (tangency-labs/solidcraft#37387): a border the merge brought over the
+            // kept sphere's pole gets a vertex there, as after a boolean's merge. The new piece
+            // is tested as the edge it was cut from, where that one is on the list and may go.
+            for [split, piece] in crate::topology::face::p1::split_edges_at_sphere_poles(
+                k,
+                b,
+                Some(env),
+                current_face,
+            )? {
+                if edges.contains(&split) && keep_edges.is_none_or(|keep| !keep.contains(&split)) {
+                    edges.push(piece);
+                }
+            }
             // (#16866) `IsTopological`'s cover may have taken in a face straddling the kept
             // surface's seam, the merged domain staying the period it spans: the merged face
             // gets the seam a face on a periodic surface has, or its loops' UV trims jump by
