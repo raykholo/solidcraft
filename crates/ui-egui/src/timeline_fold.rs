@@ -802,7 +802,7 @@ pub(crate) fn group_chip(
         accent: strip.accent,
     };
     let rect = egui::Rect::from_min_size(at, chip.size(p));
-    let response = ui.interact(rect, ui.scope_id().with(("component_run", group.component, group.start)), egui::Sense::click());
+    let response = ui.interact(crate::ui_kit::touch_reach(rect), ui.scope_id().with(("component_run", group.component, group.start)), egui::Sense::click());
     crate::scenario::publish_handle(&format!("timeline-group:{name}"), rect.center());
     chip.paint(p, rect, response.hover_pos());
     let tip = match (group.deep, group.open) {

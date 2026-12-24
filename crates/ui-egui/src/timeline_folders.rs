@@ -296,7 +296,7 @@ pub(crate) fn folder_chip(
         accent: strip.accent,
     };
     let rect = egui::Rect::from_min_size(at, chip.size(p));
-    let response = ui.interact(rect, ui.scope_id().with(("feature_folder", folder.id)), egui::Sense::click());
+    let response = ui.interact(crate::ui_kit::touch_reach(rect), ui.scope_id().with(("feature_folder", folder.id)), egui::Sense::click());
     if let Some(status) = joint_status {
         crate::scenario::publish_handle(&format!("timeline-folder-joint-status:{}:{name}", status.icon()), rect.center());
     }
