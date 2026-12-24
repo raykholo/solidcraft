@@ -7838,6 +7838,41 @@ fn a_batch_on_another_session_gives_plugin_panels_their_values_back_when_undone(
     }
 }
 
+/// The same tab reached by a real request: its batch keeps the typed values and closes no panel,
+/// undone or not. `file.new`, which would empty them, is refused before any step runs.
+#[test]
+fn a_background_tabs_batch_request_keeps_typed_values_and_refuses_a_new_design() {
+    let ctx = egui::Context::default();
+    let edit = serde_json::json!({"command":"parameters.change","params":{"name":"one","expression":"1"}});
+    let new_design = serde_json::json!({"command":"file.new","params":{"name":"Other"}});
+    let missing = serde_json::json!({"command":"timeline.edit","params":{"feature":999,"set":{"height":"5"}}});
+    for (case, runs, rolled_back, edited, commands) in [
+        ("undone", true, true, false, serde_json::json!([edit, missing])),
+        ("success", true, false, true, serde_json::json!([edit])),
+        ("a new design", false, false, false, serde_json::json!([edit, new_design])),
+    ] {
+        let (mut app, probe, old) = app_with_typed_panels();
+        let mut shown = solidcraft_engine_app::session();
+        shown.document_id = "context-b".into();
+        let behind = std::mem::replace(&mut app.session, shown);
+        crate::documents::open_tab_behind(&mut app, behind).unwrap();
+        let tab = app.docs.background_mut().next().unwrap().tab;
+
+        let (request, answer) = crate::control::ControlRequest::new("engine.batch", serde_json::json!({"commands":commands}));
+        app.run_background_control_request(&ctx, tab, request);
+        let reply = answer.try_recv().expect("answered at once");
+        assert_eq!(reply["ok"], runs, "{case}: {reply}");
+        assert_eq!(reply["result"]["rolled_back"] == true, rolled_back, "{case}: {reply}");
+        let session = &app.docs.slot_for_tab(tab).unwrap().session;
+        assert_eq!(session.document_id, "context-a", "{case}");
+        assert_eq!(session.doc.param("one").is_some(), edited, "{case}: a refused batch ran no step");
+        assert!(holds_typed_value(session), "{case}: the plugin panel's value");
+        crate::documents::release_panels(&mut app);
+        let state = probe.state(&old).unwrap();
+        assert_eq!((state.draft.as_str(), state.cancels, state.destroys), ("typed, not applied", 0, 0), "{case}");
+    }
+}
+
 /// A dry run's batch (`discard`) answered from a copy, failing or not, leaves the window's typed
 /// values and panels alone. One that starts a new design runs on the window, where a failure gives
 /// the values back and a success closes the old panel once.
