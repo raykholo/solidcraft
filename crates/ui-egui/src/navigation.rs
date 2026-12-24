@@ -8365,7 +8365,8 @@ mod tests {
     fn controls_grow_after_a_finger_and_not_under_it() {
         use crate::input_sources::{Phase, PointerEvent, PointerFrame, Source};
         let at = egui::pos2(500.0, 400.0);
-        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let button =
+            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         let stream = |source, phase| {
             let mut input = PointerFrame::default();
             input.push(PointerEvent::new(source, 1, phase, at, 0.0));
