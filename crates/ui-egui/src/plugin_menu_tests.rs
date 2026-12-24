@@ -5361,7 +5361,7 @@ mod native {
             if panel {
                 let plugin = &h.app.plugin_menu.listed[0];
                 let params = json!({"path":plugin.path,"approval":plugin.approval,"entry":"make","params":{"length":20,"width":10,"height":3}});
-                run_panel(&mut h.app, "plugin.run".into(), params).unwrap();
+                run_panel(&mut h.app, "plugin.run".into(), params, None).unwrap();
             } else {
                 open_entry(&mut h.app, 0, 0);
                 run(&mut h.app).unwrap();
@@ -5394,7 +5394,7 @@ mod native {
             h.app.home.open = false;
             h.app.plugin_menu.listed = list(&h.app, Some(&root));
             h.app.plugin_menu.loaded = true;
-            run_panel(&mut h.app, "sample.make".into(), json!({})).unwrap();
+            run_panel(&mut h.app, "sample.make".into(), json!({}), None).unwrap();
             let request = h.app.control_held.pop_back().unwrap();
             check_dispatch(&mut h.app, &request).unwrap();
             if edited_before {
