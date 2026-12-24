@@ -319,6 +319,8 @@ fn hole_box(ac: Act, d: Draw) -> vec4<f32> {
 // The cat is a vertical billboard: its depth is the plane's at its standing point plus the wall's rate per
 // point of screen height; the picture's depth at X is compared with it (see hole.py in the study).
 fn hole_visible(ac: Act, d: Draw, X: vec2<f32>) -> vec2<f32> {
+    // Below the front rim the cat is behind the part, and gone: it doesn't come out again where the part ends.
+    if (X.y > ac.e.w*4.+4.) { return vec2<f32>(0.); }
     let rs = ride_scale();
     let pl = ac.g;
     let mid = vec2<f32>((ac.e.x+ac.e.y)*.5,(ac.e.z+ac.e.w)*.5);
