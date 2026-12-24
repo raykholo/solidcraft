@@ -181,6 +181,25 @@ fn nothing_is_turned_on_before_the_device_is_known_or_where_it_cannot_run() {
     assert_eq!(h.app.preferences.overlay_shader, ANIMATED, "a device that can run it gets it");
 }
 
+/// Without compute shaders SolidCat draws the cat itself: a new profile has it, and downloads the
+/// drawing alone, since the cat as it was drawn needs no mask.
+#[test]
+fn a_window_without_compute_shaders_gets_the_simple_cat() {
+    let mut h = harness();
+    assert_eq!(runs(&h.app), None, "no graphics device yet");
+    h.app.cat_overlay.pretend_simple = true;
+    h.app.home.open = false;
+    crate::cat_pictures::beside_the_page();
+    sync(&mut h.app, &h.ctx);
+    assert!(is_on(&h.app) && !chosen(&h.app));
+    assert!(state(&h.app, Some(true)).ends_with("waiting for its pictures"));
+    assert_eq!(crate::cat_pictures::fetch_for_test(), 1);
+    assert!(state(&h.app, Some(true)).starts_with("running without compute shaders"));
+    set_on(&mut h.app, false, false);
+    sync(&mut h.app, &h.ctx);
+    assert!(!is_on(&h.app), "switched off, it stays off");
+}
+
 #[test]
 fn turning_it_off_is_kept() {
     let mut h = harness();

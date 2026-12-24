@@ -46,6 +46,10 @@ const MAX_SCALE: f32 = 1.5;
 const NEAR: f32 = 240.0;
 /// Seconds without a change to the design until it lies down.
 const LIE_DOWN: f64 = 45.0;
+/// The same at night, for a cat with night naps.
+const LIE_DOWN_AT_NIGHT: f64 = 10.0;
+/// How fast the view has to turn for the cat to watch it.
+const TURNING: f32 = 0.15;
 /// Seconds between two walks: at least, and at most.
 const WALK_AFTER: [f64; 2] = [20.0, 40.0];
 /// The frames of the stretch, in the shader's order.
@@ -129,6 +133,12 @@ struct Seen<'a> {
     pace: f32,
     /// Its walking pictures are painted: it doesn't start out before.
     can_walk: bool,
+    /// The design was just saved, and the cat stretches after that.
+    saved: bool,
+    /// It is night, and the cat naps early then.
+    night: bool,
+    /// The view turning, -1 left to 1 right, for a cat that watches it.
+    spin: f32,
 }
 
 /// The cat's mind.
@@ -214,10 +224,14 @@ impl Cat {
                 _ => {}
             }
         }
+        if seen.saved && matches!(self.mode, Mode::Sit | Mode::Loaf) {
+            self.turn_to(Mode::Stretch, now);
+        }
         let age = now - self.since;
+        let lie_down = if seen.night { LIE_DOWN_AT_NIGHT } else { LIE_DOWN };
         match self.mode {
             Mode::Sit if now >= self.walk_at && seen.can_walk => self.set_out(seen),
-            Mode::Sit if age >= 6.0 && now - self.awake >= LIE_DOWN => self.turn_to(Mode::Loaf, now),
+            Mode::Sit if age >= 6.0 && now - self.awake >= lie_down => self.turn_to(Mode::Loaf, now),
             Mode::Loaf if age >= 8.0 + 6.0 * self.seed => self.turn_to(Mode::Nap, now),
             Mode::GetUp if age >= 1.0 => self.turn_to(Mode::Stretch, now),
             Mode::Stretch if age >= STRETCHING.len() as f64 / STRETCH.2 => self.turn_to(Mode::Sit, now),
@@ -237,13 +251,20 @@ impl Cat {
             }
             _ => {}
         }
-        if matches!(self.mode, Mode::Sit | Mode::Loaf)
+        if self.watches(seen) {
+            self.face = if seen.spin > 0.0 { 1.0 } else { -1.0 };
+        } else if matches!(self.mode, Mode::Sit | Mode::Loaf)
             && let Some(pointer) = self.near(floor, seen.pointer)
             && (pointer.x - self.x).abs() > CELL_PT[0] * floor.scale * 0.35
         {
             self.face = if pointer.x >= self.x { 1.0 } else { -1.0 };
         }
         true
+    }
+
+    /// Whether it follows the turning view with its head.
+    fn watches(&self, seen: &Seen) -> bool {
+        self.mode == Mode::Sit && seen.spin.abs() > TURNING
     }
 
     /// Starts a walk to another free place it can reach without crossing a panel.
@@ -317,6 +338,10 @@ impl Cat {
                 let (frame, due) = beat(age, EAT.2);
                 Shown { cell: EAT.0 + frame % EAT.1, due }
             }
+            Mode::Sit if self.watches(seen) => {
+                let (frame, due) = beat(now, WATCH.2);
+                Shown { cell: WATCH.0 + frame % WATCH.1, due }
+            }
             Mode::Sit => {
                 let (frame, due) = beat(now, SIT.2);
                 self.resting(seen, SIT.0, (frame % 4, due), [4, 7, 9])
@@ -380,6 +405,8 @@ pub(crate) struct State {
     view: Option<((egui::ViewportId, Option<u64>), f64)>,
     revision: u64,
     action: i16,
+    /// The seconds since the last save, a frame ago (-1: none).
+    saved: f32,
     /// The overlay's key while the cat is on the screen.
     drawing: Option<&'static str>,
     /// The picture sheet a thread unpacks now.
@@ -506,6 +533,11 @@ pub(crate) fn show(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rect
     let pointer = app.agent.human_pos.filter(|p| focused && !over_a_panel && rect.contains(*p)).map(|p| (p - rect.min).to_pos2());
     let pace = if crate::cat_signals::effective_energy(app) > 0.5 { 0.9 } else { 0.5 };
     let (revision, action) = (app.session.revision, app.cat_overlay.action);
+    // What the app told the overlay's shader: the cat's habits that are on, and what they wait for.
+    let told = app.session.plugin_state.shader_values.get(crate::cat_overlay::ID);
+    let habits = told[14] as u32;
+    let night = habits & crate::cat_signals::NIGHT_NAP != 0 && !(6.0..22.0).contains(&told[13]);
+    let spin = if habits & crate::cat_signals::ORBIT != 0 { told[12] } else { 0.0 };
 
     let state = &mut app.cat_overlay.simple;
     if state.cat.is_none() {
@@ -515,16 +547,19 @@ pub(crate) fn show(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rect
             return;
         };
         state.cat = Some(Cat::new(now, home, crate::now_ms() as u64));
-        (state.revision, state.action) = (revision, action);
+        (state.revision, state.action, state.saved) = (revision, action, told[8]);
     }
     let changed = std::mem::replace(&mut state.revision, revision) != revision;
     let poked = std::mem::replace(&mut state.action, action) != action;
+    // A new save's age starts again from nothing.
+    let before = std::mem::replace(&mut state.saved, told[8]);
+    let saved = habits & crate::cat_signals::SAVED != 0 && (0.0..3.0).contains(&told[8]) && (before < 0.0 || told[8] < before);
     let can_walk = state.has(WALK);
     let Some(cat) = &mut state.cat else { return };
     if poked {
         cat.poked(action > 0, now);
     }
-    let seen = Seen { now, floor: &floor, pointer, changed, pace, can_walk };
+    let seen = Seen { now, floor: &floor, pointer, changed, pace, can_walk, saved, night, spin };
     // Still: curled up at home, and no clock runs.
     let place = if still { floor.free_near(0.0) } else { cat.update(&seen).then(|| cat.drawn_x(scale)) };
     let face = if still { 1.0 } else { cat.face };

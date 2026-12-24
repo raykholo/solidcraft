@@ -195,7 +195,7 @@ impl Painting {
                 Color32::from_rgba_unmultiplied(r, g, b, a)
             } else {
                 self.spent += PIXEL_COST;
-                shown(Brush { look, painting: self }.coat_sample([x as f32 + 0.5, y as f32 + 0.5]))
+                shown(Brush { look, painting: &mut *self }.coat_sample([x as f32 + 0.5, y as f32 + 0.5]))
             };
             if color.a() >= 64 {
                 let [l, t, r, b] = self.cat;
@@ -223,12 +223,12 @@ impl Painting {
             }
             if mask != [0; 4] || look.atlas.texel(self.cell, x, y)[3] > 0 {
                 // A round cat and a Persian's fur and head reach past the drawing.
-                let room = if as_drawn(&look.palette) {
-                    0
-                } else if look.palette[15][1] == 1.0 {
+                let room = if look.palette[15][1] == 1.0 {
                     64
-                } else {
+                } else if warped(&look.palette) {
                     24
+                } else {
+                    0
                 };
                 let [l, t, r, b] = self.reach;
                 self.reach = [
@@ -538,7 +538,7 @@ impl Brush<'_> {
             if let Some(source) = source
                 && region_of(self.mask_at(cell, source)) == 1
             {
-                let around = (-1..=1).flat_map(|j| (-1..=1).map(move |i| [i as f32 * 2.0, j as f32 * 2.0]));
+                let around = (-1_i32..=1).flat_map(|j| (-1_i32..=1).map(move |i| [i as f32 * 2.0, j as f32 * 2.0]));
                 for [dx, dy] in around {
                     if self.open([orig[0] + dx, orig[1] + dy], orig == p) {
                         c = inked(c[3]);
