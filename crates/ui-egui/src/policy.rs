@@ -1828,7 +1828,7 @@ mod tests {
         let (row, rows) = ("prefs:show_donate_button", [("Show Donate button", false), ("Show Discord button", true)]);
         // SolidCat has no Community rows: a switch both editions have.
         #[cfg(feature = "solidcat")]
-        let (row, rows) = ("prefs:reopen_designs", [("Reopen the designs that were open when SolidCat was last closed", false)]);
+        let (row, rows) = ("prefs:reopen_designs", [("Reopen the designs that were open last time", false)]);
         crate::prefs::reveal_preference(&mut h, row);
         let tree = h.output.accesskit_update.as_ref().expect("an accessibility tree");
         for (label, on) in rows {
