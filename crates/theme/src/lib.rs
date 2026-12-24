@@ -39,9 +39,9 @@ thread_local! {
     /// The palette of a theme file (`theme_files`) in place of the built-in one of its base
     /// (dark or light), per thread like the rest. `None`: the built-in palettes.
     static CUSTOM: Cell<Option<Custom>> = const { Cell::new(None) };
-    /// Paint-only panel palette. It never changes authored theme state or cache generations.
     /// The last input came from a finger: what is tapped is at least [`TOUCH_TARGET`] tall.
     static TOUCH: Cell<bool> = const { Cell::new(false) };
+    /// Paint-only panel palette. It never changes authored theme state or cache generations.
     static PANEL_TOKENS: Cell<Option<Tokens>> = const { Cell::new(None) };
     static CUSTOM_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// The application bar's logo in the theme's accent instead of its own logo colours
