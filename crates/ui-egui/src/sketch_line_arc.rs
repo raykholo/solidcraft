@@ -245,6 +245,13 @@ pub fn end_drag(app: &mut SolveApp, proj: &Proj, at: Option<Pos2>, shift: bool) 
     }
 }
 
+/// Forget the drag under way: no arc is drawn, and a chain that was drawing lines goes back to them.
+pub(crate) fn cancel_drag(app: &mut SolveApp) {
+    if let Some(drag) = app.tool.as_mut().and_then(|t| t.chain.drag.take()) {
+        after_drag(app, drag);
+    }
+}
+
 /// Back to the mode the drag started in, with the pointer counted as on the point.
 fn after_drag(app: &mut SolveApp, drag: ArcDrag) {
     if drag.lines && app.tool.as_ref().is_some_and(in_arc_mode) {

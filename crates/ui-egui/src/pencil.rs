@@ -185,7 +185,7 @@ pub(crate) fn pen_hold_menu(app: &mut SolveApp, ctx: &egui::Context, raw: &mut R
 
 /// Whether `p` is on the open view: inside it, not under a panel or a window over it, and not on
 /// the view's axes.
-fn in_view(app: &SolveApp, ctx: &egui::Context, p: Pos2) -> bool {
+pub(crate) fn in_view(app: &SolveApp, ctx: &egui::Context, p: Pos2) -> bool {
     let Some(rect) = app.viewport.rect else { return false };
     p.is_finite()
         && crate::toolbar::design_shown(app)

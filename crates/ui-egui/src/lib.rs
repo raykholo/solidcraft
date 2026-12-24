@@ -570,6 +570,7 @@ pub mod toolbar_custom;
 pub mod tools;
 mod touch_keyboard;
 pub mod tspline_edit;
+mod two_fingers;
 use solidcraft_ui_intent as ui_intent;
 pub use solidcraft_ui_kit as ui_kit;
 #[cfg(test)]
@@ -6693,6 +6694,8 @@ impl SolveApp {
             select_other::area_chip_input(self, raw);
         }
         pencil::pen_turns_on_touch(&mut self.preferences, &mut self.touch_nav_seen, &input);
+        two_fingers::turns_on_touch(&mut self.preferences, &input);
+        self.touch_nav_seen = Some(self.preferences.touchscreen_navigation);
         // A pen tip that touched does the tools' work from then on; a pen hovering nearby doesn't.
         self.pen_seen |= input.events.iter().any(|e| e.is_pen() && e.phase == input_sources::Phase::Down);
         let taps = self.pointers.begin_frame(input, &raw.events);
@@ -6718,6 +6721,7 @@ impl SolveApp {
             }
             _ => {}
         }
+        two_fingers::filter(self, ctx, raw, taps.lost);
         pen_buttons::apply(self, raw);
         self.raw_input_hook_with_taps(ctx, raw, taps);
     }

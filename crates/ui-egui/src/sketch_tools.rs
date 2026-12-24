@@ -249,6 +249,15 @@ pub fn trim_drag_end(app: &mut SolveApp) -> bool {
     true
 }
 
+/// Forget the Trim drag under way: nothing is trimmed.
+pub(crate) fn trim_drag_cancel(app: &mut SolveApp) {
+    TRIM_LAST.with(|c| c.set(None));
+    TRIM_REMOVED.with(|r| r.borrow_mut().clear());
+    if let Some(tool) = app.tool.as_mut().filter(|t| t.cmd == "sketch.trim") {
+        tool.pts.clear();
+    }
+}
+
 /// Run an analysis and keep its result as a marker.
 fn analysis(app: &mut SolveApp, cmd: &str, p: Value) {
     let Ok(v) = app.run(cmd, p) else { return };
