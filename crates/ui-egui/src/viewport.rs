@@ -17666,7 +17666,7 @@ fn window_region(app: &SolveApp, rect: Rect) -> solidcraft_engine::panels::Panel
 pub(crate) fn show_host_controls(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
     #[cfg(feature = "sc3000")]
     if crate::navigation_bar_view::canvas_caps(app).orbit && !crate::render_workspace::active(app) {
-        crate::sc3000_round5::watermark(ui, rect);
+        crate::sc3000_round5::watermark(app, ui, rect);
     }
     if crate::view_window_drag::unanchored(app, ui.ctx(), app.docs.views.active().id) {
         return;
@@ -17687,7 +17687,7 @@ pub(crate) fn show_host_controls(app: &mut SolveApp, ui: &mut egui::Ui, rect: Re
 pub(crate) fn show_card_controls(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
     #[cfg(feature = "sc3000")]
     if crate::navigation_bar_view::canvas_caps(app).orbit && !crate::render_workspace::active(app) {
-        crate::sc3000_round5::watermark(ui, rect);
+        crate::sc3000_round5::watermark(app, ui, rect);
     }
     refresh_layout(app, ui.ctx());
     if crate::navigation_bar_view::canvas_caps(app).orbit {

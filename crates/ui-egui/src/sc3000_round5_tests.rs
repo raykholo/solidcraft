@@ -153,20 +153,48 @@ fn messages_name_this_build() {
 }
 
 #[test]
-fn the_pages_note_sits_above_the_history_bar() {
+fn the_pages_note_and_the_watermark_cover_nothing() {
     let mut h = Harness::new();
     h.app.home.open = false;
-    for (width, height) in [(1280, 800), (700, 900)] {
+    // The back-up note shows only while there is something to save.
+    h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).expect("a box");
+    let buttons = |h: &Harness| -> Vec<egui::Rect> {
+        assert!(!crate::scenario::handles("history:").is_empty(), "the History bar has its buttons");
+        along_the_bottom(&h.app)
+    };
+    for (width, height) in [(1600, 900), (1280, 800), (700, 900), (420, 900)] {
         h.call("ui.resize", json!({"width":width,"height":height}));
-        h.frames(4);
-        let bar = bottom_bar(&h.app);
-        assert!((24.0..140.0).contains(&bar), "{width}: {bar}");
-        let buttons: Vec<_> = ["history:", "timeline"].iter().flat_map(|prefix| crate::scenario::handles(prefix)).collect();
-        assert!(!buttons.is_empty(), "{width}: the History bar has its buttons");
-        for (name, at) in buttons {
-            assert!(at.y > height as f32 - bar, "{width}: {name} at {at:?} is below the note");
+        for nag in [false, true] {
+            h.app.help.sc3000_round5.note = Some(egui::vec2(380.0, 62.0));
+            h.app.help.sc3000_account.show_nag(nag);
+            h.frames(4);
+            assert_eq!(h.app.help.sc3000_account.nag_rect().is_some(), nag, "the back-up note at {width}");
+            let view = h.app.viewport.layout.as_ref().unwrap().viewport;
+            let (note, watermark) = (note_rect(&h.app).unwrap(), rect_of("sc3000_watermark").unwrap());
+            for (what, rect) in [("the note", note), ("the watermark", watermark)] {
+                assert!(view.contains_rect(rect), "{what} at {width}: {rect:?} in {view:?}");
+                for button in buttons(&h) {
+                    assert!(!rect.intersects(button), "{what} at {width}, nag {nag}: {rect:?} covers {button:?}");
+                }
+            }
+            assert!(!note.intersects(watermark), "{width}, nag {nag}: {note:?} and {watermark:?}");
+            assert!((note_lift(&h.app) - (view.bottom() - 8.0 - note.bottom())).abs() < 0.01);
+            if width == 1600 {
+                assert_eq!(watermark.right_bottom(), view.right_bottom() - egui::vec2(16.0, 80.0), "its usual place where there is room");
+            }
         }
     }
     h.app.home.open = true;
-    assert_eq!(bottom_bar(&h.app), 0.0, "the start page has no such bar");
+    assert_eq!(note_lift(&h.app), 0.0, "the start page has no such bars");
+}
+
+#[test]
+fn a_rect_moves_up_past_everything_in_its_way_and_no_further() {
+    let rect = |top: f32, bottom: f32, left: f32| egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(left + 100.0, bottom));
+    let (low, high, beside) = (rect(80.0, 100.0, 0.0), rect(50.0, 75.0, 50.0), rect(0.0, 100.0, 300.0));
+    // In either order; what is beside it doesn't count.
+    for others in [[low, high, beside], [beside, high, low]] {
+        assert_eq!(above(rect(70.0, 90.0, 0.0), &others), rect(22.0, 42.0, 0.0));
+    }
+    assert_eq!(above(rect(10.0, 30.0, 0.0), &[low, high]), rect(10.0, 30.0, 0.0));
 }

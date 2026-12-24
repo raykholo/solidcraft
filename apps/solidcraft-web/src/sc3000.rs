@@ -27,7 +27,7 @@ pub(crate) struct Cloud {
     /// starts its frame by clearing every published target, and the banner draws before it.
     dismiss: Option<egui::Rect>,
     /// The bottom strip's height last told to the page (CSS px), so the parody note sits above it.
-    note_lift: f32,
+    note_lift: [f32; 2],
     /// The parody note's text last given to the page, in the person's language.
     note_text: String,
     active: f64,
@@ -135,20 +135,35 @@ fn browser_online() -> bool {
     true
 }
 
-/// Tell the page how far the parody note must sit above the bottom strip (CSS px).
+/// Tell the page how far up the parody note must sit: the strip's height, and what the app has above it (CSS px).
 #[cfg(target_arch = "wasm32")]
-fn set_note_lift(px: f32) {
+fn set_note_lift([strip, bars]: [f32; 2]) {
     use wasm_bindgen::{JsCast, JsValue};
     let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
     let Ok(style) = js_sys::Reflect::get(&root, &"style".into()) else { return };
     let Ok(set) = js_sys::Reflect::get(&style, &"setProperty".into()).and_then(|f| f.dyn_into::<js_sys::Function>().map_err(JsValue::from)) else {
         return;
     };
-    let _ = set.call2(&style, &"--sc3000-strip".into(), &format!("{px}px").into());
+    for (name, px) in [("--sc3000-strip", strip), ("--sc3000-bars", bars)] {
+        let _ = set.call2(&style, &name.into(), &format!("{px}px").into());
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn set_note_lift(_px: f32) {}
+fn set_note_lift(_lift: [f32; 2]) {}
+
+/// How large the page's parody note is (CSS px).
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn note_size() -> Option<egui::Vec2> {
+    let note = web_sys::window()?.document()?.get_element_by_id("sc3000-note")?.get_bounding_client_rect();
+    Some(egui::vec2(note.width() as f32, note.height() as f32))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+pub(crate) fn note_size() -> Option<egui::Vec2> {
+    None
+}
 
 /// Put the parody note's text, either side of its SolidCraft link, in the person's language. Plain
 /// text (`textContent`), never markup.
@@ -174,7 +189,7 @@ impl Cloud {
             banner_at: 0.0,
             dismissals: 0,
             dismiss: None,
-            note_lift: 0.0,
+            note_lift: [0.0; 2],
             note_text: String::new(),
             active: 0.0,
             previous: None,
@@ -316,9 +331,9 @@ impl Cloud {
         }
     }
 
-    /// The bottom strip for notes and the offline banner. Dismissible, never modal. `bar`: how far
-    /// the app's own bars above it reach up at the left.
-    pub(crate) fn strip(&mut self, ui: &mut egui::Ui, bar: f32) {
+    /// The bottom strip for notes and the offline banner. Dismissible, never modal. `bars`: how far
+    /// the page's note must stay clear of what the app has above the strip (`note_lift`).
+    pub(crate) fn strip(&mut self, ui: &mut egui::Ui, bars: f32) {
         let now = ui.input(|i| i.time);
         let mut height = 0.0;
         if let Some((toast, start)) = self.toast {
@@ -367,8 +382,8 @@ impl Cloud {
             height += shown.response.rect.height();
         }
         // The page's parody note (packaging/sc3000-note.sh) sits in the bottom-left corner: lift it
-        // above the strip and the History bar, whose first buttons it covered.
-        let lift = ((height + bar) * ui.ctx().zoom_factor()).round();
+        // above the strip, and above the bars and buttons it would cover.
+        let lift = [height, bars].map(|points| (points * ui.ctx().zoom_factor()).round());
         if lift != self.note_lift {
             self.note_lift = lift;
             set_note_lift(lift);

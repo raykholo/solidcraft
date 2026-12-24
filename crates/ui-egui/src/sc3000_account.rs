@@ -136,6 +136,8 @@ pub struct Account {
     pub expiries: u32,
     /// The back-up note: whether it shows, and when (seconds of use) it asks next.
     pub nag: bool,
+    /// Where the back-up note was drawn last.
+    nag_at_rect: Option<egui::Rect>,
     nag_at: f64,
     /// A save was asked for (Ctrl+S, the menu, the note's Save now) since the last frame.
     save_seen: bool,
@@ -192,6 +194,7 @@ impl Account {
             next_expiry: 0.0,
             expiries: 0,
             nag: false,
+            nag_at_rect: None,
             nag_at: NAG_SECONDS,
             save_seen: false,
             unsaved: 0.0,
@@ -386,6 +389,14 @@ impl Account {
     }
 
     /// "Not now" on the back-up note.
+    /// Where the back-up note is, while it shows.
+    pub(crate) fn nag_rect(&self) -> Option<egui::Rect> {
+        self.nag_at_rect.filter(|_| self.nag)
+    }
+    #[cfg(test)]
+    pub(crate) fn show_nag(&mut self, on: bool) {
+        (self.nag, self.nag_at_rect) = (on, None);
+    }
     pub fn dismiss_nag(&mut self) {
         self.nag = false;
         self.nag_at = self.active + NAG_SECONDS;
@@ -482,7 +493,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         recovery(account, ctx);
     }
     if app.help.sc3000_account.nag {
-        match nag(ctx) {
+        // Above the view's buttons, in the middle as it is.
+        let nav = app.viewport.layout.as_ref().map(|layout| layout.navigation).filter(|nav| !app.home.open && nav.is_positive());
+        let (answer, rect) = nag(ctx, nav.map_or(f32::INFINITY, |nav| nav.top()));
+        app.help.sc3000_account.nag_at_rect = rect;
+        match answer {
             // Save now: the real save, as Ctrl+S runs it.
             Some(true) => crate::toolbar::save(app),
             Some(false) => app.help.sc3000_account.dismiss_nag(),
@@ -620,13 +635,14 @@ fn recovery(account: &mut Account, ctx: &egui::Context) {
 }
 
 /// The back-up note, a toast at the bottom centre of the window. Returns `Some(true)` for Save now
-/// and `Some(false)` for Not now or its close.
-fn nag(ctx: &egui::Context) -> Option<bool> {
+/// and `Some(false)` for Not now or its close, with the place it was drawn at. It ends above `lowest`.
+fn nag(ctx: &egui::Context, lowest: f32) -> (Option<bool>, Option<egui::Rect>) {
     use ui_kit::toast::{Action, Extras, Lead, Place};
     let t = solidcraft_theme::Tokens::get();
     let screen = ctx.content_rect();
     // Above the status bar and the view's own toasts' usual place.
-    let free = egui::Rect::from_min_max(screen.min + egui::vec2(t.space_16, 0.0), screen.max - egui::vec2(t.space_16, t.space_24 * 3.0));
+    let mut free = egui::Rect::from_min_max(screen.min + egui::vec2(t.space_16, 0.0), screen.max - egui::vec2(t.space_16, t.space_24 * 3.0));
+    free.max.y = free.max.y.min(lowest);
     let actions = [(crate::tr!("sc3000.account.save_now"), Action::Primary), (crate::tr!("sc3000.account.not_now"), Action::Dismiss)];
     let extras = Extras { close: Some("sc3000_account_nag"), close_label: Some(crate::tr!("sc3000.account.not_now")), ..Extras::default() };
     let shown = ui_kit::Container::new(ctx, ui_kit::Surface::Popup)
@@ -636,16 +652,18 @@ fn nag(ctx: &egui::Context) -> Option<bool> {
         .show(ctx, |ui| {
             ui_kit::toast::show(ui, free, Place::Centre, crate::tr!("sc3000.account.nag").to_string(), Lead::Dot(false), &actions, extras)
         })
-        .inner?;
+        .inner;
+    let Some(shown) = shown else { return (None, None) };
     crate::scenario::publish_rect("sc3000_account:nag", shown.rect);
     for (handle, rect) in ["sc3000_account:nag:save", "sc3000_account:nag:dismiss"].into_iter().zip(&shown.buttons) {
         crate::scenario::publish_target(handle, *rect);
     }
-    match shown.clicked {
+    let answer = match shown.clicked {
         Some(0) => Some(true),
         Some(_) => Some(false),
         None => shown.closed.then_some(false),
-    }
+    };
+    (answer, Some(shown.rect))
 }
 
 #[cfg(test)]

@@ -23,10 +23,22 @@ pub struct Round5 {
     refill: bool,
     input: String,
     lines: Vec<String>,
+    /// How large the page's parody note is, in points; `None` where there is no page.
+    pub note: Option<egui::Vec2>,
 }
 impl Default for Round5 {
     fn default() -> Self {
-        Self { active: None, queue: VecDeque::new(), visited: 0, sent: 0, spent: 0, refill: false, input: String::new(), lines: Vec::new() }
+        Self {
+            active: None,
+            queue: VecDeque::new(),
+            visited: 0,
+            sent: 0,
+            spent: 0,
+            refill: false,
+            input: String::new(),
+            lines: Vec::new(),
+            note: None,
+        }
     }
 }
 impl Round5 {
@@ -194,30 +206,64 @@ pub fn chat_window(app: &mut SolveApp, ctx: &egui::Context) {
         app.agent_chat.open = false;
     }
 }
-/// The widest the page's parody note gets, with its margin (packaging/sc3000-note.sh).
-const NOTE_WIDTH: f32 = 376.0;
 /// Taller panels at the bottom are side panels, which the note may lie on.
 const BAR_HEIGHT: f32 = 120.0;
+/// The page's note keeps this far from the view's edges and from what it sits above.
+const NOTE_GAP: f32 = 8.0;
 
-/// How far the bars at the view's bottom left reach up (the History bar), so that the page's note
-/// can sit above them.
-pub fn bottom_bar(app: &SolveApp) -> f32 {
-    let Some(layout) = app.viewport.layout.as_ref().filter(|_| !app.home.open) else { return 0.0 };
-    let view = layout.viewport;
-    let bars = layout.panel_obstacles.iter().flatten().map(|panel| crate::panel_runtime::egui_rect(*panel));
-    bars.filter(|bar| bar.left() < view.left() + NOTE_WIDTH && bar.bottom() > view.bottom() - 24.0 && bar.height() < BAR_HEIGHT)
-        .map(|bar| view.bottom() - bar.top())
-        .fold(0.0, f32::max)
+/// `rect`, moved up until it is clear of every one of `others`.
+fn above(mut rect: egui::Rect, others: &[egui::Rect]) -> egui::Rect {
+    // Each step clears one of them for good: it never comes down again.
+    for _ in 0..others.len() {
+        let Some(other) = others.iter().find(|other| other.expand(NOTE_GAP - 0.5).intersects(rect)) else { break };
+        rect = rect.translate(egui::vec2(0.0, other.top() - NOTE_GAP - rect.bottom()));
+    }
+    rect
 }
 
-pub fn watermark(ui: &egui::Ui, rect: egui::Rect) {
+/// What lies along the view's bottom: the History bar, the view's buttons, and the back-up note.
+fn along_the_bottom(app: &SolveApp) -> Vec<egui::Rect> {
+    let Some(layout) = app.viewport.layout.as_ref().filter(|_| !app.home.open) else { return Vec::new() };
+    let panels = layout.panel_obstacles.iter().flatten().map(|panel| crate::panel_runtime::egui_rect(*panel));
+    let bars = panels.filter(|bar| bar.bottom() > layout.viewport.bottom() - 24.0 && bar.height() < BAR_HEIGHT);
+    bars.chain([layout.navigation]).chain(app.help.sc3000_account.nag_rect()).filter(|rect| rect.is_positive()).collect()
+}
+
+/// Where the page's parody note goes, for its size in points ([`Round5::note`]): the bottom left
+/// corner, above whatever lies there.
+pub fn note_rect(app: &SolveApp) -> Option<egui::Rect> {
+    let view = app.viewport.layout.as_ref().filter(|_| !app.home.open)?.viewport;
+    let size = app.help.sc3000_round5.note?;
+    let corner = view.left_bottom() + egui::vec2(NOTE_GAP, -NOTE_GAP - size.y);
+    Some(above(egui::Rect::from_min_size(corner, size), &along_the_bottom(app)))
+}
+
+/// How far the page's note must sit above its corner of the view.
+pub fn note_lift(app: &SolveApp) -> f32 {
+    let bottom = app.viewport.layout.as_ref().map_or(0.0, |layout| layout.viewport.bottom());
+    note_rect(app).map_or(0.0, |note| bottom - NOTE_GAP - note.bottom())
+}
+
+/// Where the view `rect` has its watermark of `size`: clear of what lies along the bottom, and of the page's note.
+fn watermark_rect(app: &SolveApp, rect: egui::Rect, size: egui::Vec2) -> egui::Rect {
+    let mut others = along_the_bottom(app);
+    others.extend(note_rect(app));
+    above(egui::Rect::from_min_size(rect.right_bottom() - egui::vec2(16.0, 80.0) - size, size), &others)
+}
+
+pub fn watermark(app: &SolveApp, ui: &egui::Ui, rect: egui::Rect) {
     let painter = ui.painter().with_clip_rect(rect);
     let color = ui.visuals().text_color().gamma_multiply(0.35);
-    let pos = rect.right_bottom() - egui::vec2(16.0, 80.0);
-    let font = egui::FontId::proportional(12.0);
-    let a = painter.text(pos, egui::Align2::RIGHT_BOTTOM, text("watermark_note"), font.clone(), color);
-    let b = painter.text(pos - egui::vec2(0.0, 18.0), egui::Align2::RIGHT_BOTTOM, text("watermark"), font, color);
-    crate::scenario::publish_target("sc3000_watermark", a.union(b));
+    let line = |key| painter.layout_no_wrap(text(key), egui::FontId::proportional(12.0), color);
+    let (name, note) = (line("watermark"), line("watermark_note"));
+    let size = egui::vec2(name.size().x.max(note.size().x), 18.0 + note.size().y);
+    let at = watermark_rect(app, rect, size);
+    for (galley, bottom) in [(note, at.bottom()), (name, at.bottom() - 18.0)] {
+        painter.galley(egui::pos2(at.right() - galley.size().x, bottom - galley.size().y), galley, color);
+    }
+    crate::scenario::publish_target("sc3000_watermark", at);
+    crate::scenario::publish_handle("sc3000_watermark:top_left", at.left_top());
+    crate::scenario::publish_handle("sc3000_watermark:bottom_right", at.right_bottom());
 }
 #[cfg(test)]
 #[path = "sc3000_round5_tests.rs"]
