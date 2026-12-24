@@ -180,6 +180,10 @@ test('the app reads what the page found, and the browser is asked once', async (
     assert.equal(await webgpu(), kind, JSON.stringify(adapter));
     assert.equal(asks.length, adapter === undefined ? 0 : 1);
   }
+  // A browser that refuses to answer: the app hears of it, and leaves the choice to wgpu.
+  const refused = await open('https://example.org/', { adapter: new Error('refused') });
+  await assert.rejects(refused.webgpu());
+  assert.equal(refused.asks.length, 1);
   // With WebGL chosen the page doesn't ask, and the app doesn't either.
   assert.equal((await open('https://example.org/?webgl', { adapter: {} })).asks.length, 0);
   // Stock draws with WebGPU in software, as it always has, and remembers no failed start.
