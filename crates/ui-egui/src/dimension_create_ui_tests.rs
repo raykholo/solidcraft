@@ -5997,7 +5997,19 @@ fn tap_size_touch_selection_offers_construction_geometry_and_mouse_selection_doe
     );
     tap_size_pick(&mut h, [18., 0.], Source::Touch);
     let selected = h.app.session.selection.clone();
-    let at = crate::scenario::rect_of("sketch:tap_size").unwrap().center();
+    let tapped = h.at(&json!({"sketch":[18., 0.]}));
+    let at = crate::scenario::rect_of("sketch:tap_size")
+        .unwrap_or_else(|| {
+            panic!(
+                "no size offered: selected {selected:?}, tap size {:?}, editing {}, status {:?}, tool {}, view {:?}, tapped {tapped:?}",
+                h.app.viewport.tap_size,
+                crate::dim_view::editing(),
+                h.app.status,
+                h.app.tool.is_some(),
+                h.app.viewport.rect
+            )
+        })
+        .center();
     let mut mouse = crate::input_sources::PointerFrame::default();
     mouse.push(crate::input_sources::PointerEvent::new(Source::Mouse, 2, crate::input_sources::Phase::Move, at, 0.0));
     h.frame_with_input(vec![egui::Event::PointerMoved(at)], mouse);

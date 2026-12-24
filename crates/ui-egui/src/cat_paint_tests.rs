@@ -36,7 +36,8 @@ fn the_default_cat_is_the_drawing_itself() {
             assert_eq!(done.image.pixels()[y * WIDTH + x], Color32::from_rgba_unmultiplied(r, g, b, a));
         }
     }
-    assert!(done.cat.width() < 0.8 && done.cat.height() < 0.8, "the cat fills a part of its cell: {:?}", done.cat);
+    // Sitting, it is tall and narrow: 0.4 of the cell wide and 0.9 tall.
+    assert!(done.cat.width() < 0.8 && done.cat.height() < 1.0, "the cat fills a part of its cell: {:?}", done.cat);
 }
 
 #[test]

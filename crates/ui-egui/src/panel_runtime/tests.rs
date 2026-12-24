@@ -15470,11 +15470,21 @@ fn plugin_panels_failed_open_does_not_starve_a_later_close() {
     package.visible.insert("tools".into(), false);
     package.visibility_revision.insert("tools".into(), 1);
     let failure = super::plugin::sync(&mut h.app).unwrap_err();
-    assert_eq!(failure.rule, Rule::NoSpace);
+    // On a phone, SolidCat gives a panel that asks for it the Browser's place, whose content is
+    // measured in the next frame: this try fails too, for another reason.
+    assert_eq!(failure.rule, if crate::edition::SOLIDCAT { Rule::Revision } else { Rule::NoSpace });
     assert!(
         !h.app.panel_runtime().unwrap().layout().layout().instance(&closing_id).unwrap().requested_open,
         "a failed earlier open cannot starve this close"
     );
+    #[cfg(feature = "solidcat")]
+    {
+        h.frames(3);
+        assert!(
+            h.app.panel_runtime().unwrap().layout().layout().instance(&blocked_id).is_ok_and(|panel| panel.requested_open),
+            "it opens in the Browser's place"
+        );
+    }
     h.call("ui.resize", serde_json::json!({"width":1600,"height":1000}));
     h.frames(2);
     assert!(

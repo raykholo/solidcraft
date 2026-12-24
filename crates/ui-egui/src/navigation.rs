@@ -8330,8 +8330,9 @@ mod tests {
         let mut h = crate::scenario::Harness::new();
         h.app.run("sketch.create", serde_json::json!({"plane":"XY"})).unwrap();
         h.frames(30);
-        h.app.start("sketch.rectangle");
+        h.app.start("sketch.rectangle.two_point");
         h.frames(2);
+        assert!(h.app.tool.is_some(), "the tool is open");
         let first = h.app.viewport.rect.unwrap().center();
         let second = first + egui::vec2(90.0, 0.0);
         h.frame_with_input(vec![egui::Event::PointerMoved(first), press(first, true)], stream(1, Phase::Down, first));
