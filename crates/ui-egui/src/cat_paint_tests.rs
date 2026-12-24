@@ -10,7 +10,7 @@ fn painted(cell: usize, coat: &Coat, chonk: f32) -> Painted {
 }
 
 fn filled(painted: &Painted) -> usize {
-    painted.image.pixels.iter().filter(|color| color.a() > 128).count()
+    painted.image.pixels().iter().filter(|color| color.a() > 128).count()
 }
 
 #[test]
@@ -33,7 +33,7 @@ fn the_default_cat_is_the_drawing_itself() {
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
             let [r, g, b, a] = atlas.texel(44, x, y);
-            assert_eq!(done.image.pixels[y * WIDTH + x], Color32::from_rgba_unmultiplied(r, g, b, a));
+            assert_eq!(done.image.pixels()[y * WIDTH + x], Color32::from_rgba_unmultiplied(r, g, b, a));
         }
     }
     assert!(done.cat.width() < 0.8 && done.cat.height() < 0.8, "the cat fills a part of its cell: {:?}", done.cat);
@@ -56,7 +56,7 @@ fn coats_and_chonk_change_the_picture_and_every_breed_is_whole() {
             }
         }
     }
-    assert_ne!(painted(44, &Coat::selected("tuxedo", "").unwrap(), 0.3).image.pixels, drawn.image.pixels);
+    assert_ne!(painted(44, &Coat::selected("tuxedo", "").unwrap(), 0.3).image.pixels(), drawn.image.pixels());
 }
 
 #[test]
