@@ -155,6 +155,8 @@ impl Pace {
 #[cfg(feature = "cat")]
 struct Making {
     folder: String,
+    /// The simple cat's kept drawing and mask are used, so neither is unpacked twice.
+    kept: bool,
     limit: u32,
     path: PlacePath,
     /// The running cat's pictures, when it has them.
@@ -186,7 +188,7 @@ fn shared_pictures(active: Option<&Active>) -> Option<Shared> {
 #[cfg(feature = "cat")]
 impl Making {
     fn new(folder: String, limit: u32, path: PlacePath, shared: Option<Shared>) -> Self {
-        Self { folder, limit, path, shared, loaded: None, pixels: None, size: [0; 2], views: Vec::new() }
+        Self { folder, kept: false, limit, path, shared, loaded: None, pixels: None, size: [0; 2], views: Vec::new() }
     }
 
     /// One heavy step: the shader read and checked, a picture decoded or uploaded, or the pipelines
@@ -208,6 +210,16 @@ impl Making {
             let view = crate::plugin_shaders::upload_format(device, queue, &[pixels], format);
             scoped_error(scopes)?;
             self.views.push(view);
+            return Ok(None);
+        }
+        if self.kept && self.views.len() < 2 {
+            let name = if self.views.is_empty() { crate::cat_pictures::ATLAS } else { crate::cat_pictures::MASK };
+            let sheet = crate::cat_pictures::sheet(name).ok_or_else(|| format!("{name}: can't be read"))?;
+            let pixels = sheet.whole();
+            if pixels.0.iter().any(|side| *side > self.limit) {
+                return Err(format!("{name}: must be at most {0} × {0} pixels on this graphics card", self.limit));
+            }
+            self.pixels = Some(pixels);
             return Ok(None);
         }
         if self.views.is_empty() {
@@ -383,7 +395,8 @@ fn load_preview(app: &mut SolveApp, ctx: &egui::Context, rs: &egui_wgpu::RenderS
 fn start_making(app: &SolveApp, rs: &egui_wgpu::RenderState) -> Option<Making> {
     let folder = crate::plugin_shaders::folder_of(app, crate::cat_overlay::STILL)?;
     let shared = shared_pictures(app.plugin_shaders.overlay.active.as_ref());
-    Some(Making::new(folder, rs.device.limits().max_texture_dimension_2d, place_path(Caps::of(&rs.adapter)), shared))
+    let making = Making::new(folder, rs.device.limits().max_texture_dimension_2d, place_path(Caps::of(&rs.adapter)), shared);
+    Some(Making { kept: crate::cat_overlay::simple(app), ..making })
 }
 
 #[cfg(feature = "cat")]
@@ -1121,7 +1134,8 @@ fn collect(device: &wgpu::Device, gpu: &Gpu, flight: &Arc<Mutex<Option<bool>>>) 
 /// The key of the overlay that is drawn now, once it has loaded, and built.
 #[cfg(feature = "cat")]
 pub(crate) fn drawing(app: &SolveApp) -> Option<&str> {
-    app.plugin_shaders.overlay.active.as_ref().map(|active| active.key.as_str())
+    let active = app.plugin_shaders.overlay.active.as_ref().map(|active| active.key.as_str());
+    active.or_else(|| crate::cat_simple::drawing(app))
 }
 
 /// The view the cat was last drawn over, in window points.
@@ -1151,6 +1165,19 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     }
     #[cfg(feature = "cat")]
     crate::cat_overlay::report(app, rect);
+    // Without compute shaders the app draws the cat itself, and its shader never loads.
+    #[cfg(feature = "cat")]
+    if crate::cat_overlay::simple(app) && crate::cat_overlay::is_on(app) {
+        if app.plugin_shaders.overlay.active.is_some() || app.plugin_shaders.overlay.loading.is_some() {
+            retire(app);
+        }
+        // The app keeps where its panels, bars, and menus are painted, so the cat stays off them.
+        solidcraft_ui_kit::overlay_edges::enable(painter.ctx(), None);
+        crate::cat_simple::show(app, painter, rect);
+        return;
+    }
+    #[cfg(feature = "cat")]
+    crate::cat_simple::stop(app);
     let shader = app.preferences.overlay_shader.clone();
     if shader.is_empty() {
         // Off: nothing runs, and no pointer is read.

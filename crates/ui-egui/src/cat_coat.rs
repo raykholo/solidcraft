@@ -124,7 +124,7 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     let texture_id = egui::Id::unique("cat_coat_preview");
     let mut texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(texture_id));
     if texture.is_none() {
-        if let Some(pixels) = fallback_pixels() {
+        if let Some(pixels) = fallback_pixels(crate::cat_overlay::simple(app)) {
             texture = Some(ui.ctx().load_texture(
                 "cat_coat_preview",
                 egui::ColorImage::from_rgba_unmultiplied([255, 165], &pixels),
@@ -166,9 +166,14 @@ pub(crate) fn chonk_control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     });
 }
 
-/// The cached sitting cell remains available without a graphics device.
+/// The cached sitting cell remains available without a graphics device. `kept`: from the drawing the
+/// simple cat keeps unpacked ([`crate::cat_simple`]), so it isn't unpacked a second time.
 #[cfg(feature = "cat")]
-fn fallback_pixels() -> Option<Vec<u8>> {
+fn fallback_pixels(kept: bool) -> Option<Vec<u8>> {
+    if kept {
+        let sheet = crate::cat_pictures::sheet(crate::cat_pictures::ATLAS)?;
+        return Some((0..165).flat_map(|y| (0..255).map(move |x| (x, y))).flat_map(|(x, y)| sheet.texel(44, x, y)).collect());
+    }
     let (size, rgba) = crate::cat_pictures::decode(crate::cat_pictures::bytes(crate::cat_pictures::ATLAS)?, u32::MAX).ok()?;
     let width = size[0] as usize;
     let mut pixels: Vec<u8> = Vec::new();
@@ -328,7 +333,8 @@ mod tests {
         });
         assert!(output.textures_delta.set.iter().any(|(_, deltas)| deltas.iter().any(|delta| delta.image.resolution() == [255, 165])));
         output.textures_delta.clear();
-        let pixels = fallback_pixels().unwrap();
+        let pixels = fallback_pixels(false).unwrap();
+        assert!(pixels == fallback_pixels(true).unwrap(), "the kept drawing has the same sitting cat");
         assert!(pixels.as_chunks::<4>().0.iter().any(|rgba| rgba[3] > 0));
     }
 
