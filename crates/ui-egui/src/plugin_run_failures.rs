@@ -7,8 +7,8 @@ use solidcraft_engine::plugin::run_failures::RunFailure;
 
 /// Keep or forget a plugin's last failure after its `plugin.run` request finished with `reply`.
 /// `request` is the control request's parameters (`{command, params}`). A live preview, a form
-/// check that did not run the entry and a run refused only because the design moved on change
-/// nothing.
+/// check that did not run the entry, a run refused only because the design moved on and a press
+/// that came too late change nothing.
 pub(crate) fn note(session: &mut Session, request: &Value, reply: &Value) {
     let Some(params) = request.get("params") else { return };
     // A dialog's run that only checked its form against a changed design did not run the entry.
@@ -35,9 +35,18 @@ pub(crate) fn note(session: &mut Session, request: &Value, reply: &Value) {
     }
     let error = reply.get("error").and_then(Value::as_str).unwrap_or_default();
     let error = error.strip_prefix("plugin: ").unwrap_or(error).trim();
+    if params.get("ui_event").is_some_and(|event| !event.is_null()) && came_too_late(error) {
+        return;
+    }
     if !error.is_empty() {
         session.plugin_state.run_failures.record(plugin, entry, error);
     }
+}
+
+/// Whether a press in a panel met a panel that had moved on: the button was gone after the first click of
+/// a double click, or another run of the plugin finished while this one was under way.
+fn came_too_late(error: &str) -> bool {
+    error.ends_with("panel event does not name this entry's declared action") || error.ends_with(tr!("ui.plugin_context_changed").trim())
 }
 
 /// Draw `failure` as a banner: the reason, Copy and a close (×). True when the user closed it.
@@ -89,6 +98,20 @@ mod tests {
         assert_eq!(s.plugin_state.run_failures.get("gears"), Some(&failure));
         note(&mut s, &request(json!({})), &json!({"ok": true, "result": {}}));
         assert!(s.plugin_state.run_failures.is_empty());
+    }
+
+    #[test]
+    fn a_press_that_came_too_late_is_no_failure() {
+        let mut s = Session::default();
+        let gone = json!({"ok": false, "error": "plugin: Gears: panel event does not name this entry's declared action"});
+        let overtaken = json!({"ok": false, "error": tr!("ui.plugin_context_changed")});
+        let press = request(json!({"ui_event": {"panel": "main", "event": "press", "path": "next"}}));
+        for reply in [&gone, &overtaken] {
+            note(&mut s, &press, reply);
+            assert!(s.plugin_state.run_failures.is_empty(), "{reply}");
+        }
+        note(&mut s, &request(json!({})), &overtaken);
+        assert!(!s.plugin_state.run_failures.is_empty(), "a run nobody pressed for in a panel still says so");
     }
 
     #[test]

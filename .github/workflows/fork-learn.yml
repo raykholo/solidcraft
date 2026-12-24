@@ -36,3 +36,4 @@ jobs:
           cargo test -p solidcraft-ui-kit --lib plugin_ui
           cargo test -p solidcraft-ui-egui --lib plugin_events
           cargo test -p solidcraft-ui-egui --lib plugin_panel
+          cargo test -p solidcraft-ui-egui --lib plugin_run_failures
