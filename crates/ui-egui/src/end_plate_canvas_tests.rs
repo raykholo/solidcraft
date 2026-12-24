@@ -1932,8 +1932,9 @@ fn end_plate_mating_side_draws_the_end_plate_dashed() {
 /// only, in the mating face's ink; the hatching and scan lines stay on the Mating Surface side.
 #[test]
 fn end_plate_side_draws_the_mating_members_outline() {
-    let t = Tokens::get();
     let mut h = crate::scenario::Harness::new();
+    // The window's theme, which SolidCat sets as it starts.
+    let t = Tokens::get();
     let mut p = params();
     crate::dialogs_end_plate::set_mating(&mut p, true);
     let mut k = EndPlate { params: p, inspect: Some(mating_inspect()), ..EndPlate::default() };

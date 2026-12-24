@@ -31,8 +31,8 @@ if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
   BUNDLE_NAME=SolidCat
   BUNDLE_ICON="$ROOT/assets/icons/app/solidcat/solidcat.icns"
 fi
-# The same reverse-DNS id as the Linux APP_ID.
-MACOS_BUNDLE_ID=io.tangencylabs.solidcraft
+# The same reverse-DNS id as on Linux, the edition's own (packaging/env.sh).
+MACOS_BUNDLE_ID=$APP_ID
 
 # sign_code <path> [identifier] [entitlements] [always]: Developer ID with the hardened runtime and
 # a secure timestamp, or the ad-hoc signature (Apple silicon refuses unsigned code) without an
@@ -283,13 +283,13 @@ codesign --force --sign - --timestamp=none "$WORK/bin/solidcraft-cli" # runnable
 # ---- ${BUNDLE_NAME}.app ----------------------------------------------------------------------------
 echo "==> assembling $APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$WORK/bin/solidcraft" "$APP/Contents/MacOS/SolidCraft"
+cp "$WORK/bin/solidcraft" "$APP/Contents/MacOS/$BUNDLE_NAME"
 # solidcraft-cli next to the app, as every other package has it: the agent chat starts it as the
 # agent's MCP server (`solidcraft-cli mcp --connect`) and looks for it beside the running program.
 # It is the launcher (apps/solidcraft-cli/src/bundle_stub.rs), not a second engine: the launcher
 # starts this app's own executable as the CLI (`SolidCraft --cli …`), so the app holds one copy of
 # the engine (about 0.86 GB) instead of two (about 1.36 GB).
-cp "$WORK/bin/solidcraft-cli-bundle" "$APP/Contents/MacOS/solidcraft-cli"
+cp "$WORK/bin/solidcraft-cli-bundle" "$APP/Contents/MacOS/$PROGRAM-cli"
 # Apple-compiled layered icon and older-macOS fallback (regeneration: assets/README.md).
 # Keep compiled resources so packaging also works on runners with older Xcode versions.
 if [ "$BUNDLE_NAME" = SolidCraft ]; then
@@ -312,13 +312,7 @@ mkdir -p "$APP/Contents/Resources/Licenses"
 copy_docs "$APP/Contents/Resources/Licenses"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHORT_VERSION@/$SHORT_VERSION/g" "$ROOT/assets/platforms/macos/Info.plist.in" >"$APP/Contents/Info.plist"
 if [ "$BUNDLE_NAME" = SolidCat ]; then
-  for key in CFBundleName CFBundleDisplayName CFBundleIconFile; do
-    /usr/libexec/PlistBuddy -c "Set :$key SolidCat" "$APP/Contents/Info.plist" ||
-      solidcat_fail "app name and icon" "$APP/Contents/Info.plist has no $key to set."
-  done
-  # No Composer catalog for this edition: resolve the ICNS via CFBundleIconFile.
-  /usr/libexec/PlistBuddy -c 'Delete :CFBundleIconName' "$APP/Contents/Info.plist" ||
-    solidcat_fail "app name and icon" "$APP/Contents/Info.plist has no CFBundleIconName to remove."
+  solidcat_app_plist "$APP/Contents/Info.plist"
 fi
 plutil -lint "$APP/Contents/Info.plist"
 printf 'APPL????' >"$APP/Contents/PkgInfo"
@@ -326,18 +320,20 @@ printf 'APPL????' >"$APP/Contents/PkgInfo"
 # Each is a bundle of its own (CFBundlePackageType XPC!) with a sandboxed signature.
 for ext in "${EXTENSIONS[@]}"; do
   name="$(tr '[:lower:]' '[:upper:]' <<<"${ext:0:1}")${ext:1}"
-  appex="$APP/Contents/PlugIns/SolidCraft$name.appex"
+  appex="$APP/Contents/PlugIns/$BUNDLE_NAME$name.appex"
   mkdir -p "$appex/Contents/MacOS"
   cp "$WORK/bin/solidcraft-$ext-extension" "$appex/Contents/MacOS/solidcraft-$ext-extension"
   sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHORT_VERSION@/$SHORT_VERSION/g" \
     "$ROOT/assets/platforms/macos/${name}Extension.Info.plist.in" >"$appex/Contents/Info.plist"
+  if [ "$BUNDLE_NAME" = SolidCat ]; then solidcat_extension_plist "$appex/Contents/Info.plist" "$name"; fi
   plutil -lint "$appex/Contents/Info.plist"
 done
+if [ "$BUNDLE_NAME" = SolidCat ]; then solidcat_own_identity "$APP"; fi
 # Signature over the whole bundle. Nested code is signed first: the bundle signature refuses an
 # unsigned helper in Contents/MacOS. The entitlements go on the bundle (they apply to the main
 # executable): the 3D mouse driver is loaded by the app, not by the CLI. The extensions get their
 # sandbox entitlements even when ad-hoc signed.
-sign_code "$APP/Contents/MacOS/solidcraft-cli" "$MACOS_BUNDLE_ID.cli" "$SCRIPT_DIR/cli-entitlements.plist"
+sign_code "$APP/Contents/MacOS/$PROGRAM-cli" "$MACOS_BUNDLE_ID.cli" "$SCRIPT_DIR/cli-entitlements.plist"
 for appex in "$APP"/Contents/PlugIns/*.appex; do
   sign_code "$appex" "" "$SCRIPT_DIR/quicklook-entitlements.plist" always
 done
@@ -351,8 +347,8 @@ if [ -n "$SIGN_IDENTITY" ]; then
   info="$(codesign --display --entitlements - --xml "$APP" 2>/dev/null)"
   grep -q 'com.apple.security.cs.disable-library-validation' <<<"$info"
 fi
-test -x "$APP/Contents/MacOS/solidcraft-cli" || { echo "solidcraft-cli is missing from $APP" >&2; exit 1; }
-for appex in "$APP"/Contents/PlugIns/SolidCraft{Thumbnail,Preview}.appex; do
+test -x "$APP/Contents/MacOS/$PROGRAM-cli" || { echo "$PROGRAM-cli is missing from $APP" >&2; exit 1; }
+for appex in "$APP/Contents/PlugIns/$BUNDLE_NAME"{Thumbnail,Preview}.appex; do
   # macOS loads an extension only when it is sandboxed.
   info="$(codesign --display --entitlements - --xml "$appex" 2>/dev/null)"
   grep -q 'com.apple.security.app-sandbox' <<<"$info" || { echo "$appex is not sandboxed" >&2; exit 1; }
@@ -404,7 +400,7 @@ plutil -lint "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist"
 for key in CFBundleName CFBundleDisplayName CFBundleIconFile; do
   test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = "$BUNDLE_NAME"
 done
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = SolidCraft
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = "$BUNDLE_NAME"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = "$MACOS_BUNDLE_ID"
 cmp "$BUNDLE_ICON" "$MNT/${BUNDLE_NAME}.app/Contents/Resources/$BUNDLE_NAME.icns"
 if [ "$BUNDLE_NAME" = SolidCraft ]; then
@@ -415,16 +411,16 @@ else
 fi
 cmp "$DMG_README" "$MNT/README.txt"
 for app_bin in \
-  "$MNT/${BUNDLE_NAME}.app/Contents/MacOS/SolidCraft" \
-  "$MNT/${BUNDLE_NAME}.app/Contents/MacOS/solidcraft-cli" \
-  "$MNT/${BUNDLE_NAME}.app/Contents/PlugIns/SolidCraftThumbnail.appex/Contents/MacOS/solidcraft-thumbnail-extension" \
-  "$MNT/${BUNDLE_NAME}.app/Contents/PlugIns/SolidCraftPreview.appex/Contents/MacOS/solidcraft-preview-extension"; do
+  "$MNT/${BUNDLE_NAME}.app/Contents/MacOS/$BUNDLE_NAME" \
+  "$MNT/${BUNDLE_NAME}.app/Contents/MacOS/$PROGRAM-cli" \
+  "$MNT/${BUNDLE_NAME}.app/Contents/PlugIns/${BUNDLE_NAME}Thumbnail.appex/Contents/MacOS/solidcraft-thumbnail-extension" \
+  "$MNT/${BUNDLE_NAME}.app/Contents/PlugIns/${BUNDLE_NAME}Preview.appex/Contents/MacOS/solidcraft-preview-extension"; do
   assert_macho_archs "$app_bin" "$ARCH"
 done
 test -s "$MNT/${BUNDLE_NAME}.app/Contents/Resources/Licenses/THIRD-PARTY-LICENSES.txt"
 # Not --strict: the mounted HFS volume adds Finder info, which strict verification rejects.
 codesign --verify --deep --verbose=2 "$MNT/${BUNDLE_NAME}.app"
-smoke_version "$MNT/${BUNDLE_NAME}.app/Contents/MacOS/SolidCraft"
+smoke_version "$MNT/${BUNDLE_NAME}.app/Contents/MacOS/$BUNDLE_NAME"
 hdiutil detach "$MNT"
 rmdir "$MNT" 2>/dev/null || true
 MOUNTED_MNT=""
@@ -453,9 +449,9 @@ fi
 echo "==> building $CLI_ZIP"
 CLI_DIR="$WORK/solidcraft-cli-$VERSION-macos-$ARCH"
 mkdir -p "$CLI_DIR"
-cp "$WORK/bin/solidcraft-cli" "$CLI_DIR/"
-assert_macho_archs "$CLI_DIR/solidcraft-cli" "$ARCH"
-sign_code "$CLI_DIR/solidcraft-cli" "$MACOS_BUNDLE_ID.cli" "$SCRIPT_DIR/cli-entitlements.plist"
+cp "$WORK/bin/solidcraft-cli" "$CLI_DIR/$PROGRAM-cli"
+assert_macho_archs "$CLI_DIR/$PROGRAM-cli" "$ARCH"
+sign_code "$CLI_DIR/$PROGRAM-cli" "$MACOS_BUNDLE_ID.cli" "$SCRIPT_DIR/cli-entitlements.plist"
 copy_docs "$CLI_DIR"
 rm -f "$CLI_ZIP"
 ditto -c -k --keepParent "$CLI_DIR" "$CLI_ZIP"
@@ -465,6 +461,6 @@ if [ "$NOTARIZE" = 1 ]; then
   notarize "$CLI_ZIP"
 fi
 
-smoke_version "$CLI_DIR/solidcraft-cli"
+smoke_version "$CLI_DIR/$PROGRAM-cli"
 echo "==> done"
 ls -lh "$DMG" "$CLI_ZIP"

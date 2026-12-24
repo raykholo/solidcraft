@@ -21,18 +21,28 @@ making it a default feature. This environment variable selects packaging artwork
 and names only; it does not change the compiled edition. When unset, normal
 SolidCraft packaging is unchanged.
 
-Linux installs the cat PNGs under the existing `io.tangencylabs.solidcraft` icon
-name and sets the desktop Name (including the Russian Name) to SolidCat. Icon,
-desktop id and StartupWMClass keep that id because the window's app id remains
-unchanged. AppImage's root desktop entry and `.DirIcon` use these same staged
-resources. The shared Linux staging also gives deb, rpm, and tar packages the cat
-icon and desktop name.
+These packages are an app of their own, installed beside SolidCraft. The id is
+`io.github.raykholo.solidcat`: the .desktop file, the window (`APP_ID` in `crates/io/src/legacy_dir.rs`), the
+icons, the software center's page, the Flatpak, and the macOS bundle and its Quick Look extensions. The
+.deb and .rpm are the package `solidcat`, and the commands are `solidcat` and `solidcat-cli`. The files start
+as copies of SolidCraft's, and `scripts/solidcat-lib.sh` turns them into SolidCat's.
 
-macOS produces `SolidCat.app`, with SolidCat as CFBundleName and
-CFBundleDisplayName and `SolidCat.icns` as CFBundleIconFile. It omits SolidCraft's
-Composer catalog and CFBundleIconName so they cannot override the cat icon. The
-DMG volume uses the cat icon and SolidCat name too. Executable names, bundle ids,
-file associations and release artifact filenames remain unchanged.
+The design file types stay SolidCraft's: SolidCat imports them, and is offered as a program that opens
+them. `solidcraft://` links stay with SolidCraft. SolidCat's AppImage has no update information, because the
+releases it would name are SolidCraft's. There's no snap and no Mac App Store package. The names of the files
+to download don't change.
+
+On macOS SolidCraft's Composer catalog and CFBundleIconName are left out, so that they can't override
+the cat icon. The DMG volume uses the cat icon and SolidCat's name too.
+
+Every package is checked before it's packed. To check an unpacked one:
+
+```sh
+python3 scripts/solidcat-no-sc-marks.py --identity <directory or file>...
+```
+
+What stays of the first packages, which had SolidCraft's id, is in
+[docs/compatibility.md](../../../../docs/compatibility.md#solidcats-earlier-packages).
 
 `solidcat.icns` contains the existing PNGs without resampling. Regenerate it
 offline from the repository root using only Python's standard library:
@@ -79,7 +89,7 @@ or the cat, draw it again with `python3 assets/icons/app/solidcat/make_link_prev
 SolidCat shows and ships none of SolidCraft's logo or icons. The in-app marks are under
 `cfg(feature = "solidcat")`, `solidcat.svg` is the SpaceMouse display's icon, and the packages give
 the file types the cat-ear cube too. `packaging/tests/solidcat_marks_test.py` checks the source and
-the Linux icon staging. Check a finished web build or an unpacked package with:
+the staged Linux and macOS packages. Check a finished web build or an unpacked package with:
 
 ```sh
 python3 scripts/solidcat-no-sc-marks.py <directory or file>...

@@ -219,3 +219,19 @@ fn a_body_the_check_refuses_still_fails_its_feature_once_per_feature() {
         assert!(off.is_ok(), "off keeps the body the check refuses: {off:?}");
     }
 }
+
+/// SolidCat has no issue reports: an agent that asks is told so, even with an app that would take
+/// reports attached, and isn't sent to look for one. No request is left waiting, and what the
+/// command says about itself promises nothing else.
+#[cfg(feature = "solidcat")]
+#[test]
+fn solidcat_refuses_an_issue_report_and_says_why() {
+    crate::report_issue::attach_host();
+    let mut s = Session::default();
+    let refused = s.execute("diagnostics.report_issue", &json!({"title": "Fillet refuses 2 mm", "design": true})).unwrap_err().to_string();
+    assert!(refused.contains("SolidCat has no issue reports") && refused.contains("nothing was sent"), "{refused}");
+    assert!(!refused.contains("mcp --connect") && !refused.contains("not supported yet"), "{refused}");
+    assert!(crate::report_issue::take_requests(s.uid).is_empty());
+    let params = crate::find_command("diagnostics.report_issue").unwrap().params;
+    assert!(params.contains("SolidCat has no issue reports") && !params.contains("tickets.solidcraft.io"), "{params}");
+}

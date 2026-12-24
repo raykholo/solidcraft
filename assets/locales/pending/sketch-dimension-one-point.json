@@ -1,0 +1,23 @@
+{
+  "de": {
+    "sketch.dimension_one_point": "Ein einzelner Punkt hat keine Größe. Klicken Sie auf die Linie selbst, abseits ihrer Enden, oder klicken Sie auf zwei Punkte."
+  },
+  "ko": {
+    "sketch.dimension_one_point": "점 하나에는 크기가 없습니다. 끝점에서 떨어진 선 자체를 클릭하거나 두 점을 클릭하세요."
+  },
+  "ar": {
+    "sketch.dimension_one_point": "النقطة الواحدة ليس لها حجم. انقر على الخط نفسه بعيدًا عن طرفيه، أو انقر على نقطتين."
+  },
+  "he": {
+    "sketch.dimension_one_point": "לנקודה בודדת אין גודל. לחצו על הקו עצמו, הרחק מקצותיו, או לחצו על שתי נקודות."
+  },
+  "ja": {
+    "sketch.dimension_one_point": "1 つの点には寸法がありません。線の端から離れた部分をクリックするか、2 つの点をクリックしてください。"
+  },
+  "vi": {
+    "sketch.dimension_one_point": "Một điểm không có kích thước. Nhấp vào chính đường, cách xa hai đầu, hoặc nhấp vào hai điểm."
+  },
+  "zh": {
+    "sketch.dimension_one_point": "单个点没有尺寸。请单击线条本身（远离端点），或单击两个点。"
+  }
+}

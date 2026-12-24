@@ -218,7 +218,7 @@ pub fn program() -> Result<std::path::PathBuf, String> {
     #[cfg(windows)]
     const LAUNCHER: &str = "solidcraft-cli.exe";
     #[cfg(not(windows))]
-    const LAUNCHER: &str = "solidcraft-cli";
+    const LAUNCHER: &str = solidcraft_engine::io::CLI_NAME;
 
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this executable: {e}"))?;
     // A direct CLI invocation is already the program to run again. `--cli` means a launcher started
@@ -233,9 +233,11 @@ pub fn program() -> Result<std::path::PathBuf, String> {
     }
 }
 
-/// Whether `program` is the CLI's own name, `solidcraft-cli` (or `solidcraft-cli.exe`).
+/// Whether `program` is the CLI's own name, `solidcraft-cli` (or `solidcraft-cli.exe`), or the
+/// edition's (`solidcat-cli`).
 fn is_cli_name(program: &std::ffi::OsStr) -> bool {
-    std::path::Path::new(program).file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case("solidcraft-cli"))
+    let names = ["solidcraft-cli", solidcraft_engine::io::CLI_NAME];
+    std::path::Path::new(program).file_stem().is_some_and(|stem| names.iter().any(|name| stem.eq_ignore_ascii_case(name)))
 }
 
 /// A kernel handed to the router: [`compiled_kernels`]'s element type.
@@ -3401,6 +3403,7 @@ mod dispatch_tests {
         assert!(is_cli_name(OsStr::new("solidcraft-cli")));
         assert!(is_cli_name(OsStr::new("/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli")));
         assert!(is_cli_name(OsStr::new("solidcraft-cli.exe")));
+        assert!(is_cli_name(OsStr::new(solidcraft_engine::io::CLI_NAME)));
     }
 
     #[test]

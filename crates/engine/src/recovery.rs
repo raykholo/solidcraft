@@ -53,7 +53,7 @@ pub fn default_dir() -> Option<PathBuf> {
     let dir = dir_under(&long_names(&root), cfg!(windows) || cfg!(target_os = "macos"));
     // Compatibility shim (docs/compatibility.md): autosaves made in the Flatpak sandbox under an
     // earlier app id are copied to the new folder on first launch; the old folder is left as it was.
-    for old in solidcraft_io::legacy_flatpak_paths(&dir).into_iter().filter(|_| !cfg!(feature = "solidcat")) {
+    for old in solidcraft_io::legacy_flatpak_paths(&dir) {
         if let Err(e) = solidcraft_io::adopt_legacy_dir(&dir, &old) {
             log::warn!("recovery: could not copy {} to {}: {e}", old.display(), dir.display());
         }

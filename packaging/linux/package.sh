@@ -43,6 +43,7 @@ case "$ARCH" in
   aarch64 | arm64) ARCH=aarch64; DEB_ARCH=arm64 ;;
   *) echo "unsupported architecture $ARCH" >&2; exit 2 ;;
 esac
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then SOLIDCRAFT_MAINTAINER="${SOLIDCRAFT_MAINTAINER:-SolidCat contributors}"; fi
 export SOLIDCRAFT_MAINTAINER="${SOLIDCRAFT_MAINTAINER:-Tangency Labs <contact@tangencylabs.io>}"
 BASENAME="solidcraft-$VERSION-linux-$ARCH"
 
@@ -81,8 +82,8 @@ rm -rf "$WORK"
 # One engine binary per package: solidcraft-cli is the launcher that starts solidcraft as the CLI
 # (apps/solidcraft-cli/src/bundle_stub.rs). The real CLI ships on its own for headless use, in
 # solidcraft-cli-<version>-linux-<arch>.tar.gz below.
-install -Dm755 "$BIN/solidcraft" "$STAGE/usr/bin/solidcraft"
-install -Dm755 "$BIN/solidcraft-cli-bundle" "$STAGE/usr/bin/solidcraft-cli"
+install -Dm755 "$BIN/solidcraft" "$STAGE/usr/bin/$PROGRAM"
+install -Dm755 "$BIN/solidcraft-cli-bundle" "$STAGE/usr/bin/$PROGRAM-cli"
 # The host strip may not understand the target binaries. Report that error on a cross-build.
 strip_binaries() {
   if [ -n "${CROSS_TARGET:-}" ]; then
@@ -91,36 +92,40 @@ strip_binaries() {
     strip "$@" 2>/dev/null || true
   fi
 }
-strip_binaries "$STAGE/usr/bin/solidcraft" "$STAGE/usr/bin/solidcraft-cli"
-install -Dm644 "$WORK/index/SolidCraft.sym.gz" "$STAGE/usr/lib/solidcraft/SolidCraft.sym.gz"
-install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.desktop"
+strip_binaries "$STAGE/usr/bin/$PROGRAM" "$STAGE/usr/bin/$PROGRAM-cli"
+install -Dm644 "$WORK/index/SolidCraft.sym.gz" "$STAGE/usr/lib/$PROGRAM/SolidCraft.sym.gz"
+install -Dm644 "$ROOT/assets/platforms/linux/$STOCK_APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.desktop"
 # solidcraft:// links: a hidden entry of their own, so the visible one opens files as it always has.
-install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.workshop-links.desktop" "$STAGE/usr/share/applications/$APP_ID.workshop-links.desktop"
-install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.mime.xml" "$STAGE/usr/share/mime/packages/$APP_ID.xml"
+# The links are SolidCraft's: a SolidCat package doesn't take them.
+if [ "${SOLIDCRAFT_EDITION:-}" != solidcat ]; then
+  install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.workshop-links.desktop" "$STAGE/usr/share/applications/$APP_ID.workshop-links.desktop"
+fi
+install -Dm644 "$ROOT/assets/platforms/linux/$STOCK_APP_ID.mime.xml" "$STAGE/usr/share/mime/packages/$APP_ID.xml"
 mkdir -p "$STAGE/usr/share/metainfo"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@DATE@/$SOLIDCRAFT_BUILD_DATE/g" \
-  "$ROOT/assets/platforms/linux/$APP_ID.metainfo.xml.in" >"$STAGE/usr/share/metainfo/$APP_ID.metainfo.xml"
+  "$ROOT/assets/platforms/linux/$STOCK_APP_ID.metainfo.xml.in" >"$STAGE/usr/share/metainfo/$APP_ID.metainfo.xml"
 if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
-  solidcat_freedesktop_names "$STAGE/usr/share/applications" "$STAGE/usr/share/metainfo/$APP_ID.metainfo.xml" "$APP_ID"
+  solidcat_freedesktop "$STAGE/usr/share"
 fi
 make_icons "$BIN/solidcraft-cli" "$WORK/icons"
 mkdir -p "$STAGE/usr/share/icons"
 cp -R "$WORK/icons/hicolor" "$STAGE/usr/share/icons/"
-mkdir -p "$STAGE/usr/share/doc/solidcraft"
-copy_docs "$STAGE/usr/share/doc/solidcraft"
+mkdir -p "$STAGE/usr/share/doc/$PROGRAM"
+copy_docs "$STAGE/usr/share/doc/$PROGRAM"
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then solidcat_own_identity "$STAGE"; fi
 
 # The real CLI alone, for headless use and the Python client (packaging/python/wheels.sh): the
 # package above carries the launcher, so the CLI is published beside it, with the licence files.
 CLI_DIR="$WORK/cli/solidcraft-cli-$VERSION-linux-$ARCH"
 mkdir -p "$CLI_DIR"
-install -m 755 "$BIN/solidcraft-cli" "$CLI_DIR/solidcraft-cli"
-strip_binaries "$CLI_DIR/solidcraft-cli"
+install -m 755 "$BIN/solidcraft-cli" "$CLI_DIR/$PROGRAM-cli"
+strip_binaries "$CLI_DIR/$PROGRAM-cli"
 copy_docs "$CLI_DIR"
 tar -C "$WORK/cli" -czf "$DIST/solidcraft-cli-$VERSION-linux-$ARCH.tar.gz" "solidcraft-cli-$VERSION-linux-$ARCH"
 echo "wrote $DIST/solidcraft-cli-$VERSION-linux-$ARCH.tar.gz"
 
 if command -v desktop-file-validate >/dev/null; then
-  desktop-file-validate "$STAGE/usr/share/applications/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.workshop-links.desktop"
+  desktop-file-validate "$STAGE/usr/share/applications/"*.desktop
 fi
 if command -v appstreamcli >/dev/null; then
   appstreamcli validate --no-net --explain "$STAGE/usr/share/metainfo/$APP_ID.metainfo.xml"
@@ -143,6 +148,7 @@ if has deb || has rpm; then
   export NFPM_ARCH="$DEB_ARCH"
   # nfpm expands env vars in fields like `version` and `arch`, but not in `contents[].src`.
   sed "s|\${STAGE}|$STAGE|g" "$HERE/nfpm.yaml" >"$WORK/nfpm.yaml"
+  if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then solidcat_nfpm "$WORK/nfpm.yaml"; fi
   for fmt in deb rpm; do
     if has "$fmt"; then (cd "$ROOT" && nfpm package -f "$WORK/nfpm.yaml" -p "$fmt" -t "$DIST/$BASENAME.$fmt"); fi
   done
@@ -151,12 +157,14 @@ fi
 # ---- AppImage -----------------------------------------------------------------------------------
 if has appimage; then
   APPDIR="$WORK/SolidCraft.AppDir"
+  if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then APPDIR="$WORK/SolidCat.AppDir"; fi
   cp -R "$STAGE" "$APPDIR"
   mv "$APPDIR/usr/share/doc" "$WORK/doc-unused"
   # AppRun is a script, not a symlink: it installs the .desktop entry and icons into
   # $XDG_DATA_HOME before launching, so Wayland compositors can resolve the window's app_id to
   # our icon.
   install -Dm755 "$HERE/AppRun" "$APPDIR/AppRun"
+  if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then solidcat_apprun "$APPDIR/AppRun"; fi
   cp "$STAGE/usr/share/applications/$APP_ID.desktop" "$APPDIR/$APP_ID.desktop"
   cp "$WORK/icons/hicolor/256x256/apps/$APP_ID.png" "$APPDIR/$APP_ID.png"
   ln -s "$APP_ID.png" "$APPDIR/.DirIcon"
@@ -178,22 +186,29 @@ if has appimage; then
   # release that is not a pre-release.
   REPO="${GITHUB_REPOSITORY:-bherbruck/solidcraft}"
   UPDATE_INFO="gh-releases-zsync|${REPO%%/*}|${REPO#*/}|latest|solidcraft-*-linux-$ARCH.AppImage.zsync"
+  UPDATE=(-u "$UPDATE_INFO")
+  # SolidCat has no updater: the releases named here are SolidCraft's, and AppImageUpdate would put
+  # SolidCraft in SolidCat's place.
+  if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
+    UPDATE=()
+    solidcat_own_identity "$APPDIR"
+  fi
   # Extract-and-run: works without FUSE (containers, CI). With zsyncmake on the host appimagetool
   # also writes the .zsync, into its working directory, hence the cd.
-  (cd "$DIST" && ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream -u "$UPDATE_INFO" "$APPDIR" "$OUT")
+  (cd "$DIST" && ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream ${UPDATE[@]+"${UPDATE[@]}"} "$APPDIR" "$OUT")
   echo "wrote $OUT"
   if [ -s "$OUT.zsync" ]; then
     echo "wrote $OUT.zsync"
-  else
+  elif [ "${#UPDATE[@]}" != 0 ]; then
     warn "zsyncmake not found, so $OUT.zsync was not written; AppImage delta updates need it"
   fi
 fi
 
 if [ -n "${CROSS_TARGET:-}" ] && [ -n "${CROSS_RUNNER:-}" ]; then
   # The launcher would exec the app outside the runner. Pass its arguments to the app directly.
-  "$CROSS_RUNNER" "$STAGE/usr/bin/solidcraft" --cli --version
+  "$CROSS_RUNNER" "$STAGE/usr/bin/$PROGRAM" --cli --version
 else
-  "$STAGE/usr/bin/solidcraft-cli" --version
+  "$STAGE/usr/bin/$PROGRAM-cli" --version
 fi
 echo "==> done"
 ls -lh "$DIST"

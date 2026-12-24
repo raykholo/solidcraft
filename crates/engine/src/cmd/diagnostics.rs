@@ -20,6 +20,30 @@ const CRASH_TEST_CONTRACT: TypedContract<CrashTestParams> = TypedContract::new()
 const REPORT_CONTRACT: TypedContract<ReportIssueParams> = TypedContract::new();
 const REPORT_STATUS_CONTRACT: TypedContract<ReportIssueStatusParams> = TypedContract::new();
 
+/// What agents read about `diagnostics.report_issue`. SolidCat files no reports, so it says so and
+/// promises nothing the command won't do.
+const REPORT_PARAMS: &str = if cfg!(feature = "solidcat") {
+    "title: string; description?: string; type?: bug | feature | question; app?: slug; system?, repro?, log?, screenshot?, design?, \
+     crash?: bool. SolidCat has no issue reports: this always refuses, whatever it is given, and nothing is sent. The person finds \
+     crash reports in Help > Crash Reports, and Help > About SolidCat > Copy diagnostic information copies the version and system \
+     details"
+} else {
+    "title: string; description?: string; type?: bug | feature | question; app?: slug (default solidcraft); system?, repro?, \
+     log?, screenshot?: bool (default true); design?, crash?: bool (default false). Files a problem report on \
+     tickets.solidcraft.io for the person: the app gathers what the report dialog would, sends it as a draft and opens it \
+     in their browser to review and file. Ask the person first. design and crash are never sent on an agent's word: \
+     the design goes when the person left the report dialog's model box ticked (their saved choice; design omitted \
+     follows it, design: false leaves it out); otherwise asking for it, or for crash, shows the report dialog for the \
+     person to tick them. Returns {report, status, message?, url?, ticket?, \
+     dropped?}; follow it with diagnostics.report_issue_status. Needs the SolidCraft app (not headless)"
+};
+
+/// SolidCat's answer to `diagnostics.report_issue`, instead of one that sends the agent to look for
+/// an app that takes reports.
+const NO_REPORTS: &str = "SolidCat has no issue reports: nothing was sent, and there is nothing to connect to. Tell the person what \
+                          went wrong instead. Crash reports are in Help > Crash Reports, and Help > About SolidCat > Copy diagnostic \
+                          information copies the version and system details";
+
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("diagnostics.report_issue", "Report an Issue", crate::checked!("diagnostics.report_issue", report_issue))
         .icon("bug_report")
@@ -27,14 +51,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&REPORT_CONTRACT)
         .output(output_schema_for::<ReportIssueReply>)
         .params(
-            "title: string; description?: string; type?: bug | feature | question; app?: slug (default solidcraft); system?, repro?, \
-             log?, screenshot?: bool (default true); design?, crash?: bool (default false). Files a problem report on \
-             tickets.solidcraft.io for the person: the app gathers what the report dialog would, sends it as a draft and opens it \
-             in their browser to review and file. Ask the person first. design and crash are never sent on an agent's word: \
-             the design goes when the person left the report dialog's model box ticked (their saved choice; design omitted \
-             follows it, design: false leaves it out); otherwise asking for it, or for crash, shows the report dialog for the \
-             person to tick them. Returns {report, status, message?, url?, ticket?, \
-             dropped?}; follow it with diagnostics.report_issue_status. Needs the SolidCraft app (not headless)",
+            REPORT_PARAMS,
         ),
     CommandSpec::new("diagnostics.report_issue_status", "Report Status", crate::checked!("diagnostics.report_issue_status", report_issue_status))
         .icon("bug_report")
@@ -293,6 +310,9 @@ fn report_issue(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if title.chars().count() > 200 {
         return Err(bad(cmd, "`title` is at most 200 characters"));
+    }
+    if cfg!(feature = "solidcat") {
+        return Err(bad(cmd, NO_REPORTS));
     }
     if !crate::report_issue::host_attached() {
         return Err(bad(

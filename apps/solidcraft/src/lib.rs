@@ -569,7 +569,7 @@ impl eframe::App for App {
                 // A system out of threads skips it: the next launch tries again (#26214).
                 #[cfg(target_os = "macos")]
                 if let Err(e) = solidcraft_ui_egui::worker::spawn("cli link", solidcraft_ui_egui::cli_link::install_on_launch) {
-                    log::warn!("solidcraft-cli was not linked onto PATH: {e}");
+                    log::warn!("{} was not linked onto PATH: {e}", solidcraft_engine::io::CLI_NAME);
                 }
                 // Automation runs (a control port was asked for) leave the user's AI apps alone.
                 if !self.take_focus_unwanted {
@@ -1813,9 +1813,6 @@ fn graphics_path() -> Option<std::path::PathBuf> {
 /// kept everything under an old app id's `~/.var/app` folder; those copies come first, newest
 /// first. The old folders are never changed.
 fn adopt_legacy_settings() {
-    if solidcraft_ui_egui::edition::SOLIDCAT {
-        return;
-    }
     let Some(current) = settings_dir().ok().flatten() else { return };
     if let Err(e) = adopt_settings(&current, &solidcraft_engine::io::legacy_flatpak_paths(&current)) {
         log::warn!("settings: could not copy the previous release's settings into {}: {e}", current.display());
@@ -2008,9 +2005,16 @@ fn end_process() -> ! {
 pub use solidcraft_cli::register_kernel;
 
 /// What the packaging scripts look for in the program file to know it is SolidCat (`solidcat_built`
-/// in `scripts/solidcat-lib.sh`): they can't run a program built for another system.
+/// in `scripts/solidcat-lib.sh`): they can't run a program built for another system. The id is the
+/// window's, so a program that would open under another id than its package's isn't packaged.
 #[cfg(feature = "solidcat")]
-const SOLIDCAT_MARK: &str = "solidcraft-edition:solidcat";
+const SOLIDCAT_MARK: &str = "solidcraft-edition:solidcat app-id:io.github.raykholo.solidcat";
+
+#[cfg(all(test, feature = "solidcat"))]
+#[test]
+fn the_mark_has_the_windows_app_id() {
+    assert!(SOLIDCAT_MARK.ends_with(&format!(" app-id:{APP_ID}")));
+}
 
 /// Runs the desktop app, or the CLI when started as `solidcraft-cli` or with `--cli`: the whole
 /// `solidcraft` program. A binary that adds its own kernel ([`register_kernel`]) calls this after.
@@ -2172,7 +2176,7 @@ pub fn run() -> eframe::Result {
                         for r in solidcraft_engine::crash::list(&dir).iter().take(5) {
                             println!("  {}  {}  {}", r.id, r.kind, r.message);
                         }
-                        println!("more: solidcraft-cli crashes");
+                        println!("more: {} crashes", solidcraft_engine::io::CLI_NAME);
                     }
                     None => println!("no crash folder on this system"),
                 }

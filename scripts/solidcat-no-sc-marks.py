@@ -1,16 +1,30 @@
 #!/usr/bin/env python3
-"""Find SolidCraft's logo and icons in finished SolidCat output.
+"""Find SolidCraft's logo, icons, and identity in finished SolidCat output.
 
-Usage: solidcat-no-sc-marks.py <directory or file>...
+Usage: solidcat-no-sc-marks.py [--identity] <directory or file>...
 
 Point it at a web dist folder or an unpacked package. Zip and tar archives are opened; an
 AppImage, .dmg, .msi, .deb, or .rpm has to be unpacked first. It looks for SolidCraft's marks:
 
   * stock icon files by content (sha256), under any name;
-  * stock icon file names holding anything but a SolidCat icon (SolidCat's packages keep the
-    app id's file names, io.tangencylabs.solidcraft.png, with the cat inside);
+  * stock icon file names holding anything but a SolidCat icon (the web app keeps the file
+    names, io.tangencylabs.solidcraft.png, with the cat inside);
   * the mark inside other files: its SVG paths, the coordinates the app draws it from, and
     pieces of its images as a Windows executable or an icon container holds them.
+
+With --identity it looks instead for a Mac or Linux package that says it is SolidCraft: an unpacked
+package, an .app, an AppDir, a staged tree, or one of their files. SolidCat and SolidCraft are
+installed side by side, so these must be SolidCat's own:
+
+  * file names: the id, the commands, the package's folders;
+  * in the .app and its extensions: the bundle id and the program. The design types are SolidCraft's
+    (io.tangencylabs.solidcraft.design, .part, ...): naming and importing them is right, exporting
+    them or being their Owner is not. No solidcraft:// links;
+  * in the .desktop, metainfo, and MIME files, AppRun, the package's own description, and a Flatpak's
+    manifest or metadata: the id and the commands.
+
+A program's own bytes aren't searched: it knows SolidCraft's id for good reasons (settings it takes
+over, an organization's policies). `solidcat_built` in solidcat-lib.sh checks its id.
 
 Exit status: 0 clean, 1 found (each place is listed), 2 it could not check, or one of the
 directories given has no files to look at.
@@ -18,6 +32,8 @@ directories given has no files to look at.
 import fnmatch
 import hashlib
 import io
+import plistlib
+import re
 import struct
 import sys
 import tarfile
@@ -166,10 +182,120 @@ def scan(marks, where, data, depth=0):
     return checked, problems
 
 
+OWN_ID = "io.github.raykholo.solidcat"
+STOCK_ID = "io.tangencylabs.solidcraft"
+# SolidCraft's names for the kinds of design files, which SolidCat opens too.
+STOCK_TYPES = {f"{STOCK_ID}.{kind}" for kind in ("design", "part", "assembly", "drawing", "drawing-template")}
+# Names of installed files and folders that belong to SolidCraft's package. SolidCraft.sym.gz, in a
+# folder of SolidCat's, is not one: the program looks for that name.
+STOCK_NAME = re.compile(r"(?:io\.tangencylabs|ai\.storyteller)\.solidcraft.*|solidcraft(?:-cli)?(?:\.app)?|solidcraft\w*\.appex", re.I)
+# Files a desktop, a package manager, or a sandbox reads. A README may well name SolidCraft's id.
+READ_BY_THE_SYSTEM = (".desktop", ".xml", ".yml", ".yaml")
+READ_BY_NAME = {"AppRun", "control", ".PKGINFO", "metadata"}
+# Where a Flatpak of SolidCat kept its settings when it was packed under SolidCraft's id, and AppRun's
+# list of ids whose leftovers it takes away.
+FORMER = re.compile(rf"~/\.var/app/{re.escape(STOCK_ID)}/data/solidcat(?=[:;\s]|$)|^OLD_DESK_IDS=.*$", re.M)
+STOCK_TEXT = [
+    (re.compile(re.escape(STOCK_ID)), "SolidCraft's id"),
+    (re.compile(r"x-scheme-handler/solidcraft"), "takes solidcraft:// links"),
+    (re.compile(r"^(?:Try)?Exec=\S*solidcraft\b(?!\.)|^command: solidcraft\b|^command=solidcraft\b|<binary>solidcraft|/usr/bin/solidcraft\b", re.M),
+     "SolidCraft's command"),
+    (re.compile(r"^(?:name: |Package: |pkgname = |name=)(?:solidcraft|io\.tangencylabs\S*)$", re.M), "SolidCraft's package name"),
+]
+
+
+def plist_identity(data):
+    try:
+        plist = plistlib.loads(data)
+    except Exception as error:  # plistlib raises what its XML and binary readers raise
+        raise OSError(f"not a readable property list ({error})") from error
+    problems = []
+    own = plist.get("CFBundleIdentifier", "")
+    if own != OWN_ID and not own.startswith(OWN_ID + "."):
+        problems.append(f"CFBundleIdentifier is {own!r}")
+    if plist.get("CFBundlePackageType") == "APPL" and plist.get("CFBundleExecutable") != "SolidCat":
+        problems.append(f"CFBundleExecutable is {plist.get('CFBundleExecutable')!r}")
+    for link in plist.get("CFBundleURLTypes", []):
+        if "solidcraft" in map(str.lower, link.get("CFBundleURLSchemes", [])):
+            problems.append("takes solidcraft:// links")
+    for kind in plist.get("UTExportedTypeDeclarations", []):
+        if kind.get("UTTypeIdentifier", "").startswith(STOCK_ID):
+            problems.append(f"exports {kind['UTTypeIdentifier']}, which is SolidCraft's: import it")
+    for kind in plist.get("CFBundleDocumentTypes", []):
+        if kind.get("LSHandlerRank") not in ("Alternate", "None"):
+            problems.append(f"LSHandlerRank of {kind.get('CFBundleTypeName')} is {kind.get('LSHandlerRank')!r}, not Alternate")
+
+    def strings(value):
+        if isinstance(value, dict):
+            value = list(value.values())
+        if isinstance(value, list):
+            for one in value:
+                yield from strings(one)
+        elif isinstance(value, str):
+            yield value
+
+    rest = {k: v for k, v in plist.items() if k not in ("CFBundleIdentifier", "UTExportedTypeDeclarations")}
+    problems += [f"names {text}" for text in strings(rest) if STOCK_ID in text and text not in STOCK_TYPES]
+    return problems
+
+
+def identity(top, path):
+    """Where the file or folder `path` inside `top` says it is SolidCraft."""
+    problems = []
+    if path != top and STOCK_NAME.fullmatch(path.name):
+        problems.append("is a name of SolidCraft's package")
+    if not path.is_file() or path.is_symlink():
+        return problems
+    if path.name == "Info.plist":
+        return problems + plist_identity(path.read_bytes())
+    if path.suffix in READ_BY_THE_SYSTEM or path.name in READ_BY_NAME:
+        text = FORMER.sub("", path.read_text(encoding="utf-8", errors="replace"))
+        problems += [f"has {label} ({match[0]})" for pattern, label in STOCK_TEXT if (match := pattern.search(text))]
+    if path.suffix == ".desktop":
+        for key in ("StartupWMClass", "Icon"):
+            value = re.search(rf"^{key}=(.*)$", text, re.M)
+            if not value or value[1] != OWN_ID:
+                problems.append(f"{key} is {value[1] if value else 'missing'}, not {OWN_ID}")
+        if path.stem != OWN_ID:
+            problems.append(f"is not named {OWN_ID}.desktop, after the window's app id")
+    return problems
+
+
+def check_identity(arguments):
+    checked, problems = 0, []
+    for argument in arguments:
+        top = Path(argument)
+        paths = [top, *sorted(top.rglob("*"))] if top.is_dir() else [top]
+        files = sum(p.is_file() for p in paths)
+        if not files:
+            raise OSError(f"{argument} has no files to look at")
+        checked += files
+        for path in paths:
+            if path.is_file() and path.name.lower().endswith(PACKED):
+                raise OSError(f"{path}: unpack it first; its contents are compressed")
+            try:
+                problems += [f"{path}: {problem}" for problem in identity(top, path)]
+            except OSError as error:
+                raise OSError(f"{path}: {error}") from error
+    return checked, problems
+
+
 def main(arguments):
     if not arguments or arguments[0] in ("-h", "--help"):
         print(__doc__, file=sys.stderr)
         return 2
+    if arguments[0] == "--identity":
+        try:
+            checked, problems = check_identity(arguments[1:])
+            if not checked:
+                raise OSError("--identity needs a directory or a file")
+        except OSError as error:
+            print(f"could not check: {error}", file=sys.stderr)
+            return 2
+        for problem in problems:
+            print(problem)
+        print(f"{checked} files checked, {len(problems)} places that say SolidCraft")
+        return 1 if problems else 0
     try:
         marks = Marks()
         checked, problems = 0, []

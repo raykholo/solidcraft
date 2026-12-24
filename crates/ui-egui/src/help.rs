@@ -164,8 +164,10 @@ pub struct ConnectView {
 #[cfg(not(target_arch = "wasm32"))]
 fn lasting_cli() -> Result<String, String> {
     use solidcraft_engine::agent_setup as setup;
-    let cli = crate::agent_chat::find_cli()
-        .ok_or_else(|| "solidcraft-cli was not found next to SolidCraft; run `solidcraft-cli mcp setup` from a terminal.".to_owned())?;
+    let cli = crate::agent_chat::find_cli().ok_or_else(|| {
+        let cli = solidcraft_engine::io::CLI_NAME;
+        format!("{cli} was not found next to {}; run `{cli} mcp setup` from a terminal.", crate::edition::NAME)
+    })?;
     let cli = setup::plain_path(&cli.canonicalize().unwrap_or(cli));
     setup::lasting_cli(&cli).ok_or_else(|| setup::NO_LASTING_CLI.to_owned())
 }
@@ -302,7 +304,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
             ("report", "Report an Issue…", "bug_report"),
             ("crashes", "Crash Reports…", "status_error"),
             ("connect", "Connect AI assistants…", "settings"),
-            ("install_cli", "Install solidcraft-cli command", "settings"),
+            ("install_cli", crate::cli_link::MENU_LABEL, "settings"),
         ]
         .into_iter()
         .filter(|(id, ..)| listed(id))

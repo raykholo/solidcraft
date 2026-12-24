@@ -534,9 +534,29 @@
               <string>clay</string>
             </value>
           </item>
+          <item displayName="$(string.Theme_cat-chases-mouse)">
+            <value>
+              <string>cat-chases-mouse</string>
+            </value>
+          </item>
           <item displayName="$(string.Theme_solidcat-dark)">
             <value>
               <string>solidcat-dark</string>
+            </value>
+          </item>
+          <item displayName="$(string.Theme_solidcat-orange)">
+            <value>
+              <string>solidcat-orange</string>
+            </value>
+          </item>
+          <item displayName="$(string.Theme_solidcat-apricot)">
+            <value>
+              <string>solidcat-apricot</string>
+            </value>
+          </item>
+          <item displayName="$(string.Theme_solidcat-peach)">
+            <value>
+              <string>solidcat-peach</string>
             </value>
           </item>
           <item displayName="$(string.Theme_solidcat)">

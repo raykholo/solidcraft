@@ -15,18 +15,24 @@
 
 use std::process::ExitCode;
 
-/// The app's executable beside this program.
+/// The name this launcher is installed under, and the app's executable beside it. A SolidCat package
+/// installs the same launcher as `solidcat-cli`, beside its own app: the name is all it needs to know.
 #[cfg(unix)]
-const APP: &str = if cfg!(target_os = "macos") { "SolidCraft" } else { "solidcraft" };
+fn names(launcher: Option<&std::ffi::OsStr>) -> (&'static str, &'static str) {
+    let mac = cfg!(target_os = "macos");
+    if launcher.is_some_and(|name| name == "solidcat-cli") {
+        ("solidcat-cli", if mac { "SolidCat" } else { "solidcat" })
+    } else {
+        ("solidcraft-cli", if mac { "SolidCraft" } else { "solidcraft" })
+    }
+}
 
 /// The app's executable beside this program. `current_exe` can name the PATH symlink a package
 /// installed rather than the launcher itself, so resolve the link first and then look beside the
 /// real launcher; a direct launch from inside the package resolves to itself.
 #[cfg(unix)]
-fn app_beside_this_program() -> Option<std::path::PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
-    let app = exe.parent()?.join(APP);
+fn app_beside(exe: Option<&std::path::Path>, app: &str) -> Option<std::path::PathBuf> {
+    let app = exe?.parent()?.join(app);
     app.is_file().then_some(app)
 }
 
@@ -35,13 +41,16 @@ fn main() -> ExitCode {
     use std::io::Write as _;
     use std::os::unix::process::CommandExt as _;
 
-    let Some(app) = app_beside_this_program() else {
-        let _ = writeln!(std::io::stderr(), "solidcraft-cli: SolidCraft is not beside this program ({APP}); install the package again");
+    let exe = std::env::current_exe().ok().map(|exe| std::fs::canonicalize(&exe).unwrap_or(exe));
+    let (own, app) = names(exe.as_deref().and_then(std::path::Path::file_name));
+    let Some(app) = app_beside(exe.as_deref(), app) else {
+        let edition = if own == "solidcat-cli" { "SolidCat" } else { "SolidCraft" };
+        let _ = writeln!(std::io::stderr(), "{own}: {edition} is not beside this program ({app}); install the package again");
         return ExitCode::FAILURE;
     };
     // `exec` replaces this process, so the CLI keeps its standard input, output and signals.
     let error = std::process::Command::new(&app).arg("--cli").args(std::env::args_os().skip(1)).exec();
-    let _ = writeln!(std::io::stderr(), "solidcraft-cli: cannot start {}: {error}", app.display());
+    let _ = writeln!(std::io::stderr(), "{own}: cannot start {}: {error}", app.display());
     ExitCode::FAILURE
 }
 
