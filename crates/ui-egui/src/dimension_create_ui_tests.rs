@@ -5995,18 +5995,25 @@ fn tap_size_touch_selection_offers_construction_geometry_and_mouse_selection_doe
             .iter()
             .any(|c| matches!(c.kind, solidcraft_engine::sketch::ConstraintKind::Length { value, .. } if (value - 25.).abs() < 1e-6))
     );
+    let before = (
+        crate::dim_view::editing(),
+        crate::scenario::rect_of("sketch:tap_size"),
+        [0., 12.5, 25.].map(|x| h.at(&json!({"sketch":[x, 0.]}))),
+        h.ctx.global_style().interaction.interact_radius,
+    );
     tap_size_pick(&mut h, [18., 0.], Source::Touch);
     let selected = h.app.session.selection.clone();
     let tapped = h.at(&json!({"sketch":[18., 0.]}));
     let at = crate::scenario::rect_of("sketch:tap_size")
         .unwrap_or_else(|| {
             panic!(
-                "no size offered: selected {selected:?}, tap size {:?}, editing {}, status {:?}, tool {}, view {:?}, tapped {tapped:?}",
+                "no size offered: selected {selected:?}, tap size {:?}, editing {}, status {:?}, tool {}, view {:?}, tapped {tapped:?}, before (editing, button, line, reach) {before:?}, box {:?}",
                 h.app.viewport.tap_size,
                 crate::dim_view::editing(),
                 h.app.status,
                 h.app.tool.is_some(),
-                h.app.viewport.rect
+                h.app.viewport.rect,
+                crate::dim_view::solved_for()
             )
         })
         .center();

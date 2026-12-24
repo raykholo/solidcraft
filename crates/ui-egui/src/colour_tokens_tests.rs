@@ -155,6 +155,7 @@ const ALLOWED_LITERALS: &[(&str, usize, &str)] = &[
     ),
     ("plugin_shaders.rs", 1, "the white tint that shows a plugin's background as its shader drew it"),
     ("plugin_tint.rs", 1, "the white tint that shows a plugin's panel tint as its shader answered it"),
+    ("cat_paint.rs", 2, "the cat's own coat, painted dot by dot into its picture for browsers without WebGPU: image data"),
     ("cat_working.rs", 1, "the white tint that shows the working cat's picture as drawn"),
     ("look/glyphs.rs", 4, "the cat glyph's own orange coat, drawn the same on every theme"),
     ("ui_kit/actions.rs", 2, "black and white as the ends an ink is moved toward for contrast"),
