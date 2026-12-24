@@ -8047,37 +8047,57 @@ fn turned_balls_join_where_a_pole_stands_in_the_cut() {
         ([225, 0, 90], [45, 195], [0.0, 0.0, 0.0], 0.0),
         ([190, 90, 90], [10, 90], [-97.09, 51.12, -50.09], 10.0),
     ] {
-        for (operation, degrees) in [("join", 360.0 - both), ("cut", 90.0 - both), ("intersect", 180.0 + both)] {
-            let case = format!("{turns:?} {quarters:?} {operation}");
-            let want = degrees * 0.8 * std::f64::consts::PI;
-            let mut s = crate::session();
-            let mut run = |command: &str, params: Value| {
-                s.execute(command, &params).unwrap_or_else(|e| panic!("{case} {command}: {e}"));
-            };
-            for name in ["A", "B"] {
-                run("solid.sphere", json!({"center": center, "radius": 6, "operation": "new", "body_name": name}));
-            }
-            for (axis, angle) in [[0, 0, 1], [0, 1, 0], [0, 0, 1]].into_iter().zip(turns) {
-                run("solid.move", json!({"bodies": ["A"], "axis": axis, "origin": center, "angle": format!("{angle} deg")}));
-            }
-            for ((body, tool), angle) in [("A", "QA"), ("B", "QB")].into_iter().zip(quarters) {
-                let corner = [center[0], center[1], center[2] - 21.0];
-                run("solid.box", json!({"corner": corner, "length": 42, "width": 42, "height": 42, "operation": "new", "body_name": tool}));
-                run("solid.move", json!({"bodies": [tool], "axis": [0, 0, 1], "origin": center, "angle": format!("{angle} deg")}));
-                run("solid.combine", json!({"target": body, "tools": [tool], "operation": "cut"}));
-            }
-            run("solid.combine", json!({"target": "A", "tools": ["B"], "operation": operation}));
-            let state = s.model.state();
-            if operation == "join" {
-                assert_eq!(state.bodies.len(), 1, "{case}");
-            }
-            let mut got = 0.0;
-            for b in &state.bodies {
-                assert!(b.body.validity().is_empty(), "{case}: {:?}", b.body.validity());
-                got += solidcraft_kernel::measure(&b.body).unwrap().volume;
-            }
-            assert!((got - want).abs() < 1e-6 * want, "{case}: {got} expected {want}");
+        turned_balls_combine(turns, quarters, center, both);
+    }
+}
+
+/// #37410: the first script again with the seam of A's ball elsewhere. A's pole stays at longitude
+/// 90 on the equator, in the middle of A's quarter; its first turn moves only the seam, which runs
+/// from there over the longitudes 0 or 180. At 195 it passes 15 degrees from the upper corner of
+/// the pieces, and at 315 it is the mirror image of the first script's in the plane z = 0. A turn
+/// about its own axis leaves a ball as it is, so the volumes are the first row's above.
+#[test]
+fn turned_balls_join_wherever_the_seam_runs_from_the_pole() {
+    for turn in [195, 315] {
+        turned_balls_combine([turn, 90, 90], [45, 195], [0.0; 3], 0.0);
+    }
+}
+
+/// Joins, cuts, and intersects the two balls of one row of
+/// [`turned_balls_join_where_a_pole_stands_in_the_cut`], and checks each result's volume and
+/// validity.
+#[track_caller]
+fn turned_balls_combine(turns: [i32; 3], quarters: [i32; 2], center: [f64; 3], both: f64) {
+    for (operation, degrees) in [("join", 360.0 - both), ("cut", 90.0 - both), ("intersect", 180.0 + both)] {
+        let case = format!("{turns:?} {quarters:?} {operation}");
+        let want = degrees * 0.8 * std::f64::consts::PI;
+        let mut s = crate::session();
+        let mut run = |command: &str, params: Value| {
+            s.execute(command, &params).unwrap_or_else(|e| panic!("{case} {command}: {e}"));
+        };
+        for name in ["A", "B"] {
+            run("solid.sphere", json!({"center": center, "radius": 6, "operation": "new", "body_name": name}));
         }
+        for (axis, angle) in [[0, 0, 1], [0, 1, 0], [0, 0, 1]].into_iter().zip(turns) {
+            run("solid.move", json!({"bodies": ["A"], "axis": axis, "origin": center, "angle": format!("{angle} deg")}));
+        }
+        for ((body, tool), angle) in [("A", "QA"), ("B", "QB")].into_iter().zip(quarters) {
+            let corner = [center[0], center[1], center[2] - 21.0];
+            run("solid.box", json!({"corner": corner, "length": 42, "width": 42, "height": 42, "operation": "new", "body_name": tool}));
+            run("solid.move", json!({"bodies": [tool], "axis": [0, 0, 1], "origin": center, "angle": format!("{angle} deg")}));
+            run("solid.combine", json!({"target": body, "tools": [tool], "operation": "cut"}));
+        }
+        run("solid.combine", json!({"target": "A", "tools": ["B"], "operation": operation}));
+        let state = s.model.state();
+        if operation == "join" {
+            assert_eq!(state.bodies.len(), 1, "{case}");
+        }
+        let mut got = 0.0;
+        for b in &state.bodies {
+            assert!(b.body.validity().is_empty(), "{case}: {:?}", b.body.validity());
+            got += solidcraft_kernel::measure(&b.body).unwrap().volume;
+        }
+        assert!((got - want).abs() < 1e-6 * want, "{case}: {got} expected {want}");
     }
 }
 
@@ -8096,14 +8116,23 @@ fn one_body_of(case: &str, script: &Value) -> (f64, usize) {
 }
 
 /// #37410: three balls of radius 6 on one centre, one of them turned, each with a wedge cut away
-/// through its poles and no part cut from all three, so the join is the whole ball: 4/3 pi 6^3 =
-/// 904.7787 mm3. It was refused.
+/// through the vertical axis: the longitudes 30..120 from A, 30..90 from B, and 210..330 from C. A
+/// degree of longitude is 0.8 pi, so the pieces are 270, 300, and 240 of them: 678.584, 753.982,
+/// and 603.186 mm3. No longitude is cut from all three, so the join is the whole ball, 4/3 pi 6^3 =
+/// 904.7787 mm3, whichever piece is the target and whichever tool comes first. A lies wholly in B,
+/// so the first join is B again where C comes last, and the whole ball already where it does not.
 #[test]
 fn three_pieces_of_a_ball_join_into_the_whole_ball() {
-    let script: Value = serde_json::from_str(include_str!("../../../../examples/regressions/ball_pieces_join_3.json")).unwrap();
+    let mut script: Value = serde_json::from_str(include_str!("../../../../examples/regressions/ball_pieces_join_3.json")).unwrap();
     let want = 4.0 / 3.0 * std::f64::consts::PI * 216.0;
-    let (got, _) = one_body_of("three pieces", &script);
-    assert!((got - want).abs() < 1e-6 * want, "{got} expected {want}");
+    for [target, first, second] in [["A", "B", "C"], ["A", "C", "B"], ["B", "A", "C"], ["B", "C", "A"], ["C", "A", "B"], ["C", "B", "A"]] {
+        let join = script["commands"].as_array_mut().unwrap().last_mut().unwrap();
+        assert_eq!(join["command"], "solid.combine");
+        join["params"] = json!({"target": target, "tools": [first, second], "operation": "join"});
+        let case = format!("{target} with {first} and {second}");
+        let (got, _) = one_body_of(&case, &script);
+        assert!((got - want).abs() < 1e-6 * want, "{case}: {got} expected {want}");
+    }
 }
 
 /// Two joins that need no pole placed (#37410) and build without: placing them first refused both.
