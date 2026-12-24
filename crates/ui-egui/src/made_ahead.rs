@@ -207,11 +207,14 @@ fn free(app: &SolveApp) -> bool {
 /// Whether all is made for the model shown.
 fn finished(app: &SolveApp) -> bool {
     let ahead = &app.made_ahead;
-    ahead.drawn && matches!(ahead.lookups, Lookups::Done) && !asked(app) && shown(app).is_some_and(|world| std::ptr::eq(ahead.model.as_ptr(), Arc::as_ptr(&world)))
+    ahead.drawn
+        && matches!(ahead.lookups, Lookups::Done)
+        && !asked(app)
+        && shown(app).is_some_and(|world| std::ptr::eq(ahead.model.as_ptr(), Arc::as_ptr(&world)))
 }
 
 /// Whether a gesture went without a lookup: of a body or a cloud shown since the model's were made,
-/// of a copy the first section made where it stands, or because it came first.
+/// or because it came first.
 fn asked(app: &SolveApp) -> bool {
     app.viewport.pick_index.unfinished()
         || app.viewport.cloud_pick_index.unfinished()
@@ -264,8 +267,8 @@ fn next_lookup(app: &mut SolveApp) -> bool {
             }
             // Sections of a model that is gone: only a section drawn lets go of them otherwise.
             if let Ok(mut kept) = app.viewport.section_index.lock() {
-                let shown: std::collections::HashSet<usize> =
-                    world.bodies.iter().filter_map(ModelBody::cached_mesh).map(|mesh| Arc::as_ptr(&mesh) as usize).collect();
+                let there = world.bodies.iter().filter(|body| body.mesh_in_place_made());
+                let shown: std::collections::HashSet<usize> = there.map(|body| Arc::as_ptr(&body.mesh_in_place().0) as usize).collect();
                 kept.retain(|mesh, _| shown.contains(mesh));
             }
             drop_unused_edge_normals();
@@ -321,10 +324,9 @@ fn next_lookup(app: &mut SolveApp) -> bool {
 }
 
 /// One slice of `body`'s section index: false when it has one, or gets none. It is of the mesh the
-/// section cuts, the body's own where it stands: a placed copy has none until its first section,
-/// and it isn't made for this.
+/// section cuts, which every placed copy of a part shares.
 fn cut(app: &mut SolveApp, body: &ModelBody) -> bool {
-    let Some(mesh) = body.cached_mesh().filter(|_| app.body_drawn(&body.name)) else { return false };
+    let Some((mesh, _)) = meshed(app, body) else { return false };
     let key = Arc::as_ptr(&mesh) as usize;
     let Ok(mut kept) = app.viewport.section_index.lock() else { return false };
     if kept.contains_key(&key) {
@@ -409,5 +411,35 @@ mod tests {
         let kept = app.viewport.section_index.lock().unwrap();
         assert!(changed.iter().all(|mesh| kept.contains_key(&(Arc::as_ptr(mesh) as usize))));
         assert_eq!(kept.len(), changed.len(), "the old design's are let go");
+    }
+
+    /// A part placed many times has one lookup of each kind, of its own mesh, and no copy of the
+    /// mesh is moved to where a placement stands.
+    #[test]
+    fn copies_of_a_part_share_its_lookups() {
+        let mut s = solidcraft_engine_app::session();
+        let part = s.execute("component.create", &json!({"name": "Part", "grounded": false})).unwrap()["component"].clone();
+        s.execute("solid.cylinder", &json!({"base": [0, 0, 0], "radius": 5, "height": 20})).unwrap();
+        s.execute("component.activate", &json!({"component": 0})).unwrap();
+        for k in 1..=3 {
+            s.execute("occurrence.copy", &json!({"component": part, "translate": [0, 40 * k, 0]})).unwrap();
+        }
+        let mut app = SolveApp::new(s, crate::Services::default());
+        app.home.open = false;
+        let world = shown(&app).unwrap();
+        assert_eq!(world.bodies.len(), 4);
+        let copies: Vec<_> = world.bodies.iter().filter(|body| body.placed_definition().is_some()).collect();
+        assert_eq!(copies.len(), 3);
+        let (mesh, _) = copies[0].mesh_in_place();
+        follow_model(&mut app);
+        let mut slices = 0;
+        while next_lookup(&mut app) {
+            slices += 1;
+            assert!(slices < 10_000, "it comes to an end");
+        }
+        let kept = app.viewport.section_index.lock().unwrap();
+        assert_eq!(kept.keys().copied().collect::<Vec<_>>(), [Arc::as_ptr(&mesh) as usize], "one for all of them");
+        assert_eq!(app.viewport.pick_index.len(), 1);
+        assert!(copies.iter().all(|body| body.cached_mesh().is_none()), "no moved copy is made");
     }
 }

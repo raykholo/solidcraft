@@ -4266,6 +4266,13 @@ fn build_scene_published(app: &SolveApp) -> (GpuScene, PublishedBlocks) {
     (sc, PublishedBlocks { blocks: draws, block_of })
 }
 
+/// The mesh a section cuts `b` on, and where it is placed. SolidCat's web version cuts a placed
+/// copy on its definition's mesh, which every copy shares: the first section of an assembly made a
+/// moved copy of every part's in one frame.
+fn section_mesh(b: &solidcraft_engine::doc::ModelBody) -> (std::sync::Arc<solidcraft_engine::geom::Mesh>, solidcraft_engine::doc::Mat) {
+    if cfg!(all(target_arch = "wasm32", feature = "solidcat")) { b.mesh_in_place() } else { (b.mesh(), solidcraft_engine::doc::IDENTITY) }
+}
+
 /// Section: the outline of each body where each plane cuts what the section keeps, and where two
 /// planes' cuts meet, in the view's text colour (#4146), and the cut solid bodies' hatches by
 /// part on their palette entries.
@@ -4278,16 +4285,17 @@ fn section_outlines(sc: &mut GpuScene, app: &SolveApp, st: &solidcraft_engine::d
     let active_bodies = active_body_names(app);
     let col = sc.color(c4(Tokens::view().text.gamma_multiply(0.9)));
     let mut kept = app.viewport.section_index.lock().map(|mut k| std::mem::take(&mut *k)).unwrap_or_default();
-    let mut made = std::collections::HashMap::with_capacity(kept.len());
+    let mut made: std::collections::HashMap<usize, _> = std::collections::HashMap::with_capacity(kept.len());
     // The closed solid bodies the section cuts and where it cuts them: their hatches by part.
     let by_part = app.preferences.section_hatch == crate::prefs::SectionHatch::ByPart;
     let mut cuts: Vec<(&str, Vec<(Vec3, Vec3)>)> = Vec::new();
     for b in st.bodies.iter().filter(|b| app.body_drawn(&b.name)) {
         let display = app.display_opacity(&b.name);
         let col = if display < 1.0 { sc.color(at_display(c4(Tokens::view().text.gamma_multiply(0.9)), display)) } else { col };
-        let mesh = b.mesh();
+        let (mesh, placement) = section_mesh(b);
         let key = std::sync::Arc::as_ptr(&mesh) as usize;
-        let index = match kept.remove(&key).filter(|(m, _)| std::sync::Arc::ptr_eq(m, &mesh)) {
+        // Another placement of the same mesh may have taken it already.
+        let index = match kept.remove(&key).or_else(|| made.get(&key).cloned()).filter(|(m, _)| std::sync::Arc::ptr_eq(m, &mesh)) {
             Some((_, index)) => Some(index),
             // SolidCat's web version makes it while the view is still (`made_ahead`): until then
             // every triangle is looked at once, which finds the same cut and takes less than the
@@ -4303,13 +4311,8 @@ fn section_outlines(sc: &mut GpuScene, app: &SolveApp, st: &solidcraft_engine::d
         let nudge = index.as_ref().map_or_else(|| solidcraft_engine::view::section_nudge(&mesh), |index| index.nudge());
         let mut segments = Vec::new();
         for (i, cut) in planes.iter().enumerate() {
-            let own = match &index {
-                Some(index) => index.segments(&mesh, cut.origin, cut.normal),
-                None if cut.origin.is_finite() && cut.normal.is_finite() => {
-                    solidcraft_engine::view::section_segments(&mesh, cut.origin, cut.normal)
-                }
-                None => Vec::new(),
-            };
+            let own = solidcraft_engine::view::placed_section_segments(&mesh, index.as_deref(), &placement, cut.origin, cut.normal)
+                .unwrap_or_else(|| solidcraft_engine::view::section_segments(&b.mesh(), cut.origin, cut.normal));
             let creases = solidcraft_engine::view::section_creases(&own, &planes, i, nudge);
             for (a, c) in own.into_iter().filter_map(|(a, c)| solidcraft_engine::view::outline_part(a, c, &planes, i)).chain(creases) {
                 sc.line(a.to_f32(), c.to_f32(), col, 1.8, false);

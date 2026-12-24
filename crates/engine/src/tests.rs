@@ -5693,6 +5693,41 @@ fn section_index_cuts_like_every_triangle() {
     }
 }
 
+/// A placed copy cut on its definition's mesh has the outline its moved mesh has, with the
+/// definition's index and without: the same segments in the same order, running the same way.
+#[test]
+fn a_placed_section_cuts_like_the_moved_mesh() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 20}));
+    run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 35, "operation": "join"}));
+    let m = s.model.state().bodies.first().unwrap().mesh();
+    let index = view::SectionIndex::new(&m);
+    let axis = Vec3::new(1.0, 2.0, 2.0).normalized().unwrap();
+    let placement = solidcraft_doc::rigid(Vec3::new(120.0, -45.0, 8.0), Vec3::new(3.0, 4.0, 5.0), axis, 0.7);
+    let mut moved = (*m).clone();
+    for p in &mut moved.positions {
+        *p = solidcraft_doc::apply_point(&placement, *p);
+    }
+    // The nudge to the kept side goes by the box, which a turn changes: that much and no more.
+    let near = (view::section_nudge(&m) - view::section_nudge(&moved)).abs() + 1e-6;
+    let o = solidcraft_doc::apply_point(&placement, Vec3::new(11.3, 7.7, 6.1));
+    for n in [Vec3::Z, Vec3::X, Vec3::new(-0.3, 0.1, 0.9).normalized().unwrap()] {
+        let expected = view::section_segments(&moved, o, n);
+        assert!(!expected.is_empty(), "{n:?} cuts it");
+        for index in [None, Some(&index)] {
+            let found = view::placed_section_segments(&m, index, &placement, o, n).unwrap();
+            assert_eq!(found.len(), expected.len(), "{n:?}");
+            for ((a, b), (c, d)) in found.iter().zip(&expected) {
+                assert!(a.dist(*c) < near && b.dist(*d) < near, "{n:?}: {a:?} {b:?}, moved {c:?} {d:?}");
+            }
+        }
+    }
+    let (o, n) = (Vec3::new(0.0, 0.0, 6.1), Vec3::Z);
+    assert_eq!(view::placed_section_segments(&m, None, &solidcraft_doc::IDENTITY, o, n).unwrap(), view::section_segments(&m, o, n));
+    assert!(view::placed_section_segments(&m, None, &[[0.0; 4]; 4], o, n).is_none(), "a placement that can't be undone");
+    assert!(view::placed_section_segments(&m, Some(&index), &placement, o, Vec3::new(f64::NAN, 0.0, 1.0)).unwrap().is_empty());
+}
+
 /// Where two planes' cut faces meet inside the body, the picture draws the line between them,
 /// as wide as the cut outline: along the line the planes cross on, only through the material
 /// and where every other plane keeps it. A third plane shortens it and meets both cuts; planes
