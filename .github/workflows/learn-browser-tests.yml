@@ -1,0 +1,64 @@
+name: Learn browser check
+# The tests that failed in SolidCat's desktop edition, again, and the engine's two on SolidCraft's own code.
+on:
+  push:
+    branches: [lane/cat-learn-ident4-tests]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_BUILD_JOBS: "2"
+jobs:
+  window:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          save-if: false
+      - name: The tests
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          sudo apt-get update -q; sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          cargo test -p solidcraft-ui-egui --features solidcat --lib -- bom_panel::tests::several_rows_and_option_controls_have_no_widget_id_clashes colour_tokens_tests::colours_outside_the_theme_are_only_the_listed_neutral_ones end_plate_canvas::tests::end_plate_side_draws_the_mating_members_outline i18n:: navigation_bar_tests:: policy::tests:: plugin_overlay::tests::the_built_in_cat_draws_each_frame_inside_16_ms render_workspace::inspector::tests:: ui_kit_guard_tests:: viewport::overlays_tests::the_status_toast
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          save-if: false
+      - name: The tests
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          sudo apt-get update -q; sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          cargo test -p solidcraft-engine --lib -- fillet_fit_taper_closes_to_a_point unknown_drawing_view_label
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tangency-labs/solidcraft
+          ref: v0.70.0
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          save-if: false
+      - name: The tests
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          sudo apt-get update -q; sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          cargo test -p solidcraft-engine --lib -- fillet_fit_taper_closes_to_a_point unknown_drawing_view_label
