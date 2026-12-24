@@ -11,7 +11,9 @@
 //! - **Width** ([`hidden_columns`]): the panels docked at the sides take no more than half of the
 //!   window's width. The widest column goes first, the left one among equals; a button in the view
 //!   shows it again. A hidden panel that waits for the person's answer (the Assistant's Allow or
-//!   Deny) shows as its button would show it, and stays shown once answered.
+//!   Deny) shows as its button would show it, and stays shown once answered. SolidCat counts a
+//!   plugin's panel (the lessons) the same way; it stays open while hidden, so a lesson goes on.
+//!   On a phone it shows one of these panels at a time.
 //! - **Feature cards** ([`card_at_bottom`]): a card that would take more than half of the view's
 //!   width goes along the view's bottom instead, at most half of its height, its body scrolling.
 //!   In a window too low for a card to show its fields, it takes [`CARD_ROOM`] ([`raised_top`]).
@@ -25,11 +27,16 @@ use crate::panel_runtime::{SizedPanel, sized_panels};
 use crate::ui_kit::{Container, SHELL_GAP, Surface};
 use egui::{Rect, Sense, Vec2, vec2};
 use solidcraft_theme::Tokens;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 /// The smallest window in which every part of the main window keeps its full form: the window's
 /// minimum size before it could shrink to [`crate::ui_kit::window_chrome::MIN_INNER_SIZE`].
 pub(crate) const FULL_LAYOUT: Vec2 = vec2(960.0, 600.0);
+
+/// Below this width two side panels, each at least 240 points wide, leave the view next to
+/// nothing, so in SolidCat showing one hides the other: a phone, or half of a tablet's screen.
+const ONE_PANEL_WIDTH: f32 = 600.0;
 
 /// Which bands across the window's height keep their room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,7 +177,9 @@ pub(crate) struct Fit {
     /// The panels hidden for the window's size, in the order their buttons show.
     pub hidden: Vec<SizedPanel>,
     /// The hidden panels shown again with their button, until the window no longer hides them.
-    pub revealed: BTreeSet<&'static str>,
+    pub revealed: BTreeSet<Cow<'static, str>>,
+    /// The window has room for one side panel at a time ([`ONE_PANEL_WIDTH`]).
+    pub one_panel: bool,
     /// Where the buttons that show hidden panels again are drawn, while they are.
     pub buttons: Option<Rect>,
 }
@@ -182,10 +191,20 @@ impl Fit {
     }
 
     /// Show a hidden panel again, or hide it again.
-    pub(crate) fn toggle(&mut self, id: &'static str) {
+    pub(crate) fn toggle(&mut self, id: &str) {
         if !self.revealed.remove(id) && self.hidden.iter().any(|panel| panel.id == id) {
-            self.revealed.insert(id);
+            self.reveal(id);
         }
+    }
+
+    /// Show the panel with instance `id` should the window's size hide it. In a window that has
+    /// room for it, the next [`update`] forgets this again. On a phone it takes the place of the
+    /// panel shown before it.
+    pub(crate) fn reveal(&mut self, id: &str) {
+        if self.one_panel {
+            self.revealed.clear();
+        }
+        self.revealed.insert(Cow::Owned(id.to_owned()));
     }
 }
 
@@ -212,22 +231,27 @@ pub(crate) fn update(app: &mut SolveApp, ctx: &egui::Context) {
     let panels = sized_panels(app);
     let share = band_share(&band_heights(Some(crate::panel_runtime::strip_height()), SHELL_GAP));
     let gap = Container::for_layout(app.ui.layout, Surface::Chrome).gap();
-    let history = panels.as_ref().and_then(|panels| panels.history);
-    let bands = bands(window.y, &band_heights(history.map(|(_, height)| height), gap), share);
+    let history = panels.as_ref().and_then(|panels| panels.history.clone());
+    let bands = bands(window.y, &band_heights(history.as_ref().map(|(_, height)| *height), gap), share);
     let mut hidden: Vec<SizedPanel> = Vec::new();
     if let Some(panels) = &panels {
         let widths: Vec<f32> = panels.columns.iter().map(|(_, width)| *width).collect();
         let panel_gap = Container::for_layout(app.ui.layout, Surface::Panel).gap();
         let columns = hidden_columns(window.x, &widths, panel_gap).into_iter().filter_map(|at| panels.columns.get(at));
-        hidden.extend(columns.flat_map(|(column, _)| column.iter().copied()));
+        hidden.extend(columns.flat_map(|(column, _)| column.iter().cloned()));
     }
     if let Some((panel, _)) = history.filter(|_| !bands.history) {
         hidden.push(panel);
     }
     let fit = &mut app.shell.small_window;
     fit.bands = bands;
+    fit.one_panel = crate::edition::SOLIDCAT && window.x < ONE_PANEL_WIDTH;
     fit.revealed.retain(|id| hidden.iter().any(|panel| panel.id == *id));
-    fit.revealed.extend(hidden.iter().filter(|panel| panel.waits).map(|panel| panel.id));
+    fit.revealed.extend(hidden.iter().filter(|panel| panel.waits).map(|panel| panel.id.clone()));
+    if crate::edition::SOLIDCAT && fit.hidden != hidden {
+        // The panels read this at the start of a frame, and no input may bring the next one.
+        ctx.request_repaint();
+    }
     fit.hidden = hidden;
 }
 
@@ -289,9 +313,8 @@ pub(crate) fn show_buttons(app: &mut SolveApp, ctx: &egui::Context) {
             let (column, row) = (index / rows, index % rows);
             let at = Rect::from_min_size(outer.min + vec2(t.space_4 + column as f32 * pitch, t.space_4 + row as f32 * pitch), vec2(target, target));
             let key = format!("small_window:{}", panel.id);
-            let label = solidcraft_ui_text::tr(panel.title_key);
-            let on = app.shell.small_window.revealed.contains(panel.id);
-            let response = crate::ui_kit::icon_toggle_at(ui, at, panel.icon, label, on);
+            let on = app.shell.small_window.revealed.contains(&panel.id);
+            let response = crate::ui_kit::icon_toggle_at(ui, at, panel.icon, &panel.title, on);
             if painted {
                 crate::scenario::publish_target(&key, at);
             }
@@ -301,12 +324,12 @@ pub(crate) fn show_buttons(app: &mut SolveApp, ctx: &egui::Context) {
                 response.surrender_focus();
             }
             if response.clicked() {
-                clicked = Some(panel.id);
+                clicked = Some(panel.id.clone());
             }
         }
     });
     if let Some(id) = clicked {
-        app.shell.small_window.toggle(id);
+        app.shell.small_window.toggle(&id);
     }
     app.shell.small_window.buttons = painted.then_some(rect);
     if painted {

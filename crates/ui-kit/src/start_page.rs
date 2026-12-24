@@ -162,7 +162,9 @@ pub fn show<A>(ui: &mut egui::Ui, page: Page<'_, A>) -> Option<A> {
         ui.add_enabled_ui(interactive, |ui| {
             let full = ui.available_rect_before_wrap();
             solidcraft_ui_registry::publish_rect(&format!("{id}:page"), full);
-            let narrow = full.width() < t.file_nav_width + FileView::tile_min_width() + t.file_content_inset_x * 2.0;
+            // The rail stays beside the page while two cards fit next to it; below that it folds.
+            let two_cards = FileView::tile_min_width() * 2.0 + t.file_grid_gap;
+            let narrow = full.width() < t.file_nav_width + two_cards + t.file_content_inset_x * 2.0;
             let navigation_id = format!("{id}_navigation");
             if narrow {
                 FileView::navigation(ui, |ui| {
@@ -603,6 +605,12 @@ mod tests {
         let page = solidcraft_ui_registry::rect_of("start:page").unwrap();
         assert!(page.contains_rect(solidcraft_ui_registry::rect_of("start:second").unwrap()));
         assert!(solidcraft_ui_registry::handle_at("start:back").is_none(), "the rail folds into the page's menu");
+        // A tablet held upright folds it too, and shows the two cards side by side.
+        assert_eq!(click(egui::vec2(820.0, 1100.0), "start:first", 0), [Picked::Tile("start:first")]);
+        let first = solidcraft_ui_registry::rect_of("start:first").unwrap();
+        let second = solidcraft_ui_registry::rect_of("start:second").unwrap();
+        assert!(first.top() == second.top() && first.right() < second.left(), "{first:?} beside {second:?}");
+        assert!(solidcraft_ui_registry::handle_at("start:back").is_none(), "the rail folds on an upright tablet");
     }
 
     #[test]

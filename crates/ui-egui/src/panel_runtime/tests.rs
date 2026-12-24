@@ -15074,6 +15074,32 @@ fn plugin_panels_declared_hidden_stay_out_of_the_dock_until_the_plugin_shows_the
     assert!(h.app.panel_runtime().unwrap().layout().layout().instance(&instance).unwrap().requested_open, "show-panel(true) docks it");
 }
 
+/// On a phone the lessons' side panel folds behind a button, stays open, and comes back with it.
+#[cfg(feature = "solidcat")]
+#[test]
+fn plugin_panels_fold_behind_a_button_on_a_phone() {
+    let mut h = plugin_panel_harness();
+    let mut panel = plugin_table_snapshot();
+    panel.panel.zones = vec![solidcraft_engine::plugin::ui::DockZone::Right];
+    let instance = InstanceId(super::plugin::registration(&panel).unwrap().kind.0);
+    h.call("ui.resize", serde_json::json!({"width":390,"height":800}));
+    install_plugin_panel(&mut h.app, panel);
+    h.frames(4);
+    let open = |h: &crate::scenario::Harness| h.app.panel_runtime().unwrap().layout().layout().instance(&instance).unwrap().requested_open;
+    let shown = |h: &crate::scenario::Harness| {
+        let frame = h.app.panel_runtime.as_ref().unwrap().host().unwrap().frame().unwrap();
+        frame.layout.sections.iter().any(|card| card.instance == instance)
+    };
+    assert!(open(&h) && !shown(&h), "hidden for the window's size, and still open");
+    let button = format!("small_window:{}", instance.0);
+    h.step(&serde_json::json!({"click":{"handle":button}})).unwrap();
+    h.frames(3);
+    assert!(open(&h) && shown(&h), "its button shows it");
+    h.call("ui.resize", serde_json::json!({"width":1600,"height":1000}));
+    h.frames(3);
+    assert!(shown(&h), "a window with room for it shows it anyway");
+}
+
 /// The body height the host gives `instance`'s section this frame, and whether it is collapsed.
 fn plugin_panel_body(h: &crate::scenario::Harness, instance: &InstanceId) -> (f32, bool) {
     let frame = h.app.panel_runtime.as_ref().unwrap().host().unwrap().frame().unwrap();
