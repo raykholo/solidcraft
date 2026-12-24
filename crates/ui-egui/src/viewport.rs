@@ -4299,9 +4299,7 @@ fn section_outlines(sc: &mut GpuScene, app: &SolveApp, st: &solidcraft_engine::d
         for (i, cut) in planes.iter().enumerate() {
             let own = match &index {
                 Some(index) => index.segments(&mesh, cut.origin, cut.normal),
-                None if cut.origin.is_finite() && cut.normal.is_finite() => {
-                    solidcraft_engine::view::section_segments(&mesh, cut.origin, cut.normal)
-                }
+                None if cut.origin.is_finite() && cut.normal.is_finite() => solidcraft_engine::view::section_segments(&mesh, cut.origin, cut.normal),
                 None => Vec::new(),
             };
             let creases = solidcraft_engine::view::section_creases(&own, &planes, i, nudge);

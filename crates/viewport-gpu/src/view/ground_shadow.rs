@@ -173,37 +173,38 @@ impl Kit {
             bind_group_layouts: &[Some(image_layout), Some(&uniform_layout)],
             immediate_size: 0,
         });
-        let pipe = |layout: &wgpu::PipelineLayout, shader: &wgpu::ShaderModule, vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
-            make.later(&wgpu::RenderPipelineDescriptor {
-                label: Some(PIPELINES),
-                layout: Some(layout),
-                vertex: wgpu::VertexState { module: shader, entry_point: Some(vertex), buffers, compilation_options: Default::default() },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: shader,
-                    entry_point: Some(fragment),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        blend: if fragment == "fs_mask" {
-                            let component = wgpu::BlendComponent {
-                                src_factor: wgpu::BlendFactor::One,
-                                dst_factor: wgpu::BlendFactor::One,
-                                operation: wgpu::BlendOperation::Max,
-                            };
-                            Some(wgpu::BlendState { color: component, alpha: component })
-                        } else {
-                            None
-                        },
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let pipe =
+            |layout: &wgpu::PipelineLayout, shader: &wgpu::ShaderModule, vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
+                make.later(&wgpu::RenderPipelineDescriptor {
+                    label: Some(PIPELINES),
+                    layout: Some(layout),
+                    vertex: wgpu::VertexState { module: shader, entry_point: Some(vertex), buffers, compilation_options: Default::default() },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: shader,
+                        entry_point: Some(fragment),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            blend: if fragment == "fs_mask" {
+                                let component = wgpu::BlendComponent {
+                                    src_factor: wgpu::BlendFactor::One,
+                                    dst_factor: wgpu::BlendFactor::One,
+                                    operation: wgpu::BlendOperation::Max,
+                                };
+                                Some(wgpu::BlendState { color: component, alpha: component })
+                            } else {
+                                None
+                            },
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
         Some(Self {
             mask_pipeline: pipe(&mask_layout, &mask_shader, "vs_mask", "fs_mask", &[Some(tri_layout())]),
             planned_pipeline: pipe(&mask_layout, &mask_shader, "vs_mask", "fs_mask", &[Some(planned_layout()), Some(color_layout())]),

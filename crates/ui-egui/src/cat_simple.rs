@@ -600,12 +600,7 @@ pub(crate) fn show(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rect
     if let Some((texture, cell, body)) = shown {
         let uv = if face < 0.0 { [1.0, 0.0] } else { [0.0, 1.0] };
         let uv = egui::Rect::from_min_max(egui::pos2(uv[0], 0.0), egui::pos2(uv[1], 1.0));
-        painter.with_clip_rect(rect).image(
-            texture,
-            cell.translate(rect.min.to_vec2()),
-            uv,
-            solidcraft_theme::Tokens::get().texture_tint,
-        );
+        painter.with_clip_rect(rect).image(texture, cell.translate(rect.min.to_vec2()), uv, solidcraft_theme::Tokens::get().texture_tint);
         // The first is where the cat is, for what is shown beside it. Only the cat itself takes a click,
         // not the empty part of its picture, and only one the app has no use for (`overlay_click`).
         let sprite = |r: egui::Rect, clicks| Sprite { rect: [r.left(), r.top(), r.width(), r.height()], show: true, clicks };
