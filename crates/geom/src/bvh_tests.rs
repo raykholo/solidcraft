@@ -421,6 +421,35 @@ fn an_index_built_in_steps_answers_as_the_one_built_at_once() {
             assert_eq!(near(&stepped), near(&whole));
         }
     }
+    // A cloud, with a point left out: the same points near a ray.
+    let mut points: Vec<f32> = (0..STEP_ITEMS * 9).map(|_| rng.range(-20.0, 20.0) as f32).collect();
+    points[7] = f32::NAN;
+    let whole = PointCloudIndex::new(&points);
+    let mut steps = PointCloudSteps::default();
+    let mut count = 1;
+    while steps.step(&points) {
+        count += 1;
+    }
+    assert!(count > 4, "in steps");
+    let stepped = steps.finish();
+    assert_eq!(stepped.point_count(), whole.point_count());
+    for _ in 0..50 {
+        let o = rng.vec(30.0);
+        let Some(d) = (rng.vec(10.0) - o).normalized() else { continue };
+        let near = |index: &PointCloudIndex| {
+            let mut found = Vec::new();
+            index.visit_near_ray(o, d, 0.5, 0.0, &mut { f64::INFINITY }, |i, _| {
+                let at = |k: usize| f64::from(points[i as usize * 3 + k]);
+                let (dist, t) = ray_point(o, d, Vec3::new(at(0), at(1), at(2)));
+                if t > 0.0 && dist < 0.5 {
+                    found.push(i);
+                }
+            });
+            found.sort_unstable();
+            found
+        };
+        assert_eq!(near(&stepped), near(&whole));
+    }
     let empty = Mesh::default();
     let mut steps = MeshIndexSteps::new(true, true);
     while steps.step(&empty) {}

@@ -76,6 +76,7 @@ pub use bvh::MeshIndexSteps;
 pub use bvh::MeshIndexWire;
 pub use bvh::NearestBoxes;
 pub use bvh::PointCloudIndex;
+pub use bvh::PointCloudSteps;
 pub use mesh::Aabb3;
 pub use mesh::BoxedTriangle;
 pub use mesh::InsideIndex;

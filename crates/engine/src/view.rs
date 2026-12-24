@@ -1986,15 +1986,15 @@ impl SectionIndexSteps {
     /// to do.
     pub fn step(&mut self, m: &solidcraft_geom::Mesh, most: usize) -> bool {
         let most = most.max(1);
-        let triangles = m.triangles.len();
+        let triangles = &m.triangles;
         // The next triangle to take, or the stage after this one.
         let after = |from: usize, this: fn(usize) -> SectionStage| {
             let next = from.saturating_add(most);
-            (next < triangles).then(|| this(next))
+            (next < triangles.len()).then(|| this(next))
         };
         self.stage = match self.stage {
             SectionStage::Measure(from) => {
-                for (i, t) in m.triangles.iter().enumerate().skip(from).take(most) {
+                for (i, t) in triangles.iter().enumerate().skip(from).take(most) {
                     match finite_triangle(m, t) {
                         Some([a, b, c]) => {
                             let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
@@ -2008,12 +2008,12 @@ impl SectionIndexSteps {
                 }
                 after(from, SectionStage::Measure).unwrap_or_else(|| {
                     self.lay_grid();
-                    self.of.reserve_exact(triangles);
+                    self.of.reserve_exact(triangles.len());
                     SectionStage::Sort(0)
                 })
             }
             SectionStage::Sort(from) => {
-                for t in m.triangles.iter().skip(from).take(most) {
+                for t in triangles.iter().skip(from).take(most) {
                     let cell = self.cell_of(m, t);
                     // Counted per cell first.
                     if let Some(s) = cell.and_then(|c| self.starts.get_mut(c)) {
@@ -2055,7 +2055,7 @@ impl SectionIndexSteps {
                     if e > a {
                         let mut b = Aabb3::EMPTY;
                         for i in self.tris.get(a as usize..e as usize).unwrap_or(&[]) {
-                            for p in m.triangles.get(*i as usize).and_then(|t| m.tri(t)).into_iter().flatten() {
+                            for p in triangles.get(*i as usize).and_then(|t| m.tri(t)).into_iter().flatten() {
                                 b.add(p);
                             }
                         }

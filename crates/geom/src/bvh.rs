@@ -684,7 +684,7 @@ fn triangle_box(mesh: &Mesh, t: &[u32; 3]) -> Aabb3 {
 fn segment_boxes(e: &[Vec3]) -> impl Iterator<Item = (usize, Aabb3)> + '_ {
     // A one-point edge still has its vertex: it stands as a segment from it to itself.
     let n = if e.len() == 1 { 1 } else { e.len().saturating_sub(1) };
-    (0..n).filter_map(|si| {
+    (0..n).filter_map(move |si| {
         let (a, b) = (e.get(si)?, e.get(si + 1).or(e.get(si))?);
         let mut bx = Aabb3::EMPTY;
         bx.add(*a);
@@ -744,17 +744,17 @@ impl MeshIndexSteps {
         self.stage = match std::mem::replace(&mut self.stage, Stage::Done) {
             Stage::TriangleBoxes(from) => {
                 if from == 0 {
-                    self.boxes.reserve_exact(mesh.triangles.len());
-                    self.order.reserve_exact(mesh.triangles.len());
+                    self.boxes.reserve_exact(mesh.triangle_count());
+                    self.order.reserve_exact(mesh.triangle_count());
                 }
-                for t in mesh.triangles.iter().skip(from).take(STEP_ITEMS) {
+                for t in mesh.triangle_indices().iter().skip(from).take(STEP_ITEMS) {
                     self.add(triangle_box(mesh, t));
                 }
                 let next = from.saturating_add(STEP_ITEMS);
-                if next < mesh.triangles.len() {
+                if next < mesh.triangle_count() {
                     Stage::TriangleBoxes(next)
                 } else {
-                    self.index.triangle_count = mesh.triangles.len();
+                    self.index.triangle_count = mesh.triangle_count();
                     self.index.position_count = mesh.positions.len();
                     Stage::TriangleTree(self.tree())
                 }
@@ -1049,62 +1049,133 @@ pub struct PointCloudIndex {
     point_count: usize,
 }
 
-impl PointCloudIndex {
-    /// Build a hierarchy over `values` (`x, y, z` triples). Non-finite points are left out.
-    pub fn new(values: &[f32]) -> PointCloudIndex {
-        let point_count = (values.len() / 3).min(u32::MAX as usize);
-        let pt = |i: u32| -> Option<[f32; 3]> {
-            let base = (i as usize).checked_mul(3)?;
-            let s = values.get(base..base.checked_add(3)?)?;
-            let p = [*s.first()?, *s.get(1)?, *s.get(2)?];
-            p.iter().all(|v| v.is_finite()).then_some(p)
-        };
-        let mut order: Vec<u32> = (0..point_count as u32).filter(|&i| pt(i).is_some()).collect();
-        if order.is_empty() {
-            return PointCloudIndex { nodes: Vec::new(), order, point_count };
+/// Point `i` of `values` (`x, y, z` triples), when it is there and finite.
+fn cloud_point(values: &[f32], i: u32) -> Option<[f32; 3]> {
+    let base = (i as usize).checked_mul(3)?;
+    let s = values.get(base..base.checked_add(3)?)?;
+    let p = [*s.first()?, *s.get(1)?, *s.get(2)?];
+    p.iter().all(|v| v.is_finite()).then_some(p)
+}
+
+/// A [`PointCloudIndex`] built a little at a time, as [`MeshIndexSteps`] builds a mesh's: its
+/// picks are those of the index built at once.
+#[derive(Clone, Debug, Default)]
+pub struct PointCloudSteps {
+    nodes: Vec<PointNode>,
+    order: Vec<u32>,
+    point_count: usize,
+    /// How many points were looked at for `order`.
+    listed: usize,
+    /// (node, start, end) in `order` still to be filled in; the first is there once every point
+    /// is listed.
+    todo: Vec<(usize, usize, usize)>,
+    /// Nodes halved without a look at their points, whose boxes come last, from their children's.
+    halved: Vec<usize>,
+}
+
+impl PointCloudSteps {
+    /// Go on for a few thousand points of `values`, the same ones each time: true while there is
+    /// more to do.
+    pub fn step(&mut self, values: &[f32]) -> bool {
+        self.go(values, STEP_ITEMS)
+    }
+
+    /// [`PointCloudSteps::step`] for about `most` points, of which one node looks at no more.
+    fn go(&mut self, values: &[f32], most: usize) -> bool {
+        let empty = PointNode { min: [0.0; 3], max: [0.0; 3], first: 0, count: 0 };
+        if self.nodes.is_empty() {
+            self.point_count = (values.len() / 3).min(u32::MAX as usize);
+            let end = self.listed.saturating_add(most).min(self.point_count);
+            self.order.extend((self.listed as u32..end as u32).filter(|&i| cloud_point(values, i).is_some()));
+            self.listed = end;
+            if end < self.point_count {
+                return true;
+            }
+            if self.order.is_empty() {
+                return false;
+            }
+            self.nodes.push(empty);
+            self.todo.push((0, 0, self.order.len()));
+            return true;
         }
-        let mut nodes = vec![PointNode { min: [0.0; 3], max: [0.0; 3], first: 0, count: 0 }];
-        let mut todo = vec![(0usize, 0usize, order.len())];
-        while let Some((n, start, end)) = todo.pop() {
+        let PointCloudSteps { nodes, order, todo, halved, .. } = self;
+        let mut points = 0usize;
+        while points < most
+            && let Some((n, start, end)) = todo.pop()
+        {
             let Some(span) = order.get_mut(start..end) else { continue };
             let mut min = [f32::INFINITY; 3];
             let mut max = [f32::NEG_INFINITY; 3];
-            for &i in span.iter() {
-                if let Some(p) = pt(i) {
-                    for k in 0..3 {
-                        min[k] = min[k].min(p[k]);
-                        max[k] = max[k].max(p[k]);
+            let mid = span.len() / 2;
+            if span.len() > most.max(POINT_LEAF) {
+                halved.push(n);
+                points = points.saturating_add(16);
+            } else {
+                points = points.saturating_add(span.len());
+                for &i in span.iter() {
+                    if let Some(p) = cloud_point(values, i) {
+                        for k in 0..3 {
+                            min[k] = min[k].min(p[k]);
+                            max[k] = max[k].max(p[k]);
+                        }
                     }
                 }
-            }
-            let size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
-            let axis = if size[0] >= size[1] && size[0] >= size[2] {
-                0
-            } else if size[1] >= size[2] {
-                1
-            } else {
-                2
-            };
-            let extent = size[axis];
-            if span.len() <= POINT_LEAF || !(extent > 0.0 && extent.is_finite()) {
-                if let Some(node) = nodes.get_mut(n) {
-                    *node = PointNode { min, max, first: start as u32, count: span.len() as u32 };
+                let size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+                let axis = if size[0] >= size[1] && size[0] >= size[2] {
+                    0
+                } else if size[1] >= size[2] {
+                    1
+                } else {
+                    2
+                };
+                let extent = size[axis];
+                if span.len() <= POINT_LEAF || !(extent > 0.0 && extent.is_finite()) {
+                    if let Some(node) = nodes.get_mut(n) {
+                        *node = PointNode { min, max, first: start as u32, count: span.len() as u32 };
+                    }
+                    continue;
                 }
-                continue;
+                let key = |i: &u32| cloud_point(values, *i).map_or(0.0f32, |p| p[axis]);
+                span.select_nth_unstable_by(mid, |a, b| key(a).total_cmp(&key(b)));
             }
-            let key = |i: &u32| pt(*i).map_or(0.0f32, |p| p[axis]);
-            let mid = span.len() / 2;
-            span.select_nth_unstable_by(mid, |a, b| key(a).total_cmp(&key(b)));
             let left = nodes.len();
-            nodes.push(PointNode { min: [0.0; 3], max: [0.0; 3], first: 0, count: 0 });
-            nodes.push(PointNode { min: [0.0; 3], max: [0.0; 3], first: 0, count: 0 });
+            nodes.push(empty);
+            nodes.push(empty);
             if let Some(node) = nodes.get_mut(n) {
                 *node = PointNode { min, max, first: left as u32, count: 0 };
             }
             todo.push((left, start, start + mid));
             todo.push((left + 1, start + mid, end));
         }
+        !self.todo.is_empty()
+    }
+
+    /// The index, once [`PointCloudSteps::step`] says there is nothing more to do.
+    pub fn finish(self) -> PointCloudIndex {
+        let PointCloudSteps { mut nodes, order, point_count, halved, .. } = self;
+        for n in halved.into_iter().rev() {
+            let Some(first) = nodes.get(n).map(|node| node.first as usize) else { continue };
+            let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+            for child in nodes.iter().skip(first).take(2) {
+                for k in 0..3 {
+                    min[k] = min[k].min(child.min[k]);
+                    max[k] = max[k].max(child.max[k]);
+                }
+            }
+            if let Some(node) = nodes.get_mut(n) {
+                (node.min, node.max) = (min, max);
+            }
+        }
         PointCloudIndex { nodes, order, point_count }
+    }
+}
+
+impl PointCloudIndex {
+    /// Build a hierarchy over `values` (`x, y, z` triples). Non-finite points are left out.
+    pub fn new(values: &[f32]) -> PointCloudIndex {
+        let mut steps = PointCloudSteps::default();
+        while steps.go(values, usize::MAX) {}
+        steps.finish()
     }
 
     /// Number of points this index was built for.

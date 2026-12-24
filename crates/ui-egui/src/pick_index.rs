@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use cad_values::Vec3;
 use egui::{Pos2, vec2};
-use solidcraft_engine::geom::{Mesh, MeshIndex, MeshIndexSteps, PointCloudIndex};
+use solidcraft_engine::geom::{Mesh, MeshIndex, MeshIndexSteps, PointCloudIndex, PointCloudSteps};
 
 use crate::viewport::Proj;
 
@@ -43,9 +43,12 @@ impl Making {
         if self.chosen {
             return true;
         }
-        cfg!(all(target_arch = "wasm32", feature = "solidcat"))
+        IN_STEPS
     }
 }
+
+/// SolidCat's web version makes its large indexes in steps: it has no worker for them.
+const IN_STEPS: bool = cfg!(all(target_arch = "wasm32", feature = "solidcat"));
 
 /// Lets a test hold the worker before it starts making an index, so "still being made" can be
 /// observed without racing the clock. Open unless a test closes it.
@@ -287,16 +290,19 @@ pub(crate) fn raycast(index: Option<&MeshIndex>, mesh: &Mesh, o: Vec3, d: Vec3) 
 }
 
 /// Clouds up to this many points get their [`PointCloudIndex`] immediately; larger ones build on a
-/// worker thread so hovering never blocks the window thread.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+/// worker thread, or in steps ([`CloudPickIndexes::step`]), so hovering never blocks the window
+/// thread.
 pub(crate) const CLOUD_AT_ONCE: usize = 100_000;
 
 type CloudMap = HashMap<usize, (Arc<[f32]>, Option<Arc<PointCloudIndex>>)>;
 
+/// A cloud's index made in steps, by the cloud's address.
+type CloudSteps = (usize, PointCloudSteps);
+
 /// Spatial picking indexes for point clouds, keyed by their shared `Arc<[f32]>` storage pointer so
 /// moving, rotating or filtering a cloud reuses its index without rebuilding (#8933).
 #[derive(Default)]
-pub(crate) struct CloudPickIndexes(Arc<Mutex<CloudMap>>);
+pub(crate) struct CloudPickIndexes(Arc<Mutex<CloudMap>>, Mutex<Option<CloudSteps>>);
 
 impl CloudPickIndexes {
     /// The picking index of `values`, or `None` while a worker is building it.
@@ -305,6 +311,10 @@ impl CloudPickIndexes {
         let Ok(mut map) = self.0.lock() else { return Some(Arc::new(PointCloudIndex::new(values))) };
         if let Some((_, index)) = map.get(&key) {
             return index.clone();
+        }
+        if IN_STEPS && values.len() / 3 > CLOUD_AT_ONCE {
+            map.insert(key, (values.clone(), None));
+            return None;
         }
         #[cfg(not(target_arch = "wasm32"))]
         if values.len() / 3 > CLOUD_AT_ONCE {
@@ -328,10 +338,41 @@ impl CloudPickIndexes {
         Some(index)
     }
 
+    /// Have the index of `values` made in steps, before a pick asks for it.
+    #[cfg(any(test, feature = "solidcat"))]
+    pub(crate) fn ahead(&self, values: &Arc<[f32]>) {
+        if let Ok(mut map) = self.0.lock() {
+            map.entry(Arc::as_ptr(values).cast::<f32>() as usize).or_insert_with(|| (values.clone(), None));
+        }
+    }
+
+    /// Go on with the indexes made in steps, for around a millisecond: false when none is left.
+    /// Only where no worker makes them.
+    #[cfg(any(test, feature = "solidcat"))]
+    pub(crate) fn step(&self) -> bool {
+        let (Ok(mut map), Ok(mut now)) = (self.0.lock(), self.1.lock()) else { return false };
+        // The one begun, unless its cloud is gone; else the next.
+        let begun = now.take().filter(|(key, _)| map.contains_key(key));
+        let next = begun.or_else(|| map.iter().find(|(_, (_, index))| index.is_none()).map(|(key, _)| (*key, PointCloudSteps::default())));
+        let Some((key, mut steps)) = next else { return false };
+        let Some((values, index)) = map.get_mut(&key) else { return false };
+        if steps.step(values) {
+            *now = Some((key, steps));
+        } else {
+            *index = Some(Arc::new(steps.finish()));
+        }
+        true
+    }
+
     /// Drop indexes whose point arrays are no longer in the document.
     pub(crate) fn retain(&self, keep: impl Fn(usize) -> bool) {
         if let Ok(mut map) = self.0.lock() {
             map.retain(|k, _| keep(*k));
+        }
+        if let Ok(mut now) = self.1.lock()
+            && now.as_ref().is_some_and(|(cloud, _)| !keep(*cloud))
+        {
+            *now = None;
         }
     }
 }

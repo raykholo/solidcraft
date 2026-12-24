@@ -235,6 +235,9 @@ fn next_lookup(app: &mut SolveApp) -> bool {
             for mesh in &meshes {
                 app.viewport.pick_index.ahead(mesh);
             }
+            for cloud in solidcraft_engine::view::shown_point_clouds(&app.session) {
+                app.viewport.cloud_pick_index.ahead(cloud.points.values());
+            }
             // Sections of a model that is gone: only a section drawn lets go of them otherwise.
             if let Ok(mut kept) = app.viewport.section_index.lock() {
                 let shown: std::collections::HashSet<usize> = meshes.iter().map(|mesh| Arc::as_ptr(mesh) as usize).collect();
@@ -243,7 +246,7 @@ fn next_lookup(app: &mut SolveApp) -> bool {
             Lookups::Picking
         }
         Lookups::Picking => {
-            if app.viewport.pick_index.step() {
+            if app.viewport.pick_index.step() || app.viewport.cloud_pick_index.step() {
                 Lookups::Picking
             } else {
                 let mut meshes: Vec<Arc<Mesh>> = Vec::new();

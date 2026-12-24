@@ -774,8 +774,8 @@ crates/engine/src/snap.rs:same_circle dot=1
 crates/engine/src/snap.rs:whole_arc dot=1,tangent_chain=1
 crates/engine/src/thumbnail.rs:framed components=5
 crates/engine/src/thumbnail.rs:scene triangles=1
-crates/engine/src/view.rs:SectionIndex::new triangles=3
 crates/engine/src/view.rs:SectionIndex::segments components=3,dot=3,triangles=1
+crates/engine/src/view.rs:SectionIndexSteps::step triangles=1
 crates/engine/src/view.rs:build_scene cross=3,dot=5
 crates/engine/src/view.rs:cut_triangle cross=2,dot=2
 crates/engine/src/view.rs:grid_far_reach dot=2
