@@ -14758,6 +14758,48 @@ fn plugin_panel_button_after_a_long_table_stays_in_the_panel_as_it_resizes() {
 }
 
 #[test]
+fn a_plugin_panel_taller_than_its_room_scrolls_to_its_last_button() {
+    use solidcraft_engine::plugin::ui::*;
+    let mut panel = plugin_table_snapshot();
+    let text = |n: usize| Node { widget: Widget::Text(format!("{n}. Words about this group of buttons, over a few lines. ").repeat(4)) };
+    let apply = Node { widget: Widget::Button(ButtonSpec { label: "Apply".into(), icon: None, entry: "apply".into(), enabled: None }) };
+    let list = Node { widget: Widget::ItemList(ListSpec { bind: "/tools".into(), on_select: None }) };
+    let nodes = vec![Node { widget: Widget::Group(vec![1, 2, 3, 4, 5, 6]) }, text(1), list, text(2), text(3), text(4), apply];
+    panel.panel.layout = Layout { root: 0, nodes };
+    let ctx = crate::fonts::test_context();
+    let mut actions = Vec::new();
+    let mut time = 0.0;
+    for (height, scrolls) in [(700.0, false), (160.0, true), (700.0, false)] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(260.0, height));
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 1.0 / 60.0;
+            crate::scenario::clear_handles();
+            let input = egui::RawInput { screen_rect: Some(screen), events, time: Some(time), ..Default::default() };
+            crate::test_support::frame(&ctx, input, |ui| super::plugin::draw(ui, &panel, 0, &mut actions, "in", 0))
+        };
+        for _ in 0..3 {
+            frame(Vec::new());
+        }
+        let button = || crate::scenario::rect_of("plugin-panel:machining:tools:button:apply");
+        assert_eq!(button().is_some_and(|r| screen.contains_rect(r)), !scrolls, "at {height}, before the wheel: {:?}", button());
+        frame(vec![
+            egui::Event::PointerMoved(screen.center()),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -5_000.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            },
+        ]);
+        for _ in 0..120 {
+            frame(Vec::new());
+        }
+        assert!(button().is_some_and(|r| screen.contains_rect(r)), "at {height}, after the wheel: {:?}", button());
+    }
+}
+
+#[test]
 fn plugin_panel_text_and_buttons_start_where_a_table_card_does() {
     use solidcraft_engine::plugin::ui::*;
     // #29501: only tables were set in from the panel's sides; text and buttons sat on its edge.
