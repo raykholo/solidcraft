@@ -2466,6 +2466,22 @@ mod tests {
         }
     }
 
+    /// A build that leaves these kinds out refuses them by their extension: renamed to a design's,
+    /// one would be reported as a damaged design instead.
+    #[test]
+    fn a_linked_file_of_a_left_out_kind_keeps_its_extension() {
+        for file in ["part.igs", "part.IGES", "part.fcstd", "part.3dm", "part.usdz", "part.prt"] {
+            let (name, extension) = linked_file(&url::Url::parse(&format!("https://x/{file}?raw=1")).unwrap());
+            assert_eq!(name, "part", "{file}");
+            assert_eq!(format!("part.{extension}"), file.to_ascii_lowercase());
+        }
+        if solidcraft_engine::io::SLIM_BROWSER {
+            // A Creo file with its version number.
+            let (name, extension) = linked_file(&url::Url::parse("https://x/part.prt.3").unwrap());
+            assert!(solidcraft_engine::io::left_out_path(&format!("/linked/{name}.{extension}")));
+        }
+    }
+
     #[test]
     fn linked_import_errors_reach_the_status() {
         for path in ["/linked/part.igs", "/linked/part.stl"] {
