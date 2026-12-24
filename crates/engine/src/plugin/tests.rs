@@ -9130,7 +9130,47 @@ fn background(px: ScPixel) -> vec4<f32> { return sc.top; }
         let error = unpack(&package(&pictures)).unwrap_err();
         assert_eq!(error, InstallError::Archive(safe_zip::Error::TooManyEntries(MAX_FILES)));
         assert!(error.to_string().contains(&MAX_FILES.to_string()), "{error}");
+
+        // Check reads the full folder, and a caller held to the plugins folder can remove it. With
+        // one file more, Check names the limit and the removal is refused.
+        let folder = root.join("plugins/gears");
+        let plugins = solidcraft_io::vfs::PathScope::new([root.join("plugins")]);
+        let extra = folder.join("extra.png");
+        std::fs::write(&extra, b"x").unwrap();
+        let crowded = s.execute("plugin.check", &json!({"path": folder})).unwrap();
+        assert_eq!(crowded["ok"], false, "{crowded}");
+        assert_eq!(crowded["problems"][0]["problem"], format!("the package holds more than {MAX_FILES} files and folders"));
+        solidcraft_io::vfs::scoped(Some(plugins.clone()), || {
+            let error = s.execute("plugin.remove", &json!({"id": "gears"})).unwrap_err().to_string();
+            assert!(error.contains("too many entries"), "{error}");
+        });
+        assert!(folder.is_dir(), "a refused removal deletes nothing");
+        std::fs::remove_file(extra).unwrap();
+        let full = s.execute("plugin.check", &json!({"path": folder})).unwrap();
+        assert_eq!(full["id"], "gears", "its files were read: {full}");
+        solidcraft_io::vfs::scoped(Some(plugins), || {
+            assert_eq!(s.execute("plugin.remove", &json!({"id": "gears"})).unwrap()["removed"], true);
+        });
+        assert!(!folder.exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The folders a package's files are in count too, since removal walks them: a `.zip` with half
+    /// as many files as the limit, each in a folder of its own, is full.
+    #[test]
+    fn a_packages_folders_count_toward_its_limit() {
+        let manifest = manifest_bytes("gears", json!(["commands@0.1"]));
+        let own_folders = |count: usize| {
+            let pictures: Vec<String> = (0..count).map(|i| format!("{i}/picture.png")).collect();
+            let mut files: Vec<(&str, &[u8])> = vec![("plugin.json", &manifest[..]), ("plugin.wasm", b"\0asm")];
+            files.extend(pictures.iter().map(|name| (name.as_str(), &b"x"[..])));
+            zip(&files)
+        };
+        let full = (MAX_FILES - 2) / 2;
+        assert_eq!(unpack(&own_folders(full)).unwrap().files.len(), full + 2);
+        let error = unpack(&own_folders(full + 1)).unwrap_err();
+        assert!(matches!(error, InstallError::Manifest(HostError::LimitExceeded { .. })), "{error}");
+        assert!(error.to_string().contains(&format!("at most {MAX_FILES} files and folders")), "{error}");
     }
 
     #[test]
