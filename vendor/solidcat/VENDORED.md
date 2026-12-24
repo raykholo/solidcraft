@@ -15,3 +15,9 @@ Regenerate from an sc-cat checkout at that commit (needs python3, zip, and Image
 That rewrites `dist/pkg/` (the shipped WGSL is the generated atlas layout, `src/cat-space.wgsl`
 and the shader, concatenated) and a throwaway `dist/cat-chases-mouse.zip`, which is not
 committed. Commit the changed `dist/pkg/` files with the source.
+
+Where there are no compute shaders (a browser with WebGL2 alone), SolidCat draws a simpler cat
+itself, from the same two pictures. `crates/ui-egui/src/cat_paint.rs` is `src/coat.wgsl` in Rust, and
+`crates/ui-egui/src/cat_simple.rs` has the cells, the timing, and the floor of `src/pointer-cat.wgsl`,
+`src/cat-idle.wgsl`, and `src/cat-space.wgsl`: a change to one of those, or to `art/atlas-layout.json`,
+belongs there too.

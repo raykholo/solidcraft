@@ -185,6 +185,75 @@ pub(crate) fn decode(bytes: &[u8], side: u32) -> Result<([u32; 2], Vec<u8>), Str
     Ok(([width, height], rgba.into_raw()))
 }
 
+/// The cells of the drawing: 8 in a row, each 255 by 165 pixels, 27 rows (`atlas-layout.json`).
+pub(crate) const COLUMNS: usize = 8;
+pub(crate) const CELL: [usize; 2] = [255, 165];
+const SHEET: [u32; 2] = [2040, 4455];
+/// The rows of cells the simple cat ([`crate::cat_simple`]) and the still pictures read: walk, sit,
+/// loaf, stretch, nap, watch, eat, and at the end the Persian's heads and the mask's tables.
+const KEPT_ROWS: [usize; 13] = [0, 1, 5, 6, 7, 8, 9, 10, 11, 20, 21, 25, 26];
+
+/// The drawing or its mask, unpacked once and kept: only the rows in [`KEPT_ROWS`], which is half of
+/// it. The other cells read as empty.
+pub(crate) struct Sheet {
+    /// Straight RGBA, one entry for each row of cells; empty for a row that isn't kept.
+    rows: Vec<Vec<u8>>,
+}
+
+impl Sheet {
+    fn new(size: [u32; 2], rgba: &[u8]) -> Result<Self, String> {
+        if size != SHEET {
+            return Err(format!("is {} by {} pixels, not {} by {}", size[0], size[1], SHEET[0], SHEET[1]));
+        }
+        let row = rgba.chunks_exact(SHEET[0] as usize * CELL[1] * 4);
+        Ok(Self { rows: row.enumerate().map(|(i, row)| if KEPT_ROWS.contains(&i) { row.to_vec() } else { Vec::new() }).collect() })
+    }
+
+    /// The pixel at `x`, `y` in `cell`; nothing outside it.
+    pub(crate) fn texel(&self, cell: usize, x: usize, y: usize) -> [u8; 4] {
+        if x >= CELL[0] || y >= CELL[1] {
+            return [0; 4];
+        }
+        let at = (y * SHEET[0] as usize + cell % COLUMNS * CELL[0] + x) * 4;
+        self.rows.get(cell / COLUMNS).and_then(|row| row.get(at..at + 4)).and_then(|px| px.try_into().ok()).unwrap_or_default()
+    }
+
+    /// The whole picture again, as it was unpacked, but for the rows that aren't kept.
+    pub(crate) fn whole(&self) -> crate::plugin_shaders::Pixels {
+        let length = SHEET[0] as usize * CELL[1] * 4;
+        let mut rgba = Vec::with_capacity(length * self.rows.len());
+        for (i, row) in self.rows.iter().enumerate() {
+            rgba.extend_from_slice(row);
+            rgba.resize(length * (i + 1), 0);
+        }
+        (SHEET, rgba)
+    }
+}
+
+type Sheets = BTreeMap<&'static str, Option<std::sync::Arc<Sheet>>>;
+
+static SHEETS: std::sync::Mutex<Sheets> = std::sync::Mutex::new(Sheets::new());
+
+/// The picture `name` as a [`Sheet`], unpacked the first time (which takes a while) and never again.
+/// `None` when it isn't here yet or can't be read.
+pub(crate) fn sheet(name: &'static str) -> Option<std::sync::Arc<Sheet>> {
+    // Held while unpacking: who asks meanwhile waits for this one instead of unpacking another.
+    let mut sheets = SHEETS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(known) = sheets.get(name) {
+        return known.clone();
+    }
+    let packed = bytes(name)?;
+    let read = decode(packed, SHEET[1]).and_then(|(size, rgba)| Sheet::new(size, &rgba));
+    let sheet = read.map(std::sync::Arc::new).map_err(|why| log::warn!("cat: {name}: {why}")).ok();
+    sheets.insert(name, sheet.clone());
+    sheet
+}
+
+/// The [`Sheet`] `name` if it has been unpacked (`Some(None)`: it can't be read). Never waits.
+pub(crate) fn sheet_here(name: &str) -> Option<Option<std::sync::Arc<Sheet>>> {
+    SHEETS.try_lock().ok()?.get(name).cloned()
+}
+
 /// Fetches what was asked for, as the page does; gives how many files that was.
 #[cfg(test)]
 pub(crate) fn fetch_for_test() -> usize {
@@ -227,6 +296,24 @@ mod tests {
             assert!(decode(&webp[..webp.len() / 2], 8192).is_err(), "{name}, cut short");
             assert!(solidcraft_engine::plugin::shader::decode_atlas(webp).is_err(), "{name}");
         }
+    }
+
+    /// The kept half of the drawing has the pixels of the drawing, and its other rows are empty.
+    #[test]
+    fn a_kept_sheet_has_the_drawings_own_pixels_and_is_unpacked_once() {
+        let kept = sheet(ATLAS).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&kept, &sheet(ATLAS).unwrap()));
+        let (size, rgba) = decode(bytes(ATLAS).unwrap(), 8192).unwrap();
+        let (whole_size, whole) = kept.whole();
+        assert!(whole_size == size && whole.len() == rgba.len());
+        let row = size[0] as usize * CELL[1] * 4;
+        for (i, (was, now)) in rgba.chunks(row).zip(whole.chunks(row)).enumerate() {
+            assert!(if KEPT_ROWS.contains(&i) { was == now } else { now.iter().all(|b| *b == 0) }, "row {i}");
+        }
+        // The first sitting cell is the fifth of the sixth row.
+        let at = ((5 * 165 + 100) * size[0] as usize + 4 * 255 + 120) * 4;
+        assert_eq!(kept.texel(44, 120, 100), rgba[at..at + 4]);
+        assert_eq!(kept.texel(44, 255, 0), [0; 4]);
     }
 
     #[test]

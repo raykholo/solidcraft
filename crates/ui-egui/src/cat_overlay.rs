@@ -74,6 +74,11 @@ pub struct State {
     /// The "Working…" note ([`crate::cat_working`]).
     #[cfg(feature = "solidcat")]
     pub(crate) working: crate::cat_working::State,
+    /// The cat the app draws itself where there are no compute shaders ([`crate::cat_simple`]).
+    pub(crate) simple: crate::cat_simple::State,
+    /// The tests' window has no graphics device: as if it had one without compute shaders.
+    #[cfg(test)]
+    pub(crate) pretend_simple: bool,
 }
 
 pub(crate) fn ours(key: &str) -> bool {
@@ -124,25 +129,36 @@ fn unsafe_kind(backend: egui_wgpu::wgpu::Backend, device: egui_wgpu::wgpu::Devic
 }
 
 /// Whether the graphics card runs the compute shader an overlay's placement needs: `None` before the
-/// window has a device. The browser's WebGL2 has none, and there the cat stays off, as it does where
-/// its shader is not safe ([`unsafe_on`]).
+/// window has a device. The browser's WebGL2 has none, and there SolidCat draws a simpler cat itself
+/// ([`simple`]). Where the cat's shader is not safe ([`unsafe_on`]) it stays off.
 fn compute(app: &SolveApp) -> Option<bool> {
     app.plugin_shaders
         .render_state()
         .map(|rs| rs.adapter.get_downlevel_capabilities().flags.contains(egui_wgpu::wgpu::DownlevelFlags::COMPUTE_SHADERS) && !unsafe_on(&rs.adapter))
 }
 
-/// Why the cat can't run here, for the places a person looks for it; `None` where it can. A page that
-/// draws with WebGL2 says so, as that can be changed; elsewhere it's the graphics card.
-fn cannot_run(app: &SolveApp) -> Option<&'static str> {
-    (compute(app) == Some(false)).then(|| {
-        let webgl = app.services.browser_graphics.is_some_and(|graphics| graphics.webgl);
-        app.tr_by_id(no_cat_message(webgl))
-    })
+/// Whether the app draws the cat itself ([`crate::cat_simple`]): SolidCat, on a graphics device without
+/// compute shaders.
+pub(crate) fn simple(app: &SolveApp) -> bool {
+    #[cfg(test)]
+    if app.cat_overlay.pretend_simple {
+        return true;
+    }
+    crate::edition::SOLIDCAT
+        && app
+            .plugin_shaders
+            .render_state()
+            .is_some_and(|rs| !rs.adapter.get_downlevel_capabilities().flags.contains(egui_wgpu::wgpu::DownlevelFlags::COMPUTE_SHADERS))
 }
 
-fn no_cat_message(webgl: bool) -> &'static str {
-    if webgl { "cat.overlay.no_webgpu" } else { "cat.overlay.no_compute" }
+/// Whether a cat can be drawn here, with its shader or without: `None` before the window has a device.
+fn runs(app: &SolveApp) -> Option<bool> {
+    if simple(app) { Some(true) } else { compute(app) }
+}
+
+/// Why the cat can't run here, for the places a person looks for it; `None` where it can.
+fn cannot_run(app: &SolveApp) -> Option<&'static str> {
+    (runs(app) == Some(false)).then(|| app.tr_by_id("cat.overlay.no_compute"))
 }
 
 /// Every frame, before the view is drawn: gives a new profile the cat, follows reduced motion, and
@@ -155,18 +171,24 @@ pub(crate) fn sync(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     move_calm_to_playful(app);
-    let (reduced, compute) = (reduced_motion(app, ctx), compute(app));
-    apply(app, reduced, compute);
-    want_pictures(app, compute);
-    log_state(app, compute);
+    let (reduced, runs) = (reduced_motion(app, ctx), runs(app));
+    apply(app, reduced, runs);
+    want_pictures(app, runs);
+    log_state(app, runs);
     tell(app);
 }
 
 /// Asks for the pictures of a cat that is on, where it can run, once a design is on the screen: a
 /// person without the cat doesn't download it, and the start page, which shows none, doesn't wait
-/// for it. What draws the cat elsewhere (its settings) asks for itself.
-fn want_pictures(app: &SolveApp, compute: Option<bool>) {
-    if compute == Some(true) && is_on(app) && crate::toolbar::design_shown(app) {
+/// for it. What draws the cat elsewhere (its settings) asks for itself, and so does the simple cat
+/// for its mask, which the cat as it was drawn doesn't need.
+fn want_pictures(app: &SolveApp, runs: Option<bool>) {
+    if runs != Some(true) || !is_on(app) || !crate::toolbar::design_shown(app) {
+        return;
+    }
+    if simple(app) {
+        crate::cat_pictures::ask(crate::cat_pictures::ATLAS);
+    } else {
         ask_for_pictures();
     }
 }
@@ -191,6 +213,12 @@ fn state(app: &SolveApp, compute: Option<bool>) -> String {
         format!("disabled because its built-in plugin is unreadable: {error}")
     } else if !crate::plugins::enabled(app, ID) {
         "disabled because its plugin is turned off on the Plugins page".to_owned()
+    } else if ours(overlay) && simple(app) {
+        if crate::cat_pictures::bytes(crate::cat_pictures::ATLAS).is_some() {
+            format!("running without compute shaders ({overlay})")
+        } else {
+            format!("chosen ({overlay}), waiting for its pictures")
+        }
     } else if ours(overlay) {
         match compute {
             Some(false) => "disabled because this graphics card cannot run it".to_owned(),

@@ -181,13 +181,32 @@ fn nothing_is_turned_on_before_the_device_is_known_or_where_it_cannot_run() {
     assert_eq!(h.app.preferences.overlay_shader, ANIMATED, "a device that can run it gets it");
 }
 
-/// A page that draws with WebGL2 names WebGPU, not the graphics card, and nothing says so by itself.
+/// Nothing is said about a missing cat before the device is known, nor where the app draws the cat itself.
 #[test]
-fn where_the_cat_cannot_run_its_settings_say_what_it_needs() {
-    let h = harness();
-    assert_eq!(cannot_run(&h.app), None, "before the device is known nothing is said");
-    let (webgl, card) = (h.app.tr_by_id(no_cat_message(true)), h.app.tr_by_id(no_cat_message(false)));
-    assert!(webgl.contains("WebGPU") && !card.contains("WebGPU"));
+fn where_a_cat_can_be_drawn_its_settings_name_nothing_missing() {
+    let mut h = harness();
+    assert_eq!(cannot_run(&h.app), None);
+    h.app.cat_overlay.pretend_simple = true;
+    assert_eq!(cannot_run(&h.app), None);
+}
+
+/// Without compute shaders SolidCat draws the cat itself: a new profile has it, and downloads the
+/// drawing alone, since the cat as it was drawn needs no mask.
+#[test]
+fn a_window_without_compute_shaders_gets_the_simple_cat() {
+    let mut h = harness();
+    assert_eq!(runs(&h.app), None, "no graphics device yet");
+    h.app.cat_overlay.pretend_simple = true;
+    h.app.home.open = false;
+    crate::cat_pictures::beside_the_page();
+    sync(&mut h.app, &h.ctx);
+    assert!(is_on(&h.app) && !chosen(&h.app));
+    assert!(state(&h.app, Some(true)).ends_with("waiting for its pictures"));
+    assert_eq!(crate::cat_pictures::fetch_for_test(), 1);
+    assert!(state(&h.app, Some(true)).starts_with("running without compute shaders"));
+    set_on(&mut h.app, false, false);
+    sync(&mut h.app, &h.ctx);
+    assert!(!is_on(&h.app), "switched off, it stays off");
 }
 
 #[test]

@@ -55,9 +55,13 @@ pub(crate) mod cat_looks;
 #[cfg(feature = "cat")]
 pub mod cat_overlay;
 #[cfg(feature = "cat")]
+mod cat_paint;
+#[cfg(feature = "cat")]
 pub mod cat_pictures;
 #[cfg(feature = "cat")]
 pub mod cat_signals;
+#[cfg(feature = "cat")]
+mod cat_simple;
 #[cfg(feature = "cat")]
 pub mod cat_tree;
 #[cfg(feature = "solidcat")]
