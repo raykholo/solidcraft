@@ -194,6 +194,22 @@ pub fn chat_window(app: &mut SolveApp, ctx: &egui::Context) {
         app.agent_chat.open = false;
     }
 }
+/// The widest the page's parody note gets, with its margin (packaging/sc3000-note.sh).
+const NOTE_WIDTH: f32 = 376.0;
+/// Taller panels at the bottom are side panels, which the note may lie on.
+const BAR_HEIGHT: f32 = 120.0;
+
+/// How far the bars at the view's bottom left reach up (the History bar), so that the page's note
+/// can sit above them.
+pub fn bottom_bar(app: &SolveApp) -> f32 {
+    let Some(layout) = app.viewport.layout.as_ref().filter(|_| !app.home.open) else { return 0.0 };
+    let view = layout.viewport;
+    let bars = layout.panel_obstacles.iter().flatten().map(|panel| crate::panel_runtime::egui_rect(*panel));
+    bars.filter(|bar| bar.left() < view.left() + NOTE_WIDTH && bar.bottom() > view.bottom() - 24.0 && bar.height() < BAR_HEIGHT)
+        .map(|bar| view.bottom() - bar.top())
+        .fold(0.0, f32::max)
+}
+
 pub fn watermark(ui: &egui::Ui, rect: egui::Rect) {
     let painter = ui.painter().with_clip_rect(rect);
     let color = ui.visuals().text_color().gamma_multiply(0.35);

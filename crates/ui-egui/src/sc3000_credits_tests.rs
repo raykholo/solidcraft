@@ -283,10 +283,10 @@ fn account_top_up_accepts_the_web_control_frame_sequence() {
         let at = rect_of("sc3000_credits:account:top_up").unwrap().center();
         let (request, _) = crate::control::ControlRequest::new("ui.click", json!({"x":at.x,"y":at.y}));
         crate::control::handle(&mut h.app, &h.ctx, &request);
-        for _ in 0..4 {
-            h.ctx.input_mut(|i| i.time += 1.0);
-            h.frame();
-        }
+        // One frame a second, like the browser check's fastForward(1000).
+        let usual = std::mem::replace(&mut h.frame_seconds, 1.0);
+        h.frames(4);
+        h.frame_seconds = usual;
         assert!(h.app.synthetic.is_empty());
         assert!(!h.ctx.input(|i| i.pointer.any_down()));
         assert!(h.app.help.sc3000_credits.top_up, "{language}");

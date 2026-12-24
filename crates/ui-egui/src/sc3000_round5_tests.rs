@@ -151,3 +151,22 @@ fn messages_name_this_build() {
     h.frames(3);
     assert!(h.widget("About SolidCraft 3000").is_some(), "the About window's title");
 }
+
+#[test]
+fn the_pages_note_sits_above_the_history_bar() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    for (width, height) in [(1280, 800), (700, 900)] {
+        h.call("ui.resize", json!({"width":width,"height":height}));
+        h.frames(4);
+        let bar = bottom_bar(&h.app);
+        assert!((24.0..140.0).contains(&bar), "{width}: {bar}");
+        let buttons: Vec<_> = ["history:", "timeline"].iter().flat_map(|prefix| crate::scenario::handles(prefix)).collect();
+        assert!(!buttons.is_empty(), "{width}: the History bar has its buttons");
+        for (name, at) in buttons {
+            assert!(at.y > height as f32 - bar, "{width}: {name} at {at:?} is below the note");
+        }
+    }
+    h.app.home.open = true;
+    assert_eq!(bottom_bar(&h.app), 0.0, "the start page has no such bar");
+}

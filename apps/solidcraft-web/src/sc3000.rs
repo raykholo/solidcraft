@@ -316,8 +316,9 @@ impl Cloud {
         }
     }
 
-    /// The bottom strip for notes and the offline banner. Dismissible, never modal.
-    pub(crate) fn strip(&mut self, ui: &mut egui::Ui) {
+    /// The bottom strip for notes and the offline banner. Dismissible, never modal. `bar`: how far
+    /// the app's own bars above it reach up at the left.
+    pub(crate) fn strip(&mut self, ui: &mut egui::Ui, bar: f32) {
         let now = ui.input(|i| i.time);
         let mut height = 0.0;
         if let Some((toast, start)) = self.toast {
@@ -366,8 +367,8 @@ impl Cloud {
             height += shown.response.rect.height();
         }
         // The page's parody note (packaging/sc3000-note.sh) sits in the bottom-left corner: lift it
-        // above the strip so neither covers the other.
-        let lift = (height * ui.ctx().zoom_factor()).round();
+        // above the strip and the History bar, whose first buttons it covered.
+        let lift = ((height + bar) * ui.ctx().zoom_factor()).round();
         if lift != self.note_lift {
             self.note_lift = lift;
             set_note_lift(lift);

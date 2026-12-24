@@ -1722,7 +1722,7 @@ mod web {
                 // Drawn outside the app's own language scope: use the person's language here too.
                 let _language = solidcraft_ui_text::scope(&self.app.preferences.language);
                 self.cloud.banner(ui);
-                self.cloud.strip(ui);
+                self.cloud.strip(ui, solidcraft_ui_egui::sc3000_round5::bottom_bar(&self.app));
                 self.app.sc3000_odd_version = self.cloud.odd_version;
             }
             #[cfg(feature = "sc3000")]

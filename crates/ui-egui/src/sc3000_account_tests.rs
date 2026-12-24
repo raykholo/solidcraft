@@ -650,12 +650,10 @@ fn sc3000_account_clicks_survive_one_second_frames() {
         h.call("ui.move", json!({"x":at.x,"y":at.y}));
         let (request, _) = crate::control::ControlRequest::new("ui.click", json!({"x":at.x,"y":at.y}));
         crate::control::handle(&mut h.app, &h.ctx, &request);
-        for _ in 0..4 {
-            // Like the browser check's fastForward(1000): one rendered frame per second.
-            // Harness follows the context's clock when it builds the next RawInput.
-            h.ctx.input_mut(|i| i.time += 1.0);
-            h.frame();
-        }
+        // One frame a second, like the browser check's fastForward(1000).
+        let usual = std::mem::replace(&mut h.frame_seconds, 1.0);
+        h.frames(4);
+        h.frame_seconds = usual;
         assert!(!h.ctx.input(|i| i.pointer.any_down()));
         assert_eq!(h.app.help.sc3000_account.screen, Some(expected), "{target}");
     }
@@ -678,15 +676,15 @@ fn reset_after_wrong_password_accepts_the_web_control_frame_sequence() {
         assert_eq!(h.app.help.sc3000_account.error, Some("sc3000.account.incorrect"));
 
         // The browser sends ui.click directly at the published target, with no preceding
-        // ui.move. The raw-input hook consumes the move on one frame and the adjacent
-        // press/release together on the next, even when frames are a second apart.
+        // ui.move. The raw-input hook gives the move, the press, and the release a frame each,
+        // even when frames are a second apart.
         let at = rect_of("sc3000_account:reset").unwrap().center();
         let (request, _) = crate::control::ControlRequest::new("ui.click", json!({"x":at.x,"y":at.y}));
         crate::control::handle(&mut h.app, &h.ctx, &request);
-        for _ in 0..4 {
-            h.ctx.input_mut(|i| i.time += 1.0);
-            h.frame();
-        }
+        // One frame a second, like the browser check's fastForward(1000).
+        let usual = std::mem::replace(&mut h.frame_seconds, 1.0);
+        h.frames(4);
+        h.frame_seconds = usual;
         assert!(h.app.synthetic.is_empty());
         assert!(!h.ctx.input(|i| i.pointer.any_down()));
         assert_eq!(h.app.help.sc3000_account.screen, Some(Screen::Reset), "{language}");
