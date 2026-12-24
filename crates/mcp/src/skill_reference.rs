@@ -37,7 +37,7 @@ const SKILLS: &[Skill] = &[
         ],
     },
     Skill {
-        name: "solidcraft-reporting",
+        name: REPORTING,
         files: &[
             ("SKILL.md", include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-reporting/SKILL.md"))),
             (
@@ -55,21 +55,43 @@ const SKILLS: &[Skill] = &[
     },
 ];
 
+/// What the `skill_reference` tool says of itself: every skill [`served`] gives, and no other.
+pub(crate) const DESCRIPTION: &str = if solidcraft_engine::report_issue::AVAILABLE {
+    "Read a document of SolidCraft's bundled agent skills (solidcraft-modeling, solidcraft-mechanisms, \
+     solidcraft-editing, solidcraft-checking, solidcraft-reporting, solidcraft-sheetmetal) from the copy built into SolidCraft. \
+     `file` defaults to reference.md, or SKILL.md for skills without reference.md; each skill also has SKILL.md. \
+     Unknown skills or files are refused with the available ones."
+} else {
+    "Read a document of SolidCat's bundled agent skills (solidcraft-modeling, solidcraft-mechanisms, \
+     solidcraft-editing, solidcraft-checking, solidcraft-sheetmetal) from the copy built into SolidCat. \
+     `file` defaults to reference.md, or SKILL.md for skills without reference.md; each skill also has SKILL.md. \
+     Unknown skills or files are refused with the available ones."
+};
+
+/// The guide to filing a bug report with SolidCraft's makers.
+const REPORTING: &str = "solidcraft-reporting";
+
+/// The skills this build serves. SolidCat has no issue reports, so its agents don't get the guide that
+/// sends them to SolidCraft's ticket server and issue tracker.
+fn served() -> impl Iterator<Item = &'static Skill> {
+    SKILLS.iter().filter(|s| solidcraft_engine::report_issue::AVAILABLE || s.name != REPORTING)
+}
+
 pub(crate) fn get(skill: &str, file: &str) -> Option<&'static str> {
-    let entry = SKILLS.iter().find(|s| s.name == skill)?;
+    let entry = served().find(|s| s.name == skill)?;
     entry.files.iter().find(|(name, _)| *name == file).map(|(_, text)| *text)
 }
 
 pub(crate) fn skill_names() -> Vec<String> {
-    SKILLS.iter().map(|s| s.name.to_owned()).collect()
+    served().map(|s| s.name.to_owned()).collect()
 }
 
 pub(crate) fn skill_files(skill: &str) -> Vec<String> {
-    SKILLS.iter().find(|s| s.name == skill).map(|s| s.files.iter().map(|(name, _)| (*name).to_owned()).collect()).unwrap_or_default()
+    served().find(|s| s.name == skill).map(|s| s.files.iter().map(|(name, _)| (*name).to_owned()).collect()).unwrap_or_default()
 }
 
 pub(crate) fn all_skill_files() -> Vec<String> {
-    let mut files: Vec<String> = SKILLS.iter().flat_map(|s| s.files.iter().map(|(name, _)| (*name).to_owned())).collect();
+    let mut files: Vec<String> = served().flat_map(|s| s.files.iter().map(|(name, _)| (*name).to_owned())).collect();
     files.sort();
     files.dedup();
     files
@@ -78,7 +100,7 @@ pub(crate) fn all_skill_files() -> Vec<String> {
 /// Every skill shipped in this build with the names of its files, in the order they are listed.
 /// For a caller outside MCP, such as the CLI's `skill` command.
 pub fn skills() -> Vec<(&'static str, Vec<&'static str>)> {
-    SKILLS.iter().map(|s| (s.name, s.files.iter().map(|(name, _)| *name).collect())).collect()
+    served().map(|s| (s.name, s.files.iter().map(|(name, _)| *name).collect())).collect()
 }
 
 /// One file of one skill, by exact name. An unknown skill or file is refused with the names
@@ -89,10 +111,9 @@ pub fn skill_file(skill: &str, file: &str) -> Result<&'static str, String> {
 }
 
 fn find(name: &str) -> Result<&'static Skill, String> {
-    SKILLS
-        .iter()
+    served()
         .find(|s| s.name == name)
-        .ok_or_else(|| format!("Unknown skill. Available skills: {}", SKILLS.iter().map(|s| s.name).collect::<Vec<_>>().join(", ")))
+        .ok_or_else(|| format!("Unknown skill. Available skills: {}", served().map(|s| s.name).collect::<Vec<_>>().join(", ")))
 }
 
 fn file_of(skill: &'static Skill, file: &str) -> Result<&'static str, String> {

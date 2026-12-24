@@ -851,10 +851,7 @@ pub fn tool_definitions_with(opts: Options) -> Vec<Value> {
         tool(
             "skill_reference",
             "Skill reference",
-            "Read a document of SolidCraft's bundled agent skills (solidcraft-modeling, solidcraft-mechanisms, \
-             solidcraft-editing, solidcraft-checking, solidcraft-reporting, solidcraft-sheetmetal) from the copy built into SolidCraft. \
-             `file` defaults to reference.md, or SKILL.md for skills without reference.md; each skill also has SKILL.md. \
-             Unknown skills or files are refused with the available ones.",
+            crate::skill_reference::DESCRIPTION,
             object(
                 json!({
                     "skill": string("Skill name, such as solidcraft-modeling"),

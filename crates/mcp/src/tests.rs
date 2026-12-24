@@ -777,6 +777,9 @@ fn handshake_and_tools_list() {
     assert_eq!(call(&mut s, 8, "nope/nope", json!({}))["error"]["code"], -32601);
 }
 
+/// Whether this build serves the guide to filing a report; SolidCat doesn't.
+const REPORTS: bool = solidcraft_engine::report_issue::AVAILABLE;
+
 #[test]
 fn skill_reference_returns_bundled_text_without_backend_calls() {
     let mut b = Recorder { calls: Vec::new(), batch: Err("unused".into()) };
@@ -810,7 +813,7 @@ fn skill_reference_returns_bundled_text_without_backend_calls() {
         ("solidcraft-sheetmetal", "SKILL.md", include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-sheetmetal/SKILL.md"))),
         ("solidcraft-sheetmetal", "reference.md", solidcraft_engine::doc::develop::SHEETMETAL_REFERENCE),
     ];
-    for (skill, file, expected) in docs {
+    for (skill, file, expected) in docs.into_iter().filter(|(skill, ..)| REPORTS || *skill != "solidcraft-reporting") {
         let args = json!({"skill": skill, "file": file});
         let r = crate::call_tool(&mut b, "skill_reference", &args);
         assert_ne!(r["isError"], true, "{r}");
@@ -829,7 +832,10 @@ fn skill_reference_falls_back_to_skill_md_when_reference_md_is_absent() {
         ("solidcraft-editing", include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-editing/SKILL.md"))),
         ("solidcraft-checking", include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-checking/SKILL.md"))),
         ("solidcraft-reporting", include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-reporting/SKILL.md"))),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(skill, _)| REPORTS || *skill != "solidcraft-reporting")
+    {
         let r = raw_tool(&mut s, "skill_reference", json!({"skill": skill}));
         assert!(r.get("error").is_none(), "{skill}: {r}");
         assert_ne!(r["result"]["isError"], json!(true), "{skill}: {r}");
@@ -843,6 +849,9 @@ fn skill_reference_falls_back_to_skill_md_when_reference_md_is_absent() {
         modeling["result"]["content"][0]["text"],
         include_str!(concat!(env!("OUT_DIR"), "/package-inputs/skills/solidcraft-modeling/reference.md"))
     );
+    if !REPORTS {
+        return;
+    }
     // Explicit lookup for `solidcraft-reporting`'s template works as well.
     let template = raw_tool(&mut s, "skill_reference", json!({"skill": "solidcraft-reporting", "file": "reference/report-template.md"}));
     assert!(template.get("error").is_none(), "{template}");
@@ -869,7 +878,7 @@ fn skill_reference_refuses_unknown_names_and_paths_with_available_choices() {
         assert_eq!(r["result"]["isError"], true, "{r}");
         let text = r["result"]["content"][0]["text"].as_str().unwrap();
         for available in skills {
-            assert!(text.contains(available), "{text}");
+            assert_eq!(text.contains(available), REPORTS || available != "solidcraft-reporting", "{available}: {text}");
         }
     }
     for file in ["missing.md", "../reference.md", "/etc/passwd", "reference/../reference.md"] {
@@ -882,10 +891,41 @@ fn skill_reference_refuses_unknown_names_and_paths_with_available_choices() {
         ("solidcraft-checking", "SKILL.md, reference/check-loop.md, reference/porting.md"),
         ("solidcraft-editing", "SKILL.md"),
         ("solidcraft-reporting", "SKILL.md, reference/report-template.md"),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(skill, _)| REPORTS || *skill != "solidcraft-reporting")
+    {
         let r = raw_tool(&mut s, "skill_reference", json!({"skill": skill, "file": "reference.md"}));
         assert_eq!(r["result"]["isError"], true, "{r}");
         assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains(files), "{r}");
+    }
+}
+
+/// SolidCat has no issue reports: the guide that sends agents to SolidCraft's ticket server and issue
+/// tracker is served nowhere, listed nowhere, and no guide that is served names either.
+#[test]
+fn only_a_build_with_issue_reports_serves_the_reporting_guide() {
+    let mut s = server();
+    let read = raw_tool(&mut s, "skill_reference", json!({"skill": "solidcraft-reporting"}));
+    assert_eq!(read["result"]["isError"] == json!(true), !REPORTS, "{read}");
+    let uri = "solidcraft://skill/solidcraft-reporting/SKILL.md";
+    let resource = call(&mut s, 2, "resources/read", json!({"uri": uri}));
+    assert_eq!(resource["error"]["code"] == json!(-32002), !REPORTS, "{resource}");
+    let tools = call(&mut s, 3, "tools/list", json!({}));
+    let tool = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "skill_reference").unwrap();
+    assert_eq!(tool["description"].as_str().unwrap().contains("solidcraft-reporting"), REPORTS, "{tool}");
+    assert_eq!(crate::skills().iter().any(|(name, _)| *name == "solidcraft-reporting"), REPORTS);
+    assert_eq!(crate::skill_file("solidcraft-reporting", "SKILL.md").is_ok(), REPORTS);
+    if REPORTS {
+        return;
+    }
+    for (skill, files) in crate::skills() {
+        for file in files {
+            let text = crate::skill_file(skill, file).unwrap();
+            for address in ["tickets.solidcraft.io", "-R tangency-labs/solidcraft", "diagnostics.report_issue"] {
+                assert!(!text.contains(address), "{skill}/{file} sends agents to {address}");
+            }
+        }
     }
 }
 
@@ -7869,10 +7909,10 @@ fn completion_suggests_bodies_sketches_features_commands_skills_and_prompt_args(
     let skills = complete(&mut s, json!({"type": "ref/resource", "uri": "solidcraft://skill/{skill}/{file}"}), "skill", "solidcraft-m");
     assert_eq!(skills, ["solidcraft-mechanisms", "solidcraft-modeling"]);
     let all_files = complete(&mut s, json!({"type": "ref/resource", "uri": "solidcraft://skill/{skill}/{file}"}), "file", "");
-    assert_eq!(
-        all_files,
-        ["SKILL.md", "code-mode.md", "reference.md", "reference/check-loop.md", "reference/porting.md", "reference/report-template.md"]
-    );
+    let mut want =
+        vec!["SKILL.md", "code-mode.md", "reference.md", "reference/check-loop.md", "reference/porting.md", "reference/report-template.md"];
+    want.truncate(if REPORTS { 6 } else { 5 });
+    assert_eq!(all_files, want);
     let scoped_files = complete(&mut s, json!({"type": "ref/resource", "uri": "solidcraft://skill/solidcraft-checking/{file}"}), "file", "ref");
     assert_eq!(scoped_files, ["reference/check-loop.md", "reference/porting.md"]);
 
