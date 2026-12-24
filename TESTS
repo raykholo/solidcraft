@@ -1,0 +1,13 @@
+solidcraft-doc origin
+solidcraft-doc a_rows_source
+solidcraft-doc format
+solidcraft-engine origin
+solidcraft-engine library_record
+solidcraft-engine bom
+solidcraft-engine links
+solidcraft-engine schema
+solidcraft-ui-egui workshop
+solidcraft-ui-egui bom_panel
+solidcraft-ui-egui design_properties
+solidcraft-ui-egui parts_list
+solidcraft-mcp tools
