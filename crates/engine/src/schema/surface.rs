@@ -1017,7 +1017,7 @@ fn loft_leave_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
-/// A solid loft's `tangency`, read as the handler reads it, with its messages; `null` is none.
+/// A loft's `tangency`, read as the handler reads it, with its messages; `null` is none.
 fn loft_tangency<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
     let v = Value::deserialize(d)?;
     if v.is_null() {
@@ -1051,6 +1051,30 @@ fn loft_tangency_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+/// A surface loft's `tangency`: a solid loft's without the weight, which is the end's `crown`.
+fn sheet_loft_tangency_schema(_: &mut SchemaGenerator) -> Schema {
+    let end = json!({
+        "anyOf": [
+            {"type": "null"},
+            {
+                "type": "object",
+                "properties": {
+                    "angle": {"description": "Degrees that direction leans from the normal of the section's plane, positive outwards on the way into the loft. Default 0: square to the plane. Takes a section of lines and arcs.", "type": ["number", "null"], "minimum": -85, "maximum": 85},
+                    "length": {"description": "The length the crown scales. each (the default): each point's own way to the next section, or with an angle the mean of those ways. common: the distance between the two sections' centres at every point, so a loft between two circles about one axis is round all along.", "type": ["string", "null"], "pattern": "^([eE][aA][cC][hH]|[cC][oO][mM][mM][oO][nN])$"}
+                },
+                "additionalProperties": false
+            }
+        ]
+    });
+    json_schema!({
+        "description": "How the loft leaves its first section and arrives at its last where that end's continuity is g1 or above: two entries, each null (as the continuity alone makes it) or {angle, length}. Between closed sections in planar sketches, without rails, a centerline or sampled ends; `crown` is its weight.",
+        "type": ["array", "null"],
+        "items": end,
+        "minItems": 2,
+        "maxItems": 2
+    })
+}
+
 /// A surface body through sections in order, ruled between two and smooth through three or more,
 /// with no caps. One undo step.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1067,6 +1091,9 @@ pub struct SurfaceLoftParams {
     #[serde(default, deserialize_with = "loft_crown", skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "loft_crown_schema")]
     pub crown: Option<Value>,
+    #[serde(default, deserialize_with = "loft_tangency", skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "sheet_loft_tangency_schema")]
+    pub tangency: Option<Value>,
     /// Rails apply to sketch sections only, with g0 at both ends.
     #[serde(default)]
     pub rails: Option<LoftRails>,

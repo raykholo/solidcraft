@@ -6,6 +6,8 @@
 //! its own way to the next section). It is saved only when an end differs from what its
 //! `continuity` alone makes. Older designs need no transformation: without the field an end leaves
 //! at weight 1, square to its section (or along the walls of the face it is), each point by its own
-//! way, as it always did, so their result is unchanged. The last release warns about the newer
+//! way, as it always did, so their result is unchanged. A surface loft (`surface_loft`) takes the
+//! same field between closed sections in planar sketches, with no `weight`: its `crown` is that.
+//! The last release warns about the newer
 //! format, opens what it can read, builds the loft with its `continuity` alone, and keeps the
 //! field it cannot read when saving.

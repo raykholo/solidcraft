@@ -2476,8 +2476,8 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                 for (end, g) in continuity.iter_mut().enumerate() {
                     crate::dialogs_surface::loft_continuity_row(host, "lf", end, g);
                     if *g != solidcraft_engine::kernel::Continuity::G0 {
-                        enter |=
-                            crate::loft_handles::tangency_rows(&app.session.doc, host, &mut d.extra, d.loft_shape.tangent_typed_mut(), end);
+                        let typed = d.loft_shape.tangent_typed_mut();
+                        enter |= crate::loft_handles::tangency_rows(&app.session.doc, host, &mut d.extra, typed, end, true);
                     }
                 }
             }
@@ -2684,6 +2684,16 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
         }
         Kind::Surface(k) => {
             enter |= crate::dialogs_surface::rows(host, k, &mut d.inputs, &mut d.active, &mut d.mode_drafts);
+            // A loft's end above g0 can lean and take one common length; its weight is the crown,
+            // which the dialog keeps.
+            if let crate::dialogs_surface::Surf::Loft { continuity, .. } = k {
+                for (end, g) in continuity.iter().enumerate() {
+                    if *g != solidcraft_engine::kernel::Continuity::G0 {
+                        let typed = d.loft_shape.tangent_typed_mut();
+                        enter |= crate::loft_handles::tangency_rows(&app.session.doc, host, &mut d.extra, typed, end, false);
+                    }
+                }
+            }
             // Extend's Distance drops a kept plane or face (one the dialog couldn't pick), so
             // going back to To Object needs a new pick, and a stored Each Other; the null clears
             // it from the feature.

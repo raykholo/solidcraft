@@ -5352,12 +5352,20 @@ fn keep_rails_leaning_for_the_same_loft(before: &Feature, after: &mut Feature) -
                 leave: e0,
                 continuity: g0,
                 crown: w0,
+                tangency: t0,
                 rails_leaning: true,
                 ..
             },
-            FeatureKind::SurfaceLoft { sections, rails, rail_fit, connectors, leave, continuity, crown, rails_leaning, .. },
+            FeatureKind::SurfaceLoft { sections, rails, rail_fit, connectors, leave, continuity, crown, tangency, rails_leaning, .. },
         ) => {
-            *rails_leaning = sections == s0 && rails == r0 && rail_fit == f0 && connectors == c0 && leave == e0 && continuity == g0 && crown == w0;
+            *rails_leaning = sections == s0
+                && rails == r0
+                && rail_fit == f0
+                && connectors == c0
+                && leave == e0
+                && continuity == g0
+                && crown == w0
+                && tangency == t0;
             !*rails_leaning
         }
         _ => false,
@@ -5747,8 +5755,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // One that names no tangency keeps the stored one at each end that stays above g0; an end set
     // to g0 has none.
-    if let FeatureKind::Loft { tangency, .. } = &old.kind
-        && cid == "solid.loft"
+    if let (FeatureKind::Loft { tangency, .. }, "solid.loft") | (FeatureKind::SurfaceLoft { tangency, .. }, "surface.loft") = (&old.kind, cid)
         && solidcraft_doc::LoftEndTangency::any_set(tangency)
         && params.get("tangency").is_none()
         && let Ok([first, last]) = super::features::loft_continuity_param(&params, cid)
@@ -5759,11 +5766,13 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         parameters.insert("tangency".into(), json!([a.filter(|_| above(first)), b.filter(|_| above(last))]));
     }
     // A surface loft saved with sampled ends (before #20545's square ends) keeps them while its
-    // continuity stays as it was, so its result does not move; one that picks other continuity
-    // gets square ends, as a new one does.
+    // continuity stays as it was, so its result does not move; one that picks other continuity,
+    // or an end angle or a common length, which only a square end takes, gets square ends, as a
+    // new one does.
     if let FeatureKind::SurfaceLoft { continuity, sampled_ends: true, .. } = &old.kind
         && cid == "surface.loft"
         && super::features::loft_continuity_param(&params, cid).is_ok_and(|asked| asked == *continuity)
+        && !super::features::loft_tangency_param(&params, cid, *continuity).is_ok_and(|asked| solidcraft_doc::LoftEndTangency::any_set(&asked))
         && let Some(parameters) = params.as_object_mut()
     {
         parameters.entry("sampled_ends").or_insert(json!(true));

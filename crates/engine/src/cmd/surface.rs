@@ -105,7 +105,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("surface_loft")
         .contract(&SURFACE_LOFT_CONTRACT)
         .output(output_schema_for::<FeatureResult>)
-        .params(concat!("sections: [{sketch, curves?: [curve ids], profiles?} | {body, edges: [[x,y,z]]}] (2…50 in order; each one chain: a profile without holes, or curves meeting end to end, planar or of a 3D sketch; all open or all closed (closed ones with a 3D sketch curve: both ends g0, no rails); a body edge chain takes the face the chain bounds as the surface the end repeats); continuity?: [g0|g1|g2|g3, g0|g1|g2|g3] (each end, default g0: how much of the surface at the first and last section the loft repeats — the tangent plane, the curvature, or how that curvature changes); crown?: [number, number] (default 0: how full each end leaves, -0.9 flattest to 3 fullest); rails?, rail_fit? (as solid.loft; sketch sections, both ends g0); centerline?: {sketch, curves: [ids in order]} (as solid.loft; closed sections of planar sketches, both ends g0, not with rails, connectors or leave); connectors? (as solid.loft; sketch sections, both ends g0: planar ones, and open ones drawn in 3D sketches, those without rails; closed sections with a 3D sketch curve take none yet; on open sections each connector also splits the sections into strips that pair), leave? (as solid.loft; planar sketch sections only, both ends g0); faced?: bool (default true: through sketch sections, the walls face out of the region closed sections bound, as solid.loft's faces do, and an open section's direction crossed with its sketch normal, as surface.extrude's; false: each wall along its skinned surface's normal, as surface lofts saved before it keep); sampled_ends?: bool (default false: ends above g0 through planar sketch sections leave square to their sections' planes, meeting the straight extrusion of the section with the continuity asked, exactly, as solid.loft's; true: towards the next section's centre, sampled, as surface lofts saved before it keep); sampled_sections?: bool (default false: sections drawn in a 3D sketch, both ends g0, are lofted through their own curves exactly, with or without rails, an open loft without rails that the exact loft cannot build (past its size limits, a strip of no area, any other refusal) blended with a warning saying why; true, open sections without rails: blended through points sampled along each section, which rounds their corners, as surface lofts saved before it keep; closed sections are always exact, and so is a loft with connectors, which is never blended); stays_surface?: bool (default true: a result whose shells close stays a surface body, which Stitch makes a solid; false: it becomes a solid, as features saved before it keep). A surface body: ruled between two sections, smooth through three or more; no caps", feature_common_doc!())),
+        .params(concat!("sections: [{sketch, curves?: [curve ids], profiles?} | {body, edges: [[x,y,z]]}] (2…50 in order; each one chain: a profile without holes, or curves meeting end to end, planar or of a 3D sketch; all open or all closed (closed ones with a 3D sketch curve: both ends g0, no rails); a body edge chain takes the face the chain bounds as the surface the end repeats); continuity?: [g0|g1|g2|g3, g0|g1|g2|g3] (each end, default g0: how much of the surface at the first and last section the loft repeats — the tangent plane, the curvature, or how that curvature changes); crown?: [number, number] (default 0: how full each end leaves, -0.9 flattest to 3 fullest); tangency?: [null | {angle?, length?: each|common}, same for the last section] (as solid.loft's, on an end whose continuity is g1 or above, between closed sections in planar sketches, no rails, centerline or sampled_ends; its weight is 1 plus the end's crown); rails?, rail_fit? (as solid.loft; sketch sections, both ends g0); centerline?: {sketch, curves: [ids in order]} (as solid.loft; closed sections of planar sketches, both ends g0, not with rails, connectors or leave); connectors? (as solid.loft; sketch sections, both ends g0: planar ones, and open ones drawn in 3D sketches, those without rails; closed sections with a 3D sketch curve take none yet; on open sections each connector also splits the sections into strips that pair), leave? (as solid.loft; planar sketch sections only, both ends g0); faced?: bool (default true: through sketch sections, the walls face out of the region closed sections bound, as solid.loft's faces do, and an open section's direction crossed with its sketch normal, as surface.extrude's; false: each wall along its skinned surface's normal, as surface lofts saved before it keep); sampled_ends?: bool (default false: ends above g0 through planar sketch sections leave square to their sections' planes, meeting the straight extrusion of the section with the continuity asked, exactly, as solid.loft's; true: towards the next section's centre, sampled, as surface lofts saved before it keep); sampled_sections?: bool (default false: sections drawn in a 3D sketch, both ends g0, are lofted through their own curves exactly, with or without rails, an open loft without rails that the exact loft cannot build (past its size limits, a strip of no area, any other refusal) blended with a warning saying why; true, open sections without rails: blended through points sampled along each section, which rounds their corners, as surface lofts saved before it keep; closed sections are always exact, and so is a loft with connectors, which is never blended); stays_surface?: bool (default true: a result whose shells close stays a surface body, which Stitch makes a solid; false: it becomes a solid, as features saved before it keep). A surface body: ruled between two sections, smooth through three or more; no caps", feature_common_doc!())),
     CommandSpec::new("surface.offset", "Offset Surface", crate::checked!("surface.offset", offset)).begins_edit()
         .at("SURFACE", "CREATE")
         .icon("surface_offset")
@@ -674,6 +674,11 @@ pub(super) fn surface_loft_kind(s: &mut Session, p: &Value) -> Result<FeatureKin
             [one(list.first())?, one(list.get(1))?]
         }
     };
+    // Its weight is the crown, so an entry that states one is refused (#20545's crown came first).
+    let tangency = super::features::loft_tangency_param(p, cmd, continuity)?;
+    if tangency.iter().flatten().any(|t| t.weight != 1.0) {
+        return Err(bad(cmd, "a surface loft's `tangency` takes `angle` and `length`: its weight is 1 plus that end's `crown`"));
+    }
     let (rails, rail_fit) = super::features::guide_rails(s, p, cmd, "loft", None)?;
     // A centerline the walls follow, as a solid loft's (#7754).
     let centerline = super::features::loft_centerline(s, p, cmd)?;
@@ -710,6 +715,7 @@ pub(super) fn surface_loft_kind(s: &mut Session, p: &Value) -> Result<FeatureKin
         stays_surface,
         connectors,
         leave,
+        tangency,
         sampled_ends,
         sampled_sections,
     })
@@ -6475,6 +6481,50 @@ mod tests {
             if k >= 3 {
                 assert!(*change < 1e-7, "{g}, crown {crown}: {change}");
             }
+        }
+    }
+
+    /// One common length at both ends keeps a surface loft between circles of radius 20 and 30, 40
+    /// apart, round: the height is 40 u and the radius 20 + 10 (3 u^2 - 2 u^3), as the solid
+    /// loft's, so its area is 2 pi times the integral of r sqrt(40^2 + (60 u (1 - u))^2). It
+    /// survives a redefine that names none. A weight, a sampled end and open sections are refused.
+    #[test]
+    fn a_surface_loft_between_two_circles_with_one_common_length_is_round() {
+        let mut s = Session::default();
+        run(&mut s, "construct.plane.offset", json!({"base": "XY", "offset": 40, "name": "Top"}));
+        for (plane, name, radius) in [("XY", "Low", 20), ("Top", "High", 30)] {
+            run(&mut s, "sketch.create", json!({"plane": plane, "name": name}));
+            run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": radius}));
+            run(&mut s, "sketch.line", json!({"points": [[-5, 60], [5, 70], [15, 60]], "ids": ["a", "b"]}));
+            run(&mut s, "sketch.finish", json!({}));
+        }
+        let round = json!([{"sketch": "Low", "profiles": [0]}, {"sketch": "High", "profiles": [0]}]);
+        let common = json!([{"length": "common"}, {"length": "common"}]);
+        let loft = json!({"sections": round, "continuity": ["g1", "g1"], "tangency": common, "name": "Round", "body_name": "Round"});
+        run(&mut s, "surface.loft", loft);
+        // Simpson's rule on 200 steps.
+        let strip = |i: i32| {
+            let u = f64::from(i) / 200.0;
+            let share = match i {
+                0 | 200 => 1.0,
+                i if i % 2 == 0 => 2.0,
+                _ => 4.0,
+            };
+            let turn = 60.0 * u * (1.0 - u);
+            share * (20.0 + 10.0 * u * u * (3.0 - 2.0 * u)) * (1600.0 + turn * turn).sqrt()
+        };
+        let want = std::f64::consts::TAU * (0..=200).map(strip).sum::<f64>() / 600.0;
+        assert!((area(&s, "Round") - want).abs() < 1e-6 * want, "{} vs {want}", area(&s, "Round"));
+        run(&mut s, "timeline.redefine", json!({"feature": "Round", "command": "surface.loft", "params": {"sections": round, "crown": [0.0, 0.0]}}));
+        assert!((area(&s, "Round") - want).abs() < 1e-6 * want, "redefined: {} vs {want}", area(&s, "Round"));
+        let open = json!([{"sketch": "Low", "curves": ["a", "b"]}, {"sketch": "High", "curves": ["a", "b"]}]);
+        for (p, why) in [
+            (json!({"sections": round, "continuity": ["g1", "g1"], "tangency": [{"weight": 2}, null]}), "crown"),
+            (json!({"sections": round, "continuity": ["g1", "g1"], "tangency": common, "sampled_ends": true}), "sampled ends"),
+            (json!({"sections": open, "continuity": ["g1", "g1"], "tangency": common}), "open sections"),
+        ] {
+            let e = s.execute("surface.loft", &p).unwrap_err().to_string();
+            assert!(e.contains(why), "{p}: {e}");
         }
     }
 

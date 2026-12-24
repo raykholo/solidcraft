@@ -13298,6 +13298,7 @@ fn planar_surface_loft_rail_in_moved_component_recomputes_and_matches_fresh() {
                 stays_surface: true,
                 connectors: Vec::new(),
                 leave: [None, None],
+                tangency: [None, None],
                 sampled_ends: false,
                 sampled_sections: false,
                 rails_leaning: false,

@@ -1586,6 +1586,7 @@ pub fn commands(app: &SolveApp, k: &Surf, inputs: &[SelInput], extra: &Map<Strin
             }
             // Each end's continuity, as the dialog shows it (#20545).
             p["continuity"] = json!(continuity.map(Continuity::as_str));
+            crate::loft_handles::tangency_params(extra, *continuity, &mut p);
             ("surface.loft", p)
         }
         Surf::Blend { continuity, bulge, stitch } => {
@@ -2250,7 +2251,7 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind, frame: &Mat, face_names: 
             }
             (Surf::Boundary { continuity: g, join: *operation == solidcraft_engine::doc::Operation::Join, curves: settings }, fill)
         }
-        FeatureKind::SurfaceLoft { sections, rails, rail_fit, centerline, continuity, crown, connectors, leave, sampled_sections, .. } => {
+        FeatureKind::SurfaceLoft { sections, rails, rail_fit, centerline, continuity, crown, connectors, leave, tangency, sampled_sections, .. } => {
             // What the dialog does not show is kept as it was: each end's crown, a loft saved
             // before #32055 sampling its 3D sketch sections (so an edit, a rename too, leaves its
             // surface as it was), and the connectors and end leaves the canvas handles edit
@@ -2262,6 +2263,7 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind, frame: &Mat, face_names: 
                 kept.insert("sampled_sections".into(), json!(true));
             }
             crate::loft_handles::restore(&mut kept, connectors, leave);
+            crate::loft_handles::restore_tangency(&mut kept, tangency);
             let picked: Vec<Sel> = sections
                 .iter()
                 .flat_map(|sec| {

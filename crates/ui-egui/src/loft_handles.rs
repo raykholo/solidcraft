@@ -389,18 +389,20 @@ fn set_tangency(extra: &mut Map<String, Value>, end: usize, (weight, angle, comm
     extra.insert(TANGENCY.into(), Value::Array(list));
 }
 
-/// The weight, angle and length rows of end `end` (0 the first section, 1 the last) of a solid
-/// loft, under its continuity where that is above g0. True when Enter was pressed in one.
+/// The weight, angle and length rows of end `end` (0 the first section, 1 the last) of a loft,
+/// where its continuity is above g0; without `weight` (a Surface Loft, whose crown it is) the
+/// angle and length alone. True when Enter was pressed in one.
 pub(crate) fn tangency_rows(
     doc: &solidcraft_engine::doc::Document,
     host: &mut impl ToolBody,
     extra: &mut Map<String, Value>,
     typed: &mut TangentTyped,
     end: usize,
+    weight_row: bool,
 ) -> bool {
     let mut enter = false;
     let labels = if end == 0 { ["ui.loft_start_weight", "ui.loft_start_lean"] } else { ["ui.loft_end_weight", "ui.loft_end_lean"] };
-    for (field, label) in labels.into_iter().enumerate() {
+    for (field, label) in labels.into_iter().enumerate().skip(usize::from(!weight_row)) {
         let (weight, angle, common) = tangency_of(extra, end);
         let (current, default) = if field == 0 { (weight, 1.0) } else { (angle, 0.0) };
         // A text that is empty is the default; anything else must be a value in range.
@@ -446,7 +448,8 @@ pub(crate) fn tangency_rows(
     let (weight, angle, common) = tangency_of(extra, end);
     let mut length = usize::from(common);
     let label = if end == 0 { "ui.loft_start_length" } else { "ui.loft_end_length" };
-    enter |= host.show([Field::choice(label, label, &mut length, &["ui.loft_length_each", "ui.loft_length_common"]).with_help(tr!("ui.loft_length_help"))]);
+    let row = Field::choice(label, label, &mut length, &["ui.loft_length_each", "ui.loft_length_common"]);
+    enter |= host.show([row.with_help(tr!("ui.loft_length_help"))]);
     if (length == 1) != common {
         set_tangency(extra, end, (weight, angle, length == 1));
     }

@@ -4256,6 +4256,11 @@ pub enum FeatureKind {
         /// loft's; only where both ends are g0.
         #[serde(default, skip_serializing_if = "loft_leave_is_plain")]
         leave: [Option<LoftEndLeave>; 2],
+        /// The lean and the common length each end above g0 leaves with, as a solid loft's
+        /// (`format/pending/loft-end-tangency.rs`), through closed planar sketch sections; `crown`
+        /// is its weight. None: as its continuity and crown alone make it.
+        #[serde(default, skip_serializing_if = "loft_tangency_is_plain")]
+        tangency: [Option<LoftEndTangency>; 2],
         /// Ends above g0 through planar sketch sections leave towards the next section's centre,
         /// sampled at stations (or, for one g1 end between two closed sections, along the centre
         /// connector), as designs saved before #20545's square ends built them, so their result

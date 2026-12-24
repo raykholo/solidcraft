@@ -9973,7 +9973,7 @@ pub(crate) fn loft_tangency_form(v: &Value) -> std::result::Result<[Option<LoftE
 }
 
 /// A loft's `tangency`, on ends whose `continuity` is above g0 only.
-fn loft_tangency_param(p: &Value, cmd: &str, continuity: [solidcraft_kernel::Continuity; 2]) -> Result<[Option<LoftEndTangency>; 2]> {
+pub(super) fn loft_tangency_param(p: &Value, cmd: &str, continuity: [solidcraft_kernel::Continuity; 2]) -> Result<[Option<LoftEndTangency>; 2]> {
     let tangency = match p.get("tangency") {
         None | Some(Value::Null) => return Ok([None, None]),
         Some(v) => loft_tangency_form(v).map_err(|e| bad(cmd, e))?,

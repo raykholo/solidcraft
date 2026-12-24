@@ -1426,8 +1426,8 @@ smoothly (continuity above G0).
   first section and one for the last: `weight` (above 0, 1 when left out), `angle` (the lean, in
   degrees from the section's normal, outward when positive), and `length` (what the weight scales:
   `each` point's own way to the next section, the default, or one `common` length, the distance
-  between the two sections' centres). The Loft dialog shows them as Weight, Lean, and Length under
-  an end's continuity.
+  between the two sections' centres). `surface.loft` takes the same key without `weight`, which is
+  its `crown`. The dialogs show Weight, Lean, and Length for an end above G0.
 - **Don't use:** leave, strength (those turn an end at G0), draft angle, tension.
 - **Elsewhere:** tangent weight, tangent magnitude, take-off.
 - **For translators:** "weight" is a factor, not a mass; "lean" is a tilt from the normal.

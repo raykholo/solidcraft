@@ -69,7 +69,7 @@ pub(crate) fn ends(shape: &LoftShape, reversed: bool) -> Result<[OpsEnd; 2]> {
 /// An end above `g0` as solidcore takes it: `order` derivatives across the section, along the
 /// section's extrusion leaning by the `tangency`'s angle, or by the walls' `draft` (radians) where
 /// it states none.
-fn tangent_end(order: usize, draft: f64, tangency: LoftTangency) -> OpsEnd {
+pub(crate) fn tangent_end(order: usize, draft: f64, tangency: LoftTangency) -> OpsEnd {
     let LoftTangency { weight, angle, common } = tangency;
     let angle = if angle == 0.0 { draft } else { angle.to_radians() };
     if common {

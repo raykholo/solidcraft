@@ -561,6 +561,7 @@ fn surface_loft_contract_and_reply() {
             "sampled_sections",
             "sections",
             "stays_surface",
+            "tangency",
         ],
     );
     let schema = input_schema_for::<SurfaceLoftParams>();
@@ -568,6 +569,7 @@ fn surface_loft_contract_and_reply() {
     for p in [
         loft(json!({})),
         loft(json!({"continuity": ["g0", "G1"], "crown": [0.5, -0.9]})),
+        loft(json!({"continuity": ["g1", "g0"], "tangency": [{"angle": 5, "length": "common"}, null]})),
         loft(json!({"crown": null, "body_name": "Skin", "name": "Loft"})),
         loft(json!({"rails": [{"sketch": "A", "curves": "a"}], "rail_fit": "stretch"})),
         loft_of(json!({"sketch": 1, "profiles": [0]})),

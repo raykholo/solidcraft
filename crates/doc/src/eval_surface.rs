@@ -1226,6 +1226,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             stays_surface,
             connectors,
             leave,
+            tangency,
             sampled_ends,
             sampled_sections,
             rails_leaning,
@@ -1265,6 +1266,18 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                     ));
                 }
             }
+            // A lean or a common length is of a square end, which the exact loft between planar
+            // sections builds: refused wherever another one would build it without them.
+            let stated = crate::LoftEndTangency::any_set(tangency);
+            let square_only = || {
+                DocError::Invalid(
+                    "an end angle or a common length on a surface loft needs closed sections in planar sketches, that end at g1 or above, and no rails, centerline or sampled ends"
+                        .into(),
+                )
+            };
+            if stated && (!planar || *sampled_ends || !rails.is_empty() || centerline.is_some() || *continuity == [G0, G0]) {
+                return Err(square_only());
+            }
             // A centerline (#7754): the walls of the solid loft along it, without its two ends.
             if let Some(line) = centerline {
                 // The command refuses these together, so only a file edited by hand holds both:
@@ -1303,7 +1316,8 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                     sketches.push(ss);
                 }
                 if secs.iter().all(|(_, chain)| kernel::loft_section_spans_plane(chain)) {
-                    let body = kernel::loft_sheet_square_ends(&secs, &joins, *faced, *continuity, *crown, homogeneous_spacing)?;
+                    let tangency = super::loft_shape::kernel_tangency(tangency);
+                    let body = kernel::loft_sheet_square_ends(&secs, &joins, *faced, *continuity, *crown, tangency, homogeneous_spacing)?;
                     let loops: Vec<cad_values::Loop2> = secs.iter().map(|(_, c)| cad_values::Loop2 { segs: c.clone() }).collect();
                     let traced = crate::lineage::SectionRoles {
                         sections: sketches.iter().zip(&loops).map(|(s, lp)| (crate::lineage::SectionCurves::Sketch(s), vec![lp])).collect(),
@@ -1312,6 +1326,9 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                     push_sheet(st, f, traced);
                     stays_a_surface(st, *stays_surface);
                     return Ok(());
+                }
+                if stated {
+                    return Err(square_only());
                 }
             }
             // Sections drawn in a 3D sketch, both ends g0: the loft runs through their own curves,

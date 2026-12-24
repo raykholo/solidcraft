@@ -7,7 +7,7 @@
 use solidcraft_kernel_api::body_values::Penetration;
 use solidcraft_kernel_api::history::History;
 use solidcraft_kernel_api::op_values::{
-    Boundary, Frame, LoftEndFrame, LoftPoint, LoftShape, LoftShown, RadiusSpline, SpaceLoftPoint, SpaceLoftSection, Taper,
+    Boundary, Frame, LoftEndFrame, LoftPoint, LoftShape, LoftShown, LoftTangency, RadiusSpline, SpaceLoftPoint, SpaceLoftSection, Taper,
 };
 use solidcraft_kernel_api::record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel_api::{BoolOp, ChamferSide, Continuity, DomeShape, DraftCorner, FilletTurn, FirstFace, Mesh, RailFit, TrimKeep};
@@ -1561,8 +1561,10 @@ pub fn loft_sheet_planar_g1(_sections: &[(Plane, Vec<Seg2>); 2], _tangent_at: us
 /// `g3` also with no change of that bend, all exactly (solidcore's square ends,
 /// `solidcore_ops::sweep::loft_sheet_with_ends`). `crown[e]` (−0.9 to 3) scales how fast a square
 /// end leaves, as the sampled blend's crown does: 0 at the speed of the straight way to the next
-/// section. The sections are planar sketch chains, joined as `loft_sheet_shaped` takes them, with
-/// no rails, connectors or end angles; at least one end is above `g0`.
+/// section. `tangency[e]` leans such an end and gives its points one common length, as a solid
+/// loft's (`LoftShape::tangency`), through closed sections only. The sections are planar sketch
+/// chains, joined as `loft_sheet_shaped` takes them, with no rails or connectors; at least one end
+/// is above `g0`.
 ///
 /// # Errors
 /// Always, in the stub build.
@@ -1572,6 +1574,7 @@ pub fn loft_sheet_square_ends(
     _faced: bool,
     _continuity: [Continuity; 2],
     _crown: [f64; 2],
+    _tangency: [LoftTangency; 2],
     _homogeneous_spacing: bool,
 ) -> Result<Body> {
     refused("loft sheet square ends")
