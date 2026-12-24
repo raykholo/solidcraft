@@ -67,7 +67,10 @@ level by level; two solids of a pair that are proved apart are put side by side 
 intersected (`boolean/apart.rs`): every shell's certified box lies farther than their intersection
 tolerance from every shell box of the other, so a boolean would pair none of their faces, and
 the second operand's topology is copied into the first (`MergeBrep`) with the boolean's operand
-preparation and union tail.
+preparation and union tail. A list of five or more that overlap is paired by where its bodies lie,
+whatever their order, so a caller that tries the list backwards after forwards
+(`union_all_either_way`, for swept volumes) gets the same first pairs: each pair's union, or its
+failure, is kept under what its two operands hold (`UnionPair::of`) and not made again.
 
 **Out**, each with its own page:
 - Surface/surface intersection, its curves and their certification: [ssi.md](ssi.md).

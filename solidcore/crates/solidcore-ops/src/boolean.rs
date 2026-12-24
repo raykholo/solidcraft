@@ -14,10 +14,12 @@
 //! the result valid and facing out, refuses a result it cannot prove, and keeps the proof on
 //! the result for the next proved operation that takes it (#14830).
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use solidcore::boolean::apart::{union_if_apart, Apart};
-use solidcore::boolean::api_brep::{self as sm, Boolean2dOutcome};
+use solidcore::boolean::api_brep::{self as sm, Boolean2dOutcome, UnionOf, UnionPair};
 use solidcore::boolean::merge::MergeOptions;
 use solidcore::boolean::operand_tolerances::{
     matched_tolerances, sized_tolerances, CarriedTolerance,
@@ -1066,9 +1068,143 @@ fn cusps_healed(k: &mut Kernel, b: &mut Brep) -> KernelResult<bool> {
 /// # Errors
 /// As [`union_all`]; under [`Contract::Proved`], [`Error::NotSolidBecause`] too for a result of
 /// proved solids that is not proved valid and facing out.
+pub fn union_all_with(bodies: Vec<Body>, contract: Contract) -> Result<Body> {
+    union_in_order(bodies, contract, None)
+}
+
+/// The union of `bodies` that is `whole`, of the list as it comes or, where that fails or is not,
+/// of the list backwards ([`union_all`] each time): a union can lose a piece that lies along another
+/// within its tolerance, and which piece it unites first can decide it. `None` where neither is.
+///
+/// Five bodies or more that overlap are paired by where they lie, not by their place in the list
+/// ([`sm::union_all_named_breps_with`]), so the list backwards starts with the same pairs. Each
+/// pair the first union made is kept, and the second takes it from there: a pair that built is not
+/// united again, and one that failed fails the second union before anything else is united.
+///
+/// # Errors
+/// A cancellation or spent fuel, of a union or of `whole`; where neither union is whole, the last
+/// error of the two.
+pub(crate) fn union_all_either_way(
+    bodies: Vec<Body>,
+    mut whole: impl FnMut(&Body) -> Result<bool>,
+) -> Result<Option<Body>> {
+    let reversed = bodies.iter().rev().map(Body::copy).collect::<Result<_>>()?;
+    let made = PairsMade::default();
+    let mut why = None;
+    for (list, backwards) in [(bodies, false), (reversed, true)] {
+        let made = &made;
+        let united = union_in_order(list, Contract::Closed, Some(Keeping { made, backwards }));
+        match united.and_then(|u| Ok(whole(&u)?.then_some(u))) {
+            Ok(Some(u)) => return Ok(Some(u)),
+            Ok(None) => {}
+            Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
+            Err(e) => why = Some(e),
+        }
+    }
+    why.map_or(Ok(None), Err)
+}
+
+/// What a pairwise union of two operands gave.
+enum PairMade {
+    /// Their union, and whether a boolean made it (not the two put side by side).
+    United(Box<Brep>, bool),
+    /// Why they were not united.
+    Failed(SolidError),
+}
+
+/// What the pairs of a list's union gave, by what the two operands hold ([`UnionPair::of`]).
+#[derive(Default)]
+struct PairsMade(Mutex<BTreeMap<[Arc<UnionOf>; 2], PairMade>>);
+
+/// The pairs a list's union keeps, or takes where it is of the same list `backwards`.
+#[derive(Clone, Copy)]
+struct Keeping<'a> {
+    made: &'a PairsMade,
+    backwards: bool,
+}
+
+impl PairsMade {
+    fn held(&self) -> MutexGuard<'_, BTreeMap<[Arc<UnionOf>; 2], PairMade>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `pairs` up to the first that failed before: it fails the whole union again, so none after
+    /// it counts. Those before it do, as the first of a level to fail names the error.
+    fn up_to_a_failed(&self, mut pairs: Vec<UnionPair>) -> Vec<UnionPair> {
+        let made = self.held();
+        let failed = |p: &UnionPair| matches!(made.get(&p.of), Some(PairMade::Failed(_)));
+        if let Some(n) = pairs.iter().position(failed) {
+            pairs.truncate(n.saturating_add(1));
+        }
+        pairs
+    }
+
+    /// Keeps what the pair `of` gave, but for the last union, of all the list's `all` bodies (the
+    /// list backwards has another unless the two are paired alike all the way), one that cannot
+    /// be copied, and a failure that is a stop. What is not kept is only made again.
+    fn keep(&self, of: [Arc<UnionOf>; 2], all: usize, made: &KernelResult<Brep>, boolean: bool) {
+        let [a, b] = &of;
+        let kept = match made {
+            Ok(_) if a.listed().saturating_add(b.listed()) >= all => return,
+            // a copy with the same ids and caches of its own: the next level edits the original
+            Ok(brep) => match brep.clone_for_trial_keeping_definitions() {
+                Ok(copy) => PairMade::United(Box::new(copy), boolean),
+                Err(_) => return,
+            },
+            Err(e)
+                if std::iter::successors(Some(e), |e| e.cause()).any(SolidError::is_cancelled) =>
+            {
+                return
+            }
+            Err(e) => PairMade::Failed(e.clone()),
+        };
+        self.held().insert(of, kept);
+    }
+}
+
+impl Keeping<'_> {
+    /// [`union_step`] of `pair`, of a list of `all`: kept, or taken where it was kept before.
+    fn step(
+        self,
+        k: &mut Kernel,
+        pair: UnionPair,
+        all: usize,
+        booleans: &AtomicBool,
+    ) -> KernelResult<Brep> {
+        let UnionPair { a, b, of } = pair;
+        if self.backwards {
+            let before = self.made.held().remove(&of);
+            match before {
+                Some(PairMade::United(brep, by_boolean)) => {
+                    k.check_cancelled("union_all")?;
+                    if by_boolean {
+                        booleans.store(true, Ordering::Relaxed);
+                    }
+                    return Ok(*brep);
+                }
+                Some(PairMade::Failed(e)) => return Err(e),
+                None => return union_step(k, a, b, booleans),
+            }
+        }
+        let ran = AtomicBool::new(false);
+        let made = union_step(k, a, b, &ran);
+        let by_boolean = ran.load(Ordering::Relaxed);
+        if by_boolean {
+            booleans.store(true, Ordering::Relaxed);
+        }
+        self.made.keep(of, all, &made, by_boolean);
+        made
+    }
+}
+
+/// [`union_all_with`]; with `keeping`, its pairs kept or taken ([`union_all_either_way`]).
 // The operands are consumed: their bodies are taken out under the kernel's lock.
 #[allow(clippy::needless_pass_by_value)]
-pub fn union_all_with(bodies: Vec<Body>, contract: Contract) -> Result<Body> {
+fn union_in_order(
+    bodies: Vec<Body>,
+    contract: Contract,
+    keeping: Option<Keeping<'_>>,
+) -> Result<Body> {
     if bodies.is_empty() {
         return Err(Error::Argument);
     }
@@ -1085,9 +1221,25 @@ pub fn union_all_with(bodies: Vec<Body>, contract: Contract) -> Result<Body> {
         }
         let kept = Held::of(k, &breps.iter().collect::<Vec<_>>(), expect)?;
         let booleans = AtomicBool::new(false);
-        let done = match sm::union_all_breps_with(k, breps, |kernel, pairs| {
-            crate::session::run_parallel(kernel, pairs, |wk, (a, b)| {
-                union_step(wk, a, b, &booleans)
+        // each body under its place in the list, or in the list this one is backwards
+        let all = breps.len();
+        let mut named: Vec<(usize, Brep)> = breps.into_iter().enumerate().collect();
+        if keeping.is_some_and(|keeping| keeping.backwards) {
+            for (at, _) in &mut named {
+                *at = all.saturating_sub(at.saturating_add(1));
+            }
+        }
+        let done = match sm::union_all_named_breps_with(k, named, |kernel, mut pairs| {
+            if let Some(Keeping {
+                made,
+                backwards: true,
+            }) = keeping
+            {
+                pairs = made.up_to_a_failed(pairs);
+            }
+            crate::session::run_parallel(kernel, pairs, |wk, pair| match keeping {
+                Some(keeping) => keeping.step(wk, pair, all, &booleans),
+                None => union_step(wk, pair.a, pair.b, &booleans),
             })
         })? {
             Some(mut r) => {
@@ -1506,6 +1658,94 @@ mod tests {
         let u = union_all(boxes).unwrap();
         let v = u.volume(1e-8).unwrap();
         assert!((v - 3.0).abs() < 3.0 * 1e-9, "{v}");
+    }
+
+    /// Five boxes in a row, 0.4 apart, each overlapping the next, `1 + 4 * 0.4 = 2.6` of volume.
+    fn row_of_five() -> Vec<Body> {
+        (0..5)
+            .map(|i| make_box([f64::from(i) * 0.4, 0.0, 0.0], [1.0, 1.0, 1.0]).unwrap())
+            .collect()
+    }
+
+    /// A list tried both ways runs six booleans, not eight: four for the first union, pairs 0-1 and
+    /// 2-3, then 01-23, then those with 4. Backwards the boxes come in the same two pairs, which
+    /// are not united again, then 4-23, then those with 01. What it gives is what a union that
+    /// keeps nothing gives of the list backwards, and the full check passes it.
+    #[test]
+    fn a_list_tried_both_ways_unites_no_pair_twice() {
+        use solidcore::kernel::WorkCounters;
+        all_fixes();
+        let mut seen = Vec::new();
+        let (last, ran) = session::counted(WorkCounters::booleans, || {
+            union_all_either_way(row_of_five(), |u| {
+                seen.push((u.volume(1e-10)?, u.counts()?));
+                Ok(seen.len() == 2)
+            })
+            .unwrap()
+            .unwrap()
+        });
+        assert_eq!(ran, 6);
+        assert_eq!(last.check(CheckLevel::All).unwrap().failures, 0);
+        let mut reversed = row_of_five();
+        reversed.reverse();
+        for (alone, (volume, counts)) in [row_of_five(), reversed].into_iter().zip(seen) {
+            let alone = union_all(alone).unwrap();
+            assert!((volume - 2.6).abs() < 2.6e-9, "{volume}");
+            assert!((alone.volume(1e-10).unwrap() - volume).abs() < 2.6e-9);
+            assert_eq!(alone.counts().unwrap(), counts);
+        }
+    }
+
+    /// Fewer than five bodies are paired by their place in the list: backwards none of the pairs
+    /// is one of the first union's, and all are united. Three boxes take two booleans each way.
+    #[test]
+    fn a_short_list_backwards_is_united_afresh() {
+        use solidcore::kernel::WorkCounters;
+        all_fixes();
+        let three = row_of_five().into_iter().take(3).collect();
+        let (whole, ran) = session::counted(WorkCounters::booleans, || {
+            union_all_either_way(three, |_| Ok(false)).unwrap()
+        });
+        assert!(whole.is_none());
+        assert_eq!(ran, 4);
+    }
+
+    /// A pair that failed fails the list backwards at once where it comes first, and after the pairs
+    /// before it where it does not: those are united, as they were, to see whether they fail too.
+    #[test]
+    fn a_pair_that_failed_is_not_tried_again() {
+        use solidcore::kernel::WorkCounters;
+        all_fixes();
+        let one = |n| Arc::new(UnionOf::Listed(n));
+        for (pair, booleans) in [([one(0), one(1)], 0), ([one(2), one(3)], 1)] {
+            let made = PairsMade::default();
+            let failed = SolidError::boolean("a test", BooleanFailure::IntersectionNotImprinted);
+            made.held().insert(pair, PairMade::Failed(failed));
+            let mut reversed = row_of_five();
+            reversed.reverse();
+            let keeping = Keeping {
+                made: &made,
+                backwards: true,
+            };
+            let (united, ran) = session::counted(WorkCounters::booleans, || {
+                union_in_order(reversed, Contract::Closed, Some(keeping))
+            });
+            assert!(united.is_err());
+            assert_eq!(ran, booleans);
+        }
+    }
+
+    /// A stop is the caller's, not a union that failed: it ends the search and is given as it came.
+    #[test]
+    fn a_stop_ends_a_list_tried_both_ways() {
+        all_fixes();
+        let mut asked = 0;
+        let stopped = union_all_either_way(row_of_five(), |_| {
+            asked += 1;
+            Err(Error::Cancelled)
+        });
+        assert!(matches!(stopped, Err(Error::Cancelled)));
+        assert_eq!(asked, 1);
     }
 
     /// One body through `union_all` makes no boolean, so the tolerance update does not touch it:

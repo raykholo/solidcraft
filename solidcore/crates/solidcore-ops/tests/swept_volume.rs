@@ -3950,6 +3950,41 @@ fn a_slide_that_does_not_join_directly_is_refused_directly() {
     assert!((v - whole).abs() < 1e-6 * whole, "{v}");
 }
 
+/// The two shortcuts of the check on a joined sweep decide as the longer way does, on a standing
+/// ring slid by more than its width, by a little, and aslant: the cheap test of the volume's sign
+/// says what the measure says, and the points inside the faces and where the slide brought them
+/// from are placed against the ring alike in one call and in two.
+#[test]
+fn the_check_of_a_slid_ring_decides_as_its_longer_way() {
+    all_fixes();
+    let circle = Curve::Arc {
+        center: [0.0, 3.0, 0.0],
+        axis: [0.0, 0.0, 1.0],
+        reference: [1.0, 0.0, 0.0],
+        radius: 1.0,
+        start: 0.0,
+        end: TAU,
+    };
+    let ring = revolve(&[circle], [0.0; 3], [1.0, 0.0, 0.0], TAU, true).unwrap();
+    for by in [[0.0, 9.0, 0.0], [0.0, 0.3, 0.0], [0.0, 0.6, 0.8]] {
+        let slide = Motion::Slide { by };
+        let swept = swept_volume(&ring, &slide).unwrap();
+        assert!(swept.clearly_encloses_volume().unwrap(), "{by:?}");
+        assert!(swept.volume(1e-6).unwrap() > 0.0, "{by:?}");
+        let (_, order) = swept.to_record().unwrap();
+        let mut points = swept.face_internal_points(&order).unwrap();
+        let back: Vec<[f64; 3]> = points.iter().map(|&p| slide.at(p, -1.0)).collect();
+        let placed = |points: &[[f64; 3]]| -> Vec<_> {
+            let classes = ring.classify_points(points).unwrap();
+            classes.into_iter().map(Result::ok).collect()
+        };
+        let mut apart = placed(&points);
+        apart.extend(placed(&back));
+        points.extend(back);
+        assert_eq!(placed(&points), apart, "{by:?}");
+    }
+}
+
 /// Convex tools carried along one line, level and aslant: the tool's own volume and its
 /// silhouette along the path times the path's length.
 ///

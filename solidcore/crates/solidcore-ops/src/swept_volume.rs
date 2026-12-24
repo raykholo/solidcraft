@@ -572,20 +572,10 @@ fn swept_from_cut(body: &Body, cut: &Body, motion: &Motion, spheres: bool) -> Re
     // otherwise the solid united with the prism of each front face
     let bodies = parts_from_cut(cut, &sorted, motion, spheres)?;
     // a union can lose a piece that lies along another within its tolerance and say nothing
-    let mut why = Error::Unsupported(NOT_JOINED);
-    let backwards = bodies.iter().rev().map(Body::copy).collect::<Result<_>>()?;
-    for order in [bodies, backwards] {
-        match crate::boolean::union_all(order).and_then(|swept| {
-            let whole = bounds_the_sweep(&swept, cut, motion)? && reads_back(&swept)?;
-            Ok(whole.then_some(swept))
-        }) {
-            Ok(Some(swept)) => return Ok(swept),
-            Ok(None) => {}
-            Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
-            Err(e) => why = e,
-        }
-    }
-    Err(why)
+    let swept = crate::boolean::union_all_either_way(bodies, |swept| {
+        Ok(bounds_the_sweep(swept, cut, motion)? && reads_back(swept)?)
+    })?;
+    swept.ok_or(Error::Unsupported(NOT_JOINED))
 }
 
 /// The cut body and the prism each of its front faces sweeps ([`swept_parts`]); `spheres` as
@@ -676,17 +666,18 @@ fn read_back(swept: Body) -> Result<Body> {
 fn bounds_the_sweep(swept: &Body, solid: &Body, motion: &Motion) -> Result<bool> {
     use crate::measure::PointClass;
     // a body with no volume, or inside out, bounds nothing
-    match swept.volume(1e-6) {
-        Ok(v) if v > 0.0 => {}
-        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
-        _ => return Ok(false),
+    if !encloses_volume(swept)? {
+        return Ok(false);
     }
     let (record, order) = swept.to_record()?;
     let sides = face_sides(&record);
     let placed = swept.face_internal_points(&order).and_then(|points| {
-        let started = solid.classify_points(&points)?;
-        let back: Vec<[f64; 3]> = points.iter().map(|&p| motion.at(p, -1.0)).collect();
-        let ended = solid.classify_points(&back)?;
+        // the points and where the motion brought them from, in one call: the solid's search
+        // structures are made once for all of them
+        let back = points.iter().map(|&p| motion.at(p, -1.0));
+        let both: Vec<[f64; 3]> = points.iter().copied().chain(back).collect();
+        let mut started = solid.classify_points(&both)?;
+        let ended = started.split_off(points.len().min(started.len()));
         Ok((points, started, ended))
     });
     let (points, started, ended) = match placed {
@@ -730,6 +721,23 @@ fn bounds_the_sweep(swept: &Body, solid: &Body, motion: &Motion) -> Result<bool>
         }
     }
     Ok(true)
+}
+
+/// Whether `swept` encloses a positive volume. Only the sign is asked, so it is measured, to 1e-6,
+/// only where the kernel's cheap test does not show it ([`Body::clearly_encloses_volume`]).
+///
+/// # Errors
+/// A cancel and spent fuel. A body that cannot be measured encloses none.
+fn encloses_volume(swept: &Body) -> Result<bool> {
+    match swept.clearly_encloses_volume() {
+        Ok(true) => return Ok(true),
+        Err(e) if stops(&e) => return Err(e),
+        Ok(false) | Err(_) => {}
+    }
+    match swept.volume(1e-6) {
+        Err(e) if stops(&e) => Err(e),
+        measured => Ok(measured.is_ok_and(|v| v > 0.0)),
+    }
 }
 
 /// Whether `face` lies on a surface the screw `motion` itself sweeps, so that it moves along itself

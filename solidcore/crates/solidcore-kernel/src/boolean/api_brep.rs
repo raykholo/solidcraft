@@ -25,6 +25,7 @@
 //! | [`piecewise_merge`], [`PiecewiseMergeOutcome`] | `SmApiPiecewiseMerge`                       |
 //! | [`boolean_lists`], [`BooleanListsResult`]     | `SmApiBooleanLists`                          |
 //! | [`boolean_trees`]                             | `SmApiBooleanTrees`                          |
+//! | [`union_all_named_breps_with`], [`UnionPair`], [`UnionOf`] | not upstream       |
 //! | [`tessellate_boundaries`]                     | `SmApiTessellateBoundaries`                  |
 //!
 //! Deviations:
@@ -92,6 +93,8 @@
 //!   ([`crate::topology::Edge::vertices`], `Face::shell`, ..., which topology edits
 //!   inside the merge do not maintain) rewritten from its use links by
 //!   [`Brep::refresh_cached_topology`]; nothing else changes.
+
+use std::sync::Arc;
 
 use crate::boolean::merge::MergeOptions;
 use crate::error::boolean::{BooleanFailure, BooleanStage};
@@ -1941,13 +1944,76 @@ pub fn union_all_breps_with<F>(
 where
     F: FnMut(&mut Kernel, Vec<(Brep, Brep)>) -> Result<Vec<Brep>>,
 {
+    let named = breps.into_iter().enumerate().collect();
+    union_all_named_breps_with(k, named, |k, pairs| {
+        run_pairs(k, pairs.into_iter().map(|p| (p.a, p.b)).collect())
+    })
+}
+
+/// What an operand of a pairwise union in a list's union holds
+/// ([`union_all_named_breps_with`]), and how it was put together. Two operands of the same
+/// value were made from the same listed B-reps by the same unions in the same order, so they are
+/// the same B-rep, and a pair of them gives the same union.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UnionOf {
+    /// The listed B-rep of this name.
+    Listed(usize),
+    /// The union of these, in this order.
+    United(Vec<Arc<UnionOf>>),
+}
+
+impl UnionOf {
+    /// How many listed B-reps it holds.
+    #[must_use]
+    pub fn listed(&self) -> usize {
+        match self {
+            UnionOf::Listed(_) => 1,
+            UnionOf::United(parts) => parts
+                .iter()
+                .fold(0, |n, part| n.saturating_add(part.listed())),
+        }
+    }
+}
+
+/// Two overlapping B-reps [`union_all_named_breps_with`] asks its caller to unite, `a` with `b`.
+#[derive(Debug)]
+pub struct UnionPair {
+    /// The first operand.
+    pub a: Brep,
+    /// The second operand.
+    pub b: Brep,
+    /// What `a` and `b` hold.
+    pub of: [Arc<UnionOf>; 2],
+}
+
+/// [`union_all_breps_with`] of B-reps each with a name of the caller's, telling `run_pairs` what
+/// each pair holds. A list of five or more that overlap is paired by where its B-reps lie, so the
+/// same B-reps in another order can come in the same pairs: a caller that tries both orders knows
+/// them by [`UnionPair::of`], and need not unite them again.
+///
+/// # Errors
+///
+/// Those of [`union_all_breps_with`].
+pub fn union_all_named_breps_with<F>(
+    k: &mut Kernel,
+    breps: Vec<(usize, Brep)>,
+    mut run_pairs: F,
+) -> Result<Option<Brep>>
+where
+    F: FnMut(&mut Kernel, Vec<UnionPair>) -> Result<Vec<Brep>>,
+{
     if breps.len() <= 1 {
-        return Ok(breps.into_iter().next());
+        return Ok(breps.into_iter().next().map(|(_, brep)| brep));
     }
     let mut items = Vec::new();
-    for (index, mut brep) in breps.into_iter().enumerate() {
+    for (index, (name, mut brep)) in breps.into_iter().enumerate() {
         let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-        items.push(UnionItem { index, brep, bbox });
+        items.push(UnionItem {
+            index,
+            brep,
+            bbox,
+            of: Arc::new(UnionOf::Listed(name)),
+        });
     }
     let Some(merged) = reduce_union_items(k, items, &mut run_pairs)? else {
         return Ok(None);
@@ -1959,6 +2025,7 @@ struct UnionItem {
     index: usize,
     brep: Brep,
     bbox: Option<crate::geom::extent3d::Extent3d>,
+    of: Arc<UnionOf>,
 }
 
 fn union_two_breps_serial(k: &mut Kernel, mut a: Brep, mut b: Brep) -> Result<Brep> {
@@ -2151,15 +2218,27 @@ fn union_two_items<F>(
     run_pairs: &mut F,
 ) -> Result<UnionItem>
 where
-    F: FnMut(&mut Kernel, Vec<(Brep, Brep)>) -> Result<Vec<Brep>>,
+    F: FnMut(&mut Kernel, Vec<UnionPair>) -> Result<Vec<Brep>>,
 {
     let index = a.index.min(b.index);
+    let parts = [a.of.clone(), b.of.clone()];
+    let of = Arc::new(UnionOf::United(parts.to_vec()));
     if boxes_disjoint_same_tol(&a, &b) {
         let mut brep = combine_disjoint_breps(k, vec![a.brep, b.brep])?;
         let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-        return Ok(UnionItem { index, brep, bbox });
+        return Ok(UnionItem {
+            index,
+            brep,
+            bbox,
+            of,
+        });
     }
-    let mut results = run_pairs(k, vec![(a.brep, b.brep)])?;
+    let pair = UnionPair {
+        a: a.brep,
+        b: b.brep,
+        of: parts,
+    };
+    let mut results = run_pairs(k, vec![pair])?;
     let mut brep = results.pop().ok_or_else(|| {
         SolidError::invalid_input(
             "boolean::api_brep::union_two_items",
@@ -2167,7 +2246,12 @@ where
         )
     })?;
     let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-    Ok(UnionItem { index, brep, bbox })
+    Ok(UnionItem {
+        index,
+        brep,
+        bbox,
+        of,
+    })
 }
 
 fn reduce_union_items<F>(
@@ -2176,7 +2260,7 @@ fn reduce_union_items<F>(
     run_pairs: &mut F,
 ) -> Result<Option<UnionItem>>
 where
-    F: FnMut(&mut Kernel, Vec<(Brep, Brep)>) -> Result<Vec<Brep>>,
+    F: FnMut(&mut Kernel, Vec<UnionPair>) -> Result<Vec<Brep>>,
 {
     if items.len() <= 1 {
         return Ok(items.into_iter().next());
@@ -2201,7 +2285,7 @@ fn combine_disjoint_union_items<F>(
     run_pairs: &mut F,
 ) -> Result<UnionItem>
 where
-    F: FnMut(&mut Kernel, Vec<(Brep, Brep)>) -> Result<Vec<Brep>>,
+    F: FnMut(&mut Kernel, Vec<UnionPair>) -> Result<Vec<Brep>>,
 {
     let mut by_tol: std::collections::BTreeMap<u64, Vec<UnionItem>> =
         std::collections::BTreeMap::new();
@@ -2218,10 +2302,18 @@ where
     for group in by_tol.into_values() {
         if group.len() >= 2 {
             let index = group.iter().map(|x| x.index).min().unwrap_or(0);
+            let of = Arc::new(UnionOf::United(
+                group.iter().map(|item| item.of.clone()).collect(),
+            ));
             let breps: Vec<Brep> = group.into_iter().map(|item| item.brep).collect();
             let mut brep = combine_disjoint_breps(k, breps)?;
             let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-            merged_groups.push(UnionItem { index, brep, bbox });
+            merged_groups.push(UnionItem {
+                index,
+                brep,
+                bbox,
+                of,
+            });
         } else if let Some(single) = group.into_iter().next() {
             merged_groups.push(single);
         }
@@ -2251,7 +2343,7 @@ fn reduce_union_component<F>(
     run_pairs: &mut F,
 ) -> Result<UnionItem>
 where
-    F: FnMut(&mut Kernel, Vec<(Brep, Brep)>) -> Result<Vec<Brep>>,
+    F: FnMut(&mut Kernel, Vec<UnionPair>) -> Result<Vec<Brep>>,
 {
     if comp.len() == 1 {
         if let Some(only) = comp.pop() {
@@ -2300,27 +2392,38 @@ fn reduce_pairwise_morton<F>(
     run_pairs: &mut F,
 ) -> Result<UnionItem>
 where
-    F: FnMut(&mut Kernel, Vec<(Brep, Brep)>) -> Result<Vec<Brep>>,
+    F: FnMut(&mut Kernel, Vec<UnionPair>) -> Result<Vec<Brep>>,
 {
     if level.len() >= 5 {
         sort_morton(&mut level);
     }
     while level.len() > 1 {
         let mut next: Vec<UnionItem> = Vec::new();
-        let mut bool_indices: Vec<usize> = Vec::new();
-        let mut bool_pairs: Vec<(Brep, Brep)> = Vec::new();
+        let mut made_of: Vec<(usize, Arc<UnionOf>)> = Vec::new();
+        let mut bool_pairs: Vec<UnionPair> = Vec::new();
         let mut it = level.into_iter();
         while let Some(a) = it.next() {
             match it.next() {
                 Some(b) => {
+                    let index = a.index.min(b.index);
+                    let parts = [a.of.clone(), b.of.clone()];
+                    let of = Arc::new(UnionOf::United(parts.to_vec()));
                     if boxes_disjoint_same_tol(&a, &b) {
-                        let index = a.index.min(b.index);
                         let mut brep = combine_disjoint_breps(k, vec![a.brep, b.brep])?;
                         let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-                        next.push(UnionItem { index, brep, bbox });
+                        next.push(UnionItem {
+                            index,
+                            brep,
+                            bbox,
+                            of,
+                        });
                     } else {
-                        bool_indices.push(a.index.min(b.index));
-                        bool_pairs.push((a.brep, b.brep));
+                        made_of.push((index, of));
+                        bool_pairs.push(UnionPair {
+                            a: a.brep,
+                            b: b.brep,
+                            of: parts,
+                        });
                     }
                 }
                 None => next.push(a),
@@ -2328,15 +2431,20 @@ where
         }
         if !bool_pairs.is_empty() {
             let results = run_pairs(k, bool_pairs)?;
-            if results.len() != bool_indices.len() {
+            if results.len() != made_of.len() {
                 return Err(SolidError::invalid_input(
                     "boolean::api_brep::reduce_pairwise_morton",
                     "pairwise union runner returned mismatched count",
                 ));
             }
-            for (index, mut brep) in bool_indices.into_iter().zip(results) {
+            for ((index, of), mut brep) in made_of.into_iter().zip(results) {
                 let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-                next.push(UnionItem { index, brep, bbox });
+                next.push(UnionItem {
+                    index,
+                    brep,
+                    bbox,
+                    of,
+                });
             }
         }
         next.sort_by_key(|it| it.index);
@@ -3612,6 +3720,49 @@ mod tests {
         assert!(boolean_trees(&mut k, &mut breps, &[0, -1]).is_err());
         assert!(breps.first().unwrap().is_none());
         assert!(breps.get(1).unwrap().is_some());
+    }
+
+    /// Five boxes in a row, each overlapping the next, listed forwards and backwards under the same
+    /// names: the first pairs are the same two in both orders, so a caller that kept their unions
+    /// has them, and the last union is of the two orders' own.
+    #[test]
+    fn a_list_backwards_is_paired_as_forwards() {
+        use crate::math::Point3;
+        use crate::primitive::api_primitives::create_box;
+
+        let mut k = Kernel::default();
+        let mut asked = |names: [usize; 5]| {
+            let mut pairs = Vec::new();
+            let mut boxes = Vec::new();
+            for name in names {
+                let at = Point3::new(0.4 * [0.0, 1.0, 2.0, 3.0, 4.0][name], 0.0, 0.0);
+                boxes.push((name, create_box(&mut k, at, 1.0, 1.0, 1.0).unwrap()));
+            }
+            union_all_named_breps_with(&mut k, boxes, |k, now| {
+                // only the pairing is asked: a box over the whole row stands for each union
+                let mut out = Vec::new();
+                for pair in now {
+                    pairs.push(pair.of);
+                    out.push(create_box(k, Point3::new(0.0, 0.0, 0.0), 2.6, 1.0, 1.0)?);
+                }
+                Ok(out)
+            })
+            .unwrap()
+            .unwrap();
+            pairs
+        };
+        let forwards = asked([0, 1, 2, 3, 4]);
+        let backwards = asked([4, 3, 2, 1, 0]);
+        let one = |n| Arc::new(UnionOf::Listed(n));
+        let first = [[one(0), one(1)], [one(2), one(3)]];
+        assert_eq!(forwards.len(), 4);
+        assert_eq!(backwards.len(), 4);
+        assert_eq!(forwards.get(..2), Some(first.as_slice()));
+        assert_eq!(backwards.get(..2), Some(first.as_slice()));
+        assert_ne!(forwards.last(), backwards.last());
+        for [a, b] in [forwards.last().unwrap(), backwards.last().unwrap()] {
+            assert_eq!(a.listed() + b.listed(), 5);
+        }
     }
 
     #[test]
