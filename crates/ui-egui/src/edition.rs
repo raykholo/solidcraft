@@ -36,6 +36,14 @@ pub const DEFAULT_THEME_DAY: &str = if SOLIDCAT { "solidcat" } else { "light" };
 /// The theme used when the operating system is dark.
 pub const DEFAULT_THEME_NIGHT: &str = if SOLIDCAT { "solidcat-dark" } else { "dark" };
 
+/// How much more of a panel's edge this theme's corners take than SolidCraft's 8-point ones, in points:
+/// a panel cuts its content where its rounded corner begins. 0 in SolidCraft's own themes, so a test
+/// that adds it asks no less there.
+#[cfg(test)]
+pub(crate) fn rounder_corners() -> f32 {
+    (f32::from(solidcraft_theme::Tokens::get().radius_lg) - 8.0).max(0.0) * (1.0 - std::f32::consts::FRAC_1_SQRT_2)
+}
+
 /// The `keep_unsaved_in_browser` preference's default. SolidCat keeps a copy of every unsaved design
 /// in the browser from the first visit, so closing the page loses none of them. Only the web app
 /// reads the preference.

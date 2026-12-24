@@ -2776,7 +2776,9 @@ fn appearance_editor_e2_sections_are_ordered_collapsed_and_expand_for_each_metho
                     bounds.x1 > bounds.x0 && bounds.y1 > bounds.y0 && bounds.y0 >= f64::from(glass.bottom()) && bounds.y1 <= f64::from(coat.top())
                 })
         });
-        let painted = h.shapes.iter().any(|shape| painted_reason(&shape.shape, expected, scope, shape.clip_rect.intersect(h.ctx.content_rect())));
+        let painted = h.shapes.iter().any(|shape| {
+            painted_reason(&shape.shape, expected, scope, shape.clip_rect.expand(crate::edition::rounder_corners()).intersect(h.ctx.content_rect()))
+        });
         let texts: Vec<_> = h.shapes.iter().filter_map(|shape| text_places(&shape.shape, expected).map(|rect| (rect, shape.clip_rect))).collect();
         assert_eq!(accessible, painted, "{key}: Glass note metadata and clipped paint disagree in {scope:?}: {texts:?}");
         accessible && painted
@@ -4612,7 +4614,8 @@ fn check_capability_notes_are_method_specific_painted_accessible_and_read_only()
                 _ => false,
             }
         }
-        h.shapes.iter().any(|shape| text(&shape.shape, expected, shape.clip_rect.intersect(h.ctx.content_rect())))
+        let corners = crate::edition::rounder_corners();
+        h.shapes.iter().any(|shape| text(&shape.shape, expected, shape.clip_rect.expand(corners).intersect(h.ctx.content_rect())))
     }
     fn accessible(h: &Harness, expected: &str) -> bool {
         h.output.accesskit_update.as_ref().unwrap().nodes.iter().any(|(_, node)| {

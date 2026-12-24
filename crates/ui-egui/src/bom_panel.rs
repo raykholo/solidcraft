@@ -884,7 +884,7 @@ mod tests {
             }
             let quantity = solidcraft_ui_registry::rect_of("dialog:column:bom:Qty").unwrap();
             assert!(
-                viewport.expand(1.0).contains_rect(quantity),
+                viewport.expand(1.0 + crate::edition::rounder_corners()).contains_rect(quantity),
                 "quantity is visible at panel width {width}: {quantity:?} in {viewport:?}, {panel:?}"
             );
             let part = solidcraft_ui_registry::rect_of("dialog:column:bom:Part number").unwrap();
