@@ -1,4 +1,5 @@
 //! Bind the shared host to existing application content, without owning that content.
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -1320,11 +1321,11 @@ fn sync_sketch_options(app: &mut crate::SolveApp) -> PanelResult<()> {
 
 /// A panel the window's size can hide: its instance id, icon and title, and whether it waits for
 /// the person's answer (then it shows as its button would show it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SizedPanel {
-    pub id: &'static str,
+    pub id: Cow<'static, str>,
     pub icon: &'static str,
-    pub title_key: &'static str,
+    pub title: Cow<'static, str>,
     pub waits: bool,
 }
 
@@ -1346,11 +1347,21 @@ pub(crate) fn sized_panels(app: &crate::SolveApp) -> Option<SizedPanels> {
     // The History's tab icon is the Browser's; its button shows the History bar's Play instead.
     let icon = |product: Product| if product == Product::History { "play" } else { product.icon() };
     let waits = |product: Product| product == Product::Assistant && app.agent_chat.awaits_answer();
-    let sized = |product: Product| SizedPanel { id: product.id(), icon: icon(product), title_key: product.title_key(), waits: waits(product) };
+    let sized = |product: Product| SizedPanel {
+        id: product.id().into(),
+        icon: icon(product),
+        title: solidcraft_ui_text::tr(product.title_key()).into(),
+        waits: waits(product),
+    };
     let open = |id: &InstanceId| {
         let product = Product::from_instance(id).ok()?;
         let instance = layout.instance(id).ok()?;
         (instance.requested_open && product.offered(app)).then_some(product)
+    };
+    // On a phone or tablet a plugin's panel (the lessons) gives its room back as the Browser does.
+    let plugin = |id: &InstanceId| {
+        let open = crate::edition::SOLIDCAT && layout.instance(id).is_ok_and(|instance| instance.requested_open);
+        if open { integration.plugins.sized(id) } else { None }
     };
     let mut sides: Vec<&Column> = layout.columns.iter().filter(|column| column.zone.side()).collect();
     sides.sort_by_key(|column| column.zone);
@@ -1362,8 +1373,7 @@ pub(crate) fn sized_panels(app: &crate::SolveApp) -> Option<SizedPanels> {
                 .iter()
                 .filter(|section| section.column.as_ref() == Some(&column.id) && section.location.zone() == column.zone)
                 .flat_map(|section| section.tabs.iter())
-                .filter_map(open)
-                .map(sized)
+                .filter_map(|id| open(id).map(sized).or_else(|| plugin(id)))
                 .collect();
             (!panels.is_empty()).then_some((panels, column.width))
         })

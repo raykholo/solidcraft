@@ -34,6 +34,12 @@ On X11 (and XWayland, the default on KDE and GNOME) the mouse and pen come from 
 - Sketch entry (`pencil::sketch_stroke`): with no tool or sketch open, a bare pen tip can start drawing on a picked planar face or visible plane. The pen starts drawing when egui recognizes a drag. Short taps still select. The first stroke becomes a line, and the view turns to face the sketch after lift. A stroke that starts in empty space still box-selects, even if it crosses a face later. This works without Pencil mode.
 - Pen buttons (`pen_buttons.rs`): Preferences > Pen & Touch gives the barrel button, the second barrel button, the eraser and the tip's hold a job each. The hold is for pens with no buttons: the tip held still for Select Other's hold, then moved on. With no job it draws a selection box from where it was held, as before. With a job, the job takes the press there instead (Right-click opens the pen wheel or the menu at that point). Held still and lifted still, it opens Select Other whatever the job is.
 - Mouse behaviour is the same as before. egui's events for the mouse are untouched.
+- A finger in SolidCat (`two_fingers.rs`, `navigation.rs`; stock SolidCraft takes a finger as before):
+  - With no tool open one finger turns the model, two fingers pan and pinch-zoom together, a tap selects, and a still hold opens the context menu when it lifts. The first finger turns touchscreen navigation on, unless the person set that preference.
+  - With a tool or a dialog open one finger draws or picks. A second finger takes back what the first one's press had started, and until every finger is up only the view moves.
+  - After a finger, controls are at least 40 points high. After a mouse they are their usual size, and a pen changes nothing. Sizes never change while a press is down.
+- Small windows (`small_window.rs`): in SolidCat a plugin's side panel, such as the lessons, folds behind a button as the Browser does. It stays open while it is hidden, and a phone shows one side panel at a time.
+- The web app's canvas follows the visual viewport (`apps/solidcraft-web/src/visible_area.rs`), so the page ends above an on-screen keyboard.
 
 ## Adding a platform (iOS, Android, a native pen)
 

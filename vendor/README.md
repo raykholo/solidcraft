@@ -150,6 +150,9 @@ SolidCraft changes to egui and eframe:
   panels and views name the main window, so on Windows they stay above it and minimise with it
   (#20963, `crates/ui-kit/src/window_chrome.rs`). egui has no way to name an owner window.
 
+- `crates/egui/src/widgets/text_edit/builder.rs`: a focused `TextEdit` scrolls its cursor into view
+  when the screen gets shorter, as it does when an on-screen keyboard opens.
+
 - `crates/egui/src/widgets/text_edit/{builder.rs,mod.rs}`, `crates/egui/src/widgets/mod.rs`,
   `crates/egui/src/atomics/container_atom.rs`, `crates/egui/src/lib.rs`: a vertically centred
   `TextEdit` lifts its single row of text so the middle of a capital's ink lands in the middle of

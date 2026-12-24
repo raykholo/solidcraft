@@ -1896,6 +1896,10 @@ fn a_finger_held_still_opens_the_list_when_it_lifts() {
     h.app.preferences.touchscreen_navigation = true;
     let p = pos(&at);
     hold_then_drag(&mut h, p, p, false);
+    if crate::edition::SOLIDCAT {
+        assert!(h.app.viewport.context_menu.is_some(), "the lift opened the view's menu");
+        return;
+    }
     assert!(crate::select_other::is_open(&h.app), "the lift opened Select Other");
     assert!(labels(&h).len() >= 2, "{:?}", labels(&h));
     assert!(h.app.session.selection.is_empty(), "{:?}", h.app.session.selection);

@@ -40,6 +40,8 @@ thread_local! {
     /// (dark or light), per thread like the rest. `None`: the built-in palettes.
     static CUSTOM: Cell<Option<Custom>> = const { Cell::new(None) };
     /// Paint-only panel palette. It never changes authored theme state or cache generations.
+    /// The last input came from a finger: what is tapped is at least [`TOUCH_TARGET`] tall.
+    static TOUCH: Cell<bool> = const { Cell::new(false) };
     static PANEL_TOKENS: Cell<Option<Tokens>> = const { Cell::new(None) };
     static CUSTOM_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// The application bar's logo in the theme's accent instead of its own logo colours
@@ -54,6 +56,24 @@ thread_local! {
     /// The last published frame, guarded by every palette input so another app/context cannot
     /// reuse it after changing the thread's theme. Resolution/fade state lives in that context.
     static PUBLISHED: Cell<Option<PublishedTab>> = const { Cell::new(None) };
+}
+
+/// The least height of what a finger taps, in points.
+pub const TOUCH_TARGET: f32 = 40.0;
+
+/// Size what is tapped for a finger, or as the theme has it (a mouse).
+pub fn set_touch(on: bool) {
+    TOUCH.set(on);
+}
+
+/// Whether what is tapped is sized for a finger now.
+pub fn touch() -> bool {
+    TOUCH.get()
+}
+
+/// The height of something tapped that is `height` tall for a mouse.
+pub fn target(height: f32) -> f32 {
+    if touch() { height.max(TOUCH_TARGET) } else { height }
 }
 
 /// Every input of the thread's theme state: a palette resolved under one is stale under another.
@@ -1556,6 +1576,34 @@ impl Tokens {
     /// [`Tokens::get`] in another colour vision mode: the Colour vision preference previews the
     /// mode being chosen before it is applied (#7152).
     pub fn get_in(mode: ColorVision) -> Tokens {
+        Self::resolved_in(mode).sized_for_touch()
+    }
+
+    /// These tokens with every control a finger taps at least [`TOUCH_TARGET`] tall, and the bands
+    /// that hold them taller by the same amount; unchanged for a mouse ([`set_touch`]).
+    fn sized_for_touch(mut self) -> Tokens {
+        if !touch() {
+            return self;
+        }
+        // The header and the footer keep the room they have around their buttons.
+        self.form_header_height = self.form_header_height.max(TOUCH_TARGET + self.space_8);
+        self.form_footer_height = self.form_footer_height.max(TOUCH_TARGET + self.space_16);
+        for height in [
+            &mut self.control_height,
+            &mut self.form_button_height,
+            &mut self.form_checkbox_height,
+            &mut self.form_close_size,
+            &mut self.sketch_mode_size,
+            &mut self.file_nav_height,
+            &mut self.file_action_height,
+            &mut self.file_back_height,
+        ] {
+            *height = height.max(TOUCH_TARGET);
+        }
+        self
+    }
+
+    fn resolved_in(mode: ColorVision) -> Tokens {
         if let Some(tokens) = PANEL_TOKENS.get() {
             return tokens;
         }

@@ -1142,9 +1142,9 @@ fn handle_input(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, resp: &egui::
     // used since the app started, or Pencil mode) the pen does their work and fingers move the view.
     let pen = app.pen_seen || app.preferences.pencil_mode;
     let touch_enabled = (app.preferences.touchscreen_navigation || app.preferences.pencil_mode)
-        && (pen || (app.tool.is_none() && app.dialog.is_none()))
+        && (pen || crate::edition::SOLIDCAT || (app.tool.is_none() && app.dialog.is_none()))
         && app.viewport.context_menu.is_none();
-    let had_touch = app.viewport.touch.owned;
+    let had_touch = app.viewport.touch.owned();
     // Pencil mode's palms (a touch that landed while the pen tip was down) stay out of the
     // gesture; palms that a second finger turned into a gesture join it where they are now.
     // With a tool or a dialog open, fingers navigate only because a pen is in use: the pen's own
@@ -1162,11 +1162,23 @@ fn handle_input(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, resp: &egui::
             }))
         });
     }
-    let sources = TouchSources { ignore: &ignore, promote: &app.viewport.fingers.promote_now, holding: crate::select_other::holding(app) };
     // Keep the pivot through lift, before the contact tracker resets its twist.
     let touch_twisting = app.preferences.touch_twist_turns && app.viewport.touch.owned && app.viewport.touch.twist.turning;
     let touch_flat = app.viewport.touch.twist_flat.unwrap_or_else(|| app.cam.aligned_standard_view(1e-4).is_some());
-    let touch = app.viewport.touch.frame(ui, resp.rect, &[axes, readout.unwrap_or(Rect::NOTHING)], inside, touch_enabled, caps.orbit, sources);
+    let mut contacts = std::mem::take(&mut app.viewport.touch);
+    // SolidCat shares the fingers: with a tool open one finger draws, with a dialog open one finger
+    // on a handle drags it, and two fingers move the view either way.
+    let busy = (app.tool.is_some(), app.dialog.is_some());
+    let taken = |p: Pos2| {
+        app.tool.is_some()
+            || crate::canvas::owns_pointer(app, &projection(app, rect), p)
+            || ui.ctx().widget_hits_at(p).drag.is_some_and(|w| w.id != resp.id)
+    };
+    let shared = (crate::edition::SOLIDCAT && !pen && (busy.0 || busy.1)).then_some(SharedTouch { busy, taken: &taken });
+    let holding = crate::select_other::holding(app);
+    let sources = TouchSources { ignore: &ignore, promote: &app.viewport.fingers.promote_now, holding, shared };
+    let touch = contacts.frame(ui, resp.rect, &[axes, readout.unwrap_or(Rect::NOTHING)], inside, touch_enabled, caps.orbit, sources);
+    app.viewport.touch = contacts;
 
     // ---- navigation ----
     let trackpad_pan = app.preferences.trackpad_pans();
@@ -2638,6 +2650,10 @@ pub(crate) struct TouchNavigation {
     multiple: bool,
     twist: TouchTwist,
     twist_flat: Option<bool>,
+    /// One finger belongs to the open tool, or to the handle it landed on: only two have the view.
+    pair_only: bool,
+    /// The tool and dialog open when the gesture began ([`TouchSources::shared`]).
+    busy: (bool, bool),
 }
 
 #[derive(Default)]
@@ -2746,12 +2762,23 @@ struct TouchSources<'a> {
     promote: &'a [(egui::TouchDeviceId, egui::TouchId, Pos2)],
     /// A hold owns one pointer. Keep tracking contacts so a second finger can still navigate.
     holding: bool,
+    /// With a tool or a dialog open and no pen: how the fingers are shared with it.
+    shared: Option<SharedTouch<'a>>,
+}
+
+/// A tool or a dialog that keeps one finger, while two still move the view (SolidCat).
+#[derive(Clone, Copy)]
+struct SharedTouch<'a> {
+    /// Whether a tool is open, and whether a dialog is.
+    busy: (bool, bool),
+    /// Whether a finger landing here is the tool's or a handle's, and not the view's.
+    taken: &'a dyn Fn(Pos2) -> bool,
 }
 
 impl TouchNavigation {
     /// Touchscreen navigation has the fingers now: their presses are its, not a tool's.
     pub(crate) fn owned(&self) -> bool {
-        self.owned
+        self.owned && (self.multiple || !self.pair_only)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2769,14 +2796,29 @@ impl TouchNavigation {
             *self = Self::default();
             return TouchMotion::default();
         }
+        // A tool or a dialog that opens or closes under the fingers ends their gesture, unless a pen
+        // does its work.
+        let busy = sources.shared.map_or((false, false), |s| s.busy);
+        if crate::edition::SOLIDCAT && !self.contacts.is_empty() && self.busy != busy {
+            *self = Self::default();
+            return TouchMotion::default();
+        }
         let before = self.contacts.clone();
         let old_mode = self.mode;
-        let was_owned = self.owned;
+        let was_owned = self.owned();
         let visible = |p: Pos2| {
             p.is_finite()
                 && rect.contains(p)
                 && !excluded.iter().any(|r| r.contains(p))
                 && ui.ctx().layer_id_at(p).is_none_or(|layer| layer == ui.layer_id())
+        };
+        // A tool's value boxes ride along beside the fingers: passing over one doesn't stop the view.
+        let passable = |p: Pos2| {
+            visible(p)
+                || (sources.shared.is_some()
+                    && p.is_finite()
+                    && rect.contains(p)
+                    && ui.ctx().layer_id_at(p).is_some_and(crate::ui_kit::container::is_canvas))
         };
         // Hit-testing also reads the context, so release its input lock first.
         let promoted = sources.promote.iter().map(|(device_id, id, pos)| egui::Event::Touch {
@@ -2810,6 +2852,8 @@ impl TouchNavigation {
                         self.origin = Some(*pos);
                         self.mode = None;
                         self.multiple = false;
+                        self.busy = busy;
+                        self.pair_only = sources.shared.is_some_and(|s| (s.taken)(*pos));
                     }
                     if !visible(*pos) {
                         self.owned = false;
@@ -2880,8 +2924,8 @@ impl TouchNavigation {
                 && self.owned
                 && !replaced
                 && ui.is_enabled()
-                && before.iter().all(|(_, _, p)| visible(*p))
-                && pair.iter().all(|p| visible(*p))
+                && before.iter().all(|(_, _, p)| passable(*p))
+                && pair.iter().all(|p| passable(*p))
             {
                 centroid_and_mean_radius(&pair.map(screen_point))
                     .ok()
@@ -2924,6 +2968,8 @@ impl TouchNavigation {
             if self.contacts.len() >= 2 {
                 self.multiple = true;
                 self.mode = Some(NavMode::Pan);
+            } else if self.pair_only && !self.multiple {
+                return TouchMotion::default();
             } else if !self.multiple
                 && !sources.holding
                 && let Some(origin) = self.origin
@@ -2956,8 +3002,8 @@ impl TouchNavigation {
             if !ui.is_enabled()
                 || replaced
                 || !stable
-                || !self.contacts.iter().all(|(_, _, p)| visible(*p))
-                || !before.iter().all(|(_, _, p)| visible(*p))
+                || !self.contacts.iter().all(|(_, _, p)| passable(*p))
+                || !before.iter().all(|(_, _, p)| passable(*p))
             {
                 self.twist = TouchTwist::default();
                 self.twist_flat = None;
@@ -8265,6 +8311,50 @@ mod tests {
         assert_ne!(h.app.cam, before, "the finger moved the view");
         let end = at + egui::vec2(100.0, 40.0);
         h.frame_with(vec![button(end, false), egui::Event::PointerGone, nan(End, end)]);
+    }
+
+    /// SolidCat: a finger turns touchscreen navigation on; with the Rectangle tool one finger draws,
+    /// and a second one takes the view without a corner of the finger's drag staying behind.
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn touchscreen_two_fingers_move_the_view_during_a_tool() {
+        use crate::input_sources::{Phase, PointerEvent, PointerFrame, Source};
+        use egui::TouchPhase::{End, Move, Start};
+        let press =
+            |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let stream = |id, phase, at| {
+            let mut input = PointerFrame::default();
+            input.push(PointerEvent::new(Source::Touch, id, phase, at, 0.0));
+            input
+        };
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("sketch.create", serde_json::json!({"plane":"XY"})).unwrap();
+        h.frames(30);
+        h.app.start("sketch.rectangle");
+        h.frames(2);
+        let first = h.app.viewport.rect.unwrap().center();
+        let second = first + egui::vec2(90.0, 0.0);
+        h.frame_with_input(vec![egui::Event::PointerMoved(first), press(first, true)], stream(1, Phase::Down, first));
+        assert!(h.app.preferences.touchscreen_navigation && !h.app.preferences.touchscreen_navigation_set_by_user);
+        h.frame_with_input(vec![finger(1, Start, first.x, first.y)], PointerFrame::default());
+        let dragged = first + egui::vec2(30.0, 20.0);
+        let cam = h.app.cam;
+        h.frame_with_input(vec![egui::Event::PointerMoved(dragged), finger(1, Move, dragged.x, dragged.y)], stream(1, Phase::Move, dragged));
+        assert_eq!(h.app.cam, cam, "one finger draws");
+        assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(1), "the drag placed the first corner");
+        h.frame_with_input(vec![press(second, true)], stream(2, Phase::Down, second));
+        h.frame_with_input(vec![finger(2, Start, second.x, second.y)], PointerFrame::default());
+        assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(0), "the second finger takes the corner back");
+        assert_eq!(h.app.cam, cam, "nothing jumps as it lands");
+        let by = egui::vec2(40.0, 25.0);
+        let (a, b) = (dragged + by, second + by);
+        h.frame_with_input(vec![finger(1, Move, a.x, a.y), finger(2, Move, b.x, b.y)], stream(2, Phase::Move, b));
+        assert_ne!(h.app.cam, cam, "two fingers move the view");
+        h.frame_with_input(vec![press(b, false)], stream(2, Phase::Up, b));
+        h.frame_with_input(vec![press(a, false), finger(2, End, b.x, b.y), egui::Event::PointerGone], PointerFrame::default());
+        h.frame_with_input(vec![press(a, false)], stream(1, Phase::Up, a));
+        h.frame_with_input(vec![press(a, false), finger(1, End, a.x, a.y), egui::Event::PointerGone], PointerFrame::default());
+        assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(0), "the lifts place nothing");
     }
 
     #[test]

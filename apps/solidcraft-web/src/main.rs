@@ -52,6 +52,8 @@ mod unnamed_keys;
 #[cfg(all(target_arch = "wasm32", feature = "usage-stats"))]
 mod usage;
 #[cfg(any(target_arch = "wasm32", test))]
+mod visible_area;
+#[cfg(any(target_arch = "wasm32", test))]
 mod warm_up;
 #[cfg(target_arch = "wasm32")]
 mod wheel_samples;
@@ -2230,6 +2232,7 @@ mod web {
                         }
                         app.embedded = launch.embed;
                         app.embed_editor = launch.editor;
+                        app.touch_first = crate::visible_area::finger_first(&window);
                         // Listening before reading: settings another tab writes from now on are
                         // newer than those read here.
                         let other_tab_prefs = PrefsInbox::default();
@@ -2291,6 +2294,7 @@ mod web {
                         }
                         #[cfg(feature = "solidcat")]
                         crate::cat_pictures::watch_return(&window, &cc.egui_ctx);
+                        crate::visible_area::install(&window, &mouse_canvas);
                         let mouse_buttons = crate::mouse_buttons::install(&window, &mouse_canvas, &cc.egui_ctx);
                         let pointer_stream = crate::pointer_stream::install(&window, &mouse_canvas, &cc.egui_ctx);
                         crate::pen_detection::install(&mut app, &window, &cc.egui_ctx);

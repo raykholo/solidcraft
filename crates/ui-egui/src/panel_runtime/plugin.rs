@@ -33,6 +33,8 @@ struct Snapshot {
     /// The failure banners the user closed since the last frame's sync: plugin and the `seq` of
     /// the failure the banner showed, so a later failure stays shown.
     dismissed: BTreeSet<(String, u64)>,
+    /// The panels hidden for the window's size (SolidCat): out of the layout, still open.
+    hidden: BTreeSet<String>,
 }
 struct QueuedAction {
     document: String,
@@ -62,6 +64,12 @@ impl PluginState {
             runtime.register(registration(panel)?.kind, self.binding(id))?;
         }
         Ok(())
+    }
+    /// What the small window's rule needs of the panel with instance `id`, while its plugin has it.
+    pub(super) fn sized(&self, id: &InstanceId) -> Option<SizedPanel> {
+        let snapshot = self.0.try_borrow().ok()?;
+        let panel = snapshot.panels.get(&id.0)?;
+        Some(SizedPanel { id: id.0.clone().into(), icon: crate::plugin_images::GENERIC, title: panel.panel.title.clone().into(), waits: false })
     }
     /// Make one declared panel a registered kind, as a workspace layout needs it. Idempotent.
     pub(crate) fn ensure_registered(&self, runtime: &mut PanelRuntime, plugin: &str, panel: &model::PanelSpec) -> PanelResult<InstanceId> {
@@ -205,6 +213,8 @@ pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
         }
         snapshot.run_failures.clone_from(&app.session.plugin_state.run_failures);
         snapshot.panels = panels.into_iter().map(|panel| Ok((instance(&panel)?.0, panel))).collect::<PanelResult<_>>()?;
+        let fit = &app.shell.small_window;
+        snapshot.hidden = snapshot.panels.keys().filter(|id| fit.hides(id)).cloned().collect();
         snapshot.images.clear();
         snapshot.artwork.clear();
         for plugin in app.plugin_menu.listed.iter().chain(crate::plugin_slots::discovered_plugins(app)) {
@@ -297,6 +307,10 @@ fn sync_visibility(app: &mut crate::SolveApp, state: &PluginState, id: String, p
     let prior =
         state.0.try_borrow().map_err(|_| error(Rule::Lifecycle, "plugin panel visibility borrowed"))?.visibility.get(&visibility_key).copied();
     let request = panel.visibility_revision > 0 && prior != Some(panel.visibility_revision);
+    if crate::edition::SOLIDCAT && request && panel.visible {
+        // The plugin asks for it: a small window shows it as its button would.
+        app.shell.small_window.reveal(&id);
+    }
     // A panel declared hidden stays out of the dock until the plugin asks for it.
     let open =
         (existing.is_none() && (panel.visible || request)) || (request && panel.visible && existing.is_some_and(|instance| !instance.requested_open));
@@ -460,7 +474,8 @@ impl PanelController for PluginController {
     fn availability(&self, owner: &ContentOwner, _models: &dyn PanelModels) -> Availability {
         let current =
             self.state.0.try_borrow().is_ok_and(|snapshot| matches!(owner, ContentOwner::Document(document) if document.0 == snapshot.document));
-        if current && self.panel().is_ok() {
+        let hidden = self.state.0.try_borrow().is_ok_and(|snapshot| snapshot.hidden.contains(&self.id));
+        if current && !hidden && self.panel().is_ok() {
             Availability::Available
         } else {
             Availability::Unavailable { reason: tr!("ui.plugin_dialog_disabled").into() }

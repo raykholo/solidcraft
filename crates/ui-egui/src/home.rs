@@ -121,6 +121,9 @@ pub(crate) fn open_lessons(app: &mut SolveApp, ctx: &egui::Context) {
 pub(crate) fn reveal_lessons(app: &mut SolveApp, ctx: &egui::Context) {
     let Some((panel, tries)) = app.home.lessons_panel.take() else { return };
     crate::browser::reveal_shared_panel(app, &panel.0);
+    // On a phone the side panels start hidden behind their buttons; the lessons were asked for.
+    app.shell.small_window.reveal(&panel.0);
+    ctx.request_repaint();
     let in_front = app.panel_runtime().is_some_and(|runtime| {
         let layout = runtime.layout().layout();
         layout.instance(&panel).is_ok_and(|instance| instance.requested_open)

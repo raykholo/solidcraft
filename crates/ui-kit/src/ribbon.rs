@@ -262,10 +262,28 @@ pub fn gallery_cell(at: Pos2, index: usize, labels: bool, small_icons: bool) -> 
     Rect::from_min_size(at + vec2(column as f32 * step.x, offset + line as f32 * step.y), vec2(24.0, 20.0))
 }
 
+/// What the label row under a group's buttons grows by for a finger: egui takes a tap a few points
+/// beside it for its own too.
+fn touch_section() -> f32 {
+    if solidcraft_theme::touch() { 12.0 } else { 0.0 }
+}
+
+/// How tall a group's buttons are, with their labels or without.
+pub fn button_height(labels: bool) -> f32 {
+    solidcraft_theme::target(if labels { BUTTON_HEIGHT } else { ICON_BUTTON_HEIGHT })
+}
+
+/// How tall the groups are: their buttons over their label row.
+pub fn group_height(labels: bool) -> f32 {
+    let (group, button) = if labels { (GROUP_HEIGHT, BUTTON_HEIGHT) } else { (ICON_GROUP_HEIGHT, ICON_BUTTON_HEIGHT) };
+    group + button_height(labels) - button + touch_section()
+}
+
 /// The label row under a group's buttons; the small-icon ribbon's is lower, leaving room for
 /// three rows of cells.
 pub fn section_height(small_icons: bool) -> f32 {
-    if small_icons { 16.0 } else { SECTION_HEIGHT }
+    let height = if small_icons { 16.0 } else { SECTION_HEIGHT };
+    height + touch_section()
 }
 
 /// Choose at most two lines at spaces or after `/`, then truncate each line at
@@ -729,8 +747,7 @@ pub fn show(ui: &mut egui::Ui, row: &Row, rect: Rect, more_items: &mut dyn FnMut
     let painter = ui.painter().clone();
     let labels = row.labels;
     let h = &row.handles;
-    let button_height = if labels { BUTTON_HEIGHT } else { ICON_BUTTON_HEIGHT };
-    let group_height = if labels { GROUP_HEIGHT } else { ICON_GROUP_HEIGHT };
+    let (button_height, group_height) = (button_height(labels), group_height(labels));
     let (top, right) = (rect.top(), rect.right());
     let mut px = rect.left();
     let sizes: Vec<PanelSize> = row
@@ -1102,6 +1119,11 @@ pub fn show(ui: &mut egui::Ui, row: &Row, rect: Rect, more_items: &mut dyn FnMut
 /// The tab row's height.
 pub const TAB_ROW_HEIGHT: f32 = 30.0;
 
+/// The tab row's height now: taller while a finger taps the tabs.
+pub fn tab_row_height() -> f32 {
+    if solidcraft_theme::touch() { solidcraft_theme::TOUCH_TARGET + 2.0 * CARD_INSET } else { TAB_ROW_HEIGHT }
+}
+
 /// Where the tab row publishes its parts: each prefix is followed by a tab's id (or alias) or an
 /// action's id.
 #[derive(Clone, Copy, Debug)]
@@ -1220,7 +1242,7 @@ pub fn tabs(ui: &mut egui::Ui, row_data: &Tabs, row: Rect) -> TabsOut {
     let h = &row_data.handles;
     let widths: Vec<f32> = row_data.tabs.iter().map(|tab| tab_width(ui, tab.label)).collect();
     let inset = CARD_INSET;
-    let add_size = TAB_ROW_HEIGHT - 2.0 * inset;
+    let add_size = tab_row_height() - 2.0 * inset;
     let tabs_width: f32 = widths.iter().sum::<f32>()
         + row_data.tabs.len().saturating_sub(1) as f32 * 2.0
         + row_data.tabs.iter().filter(|tab| tab.contextual).count() as f32 * 6.0
@@ -1233,13 +1255,13 @@ pub fn tabs(ui: &mut egui::Ui, row_data: &Tabs, row: Rect) -> TabsOut {
     // The field gives its room to the tabs, down to its magnifier, when they would scroll.
     let tab_room = row.width() - 2.0 * inset - row_data.search_width - 6.0 - buttons_width;
     let search_width = if row_data.fold_search && row_data.search_width > 0.0 && tabs_width > tab_room {
-        crate::CommandSearch::compact_width(TAB_ROW_HEIGHT - 2.0 * inset).min(row_data.search_width)
+        crate::CommandSearch::compact_width(tab_row_height() - 2.0 * inset).min(row_data.search_width)
     } else {
         row_data.search_width
     };
     let search = Rect::from_min_size(
         pos2(row.right() - search_width - inset - buttons_width, row.top() + inset),
-        vec2(search_width, TAB_ROW_HEIGHT - 2.0 * inset),
+        vec2(search_width, tab_row_height() - 2.0 * inset),
     );
     let mut actions = Vec::new();
     let mut x = search.right() + t.space_2;
@@ -1275,13 +1297,13 @@ pub fn tabs(ui: &mut egui::Ui, row_data: &Tabs, row: Rect) -> TabsOut {
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(ui, |ui| {
-                let (all, _) = ui.allocate_exact_size(vec2(tabs_width, TAB_ROW_HEIGHT), Sense::hover());
+                let (all, _) = ui.allocate_exact_size(vec2(tabs_width, tab_row_height()), Sense::hover());
                 let mut x = all.left();
                 for (index, (tab, width)) in row_data.tabs.iter().zip(widths).enumerate() {
                     if tab.contextual {
                         x += 6.0;
                     }
-                    let tr = Rect::from_min_size(pos2(x, all.top() + inset), vec2(width, TAB_ROW_HEIGHT - 2.0 * inset));
+                    let tr = Rect::from_min_size(pos2(x, all.top() + inset), vec2(width, tab_row_height() - 2.0 * inset));
                     let active = row_data.active == tab.id;
                     if active && changed {
                         ui.scroll_to_rect(tr, Some(egui::Align::Center));

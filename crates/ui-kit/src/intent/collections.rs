@@ -27,14 +27,14 @@ impl Presenter<'_> {
                     CollectionShape::Table => self.table(ui, node, list, start, list.total_rows - end),
                     CollectionShape::List | CollectionShape::Tree => {
                         let top = ui.next_widget_position().y;
-                        ui.add_space(start as f32 * crate::TREE_ROW_HEIGHT);
+                        ui.add_space(start as f32 * crate::tree_row_height());
                         for row in &list.window.rows {
                             if row.availability != Availability::Hidden {
                                 self.tree_row(ui, list.shape, row);
                             }
                         }
-                        ui.add_space((list.total_rows - end) as f32 * crate::TREE_ROW_HEIGHT);
-                        (top, crate::TREE_ROW_HEIGHT)
+                        ui.add_space((list.total_rows - end) as f32 * crate::tree_row_height());
+                        (top, crate::tree_row_height())
                     }
                 };
 

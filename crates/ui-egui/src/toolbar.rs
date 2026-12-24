@@ -10,7 +10,7 @@ use solidcraft_engine::cmd::state::{self, COMPONENT_COLORS, SURFACE_TYPES, State
 #[cfg(test)]
 use solidcraft_engine::cmd::state::{PERSISTENT_COMMANDS, persistent_command};
 
-use crate::ribbon::{self, BUTTON_MIN_WIDTH, ButtonSize, GROUP_HEIGHT, ICON_GROUP_HEIGHT};
+use crate::ribbon::{self, BUTTON_MIN_WIDTH, ButtonSize, GROUP_HEIGHT};
 use crate::{SolveApp, app_bar};
 use solidcraft_theme::Tokens;
 
@@ -65,7 +65,7 @@ pub(crate) const WORKSPACE_WIDTH: f32 = 88.0;
 
 /// The same height drives shell reservations and ribbon painting in either layout.
 pub(crate) fn ribbon_height(labels: bool) -> f32 {
-    if labels { RIBBON_HEIGHT } else { TAB_ROW_HEIGHT + ICON_GROUP_HEIGHT + 1.0 }
+    ribbon::tab_row_height() + ribbon::group_height(labels) + 1.0
 }
 
 /// The commands a panel's drop-down (or its » submenu) lists: its own, then any button moved
@@ -505,7 +505,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
     file_menu(app, ui.ctx());
     crate::plugin_menu::menu(app, &ui.ctx().clone());
     let help_x = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("sc_help_anchor")).unwrap_or(300.0));
-    crate::help::show(app, &ui.ctx().clone(), pos2(help_x - 14.0, APP_BAR_HEIGHT));
+    crate::help::show(app, &ui.ctx().clone(), pos2(help_x - 14.0, app_bar::height(false)));
 }
 
 /// Reserved slots keep the tab minimum in the layout, so their labels need no second tab allowance.
@@ -658,9 +658,9 @@ fn solidcat_menu(app: &mut SolveApp, ui: &mut egui::Ui) {
 pub(crate) fn command_search(app: &mut SolveApp, ctx: &egui::Context) {
     let anchor = ctx
         .data(|data| data.get_temp::<Rect>(egui::Id::unique("sc_ribbon_search")))
-        .filter(|rect| rect.top() >= 0.0 && rect.bottom() <= app_bar::HEIGHT);
+        .filter(|rect| rect.top() >= 0.0 && rect.bottom() <= app_bar::height(false));
     let closed = !app.ui.palette_open
-        && egui::containers::AreaState::load(ctx, egui::Id::unique("sc_sbox")).is_none_or(|area| area.rect().height() <= app_bar::HEIGHT);
+        && egui::containers::AreaState::load(ctx, egui::Id::unique("sc_sbox")).is_none_or(|area| area.rect().height() <= app_bar::height(false));
     if let Some(rect) = anchor.filter(|_| closed) {
         let layers = [egui::Order::Background, egui::Order::Foreground].map(|order| egui::LayerId::new(order, egui::Id::unique("sc_sbox")));
         app_bar::paint_layers_motion(ctx, "search", rect, &layers, || crate::shortcut_box::show(app, ctx));
@@ -894,7 +894,7 @@ fn file_menu(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     let rows = file_rows(app);
-    let at = pos2(ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("sc_file_menu_x"))).unwrap_or(100.0), APP_BAR_HEIGHT);
+    let at = pos2(ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("sc_file_menu_x"))).unwrap_or(100.0), app_bar::height(false));
     let just_opened = ctx.data(|d| d.get_temp::<u64>(egui::Id::unique("sc_file_menu_opened"))) == Some(ctx.cumulative_pass_nr());
     let anchor = ctx
         .data(|data| data.get_temp::<Rect>(egui::Id::unique("sc_file_menu_anchor")))
@@ -1800,7 +1800,7 @@ pub(crate) fn labels(app: &SolveApp) -> bool {
 /// The height the ribbon keeps from the view: the tab row alone while it is folded, whose panels
 /// then open over the view.
 pub(crate) fn reserved_height(app: &SolveApp) -> f32 {
-    if tabs_only(app) { TAB_ROW_HEIGHT + 1.0 } else { ribbon_height(labels(app)) }
+    if tabs_only(app) { ribbon::tab_row_height() + 1.0 } else { ribbon_height(labels(app)) }
 }
 
 /// Where one pass of the ribbon draws: the folded tab row, the whole ribbon, or the whole ribbon
@@ -1928,8 +1928,8 @@ pub fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui) {
 }
 
 /// The folded ribbon's tab, clicked: its panels open over the view, as the whole ribbon would
-/// show them, until a command starts (`SolveApp::start` closes it), the pointer leaves them,
-/// Escape is pressed or the open tab is clicked again (#10112).
+/// show them, until a command starts (`SolveApp::start` closes it), the pointer leaves them (a
+/// finger: presses beside them), Escape is pressed or the open tab is clicked again (#10112).
 fn open_ribbon(app: &mut SolveApp, ui: &mut egui::Ui, available: Rect, folded: Rect) {
     let t = Tokens::get();
     let layout = app.ui.layout;
@@ -1972,7 +1972,14 @@ fn open_ribbon(app: &mut SolveApp, ui: &mut egui::Ui, available: Rect, folded: R
         || app.plugin_menu.open
         || app.viewport.context_menu.is_some()
         || ribbon::dragging(&ctx);
-    let left = ctx.input(|i| i.pointer.latest_pos()).is_none_or(|p| !r.expand(t.space_4).contains(p));
+    let away = |p: Option<egui::Pos2>| p.is_none_or(|p| !r.expand(t.space_4).contains(p));
+    // A lifted finger has no place on the screen: the panels wait for its next press, and one
+    // beside them closes them.
+    let left = if crate::two_fingers::finger(app) {
+        ctx.input(|i| i.pointer.primary_pressed() && away(i.pointer.interact_pos()))
+    } else {
+        away(ctx.input(|i| i.pointer.latest_pos()))
+    };
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     if tab_click == Some(true) || (!busy && (left || escape)) {
         app.ui.ribbon_open = false;
@@ -2434,7 +2441,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
     let layout = app.ui.layout;
     let host = Container::for_layout(layout, Surface::Chrome);
     let labels = labels(app);
-    let group_height = if labels { GROUP_HEIGHT } else { ICON_GROUP_HEIGHT };
+    let group_height = ribbon::group_height(labels);
     let RibbonShape { floating, cards, r, ws, folded } = shape;
     {
         let ribbon_left = if floating { cards.ribbon.left() } else { ws.right() };
@@ -2509,7 +2516,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
             crate::render_ui::stage_bar(app, ui, cards.ribbon);
             return None;
         }
-        let tab_click = ribbon_tabs(app, ui, Rect::from_min_max(pos2(ribbon_left, r.top()), pos2(r.right(), r.top() + TAB_ROW_HEIGHT)));
+        let tab_click = ribbon_tabs(app, ui, Rect::from_min_max(pos2(ribbon_left, r.top()), pos2(r.right(), r.top() + ribbon::tab_row_height())));
         if folded {
             crate::scenario::publish_rect("ribbon:folded", r);
             return tab_click;
@@ -2525,7 +2532,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
             ui.ctx().request_repaint();
         }
         let mut persistent_paints = Vec::new();
-        let top = r.top() + TAB_ROW_HEIGHT;
+        let top = r.top() + ribbon::tab_row_height();
         let mut drop: Option<(String, &'static str, Option<String>)> = None;
         // A command's menu to open, and whether the drop-down stays open under it (its ⋯).
         let mut menu: Option<(egui::Pos2, &'static str, bool)> = None;

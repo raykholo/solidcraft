@@ -1286,6 +1286,14 @@ pub fn track_hold(
                 // The list doesn't open over a running tool: the lift is the tool's click, as a
                 // tap there would be.
                 crate::tools::on_click(app, proj, p0, held.shift);
+            } else if !down && !area && by == By::Finger && crate::edition::SOLIDCAT && app.dialog.is_none() {
+                // SolidCat: a finger has no right button, so its hold opens the menu, which has
+                // Select Other in it.
+                if app.viewport.hover.is_none() {
+                    app.viewport.hover = crate::viewport::pick(app, proj, p0).into_iter().next();
+                }
+                crate::context_menu::open(app, p0, held);
+                opened = true;
             } else if !down && !area {
                 opened = open_with(app, proj, p0, held);
             }
@@ -1301,6 +1309,17 @@ pub fn track_hold(
 /// An armed hold owns one pointer's motion; a second finger can still start navigation.
 pub(crate) fn holding(app: &SolveApp) -> bool {
     app.viewport.select_other.armed.is_some() || app.viewport.select_other.held_spline_point
+}
+
+/// A pen or finger that was held still is drawing a selection box.
+pub(crate) fn drawing_box(app: &SolveApp) -> bool {
+    app.viewport.select_other.area
+}
+
+/// Forget the press being held: its lift opens nothing.
+pub(crate) fn cancel_press(app: &mut SolveApp) {
+    let s = &mut app.viewport.select_other;
+    (s.hold, s.armed, s.area, s.area_chips) = (None, None, false, false);
 }
 
 /// The popup belongs to the focused modeling view. Other views have their own canvas feedback.

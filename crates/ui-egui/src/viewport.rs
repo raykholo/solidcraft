@@ -699,6 +699,8 @@ pub struct ViewportState {
     pub(crate) grid_plane: std::sync::Mutex<GridPlane>,
     /// Pencil mode's fingers on the view (`pencil::filter`).
     pub(crate) fingers: crate::pencil::Fingers,
+    /// A second finger in the view ends the first one's press (`two_fingers`).
+    pub(crate) two_fingers: crate::two_fingers::Gate,
     /// The layer the view was drawn in last frame, and its axes: a finger elsewhere is on
     /// something over the view, which takes the tap.
     pub(crate) layer: Option<egui::LayerId>,

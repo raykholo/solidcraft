@@ -246,6 +246,21 @@ fn the_hidden_panels_buttons_come_back_when_the_card_closes() {
     assert_eq!(crate::scenario::rect_of("small_window:panels"), Some(buttons));
 }
 
+/// On a phone one side panel shows at a time; elsewhere each button shows its own.
+#[test]
+fn a_phone_shows_one_hidden_panel_at_a_time() {
+    let panel = |id: &'static str| SizedPanel { id: id.into(), icon: "list", title: id.into(), waits: false };
+    for one_panel in [false, true] {
+        let mut fit = Fit { hidden: vec![panel("browser"), panel("lessons")], one_panel, ..Default::default() };
+        fit.toggle("browser");
+        fit.toggle("lessons");
+        assert_eq!(fit.hides("browser"), one_panel);
+        assert!(!fit.hides("lessons"));
+        fit.toggle("lessons");
+        assert!(fit.hides("lessons"));
+    }
+}
+
 #[test]
 fn reveal_buttons_take_as_few_columns_as_fit() {
     // A pitch of 36 and an inset of 4: a column of four buttons is 40 wide and 148 tall.
@@ -268,7 +283,7 @@ fn the_smallest_window_has_a_button_for_every_hidden_panel() {
     h.call("ui.agent_chat", json!({"open": true, "picker": false}));
     h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
     resize(&mut h, 320.0, 240.0);
-    let hidden: Vec<&'static str> = h.app.shell.small_window.hidden.iter().map(|panel| panel.id).collect();
+    let hidden: Vec<String> = h.app.shell.small_window.hidden.iter().map(|panel| panel.id.to_string()).collect();
     assert_eq!(hidden.len(), 4, "{hidden:?}");
     let buttons = crate::scenario::rect_of("small_window:panels").expect("the buttons");
     let view = h.app.viewport.rect.unwrap();
@@ -276,9 +291,9 @@ fn the_smallest_window_has_a_button_for_every_hidden_panel() {
     // A panel shown again leaves no room beside it: the buttons go over its corner, and hide it again.
     for id in hidden {
         click(&mut h, &format!("small_window:{id}"));
-        assert!(h.app.shell.small_window.revealed.contains(id), "{id} shown again");
+        assert!(h.app.shell.small_window.revealed.contains(id.as_str()), "{id} shown again");
         click(&mut h, &format!("small_window:{id}"));
-        assert!(!h.app.shell.small_window.revealed.contains(id), "{id} hidden again");
+        assert!(!h.app.shell.small_window.revealed.contains(id.as_str()), "{id} hidden again");
     }
 }
 

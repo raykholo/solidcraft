@@ -577,6 +577,7 @@ pub mod toolbar_custom;
 pub mod tools;
 mod touch_keyboard;
 pub mod tspline_edit;
+mod two_fingers;
 use solidcraft_ui_intent as ui_intent;
 pub use solidcraft_ui_kit as ui_kit;
 #[cfg(test)]
@@ -1506,6 +1507,9 @@ pub struct SolveApp {
     pen_release: Option<egui::Pos2>,
     /// Touchscreen navigation as the last frame left it (`pencil::pen_turns_on_touch`).
     touch_nav_seen: Option<bool>,
+    /// The device's first pointer is a finger (the web app asks the browser): what is tapped starts
+    /// at a finger's size, before the first tap.
+    pub touch_first: bool,
     /// A pen tip has touched since the app started: the pen does the tools' work, so fingers move
     /// the view during a tool or a dialog too (`navigation::handle`).
     pub(crate) pen_seen: bool,
@@ -1939,6 +1943,7 @@ impl SolveApp {
             pen_buttons: pen_buttons::State::default(),
             pen_release: None,
             touch_nav_seen: None,
+            touch_first: false,
             pen_seen: false,
             desktop_pen_reader: false,
             held_pen_release: None,
@@ -6710,6 +6715,8 @@ impl SolveApp {
             select_other::area_chip_input(self, raw);
         }
         pencil::pen_turns_on_touch(&mut self.preferences, &mut self.touch_nav_seen, &input);
+        two_fingers::turns_on_touch(&mut self.preferences, &input);
+        self.touch_nav_seen = Some(self.preferences.touchscreen_navigation);
         // A pen tip that touched does the tools' work from then on; a pen hovering nearby doesn't.
         self.pen_seen |= input.events.iter().any(|e| e.is_pen() && e.phase == input_sources::Phase::Down);
         let taps = self.pointers.begin_frame(input, &raw.events);
@@ -6735,6 +6742,7 @@ impl SolveApp {
             }
             _ => {}
         }
+        two_fingers::filter(self, ctx, raw, taps.lost);
         pen_buttons::apply(self, raw);
         self.raw_input_hook_with_taps(ctx, raw, taps);
     }
@@ -6960,6 +6968,7 @@ impl SolveApp {
     /// The light or dark theme, colour-vision mode and view background the preferences ask for,
     /// once they change.
     fn apply_look(&mut self, ctx: &egui::Context) {
+        two_fingers::sizes(self, ctx);
         // The view's own dark or light only changes tokens, not egui's visuals: no restyle.
         solidcraft_theme::set_viewport_dark(self.preferences.viewport_theme.dark());
         solidcraft_theme::set_viewport_background(self.preferences.viewport_background_colours());

@@ -424,7 +424,7 @@ pub const HEIGHT: f32 = 34.0;
 
 /// Cards only paint into the existing gaps; editing never resizes the bar.
 pub fn height(_editing: bool) -> f32 {
-    HEIGHT
+    if solidcraft_theme::touch() { solidcraft_theme::TOUCH_TARGET + 2.0 * TAB_MARGIN } else { HEIGHT }
 }
 /// The least width of a document tab before the tabs scroll behind the » list.
 const MIN_TAB: f32 = 90.0;
@@ -1007,7 +1007,7 @@ fn pill(ui: &mut egui::Ui, bar: Rect, rect: Rect, p: &Pill, h: &Handles, actions
 /// Returns whether it was clicked.
 fn icon_button(ui: &mut egui::Ui, bar: Rect, at: f32, b: &BarButton, _compact: bool, handles: &Handles) -> bool {
     let width = ITEM_HEIGHT;
-    let br = Rect::from_center_size(pos2(at, bar.center().y), vec2(width, ITEM_HEIGHT));
+    let br = Rect::from_center_size(pos2(at, bar.center().y), vec2(width, solidcraft_theme::target(ITEM_HEIGHT)));
     let resp = ui.interact(br, ui.scope_id().with(("ab", b.id)), if b.id == "overflow" { Sense::click() } else { Sense::click_and_drag() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, b.enabled, b.tip));
     for prefix in handles.button {
@@ -1111,7 +1111,9 @@ pub fn show_with_offers(ui: &mut egui::Ui, data: &AppBar, bar: Rect, content: Re
     begin_motion(ui.ctx(), content.width());
     let visible = |id: &str| geometry.visible.iter().any(|s| s == id);
     let compact = geometry.compact;
+    // A control's own paint keeps its size (`item_rect`); a finger's reach to it is taller.
     let rect = |span: application::Span, height| {
+        let height = solidcraft_theme::target(height);
         Rect::from_min_max(pos2(r.left() + span.left, r.center().y - height / 2.0), pos2(r.left() + span.right, r.center().y + height / 2.0))
     };
     let mut actions = Vec::new();
@@ -1252,8 +1254,9 @@ pub fn show_with_offers(ui: &mut egui::Ui, data: &AppBar, bar: Rect, content: Re
             actions.push(BarAction::Version);
         }
     }
-    let overflow_button =
-        placed.overflow_button.map(|(x, w)| Rect::from_center_size(pos2(r.left() + x + w / 2.0, r.center().y), vec2(w, ITEM_HEIGHT)));
+    let overflow_button = placed
+        .overflow_button
+        .map(|(x, w)| Rect::from_center_size(pos2(r.left() + x + w / 2.0, r.center().y), vec2(w, solidcraft_theme::target(ITEM_HEIGHT))));
     if let Some(button) = overflow_button {
         let more = solidcraft_ui_text::tr_by_id("ui.app_bar_more");
         let b = BarButton { id: "overflow", icon: "chevron", tip: more, enabled: true, narrow: false, wide_only: false };
