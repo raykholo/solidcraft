@@ -139,6 +139,10 @@ pub fn turn_seam(k: &mut Kernel, b: &mut Brep, f: FaceId, turned: Surface) -> Re
             p2::OldSurface::Delete,
             false,
         )?;
+        // (tangency-labs/solidcraft#37387) a sphere placed about another axis has its poles
+        // elsewhere: a border of the face that runs through one gets a vertex there, as after a
+        // merge onto another ball's sphere
+        face1::split_edges_at_sphere_poles(k, b, Some(&mut *scope.env), f)?;
         face1::complete_merged_face_seam(k, b, Some(&mut *scope.env), f)?;
         // the seam put in is the surface's iso curve on it, a curve on the surface: stored as
         // that iso curve exactly, a B-spline the record carries (a B-spline surface's or an
