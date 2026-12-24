@@ -181,6 +181,15 @@ fn nothing_is_turned_on_before_the_device_is_known_or_where_it_cannot_run() {
     assert_eq!(h.app.preferences.overlay_shader, ANIMATED, "a device that can run it gets it");
 }
 
+/// A page that draws with WebGL2 names WebGPU, not the graphics card, and nothing says so by itself.
+#[test]
+fn where_the_cat_cannot_run_its_settings_say_what_it_needs() {
+    let h = harness();
+    assert_eq!(cannot_run(&h.app), None, "before the device is known nothing is said");
+    let (webgl, card) = (h.app.tr_by_id(no_cat_message(true)), h.app.tr_by_id(no_cat_message(false)));
+    assert!(webgl.contains("WebGPU") && !card.contains("WebGPU"));
+}
+
 #[test]
 fn turning_it_off_is_kept() {
     let mut h = harness();

@@ -3075,6 +3075,8 @@ pub fn graphics_backend_label(backend: &str) -> String {
         "vulkan" => "Vulkan".into(),
         "gl" => "OpenGL".into(),
         "metal" => "Metal".into(),
+        "webgpu" => "WebGPU".into(),
+        "webgl" => "WebGL2".into(),
         other => other.to_string(),
     }
 }
@@ -3180,6 +3182,10 @@ pub(crate) fn read_graphics_settings(path: &std::path::Path) -> Result<serde_jso
 /// Save a backend choice and its last working choice together before changing the UI state.
 /// Consecutive edits retain the original recovery choice until a window confirms startup.
 fn save_graphics_backend(app: &SolveApp, backend: &str) -> Result<(), String> {
+    // A page keeps its choice itself, from the preference (`browser_graphics`).
+    if crate::browser_graphics::choices(app).is_some_and(|choices| choices.contains(&backend)) {
+        return Ok(());
+    }
     let path = app.services.graphics_path.as_deref().ok_or_else(|| tr!(app, "prefs.graphics_api_unavailable").to_string())?;
     let result = (|| {
         let path = std::path::Path::new(path);
@@ -5515,10 +5521,11 @@ fn prepare_preferences(
     {
         return Err("`isolate_others` must be hidden, transparent or wireframe".into());
     }
+    let choices = crate::browser_graphics::choices(app).unwrap_or(GRAPHICS_BACKENDS);
     if let Some(value) = p.get("graphics_backend")
-        && !value.as_str().is_some_and(|id| GRAPHICS_BACKENDS.contains(&id) || id == app.preferences.graphics_backend)
+        && !value.as_str().is_some_and(|id| choices.contains(&id) || id == app.preferences.graphics_backend)
     {
-        return Err(format!("`graphics_backend` must be one of {}", GRAPHICS_BACKENDS.join(", ")));
+        return Err(format!("`graphics_backend` must be one of {}", choices.join(", ")));
     }
     let colours = [
         "dimension_colour",
