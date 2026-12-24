@@ -80,16 +80,19 @@ fn install_panic_card() {
             .or_else(|| info.payload().downcast_ref::<&str>().copied())
             .unwrap_or("Unknown panic");
         // WebGPU that fails at the start is no news to anybody: the page starts again with WebGL2.
-        if !graphics::panicked(info.location().map_or("", |at| at.file()), reason) {
-            show_stop_card(&format!("SolidCat stopped: {}. Reload the page. ", reason.lines().next().unwrap_or("Unknown panic")));
+        let file = info.location().map_or("", |at| at.file());
+        if !graphics::panicked(file, reason) {
+            let webgl = graphics::from_graphics(file, reason) && graphics::offers_webgl();
+            show_stop_card(&format!("SolidCat stopped: {}. Reload the page. ", reason.lines().next().unwrap_or("Unknown panic")), webgl);
         }
         previous(info);
     }));
 }
 
-/// Say over the page why it stopped, with a button that loads it again. The first such card stays.
+/// Say over the page why it stopped, with a button that loads it again, and one that does so with
+/// WebGL2 (`webgl`). The first such card stays.
 #[cfg(target_arch = "wasm32")]
-fn show_stop_card(text: &str) {
+fn show_stop_card(text: &str, webgl: bool) {
     let show = || -> Result<(), wasm_bindgen::JsValue> {
         let Some(document) = web_sys::window().and_then(|w| w.document()) else { return Ok(()) };
         if document.get_element_by_id("panic-card").is_some() {
@@ -100,16 +103,24 @@ fn show_stop_card(text: &str) {
         card.set_attribute("role", "alert")?;
         card.set_attribute("style", "position:fixed;inset:24px auto auto 24px;z-index:2147483647;max-width:480px;padding:16px;background:#fff;color:#222;border:1px solid #888;border-radius:8px;font:16px sans-serif;white-space:pre-wrap")?;
         card.set_text_content(Some(text));
-        let button = document.create_element("button")?;
-        button.set_text_content(Some("Reload"));
-        let reload = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(|_| graphics::reload());
-        use wasm_bindgen::JsCast as _;
-        button.add_event_listener_with_callback("click", reload.as_ref().unchecked_ref())?;
-        card.append_child(&button)?;
+        let add_button = |label: &str, act: fn()| -> Result<web_sys::Element, wasm_bindgen::JsValue> {
+            use wasm_bindgen::JsCast as _;
+            let button = document.create_element("button")?;
+            button.set_text_content(Some(label));
+            let click = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(move |_| act());
+            button.add_event_listener_with_callback("click", click.as_ref().unchecked_ref())?;
+            card.append_child(&button)?;
+            // The listener lives as long as the page.
+            click.forget();
+            Ok(button)
+        };
+        add_button("Reload", graphics::reload)?;
+        if webgl {
+            add_button("Reload with WebGL2", graphics::reload_with_webgl)?.set_attribute("style", "margin-left:8px")?;
+        }
         if let Some(body) = document.body() {
             body.append_child(&card)?;
         }
-        reload.forget();
         Ok(())
     };
     let _ = show();
@@ -517,6 +528,8 @@ mod web {
         static UNSAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// A design is shown (not the start page): Ctrl+W closes it, not the browser tab.
         static DESIGN_SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The design shown is one the person opened or made, not an empty one or the first visit's.
+        static DESIGN_IN_USE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     /// Ctrl+W (⌘W) closes the design shown, as on the desktop; on the start page it is left to
@@ -619,14 +632,22 @@ mod web {
         let until = crate::graphics::clock() + KEEP_WAIT_MS;
         loop {
             // No app yet: nothing is open, and nothing is unsaved.
+            let mut may_change = false;
             if let Some(mut shell) = runner.app_mut::<Shell>() {
+                shell.store_written_files();
                 shell.keep_tick(None, true);
                 crate::graphics::set_unkept(shell.has_unkept_work());
+                may_change = shell.files.saving() || shell.keeps_unsaved();
             }
-            if !crate::graphics::unkept() || crate::graphics::clock() > until {
+            // Where no copies are kept, waiting brings none: the person hears of it at once.
+            if !crate::graphics::unkept() || !may_change || crate::graphics::clock() > until {
                 break;
             }
             crate::graphics::wait(KEEP_POLL_MS).await;
+        }
+        // A panic may have loaded the page again meanwhile: nothing to say over a page that goes.
+        if crate::graphics::leaving() {
+            return;
         }
         let unkept = crate::graphics::unkept();
         if again && webgl_next && !unkept {
@@ -635,7 +656,15 @@ mod web {
         }
         log::error!("graphics: the device was lost");
         let work = if unkept { "A design has changes that this browser doesn't keep: save it first (Ctrl+S, or Cmd+S on a Mac). " } else { "" };
-        crate::show_stop_card(&format!("The browser stopped SolidCat's graphics. {work}Reload the page. "));
+        crate::show_stop_card(&format!("The browser stopped SolidCat's graphics. {work}Reload the page. "), crate::graphics::offers_webgl());
+    }
+
+    /// The device refused memory. Before a design is in use these are the first buffers, and more will
+    /// fail: the same as a device lost at the start. Later it is one picture or body too many.
+    fn graphics_refused_memory() {
+        if !DESIGN_IN_USE.with(std::cell::Cell::get) && crate::graphics::starting() && crate::graphics::use_webgl_next() {
+            crate::graphics::lost();
+        }
     }
 
     /// One open design followed for its kept copy: its revision, when that last changed, and since
@@ -791,6 +820,8 @@ mod web {
         loading_tone: Option<bool>,
         /// The choice of graphics the browser keeps ([`Shell::store_graphics_choice`]).
         graphics_choice: crate::graphics::Saved,
+        /// Whether the next start tries WebGPU again after it failed in this tab.
+        graphics_retry: bool,
     }
 
     impl Shell {
@@ -878,24 +909,46 @@ mod web {
         /// The choice of graphics on the Graphics page of Preferences (SolidCat) goes where the next
         /// start looks for it, before there is an app to read the settings.
         fn store_graphics_choice(&mut self) {
-            if self.app.services.browser_graphics.is_none() || !self.launch.persists() {
-                return;
-            }
+            use solidcraft_ui_egui::browser_graphics::Why;
+            let Some(mut graphics) = self.app.services.browser_graphics.filter(|graphics| graphics.kept) else { return };
             if let Some(choice) = crate::graphics::Saved::of(&self.app.preferences.graphics_backend)
                 && choice != self.graphics_choice
             {
                 self.graphics_choice = choice;
                 crate::graphics::save(choice);
+                graphics.retry = graphics.why == Why::Failed && choice == crate::graphics::Saved::Webgpu;
+                self.app.services.browser_graphics = Some(graphics);
+            }
+            if graphics.retry != self.graphics_retry {
+                self.graphics_retry = graphics.retry;
+                if graphics.retry {
+                    crate::graphics::forget_failure();
+                } else {
+                    let _ = crate::graphics::use_webgl_next();
+                }
+            }
+        }
+
+        /// Whether the browser keeps a copy of each unsaved design.
+        fn keeps_unsaved(&self) -> bool {
+            self.launch.persists() && self.app.preferences.keep_unsaved_in_browser
+        }
+
+        /// Start storing what commands wrote since the last frame, so that it counts as being written.
+        fn store_written_files(&self) {
+            if self.launch.persists() {
+                files::flush(&self.files);
             }
         }
 
         /// Whether loading the page again now would lose something: a design with changes that no
         /// copy in the browser holds, or a file still being written.
         fn has_unkept_work(&self) -> bool {
-            if self.files.saving() {
+            // The host page gave an editing embed its design, and wouldn't know to give it again.
+            if self.files.saving() || (self.launch.editor && !solidcraft_ui_egui::documents::active_is_blank(&self.app)) {
                 return true;
             }
-            let keeps = self.launch.persists() && self.app.preferences.keep_unsaved_in_browser;
+            let keeps = self.keeps_unsaved();
             let (page, kept) = (self.files.keep_page.borrow(), self.files.kept.borrow());
             solidcraft_ui_egui::documents::open_sessions(&self.app).into_iter().filter(|s| s.is_dirty()).any(|s| {
                 let revision = (s.revision, solidcraft_engine::recovery::form_revision(s));
@@ -1898,14 +1951,9 @@ mod web {
             self.files.suppress_recovery_after_leave.set(crate::suppress_recovery_after_leave(&self.app.preferences));
             UNSAVED.with(|u| u.set(self.asks_before_unload()));
             DESIGN_SHOWN.with(|d| d.set(solidcraft_ui_egui::toolbar::design_shown(&self.app)));
-            // Refused memory with no design open: these are the first buffers, and more will fail.
-            if solidcraft_ui_egui::gpu::out_of_memory()
-                && !DESIGN_SHOWN.with(std::cell::Cell::get)
-                && crate::graphics::starting()
-                && crate::graphics::use_webgl_next()
-            {
-                crate::graphics::lost();
-            }
+            DESIGN_IN_USE.with(|d| {
+                d.set(solidcraft_ui_egui::toolbar::design_shown(&self.app) && !solidcraft_ui_egui::documents::active_is_blank(&self.app));
+            });
         }
         fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
             // First, so everything after sees the buttons the browser holds.
@@ -1971,6 +2019,7 @@ mod web {
             // This frame is painted next, which is where graphics that don't work stop the app: what
             // would be lost with a restart has to be known before.
             if crate::graphics::starting() {
+                self.store_written_files();
                 crate::graphics::set_unkept(self.has_unkept_work());
             }
         }
@@ -2241,6 +2290,7 @@ mod web {
                         if let Some(rs) = &cc.wgpu_render_state {
                             install_viewport(&mut app, rs);
                             if solidcraft_ui_egui::edition::SOLIDCAT {
+                                solidcraft_ui_egui::gpu::on_out_of_memory(graphics_refused_memory);
                                 crate::graphics::on_loss(move || wasm_bindgen_futures::spawn_local(graphics_lost(running)));
                                 solidcraft_ui_egui::gpu::window_device(rs).lost.on_lost(crate::graphics::lost);
                             }
@@ -2321,6 +2371,7 @@ mod web {
                             form_restoring: None,
                             loading_tone: None,
                             graphics_choice,
+                            graphics_retry: false,
                         }))
                     }),
                 )
@@ -2331,8 +2382,13 @@ mod web {
             {
                 keep_when_hidden(&window, &runner);
             }
-            if result.is_err() && crate::graphics::start_failed() {
-                return;
+            if result.is_err() {
+                if crate::graphics::start_failed() {
+                    return;
+                }
+                if crate::graphics::webgpu_refused() {
+                    crate::show_stop_card("The browser's WebGPU didn't start. ", true);
+                }
             }
             if let Some(el) = document.get_element_by_id(LOADING_ID) {
                 match result {

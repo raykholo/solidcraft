@@ -94,8 +94,8 @@ pub struct Choice {
 pub fn choose(asked: Asked) -> Option<Choice> {
     let choice = |webgl, why| Some(Choice { webgl, why });
     match asked {
-        Asked { webgl: true, .. } => choice(true, Why::Asked),
-        Asked { webgpu: true, .. } => choice(false, Why::Asked),
+        Asked { webgl: true, .. } => choice(true, Why::Address),
+        Asked { webgpu: true, .. } => choice(false, Why::Address),
         Asked { failed: true, .. } => choice(true, Why::Failed),
         Asked { saved: Saved::Webgl, .. } => choice(true, Why::Asked),
         Asked { saved: Saved::Webgpu, .. } => choice(false, Why::Asked),
@@ -140,16 +140,21 @@ pub fn from_graphics(file: &str, reason: &str) -> bool {
     file.ends_with("src/backend/webgpu.rs") || file.contains("egui-wgpu/src/") || reason.contains("createBuffer") || reason.starts_with("wgpu error")
 }
 
-/// `address` without `webgpu`, for a start with WebGL2 after all; `None` where it doesn't ask for it.
-pub fn without_webgpu(address: &str) -> Option<String> {
+/// `address` without `webgl` and `webgpu`, and then with `webgl` if asked; `None` where that is the
+/// address it is already.
+pub fn readdress(address: &str, webgl: bool) -> Option<String> {
     let mut url = url::Url::parse(address).ok()?;
     let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
-    if !pairs.iter().any(|(key, _)| key == "webgpu") {
+    let asks = |key: &str| key == "webgl" || key == "webgpu";
+    if !webgl && !pairs.iter().any(|(key, _)| asks(key)) {
         return None;
     }
     url.set_query(None);
-    for (key, value) in pairs.iter().filter(|(key, _)| key != "webgpu") {
+    for (key, value) in pairs.iter().filter(|(key, _)| !asks(key)) {
         url.query_pairs_mut().append_pair(key, value);
+    }
+    if webgl {
+        url.query_pairs_mut().append_key_only("webgl");
     }
     Some(url.into())
 }
@@ -225,18 +230,18 @@ mod page {
         }
     }
 
-    /// Keep the choice made in Preferences, for the next time the page is opened.
+    /// Keep the choice made in Preferences, for the next time the page is opened. An address that asks
+    /// for the other one would undo it at the next start, so it no longer asks.
     pub fn save(choice: Saved) {
         if let Some(storage) = local() {
             keep(&storage, WEBGL_KEY, choice == Saved::Webgl);
             keep(&storage, WEBGPU_KEY, choice == Saved::Webgpu);
         }
-        if choice == Saved::Webgpu {
-            forget_failure();
-        }
+        clear_address();
     }
 
-    fn forget_failure() {
+    /// Have the next start try WebGPU again, where it is what to start with.
+    pub fn forget_failure() {
         if let Some(storage) = session() {
             keep(&storage, FAILED_KEY, false);
         }
@@ -296,7 +301,7 @@ mod page {
         });
         // wgpu found no WebGPU after all.
         let why = if webgl && !choice.webgl { Why::Missing } else { choice.why };
-        Some(BrowserGraphics { webgl, why })
+        Some(BrowserGraphics { webgl, why, kept: local().is_some(), retry: false })
     }
 
     /// Whether WebGPU that fails now is a failed start that the page puts right by itself.
@@ -339,13 +344,41 @@ mod page {
 
     /// Load the page again. Where WebGPU failed, an address that asks for it no longer does.
     pub fn reload() {
+        if SOLIDCAT && holds(session().as_ref(), FAILED_KEY) {
+            clear_address();
+        }
+        if let Some(window) = web_sys::window() {
+            let _ = window.location().reload();
+        }
+    }
+
+    /// Load the page again with WebGL2, as the person asked: for this tab, or, where the browser keeps
+    /// nothing for a tab, through the address.
+    pub fn reload_with_webgl() {
+        if use_webgl_next() {
+            reload();
+            return;
+        }
         let Some(location) = web_sys::window().map(|w| w.location()) else { return };
-        let failed = SOLIDCAT && holds(session().as_ref(), FAILED_KEY);
-        let address = location.href().ok().filter(|_| failed).and_then(|href| super::without_webgpu(&href));
-        let _ = match address {
-            Some(address) => location.replace(&address),
-            None => location.reload(),
-        };
+        if let Some(address) = location.href().ok().and_then(|href| super::readdress(&href, true)) {
+            let _ = location.replace(&address);
+        }
+    }
+
+    /// Take `?webgl` and `?webgpu` out of the page's address, which counts for more than any choice
+    /// kept. The page stays, and loading it again still is a reload (src/files.rs `reloaded`).
+    fn clear_address() {
+        let Some(window) = web_sys::window() else { return };
+        let address = window.location().href().ok().and_then(|href| super::readdress(&href, false));
+        if let (Some(address), Ok(history)) = (address, window.history()) {
+            let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&address));
+        }
+    }
+
+    /// Whether to offer WebGL2 where the graphics stopped: the page draws with WebGPU, and loading it
+    /// again alone wouldn't change that.
+    pub fn offers_webgl() -> bool {
+        START.get().webgpu && !holds(session().as_ref(), FAILED_KEY)
     }
 
     /// A panic at `file` with `reason`. `true`: the page is being loaded again, and there is nothing to
@@ -371,6 +404,12 @@ mod page {
             restart();
         }
         again
+    }
+
+    /// The app didn't start, on WebGPU, and the page doesn't start again by itself ([`start_failed`]):
+    /// the address asks for WebGPU, or the browser keeps nothing for a tab.
+    pub fn webgpu_refused() -> bool {
+        !START.get().made && starting_as_asked()
     }
 
     /// What to do once if the device is lost.
@@ -418,8 +457,8 @@ mod tests {
     fn the_address_counts_first_then_a_failed_start_then_preferences() {
         let every = Asked { webgl: true, webgpu: true, failed: true, saved: Saved::Webgpu };
         let chosen = |asked| choose(asked).map(|choice| (choice.webgl, choice.why));
-        assert_eq!(chosen(every), Some((true, Why::Asked)));
-        assert_eq!(chosen(Asked { webgl: false, ..every }), Some((false, Why::Asked)));
+        assert_eq!(chosen(every), Some((true, Why::Address)));
+        assert_eq!(chosen(Asked { webgl: false, ..every }), Some((false, Why::Address)));
         assert_eq!(chosen(Asked { webgl: false, webgpu: false, ..every }), Some((true, Why::Failed)));
         assert_eq!(chosen(Asked { saved: Saved::Webgpu, ..Asked::default() }), Some((false, Why::Asked)));
         assert_eq!(chosen(Asked { saved: Saved::Webgl, ..Asked::default() }), Some((true, Why::Asked)));
@@ -455,11 +494,15 @@ mod tests {
     }
 
     #[test]
-    fn the_address_loses_webgpu_and_nothing_else() {
-        let without = without_webgpu("https://example.org/app/?webgpu&open=https%3A%2F%2Fexample.org%2Fa.sc%3Fx%3D1#top");
+    fn the_address_loses_the_graphics_and_nothing_else() {
+        let without = readdress("https://example.org/app/?webgpu&open=https%3A%2F%2Fexample.org%2Fa.sc%3Fx%3D1#top", false);
         assert_eq!(without.as_deref(), Some("https://example.org/app/?open=https%3A%2F%2Fexample.org%2Fa.sc%3Fx%3D1#top"));
-        assert_eq!(without_webgpu("https://example.org/app/?webgpu").as_deref(), Some("https://example.org/app/"));
-        assert_eq!(without_webgpu("https://example.org/app/?sample"), None);
-        assert_eq!(without_webgpu("not an address"), None);
+        assert_eq!(readdress("https://example.org/app/?webgpu", false).as_deref(), Some("https://example.org/app/"));
+        assert_eq!(readdress("https://example.org/app/?webgl#top", false).as_deref(), Some("https://example.org/app/#top"));
+        assert_eq!(readdress("https://example.org/app/?sample", false), None);
+        assert_eq!(readdress("not an address", true), None);
+        // With WebGL2 asked for, in place of WebGPU.
+        assert_eq!(readdress("https://example.org/app/?webgpu", true).as_deref(), Some("https://example.org/app/?webgl"));
+        assert_eq!(readdress("https://example.org/app/", true).as_deref(), Some("https://example.org/app/?webgl"));
     }
 }

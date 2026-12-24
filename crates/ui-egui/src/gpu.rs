@@ -99,10 +99,16 @@ pub(crate) fn tick_tessellation(app: &mut crate::SolveApp) {
 /// A GPU allocation failure disables optional overlays for the rest of this session.
 pub(crate) static OVERLAY_DEVICE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the graphics device refused memory in this session. The web page of SolidCat asks while it
-/// starts: software WebGPU that can't make the first buffers may still draw with WebGL2.
-pub fn out_of_memory() -> bool {
-    OVERLAY_DEVICE_FAILED.load(std::sync::atomic::Ordering::Acquire)
+/// What to call when the graphics device refuses memory ([`on_out_of_memory`]).
+static OUT_OF_MEMORY: std::sync::Mutex<Option<fn()>> = std::sync::Mutex::new(None);
+
+/// Call `then` each time the graphics device refuses memory. SolidCat's page starts again with WebGL2
+/// where software WebGPU can't make the first buffers. The browser says so after the frame, and an
+/// app at rest draws no other, so asking for it in each frame would miss it.
+pub fn on_out_of_memory(then: fn()) {
+    if let Ok(mut kept) = OUT_OF_MEMORY.lock() {
+        *kept = Some(then);
+    }
 }
 
 /// SolidCraft's report of a GPU error no error scope caught
@@ -112,6 +118,11 @@ pub(crate) fn report_gpu_error(e: &wgpu::Error) {
     if matches!(e, wgpu::Error::OutOfMemory { .. }) {
         OVERLAY_DEVICE_FAILED.store(true, std::sync::atomic::Ordering::Release);
         log::warn!("cat overlay disabled for this session: {e}");
+        // Copied first, so the call runs without the lock.
+        let then = OUT_OF_MEMORY.lock().ok().and_then(|then| *then);
+        if let Some(then) = then {
+            then();
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     solidcraft_engine::note!("SolidCraft graphics: {e}");
