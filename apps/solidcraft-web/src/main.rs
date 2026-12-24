@@ -2045,7 +2045,8 @@ mod web {
                 match result {
                     Ok(()) => dismiss_loading(el),
                     Err(e) => {
-                        el.set_inner_html(&format!("<p>SolidCraft failed to start: {e:?}</p><p>A browser with WebGPU or WebGL2 is required.</p>"))
+                        const NAME: &str = if cfg!(feature = "sc3000") { "SolidCraft 3000" } else { "SolidCraft" };
+                        el.set_inner_html(&format!("<p>{NAME} failed to start: {e:?}</p><p>A browser with WebGPU or WebGL2 is required.</p>"))
                     }
                 }
             }

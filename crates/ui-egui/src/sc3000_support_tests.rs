@@ -337,6 +337,16 @@ fn the_pages_parody_note_speaks_every_shipped_language() {
         english.0.starts_with("SolidCraft 3000 is a parody") && script.contains(&english.0) && script.contains(&english.1),
         "English matches the page's own text"
     );
+    let splash = {
+        let _language = solidcraft_ui_text::scope("en");
+        crate::tr!("sc3000.web.splash").to_string()
+    };
+    assert!(script.contains(&format!("<p id=\"sc3000-splash\">{splash}</p>")), "the page's splash line is the app's");
+    // What the script renames is still in the page SolidCraft ships.
+    let page = include_str!("../../../apps/solidcraft-web/index.html");
+    for text in ["<title>SolidCraft</title>", "alt=\"SolidCraft\"", "aria-label=\"Loading SolidCraft\"", "<p id=\"solidcraft_progress_text\""] {
+        assert!(page.contains(text) && script.contains(text), "{text}");
+    }
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/locales");
     let mut checked = 0;
     for entry in std::fs::read_dir(folder).unwrap() {

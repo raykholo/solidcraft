@@ -59,6 +59,10 @@
     "sc3000.web.note_before": "SolidCraft 3000 היא פרודיה: אין ענן ואין חשבון. תוכנת ה-CAD שמתחת היא ",
     "sc3000.web.note_after": " האמיתית, חינמית ובקוד פתוח."
   },
+  "hi": {
+    "sc3000.web.note_before": "SolidCraft 3000 एक पैरोडी है: न कोई क्लाउड है, न कोई अकाउंट। इसके नीचे चलने वाला CAD असली ",
+    "sc3000.web.note_after": " है, मुफ़्त और ओपन सोर्स।"
+  },
   "hr": {
     "sc3000.web.note_before": "SolidCraft 3000 je parodija: nema oblaka ni računa. CAD ispod je pravi ",
     "sc3000.web.note_after": ", besplatan i otvorenog koda."

@@ -264,7 +264,9 @@ fn updates(updates: &mut Updates, ctx: &egui::Context) {
     let mut later = false;
     let mut now = false;
     let mut done = false;
-    let closed = ui_kit::Window::new(egui::Id::unique("sc3000_updates"), "help", crate::tr!("sc3000.helper.update_title")).show_body(ctx, |ui| {
+    let card = ui_kit::Window::new(egui::Id::unique("sc3000_updates"), "help", crate::tr!("sc3000.helper.update_title"));
+    // It opens by itself, so the view keeps its keys.
+    let closed = card.leave_keys_to_view().show_body(ctx, |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         match updates.progress {
             None => {

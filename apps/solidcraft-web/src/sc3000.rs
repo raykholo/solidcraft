@@ -588,14 +588,33 @@ impl solidcraft_ui_egui::sc3000_account::Store for AccountStorage {
     }
 }
 
+/// The splash line under the loading bar.
+#[cfg(target_arch = "wasm32")]
+const SPLASH_ID: &str = "sc3000-splash";
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn brand(document: &web_sys::Document) {
     document.set_title(solidcraft_ui_egui::tr!("sc3000.web.title"));
-    if let Some(loading) = document.get_element_by_id("solidcraft_loading")
-        && let Ok(text) = document.create_element("p")
-    {
-        text.set_text_content(Some(solidcraft_ui_egui::tr!("sc3000.web.splash")));
-        let _ = loading.append_child(&text);
+    if let Some(loading) = document.get_element_by_id("solidcraft_loading") {
+        // packaging/sc3000-note.sh puts the line in the page, there while the app downloads; a page
+        // without it (`trunk serve`) gets it here.
+        let line = document.get_element_by_id(SPLASH_ID).or_else(|| {
+            let line = document.create_element("p").ok()?;
+            line.set_id(SPLASH_ID);
+            loading.append_child(&line).ok()?;
+            Some(line)
+        });
+        if let Some(line) = line {
+            line.set_text_content(Some(solidcraft_ui_egui::tr!("sc3000.web.splash")));
+        }
+        // The page's own mark and bar say the edition's name to a screen reader too.
+        let name = solidcraft_ui_egui::tr!("sc3000.web.title");
+        if let Ok(Some(mark)) = loading.query_selector("img") {
+            let _ = mark.set_attribute("alt", name);
+        }
+        if let Some(bar) = document.get_element_by_id("solidcraft_progress") {
+            let _ = bar.set_attribute("aria-label", &format!("Loading {name}"));
+        }
         // A rare cameo: about one load in twenty, the same code-drawn salmon swims past.
         if js_sys::Math::random() < 0.05
             && let Ok(fish) = document.create_element("div")

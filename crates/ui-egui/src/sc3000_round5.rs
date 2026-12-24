@@ -97,7 +97,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Page::Out => ("out_title", "out_body"),
         Page::Subscribed => ("own_title", "subscribed"),
     };
-    let closed = ui_kit::Window::new(egui::Id::unique("sc3000_round5"), "help", &text(title)).show_body(ctx, |ui| {
+    let title = text(title);
+    let card = ui_kit::Window::new(egui::Id::unique("sc3000_round5"), "help", &title);
+    // The paywall opens by itself after a design does, so the view keeps its keys.
+    let card = if page == Page::Buy { card.leave_keys_to_view() } else { card };
+    let closed = card.show_body(ctx, |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         ui.label(text(body));
         match page {

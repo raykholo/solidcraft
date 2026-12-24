@@ -500,7 +500,10 @@ fn window(account: &mut Account, credits: &mut crate::sc3000_credits::Credits, c
         Screen::SignIn | Screen::Account => crate::tr!("sc3000.account.title"),
     };
     let mut close = false;
-    let closed = ui_kit::Window::new(egui::Id::unique("sc3000_account"), "help", title).show_body(ctx, |ui| {
+    let card = ui_kit::Window::new(egui::Id::unique("sc3000_account"), "help", title);
+    // Signed out in the middle of something: the page opens by itself, so the view keeps its keys.
+    let card = if screen == Screen::Expired { card.leave_keys_to_view() } else { card };
+    let closed = card.show_body(ctx, |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         match screen {
             Screen::Expired => {
@@ -597,8 +600,10 @@ fn window(account: &mut Account, credits: &mut crate::sc3000_credits::Credits, c
 fn recovery(account: &mut Account, ctx: &egui::Context) {
     let t = solidcraft_theme::Tokens::get();
     let mut close = false;
-    let closed =
-        ui_kit::Window::new(egui::Id::unique("sc3000_account_recovery"), "help", crate::tr!("sc3000.account.recovery_title")).show_body(ctx, |ui| {
+    // It opens by itself, so the view keeps its keys.
+    let closed = ui_kit::Window::new(egui::Id::unique("sc3000_account_recovery"), "help", crate::tr!("sc3000.account.recovery_title"))
+        .leave_keys_to_view()
+        .show_body(ctx, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.label(egui::RichText::new(crate::tr!("sc3000.account.recovery")).strong());
             ui.label(crate::tr!("sc3000.account.recovery_note"));

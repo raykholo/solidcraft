@@ -21,18 +21,23 @@ Rust target, then:
 ```sh
 cd apps/solidcraft-web
 trunk build --release --features sc3000 --public-url ./
-bash ../../packaging/sc3000-note.sh ../../dist/web/index.html   # the parody note with a link to SolidCraft
+bash ../../packaging/sc3000-note.sh ../../dist/web/index.html   # the page's name, its splash line, and the parody note
 ```
 
 The site lands in `dist/web/`. The live site, https://raykholo.github.io/solidcraft3000/, is built from this branch by
 [raykholo/solidcraft3000](https://github.com/raykholo/solidcraft3000). Browser graphics use WebGPU, with `?webgl` for WebGL2; `?sample` opens the sample part.
 
-The parody note is English until the app starts, then follows the app's language (every shipped locale,
+Run that script before `cargo xtask web-offline`, if you run it: `build.json` lists the page's checksum.
+
+The splash line and the parody note are English until the app starts, then follow the app's language (every shipped locale,
 `sc3000.web.note_before` / `note_after`).
 
 ## What appears
 
-- The title and splash read “SolidCraft 3000” and “Now 100% in the cloud”.
+- The title and splash read “SolidCraft 3000” and “Now 100% in the cloud”, the splash from the first moment of the
+  download.
+- Windows that open by themselves (the updates, the expired session, the recovery report, and the opening paywall)
+  leave the keyboard to the view, so its shortcuts keep working behind them.
 - A slowly orbiting maintenance dot sits below the help button.
 - The dated maintenance banner returns 60 seconds after dismissal, with a little
   more padding each time (bounded so it cannot grow over the whole workspace).
