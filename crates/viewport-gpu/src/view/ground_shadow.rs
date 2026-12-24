@@ -1,13 +1,15 @@
 //! Cached ground coverage from the viewport's existing GPU geometry. The mask is independent
 //! of the viewing camera; a bounded separable Gaussian is recomputed only when casters change.
 
+use std::sync::Arc;
+
 use cad_values::Vec3;
 use solidcraft_viewport::vec::Bounds;
 use solidcraft_viewport::{Camera, UpAxis};
 use wgpu::util::DeviceExt;
 
 use super::{
-    Batch, Batches, IMG_SIZE, LevelDraw, Tally, TriClass, color_layout, instance_layout, planned_layout, scene_bind, shared_layout, tri_layout,
+    Batch, Batches, IMG_SIZE, LevelDraw, Maker, Pipe, Tally, TriClass, color_layout, instance_layout, planned_layout, scene_bind, shared_layout, tri_layout,
 };
 
 const SIZE: u32 = 256;
@@ -81,7 +83,23 @@ impl Projection {
     }
 }
 
+/// What every view's shadow is drawn with: the shaders, layouts and pipelines, made once for the
+/// device. A [`Resources`] adds one view's images to it.
+pub(super) struct Kit {
+    image_layout: wgpu::BindGroupLayout,
+    uniform_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    mask_pipeline: Pipe,
+    planned_pipeline: Pipe,
+    instanced_pipeline: Pipe,
+    blur: Pipe,
+}
+
+/// The label of the [`Kit`]'s pipelines.
+pub(super) const PIPELINES: &str = "sc_ground_shadow";
+
 pub(super) struct Resources {
+    kit: Arc<Kit>,
     #[cfg(test)]
     generation: u64,
     mask: wgpu::TextureView,
@@ -95,10 +113,6 @@ pub(super) struct Resources {
     moving_uniform: wgpu::Buffer,
     moving_uniform_bind: wgpu::BindGroup,
     directions: [wgpu::BindGroup; 2],
-    mask_pipeline: wgpu::RenderPipeline,
-    planned_pipeline: wgpu::RenderPipeline,
-    instanced_pipeline: wgpu::RenderPipeline,
-    blur: wgpu::RenderPipeline,
     pub quad: Option<Batch>,
     /// The quad's corners, then the placements of each instanced draw in draw order: kept from
     /// one `prepare` to the next and written again, a buffer made only when there is none or it
@@ -118,9 +132,10 @@ pub(super) struct Kept {
     pub(super) made: u64,
 }
 
-impl Resources {
-    /// Three RGBA8 images, 768 KiB total. No depth image, compute shader or copied body mesh.
-    pub fn new(device: &wgpu::Device, image_layout: &wgpu::BindGroupLayout, palette_layout: &wgpu::BindGroupLayout) -> Option<Self> {
+impl Kit {
+    /// The shaders and layouts on `device`; `make` makes each pipeline at its first use, or
+    /// before it (`ahead`).
+    pub fn new(device: &wgpu::Device, make: &Maker, image_layout: &wgpu::BindGroupLayout, palette_layout: &wgpu::BindGroupLayout) -> Option<Self> {
         if device.limits().max_texture_dimension_2d < SIZE {
             return None;
         }
@@ -133,56 +148,12 @@ impl Resources {
                 count: None,
             }],
         });
-        let uniform = |bytes: &[u8]| {
-            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("sc_shadow_uniform"),
-                contents: bytes,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            });
-            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sc_shadow_uniform"),
-                layout: &uniform_layout,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
-            });
-            (buffer, bind)
-        };
-        let (mask_uniform, mask_uniform_bind) = uniform(&[0; 112 + 16 * super::MAX_SECTION_PLANES]);
-        let (moving_uniform, moving_uniform_bind) = uniform(&[0; 112 + 16 * super::MAX_SECTION_PLANES]);
-        let directions = [[1.0f32 / SIZE as f32, 0.0, 0.0, 0.0], [0.0, 1.0 / SIZE as f32, 0.0, 0.0]]
-            .map(|direction| uniform(&direction.into_iter().flat_map(f32::to_le_bytes).collect::<Vec<_>>()).1);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("sc_shadow_linear"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let image = || {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("sc_shadow_mask"),
-                size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | if cfg!(test) { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() },
-                view_formats: &[],
-            });
-            let view = texture.create_view(&Default::default());
-            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sc_shadow_image"),
-                layout: image_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-                ],
-            });
-            (view, bind)
-        };
-        let (mask, mask_bind) = image();
-        let (horizontal, horizontal_bind) = image();
-        let (output, bind) = image();
         let mask_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sc_shadow_mask"),
             source: wgpu::ShaderSource::Wgsl(MASK_SHADER.replace("CLIP_PLANES", &super::MAX_SECTION_PLANES.to_string()).into()),
@@ -201,43 +172,97 @@ impl Resources {
             bind_group_layouts: &[Some(image_layout), Some(&uniform_layout)],
             immediate_size: 0,
         });
-        let make =
-            |layout: &wgpu::PipelineLayout, shader: &wgpu::ShaderModule, vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("sc_ground_shadow"),
-                    layout: Some(layout),
-                    vertex: wgpu::VertexState { module: shader, entry_point: Some(vertex), buffers, compilation_options: Default::default() },
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: None,
-                    multisample: Default::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: shader,
-                        entry_point: Some(fragment),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: wgpu::TextureFormat::Rgba8Unorm,
-                            blend: if fragment == "fs_mask" {
-                                let component = wgpu::BlendComponent {
-                                    src_factor: wgpu::BlendFactor::One,
-                                    dst_factor: wgpu::BlendFactor::One,
-                                    operation: wgpu::BlendOperation::Max,
-                                };
-                                Some(wgpu::BlendState { color: component, alpha: component })
-                            } else {
-                                None
-                            },
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                        compilation_options: Default::default(),
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
-        let mask_pipeline = make(&mask_layout, &mask_shader, "vs_mask", "fs_mask", &[Some(tri_layout())]);
-        let planned_pipeline = make(&mask_layout, &mask_shader, "vs_mask", "fs_mask", &[Some(planned_layout()), Some(color_layout())]);
-        let instanced_pipeline = make(&mask_layout, &mask_shader, "vs_mask_inst", "fs_mask", &[Some(shared_layout()), Some(instance_layout())]);
-        let blur = make(&blur_layout, &blur_shader, "vs_blur", "fs_blur", &[]);
+        let pipe = |layout: &wgpu::PipelineLayout, shader: &wgpu::ShaderModule, vertex, fragment, buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
+            make.later(&wgpu::RenderPipelineDescriptor {
+                label: Some(PIPELINES),
+                layout: Some(layout),
+                vertex: wgpu::VertexState { module: shader, entry_point: Some(vertex), buffers, compilation_options: Default::default() },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some(fragment),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        blend: if fragment == "fs_mask" {
+                            let component = wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::One,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Max,
+                            };
+                            Some(wgpu::BlendState { color: component, alpha: component })
+                        } else {
+                            None
+                        },
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         Some(Self {
+            mask_pipeline: pipe(&mask_layout, &mask_shader, "vs_mask", "fs_mask", &[Some(tri_layout())]),
+            planned_pipeline: pipe(&mask_layout, &mask_shader, "vs_mask", "fs_mask", &[Some(planned_layout()), Some(color_layout())]),
+            instanced_pipeline: pipe(&mask_layout, &mask_shader, "vs_mask_inst", "fs_mask", &[Some(shared_layout()), Some(instance_layout())]),
+            blur: pipe(&blur_layout, &blur_shader, "vs_blur", "fs_blur", &[]),
+            image_layout: image_layout.clone(),
+            uniform_layout,
+            sampler,
+        })
+    }
+}
+
+impl Resources {
+    /// Three RGBA8 images, 768 KiB total. No depth image, compute shader or copied body mesh.
+    pub fn new(device: &wgpu::Device, kit: Arc<Kit>) -> Self {
+        let uniform = |bytes: &[u8]| {
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("sc_shadow_uniform"),
+                contents: bytes,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sc_shadow_uniform"),
+                layout: &kit.uniform_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+            });
+            (buffer, bind)
+        };
+        let (mask_uniform, mask_uniform_bind) = uniform(&[0; 112 + 16 * super::MAX_SECTION_PLANES]);
+        let (moving_uniform, moving_uniform_bind) = uniform(&[0; 112 + 16 * super::MAX_SECTION_PLANES]);
+        let directions = [[1.0f32 / SIZE as f32, 0.0, 0.0, 0.0], [0.0, 1.0 / SIZE as f32, 0.0, 0.0]]
+            .map(|direction| uniform(&direction.into_iter().flat_map(f32::to_le_bytes).collect::<Vec<_>>()).1);
+        let image = || {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("sc_shadow_mask"),
+                size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | if cfg!(test) { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() },
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sc_shadow_image"),
+                layout: &kit.image_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&kit.sampler) },
+                ],
+            });
+            (view, bind)
+        };
+        let (mask, mask_bind) = image();
+        let (horizontal, horizontal_bind) = image();
+        let (output, bind) = image();
+        Self {
             #[cfg(test)]
             generation: 0,
             mask,
@@ -251,13 +276,10 @@ impl Resources {
             moving_uniform,
             moving_uniform_bind,
             directions,
-            mask_pipeline,
-            planned_pipeline,
-            instanced_pipeline,
-            blur,
+            kit,
             quad: None,
             kept: Kept::default(),
-        })
+        }
     }
 
     pub fn prepare(
@@ -326,7 +348,7 @@ impl Resources {
             for ((batch, mask_bind, casts_ghost), placements) in batches.into_iter().zip(&placements) {
                 pass.set_bind_group(0, mask_bind, &[]);
                 pass.set_bind_group(1, scene_bind(batch, fallback_bind), &[]);
-                pass.set_pipeline(&self.mask_pipeline);
+                pass.set_pipeline(&self.kit.mask_pipeline);
                 for triangles in
                     [&batch.tris, &batch.open_tris, &batch.glass, &batch.trans].into_iter().chain(casts_ghost.then_some(&batch.ghost)).flatten()
                 {
@@ -343,14 +365,14 @@ impl Resources {
                         }
                     }
                 }
-                pass.set_pipeline(&self.planned_pipeline);
+                pass.set_pipeline(&self.kit.planned_pipeline);
                 for draw in &batch.planned {
                     pass.set_vertex_buffer(0, draw.mesh.vertices.slice(..));
                     pass.set_vertex_buffer(1, draw.colors.slice(..));
                     pass.set_index_buffer(draw.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..draw.mesh.index_count, 0, 0..1);
                 }
-                pass.set_pipeline(&self.instanced_pipeline);
+                pass.set_pipeline(&self.kit.instanced_pipeline);
                 for level in placements {
                     level.draw(&mut pass, &uncounted);
                 }
@@ -360,7 +382,7 @@ impl Resources {
             [(&self.horizontal, &self.mask_bind, &self.directions[0]), (&self.output, &self.horizontal_bind, &self.directions[1])]
         {
             let mut pass = pass(encoder, target);
-            pass.set_pipeline(&self.blur);
+            pass.set_pipeline(&self.kit.blur);
             pass.set_bind_group(0, source, &[]);
             pass.set_bind_group(1, direction, &[]);
             pass.draw(0..3, 0..1);

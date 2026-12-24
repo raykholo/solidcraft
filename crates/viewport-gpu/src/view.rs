@@ -18,6 +18,7 @@ pub use solidcraft_viewport::MAX_SECTION_PLANES;
 use crate::environment::Environment;
 use crate::pbr;
 
+mod ahead;
 mod ao;
 pub mod bead_texture;
 pub use ao::GroundAo;
@@ -3718,6 +3719,10 @@ struct Cut {
 pub struct Renderer {
     /// Makes the pipelines, at start or at their first use ([`lazy_pipeline`]).
     maker: Maker,
+    /// What a still view still makes before a gesture needs it ([`Renderer::make_ahead`]).
+    ahead: ahead::Ahead,
+    /// What the ground shadows are drawn with, made for the first one.
+    shadow_kit: Option<Arc<ground_shadow::Kit>>,
     /// Lazily created depth-only pipelines for feedback over a live product image.
     product_depth: Option<product_highlights::DepthPipelines>,
     /// Why the last `prepare` could not upload a scene (the device refused a buffer), if so.
@@ -5109,6 +5114,8 @@ impl Renderer {
             let oit = oit.join();
             Renderer {
                 maker: make.clone(),
+                ahead: Default::default(),
+                shadow_kit: None,
                 product_depth: None,
                 refused_upload: None,
                 ao: ao.join(),
@@ -6135,7 +6142,7 @@ impl Renderer {
             return;
         }
         if self.pic.shadow.is_none() {
-            self.pic.shadow = ground_shadow::Resources::new(device, &self.image_bgl, &self.uniform_bgl.layout);
+            self.pic.shadow = self.shadow_kit(device).map(|kit| ground_shadow::Resources::new(device, kit));
         }
         let projection = original.with_preview(if cb.pv_hide { None } else { cb.preview_bounds });
         let projection = projection.as_ref().unwrap_or(&original);
@@ -6145,6 +6152,15 @@ impl Renderer {
             shadow.prepare(device, queue, encoder, projection, cb.clip, [&self.pic.model, preview], moving, &self.bind, &cb.motions);
         }
         self.pic.shadow_key = Some(key);
+    }
+
+    /// [`Renderer::shadow_kit`], made if this is the first shadow. None where the device cannot
+    /// draw one.
+    fn shadow_kit(&mut self, device: &wgpu::Device) -> Option<Arc<ground_shadow::Kit>> {
+        if self.shadow_kit.is_none() {
+            self.shadow_kit = ground_shadow::Kit::new(device, &self.maker, &self.image_bgl, &self.uniform_bgl.layout).map(Arc::new);
+        }
+        self.shadow_kit.clone()
     }
 
     /// The target the pipelines draw into.
@@ -9733,6 +9749,62 @@ mod glass_tests {
             assert!(eager.iter().any(|m| m == name), "{name} at start");
         }
         assert!(eager.iter().any(|m| m == "sc_xray vs_tri fs_tri"), "one that nothing has drawn with");
+    }
+
+    /// A still view makes what the first gestures draw with, a piece a call, and drawing with it
+    /// afterwards makes nothing again. What a picture made first isn't made ahead a second time,
+    /// and a renderer for a new device starts over.
+    #[test]
+    fn what_is_made_ahead_is_drawn_with_as_it_is() {
+        let (_, device, queue) = match crate::open_headless(crate::test_env::policy()) {
+            Ok(opened) => opened,
+            Err(error) if crate::test_env::skip_unless_required(crate::test_env::required(), &error) => return,
+            Err(error) => panic!("required GPU unavailable: {error}"),
+        };
+        let window = GpuTarget { format: wgpu::TextureFormat::Rgba8Unorm, depth: None, samples: 1, tess: false, oit: false, edges: false };
+        let target = GpuTarget { depth: Some(crate::depth_format(&device, true)), ..window };
+        let once = |made: &[String], name: &str| made.iter().filter(|m| *m == name).count() == 1;
+        let scene = || {
+            let mut scene = test_scene();
+            let black = scene.color([0, 0, 0, 255]);
+            scene.line([-5.0, 0.0, 0.0], [5.0, 0.0, 0.0], black, 2.0, false);
+            scene
+        };
+        let mut renderer = Renderer::with_pipelines(&device, target, window, None, true);
+        // A gesture came first: its line and face are made already.
+        render_frame(&mut renderer, &device, &queue, &test_frame(scene(), 1.0), false);
+        let mut before = renderer.maker.made().len();
+        let mut calls = 0;
+        while renderer.make_ahead(&device, &queue, true) {
+            let made = renderer.maker.made().len();
+            assert!(made <= before + 1, "one piece makes at most one pipeline");
+            before = made;
+            calls += 1;
+            assert!(calls < 1000, "it comes to an end");
+        }
+        let made = renderer.maker.made();
+        for name in [
+            "sc_lines vs_line fs_line",
+            "sc_tris_whole vs_tri fs_solid_whole",
+            "sc_tris_hl_hover_built vs_tri fs_hl_hover",
+            "sc_tris_hl_selected_built vs_tri fs_hl_selected",
+            "sc_tris vs_tri fs_solid",
+            "sc_ground_shadow vs_blur fs_blur",
+        ] {
+            assert!(once(&made, name), "{name} made once: {made:?}");
+        }
+        assert!(!renderer.make_ahead(&device, &queue, true), "nothing is left");
+
+        // The first section after it: drawn with what is there.
+        let mut frame = test_frame(scene(), 1.0);
+        frame.key = 2;
+        frame.clip[0] = [0.0, 0.0, 1.0, 1000.0];
+        render_frame(&mut renderer, &device, &queue, &frame, false);
+        assert_eq!(renderer.maker.made(), made, "the gesture makes none");
+
+        let mut other = Renderer::with_pipelines(&device, target, window, None, true);
+        assert!(other.make_ahead(&device, &queue, true), "a new device's renderer starts over");
+        assert!(once(&other.maker.made(), "sc_tris_whole vs_tri fs_solid_whole"));
     }
 
     #[test]

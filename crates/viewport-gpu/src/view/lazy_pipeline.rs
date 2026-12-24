@@ -5,9 +5,14 @@
 //! page for seconds (17 s of a first visit's 20 s on an Intel UHD 630), and an empty design draws
 //! with few of them. So there a pipeline is made when a draw first asks for it, and kept
 //! ([`at_first_use`]); every other device makes them all at start, as before.
+//!
+//! A pipeline made in the frame that needs it holds that frame up: the first hover, selection or
+//! section stood still while its programs were linked. A [`Maker`] therefore knows its pipelines
+//! by label ([`Maker::labeled`]), so a still view can make them one at a time before a gesture
+//! asks for them (`ahead`).
 
 use std::ops::Deref;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 /// Pipelines wait for their first use: in the browser on WebGL.
 pub(crate) fn at_first_use(backend: wgpu::Backend, browser: bool) -> bool {
@@ -19,9 +24,11 @@ pub(crate) fn at_first_use(backend: wgpu::Backend, browser: bool) -> bool {
 pub(crate) struct Maker {
     device: wgpu::Device,
     at_first_use: bool,
+    /// Every pipeline described so far, made or not.
+    known: Arc<Mutex<Vec<Weak<Kept>>>>,
     /// The pipelines made so far, by label and entry points, in the order they were made.
     #[cfg(test)]
-    made: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    made: Arc<Mutex<Vec<String>>>,
 }
 
 impl Maker {
@@ -29,6 +36,7 @@ impl Maker {
         Maker {
             device: device.clone(),
             at_first_use,
+            known: Default::default(),
             #[cfg(test)]
             made: Default::default(),
         }
@@ -51,7 +59,9 @@ impl Maker {
         pipe
     }
 
-    fn later(&self, desc: &wgpu::RenderPipelineDescriptor<'_>) -> Pipe {
+    /// The pipeline `desc` describes, made at its first use on every device: one that only some
+    /// designs draw with.
+    pub(crate) fn later(&self, desc: &wgpu::RenderPipelineDescriptor<'_>) -> Pipe {
         let recipe = Recipe {
             maker: self.clone(),
             label: desc.label.map(str::to_owned),
@@ -65,7 +75,16 @@ impl Maker {
             multiview_mask: desc.multiview_mask,
             cache: desc.cache.cloned(),
         };
-        Pipe { made: OnceLock::new(), recipe: Box::new(recipe) }
+        let kept = Arc::new(Kept { made: OnceLock::new(), recipe });
+        self.known.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::downgrade(&kept));
+        Pipe(kept)
+    }
+
+    /// The pipelines labeled `label` that are still in use, made or not.
+    pub(crate) fn labeled(&self, label: &str) -> Vec<Arc<Kept>> {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.retain(|kept| kept.strong_count() > 0);
+        known.iter().filter_map(Weak::upgrade).filter(|kept| kept.recipe.label.as_deref() == Some(label)).collect()
     }
 
     #[cfg(test)]
@@ -78,14 +97,38 @@ impl Maker {
 /// first use, so a draw asks for it only where it has something to draw with it: pass `&Pipe` on,
 /// not `&wgpu::RenderPipeline`, until then. A pipeline the device refuses is reported as one
 /// refused at start is (an error scope, or the device's error handler).
-pub(crate) struct Pipe {
-    made: OnceLock<wgpu::RenderPipeline>,
-    recipe: Box<Recipe>,
-}
+pub(crate) struct Pipe(Arc<Kept>);
 
 impl Pipe {
     fn get(&self) -> &wgpu::RenderPipeline {
+        self.0.get()
+    }
+}
+
+/// What a [`Pipe`] holds, shared with whoever makes it ahead of its first use.
+pub(crate) struct Kept {
+    made: OnceLock<wgpu::RenderPipeline>,
+    recipe: Recipe,
+}
+
+impl Kept {
+    /// The pipeline, made now if it isn't yet.
+    pub(crate) fn get(&self) -> &wgpu::RenderPipeline {
         self.made.get_or_init(|| self.recipe.make())
+    }
+
+    pub(crate) fn is_made(&self) -> bool {
+        self.made.get().is_some()
+    }
+
+    /// How many vertex buffers a draw binds, and the bytes each needs for one triangle (or one
+    /// instance).
+    pub(crate) fn vertex_buffers(&self) -> (u32, wgpu::BufferAddress) {
+        let bytes = self.recipe.buffers.iter().flatten().map(|(stride, step, _)| match step {
+            wgpu::VertexStepMode::Vertex => stride.saturating_mul(3),
+            wgpu::VertexStepMode::Instance => *stride,
+        });
+        (u32::try_from(self.recipe.buffers.len()).unwrap_or(u32::MAX), bytes.max().unwrap_or(0))
     }
 }
 
