@@ -9111,6 +9111,10 @@ fn background(px: ScPixel) -> vec4<f32> { return sc.top; }
     /// for each of its many pages installs, and one file more is refused with the count.
     #[test]
     fn a_zip_holds_as_many_files_as_a_plugin_folder() {
+        // The promise itself, since the rest of this test follows the constant: a course with a
+        // picture for each of its steps, light and dark, has about 2,500 files, so the 1,024 this
+        // limit once was would refuse it.
+        assert_eq!(MAX_FILES, 4096, "a plugin package may hold 4,096 files and folders");
         let manifest = manifest_bytes("gears", json!(["commands@0.1"]));
         let pictures: Vec<String> = (0..MAX_FILES - 1).map(|i| format!("{i}.png")).collect();
         let package = |pictures: &[String]| {
