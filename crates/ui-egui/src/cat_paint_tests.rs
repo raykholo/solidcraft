@@ -72,3 +72,13 @@ fn a_cell_is_painted_in_small_steps() {
     }
     assert!((3..200).contains(&steps), "{steps} steps");
 }
+
+#[test]
+fn the_screen_value_table_is_the_shaders_curve() {
+    for value in 0..=255_u8 {
+        let back = encode(linear()[usize::from(value)]) * 255.0;
+        assert!((back - f32::from(value)).abs() < 0.3, "{value} came back as {back}");
+    }
+    assert_eq!(encode(0.0), 0.0);
+    assert!((encode(1.0) - 1.0).abs() < 1e-5 && (encode(2.0) - 1.0).abs() < 1e-5);
+}

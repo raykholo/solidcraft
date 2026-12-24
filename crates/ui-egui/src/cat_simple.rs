@@ -16,6 +16,7 @@ use solidcraft_engine::plugin::shader::Sprite;
 use crate::SolveApp;
 use crate::cat_paint::{Look, Painted, Painting, as_drawn};
 use crate::cat_pictures::{ATLAS, MASK, Sheet};
+use crate::plugin_shaders::TargetKey;
 
 /// The poses in the drawing: the first cell, how many there are, and how many a second
 /// (`vendor/solidcat/art/atlas-layout.json`).
@@ -401,8 +402,8 @@ pub(crate) struct State {
     painting: Option<Painting>,
     /// The picture shown last, which stays until the next one is painted.
     last: Option<(usize, egui::TextureHandle, egui::Rect)>,
-    /// The view it is in, and when that was last drawn.
-    view: Option<((egui::ViewportId, Option<u64>), f64)>,
+    /// The view it is in, and the frame and the time that was last drawn.
+    view: Option<(TargetKey, u64, f64)>,
     revision: u64,
     action: i16,
     /// The seconds since the last save, a frame ago (-1: none).
@@ -417,6 +418,13 @@ pub(crate) struct State {
 /// The overlay this cat stands in for, while it is on the screen.
 pub(crate) fn drawing(app: &SolveApp) -> Option<&str> {
     app.cat_overlay.simple.drawing
+}
+
+/// Whether this cat is in another view than the one drawn, or clicked, now: there is only one, and
+/// where it would be in this view, a click is the app's.
+pub(crate) fn elsewhere(app: &mut SolveApp, ctx: &egui::Context) -> bool {
+    let Some((owner, ..)) = app.cat_overlay.simple.view else { return false };
+    owner != (ctx.viewport_id(), app.viewport.scene_slot())
 }
 
 /// Forgets the cat and its pictures, when it is switched off or can't be drawn here.
@@ -509,11 +517,16 @@ pub(crate) fn show(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rect
     let ctx = painter.ctx().clone();
     let now = ctx.input(|i| i.time);
     let view = (ctx.viewport_id(), app.viewport.scene_slot());
-    if app.cat_overlay.simple.view.is_some_and(|(other, seen)| other != view && now - seen < 1.0) {
-        // One cat: another view of the design has it.
+    let number = ctx.cumulative_frame_nr();
+    // One cat: another view of the design has it, for as long as that view is drawn. The views of one
+    // window are drawn in the same frames; another window draws when it likes.
+    let taken = |(owner, frame, at): (TargetKey, u64, f64)| {
+        owner != view && if owner.0 == view.0 { number <= frame.saturating_add(1) } else { now - at < 2.0 }
+    };
+    if app.cat_overlay.simple.view.is_some_and(taken) {
         return;
     }
-    app.cat_overlay.simple.view = Some((view, now));
+    app.cat_overlay.simple.view = Some((view, number, now));
     let key = if app.preferences.overlay_shader == crate::cat_overlay::STILL { crate::cat_overlay::STILL } else { crate::cat_overlay::ANIMATED };
     let still = key == crate::cat_overlay::STILL || crate::cat_overlay::reduced_motion(app, &ctx);
     let palette = crate::cat_coat::themed(app, crate::cat_overlay::ID).palette_with_chonk(app.preferences.cat_chonk);

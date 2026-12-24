@@ -55,9 +55,24 @@ fn linear() -> &'static [f32; 256] {
     })
 }
 
-/// `sc_encode`: light as a screen value.
+/// Steps in the table [`encode`] reads. The curve is steepest in the dark, and even there a step is
+/// less than one screen value.
+const ENCODED: usize = 4096;
+
+/// `sc_encode`: light (0 to 1) as a screen value. From a table, because every pixel needs three, and
+/// the root takes longer than all the rest of a plain coat's pixel.
 fn encode(c: f32) -> f32 {
-    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.det_powf(1.0 / 2.4) - 0.055 }
+    static SCREEN: OnceLock<Vec<f32>> = OnceLock::new();
+    let screen = SCREEN.get_or_init(|| {
+        let exact = |c: f32| if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.det_powf(1.0 / 2.4) - 0.055 };
+        (0..=ENCODED).map(|step| exact(step as f32 / ENCODED as f32)).collect()
+    });
+    let at = c.clamp(0.0, 1.0) * ENCODED as f32;
+    let step = (at as usize).min(ENCODED - 1);
+    match screen.get(step..step + 2) {
+        Some(&[from, to]) => mix(from, to, at - step as f32),
+        _ => c,
+    }
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {

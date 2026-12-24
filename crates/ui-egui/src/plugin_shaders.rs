@@ -258,6 +258,10 @@ impl OverlayInput {
 /// Route a primary press before navigation, retaining ownership through release.
 pub(crate) fn overlay_drag(app: &mut SolveApp, ui: &egui::Ui, view: egui::Rect) -> bool {
     app.plugin_shaders.overlay_input.owned_frame = false;
+    #[cfg(feature = "cat")]
+    if crate::cat_simple::elsewhere(app, ui.ctx()) {
+        return false;
+    }
     let (pressed, down, released, position, plain, focused) = ui.input(|i| {
         (
             i.pointer.primary_pressed(),
@@ -307,6 +311,10 @@ fn overlay_can_click(app: &SolveApp) -> bool {
 pub(crate) fn overlay_click(app: &mut SolveApp, ui: &egui::Ui, response: &egui::Response, view: egui::Rect) -> bool {
     if app.plugin_shaders.overlay_input.owned_frame {
         return true;
+    }
+    #[cfg(feature = "cat")]
+    if crate::cat_simple::elsewhere(app, ui.ctx()) {
+        return false;
     }
     let key = &app.preferences.overlay_shader;
     if key.is_empty() {
