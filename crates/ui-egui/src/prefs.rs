@@ -10237,10 +10237,9 @@ mod tests {
         // A theme's text imports and turns on, as Import… does with a file.
         h.frame_with(vec![egui::Event::Paste(theme("Pasted"))]);
         assert!(has(&h, "pasted"), "{:?}", h.app.preferences.custom_themes.iter().map(|t| &t.id).collect::<Vec<_>>());
-        if h.app.preferences.theme == "system" {
-            // Following the system (SolidCat's default), it takes the Day or Night slot on show.
-            let p = &h.app.preferences;
-            assert!(p.theme_day == "pasted" || p.theme_night == "pasted", "{} / {}", p.theme_day, p.theme_night);
+        if crate::edition::SOLIDCAT {
+            // It follows the system by default, and the theme takes the slot on show: here the dark one.
+            assert_eq!((h.app.preferences.theme.as_str(), h.app.preferences.theme_night.as_str()), ("system", "pasted"));
         } else {
             assert_eq!(h.app.preferences.theme, "pasted");
         }
