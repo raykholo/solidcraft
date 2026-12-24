@@ -1287,10 +1287,7 @@ fn adopt_dialog(app: &mut SolveApp, mut prepared: solidcraft_engine::ComputedCom
     let about_to_run = if d.editing.is_none() { apply_commands(app, d).unwrap_or_default() } else { Vec::new() };
     // The prices are read off the model the commands start from.
     #[cfg(feature = "sc3000")]
-    let priced: Vec<_> = about_to_run
-        .into_iter()
-        .map(|(id, params)| (crate::sc3000_credits::price(app, &id, &params), id, params))
-        .collect();
+    let priced: Vec<_> = about_to_run.into_iter().map(|(id, params)| (crate::sc3000_credits::price(app, &id, &params), id, params)).collect();
     let revision = app.session.revision;
     let replies = app.session.accept_commands(prepared).map_err(|e| e.to_string())?;
     // Before the replies, so a notice one of them raises keeps its own Undo.

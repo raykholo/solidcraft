@@ -170,7 +170,7 @@ Some features now carry a price in SolidCredits, a made-up unit with no money be
 - Brass, Copper, and Titanium appearances are in the "Appearance Pack" (3.00), and their library swatches carry a
   small PRO tag.
 
-The price is read off the model the command starts from, and its note comes **after** the command has run, from a script or from its dialog’s OK (editing a feature is free): “Your balance is 0.00, so it went on your free trial (0 days
+The price is read off the model the command starts from, and its note comes **after** the command has run. That holds for scripts and for a dialog’s OK; editing a feature is free. The note says “Your balance is 0.00, so it went on your free trial (0 days
 left). It worked anyway.” Nothing is ever refused, delayed, or undone. OK closes the note; Top up opens a page that
 says top-ups are paused while the credit vault moves to the cloud, and that there is nothing to buy. It has no
 fields, no prices in any currency, and no payment of any kind. The Cloud Account's page shows the balance (always

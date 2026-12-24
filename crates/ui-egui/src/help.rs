@@ -390,10 +390,8 @@ fn about(app: &mut SolveApp, ctx: &egui::Context) {
     #[cfg(feature = "sc3000")]
     let version = if app.sc3000_odd_version { crate::tr!("sc3000.web.version") } else { version };
     let title = crate::product_text(solidcraft_ui_text::tr_label("About SolidCraft"));
-    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_about"), "help", &title)
-        .cards(2.0)
-        .actions("", "ui.close", None)
-        .show(ctx, true, |ui| {
+    let (closed, action) =
+        ui_kit::Window::new(egui::Id::unique("sc_about"), "help", &title).cards(2.0).actions("", "ui.close", None).show(ctx, true, |ui| {
             ui_kit::text(ui, &tr!("help.build", version = version, commit = commit(), date = build_date()), ui_kit::Text::Report("version", false));
             #[cfg(feature = "sc3000")]
             ui_kit::text(ui, crate::tr!("sc3000.web.uptime"), ui_kit::Text::Note("sc3000_uptime"));
