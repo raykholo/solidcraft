@@ -60,16 +60,6 @@ macro_rules! unpaged_preferences {
             /// last ticked, across restarts too. Set by the menu's own tick; no Preferences page shows or
             /// resets it. Off until the person first ticks it: every body, as before.
             export_visible_only: bool = false;
-            /// Read with a line drag drawing a line by default in SolidCat. Missing (false) only in
-            /// preferences saved before that, which carry `line_drag_draws_one: false` whether it was
-            /// chosen or not: [`migrate`] turns it on once in SolidCat and sets this, so turning it off
-            /// in Preferences stays.
-            #[serde(default)]
-            line_drag_migrated: bool = true;
-            /// Read with SolidCat keeping every unsaved design in the browser by default; missing in
-            /// preferences saved before that. As [`Prefs::line_drag_migrated`]: on once, then as chosen.
-            #[serde(default)]
-            keep_unsaved_migrated: bool = true;
             /// The distance the last new extrude was applied with, in mm (empty until one is); kept when
             /// defaults are restored.
             extrude_last_distance: String = String::new();
@@ -95,6 +85,10 @@ macro_rules! unpaged_preferences {
             /// Preferences page shows or resets it. Off (the default): a new Hole opens with the usual
             /// defaults (or the session's, with `remember_dialog_values`).
             hole_remember: bool = false;
+            /// Read with SolidCat keeping every unsaved design in the browser by default; missing in
+            /// preferences saved before that. As [`Prefs::line_drag_migrated`]: on once, then as chosen.
+            #[serde(default)]
+            keep_unsaved_migrated: bool = true;
             /// The material library entries the user starred, by qualified id (`<library id>/<entry id>`),
             /// across every library (`library.entry.favorite`). A starred appearance entry is in
             /// `render_library_favorites`, by its look. Per user, never the design; no page reset
@@ -110,6 +104,12 @@ macro_rules! unpaged_preferences {
             /// with `entry`), newest first, by qualified id. No page reset discards them.
             #[serde(deserialize_with = "strings_that_read")]
             library_recent: std::collections::VecDeque<String> = Default::default();
+            /// Read with a line drag drawing a line by default in SolidCat. Missing (false) only in
+            /// preferences saved before that, which carry `line_drag_draws_one: false` whether it was
+            /// chosen or not: [`migrate`] turns it on once in SolidCat and sets this, so turning it off
+            /// in Preferences stays.
+            #[serde(default)]
+            line_drag_migrated: bool = true;
             /// My Library: the folder new libraries are saved to, listed right after the built-in library.
             /// Empty where there is no data folder (the browser): then there is no My Library.
             my_library_folder: String = solidcraft_engine::recovery::data_dir().map(|d| d.join("libraries").to_string_lossy().into_owned()).unwrap_or_default();

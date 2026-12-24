@@ -10238,8 +10238,9 @@ mod tests {
         h.frame_with(vec![egui::Event::Paste(theme("Pasted"))]);
         assert!(has(&h, "pasted"), "{:?}", h.app.preferences.custom_themes.iter().map(|t| &t.id).collect::<Vec<_>>());
         if crate::edition::SOLIDCAT {
-            // It follows the system by default, and the theme takes the slot on show: here the dark one.
-            assert_eq!((h.app.preferences.theme.as_str(), h.app.preferences.theme_night.as_str()), ("system", "pasted"));
+            // It follows the system by default, and the theme takes the slot the page shows: Day at first.
+            let p = &h.app.preferences;
+            assert_eq!((p.theme.as_str(), p.theme_day.as_str(), p.theme_night.as_str()), ("system", "pasted", "solidcat-dark"));
         } else {
             assert_eq!(h.app.preferences.theme, "pasted");
         }

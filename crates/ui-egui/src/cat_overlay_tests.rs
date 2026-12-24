@@ -397,6 +397,8 @@ fn saved_design_and_disabled_preference_do_not_signal_a_save_nudge() {
     let mut h = harness();
     h.app.run("solid.box", serde_json::json!({"length":2,"width":3,"height":4})).unwrap();
     let Some(before) = web_time::Instant::now().checked_sub(std::time::Duration::from_secs(20 * 60)) else { return };
+    // The command above started the clock; start it again, 20 minutes ago.
+    *h.app.unsaved_clock.borrow_mut() = Default::default();
     h.app.unsaved_clock.borrow_mut().update(&h.app.session.document_id, true, before);
     h.app.preferences.cat_save_nudge = true;
     h.app.preferences.cat_save_nudge_minutes = 10;
