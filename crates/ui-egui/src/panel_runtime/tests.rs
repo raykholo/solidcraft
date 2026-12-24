@@ -7698,30 +7698,38 @@ fn sequential_application_routes_refresh_after_file_new_and_same_document_model_
     }
 }
 
+/// The design "context-a" with its editor panel open, a draft in it, and a value typed in a plugin
+/// panel: the app, the probe, and the editor's key.
+fn app_with_typed_panels() -> (crate::SolveApp, FixtureProbe, ControllerKey) {
+    use solidcraft_engine::plugin::ui::{Datum, UiValue};
+    let (mut app, probe) = current_context_app();
+    let mut plugin = plugin_table_snapshot();
+    plugin.data = Default::default();
+    plugin.data.set_data(&[Datum { path: "/settings/name".into(), value: UiValue::Text("typed".into()) }]).unwrap();
+    plugin.data.merge_frame();
+    install_plugin_panel(&mut app, plugin);
+    app.run("panel.open", panel_command_editor()).unwrap();
+    let old = ControllerKey { instance: id("editor"), owner: ContentOwner::Document(DocumentId::new("context-a").unwrap()) };
+    probe.edit(&old, |state| state.draft = "typed, not applied".into()).unwrap();
+    (app, probe, old)
+}
+
+/// Whether the plugin panel of [`app_with_typed_panels`] still holds what was typed in it.
+fn holds_typed_value(session: &solidcraft_engine::Session) -> bool {
+    use solidcraft_engine::plugin::ui::UiValue;
+    let data = &session.plugin_state.panels["machining"].data["tools"];
+    matches!(data.get("/settings/name"), Some(UiValue::Text(text)) if text == "typed")
+}
+
 /// A batch that can be undone keeps the panels of the design it replaces until it has succeeded
 /// (raykholo/solidcat#31).
 #[test]
 fn a_batch_lets_go_of_a_replaced_designs_panels_only_when_it_is_not_undone() {
-    use solidcraft_engine::plugin::ui::{Datum, UiValue};
     let new_design = serde_json::json!({"command":"file.new","params":{"name":"Other"}});
     let missing = serde_json::json!({"command":"timeline.edit","params":{"feature":999,"set":{"height":"5"}}});
     let parameter = |name: &str, expression: &str| serde_json::json!({"command":"parameters.change","params":{"name":name,"expression":expression}});
-    let setup = || {
-        let (mut app, probe) = current_context_app();
-        let mut plugin = plugin_table_snapshot();
-        plugin.data = Default::default();
-        plugin.data.set_data(&[Datum { path: "/settings/name".into(), value: UiValue::Text("typed".into()) }]).unwrap();
-        plugin.data.merge_frame();
-        install_plugin_panel(&mut app, plugin);
-        app.run("panel.open", panel_command_editor()).unwrap();
-        let old = ControllerKey { instance: id("editor"), owner: ContentOwner::Document(DocumentId::new("context-a").unwrap()) };
-        probe.edit(&old, |state| state.draft = "typed, not applied".into()).unwrap();
-        (app, probe, old)
-    };
-    let typed = |app: &crate::SolveApp| {
-        let data = &app.session.plugin_state.panels["machining"].data["tools"];
-        matches!(data.get("/settings/name"), Some(UiValue::Text(text)) if text == "typed")
-    };
+    let setup = app_with_typed_panels;
+    let typed = |app: &crate::SolveApp| holds_typed_value(&app.session);
     for (case, commands) in [
         ("one failing step", serde_json::json!([new_design, missing])),
         ("a run of edits, replayed step by step", serde_json::json!([new_design, missing, missing])),
@@ -7767,6 +7775,117 @@ fn a_batch_lets_go_of_a_replaced_designs_panels_only_when_it_is_not_undone() {
     assert_eq!(probe.state(&old).unwrap().destroys, 0);
     app.run("file.new", serde_json::json!({})).unwrap();
     assert_eq!(probe.state(&old).unwrap().destroys, 1);
+}
+
+/// `control::batch_on` runs a batch on a session the window doesn't show: another tab's design, or
+/// a dry run's copy. Undone, it gives the plugin panels their values back as the window's batch does.
+/// Its callers refuse `file.new` today, so each step here runs as the dry run's job runs it, straight
+/// on the session: what's tested is the restore, whichever step empties the panels.
+#[test]
+fn a_batch_on_another_session_gives_plugin_panels_their_values_back_when_undone() {
+    let new_design = serde_json::json!({"command":"file.new","params":{"name":"Other"}});
+    let missing = serde_json::json!({"command":"timeline.edit","params":{"feature":999,"set":{"height":"5"}}});
+    let parameter = |name: &str, expression: &str| serde_json::json!({"command":"parameters.change","params":{"name":name,"expression":expression}});
+    let run = |session: &mut solidcraft_engine::Session, rollback: bool, commands: &serde_json::Value| {
+        let request = serde_json::json!({"rollback":rollback,"coalesce_parameters":true,"commands":commands});
+        let batch: crate::control_params::Batch = crate::control_params::parse(&request).unwrap();
+        crate::control::batch_on(session, &batch, None, |session, id, params| session.execute(id, &params).map_err(|e| e.to_string()))
+    };
+    for (case, rollback, undone, commands) in [
+        ("one failing step", true, true, serde_json::json!([new_design, missing])),
+        (
+            "a run of parameter edits, replayed step by step",
+            true,
+            true,
+            serde_json::json!([new_design, parameter("one", "1"), parameter("two", "1 +")]),
+        ),
+        ("two new designs", true, true, serde_json::json!([new_design, new_design, missing])),
+        ("success", true, false, serde_json::json!([new_design, parameter("one", "1")])),
+        ("failure without rollback", false, false, serde_json::json!([new_design, missing])),
+    ] {
+        // The design with the typed values goes to a tab behind another one.
+        let (mut app, probe, old) = app_with_typed_panels();
+        let mut shown = solidcraft_engine_app::session();
+        shown.document_id = "context-b".into();
+        let behind = std::mem::replace(&mut app.session, shown);
+        crate::documents::open_tab_behind(&mut app, behind).unwrap();
+        let controllers = app.panel_runtime().unwrap().controller_count();
+        let session = &mut app.docs.background_mut().next().unwrap().session;
+        assert_eq!(session.document_id, "context-a", "{case}");
+        assert!(holds_typed_value(session), "{case}: typed before the batch");
+        let mut copy = session.scratch();
+
+        let reply = run(session, rollback, &commands);
+        assert_eq!(reply["rolled_back"] == true, undone, "{case}: {reply}");
+        assert!(reply["completed"].as_u64().unwrap() >= 1, "{case}: the design was replaced first: {reply}");
+        assert_eq!(session.document_id == "context-a", undone, "{case}");
+        assert_eq!(holds_typed_value(session), undone, "{case}: another tab's plugin panel");
+
+        // Panels of designs in no tab are closed: none after an undone batch, else the old one, once.
+        let closed = u64::from(!undone);
+        for _ in 0..2 {
+            crate::documents::release_panels(&mut app);
+            let state = probe.state(&old).unwrap();
+            assert_eq!((state.cancels, state.destroys), (closed, closed), "{case}");
+            assert_eq!(state.draft, "typed, not applied", "{case}");
+        }
+        assert_eq!(app.panel_runtime().unwrap().controller_count() == controllers, undone, "{case}");
+
+        // The same batch on a copy, as a dry run's job makes one.
+        let reply = run(&mut copy, rollback, &commands);
+        assert_eq!(reply["rolled_back"] == true, undone, "{case}, on a copy: {reply}");
+        assert_eq!(holds_typed_value(&copy), undone, "{case}: a copy's plugin panel");
+    }
+}
+
+/// A dry run's batch (`discard`) answered from a copy, failing or not, leaves the window's typed
+/// values and panels alone. One that starts a new design runs on the window, where a failure gives
+/// the values back and a success closes the old panel once.
+#[test]
+fn a_dry_run_batch_leaves_typed_values_and_closes_only_a_replaced_designs_panel() {
+    let ctx = egui::Context::default();
+    let edit = serde_json::json!({"command":"parameters.change","params":{"name":"one","expression":"1"}});
+    let new_design = serde_json::json!({"command":"file.new","params":{"name":"Other"}});
+    let missing = serde_json::json!({"command":"timeline.edit","params":{"feature":999,"set":{"height":"5"}}});
+    for (case, on_a_copy, fails, commands) in [
+        ("a failing dry run", true, true, serde_json::json!([edit, missing])),
+        ("a dry run that succeeds", true, false, serde_json::json!([edit])),
+        ("a failing dry run with a new design", false, true, serde_json::json!([new_design, missing])),
+        ("a dry run with a new design that succeeds", false, false, serde_json::json!([new_design, edit])),
+    ] {
+        let (mut app, probe, old) = app_with_typed_panels();
+        let document = app.session.doc.clone();
+        // Long enough for the worker to answer within the call.
+        app.apply_off_thread = Some(std::time::Duration::from_secs(60));
+        // A dry run is answered from a copy with this off too, and nothing else then leaves the window.
+        app.preferences.agent_off_thread = false;
+        let request = serde_json::json!({"rollback":true,"discard":true,"commands":commands});
+        let (request, answer) = crate::control::ControlRequest::new("engine.batch", request);
+        assert!(request.ticket.take());
+        let left = app.offload_control_into(&ctx, request, crate::control_job::JobTarget::App);
+        assert_eq!(left.is_none(), on_a_copy, "{case}: answered from a copy");
+        app.apply_off_thread = None;
+        let reply = match left {
+            None => answer.try_recv().expect("the copy answered"),
+            Some(request) => match crate::control::handle(&mut app, &ctx, &request) {
+                crate::control::Outcome::Done(value) => value,
+                _ => panic!("{case}: unexpected screenshot"),
+            },
+        };
+        assert_eq!(reply["ok"], true, "{case}: {reply}");
+        assert_eq!(reply["result"]["discarded"] == true, on_a_copy, "{case}: {reply}");
+        assert_eq!(reply["result"]["rolled_back"] == true, fails, "{case}: {reply}");
+        let kept = on_a_copy || fails;
+        assert_eq!(app.session.document_id == "context-a", kept, "{case}");
+        assert_eq!(holds_typed_value(&app.session), kept, "{case}: the plugin panel's value");
+        if on_a_copy {
+            assert!(std::sync::Arc::ptr_eq(&document, &app.session.doc), "{case}: nothing ran on the window");
+        }
+        crate::documents::release_panels(&mut app);
+        let state = probe.state(&old).unwrap();
+        let closed = u64::from(!kept);
+        assert_eq!((state.cancels, state.destroys), (closed, closed), "{case}");
+    }
 }
 
 #[derive(Clone)]
