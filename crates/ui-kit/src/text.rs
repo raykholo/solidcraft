@@ -129,12 +129,14 @@ pub(crate) fn centred_in(painter: &egui::Painter, galley: &egui::Galley, centre:
 }
 
 /// Plain plugin or application prose, wrapped to the available panel width.
+#[crate::plugin]
 pub fn paragraph(ui: &mut Ui, text: &str) -> egui::Response {
     let t = Tokens::get();
     ui.add(egui::Label::new(egui::RichText::new(text).size(t.font_body).color(t.form_ink)).wrap())
 }
 
 /// A panel heading above the compact group-heading role.
+#[crate::plugin]
 pub fn heading(ui: &mut Ui, text: &str) -> egui::Response {
     let t = Tokens::get();
     ui.add(egui::Label::new(egui::RichText::new(text).size(t.font_heading).color(t.form_ink).strong()).wrap())

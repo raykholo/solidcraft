@@ -1,13 +1,14 @@
-//! The studio the modeling viewport lights finished faces with: dark walls, a lighter floor, a
-//! softbox over the part and two upright strip lights (`tables::studio`), drawn on the CPU and
+//! The studio the modeling viewport lights finished faces with: a soft grey room with a light
+//! floor, a large softbox above on the left, a fill, a backdrop strip and a narrow side strip
+//! (`tables::studio`), or the dark room of the classic look, drawn on the CPU and
 //! prefiltered for image-based lighting (split-sum): a specular map whose mip `k` is the studio
 //! seen through a GGX lobe of perceptual roughness `k / (SPECULAR_LEVELS - 1)`, and a small diffuse
 //! irradiance map (cosine-weighted), plus the GGX environment-BRDF table (`dfg`) the shader weights
-//! them with. A face looking up gets about unit light, upright faces a quarter to a half of it, and
-//! a metal reflects bright panels against dark walls, so a part reads by its shading (#19994).
+//! them with. A face looking up gets about unit light, upright faces less, and a metal reflects
+//! soft bright panels against a darker room, so a part reads by its shading (#19994).
 //!
 //! The tables depend on nothing but constants, so the build computes them, once: `build.rs` runs
-//! the maths in `environment/tables.rs`, and the program carries the finished texels.
+//! the maths in `environment/tables.rs`, and the program carries the finished texels of both lights.
 //!
 //! Both maps are equirectangular in the shader's frame, the view's (x right, y up, z toward the
 //! eye): a direction `(x, y, z)` sits at `u = 0.5 + atan2(x, -z) / 2π`, `v = acos(y) / π`.
@@ -16,26 +17,58 @@
 #[cfg_attr(not(test), allow(dead_code))]
 mod tables;
 
+pub(crate) use tables::Light;
 use tables::{DFG_SIZE, IRRADIANCE_WIDTH, SPECULAR_LEVELS, SPECULAR_WIDTH, specular_width};
 
-/// The texels `build.rs` wrote, RGBA half floats in rows from the top: the specular mips one
-/// after another, the irradiance map, and the environment-BRDF table.
-const SPECULAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/studio_specular.bin"));
-const IRRADIANCE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/studio_irradiance.bin"));
+/// One light's maps as `build.rs` wrote them, RGBA half floats in rows from the top: the specular
+/// mips one after another, and the irradiance map.
+struct Maps {
+    specular: &'static [u8],
+    irradiance: &'static [u8],
+}
+
+static STUDIO: Maps = Maps {
+    specular: include_bytes!(concat!(env!("OUT_DIR"), "/studio_specular.bin")),
+    irradiance: include_bytes!(concat!(env!("OUT_DIR"), "/studio_irradiance.bin")),
+};
+static CLASSIC: Maps = Maps {
+    specular: include_bytes!(concat!(env!("OUT_DIR"), "/classic_specular.bin")),
+    irradiance: include_bytes!(concat!(env!("OUT_DIR"), "/classic_irradiance.bin")),
+};
+/// The environment-BRDF table, the same in every light.
 const DFG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/studio_dfg.bin"));
 /// The bytes of one texel in them.
 const TEXEL: usize = 8;
 
-/// The texels of the specular map's mip `k`.
-fn specular_mip(k: u32) -> &'static [u8] {
-    let bytes = |k: u32| specular_width(k) * specular_width(k) / 2 * TEXEL;
-    let start: usize = (0..k).map(bytes).sum();
-    SPECULAR.get(start..start + bytes(k)).unwrap_or_default()
+impl Maps {
+    /// The texels of the specular map's mip `k`.
+    fn specular_mip(&self, k: u32) -> &'static [u8] {
+        let bytes = |k: u32| specular_width(k) * specular_width(k) / 2 * TEXEL;
+        let start: usize = (0..k).map(bytes).sum();
+        self.specular.get(start..start + bytes(k)).unwrap_or_default()
+    }
+}
+
+impl Light {
+    /// The light the switches of the shader's sky (`FrameCallback::sky`'s last number) ask for;
+    /// `None` where no face is lit by a studio.
+    pub fn of(switches: f32) -> Option<Light> {
+        let bits = switches as u32;
+        (bits & 2 != 0).then_some(if bits & 8 != 0 { Light::Classic } else { Light::Studio })
+    }
+
+    /// Its finished maps.
+    fn maps(self) -> &'static Maps {
+        match self {
+            Light::Studio => &STUDIO,
+            Light::Classic => &CLASSIC,
+        }
+    }
 }
 
 /// The prefiltered studio and the environment-BRDF table on the GPU, with the sampler that
-/// reads them. The textures are made with the viewport (zero until written) and filled once,
-/// the first time a queue is at hand ([`Environment::upload`]).
+/// reads them. The textures are made with the viewport (zero until written) and filled the first
+/// time a queue is at hand and when the light changes ([`Environment::upload`]).
 #[derive(Clone)]
 pub(crate) struct Environment {
     specular_t: wgpu::Texture,
@@ -45,7 +78,8 @@ pub(crate) struct Environment {
     pub diffuse: wgpu::TextureView,
     pub dfg: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
-    uploaded: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The [`Light`] in the maps, 0 before the first upload.
+    lit: std::sync::Arc<std::sync::atomic::AtomicU8>,
 }
 
 impl Environment {
@@ -82,15 +116,17 @@ impl Environment {
             diffuse_t,
             dfg_t,
             sampler,
-            uploaded: Default::default(),
+            lit: Default::default(),
         }
     }
 
-    /// Write the tables, once (later calls return at once).
-    pub fn upload(&self, queue: &wgpu::Queue) {
-        if self.uploaded.swap(true, std::sync::atomic::Ordering::Relaxed) {
+    /// Write the maps of `light`, once (calls with the light they hold return at once).
+    pub fn upload(&self, queue: &wgpu::Queue, light: Light) {
+        let before = self.lit.swap(light as u8, std::sync::atomic::Ordering::Relaxed);
+        if before == light as u8 {
             return;
         }
+        let maps = light.maps();
         let write = |t: &wgpu::Texture, mip: u32, width: usize, height: usize, texels: &[u8]| {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo { texture: t, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
@@ -101,10 +137,13 @@ impl Environment {
         };
         for k in 0..SPECULAR_LEVELS {
             let width = specular_width(k);
-            write(&self.specular_t, k, width, width / 2, specular_mip(k));
+            write(&self.specular_t, k, width, width / 2, maps.specular_mip(k));
         }
-        write(&self.diffuse_t, 0, IRRADIANCE_WIDTH, IRRADIANCE_WIDTH / 2, IRRADIANCE);
-        write(&self.dfg_t, 0, DFG_SIZE, DFG_SIZE, DFG);
+        write(&self.diffuse_t, 0, IRRADIANCE_WIDTH, IRRADIANCE_WIDTH / 2, maps.irradiance);
+        // The table is the same in every light.
+        if before == 0 {
+            write(&self.dfg_t, 0, DFG_SIZE, DFG_SIZE, DFG);
+        }
     }
 
     /// The group-0 layout entries for the studio (bindings 3 to 6).
@@ -148,7 +187,7 @@ mod tests {
     use std::f32::consts::PI;
 
     use super::tables::*;
-    use super::{DFG, IRRADIANCE, SPECULAR, TEXEL, specular_mip};
+    use super::{DFG, TEXEL};
 
     /// The environment BRDF at one n·v and roughness.
     fn brdf(nv: f32, roughness: f32, samples: u32) -> [f32; 2] {
@@ -184,6 +223,32 @@ mod tests {
     }
 
     #[test]
+    fn the_shader_knows_a_model_edge_by_its_width() {
+        let width = format!("{:?}", crate::view::EDGE_WIDTH);
+        assert!(crate::view::SHADER.contains(&format!("const MODEL_EDGE: f32 = {width};")));
+        assert!(include_str!("view/edges.rs").contains(&format!("bitcast<u32>({width})")), "the instanced edges'");
+    }
+
+    #[test]
+    fn the_switches_name_the_light() {
+        assert_eq!([0.0, 1.0, 8.0, 9.0].map(Light::of), [None; 4], "no face is lit by a studio");
+        assert_eq!([2.0, 3.0, 6.0].map(Light::of), [Some(Light::Studio); 3]);
+        assert_eq!([10.0, 11.0].map(Light::of), [Some(Light::Classic); 2]);
+    }
+
+    /// The light this studio had when it was the only one: the values its test pinned.
+    #[test]
+    fn the_classic_studio_keeps_its_light() {
+        let (_, diffuse) = prefilter(studio(Light::Classic));
+        let at = |d: [f32; 3]| diffuse.sample(normalized(d))[0];
+        let up = at([0.0, 1.0, 0.0]);
+        let sides = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]].map(at);
+        assert!((0.9..1.1).contains(&up), "{up}");
+        assert!(sides.iter().all(|s| (0.25..0.6).contains(s)), "{sides:?}");
+        assert!(at([0.0, -1.0, 0.0]) < 0.4);
+    }
+
+    #[test]
     fn half_floats_round_trip_typical_radiance() {
         for (f, bits) in [(0.0f32, 0u16), (1.0, 0x3c00), (0.5, 0x3800), (2.0, 0x4000), (1e9, 0x7bff)] {
             assert_eq!(half(f), bits, "{f}");
@@ -204,16 +269,19 @@ mod tests {
     #[test]
     fn the_studio_lights_a_part_from_above_and_leaves_its_sides_darker() {
         // A face looking up gets about unit light, so PBR Neutral shows it in its assigned colour;
-        // upright faces the eye can see get a third to a half of that, the bottom less (#19994: the
-        // old room lit every side alike, 0.92 to 0.98, and parts looked flat and self-lit).
-        let (_, diffuse) = prefilter(studio());
+        // upright faces get at least a fifth less, the bottom least (#19994: the first room lit
+        // every side alike, 0.92 to 0.98, and parts looked flat and self-lit). The key light is on
+        // the left, so a box's two visible sides differ too: the left gets half as much again.
+        let (_, diffuse) = prefilter(studio(Light::Studio));
         let at = |d: [f32; 3]| diffuse.sample(normalized(d))[0];
         let up = at([0.0, 1.0, 0.0]);
         let sides = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]].map(at);
         let down = at([0.0, -1.0, 0.0]);
         eprintln!("STUDIO up {up} sides {sides:?} down {down}");
         assert!((0.9..1.1).contains(&up), "{up}");
-        assert!(sides.iter().all(|s| (0.25..0.6).contains(s)), "{sides:?}");
+        assert!(sides.iter().all(|s| (0.25..0.8 * up).contains(s)), "{sides:?}");
+        let [_, right, left] = sides;
+        assert!(left > 1.5 * right, "{sides:?}");
         assert!(down < 0.4, "{down}");
     }
 
@@ -222,7 +290,7 @@ mod tests {
         // Metals look like metal when what they reflect has contrast: panels many times the walls.
         // An upright mirror in the iso view looks about 35° below the horizon, at the floor, which
         // stays above black so its edges still read.
-        let (levels, _) = prefilter(studio());
+        let (levels, _) = prefilter(studio(Light::Studio));
         let mirror = &levels[0].rgb;
         let (lo, hi) = mirror.iter().fold((f32::MAX, 0.0f32), |(lo, hi), p| (lo.min(p[0]), hi.max(p[0])));
         let e = (-35f32).to_radians();
@@ -263,7 +331,7 @@ mod tests {
 
     #[test]
     fn the_studio_prefilters_to_finite_levels() {
-        let (levels, diffuse) = prefilter(studio());
+        let (levels, diffuse) = prefilter(studio(Light::Studio));
         assert_eq!(levels.first().map(|l| l.width), Some(SPECULAR_WIDTH));
         assert!(levels.iter().chain([&diffuse]).all(|l| l.rgb.iter().flatten().all(|c| c.is_finite() && *c >= 0.0)));
     }
@@ -271,8 +339,6 @@ mod tests {
     #[test]
     fn the_included_tables_are_the_computed_ones() {
         let specular: usize = (0..SPECULAR_LEVELS).map(|k| specular_width(k) * specular_width(k) / 2 * TEXEL).sum();
-        assert_eq!(SPECULAR.len(), specular);
-        assert_eq!(IRRADIANCE.len(), IRRADIANCE_WIDTH * IRRADIANCE_WIDTH / 2 * TEXEL);
         assert_eq!(DFG.len(), DFG_SIZE * DFG_SIZE * TEXEL);
 
         // A few texels of each, spread over it. The build may use another maths library than this
@@ -284,18 +350,25 @@ mod tests {
                 assert!(got.iter().zip(&want).all(|(g, w)| g.abs_diff(*w) <= 1), "{what}, texel {i}: {got:x?} want {want:x?}");
             }
         };
-        let (levels, diffuse) = prefilter(studio());
-        for (k, level) in (0..SPECULAR_LEVELS).zip(&levels) {
-            same(&format!("specular mip {k}"), specular_mip(k), &level.rgb);
+        for light in [Light::Studio, Light::Classic] {
+            let maps = light.maps();
+            assert_eq!(maps.specular.len(), specular, "{light:?}");
+            assert_eq!(maps.irradiance.len(), IRRADIANCE_WIDTH * IRRADIANCE_WIDTH / 2 * TEXEL, "{light:?}");
+            let (levels, diffuse) = prefilter(studio(light));
+            for (k, level) in (0..SPECULAR_LEVELS).zip(&levels) {
+                same(&format!("{light:?} specular mip {k}"), maps.specular_mip(k), &level.rgb);
+            }
+            same(&format!("{light:?} irradiance"), maps.irradiance, &diffuse.rgb);
         }
-        same("irradiance", IRRADIANCE, &diffuse.rgb);
         same("brdf", DFG, &dfg());
     }
 
     #[test]
     fn the_included_tables_hold_only_finite_values() {
         // A half float whose exponent bits are all set is infinite or not a number.
-        for (what, bytes) in [("specular", SPECULAR), ("irradiance", IRRADIANCE), ("brdf", DFG)] {
+        let maps = [Light::Studio, Light::Classic].map(Light::maps);
+        let lights = maps.iter().flat_map(|maps| [("specular", maps.specular), ("irradiance", maps.irradiance)]);
+        for (what, bytes) in lights.chain([("brdf", DFG)]) {
             assert!(!bytes.is_empty() && halves(bytes).iter().all(|h| h & 0x7c00 != 0x7c00), "{what}");
         }
     }

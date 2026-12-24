@@ -1,0 +1,97 @@
+<!-- Frozen: the UI version 4 controls, as `cargo xtask plugin-ui` last wrote them. Do not edit. The app reads version 4 trees through src/plugin_ui/legacy.rs. -->
+
+# Plugin UI controls
+
+The controls a plugin's `controls` panel may use, plugin UI version 4. Each is drawn by the app's own UI kit, so it looks and works like the app's panels. The design is in [docs/design/plugin-ui.md](../../../docs/design/plugin-ui.md). Every node has `control` and `id`; a prop marked *bindable* may also be `{"bind": "/path"}`, read from the panel's data.
+
+## `column`
+
+Its children, one under the other. Since version 2.
+
+No props. Its controls go in `children`.
+
+## `line`
+
+Its children side by side, wrapping when the panel is narrow. Since version 2.
+
+No props. Its controls go in `children`.
+
+## `label`
+
+A line of text. Since version 2.
+
+| Prop | Kind | Default | |
+|---|---|---|---|
+| `text` | text, bindable | required | The text. |
+| `role` | `note`, `hint`, `heading` | `"note"` | `hint` for dim help text, `heading` above a group. |
+
+## `paragraph`
+
+Plain text wrapped to the panel width. Never a link. Since version 4.
+
+| Prop | Kind | Default | |
+|---|---|---|---|
+| `text` | text, bindable | required | The plugin's own words. |
+
+## `heading`
+
+A panel heading above a label's heading role. Since version 4.
+
+| Prop | Kind | Default | |
+|---|---|---|---|
+| `text` | text, bindable | required | The heading's words. |
+
+## `image`
+
+A still picture from the plugin package, bounded to the panel width. Since version 4.
+
+| Prop | Kind | Default | |
+|---|---|---|---|
+| `file` | text | required | The package-relative picture path. |
+| `alt` | text, bindable | `""` | A description of the picture. |
+
+## `button`
+
+A push button. Runs its entry when pressed. Since version 2.
+
+| Prop | Kind | Default | |
+|---|---|---|---|
+| `label` | text, bindable | required | What the button says. |
+| `tone` | `normal`, `primary` | `"normal"` | `primary` for the panel's main action. |
+| `enabled` | flag, bindable | `true` | Off greys the button out. |
+| `on_press` | entry | none | The entry run when it is pressed. |
+
+## `checkbox`
+
+An on/off box with its label. Sends the new state when clicked. Since version 2.
+
+| Prop | Kind | Default | |
+|---|---|---|---|
+| `label` | text, bindable | required | What it turns on. |
+| `value` | flag, bindable | `false` | On or off. |
+| `on_change` | entry | none | The entry run with the new value, once per change the user makes. |
+
+## `slider`
+
+A number picked on a track, in a labelled row. Sends the value when let go. Since version 2.
+
+| Prop | Kind | Default | |
+|---|---|---|---|
+| `label` | text, bindable | required | The row's label. |
+| `value` | number, bindable | `0.0` | The value. |
+| `min` | number | `0.0` | The lowest value. |
+| `max` | number | `1.0` | The highest value. |
+| `step` | number | `0.0` | The step between values; 0 for any value. |
+| `on_change` | entry | none | The entry run with the new value, once per change the user makes. |
+
+## `file`
+
+A file's path in a labelled row, with Browse… for the system's file dialog. Sends the path when one is chosen, or typed and confirmed with Enter or by leaving the field. Since version 3.
+
+| Prop | Kind | Default | |
+|---|---|---|---|
+| `label` | text, bindable | required | The row's label, and the file dialog's title. |
+| `value` | text, bindable | `""` | The path shown. |
+| `extensions` | extensions | `""` | What Browse offers: extensions without dots, comma-separated (`stl,obj`). Any file when left out. A typed path of another kind is still sent. |
+| `grant` | `none`, `read` | `"none"` | `read` lets the entry its change runs read the chosen file, and only that file, for that run (capability `folders@0.1`). Nothing is remembered. |
+| `on_change` | entry | none | The entry run with the new value, once per change the user makes. |

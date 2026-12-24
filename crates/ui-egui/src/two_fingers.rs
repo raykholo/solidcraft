@@ -182,7 +182,8 @@ fn tool_hold(app: &mut SolveApp, ctx: &egui::Context, down: bool) {
 
 /// Undo what the first finger's press had begun. A point an earlier tap placed stays.
 fn cancel(app: &mut SolveApp) {
-    app.viewport.tool_click = false;
+    app.viewport.tool_click = None;
+    app.viewport.press_at = None;
     app.viewport.boxsel = None;
     if app.viewport.draw_drag.take().is_some()
         && let Some(tool) = app.tool.as_mut().filter(|t| t.pts.len() == 1)

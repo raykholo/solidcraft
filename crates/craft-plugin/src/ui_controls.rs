@@ -16,6 +16,10 @@ use crate::{EntryKind, Result, RuntimeManifest, invalid, valid_id};
 
 /// The UI version that introduced `controls`.
 pub const CONTROLS_SINCE: u32 = 2;
+/// From this UI version on a node may have a snake_case control name and any JSON as a prop, as the
+/// calls to the kit's functions do. Versions 3 and 4 have no such control, so the panel of a package
+/// that uses one says it needs a newer app; the package still installs.
+const KIT_CALLS_SINCE: u32 = 3;
 pub const MAX_DEPTH: usize = 16;
 pub const MAX_PROPS: usize = 32;
 pub const MAX_TEXT: usize = 4096;
@@ -48,7 +52,8 @@ impl ControlsSpec {
     pub fn validate(&self, runtime: &RuntimeManifest) -> Result<()> {
         let mut ids = BTreeSet::new();
         let mut nodes = 0usize;
-        validate_node(&self.root, 0, &mut ids, &mut nodes, runtime)
+        let kit_calls = runtime.ui.as_ref().is_some_and(|ui| ui.ui_version >= KIT_CALLS_SINCE);
+        validate_node(&self.root, 0, &mut ids, &mut nodes, runtime, kit_calls)
     }
 
     /// The entry an event names: the node whose `id` is the event's path, through its
@@ -90,17 +95,27 @@ fn printable(text: &str) -> bool {
     text.chars().count() <= MAX_TEXT && !text.chars().any(char::is_control)
 }
 
-fn validate_node(node: &Value, depth: usize, ids: &mut BTreeSet<String>, nodes: &mut usize, runtime: &RuntimeManifest) -> Result<()> {
+fn validate_node(
+    node: &Value,
+    depth: usize,
+    ids: &mut BTreeSet<String>,
+    nodes: &mut usize,
+    runtime: &RuntimeManifest,
+    kit_calls: bool,
+) -> Result<()> {
     const FIELD: &str = "runtime.ui.controls";
+    // The kit's own `image` names its picture with `source`.
+    let kit_image = kit_calls && node.get("source").is_some();
     if matches!(node.get("control").and_then(Value::as_str), Some("paragraph" | "heading" | "image"))
         && runtime.ui.as_ref().is_none_or(|ui| ui.ui_version < 4)
+        && !kit_image
     {
         return Err(invalid(FIELD, "paragraph, heading, and image need UI version 4"));
     }
     if node.get("control").and_then(Value::as_str) == Some("file") && runtime.ui.as_ref().is_none_or(|ui| ui.ui_version < 3) {
         return Err(invalid(FIELD, "file needs UI version 3"));
     }
-    if node.get("control").and_then(Value::as_str) == Some("image") && node.get("file").and_then(Value::as_str).is_none() {
+    if node.get("control").and_then(Value::as_str) == Some("image") && node.get("file").and_then(Value::as_str).is_none() && !kit_image {
         return Err(invalid(FIELD, "an image needs a literal package file path"));
     }
 
@@ -113,7 +128,7 @@ fn validate_node(node: &Value, depth: usize, ids: &mut BTreeSet<String>, nodes: 
     }
     let Some(object) = node.as_object() else { return Err(invalid(FIELD, "each node is an object")) };
     let control = object.get("control").and_then(Value::as_str).unwrap_or_default();
-    if !valid_id(control) {
+    if !valid_id(control) && !(kit_calls && prop_name(control)) {
         return Err(invalid(FIELD, "each node names its control in lowercase"));
     }
     let id = object.get("id").and_then(Value::as_str).unwrap_or_default();
@@ -129,7 +144,7 @@ fn validate_node(node: &Value, depth: usize, ids: &mut BTreeSet<String>, nodes: 
             "children" => {
                 let Some(list) = value.as_array() else { return Err(invalid(FIELD, "children is a list of nodes")) };
                 for child in list {
-                    validate_node(child, depth + 1, ids, nodes, runtime)?;
+                    validate_node(child, depth + 1, ids, nodes, runtime, kit_calls)?;
                 }
             }
             prop if !prop_name(prop) => return Err(invalid(FIELD, format!("`{id}`: prop names are lowercase snake_case"))),
@@ -139,6 +154,7 @@ fn validate_node(node: &Value, depth: usize, ids: &mut BTreeSet<String>, nodes: 
                     return Err(invalid(FIELD, format!("`{id}`: {prop} must name a declared command entry")));
                 }
             }
+            _ if kit_calls => validate_json(id, value)?,
             _ => validate_value(id, value)?,
         }
     }
@@ -158,4 +174,15 @@ fn validate_value(id: &str, value: &Value) -> Result<()> {
         _ => false,
     };
     if ok { Ok(()) } else { Err(invalid("runtime.ui.controls", format!("`{id}`: a prop is a flag, a number, text or {{\"bind\": \"/path\"}}"))) }
+}
+
+/// A prop of a kit call is any JSON the parameter's type reads, which the app checks as it draws:
+/// here only that numbers are finite, text printable, and a `{"bind": "/path"}` a valid path.
+fn validate_json(id: &str, value: &Value) -> Result<()> {
+    match value {
+        Value::Null => Ok(()),
+        Value::Array(list) => list.iter().try_for_each(|value| validate_json(id, value)),
+        Value::Object(object) if object.len() != 1 || !object.contains_key("bind") => object.values().try_for_each(|value| validate_json(id, value)),
+        value => validate_value(id, value),
+    }
 }
