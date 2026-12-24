@@ -270,9 +270,10 @@ pub fn history_controls_width(count: usize) -> f32 {
     t.space_24 * count as f32 + t.space_2 * count.saturating_sub(1) as f32
 }
 
-/// Thin and minimum named widths; wider named panels retain their measured width.
+/// Thin and minimum named widths; wider named panels retain their measured width. The panel layout
+/// keeps them, so they are the same after a finger and after a mouse ([`Tokens::base`]).
 pub fn history_width(names: bool) -> f32 {
-    let t = Tokens::get();
+    let t = Tokens::base();
     if names { history_transport_width() + t.space_10 * 2.0 + t.space_8 } else { t.control_height * 2.0 }
 }
 
