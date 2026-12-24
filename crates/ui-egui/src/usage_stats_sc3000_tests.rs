@@ -45,6 +45,24 @@ fn the_toast_text_is_the_parody_and_not_the_original() {
 }
 
 #[test]
+fn the_toast_drawn_is_the_parody_and_its_x_says_so() {
+    let _language = solidcraft_ui_text::scope("en");
+    let mut h = crate::scenario::Harness::new();
+    h.app.preferences.language = "en".into();
+    h.app.home.open = false;
+    h.app.load_usage_stats(None);
+    h.frames(5);
+    assert!(crate::scenario::rect_of("toast:usage_stats").is_some(), "the toast is drawn");
+    for label in ["Accept", "Accept All", "Remind me in 5 minutes"] {
+        assert!(h.widget(label).is_some(), "{label}");
+    }
+    h.step(&json!({"click": {"handle": "toast:usage_stats:button:1"}})).unwrap();
+    h.frames(3);
+    assert!(crate::scenario::rect_of("toast:usage_stats").is_none(), "Accept All closes it");
+    assert!(!h.app.usage.store.notice_ok);
+}
+
+#[test]
 fn accepting_closes_the_toast_for_this_run_only_and_changes_no_real_setting() {
     let (mut app, _) = app();
     let preference = app.preferences.usage_statistics;

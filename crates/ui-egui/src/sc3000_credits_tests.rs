@@ -49,6 +49,29 @@ fn an_extrude_costs_by_the_millimetre_and_is_built_anyway() {
 }
 
 #[test]
+fn an_extrude_made_in_its_dialog_shows_its_price_too() {
+    let _language = solidcraft_ui_text::scope("en");
+    let mut h = harness();
+    h.app.run("sketch.create", json!({"plane": "XY", "name": "Base"})).unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 10]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    assert_eq!(h.app.help.sc3000_credits.note, None, "a sketch is free");
+    h.app.start("solid.extrude");
+    h.frames(3);
+    h.step(&json!({"widget": "OK"})).unwrap();
+    for _ in 0..200 {
+        if h.app.dialog.is_none() {
+            break;
+        }
+        h.frames(1);
+    }
+    assert!(h.app.dialog.is_none(), "OK made the extrude");
+    let note = h.app.help.sc3000_credits.note.clone().expect("the dialog's extrude has its note");
+    assert!(note.text.starts_with("This extrude cost "), "{}", note.text);
+    assert!((h.app.help.sc3000_credits.charged - note.amount).abs() < 1e-9, "charged once");
+}
+
+#[test]
 fn a_pattern_costs_per_instance() {
     let _language = solidcraft_ui_text::scope("en");
     let mut h = harness();

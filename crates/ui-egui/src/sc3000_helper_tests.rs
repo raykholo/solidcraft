@@ -120,6 +120,16 @@ fn the_windows_show_and_close_in_one_click() {
 }
 
 #[test]
+fn the_update_notice_leaves_the_keyboard_to_the_view() {
+    let _language = solidcraft_ui_text::scope("en");
+    let mut h = harness();
+    h.app.help.sc3000_updates.due_now();
+    h.frames(4);
+    assert!(h.app.help.sc3000_updates.open);
+    assert!(!ui_kit::Window::holds_keyboard(&h.ctx), "it opened by itself, so the view's shortcuts still work");
+}
+
+#[test]
 fn cumulo_stays_clear_of_the_middle_of_the_window() {
     let _language = solidcraft_ui_text::scope("de");
     let mut h = harness();

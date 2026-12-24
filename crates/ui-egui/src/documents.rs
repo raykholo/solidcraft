@@ -4046,9 +4046,10 @@ impl WindowTitle {
         self.design = name.map(|name| (name.to_owned(), language.to_owned(), dirty));
         self.kernel = kernel.map(str::to_owned);
         // The kernel the designs are built on, when it is not solidcore (Preferences' Kernel).
+        let product = if cfg!(feature = "sc3000") { "SolidCraft 3000" } else { "SolidCraft" };
         let app = match kernel {
-            Some(kernel) => format!("SolidCraft ({kernel})"),
-            None => "SolidCraft".into(),
+            Some(kernel) => format!("{product} ({kernel})"),
+            None => product.into(),
         };
         Some(match name {
             Some(name) => {
@@ -5493,7 +5494,9 @@ mod tests {
             .filter(|(id, _)| *id == egui::ViewportId::ROOT)
             .flat_map(|(_, output)| output.commands)
             .filter_map(|command| match command {
-                egui::ViewportCommand::Title(title) => Some(title),
+                // SolidCraft 3000's title differs only in the product's name, which
+                // `window_title_names_the_edition` checks.
+                egui::ViewportCommand::Title(title) => Some(title.replace("SolidCraft 3000", "SolidCraft")),
                 _ => None,
             })
             .collect()
@@ -5969,6 +5972,15 @@ mod tests {
         assert_eq!(title_commands(&mut a), ["SolidCraft"], "closing the last design leaves only the blank placeholder");
     }
 
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn window_title_names_the_edition() {
+        let mut title = WindowTitle::default();
+        assert_eq!(title.update(Some("Plate"), true, "en", None).as_deref(), Some("Plate * — SolidCraft 3000"));
+        assert_eq!(title.update(None, false, "en", Some("other")).as_deref(), Some("SolidCraft 3000 (other)"));
+    }
+
+    #[cfg(not(feature = "sc3000"))]
     #[test]
     fn window_title_formats_dirty_state_and_suppresses_unchanged_titles() {
         let mut title = WindowTitle::default();

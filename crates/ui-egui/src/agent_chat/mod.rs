@@ -1750,7 +1750,7 @@ pub fn connect(app: &mut SolveApp, ctx: &egui::Context) {
     let _ = (app, ctx);
 }
 
-#[cfg(not(feature = "sc3000"))]
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "sc3000")))]
 pub fn connect(app: &mut SolveApp, ctx: &egui::Context) {
     disconnect(app);
     let entry = agents::current(app);
