@@ -1818,9 +1818,16 @@ mod tests {
         assert!(h.app.preferences.show_discord_button);
         // Preferences shows each row greyed out with who set it.
         let _language = solidcraft_ui_text::scope("en");
-        crate::prefs::reveal_preference(&mut h, "prefs:show_donate_button");
+        // SolidCraft 3000 has no Donate button, so no row for it.
+        let rows: &[(&str, bool)] = if cfg!(feature = "sc3000") {
+            crate::prefs::reveal_preference(&mut h, "prefs:show_discord_button");
+            &[("Show Discord button", true)]
+        } else {
+            crate::prefs::reveal_preference(&mut h, "prefs:show_donate_button");
+            &[("Show Donate button", false), ("Show Discord button", true)]
+        };
         let tree = h.output.accesskit_update.as_ref().expect("an accessibility tree");
-        for (label, on) in [("Show Donate button", false), ("Show Discord button", true)] {
+        for &(label, on) in rows {
             let boxes: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::CheckBox && n.label() == Some(label)).collect();
             assert_eq!(boxes.len(), 1, "{label}");
             assert!(boxes[0].1.is_disabled(), "{label} is locked");

@@ -59,7 +59,8 @@ fn every_notice_button_and_escape_leave_the_design_untouched() {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         });
-        let _ = ctx.run_pass(input, |ctx| show(&mut h.app, ctx));
+        // No renderer here: the font atlas upload is not needed.
+        ctx.run_ui(input, |ui| show(&mut h.app, ui.ctx())).textures_delta.clear();
         assert!(h.app.help.sc3000_round5.active.is_none());
     }
     assert_eq!(serde_json::to_value(&h.app.session.doc).unwrap(), before);

@@ -22,12 +22,14 @@ Rust target, then:
 cd apps/solidcraft-web
 trunk build --release --features sc3000 --public-url ./
 bash ../../packaging/sc3000-note.sh ../../dist/web/index.html   # the page's name, its splash line, and the parody note
+cargo xtask web-offline ../../dist/web   # again, after the last change to the page: it lists each file's checksum
 ```
 
 The site lands in `dist/web/`. The live site, https://raykholo.github.io/solidcraft3000/, is built from this branch by
 [raykholo/solidcraft3000](https://github.com/raykholo/solidcraft3000). Browser graphics use WebGPU, with `?webgl` for WebGL2; `?sample` opens the sample part.
 
-Run that script before `cargo xtask web-offline`, if you run it: `build.json` lists the page's checksum.
+Trunk already runs `cargo xtask web-offline` once, before that script changes the page. Without the second run,
+`build.json` and `sw.js` list the unchanged page's checksum, so the browser never keeps the app for offline use.
 
 The splash line and the parody note are English until the app starts, then follow the app's language (every shipped locale,
 `sc3000.web.note_before` / `note_after`).

@@ -17,9 +17,9 @@ pub const REAL_DISCORD_URL: &str = crate::links::DISCORD_URL;
 pub const REPLY_SECONDS: f64 = 1.2;
 /// How long after the support bot a community member chimes in, in seconds.
 pub const COMMUNITY_SECONDS: f64 = 1.4;
-/// Longest message the input takes.
 /// The chat window's rows other than its lines (title, parody header, input), in control heights.
 const CHROME_ROWS: f32 = 6.0;
+/// Longest message the input takes.
 const INPUT_LIMIT: usize = 500;
 
 /// Who said it.
