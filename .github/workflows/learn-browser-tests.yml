@@ -1,0 +1,32 @@
+name: Learn browser check
+# Trial: a copy of the published app that notes which functions the start page calls.
+on:
+  push:
+    branches: [lane/web-split-trial-1]
+permissions:
+  contents: read
+jobs:
+  instrument:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Tools and the published app
+        run: |
+          curl -fsSL --retry 8 --retry-all-errors -o binaryen.tar.gz https://github.com/WebAssembly/binaryen/releases/download/version_123/binaryen-version_123-x86_64-linux.tar.gz
+          echo "e959f2170af4c20c552e9de3a0253704d6a9d2766e8fdb88e4d6ac4bae9388fe  binaryen.tar.gz" | sha256sum -c && tar -xzf binaryen.tar.gz
+          curl -fsSL --retry 5 --compressed -o app.wasm https://raykholo.github.io/solidcat/learn-preview/solidcraft-web-84ba01edd67fe3b2_bg.wasm
+          ls -l app.wasm
+          binaryen-version_123/bin/wasm-split --help
+      - name: Swap
+        run: |
+          sudo swapoff -a; sudo rm -f /swapfile /mnt/swapfile; sudo fallocate -l 16G /mnt/swapfile; sudo chmod 600 /mnt/swapfile; sudo mkswap /mnt/swapfile; sudo swapon /mnt/swapfile; free -h
+      - name: The measuring copy
+        run: |
+          /usr/bin/time -v binaryen-version_123/bin/wasm-split --instrument --all-features app.wasm -o measure.wasm --profile-export=solidcat_write_profile
+          ls -l measure.wasm; mkdir out; gzip -3 -c measure.wasm > out/measure.wasm.gz; ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: measure
+          path: out
+          compression-level: 0
+          retention-days: 7
