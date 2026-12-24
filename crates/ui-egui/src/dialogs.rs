@@ -18116,9 +18116,18 @@ mod awaiting_selection_tests {
         // The scroll is animated.
         h.frames(30);
         let viewport = crate::scenario::rect_of("dialog:body:viewport").expect("the dialog's fields");
-        let issue = crate::scenario::handle_at("dialog:create_issue").expect("Create Issue");
         let error = crate::scenario::rect_of("dialog:report:error").expect("the refusal");
-        assert!(viewport.contains(issue) && viewport.contains_rect(error), "{error:?} and Create Issue at {issue:?} in {viewport:?}");
+        #[cfg(not(feature = "solidcat"))]
+        {
+            let issue = crate::scenario::handle_at("dialog:create_issue").expect("Create Issue");
+            assert!(viewport.contains(issue) && viewport.contains_rect(error), "{error:?} and Create Issue at {issue:?} in {viewport:?}");
+        }
+        // SolidCat has no issue reports: the refusal alone scrolls into view.
+        #[cfg(feature = "solidcat")]
+        {
+            assert!(crate::scenario::handle_at("dialog:create_issue").is_none(), "no Create Issue");
+            assert!(viewport.contains_rect(error), "{error:?} in {viewport:?}");
+        }
         assert!(reveal_refusal(true, true, None, &reason), "a refusal on OK, while a field is typed in");
         assert!(!reveal_refusal(false, true, None, &reason), "a preview's error waits while a field is typed in");
         assert!(reveal_refusal(false, false, None, &reason), "and shows once no field is");

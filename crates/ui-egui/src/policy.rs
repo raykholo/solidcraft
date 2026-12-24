@@ -1372,8 +1372,8 @@ mod tests {
                 assert!(policy.allows(feature) == offered && !policy.managed(), "{hostile}");
             }
             let recommended = Policy::from_json(&format!(r#"{{"Recommended": {{"{policy}": 0}}}}"#));
-            assert!(recommended.allows(feature), "a recommended value turns nothing off");
-            assert!(Policy::default().allows(feature));
+            assert_eq!(recommended.allows(feature), offered, "a recommended value turns nothing off");
+            assert_eq!(Policy::default().allows(feature), offered);
         }
     }
 
@@ -1824,9 +1824,14 @@ mod tests {
         assert!(h.app.preferences.show_discord_button);
         // Preferences shows each row greyed out with who set it.
         let _language = solidcraft_ui_text::scope("en");
-        crate::prefs::reveal_preference(&mut h, "prefs:show_donate_button");
+        #[cfg(not(feature = "solidcat"))]
+        let (row, rows) = ("prefs:show_donate_button", [("Show Donate button", false), ("Show Discord button", true)]);
+        // SolidCat has no Community rows: a switch both editions have.
+        #[cfg(feature = "solidcat")]
+        let (row, rows) = ("prefs:reopen_designs", [("Reopen the designs that were open when SolidCraft was last closed", false)]);
+        crate::prefs::reveal_preference(&mut h, row);
         let tree = h.output.accesskit_update.as_ref().expect("an accessibility tree");
-        for (label, on) in [("Show Donate button", false), ("Show Discord button", true)] {
+        for (label, on) in rows {
             let boxes: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::CheckBox && n.label() == Some(label)).collect();
             assert_eq!(boxes.len(), 1, "{label}");
             assert!(boxes[0].1.is_disabled(), "{label} is locked");

@@ -235,6 +235,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn the_link_pills_leave_the_caption_buttons_and_the_controls_alone() {
         for width in [1280.0, 1600.0] {
             let mut w = Win::new(width);
@@ -274,6 +275,7 @@ mod tests {
     /// On a narrow bar the pills give way to the document tabs: they are left out, and where they
     /// stay they clear the tabs and the caption buttons.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn narrow_bars_leave_the_pills_out_before_they_crowd_the_tabs() {
         for width in [700.0, 900.0, 960.0, 1100.0] {
             let mut w = Win::new(width);
@@ -304,10 +306,12 @@ mod tests {
     /// bar's contents reach the window's right edge, and empty bar space still moves the window.
     #[test]
     fn window_control_buttons_can_be_turned_off_and_the_bar_still_drags() {
+        // A control at the bar's right end. SolidCat has no Report a bug button.
+        let control = if crate::edition::SOLIDCAT { "titlebar:preferences" } else { "titlebar:report" };
         let mut w = Win::new(1600.0);
         w.frame(vec![]);
         w.frame(vec![]);
-        let shown = crate::scenario::rect_of("titlebar:report").expect("Report a bug");
+        let shown = crate::scenario::rect_of(control).expect(control);
         assert!(shown.right() <= w.caption(Caption::Minimize).left(), "on by default: {shown:?}");
         w.app.preferences.show_window_controls = false;
         w.frame(vec![]);
@@ -315,7 +319,7 @@ mod tests {
         for c in CAPTIONS {
             assert_eq!(w.caption(c), Rect::NOTHING, "{c:?} is left out");
         }
-        let hidden = crate::scenario::rect_of("titlebar:report").expect("Report a bug");
+        let hidden = crate::scenario::rect_of(control).expect(control);
         assert!(hidden.right() > shown.right() + 100.0, "the contents take the buttons' room: {shown:?} -> {hidden:?}");
         let empty = pos2(900.0, 17.0);
         let cmds = w.gesture(&[empty, empty + vec2(12.0, 4.0), empty + vec2(30.0, 8.0)]);

@@ -1149,6 +1149,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_preserves_text_edit_and_owns_keyboard_input() {
         let (mut h, _, _) = setup();
         h.app.start("sketch.edit_text");

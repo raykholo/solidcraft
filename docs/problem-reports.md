@@ -70,7 +70,8 @@ or for the crash report (`crash: true`), sends nothing: the report dialog opens 
 person can tick the boxes and press Send report. The ticket's `consent` records `via: "agent"` and `confirmed_by`:
 `"saved_choice"` when the design went on that choice, `"user"` when the person sent it from the
 dialog. `repro` sends the failed command's parameters as they are, file paths included, even
-without the design. The command needs the app; a headless session refuses it.
+without the design. The command needs the app; a headless session refuses it. SolidCat has no issue reports:
+there the command always refuses and says so.
 
 ## Replaying a failure
 

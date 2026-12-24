@@ -216,7 +216,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         .actions("", tr!("ui.close"), None)
         .show(ctx, true, |ui| {
             ui.spacing_mut().item_spacing.y = solidcraft_theme::Tokens::get().space_10;
-            let intro = ui_kit::text(ui, tr!("crash.intro"), ui_kit::Text::Hint("intro"));
+            // SolidCat has no issue reports, so no Report… to explain.
+            let intro = if crate::edition::SOLIDCAT { tr!("cat.crash_intro") } else { tr!("crash.intro") };
+            let intro = ui_kit::text(ui, intro, ui_kit::Text::Hint("intro"));
             crate::scenario::publish_rect("dialog:note:intro", intro.rect);
             retry_offer(app, ui);
             if let Some(d) = app.crashes.dir.clone() {
@@ -392,10 +394,10 @@ mod tests {
         h.frames(6);
         assert!(h.app.crashes.open, "unclean exits still alert the user");
         let status = &h.app.status.as_ref().unwrap().0;
-        assert!(status.contains("earlier SolidCraft session"), "{status}");
+        assert!(status.contains(&crate::edition::named("earlier SolidCraft session")), "{status}");
         assert!(status.contains("detected at startup"), "{status}");
         assert!(crate::scenario::handle_at("dialog:cell:Detected 2026-10-12 16:23:41 UTC  Closed unexpectedly  ×2").is_some());
-        assert!(h.widget("SolidCraft closed unexpectedly").is_some());
+        assert!(h.widget(&crate::edition::named("SolidCraft closed unexpectedly")).is_some());
         assert!(h.widget("12 Oct, 16:23 · happened 2 times").is_some());
         h.step(&json!({"click":{"handle":format!("dialog:card:{id}:toggle")}})).unwrap();
         h.frames(2);
@@ -424,6 +426,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn a_crash_report_opens_a_reviewed_issue_draft_and_can_be_deleted() {
         let d = folder("draft");
         let mut h = crate::scenario::Harness::new();
@@ -451,6 +454,40 @@ mod tests {
         assert!(!draft.body.contains(&d.to_string_lossy().into_owned()), "the draft names no local paths");
         h.app.issue_report.draft = None;
         h.frames(2);
+        h.step(&json!({"widget": "Delete all"})).unwrap();
+        h.frames(2);
+        assert!(solidcraft_engine::crash::list(&d).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// SolidCat has no issue reports, so a crash must leave what the person needs in the window: it
+    /// opens by itself, says so, shows the details and the way to the files, and offers no Report….
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcat_shows_a_crash_and_where_its_report_is_and_offers_no_report() {
+        let d = folder("solidcat");
+        let mut h = crate::scenario::Harness::new();
+        h.app.preferences.language = "en".into();
+        h.app.crashes.folder = Some(d.clone());
+        super::announce(&mut h.app, &solidcraft_engine::crash::list(&d));
+        assert!(h.app.crashes.open, "a real crash opens the window");
+        let (status, _, error) = h.app.status.clone().unwrap();
+        assert!(error && status.contains("earlier SolidCat session") && status.contains("Help > Crash Reports"), "{status}");
+        h.frames(6);
+        let intro = tr!("cat.crash_intro");
+        assert!(!intro.contains("Report…") && h.widget(intro).is_some(), "the window explains only what it has");
+        let id = "20261012-162341-bb60791ed6692f1d";
+        h.step(&json!({"click":{"handle":format!("dialog:card:{id}:toggle")}})).unwrap();
+        h.frames(3);
+        assert!(crate::scenario::rect_of(&format!("dialog:card:{id}:code")).is_some(), "the opened card shows what happened");
+        for handle in [format!("crash:{id}:copy"), "dialog:button::Copy folder path".into()] {
+            assert!(crate::scenario::handle_at(&handle).is_some(), "missing {handle}");
+        }
+        for handle in [format!("crash:{id}:report"), format!("dialog:card:{id}:report"), "dialog:button::Report…".into()] {
+            assert!(crate::scenario::handle_at(&handle).is_none(), "{handle} is offered");
+        }
+        assert!(h.app.issue_report.draft.is_none());
+        assert_eq!(solidcraft_engine::crash::list(&d).len(), 1, "the report stays until the person deletes it");
         h.step(&json!({"widget": "Delete all"})).unwrap();
         h.frames(2);
         assert!(solidcraft_engine::crash::list(&d).is_empty());
@@ -636,6 +673,7 @@ mod tests {
             "dialog:cancel",
             "dialog:Close",
             "dialog:button::Copy folder path",
+            #[cfg(not(feature = "solidcat"))]
             "dialog:button::Report…",
             "dialog:button::Delete",
             "dialog:button::Delete all",
@@ -659,7 +697,7 @@ mod tests {
         let id = "20261012-162341-bb60791ed6692f1d";
         assert!(!h.app.crashes.expanded.contains(id));
         assert!(crate::scenario::rect_of(&format!("dialog:card:{id}:version")).is_none());
-        assert!(h.widget("SolidCraft closed unexpectedly").is_some());
+        assert!(h.widget(&crate::edition::named("SolidCraft closed unexpectedly")).is_some());
         assert!(h.widget("12 Oct, 16:23 · happened 2 times · while running Fillet").is_some());
         h.step(&json!({"click":{"handle":format!("dialog:card:{id}:toggle")}})).unwrap();
         h.frames(3);
@@ -673,9 +711,11 @@ mod tests {
         let title = "Detected 2026-10-12 16:23:41 UTC  Closed unexpectedly  ×2";
         assert!(crate::scenario::handle_at(&format!("dialog:cell:{title}")).is_some());
         assert!(crate::scenario::handle_at(&format!("dialog:cell:{}", d.display())).is_some());
-        for action in ["report", "copy", "delete"] {
+        for action in ["copy", "delete"] {
             assert!(crate::scenario::handle_at(&format!("crash:{id}:{action}")).is_some());
         }
+        // SolidCat has no issue reports.
+        assert_eq!(crate::scenario::handle_at(&format!("crash:{id}:report")).is_some(), !crate::edition::SOLIDCAT);
         h.step(&json!({"click":{"handle":"dialog:button::Copy folder path"}})).unwrap();
         h.step(&json!({"click":{"handle":"dialog:button::Copy path"}})).unwrap();
         h.step(&json!({"key":"Enter"})).unwrap();

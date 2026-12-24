@@ -2287,6 +2287,8 @@ fn ui_help(app: &mut SolveApp, ctx: &egui::Context, q: params::Help) -> Outcome 
     const ITEMS: [&str; 8] = ["about", "updates", "shortcuts", "report", "crashes", "docs", "messages", "install_cli"];
     match q.item.as_deref() {
         Some(i) if !ITEMS.contains(&i) => return err(format!("unknown help item `{i}` ({})", ITEMS.join(", "))),
+        // SolidCat's Help menu has no such item: say so rather than answer as if a report had opened.
+        Some("report") if crate::edition::SOLIDCAT => return err("SolidCat has no issue reports: nothing was opened"),
         Some(i) => crate::help::run(app, ctx, i),
         None => {}
     }

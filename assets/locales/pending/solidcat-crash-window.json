@@ -1,0 +1,8 @@
+{
+  "en": {
+    "cat.crash_intro": "Crash reports stay on this computer and are never sent anywhere. Open a report to read its details or copy its path."
+  },
+  "de": {
+    "cat.crash_intro": "Absturzberichte bleiben auf diesem Computer und werden nirgendwohin gesendet. Öffne einen Bericht, um die Einzelheiten zu lesen oder seinen Pfad zu kopieren."
+  }
+}

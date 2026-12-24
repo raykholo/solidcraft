@@ -1297,6 +1297,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_both_close_controls_offer_to_restore_answers() {
         for (close, [width, height]) in [("dialog:cancel", [1280, 720]), ("dialog:close", [640, 480])] {
             let mut h = crate::scenario::Harness::new();
@@ -1409,6 +1410,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_browser_handoff_does_not_prove_submission_or_discard_answers() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -1783,6 +1785,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn public_crash_draft_does_not_print_private_paths_or_names() {
         solidcraft_engine_app::install();
         let marker = "Batch21PrivatePart";
@@ -1830,6 +1833,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn the_filed_crash_description_keeps_the_exit_status_when_the_title_is_cut_short() {
         let (mut app, _, _, _) = ticket_app(true, None);
         let ctx = crate::fonts::test_context();
@@ -2058,6 +2062,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_error_row_click_opens_the_actual_boolean_draft() {
         let mut h = crate::scenario::Harness::new();
         h.app.run("solid.box", json!({"length":10,"width":10,"height":10,"body_name":"Stock"})).unwrap();
@@ -2360,6 +2365,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_placed_sketch_text_cannot_steal_focus_apply_or_cancel_behind_draft() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -2411,7 +2417,13 @@ mod tests {
         let ctx = crate::fonts::test_context();
         let focus = egui::Id::unique("report-review-focus");
         let state = egui::Id::unique("cad-layout-state");
+        #[cfg(not(feature = "solidcat"))]
         begin(&mut app, &ctx, None, None);
+        // SolidCat opens no report, but its file picker is guarded by the same boundary.
+        #[cfg(feature = "solidcat")]
+        {
+            app.issue_report.draft = Some(draft_for(&app, None, None));
+        }
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))),
             focused: true,
@@ -2441,6 +2453,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_cached_point_drag_release_does_not_finish_cad_drag() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -2484,6 +2497,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_new_dimension_draft_resumes_and_commits_once_after_close() {
         crate::dim_view::cancel();
         let mut h = crate::scenario::Harness::new();
@@ -2525,6 +2539,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_inline_dimension_retains_expression_and_resumes_after_close() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -2560,6 +2575,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     #[cfg(not(target_arch = "wasm32"))]
     fn issue_report_native_file_drop_cannot_import_behind_review() {
         let mut h = crate::scenario::Harness::new();
@@ -2603,6 +2619,7 @@ mod tests {
     /// A report opened while the preview is being computed waits for it, open, and takes the
     /// screenshot once it is done (#7171). It used to refuse and ask to reopen the report.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_screenshot_waits_for_the_preview_then_is_taken() {
         let mut app = app();
         let ctx = crate::fonts::test_context();
@@ -2635,6 +2652,7 @@ mod tests {
     /// A preview still being computed after a while is what the screenshot shows, and the report
     /// says so: a hanging preview is often what is being reported.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_screenshot_of_a_preview_that_takes_too_long_shows_it_unfinished() {
         let mut app = app();
         let ctx = crate::fonts::test_context();
@@ -2714,6 +2732,7 @@ mod tests {
     /// Retake after the design changed rebuilds the technical details for the current view and
     /// keeps what was typed; it used to refuse for the rest of the draft (#7350).
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_retake_after_a_command_rebuilds_the_details_and_keeps_the_answers() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -2758,6 +2777,7 @@ mod tests {
 
     /// Technical details edited by hand are the user's: Retake keeps them, and says so.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_retake_after_a_change_keeps_edited_details() {
         let mut app = app();
         let ctx = crate::fonts::test_context();
@@ -2779,6 +2799,7 @@ mod tests {
     /// A crash draft's details come from its crash report: Retake keeps them and takes the
     /// screenshot, also with a feature dialog open.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_retake_of_a_crash_draft_keeps_its_body() {
         let mut app = app();
         combine(&mut app);
@@ -2800,6 +2821,7 @@ mod tests {
     /// A capture that is refused, waits, times out, comes back stale or malformed keeps the
     /// screenshot the draft has; only a new frame replaces it (#7350).
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_failed_capture_keeps_the_screenshot() {
         let mut app = app();
         let ctx = crate::fonts::test_context();
@@ -2838,6 +2860,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_capture_accepts_only_its_matching_unchanged_frame() {
         let mut app = app();
         let ctx = crate::fonts::test_context();
@@ -2865,6 +2888,7 @@ mod tests {
     /// A 6K display's frame, 20.4 million pixels, is over the limit: the report keeps it at half
     /// size instead of refusing it (#7091).
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_capture_keeps_a_frame_over_the_limit_scaled_down() {
         let mut app = app();
         let ctx = crate::fonts::test_context();
@@ -2890,6 +2914,7 @@ mod tests {
     /// the GPU can make a texture. The preview's upload would fail and the window's device panic
     /// on it; here, where the limit is egui's default 2048, egui's own check panicked.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_preview_of_a_frame_wider_than_a_texture_fits_the_gpu() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -2931,6 +2956,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn issue_report_capture_rejects_changed_inputs_timeout_and_malformed_images() {
         let mut app = app();
         combine(&mut app);
@@ -3138,6 +3164,7 @@ mod tests {
     /// across restarts too (it is a stored preference); unticked, the next starts unticked. An
     /// agent's report never starts ticked on it.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn the_model_box_starts_as_the_person_left_it_on_their_last_report() {
         let ctx = crate::fonts::test_context();
         let (mut app, _, _, _) = ticket_app(true, None);
@@ -3180,6 +3207,7 @@ mod tests {
     /// ticked), recorded as theirs; an agent may still leave it out, and without the saved choice
     /// nothing of the design goes.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn an_agents_report_sends_the_design_only_on_the_persons_saved_choice() {
         let ctx = crate::fonts::test_context();
         let sent_design = |requests: &Requests| {
@@ -3333,6 +3361,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_send_makes_a_draft_uploads_its_files_and_opens_it_in_the_browser() {
         // A keyring entry from a test build is removed, and none is ever written.
         let (mut app, _, requests, keyring) = ticket_app(true, Some("tkt_from_a_test_build"));
@@ -3357,6 +3386,7 @@ mod tests {
     /// The same report sent again within half an hour makes no second draft: the first one's page
     /// is offered instead (#21201). Another title, or the same report after the half hour, is sent.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_sent_again_offers_the_earlier_draft() {
         let (mut app, _, requests, _) = ticket_app(true, None);
         let ctx = crate::fonts::test_context();
@@ -3381,6 +3411,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_made_offline_is_kept_and_sent_on_retry() {
         let dir = temp_dir("queue");
         let (mut app, online, requests, _) = ticket_app(false, None);
@@ -3414,6 +3445,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_that_could_not_be_sent_goes_back_to_its_form_with_what_was_typed() {
         // #26540: after a failed send the window offered only Retry and Copy details. Back to the
         // form shows what was typed again and the kept copy stays, so closing loses nothing;
@@ -3550,6 +3582,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_sent_again_from_its_form_replaces_only_its_own_kept_copy() {
         // #26540: two windows sent the same words with different pictures. Sending again from one
         // replaces its own copy, also after Retry took a turn; the other keeps its report.
@@ -3586,6 +3619,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_sent_again_keeps_the_old_copy_until_the_new_one_is_safe() {
         // #26540: sending again from the form and cancelling, or being refused, leaves the copy
         // kept before; Retry then sends what the form says now. A full queue still takes the new
@@ -3631,6 +3665,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_sent_again_never_sends_an_old_copy_it_could_not_delete() {
         // #26540: the old copy's folder cannot be changed, so it stays on the disk. Retry must send
         // the new text only, also after a restart.
@@ -3662,6 +3697,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_sends_a_step_again_once_when_it_went_unanswered() {
         // The first part of an upload gets no answer (a connection that hung, #17932): it goes
         // again and the report opens, instead of waiting in the queue.
@@ -3711,6 +3747,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_send_without_a_title_still_sends_and_ends_on_thanks() {
         // The bug button opens the report with no title. Send must not refuse it out of sight
         // (the reason Send seemed to do nothing): the title comes from the description.
@@ -3748,6 +3785,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_footer_close_closes_it_on_the_form_and_after_sending() {
         // The footer Close does what the header X does (#24685): on the form and on Thanks.
         let close = |h: &mut crate::scenario::Harness| {
@@ -3790,6 +3828,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_failure_shows_the_reason_with_retry() {
         let (mut h, requests) = report_harness();
         h.app.issue_report.draft.as_mut().unwrap().ticket.as_mut().unwrap().form.title = "REFUSE-ME".into();
@@ -3807,6 +3846,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_opens_from_the_bug_button_and_a_failure_prefills_it() {
         // Without a way to reach the server, the bug button opens the GitHub draft: visible.
         let mut app = app();
@@ -4069,6 +4109,7 @@ mod tests {
     /// choice and changes nothing; an agent's ask never ticks it; a report with no failed
     /// operation never starts it ticked.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn the_kernel_case_box_starts_off_then_as_the_person_left_it() {
         let ctx = crate::fonts::test_context();
         let (mut app, _, _, _) = ticket_app(true, None);
@@ -4128,6 +4169,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn report_issue_from_an_agent_opens_a_draft_and_never_sends_the_design_on_its_word() {
         let ctx = crate::fonts::test_context();
         let (mut app, _, requests, _) = ticket_app(true, None);
@@ -4193,6 +4235,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_review_fixes_hold() {
         use tickets::api::{allowed_url, answer, on_server};
         // A crash report's details are offered ticked; the design is not.
@@ -4275,9 +4318,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// SolidCat has no issue reports. With a ticket server that would answer, every way in is tried:
+    /// the title bar, the Help menu, a failed operation, a crash, an agent, and the sending code
+    /// itself. No report window opens, no page opens in the browser, and the server hears nothing.
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcat_has_no_report_window_and_no_bug_button_and_sends_nothing() {
+        let (mut h, requests) = report_harness();
+        assert!(h.app.services.tickets_http.is_some(), "a server that would take a report");
+        assert!(h.app.issue_report.draft.is_none(), "Help > Report an Issue opens nothing");
+        h.call("ui.resize", json!({"width": 1600, "height": 900}));
+        h.frames(4);
+        assert!(crate::scenario::rect_of("titlebar:preferences").is_some(), "the title bar is drawn");
+        assert!(crate::scenario::rect_of("titlebar:report").is_none(), "no Report a bug button");
+        h.app.help.menu = true;
+        h.frames(2);
+        assert!(crate::scenario::handle_at("menu:about").is_some(), "the Help menu is open");
+        assert!(crate::scenario::handle_at("menu:report").is_none(), "no Report an Issue in it");
+        h.app.help.menu = false;
+        h.frames(2);
+
+        let refused = h.call("ui.help", json!({"item": "report"}));
+        assert_eq!(refused["ok"], json!(false), "{refused}");
+        assert!(refused["error"].as_str().is_some_and(|e| e.contains("SolidCat has no issue reports")), "{refused}");
+        for design in [false, true] {
+            let refused = h.app.run("diagnostics.report_issue", json!({"title": "Needs the model", "design": design})).unwrap_err();
+            assert!(refused.contains("SolidCat has no issue reports"), "{refused}");
+        }
+        let ctx = h.ctx.clone();
+        begin(&mut h.app, &ctx, None, Some("Fillet failed"));
+        begin_crash(&mut h.app, &ctx, &json!({"id": "c1", "kind": "command_panic", "message": "boom"}));
+        assert!(!toast_offers_report(&h.app), "an error toast offers no Report…");
+        let owner = tickets::new_owner(&mut h.app);
+        tickets::send_for(&mut h.app, payload::build(&form(), payload::Ticks::default(), &evidence_with_design(), "t"), owner);
+        tickets::retry(&mut h.app, owner);
+        h.frames(8);
+
+        assert!(!h.app.issue_report.is_open(), "no report window");
+        assert!(h.app.tickets.sending.is_none() && tickets::queued(&h.app) == 0, "nothing on its way, and nothing kept to send later");
+        assert!(requests.lock().unwrap().is_empty(), "nothing sent");
+        assert_eq!(h.take_opened(), Vec::<String>::new(), "no page opened");
+    }
+
     /// #17911: a report made from a crash report attaches the crashed session's design (the
     /// crash report's copy), not the empty design open now; with no copy, none, and it says so.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no issue reports")]
     fn ticket_report_from_a_crash_attaches_the_crashed_sessions_design_or_says_there_is_none() {
         let ctx = crate::fonts::test_context();
         let (mut app, _, _, _) = ticket_app(true, None);
