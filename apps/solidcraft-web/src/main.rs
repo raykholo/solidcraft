@@ -2033,7 +2033,8 @@ mod web {
     #[cfg(feature = "solidcat")]
     fn behind() -> Option<solidcraft_viewport_gpu::view::Behind> {
         fn page() -> Option<wasm_bindgen::JsValue> {
-            js_sys::Reflect::get(&web_sys::window()?, &"solidcraftInBackground".into()).ok().filter(|page| page.is_object())
+            let window = web_sys::window()?;
+            js_sys::Reflect::get(&window, &"solidcraftInBackground".into()).ok().filter(|page| page.is_object())
         }
         page()?;
         Some(solidcraft_viewport_gpu::view::Behind {
