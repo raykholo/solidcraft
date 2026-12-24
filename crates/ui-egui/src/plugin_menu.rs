@@ -1132,7 +1132,7 @@ pub(crate) fn ribbon_buttons(app: &SolveApp) -> Vec<RibbonButton> {
             if entry.host_ui == Some(false) {
                 continue;
             }
-            let own_tab = plugin.ribbon_tab.as_ref().is_some_and(|tab| on_own_tab(tab, entry));
+            let own_tab = plugin.ribbon_tab.as_ref().is_some_and(|tab| tab.holds(entry));
             if (grouped || (!own_tab && !entry_shows_in_model_group(entry)) || !listed_in_menus(plugin, entry))
                 && !individually_pinned(app, plugin, entry)
             {
@@ -1332,9 +1332,10 @@ pub(crate) fn rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
 }
 
 /// The Model ribbon menu preserves the ordinary Plugins entries and adds a
-/// shared secondary pin toggle to each eligible individual ribbon command.
+/// shared secondary pin toggle to each eligible individual ribbon command. A button on a plugin's
+/// own tab always shows there, so it has no pin.
 pub(crate) fn ribbon_pin_rows(app: &SolveApp) -> Vec<ui_kit::Item> {
-    let buttons = ribbon_buttons(app);
+    let buttons = ribbon_buttons_for_tab(app, "MODEL");
     fn add_pins(app: &SolveApp, buttons: &[RibbonButton], items: &mut [ui_kit::Item]) {
         for item in items {
             if let Some((p, e)) = item
@@ -1368,7 +1369,7 @@ pub(crate) fn ribbon_pin_rows(app: &SolveApp) -> Vec<ui_kit::Item> {
 /// command is still eligible (the plugin may have changed while open).
 pub(crate) fn choose_pin(app: &mut SolveApp, id: &str) -> bool {
     let Some(command) = id.strip_prefix("plugin_pin:") else { return false };
-    if ribbon_buttons(app).iter().any(|b| b.id == command && b.id.starts_with(RIBBON_PREFIX)) {
+    if ribbon_buttons_for_tab(app, "MODEL").iter().any(|b| b.id == command && b.id.starts_with(RIBBON_PREFIX)) {
         app.toolbar_custom.toggle_plugin_pin(command);
     }
     true
@@ -4150,14 +4151,6 @@ fn selection_row(
     }
 }
 
-/// Whether one of the entry's ribbon slots names the plugin's own tab.
-fn on_own_tab(tab: &solidcraft_engine::plugin::RibbonTab, entry: &solidcraft_engine::plugin::Entry) -> bool {
-    entry
-        .slots
-        .iter()
-        .any(|slot| matches!(slot, solidcraft_engine::plugin::UiSlot::Ribbon { name, .. } if name.trim().eq_ignore_ascii_case(tab.name.trim())))
-}
-
 /// The key of a plugin's own tab: what the ribbon, the control channel and the preferences call it.
 pub(crate) fn tab_key(name: &str, plugin: &str) -> String {
     format!("{} · {plugin}", name.trim())
@@ -4209,7 +4202,7 @@ pub(crate) fn ribbon_buttons_for_tab(app: &SolveApp, tab: &str) -> Vec<RibbonBut
             };
             let Some(plugin) = app.plugin_menu.listed.iter().find(|p| p.id == id) else { return false };
             let Some(declared) = &plugin.ribbon_tab else { return tab == "MODEL" };
-            let targets = |name: &str| plugin.entries.iter().find(|e| e.name == name).is_some_and(|e| on_own_tab(declared, e));
+            let targets = |name: &str| plugin.entries.iter().find(|e| e.name == name).is_some_and(|e| declared.holds(e));
             let belongs = if button.id.starts_with(RIBBON_GROUP_PREFIX) {
                 entry.parse::<usize>().ok().and_then(|i| plugin.ribbon_groups.get(i)).is_some_and(|g| g.entries.iter().any(|e| targets(e)))
             } else {

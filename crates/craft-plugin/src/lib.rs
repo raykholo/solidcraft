@@ -1085,6 +1085,13 @@ pub struct RibbonTab {
     pub icon: Option<String>,
 }
 
+impl RibbonTab {
+    /// Whether one of the entry's ribbon slots names this tab (ignoring case).
+    pub fn holds(&self, entry: &Entry) -> bool {
+        entry.slots.iter().any(|slot| matches!(slot, UiSlot::Ribbon { name, .. } if name.trim().eq_ignore_ascii_case(self.name.trim())))
+    }
+}
+
 /// A plugin's opt-in ribbon button and the entries its menu lists, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1237,12 +1244,12 @@ impl RuntimeManifest {
             if !plain(&tab.name, 80) || tab.after.as_ref().is_some_and(|v| !plain(v, 80)) {
                 return Err(invalid("runtime.ribbon_tab", "name and after require 1..80 printable characters"));
             }
+            if !self.entries.iter().any(|entry| tab.holds(entry)) {
+                return Err(invalid("runtime.ribbon_tab", "no entry has a ribbon slot that names this tab, so it would be empty"));
+            }
             for group in &self.ribbon_groups {
-                let own = |entry: &Entry| {
-                    entry.slots.iter().any(|slot| matches!(slot, UiSlot::Ribbon { name, .. } if name.trim().eq_ignore_ascii_case(tab.name.trim())))
-                };
-                let count = self.entries.iter().filter(|e| group.entries.contains(&e.name) && own(e)).count();
-                if count > 0 && count != group.entries.iter().filter(|name| name.as_str() != "-").count() {
+                let count = self.entries.iter().filter(|e| group.entries.contains(&e.name) && tab.holds(e)).count();
+                if count > 0 && count != group.entry_names().count() {
                     return Err(invalid("runtime.ribbon_groups", "a group cannot mix own-tab entries and other placements"));
                 }
             }

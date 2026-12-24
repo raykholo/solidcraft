@@ -6865,6 +6865,10 @@ fn own_tabs_follow_visible_anchors_and_disabled_plugins_disappear() {
     assert_eq!(tabs[anchor + 1], "Joinery · joinery");
     assert_eq!(ribbon_buttons_for_tab(&h.app, "Joinery · joinery").len(), 1);
     assert!(ribbon_buttons_for_tab(&h.app, "MODEL").is_empty());
+    fn pins(items: &[crate::ui_kit::Item]) -> usize {
+        items.iter().map(|item| usize::from(item.secondary.is_some()) + pins(&item.children)).sum()
+    }
+    assert_eq!(pins(&ribbon_pin_rows(&h.app)), 0, "a button on the plugin's own tab has no Model pin");
     let mut second = listed("other", Vec::new());
     second.ribbon_tab = Some(serde_json::from_value(json!({"name":"Other"})).unwrap());
     second.ribbon_tab_key = "Other · other".into();

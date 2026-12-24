@@ -92,8 +92,9 @@ Entry inputs are object schemas; selection and target fields are arrays. Named s
 `{"kind":"menu","name":"…"}` or `{"kind":"ribbon","name":"…"}`; the app decides which
 slots exist. SolidCraft matches File and Help menu names ignoring case; other menu names draw no
 host menu items. The Model tab's Plugins group (and its Plugins menu) lists every installed entry regardless of its slots.
-Ribbon names match the existing Design tabs ignoring case; Model and unknown names draw no extra
-button, and there is no separate Plugins tab.
+Ribbon names match the existing Design tabs, and the plugin's own `runtime.ribbon_tab` if it declares
+one, ignoring case; Model and unknown names draw no extra button, and there is no separate Plugins
+tab. See [a plugin's own tab](plugins.md#declaring-a-ribbon-tab).
 Only enabled plugins contribute host slots. Each plugin's ribbon group carries its name, and every
 slot item has a plugin badge. Slot clicks resolve the namespaced entry against the Plugins menu's
 shared list and open the same input-schema dialog through `plugin_menu::open_entry`. The dialog

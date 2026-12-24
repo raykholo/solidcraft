@@ -838,12 +838,19 @@ fn row_icon(app: &SolveApp, command: &CommandSpec) -> &'static str {
 
 /// A plugin's own ribbon buttons, as Customize Toolbar lists them on the Model tab: each command
 /// button the Plugins menu can pin or remove (#34988). A plugin's declared group button has no
-/// pin of its own and stays on the ribbon, so it has no row.
+/// pin of its own and stays on the ribbon, so it has no row; neither has a button on a plugin's
+/// own tab, which is hidden as a whole.
 fn plugin_rows(app: &SolveApp, tab: &str) -> Vec<crate::plugin_menu::RibbonButton> {
     if tab != "MODEL" {
         return Vec::new();
     }
-    crate::plugin_menu::ribbon_buttons(app).into_iter().filter(|b| b.id.starts_with(crate::plugin_menu::RIBBON_PREFIX)).collect()
+    crate::plugin_menu::ribbon_buttons_for_tab(app, tab).into_iter().filter(|b| b.id.starts_with(crate::plugin_menu::RIBBON_PREFIX)).collect()
+}
+
+/// The tab's name in Customize Toolbar's note: a plugin's own tab is named as the ribbon names it,
+/// not by its key.
+fn customize_tab_name(app: &SolveApp, tab: &str) -> String {
+    if crate::plugin_menu::tab_icon(app, tab).is_some() { crate::toolbar::tab_title(app, tab) } else { app.tr_label(tab).to_string() }
 }
 
 /// Customize Toolbar: every command of the tab's panels with a check box (on the toolbar or
@@ -874,7 +881,7 @@ pub fn window(app: &mut SolveApp, ctx: &egui::Context) {
                 ctx,
                 true,
                 |ui| {
-                    ui_kit::text(ui, &tr!("toolbar.customize_note", tab = app.tr_label(&tab)), ui_kit::Text::Note("customize"));
+                    ui_kit::text(ui, &tr!("toolbar.customize_note", tab = &customize_tab_name(app, &tab)), ui_kit::Text::Note("customize"));
                     egui::ScrollArea::vertical()
                         .max_height(
                             (ctx.content_rect().height() - solidcraft_theme::Tokens::get().control_height * 8.0)

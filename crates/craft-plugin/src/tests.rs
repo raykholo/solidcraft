@@ -2790,9 +2790,13 @@ fn own_ribbon_tab_is_additive_bounded_and_requires_tools() {
     let mut value = manifest();
     assert!(parse(&value).is_ok());
     value["runtime"]["ribbon_tab"] = json!({"name":"Joinery","after":"Weldments"});
+    value["runtime"]["entries"] = json!([{"name":"make", "slots":[{"kind":"ribbon","name":"joinery"}]}]);
     assert!(parse(&value).is_err());
     value["capabilities"] = json!(["commands@0.1", "tools@0.1"]);
     assert!(parse(&value).is_ok());
+    let entries = std::mem::replace(&mut value["runtime"]["entries"], json!(["make"]));
+    assert!(parse(&value).unwrap_err().to_string().contains("would be empty"));
+    value["runtime"]["entries"] = entries;
     for bad in [
         json!({"name":""}),
         json!({"name":"x".repeat(81)}),

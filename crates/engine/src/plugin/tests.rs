@@ -4901,6 +4901,19 @@ mod native {
                     }
                 }
                 m["runtime"].as_object_mut().unwrap().remove("ribbon_groups");
+                // So does the icon of the plugin's own tab.
+                let plain = m.clone();
+                m["capabilities"].as_array_mut().unwrap().push(json!("tools@0.1"));
+                m["runtime"]["entries"][0]["slots"] = json!([{"kind":"ribbon","name":"Own"}]);
+                for (icon, bad) in [("valid.svg", false), ("missing.svg", true)] {
+                    m["runtime"]["ribbon_tab"] = json!({"name":"Own","icon":icon});
+                    std::fs::write(f.0.join("sample/plugin.json"), m.to_string()).unwrap();
+                    let tabbed = s.execute("plugin.check", &json!({"path":f.path()})).unwrap();
+                    assert_eq!(tabbed["ok"], true, "{tabbed}");
+                    let fields: Vec<_> = tabbed["problems"].as_array().unwrap().iter().map(|p| p["field"].clone()).collect();
+                    assert_eq!(fields, if bad { vec![json!("runtime.ribbon_tab.icon")] } else { vec![] }, "{tabbed}");
+                }
+                m = plain;
                 std::fs::remove_file(f.0.join("sample/relative.svg")).unwrap();
             }
             let options: Vec<_> = (0..=images::MAX_IMAGES)

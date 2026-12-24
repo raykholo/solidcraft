@@ -159,6 +159,15 @@ fn fix_for(field: &str) -> String {
         "runtime.entries.slots" => {
             "Give each entry at most 16 slots, each {\"kind\": \"menu\" or \"ribbon\", \"name\": \"...\"} with a name of at most 80 characters."
         }
+        "runtime.ribbon_tab" => {
+            "Set \"ribbon_tab\" to {\"name\": \"Joinery\", \"after\": \"Weldments\"} (\"after\" and \"icon\" are optional), list \"tools@0.1\" in \"capabilities\", and name the tab in the ribbon slot of at least one command entry."
+        }
+        "runtime.ribbon_tab.icon" => {
+            "Name an SVG file inside the package, such as \"icons/tab.svg\", or remove the icon to use the generic plugin icon."
+        }
+        "runtime.ribbon_groups" => {
+            "Declare at most 32 groups. When one entry of a group names the plugin's own tab in its ribbon slot, every entry of that group must."
+        }
         "runtime.permissions" => {
             "An importer reads only its file (and, with input_folder, the files beside it): remove \"files\" and \"command_groups\"."
         }
@@ -304,15 +313,17 @@ fn install_problem(e: &InstallError) -> CheckProblem {
 }
 
 /// Image refusals are warnings: the entry still works with the generic plugin icon, and a panel
-/// button falls back to its label alone. Commands, importers, ribbon groups and panel `.svg`
+/// button falls back to its label alone. Commands, importers, the ribbon tab and groups, and panel `.svg`
 /// icons all pass the same package, subset and palette checks and share the package image cap.
 fn image_problems(
     entries: &[Entry],
     groups: &[RibbonGroup],
+    tab: Option<&RibbonTab>,
     ui: Option<&craft_plugin::ui::Declarations>,
     files: &[safe_zip::File],
 ) -> Vec<CheckProblem> {
     let mut named: Vec<_> = groups.iter().filter_map(|group| group.icon.clone()).collect();
+    named.extend(tab.and_then(|tab| tab.icon.clone()));
     named.extend(entries.iter().flat_map(|entry| images::referenced(&entry.input_schema)));
     let panel_icons = ui.map(craft_plugin::ui::Declarations::panel_icons).unwrap_or_default();
     named.extend(panel_icons.iter().map(|(_, icon)| icon.clone()));
@@ -340,6 +351,16 @@ fn image_problems(
         solidcraft_icon_svg::parse(src, &names, &hexes).map(|_| ())
     };
     let mut problems = Vec::new();
+    if let Some(icon) = tab.and_then(|tab| tab.icon.as_deref())
+        && let Err(reason) = check(icon)
+    {
+        problems.push(problem(
+            Severity::Warning,
+            "runtime.ribbon_tab.icon",
+            format!("image {}: {reason}", serde_json::Value::from(icon)),
+            "Name an SVG file in the package that follows the plugin guide's icon rules, or remove the icon to use the generic plugin icon.",
+        ));
+    }
     for (index, group) in groups.iter().enumerate() {
         if let Some(icon) = &group.icon
             && let Err(reason) = check(icon)
@@ -458,7 +479,8 @@ pub fn check(session: &Session, path: &str) -> CheckResult {
         .into(),
     );
     result.entries = runtime.entries.clone();
-    result.problems.extend(image_problems(&runtime.entries, &runtime.ribbon_groups, runtime.ui.as_ref(), &package.files));
+    let tab = runtime.ribbon_tab.as_ref();
+    result.problems.extend(image_problems(&runtime.entries, &runtime.ribbon_groups, tab, runtime.ui.as_ref(), &package.files));
     let ceilings = session.plugin_limits;
     if runtime.limits.fuel > ceilings.max_fuel {
         result.problems.push(problem(

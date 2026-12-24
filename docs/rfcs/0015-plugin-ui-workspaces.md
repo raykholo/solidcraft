@@ -786,7 +786,7 @@ vanish immediately when their plugin is off.
 
 Entries whose ribbon slot names the declared tab go there, using the existing
 `ribbon_groups` declarations; other entries retain their placements. A group must not mix
-entries targeting the own tab and other placements. Limits remain 32 entries and 32 groups
+entries targeting the own tab and other placements, and at least one entry must name the tab. Limits remain 32 entries and 32 groups
 per plugin, 32 entries per group, within the existing host inventory limits. The declaration
 is optional: without it, today's behaviour is unchanged. Invalid declarations refuse the
 manifest with a field-specific message before code runs; they are never silently ignored.

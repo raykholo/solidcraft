@@ -538,7 +538,10 @@ rules as entry icons; missing or invalid artwork uses the plugin badge. The host
 identity beside the label. Disabling the plugin hides its tab. A person can also hide it from the
 toolbar's menu or in Preferences › Layout, like any other tab. Drawing and Render do not show it.
 Use `ribbon_groups` as below; do not mix entries for different tabs in one group.
-There is one tab, at most 32 groups and 32 entries per plugin. Bad declarations refuse installation.
+At least one entry's `ribbon` slot must name the tab. There is one tab, at most 32 groups and 32
+entries per plugin. Bad declarations refuse installation; `plugin.check` says how to fix them and
+warns about a tab icon that can't be drawn. Buttons on the tab have no pins of their own in the
+**Plugins** menu or Customize Toolbar, which cover the Model tab.
 Without `ribbon_tab`, placement stays unchanged (this host draws fallback entries in Model’s
 Plugins group). Older hosts refuse only the plugin requiring `tools@0.1`; other plugins keep loading.
 See RFC 0015 amendment 4 and the original Joinery fixture under
