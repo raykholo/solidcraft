@@ -34,7 +34,9 @@ mod web {
         let Some(viewport) = window.visual_viewport() else { return };
         let (page, seen, canvas) = (window.clone(), viewport.clone(), canvas.clone());
         let on = Closure::<dyn FnMut()>::new(move || {
-            let tall = page.inner_height().ok().and_then(|h| h.as_f64()).unwrap_or(f64::NAN);
+            // The height the canvas has without this: the page's own. Some browsers take the keyboard
+            // off the window's `innerHeight`, which would hide it here.
+            let tall = page.document().and_then(|d| d.document_element()).map_or(f64::NAN, |e| f64::from(e.client_height()));
             let style = canvas.style();
             // A style the browser refuses leaves the canvas as it was.
             match super::canvas_place(tall, seen.offset_top(), seen.height(), seen.scale()) {

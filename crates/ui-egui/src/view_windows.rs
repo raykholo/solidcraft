@@ -1507,7 +1507,7 @@ fn overlay_bar(app: &mut SolveApp, ui: &mut Ui, id: WindowId, canvas: egui::Rect
     let t = solidcraft_theme::Tokens::get();
     let layer = bar_layer(ui.ctx());
     let slide = chrome.slide();
-    let fixed = Rect::from_min_size(canvas.min, vec2(canvas.width(), crate::app_bar::HEIGHT));
+    let fixed = Rect::from_min_size(canvas.min, vec2(canvas.width(), crate::app_bar::height(false)));
     let rect = fixed.translate(vec2(0.0, -slide));
     let clip = canvas;
     let bar = rect;
@@ -1575,7 +1575,7 @@ fn window_content(app: &mut SolveApp, ui: &mut Ui, id: WindowId, chrome: Chrome,
         let container = Container::new(ui.ctx(), Surface::ApplicationBar);
         let edge = container.edge("sc_view_window_bar", Edge::Top);
         let frame = container.edge_frame(tokens.app_bar);
-        container.show_edge(ui, edge.exact_size(crate::app_bar::HEIGHT).show_separator_line(false), frame, |ui| {
+        container.show_edge(ui, edge.exact_size(crate::app_bar::height(false)).show_separator_line(false), frame, |ui| {
             window_bar(app, ui, id, ui.max_rect(), &chrome);
         });
     }
@@ -1583,7 +1583,7 @@ fn window_content(app: &mut SolveApp, ui: &mut Ui, id: WindowId, chrome: Chrome,
     app.shell.content = Some(rect);
     if child_options(app).ribbon {
         let reveal_top = chrome.edge.then(|| {
-            let bar_bottom = rect.top() + crate::app_bar::HEIGHT * chrome.bar_fraction;
+            let bar_bottom = rect.top() + crate::app_bar::height(false) * chrome.bar_fraction;
             bar_bottom.max(bar_grip(rect).bottom() + 4.0).min(rect.bottom())
         });
         crate::toolbar::pop_out_ribbon(app, ui, rect, chrome.ribbon.0, chrome.ribbon.1, reveal_top);
@@ -1691,7 +1691,7 @@ impl Host {
             return Chrome { ribbon: self.ribbon(app, ctx), ..Chrome::default() };
         }
 
-        let bar_height = crate::app_bar::HEIGHT;
+        let bar_height = crate::app_bar::height(false);
         let stack_height = bar_height;
         let (pointer, window_focused, now) = ctx.input(|i| (i.pointer.hover_pos(), i.viewport().focused.unwrap_or(i.focused), i.time));
         let f10 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F10));
