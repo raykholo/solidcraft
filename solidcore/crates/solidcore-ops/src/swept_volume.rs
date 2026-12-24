@@ -941,6 +941,28 @@ fn sweep_curve(c: &solidcore::eval::geometry::Curve) -> Result<crate::sweep::Cur
     })
 }
 
+/// Refuses a whole ring slid aslant ([`kernel::ring_slid_aslant`]), given as its `record`, before
+/// its faces are cut: the cut traces its silhouette, and [`parts_from_cut`] then refuses its first
+/// front face for the same reason.
+///
+/// # Errors
+/// [`Error::Unsupported`] ([`ACROSS_ITSELF`]) for such a ring; [`Error::Record`] for a surface the
+/// kernel does not read.
+fn refuse_ring_aslant(record: &Record, motion: &Motion) -> Result<()> {
+    if !matches!(motion, Motion::Slide { .. }) || !encloses(record) {
+        return Ok(());
+    }
+    let surfaces = record
+        .faces
+        .iter()
+        .map(|f| surface_of(&f.surface))
+        .collect::<Result<Vec<_>>>()?;
+    if kernel::ring_slid_aslant(&surfaces, motion) {
+        return Err(Error::Unsupported(ACROSS_ITSELF));
+    }
+    Ok(())
+}
+
 /// A copy of `body` with every face cut along its characteristic: each tool in turn on the
 /// faces that need it, until no face needs one it has not had.
 /// Also why the first face cut along a traced characteristic has no closed form, `None` where
@@ -950,6 +972,9 @@ fn cut_at_characteristics(body: &Body, motion: &Motion) -> Result<(Body, Option<
     let mut done: Vec<Surface> = Vec::new();
     for _ in 0..MAX_CUTS {
         let (record, order) = current.to_record()?;
+        if done.is_empty() {
+            refuse_ring_aslant(&record, motion)?;
+        }
         let wanted = tools(&record, motion, false)?.tools;
         let Some((next, _)) = wanted.iter().find(|(t, _)| !done.contains(&t.surface)) else {
             return cut_at_traced(current, motion);

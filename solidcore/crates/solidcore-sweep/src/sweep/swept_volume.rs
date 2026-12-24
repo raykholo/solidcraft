@@ -1536,6 +1536,34 @@ pub fn prism_embeds(surface: &Surface, motion: &Motion, edges: &[Curve]) -> bool
     }
 }
 
+/// Whether a solid with faces on `surfaces` is a whole ring that `motion` slides neither along nor
+/// square to its axis: known from the surfaces alone, before any face is cut, to be a solid whose
+/// front faces sweep no prism certified embedded ([`prism_embeds`]), and that is not convex.
+///
+/// A torus of tube radius below its other radius is a closed surface with no edge. A closed solid
+/// whose every face lies on one is bounded by all of it (a part of it alone would end at an edge
+/// no other face shares), so it has faces that leave it under any slide, and the hole that makes
+/// it not convex.
+#[must_use]
+pub fn ring_slid_aslant(surfaces: &[Surface], motion: &Motion) -> bool {
+    let Some((first, rest)) = surfaces.split_first() else {
+        return false;
+    };
+    let Surface::Torus {
+        major_radius,
+        minor_radius,
+        ..
+    } = first
+    else {
+        return false;
+    };
+    matches!(motion, Motion::Slide { .. })
+        && *minor_radius > 0.0
+        && minor_radius < major_radius
+        && rest.iter().all(|s| s == first)
+        && !prism_embeds(first, motion, &[])
+}
+
 /// The control points of `curves` (each a bound of its curve: the curve lies in their hull).
 fn hull_points(curves: &[Curve]) -> Vec<V> {
     let mut out = Vec::new();
@@ -3375,6 +3403,49 @@ mod tests {
             piece(1e-9, 0.0, Some(3), Some(1)),
         ];
         assert_eq!(link_shadow_pieces(&near), None);
+    }
+
+    /// A ring of radii 3 and 1 about z is known to be slid aslant where the slide is neither level
+    /// nor upright, whether its torus is one face or several; not with a face on something else, not
+    /// for a tube that reaches the axis, and not under a turn.
+    #[test]
+    fn a_whole_ring_slid_aslant_is_known_from_its_surfaces() {
+        let torus = |minor_radius: f64| Surface::Torus {
+            frame: Frame {
+                origin: [0.0; 3],
+                x_axis: [1.0, 0.0, 0.0],
+                y_axis: [0.0, 1.0, 0.0],
+            },
+            major_radius: 3.0,
+            minor_radius,
+            tube_start: 0.0,
+        };
+        let (ring, spindle) = (torus(1.0), torus(3.5));
+        let flat = Surface::Plane {
+            origin: [0.0; 3],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 1.0, 0.0],
+        };
+        let slide = |by: V| Motion::Slide { by };
+        let aslant = slide([2.0, 0.0, 1.0]);
+        assert!(ring_slid_aslant(core::slice::from_ref(&ring), &aslant));
+        assert!(ring_slid_aslant(&[ring.clone(), ring.clone()], &aslant));
+        for along in [[2.5, 0.0, 0.0], [-1.5, 2.0, 0.0], [0.0, 0.0, 4.0]] {
+            assert!(!ring_slid_aslant(
+                core::slice::from_ref(&ring),
+                &slide(along)
+            ));
+        }
+        assert!(!ring_slid_aslant(&[ring.clone(), flat], &aslant));
+        assert!(!ring_slid_aslant(&[ring.clone(), torus(1.5)], &aslant));
+        assert!(!ring_slid_aslant(&[spindle], &aslant));
+        assert!(!ring_slid_aslant(&[], &aslant));
+        let turn = Motion::Turn {
+            point: [9.0, 0.0, 0.0],
+            axis: [1.0, 0.0, 0.0],
+            angle: 1.0,
+        };
+        assert!(!ring_slid_aslant(&[ring], &turn));
     }
 
     /// Which faces of a torus face nowhere toward its axis, by its own angles: a round (the
