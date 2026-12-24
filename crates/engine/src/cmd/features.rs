@@ -4,7 +4,7 @@ use cad_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_doc::construct::{DatumItem, GeoRef, ObjectAt};
 use solidcraft_doc::{
-    AxisRef, Direction, Expr, Extent, FeatureKind, LoftConnector, LoftConnectorPoint, LoftEndLeave, LoftTip, OffsetEdges, Operation, PlaneRef,
+    AxisRef, Direction, Expr, Extent, FeatureKind, LoftConnector, LoftConnectorPoint, LoftEndLeave, LoftEndLength, LoftEndTangency, LoftTip, OffsetEdges, Operation, PlaneRef,
     PointExpr, ProfileSel, RailFit, SweepOrientation, SweepRail, ThinSide, ThinWall, Touching, expr::Kind, point_expr,
 };
 use solidcraft_doc::{BodyName, ObjectRef, SketchId, SplitSheet};
@@ -162,6 +162,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "connectors?: [[{curve: id, at: 0…1}, …]] (at most 64, each one point on every section in order, on a curve of that section's sketch at the fraction of the curve's own parameter: the walls join these points; the vertices between pair as without them; not on sections with holes, an apex or a centerline); ",
             "leave?: [null | {angle?: degrees within 85 either way (default 0, positive turns outwards), strength?: above 0 and below 3 (default 1)}, same for the last section] (how the loft leaves its first section and arrives at its last against the loft without it; not with rails, an apex or a centerline); ",
             "continuity?: [g0|g1|g2|g3, g0|g1|g2|g3] (each end, default g0: how smoothly the loft meets the straight extrusion of its first and last section, square to the section's plane, such as the walls of a body extruded from it — g0 only passes through the section, g1 tangent, g2 curvature, g3 the change of curvature; with one or two rails the end leaves square and the loft follows the rails from there; not with three or more rails, an apex, a centerline, connectors or an end angle or strength); ",
+            "tangency?: [null | {weight?: above 0 (default 1), angle?: degrees within 85 either way (default 0), length?: each|common (default each)}, same for the last section] (an end whose continuity is g1 or above: weight is how strongly the loft holds the direction it leaves in, times the length: more runs on in it for longer, less turns to the next section sooner; angle leans that direction from the normal of the section's plane, positive outwards on the way into the loft, 0 square to it or along the walls beside a face, and takes a section of lines and arcs without holes whose corners join two lines or are smooth; length each: each point by its own way to the next section, or with an angle by the mean of those ways; common: every point by the distance between the two sections' centres, so a loft between two circles about one axis is round all along); ",
             "operation?: new|join|cut|intersect|new_component (new_component: the new body in a new component under the active one, which stays active; the feature belongs to that component), component_name?: string (with new_component: the component's name; default Component1, Component2…), new_component?: bool (true: as operation new_component; false, in timeline.redefine: take the feature out of the component it started), touching?, keep_removed?: bool (as solid.extrude's), targets? (Join excludes hidden bodies from automatic targets; explicit targets or participants may include them)",
             feature_common_doc!(all_bodies_touched),
         )),
@@ -9930,6 +9931,61 @@ pub(crate) fn loft_continuity_param(p: &Value, cmd: &str) -> Result<[solidcraft_
     }
 }
 
+/// A loft's `tangency` as given (not `null`): two entries, the first section's and the last's,
+/// each `null` or `{weight?, angle?, length?}` (above 0, default 1; degrees within 85 either way,
+/// default 0; each or common, default each). An entry that says only defaults is no value, as an
+/// end without it saves. The error is the message without the command's name.
+pub(crate) fn loft_tangency_form(v: &Value) -> std::result::Result<[Option<LoftEndTangency>; 2], String> {
+    let list = v
+        .as_array()
+        .filter(|a| a.len() == 2)
+        .ok_or("`tangency` must be two entries, the first section's and the last's, each null or {weight, angle, length}")?;
+    let one = |end: usize| -> std::result::Result<Option<LoftEndTangency>, String> {
+        let name = if end == 0 { "first" } else { "last" };
+        match list.get(end) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Object(o)) => {
+                if o.keys().any(|k| !matches!(k.as_str(), "weight" | "angle" | "length")) {
+                    return Err(format!("the {name} `tangency` entry takes only `weight`, `angle` and `length`"));
+                }
+                let number = |key: &str, default: f64| match o.get(key) {
+                    None | Some(Value::Null) => Some(default),
+                    Some(x) => x.as_f64(),
+                };
+                let weight = number("weight", 1.0)
+                    .filter(|w| w.is_finite() && *w > 0.0)
+                    .ok_or_else(|| format!("the {name} section's `weight` must be a number above 0"))?;
+                let angle = number("angle", 0.0)
+                    .filter(|a| a.is_finite() && a.abs() <= solidcraft_kernel::LoftTangency::MOST_ANGLE)
+                    .ok_or_else(|| format!("the {name} section's tangency `angle` must be a number of degrees within 85 either way"))?;
+                let length = match o.get("length") {
+                    None | Some(Value::Null) => LoftEndLength::Each,
+                    Some(Value::String(l)) if l.eq_ignore_ascii_case("each") => LoftEndLength::Each,
+                    Some(Value::String(l)) if l.eq_ignore_ascii_case("common") => LoftEndLength::Common,
+                    Some(_) => return Err(format!("the {name} section's tangency `length` must be each or common")),
+                };
+                Ok(Some(LoftEndTangency { weight, angle, length }).filter(|t| !t.is_default()))
+            }
+            Some(_) => Err(format!("the {name} `tangency` entry must be null or {{weight, angle, length}}")),
+        }
+    };
+    Ok([one(0)?, one(1)?])
+}
+
+/// A loft's `tangency`, on ends whose `continuity` is above g0 only.
+fn loft_tangency_param(p: &Value, cmd: &str, continuity: [solidcraft_kernel::Continuity; 2]) -> Result<[Option<LoftEndTangency>; 2]> {
+    let tangency = match p.get("tangency") {
+        None | Some(Value::Null) => return Ok([None, None]),
+        Some(v) => loft_tangency_form(v).map_err(|e| bad(cmd, e))?,
+    };
+    for ((given, g), name) in tangency.iter().zip(continuity).zip(["first", "last"]) {
+        if given.is_some() && g == solidcraft_kernel::Continuity::G0 {
+            return Err(bad(cmd, format!("the {name} section's `tangency` needs that end's `continuity` at g1 or above")));
+        }
+    }
+    Ok(tangency)
+}
+
 /// A loft's `connectors` and `leave` (#16528), checked against its `count` sections.
 pub(crate) fn loft_shape_params(p: &Value, cmd: &str, count: usize) -> Result<(Vec<LoftConnector>, [Option<LoftEndLeave>; 2])> {
     let connectors = match p.get("connectors") {
@@ -10200,6 +10256,7 @@ pub(super) fn loft_kind(s: &mut Session, p: &Value) -> Result<FeatureKind> {
     }
     let (connectors, leave) = loft_shape_params(p, cmd, sections.len())?;
     let continuity = loft_continuity_param(p, cmd)?;
+    let tangency = loft_tangency_param(p, cmd, continuity)?;
     Ok(FeatureKind::Loft {
         sections,
         operation,
@@ -10211,6 +10268,7 @@ pub(super) fn loft_kind(s: &mut Session, p: &Value) -> Result<FeatureKind> {
         connectors,
         leave,
         continuity,
+        tangency,
         rails_leaning: false,
         measured_spacing: true,
     })

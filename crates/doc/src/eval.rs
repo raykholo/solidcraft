@@ -25243,7 +25243,19 @@ fn feature_tools_with_constructor(
             let coil = if own_body { crate::lineage::ProfileRoles::swept(None, Some(&region)).tool(body, None) } else { Traced::unnamed(body) };
             Ok(vec![coil.with_recipe(tool_recipe_in(doc, f, vals, st))])
         }
-        FeatureKind::Loft { sections, rails, rail_fit, centerline, connectors, leave, continuity, rails_leaning, measured_spacing, .. } => {
+        FeatureKind::Loft {
+            sections,
+            rails,
+            rail_fit,
+            centerline,
+            connectors,
+            leave,
+            continuity,
+            tangency,
+            rails_leaning,
+            measured_spacing,
+            ..
+        } => {
             let mut secs = Vec::new();
             let mut sketches = Vec::new();
             // Which segments come from the drawn curve of the segment before them, outline then
@@ -25294,11 +25306,12 @@ fn feature_tools_with_constructor(
             // An end above g0 meets the extrusion of its section square to its plane (#20545). On
             // a body's face it follows the faces beside it: square walls as they are, planes and
             // cones drafted at one angle along the section's extrusion drafted alike; anything
-            // else it would crease against, so it is refused (exact, or not offered).
+            // else it would crease against, so it is refused (exact, or not offered). An end that
+            // states an angle leaves by it instead, whatever is beside the face.
             let mut draft = [0.0; 2];
             for (end, g) in continuity.iter().enumerate() {
                 let at = if end == 0 { sections.first() } else { sections.last() };
-                if *g == kernel::Continuity::G0 {
+                if *g == kernel::Continuity::G0 || tangency.get(end).copied().flatten().is_some_and(|t| t.angle != 0.0) {
                     continue;
                 }
                 let Some(sec) = at else { continue };
@@ -25380,6 +25393,7 @@ fn feature_tools_with_constructor(
                 let shape = kernel::LoftShape {
                     continuity: *continuity,
                     draft,
+                    tangency: loft_shape::kernel_tangency(tangency),
                     homogeneous_spacing: !*measured_spacing,
                     ..loft_shape::kernel_shape(connectors, leave, &shaped)?
                 };
@@ -44528,6 +44542,7 @@ mod blend_failing_edge_diagnostic_tests {
                     connectors: Vec::new(),
                     leave: Default::default(),
                     continuity,
+                    tangency: Default::default(),
                     operation: crate::Operation::NewBody,
                     targets: Vec::new(),
                     target_features: Vec::new(),

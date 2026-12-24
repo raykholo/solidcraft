@@ -1543,6 +1543,9 @@ fn loft_regions_by(sections: &[(Plane, Region2)], joins: LoftJoins, shape: &Loft
     if shape.leave.iter().any(|l| l.angle != 0.0) {
         return Err(loft_shape::refuse_angle_holes());
     }
+    if shape.tangency.iter().any(|t| t.angle != 0.0) {
+        return Err(loft_shape::refuse_tangency_angle_holes());
+    }
     let regions: Vec<Region2> = sections.iter().map(|(_, r)| r.clone()).collect();
     let mut numbered = numbered::number_regions(&regions);
     let outlines: Vec<_> = sections.iter().map(|(p, _)| *p).zip(numbered.iter().map(|r| r.outer.clone())).collect();

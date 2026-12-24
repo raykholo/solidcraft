@@ -2236,6 +2236,10 @@ pub enum FeatureKind {
         /// change of curvature.
         #[serde(default = "loft_plain_continuity", skip_serializing_if = "loft_continuity_is_plain")]
         continuity: [Continuity; 2],
+        /// The weight, lean and length each end above g0 leaves with
+        /// (`format/pending/loft-end-tangency.rs`); none: as its continuity alone makes it.
+        #[serde(default, skip_serializing_if = "loft_tangency_is_plain")]
+        tangency: [Option<LoftEndTangency>; 2],
         /// Along three or more guide rails the walls lean beside a section that is not square to
         /// the loft, as designs saved before that was mended built them, so their result stays as
         /// it was (`format/pending/loft-rails-leaning.rs`). Off for a new loft, and after
@@ -5817,6 +5821,76 @@ impl LoftEndLeave {
     pub fn any_set(leave: &[Option<LoftEndLeave>; 2]) -> bool {
         leave.iter().flatten().any(|l| !l.is_default())
     }
+}
+
+/// Which length the points of a loft's end above g0 leave with ([`LoftEndTangency::length`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoftEndLength {
+    /// Each point by its own way to the point it is joined to on the next section; with an angle,
+    /// every point by the mean of those ways.
+    #[default]
+    Each,
+    /// Every point by the distance between the centres of the section and of the next one: a loft
+    /// between two circles about one axis is round all along.
+    Common,
+}
+
+impl LoftEndLength {
+    pub fn is_each(&self) -> bool {
+        *self == LoftEndLength::Each
+    }
+}
+
+/// How a loft leaves its first section or arrives at its last where that end is above g0, beside
+/// its continuity: `weight` (above 0, 1 when left out) times the length `length` names is how
+/// strongly it holds the direction it leaves in, and that direction leans `angle` degrees (within
+/// 85 either way) from the normal of the section's plane, outward when positive. Angle 0 is square
+/// to the plane, or along the walls beside a section that is a body's face. Weight 1, angle 0 and
+/// each point's own length is the end without it, which a feature saves as no value.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoftEndTangency {
+    #[serde(default = "one_weight", skip_serializing_if = "is_one_weight")]
+    pub weight: f64,
+    #[serde(default, skip_serializing_if = "is_no_lean")]
+    pub angle: f64,
+    #[serde(default, skip_serializing_if = "LoftEndLength::is_each")]
+    pub length: LoftEndLength,
+}
+
+impl Default for LoftEndTangency {
+    fn default() -> Self {
+        Self { weight: one_weight(), angle: 0.0, length: LoftEndLength::Each }
+    }
+}
+
+impl LoftEndTangency {
+    /// Whether the end leaves as its continuity alone makes it.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether either of a loft's ends says something its continuity alone does not.
+    pub fn any_set(tangency: &[Option<LoftEndTangency>; 2]) -> bool {
+        tangency.iter().flatten().any(|t| !t.is_default())
+    }
+}
+
+fn one_weight() -> f64 {
+    1.0
+}
+
+fn is_one_weight(w: &f64) -> bool {
+    *w == 1.0
+}
+
+fn is_no_lean(a: &f64) -> bool {
+    *a == 0.0
+}
+
+/// A loft's tangency is plain when neither end has a [`LoftEndTangency`].
+fn loft_tangency_is_plain(t: &[Option<LoftEndTangency>; 2]) -> bool {
+    t.iter().all(Option::is_none)
 }
 
 /// A loft's continuity where a design does not say: both ends G0, the loft of old, which only

@@ -18,7 +18,7 @@ use solidcraft_sketch::Sketch;
 
 use super::{ModelState, SolvedSketch};
 use crate::config::ExactSketchCurves;
-use crate::{DocError, Document, FeatureKind, LoftConnector, LoftConnectorPoint, LoftEndLeave, Result};
+use crate::{DocError, Document, FeatureKind, LoftConnector, LoftConnectorPoint, LoftEndLeave, LoftEndLength, LoftEndTangency, Result};
 
 /// A loft section as its shape control reads it: the sketch it is drawn in (in the frame the loft
 /// is built in) and its segments as the loft hands them to the kernel.
@@ -196,6 +196,17 @@ fn kernel_shape_kept(
 /// The ends as the kernel takes them: none is angle 0 and strength 1.
 fn kernel_leave(leave: &[Option<LoftEndLeave>; 2]) -> [kernel::LoftLeave; 2] {
     leave.map(|l| l.map_or_else(kernel::LoftLeave::default, |l| kernel::LoftLeave { angle: l.angle, strength: l.strength }))
+}
+
+/// The ends' tangency as the kernel takes it: none is weight 1, angle 0 and each point's own length.
+pub(crate) fn kernel_tangency(tangency: &[Option<LoftEndTangency>; 2]) -> [kernel::LoftTangency; 2] {
+    tangency.map(|t| {
+        t.map_or_else(kernel::LoftTangency::default, |t| kernel::LoftTangency {
+            weight: t.weight,
+            angle: t.angle,
+            common: t.length == LoftEndLength::Common,
+        })
+    })
 }
 
 /// Connector `c`'s points as the kernel takes them, one on each of `sections`.

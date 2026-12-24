@@ -20,7 +20,7 @@ use solidcore_record::{Plane, Seg2, Vec2, Vec3};
 
 use crate::{KernelError, Result};
 
-pub use solidcraft_kernel_api::op_values::{LoftEndFrame, LoftLeave, LoftPoint, LoftShape, LoftShown};
+pub use solidcraft_kernel_api::op_values::{LoftEndFrame, LoftLeave, LoftPoint, LoftShape, LoftShown, LoftTangency};
 
 /// An end as solidcore takes it: the angle in radians. The one place degrees become radians.
 fn leave_ops(leave: LoftLeave) -> OpsLeave {
@@ -30,19 +30,26 @@ fn leave_ops(leave: LoftLeave) -> OpsLeave {
 /// A loft's ends' continuity as solidcore takes it, in the order the loft is built (as
 /// [`leaves`]): `g0` free, `g1` to `g3` square to the section's plane (or along its extrusion
 /// drafted by the shape's `draft`) with that many derivatives across it, at the straight row's
-/// speed. Refused past `g3`, and beside an end angle or strength or connectors, which measure
+/// speed, or with the weight, lean and one length its `tangency` states. Refused past `g3`, for a
+/// `tangency` out of range or on an end at `g0`, and beside an end angle or strength or connectors, which measure
 /// against the free loft.
 pub(crate) fn ends(shape: &LoftShape, reversed: bool) -> Result<[OpsEnd; 2]> {
     let mut ends = [OpsEnd::Free; 2];
-    for ((end, g), angle) in ends.iter_mut().zip(shape.continuity).zip(shape.draft) {
+    for (at, (((end, g), draft), tangency)) in ends.iter_mut().zip(shape.continuity).zip(shape.draft).zip(shape.tangency).enumerate() {
         let g = crate::continuity_order::built_by(g, Construction::LoftEnds)?;
-        if g != Continuity::G0 {
-            *end = if angle == 0.0 {
-                OpsEnd::Square { weight: 1.0, order: g.order() }
-            } else {
-                OpsEnd::Drafted { angle, weight: 1.0, order: g.order() }
-            };
+        if g == Continuity::G0 && tangency.is_default() {
+            continue;
         }
+        let which = if at == 0 { "first" } else { "last" };
+        if g == Continuity::G0 {
+            return Err(KernelError::Invalid(format!(
+                "the loft's {which} section has a tangency (a weight, an angle or a common length) but is at g0: set that end to g1 or above, or take the tangency away"
+            )));
+        }
+        if !tangency.in_range() {
+            return Err(KernelError::Invalid(format!("the loft's {which} section takes a weight above 0 and an angle within 85 degrees either way")));
+        }
+        *end = tangent_end(g.order(), draft, tangency);
     }
     if !shape.free_ends() {
         if !shape.leaves_default() {
@@ -57,6 +64,21 @@ pub(crate) fn ends(shape: &LoftShape, reversed: bool) -> Result<[OpsEnd; 2]> {
     }
     let [a, b] = ends;
     Ok(if reversed { [b, a] } else { [a, b] })
+}
+
+/// An end above `g0` as solidcore takes it: `order` derivatives across the section, along the
+/// section's extrusion leaning by the `tangency`'s angle, or by the walls' `draft` (radians) where
+/// it states none.
+fn tangent_end(order: usize, draft: f64, tangency: LoftTangency) -> OpsEnd {
+    let LoftTangency { weight, angle, common } = tangency;
+    let angle = if angle == 0.0 { draft } else { angle.to_radians() };
+    if common {
+        OpsEnd::Common { angle, weight, order }
+    } else if angle == 0.0 {
+        OpsEnd::Square { weight, order }
+    } else {
+        OpsEnd::Drafted { angle, weight, order }
+    }
 }
 
 /// A loft's ends as solidcore takes them, in the order the loft is built: the last section given
@@ -228,6 +250,14 @@ pub(crate) fn refuse_holes() -> KernelError {
 pub(crate) fn refuse_angle_holes() -> KernelError {
     KernelError::Invalid(
         "a loft through sections with holes takes no end angle yet: set both ends' angle back to 0 (a strength is taken), or remove the holes".into(),
+    )
+}
+
+/// The refusal of a leaning end above `g0` on sections with holes: outward from an outline is
+/// inward from its holes.
+pub(crate) fn refuse_tangency_angle_holes() -> KernelError {
+    KernelError::Invalid(
+        "not supported yet: a loft through sections with holes whose tangent end leans: set that end's angle back to 0 (a weight and a common length are taken), or remove the holes".into(),
     )
 }
 

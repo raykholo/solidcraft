@@ -1017,6 +1017,40 @@ fn loft_leave_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+/// A solid loft's `tangency`, read as the handler reads it, with its messages; `null` is none.
+fn loft_tangency<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    let v = Value::deserialize(d)?;
+    if v.is_null() {
+        return Ok(None);
+    }
+    crate::cmd::loft_tangency_form(&v).map_err(|e| D::Error::custom(whole(e)))?;
+    Ok(Some(v))
+}
+
+fn loft_tangency_schema(_: &mut SchemaGenerator) -> Schema {
+    let end = json!({
+        "anyOf": [
+            {"type": "null"},
+            {
+                "type": "object",
+                "properties": {
+                    "weight": {"description": "How strongly the loft holds the direction it leaves in, above 0: more runs on in it for longer. Default 1.", "type": ["number", "null"], "exclusiveMinimum": 0},
+                    "angle": {"description": "Degrees that direction leans from the normal of the section's plane, positive outwards on the way into the loft. Default 0: square to the plane, or along the walls beside a face. Takes a section of lines and arcs without holes.", "type": ["number", "null"], "minimum": -85, "maximum": 85},
+                    "length": {"description": "The length the weight scales. each (the default): each point's own way to the next section, or with an angle the mean of those ways. common: the distance between the two sections' centres at every point, so a loft between two circles about one axis is round all along.", "type": ["string", "null"], "pattern": "^([eE][aA][cC][hH]|[cC][oO][mM][mM][oO][nN])$"}
+                },
+                "additionalProperties": false
+            }
+        ]
+    });
+    json_schema!({
+        "description": "How the loft leaves its first section and arrives at its last where that end's continuity is g1 or above: two entries, each null (as the continuity alone makes it) or {weight, angle, length}.",
+        "type": ["array", "null"],
+        "items": end,
+        "minItems": 2,
+        "maxItems": 2
+    })
+}
+
 /// A surface body through sections in order, ruled between two and smooth through three or more,
 /// with no caps. One undo step.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1313,6 +1347,10 @@ pub struct SolidLoftParams {
     #[serde(default, deserialize_with = "loft_continuity", skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "loft_continuity_schema")]
     pub continuity: Option<Value>,
+    /// The weight, angle and length an end above g0 leaves with. Omit for weight 1 square to the section.
+    #[serde(default, deserialize_with = "loft_tangency", skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "loft_tangency_schema")]
+    pub tangency: Option<Value>,
     /// How the loft combines with bodies. Defaults to a new body.
     #[serde(default)]
     pub operation: Option<OperationParam>,

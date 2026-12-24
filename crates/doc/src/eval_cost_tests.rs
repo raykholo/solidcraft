@@ -13202,6 +13202,7 @@ fn planar_loft_rail_in_moved_component_recomputes_and_matches_fresh() {
                 connectors: Vec::new(),
                 leave: [None, None],
                 continuity: [kernel::Continuity::G0; 2],
+                tangency: [None, None],
                 rails_leaning: false,
                 measured_spacing: true,
             },
@@ -14600,6 +14601,7 @@ fn circle_loft(connectors: Vec<LoftConnector>, leave: [Option<LoftEndLeave>; 2])
                 connectors,
                 leave,
                 continuity: [kernel::Continuity::G0; 2],
+                tangency: [None, None],
                 rails_leaning: false,
                 measured_spacing: true,
             },
@@ -14649,6 +14651,26 @@ fn an_untouched_loft_saves_as_before_and_shape_control_reads_back() {
     let reopened = Document::from_json(&shaped.to_json()).unwrap();
     match &reopened.feature(loft).unwrap().kind {
         FeatureKind::Loft { connectors: read, leave: read_leave, .. } => assert_eq!((read, read_leave), (&connectors, &leave)),
+        other => panic!("not a loft: {other:?}"),
+    }
+}
+
+/// A loft whose ends say no tangency saves none, and one that does reads back as it was: an end
+/// saves only what differs from weight 1, angle 0 and each point's own length, and an entry that
+/// leaves a key out reads as that default.
+#[test]
+fn a_loft_saves_an_end_s_tangency_only_where_it_says_something() {
+    let (mut doc, loft, _) = circle_loft(Vec::new(), [None, None]);
+    assert!(!doc.to_json().contains("\"tangency\""));
+    let given = [Some(LoftEndTangency { weight: 0.5, ..Default::default() }), Some(LoftEndTangency { length: LoftEndLength::Common, ..Default::default() })];
+    let Some(FeatureKind::Loft { tangency, continuity, .. }) = doc.feature_mut(loft).map(|f| &mut f.kind) else { panic!("a loft") };
+    *tangency = given;
+    *continuity = [kernel::Continuity::G1; 2];
+    let value = serde_json::to_value(&doc.feature(loft).unwrap().kind).unwrap();
+    assert_eq!(value["tangency"], serde_json::json!([{"weight": 0.5}, {"length": "common"}]));
+    let reopened = Document::from_json(&doc.to_json()).unwrap();
+    match &reopened.feature(loft).unwrap().kind {
+        FeatureKind::Loft { tangency, .. } => assert_eq!(*tangency, given),
         other => panic!("not a loft: {other:?}"),
     }
 }

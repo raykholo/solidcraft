@@ -10544,6 +10544,165 @@ fn a_loft_s_continuity_is_refused_where_it_does_not_apply() {
     }
 }
 
+/// Two centred sections on XY and 20 or 40 above it: squares of side 20 and 10 ("Low", "High"),
+/// and circles of radius 20 and 30 ("Round", "Wide").
+fn sections_for_tangency() -> Session {
+    let mut s = Session::default();
+    for (name, z, half) in [("Low", 0, 10), ("High", 20, 5)] {
+        run(&mut s, "sketch.create", json!({"plane": "XY", "offset": z, "name": name}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-half, -half], "p1": [half, half]}));
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    for (name, z, radius) in [("Round", 0, 20), ("Wide", 40, 30)] {
+        run(&mut s, "sketch.create", json!({"plane": "XY", "offset": z, "name": name}));
+        run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": radius}));
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    s
+}
+
+/// The volume of a valid new loft through the sketches `sections` with `extra`, and its design.
+fn tangency_loft(sections: [&str; 2], extra: Value) -> (f64, Session) {
+    let mut s = sections_for_tangency();
+    let mut p = json!({"sections": [{"sketch": sections[0]}, {"sketch": sections[1]}], "operation": "new", "body_name": "Loft", "name": "Loft"});
+    for (k, v) in extra.as_object().unwrap() {
+        p[k.as_str()] = v.clone();
+    }
+    run(&mut s, "solid.loft", p);
+    let volume = {
+        let state = s.model.state();
+        let body = &state.body("Loft").unwrap().body;
+        assert!(body.validity().is_empty(), "{extra}: {:?}", body.validity());
+        solidcraft_kernel::measure(body).unwrap().volume
+    };
+    (volume, s)
+}
+
+/// A tangent end's weight, by hand. Between the squares of half side a = 10 and 5 (d = -5) at a
+/// distance h = 20, both ends g1, a wall is a cubic across the loft: with S = 3u² - 2u³ the half
+/// side at u is a + d S, and the height is the cubic from 0 to h leaving with s0 and arriving with
+/// s1, whose derivative is s0 (1 - 4u + 3u²) + 6h (u - u²) + s1 (3u² - 2u). An end's s is its
+/// weight times its length: every corner's way to its partner, √(5² + 5² + 20²) = 15√2, or with
+/// one common length the distance between the centres, 20. The volume ∫ 4 (a + d S)² dz is
+///
+/// 4 [h (a² + a d + d²/3) + s0 (-a d/5 - 17 d²/210) + s1 (a d/5 + 5 d²/42)]
+/// = 4 [3500/3 + 335/42 s0 - 295/42 s1],
+///
+/// from ∫S S' = 1/2, ∫S² S' = 1/3 (6u - 6u² = S'), ∫S(1 - 4u + 3u²) = -1/10,
+/// ∫S²(1 - 4u + 3u²) = -17/210, ∫S(3u² - 2u) = 1/10 and ∫S²(3u² - 2u) = 5/42.
+#[test]
+fn a_loft_s_tangent_end_leaves_with_its_weight() {
+    let expected = |s0: f64, s1: f64| 4.0 * (3500.0 / 3.0 + 335.0 / 42.0 * s0 - 295.0 / 42.0 * s1);
+    let corner = 15.0 * 2.0_f64.sqrt();
+    let near = |got: f64, want: f64, what: &str| assert!((got - want).abs() < 1e-7 * want, "{what}: {got} vs {want}");
+    for weight in [0.5, 1.0, 2.0] {
+        let end = json!({"weight": weight});
+        let (start, _) = tangency_loft(["Low", "High"], json!({"continuity": ["g1", "g1"], "tangency": [end, null]}));
+        near(start, expected(weight * corner, corner), &format!("the first end at {weight}"));
+        // The sections given the other way round, the weight on the last one: the same solid.
+        let (turned, _) = tangency_loft(["High", "Low"], json!({"continuity": ["g1", "g1"], "tangency": [null, end]}));
+        near(turned, start, &format!("the last end at {weight}"));
+        let common = json!({"weight": weight, "length": "common"});
+        let (one, _) = tangency_loft(["Low", "High"], json!({"continuity": ["g1", "g1"], "tangency": [common, {"length": "common"}]}));
+        near(one, expected(weight * 20.0, 20.0), &format!("one length at {weight}"));
+    }
+}
+
+/// A tangent end's angle, by hand: the square of half side 10 leans by atan(7/24) (sine 0.28,
+/// cosine 0.96) and leaves with one common length, 20, to the free end at half side 5 and height
+/// 20, so the walls are quadratic across the loft. Each side leaves along the plane leaning so
+/// and each corner along the line two of them share, so the half side starts with ±20·0.28 = ±5.6
+/// and the height with 20·0.96 = 19.2: half side 10 ± 5.6u + (-5 ∓ 5.6)u², height 19.2u + 0.8u².
+/// ∫ 4 (half side)² dz is 7040.64 leaning out and 4507.9466… 
+/// leaning in.
+#[test]
+fn a_loft_s_tangent_end_leans_by_its_angle() {
+    let lean = (7.0_f64 / 24.0).det_atan().to_degrees();
+    for (angle, half) in [(lean, [10.0, 5.6, -10.6]), (-lean, [10.0, -5.6, 0.6])] {
+        // half² as a polynomial in u, times dz/du = 19.2 + 1.6u, term by term.
+        let [a, b, c] = half;
+        let square = [a * a, 2.0 * a * b, b * b + 2.0 * a * c, 2.0 * b * c, c * c];
+        let expected: f64 =
+            4.0 * square.iter().zip(1..).map(|(k, n): (&f64, i32)| k * (19.2 / f64::from(n) + 1.6 / f64::from(n + 1))).sum::<f64>();
+        let end = json!({"angle": angle, "length": "common"});
+        let (got, _) = tangency_loft(["Low", "High"], json!({"continuity": ["g1", "g0"], "tangency": [end, null]}));
+        assert!((got - expected).abs() < 1e-7 * expected, "{angle}: {got} vs {expected}");
+        let (turned, _) = tangency_loft(["High", "Low"], json!({"continuity": ["g0", "g1"], "tangency": [null, end]}));
+        assert!((turned - expected).abs() < 1e-7 * expected, "last, {angle}: {turned} vs {expected}");
+    }
+    // An end at g0 has no direction to weigh or lean.
+    let mut s = sections_for_tangency();
+    let before = s.doc.to_json();
+    let p = json!({"sections": [{"sketch": "Low"}, {"sketch": "High"}], "continuity": ["g1", "g0"], "tangency": [null, {"weight": 2}]});
+    let e = s.execute("solid.loft", &p).unwrap_err().to_string();
+    assert!(e.contains("the last section's `tangency` needs that end's `continuity` at g1 or above"), "{e}");
+    assert_eq!(s.doc.to_json(), before);
+}
+
+/// With one common length at both ends a loft between two circles about one axis is round all
+/// along. Radii 20 and 30 at a distance of 40: both ends leave with 40 along the axis, so the
+/// height is 40u and the radius the cubic with flat ends, 20 + 10 (3u² - 2u³). Its volume is
+/// 40π ∫(20 + 10 S)² du = 40π (400 + 200 + 100·13/35) = 178400π/7, and points just inside and
+/// just outside that radius are in and out of the body at every angle round it. Each point by its
+/// own way, the walls bulge between the curves' ends: another volume.
+#[test]
+fn a_loft_between_two_circles_with_one_common_length_is_round() {
+    use solidcraft_kernel::PointClass;
+    let common = json!({"length": "common"});
+    let (got, s) = tangency_loft(["Round", "Wide"], json!({"continuity": ["g1", "g1"], "tangency": [common, common]}));
+    let expected = 178_400.0 * std::f64::consts::PI / 7.0;
+    assert!((got - expected).abs() < 1e-7 * expected, "{got} vs {expected}");
+    let state = s.model.state();
+    let body = &state.body("Loft").unwrap().body;
+    for u in [0.2_f64, 0.5, 0.7] {
+        let radius = 20.0 + 10.0 * u * u * (3.0 - 2.0 * u);
+        for turn in 0..12_i32 {
+            let (y, x) = (f64::from(turn) * 30.5).to_radians().det_sin_cos();
+            let at = |r: f64| Vec3::new(r * x, r * y, 40.0 * u);
+            let found = body.classify_points(&[at(radius - 1e-3), at(radius + 1e-3)]).unwrap();
+            assert_eq!(found, [PointClass::Inside, PointClass::Outside], "{u} {turn}");
+        }
+    }
+    let (each, _) = tangency_loft(["Round", "Wide"], json!({"continuity": ["g1", "g1"]}));
+    assert!((each - expected).abs() > 1e-6 * expected, "{each}");
+}
+
+/// A design saved before ends had a tangency has no such key and builds what it did, bit for bit;
+/// an entry that says only the defaults is not saved. A redefine that names none keeps the stored
+/// one, but not at an end it sets to g0.
+#[test]
+fn a_loft_without_a_tangency_is_the_one_it_was_and_a_redefine_keeps_it() {
+    let sections = ["Low", "High"];
+    let volume = |s: &Session| solidcraft_kernel::measure(&s.model.state().body("Loft").unwrap().body).unwrap().volume;
+    let (plain, old) = tangency_loft(sections, json!({"continuity": ["g1", "g1"]}));
+    let text = old.doc.to_json();
+    assert!(!text.contains("\"tangency\""));
+    let reopened = Session::new(solidcraft_doc::Document::from_json(&text).unwrap());
+    assert_eq!(volume(&reopened).to_bits(), plain.to_bits());
+    let defaults = json!([{"weight": 1, "angle": 0, "length": "each"}, {}]);
+    let (same, s) = tangency_loft(sections, json!({"continuity": ["g1", "g1"], "tangency": defaults}));
+    assert_eq!(same.to_bits(), plain.to_bits());
+    assert!(!s.doc.to_json().contains("\"tangency\""));
+    let (heavy, mut s) = tangency_loft(sections, json!({"continuity": ["g1", "g1"], "tangency": [{"weight": 2}, {"weight": 0.5}]}));
+    let again = |extra: Value| {
+        let mut p = json!({"sections": [{"sketch": "Low"}, {"sketch": "High"}], "operation": "new", "body_name": "Loft"});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k.as_str()] = v.clone();
+        }
+        json!({"feature": "Loft", "command": "solid.loft", "params": p})
+    };
+    let stored = |s: &Session| match &s.doc.find_feature("Loft").unwrap().kind {
+        solidcraft_doc::FeatureKind::Loft { tangency, .. } => serde_json::to_value(tangency).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    run(&mut s, "timeline.redefine", again(json!({})));
+    assert_eq!((volume(&s).to_bits(), stored(&s)), (heavy.to_bits(), json!([{"weight": 2.0}, {"weight": 0.5}])));
+    run(&mut s, "timeline.redefine", again(json!({"continuity": ["g1", "g0"]})));
+    assert_eq!(stored(&s), json!([{"weight": 2.0}, null]));
+    run(&mut s, "timeline.redefine", again(json!({"continuity": ["g1", "g1"], "tangency": null})));
+    assert_eq!((volume(&s).to_bits(), stored(&s)), (plain.to_bits(), json!([null, null])));
+}
+
 /// A loft with an end above g0 (#20545) shows no angle or strength arrows at either end: they
 /// measure against the loft without a continuity, which it then is not, as Surface Loft's.
 #[test]

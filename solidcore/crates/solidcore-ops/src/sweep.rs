@@ -2924,14 +2924,19 @@ fn square_ends(ends: [LoftEnd; 2]) -> Result<[SkinEnd; 2]> {
     }
     let mut kernel_ends = [SkinEnd::Free; 2];
     for (to, end) in kernel_ends.iter_mut().zip(ends) {
-        let (weight, order, angle) = match end {
+        let (weight, order, angle, common) = match end {
             LoftEnd::Free => continue,
-            LoftEnd::Square { weight, order } => (weight, order, 0.0),
+            LoftEnd::Square { weight, order } => (weight, order, 0.0, false),
             LoftEnd::Drafted {
                 angle,
                 weight,
                 order,
-            } => (weight, order, angle),
+            } => (weight, order, angle, false),
+            LoftEnd::Common {
+                angle,
+                weight,
+                order,
+            } => (weight, order, angle, true),
         };
         if !(weight > 0.0 && weight.is_finite())
             || !(1..=LOFT_END_MOST_ORDER).contains(&order)
@@ -2940,7 +2945,13 @@ fn square_ends(ends: [LoftEnd; 2]) -> Result<[SkinEnd; 2]> {
         {
             return Err(Error::Argument);
         }
-        *to = if angle == 0.0 {
+        *to = if common {
+            SkinEnd::Common {
+                angle,
+                weight,
+                order,
+            }
+        } else if angle == 0.0 {
             SkinEnd::Square { weight, order }
         } else {
             SkinEnd::Drafted {
@@ -3317,6 +3328,18 @@ pub enum LoftEnd {
     /// [`LOFT_END_MOST_DRAFT`]; at angle 0 it is [`LoftEnd::Square`].
     Drafted {
         /// The draft, radians.
+        angle: f64,
+        /// The weight, above 0.
+        weight: f64,
+        /// The derivatives across the section fixed, 1 to [`LOFT_END_MOST_ORDER`].
+        order: usize,
+    },
+    /// As [`LoftEnd::Square`] (at angle 0) or [`LoftEnd::Drafted`], every point leaving with one
+    /// length: `weight` times the distance between the centres of this section and of the next.
+    /// A loft between two circles about one axis is then round all along. Only for closed
+    /// planar sections; one length for the outline and its holes.
+    Common {
+        /// The draft, radians, within [`LOFT_END_MOST_DRAFT`] either way; 0 is square.
         angle: f64,
         /// The weight, above 0.
         weight: f64,

@@ -5327,13 +5327,20 @@ fn keep_rails_leaning_for_the_same_loft(before: &Feature, after: &mut Feature) -
                 connectors: c0,
                 leave: e0,
                 continuity: g0,
+                tangency: t0,
                 rails_leaning: true,
                 ..
             },
-            FeatureKind::Loft { sections, rails, rail_fit, centerline, connectors, leave, continuity, rails_leaning, .. },
+            FeatureKind::Loft { sections, rails, rail_fit, centerline, connectors, leave, continuity, tangency, rails_leaning, .. },
         ) => {
-            *rails_leaning =
-                sections == s0 && rails == r0 && rail_fit == f0 && centerline == l0 && connectors == c0 && leave == e0 && continuity == g0;
+            *rails_leaning = sections == s0
+                && rails == r0
+                && rail_fit == f0
+                && centerline == l0
+                && connectors == c0
+                && leave == e0
+                && continuity == g0
+                && tangency == t0;
             !*rails_leaning
         }
         (
@@ -5737,6 +5744,19 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         && let Some(parameters) = params.as_object_mut()
     {
         parameters.entry("continuity").or_insert_with(|| json!(continuity));
+    }
+    // One that names no tangency keeps the stored one at each end that stays above g0; an end set
+    // to g0 has none.
+    if let FeatureKind::Loft { tangency, .. } = &old.kind
+        && cid == "solid.loft"
+        && solidcraft_doc::LoftEndTangency::any_set(tangency)
+        && params.get("tangency").is_none()
+        && let Ok([first, last]) = super::features::loft_continuity_param(&params, cid)
+        && let Some(parameters) = params.as_object_mut()
+    {
+        let above = |g: solidcraft_kernel::Continuity| g != solidcraft_kernel::Continuity::G0;
+        let [a, b] = *tangency;
+        parameters.insert("tangency".into(), json!([a.filter(|_| above(first)), b.filter(|_| above(last))]));
     }
     // A surface loft saved with sampled ends (before #20545's square ends) keeps them while its
     // continuity stays as it was, so its result does not move; one that picks other continuity

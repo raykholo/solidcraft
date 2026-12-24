@@ -43,6 +43,17 @@
 //! centre is on. A centre within the body's tolerance of that plane is in it, and the end has
 //! no side to leave to: that is refused, never guessed.
 //!
+//! An end can also leave with one length for the whole section ([`SkinEnd::Common`]): the weight
+//! times the distance between the centres of the section and of its neighbour, over `dt`, at every
+//! control point. Between two circles about one axis the rows' own lengths differ, the corners of
+//! the control polygon being farther out than its points on the circle, so the skin's height at a
+//! parameter across it changes round the section and no plane section of it between the two is a
+//! circle. With one length `D[j] = L direction`: the circles' control points are `c + r e[j]`
+//! with the same `e[j]` and weights, so a row at parameter `u` is `c(u) + r(u) e[j]`, `r(u)` the
+//! interpolant of the radii with end derivatives 0 and `c(u)` that of the centres with end
+//! derivatives `L direction`: a circle of radius `r(u)` in a plane square to the axis, at every
+//! `u`.
+//!
 //! A square end can hold more than the direction ([`EndTangent::order`]): order 2 also asks
 //! the second derivative across the section to vanish, order 3 the third as well. Each row of
 //! the skin then leaves its section along `direction` and, near the section, is
@@ -139,6 +150,10 @@ pub struct EndTangent {
     /// (its lines along planes, its circle arcs along cones about their centres;
     /// [`SkinEnd::Drafted`]). 0 leaves along `direction` everywhere.
     pub angle: f64,
+    /// One length for the whole section: the distance `weight` scales at every control point
+    /// (over the parameter step to the next section), above 0. `None` takes each point's own
+    /// way to the next section (with a draft, their mean).
+    pub common: Option<f64>,
 }
 
 /// The largest draft a [`SkinEnd::Drafted`] end takes either way: 85 degrees, in radians.
@@ -263,6 +278,19 @@ pub enum SkinEnd {
         /// The derivatives across the section fixed, 1 to [`SQUARE_MOST_ORDER`].
         order: usize,
     },
+    /// As [`SkinEnd::Square`] (at angle 0) or [`SkinEnd::Drafted`], with one length for the whole
+    /// section: `weight` times the distance between the centres of this section and of the next.
+    /// Between two circles about one axis every section of the skin is a circle. Only for closed
+    /// planar sections; with holes, one length for every loop.
+    Common {
+        /// The draft, radians, within [`DRAFT_MOST_ANGLE`] either way; 0 is square.
+        angle: f64,
+        /// The length of the derivative over the centres' distance by the parameter step
+        /// (above 0).
+        weight: f64,
+        /// The derivatives across the section fixed, 1 to [`SQUARE_MOST_ORDER`].
+        order: usize,
+    },
     /// Today's derivative across the section turned and scaled ([`Leave`]). Where either end
     /// is a leave that is not the default, both ends are conditioned (a free end as the
     /// default leave), cubic across the sections ([`skin_leaving`]); with every leave the
@@ -297,13 +325,18 @@ pub(crate) fn end_tangents_of(
     let last = sections.len().checked_sub(1);
     let before_last = last.and_then(|l| l.checked_sub(1));
     let one = |end: SkinEnd, at: Option<usize>, beside: Option<usize>, arriving: bool| {
-        let (weight, order, angle) = match end {
-            SkinEnd::Square { weight, order } => (weight, order, 0.0),
+        let (weight, order, angle, common) = match end {
+            SkinEnd::Square { weight, order } => (weight, order, 0.0, false),
             SkinEnd::Drafted {
                 angle,
                 weight,
                 order,
-            } => (weight, order, angle),
+            } => (weight, order, angle, false),
+            SkinEnd::Common {
+                angle,
+                weight,
+                order,
+            } => (weight, order, angle, true),
             SkinEnd::Free | SkinEnd::Leave(_) => return Ok(None),
         };
         let (centre, normal) = plane(at)?;
@@ -331,6 +364,7 @@ pub(crate) fn end_tangents_of(
             weight,
             order,
             angle,
+            common: common.then(|| run.length()),
         }))
     };
     let [start, end] = ends;
@@ -441,7 +475,12 @@ pub(crate) fn open_end_tangents(
         centroid: Option<(crate::curve::length_bound::CentroidEnclosure, bool)>,
     }
     let bad = |reason: &'static str| SolidError::invalid_input(OP_END, reason);
-    let needs_plane = |e: SkinEnd| matches!(e, SkinEnd::Square { .. } | SkinEnd::Drafted { .. });
+    let needs_plane = |e: SkinEnd| {
+        matches!(
+            e,
+            SkinEnd::Square { .. } | SkinEnd::Drafted { .. } | SkinEnd::Common { .. }
+        )
+    };
     let [start_end, end_end] = ends;
     if !needs_plane(start_end) && !needs_plane(end_end) {
         return Ok([None, None]);
@@ -551,6 +590,11 @@ pub(crate) fn open_end_tangents(
                 weight,
                 order,
             } => (weight, order, angle),
+            SkinEnd::Common { .. } => {
+                return Err(bad(
+                    "one length for a whole section needs closed planar sections",
+                ))
+            }
             SkinEnd::Free | SkinEnd::Leave(_) => return Ok(None),
         };
         let p_at = get_plane(&mut cache, at)?;
@@ -593,6 +637,7 @@ pub(crate) fn open_end_tangents(
             weight,
             order,
             angle,
+            common: None,
         }))
     };
     Ok([
@@ -620,7 +665,7 @@ pub(crate) fn leaves_of(ends: [SkinEnd; 2]) -> Result<Option<[Leave; 2]>> {
         match end {
             SkinEnd::Leave(l) => *slot = l,
             SkinEnd::Free => {}
-            SkinEnd::Square { .. } | SkinEnd::Drafted { .. } => {
+            SkinEnd::Square { .. } | SkinEnd::Drafted { .. } | SkinEnd::Common { .. } => {
                 return Err(SolidError::invalid_input(
                     "sweep::skin_ends::leaves_of",
                     "an end square to its section beside an end with an angle or strength",
@@ -1031,6 +1076,9 @@ fn fields_net(
     Ok(net)
 }
 
+/// An [`EndTangent`] checked: its unit direction, weight, draft and one length.
+type Asked = (Vec3, f64, f64, Option<f64>);
+
 /// The skin through the cross sections `cur[0..=k]` that leaves `cur[0]` as `ends[0]` says
 /// and arrives at `cur[k]` as `ends[1]` says (`None`: that end is free), of degree `deg` across
 /// the sections where they and the end conditions allow it (lower for fewer conditions than
@@ -1047,7 +1095,8 @@ fn fields_net(
 /// # Errors
 ///
 /// `InvalidInput` for fewer than two sections, no end condition at all, [`Direction::UV`], a
-/// direction that is not finite or has no length, a weight that is not finite and above 0,
+/// direction that is not finite or has no length, a weight or one length that is not finite and
+/// above 0,
 /// `params` of another length than the sections, and two end sections with no parameter step
 /// between them; the errors of the compatibility, parametrisation and skinning routines.
 pub(crate) fn skin_with_end_tangents(
@@ -1073,7 +1122,7 @@ pub(crate) fn skin_with_end_tangents(
     if start.is_none() && end.is_none() {
         return Err(bad("no end condition"));
     }
-    let leave = |e: Option<EndTangent>| -> Result<Option<(Vec3, f64, f64)>> {
+    let leave = |e: Option<EndTangent>| -> Result<Option<Asked>> {
         let Some(e) = e else { return Ok(None) };
         // (written to accept: a NaN weight or direction fails the comparison)
         if !(e.weight > 0.0 && e.weight.is_finite()) {
@@ -1087,13 +1136,16 @@ pub(crate) fn skin_with_end_tangents(
                 "an end condition's draft is a number within 85 degrees",
             ));
         }
+        if e.common.is_some_and(|d| !(d > 0.0 && d.is_finite())) {
+            return Err(bad("an end condition's one length is a number above 0"));
+        }
         let unit = e
             .direction
             .unitize()
             .ok()
             .filter(|u| u.x.is_finite() && u.y.is_finite() && u.z.is_finite())
             .ok_or_else(|| bad("an end condition's direction has no length"))?;
-        Ok(Some((unit, e.weight, e.angle)))
+        Ok(Some((unit, e.weight, e.angle, e.common)))
     };
     let orders = ends.map(|e| e.map_or(0, |e| e.order));
     let (start, end) = (leave(start)?, leave(end)?);
@@ -1102,7 +1154,7 @@ pub(crate) fn skin_with_end_tangents(
     let mut riders = Vec::new();
     let mut rider_of = [None, None];
     for (slot, (e, at, toward)) in rider_of.iter_mut().zip([(start, 0, 1.0), (end, k, -1.0)]) {
-        if let Some((unit, _, angle)) = e.filter(|(_, _, a)| *a != 0.0) {
+        if let Some((unit, _, angle, _)) = e.filter(|(_, _, a, _)| *a != 0.0) {
             let section = cur.get(at).ok_or_else(|| bad("an end section"))?;
             *slot = Some(riders.len());
             riders.push(drafted_rider(section, unit, angle * toward)?);
@@ -1114,7 +1166,7 @@ pub(crate) fn skin_with_end_tangents(
     // section's point moved by it, less the point: the weight does not change across the end).
     let field = |at: usize,
                  beside: usize,
-                 (unit, weight, _): (Vec3, f64, f64),
+                 (unit, weight, _, common): Asked,
                  last: bool,
                  rider: Option<usize>| {
         let section = cur.get(at).ok_or_else(|| bad("an end section"))?;
@@ -1132,7 +1184,8 @@ pub(crate) fn skin_with_end_tangents(
         }
         if let Some(r) = rider {
             // A drafted end: one length for the section, the weight times the mean speed of
-            // its rows, along each point's drafted direction (the rider less the section).
+            // its rows (or the one distance asked over the step), along each point's drafted
+            // direction (the rider less the section).
             let rider = riders.get(r).ok_or_else(|| bad("an end section"))?;
             if rider.cpts().len() != section.cpts().len() {
                 return Err(bad("the sections are not compatible"));
@@ -1142,7 +1195,8 @@ pub(crate) fn skin_with_end_tangents(
                 sum += dist_pt_pt(p.to_euclid(), q.to_euclid());
             }
             #[allow(clippy::cast_precision_loss)] // a section's control points
-            let length = weight * sum / (dt * section.cpts().len() as f64);
+            let mean = sum / (dt * section.cpts().len() as f64);
+            let length = weight * common.map_or(mean, |d| d / dt);
             if !(length > 0.0 && length.is_finite()) {
                 return Err(bad("an end derivative that is not a finite number"));
             }
@@ -1164,7 +1218,7 @@ pub(crate) fn skin_with_end_tangents(
         }
         let mut out = Vec::new();
         for (p, q) in section.cpts().iter().zip(neighbour.cpts()) {
-            let speed = dist_pt_pt(p.to_euclid(), q.to_euclid()) / dt;
+            let speed = common.unwrap_or_else(|| dist_pt_pt(p.to_euclid(), q.to_euclid())) / dt;
             // (a finite weight over a tiny step, or a point near the largest coordinate, can
             // still overflow: refused, never carried into the field)
             let length = weight * speed;
@@ -2254,6 +2308,7 @@ mod tests {
             weight,
             order: 1,
             angle: 0.0,
+            common: None,
         }
     }
 
@@ -2391,6 +2446,7 @@ mod tests {
             weight,
             order,
             angle: 0.0,
+            common: None,
         }
     }
 
@@ -2908,6 +2964,7 @@ mod tests {
                 weight: 10.0,
                 order: 1,
                 angle: 0.0,
+                common: None,
             }),
             None,
         ];
@@ -2932,6 +2989,7 @@ mod tests {
                 weight,
                 order: 1,
                 angle: 0.0,
+                common: None,
             })
         };
         assert!(run([None, None], Direction::U, None).is_err());
@@ -3322,6 +3380,7 @@ mod tests {
             weight: 1.0,
             order,
             angle: angle_deg.to_radians(),
+            common: None,
         }
     }
 
@@ -3391,6 +3450,48 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn one_length_keeps_the_skin_between_two_circles_round() {
+        // Radii 20 and 30, 40 apart, both ends square with the centres' distance as their one
+        // length: the derivative across the skin is 40 along z at both ends, so its height is
+        // the straight 40 u and its radius the cubic with flat ends, 20 + 10 (3 u^2 - 2 u^3).
+        let end = |common| {
+            Some(EndTangent {
+                common,
+                ..square(1.0, 1)
+            })
+        };
+        let skin = |common| {
+            let mut cs = vec![circle(0.0, 0.0, 20.0), circle(0.0, 40.0, 30.0)];
+            let ends = [end(common), end(common)];
+            skin_with_end_tangents(&mut cs, ends, 3, 0.0, Direction::U, None, false, None).unwrap()
+        };
+        let one = skin(Some(40.0));
+        for u in [0.1, 0.25, 0.5, 0.8] {
+            let radius = 20.0 + 10.0 * u * u * (3.0 - 2.0 * u);
+            for v in [0.0, 0.07, 0.125, 0.33, 0.61, 0.9] {
+                let p = one.eval(u, v, Side::Left, Side::Left).unwrap();
+                assert!((p.z - 40.0 * u).abs() < 1e-12, "{u} {v}: {p:?}");
+                assert!((p.x.hypot(p.y) - radius).abs() < 1e-12, "{u} {v}: {p:?}");
+            }
+        }
+        // Each point by its own way to the next section: the corners of the control polygon are
+        // sqrt(2) farther out, so half way between two of the circle's points the skin leaves
+        // faster and stands higher at the same parameter.
+        let each = skin(None);
+        let at = |v| each.eval(0.25, v, Side::Left, Side::Left).unwrap().z;
+        assert!(at(0.125) - at(0.0) > 1e-2, "{} {}", at(0.125), at(0.0));
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let mut cs = vec![circle(0.0, 0.0, 20.0), circle(0.0, 40.0, 30.0)];
+            let ends = [end(Some(bad)), None];
+            assert!(
+                skin_with_end_tangents(&mut cs, ends, 3, 0.0, Direction::U, None, false, None)
+                    .is_err(),
+                "{bad}"
+            );
         }
     }
 

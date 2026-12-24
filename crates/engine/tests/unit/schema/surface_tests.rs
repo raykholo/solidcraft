@@ -702,6 +702,7 @@ fn solid_loft_contract_describes_sections_guides_and_operations() {
             "rail_fit",
             "rails",
             "sections",
+            "tangency",
             "targets",
             "touching",
         ],
@@ -718,6 +719,7 @@ fn solid_loft_contract_describes_sections_guides_and_operations() {
         solid_loft(json!({"centerline": {"sketch": 4, "curves": "a1"}})),
         solid_loft(json!({"connectors": [[{"curve": "c", "at": 0}, {"curve": "c", "at": 1}]], "leave": [null, {"angle": 35, "strength": 1.5}]})),
         solid_loft(json!({"continuity": ["G1", "g3"], "leave": null, "connectors": null, "rails": null, "centerline": null})),
+        solid_loft(json!({"continuity": ["g1", "g2"], "tangency": [{"weight": 2, "angle": -10, "length": "Common"}, null]})),
         solid_loft(json!({"operation": "join", "touching": "one_body", "all_bodies_touched": true})),
         solid_loft(json!({"operation": "subtract", "targets": "Pin", "keep_removed": true, "participants": ["Pin"]})),
         solid_loft(json!({"operation": "intersect", "targets": ["Pin"], "body_names": "Stem"})),
@@ -801,6 +803,11 @@ fn solid_loft_keeps_the_handlers_errors() {
         solid_loft(json!({"leave": [null, {"strength": 3}]})),
         solid_loft(json!({"connectors": [[{"curve": "c", "at": -1}, {"curve": "c", "at": 1}]]})),
         solid_loft(json!({"continuity": ["g0", "g4"]})),
+        solid_loft(json!({"continuity": ["g1", "g0"], "tangency": [{"weight": 0}, null]})),
+        solid_loft(json!({"continuity": ["g1", "g0"], "tangency": [{"angle": 86}, null]})),
+        solid_loft(json!({"continuity": ["g1", "g0"], "tangency": [{"length": "longest"}, null]})),
+        solid_loft(json!({"continuity": ["g1", "g0"], "tangency": [{"pull": 1}, null]})),
+        solid_loft(json!({"continuity": ["g1", "g0"], "tangency": [{"weight": 2}]})),
     ];
     let mut off = circles_for_loft(ParamCheck::Off);
     let mut strict = circles_for_loft(ParamCheck::Strict);

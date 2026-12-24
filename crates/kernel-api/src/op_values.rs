@@ -315,6 +315,48 @@ impl LoftLeave {
     }
 }
 
+/// How a loft leaves an end above `g0`, beside the order of its continuity: the pull `weight` it
+/// leaves with, the `angle` it leans by and whether every point of the section leaves with one
+/// length (`common`). The default is the end as its continuity alone makes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoftTangency {
+    /// How long the loft runs on along the direction it leaves in, above 0: 1 is the length to
+    /// the next section, more holds the direction for longer.
+    pub weight: f64,
+    /// The angle (degrees, within [`Self::MOST_ANGLE`] either way) between the direction the loft
+    /// leaves in and the normal of the section's plane, positive towards the outside of the
+    /// section on the way into the loft. 0 leaves square to the plane, or along the walls beside
+    /// the face the section is ([`LoftShape::draft`]).
+    pub angle: f64,
+    /// Every point leaves with the weight times the distance between the centres of the section
+    /// and of the next one, so a loft between two circles about one axis is round all along. Off,
+    /// each point leaves with the weight times its own way to the next section (leaning, with the
+    /// mean of those ways).
+    pub common: bool,
+}
+
+impl Default for LoftTangency {
+    fn default() -> Self {
+        Self { weight: 1.0, angle: 0.0, common: false }
+    }
+}
+
+impl LoftTangency {
+    /// The most an end leans, either way (degrees).
+    pub const MOST_ANGLE: f64 = 85.0;
+
+    /// Whether it leaves as its continuity alone makes it.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether its numbers are in range: a finite weight above 0 and a finite angle within
+    /// [`Self::MOST_ANGLE`] either way.
+    pub fn in_range(&self) -> bool {
+        self.weight.is_finite() && self.weight > 0.0 && self.angle.is_finite() && self.angle.abs() <= Self::MOST_ANGLE
+    }
+}
+
 /// A loft's shape control: its connectors, each one point on every section in the order the
 /// sections are given, how it leaves its first and arrives at its last section given, and how
 /// smoothly it meets each end section's extrusion (`continuity`, `g0` at both ends: as without
@@ -329,6 +371,9 @@ pub struct LoftShape {
     /// otherwise along the section's extrusion drafted by it, outward from its inside when
     /// positive (a body's drafted walls, where the section is its face).
     pub draft: [f64; 2],
+    /// The weight, lean and length each end above `g0` leaves with; a lean other than 0 takes the
+    /// place of `draft`. An end at `g0` takes only the default.
+    pub tangency: [LoftTangency; 2],
     /// The sections are spaced as before #33625, by the distances between their homogeneous
     /// control points, so a loft through arcs, ellipses or conics keeps the shape it was made with
     /// then. Off, they are spaced by points on them, and where the loft lies does not change it.
@@ -342,6 +387,7 @@ impl Default for LoftShape {
             leave: [LoftLeave::default(); 2],
             continuity: [crate::Continuity::G0; 2],
             draft: [0.0; 2],
+            tangency: [LoftTangency::default(); 2],
             homogeneous_spacing: false,
         }
     }
@@ -351,12 +397,17 @@ impl LoftShape {
     /// Whether it changes nothing: no connector, both ends at their default and at `g0`, the
     /// sections spaced as a new loft's.
     pub fn is_plain(&self) -> bool {
-        self.connectors.is_empty() && self.leaves_default() && self.free_ends() && !self.homogeneous_spacing
+        self.connectors.is_empty() && self.leaves_default() && self.free_ends() && self.tangency_default() && !self.homogeneous_spacing
     }
 
     /// Whether both ends only pass through their sections (`g0`).
     pub fn free_ends(&self) -> bool {
         self.continuity == [crate::Continuity::G0; 2]
+    }
+
+    /// Whether both ends leave as their continuity alone makes them.
+    pub fn tangency_default(&self) -> bool {
+        self.tangency.iter().all(LoftTangency::is_default)
     }
 
     /// Whether both ends leave as the loft without them does.
