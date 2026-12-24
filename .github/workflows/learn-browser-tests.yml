@@ -1,0 +1,68 @@
+name: Learn browser check
+# The plugin backend's browser tests, and a compile check of the web app the Learn preview is built from.
+on:
+  push:
+    branches: [lane/cat-learn-ident3-tests]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  window:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          cache-on-failure: true
+          save-if: false
+      - name: The whole crate in SolidCat, then what failed in stock SolidCraft
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          sudo apt-get update -q; sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          export CARGO_BUILD_JOBS=2
+          set +e
+          cargo test -p solidcraft-ui-egui --features solidcat --lib > solidcat.log 2>&1; code=$?
+          grep -aE "^error|\.\.\. FAILED|panicked at|^test result|signal:" solidcat.log | head -400
+          grep -a "\.\.\. FAILED" solidcat.log | awk '{print $2}' | sort -u > failed.txt
+          echo "== failed in SolidCat: $(wc -l < failed.txt)"
+          if [ -s failed.txt ]; then
+            sed -n '/^failures:/,$p' solidcat.log | tail -c 60000
+            echo "== the same tests in stock SolidCraft"
+            cargo test -p solidcraft-ui-egui --lib -- --exact $(cat failed.txt) 2>&1 | grep -aE "^error|\.\.\. (FAILED|ok|ignored)|^test result"
+          fi
+          exit $code
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          cache-on-failure: true
+          save-if: false
+      - name: The whole crate in SolidCat, then what failed in stock SolidCraft
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          sudo apt-get update -q; sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          export CARGO_BUILD_JOBS=2
+          set +e
+          cargo test -p solidcraft-engine --features solidcat --lib > solidcat.log 2>&1; code=$?
+          grep -aE "^error|\.\.\. FAILED|panicked at|^test result|signal:" solidcat.log | head -400
+          grep -a "\.\.\. FAILED" solidcat.log | awk '{print $2}' | sort -u > failed.txt
+          echo "== failed in SolidCat: $(wc -l < failed.txt)"
+          if [ -s failed.txt ]; then
+            sed -n '/^failures:/,$p' solidcat.log | tail -c 60000
+            echo "== the same tests in stock SolidCraft"
+            cargo test -p solidcraft-engine --lib -- --exact $(cat failed.txt) 2>&1 | grep -aE "^error|\.\.\. (FAILED|ok|ignored)|^test result"
+          fi
+          exit $code
