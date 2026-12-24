@@ -322,6 +322,9 @@ pub struct ViewportState {
     pub(crate) section_index: std::sync::Mutex<
         std::collections::HashMap<usize, (std::sync::Arc<solidcraft_engine::geom::Mesh>, std::sync::Arc<solidcraft_engine::view::SectionIndex>)>,
     >,
+    /// A section was drawn without the index of a body it cuts, so `made_ahead` makes it next.
+    #[cfg(feature = "solidcat")]
+    pub(crate) section_unindexed: std::sync::atomic::AtomicBool,
     /// The section the open Section Analysis dialog would leave, with what it was worked out from
     /// ([`section_preview_state`]). The model's key, picking, the clip, the dialog's arrow, rings
     /// and panel all read it every frame: it is worked out once for each change (#28122).
@@ -4289,7 +4292,12 @@ fn section_outlines(sc: &mut GpuScene, app: &SolveApp, st: &solidcraft_engine::d
             // SolidCat's web version makes it while the view is still (`made_ahead`): until then
             // every triangle is looked at once, which finds the same cut and takes less than the
             // index does.
-            None if cfg!(all(target_arch = "wasm32", feature = "solidcat")) => None,
+            #[cfg(all(target_arch = "wasm32", feature = "solidcat"))]
+            None => {
+                app.viewport.section_unindexed.store(true, std::sync::atomic::Ordering::Relaxed);
+                None
+            }
+            #[cfg(not(all(target_arch = "wasm32", feature = "solidcat")))]
             None => Some(std::sync::Arc::new(solidcraft_engine::view::SectionIndex::new(&mesh))),
         };
         let nudge = index.as_ref().map_or_else(|| solidcraft_engine::view::section_nudge(&mesh), |index| index.nudge());
@@ -10147,6 +10155,11 @@ fn edge_normals(m: &solidcraft_engine::geom::Mesh, e: &[Vec3]) -> Vec<[[f32; 3];
         if let Some((_, index)) = kept.borrow().iter().find(|(mesh, _)| std::ptr::eq(mesh.as_ref(), m)) {
             return index.normals(e);
         }
+        // Asked for ([`edge_normals_of`]): lit without them until they are there.
+        #[cfg(any(test, feature = "solidcat"))]
+        if EDGE_NORMALS_ASKED.with(|asked| asked.borrow().meshes.iter().any(|mesh| std::ptr::eq(mesh.as_ref(), m))) {
+            return Vec::new();
+        }
         EdgeNormalIndex::new(m, [e]).normals(e)
     })
 }
@@ -10162,6 +10175,10 @@ fn edge_normals_of(m: &std::sync::Arc<solidcraft_engine::geom::Mesh>) {
             kept.insert(0, hit);
             return;
         }
+        #[cfg(any(test, feature = "solidcat"))]
+        if EDGE_NORMALS_ASKED.with(|asked| asked.borrow_mut().ask(m)) {
+            return;
+        }
         let index = EdgeNormalIndex::new(m, m.edges.iter().map(Vec::as_slice));
         kept.insert(0, (std::sync::Arc::clone(m), index));
         kept.truncate(EDGE_NORMALS_KEPT);
@@ -10169,13 +10186,17 @@ fn edge_normals_of(m: &std::sync::Arc<solidcraft_engine::geom::Mesh>) {
 }
 
 /// [`edge_normals_of`] `m` before an edge of it is lit, a slice at a time: true while there is more
-/// to do. It takes no place from a mesh that was drawn lit, so it does nothing once all are taken.
+/// to do. It takes no place from a mesh that was drawn lit, so it does nothing once all are taken,
+/// but for a mesh a lit edge asked for ([`edge_normals_asked`]).
 #[cfg(any(test, feature = "solidcat"))]
 pub(crate) fn edge_normals_ahead(m: &std::sync::Arc<solidcraft_engine::geom::Mesh>, steps: &mut Option<EdgeNormalSteps>) -> bool {
     EDGE_NORMALS.with(|kept| {
         let mut kept = kept.borrow_mut();
-        if kept.len() >= EDGE_NORMALS_KEPT || kept.iter().any(|(mesh, _)| std::sync::Arc::ptr_eq(mesh, m)) {
+        let there = kept.iter().any(|(mesh, _)| std::sync::Arc::ptr_eq(mesh, m));
+        let asked = EDGE_NORMALS_ASKED.with(|asked| asked.borrow().meshes.iter().any(|mesh| std::sync::Arc::ptr_eq(mesh, m)));
+        if there || (kept.len() >= EDGE_NORMALS_KEPT && !asked) {
             *steps = None;
+            EDGE_NORMALS_ASKED.with(|asked| asked.borrow_mut().answered(m));
             return false;
         }
         let going = steps.get_or_insert_with(|| EdgeNormalSteps::new(m));
@@ -10183,10 +10204,91 @@ pub(crate) fn edge_normals_ahead(m: &std::sync::Arc<solidcraft_engine::geom::Mes
             return true;
         }
         if let Some(made) = steps.take() {
-            kept.push((std::sync::Arc::clone(m), made.index));
+            let at = if asked { 0 } else { kept.len() };
+            kept.insert(at, (std::sync::Arc::clone(m), made.index));
+            kept.truncate(EDGE_NORMALS_KEPT);
         }
+        EDGE_NORMALS_ASKED.with(|asked| asked.borrow_mut().answered(m));
         false
     })
+}
+
+/// The lookups [`edge_normals_of`] left for a still view to make: SolidCat's web version has no
+/// time for a large mesh's in the pointer's frame.
+#[cfg(any(test, feature = "solidcat"))]
+#[derive(Default)]
+struct EdgeNormalsAsked {
+    meshes: Vec<std::sync::Arc<solidcraft_engine::geom::Mesh>>,
+    /// How many were made since: an edge lit without its lookup is lit again with it.
+    made: u64,
+    /// Tests: large ones are left here too.
+    #[cfg(test)]
+    chosen: bool,
+}
+
+#[cfg(any(test, feature = "solidcat"))]
+impl EdgeNormalsAsked {
+    /// Meshes up to this many vertices get their lookup at once: a few milliseconds in a browser.
+    const AT_ONCE: usize = 4096;
+
+    /// Leave `m`'s lookup for later: false when it is to be made now.
+    fn ask(&mut self, m: &std::sync::Arc<solidcraft_engine::geom::Mesh>) -> bool {
+        #[cfg(test)]
+        let later = self.chosen;
+        #[cfg(not(test))]
+        let later = cfg!(all(target_arch = "wasm32", feature = "solidcat"));
+        if !later || m.positions.len() <= Self::AT_ONCE {
+            return false;
+        }
+        if !self.meshes.iter().any(|mesh| std::sync::Arc::ptr_eq(mesh, m)) {
+            self.meshes.push(std::sync::Arc::clone(m));
+        }
+        true
+    }
+
+    /// `m` has its lookup, or gets none.
+    fn answered(&mut self, m: &std::sync::Arc<solidcraft_engine::geom::Mesh>) {
+        let before = self.meshes.len();
+        self.meshes.retain(|mesh| !std::sync::Arc::ptr_eq(mesh, m));
+        if self.meshes.len() < before {
+            self.made = self.made.wrapping_add(1);
+        }
+    }
+}
+
+/// A mesh with an edge lit without its lookup, if it is still drawn: its lookup is made next. A
+/// copy made only to be drawn moved is gone by now, and passed over.
+#[cfg(any(test, feature = "solidcat"))]
+pub(crate) fn edge_normals_asked() -> Option<std::sync::Arc<solidcraft_engine::geom::Mesh>> {
+    EDGE_NORMALS_ASKED.with(|asked| {
+        let mut asked = asked.borrow_mut();
+        asked.meshes.retain(|mesh| std::sync::Arc::strong_count(mesh) > 1);
+        asked.meshes.first().cloned()
+    })
+}
+
+/// Let go of the lookups of meshes nothing else holds, which would take the places of the shown
+/// ones ([`edge_normals_ahead`]).
+#[cfg(any(test, feature = "solidcat"))]
+pub(crate) fn drop_unused_edge_normals() {
+    EDGE_NORMALS.with(|kept| kept.borrow_mut().retain(|(mesh, _)| std::sync::Arc::strong_count(mesh) > 1));
+}
+
+/// The mesh `b`'s edges are lit on ([`drawn_mesh`]), when it is shown and the mesh is there:
+/// nothing is meshed for this.
+#[cfg(feature = "solidcat")]
+pub(crate) fn lit_mesh_made(app: &SolveApp, b: &solidcraft_engine::doc::ModelBody) -> Option<std::sync::Arc<solidcraft_engine::geom::Mesh>> {
+    use solidcraft_engine::doc::display_quality::DisplayQuality;
+    if !app.body_drawn(&b.name) {
+        return None;
+    }
+    match (refined(app, b), crate::prefs::drawn_quality(app)) {
+        (Some((_, mesh)), _) => Some(mesh),
+        (None, DisplayQuality::Normal) => b.cached_mesh(),
+        // A placed copy's moved mesh would be made now.
+        (None, q) if b.placed_definition().is_none() && b.plan_mesh_in_place_made(q) => b.plan_mesh_at(q).or_else(|| b.cached_mesh()),
+        (None, _) => None,
+    }
 }
 
 /// An [`EdgeNormalIndex`] over every edge of a mesh, built a slice at a time.
@@ -10243,6 +10345,11 @@ thread_local! {
     /// [`edge_normals_of`]'s lookups, the most recently drawn mesh first.
     static EDGE_NORMALS: std::cell::RefCell<Vec<(std::sync::Arc<solidcraft_engine::geom::Mesh>, EdgeNormalIndex)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(any(test, feature = "solidcat"))]
+thread_local! {
+    static EDGE_NORMALS_ASKED: std::cell::RefCell<EdgeNormalsAsked> = std::cell::RefCell::new(EdgeNormalsAsked::default());
 }
 
 fn edge_normal_lookup<'a>(m: &solidcraft_engine::geom::Mesh, edges: impl IntoIterator<Item = &'a [Vec3]>) -> impl Fn(&[Vec3]) -> Vec<[[f32; 3]; 2]> {
@@ -10637,6 +10744,8 @@ fn highlight_geometry_key_with(app: &SolveApp, model_key: u64, selected: &[Sel])
         hover_drawn(&app.viewport.hover).hash(&mut h);
     }
     app.viewport.hover_profile_behind.hash(&mut h);
+    #[cfg(any(test, feature = "solidcat"))]
+    EDGE_NORMALS_ASKED.with(|asked| asked.borrow().made).hash(&mut h);
     if let Some(input) = app.dialog.as_ref().and_then(|d| d.coplanar_face_profiles(0)) {
         for item in input.items.iter().filter(|item| matches!(item, Sel::Face { .. })) {
             hash_sel(item, &mut h);
@@ -12848,6 +12957,8 @@ impl ViewportState {
         // The edge highlight's lookups hold their meshes (`Arc`), and behind the start page no
         // new mesh is lit to push them out.
         EDGE_NORMALS.with(|kept| kept.borrow_mut().clear());
+        #[cfg(any(test, feature = "solidcat"))]
+        EDGE_NORMALS_ASKED.with(|asked| asked.borrow_mut().meshes.clear());
     }
 }
 

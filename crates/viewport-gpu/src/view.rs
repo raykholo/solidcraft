@@ -9789,6 +9789,9 @@ mod glass_tests {
             "sc_tris_hl_hover_built vs_tri fs_hl_hover",
             "sc_tris_hl_selected_built vs_tri fs_hl_selected",
             "sc_tris vs_tri fs_solid",
+            "sc_ink vs_ink fs_ink",
+            "sc_ink_fractional vs_ink fs_ink_fractional",
+            "sc_preview_over vs_tri fs_solid",
             "sc_ground_shadow vs_blur fs_blur",
         ] {
             assert!(once(&made, name), "{name} made once: {made:?}");

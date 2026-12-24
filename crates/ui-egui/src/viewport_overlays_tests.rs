@@ -3984,6 +3984,52 @@ fn a_kept_lookup_lights_every_edge_of_a_mesh_from_one_pass() {
     assert_eq!(made, fresh);
 }
 
+/// Where the pointer's frame has no time for a large mesh's lookup, an edge is lit without it, the
+/// lookup is made next, in slices, and what was lit without it is lit again.
+#[test]
+fn a_large_mesh_lights_its_first_edge_before_its_lookup_is_made() {
+    let n = 3 * EdgeNormalsAsked::AT_ONCE;
+    let points: Vec<Vec3> = (0..n).map(|k| Vec3::new(k as f64, 0.0, 0.0)).collect();
+    let m = std::sync::Arc::new(solidcraft_engine::geom::Mesh {
+        edges: vec![points[..3].to_vec()],
+        normals: vec![Vec3::Z; n],
+        positions: points,
+        ..Default::default()
+    });
+    let fresh = edge_normals(&m, &m.edges[0]);
+    let lit_again = || EDGE_NORMALS_ASKED.with(|asked| asked.borrow().made);
+    EDGE_NORMALS_ASKED.with(|asked| asked.borrow_mut().chosen = true);
+    MESH_PASSES.with(|c| c.set(0));
+    let before = lit_again();
+    edge_normals_of(&m);
+    assert!(edge_normals(&m, &m.edges[0]).is_empty(), "lit without it");
+    assert_eq!(MESH_PASSES.with(std::cell::Cell::get), 0, "no pass over the mesh");
+    let asked = edge_normals_asked().expect("asked for");
+    assert!(std::sync::Arc::ptr_eq(&asked, &m));
+    let (mut steps, mut slices) = (None, 1);
+    while edge_normals_ahead(&asked, &mut steps) {
+        slices += 1;
+    }
+    assert!(slices > 1, "in slices");
+    assert_ne!(lit_again(), before);
+    assert_eq!(edge_normals(&m, &m.edges[0]), fresh);
+    assert!(edge_normals_asked().is_none(), "and asked for no more");
+
+    // A copy that was drawn once and is gone isn't worked on, nor does it keep a place.
+    let copy = std::sync::Arc::new((*m).clone());
+    edge_normals_of(&copy);
+    drop(copy);
+    assert!(edge_normals_asked().is_none());
+    let address = std::sync::Arc::as_ptr(&m);
+    let keeps = || EDGE_NORMALS.with(|kept| kept.borrow().iter().any(|(mesh, _)| std::sync::Arc::as_ptr(mesh) == address));
+    drop_unused_edge_normals();
+    assert!(keeps(), "it is still drawn");
+    drop((asked, m));
+    drop_unused_edge_normals();
+    assert!(!keeps());
+    EDGE_NORMALS_ASKED.with(|asked| asked.borrow_mut().chosen = false);
+}
+
 /// A tool's window at the right edge that ends above the corner leaves the toasts in the corner,
 /// under it, as without the window (#27918): the strip beside the window is the column's largest
 /// free part, but too narrow for a toast, which then moved left of the window.
