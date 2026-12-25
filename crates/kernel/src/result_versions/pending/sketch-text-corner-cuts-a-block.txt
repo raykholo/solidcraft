@@ -1,0 +1,1 @@
+sketch: a text letter with a curve that bends too tightly inside gets the first sharp corner that a block can also be cut with, so a few get a longer one (#15301)

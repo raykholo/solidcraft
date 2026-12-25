@@ -1,16 +1,17 @@
 //! Letters the kernel refuses to extrude because a curve of theirs is too tight, given a sharp
 //! corner there. A letter the kernel takes as the font draws it, whatever way it faces, is not
 //! changed, except where the kernel would have to cut a curve in two beside its end for that: such
-//! a letter gets its corner first, and stays as drawn where no corner holds.
+//! a letter gets its corner first, one a block can be cut with, and stays as drawn where no corner
+//! does better.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use cad_values::{Loop2, Seg2, Vec2};
+use cad_values::{Loop2, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::{Ring, TextCorner};
-use solidcraft_kernel::KernelError;
 use solidcraft_kernel::api::record::Plane;
+use solidcraft_kernel::{Body, BoolOp, KernelError};
 
 use crate::link::{LinkGeom, LinkKind, LinkSource};
 use crate::model::{Result, Sketch, SketchError};
@@ -165,18 +166,23 @@ fn find_corner(loops: &[Vec<Seg2>], noise: f64, height: f64) -> Result<Option<Cu
         return Ok(None);
     }
     let parts = parts(loops);
-    let mut upright = None;
+    let (mut uncut, mut upright) = (None, None);
     for how in Cut::all(noise) {
         let Some(cut) = cut(loops, noise, how) else { continue };
         if bodies_everywhere(&cut, height, &places)? == Some(parts) {
-            return Ok(Some(how));
-        }
-        if upright.is_none() && bodies(&cut, height, &Plane::XY)? == Some(parts) {
+            if !bends || cuts_a_block(&cut, height)? {
+                return Ok(Some(how));
+            }
+            uncut = uncut.or(Some(how));
+        } else if upright.is_none() && bodies(&cut, height, &Plane::XY)? == Some(parts) {
             upright = Some(how);
         }
     }
-    if bends && bodies_everywhere(loops, height, &places)?.is_some() {
+    if bends && bodies_everywhere(loops, height, &places)?.is_some() && (uncut.is_none() || cuts_a_block(loops, height)?) {
         return Ok(None);
+    }
+    if uncut.is_some() {
+        return Ok(uncut);
     }
     // No cut holds in every direction: the first that holds for the letter upright, unless the
     // letter needs none there.
@@ -219,6 +225,35 @@ fn bodies_everywhere(loops: &[Vec<Seg2>], height: f64, places: &[Plane]) -> Resu
 /// has none, the kernel refuses them or a body fails the check a feature's result has to pass: a
 /// step may leave that check to the end of the feature, so it is made here.
 fn bodies(loops: &[Vec<Seg2>], height: f64, place: &Plane) -> Result<Option<usize>> {
+    let regions = regions(loops, height);
+    if regions.is_empty() {
+        return Ok(None);
+    }
+    answered(solidcraft_kernel::extrude(place, &regions, 0.0, height).and_then(|bodies| Ok(all_sound(&bodies)?.then_some(bodies.len()))))
+}
+
+/// Whether the glyph, upright, can be cut half its height deep into a block around it. Two sides that
+/// still cross near a tip pass the check of a body, and stop such a cut.
+fn cuts_a_block(loops: &[Vec<Seg2>], height: f64) -> Result<bool> {
+    let regions = regions(loops, height);
+    let (mut low, mut high) = (Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
+    for p in loops.iter().flatten().flat_map(points) {
+        (low, high) = (Vec2::new(low.x.min(p.x), low.y.min(p.y)), Vec2::new(high.x.max(p.x), high.y.max(p.y)));
+    }
+    let (low, high) = (Vec3::new(low.x - height, low.y - height, 0.0), Vec3::new(high.x + height, high.y + height, height / 2.0));
+    let cut = || {
+        let mut block = solidcraft_kernel::box_solid(low, high)?;
+        for letter in solidcraft_kernel::extrude(&Plane::XY, &regions, 0.0, height)? {
+            let Some(left) = solidcraft_kernel::boolean(&block, &letter, BoolOp::Cut)? else { return Ok(None) };
+            block = left;
+        }
+        Ok(all_sound(&[block])?.then_some(()))
+    };
+    Ok(answered(cut())?.is_some())
+}
+
+/// The regions of the glyph, its profiles found as a sketch's are.
+fn regions(loops: &[Vec<Seg2>], height: f64) -> Vec<Region2> {
     let geom: Vec<LinkGeom> = loops.iter().flatten().filter_map(LinkGeom::from_seg).collect();
     let source = LinkSource::Text {
         text: String::new(),
@@ -232,23 +267,25 @@ fn bodies(loops: &[Vec<Seg2>], height: f64, place: &Plane) -> Result<Option<usiz
     };
     let mut sketch = Sketch::default();
     if sketch.add_link(LinkKind::Text, source, &geom).is_err() {
-        return Ok(None);
+        return Vec::new();
     }
-    let profiles = without_text_counters(&sketch, find_profiles(&sketch));
-    let regions: Vec<_> = profiles.into_iter().map(|p| p.region).collect();
-    if regions.is_empty() {
-        return Ok(None);
-    }
-    let checked = solidcraft_kernel::extrude(place, &regions, 0.0, height).and_then(|bodies| {
-        for body in &bodies {
-            if solidcraft_kernel::failing_check(body)?.gate()?.is_some() {
-                return Ok(None);
-            }
+    without_text_counters(&sketch, find_profiles(&sketch)).into_iter().map(|p| p.region).collect()
+}
+
+/// Whether every one of `bodies` passes the check a feature's result has to pass.
+fn all_sound(bodies: &[Body]) -> solidcraft_kernel::Result<bool> {
+    for body in bodies {
+        if solidcraft_kernel::failing_check(body)?.gate()?.is_some() {
+            return Ok(false);
         }
-        Ok(Some(bodies.len()))
-    });
-    match checked {
-        Ok(bodies) => Ok(bodies),
+    }
+    Ok(true)
+}
+
+/// The kernel's answer, a refusal as `None`; an error only when the work was stopped.
+fn answered<T>(asked: solidcraft_kernel::Result<Option<T>>) -> Result<Option<T>> {
+    match asked {
+        Ok(answer) => Ok(answer),
         Err(e) if matches!(e, KernelError::Stopped(_)) || crate::cancel::is_cancelled() || solidcraft_kernel::api::watch::cancelled() => {
             Err(SketchError::Invalid("the text was stopped".into()))
         }
@@ -267,17 +304,22 @@ fn parts(loops: &[Vec<Seg2>]) -> usize {
         .count()
 }
 
+/// The points a segment is drawn by.
+fn points(segment: &Seg2) -> Vec<Vec2> {
+    match segment {
+        Seg2::Cubic { p0, p1, p2, p3 } => vec![*p0, *p1, *p2, *p3],
+        Seg2::Conic { a, apex, b, .. } => vec![*a, *apex, *b],
+        other => vec![other.start(), other.end()],
+    }
+}
+
 /// The glyph's points and sizes to the last bit.
 fn key(loops: &[Vec<Seg2>], noise: f64, height: f64) -> Vec<u64> {
     let mut key = vec![noise.to_bits(), height.to_bits()];
     for contour in loops {
         key.push(contour.len() as u64);
         for s in contour {
-            let points = match s {
-                Seg2::Cubic { p0, p1, p2, p3 } => vec![*p0, *p1, *p2, *p3],
-                Seg2::Conic { a, apex, b, .. } => vec![*a, *apex, *b],
-                other => vec![other.start(), other.end()],
-            };
+            let points = points(s);
             key.push(points.len() as u64);
             key.extend(points.iter().flat_map(|p| [p.x.to_bits(), p.y.to_bits()]));
         }
@@ -301,6 +343,7 @@ mod tests {
         let noise = 12.0 / 500.0;
         let how = corner_for(&letter, noise, 12.0).unwrap().expect("a corner");
         let cut = cut(&letter, noise, how).unwrap();
+        assert!(cuts_a_block(&cut, 12.0).unwrap());
         // Green's theorem: 3/20 of the cross products of the cubic's points, weighted, about the line's end
         let (a, b, c) = (v(548.53278, -6.69112) - p0, v(11.01003, -6.69112) - p0, p3 - p0);
         let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
