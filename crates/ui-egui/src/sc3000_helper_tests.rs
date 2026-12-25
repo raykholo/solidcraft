@@ -63,16 +63,20 @@ fn later_always_closes_the_update_and_it_asks_more_firmly_each_time() {
     use_for(&mut helper, &mut updates, 290);
     assert!(!updates.open, "not before five minutes of use");
     use_for(&mut helper, &mut updates, 15);
-    for level in 0..LEVELS.len() + 2 {
+    for level in 0..LEVELS.len() {
         assert!(updates.open, "the notice is back (round {level})");
-        assert_eq!(updates.level, level.min(LEVELS.len() - 1));
+        assert_eq!(updates.level, level);
         updates.later();
         assert!(!updates.open, "Later closed it at level {}", updates.level);
         use_for(&mut helper, &mut updates, 170);
         assert!(!updates.open, "three minutes between notices");
         use_for(&mut helper, &mut updates, 15);
     }
-    // Update now "installs" in four seconds, and then the next one is polite again.
+    use_for(&mut helper, &mut updates, 2000);
+    assert!(!updates.open, "the last Later ends the notices for this session");
+    // Update now "installs" in four seconds and ends the notices too.
+    updates.due_now();
+    use_for(&mut helper, &mut updates, 1);
     updates.update_now();
     use_for(&mut helper, &mut updates, 2);
     assert!(!updates.installed());
@@ -81,6 +85,8 @@ fn later_always_closes_the_update_and_it_asks_more_firmly_each_time() {
     updates.done();
     assert!(!updates.open);
     assert_eq!((updates.level, updates.version_text().as_str()), (0, "3000.0.2"));
+    use_for(&mut helper, &mut updates, 2000);
+    assert!(!updates.open, "an installed update stays closed");
     // Later works mid-install too.
     updates.due_now();
     use_for(&mut helper, &mut updates, 1);
