@@ -1023,8 +1023,10 @@ each other have their poles apart, and a face merged onto the other ball's spher
 border that runs through a pole of that sphere, where the longitude jumps by half a turn. Such a
 border gets a vertex on the pole (`split_edges_at_sphere_poles`, `topology/face/p1.rs`); without one
 its trim follows neither side, and the merged face read as the rest of the ball
-(tangency-labs/solidcraft#37387). The merge first tries to keep the sphere whose poles are clear of
-the other face's borders (`covering_order`, `topology/edge.rs`). The run was proved within
+(tangency-labs/solidcraft#37387). The merge then also tries first to keep the sphere whose poles are
+clear of the other face's borders (`covering_order`, `topology/edge.rs`). Both are done only in the
+tries that place the poles (`Sphere::set_merged_poles`), made where every other reading of the balls
+was refused, so a join that builds without them stays as it was. The run was proved within
 the sum of the two edges' tolerances, so the moved trim is held to that sum, and the edge takes the
 proved gap as its tolerance where its own is smaller.
 

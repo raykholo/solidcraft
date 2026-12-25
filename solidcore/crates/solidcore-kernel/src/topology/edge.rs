@@ -2214,7 +2214,9 @@ fn border_passes_pole(
 /// face. The one kept is better one whose poles stay clear of the other face's borders: round a
 /// pole beside a border the longitude turns by half a turn along a stretch as short as the pole
 /// is near, which the walks along that border step over. This only orders the two: the second
-/// is tried where the first does not cover.
+/// is tried where the first does not cover. Only where the operation places the poles of the
+/// spheres it keeps ([`crate::surface::sphere::Sphere::set_merged_poles`]), so a join that builds
+/// without keeps the sphere it always kept.
 fn covering_order(
     k: &Kernel,
     b: &Brep,
@@ -2229,6 +2231,9 @@ fn covering_order(
     else {
         return Ok(faces);
     };
+    if !sphere0.places_poles() || !sphere1.places_poles() {
+        return Ok(faces);
+    }
     if border_passes_pole(k, b, face1, e, sphere0)? && !border_passes_pole(k, b, face0, e, sphere1)?
     {
         return Ok([face1, face0]);
@@ -3759,6 +3764,30 @@ pub mod notification_test_support {
 mod tests {
 
     use super::*;
+
+    /// solidcraft#37387: the seam of the ball of radius 10 about the origin is half a circle from
+    /// pole to pole over (10, 0, 0). It passes through that point, and half a millimetre from
+    /// (10.5, 0, 0), which counts only where an edge that near is asked for. The ball's own poles
+    /// have the seam's two vertices on them, and (-10, 0, 0), across the ball, is 14.1 from the
+    /// seam's ends, its nearest points.
+    #[test]
+    fn a_point_inside_an_edge_is_found_and_one_on_its_vertex_is_not() {
+        let mut k = Kernel::default();
+        let b =
+            crate::primitive::api_primitives::create_sphere(&mut k, Point3::ZERO, 10.0).unwrap();
+        let seam = b.edge_list()[0];
+        let at = |x: f64, z: f64, within: Option<f64>| {
+            pole_inside_edge(&k, &b, seam, 1e-6, Point3::new(x, 0.0, z), within)
+                .unwrap()
+                .is_some()
+        };
+        assert!(at(10.0, 0.0, None));
+        assert!(!at(10.5, 0.0, None));
+        assert!(at(10.5, 0.0, Some(1.0)));
+        assert!(!at(0.0, 10.0, Some(1.0)));
+        assert!(!at(0.0, -10.0, None));
+        assert!(!at(-10.0, 0.0, Some(1.0)));
+    }
 
     #[test]
     fn cancellation_status_trimmed_curve_handler_preserves_control_errors() {

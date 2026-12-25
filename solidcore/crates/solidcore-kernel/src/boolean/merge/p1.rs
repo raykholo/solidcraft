@@ -1496,8 +1496,8 @@ pub fn boolean_post_process_with_notifications(
             // Not upstream (tangency-labs/solidcraft#37387): a border the merge brought over the
             // kept sphere's pole gets a vertex there. Left whole, it had no UV trim that follows
             // it, and the merged face could read as the rest of the ball: a join of two balls
-            // came out with no volume. The new piece is checked like the edge it was cut from,
-            // but for an edge that is to stay.
+            // came out with no volume. Only where the operation places the poles. The new piece is
+            // checked like the edge it was cut from, but for an edge that is to stay.
             for [split, piece] in crate::topology::face::p1::split_edges_at_sphere_poles(
                 k,
                 brep,

@@ -3002,8 +3002,10 @@ pub fn complete_merged_face_seam(
 /// Not upstream (tangency-labs/solidcraft#37387): puts a vertex on each pole of the sphere of
 /// face `f` that an edge of `f` passes through between its ends, by splitting the edge there.
 /// Returns the split edges, each with the new edge that is its other piece. Nothing happens on
-/// another surface: cones, tori, and surfaces of revolution lie on each other only with one
-/// axis, so a merge brings no border over a pole of theirs that had none.
+/// a sphere whose operation does not ask for its poles to be placed
+/// ([`crate::surface::sphere::Sphere::set_merged_poles`]): a join that builds without stays what
+/// it is. Nor on another surface: cones, tori, and surfaces of revolution lie on each other only
+/// with one axis, so a merge brings no border over a pole of theirs that had none.
 ///
 /// A face merged onto the sphere of another ball brings borders that ran nowhere near a pole of
 /// its own sphere (its own seam among them). Through a pole of the kept one the longitude jumps
@@ -3023,7 +3025,7 @@ pub fn split_edges_at_sphere_poles(
     f: FaceId,
 ) -> Result<Vec<[EdgeId; 2]>> {
     let poles = match b.face(f)?.surface.as_ref().map(Surface::kind) {
-        Some(SurfaceKind::Sphere(sphere)) => sphere.pole_points(),
+        Some(SurfaceKind::Sphere(sphere)) if sphere.places_poles() => sphere.pole_points(),
         _ => return Ok(Vec::new()),
     };
     // as the seam's splits (`split_at_seam`): the B-rep open for editing meanwhile
@@ -5338,6 +5340,41 @@ mod seam_completion_fault_tests {
                 "seam edge {e:?} uses lie on the same side: {p0:?} vs {p1:?}"
             );
         }
+    }
+
+    /// solidcraft#37387: a ball of radius 10 has one border, its seam, half a circle from
+    /// (0, 0, -10) over (10, 0, 0) to (0, 0, 10). Given the same sphere with its axis along x, the
+    /// seam runs through the pole at (10, 0, 0), halfway between its ends. It is cut in two there
+    /// where the sphere's poles are to be placed, once, and left whole where they are not.
+    #[test]
+    fn a_border_through_a_placed_pole_gets_a_vertex_there() {
+        use crate::surface::sphere::{MergedPoles, Sphere};
+        let mut k = Kernel::default();
+        let mut b =
+            crate::primitive::api_primitives::create_sphere(&mut k, Vec3::ZERO, 10.0).unwrap();
+        let f = b.face_list()[0];
+        let pole = Vec3::new(10.0, 0.0, 0.0);
+        // (z = x cross y, so the axis is y cross z = x)
+        let at = Axis2Placement::new(Vec3::ZERO, Vec3::Y, Vec3::Z);
+        let mut turned = Sphere::create_canonical(&k, &at, 10.0).unwrap();
+        b.face_mut(f).unwrap().surface = Some(Surface::from(turned.clone()));
+        let pieces = split_edges_at_sphere_poles(&mut k, &mut b, None, f).unwrap();
+        assert!(pieces.is_empty(), "{pieces:?}");
+
+        turned.set_merged_poles(MergedPoles::Place);
+        b.face_mut(f).unwrap().surface = Some(Surface::from(turned));
+        let pieces = split_edges_at_sphere_poles(&mut k, &mut b, None, f).unwrap();
+        assert_eq!(pieces.len(), 1, "{pieces:?}");
+        for e in pieces[0] {
+            let (start, end) = crate::topology::edge::start_end_vertices(&b, e).unwrap();
+            let on_pole = [start, end]
+                .into_iter()
+                .filter(|v| b.vertex(v.unwrap()).unwrap().point.distance(pole) < 1e-6)
+                .count();
+            assert_eq!(on_pole, 1, "{e:?}");
+        }
+        let again = split_edges_at_sphere_poles(&mut k, &mut b, None, f).unwrap();
+        assert!(again.is_empty(), "{again:?}");
     }
 
     #[test]

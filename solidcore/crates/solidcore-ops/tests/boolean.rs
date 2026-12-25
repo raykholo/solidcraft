@@ -4128,16 +4128,32 @@ fn turned_ball_20_less_a_quarter(turns: [f64; 3], from: f64) -> Body {
     cut.unwrap().unwrap()
 }
 
-/// `a` and `b` joined as an application joins them: tried a second way where the first answer
-/// does not stand ([`session::settling_latitudes`]).
-fn balls_joined(a: &Body, b: &Body) -> Body {
-    let valid = |body: &Body| body.check(CheckLevel::All).is_ok_and(|c| c.is_valid());
+/// `a` op `b` as an application combines them: tried other ways where an answer does not stand
+/// ([`session::settling_latitudes`]). An answer stands where it is valid, and a union only where it
+/// holds as much as the larger of the two: the empty shell of solidcraft#37387 passed the check.
+/// Nothing left is an answer too.
+fn balls_combined(a: &Body, b: &Body, op: BooleanOp) -> Option<Body> {
+    let least = match op {
+        BooleanOp::Union => volume(a).max(volume(b)) * (1.0 - 1e-4),
+        BooleanOp::Subtract | BooleanOp::Intersect => 0.0,
+    };
+    let stands = |body: &Body| {
+        body.check(CheckLevel::All).is_ok_and(|c| c.is_valid())
+            && body.volume(1e-8).is_ok_and(|v| v >= least)
+    };
     session::settling_latitudes(
-        || boolean(a.copy().unwrap(), b.copy().unwrap(), BooleanOp::Union),
-        |r| matches!(r, Ok(Some(body)) if valid(body)),
+        || boolean(a.copy().unwrap(), b.copy().unwrap(), op),
+        |r| {
+            r.as_ref()
+                .is_ok_and(|made| made.as_ref().is_none_or(stands))
+        },
     )
     .unwrap()
-    .unwrap()
+}
+
+/// The union of `a` and `b` ([`balls_combined`]).
+fn balls_joined(a: &Body, b: &Body) -> Body {
+    balls_combined(a, b, BooleanOp::Union).unwrap()
 }
 
 /// Asserts that `r` is one valid solid of volume `want`.
@@ -4162,12 +4178,11 @@ fn issue_37387_a_ball_whose_seam_runs_through_the_other_ones_pole() {
     one_solid_of(&a, 0.75 * BALL_20, "cut ball");
     one_solid_of(&balls_joined(&a, &b), BALL_20, "a + b");
     one_solid_of(&balls_joined(&b, &a), BALL_20, "b + a");
-    let of = |x: &Body, y: &Body, op| boolean(x.copy().unwrap(), y.copy().unwrap(), op).unwrap();
-    let both = of(&a, &b, BooleanOp::Intersect).unwrap();
+    let both = balls_combined(&a, &b, BooleanOp::Intersect).unwrap();
     one_solid_of(&both, 0.75 * BALL_20, "a and b");
-    let rest = of(&b, &a, BooleanOp::Subtract).unwrap();
+    let rest = balls_combined(&b, &a, BooleanOp::Subtract).unwrap();
     one_solid_of(&rest, 0.25 * BALL_20, "b - a");
-    assert!(of(&a, &b, BooleanOp::Subtract).is_none());
+    assert!(balls_combined(&a, &b, BooleanOp::Subtract).is_none());
 }
 
 /// solidcraft#37387: the same two balls where a border misses the pole by a millionth, a
@@ -4198,10 +4213,7 @@ fn issue_37387_two_turned_balls_each_less_another_quarter() {
     let a = turned_ball_20_less_a_quarter([240.0, 45.0, 90.0], 30.0);
     let b = turned_ball_20_less_a_quarter([150.0, 180.0, 200.0], 135.0);
     one_solid_of(&balls_joined(&a, &b), BALL_20, "a + b");
-    let of = |x: &Body, y: &Body, op| {
-        let r = boolean(x.copy().unwrap(), y.copy().unwrap(), op);
-        r.unwrap().unwrap()
-    };
+    let of = |x: &Body, y: &Body, op| balls_combined(x, y, op).unwrap();
     // (the 180 degrees are 120..135 and 225..390, two wedges that meet in the axis alone)
     let both = of(&a, &b, BooleanOp::Intersect);
     assert!(near(volume(&both), 0.5 * BALL_20), "{}", volume(&both));

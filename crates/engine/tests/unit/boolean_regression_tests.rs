@@ -8454,6 +8454,46 @@ fn three_pieces_of_a_ball_join_into_the_whole_ball() {
     assert!((got - want).abs() < 1e-6 * want, "{got} expected {want}");
 }
 
+/// #37387: two balls of radius 20 on one centre, turned against each other, the first less the
+/// longitudes 30..120 and the second less 135..225, as reported. Nothing is lacking in both, so the
+/// join is the whole ball: 4/3 pi 20^3 = 33510.3216 mm3. It was an empty shell with no warning.
+///
+/// The second script is the least one: the first ball's axis 45 degrees off z and the longitudes
+/// -45..45 cut from it, the other ball whole. The whole ball's seam runs through the first one's pole.
+#[test]
+fn balls_with_a_border_through_a_pole_join_into_the_whole_ball() {
+    let ball = |name: &str| json!({"command": "solid.sphere", "params": {"center": [0, 0, 0], "radius": 20, "operation": "new", "body_name": name}});
+    let turn = |name: &str, axis: [i32; 3], degrees: i32| json!({"command": "solid.move", "params": {"bodies": [name], "axis": axis, "origin": [0, 0, 0], "angle": format!("{degrees} deg")}});
+    let quarter = |name: &str| json!({"command": "solid.box", "params": {"corner": [0, 0, -100], "length": 180, "width": 180, "height": 200, "operation": "new", "body_name": name}});
+    let combine = |target: &str, tool: &str, operation: &str| json!({"command": "solid.combine", "params": {"target": target, "tools": [tool], "operation": operation}});
+    let (y, z) = ([0, 1, 0], [0, 0, 1]);
+    let want = 4.0 / 3.0 * std::f64::consts::PI * 8000.0;
+
+    let reported = [
+        ball("A"),
+        ball("B"),
+        turn("A", z, 240),
+        turn("A", y, 45),
+        turn("A", z, 90),
+        turn("B", z, 150),
+        turn("B", y, 180),
+        turn("B", z, 200),
+        quarter("QA"),
+        turn("QA", z, 30),
+        combine("A", "QA", "cut"),
+        quarter("QB"),
+        turn("QB", z, 135),
+        combine("B", "QB", "cut"),
+        combine("A", "B", "join"),
+    ];
+    let (got, _) = one_body_of("as reported", &json!({"commands": reported}));
+    assert!((got - want).abs() < 1e-6 * want, "as reported: {got} expected {want}");
+
+    let least = [ball("A"), ball("B"), turn("A", y, 45), quarter("QA"), turn("QA", z, -45), combine("A", "QA", "cut"), combine("A", "B", "join")];
+    let (got, _) = one_body_of("one cut", &json!({"commands": least}));
+    assert!((got - want).abs() < 1e-6 * want, "one cut: {got} expected {want}");
+}
+
 /// Two joins that need no pole placed (#37410) and build without: placing them first refused both.
 ///
 /// - A ball of radius 10 less a cylinder of radius 5 along Y through its centre, joined with that
