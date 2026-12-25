@@ -1,0 +1,46 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 5}
+{"click_match": "toast:usage"}
+{"method": "ui.start", "params": {"command": "file.new"}}
+{"sleep": 4}
+{"method": "engine.execute", "params": {"command": "component.insert_design", "params": {"path": "@FILES@/hinge.sc", "flexible": true}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "joint.drive", "params": {"joint": "Hinge", "value": 90}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.export", "params": {"path": "@SHOTS@/glb-this-change.glb"}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.export", "params": {"path": "@SHOTS@/usd-this-change.usda"}}}
+{"sleep": 3}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/design.png"}}
+{"method": "engine.execute", "params": {"command": "file.insert_mesh", "params": {"path": "@FILES@/glb-0-72-0.glb"}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "occurrence.move", "params": {"occurrence": "glb-0-72-0:1", "translate": [60, 0, 0]}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.insert_mesh", "params": {"path": "@SHOTS@/glb-this-change.glb"}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "occurrence.move", "params": {"occurrence": "glb-this-change:1", "translate": [120, 0, 0]}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.insert_mesh", "params": {"path": "@FILES@/usd-0-72-0.usda"}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "occurrence.move", "params": {"occurrence": "usd-0-72-0:1", "translate": [60, 60, 0]}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.insert_mesh", "params": {"path": "@SHOTS@/usd-this-change.usda"}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "occurrence.move", "params": {"occurrence": "usd-this-change:1", "translate": [120, 60, 0]}}}
+{"sleep": 3}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/all-home.png"}}
+{"method": "ui.view", "params": {"view": "top"}}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/all-top.png"}}
