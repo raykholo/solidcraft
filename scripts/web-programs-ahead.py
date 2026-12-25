@@ -17,7 +17,7 @@ renderer here, whatever the computer has, and wgpu writes the same text for ever
 only on a machine too slow for the still view's time is the list shorter, and a warning says so.
 
 apps/solidcraft-web/pipelines-ahead.js does the same with WebGPU's pipelines. Chrome's software
-renderer doesn't get through a visit with WebGPU, so nothing is drawn there, and where the visit ends
+renderer doesn't get through a visit with WebGPU, so nothing is made or drawn there, and where the visit ends
 early the list has what was made until then.
 
 Chrome comes from CHROME or the usual places. Without it, or when a step fails, that file isn't left
@@ -83,9 +83,27 @@ NOTE_PIPELINES = """(() => {
   const canvas = "bgra8unorm";
   GPU.prototype.getPreferredCanvasFormat = () => canvas;
   const seen = window.__programs = { canvas, adapter: null, features: [], limits: {}, links: [] };
-  // WebGPU drawn in software takes seconds a picture, and stops for good at a design's first. What is
-  // asked for is noted all the same without drawing it.
+  // Drawn in software, a picture takes seconds. What is asked for is only noted: the app gets a
+  // pipeline without a program in its place, nothing is drawn, and the errors that follow stay here.
   GPUQueue.prototype.submit = () => {};
+  Object.defineProperty(device, "onuncapturederror", { set() {}, get: () => null });
+  const scope = device.popErrorScope;
+  device.popErrorScope = function () { return scope.call(this).then(() => null); };
+  const shader = device.createShaderModule;
+  // Chrome on Linux loses the device of a canvas it shows with WebGPU drawn in software, within a
+  // second or two. So the canvas is never given to it: the app gets a texture of its size to draw into.
+  const shown = GPUCanvasContext.prototype, canvases = new WeakMap();
+  shown.configure = function (wanted) { canvases.set(this, { wanted }); };
+  shown.unconfigure = function () { canvases.delete(this); };
+  shown.getConfiguration = function () { return canvases.get(this)?.wanted ?? null; };
+  shown.getCurrentTexture = function () {
+    const at = canvases.get(this), width = Math.max(this.canvas.width, 1), height = Math.max(this.canvas.height, 1);
+    if (at.texture?.width !== width || at.texture?.height !== height) {
+      const { device: on, format, usage = GPUTextureUsage.RENDER_ATTACHMENT, viewFormats = [] } = at.wanted;
+      at.texture = on.createTexture({ size: [width, height], format, usage, viewFormats });
+    }
+    return at.texture;
+  };
   const plain = (value) => JSON.parse(JSON.stringify(value ?? null));
   for (const name of ["createShaderModule", "createBindGroupLayout", "createPipelineLayout"]) {
     const real = device[name];
@@ -100,7 +118,10 @@ NOTE_PIPELINES = """(() => {
   GPUAdapter.prototype.requestDevice = function (wanted) {
     seen.features = [...(wanted?.requiredFeatures ?? [])].sort();
     seen.limits = plain(wanted?.requiredLimits ?? {});
-    return ask.call(this, wanted);
+    return ask.call(this, wanted).then((made) => {
+      made.lost.then((lost) => { seen.lost = lost.message || lost.reason; });
+      return made;
+    });
   };
   for (const kind of ["Render", "Compute"]) {
     const name = `create${kind}Pipeline`, real = device[name];
@@ -115,7 +136,8 @@ NOTE_PIPELINES = """(() => {
       const placed = typeof layout === "string" ? layout : given.get(layout);
       seen.links.push(plain({ kind, texts, wanted: rest, layout: typeof placed === "string" ? placed
         : { ...placed, bindGroupLayouts: placed.bindGroupLayouts.map((group) => group && given.get(group)) } }));
-      return real.call(this, wanted);
+      const empty = { module: shader.call(this, { code: "" }) };
+      return real.call(this, kind === "Render" ? { layout: "auto", vertex: empty } : { layout: "auto", compute: empty });
     };
   }
 })()"""
@@ -304,16 +326,24 @@ def visit(tab, url, note=NOTE_PROGRAMS, so_far=lambda seen: None):
         if time.monotonic() > tab.deadline:
             raise Failed("the app didn't start")
         time.sleep(0.2)
+
+    def note_so_far():
+        seen = tab.eval("window.__programs")
+        so_far(seen)
+        if seen.get("lost"):
+            # The app answers nothing more.
+            raise Failed(f"the graphics device was lost ({seen['lost']})")
+
     settle(tab)
     tab.eval("window.__programs.start = window.__programs.links.length")
-    so_far(tab.eval("window.__programs"))
+    note_so_far()
     tab.eval("window.solidcraft.request('ui.home', { open: false }).then(() => null)")
     settle(tab)
-    so_far(tab.eval("window.__programs"))
+    note_so_far()
     tab.eval("window.solidcraft.execute('solid.box', { length: 40, width: 30, height: 20 }).then(() => null)")
     tab.eval("window.solidcraft.request('ui.camera', { fit: true }).then(() => null)")
     settle(tab)
-    so_far(tab.eval("window.__programs"))
+    note_so_far()
     # The model is in the middle of the view, which the panels on the left push to the right.
     x, y = round(width * 0.6), round(height * 0.55)
     for step in range(8):
