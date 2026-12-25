@@ -1685,9 +1685,11 @@ impl Surface {
         // pole of this sphere between them is not seen, and the domain they give stops short of
         // it (at 71.6 degrees for a quarter of a ball, `[45, 135]` of longitude, holding the pole
         // of a ball turned against it). The merged face then has its seam's trims cut off there,
-        // far from the edge. The poles inside the other sphere's domain are placed exactly.
+        // far from the edge. The poles inside the other sphere's domain are placed exactly, where
+        // the operation asks for it: it was refused with the domain the drops give
+        // ([`crate::surface::sphere::Sphere::set_merged_poles`]).
         let reach = match (self.kind(), other.kind()) {
-            (SurfaceKind::Sphere(this), SurfaceKind::Sphere(that)) => {
+            (SurfaceKind::Sphere(this), SurfaceKind::Sphere(that)) if this.places_poles() => {
                 ignored(other.convert_domain_from_nurbs_to_step(k, &other_dom))?
                     .map(|step| this.pole_reach(that, &step, tol))
             }
@@ -1701,7 +1703,8 @@ impl Surface {
         // Since we created the new domain just by dropping points, as opposed to dropping
         // boundary curves, we should expand it a bit. A pole the drops reached bounds the
         // domain in v exactly: it joins after the expansion.
-        let dropped = with_pole_v(new_domain, &pole_v);
+        let raw_dropped = new_domain;
+        let dropped = with_pole_v(raw_dropped, &pole_v);
         new_domain.expand_relative(0.02);
 
         // But make sure that we didn't expand it to spill outside of sBigDomain.  This
@@ -1762,10 +1765,119 @@ impl Surface {
             && !update_domain.is_contained_by(&orig_domain, 0.0)
         {
             if let Some(fold) = self.continuation_fold(k, &update_domain)? {
-                return Ok(CoverCoincident {
-                    fold: Some(fold),
-                    ..failure
-                });
+                // The margin runs into a fold that the face itself does not reach where the
+                // surface is a spline's continuation, or a spline's swept along a line: there the
+                // margin is cut back below. A sphere's continuation past a pole is the same: some
+                // ball parts join only with the pole on the merged face and some only without it,
+                // so an operation asks for it ([`Sphere::set_poles_in`]). Another surface keeps
+                // two faces: moves of a face beside a round or a chamfer, whose faces lie on
+                // tori and cones, were refused with one (solidcraft#38250).
+                let cut_back = match self.kind() {
+                    SurfaceKind::BSpline(_) | SurfaceKind::SurfOfExtrusion(_) => true,
+                    SurfaceKind::Sphere(s) => s.poles_in,
+                    _ => false,
+                };
+                if !cut_back {
+                    return Ok(CoverCoincident {
+                        fold: Some(fold),
+                        ..failure
+                    });
+                }
+                // Only drop the 2% sample-boundary pad on sides where the actual dropped points
+                // stayed inside `orig_domain` (so only the 2% pad pushed that side past
+                // `orig_domain` into a folding continuation, e.g. stacked extrusions sharing a
+                // B-spline generator whose end control leg is short). Sides where dropped points
+                // genuinely extend past `orig_domain` must keep their 2% pad so curved boundary
+                // edges between sample points stay inside the face domain (SmBrep::Test #71/#72).
+                let mut dropped_in_window = with_pole_v(raw_dropped.intersect(&window)?, &pole_v);
+                if crossed_u {
+                    dropped_in_window = Extent2d::from_points(
+                        Point2::new(orig_domain.min().x, dropped_in_window.min().y),
+                        Point2::new(orig_domain.max().x, dropped_in_window.max().y),
+                    );
+                }
+                if crossed_v {
+                    dropped_in_window = Extent2d::from_points(
+                        Point2::new(dropped_in_window.min().x, orig_domain.min().y),
+                        Point2::new(dropped_in_window.max().x, orig_domain.max().y),
+                    );
+                }
+                let clamped = Extent2d::from_bounds(
+                    if dropped_in_window.min().x >= orig_domain.min().x {
+                        orig_domain.min().x
+                    } else {
+                        update_domain.min().x
+                    },
+                    if dropped_in_window.min().y >= orig_domain.min().y {
+                        orig_domain.min().y
+                    } else {
+                        update_domain.min().y
+                    },
+                    if dropped_in_window.max().x <= orig_domain.max().x {
+                        orig_domain.max().x
+                    } else {
+                        update_domain.max().x
+                    },
+                    if dropped_in_window.max().y <= orig_domain.max().y {
+                        orig_domain.max().y
+                    } else {
+                        update_domain.max().y
+                    },
+                );
+                if clamped == update_domain {
+                    return Ok(CoverCoincident {
+                        fold: Some(fold),
+                        ..failure
+                    });
+                }
+                if !clamped.is_contained_by(&orig_domain, 0.0) {
+                    if let Some(clamped_fold) = self.continuation_fold(k, &clamped)? {
+                        return Ok(CoverCoincident {
+                            fold: Some(clamped_fold),
+                            ..failure
+                        });
+                    }
+                }
+                // `clamped` is fold-free and keeps the full 2% pad on every genuinely extended
+                // side. Restore the 2% pad on any non-extended side whose widening stays
+                // fold-free, dropping it only on non-extended sides that push into a fold.
+                let mut chosen = clamped;
+                for side in 0..4_u8 {
+                    let candidate = match side {
+                        0 => Extent2d::from_bounds(
+                            update_domain.min().x,
+                            chosen.min().y,
+                            chosen.max().x,
+                            chosen.max().y,
+                        ),
+                        1 => Extent2d::from_bounds(
+                            chosen.min().x,
+                            chosen.min().y,
+                            update_domain.max().x,
+                            chosen.max().y,
+                        ),
+                        2 => Extent2d::from_bounds(
+                            chosen.min().x,
+                            update_domain.min().y,
+                            chosen.max().x,
+                            chosen.max().y,
+                        ),
+                        _ => Extent2d::from_bounds(
+                            chosen.min().x,
+                            chosen.min().y,
+                            chosen.max().x,
+                            update_domain.max().y,
+                        ),
+                    };
+                    if candidate != chosen
+                        && (candidate.is_contained_by(&orig_domain, 0.0)
+                            || self.continuation_fold(k, &candidate)?.is_none())
+                    {
+                        chosen = candidate;
+                    }
+                }
+                update_domain = chosen;
+                new_domain = new_domain.intersect(&update_domain)?;
             }
         }
 
@@ -3316,11 +3428,12 @@ mod tests {
 
     /// solidcraft#37410: a ball of radius 6 whose axis lies in the equator of another at
     /// longitude `pole`, its seam through the other's upper pole, covers the other's lune of
-    /// longitudes 45 to 135. The cover's answer, in the first ball's own angles.
-    fn cover_of_a_lune(pole: f64) -> Result<CoverCoincident> {
+    /// longitudes 45 to 135. The cover's answer, in the first ball's own angles, with the poles
+    /// placed (`places`) or not.
+    fn cover_of_a_lune(pole: f64, places: bool) -> Result<CoverCoincident> {
         use crate::geom::axis2_placement::Axis2Placement;
         use crate::math::det;
-        use crate::surface::sphere::Sphere;
+        use crate::surface::sphere::{MergedPoles, Sphere};
         let k = Kernel::default();
         let ball = |x: Vec3, y: Vec3| -> Result<Surface> {
             let at = Axis2Placement::new(Vec3::new(1.0, 2.0, 0.5), x, y);
@@ -3329,6 +3442,9 @@ mod tests {
         let (sin, cos) = (det::sin(pole.to_radians()), det::cos(pole.to_radians()));
         // z = x cross y = (cos, sin, 0)
         let mut this = ball(Vec3::Z, Vec3::new(sin, -cos, 0.0))?;
+        if let (true, SurfaceKind::Sphere(sphere)) = (places, this.kind_mut()) {
+            sphere.set_merged_poles(MergedPoles::Place);
+        }
         let other = ball(Vec3::X, Vec3::Y)?;
         let lune = other.convert_domain_from_step_to_nurbs(
             &k,
@@ -3342,7 +3458,7 @@ mod tests {
 
     /// What [`cover_of_a_lune`] covers.
     fn lune_on_a_turned_ball(pole: f64) -> Result<Extent2d> {
-        Ok(cover_of_a_lune(pole)?
+        Ok(cover_of_a_lune(pole, true)?
             .covered_step_domain
             .expect("a covered domain"))
     }
@@ -3353,9 +3469,24 @@ mod tests {
     /// added to at most 180 degrees are 3.6. Five degrees outside the lune, 140, there is none.
     #[test]
     fn a_cover_names_the_pole_the_dropped_points_missed() -> Result<()> {
-        let placed = cover_of_a_lune(90.0)?.placed_poles;
+        let placed = cover_of_a_lune(90.0, true)?.placed_poles;
         assert_eq!((placed.min(), placed.max()), (90.0, 90.0));
-        assert!(cover_of_a_lune(140.0)?.placed_poles.has_negative_length());
+        assert!(cover_of_a_lune(140.0, true)?
+            .placed_poles
+            .has_negative_length());
+        Ok(())
+    }
+
+    /// solidcraft#37410: a sphere that is not asked to place its poles covers what the points
+    /// dropped on it reach and no more. The nearest one to the pole in the middle of the lune is
+    /// 9 degrees of longitude and 18 of latitude away, acos(cos 9 cos 18) = 20.1 degrees, and the
+    /// 2% added are 3.6 at most: 73.5 of 90 degrees.
+    #[test]
+    fn a_cover_places_no_pole_unasked() -> Result<()> {
+        let covered = cover_of_a_lune(90.0, false)?;
+        assert!(covered.placed_poles.has_negative_length());
+        let domain = covered.covered_step_domain.expect("a covered domain");
+        assert!(domain.max().y < 75.0, "{domain:?}");
         Ok(())
     }
 
@@ -3396,11 +3527,14 @@ mod tests {
     #[test]
     fn a_pole_on_the_corner_of_a_covered_domain_adds_no_longitudes() -> Result<()> {
         use crate::geom::axis2_placement::Axis2Placement;
-        use crate::surface::sphere::Sphere;
+        use crate::surface::sphere::{MergedPoles, Sphere};
         let k = Kernel::default();
         let at = Axis2Placement::IDENTITY;
         let mut this = Surface::from(Sphere::create_canonical(&k, &at, 6.0)?);
         let other = this.clone();
+        if let SurfaceKind::Sphere(sphere) = this.kind_mut() {
+            sphere.set_merged_poles(MergedPoles::Place);
+        }
         let lune = other.convert_domain_from_step_to_nurbs(
             &k,
             &Extent2d::from_bounds(45.0, -90.0, 135.0, 90.0),
@@ -3687,6 +3821,142 @@ mod tests {
             matches!(refused, FoldCertificate::NotProved { uv, .. } if uv.x < -0.4),
             "{refused:?}"
         );
+        Ok(())
+    }
+
+    /// Two stacked `SurfOfExtrusion` faces sharing the same cubic B-spline generator with a short
+    /// end control leg: the 2% sample-boundary pad pushes `u` past `1.0` into a folding
+    /// continuation (`continuation_fold` is `Some`), even though the dropped points stay inside
+    /// `orig_domain`'s `u` interval. `cover_coincident_surface_deferring_trims` drops the 2% pad
+    /// on the folding side while keeping the non-folding `v` extension, and still refuses a peer
+    /// whose actual dropped points cross into a fold.
+    #[test]
+    fn cover_drops_spurious_two_percent_pad_fold_without_masking_real_fold() -> Result<()> {
+        use crate::curve::curve::Curve;
+        use crate::nurbs::b_spline_curve::p1::BSplineCurve;
+        use crate::nurbs::crv_basic::Curve as NlCurve;
+        use crate::nurbs::math::CPoint;
+        use crate::surface::surf_of_extrusion::p1::SurfOfExtrusion;
+
+        let k = Kernel::default();
+        let make_extrusion = |z0: f64, height: f64, pts: &[Vec3]| -> Result<Surface> {
+            let pw: Vec<CPoint> = pts
+                .iter()
+                .map(|p| CPoint::from_point(Vec3::new(p.x, p.y, 0.0)))
+                .collect();
+            let c = BSplineCurve::from_nurb(
+                NlCurve::new(pw, 3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])?,
+                3,
+                false,
+            );
+            let mut x =
+                SurfOfExtrusion::create_canonical(&k, Curve::from(c), Vec3::new(0.0, 0.0, 1.0))?;
+            x.adjust_step_uv_domain(&k, &Extent2d::from_bounds(0.0, z0, 1.0, z0 + height))?;
+            Ok(Surface::from(x))
+        };
+
+        // Short end control leg (0.01 vs 1.0): C'(u) vanishes near u = 1.005, well inside the
+        // 2% widened domain [-0.02, 1.02], while u in [0, 1] is strictly regular.
+        let pts = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.8, 0.0),
+            Vec3::new(2.0, 1.0, 0.0),
+            Vec3::new(2.01, 1.001, 0.0),
+        ];
+        let mut lower = make_extrusion(0.0, 21.0, &pts)?;
+        let upper = make_extrusion(21.0, 40.0, &pts)?;
+
+        // Confirm the 2%-padded domain genuinely folds on the continuation.
+        let padded = Extent2d::from_bounds(-0.02, 0.0, 1.02, 61.8);
+        let mut probe = lower.clone();
+        set_out_of_bounds_enabled(&mut probe, true);
+        assert!(
+            probe.continuation_fold(&k, &padded)?.is_some(),
+            "expected 2%-padded domain to fold past u = 1"
+        );
+
+        let covered = lower.cover_coincident_surface_deferring_trims(&k, &upper, 1e-6, None)?;
+        assert!(covered.success, "expected cover to succeed: {covered:?}");
+        assert_eq!(covered.fold, None);
+        let dom = lower.step_uv_domain();
+        assert!(
+            dom.u_max() <= 1.0 + 1e-9,
+            "u_max should not extrapolate past folding end: {dom:?}"
+        );
+        assert!(
+            dom.v_min() <= 1e-9 && dom.v_max() >= 61.0 - 1e-9,
+            "v domain should cover stacked extrusion [0, 61]: {dom:?}"
+        );
+
+        // Negative control 1: when `other`'s dropped points genuinely extend past `orig_domain`
+        // (cubic `x(u) = 3u - (4/9)u^3` folds at `u = 1.5`; `x = 2.9992` drops at `u ≈ 1.48 > 1.0`,
+        // fold-free unpadded, while its 2% pad reaches `u ≈ 1.51 > 1.5`), the extended side must
+        // keep its 2% sample-boundary pad so curved edges between samples stay inside the face
+        // domain — so cover must still refuse with a ContinuationFold witness instead of returning
+        // an unpadded extrapolated domain.
+        {
+            use crate::nurbs::b_spline_surface::p1::BSplineSurface as Bss;
+            use crate::nurbs::srf_basic::Surface as NlSurface;
+
+            let xs = [0.0, 1.0, 2.0, 2.0 + 5.0 / 9.0];
+            let net = xs
+                .iter()
+                .map(|x| {
+                    vec![
+                        CPoint::from_point(Vec3::new(*x, 0.0, 0.0)),
+                        CPoint::from_point(Vec3::new(*x, 1.0, 0.0)),
+                    ]
+                })
+                .collect();
+            let nl = NlSurface::new(
+                net,
+                3,
+                1,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+            )?;
+            let mut this = Surface::from(Bss::from_nurb(nl, false));
+            let other_net = vec![
+                vec![
+                    CPoint::from_point(Vec3::new(0.0, 0.0, 0.0)),
+                    CPoint::from_point(Vec3::new(0.0, 1.0, 0.0)),
+                ],
+                vec![
+                    CPoint::from_point(Vec3::new(2.9992, 0.0, 0.0)),
+                    CPoint::from_point(Vec3::new(2.9992, 1.0, 0.0)),
+                ],
+            ];
+            let other = Surface::from(Bss::from_nurb(
+                NlSurface::new(
+                    other_net,
+                    1,
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![0.0, 0.0, 1.0, 1.0],
+                )?,
+                false,
+            ));
+            let extended_refused =
+                this.cover_coincident_surface_deferring_trims(&k, &other, 1e-6, None)?;
+            assert!(
+                !extended_refused.success,
+                "genuinely extended side whose 2% pad folds must still be refused: {extended_refused:?}"
+            );
+            assert!(
+                extended_refused.fold.is_some(),
+                "expected ContinuationFold witness when extended side's 2% pad folds: {extended_refused:?}"
+            );
+        }
+
+        // Negative control 2: when the peer's dropped points themselves cross a real fold, cover
+        // still refuses with a ContinuationFold witness and leaves `u_max` untouched.
+        let (refused, u_max) = issue_434_cover_across_a_fold(&k)?;
+        assert!(!refused.success, "real fold must still be refused");
+        assert!(
+            refused.fold.is_some(),
+            "expected ContinuationFold witness for real fold: {refused:?}"
+        );
+        assert_eq!(u_max, 1.0);
         Ok(())
     }
 
