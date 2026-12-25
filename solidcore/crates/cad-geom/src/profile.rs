@@ -1912,6 +1912,53 @@ fn text_tight_ranges(
     Some(ranges)
 }
 
+/// Whether the cubic turns tighter than the kernel's smallest radius for a box of the given
+/// `diagonal` somewhere inside it, and not just at an end: a tight stretch that touches neither
+/// end, or one that touches an end from which the radius is proved to fall still. `false` when the
+/// work ran out.
+pub fn cubic_bends_inside(points: [Vec2; 4], diagonal: f64) -> bool {
+    use crate::interval::Interval as I;
+    if !points.iter().all(|p| p.x.is_finite() && p.y.is_finite()) {
+        return false;
+    }
+    let original = points.map(TextHullPoint::point);
+    let threshold = I::point(diagonal).div(I::point(10_000.0)).square();
+    if !threshold.is_finite() || threshold.lo <= 0.0 {
+        return false;
+    }
+    let Some(ranges) = text_tight_ranges(original, threshold) else {
+        return false;
+    };
+    // The start of a cubic with the points `p`. With v, w and j its first three derivatives there,
+    // n = v.v and c = v x w, the squared radius is n^3 / c^2. Its derivative has the sign of
+    // (3 n' c - 2 n c') c, with n' = 2 v.w and c' = v x j.
+    let falls_from_start = |p: [TextHullPoint; 4]| {
+        let [a, b, c, d] = p;
+        let (v0, v1, v2) = (b.sub(a), c.sub(b), d.sub(c));
+        let (w0, w1) = (v1.sub(v0), v2.sub(v1));
+        let v = v0.scale(I::point(3.0));
+        let w = w0.scale(I::point(6.0));
+        let j = w1.sub(w0).scale(I::point(6.0));
+        let dot = v.0.mul(w.0).add(v.1.mul(w.1));
+        let turn = v.cross(w);
+        let slope = dot
+            .scale(6.0)
+            .mul(turn)
+            .sub(v.norm2().mul(v.cross(j)).scale(2.0))
+            .mul(turn);
+        slope.is_finite() && slope.hi < 0.0
+    };
+    let [a, b, c, d] = original;
+    ranges.iter().any(|&(lo, hi, bad)| {
+        bad && match (lo <= 0.0, hi >= 1.0) {
+            (false, false) => true,
+            (true, false) => falls_from_start([a, b, c, d]),
+            (false, true) => falls_from_start([d, c, b, a]),
+            (true, true) => falls_from_start([a, b, c, d]) || falls_from_start([d, c, b, a]),
+        }
+    })
+}
+
 /// The work of [`cubic_cleanup_corners`], for the smallest radius `threshold`.
 fn text_cleanup_corners(
     points: [Vec2; 4],
@@ -2212,6 +2259,23 @@ mod tests {
             Vec2::new(0.0, 1.0),
         ];
         assert_eq!(cubic_widest_placement(round), None);
+    }
+
+    /// x = 3t - t^3, y = h t^3 turns tightest at 1 - t = 5 h^2 / 12, beside its end, in a radius of
+    /// 1.5 h^2: 1.5e-4 for h = 0.01, below its box of 2 over 1e4. A cubic whose last leg goes on
+    /// at 45 degrees to the one before turns tightest at its very end: there R = 1.5 l^2 / (d sin 45)
+    /// for legs l = 0.05 and d = 50.
+    #[test]
+    fn a_bend_beside_an_end_is_told_from_one_at_the_end() {
+        let back = |[a, b, c, d]: [Vec2; 4]| [d, c, b, a];
+        let v = Vec2::new;
+        let beside = [Vec2::ZERO, v(1.0, 0.0), v(2.0, 0.0), v(2.0, 0.01)];
+        assert!(cubic_bends_inside(beside, 2.0) && cubic_bends_inside(back(beside), 2.0));
+        let leg = 0.05 * std::f64::consts::FRAC_1_SQRT_2;
+        let at_end = [Vec2::ZERO, v(20.0, 0.0), v(70.0, 0.0), v(70.0 + leg, leg)];
+        assert!(!cubic_bends_inside(at_end, 70.0) && !cubic_bends_inside(back(at_end), 70.0));
+        let round = [Vec2::ZERO, v(3.0, 0.0), v(6.0, 3.0), v(6.0, 6.0)];
+        assert!(!cubic_bends_inside(round, 9.0));
     }
 
     #[test]

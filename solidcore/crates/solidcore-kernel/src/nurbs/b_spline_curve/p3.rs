@@ -2236,6 +2236,196 @@ impl BSplineCurve {
         }
     }
 
+    /// Not upstream (#15301): this 3D curve cut in pieces where it turns too tightly for test 14
+    /// just inside an end, so that every piece passes the test whichever way it lies. Returns
+    /// `None` when the curve passes as it lies, when it turns too tightly at an end itself
+    /// ([`BSplineCurve::split_sharp_ends`] cuts those), or when no such pieces exist.
+    ///
+    /// A cubic with a short last leg `l` turns tightest not at its end but beside it (of the
+    /// order of `l^2` in the parameter). Test 14 reads the radius against the diagonal of the
+    /// curve's box along the axes, which changes when the curve is turned. Each piece is
+    /// therefore read against [`BSplineCurve::widest_box`], which no direction exceeds. A part
+    /// of a piece has no larger one, so a piece trimmed by a later cut of the body passes too.
+    ///
+    /// # Errors
+    ///
+    /// [`SolidError::Unported`] and [`SolidError::Cancelled`] of the analyses and trims
+    /// (any other failure of them leaves the curve as given).
+    pub fn split_bends_beside_ends(&self, k: &Kernel) -> Result<Option<Vec<Self>>> {
+        if self.dim() != 3 || self.small_radius(k)? != SmallRadius::Elsewhere {
+            return Ok(None);
+        }
+        let domain = self.natural_interval();
+        let (Some((radius, _)), Some(size)) = (self.tightest_radius(k)?, self.box_diagonal()?)
+        else {
+            return Ok(None);
+        };
+        if radius >= bounded_radius_tol(size, domain.length()) {
+            return Ok(None);
+        }
+        let mut rest = self.clone();
+        let (mut head, mut tail): (Vec<Self>, Vec<Self>) = (Vec::new(), Vec::new());
+        for _ in 0..=SHARP_END_CUTS {
+            let (Some((radius, bend)), Some(size)) = (rest.tightest_radius(k)?, rest.widest_box())
+            else {
+                return Ok(None);
+            };
+            if radius * BOUNDED_CURVE_TOL_DIVISOR >= size {
+                if head.is_empty() && tail.is_empty() {
+                    return Ok(None);
+                }
+                tail.reverse();
+                return Ok(Some(head.into_iter().chain([rest]).chain(tail).collect()));
+            }
+            let end = usize::from(bend >= rest.natural_interval().evaluate(0.5));
+            let Some((piece, left)) = rest.cut_beside_end(k, end, bend, radius)? else {
+                return Ok(None);
+            };
+            if end == 0 {
+                head.push(piece);
+            } else {
+                tail.push(piece);
+            }
+            rest = left;
+        }
+        Ok(None)
+    }
+
+    /// The smallest radius of curvature over the natural interval and its parameter: an
+    /// infinite one at the start where the search finds none, `None` where it fails.
+    fn tightest_radius(&self, k: &Kernel) -> Result<Option<(f64, f64)>> {
+        let domain = self.natural_interval();
+        let Some(size) = self.box_diagonal()? else {
+            return Ok(None);
+        };
+        let (ok, solutions) = global_property_analysis(
+            k,
+            self,
+            &domain,
+            CurveProperty::MinimizeRadiusOfCurvature,
+            bounded_scale(size, domain.length()).1,
+        )?;
+        if !ok {
+            return Ok(None);
+        }
+        match solutions.first() {
+            // (a radius that is not a number passes, as in the test)
+            Some(first) if !first.solution_value.is_nan() => {
+                Ok(Some((first.solution_value, first.param(0)?)))
+            }
+            _ => Ok(Some((f64::INFINITY, domain.min()))),
+        }
+    }
+
+    /// The diagonal of this curve's box along the axes, `None` where it has none.
+    fn box_diagonal(&self) -> Result<Option<f64>> {
+        let request = BoundingBoxRequest {
+            normal: true,
+            pseudo: false,
+            polar: false,
+        };
+        Ok(
+            ignored(self.calculate_bounding_box(&self.natural_interval(), request))?
+                .and_then(|b| b.normal)
+                .map(|b| b.size().length()),
+        )
+    }
+
+    /// At least the diagonal of this curve's box along the axes, however the curve is turned.
+    /// The curve lies in the hull of its control points, so along any axis it is no wider than
+    /// their largest distance `d`, and the diagonal is at most `sqrt(3) d`. The factor is
+    /// rounded up by more than the rounding of a turn. `None` without a hull (a weight that is
+    /// not positive) or a finite distance.
+    fn widest_box(&self) -> Option<f64> {
+        const ROOT_3_AND_MORE: f64 = 1.7321;
+        let mut points: Vec<Point3> = Vec::new();
+        for index in 0..=self.n() {
+            let (point, weight) = self
+                .control_point(ControlPointForm::EuclideanRational, index)
+                .ok()?;
+            if weight.is_nan() || weight <= 0.0 {
+                return None;
+            }
+            points.push(point);
+        }
+        let mut most = 0.0_f64;
+        for a in &points {
+            for b in &points {
+                let apart = (*a - *b).length();
+                if !apart.is_finite() {
+                    return None;
+                }
+                most = most.max(apart);
+            }
+        }
+        (most > 0.0).then_some(most * ROOT_3_AND_MORE)
+    }
+
+    /// This curve cut in two beyond `bend`, the parameter of its smallest radius `radius`, so
+    /// that the piece from end `end` (0: the start, 1: the end) holds the bend and passes
+    /// test 14 in every direction: the cut starts at the other end and moves towards the bend
+    /// by halves. `(piece, rest)`, or `None` when the bend lies too far from the end for such a
+    /// piece, or the piece's box is smaller than the zone tolerance.
+    fn cut_beside_end(
+        &self,
+        k: &Kernel,
+        end: usize,
+        bend: f64,
+        radius: f64,
+    ) -> Result<Option<(Self, Self)>> {
+        let domain = self.natural_interval();
+        let (lo, hi) = (domain.min(), domain.max());
+        let zone = zone_tol_3d(k, SmallTopoType::NormalSize);
+        // every piece that holds the bend is at least as large as the part up to it
+        let up_to = if end == 0 { [lo, bend] } else { [bend, hi] };
+        if up_to[0] < up_to[1] {
+            if let Some(part) = self.trimmed(k, up_to[0], up_to[1])? {
+                // (a trim that snapped to a knot is another part)
+                let is_part = part.natural_interval().length() <= 2.0 * (up_to[1] - up_to[0]);
+                if is_part
+                    && part
+                        .widest_box()
+                        .is_some_and(|size| radius * BOUNDED_CURVE_TOL_DIVISOR < size)
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        let mut len = if end == 0 { hi - bend } else { bend - lo };
+        loop {
+            len *= 0.5;
+            let s = if end == 0 { bend + len } else { bend - len };
+            if s == bend || !(s > lo && s < hi) {
+                return Ok(None);
+            }
+            let cut = if end == 0 { [lo, s] } else { [s, hi] };
+            let Some(piece) = self.trimmed(k, cut[0], cut[1])? else {
+                return Ok(None);
+            };
+            if !piece.box_diagonal()?.is_some_and(|size| size >= zone) {
+                return Ok(None);
+            }
+            let (Some((tightest, _)), Some(size)) = (piece.tightest_radius(k)?, piece.widest_box())
+            else {
+                return Ok(None);
+            };
+            if tightest * BOUNDED_CURVE_TOL_DIVISOR < size {
+                continue;
+            }
+            let rest_ivl = if end == 0 { [s, hi] } else { [lo, s] };
+            let Some(rest) = self.trimmed(k, rest_ivl[0], rest_ivl[1])? else {
+                return Ok(None);
+            };
+            // as in `cut_sharp_end`: the pieces must meet at one parameter and span the curve
+            let (p, r) = (piece.natural_interval(), rest.natural_interval());
+            let (first, second) = if end == 0 { (p, r) } else { (r, p) };
+            if first.min() != lo || first.max() != second.min() || second.max() != hi {
+                continue;
+            }
+            return Ok(Some((piece, rest)));
+        }
+    }
+
     /// A copy trimmed to `[lo, hi]` ([`BSplineCurve::trim`]), or `None` where the trim
     /// fails.
     pub(crate) fn trimmed(&self, k: &Kernel, lo: f64, hi: f64) -> Result<Option<Self>> {
@@ -5688,6 +5878,95 @@ mod tests {
         assert_eq!(c.small_radius(&k).unwrap(), SmallRadius::End(0));
         let pieces = c.split_sharp_ends(&k).unwrap().expect("cut");
         assert_cut_exactly(&k, &c, &pieces);
+    }
+
+    /// #15301: `x = 3t - t^3`, `y = h t^3`. The radius of curvature is
+    /// `|C'|^3 / |C' x C''| = 1.5 ((1 - t^2)^2 + h^2 t^4)^1.5 / (h t)`: smallest at
+    /// `1 - t = 5 h^2 / 12` to first order, inside the curve, where it is `1.5 h^2`. For
+    /// `h = 0.01` that is 1.5e-4, below the curve's size (2) over 1e4.
+    fn bent_beside_end(h: f64, reversed: bool, turn: f64, tilt: f64) -> BSplineCurve {
+        let mut pts = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, h]].map(|[x, y]| {
+            let (s, c) = (det::sin(turn), det::cos(turn));
+            let (x, y) = (x * c - y * s, x * s + y * c);
+            [x, y * det::cos(tilt), y * det::sin(tilt)]
+        });
+        if reversed {
+            pts.reverse();
+        }
+        curve(3, &pts, &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+    }
+
+    #[test]
+    fn a_bend_beside_an_end_is_cut_off_in_every_direction() {
+        let k = Kernel::default();
+        for (h, reversed) in [(0.01, false), (0.01, true), (0.001, false), (0.001, true)] {
+            for turn in [0.0, 20.0, 45.0, 90.0, 135.0_f64] {
+                for tilt in [0.0, 30.0, 54.735_610_317_245_35, 90.0_f64] {
+                    let at = format!("h {h}, reversed {reversed}, turned {turn}, leaning {tilt}");
+                    let c = bent_beside_end(h, reversed, turn.to_radians(), tilt.to_radians());
+                    assert_eq!(c.small_radius(&k).unwrap(), SmallRadius::Elsewhere, "{at}");
+                    let pieces = c.split_bends_beside_ends(&k).unwrap().expect("cut");
+                    assert!(pieces.len() >= 2, "{at}");
+                    let ends: Vec<_> = pieces.iter().map(BSplineCurve::natural_interval).collect();
+                    assert_eq!(
+                        (ends[0].min(), ends[ends.len() - 1].max()),
+                        (0.0, 1.0),
+                        "{at}"
+                    );
+                    for w in ends.windows(2) {
+                        assert_eq!(w[0].max(), w[1].min(), "{at}");
+                    }
+                    for p in &pieces {
+                        assert!(
+                            p.assert_valid(&k, None, false, ObjectKey(0)).unwrap(),
+                            "{at}"
+                        );
+                        let t = p.natural_interval().evaluate(0.5);
+                        let d = p.evaluate_point(t).unwrap() - c.evaluate_point(t).unwrap();
+                        assert!(d.length() <= 1e-12, "{at}: {d:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_pieces_of_a_bend_pass_turned_and_trimmed() {
+        // cut as it lies along x, then each piece's own points turned, and each half of a piece
+        let k = Kernel::default();
+        let c = bent_beside_end(0.01, false, 0.0, 0.0);
+        let turned = bent_beside_end(0.01, false, 45.0_f64.to_radians(), 0.6);
+        for p in c.split_bends_beside_ends(&k).unwrap().expect("cut") {
+            let i = p.natural_interval();
+            let again = turned
+                .trimmed(&k, i.min(), i.max())
+                .unwrap()
+                .expect("a part");
+            assert!(
+                again.assert_valid(&k, None, false, ObjectKey(0)).unwrap(),
+                "{i:?}"
+            );
+            for [a, b] in [[0.0, 0.5], [0.5, 1.0], [0.25, 0.75]] {
+                let part = p
+                    .trimmed(&k, i.evaluate(a), i.evaluate(b))
+                    .unwrap()
+                    .expect("a part");
+                assert!(
+                    part.assert_valid(&k, None, false, ObjectKey(0)).unwrap(),
+                    "{i:?} {a} {b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_bend_too_far_from_both_ends_is_not_cut() {
+        // the cubic of `a_cubic_that_turns_sharply_inside_is_not_cut`: up to its bend the curve
+        // is over 7 long and the radius there is 9.4e-7
+        let k = Kernel::default();
+        let pts = [[0.0, 0.0], [10.0, 10.0], [0.01, 10.0], [10.0, 0.0]].map(|[x, y]| [x, y, 0.0]);
+        let c = curve(3, &pts, &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+        assert!(c.split_bends_beside_ends(&k).unwrap().is_none());
     }
 
     #[test]

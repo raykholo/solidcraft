@@ -109,6 +109,7 @@ pub use solidcraft_math::Vec2Geom;
 pub use solidcraft_math::Vec3Geom;
 pub use solidcraft_math::bezier;
 pub use solidcraft_math::chord_step;
+pub use solidcraft_math::cubic_bends_inside;
 pub use solidcraft_math::cubic_cleanup_chord;
 pub use solidcraft_math::cubic_cleanup_corners;
 pub use solidcraft_math::cubic_cleanup_corners_for_diagonal;

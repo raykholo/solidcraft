@@ -1,6 +1,7 @@
 //! Letters the kernel refuses to extrude because a curve of theirs is too tight, given a sharp
-//! corner there. A letter the kernel takes as the font draws it, whatever way it faces, is never
-//! changed.
+//! corner there. A letter the kernel takes as the font draws it, whatever way it faces, is not
+//! changed, except where the kernel would have to cut a curve in two beside its end for that: such
+//! a letter gets its corner first, and stays as drawn where no corner holds.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -159,7 +160,8 @@ fn find_corner(loops: &[Vec<Seg2>], noise: f64, height: f64) -> Result<Option<Cu
         return Ok(None);
     }
     let places = places(loops);
-    if bodies_everywhere(loops, height, &places)?.is_some() {
+    let bends = bends_inside(loops);
+    if !bends && bodies_everywhere(loops, height, &places)?.is_some() {
         return Ok(None);
     }
     let parts = parts(loops);
@@ -173,9 +175,21 @@ fn find_corner(loops: &[Vec<Seg2>], noise: f64, height: f64) -> Result<Option<Cu
             upright = Some(how);
         }
     }
+    if bends && bodies_everywhere(loops, height, &places)?.is_some() {
+        return Ok(None);
+    }
     // No cut holds in every direction: the first that holds for the letter upright, unless the
     // letter needs none there.
     if upright.is_some() && bodies(loops, height, &Plane::XY)?.is_none() { Ok(upright) } else { Ok(None) }
+}
+
+/// Whether a curve of the glyph turns too tightly inside it, in the direction its box is largest.
+fn bends_inside(loops: &[Vec<Seg2>]) -> bool {
+    loops.iter().flatten().any(|segment| {
+        let Seg2::Cubic { p0, p1, p2, p3 } = *segment else { return false };
+        let points = [p0, p1, p2, p3];
+        solidcraft_geom::cubic_widest_placement(points).is_some_and(|w| solidcraft_geom::cubic_bends_inside(points, w.diagonal))
+    })
 }
 
 /// The planes to ask the kernel about the glyph on: flat and upright, and for each curve that may be

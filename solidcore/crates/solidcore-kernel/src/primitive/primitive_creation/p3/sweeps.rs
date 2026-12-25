@@ -22,6 +22,8 @@
 //! Not upstream (#22184): the profile's split at its discontinuities also cuts a
 //! B-spline piece exactly where it turns too sharply at an end for the result's check
 //! (`BSplineCurve::split_sharp_ends`), so each edge passes it with the same geometry.
+//! Not upstream (#15301): a piece that turns too sharply just inside an end is cut there too
+//! (`BSplineCurve::split_bends_beside_ends`), in pieces that pass whichever way they lie.
 //! Not upstream (WR-409, tangency-labs/solidcore#1113): a profile that bounds no planar
 //! face becomes wires joined where its curves meet (`join_profile_wire_ends`).
 //! Not upstream (WR-442, tangency-labs/solidcore#478): after a full turn's
@@ -341,7 +343,11 @@ fn split(a: &impl PrimitiveAccess, b: BrepId, curves: &mut Vec<Option<Curve>>) -
         if spline {
             let mut cut = Vec::new();
             for piece in pieces {
-                match piece.split_sharp_ends(k)? {
+                let more = match piece.split_sharp_ends(k)? {
+                    Some(more) => Some(more),
+                    None => piece.split_bends_beside_ends(k)?,
+                };
+                match more {
                     Some(more) => cut.extend(more),
                     None => cut.push(piece),
                 }
