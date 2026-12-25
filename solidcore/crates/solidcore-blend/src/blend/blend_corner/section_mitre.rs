@@ -14,8 +14,12 @@
 //! | `Leaving` (private)       | none     |
 //! | `leaving` (private)       | none     |
 //! | `ChordAt` (private)       | none     |
+//! | [`section_mitre_to_free_end`] | none |
+//! | `Sides` (private)         | none     |
 //! | `crossing_step` (private) | none     |
 //! | `meet_on_chords` (private) | none    |
+//! | `chord_station` (private) | none     |
+//! | `station_at_vertex` (private) | none |
 //! | `leaving_on_chords` (private) | none |
 //!
 //! A Mitre turn's edge runs from X, where the two rounds' rails cross on the face they
@@ -78,6 +82,28 @@
 //! above it. At X and S `v2` must come out on the second band's side, within the corner's
 //! tolerance. A pair that is not proved keeps its trace, as a G2 pair does.
 //!
+//! The two bands can touch a second time, a little above X. On mirror-image walls each band's
+//! normal has a part square to the mirror plane, which leans one way at X and the other way at S,
+//! so between them it passes 0 and the two normals are one: at a fiftieth of the way up for the
+//! loft above. There all three directions lie in one tangent plane and the determinant is 0. A
+//! station beside that section is as near as the solve came, within a thousandth of the
+//! tolerance, or the point both bands have at one parameter across, which on mirror-image walls
+//! is well determined there (`chord_station`). The edge's distance from both bands is proved
+//! whole, whichever gave the station.
+//!
+//! Because the contact lines cross at so small an angle `a`, a distance `e` across them is `e / a`
+//! along them, 600 `e` at that loft. An X within the tolerance of both bands may so stand much
+//! farther than the tolerance from where this solve has them cross: the mitre then starts at the
+//! vertex itself, from its feet on both.
+//!
+//! **A free end.** Where the crease leans, the two contact lines on the walls meet it at two
+//! places. The corner's topology keeps the farther one on the crease and gives the nearer
+//! chamfer's contact line an end of its own on the wall beside, where it runs into the other
+//! band; the mitre runs from X to there, and the trace that placed that end started at X, where
+//! it is not determined. For two held chamfers the mitre is built to it section by section too
+//! ([`section_mitre_to_free_end`]): `v1` runs across the nearer chamfer from its contact line on
+//! the foot to the one on its wall, and the other's `v2` comes out inside that one's sides.
+//!
 //! **Its ends.** The curves take the mitre's own derivatives at X and S, from the same
 //! equations. A distance proved over the whole edge says nothing of the tangent at its ends,
 //! and a later round along the mitre is judged there: whether the plane square to the edge
@@ -98,7 +124,9 @@
 use super::foot_on_surface;
 use super::proved_trim::{held_in_domain, proved_trim_gap};
 use crate::blend::fillet_corner::p3::FilletCorner;
-use crate::blend::fillet_geom::p1::{FilletBrep, FilletEdgeType, FilletGeomId, FilletVertexType};
+use crate::blend::fillet_geom::p1::{
+    FilStatus, FilletBrep, FilletEdgeType, FilletGeomId, FilletVertexType,
+};
 use crate::blend::fillet_geom::p4::set_edge_curve;
 use crate::curve::curve::Curve;
 use crate::error::{EntityRef, Result, SolidError};
@@ -117,7 +145,7 @@ use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::edgeuse::p1 as eu1;
-use crate::topology::{edge, Brep, EdgeId, EdgeuseId, VertexId};
+use crate::topology::{edge, vertex, Brep, EdgeId, EdgeuseId, VertexId};
 
 /// How closely the two rounds' points at one station must agree, as a fraction of the
 /// part's size (1 + the largest coordinate at X + the mitre's length): the rounding of the
@@ -250,28 +278,52 @@ struct ChordAt {
 
 impl ChordAt {
     /// The chamfer `surface` at `uv`. Its section is a straight chord in `v`, so past an end of
-    /// `v` (`side`: its least and greatest) it is the chord run on: a solve may step there, and
-    /// the surface's own evaluation would stop at the end. `None` where the evaluation returns
-    /// too few partials.
-    fn of(k: &Kernel, surface: &Surface, uv: Point2, side: [f64; 2]) -> Result<Option<Self>> {
+    /// `v` (`side.across`: its least and greatest) it is the chord run on, and past an end of `u`
+    /// (`side.along`) the end section carried on straight ([`Self::carried_along`]): a solve may
+    /// step there, and the surface's own evaluation would stop at the end. A station found past
+    /// an end of `u` is on no section of the chamfer: its trim is held in the domain and proved
+    /// against the edge there. `None` where the evaluation returns too few partials.
+    fn of(k: &Kernel, surface: &Surface, uv: Point2, side: Sides) -> Result<Option<Self>> {
         let flags = EvaluateFlags {
             u_side: Side::Left,
             v_side: Side::Left,
             only_upper_half: true,
             non_zero_tangents: false,
         };
-        let v = uv.y.max(side[0]).min(side[1]);
-        let d = surface.evaluate(k, Point2::new(uv.x, v), 1, 1, flags)?;
+        let [u_least, u_most] = side.along;
+        let [v_least, v_most] = side.across;
+        let u = uv.x.max(u_least).min(u_most);
+        let v = uv.y.max(v_least).min(v_most);
+        let d = surface.evaluate(k, Point2::new(u, v), 1, 1, flags)?;
         let at = |i: usize, j: usize| d.get(i).and_then(|row| row.get(j)).copied();
         let (Some(point), Some(along), Some(across)) = (at(0, 0), at(1, 0), at(0, 1)) else {
             return Ok(None);
         };
-        Ok(Some(Self {
-            point: point + across * (uv.y - v),
-            along,
-            across,
-        }))
+        Ok(Some(
+            Self {
+                point: point + across * (uv.y - v),
+                along,
+                across,
+            }
+            .carried_along(uv.x - u),
+        ))
     }
+
+    /// The chamfer carried on by `du` past an end of its `u`, on its tangent plane there.
+    fn carried_along(self, du: f64) -> Self {
+        Self {
+            point: self.point + self.along * du,
+            ..self
+        }
+    }
+}
+
+/// The ends of a chamfer's parameters: the least and the greatest of `u`, along it, and of `v`,
+/// across it.
+#[derive(Clone, Copy, Default)]
+struct Sides {
+    along: [f64; 2],
+    across: [f64; 2],
 }
 
 /// The step `(du1, du2, dv2)` with `gap + a.along du1 = b.along du2 + b.across dv2`, by
@@ -294,18 +346,22 @@ fn crossing_step(a: &ChordAt, b: &ChordAt, gap: Vec3) -> Option<[f64; 3]> {
 
 /// [`meet`] for two chamfers: the station where the first one at its parameter across `v[0]`
 /// meets the second, from the guesses `u` of their parameters along and `v[1]` of the second's
-/// across, all three solved for by Newton's method. `sides` are the ends of each one's `v`.
-/// `None` where the directions lie in one plane or the solve does not bring the two points
-/// within `agree`.
+/// across, all three solved for by Newton's method. `sides` are the ends of each one's
+/// parameters. Where the solve does not bring the two points within `agree[0]`, the nearest it
+/// came serves within `agree[1]`: beside a section where the two chamfers' tangent planes are
+/// one, the three directions lie in it and no step closes the last of the gap. `None` where it
+/// came no nearer than that.
 fn meet_on_chords(
     k: &Kernel,
     surfaces: [&Surface; 2],
-    sides: [[f64; 2]; 2],
+    sides: [Sides; 2],
     v: [f64; 2],
     u: [f64; 2],
-    agree: f64,
+    agree: [f64; 2],
 ) -> Result<Option<Station>> {
+    let [closed, near] = agree;
     let mut uv = [Point2::new(u[0], v[0]), Point2::new(u[1], v[1])];
+    let mut nearest: Option<(f64, Station)> = None;
     let [s1, s2] = surfaces;
     for _ in 0..STEPS {
         k.check_cancelled(OP)?;
@@ -316,21 +372,42 @@ fn meet_on_chords(
             return Ok(None);
         };
         let gap = a.point - b.point;
-        if gap.length() <= agree {
-            return Ok(Some(Station {
-                point: (a.point + b.point) * 0.5,
-                uv,
-            }));
+        let apart = gap.length();
+        if nearest.is_none_or(|(least, _)| apart < least) {
+            let point = (a.point + b.point) * 0.5;
+            nearest = Some((apart, Station { point, uv }));
+        }
+        if apart <= closed {
+            break;
         }
         let Some([du1, du2, dv2]) = crossing_step(&a, &b, gap) else {
-            return Ok(None);
+            break;
         };
         uv = [
             Point2::new(uv[0].x + du1, uv[0].y),
             Point2::new(uv[1].x + du2, uv[1].y + dv2),
         ];
     }
-    Ok(None)
+    Ok(nearest.and_then(|(apart, station)| (apart <= near).then_some(station)))
+}
+
+/// The station of two chamfers at a parameter across the first, the guesses `v` and `u` as
+/// [`meet_on_chords`] takes them. Where that finds none, the two are met at the parameters
+/// across `v` themselves ([`meet`]): on two walls that are each other's mirror image one height
+/// is one parameter across on both, and their directions along part at every section, also where
+/// the tangent planes are one. Within `agree[1]`.
+fn chord_station(
+    k: &Kernel,
+    surfaces: [&Surface; 2],
+    sides: [Sides; 2],
+    v: [f64; 2],
+    u: [f64; 2],
+    agree: [f64; 2],
+) -> Result<Option<Station>> {
+    match meet_on_chords(k, surfaces, sides, v, u, agree)? {
+        None => meet(k, surfaces, v, u, agree[1]),
+        found => Ok(found),
+    }
 }
 
 /// [`leaving`] for two chamfers: how their mitre leaves a station where the first one's
@@ -339,7 +416,7 @@ fn meet_on_chords(
 fn leaving_on_chords(
     k: &Kernel,
     surfaces: [&Surface; 2],
-    sides: [[f64; 2]; 2],
+    sides: [Sides; 2],
     station: &Station,
     dv1: f64,
 ) -> Result<Option<Leaving>> {
@@ -363,7 +440,7 @@ fn leaving_on_chords(
 fn touch_at(
     k: &Kernel,
     surfaces: [&Surface; 2],
-    sides: [[f64; 2]; 2],
+    sides: [Sides; 2],
     station: &Station,
     within: f64,
 ) -> Result<bool> {
@@ -398,6 +475,26 @@ fn on_side(
     }))
 }
 
+/// An end of the mitre taken where its vertex `point` was placed, at the feet `uv` of that point
+/// on the two chamfers, where both stand within `tol` of it. The rails cross at a small angle, so
+/// a vertex within `tol` of both can lie much farther than `tol` from where the solve has them
+/// cross, and is as good an end. `None` where a foot is farther.
+fn station_at_vertex(
+    k: &Kernel,
+    surfaces: [&Surface; 2],
+    point: Point3,
+    uv: [Point2; 2],
+    tol: f64,
+) -> Result<Option<Station>> {
+    for (surface, uv) in surfaces.into_iter().zip(uv) {
+        let near = surface.evaluate_point(k, uv)?.distance(point) <= tol;
+        if !near {
+            return Ok(None);
+        }
+    }
+    Ok(Some(Station { point, uv }))
+}
+
 const OP: &str = "blend::blend_corner::section_mitre::section_mitre_curve";
 
 /// A refusal of a mitre that is of this kind and is not proved.
@@ -420,8 +517,12 @@ const NOT_TOUCHING: &str = "two chamfers meeting on one flat face: they do not t
 /// Two rounds, or two chamfers held at every station, whose mitre is built section by section,
 /// and the mitre's ends ([`section_pair`]).
 pub struct SectionPair {
-    /// S, on the side edge between the rounds' other faces.
+    /// S, on the side edge between the rounds' other faces, or where `free` the end on one of
+    /// those faces beside it.
     s: VertexId,
+    /// Whether S is not placed yet: the two rails meet the side edge apart, and the mitre ends
+    /// where the first round's rail on its other face runs into the second round.
+    free: bool,
     /// X, the rails' crossing.
     x: VertexId,
     /// Whether the edge starts at S.
@@ -610,7 +711,9 @@ fn round_on_plane(k: &Kernel, surface: &Surface, flat: usize) -> Result<Option<R
 /// the side vertex S, on two rounds read by their definitions, of one constant radius with
 /// circular or G2 sections (both alike), rolling on one plane, each one's other face square to
 /// that plane, or for G2 sections both leaning on it by one angle; or on two chamfers held at
-/// every station on one plane.
+/// every station on one plane. For two such chamfers S may also be a vertex not placed yet, on
+/// the face beside the side edge where one chamfer's rail ends (`adjust_topology_nx2_with` splits
+/// S where the two rails meet the side edge apart).
 /// `None` for every other edge, which keeps its own construction.
 ///
 /// # Errors
@@ -623,19 +726,20 @@ pub fn section_pair(k: &Kernel, pseudo: &FilletBrep, mitre: EdgeId) -> Result<Op
     let Some(end) = edge::other_vertex(pseudo.brep(), mitre, Some(start))? else {
         return Ok(None);
     };
-    let from_s = pseudo.fillet_vertex(start)?.vertex_type == FilletVertexType::RailXEdgeuse;
+    let from_s = pseudo.fillet_vertex(end)?.vertex_type == FilletVertexType::RailXRail;
     let (s, x) = if from_s { (start, end) } else { (end, start) };
-    {
+    let free = {
         let sv = pseudo.fillet_vertex(s)?;
         let xv = pseudo.fillet_vertex(x)?;
-        if sv.vertex_type != FilletVertexType::RailXEdgeuse
-            || xv.vertex_type != FilletVertexType::RailXRail
-            || !sv.is_processed()
-            || !xv.is_processed()
-        {
+        if xv.vertex_type != FilletVertexType::RailXRail || !xv.is_processed() {
             return Ok(None);
         }
-    }
+        match (sv.vertex_type, sv.is_processed()) {
+            (FilletVertexType::RailXEdgeuse, true) => false,
+            (FilletVertexType::FilletXFillet, false) => true,
+            _ => return Ok(None),
+        }
+    };
     let Some(prim) = eu1::primary_edgeuse(pseudo.brep(), mitre)? else {
         return Ok(None);
     };
@@ -657,6 +761,33 @@ pub fn section_pair(k: &Kernel, pseudo: &FilletBrep, mitre: EdgeId) -> Result<Op
     ) else {
         return Ok(None);
     };
+    if free {
+        if !chamfers_held_on_one_plane(surface0, surface1) {
+            return Ok(None);
+        }
+        let mut pair = SectionPair {
+            s,
+            free,
+            x,
+            from_s,
+            eus: [prim, mate],
+            geoms: [g0, g1],
+            surfaces: [surface0.clone(), surface1.clone()],
+            order: 0,
+        };
+        // the first chamfer is the one whose rail ends at the free end
+        let ends_there = |g| pseudo.vu_at_rail_end(s, Some(g), None, None);
+        match (ends_there(g0)?.is_some(), ends_there(g1)?.is_some()) {
+            (true, false) => {}
+            (false, true) => {
+                pair.eus.reverse();
+                pair.geoms.reverse();
+                pair.surfaces.reverse();
+            }
+            _ => return Ok(None),
+        }
+        return Ok(Some(pair));
+    }
     // one plane among the faces of both, their other faces at one angle to it
     let mut shared = None;
     for (flat0, flat1) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
@@ -684,6 +815,7 @@ pub fn section_pair(k: &Kernel, pseudo: &FilletBrep, mitre: EdgeId) -> Result<Op
     };
     Ok(Some(SectionPair {
         s,
+        free,
         x,
         from_s,
         eus: [prim, mate],
@@ -695,7 +827,7 @@ pub fn section_pair(k: &Kernel, pseudo: &FilletBrep, mitre: EdgeId) -> Result<Op
 
 /// The mitre `mitre` of `corner` between the two bands of `pair` ([`section_pair`]), built
 /// section by section and proved (module docs): the edge's curve through the stations, its
-/// trims on both rounds, and X and S at the end stations.
+/// trims on both rounds, and X and S at the end stations. A free S ([`SectionPair`]) is placed.
 ///
 /// # Errors
 ///
@@ -714,6 +846,7 @@ pub fn section_mitre_curve(
 ) -> Result<()> {
     let SectionPair {
         s,
+        free,
         x,
         from_s,
         eus,
@@ -729,11 +862,15 @@ pub fn section_mitre_curve(
     let x_pnt = pseudo.vertex_point(x)?;
     let s_pnt = pseudo.vertex_point(s)?;
     let agree = AGREE * (1.0 + x_pnt.max_dimension() + x_pnt.distance(s_pnt));
+    // two chamfers' points at one station agree as closely where the solve can bring them so;
+    // beside a section where their tangent planes are one, within a thousandth of the tolerance
+    // the whole edge is proved to
+    let agree_on_chords = [agree, agree.max(1e-3 * tol)];
 
     // X and S on each round: on its sides across, one each
     let mut at_x = [Point2::default(); 2];
     let mut at_s = [Point2::default(); 2];
-    let mut sides = [[0.0; 2]; 2];
+    let mut sides = [Sides::default(); 2];
     // how near a side of its band an end's foot counts as on it, as a part of the band's width.
     // S lies on a chamfer's side to the corner's tolerance only: it is the one crossing of the
     // side edge for both bands, whose contact lines each cross it where their own wall has them
@@ -756,19 +893,27 @@ pub fn section_mitre_curve(
             }
         };
         if let Some(slot) = sides.get_mut(ii) {
-            *slot = [lo, hi];
+            *slot = Sides {
+                along: [domain.min().x, domain.max().x],
+                across: [lo, hi],
+            };
         }
         let mut found = [Point2::default(); 2];
-        for (p, slot) in [x_pnt, s_pnt].into_iter().zip(&mut found) {
+        let vertices = [(x_pnt, false), (s_pnt, free)];
+        for ((p, at_free), slot) in vertices.into_iter().zip(&mut found) {
             let dropped =
                 surface.drop_point::<NoObject>(k, p, &domain, &DropPointOptions::default())?;
-            if !dropped.success || dropped.gap > tol {
+            // a free end's point is where the first chamfer's rail meets the side edge, a guess:
+            // on that rail, and on no side of the second chamfer
+            let rough = at_free && ii == 1;
+            if !dropped.success || (!rough && dropped.gap > tol) {
                 return Err(refused(NO_ENDS));
             }
             let Some(uv) = foot_on_surface(k, surface, p, dropped.result_uv)? else {
                 return Err(refused(NO_ENDS));
             };
-            let Some(v) = side(uv.y) else {
+            let v = if rough { Some(uv.y) } else { side(uv.y) };
+            let Some(v) = v else {
                 return Err(refused(NO_ENDS));
             };
             *slot = Point2::new(uv.x, v);
@@ -788,7 +933,7 @@ pub fn section_mitre_curve(
     let station = |t: f64, guess: [f64; 2]| {
         let v = [x0.y + t * (s0.y - x0.y), x1.y + t * (s1.y - x1.y)];
         if chords {
-            meet_on_chords(k, surfaces, sides, v, guess, agree)
+            chord_station(k, surfaces, sides, v, guess, agree_on_chords)
         } else {
             meet(k, surfaces, v, guess, agree)
         }
@@ -800,30 +945,59 @@ pub fn section_mitre_curve(
             a.uv[1].x + w * (b.uv[1].x - a.uv[1].x),
         ]
     };
-    let (Some(mut first), Some(mut last)) =
-        (station(0.0, [x0.x, x1.x])?, station(1.0, [s0.x, s1.x])?)
-    else {
-        return Err(refused(NO_STATION));
-    };
+    let mut first = station(0.0, [x0.x, x1.x])?;
+    let mut last = station(1.0, [s0.x, s1.x])?;
     if chords {
-        let (Some(x_held), Some(s_held)) = (
-            on_side(k, &surface1, first, x1.y, tol)?,
-            on_side(k, &surface1, last, s1.y, tol)?,
-        ) else {
-            return Err(refused(NO_ENDS));
+        // the ends on the second chamfer's sides, each at its vertex's own feet where the solve
+        // has it elsewhere; a free end inside those sides
+        let held = |found: Option<Station>,
+                    point: Point3,
+                    uv: [Point2; 2]|
+         -> Result<Option<Station>> {
+            if let Some(found) = found {
+                if let Some(on) = on_side(k, &surface1, found, uv[1].y, tol)? {
+                    if on.point.distance(point) <= tol {
+                        return Ok(Some(on));
+                    }
+                }
+            }
+            station_at_vertex(k, surfaces, point, uv, tol)
         };
-        (first, last) = (x_held, s_held);
-        if !touch_at(
+        first = held(first, x_pnt, at_x)?;
+        last = if free {
+            match last {
+                Some(found) => {
+                    let [lo, hi] = sides[1].across;
+                    let v = found.uv[1].y.max(lo).min(hi);
+                    on_side(k, &surface1, found, v, tol)?
+                }
+                None => None,
+            }
+        } else {
+            held(last, s_pnt, at_s)?
+        };
+    }
+    let (Some(first), Some(last)) = (first, last) else {
+        return Err(refused(if chords { NO_ENDS } else { NO_STATION }));
+    };
+    if chords
+        && !touch_at(
             k,
             surfaces,
             sides,
             &first,
             k.tolerances.ang_tol_deg.to_radians(),
-        )? {
-            return Err(refused(NOT_TOUCHING));
-        }
+        )?
+    {
+        return Err(refused(NOT_TOUCHING));
     }
-    if first.point.distance(x_pnt) > tol || last.point.distance(s_pnt) > tol {
+    // (a free end's guess is rough: its end may lie up to half the mitre's length from it)
+    let reach = if free {
+        0.5 * x_pnt.distance(s_pnt)
+    } else {
+        tol
+    };
+    if first.point.distance(x_pnt) > tol || last.point.distance(s_pnt) > reach {
         return Err(refused(NO_ENDS));
     }
 
@@ -945,23 +1119,82 @@ pub fn section_mitre_curve(
             }
         }
     }
+    let ivl = curve.natural_interval();
     set_edge_curve(pseudo.brep_mut(), mitre, Some(curve))?;
     pseudo.set_vertex_point(x, first.point)?;
     pseudo.set_vertex_point(s, last.point)?;
     let [uv0, uv1] = uvs;
     for ((eu, g), uv) in eus.into_iter().zip(geoms).zip([uv0, uv1]) {
         pseudo.set_edgeuse_uv_curve(eu, Some(uv), true, true)?;
-        pseudo.geom_mut(g)?.add_side_fillet_edgeuse(eu);
+        if !free {
+            pseudo.geom_mut(g)?.add_side_fillet_edgeuse(eu);
+        }
     }
-    pseudo
-        .fillet_edge_mut(mitre)?
-        .set_fillet_edge_type(FilletEdgeType::Precomputed);
+    if free {
+        // the edge stays the two bands' intersection, its curve made: the vertex and the edge
+        // are finished from it as from a traced one (`calc_fillet_int_fillet_with_context`,
+        // `calc_edge_fillet_int_fillet`), which find the edge by that type
+        edge::set_interval(pseudo.brep_mut(), mitre, &ivl)?;
+        pseudo
+            .fillet_edge_mut(mitre)?
+            .set_status(FilStatus::Processed);
+        pseudo
+            .fillet_vertex_mut(s)?
+            .set_status(FilStatus::Processed);
+    } else {
+        pseudo
+            .fillet_edge_mut(mitre)?
+            .set_fillet_edge_type(FilletEdgeType::Precomputed);
+    }
+    Ok(())
+}
+
+/// The mitre that ends at the free end `v` of `corner` ([`section_pair`]), built section by
+/// section before `v` is placed. `v` is placed at the mitre's end from the edge's curve after
+/// this, as from a traced one. Where the edge has a curve, is not of this kind or its mitre is
+/// not proved, nothing is changed and the trace places `v`, as before.
+///
+/// # Errors
+///
+/// A cancellation; those of [`section_pair`] and of the topology queries.
+pub fn section_mitre_to_free_end(
+    k: &Kernel,
+    target: &Brep,
+    pseudo: &mut FilletBrep,
+    corner: &FilletCorner,
+    v: VertexId,
+) -> Result<()> {
+    let turns = corner
+        .blend
+        .is_some_and(|blend| blend.is_mitre_turn(corner.all_eus.as_deref()));
+    // (where the gap at the side edge is patched, the mitre ends as that patch has it)
+    if !turns || !corner.is_bevel_corner() || corner.bevel_gap_patch {
+        return Ok(());
+    }
+    for e in vertex::edges(pseudo.brep(), v, None)? {
+        if pseudo.fillet_edge(e)?.fillet_edge_type() != FilletEdgeType::FilletXFillet {
+            continue;
+        }
+        if pseudo.brep().edge(e)?.curve.is_none() {
+            if let Some(pair) = section_pair(k, pseudo, e)?.filter(|pair| pair.free) {
+                match section_mitre_curve(k, target, pseudo, corner, e, pair) {
+                    Err(err) if err.is_cancelled() => return Err(err),
+                    // not made: `pseudo` is as it was
+                    _ => {}
+                }
+            }
+        }
+        // (`v`'s own mitre is its first edge of that type, as the trace reads it)
+        break;
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::axis2_placement::Axis2Placement;
+    use crate::surface::plane::Plane;
 
     fn at(along: Vec3, across: Vec3) -> ChordAt {
         ChordAt {
@@ -988,5 +1221,88 @@ mod tests {
             Some([-3.0, 4.0, 5.0])
         );
         assert_eq!(crossing_step(&at(x, z), &at(x, z), gap), None);
+    }
+
+    /// The plane through `origin` with `u` along `x` and `v` along `y`.
+    fn plane(origin: Point3, x: Vec3, y: Vec3) -> Surface {
+        Surface::from(Plane::create_canonical(&Axis2Placement::new(origin, x, y)).unwrap())
+    }
+
+    /// Two bands on planes, by hand: the first (u, v, 0), the second (3, u, v). At v = 1/2 the
+    /// first meets the second at (3, 1/2, 0), which is u = 3 on the first and u = 1/2, v = 0 on
+    /// the second. The first's own u ends at 1, so it is met 2 past its end, on its end section
+    /// carried on.
+    #[test]
+    fn a_station_is_found_past_the_end_of_a_band() {
+        let k = Kernel::default();
+        let (x, y, z) = (
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        let first = plane(Point3::default(), x, y);
+        let second = plane(Point3::new(3.0, 0.0, 0.0), y, z);
+        let unit = Sides {
+            along: [0.0, 1.0],
+            across: [0.0, 1.0],
+        };
+        let found = meet_on_chords(
+            &k,
+            [&first, &second],
+            [unit; 2],
+            [0.5, 0.5],
+            [0.5, 0.25],
+            [1e-12; 2],
+        )
+        .unwrap()
+        .unwrap();
+        let [on_first, on_second] = found.uv;
+        assert!(found.point.distance(Point3::new(3.0, 0.5, 0.0)) < 1e-12);
+        assert!((on_first.x - 3.0).abs() < 1e-12 && on_first.y == 0.5);
+        assert!((on_second.x - 0.5).abs() < 1e-12 && on_second.y.abs() < 1e-12);
+    }
+
+    /// Two bands whose tangent planes are one have no step ([`crossing_step`]). Here they are the
+    /// planes z = 0 and z = 1e-9, met at u = 1/2 and v = 1/2 on both: 1e-9 apart whatever the
+    /// solve does. That serves within 1e-8, with the point halfway, and not within 1e-10.
+    #[test]
+    fn a_station_where_the_tangent_planes_are_one_is_the_nearest_the_solve_came() {
+        let k = Kernel::default();
+        let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        let first = plane(Point3::default(), x, y);
+        let second = plane(Point3::new(0.0, 0.0, 1e-9), x, y);
+        let unit = Sides {
+            along: [0.0, 1.0],
+            across: [0.0, 1.0],
+        };
+        let station = |near: f64| {
+            chord_station(
+                &k,
+                [&first, &second],
+                [unit; 2],
+                [0.5; 2],
+                [0.5; 2],
+                [1e-12, near],
+            )
+            .unwrap()
+        };
+        let found = station(1e-8).unwrap();
+        assert!(found.point.distance(Point3::new(0.5, 0.5, 5e-10)) < 1e-15);
+        assert!(station(1e-10).is_none());
+    }
+
+    /// A vertex serves as an end at its feet where both bands stand within the tolerance of it:
+    /// (1/2, 0, 0) is on z = 0 and 1e-3 from z = 1e-3.
+    #[test]
+    fn a_vertex_within_the_tolerance_of_both_bands_is_an_end() {
+        let k = Kernel::default();
+        let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        let first = plane(Point3::default(), x, y);
+        let second = plane(Point3::new(0.0, 0.0, 1e-3), x, y);
+        let point = Point3::new(0.5, 0.0, 0.0);
+        let uv = [Point2::new(0.5, 0.0); 2];
+        let end = |tol: f64| station_at_vertex(&k, [&first, &second], point, uv, tol).unwrap();
+        assert!(end(2e-3).is_some_and(|st| st.point == point));
+        assert!(end(5e-4).is_none());
     }
 }
