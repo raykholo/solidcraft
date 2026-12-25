@@ -34515,6 +34515,47 @@ fn assert_chamfered_foot(loft: &Body, made: &Body, d: f64, far: f64, name: &str)
     );
 }
 
+/// #38005: the chamfer of a circle-to-polygon loft's foot is built held at every station by the
+/// kernel's own session, which has no second try on one offset: a corner that does not close
+/// fails here with its reason, where the operation falls back and only the width tells.
+///
+/// The lofts are the square of side 10 and the triangle of circumradius 6 over the circle's
+/// centre, 10 up, and the issue's hexagon, 20 up; the sizes the issue's, of which the smaller
+/// built held before and the larger did not.
+#[test]
+fn a_loft_foot_chamfer_closes_held_at_every_station() {
+    use solidcore::blend::fillet_executive::session::{open_chains_held_stationwise, FilletSession};
+    use solidcore::surface::procedural_blend::chamfer::ChamferSize;
+
+    all_fixes();
+    let square = [[5.0, 5.0], [-5.0, 5.0], [-5.0, -5.0], [5.0, -5.0]];
+    let half = 3.0 * det::sqrt(3.0);
+    let triangle = [[6.0, 0.0], [-3.0, half], [-3.0, -half]];
+    let cases = [
+        ("square", &square[..], 10.0),
+        ("triangle", &triangle[..], 10.0),
+        ("hexagon", &HEXAGON[..], 20.0),
+    ];
+    let mut failed = Vec::new();
+    for (name, corners, height) in cases {
+        let (loft, foot) = loft_from_circle_at(corners, 0.0, height);
+        for d in [0.25, 0.5, 1.0] {
+            let (mut k, mut brep) = kernel_copy(&loft);
+            let edges: Vec<EdgeId> = foot.iter().map(|&i| brep.edge_list()[i]).collect();
+            let before = open_chains_held_stationwise();
+            let mut session = FilletSession::new(&mut k, &mut brep).unwrap();
+            session
+                .prepare_chamfers(&k, &edges, &[ChamferSize::Distances([d, d])])
+                .unwrap();
+            assert!(open_chains_held_stationwise() > before, "{name} by {d}");
+            if let Err(e) = session.do_fillet(&mut k) {
+                failed.push(format!("{name} by {d}: {e:?}"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// #38005: one offset makes a chamfer narrow where the walls lean much less than where they
 /// lean most, and that is noted with the narrowest width; a chamfer held at the size asked all
 /// round notes nothing.
@@ -34524,8 +34565,9 @@ fn assert_chamfered_foot(loft: &Body, made: &Body, d: f64, far: f64, name: &str)
 /// wedge w with the foot; h falls as u grows. One offset r = d tan(a / 2), a the narrowest
 /// wedge, gives the setback r / h(u), so its least is d h(most u) / h(least u).
 ///
-/// The square with corners 6 from its centre, moved 5, 20 up. Held, its chamfer does not close:
-/// it is built with one offset. From (10, 0) to (11, 0), u = -1, and no Q is farther than 11
+/// The square with corners 6 from its centre, moved 5, 20 up. Held, its chamfer closes, as wide as
+/// asked, and notes nothing; it is made here with one offset on purpose, as a rim is whose held
+/// chamfer does not close. From (10, 0) to (11, 0), u = -1, and no Q is farther than 11
 /// from the axis, so -1 is the least u: h = 21.025 / 20 = 1.0512. From (-10, 0) to (-1, 0),
 /// u = 9: h = 12.932 / 20 = 0.6466, so the least setback is at most 0.6466 / 1.0512 = 0.616 d.
 /// The most u is on the sides at (-1, 0). At the angle 90 g degrees off (-10, 0), g from 0 to 1,
@@ -34540,13 +34582,16 @@ fn assert_chamfered_foot(loft: &Body, made: &Body, d: f64, far: f64, name: &str)
 /// setback is at least d h(4.86) / h(2.8) > 0.9 d: nothing is noted.
 #[test]
 fn a_loft_foot_chamfer_much_narrower_than_asked_is_noted() {
+    use solidcore::blend::fillet_executive::session::with_open_chains_one_offset;
     use solidcore_ops::blend::take_narrow_rim_chamfer;
 
     all_fixes();
     let _ = take_narrow_rim_chamfer();
     let square = [[6.0, 0.0], [0.0, 6.0], [-6.0, 0.0], [0.0, -6.0]];
     let (loft, foot) = loft_from_circle_aside(&square, 5.0);
-    let made = chamfered_copy(&loft, &foot, 1.0).unwrap();
+    chamfered_copy(&loft, &foot, 1.0).unwrap();
+    assert_eq!(take_narrow_rim_chamfer(), None, "held");
+    let made = with_open_chains_one_offset(|| chamfered_copy(&loft, &foot, 1.0)).unwrap();
     assert!(made.check(CheckLevel::All).unwrap().is_valid());
     let Some([width, asked]) = take_narrow_rim_chamfer() else {
         panic!("nothing noted");
