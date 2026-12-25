@@ -255,22 +255,36 @@ pub fn lowest_in_the_middle(app: &SolveApp, window: egui::Rect) -> f32 {
     below.filter(|rect| rect.x_range().intersects(middle)).map(|rect| rect.top() - NOTE_GAP).fold(window.bottom(), f32::min)
 }
 
-/// Where the view `rect` has its watermark of `size`: clear of what lies along the bottom, and of the page's note.
+/// Where the view `rect` has its watermark, whose backing is `size` large: clear of what lies along the
+/// bottom, and of the page's note.
 fn watermark_rect(app: &SolveApp, rect: egui::Rect, size: egui::Vec2) -> egui::Rect {
     let mut others = along_the_bottom(app);
     others.extend(note_rect(app));
-    above(egui::Rect::from_min_size(rect.right_bottom() - egui::vec2(16.0, 80.0) - size, size), &others)
+    above(egui::Rect::from_min_size(rect.right_bottom() - egui::vec2(16.0, 80.0) + WATERMARK_PAD - size, size), &others)
+}
+
+/// Between the watermark's two lines and the edge of the backing behind them.
+const WATERMARK_PAD: egui::Vec2 = egui::vec2(8.0, 4.0);
+
+/// How wide the watermark's lines may be in a view this wide: they wrap inside 16 px margins.
+fn watermark_wrap(view_width: f32) -> f32 {
+    (view_width - 48.0).max(80.0)
 }
 
 pub fn watermark(app: &SolveApp, ui: &egui::Ui, rect: egui::Rect) {
     let painter = ui.painter().with_clip_rect(rect);
-    let color = ui.visuals().text_color().gamma_multiply(0.35);
-    let line = |key| painter.layout_no_wrap(text(key), egui::FontId::proportional(12.0), color);
+    let color = ui.visuals().text_color().gamma_multiply(0.55);
+    let wrap = watermark_wrap(rect.width());
+    let line = |key| painter.layout(text(key), egui::FontId::proportional(12.0), color, wrap);
     let (name, note) = (line("watermark"), line("watermark_note"));
-    let size = egui::vec2(name.size().x.max(note.size().x), 18.0 + note.size().y);
-    let at = watermark_rect(app, rect, size);
-    for (galley, bottom) in [(note, at.bottom()), (name, at.bottom() - 18.0)] {
-        painter.galley(egui::pos2(at.right() - galley.size().x, bottom - galley.size().y), galley, color);
+    let size = egui::vec2(name.size().x.max(note.size().x), name.size().y + 4.0 + note.size().y);
+    let at = watermark_rect(app, rect, size + 2.0 * WATERMARK_PAD);
+    // A faint backing like the page's note's keeps both lines readable over a model, in any language.
+    painter.rect_filled(at, 4.0, ui.visuals().extreme_bg_color.gamma_multiply(0.6));
+    let lines = at.shrink2(WATERMARK_PAD);
+    let bottom = lines.bottom() - note.size().y;
+    for (galley, top) in [(name, lines.top()), (note, bottom)] {
+        painter.galley(egui::pos2(lines.right() - galley.size().x, top), galley, color);
     }
     crate::scenario::publish_target("sc3000_watermark", at);
     crate::scenario::publish_handle("sc3000_watermark:top_left", at.left_top());

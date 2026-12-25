@@ -180,7 +180,8 @@ fn the_pages_note_and_the_watermark_cover_nothing() {
             assert!(!note.intersects(watermark), "{width}, nag {nag}: {note:?} and {watermark:?}");
             assert!((note_lift(&h.app) - (view.bottom() - 8.0 - note.bottom())).abs() < 0.01);
             if width == 1600 {
-                assert_eq!(watermark.right_bottom(), view.right_bottom() - egui::vec2(16.0, 80.0), "its usual place where there is room");
+                let usual = view.right_bottom() - egui::vec2(16.0, 80.0) + WATERMARK_PAD;
+                assert!(watermark.right_bottom().distance(usual) < 0.01, "its usual place where there is room: {watermark:?}");
             }
         }
     }
@@ -197,4 +198,12 @@ fn a_rect_moves_up_past_everything_in_its_way_and_no_further() {
         assert_eq!(above(rect(70.0, 90.0, 0.0), &others), rect(22.0, 42.0, 0.0));
     }
     assert_eq!(above(rect(10.0, 30.0, 0.0), &[low, high]), rect(10.0, 30.0, 0.0));
+}
+
+#[test]
+fn the_watermark_wraps_inside_a_narrow_view() {
+    for view in [1600.0_f32, 900.0, 240.0] {
+        let backing = watermark_wrap(view) + 2.0 * WATERMARK_PAD.x;
+        assert!(backing <= view - 32.0 + 0.01, "{view}: the backing keeps its margins");
+    }
 }
