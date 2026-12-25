@@ -1385,16 +1385,29 @@ fn live_corner_vert_geom(
                 target,
             )
         }
-        FilletVertexType::FilletXFillet => pseudo.calc_fillet_int_fillet_with_context(
-            k,
-            fv,
-            CornerLookup::table(corners),
-            &SessionEdgeLookup {
-                solvers,
-                extended_surfaces,
-            },
-            target,
-        ),
+        FilletVertexType::FilletXFillet => {
+            // Not the fork's (#38005): two chamfers held at every station that touch where
+            // their contact lines cross get their mitre section by section; the vertex is then
+            // placed at its end below, as at a traced one's
+            let corner = vertex
+                .fillet_corner()
+                .and_then(|id| corners.get(id.0 as usize));
+            if let Some(corner) = corner {
+                crate::blend::blend_corner::section_mitre::section_mitre_to_free_end(
+                    k, target, pseudo, corner, fv,
+                )?;
+            }
+            pseudo.calc_fillet_int_fillet_with_context(
+                k,
+                fv,
+                CornerLookup::table(corners),
+                &SessionEdgeLookup {
+                    solvers,
+                    extended_surfaces,
+                },
+                target,
+            )
+        }
         FilletVertexType::RailXExtendedEdgeuse => pseudo
             .calc_rail_int_extended_edgeuse_with_context(
                 k,
