@@ -223,6 +223,14 @@
         "id": {
           "$ref": "#/$defs/id"
         },
+        "size": {
+          "default": "normal",
+          "description": "`large` for the one line that has to be read first.",
+          "enum": [
+            "normal",
+            "large"
+          ]
+        },
         "text": {
           "anyOf": [
             {
