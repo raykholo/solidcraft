@@ -1744,7 +1744,18 @@ impl Surface {
         // merge will use: its normal must not turn back between neighbouring samples of a
         // grid over that domain, nor vanish at a sample past the natural domain (WR-407);
         // upstream merges onto the continuation.
+        // Not upstream (tangency-labs/solidcraft#37410): a dome's sphere continued up to its own
+        // pole, placed in the covered domain, does not fold there: that is the sphere's pole, as
+        // on a whole ball.
+        let up_to_placed_poles = reach.is_some_and(|r| {
+            ends_at_placed_poles(
+                &orig_domain.v_interval(),
+                &update_domain.v_interval(),
+                &r.poles,
+            )
+        });
         if out_of_bounds_enabled(self).is_some()
+            && !up_to_placed_poles
             && !update_domain.is_contained_by(&orig_domain, 0.0)
         {
             if let Some(fold) = self.continuation_fold(k, &update_domain)? {
@@ -2627,6 +2638,18 @@ fn with_pole_v(domain: Extent2d, pole_v: &Extent1d) -> Extent2d {
     )
 }
 
+/// Not upstream (tangency-labs/solidcraft#37410): whether a sphere's latitudes `own`, continued to
+/// `to`, run up to a pole they did not hold only where that pole is one of `placed`, and there is
+/// one. Short of its poles a sphere's continuation is the sphere itself and folds nowhere.
+fn ends_at_placed_poles(own: &Extent1d, to: &Extent1d, placed: &Extent1d) -> bool {
+    !placed.has_negative_length()
+        && [-90.0, 90.0].into_iter().all(|pole| {
+            !to.contains_value(pole, EFF_ZERO_SQRT)
+                || own.contains_value(pole, EFF_ZERO_SQRT)
+                || placed.contains_value(pole, EFF_ZERO_SQRT)
+        })
+}
+
 /// Whether `surface` sweeps a planar generator round an axis, its STEP u the sweep angle in
 /// degrees, and inverts in closed form over its own sweep: a cone or a sphere, or a torus or
 /// surface of revolution with a planar generator. A sphere's two faces split along a meridian
@@ -3472,6 +3495,62 @@ mod tests {
             assert_eq!(covered.min().x, 0.0, "pole {pole}: {covered:?}");
             assert_eq!(covered.max().x, 360.0, "pole {pole}: {covered:?}");
         }
+        Ok(())
+    }
+
+    /// solidcraft#37410: a dome, a ball's latitudes from -90 to 60, covers the lune of the same
+    /// sphere that holds its missing pole in the middle, and its sphere grows to the whole ball. A
+    /// pole that only the margin reaches, or one that is not placed, still goes to the fold check.
+    #[test]
+    fn a_dome_grows_to_the_pole_placed_in_the_other_ones_domain() -> Result<()> {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::surface::sphere::{Sphere, SphereOptions};
+        let k = Kernel::default();
+        let centre = Vec3::new(1.0, 2.0, 0.5);
+        let at = Axis2Placement::new(centre, Vec3::X, Vec3::Y);
+        let other = Surface::from(Sphere::create_canonical(&k, &at, 6.0)?);
+        let lune = other.convert_domain_from_step_to_nurbs(
+            &k,
+            &Extent2d::from_bounds(45.0, -90.0, 135.0, 90.0),
+        )?;
+        // (z x x = y: the dome's axis lies at the other's longitude 90)
+        let mut dome = Sphere::new(
+            &k,
+            centre,
+            Vec3::Z,
+            Vec3::X,
+            Extent2d::from_bounds(0.0, -90.0, 360.0, 60.0),
+            6.0,
+            SphereOptions::default(),
+        )?;
+        dome.set_places_poles(true);
+        let mut dome = Surface::from(dome);
+        let covered =
+            dome.cover_coincident_surface_deferring_trims(&k, &other, 1.0e-6, Some(&lune))?;
+        assert!(covered.success, "{covered:?}");
+        let covered = covered.covered_step_domain.expect("a covered domain");
+        assert_eq!(covered.max().y, 90.0, "{covered:?}");
+        let own = dome.step_uv_domain();
+        assert_eq!((own.min().y, own.max().y), (-90.0, 90.0));
+
+        let span = |lo: f64, hi: f64| Extent1d::from_min_max(lo, hi);
+        let upper = span(90.0, 90.0);
+        assert!(ends_at_placed_poles(
+            &span(-90.0, 60.0),
+            &span(-90.0, 90.0),
+            &upper
+        ));
+        // the lower pole is reached by the margin alone, or no pole is placed
+        assert!(!ends_at_placed_poles(
+            &span(-60.0, 60.0),
+            &span(-90.0, 90.0),
+            &upper
+        ));
+        assert!(!ends_at_placed_poles(
+            &span(-90.0, 60.0),
+            &span(-90.0, 90.0),
+            &Extent1d::new()
+        ));
         Ok(())
     }
 
