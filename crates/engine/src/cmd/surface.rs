@@ -8133,6 +8133,45 @@ mod tests {
         }
     }
 
+    /// #38596: a bar 4 x 25 swept along 60, an arc of radius 40 and `angle` degrees, and 60 more. Its
+    /// flat side, three faces in the plane y = -2, offsets by -2 at every bend angle: at 1°, 4° and
+    /// 4.5° it was refused, as it was at 3° with the path's points off by a rounding.
+    ///
+    /// The path's arc is about (60, 40) of the plane y = 0 (x, z), z from 5 to 30 being 35 to 10 from
+    /// there. A plane's offset keeps its outline, so the area is
+    /// 2 · 60 · 25 + (35² - 10²) / 2 · angle = 3000 + 562.5 · angle, the angle in radians.
+    #[test]
+    fn offset_surface_of_a_swept_bars_flat_side_builds_at_every_bend_angle() {
+        // The sketch plane XZ has its y along -z.
+        for (angle, nudge) in [(1.0f64, 0.0), (3.0, 0.0), (3.0, 3e-14), (4.0, 0.0), (4.5, 0.0), (10.0, 0.0)] {
+            let turn = angle.to_radians();
+            let (sin, cos) = (turn.det_sin(), turn.det_cos());
+            let (mid_sin, mid_cos) = ((turn / 2.0).det_sin(), (turn / 2.0).det_cos());
+            let start = [60.0 + nudge, 0.0];
+            let end = [60.0 + 40.0 * sin, 40.0 * cos - 40.0];
+            let mut s = Session::default();
+            run(&mut s, "sketch.create", json!({"plane": "YZ", "name": "Sec"}));
+            run(&mut s, "sketch.line", json!({"points": [[-2, 5], [2, 5], [2, 30], [-2, 30]], "closed": true}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Path"}));
+            run(&mut s, "sketch.line", json!({"points": [[0, 0], start]}));
+            let through = [60.0 + 40.0 * mid_sin, 40.0 * mid_cos - 40.0];
+            run(&mut s, "sketch.arc.three_point", json!({"start": start, "through": through, "end": end}));
+            run(&mut s, "sketch.line", json!({"points": [end, [end[0] + 60.0 * cos, end[1] - 60.0 * sin]]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.sweep", json!({"sketch": "Sec", "path_sketch": "Path", "path": ["l1", "a1", "l2"], "body_name": "Part"}));
+            // 20 from the arc's axis on the bend and beside it, 30 along the second straight.
+            let bend = [60.0 + 20.0 * mid_sin, -2.0, 40.0 - 20.0 * mid_cos];
+            let far = [60.0 + 20.0 * sin + 30.0 * cos, -2.0, 40.0 - 20.0 * cos + 30.0 * sin];
+            let faces = json!([far, bend, [10.0, -2.0, 20.0]]);
+            run(&mut s, "surface.offset", json!({"faces": faces, "body": "Part", "distance": -2, "body_name": "Web"}));
+            let want = 3000.0 + 562.5 * turn;
+            assert!((area(&s, "Web") - want).abs() < 0.05, "{angle}°, {nudge}: {} != {want}", area(&s, "Web"));
+            let bb = solidcraft_kernel::measure(&s.world_state().unwrap().body("Web").unwrap().body).unwrap().bbox;
+            assert!(bb.min.y.abs() < 1e-6 && bb.max.y.abs() < 1e-6, "{angle}°, {nudge}: {bb:?}");
+        }
+    }
+
     /// Offset Surface: a cylinder's side (one face, closed along its seam) picked with its chain
     /// moved out to radius 12; a box top moved up exactly; a zero distance copies; past the axis
     /// refused, the design left as it was; undo, redo and reopening.
