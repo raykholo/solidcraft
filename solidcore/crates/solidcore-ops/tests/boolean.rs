@@ -4041,7 +4041,7 @@ fn turned_ball_less_a_quarter(turns: [f64; 3], from: f64) -> Body {
 }
 
 /// The turned ball less its quarter from 45 degrees joined with the unturned one less its quarter
-/// from `other`, as an application joins them: tried a second way where the first answer does not
+/// from `other`, as an application joins them: tried the other ways where the first answer does not
 /// stand ([`session::settling_latitudes`]).
 fn turned_balls_joined(turns: [f64; 3], other: f64) -> Body {
     let a = turned_ball_less_a_quarter(turns, 45.0);
@@ -4059,7 +4059,8 @@ fn turned_balls_joined(turns: [f64; 3], other: f64) -> Body {
 /// lacking the longitudes 45..135 and 135..225. No longitude is lacking in both, so the join is
 /// the whole ball: 4/3 pi 6^3 = 288 pi, and its surface one sphere with nothing on it to divide
 /// it, so one face. The pole of the first ball at longitude 200 stands in the second one's
-/// quarter: with the latitudes taken one way the merges stopped at two faces of that sphere.
+/// quarter. The join is refused with the latitudes taken the usual way and built with them taken
+/// from the axis; merges that place the poles first would stop at two faces of that sphere.
 #[test]
 fn issue_37410_two_turned_balls_that_make_a_whole_ball_have_one_face() {
     all_fixes();
@@ -4090,6 +4091,27 @@ fn issue_37410_turned_balls_with_quarters_side_by_side_or_apart_make_a_whole_bal
                 volume(&r)
             );
         }
+    }
+}
+
+/// solidcraft#37410: the refused joins themselves, the first ball's axis flat (90 degrees off z)
+/// and a pole of it inside its own quarter 45..135: at the longitude 90, or, with the axis at
+/// 300, the opposite pole at 120. The second ball lacks 195..285, so no longitude is lacking in
+/// both and each join is the whole ball of 288 pi, one valid solid.
+#[test]
+fn issue_37410_a_pole_inside_the_balls_own_quarter_joins() {
+    all_fixes();
+    for turns in [
+        [225.0, 90.0, 90.0],
+        [45.0, 90.0, 90.0],
+        [225.0, 90.0, 300.0],
+    ] {
+        let r = turned_balls_joined(turns, 195.0);
+        let report = r.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{turns:?}: {}", report.text);
+        assert_eq!(r.solid_count().unwrap(), 1, "{turns:?}");
+        let got = volume(&r);
+        assert!(near(got, 288.0 * PI), "{turns:?}: {got}");
     }
 }
 

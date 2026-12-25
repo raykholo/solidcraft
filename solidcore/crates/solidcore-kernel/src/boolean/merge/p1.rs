@@ -1247,37 +1247,29 @@ fn sphere_of(brep: &Brep, f: FaceId) -> Result<Option<&crate::surface::sphere::S
 
 /// Not upstream (tangency-labs/solidcraft#37410): whether the merges of `brep`'s faces place the
 /// poles of the spheres they keep and take out the seams of the ones that go
-/// ([`crate::surface::sphere::Sphere::set_merged_poles`]).
+/// ([`crate::surface::sphere::Sphere::set_places_poles`]).
 fn merges_place_poles(brep: &Brep) -> Result<bool> {
     for &f in brep.face_list() {
-        if sphere_of(brep, f)?.is_some_and(crate::surface::sphere::Sphere::places_poles) {
+        if sphere_of(brep, f)?.is_some_and(|s| s.places_poles) {
             return Ok(true);
         }
     }
     Ok(false)
 }
 
-/// Not upstream (tangency-labs/solidcraft#37410): whether `brep`, a boolean's result, has the
-/// surface of one ball in more pieces than its shape asks for, and one of those pieces rests on a
-/// pole a merge placed ([`crate::surface::sphere::MergedPoles::Placed`]): an edge lies between
-/// two faces of one sphere, which run smoothly into each other there and are no single face with
-/// its seam. Such a body is sound, and the merges stopped where another way of taking the
-/// latitudes may not.
+/// Not upstream (tangency-labs/solidcraft#37410): whether `brep`, the result of a boolean whose
+/// merges place poles ([`crate::surface::sphere::Sphere::set_places_poles`]), has the surface of
+/// one ball in more pieces than its shape asks for: an edge lies between two faces of one sphere,
+/// which run smoothly into each other there and are no single face with its seam. Such a body is
+/// sound, and the merges stopped where another way of taking the latitudes may not.
 ///
-/// A ball in pieces no pole was placed in is not meant: there the merges go as they always went.
+/// `false` for any other boolean: there the merges go as they always went.
 ///
 /// # Errors
 ///
 /// Those of reading the B-rep's edges and faces.
 pub fn ball_left_in_pieces(brep: &Brep) -> Result<bool> {
-    let is_placed = |s: &crate::surface::sphere::Sphere| {
-        s.merged_poles == crate::surface::sphere::MergedPoles::Placed
-    };
-    let mut placed = false;
-    for &f in brep.face_list() {
-        placed |= sphere_of(brep, f)?.is_some_and(is_placed);
-    }
-    if !placed {
+    if !merges_place_poles(brep)? {
         return Ok(false);
     }
     let tol = crate::geom::tol::ZONE_TOL_3D;
@@ -1294,7 +1286,7 @@ pub fn ball_left_in_pieces(brep: &Brep) -> Result<bool> {
             .position()
             .origin()
             .distance(b.base().position().origin());
-        if (is_placed(a) || is_placed(b)) && apart + (a.radius() - b.radius()).abs() <= tol {
+        if apart + (a.radius() - b.radius()).abs() <= tol {
             return Ok(true);
         }
     }

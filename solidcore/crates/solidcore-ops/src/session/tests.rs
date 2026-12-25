@@ -1368,3 +1368,36 @@ fn a_cut_wrong_at_a_dip_with_and_without_the_crossing_is_made_without_the_split(
     assert!(!valid(&split.unwrap().unwrap()));
     assert_eq!(runs.take(), [false]);
 }
+
+/// tangency-labs/solidcraft#37410: the four readings that place no pole come first, and the first
+/// answer of theirs that stands is taken as it is. With poles placed, an answer that leaves a ball
+/// in pieces is given up only for one that stands and does not.
+#[test]
+fn a_ball_left_in_pieces_is_tried_the_other_way_only_with_poles_placed() {
+    // (what a try gives: whether its answer stands, and whether it leaves a ball in pieces)
+    let (refused, whole, pieces) = ((false, false), (true, false), (true, true));
+    for (tries, kept, made) in [
+        // without placed poles nothing is asked about the pieces
+        ([pieces, whole, whole, whole, whole, whole], 0, 1),
+        ([refused, pieces, whole, whole, whole, whole], 1, 2),
+        ([refused, refused, refused, refused, whole, whole], 4, 5),
+        ([refused, refused, refused, refused, pieces, whole], 5, 6),
+        ([refused, refused, refused, refused, pieces, pieces], 4, 6),
+        ([refused, refused, refused, refused, pieces, refused], 4, 6),
+        ([refused, refused, refused, refused, refused, pieces], 5, 6),
+        ([refused; 6], 0, 6),
+    ] {
+        let count = Cell::new(0_usize);
+        let answer = settling_latitudes(
+            || {
+                let n = count.replace(count.get() + 1);
+                assert_eq!(ball_reading().places_poles, n >= 4, "try {n} of {tries:?}");
+                note_ball_in_pieces(tries[n].1);
+                n
+            },
+            |&n| tries[n].0,
+        );
+        assert_eq!((answer, count.get()), (kept, made), "{tries:?}");
+        assert_eq!(ball_reading(), BallReading::USUAL);
+    }
+}

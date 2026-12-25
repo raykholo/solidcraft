@@ -400,7 +400,7 @@ pub(crate) struct BallReading {
     /// ([`solidcore::surface::sphere::Sphere::set_poles_in`]).
     pub(crate) poles_in: bool,
     /// The merges place the poles of the spheres they keep
-    /// ([`solidcore::surface::sphere::Sphere::set_merged_poles`]).
+    /// ([`solidcore::surface::sphere::Sphere::set_places_poles`]).
     pub(crate) places_poles: bool,
 }
 
@@ -443,10 +443,10 @@ impl BallReading {
 /// [`take_failure_detail`] and [`take_failure_code`].
 ///
 /// Where that fails too, the merges are allowed to place the poles of the spheres they keep
-/// ([`solidcore::surface::sphere::Sphere::set_merged_poles`], tangency-labs/solidcraft#37410), with
+/// ([`solidcore::surface::sphere::Sphere::set_places_poles`], tangency-labs/solidcraft#37410), with
 /// the latitudes taken one way and the other. Whatever builds without that is what it always was.
 /// With poles placed, an answer that stands is tried the other way as well where its last boolean
-/// left the face of one ball in pieces and rests on a placed pole
+/// left the face of one ball in pieces
 /// ([`solidcore::boolean::merge::p1::ball_left_in_pieces`]): the merges stopped there for the same
 /// rounding. The other answer is then returned only where it stands and left none.
 ///
@@ -478,6 +478,8 @@ pub fn settling_latitudes<T>(mut attempt: impl FnMut() -> T, stands: impl Fn(&T)
         return last;
     }
     if placed_stands {
+        // (the words and code of the other answer's failure are not this one's)
+        let _ = (take_failure_detail(), take_failure_code());
         return placed;
     }
     DETAIL.with(|d| d.replace(words));

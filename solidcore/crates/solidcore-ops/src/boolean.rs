@@ -36,7 +36,6 @@ use solidcore::query::boundary_points::boundary_points;
 use solidcore::query::self_intersection::{
     face_boxes, find_non_adjacent_crossing, SelfIntersectionProbeOptions, DEFAULT_MAX_PAIR_TESTS,
 };
-use solidcore::surface::sphere::MergedPoles;
 use solidcore::surface::surface::SurfaceKind;
 use solidcore::topology::api_files::rebuild_native;
 use solidcore::topology::brep::p3::{
@@ -179,20 +178,15 @@ fn take(b: &Body) -> (Brep, Proof) {
 /// whether a face may grow up to a pole
 /// ([`Sphere::set_poles_in`](solidcore::surface::sphere::Sphere::set_poles_in)) and whether a merge
 /// places the poles
-/// ([`Sphere::set_merged_poles`](solidcore::surface::sphere::Sphere::set_merged_poles)).
+/// ([`Sphere::set_places_poles`](solidcore::surface::sphere::Sphere::set_places_poles)).
 fn read_balls(b: &mut Brep, reading: BallReading) -> KernelResult<()> {
-    let poles = if reading.places_poles {
-        MergedPoles::Place
-    } else {
-        MergedPoles::AsDropped
-    };
     for f in b.face_list().to_vec() {
         if let Some(surface) = b.face_mut(f)?.surface.as_mut() {
             if matches!(surface.kind(), SurfaceKind::Sphere(_)) {
                 if let SurfaceKind::Sphere(sphere) = surface.kind_mut() {
                     sphere.set_latitude_from_axis(reading.from_axis);
                     sphere.set_poles_in(reading.poles_in);
-                    sphere.set_merged_poles(poles);
+                    sphere.set_places_poles(reading.places_poles);
                 }
             }
         }
@@ -200,8 +194,8 @@ fn read_balls(b: &mut Brep, reading: BallReading) -> KernelResult<()> {
     Ok(())
 }
 
-/// `done` with its body's spheres read as every other body's are. Whether a placed pole left a
-/// ball in pieces ([`ball_left_in_pieces`]) is told to the session first, for
+/// `done` with its body's spheres read as every other body's are. Whether merges that place
+/// poles left a ball in pieces ([`ball_left_in_pieces`]) is told to the session first, for
 /// [`settling_latitudes`](crate::session::settling_latitudes).
 fn balls_put_back(mut done: Done) -> KernelResult<Done> {
     if let Done::Body(b, _) = &mut done {
