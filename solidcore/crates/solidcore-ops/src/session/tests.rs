@@ -1253,6 +1253,65 @@ fn an_operation_refused_with_an_added_crossing_is_done_again_without() {
     ));
 }
 
+/// solidcraft#37410: with the poles placed, an answer that stands but left a ball in pieces gives
+/// way to the other one only where that is a body with none in pieces. Stopped work, a refusal, an
+/// empty answer, and a body in pieces again leave it as it is. Where it does not stand, the last
+/// answer is taken if it does, in pieces too, and the first of all if none stands.
+#[test]
+fn a_ball_in_pieces_gives_way_only_to_a_whole_one() {
+    // (an answer, and what its boolean says of its ball)
+    type Try = (Result<Option<u8>>, Option<bool>);
+    let runs = |placed: Try, last: Try| {
+        let mut answers = vec![last, placed];
+        let mut ran = 0;
+        let answer = settling_latitudes(
+            || {
+                ran += 1;
+                if !ball_reading().places_poles {
+                    note_ball_in_pieces(None);
+                    return Err(Error::Argument);
+                }
+                let (answer, in_pieces) = answers.pop().unwrap();
+                note_ball_in_pieces(in_pieces);
+                answer
+            },
+            |r| matches!(r, Ok(_) | Err(Error::Cancelled)),
+        );
+        // (the usual reading and the three others come first)
+        (answer, ran - 4)
+    };
+    let refused = || (Err(Error::Empty), None);
+    let pieces = || (Ok(Some(1)), Some(true));
+    assert!(matches!(
+        runs((Ok(Some(1)), Some(false)), refused()),
+        (Ok(Some(1)), 1)
+    ));
+    assert!(matches!(
+        runs(pieces(), (Ok(Some(2)), Some(false))),
+        (Ok(Some(2)), 2)
+    ));
+    for last in [
+        (Ok(Some(2)), Some(true)),
+        (Ok(None), None),
+        (Err(Error::Cancelled), None),
+        refused(),
+    ] {
+        assert!(matches!(runs(pieces(), last), (Ok(Some(1)), 2)));
+    }
+    assert!(matches!(
+        runs(refused(), (Ok(Some(2)), Some(true))),
+        (Ok(Some(2)), 2)
+    ));
+    assert!(matches!(
+        runs(refused(), (Err(Error::Cancelled), None)),
+        (Err(Error::Cancelled), 2)
+    ));
+    assert!(matches!(
+        runs(refused(), refused()),
+        (Err(Error::Argument), 2)
+    ));
+}
+
 /// #36862: an answer that stands but is wrong at a dip beside an added crossing is made again
 /// without, and refused where that one is wrong at a dip far from thin. A dip within 100 tolerances
 /// is held against neither.

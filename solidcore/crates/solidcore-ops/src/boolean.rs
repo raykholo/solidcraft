@@ -205,7 +205,7 @@ fn read_balls(b: &mut Brep, reading: BallReading) -> KernelResult<()> {
 /// [`settling_latitudes`](crate::session::settling_latitudes).
 fn balls_put_back(mut done: Done) -> KernelResult<Done> {
     if let Done::Body(b, _) = &mut done {
-        crate::session::note_ball_in_pieces(ball_left_in_pieces(b)?);
+        crate::session::note_ball_in_pieces(Some(ball_left_in_pieces(b)?));
         read_balls(b, BallReading::USUAL)?;
     }
     Ok(done)
@@ -307,7 +307,7 @@ pub fn boolean_with(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Resu
     // kernel failure stays the generic one their fallbacks act on.
     let not_imprinted = std::cell::Cell::new(None);
     let balls = crate::session::ball_reading();
-    crate::session::note_ball_in_pieces(false);
+    crate::session::note_ball_in_pieces(None);
     let d = run_taking("SmApiBoolean", &operands(&both), |k| {
         let [a, b] = &both;
         let mut operands = [take(a), take(b)];
@@ -1247,7 +1247,7 @@ pub fn union_all_with(bodies: Vec<Body>, contract: Contract) -> Result<Body> {
     }
     usable("union_all", &bodies)?;
     let balls = crate::session::ball_reading();
-    crate::session::note_ball_in_pieces(false);
+    crate::session::note_ball_in_pieces(None);
     let d = run_taking("union_all", &operands(&bodies), |k| {
         let mut held: Vec<(Brep, Proof)> = bodies.iter().map(take).collect();
         let expect = expect_of(k, &mut held, contract)?;
