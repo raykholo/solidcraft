@@ -133,12 +133,13 @@ pub fn badge(ui: &egui::Ui, rect: egui::Rect) {
 }
 
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    let lowest = crate::sc3000_round5::lowest_in_the_middle(app, ctx.content_rect());
     let credits = &mut app.help.sc3000_credits;
     if credits.top_up {
         top_up(credits, ctx);
     }
     if let Some(charge) = credits.note.clone() {
-        match note(ctx, &charge) {
+        match note(ctx, &charge, lowest) {
             Some(true) => {
                 credits.note = None;
                 credits.top_up = true;
@@ -173,12 +174,13 @@ fn top_up(credits: &mut Credits, ctx: &egui::Context) {
 }
 
 /// The note after a priced command, at the bottom centre above the back-up note's place. Returns
-/// `Some(true)` for Top up and `Some(false)` for OK or its close.
-fn note(ctx: &egui::Context, charge: &Charge) -> Option<bool> {
+/// `Some(true)` for Top up and `Some(false)` for OK or its close. It ends above `lowest`.
+fn note(ctx: &egui::Context, charge: &Charge, lowest: f32) -> Option<bool> {
     use ui_kit::toast::{Action, Extras, Lead, Place};
     let t = solidcraft_theme::Tokens::get();
     let screen = ctx.content_rect();
-    let free = egui::Rect::from_min_max(screen.min + egui::vec2(t.space_16, 0.0), screen.max - egui::vec2(t.space_16, t.space_24 * 6.0));
+    let mut free = egui::Rect::from_min_max(screen.min + egui::vec2(t.space_16, 0.0), screen.max - egui::vec2(t.space_16, t.space_24 * 6.0));
+    free.max.y = free.max.y.min(lowest);
     let text = std::format!("{}\n{}", charge.text, crate::tr!("sc3000.credits.trial", balance = &amount(0.0)));
     let actions = [(crate::tr!("sc3000.credits.top_up"), Action::Primary), (crate::tr!("sc3000.credits.ok"), Action::Dismiss)];
     let extras = Extras { close: Some("sc3000_credits_note"), close_label: Some(crate::tr!("sc3000.credits.ok")), ..Extras::default() };

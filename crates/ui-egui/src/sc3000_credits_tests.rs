@@ -141,6 +141,30 @@ fn fillets_shells_and_pack_appearances_are_pro_and_still_work() {
 }
 
 #[test]
+fn the_note_covers_neither_the_back_up_note_nor_the_buttons() {
+    let _language = solidcraft_ui_text::scope("en");
+    let mut h = harness();
+    plate(&mut h);
+    for (width, height) in [(1600, 900), (1280, 800), (700, 900), (420, 900)] {
+        h.call("ui.resize", json!({"width":width,"height":height}));
+        for nag in [false, true] {
+            h.app.help.sc3000_round5.note = Some(egui::vec2(380.0, 62.0));
+            h.app.help.sc3000_account.show_nag(nag);
+            h.frames(4);
+            let note = rect_of("sc3000_credits:note").expect("the price note");
+            let layout = h.app.viewport.layout.as_ref().unwrap();
+            assert!(layout.viewport.contains_rect(note), "at {width}: {note:?} in {:?}", layout.viewport);
+            let page = crate::sc3000_round5::note_rect(&h.app).unwrap();
+            let back_up = h.app.help.sc3000_account.nag_rect();
+            assert_eq!(back_up.is_some(), nag, "the back-up note at {width}");
+            for other in [layout.navigation, page].into_iter().chain(back_up) {
+                assert!(!note.intersects(other), "at {width}, back-up note {nag}: {note:?} covers {other:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn top_up_has_nothing_to_buy_and_ok_closes_the_note() {
     let _language = solidcraft_ui_text::scope("en");
     let mut h = harness();

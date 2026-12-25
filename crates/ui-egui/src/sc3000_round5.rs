@@ -244,6 +244,17 @@ pub fn note_lift(app: &SolveApp) -> f32 {
     note_rect(app).map_or(0.0, |note| bottom - NOTE_GAP - note.bottom())
 }
 
+/// Half as wide as the widest note in the middle of the window.
+const HALF_A_NOTE: f32 = 240.0;
+
+/// Where a note in the middle of the window must end to cover nothing along the bottom, the page's
+/// own note included where the window is so narrow that it reaches the middle.
+pub fn lowest_in_the_middle(app: &SolveApp, window: egui::Rect) -> f32 {
+    let middle = egui::Rangef::new(window.center().x - HALF_A_NOTE, window.center().x + HALF_A_NOTE);
+    let below = along_the_bottom(app).into_iter().chain(note_rect(app));
+    below.filter(|rect| rect.x_range().intersects(middle)).map(|rect| rect.top() - NOTE_GAP).fold(window.bottom(), f32::min)
+}
+
 /// Where the view `rect` has its watermark of `size`: clear of what lies along the bottom, and of the page's note.
 fn watermark_rect(app: &SolveApp, rect: egui::Rect, size: egui::Vec2) -> egui::Rect {
     let mut others = along_the_bottom(app);
