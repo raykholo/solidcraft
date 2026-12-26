@@ -1,0 +1,340 @@
+//! The press-in command scripts are tool designs, with independently derived catalogue geometry.
+#![cfg(feature = "solidcore")]
+
+use std::f64::consts::PI;
+
+use crate::Session;
+use serde_json::Value;
+use solidcraft_derive::json;
+use solidcraft_doc::hardware_catalog::{HardwareKind, hardware_sizes_of};
+use solidcraft_doc::hardware_part::hardware_part;
+use solidcraft_doc::{AlignFrame, FeatureKind};
+use solidcraft_kernel::{self as kernel, BoolOp};
+
+const NUT: &str = include_str!("../../../../examples/tools/press-in/nut.json");
+const FLUSH_NUT: &str = include_str!("../../../../examples/tools/press-in/flush-nut.json");
+const STUD: &str = include_str!("../../../../examples/tools/press-in/stud.json");
+const STANDOFF: &str = include_str!("../../../../examples/tools/press-in/blind-standoff.json");
+
+fn run(s: &mut Session, command: &str, params: Value) -> Value {
+    s.execute(command, &params).unwrap_or_else(|error| panic!("{command} {params}: {error}"))
+}
+
+fn clean(s: &Session) {
+    for result in &s.model.results {
+        assert!(result.error.is_none(), "{}: {:?}", result.name, result.error);
+    }
+}
+
+fn script(text: &str) -> Session {
+    let mut s = Session::default();
+    let commands: Value = serde_json::from_str(text).unwrap();
+    s.run_script(&commands).unwrap();
+    clean(&s);
+    s
+}
+
+fn change(s: &mut Session, name: &str, value: f64) {
+    run(s, "parameters.change", json!({"name": name, "expression": format!("{value} mm")}));
+}
+
+fn body(s: &Session, name: &str) -> kernel::Body {
+    s.model.state().body(name).unwrap_or_else(|| panic!("no {name}")).body.clone()
+}
+
+fn close(actual: f64, expected: f64) {
+    assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+}
+
+fn geometry(body: &kernel::Body, volume: f64, radius: f64, low: f64, high: f64) {
+    close(kernel::measure(body).unwrap().volume, volume);
+    // These are the exact trimmed-surface bounds; framing bounds are not a geometry oracle.
+    let bounds = body.exact_bounds().unwrap();
+    for (actual, expected) in [bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z]
+        .into_iter()
+        .zip([-radius, -radius, low, radius, radius, high])
+    {
+        close(actual, expected);
+    }
+}
+
+/// The figures below are transcribed from docs/hardware-catalogue.md, independently of
+/// hardware_outer and the scripts. Each row supplies (thin sheet, shank depth there, depth at
+/// 4 mm). For projecting parts depth is L, not L-t. No embedded head adds to that cylinder.
+struct Row {
+    thread: &'static str,
+    diameter: f64,
+    hole: f64,
+    shank: f64,
+    head: f64,
+    head_height: f64,
+    thin: f64,
+    depths: [f64; 2],
+}
+
+fn rows(kind: HardwareKind) -> Vec<Row> {
+    let figures = match kind {
+        HardwareKind::Nut => vec![
+            ("M2", 2.0, 4.25, 4.20, 6.35, 1.5, 0.8, [0.77, 1.38]),
+            ("M2.5", 2.5, 4.25, 4.20, 6.35, 1.5, 0.8, [0.77, 1.38]),
+            ("M3", 3.0, 4.25, 4.20, 6.35, 1.5, 0.8, [0.77, 1.38]),
+            ("M4", 4.0, 5.4, 5.38, 7.95, 2.0, 0.8, [0.77, 1.38]),
+            ("M5", 5.0, 6.4, 6.33, 8.75, 2.0, 0.8, [0.77, 1.38]),
+            ("M6", 6.0, 8.75, 8.72, 11.10, 4.08, 0.92, [0.89, 2.21]),
+            ("M8", 8.0, 10.5, 10.47, 12.65, 5.47, 1.4, [1.38, 2.21]),
+        ],
+        HardwareKind::FlushNut => vec![
+            ("M2.5", 2.5, 4.4, 4.35, 0.0, 0.0, 1.53, [1.50, 2.30]),
+            ("M3", 3.0, 4.4, 4.35, 0.0, 0.0, 1.53, [1.50, 2.30]),
+            ("M4", 4.0, 7.4, 7.35, 0.0, 0.0, 1.53, [1.50, 2.30]),
+            ("M5", 5.0, 7.92, 7.90, 0.0, 0.0, 1.53, [1.50, 2.30]),
+            ("M6", 6.0, 8.75, 8.72, 0.0, 0.0, 3.18, [3.05, 3.05]),
+        ],
+        HardwareKind::Stud => vec![
+            ("M3", 3.0, 3.0, 3.0, 0.0, 0.0, 1.0, [12.0; 2]),
+            ("M4", 4.0, 4.0, 4.0, 0.0, 0.0, 1.0, [12.0; 2]),
+            ("M5", 5.0, 5.0, 5.0, 0.0, 0.0, 1.0, [12.0; 2]),
+            ("M6", 6.0, 6.0, 6.0, 0.0, 0.0, 1.6, [12.0; 2]),
+            ("M8", 8.0, 8.0, 8.0, 0.0, 0.0, 2.4, [12.0; 2]),
+        ],
+        HardwareKind::Standoff => vec![
+            ("M3", 3.0, 4.2, 4.19, 0.0, 0.0, 1.0, [12.0; 2]),
+            ("M4", 4.0, 7.2, 7.12, 0.0, 0.0, 1.3, [12.0; 2]),
+            ("M5", 5.0, 7.2, 7.12, 0.0, 0.0, 1.3, [12.0; 2]),
+        ],
+    };
+    figures
+        .into_iter()
+        .map(|(thread, diameter, hole, shank, head, head_height, thin, depths)| Row {
+            thread,
+            diameter,
+            hole,
+            shank,
+            head,
+            head_height,
+            thin,
+            depths,
+        })
+        .collect()
+}
+
+/// R, C, E and d are the hole, shank, head and nominal thread diameters from the table.
+/// Remove = pi/4 R²(t+0.02): only 0.01 mm run-out beyond each sheet face.
+/// Nut = pi/4 [(C²-d²)s + (E²-d²)T], box ±E/2, -s..T.
+/// Flush nut = pi/4 (C²-d²)s, box ±C/2, -s..0.
+/// Stud = pi/4 d²L, box ±d/2, -t..L-t; a blind standoff subtracts pi/4 d²b
+/// from pi/4 C²L and has the same axial box. At L=12 the table gives b=5 mm.
+fn check_row(s: &Session, kind: HardwareKind, row: &Row, thickness: f64, depth: f64, length: f64, bore_depth: f64) {
+    clean(s);
+    let state = s.model.state();
+    assert_eq!(state.bodies.len(), 2);
+    let tag = s.doc.features.iter().find(|feature| matches!(feature.kind, FeatureKind::AmalgamTag { .. })).unwrap();
+    let FeatureKind::AmalgamTag { remove, add, new, seat } = &tag.kind else { unreachable!() };
+    assert_eq!(remove.iter().map(|body| body.0.as_str()).collect::<Vec<_>>(), ["Mounting hole"]);
+    assert!(add.is_empty());
+    assert_eq!(new.iter().map(|body| body.0.as_str()).collect::<Vec<_>>(), ["Part"]);
+    assert!(matches!(seat, Some(AlignFrame::SketchPoint { point, .. }) if point == "seat"));
+    let frame = seat.as_ref().unwrap().placement(&s.doc, &state).unwrap();
+    assert_eq!(frame, solidcraft_doc::IDENTITY);
+    geometry(&body(s, "Mounting hole"), PI / 4.0 * row.hole.powi(2) * (thickness + 0.02), row.hole / 2.0, -thickness - 0.01, 0.01);
+    let (volume, radius, low, high) = match kind {
+        HardwareKind::Nut => (
+            PI / 4.0 * ((row.shank.powi(2) - row.diameter.powi(2)) * depth + (row.head.powi(2) - row.diameter.powi(2)) * row.head_height),
+            row.head / 2.0,
+            -depth,
+            row.head_height,
+        ),
+        HardwareKind::FlushNut => (PI / 4.0 * (row.shank.powi(2) - row.diameter.powi(2)) * depth, row.shank / 2.0, -depth, 0.0),
+        HardwareKind::Stud => (PI / 4.0 * row.diameter.powi(2) * length, row.diameter / 2.0, -thickness, length - thickness),
+        HardwareKind::Standoff => {
+            (PI / 4.0 * (row.shank.powi(2) * length - row.diameter.powi(2) * bore_depth), row.shank / 2.0, -thickness, length - thickness)
+        }
+    };
+    let part = body(s, "Part");
+    geometry(&part, volume, radius, low, high);
+    let expected = hardware_part(kind, row.thread, kind.has_length().then_some(length), thickness).unwrap();
+    geometry(&expected.body, volume, radius, low, high);
+    // Equal boxes and volume alone would miss a displaced bore. Neither solid may have
+    // material outside the other: check both exact differences, including the blind bottom.
+    for (a, b) in [(&part, &expected.body), (&expected.body, &part)] {
+        if let Some(difference) = kernel::boolean(a, b, BoolOp::Cut).unwrap() {
+            close(kernel::measure(&difference).unwrap().volume, 0.0);
+        }
+    }
+    assert!(state.modelled_threads.is_empty());
+    assert_eq!(state.threads.len(), 1);
+    assert_eq!(state.threads[0].designation, row.thread);
+    assert_eq!(state.threads[0].internal, kind != HardwareKind::Stud);
+}
+
+fn check_script(text: &str, kind: HardwareKind) {
+    let mut s = script(text);
+    let rows = rows(kind);
+    let expected: Vec<_> = rows.iter().map(|row| row.thread).collect();
+    assert_eq!(s.doc.configs.rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), expected);
+    assert_eq!(hardware_sizes_of(kind).iter().map(|row| row.thread).collect::<Vec<_>>(), expected);
+    for row in rows {
+        run(&mut s, "config.activate", json!({"row": row.thread}));
+        for (thickness, depth) in [row.thin, 4.0].into_iter().zip(row.depths) {
+            change(&mut s, "SheetThickness", thickness);
+            check_row(&s, kind, &row, thickness, depth, 12.0, 5.0);
+        }
+    }
+}
+
+#[test]
+fn nut_script_has_catalogue_remove_and_new_bodies_for_every_row_and_two_thicknesses() {
+    check_script(NUT, HardwareKind::Nut);
+}
+
+#[test]
+fn flush_nut_script_has_catalogue_remove_and_new_bodies_for_every_row_and_two_thicknesses() {
+    check_script(FLUSH_NUT, HardwareKind::FlushNut);
+}
+
+#[test]
+fn stud_script_has_catalogue_remove_and_new_bodies_for_every_row_and_two_thicknesses() {
+    check_script(STUD, HardwareKind::Stud);
+}
+
+#[test]
+fn blind_standoff_script_has_catalogue_remove_and_new_bodies_for_every_row_and_two_thicknesses() {
+    check_script(STANDOFF, HardwareKind::Standoff);
+}
+
+/// Just below the first printed code no part exists. At the code itself the table's
+/// shorter shank fits: e.g. a 1.53 mm sheet admits a 1.50 mm flush nut, but 1.52 does not.
+/// Recover at the boundary and recheck the neighbour at 4 mm to catch stale bodies.
+#[test]
+fn nut_scripts_do_not_invent_a_shank_for_thin_stock_and_recover_when_a_code_fits() {
+    for (text, kind) in [(NUT, HardwareKind::Nut), (FLUSH_NUT, HardwareKind::FlushNut)] {
+        let mut s = script(text);
+        for row in rows(kind) {
+            run(&mut s, "config.activate", json!({"row": row.thread}));
+            let too_thin = row.thin - 0.01;
+            assert!(hardware_part(kind, row.thread, None, too_thin).is_err());
+            change(&mut s, "SheetThickness", too_thin);
+            assert!(s.model.state().body("Part").is_none(), "{} at {too_thin} invented a part", row.thread);
+            assert!(s.model.results.iter().any(|result| result.error.is_some()));
+            geometry(&body(&s, "Mounting hole"), PI / 4.0 * row.hole.powi(2) * (too_thin + 0.02), row.hole / 2.0, -too_thin - 0.01, 0.01);
+            for (thickness, depth) in [row.thin, 4.0].into_iter().zip(row.depths) {
+                change(&mut s, "SheetThickness", thickness);
+                check_row(&s, kind, &row, thickness, depth, 12.0, 5.0);
+            }
+        }
+    }
+}
+
+/// The M3 nut's intermediate code is 0.97 mm from 1.0 to below 1.4 mm; M6 has
+/// 0.89 from 0.92, 1.15 from 1.2, 1.38 from 1.4 and 2.21 from 2.3 mm.
+#[test]
+fn nut_script_changes_shank_only_at_the_printed_codes() {
+    let mut s = script(NUT);
+    for (thread, cases) in [
+        ("M3", &[(0.99, 0.77), (1.0, 0.97), (1.39, 0.97), (1.4, 1.38)][..]),
+        ("M6", &[(1.19, 0.89), (1.2, 1.15), (1.39, 1.15), (1.4, 1.38), (2.29, 1.38), (2.3, 2.21)][..]),
+        ("M8", &[(2.29, 1.38), (2.3, 2.21)][..]),
+    ] {
+        change(&mut s, "SheetThickness", 4.0);
+        run(&mut s, "config.activate", json!({"row": thread}));
+        let row = rows(HardwareKind::Nut).into_iter().find(|row| row.thread == thread).unwrap();
+        for &(thickness, depth) in cases {
+            change(&mut s, "SheetThickness", thickness);
+            check_row(&s, HardwareKind::Nut, &row, thickness, depth, 12.0, 5.0);
+        }
+    }
+}
+
+/// L=6 has a 3.2 mm blind bore, 8 and 10 have 4, 12 has 5, 14 and 16
+/// have 6.5, and 18..25 have 9.5. In between, retain the next shorter entry.
+/// Nut/flush volumes do not depend on L; projecting parts must change with it.
+#[test]
+fn projecting_scripts_follow_overall_length_and_refuse_a_part_that_cannot_project() {
+    for (text, kind) in [(STUD, HardwareKind::Stud), (STANDOFF, HardwareKind::Standoff)] {
+        let mut s = script(text);
+        change(&mut s, "SheetThickness", 2.0);
+        for row in rows(kind).into_iter().filter(|row| row.thread == "M3") {
+            run(&mut s, "config.activate", json!({"row": row.thread}));
+            for (length, bore) in [
+                (6.0, 3.2),
+                (7.99, 3.2),
+                (8.0, 4.0),
+                (10.0, 4.0),
+                (11.99, 4.0),
+                (12.0, 5.0),
+                (14.0, 6.5),
+                (16.0, 6.5),
+                (17.99, 6.5),
+                (18.0, 9.5),
+                (20.0, 9.5),
+                (22.0, 9.5),
+                (25.0, 9.5),
+                (27.0, 9.5),
+            ] {
+                change(&mut s, "OverallLength", length);
+                check_row(&s, kind, &row, 2.0, length, length, bore);
+            }
+            let bad = if kind == HardwareKind::Stud { 2.0 } else { 5.99 };
+            assert!(hardware_part(kind, row.thread, Some(bad), 2.0).is_err());
+            change(&mut s, "OverallLength", bad);
+            assert!(s.model.state().body("Part").is_none());
+            assert!(s.model.results.iter().any(|result| result.error.is_some()));
+            change(&mut s, "OverallLength", 12.0);
+            check_row(&s, kind, &row, 2.0, 12.0, 12.0, 5.0);
+            change(&mut s, "SheetThickness", 12.0);
+            assert!(hardware_part(kind, row.thread, Some(12.0), 12.0).is_err());
+            assert!(s.model.state().body("Part").is_none());
+            change(&mut s, "SheetThickness", 2.0);
+            check_row(&s, kind, &row, 2.0, 12.0, 12.0, 5.0);
+        }
+    }
+}
+
+/// An ordinary 40 x 30 x 2 solid plate has volume 2,400 mm³. The nut's M3
+/// mounting diameter is 4.25 mm, so two disjoint through holes remove
+/// 2*pi*(4.25/2)²*2 = 18.0625*pi mm³. The 0.01 mm cutter run-outs remove
+/// no extra sheet. A third point is present but not selected: it must remain uncut.
+#[test]
+fn nut_remove_cuts_an_ordinary_plate_at_two_sketch_points() {
+    let dir = crate::tests::Folder::new("amalgam-press-nut");
+    let file = dir.path("nut.sc");
+    let mut tool = script(NUT);
+    run(&mut tool, "config.activate", json!({"row": "M3"}));
+    change(&mut tool, "SheetThickness", 2.0);
+    // New is not supported by solid.amalgamate yet. Keep the original two-role
+    // tag untouched and select a separate Remove-only tag for this placement.
+    run(&mut tool, "solid.amalgam_tag", json!({"remove": "Mounting hole", "seat": {"sketch": "Seat", "point": "seat"}, "name": "Hole only"}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 2, "corner": [0, 0, -2], "body_name": "Plate"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Places"}));
+    for (id, point) in [("left", [10, 15]), ("right", [30, 15]), ("unused", [20, 25])] {
+        run(&mut s, "sketch.point", json!({"point": point, "id": id}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    run(
+        &mut s,
+        "solid.amalgamate",
+        json!({
+            "path": file,
+            "tag": "Hole only",
+            "seeds": [{"sketch": "Places", "point": "left"}, {"sketch": "Places", "point": "right"}],
+            "remove_from": "Plate"
+        }),
+    );
+    clean(&s);
+    assert_eq!(s.model.state().bodies.len(), 1);
+    let plate = body(&s, "Plate");
+    close(kernel::measure(&plate).unwrap().volume, 2400.0 - 18.0625 * PI);
+    for (x, y, present) in [(10.0, 15.0, false), (30.0, 15.0, false), (20.0, 25.0, true)] {
+        let probe = kernel::cylinder(cad_values::Vec3::new(x, y, -2.0), cad_values::Vec3::Z, 1.0, 2.0).unwrap();
+        let common = kernel::boolean(&plate, &probe, BoolOp::Intersect).unwrap();
+        if present {
+            close(kernel::measure(&common.unwrap()).unwrap().volume, 2.0 * PI);
+        } else {
+            assert!(common.is_none(), "the selected place ({x}, {y}) was not drilled");
+        }
+    }
+    let bounds = plate.exact_bounds().unwrap();
+    assert_eq!([bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z], [0.0, 0.0, -2.0, 40.0, 30.0, 0.0]);
+}
