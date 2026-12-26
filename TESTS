@@ -1,0 +1,7 @@
+solidcraft-kernel-solidcore an_inside_round
+solidcore-kernel curve_class
+solidcore-kernel boolean
+solidcore-ops kernel_cases
+solidcore-ops boolean
+goldens boolean
+solidcraft-kernel-solidcore boolean
