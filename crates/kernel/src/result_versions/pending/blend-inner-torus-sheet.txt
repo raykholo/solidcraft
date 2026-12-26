@@ -1,0 +1,1 @@
+blend: conical tip rounds can keep the inner torus sheet instead of reducing the radius (#36323)
