@@ -132,6 +132,8 @@ pub const SNAP_POINTS: Accept = 65536;
 pub const OCCURRENCES: Accept = 131072;
 /// Sampled points of a visible point cloud (#8933).
 pub const CLOUD_POINTS: Accept = 262144;
+/// Named saved joint origins, offered by the Browser.
+pub const JOINT_ORIGINS: Accept = 524288;
 /// What a 3D axis input takes (Revolve, Circular Pattern, Plane at Angle, Move's Rotate): an
 /// origin or construction axis, a straight sketch line, and an edge or face of the model that
 /// has an axis (a straight or circular edge, a cylinder, cone or torus face; the dialog takes

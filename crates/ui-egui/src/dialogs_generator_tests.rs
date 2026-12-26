@@ -385,3 +385,55 @@ fn the_installed_folders_are_walked_at_most_once_a_second() {
         assert_ne!(g.fingerprint.as_ref(), Some(&unwalked), "not walked after the second");
     });
 }
+
+/// Editing the placement uses its embedded tool. The authored cuboid is 40 × 7 × 3;
+/// a New-only tool has no boolean targets and changing turns cannot change its volume.
+#[test]
+fn amalgamate_timeline_dialog_preserves_its_tool_and_only_authors_changed_parameters() {
+    let (dir, _) = example();
+    let file = dir.0.join("tnut.sc");
+    let mut tool = Session::default();
+    tool.execute("file.open", &json!({"path":file})).unwrap();
+    tool.execute("solid.amalgam_tag", &json!({"new":"Nut","name":"Nut tool"})).unwrap();
+    tool.execute("file.save", &json!({"path":file})).unwrap();
+    let mut app = SolveApp::new(Session::default(), Services::default());
+    let sketch = app.run("sketch.create", json!({"plane":"XY"})).unwrap()["sketch"].as_u64().unwrap();
+    app.run("sketch.point", json!({"id":"a","point":[0,0]})).unwrap();
+    app.run("sketch.finish", json!({})).unwrap();
+    let feature = app.run("solid.amalgamate", json!({"path":file,"seeds":[{"sketch":sketch,"point":"a"}],"parameters":{"length":"40 mm"}})).unwrap()
+        ["feature"]
+        .as_u64()
+        .unwrap();
+    let before = app.session.doc.feature(feature).unwrap().kind.clone();
+    let mut d = crate::dialogs::for_feature(&app, feature, None).unwrap();
+    let commands = apply_commands(&app, &d).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].0, "timeline.edit");
+    let set = &commands[0].1["set"];
+    for key in ["parameters", "tool", "path", "tag", "configuration"] {
+        assert!(set.get(key).is_none(), "{key}: {set}");
+    }
+    app.run(&commands[0].0, commands[0].1.clone()).unwrap();
+    assert_eq!(app.session.doc.feature(feature).unwrap().kind, before);
+    if let crate::dialogs::Kind::Amalgamate(f) = &mut d.kind {
+        assert_eq!(f.path, file.to_string_lossy());
+        assert_eq!(f.tag, "Nut tool");
+        assert_eq!(f.parameters["length"], "40 mm");
+        f.parameters.insert("length".into(), "50 mm".into());
+        f.turns = 1;
+        f.flip = true;
+    } else {
+        panic!("Amalgamate editor");
+    }
+    let commands = apply_commands(&app, &d).unwrap();
+    assert_eq!(commands[0].1["set"]["parameters"], json!({"length":"50 mm"}));
+    assert_eq!(commands[0].1["set"]["turns"], 1);
+    assert_eq!(commands[0].1["set"]["flip"], true);
+    app.run(&commands[0].0, commands[0].1.clone()).unwrap();
+    let reopened = crate::dialogs::for_feature(&app, feature, None).unwrap();
+    let crate::dialogs::Kind::Amalgamate(f) = &reopened.kind else { panic!("Amalgamate editor") };
+    assert_eq!(f.parameters["length"], "50 mm");
+    assert_eq!(f.turns, 1);
+    assert!(f.flip);
+    assert!(apply_commands(&app, &reopened).unwrap()[0].1["set"].get("parameters").is_none());
+}

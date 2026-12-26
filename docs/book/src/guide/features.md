@@ -1010,8 +1010,8 @@ removes its occurrences; undo restores them. The exact New bodies stay embedded 
 `linked_bodies: false`.
 
 Existing link commands refuse to update or relink an Amalgamate component alone: that
-would split its New bodies from the frozen Remove/Add snapshot. Shared Amalgamate
-Update Links is not supported yet. Colours and notes belong to the shared component definition;
+would split its New bodies from the frozen Remove/Add snapshot. Use Update Links to
+refresh the tool's roles together. Colours and notes belong to the shared component definition;
 individual occurrence colours and notes are not supported.
 
 Sheet metal targets are refused before placement to preserve their flat patterns: make
@@ -1029,3 +1029,30 @@ Use `timeline.edit {feature, set: {parameters: {Depth: "6 mm"}}}` to change the 
 This reads the tool again and refuses the edit if the file is missing or invalid. An empty
 map or `null` clears the overrides and uses the configuration row again. Other edits and
 ordinary rebuilds use the embedded tool records without rereading its source.
+
+### Amalgam dialogs
+
+Open **Amalgam Tag** to prepare a tool. Pick its **Remove**, **Add** and **New**
+bodies in the three lists. Picking a body for another role moves it to that list.
+Remove bodies appear as ghosts while the dialog is open. Pick the **Seat** as in
+Align, or leave it empty for the design origin. Give the tag a **Name** and press
+**OK**, then save the tool design.
+
+Open **Amalgamate** in the receiving design. Choose the saved **Tool file**, then
+its **Tag** if it has several and its **Configuration**. Parameter fields show the
+tool's values and limits. Values left unchanged do not create parameter overrides.
+Pick **Places** in the view: sketch points, circle centres or saved joint origins
+in the browser. Clicking a face explains how to create a named point first.
+Click a listed place's remove control to take it out; the other copies keep their
+names. Select **Remove from** and **Add to** for each role the tool has. Both are
+required when shown. **New bodies** is optional. Choose **Quarter turns** and
+**Flip** before pressing **OK**. The reason below the fields explains any missing
+input while OK is disabled. File reading and the live preview run beside the window.
+
+Editing either feature from the timeline opens the same dialog with its saved
+values. Amalgamate's file, tag and configuration are read-only there because
+`timeline.edit` keeps the source selection. Changes to places, targets, turns or
+Flip preserve the saved tool geometry. Changing a tool parameter deliberately reads
+the tool again; ordinary rebuilds do not. Use **Update Links** to adopt changes made
+to the tool design. The dialog never substitutes another command to replace a
+read-only source selection.

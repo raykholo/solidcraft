@@ -4280,3 +4280,31 @@ fn a_profile_switch_keeps_a_dimension_typed_that_both_profiles_have() {
     let c = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
     assert_eq!(c[0].1["profile"], json!({"kind": "angle", "width": "60 mm", "height": "50 mm", "thickness": "5 mm"}), "{:?}", c[0].1);
 }
+
+/// Draft Remove bodies use the existing ghost palette. Moving the body to Add and cancelling
+/// must each invalidate the scene cache without saving visibility or appearance changes.
+#[test]
+fn a_tag_dialog_ghost_follows_its_remove_list_and_leaves_with_the_dialog() {
+    let mut app = app_with(&[("solid.box", json!({"length":20,"width":20,"height":6,"body_name":"Pocket"}))]);
+    let before = app.session.doc.to_json();
+    let key = |app: &SolveApp| crate::viewport::display_scene_keys(app, &model_proj(app)).0;
+    let original = key(&app);
+    app.start("solid.amalgam_tag");
+    let mut d = app.dialog.take().unwrap();
+    d.pick(&app.session, solidcraft_engine::Sel::Body { name: "Pocket".into() });
+    app.dialog = Some(d);
+    let body = app.session.model.state().body("Pocket").unwrap().clone();
+    assert!(crate::viewport::tool_ghosted(&app, &body));
+    let ghost = key(&app);
+    assert_ne!(ghost, original);
+    let mut d = app.dialog.take().unwrap();
+    d.active = 1;
+    d.pick(&app.session, solidcraft_engine::Sel::Body { name: "Pocket".into() });
+    app.dialog = Some(d);
+    assert!(!crate::viewport::tool_ghosted(&app, &body));
+    assert_ne!(key(&app), ghost);
+    crate::dialogs::cancel(&mut app);
+    assert!(!crate::viewport::tool_ghosted(&app, &body));
+    assert_eq!(key(&app), original);
+    assert_eq!(app.session.doc.to_json(), before);
+}

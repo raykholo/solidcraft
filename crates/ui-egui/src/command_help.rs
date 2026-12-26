@@ -345,6 +345,8 @@ pub const DOCUMENTED: &[&str] = &[
     "sketch.transform",
     "sketch.trim",
     "solid.align",
+    "solid.amalgam_tag",
+    "solid.amalgamate",
     "solid.boundary_fill",
     "solid.bounding_solid",
     "solid.box",
