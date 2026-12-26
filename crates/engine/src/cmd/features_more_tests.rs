@@ -13642,7 +13642,7 @@ fn press_in_hardware_parts_refuse_modelling_operands_and_face_picks() {
         ("solid.move", json!({"bodies":[name.clone()],"translate":[1,0,0]})),
         ("solid.cylinder", json!({"base":[42,23,2],"radius":1,"height":1,"operation":"cut","targets":[name.clone()]})),
         ("solid.hole", json!({"position":[44.5,23,3.5],"diameter":0.5})),
-        ("sketch.create", json!({"plane":{"body":name.clone(),"face":[44.5,23,3.5]}})),
+        ("sketch.create", json!({"plane":{"face":[44.5,23,3.5]}})),
     ] {
         let error = s.execute(cmd, &p).expect_err("a purchased insert cannot be modelled on").to_string();
         assert!(error.contains("press-in hardware") && error.contains("hardware feature"), "{cmd}: {error}");

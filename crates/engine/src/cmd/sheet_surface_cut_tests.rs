@@ -2393,7 +2393,7 @@ fn press_in_bodies(s: &Session) -> Vec<solidcraft_doc::ModelBody> {
 }
 
 fn press_in_bounds(body: &solidcraft_doc::ModelBody, min: [f64; 3], max: [f64; 3]) {
-    let bounds = body.body.outline_bounds();
+    let bounds = body.body.exact_bounds().unwrap();
     let actual = [bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z];
     for (got, want) in actual.into_iter().zip(min.into_iter().chain(max)) {
         assert!((got - want).abs() < 1e-7, "{}: {got} vs {want}", body.name);
@@ -2482,7 +2482,7 @@ fn a_press_in_nut_follows_a_folded_flange_through_unfold_and_refold() {
     let unfolded = press_in_bodies(&s);
     assert_eq!(unfolded.len(), 1);
     assert!((solidcraft_kernel::measure_mass(&unfolded[0].body).unwrap().volume - want).abs() < 1e-7 * want);
-    let bounds = unfolded[0].body.outline_bounds();
+    let bounds = unfolded[0].body.exact_bounds().unwrap();
     assert!((bounds.max.z - bounds.min.z - 2.88).abs() < 1e-7, "1.5 mm head plus 1.38 mm shank along the flat normal");
     run(&mut s, "sheet.refold", json!({}));
     check(&s);
@@ -2573,7 +2573,7 @@ fn press_in_parts_follow_patterns_feature_mirrors_and_mirrored_sheet_bodies() {
         assert_eq!(bodies.len(), centres.len(), "{mode}");
         for (x, y, z0, z1) in centres {
             let found = bodies.iter().find(|body| {
-                let bounds = body.body.outline_bounds();
+                let bounds = body.body.exact_bounds().unwrap();
                 ((bounds.min.x + bounds.max.x) / 2.0 - x).abs() < 1e-7
                     && ((bounds.min.y + bounds.max.y) / 2.0 - y).abs() < 1e-7
                     && (bounds.min.z - z0).abs() < 1e-7
@@ -2620,9 +2620,9 @@ fn a_press_in_part_follows_a_turned_assembly_placement() {
     let world = s.world_state().unwrap();
     let parts: Vec<_> = world.bodies.iter().filter(|body| body.hardware.is_some()).collect();
     assert_eq!(parts.len(), 2);
-    let original = parts.iter().find(|body| body.body.outline_bounds().max.x < 100.0).unwrap();
+    let original = parts.iter().find(|body| body.body.exact_bounds().unwrap().max.x < 100.0).unwrap();
     press_in_bounds(original, [33.825, 19.825, 0.62], [40.175, 26.175, 3.5]);
-    let turned = parts.iter().find(|body| body.body.outline_bounds().min.x > 100.0).unwrap();
+    let turned = parts.iter().find(|body| body.body.exact_bounds().unwrap().min.x > 100.0).unwrap();
     press_in_bounds(turned, [163.825, 3.5, 30.825], [170.175, 6.38, 37.175]);
     let want = PI / 4.0 * ((6.35 * 6.35 - 9.0) * 1.5 + (4.2 * 4.2 - 9.0) * 1.38);
     for body in parts {

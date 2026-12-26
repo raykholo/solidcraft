@@ -347,7 +347,7 @@ mod tests {
             let part = crate::hardware_part::hardware_part(kind, "M3", length, 2.0).unwrap();
             let actual = kernel::measure_mass(&part.body).unwrap().volume;
             assert!((actual - volume).abs() < 1e-7 * volume, "{kind:?}: {actual} vs {volume}");
-            let bounds = part.body.outline_bounds();
+            let bounds = part.body.exact_bounds().unwrap();
             for (got, want) in [bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z]
                 .into_iter()
                 .zip([-radius, -radius, z0, radius, radius, z1])

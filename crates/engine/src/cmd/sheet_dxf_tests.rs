@@ -2233,7 +2233,9 @@ fn a_sheet_assembly_and_exports_on_save_leave_out_press_in_parts() {
         assert_eq!(data(&mut shown, command, "on", 2), data(&mut hidden, command, "off", 0));
     }
     let save = |s: &mut Session, label: &str, omitted: u64| {
-        let path = folder.path().join(label).join("sheet.sc");
+        let into = folder.path().join(label);
+        std::fs::create_dir_all(&into).unwrap();
+        let path = into.join("sheet.sc");
         let reply = run(s, "file.save_as", json!({"path": path, "also_export": ["step"], "cache": false}));
         let exported = &reply["also_exported"][0];
         assert!(exported.get("error").is_none(), "{reply}");
