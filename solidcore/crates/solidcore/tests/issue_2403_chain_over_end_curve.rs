@@ -647,6 +647,112 @@ fn issue_17346_open_pocket_floor_fillet_larger_than_corner_fillet() {
     }
 }
 
+/// Planar analogue of #20175's narrow concave rounds. The original has curved flanking
+/// walls and a curved base; these cases exercise only the certified planar bridge.
+#[test]
+fn narrow_planar_corner_floor_rounds_keep_their_exact_volume() {
+    use solidcore::curve::curve::Curve;
+    use solidcore::geom::axis2_placement::Axis2Placement;
+    use solidcore::math::{det, Vec3};
+    use solidcore::primitive::api_curves::create_line_segment;
+    use solidcore::sweep::api_brep::create_linear_sweep;
+
+    for (deg, big_r, turned) in [
+        (3.1, 1.9, false), // nearest reported rolling-ball case, below the R2 corner
+        (3.1, 5.0, false),
+        (3.1, 8.0, false),
+        (3.1, 8.0, true),
+        (5.3, 8.0, false),
+        (9.1, 8.0, false),
+    ] {
+        let mut k = kernel();
+        let theta = deg * PI / 180.0;
+        let width = 40.0;
+        let bulge = (width / 2.0) * det::tan(theta / 2.0);
+        // A square with its left side replaced by two lines meeting at a shallow turn.
+        let points = [
+            Point3::new(0.0, 0.0, 10.0),
+            Point3::new(width, 0.0, 10.0),
+            Point3::new(width, width, 10.0),
+            Point3::new(0.0, width, 10.0),
+            Point3::new(-bulge, width / 2.0, 10.0),
+        ];
+        let curves: Vec<Curve> = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(&a, &b)| Curve::from(create_line_segment(a, b).unwrap()))
+            .collect();
+        let refs: Vec<Option<&Curve>> = curves.iter().map(Some).collect();
+        let cut = create_linear_sweep(&mut k, &refs, Vec3::new(0.0, 0.0, 1.0), 20.0, true).unwrap();
+        let outer = create_box(&mut k, Point3::new(-20.0, -20.0, 0.0), 80.0, 80.0, 30.0).unwrap();
+        let mut b = boolean_difference(&mut k, outer, cut).unwrap();
+        let vertical: Vec<EdgeId> = points
+            .iter()
+            .map(|p| pick(&k, &b, [p.x, p.y, 20.0]))
+            .collect();
+        let r = 2.0_f64;
+        round_radius(&mut k, &mut b, &vertical, r).unwrap();
+        let floor = concave_edges_on_z_plane(&k, &mut b, 10.0);
+        assert_eq!(
+            floor.len(),
+            10,
+            "turn {deg}: five lines and five corner arcs"
+        );
+
+        if turned {
+            let mut frame = Axis2Placement::default();
+            frame
+                .set_canonical(
+                    Point3::new(125.0, -83.0, 47.0),
+                    Vec3::new(2.0, 1.0, 2.0).unitize().unwrap(),
+                    Vec3::new(-1.0, 2.0, 0.0).unitize().unwrap(),
+                )
+                .unwrap();
+            solidcore::topology::brep::p5::transform(&mut k, &mut b, &frame, None, false).unwrap();
+        }
+        round_radius(&mut k, &mut b, &floor, big_r)
+            .unwrap_or_else(|e| panic!("turn {deg}, R {big_r}, turned {turned}: {e:?}"));
+        assert!(is_manifold_solid(&b).unwrap());
+        let lines = check_brep(&mut k, &mut b, CheckLevel::Level2)
+            .unwrap()
+            .lines();
+        assert!(lines.is_empty(), "turn {deg}, R {big_r}: {lines:?}");
+        if big_r > r {
+            assert_tight_corner_faces(&k, &b, 5);
+        }
+
+        // Sharp pocket: A = w^2 + w*bulge/2, P = 3w + 2 hypot(w/2, bulge).
+        // Its turns are theta, pi/2, pi/2, pi/2-theta/2, pi/2-theta/2.
+        // Rounding a turn removes r^2*(tan(turn/2)-turn/2) from the cavity area.
+        // Thus A0 = A-r^2*(T-pi), P0 = P-2r*T+2pi*r, T=sum tan(turn/2).
+        let area = width * width + width * bulge / 2.0;
+        let perimeter = 3.0 * width + 2.0 * (width / 2.0).hypot(bulge);
+        let t = det::tan(theta / 2.0) + 2.0 + 2.0 * det::tan(PI / 4.0 - theta / 4.0);
+        let area0 = area - r * r * (t - PI);
+        let before = 80.0 * 80.0 * 30.0 - 20.0 * area0;
+        let added = if big_r < r {
+            // At height z the cavity is inset by d=R-sqrt(R^2-(R-z)^2).
+            // Integrate A0-P0*d+pi*d^2: int d=(1-pi/4)R^2,
+            // int d^2=(5/3-pi/2)R^3. This preserves the ordinary rolling-ball result.
+            let perimeter0 = perimeter - 2.0 * r * t + 2.0 * PI * r;
+            perimeter0 * (1.0 - PI / 4.0) * big_r * big_r
+                - PI * (5.0 / 3.0 - PI / 2.0) * big_r * big_r * big_r
+        } else {
+            // Straight strips outside the corner kites have length P-2R*T and
+            // section (1-pi/4)R^2. Each exact corner adds
+            // R/3*((R^2-r^2)*tan(turn/2)+r^2*turn/2); sum turn=2pi.
+            (perimeter - 2.0 * big_r * t) * (1.0 - PI / 4.0) * big_r * big_r
+                + big_r / 3.0 * ((big_r * big_r - r * r) * t + PI * r * r)
+        };
+        let expected = before + added;
+        let got = volume(&k, &mut b);
+        assert!(
+            (got - expected).abs() <= 1e-9 * expected,
+            "turn {deg}, R {big_r}, turned {turned}: {got} for {expected}"
+        );
+    }
+}
+
 /// #15487 closed pocket: 100 x 60 x 20 plate with a 60 x 40 x 10 pocket, all 4 vertical
 /// corners rounded at `r = 5 mm`, then all 8 floor edges rounded at `R = 5.5, 8.0, 9.5 mm`.
 #[test]

@@ -1,0 +1,1 @@
+blend: derive narrow planar corner bridge directions and turns from support normals without world-space cancellation (#20175)

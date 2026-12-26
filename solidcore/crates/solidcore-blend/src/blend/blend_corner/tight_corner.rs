@@ -1550,6 +1550,50 @@ mod tests {
         }
     }
 
+    /// The sliver angles in #20175, with planar supports: directions must depend only on
+    /// the support normals, not on the small distance between two world-space points.
+    #[test]
+    fn narrow_corner_directions_and_sizes_are_invariant_under_rigid_placement() {
+        let x = Vec3::new(2.0, 1.0, 2.0).unitize().unwrap();
+        let y = Vec3::new(-1.0, 2.0, 0.0).unitize().unwrap();
+        let z = x.cross(y).unitize().unwrap();
+        for deg in [3.1, 5.3, 9.1, 90.0] {
+            let theta = deg * PI / 180.0;
+            let (c, s) = (det::cos(theta / 2.0), det::sin(theta / 2.0));
+            for big_r in [5.0, 8.0] {
+                for (ex, ey, nf) in [
+                    (
+                        Vec3::new(1.0, 0.0, 0.0),
+                        Vec3::new(0.0, 1.0, 0.0),
+                        Vec3::new(0.0, 0.0, 1.0),
+                    ),
+                    (x, y, z),
+                    (x, -y, -z),
+                ] {
+                    let normals = [-ex * c - ey * s, -ex * c + ey * s];
+                    let want = [-ex * s + ey * c, -ex * s - ey * c];
+                    for origin in [Point3::ZERO, Point3::new(1e5, -2e5, 3e5)] {
+                        let spec = TightCornerSpec::new(origin, nf, normals, 2.0, big_r).unwrap();
+                        for (got, expected) in
+                            spec.flanking_wall_tangents().unwrap().into_iter().zip(want)
+                        {
+                            assert!(
+                                got.distance(expected) < 1e-12,
+                                "turn {deg}, origin {origin:?}: {got:?} for {expected:?}"
+                            );
+                        }
+                        let setback = (big_r - 2.0) * det::tan(theta / 2.0);
+                        assert!(
+                            (spec.base_setback_from_tangent().unwrap() - setback).abs() < 1e-12
+                        );
+                        // Reading a saved specification retains its stored bits.
+                        assert_eq!(spec.from_stored().unwrap(), spec);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn equal_radius_limit_is_exact_sphere() {
         let k = Kernel::default();

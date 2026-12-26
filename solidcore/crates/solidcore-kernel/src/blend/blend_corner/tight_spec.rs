@@ -362,6 +362,13 @@ impl TightCornerSpec {
         0.5 * (n0 + n1).length()
     }
 
+    /// Half-angle sine from the normals' chord. Unlike `sqrt(1 - cos^2)`, this keeps
+    /// the significant bits of a shallow turn instead of subtracting nearly equal numbers.
+    fn half_turn_sin(&self) -> f64 {
+        let [n0, n1] = self.wall_normals;
+        0.5 * (n0 - n1).length()
+    }
+
     /// Unit bisector `b = (n_1 + n_2) / ||n_1 + n_2||`, pointing from the virtual sharp corner
     /// into the pocket interior along the floor plane.
     ///
@@ -441,11 +448,14 @@ impl TightCornerSpec {
     ///
     /// # Errors
     ///
-    /// Those of [`Self::sharp_corner`] and `Vec3::unitize`.
+    /// Those of `Vec3::unitize` if the wall normals are parallel.
     pub fn flanking_wall_tangents(&self) -> Result<[Vec3; 2]> {
-        let v0 = self.sharp_corner()?;
-        let [c0, c1] = self.wall_contacts();
-        Ok([(c0 - v0).unitize()?, (c1 - v0).unitize()?])
+        let [n0, n1] = self.wall_normals;
+        let turn = n0.cross(n1);
+        // Project each wall normal onto the other wall's direction, pointing away from
+        // the sharp corner. No world-space point subtraction: V_i - V_0 has length
+        // r tan(theta/2), which can lose its direction for a short arc far from the origin.
+        Ok([turn.cross(n0).unitize()?, n1.cross(turn).unitize()?])
     }
 
     /// Overhang distance `(R - r) tan(theta_0 / 2)` by which the floor apex `P` lies inside each
@@ -462,7 +472,7 @@ impl TightCornerSpec {
                 "degenerate half-turn cosine",
             ));
         }
-        let sh = (1.0 - ch * ch).max(0.0).sqrt();
+        let sh = self.half_turn_sin();
         Ok((self.round_radius - self.corner_radius) * (sh / ch))
     }
 
@@ -1019,8 +1029,8 @@ impl TightCornerSpec {
                 "degenerate half-turn cosine",
             ));
         }
-        let sh = (1.0 - ch * ch).max(0.0).sqrt();
-        let theta_0 = 2.0 * det::acos(ch.clamp(-1.0, 1.0));
+        let sh = self.half_turn_sin();
+        let theta_0 = 2.0 * det::atan2(sh, ch);
         let r = self.corner_radius;
         let big_r = self.round_radius;
         let base_area = r * (big_r - r) * (sh / ch) + 0.5 * r * r * theta_0;
@@ -1042,8 +1052,8 @@ impl TightCornerSpec {
                 "degenerate half-turn cosine",
             ));
         }
-        let sh = (1.0 - ch * ch).max(0.0).sqrt();
-        let theta_0 = 2.0 * det::acos(ch.clamp(-1.0, 1.0));
+        let sh = self.half_turn_sin();
+        let theta_0 = 2.0 * det::atan2(sh, ch);
         let r = self.corner_radius;
         let big_r = self.round_radius;
         Ok(big_r * ((big_r * big_r - r * r) * (sh / ch) + 0.5 * r * r * theta_0) / 3.0)
