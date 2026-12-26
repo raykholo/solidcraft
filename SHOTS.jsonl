@@ -1,0 +1,84 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 5}
+{"click_match": "toast:usage"}
+{"method": "ui.start", "params": {"command": "file.new"}}
+{"sleep": 4}
+{"method": "engine.execute", "params": {"command": "sheet.manage_rules", "params": {"name": "Sheet", "thickness": "2 mm", "k_factor": "0.44", "bend_radius": "2 mm", "gap": "0.5 mm", "active": true}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [-30, -20, 0], "length": 60, "width": 40, "height": 2, "body_name": "Plate"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "sheet.convert", "params": {"body": "Plate", "face": [0, 0, 2]}}}
+{"sleep": 2}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 3}
+{"method": "ui.key", "params": {"key": "F6"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/1-plate.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/h-plate.json"}
+{"method": "ui.start", "params": {"command": "sheet.hardware"}}
+{"sleep": 4}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/2-dialog.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/h-dialog.json"}
+{"method": "ui.click", "params": {"x": 560, "y": 400}}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/3-placed.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/h-placed.json"}
+{"click_match": "sm_hardware_show_part"}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/4-part-shown.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/h-part.json"}
+{"click_match": "sm_hardware_other_side"}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/5-other-side.png"}}
+{"click_match": "sm_hardware_other_side"}
+{"sleep": 3}
+{"method": "ui.resize", "params": {"width": 1024, "height": 600}}
+{"sleep": 3}
+{"method": "ui.move", "params": {"x": 512, "y": 585}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/6-small.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/h-small.json"}
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"click_first": ["dialog:button:primary:OK", "dialog:button::OK", "dialog:button:OK", "dialog:OK"]}
+{"sleep": 4}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/7-after-ok.png"}}
+{"method": "engine.execute", "params": {"command": "sheet.flange", "params": {"edges": [[0, 20, 2]], "height": 20, "position": "outside"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "sheet.hardware", "params": {"kind": "nut", "thread": "M4", "position": [-20, -10, 2], "show_part": true}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "sheet.hardware", "params": {"kind": "stud", "thread": "M4", "length": "12 mm", "position": [18, -10, 2], "show_part": true}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "sheet.hardware", "params": {"kind": "standoff", "thread": "M3", "length": "12 mm", "position": [18, 8, 2], "show_part": true}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"sleep": 2}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 3}
+{"method": "ui.key", "params": {"key": "F6"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/8-bent-sheet.png"}}
+{"dump": "engine.execute", "params": {"command": "document.inspect", "params": {}}, "to": "@SHOTS@/doc.json"}
+{"method": "engine.execute", "params": {"command": "sheet.unfold", "params": {}}}
+{"sleep": 2}
+{"method": "ui.key", "params": {"key": "F6"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/9-unfolded.png"}}
