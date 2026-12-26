@@ -334,20 +334,30 @@ pub(crate) fn on_turn_about(a: f64, near: f64) -> f64 {
 /// One coaxial cylindrical section of an insert, measured from the picked panel face.
 #[derive(Clone, Copy, Debug)]
 pub struct InsertCylinder {
+    /// The centre of the end the section starts from.
     pub base: cad_values::Vec3,
+    /// The unit direction from that end to the other, out of the picked face.
     pub axis: cad_values::Vec3,
+    /// Its radius.
     pub radius: f64,
+    /// Its length along the axis.
     pub length: f64,
 }
 
 /// Numeric dimensions of an insert; no catalogue or document state belongs in geometry.
 #[derive(Clone, Copy, Debug)]
 pub struct InsertDimensions {
+    /// The sheet's thickness.
     pub thickness: f64,
+    /// The diameter of the shank, which fills the mounting hole.
     pub shank_diameter: f64,
+    /// The diameter and height of the part standing on the picked face; a height of 0 is none.
     pub head: [f64; 2],
+    /// The shank's length: from the far face where the insert projects, else from the picked face.
     pub depth: f64,
+    /// The bore's diameter, and its depth from the outer end where it is blind.
     pub bore: Option<(f64, Option<f64>)>,
+    /// Whether the shank stands out of the picked face, as a stud's and a standoff's do.
     pub projects: bool,
 }
 
@@ -370,6 +380,7 @@ pub fn insert_cylinders(
     top: bool,
     dimensions: InsertDimensions,
 ) -> Option<(Vec<InsertCylinder>, Option<InsertCylinder>, InsertCylinder)> {
+    use cad_values::Vec3;
     let InsertDimensions {
         thickness,
         shank_diameter,
@@ -378,7 +389,6 @@ pub fn insert_cylinders(
         bore,
         projects,
     } = dimensions;
-    use cad_values::Vec3;
     let xyz = |p: Vec3| [p.x, p.y, p.z];
     let vec = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
     let [bottom, upper] = faces;
