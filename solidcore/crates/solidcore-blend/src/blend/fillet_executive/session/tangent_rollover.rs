@@ -42,8 +42,8 @@ use super::fit_size::{circle_of, support_of, Support};
 use super::{FilletObject, FilletSession, PastWalls, SessionObjects, SolverObject};
 use crate::blend::contact_crossings::{END_CLEARANCE, END_STUB};
 use crate::blend::edge_support::{
-    edge_pipe_between, outward_normal_near, EdgeSupport, FanParameter, FanReach, CURVE_TOL,
-    LINE_SAMPLES,
+    edge_pipe_between, held_by_edge, outward_normal_near, EdgeSupport, FanParameter, FanReach,
+    CURVE_TOL, LINE_SAMPLES,
 };
 use crate::blend::fillet_custom_solver::{OffsetSurface, SurfaceId};
 use crate::blend::fillet_geom::p1::{FilletBrep, FilletSolverId, FilletVertexType};
@@ -397,6 +397,11 @@ impl FilletSession<'_> {
                     &mut kept,
                     onto_edge_only,
                     alone,
+                    if lone || apart != Apart::No {
+                        LeastHang::Lone
+                    } else {
+                        LeastHang::Joined
+                    },
                     &mut tangency,
                 )?;
                 self.objects.kept_a_side_at_a_joint |= kept;
@@ -1434,8 +1439,9 @@ const LIMIT_BISECTIONS: usize = 40;
 /// edge's sections ([`rail_starts_at_a_joint`]); `kept` is set where a side stays so. The ball is
 /// solved only while a side with a tangent edge may still roll over (none where neither face has
 /// one), a probe that fails finds no rollover ([`probe`]), and the solver is as before after.
-/// `alone` as in [`sides_wholly_off`]; the flag returned with the rolls says that a side rolls
-/// over and the probe read past a face's end to find it ([`Sides`]).
+/// `alone` as in [`sides_wholly_off`], `least` as in [`carried`]; the flag returned with the
+/// rolls says that a side rolls over and the probe read past a face's end to find it
+/// ([`Sides`]).
 ///
 /// # Errors
 /// [`SolidError::Unported`] and a cancellation from the probes; those of restoring the solver
@@ -1450,6 +1456,7 @@ fn rails_wholly_past(
     kept: &mut bool,
     onto_edge_only: bool,
     alone: bool,
+    least: LeastHang,
     tangency: &mut Tangency,
 ) -> Result<([Option<Rollover>; 2], bool)> {
     let none = [None, None];
@@ -1502,7 +1509,7 @@ fn rails_wholly_past(
             } else {
                 &mut *target
             };
-            if carried(k, on, solver, inputs, &sides, trial, true)? {
+            if carried(k, on, solver, inputs, &sides, trial, least)? {
                 *slot = Some(rollover);
                 break;
             }
@@ -1533,7 +1540,7 @@ fn rails_wholly_past(
                 } else {
                     &mut *target
                 };
-                if carried(k, on, solver, inputs, &sides, trial, true)? {
+                if carried(k, on, solver, inputs, &sides, trial, least)? {
                     if let Some(slot) = out.get_mut(rail) {
                         *slot = Some(rollover);
                     }
@@ -1549,18 +1556,18 @@ fn rails_wholly_past(
         } else {
             &mut *target
         };
-        if !carried(k, on, solver, inputs, &sides, out, true)? {
+        if !carried(k, on, solver, inputs, &sides, out, least)? {
             // rolling the other side can bring the ball back over the ledge: a boss's foot
             // whose round touches the round of its top rests on the ledge, though beside the
-            // boss's wall carried on it would hang past the rim (#39329). A ledge that is
-            // rolled off only by the angle tolerance ([`rolls_off_coaxial_ledge`]) then is not,
-            // and the other side rolls alone
+            // boss's wall carried on it would hang past the rim (#39329). A face whose sharp
+            // edge the ball hangs past by less than the tangency tolerance ([`LeastHang`]) then
+            // is not rolled off, and the other side rolls alone
             for rail in 0..2 {
                 let (mut ledge, mut other) = (none, out);
                 if let (Some(ledge), Some(other)) = (ledge.get_mut(rail), other.get_mut(rail)) {
                     *ledge = other.take();
                 }
-                if rolls_off_coaxial_ledge(target, inputs, &ledge)?
+                if ledge.iter().flatten().any(|r| r.onto_edge)
                     && !carried(
                         k,
                         copy_of(&mut copy, target)?,
@@ -1568,7 +1575,7 @@ fn rails_wholly_past(
                         inputs,
                         &sides,
                         ledge,
-                        false,
+                        LeastHang::Tangency,
                     )?
                 {
                     let past_a_wall = sides.past_a_wall && other.iter().any(Option::is_some);
@@ -2231,9 +2238,8 @@ fn end_on_far_edge(
 /// every one of `sides`'s sections: solved with each such side's offset surface on its face
 /// beyond's surface (its sign following the normals across the edge), each such side's contact
 /// lies on that face, and that face's offset by the ball does not fold there ([`offset_folds`]).
-/// A trial that fails is not carried ([`probe`]). The solver is as before after. `slight`:
-/// whether a ball may hang past a coaxial ledge by as little as the angle tolerance
-/// ([`rolls_off_coaxial_ledge`]), not the tangency tolerance.
+/// A trial that fails is not carried ([`probe`]). The solver is as before after. `least`: how
+/// little a ball rolled onto a sharp edge may hang past the face it rolled off.
 ///
 /// # Errors
 /// [`SolidError::Unported`] and a cancellation from the trial; those of saving and restoring
@@ -2245,13 +2251,13 @@ fn carried(
     inputs: &Inputs,
     sides: &Sides,
     rollovers: [Option<Rollover>; 2],
-    slight: bool,
+    least: LeastHang,
 ) -> Result<bool> {
     let saved = solver.base().offsets_data()?;
     let saved_rolled = solver.base().rolled_faces;
     let saved_edges = solver.base().rolled_edges;
     let trial = probe(carried_rolled(
-        k, target, solver, inputs, sides, rollovers, slight,
+        k, target, solver, inputs, sides, rollovers, least,
     ));
     solver.base_mut().set_offsets_data(&saved)?;
     solver.base_mut().rolled_faces = saved_rolled;
@@ -2323,6 +2329,25 @@ fn edge_pipe_support(
     )
 }
 
+/// How little a ball on one sharp edge may hang past the face it rolled off ([`carried`]). A
+/// ball rolled onto two edges, or over a smooth edge too, always hangs past by the tangency
+/// tolerance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeastHang {
+    /// The tangency tolerance; the angle tolerance where only rolls onto an edge were looked
+    /// for ([`Sides::onto_edge_only`]).
+    Tangency,
+    /// As [`Self::Tangency`], and the angle tolerance on a coaxial ledge
+    /// ([`rolls_off_coaxial_ledge`]): a round that meets no other.
+    Lone,
+    /// The body's tolerance, as the length from the edge to the foot of the ball's centre on
+    /// the face carried on ([`held_by_edge`]): a round that meets others of its blend. The foot
+    /// is where the ball would touch that face. Beside a flat face `w` wide, square to its wall,
+    /// a ball of radius `r` has it `r - w` past the edge: the ball touches the face up to
+    /// `r = w` and hangs on the edge from there on, with no size between that does neither.
+    Joined,
+}
+
 /// Whether the direction `to` lies in the fan between the unit normals `n0` and `n1`, each
 /// at least `tol` radians from it.
 ///
@@ -2386,7 +2411,7 @@ fn carried_rolled(
     inputs: &Inputs,
     sides: &Sides,
     rollovers: [Option<Rollover>; 2],
-    slight: bool,
+    least: LeastHang,
 ) -> Result<bool> {
     // each rolled side's fan, for an edge the ball rolls onto
     let mut fans: [Option<RolledFan>; 2] = [None, None];
@@ -2455,10 +2480,18 @@ fn carried_rolled(
     // coaxial wall, the circular case of the straight step (#22150: a ledge 2.5 wide at r 3,
     // 9.6 degrees past). A ball rolled onto two edges at once keeps the tangency tolerance, as
     // before.
+    // A round that meets others of its blend has no such margin past the face it rolled off: the
+    // contact is off that face at every section, so the ball touches the edge, however little it
+    // hangs past ([`LeastHang::Joined`]). Beside a floor `w` wide the ball of `r` hangs
+    // `asin(1 - w / r)` past it, so the tangency tolerance refused every chain from `r = w` to
+    // `w / (1 - sin 10 deg) = 1.21 w` that built above (#22150: the straight pieces of a tower's
+    // foot, whose corner piece the ledge's margin let through).
     let one_edge = rollovers.iter().flatten().count() == 1;
-    let fan_margin = if one_edge
-        && (sides.onto_edge_only || slight && rolls_off_coaxial_ledge(target, inputs, &rollovers)?)
-    {
+    let joined = one_edge && least == LeastHang::Joined;
+    let slight = one_edge
+        && (sides.onto_edge_only
+            || least == LeastHang::Lone && rolls_off_coaxial_ledge(target, inputs, &rollovers)?);
+    let fan_margin = if slight {
         inputs.tangency.min(ANG_TOL_RAD)
     } else {
         inputs.tangency
@@ -2472,7 +2505,8 @@ fn carried_rolled(
             let uv = section.uv_pos(side_of(rail));
             if rollover.onto_edge {
                 // the ball lies in the fan: its direction from the contact is between the
-                // fan's end normals, each at least `fan_margin` from it
+                // fan's end normals, each at least `fan_margin` from it (for a joined round by
+                // a length instead of an angle, [`held_by_edge`])
                 let Some((fan_surface, axis, lo, hi, swept)) =
                     fans.get(rail).and_then(Option::as_ref)
                 else {
@@ -2516,8 +2550,9 @@ fn carried_rolled(
                 let contact = slot.surface.surface.base_point_extending_for_call(k, uv)?;
                 // a swept pipe's fan is the faces' at the edge's middle carried along it, so
                 // the ball is held to the faces' own normals at its contact instead; a torus's
-                // or a cylinder's fan is the faces' all along
-                let (n0, n1) = if *swept {
+                // or a cylinder's fan is the faces' all along. A joined round's ball is held to
+                // the faces' normals too: the fan they span is the one its size is measured in
+                let (n0, n1) = if *swept || joined {
                     let n0 = match inputs.faces.get(rail) {
                         Some(&rolled_off) => outward_normal_near(k, target, rolled_off, contact)?,
                         None => None,
@@ -2535,7 +2570,12 @@ fn carried_rolled(
                 };
                 let centre =
                     crate::blend::fillet_solver::p2::eval_offset(k, solver.base_mut(), rail, uv)?;
-                if !in_fan(centre - contact, n0, n1, fan_margin)? {
+                let held = if joined {
+                    held_by_edge(centre, contact, n0, n1, -tolerance)?
+                } else {
+                    in_fan(centre - contact, n0, n1, fan_margin)?
+                };
+                if !held {
                     return Ok(false);
                 }
                 continue;

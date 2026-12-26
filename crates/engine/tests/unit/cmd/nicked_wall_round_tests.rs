@@ -1,4 +1,5 @@
-//! Rounds at the foot of a wall, beside a hole that nicks the wall and so parts the foot in two.
+//! Rounds at the foot of a wall: beside a hole that nicks the wall and so parts the foot in two, and
+//! round a rounded corner beside a floor narrower than the round.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -52,5 +53,37 @@ fn the_foot_of_a_wall_beside_a_hole_that_nicks_it_is_rounded() {
         }
         let added = volume(&mut s) - sharp;
         assert!((added - 305.36395).abs() < 1e-3, "hole first {hole_first}: the round adds {added}");
+    }
+}
+
+/// #22150: a tower 30 x 30 x 20 on a plate 10 thick that reaches 4 past two of its walls, the
+/// tower's corner between them rounded 2 and the plate's 6, so the floor is 4 wide all along. The
+/// round of the tower's foot, one tangent chain, is refused no longer a little past the floor's
+/// width: the ball hangs on the plate's rim, as it did from 4.84 on.
+///
+/// By hand for a round `R`: the ball's centre is `R` from the wall and `s = sqrt(R^2 - (R - 4)^2)`
+/// up. The section's area is `A = 4 s - (pi R^2 / 4 - (R - 4) s / 2 - R^2 asin((R - 4) / R) / 2)`, on
+/// 28 of each wall; round the corner a quarter turn of it adds `pi / 2 ((2 + R) A - s^3 / 6)`. The
+/// plate is `(34^2 - 36 (1 - pi / 4)) 10` and the tower `(30^2 - 4 (1 - pi / 4)) 20`.
+#[test]
+fn a_tower_s_foot_is_rounded_wider_than_the_floor_round_its_corner() {
+    for (radius, expected) in [(4.2, 29_693.830_9), (4.5, 29_722.201_2), (5.0, 29_764.909_8)] {
+        let mut s = crate::session();
+        for (name, z, side, height, corner) in [("Plate", -10, 34, 10, 6), ("Tower", 0, 30, 20, 2)] {
+            run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": name}));
+            run(&mut s, "sketch.line", json!({"points": [[0, 0], [side, 0], [side, side], [0, side]], "closed": true}));
+            run(&mut s, "sketch.finish", json!({}));
+            let extrude = if name == "Plate" {
+                json!({"sketch": name, "distance": height, "operation": "new", "body_name": "P"})
+            } else {
+                json!({"sketch": name, "distance": height, "operation": "join", "targets": ["P"]})
+            };
+            run(&mut s, "solid.extrude", extrude);
+            let upright = json!([[side, side, z + height / 2]]);
+            run(&mut s, "solid.fillet", json!({"edges": upright, "radius": corner, "tangent_chain": false}));
+        }
+        run(&mut s, "solid.fillet", json!({"edges": [[30, 15, 0]], "radius": radius, "tangent_chain": true}));
+        let v = volume(&mut s);
+        assert!((v - expected).abs() < 1e-3, "a round of {radius}: {v}, by hand {expected}");
     }
 }

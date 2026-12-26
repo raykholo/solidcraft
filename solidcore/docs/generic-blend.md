@@ -1217,6 +1217,12 @@ A pocket past its walls is still refused (`blend.rs`). Convex overflow still mov
 The ball may touch the rim as little as the angle tolerance (0.5 degrees) past the face, along a
 straight step and on a flat ledge about a coaxial wall, a boss's foot on a disc (#22150). Test:
 `tangent_rollover.rs` `a_boss_foot_round_wider_than_its_ledge_rolls_on_the_disc_s_rim`.
+A round that meets others of its blend, such as a piece of a chain round a tower's foot, has no such
+margin: once its contact is off the face at every section it rolls on the edge, however little it
+hangs past. Test: `tangent_rollover.rs`
+`a_chain_round_a_tower_s_foot_hangs_on_the_floor_s_rim_from_the_floor_s_width_on`. Where the floor
+widens at a sharp corner, so that the ball touches it for a stretch round the corner only, the chain
+is still refused.
 Where the ball also rolls past the boss's wall onto the round of its top, and so comes back over the
 ledge, it rests on the ledge and the wall's side rolls alone. Test: `tangent_rollover.rs`
 `a_boss_foot_round_that_touches_the_top_s_round_rests_on_its_ledge`.

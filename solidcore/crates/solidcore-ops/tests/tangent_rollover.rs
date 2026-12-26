@@ -5551,6 +5551,160 @@ fn a_boss_foot_round_a_hair_wider_than_its_ledge_is_refused() {
     }
 }
 
+/// A tower 30 x 30 x 20 on a plate 10 thick that reaches `w` past its walls: past the walls x = 30
+/// and y = 30, and with `corners` 2 past y = 0 too. The tower's upright corners between those walls
+/// are rounded `r`, and the plate's corners `w + r` where `ring` says, which leaves the floor `w`
+/// wide all along. `mirrored`: the same in x = 0. With it, the edges of the tower's foot along
+/// those walls and corners, one tangent chain.
+fn tower_on_plate(
+    w: f64,
+    r: f64,
+    corners: usize,
+    ring: bool,
+    mirrored: bool,
+) -> (Body, Vec<usize>) {
+    use solidcore_ops::prism::extrude_planar_regions;
+    use solidcore_record::{Plane, Region2};
+    let low = if corners == 2 { -w } else { 0.0 };
+    // corner 2 is (30, 30), corner 1 (30, 0)
+    let outline = |x: f64, y0: f64, y1: f64, round: f64| {
+        let mut at = vec![[0.0, y0], [x, y0], [x, y1], [0.0, y1]];
+        let mut rounds = Vec::new();
+        if round > 0.0 {
+            rounds = vec![(2, round), (1, round)];
+            rounds.truncate(corners);
+        }
+        if mirrored {
+            // turned over, the outline runs the other way: read back it runs as before
+            at = at.iter().rev().map(|&[x, y]| [-x, y]).collect();
+            for (corner, _) in &mut rounds {
+                *corner = 3 - *corner;
+            }
+        }
+        Region2 {
+            outer: rounded_outline(&at, &rounds),
+            holes: vec![],
+        }
+    };
+    let plate_round = if ring { w + r } else { 0.0 };
+    let plate = outline(30.0 + w, low, 30.0 + w, plate_round);
+    let tower = outline(30.0, 0.0, 30.0, r);
+    let plate = extrude_planar_regions(&Plane::XY, &[plate], -10.0, 0.0).unwrap();
+    let tower = extrude_planar_regions(&Plane::XY, &[tower], 0.0, 20.0).unwrap();
+    let body = boolean(plate, tower, BooleanOp::Union).unwrap().unwrap();
+    // the middle of a corner's arc, about its centre `r` in from both walls
+    let d = r * std::f64::consts::FRAC_1_SQRT_2;
+    let mut foot = vec![[15.0, 30.0], [30.0 - r + d, 30.0 - r + d], [30.0, 15.0]];
+    if corners == 2 {
+        foot.push([30.0 - r + d, r - d]);
+        foot.push([15.0, 0.0]);
+    }
+    let side = if mirrored { -1.0 } else { 1.0 };
+    let edges = foot
+        .iter()
+        .map(|&[x, y]| edge_at(&body, [side * x, y, 0.0]))
+        .collect();
+    (body, edges)
+}
+
+/// The volume of [`tower_on_plate`]'s ring with its foot rounded `big`. In the section square to
+/// the wall the ball's centre is `big` from the wall and `s = sqrt(big^2 - d^2)` over the floor,
+/// `d = big - w` past the rim it hangs on (`d = 0` while it touches the floor). With `v` the
+/// distance from the centre back towards the wall, `v` from `d` to `big`, the fill is
+/// `s - sqrt(big^2 - v^2)` high, so its area is `A = (big - d) s - below`,
+/// `below = pi big^2 / 4 - d s / 2 - big^2 asin(d / big) / 2`. Along the walls the fill is `A` times
+/// their length. Round a corner the section turns a quarter about the corner's axis, `c = r + big`
+/// from the centre, and by Pappus the fill is `pi / 2` times its first moment
+/// `∫ (c - v) (s - sqrt(big^2 - v^2)) dv = c A - s^3 / 6`.
+fn rounded_tower_volume(w: f64, r: f64, corners: usize, big: f64) -> f64 {
+    let n = if corners == 2 { 2.0 } else { 1.0 };
+    // what a corner rounded `a` lacks of its square
+    let lacks = |a: f64| a * a * (1.0 - PI / 4.0);
+    let plate = (30.0 + w) * (30.0 + n * w) - n * lacks(w + r);
+    let tower = 900.0 - n * lacks(r);
+    let d = (big - w).max(0.0);
+    let s = (big * big - d * d).sqrt();
+    let below = PI * big * big / 4.0 - d * s / 2.0 - big * big * (d / big).asin() / 2.0;
+    let area = (big - d) * s - below;
+    let moment = (r + big) * area - s * s * s / 6.0;
+    // the walls: 30 long less `r` at each rounded corner, two of them and one more for two corners
+    let walls = 30.0 * (n + 1.0) - 2.0 * n * r;
+    plate * 10.0 + tower * 20.0 + walls * area + n * PI / 2.0 * moment
+}
+
+/// #22150: a round along a tower's foot, wall, round and wall in one chain, wider than the floor
+/// beside it hangs on the floor's rim however little wider it is: past a floor of 4 by 0.14
+/// degrees at 4.01, 2.7 at 4.2, 6.4 at 4.5 and 9.6 at 4.8, all within the tangency tolerance (10
+/// degrees) that refused them, and 11.5 at 5. Up to 4 the ball touches the floor.
+#[test]
+fn a_chain_round_a_tower_s_foot_hangs_on_the_floor_s_rim_from_the_floor_s_width_on() {
+    assert!(
+        (rounded_tower_volume(4.0, 2.0, 1, 4.5) - 29_722.201_2).abs() < 1e-4,
+        "the floor 4 wide, the corner 2, the round 4.5"
+    );
+    for (w, r, corners, mirrored, big) in [
+        (4.0, 2.0, 1, false, 3.9),
+        (4.0, 2.0, 1, false, 4.0),
+        (4.0, 2.0, 1, false, 4.01),
+        (4.0, 2.0, 1, false, 4.2),
+        (4.0, 2.0, 1, false, 4.5),
+        (4.0, 2.0, 1, false, 4.8),
+        (4.0, 2.0, 1, false, 5.0),
+        (4.0, 2.0, 1, false, 6.0),
+        (3.0, 1.0, 1, false, 3.1),
+        (3.0, 1.0, 1, false, 3.5),
+        (4.0, 2.0, 1, true, 4.5),
+        (4.0, 2.0, 2, false, 4.5),
+        (4.0, 2.0, 2, false, 6.0),
+    ] {
+        let case = format!("floor {w}, corner {r} x {corners}, mirrored {mirrored}, round {big}");
+        fixes();
+        let (body, foot) = tower_on_plate(w, r, corners, true, mirrored);
+        let sizes = vec![big; foot.len()];
+        blend(&body, Blend::Round, &foot, &sizes, &[], Corners::Filled)
+            .unwrap_or_else(|err| panic!("{case}: {err:?}"));
+        let report = body.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{case}: {report}");
+        let volume = body.volume(1e-10).unwrap();
+        let closed = rounded_tower_volume(w, r, corners, big);
+        assert!(
+            (volume - closed).abs() < 1e-4,
+            "{case}: volume {volume}, closed form {closed}"
+        );
+    }
+}
+
+/// #22150: the plate of [`tower_on_plate`] with its corner left sharp, the floor 4 wide along the
+/// walls and wider at the corner. A round of 3 touches the floor all along. Past 4 the ball hangs
+/// on one rim along a wall; round the corner of 2 its centre runs `2 + big` from the corner's axis,
+/// 6 in from both rims, so it touches the floor only between the angles `acos(6 / (2 + big))` and
+/// `asin(6 / (2 + big))` (22.6 to 67.4 degrees at 4.5, 41.4 to 48.6 at 6) and for 10 nowhere: it
+/// hangs on the plate's corner itself between 30 and 60 degrees. Not built yet: refused naming a
+/// size that fits the floor of 4.
+#[test]
+fn a_chain_round_a_tower_s_foot_past_the_floor_beside_a_sharp_corner_is_refused() {
+    for big in [3.0, 4.5, 6.0, 10.0] {
+        fixes();
+        let (body, foot) = tower_on_plate(4.0, 2.0, 1, false, false);
+        let sizes = vec![big; foot.len()];
+        let made = blend(&body, Blend::Round, &foot, &sizes, &[], Corners::Filled);
+        if big < 4.0 {
+            made.unwrap();
+            let report = body.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "{big}: {report}");
+            continue;
+        }
+        match made {
+            Err(Error::TooLarge {
+                size,
+                kind: FitKind::Radius,
+                ..
+            }) => assert!(size > 0.0 && size <= 4.0, "{big}: a size {size}"),
+            other => panic!("{big}: {other:?}"),
+        }
+    }
+}
+
 /// The step of [`a_round_wider_than_a_step_rolls_on_the_step_s_sharp_rim`] built from cylinders
 /// turned about their axis by every quarter turn, with the lower one also upright or turned over
 /// (half a turn about x, its axis down, z still 0..10), so the two seams meet or sit a quarter or
