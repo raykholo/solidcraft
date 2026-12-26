@@ -1224,6 +1224,7 @@ impl Surface {
         mut context: Option<(&mut dyn SurfaceSolveContext<O>, Option<O>)>,
         across_wrapped_seams: bool,
     ) -> Result<CoverCoincident> {
+        k.check_cancelled("Surface::cover_coincident_surface")?;
         // the statuses SMLib drops here are passed on, as the fork (WR-663,
         // tangency-labs/smlib 21dcf69)
         // init outputs
@@ -2643,6 +2644,9 @@ fn with_pole_v(domain: Extent2d, pole_v: &Extent1d) -> Extent2d {
 /// one. Short of its poles a sphere's continuation is the sphere itself and folds nowhere.
 fn ends_at_placed_poles(own: &Extent1d, to: &Extent1d, placed: &Extent1d) -> bool {
     !placed.has_negative_length()
+        && !to.has_negative_length()
+        && to.min() >= -90.0
+        && to.max() <= 90.0
         && [-90.0, 90.0].into_iter().all(|pole| {
             !to.contains_value(pole, EFF_ZERO_SQRT)
                 || own.contains_value(pole, EFF_ZERO_SQRT)
@@ -3551,6 +3555,58 @@ mod tests {
             &span(-90.0, 90.0),
             &Extent1d::new()
         ));
+        Ok(())
+    }
+
+    /// Extending beyond either pole crosses onto the sphere's other sheet, even when the
+    /// crossed pole was placed. Only a domain contained between the poles can skip the check.
+    #[test]
+    fn a_placed_pole_does_not_allow_continuation_past_it() {
+        let own = Extent1d::from_min_max(-60.0, 60.0);
+        let poles = Extent1d::from_min_max(-90.0, 90.0);
+        assert!(ends_at_placed_poles(&own, &poles, &poles));
+        for (lo, hi) in [(-90.000_001, 90.0), (-90.0, 90.000_001)] {
+            assert!(!ends_at_placed_poles(
+                &own,
+                &Extent1d::from_min_max(lo, hi),
+                &poles
+            ));
+        }
+        assert!(!ends_at_placed_poles(&own, &Extent1d::new(), &poles));
+    }
+
+    /// Covering coincident spheres must return a stop before growing the kept domain.
+    #[test]
+    fn a_sphere_cover_preserves_cancellation_and_spent_fuel() -> Result<()> {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::kernel::CancelToken;
+        use crate::surface::sphere::Sphere;
+
+        let mut k = Kernel::default();
+        let original = Surface::from(Sphere::create_canonical(
+            &k,
+            &Axis2Placement::IDENTITY,
+            6.0,
+        )?);
+        let mut this = original.clone();
+        let cancelled = CancelToken::new();
+        cancelled.cancel();
+        k.set_cancel_token(cancelled);
+        assert!(matches!(
+            this.cover_coincident_surface_deferring_trims(&k, &original, 1e-6, None),
+            Err(SolidError::Cancelled { .. })
+        ));
+        assert_eq!(this.step_uv_domain(), original.step_uv_domain());
+        k.set_cancel_token(CancelToken::with_fuel(0));
+        assert!(matches!(
+            this.cover_coincident_surface_deferring_trims(&k, &original, 1e-6, None),
+            Err(SolidError::OutOfFuel {
+                spent: 1,
+                limit: 0,
+                ..
+            })
+        ));
+        assert_eq!(this.step_uv_domain(), original.step_uv_domain());
         Ok(())
     }
 
