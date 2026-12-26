@@ -1212,14 +1212,14 @@ mod imp {
         {
             return sweep_naming_folds(&plane, pieces, &path, false);
         }
-        if !translate
-            && !along
-            && only_corner_is_its_start(path)?
-            && !folds_in_a_round(&carried, pieces, path)
-            && let Some((plane, path)) = begun_beside_its_corner(&carried, path.to_vec())?
-            && mitre_cuts_only_the_ends(&plane, pieces, &path)?
-        {
-            return sweep_naming_folds(&plane, pieces, &path, false);
+        if !translate && !along && only_corner_is_its_start(path)? {
+            let path = cad_geom::path::corner_path_setting_off_along(path, carried.normal(), 1e-6);
+            if !folds_in_a_round(&carried, pieces, &path)
+                && let Some((plane, path)) = begun_beside_its_corner(&carried, path)?
+                && mitre_cuts_only_the_ends(&plane, pieces, &path)?
+            {
+                return sweep_naming_folds(&plane, pieces, &path, false);
+            }
         }
         sweep_naming_folds(&carried, pieces, path, translate)
     }

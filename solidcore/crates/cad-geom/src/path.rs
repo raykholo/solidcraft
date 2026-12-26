@@ -836,6 +836,25 @@ pub fn starts_square_to(path: &[PathSpan], normal: Vec3, tol: f64) -> bool {
         .is_some_and(|((t, _), n)| crate::vector::dot(n.into(), t.into()).abs() <= tol)
 }
 
+/// The closed `path`, which starts at a corner, the way round in which it sets off along `normal`:
+/// the other way round than given when only its last span meets the corner along `normal`. A
+/// profile drawn at a corner square to one of the two sides is swept from that side, whichever
+/// curve the path is given from. As given when the first span is along `normal`, or neither is,
+/// within `tol` (the sine of the angle).
+#[must_use]
+pub fn corner_path_setting_off_along(path: &[PathSpan], normal: Vec3, tol: f64) -> Vec<PathSpan> {
+    let along = |t: Option<Vec3>| {
+        t.zip(unit3(normal))
+            .is_some_and(|(t, n)| len3(t - n * dot3(t, n)) <= tol)
+    };
+    let leaves = path.first().and_then(PathSpan::tangents).map(|(t, _)| t);
+    let arrives = path.last().and_then(PathSpan::tangents).map(|(_, t)| t);
+    if along(leaves) || !along(arrives) {
+        return path.to_vec();
+    }
+    path.iter().rev().map(PathSpan::reversed).collect()
+}
+
 /// The closed `path`, some of whose spans lie in `plane`, begun instead at a joint where it
 /// leaves the plane: a profile on the plane, carried along a span lying in it, sweeps no volume,
 /// so its sweep starts where the path crosses the plane. Each run of spans in the plane has two
@@ -1277,6 +1296,35 @@ mod tests {
         assert!(starts_square_to(&[circle, rising], z, 1e-6));
         assert!(!starts_square_to(&[rising, circle], z, 1e-6));
         assert!(!starts_square_to(&[], z, 1e-6));
+    }
+
+    /// A right-angled triangle begun at its corner of 45 degrees, where one side runs along x: it
+    /// sets off along x whichever way round it is given, and stays as given where neither side is
+    /// along the normal or the first one is.
+    #[test]
+    fn a_path_from_a_corner_sets_off_along_the_normal() {
+        let [o, a, b] = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0]].map(|[x, y]| Vec3::new(x, y, 0.0));
+        let line = |a: Vec3, b: Vec3| PathSpan::Line { a, b };
+        let given = [line(o, a), line(a, b), line(b, o)];
+        let other = [line(o, b), line(b, a), line(a, o)];
+        let ends = |path: &[PathSpan]| -> Vec<_> {
+            path.iter()
+                .map(|s| (bits(s.start()), bits(s.end())))
+                .collect()
+        };
+        let x = Vec3::new(1.0, 0.0, 0.0);
+        for (path, normal, want) in [
+            (&given, x, &given),
+            (&other, x, &given),
+            (&other, -x, &given),
+            (&given, Vec3::new(1.0, 1.0, 0.0), &other),
+            (&given, Vec3::new(0.0, 1.0, 0.0), &given),
+            (&other, Vec3::new(0.0, 1.0, 0.0), &other),
+        ] {
+            let got = corner_path_setting_off_along(path, normal, 1e-6);
+            assert_eq!(ends(&got), ends(want), "{normal:?}");
+        }
+        assert!(corner_path_setting_off_along(&[], x, 1e-6).is_empty());
     }
 
     /// An arc of negative angle runs the other way round its axis, and its tangents say so:

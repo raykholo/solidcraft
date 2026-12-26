@@ -1400,9 +1400,8 @@ fn a_closed_path_with_one_corner_sweeps_either_way_round() {
         let outline = 60.0 + 30.0 * (0.5 * angle).det_tan() * (PI + angle);
         for w in [3.0_f64, -3.0] {
             let want = 2.0 * (outline * w.abs() - 0.5 * w * w.abs() * (PI + angle + 2.0 * cot));
-            // (the other way round, only at the right angle does the profile stand square to a line)
-            let ways = [["first", "round", "second"], ["second", "round", "first"]];
-            for path in ways.into_iter().take(if degrees == 90.0 { 2 } else { 1 }) {
+            // The profile is square to the first line: the other way round, to the one that ends there.
+            for path in [["first", "round", "second"], ["second", "round", "first"]] {
                 let got = round_a_drop(angle, w, path).unwrap_or_else(|e| panic!("{degrees} {w} {path:?}: {e}"));
                 assert!((got - want).abs() < want * 1e-6, "{degrees} {w} {path:?}: {got} vs {want}");
             }
