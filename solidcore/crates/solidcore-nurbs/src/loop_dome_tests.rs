@@ -561,3 +561,84 @@ fn hostile_domes_are_refused() {
         let _ = dome_loop(5, &mut point, 1e-4, 0.5, 9);
     }
 }
+
+#[test]
+fn probe_38444_starts() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = |a: f64, b: f64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        a + (b - a) * ((seed >> 33) as f64 / 2147483648.0)
+    };
+    let mut loops: Vec<[[f64; 2]; 4]> = vec![
+        [[0.0, 0.0], [40.0, 0.0], [2.0, 2.0], [0.0, 40.0]],
+        [[0.0, 0.0], [60.0, 0.0], [5.0, 5.0], [0.0, 60.0]],
+    ];
+    for _ in 0..150 {
+        let (a, b) = (next(25.0, 60.0), next(25.0, 60.0));
+        let (sa, sb) = (next(-15.0, 15.0), next(-15.0, 15.0));
+        let (f, g) = (next(0.04, 0.45), next(0.04, 0.45));
+        loops.push([
+            [0.0, 0.0],
+            [a, sa],
+            [f * a + g * sb, f * sa + g * b],
+            [sb, b],
+        ]);
+    }
+    for (i, corners) in loops.iter().enumerate() {
+        for start in 0..8usize {
+            let (from, back) = (start / 2, start % 2 == 1);
+            let c: Vec<[f64; 2]> = (0..4)
+                .map(|k| {
+                    corners[if back {
+                        (from + 4 - k) % 4
+                    } else {
+                        (from + k) % 4
+                    }]
+                })
+                .collect();
+            let sides = polygon(&c);
+            let mut point = |k: usize, t: f64| {
+                let [x, y] = sides.get(k)?(t);
+                Some(Vec3::new(x, y, 0.0))
+            };
+            if !opens_inward(4, &mut point) {
+                break;
+            }
+            let say = |r: SplineResult<LoopDome>| match r {
+                Ok(d) => format!("OK {:.1e}", d.deviation),
+                Err(e) => {
+                    let e = e.to_string();
+                    e.split("stays ")
+                        .nth(1)
+                        .unwrap_or(&e)
+                        .chars()
+                        .take(14)
+                        .collect()
+                }
+            };
+            let clock = std::time::Instant::now();
+            let plain = dome_loop_again(4, &mut point, 5e-5, 0.05, 1);
+            let t0 = clock.elapsed().as_secs_f64();
+            let done = plain.is_ok();
+            let clock = std::time::Instant::now();
+            let full = if done {
+                None
+            } else {
+                Some(dome_loop(4, &mut point, 5e-5, 0.05, 1))
+            };
+            let t1 = clock.elapsed().as_secs_f64();
+            let good = done || matches!(full, Some(Ok(_)));
+            println!(
+                "P loop {i} start {start} plain {} {t0:.2}s full {} {t1:.2}s {:?}",
+                say(plain),
+                full.map_or("-".into(), say),
+                if start == 0 { Some(corners) } else { None }
+            );
+            if good && start == 0 {
+                break;
+            }
+        }
+    }
+}
