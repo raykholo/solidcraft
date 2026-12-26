@@ -41,9 +41,10 @@
 //! A concave edge's fill ends where the faces at the edge's ends, carried on, close it. Where
 //! those faces are extrusions along one of the edge's faces' normals (a section extruded, its
 //! coves split between a block and an upright on it among them), the part within a slab just
-//! behind that face, proved a uniform prism along the normal ([`slab_is_prism`]), moved past
-//! the face by its depth is the part with them carried on exactly ([`RunOut::backing_slabs`],
-//! tangency-labs/solidcraft#22821).
+//! behind that face, proved a uniform prism along the normal ([`slab_is_prism`]), supplies
+//! the section with them carried on exactly ([`RunOut::backing_slabs`],
+//! tangency-labs/solidcraft#22821). The slab stops before changes behind the face; a shallow
+//! slab's section is extruded out instead of translating the slab itself.
 
 use crate::blend::carried_face::{face_normal_at, plane_normal};
 use crate::blend::chamfer_section;
@@ -586,9 +587,10 @@ pub fn regions_in_plane(
 /// through `origin` spanned by `x` (the edge) and `y`, between the `levels` along `x × y` (the
 /// face's outward normal) from `origin`, just behind the face. Where the part
 /// within it is a uniform prism along the normal ([`slab_is_prism`]), the faces at the edge's
-/// ends are extrusions along it, and that piece of the part moved by `shift` (the normal times
-/// the depth) is the part with those faces carried on past the face, as far as the blend
-/// reaches: the fill of the edge's air ends where they close it.
+/// ends are extrusions along it. Its section carried out by `shift` is the part with those
+/// faces carried on past the face, as far as the blend reaches: the fill of the edge's air
+/// ends where they close it. The slab may stop short of a change behind the face, such as a
+/// counterbore's shoulder; its section, rather than that change, bounds the fill.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackingSlab {
     /// The slab's plane's origin: the edge's start, a thousandth of the reach behind the face.
@@ -600,12 +602,33 @@ pub struct BackingSlab {
     /// The slab's rectangle in `(x, y)`, counterclockwise: along `x` the prism's extent, along
     /// `y` the prism's length each way.
     pub rect: [[f64; 2]; 4],
-    /// The slab's levels along the normal, lower first: its depth behind the plane, twice the
-    /// blend's reach so that moved by it the slab covers the blend's section (which lies within
-    /// one reach of the edge), and 0.
+    /// The slab's levels along the normal, lower first: at most twice the blend's reach
+    /// behind the plane, shortened before the first face-bound event, and 0.
     pub levels: [f64; 2],
-    /// The move that carries the slab past the face: the normal times the depth.
+    /// The outward extent: the normal times twice the reach, independent of the slab's depth.
     pub shift: Vec3,
+    /// The length of `shift`, kept from the construction so a rigid turn cannot make an
+    /// unshortened slab compare shorter through rounding the vector's length.
+    pub extent: f64,
+}
+
+impl BackingSlab {
+    /// Where a shallow slab's proved section must be extruded instead of translating the
+    /// slab: its front cap's frame and the outward levels covering the blend. A full-depth
+    /// slab keeps the original translation, including its exact geometry and topology.
+    #[must_use]
+    pub fn extension(&self) -> Option<(Frame, [f64; 2])> {
+        let reach = self.extent;
+        let [lo, hi] = self.levels;
+        (hi - lo < reach).then_some((
+            Frame {
+                origin: [self.origin.x, self.origin.y, self.origin.z],
+                x_axis: [self.x.x, self.x.y, self.x.z],
+                y_axis: [self.y.x, self.y.y, self.y.z],
+            },
+            [0.0, reach],
+        ))
+    }
 }
 
 impl RunOut {
@@ -654,27 +677,39 @@ impl RunOut {
                 },
                 levels: [-depth, 0.0],
                 shift: d * depth,
+                extent: depth,
             })
             .collect()
     }
 
-    /// Whether the slab `s` of `b` shows everything the faces at the picked edges' ends do behind
-    /// the slab's face (tangency-labs/solidcraft#38092). The slab starts a thousandth of the
-    /// reach behind that face, so an opening let into the face less deep than that is not in it:
-    /// a hole beside a wall that only nicks the wall. The part within the slab is then a uniform
-    /// prism, and moved past the face it would fill the opening. `false` where a face at such an
+    /// Slab `s` shortened before the nearest face-bound event behind its front plane, or
+    /// `None` if it misses an end opening (tangency-labs/solidcraft#38092). It starts a thousandth
+    /// of the reach behind that face, so an opening let into the face less deep than that is
+    /// not in it: a hole beside a wall that only nicks the wall. The part within the slab is
+    /// then a uniform prism, and moved past the face it would fill the opening. `None` where a face at such an
     /// end reaches behind the slab's face by more than the zone tolerance and not into the slab
     /// by more than that.
+    ///
+    /// A counterbore's shoulder can lie within the original two-reach depth. That does not
+    /// invalidate the material immediately behind the face. Each face's tight normal bounds
+    /// give events at which a section can change; stop halfway to the nearest one beyond the
+    /// front plane. This only selects a slab: [`slab_is_prism`] must still prove all its walls
+    /// run along the normal. An oblique or curved wall is not made prismatic by shortening it.
     ///
     /// The depth is that of the face's tight box once `b`, the caller's own copy of the part, is
     /// turned so that the normal is z.
     ///
     /// # Errors
     /// Those of the topology walks, the turn and the faces' boxes.
-    pub fn slab_shows_ends(&self, k: &mut Kernel, b: &mut Brep, s: &BackingSlab) -> Result<bool> {
+    pub fn backing_slab(
+        &self,
+        k: &mut Kernel,
+        b: &mut Brep,
+        s: &BackingSlab,
+    ) -> Result<Option<BackingSlab>> {
         use crate::topology::proto_topology::p1::api_transform::{api_rotate, TransformObject};
         let Some((_, normal)) = s.x.cross(s.y).length_and_unit() else {
-            return Ok(false);
+            return Ok(None);
         };
         let along = self.x.cross(self.y);
         let [from, to] = self.picks;
@@ -710,13 +745,26 @@ impl RunOut {
             axis,
             degrees,
         )?;
-        for f in at_ends {
-            let depth = self.origin.z - face_bounding_box(k, b, f, true)?.min().z;
-            if depth > zone && depth <= gap + zone {
-                return Ok(false);
+        let mut slab = *s;
+        let mut nearest = f64::INFINITY;
+        for &f in b.face_list() {
+            let bounds = face_bounding_box(k, b, f, true)?;
+            let depth = self.origin.z - bounds.min().z;
+            if at_ends.contains(&f) && depth > zone && depth <= gap + zone {
+                return Ok(None);
+            }
+            for z in [bounds.min().z, bounds.max().z] {
+                let behind = self.origin.z - gap - z;
+                if behind > zone {
+                    nearest = nearest.min(behind);
+                }
             }
         }
-        Ok(true)
+        let [lo, hi] = slab.levels;
+        if nearest < -lo {
+            slab.levels = [-0.5 * nearest, hi];
+        }
+        Ok(Some(slab))
     }
 }
 
@@ -5330,6 +5378,7 @@ mod tests {
             rect: [[-50.0, -50.0], [50.0, -50.0], [50.0, 50.0], [-50.0, 50.0]],
             levels: [-10.0, 0.0],
             shift: x.cross(y) * 10.0,
+            extent: 10.0,
         }
     }
 
