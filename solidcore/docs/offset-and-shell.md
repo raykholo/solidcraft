@@ -1018,6 +1018,19 @@ a face that stays (a step's lower top raised with the floor reaches the upper to
 closes): moved there first, the two tops would merge and the next pass would carry the upper top
 on.
 
+A planar step wall between co-oriented parallel faces is a different edge event:
+when their levels exchange, the wall changes sides instead of disappearing. For a
+quadrilateral with kept planar end faces, `find_turning_walls` in `step_gaps.rs`
+identifies that exchange at both ends from the original and replacement planes
+before the edges are mated. The existing three-plane corner solve gives the old
+and new endpoints, with residuals held to the body's own tolerance. This also
+handles plane frames rounded by a rigid turn without an angular tolerance or an
+equality test on their normals. The end edges keep the order of their endpoint
+images even where that reverses their old direction. Once its loop is closed and proved to cross nowhere,
+the wall is turned over on its own surface (`crossing_loops.rs`). Opposing supports,
+curved ends and walls whose end faces move keep their existing construction and
+refusals. The body's full soundness check still judges the result.
+
 **A hole the moved face's wall passes through** (#24675). A cone's top raised with a hole in it
 or in its round: the narrowing wall reaches inside the hole on the way, so the hole's rim and the
 top's outer rim cross (`LoopCrossing::Unmerged`), or the put-back round no longer finds its edge.

@@ -1,0 +1,1 @@
+offset: a flat face can pass a co-oriented parallel face along a full edge; the planar step wall turns over instead of refusing the move (#41711)

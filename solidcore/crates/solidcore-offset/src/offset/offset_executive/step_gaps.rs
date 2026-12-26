@@ -169,7 +169,178 @@ fn closest_on(
     }
 }
 
+/// Whether the images of an end edge's two vertices exchange order on the line
+/// where its kept end plane meets the kept wall plane. The three-plane solve is the
+/// existing corner construction; its residuals must fit the input body's tolerance.
+fn turns_wall_end(
+    b: &Brep,
+    wall: super::consumed::Plane,
+    before: [super::consumed::Plane; 2],
+    after: [super::consumed::Plane; 2],
+    end: FaceId,
+) -> Result<bool> {
+    let Some(end) = super::consumed::plane(b, end)? else {
+        return Ok(false);
+    };
+    let corner = |rail: super::consumed::Plane| {
+        let planes = [wall, end, rail].map(|p| (p.origin, p.normal));
+        three_planes(planes).filter(|point| {
+            [point.x, point.y, point.z].into_iter().all(f64::is_finite)
+                && planes
+                    .iter()
+                    .all(|(origin, normal)| normal.dot(*point - *origin).abs() <= b.tolerance())
+        })
+    };
+    let [Some(a), Some(z)] = before.map(corner) else {
+        return Ok(false);
+    };
+    let [Some(na), Some(nz)] = after.map(corner) else {
+        return Ok(false);
+    };
+    let old = z - a;
+    let new = nz - na;
+    // Unitise only a resolved direction. A zero-length edge still follows the
+    // existing squeeze-out path; only a genuine reversal authorises a turnover.
+    if old.length() <= b.tolerance() {
+        return Ok(false);
+    }
+    let along = old.unitize()?.dot(new);
+    Ok(along.is_finite() && along < -b.tolerance())
+}
+
 impl OffsetExecutive {
+    /// Identify an edge event that changes a step wall's side instead of removing it.
+    /// A planar quadrilateral lies between two co-oriented supports, with kept planar
+    /// end faces. Once the supports exchange order at both ends, the same four plane
+    /// intersections bound the wall with the opposite normal. Opposing supports (a slab
+    /// closing) and moving end faces need a different arrangement.
+    ///
+    /// # Errors
+    ///
+    /// Those of the topology and plane queries; cancellation.
+    pub(crate) fn find_turning_walls(&mut self, k: &Kernel, b: &Brep) -> Result<()> {
+        use super::consumed;
+
+        self.turning_walls.clear();
+        self.turning_edgeuses.clear();
+        if self.operation() != OffsetOperation::LocalOperation {
+            return Ok(());
+        }
+        let target = |f: FaceId| -> Result<Option<consumed::Plane>> {
+            let Some(s) = self
+                .local_faces
+                .iter()
+                .position(|&g| g == f)
+                .and_then(|i| self.local_surfaces.get(i))
+            else {
+                return Ok(None);
+            };
+            let SurfaceKind::Plane(p) = s.kind() else {
+                return Ok(None);
+            };
+            let Some(fu) = face2::outer_faceuse(b, f)? else {
+                return Ok(None);
+            };
+            let sign = if b.faceuse(fu)?.orientation == OrientType::Same {
+                1.0
+            } else {
+                -1.0
+            };
+            Ok(Some(consumed::Plane {
+                origin: p.position().origin(),
+                normal: p.evaluate_normal().unitize()? * sign,
+            }))
+        };
+        let mut turning = Vec::new();
+        for &f in &self.local_faces {
+            k.check_cancelled(OP)?;
+            if self.moved_faces.contains(&f) {
+                continue;
+            }
+            let Some(wall) = consumed::plane(b, f)? else {
+                continue;
+            };
+            if face2::loops(b, f, false, None)?.len() != 1 {
+                continue;
+            }
+            let Some(fu) = face2::outer_faceuse(b, f)? else {
+                continue;
+            };
+            let [lu] = b.faceuse(fu)?.loopuses.as_slice() else {
+                continue;
+            };
+            let uses = eu::loopuse_edgeuses(b, *lu)?;
+            let [u0, u1, u2, u3] = uses.as_slice() else {
+                continue;
+            };
+            let across = |u: EdgeuseId| -> Result<Option<FaceId>> {
+                let Some(e) = eu::edge(b, u)? else {
+                    return Ok(None);
+                };
+                let faces = edge::faces(b, e, None)?;
+                let [a, z] = faces.as_slice() else {
+                    return Ok(None);
+                };
+                Ok(if *a == f {
+                    Some(*z)
+                } else if *z == f {
+                    Some(*a)
+                } else {
+                    None
+                })
+            };
+            for [a, end_a, z, end_z] in [[*u0, *u1, *u2, *u3], [*u1, *u2, *u3, *u0]] {
+                let [Some(a), Some(z), Some(ea), Some(ez)] =
+                    [across(a)?, across(z)?, across(end_a)?, across(end_z)?]
+                else {
+                    continue;
+                };
+                if a == z
+                    || (!self.moved_faces.contains(&a) && !self.moved_faces.contains(&z))
+                    || ea == ez
+                    || self.moved_faces.contains(&ea)
+                    || self.moved_faces.contains(&ez)
+                    || consumed::plane(b, ea)?.is_none()
+                    || consumed::plane(b, ez)?.is_none()
+                {
+                    continue;
+                }
+                let [Some(p), Some(q), Some(np), Some(nq)] = [
+                    consumed::plane(b, a)?,
+                    consumed::plane(b, z)?,
+                    target(a)?,
+                    target(z)?,
+                ] else {
+                    continue;
+                };
+                // Compare the normals projected into the wall's plane: both supports
+                // must bound material on the same side, before and after the move.
+                // No angular tolerance, nor bitwise equality of rebuilt plane frames,
+                // decides the event. The actual endpoint order below decides it.
+                let [pa, pz, na, nz] = [p, q, np, nq].map(|p| p.normal.cross(wall.normal));
+                if pa.dot(pz) <= 0.0 || na.dot(nz) <= 0.0 || pa.dot(na) <= 0.0 || pz.dot(nz) <= 0.0
+                {
+                    continue;
+                }
+                if turns_wall_end(b, wall, [p, q], [np, nq], ea)?
+                    && turns_wall_end(b, wall, [p, q], [np, nq], ez)?
+                {
+                    turning.push((f, [end_a, end_z]));
+                    break;
+                }
+            }
+        }
+        for (f, ends) in turning {
+            self.turning_walls.insert(f);
+            for u in ends {
+                let e = eu::edge(b, u)?.ok_or_else(|| null("edge use without edge"))?;
+                self.turning_edgeuses
+                    .extend(edge::edgeuses(b, e, None, None)?);
+            }
+        }
+        Ok(())
+    }
+
     /// Not upstream: in a local operation, each kept edge ([`Self::keep_unmoved_edges`])
     /// is the original edge on both of its faces. Each offset face lifts its edges from
     /// its own UV trim curves, so the two offset edges of one kept edge differ from the
