@@ -161,7 +161,7 @@ fn find_corner(loops: &[Vec<Seg2>], noise: f64, height: f64) -> Result<Option<Cu
         return Ok(None);
     }
     let places = places(loops);
-    let bends = bends_inside(loops);
+    let bends = bends_inside(loops) && !taken_as_drawn(loops, height, &places)?;
     if !bends && bodies_everywhere(loops, height, &places)?.is_some() {
         return Ok(None);
     }
@@ -187,6 +187,25 @@ fn find_corner(loops: &[Vec<Seg2>], noise: f64, height: f64) -> Result<Option<Cu
     // No cut holds in every direction: the first that holds for the letter upright, unless the
     // letter needs none there.
     if upright.is_some() && bodies(loops, height, &Plane::XY)?.is_none() { Ok(upright) } else { Ok(None) }
+}
+
+/// Whether the kernel takes the glyph on every one of `places` with each curve in one piece: every
+/// body is sound, and they have no more side faces than the glyph has segments. It takes some curves
+/// that turn a little tighter than the radius it promises to take.
+fn taken_as_drawn(loops: &[Vec<Seg2>], height: f64, places: &[Plane]) -> Result<bool> {
+    let regions = regions(loops, height);
+    // a side face for each segment, and two caps
+    let drawn: usize = regions.iter().map(|r| 2 + r.loops().map(|l| l.segs.len()).sum::<usize>()).sum();
+    for place in places {
+        let whole = solidcraft_kernel::extrude(place, &regions, 0.0, height).and_then(|bodies| {
+            let faces: usize = bodies.iter().map(Body::face_count).sum();
+            Ok((!bodies.is_empty() && faces <= drawn && all_sound(&bodies)?).then_some(()))
+        });
+        if answered(whole)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether a curve of the glyph turns too tightly inside it, in the direction its box is largest.
