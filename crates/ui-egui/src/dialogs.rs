@@ -7270,13 +7270,17 @@ pub(crate) fn error_rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog
             // of the design, so there is nothing to report.
             render_region(ui, [Field::content("hardware_refusal", Content::Error(&shown_error(&error)))])
         } else {
-            // A fillet's refusal reads in plain words, or not at all where its Setback field already
-            // says what is wrong; the kernel's own text stays in the hover text, Copy Details and the
-            // issue report. When SMLib reports the largest fitting size, the dialog names it and asks
-            // the user whether to apply it (#10849).
+            // Fillet and Delete Face refusals read in plain words; a fillet's Setback field can
+            // already say what is wrong. The kernel's own text stays in the hover text, Copy Details
+            // and the issue report. When SMLib reports the largest fitting size, the dialog names it
+            // and asks the user whether to apply it (#10849).
             let setback_in_field = d.extra.get("setbacks").is_none();
             let single_radius = !matches!(d.extra.get("type").and_then(Value::as_str), Some("variable" | "spline" | "two_distance" | "full_round"));
-            let plain = if matches!(d.kind, Kind::Fillet { chamfer: false, .. }) { fillet_plain_error(&error, setback_in_field) } else { None };
+            let plain = match d.kind {
+                Kind::Fillet { chamfer: false, .. } => fillet_plain_error(&error, setback_in_field),
+                Kind::DeleteFaces { heal: true } => delete_face_plain_error(&error, sels(d, 0)).map(FilletRefusal::Plain),
+                _ => None,
+            };
             let repair_operand = dialog_commands(app, d).ok().and_then(|c| {
                 let names = crate::refused_part::operands(app, &c, &d.items());
                 let world = crate::open_meshing::session_world(&app.session);
@@ -7676,6 +7680,27 @@ pub(crate) enum FilletRefusal {
     FitSize { size_mm: f64 },
     /// Not again: the Setback field already flags the value and names the least it takes.
     InField,
+}
+
+/// A removal whose sharp edge the kernel cannot construct: name the selected faces whose
+/// neighbours would need to meet, without claiming there is another round to select. The
+/// original error remains the dialog's detail, copied and reported without alteration.
+pub(crate) fn delete_face_plain_error(error: &str, selected: &[Sel]) -> Option<String> {
+    let (_, reason) = error.split_once("Delete Face: ")?;
+    if !reason.contains("removal_not_exact:") {
+        return None;
+    }
+    let faces: Vec<_> = selected
+        .iter()
+        .filter_map(|item| match item {
+            Sel::Face { body, index, .. } => Some(tr!("ui.delete_face_error_face", body = body, face = &index.to_string())),
+            _ => None,
+        })
+        .collect();
+    if faces.is_empty() {
+        return None;
+    }
+    Some(tr!("ui.delete_face_error_sharp_edge", faces = &faces.join(", ")))
 }
 
 /// A fillet's refusal by the kernel in plain words, for the dialog: what happened and what may

@@ -4785,6 +4785,58 @@ mod tests {
         assert_eq!(crate::dialogs::fillet_plain_error(narrows, false), None);
     }
 
+    #[test]
+    fn a_delete_face_refusal_names_the_faces_and_keeps_the_kernel_reason_in_details() {
+        let mut h = Harness::new();
+        let _language = solidcraft_ui_text::scope("en");
+        h.app.run("solid.box", json!({"length": 16, "width": 9, "height": 13, "body_name": "Bar"})).unwrap();
+        let point = h.app.session.model.state().body("Bar").unwrap().body.faces(1e-3).unwrap()[0].centroid;
+        let selected = vec![Sel::Face { body: "Bar".into(), index: 0, point }];
+        let raw = "invalid parameters for `face.delete`: the operation failed: Delete Face: removal_not_exact: UnsupportedSharpSpine(Traced)";
+        let plain = crate::dialogs::delete_face_plain_error(raw, &selected).unwrap();
+        assert!(plain.contains("Bar · face 0") && plain.contains("faces beside"), "{plain}");
+        assert!(plain.contains("feature") && plain.contains("timeline"), "{plain}");
+        assert!(!plain.contains("removal_not_exact") && !plain.contains("UnsupportedSharpSpine"), "{plain}");
+
+        let mut d = Dialog::for_command(&h.app, "face.delete").unwrap();
+        d.inputs[0].items = selected;
+        d.refuse(&h.app, raw.to_string());
+        h.app.dialog = Some(d);
+        h.frames(3);
+        let labels: Vec<_> = h.output.accesskit_update.as_ref().unwrap().nodes.iter().filter_map(|(_, n)| n.label()).collect();
+        assert!(labels.iter().any(|label| label.contains(&plain)), "{labels:?}");
+        assert_eq!(h.app.dialog.as_ref().unwrap().error.as_deref(), Some(raw));
+        let [x, y] = scenario::handle_at("dialog:copy_details").unwrap();
+        let pos = egui::pos2(x as f32, y as f32);
+        h.frame_with(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            h.frame_with(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            }]);
+        }
+        assert!(h.output.commands.iter().any(|command| matches!(command, egui::OutputCommand::CopyText(text) if text == raw)));
+    }
+
+    #[test]
+    fn delete_face_plain_words_leave_other_errors_and_empty_picks_alone() {
+        crate::i18n::install();
+        let _language = solidcraft_ui_text::scope("en");
+        let selected = [Sel::Face { body: "Part".into(), index: 7, point: Vec3::ZERO }];
+        for raw in [
+            "Delete Face: cancelled",
+            "Delete Face: not_a_removable_fillet: NotFourEdges",
+            "solid.fillet: removal_not_exact: UnsupportedSharpSpine(Traced)",
+        ] {
+            assert_eq!(crate::dialogs::delete_face_plain_error(raw, &selected), None, "{raw}");
+        }
+        assert_eq!(crate::dialogs::delete_face_plain_error("Delete Face: removal_not_exact: UnsupportedSharpSpine(Traced)", &[]), None);
+        let raw = "Delete Face: removal_not_exact: UnsupportedSharpSpine(Conic)";
+        assert!(crate::dialogs::delete_face_plain_error(raw, &selected).unwrap().contains("Part · face 7"));
+    }
+
     /// #10849: an oversized fillet refusal carrying SMLib's largest fitting size names that size
     /// in the Fillet dialog and offers a button to use it; clicking the button updates the radius
     /// field, clears the refusal, and applying the resulting command builds cleanly.

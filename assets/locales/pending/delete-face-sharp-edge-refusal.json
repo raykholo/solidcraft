@@ -1,0 +1,6 @@
+{
+  "en": {
+    "ui.delete_face_error_face": "{body} · face {face}",
+    "ui.delete_face_error_sharp_edge": "Delete Face cannot yet restore a sharp edge between the faces beside {faces}. Edit the feature that made the selected faces, or remove it in the timeline."
+  }
+}
