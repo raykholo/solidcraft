@@ -123,8 +123,8 @@ use crate::geom::extent1d::Extent1d;
 use crate::geom::geom_utility::p1::line_closest_point;
 use crate::geom::global_solver::SolverOperation;
 use crate::geom::tol::{
-    are_parallel, are_same, are_same_to_tol, eff_zero_param, eff_zero_sq, is_zero_to_tol,
-    scaled_zero_of_curve, scaled_zero_sqrt_of, xsect_tol_3d_from_zones, ScaledZero,
+    are_parallel, are_same, are_same_to_tol, coincidence_tol_3d, eff_zero_param, eff_zero_sq,
+    is_zero_to_tol, scaled_zero_of_curve, scaled_zero_sqrt_of, xsect_tol_3d_from_zones, ScaledZero,
 };
 use crate::intersect::curve_class::p1::{
     object_dimension, src_zone_tol_3d_of, xsect_tol_2d_or_3d_for_classify_pair,
@@ -2198,7 +2198,7 @@ impl<O: ClassObject> CurveClassification<O> {
 }
 
 /// Moves the classification of boundary `index` from the edge it classifies to onto the
-/// edge's nearer vertex when that vertex is within the intersection tolerance of
+/// edge's nearer vertex when that vertex is within the coincidence tolerance of
 /// `classify_point` (`sm_ChangeEdgePointClassToNearVertex`), propagating to the mate
 /// classification and removing a short interval the move leaves with both ends on the
 /// same vertex. Returns `rbChangedToVertexFlag`.
@@ -2253,11 +2253,16 @@ pub fn change_edge_point_class_to_near_vertex<O: ClassObject>(
     // A pole vertex bounds no material: its tolerance adds nothing, so snap to it only
     // within the curve's own local reach there (docs/booleans.md, "Seams and poles").
     let vertex_tol = |vertex: O, vpt: Point3, dist: f64, summed: f64| -> Result<f64> {
+        let material = coincidence_tol_3d(
+            k,
+            src_zone_tol_3d,
+            object_zone_tol_3d(k, geometry, Some(vertex))?,
+        );
         if dist >= summed || cc.face_known_seam_free() {
-            return Ok(summed);
+            return Ok(material);
         }
         if !super::p5::pole_of_face(geometry, vertex, cc.face())? {
-            return Ok(summed);
+            return Ok(material);
         }
         let Some(source) = cc.curve().and_then(|c| geometry.curve(c)) else {
             return Ok(summed);
@@ -2690,14 +2695,18 @@ impl<O: ClassObject> CurveClassification<O> {
             else {
                 continue;
             };
-            let xsect_tol_3d = xsect_tol_3d_from_zones(
+            let xsect_tol_3d = coincidence_tol_3d(
                 k,
                 src_zone_tol_3d_of(k, Some(&*self)),
                 object_zone_tol_3d(k, geometry, Some(edge))?,
             );
 
+            // This is an identity decision, not a bound on an intersection solve. The
+            // two ends and the curve between them must use the same coincidence rule
+            // as the proto vertices: the sum can erase a strip whose corners stay apart.
+
             // Not upstream (#15718): both curves straight. The interval runs along the edge
-            // when both its ends lie within the intersection tolerance of the edge's line
+            // when both its ends lie within the coincidence tolerance of the edge's line
             // ([`straight_run_on_line`], a certificate, not a sample).
             let curve = cc_curve(self, geometry, OP_EDGE_INTERVAL)?;
             let straight = matches!(curve.kind(), CurveKind::Line(_))
@@ -2992,7 +3001,7 @@ impl<O: ClassObject> CurveClassification<O> {
             topo_edge::end_vertex(eb, e)?,
         );
         let (start_vertex, end_vertex) = (vertex_handle(start_v), vertex_handle(end_v));
-        let xsect_tol_3d = xsect_tol_3d_from_zones(
+        let xsect_tol_3d = coincidence_tol_3d(
             k,
             src_zone_tol_3d_of(k, Some(self)),
             object_zone_tol_3d(k, geometry, Some(edge))?,
@@ -5171,6 +5180,22 @@ mod tests {
         assert_eq!((r.index, r.position), (1, IntervalPosition::Inside));
     }
 
+    #[test]
+    fn finding_a_boundary_keeps_points_outside_both_zone_tolerances_apart() {
+        let k = Kernel::default();
+        let (geo, cc) = setup(&k, &[0.0, 0.5, 1.0]);
+        for (gap, position) in [
+            (5e-6, IntervalPosition::End),
+            (1.5e-5, IntervalPosition::Inside),
+            (2.5e-5, IntervalPosition::Inside),
+        ] {
+            let found = cc
+                .find_interval(&k, &geo, 0.5 - gap, BIG_DOUBLE, 1e-5)
+                .unwrap();
+            assert_eq!(found.position, position, "gap {gap}");
+        }
+    }
+
     /// #18342: on a line 2 469 134 long over [0, 1] (a loop bisector across an
     /// infinite cylinder's ±1234567 axial sentinel range), a parameter 1.43e-9 inside
     /// an interval end is within `SM_EFF_ZERO_PARAM` of it yet 3.5e-3 away in 3D: it is
@@ -6232,6 +6257,36 @@ mod tests {
             .expect("point");
         let off = on_edge.distance(Point3::new(0.5, 0.0, 1.0));
         assert!(off < 1e-12, "{on_edge:?}");
+    }
+
+    /// A prior contact can put both ends on an edge, but it cannot prove the interval
+    /// between them runs along that edge. At equal zones of 1e-5, a parallel line
+    /// 1.5e-5 away is outside both zones, although it is inside their sum (2e-5).
+    #[test]
+    fn an_edge_interval_uses_the_same_coincidence_band_as_its_vertices() {
+        for (gap, on_edge) in [(5e-6, true), (1.5e-5, false), (2.5e-5, false)] {
+            let curve = Curve::from(Line::from_points(
+                Point3::new(0.25, gap, 1.0),
+                Point3::new(0.75, gap, 1.0),
+                3,
+            ));
+            let (k, mut geo, mut cc, edge) = along_top_edge_by(curve);
+            let EntityRef::Edge(e) = geo.entities[edge.0] else {
+                panic!("edge handle");
+            };
+            topo_edge::set_tolerance(&mut geo.brep, e, 1e-5, true, true).unwrap();
+            cc.set_src_zone_tol_3d(1e-5);
+            let ivl = cc.at_mut(0).unwrap();
+            for pc in [&mut ivl.start, &mut ivl.end] {
+                pc.set_class_object(PointClassType::Edge, Some(edge));
+            }
+            assert!(cc.classify_edge_interval(&k, &geo, 0).unwrap().is_none());
+            assert_eq!(
+                cc.at(0).unwrap().mid.object() == Some(edge),
+                on_edge,
+                "gap {gap}"
+            );
+        }
     }
 
     #[test]

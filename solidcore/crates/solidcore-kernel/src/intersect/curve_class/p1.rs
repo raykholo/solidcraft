@@ -148,8 +148,8 @@ use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::geom::object;
 use crate::geom::solution_array::{Solution, SolutionArray, SolutionObject, SolutionType};
 use crate::geom::tol::{
-    ang_tol_rad, eff_zero, eff_zero_param, xsect_tol3d, xsect_tol_3d_from_zones, zone_tol3d,
-    zone_tol_3d, ScaledZero, SmallTopoType, UNINIT_TOL,
+    ang_tol_rad, coincidence_tol_3d, eff_zero, eff_zero_param, xsect_tol3d,
+    xsect_tol_3d_from_zones, zone_tol3d, zone_tol_3d, ScaledZero, SmallTopoType, UNINIT_TOL,
 };
 use crate::intersect::point_class::{
     object_zone_tol_3d, ClassGeometry, ClassObject, ClassObjectKind, PointClassType,
@@ -3312,7 +3312,7 @@ pub fn compute_face_point_class_in(
 
 /// The tolerance within which two points of a classification curve coincide, in the
 /// space the classification works in (`sm_GetXSectTol2dOr3d_ForClassifyPair`): for a
-/// 3D curve the intersection tolerance of the two zone tolerances; for a UV curve on
+/// 3D curve the coincidence tolerance of the two zone tolerances; for a UV curve on
 /// `surface_1` the two tolerances mapped to UV space; for a UV curve without surface
 /// `SM_EFF_ZERO_PARAM`.
 ///
@@ -3333,7 +3333,7 @@ pub fn xsect_tol_2d_or_3d_for_classify_pair(
     // tolerance cases:
     if src_curve.dim() == 3 {
         // Curve3d
-        Ok(xsect_tol_3d_from_zones(
+        Ok(coincidence_tol_3d(
             k,
             src_curve_or_obj1_zone_tol_3d,
             obj2_zone_tol_3d,

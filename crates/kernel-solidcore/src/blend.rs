@@ -3493,6 +3493,87 @@ mod tests {
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::PI;
 
+    /// The two rounds are cylinders. Put f(t) = r - sqrt(r*r - t*t), L = r - delta.
+    /// The new round adds width f(y-delta), with height sqrt(r*r-(r-y)^2) below
+    /// y=r and height r above it. Its exact volume is therefore
+    /// r^3(1-pi/4) - integral_0^L f(t) f(L-t) dt. For r=2 the complete part is
+    /// 24000 - 20(4-pi) + 120 - 10 delta plus that integral expression.
+    /// At delta=1e-5 this is 24104.468943646316 mm^3, not the delta=0 volume.
+    /// The other constants use the same positive binomial series integrated term by
+    /// term through m+n=256; its tail is below 8/(12*(128-0.5)^3) < 3.22e-7 mm^3.
+    /// A uniform scale s multiplies the exact volume by s^3; a rigid turn preserves it.
+    fn tab_past_a_round_end(scale: f64, delta: f64, turned: bool, expected: f64) {
+        let at = |x: f64, y: f64, z: f64| {
+            let p = Vec3::new(scale * x, scale * y, scale * z);
+            if turned { Vec3::new(p.z, p.x, p.y) } else { p }
+        };
+        let place = |body: Body| {
+            if turned {
+                crate::transform_matrix(
+                    &body,
+                    [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
+                )
+                .unwrap()
+            } else {
+                body
+            }
+        };
+        let plate = place(crate::box_solid(Vec3::ZERO, Vec3::new(20.0 * scale, 40.0 * scale, 30.0 * scale)).unwrap());
+        let plate = fillet(&plate, &[at(10.0, 0.0, 30.0)], 2.0 * scale).unwrap();
+        let tab = place(
+            crate::box_solid(
+                Vec3::new(20.0 * scale, (2.0 + delta) * scale, 28.0 * scale),
+                Vec3::new(25.0 * scale, 14.0 * scale, 30.0 * scale),
+            )
+            .unwrap(),
+        );
+        let body = crate::boolean(&plate, &tab, crate::BoolOp::Union).unwrap().unwrap();
+        let (rounded, gone) = fillet_removing(&body, &[at(20.0, 2.0 + delta, 29.0)], 2.0 * scale, FilletTurn::Mitre).unwrap();
+        assert!(gone.is_empty());
+        let measured = crate::measure(&rounded).unwrap();
+        assert_eq!(measured.shells, 1);
+        assert!(rounded.validity().is_empty(), "{:?}", rounded.validity());
+        let want = expected * scale.powi(3);
+        assert!(
+            (measured.volume - want).abs() < 1e-5 * scale.powi(3),
+            "delta {delta}, scale {scale}, turned {turned}: {} vs {want}",
+            measured.volume
+        );
+    }
+
+    #[test]
+    fn an_inside_round_just_past_an_older_round_end_builds() {
+        for (delta, volume) in [
+            (1e-6, 24104.469031683489),
+            (2e-6, 24104.469021901648),
+            (5e-6, 24104.468992556129),
+            (1e-5, 24104.468943646316),
+            (2e-5, 24104.468845828447),
+            (5e-5, 24104.468552372731),
+        ] {
+            tab_past_a_round_end(1.0, delta, false, volume);
+        }
+    }
+
+    #[test]
+    fn an_inside_round_just_past_an_older_round_end_scales_and_turns() {
+        tab_past_a_round_end(2.0, 1e-5, false, 24104.468943646316);
+        tab_past_a_round_end(1.0, 1e-5, true, 24104.468943646316);
+    }
+
+    #[test]
+    fn an_inside_round_at_or_clear_of_an_older_round_end_keeps_its_volume() {
+        for (delta, volume) in [
+            (0.0, 24104.469041464727),
+            (1e-7, 24104.469040486543),
+            (7e-5, 24104.468356734731),
+            (1e-4, 24104.468063278800),
+            (1e-3, 24104.459259361323),
+        ] {
+            tab_past_a_round_end(1.0, delta, false, volume);
+        }
+    }
+
     /// solidcore#3466: the round 2.8 of a window's outer top edge in a wall 3 thick (x 0 to 3,
     /// the window z 15 to 45 through it, its sides `|y| = 15 + 0.2 x` to x = 2.6, then narrowing
     /// by 1.05 a unit of x: filled inner corners), whose rail reaches the corner cuts past the

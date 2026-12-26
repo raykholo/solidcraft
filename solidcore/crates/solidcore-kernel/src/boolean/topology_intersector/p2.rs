@@ -145,7 +145,7 @@ use crate::error::{Failure, Result, SolidError};
 use crate::geom::extent3d::Extent3d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::geom::solution_array::{SolutionObject, SolutionType};
-use crate::geom::tol::{xsect_tol3d, xsect_tol_3d_from_zones};
+use crate::geom::tol::{coincidence_tol_3d, xsect_tol3d, xsect_tol_3d_from_zones};
 use crate::intersect::curve_class::p1::CurveClassification;
 use crate::intersect::curve_class::p2::ResetOptions;
 use crate::intersect::point_class::{
@@ -3538,8 +3538,8 @@ fn teardown_reads_freed<O: ClassObject>(mgr: &ProtoTopologyManager<O>) -> bool {
 }
 
 /// Not upstream: splits each line edge of `edge_brep` at the drop of every vertex of
-/// `vertex_brep` that lies within the intersection tolerance of the edge (the sum of the two
-/// zone tolerances, the kernel's identity radius; at most it, to the drop's rounding, where a
+/// `vertex_brep` that lies within the coincidence tolerance of the edge (the larger of the two
+/// zone tolerances and the contact tolerance; at most it, to the drop's rounding, where a
 /// face of the edge reaches the vertex) off the edge's ends, and returns the pairs
 /// (the vertex, the vertex made on the edge). A point's distance to a line, and its drop,
 /// are closed forms exact to rounding, so the decision "this vertex is on that edge" is made
@@ -3624,7 +3624,7 @@ fn split_edges_at_vertices<O: ClassObject + SolutionObject + Ord>(
         if finite_edge {
             widest = widest.max(zone);
             if let Some(vbox) = verts_box.filter(|_| verts_box_valid && max_v_zone_valid) {
-                let reach = xsect_tol_3d_from_zones(k, max_v_zone, zone);
+                let reach = coincidence_tol_3d(k, max_v_zone, zone);
                 let pad = reach
                     + gamma(32)
                         * (1.0 + max_v_coord + ends.0.max_dimension() + ends.1.max_dimension());
@@ -3649,7 +3649,7 @@ fn split_edges_at_vertices<O: ClassObject + SolutionObject + Ord>(
     for (v, point, v_zone) in verts {
         k.check_cancelled(OP_INSERT_RELATE)?;
         let reach = if all_edge_zones_finite {
-            xsect_tol_3d_from_zones(k, v_zone, widest)
+            coincidence_tol_3d(k, v_zone, widest)
         } else {
             f64::NAN
         };
@@ -3658,7 +3658,7 @@ fn split_edges_at_vertices<O: ClassObject + SolutionObject + Ord>(
             let Some((subs, zone)) = pieces.get(ii) else {
                 continue;
             };
-            let tol = xsect_tol_3d_from_zones(k, v_zone, *zone);
+            let tol = coincidence_tol_3d(k, v_zone, *zone);
             for &e in subs {
                 let Some((curve, ivl)) = line_edge(&*brep, e) else {
                     continue;

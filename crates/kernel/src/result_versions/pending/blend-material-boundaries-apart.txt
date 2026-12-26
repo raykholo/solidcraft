@@ -1,0 +1,1 @@
+blend: material-edge contacts, interval classifications and their vertices agree on coincidence instead of identifying distinct boundaries within the sum of their tolerances (#41797)

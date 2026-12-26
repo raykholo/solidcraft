@@ -967,7 +967,18 @@ impl<O: ClassObject> CurveClassification<O> {
         } else {
             SourceReach::Boundary
         };
-        let mut tolerance = reach.contact_tolerance(xsect_tol3d(k, source_zone), summed);
+        let mut tolerance = if edge.seam.is_some() {
+            reach.contact_tolerance(xsect_tol3d(k, source_zone), summed)
+        } else {
+            // A curve on a material edge and the vertices at its ends are one place
+            // by the same rule. The intersection allowance (the sum) only bounds the
+            // solve; it cannot identify two distinct parallel boundaries.
+            let source_zone = match self.source_edge_zone {
+                Some(z) if z > source_zone => z,
+                _ => source_zone,
+            };
+            coincidence_tol_3d(k, source_zone, edge_zone)
+        };
         let narrowed = tolerance < summed;
         if options.has_big_gaps {
             if let Some(gap) = edge.face_gap {

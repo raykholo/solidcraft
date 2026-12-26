@@ -423,7 +423,7 @@ surface's two parameter directions and the one between them (`check_shape_match`
 directions leave its twist free: two saddles z = cxy and z = -cxy touching at the origin agree
 along x and y and differ only along the diagonal. A sampled check is not a proof; deciding coincidence from the
 definitions (two quadrics by their coefficients, a definition against its own copy by identity, a
-B-spline pair from the composed implicit field as `ssi/src/coincide.rs` does) is open work. Only the merge gate decides from definitions: `faces_coincide` (`merge/p1.rs`) decides cone (a cylinder is a cone of semi-angle 0), sphere and torus pairs by `Surface::same_analytic_surface`. Two cones or two spheres that are not one surface (axes or centres apart) still count as one over the two faces' boxes when an enclosed bound keeps them within the tolerance there: the box is halved across the axes until a Lipschitz bound on their separation decides each part that can hold either surface (`revolved_within`, `surface/surface/p8.rs`; two arcs through the same corners about centres 8.4e-5 apart stay within 1e-10 over the sliver they share). The intersector's coincidence check is still the sampled one. The sector test also tells two planes apart from their faces (`faces_on_other_surfaces`, `query/face/p1.rs`): two planes closer than 0.001° at a common edge are not coincident when a point of either face is proved to lie farther than the two faces' coincidence tolerance (the coincidence rule below) from the other's plane (walls through a common edge at a tiny angle, within tolerance near it and apart beyond); two planes whose gap cannot change by that tolerance over the faces (the sine of their angle times the diagonal of the faces' box) stand at an offset and part only past the two zone tolerances' sum, the intersection tolerance at which `edge_solutions` placed their common edge on both. The gap is read on each edge curve dropped onto its face's own plane, since the exact edge lies on the plane within the edge's tolerance τ_e of the curve while the curve may stand τ_e + τ_f off it; the band grows by τ_e times the sine of the planes' angle for that. The proof is an enclosure, never samples: a line's ends, and on a B-spline or conic edge the ends of its Bézier pieces, halved by de Casteljau while their hull leaves the band. Two planes, two different kinds (tangent, they can stay within the tolerance over a patch) and any pair with an offset, B-spline, extrusion or revolution keep the sector's answer.
+B-spline pair from the composed implicit field as `ssi/src/coincide.rs` does) is open work. Only the merge gate decides from definitions: `faces_coincide` (`merge/p1.rs`) decides cone (a cylinder is a cone of semi-angle 0), sphere and torus pairs by `Surface::same_analytic_surface`. Two cones or two spheres that are not one surface (axes or centres apart) still count as one over the two faces' boxes when an enclosed bound keeps them within the tolerance there: the box is halved across the axes until a Lipschitz bound on their separation decides each part that can hold either surface (`revolved_within`, `surface/surface/p8.rs`; two arcs through the same corners about centres 8.4e-5 apart stay within 1e-10 over the sliver they share). The intersector's coincidence check is still the sampled one. The sector test also tells two planes apart from their faces (`faces_on_other_surfaces`, `query/face/p1.rs`): two planes closer than 0.001° at a common edge are not coincident when a point of either face is proved to lie farther than the two faces' coincidence tolerance (the coincidence rule below) from the other's plane (walls through a common edge at a tiny angle, within tolerance near it and apart beyond); parallel planes use that same coincidence tolerance now that `edge_solutions` uses it for material edges too, so the imprint and the sector agree on whether they stand apart. The gap is read on each edge curve dropped onto its face's own plane, since the exact edge lies on the plane within the edge's tolerance τ_e of the curve while the curve may stand τ_e + τ_f off it; the band grows by τ_e times the sine of the planes' angle for that. The proof is an enclosure, never samples: a line's ends, and on a B-spline or conic edge the ends of its Bézier pieces, halved by de Casteljau while their hull leaves the band. Two planes, two different kinds (tangent, they can stay within the tolerance over a patch) and any pair with an offset, B-spline, extrusion or revolution keep the sector's answer.
 
 **Near-coincident strips.** Two planar faces crossing at a small angle θ meet in a line fixed only
 to tol / sin θ. The crossing is no event when, on each side of it, one of the two faces lies over its
@@ -676,6 +676,16 @@ block less a box reaching `depth` past its face, 10 wide) comes out as the block
 and a boss overhanging a cut ball's rim by as much is dropped by the union.
 
 The sites move to the rule one at a time (§10, "The coincidence rule in migration"). Reading it:
+- material curve/edge contacts (`edge_solutions`), their vertex contacts and snaps
+  (`intersect_vertices_in`, `edge_end_vertex_snap`, `change_edge_point_class_to_near_vertex`),
+  3D interval-boundary snaps (`xsect_tol_2d_or_3d_for_classify_pair`), intervals on edges
+  (`classify_edge_interval`, `ends_on_edge`), and vertices dropped onto line edges
+  (`split_edges_at_vertices`) use the same coincidence tolerance as the proto vertices.
+  The intersection allowance remains a solve bound, not an identity radius. At zones
+  of 4e-5, two parallel boundaries 5e-5 apart were one edge within their sum (8e-5)
+  but had distinct proto vertices, leaving the boolean's loop open. A tab starting a hair
+  past an older round's end reaches that decision in the booleans that trim and join the
+  inside round. Seams and poles retain their own regional reach;
 - the side test of an edge use (`is_edgeuse_side_in_surface`, `topology/edgeuse/p2.rs`; the
   check's Loop test 2): a sample of the edge, dropped onto the surface, lies on a non-periodic
   side of the surface's domain within the larger of the surface's zone tolerance and the
@@ -709,10 +719,8 @@ The sites move to the rule one at a time (§10, "The coincidence rule in migrati
   intersector's plane check, at the tolerance, had found the two apart and made no curve
   where the side leaves the chamfer below it: the intersect kept the insert whole and lost
   both chamfer wedges (kernel case
-  `booleans/21687-insert-intersect-chamfered-block-corner`). Two planes at an offset (their
-  gap changes by less than the coincidence tolerance over the faces) keep the sum until
-  `edge_solutions` moves: two boxes whose bottoms lie 1.98e-5 apart, read apart while their
-  common edges stood on both, lost their intersection (goldens `boolean.api_brep` `more0080`);
+  `booleans/21687-insert-intersect-chamfered-block-corner`). Planes at an offset use the
+  same rule as their material edges; the sector cannot call two walls coincident after the imprint has left their boundaries apart;
 - two points one proto vertex (`find_proto_vertex_within` and `DeclaredContact::overlaps`,
   `proto_topology/p1/proto.rs`; "One point or two" below): two points, or their uncertainty
   regions, are one within the larger of their tolerances (radii), where upstream took their
@@ -1644,16 +1652,11 @@ A reviewer can check each of these on a change to the boolean.
   is kept as a curve; the contact makes it no event (§6).
 - The coincidence rule in migration (§5, "The coincidence rule"): the side test of an edge use
   reads `zone_reach_3d` (the body's own tolerances, no contact floor); the proto vertices
-  (`find_proto_vertex_within`, `DeclaredContact::overlaps`) and a seam's end vertex in the
-  seam stretch of `edge_solutions` read `coincidence_tol_3d`; the intersection
-  curve along an edge (`edge_solutions`), a vertex on a line edge (`split_edges_at_vertices`),
-  the vertex pair of a proto vertex, the exactly placed combine radius, the interval along an
-  edge (`classify_edge_interval`), the
-  check's Surface test 6 and the import healer still read the intersection tolerance. Until
-  they move, a groove more than 1e-5 and up to 2e-5 deep (at the default 1e-5) is lost by the
-  difference and a boss overhanging a rim by as much is dropped by the union. The intersection curve, the
-  proto vertices and the side test together restore the groove; the interval along an edge
-  restores the boss.
+  (`find_proto_vertex_within`, `DeclaredContact::overlaps`) and material curve/edge contacts,
+  their vertex contacts, 3D interval snaps, intervals along edges, line-edge vertex splits, and a seam's end vertex in the seam stretch of
+  `edge_solutions` read `coincidence_tol_3d`. The vertex pair of a proto vertex, the exactly
+  placed combine radius, the check's Surface test 6 and the import healer still read the
+  intersection tolerance.
 
 ## 11. If you're stuck
 

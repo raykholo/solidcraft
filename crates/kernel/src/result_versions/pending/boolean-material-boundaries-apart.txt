@@ -1,0 +1,1 @@
+boolean: material-edge contacts and their vertices use one coincidence rule, keeping boundaries outside both local zones apart instead of merging them within the sum (#41797)

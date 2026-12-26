@@ -78,7 +78,8 @@ use crate::geom::solution_array::{
     ObjectKind, Solution, SolutionArray, SolutionObject, SolutionType,
 };
 use crate::geom::tol::{
-    map_to_1d_on_curve, xsect_tol3d, xsect_tol_3d_from_zones, ANG_TOL_DEG, USE_DEFAULT,
+    coincidence_tol_3d, map_to_1d_on_curve, xsect_tol3d, xsect_tol_3d_from_zones, ANG_TOL_DEG,
+    USE_DEFAULT,
 };
 use crate::intersect::point_class::{
     object_zone_tol_3d, periodic_trim_witness, ClassGeometry, ClassObject, ClassObjectKind,
@@ -1058,7 +1059,7 @@ impl<O: ClassObject> CurveClassification<O> {
                 regional = reach.has_region();
                 reach.contact_tolerance(xsect_tol3d(k, source_zone), summed)
             } else {
-                summed
+                coincidence_tol_3d(k, source_zone, vertex_zone)
             };
             // The curve may carry a larger approximation allowance than its body.
             // Using that allowance alone captures a nearby corner and splits the
@@ -2203,7 +2204,7 @@ fn edge_end_vertex_snap<O: ClassObject>(
                 classification.source_reach_at_point(k, geometry, working_source, vertex_point)?;
             reach.contact_tolerance(xsect_tol3d(k, source_zone), summed)
         } else {
-            summed
+            coincidence_tol_3d(k, source_zone, vtx_zone)
         };
         let snap_dist = if pole && working_source.dim() == 3 {
             let src_pt = ignored(working_source.evaluate_point(k, sol.start.param(0)?))?
