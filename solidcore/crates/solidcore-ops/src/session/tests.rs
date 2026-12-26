@@ -1254,9 +1254,10 @@ fn an_operation_refused_with_an_added_crossing_is_done_again_without() {
 }
 
 /// solidcraft#37410: with the poles placed, an answer that stands but left a ball in pieces gives
-/// way to the other one only where that is a body with none in pieces. Stopped work, a refusal, an
-/// empty answer, and a body in pieces again leave it as it is. Where it does not stand, the last
-/// answer is taken if it does, in pieces too, and the first of all if none stands.
+/// way to another body only where that has none in pieces. Stopped work always propagates;
+/// a refusal, an empty answer, and a body in pieces again leave it as it is. Where the placed
+/// answer does not stand, the last answer is taken if it does, in pieces too. With neither,
+/// the first answer of all is returned.
 #[test]
 fn a_ball_in_pieces_gives_way_only_to_a_whole_one() {
     // (an answer, and what its boolean says of its ball)
@@ -1275,7 +1276,7 @@ fn a_ball_in_pieces_gives_way_only_to_a_whole_one() {
                 note_ball_in_pieces(in_pieces);
                 answer
             },
-            |r| matches!(r, Ok(_) | Err(Error::Cancelled)),
+            |r| matches!(r, Ok(_) | Err(Error::Cancelled | Error::OutOfFuel { .. })),
         );
         // (the usual reading and the three others come first)
         (answer, ran - 4)
@@ -1290,13 +1291,20 @@ fn a_ball_in_pieces_gives_way_only_to_a_whole_one() {
         runs(pieces(), (Ok(Some(2)), Some(false))),
         (Ok(Some(2)), 2)
     ));
-    for last in [
-        (Ok(Some(2)), Some(true)),
-        (Ok(None), None),
-        (Err(Error::Cancelled), None),
-        refused(),
-    ] {
+    for last in [(Ok(Some(2)), Some(true)), (Ok(None), None), refused()] {
         assert!(matches!(runs(pieces(), last), (Ok(Some(1)), 2)));
+    }
+    for stop in [
+        Error::Cancelled,
+        Error::OutOfFuel {
+            op: "last ball reading",
+            spent: 9,
+            limit: 8,
+        },
+    ] {
+        let (answer, ran) = runs(pieces(), (Err(stop.clone()), None));
+        assert_eq!(answer.unwrap_err(), stop);
+        assert_eq!(ran, 2);
     }
     assert!(matches!(
         runs(refused(), (Ok(Some(2)), Some(true))),
@@ -1310,6 +1318,77 @@ fn a_ball_in_pieces_gives_way_only_to_a_whole_one() {
         runs(refused(), refused()),
         (Err(Error::Argument), 2)
     ));
+}
+
+/// Both control errors stop at each of the six readings, including after a usable body.
+#[test]
+fn stopped_ball_readings_are_never_replaced_by_an_earlier_body() {
+    for stop in [
+        Error::Cancelled,
+        Error::OutOfFuel {
+            op: "ball reading",
+            spent: 9,
+            limit: 8,
+        },
+    ] {
+        for stop_at in 1..=6 {
+            let mut ran = 0;
+            let answer: Result<Option<u8>> = settling_latitudes(
+                || {
+                    ran += 1;
+                    // Leave stale body information at the stop, as an operation may stop
+                    // before starting its next boolean. The error still has priority.
+                    if ran == stop_at {
+                        note_ball_in_pieces(Some(true));
+                        return Err(stop.clone());
+                    }
+                    if ran == 5 {
+                        note_ball_in_pieces(Some(true));
+                        Ok(Some(1))
+                    } else {
+                        note_ball_in_pieces(None);
+                        Err(Error::Argument)
+                    }
+                },
+                |r| matches!(r, Ok(_) | Err(Error::Cancelled | Error::OutOfFuel { .. })),
+            );
+            assert_eq!(answer.unwrap_err(), stop);
+            assert_eq!(ran, stop_at);
+            assert_eq!(ball_reading(), BallReading::USUAL);
+        }
+    }
+}
+
+/// Validation may run its own booleans; selection reads the candidate's state first and
+/// restores it, together with its diagnostic, when the later body cannot replace it.
+#[test]
+fn keeping_the_placed_ball_restores_its_state_and_failure_detail() {
+    let mut ran = 0;
+    let answer: Result<Option<u8>> = settling_latitudes(
+        || {
+            ran += 1;
+            if ran == 5 {
+                note_ball_in_pieces(Some(true));
+                DETAIL.with(|d| d.replace(Some("placed answer".into())));
+                Ok(Some(1))
+            } else if ran == 6 {
+                note_ball_in_pieces(None);
+                DETAIL.with(|d| d.replace(Some("discarded answer".into())));
+                Ok(None)
+            } else {
+                note_ball_in_pieces(None);
+                Err(Error::Argument)
+            }
+        },
+        |r| {
+            note_ball_in_pieces(Some(false));
+            r.is_ok()
+        },
+    );
+    assert_eq!(answer.unwrap(), Some(1));
+    assert_eq!(ran, 6);
+    assert_eq!(ball_in_pieces(), Some(true));
+    assert_eq!(take_failure_detail().as_deref(), Some("placed answer"));
 }
 
 /// #36862: an answer that stands but is wrong at a dip beside an added crossing is made again

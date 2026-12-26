@@ -273,7 +273,7 @@ mod smlib {
     /// to the axis (#37283), then faces grown over each other up to a pole too, with either latitude (#35230),
     /// and last the poles placed in the merged faces, with either latitude (#37410)
     /// ([`solidcore_ops::session::settling_latitudes`]).
-    fn settled<T>(operands: &[&Body], attempt: impl FnMut() -> T, passes: impl Fn(&T) -> bool) -> T {
+    fn settled<T>(operands: &[&Body], attempt: impl FnMut() -> Result<T>, passes: impl Fn(&Result<T>) -> bool) -> Result<T> {
         let mut attempt = attempt;
         if operands.iter().any(|b| has_ball_face(b)) { solidcore_ops::session::settling_latitudes(attempt, passes) } else { attempt() }
     }

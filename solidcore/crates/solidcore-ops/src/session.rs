@@ -448,11 +448,17 @@ impl BallReading {
 /// With poles placed, an answer that stands is tried the other way as well where its last boolean
 /// left the face of one ball in pieces and rests on a placed pole
 /// ([`solidcore::boolean::merge::p1::ball_left_in_pieces`]): the merges stopped there for the same
-/// rounding. The other answer is then returned only where it stands and is a body that left none:
-/// work stopped on the way to it, or an empty answer, takes nothing from the one that stands.
+/// rounding. A successful other answer replaces it only where it is a body that left none.
+/// An error accepted by `stands` is stopped work and is always passed on, even after a body stood.
 ///
 /// `stands` is to be `true` for stopped work, which is then passed on and not tried again.
-pub fn settling_latitudes<T>(mut attempt: impl FnMut() -> T, stands: impl Fn(&T) -> bool) -> T {
+///
+/// # Errors
+/// An error from `attempt` accepted by `stands`, or the first attempt's error when none stands.
+pub fn settling_latitudes<T, E>(
+    mut attempt: impl FnMut() -> std::result::Result<T, E>,
+    stands: impl Fn(&std::result::Result<T, E>) -> bool,
+) -> std::result::Result<T, E> {
     let first = attempt();
     if ball_reading() != BallReading::USUAL || stands(&first) {
         return first;
@@ -471,19 +477,23 @@ pub fn settling_latitudes<T>(mut attempt: impl FnMut() -> T, stands: impl Fn(&T)
     };
     let placed = reading_balls(placing(false), &mut attempt);
     // (read before `stands` is asked, which may run booleans of its own)
-    let in_pieces = ball_in_pieces() == Some(true);
+    let placed_pieces = ball_in_pieces();
+    let placed_failure = failed_so_far();
     let placed_stands = stands(&placed);
-    if placed_stands && !in_pieces {
+    if placed_stands && (placed.is_err() || placed_pieces != Some(true)) {
         return placed;
     }
     let last = reading_balls(placing(true), &mut attempt);
     let last_is_whole = ball_in_pieces() == Some(false);
-    if (last_is_whole || !placed_stands) && stands(&last) {
+    // Ask even when this attempt made no body: an accepted error is a stop, not geometry
+    // that the earlier body can replace. Snapshot the body's state before validation runs.
+    let last_stands = stands(&last);
+    if last_stands && (last.is_err() || last_is_whole || !placed_stands) {
         return last;
     }
     if placed_stands {
-        // (what a failed last try said is not this answer's)
-        let _ = (take_failure_detail(), take_failure_code());
+        note_ball_in_pieces(placed_pieces);
+        failure_back(placed_failure);
         return placed;
     }
     DETAIL.with(|d| d.replace(words));
