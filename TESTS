@@ -1,0 +1,6 @@
+cad-geom cylinder
+solidcraft-doc hardware
+solidcraft-engine cmd::sheet
+solidcraft-engine press_in
+solidcraft-engine schema
+solidcraft-ui-egui dialogs_sheet
