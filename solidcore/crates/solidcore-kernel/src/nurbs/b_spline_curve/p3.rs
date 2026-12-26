@@ -2339,7 +2339,7 @@ impl BSplineCurve {
     fn widest_box(&self) -> Option<f64> {
         const ROOT_3_AND_MORE: f64 = 1.7321;
         let mut points: Vec<Point3> = Vec::new();
-        for index in 0..=self.n() {
+        for index in 0..=self.nurb.as_ref()?.n() {
             let (point, weight) = self
                 .control_point(ControlPointForm::EuclideanRational, index)
                 .ok()?;
