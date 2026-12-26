@@ -898,3 +898,42 @@ fn the_root_round_0_72_0_refused_on_a_bar_swept_without_turning_comes_off_when_r
     run(&mut opened, "edit.undo", json!({}));
     is(&mut opened, sharp * reach, "rebuilt");
 }
+
+#[test]
+fn probe_39103_funnel_rim() {
+    let build = |top: (f64, f64), top_r: f64| {
+        let mut s = crate::session();
+        for (name, z, (x, y), r) in [("A", 0.0, (40.0, 30.0), 10.0), ("T", 32.0, top, top_r)] {
+            run(&mut s, "sketch.create", json!({"plane": "XY", "offset": z, "name": name}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-x, -y], "p1": [x, y]}));
+            run(&mut s, "sketch.fillet", json!({"points": ["l1.end", "l2.end", "l3.end", "l4.end"], "radius": r}));
+            run(&mut s, "sketch.finish", json!({}));
+        }
+        run(
+            &mut s,
+            "solid.loft",
+            json!({"sections": [{"sketch": "A", "profiles": [0]}, {"sketch": "T", "profiles": [0]}], "operation": "new", "body_name": "B"}),
+        );
+        run(&mut s, "solid.extrude", json!({"sketch": "A", "profiles": "all", "distance": -12, "operation": "join"}));
+        s
+    };
+    let mut out = String::new();
+    for (label, top, top_r) in [("24x24 r5", (12.0, 12.0), 5.0), ("24x24 r10", (12.0, 12.0), 10.0), ("60x40 r5", (30.0, 20.0), 5.0)] {
+        for (id, key, size) in [
+            ("solid.fillet", "radius", 0.2),
+            ("solid.fillet", "radius", 1.0),
+            ("solid.fillet", "radius", 3.0),
+            ("solid.chamfer", "distance", 1.0),
+        ] {
+            let mut s = build(top, top_r);
+            let before = volume(&mut s, "B");
+            let t = std::time::Instant::now();
+            let mut params = json!({"body": "B", "edges": [[0, 30, 0]]});
+            params[key] = Value::from(size);
+            let got = s.execute(id, &params).map(|_| ()).map_err(|e| e.to_string());
+            let after = volume(&mut s, "B");
+            out += &format!("PROBE {label} {id} {size}: {got:?} before {before} after {after} in {:.1} s\n", t.elapsed().as_secs_f64());
+        }
+    }
+    panic!("{out}");
+}
