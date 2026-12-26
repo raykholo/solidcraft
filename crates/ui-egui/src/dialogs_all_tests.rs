@@ -8020,3 +8020,143 @@ fn rectangular_pattern_total_length_fields_have_distinct_ids() {
     let second = scenario::rect_of("dialog:extent2").unwrap();
     assert_ne!(first, second);
 }
+
+/// The UI contract is discrete: one body has one tag role, each boolean role has a target,
+/// and two named sketch points make exactly two seeds, independent of their list order.
+fn amalgam_dialog_fixture(remove: bool, add: bool, new: bool) -> (Harness, Dialog) {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length":40,"width":30,"height":5,"body_name":"Plate"})).unwrap();
+    let sketch = h.app.run("sketch.create", json!({"plane":"XY","name":"Places"})).unwrap()["sketch"].as_u64().unwrap();
+    for (id, point) in [("a", [10, 10]), ("b", [25, 10])] {
+        h.app.run("sketch.point", json!({"point":point,"id":id})).unwrap();
+    }
+    h.app.run("sketch.finish", json!({})).unwrap();
+    let mut d = crate::dialogs_amalgam::start(false);
+    if let Kind::Amalgamate(f) = &mut d.kind {
+        f.path = "example-tool.sc".into();
+        f.receive(
+            serde_json::from_value(json!({
+                "tags":[{"name":"Seat tool","remove":if remove {vec!["Bore"]} else {vec![]},
+                    "add":if add {vec!["Boss"]} else {vec![]},"new":if new {vec!["Nut"]} else {vec![]}}],
+                "tag":"Seat tool","configurations":[{"id":1,"name":"Default"}],
+                "parameters":[{"name":"Depth","value":"4 mm","limits":"2 mm ≤ Depth ≤ 8 mm"}]
+            }))
+            .unwrap(),
+        );
+    }
+    d.pick(&h.app.session, Sel::SketchPoint { id: format!("{sketch}:a") });
+    (h, d)
+}
+
+#[test]
+fn amalgamate_requires_each_present_role_and_new_is_optional() {
+    for (remove, add, new) in [(true, false, false), (false, true, false), (true, true, true), (false, false, true)] {
+        let (h, mut d) = amalgam_dialog_fixture(remove, add, new);
+        if remove {
+            assert_eq!(apply_commands(&h.app, &d).unwrap_err(), tr!("amalgam.need_remove"));
+            d.active = 1;
+            d.pick(&h.app.session, Sel::Body { name: "Plate".into() });
+        }
+        if add {
+            assert_eq!(apply_commands(&h.app, &d).unwrap_err(), tr!("amalgam.need_add"));
+            d.active = 2;
+            d.pick(&h.app.session, Sel::Body { name: "Plate".into() });
+        }
+        if let Kind::Amalgamate(f) = &mut d.kind {
+            f.new = false;
+        }
+        let commands = apply_commands(&h.app, &d).unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].0, "solid.amalgamate");
+        let p = &commands[0].1;
+        assert_eq!(p["path"], "example-tool.sc");
+        assert_eq!(p["new"], false);
+        assert_eq!(p.get("remove_from").is_some(), remove);
+        assert_eq!(p.get("add_to").is_some(), add);
+        assert!(p.get("parameters").is_none(), "displaying defaults must not author overrides: {p}");
+        assert_eq!(p["seeds"].as_array().unwrap().len(), 1);
+        assert_eq!(p["seeds"][0]["point"], "a");
+        assert_eq!(p["turns"], 0);
+        assert_eq!(p["flip"], false);
+    }
+}
+
+#[test]
+fn amalgam_tag_moves_a_body_to_the_second_role_and_ok_runs_only_the_tag() {
+    let (h, _) = amalgam_dialog_fixture(false, false, true);
+    let mut d = crate::dialogs_amalgam::start(true);
+    for role in 0..3 {
+        d.active = role;
+        d.pick(&h.app.session, Sel::Body { name: "Plate".into() });
+        for other in 0..3 {
+            assert_eq!(d.inputs[other].items.len(), usize::from(other == role));
+        }
+    }
+    if let Kind::AmalgamTag(f) = &mut d.kind {
+        f.name = "Seat tool".into();
+    }
+    assert_eq!(
+        apply_commands(&h.app, &d).unwrap(),
+        vec![(
+            "solid.amalgam_tag".into(),
+            json!({
+                "remove":[],"add":[],"new":["Plate"],"seat":null,"name":"Seat tool"
+            })
+        )]
+    );
+    // A replacing box selection follows the same rule as a click.
+    d.active = 0;
+    d.take_box(&h.app.session, vec![Sel::Body { name: "Plate".into() }], false);
+    assert_eq!(d.inputs[0].items.len(), 1);
+    assert!(d.inputs[2].items.is_empty());
+}
+
+#[test]
+fn amalgamate_named_places_toggle_and_faces_explain_how_to_make_a_place() {
+    let (h, mut d) = amalgam_dialog_fixture(false, false, true);
+    let a = d.inputs[0].items[0].clone();
+    let Sel::SketchPoint { id } = &a else { panic!("point") };
+    let sketch = id.split_once(':').unwrap().0;
+    let b = Sel::SketchPoint { id: format!("{sketch}:b") };
+    d.pick(&h.app.session, b.clone());
+    let two = apply_commands(&h.app, &d).unwrap();
+    assert_eq!(two[0].1["seeds"].as_array().unwrap().len(), 2);
+    d.pick(&h.app.session, a);
+    let one = apply_commands(&h.app, &d).unwrap();
+    assert_eq!(one[0].1["seeds"], json!([{"sketch":sketch.parse::<u64>().unwrap(),"point":"b"}]));
+    d.pick(&h.app.session, Sel::Face { body: "Plate".into(), index: 0, point: Vec3::new(10., 10., 5.) });
+    assert_eq!(d.pick_refused, Some("amalgam.named_place"));
+    assert_eq!(d.inputs[0].items, vec![b.clone()]);
+    d.pick(&h.app.session, b);
+    assert_eq!(apply_commands(&h.app, &d).unwrap_err(), tr!("amalgam.need_place"));
+}
+
+#[test]
+fn amalgamate_parameters_are_sent_only_after_the_value_changes() {
+    let (h, mut d) = amalgam_dialog_fixture(false, false, true);
+    assert!(apply_commands(&h.app, &d).unwrap()[0].1.get("parameters").is_none());
+    if let Kind::Amalgamate(f) = &mut d.kind {
+        f.parameters.insert("Depth".into(), "6 mm".into());
+    }
+    assert_eq!(apply_commands(&h.app, &d).unwrap()[0].1["parameters"], json!({"Depth":"6 mm"}));
+    if let Kind::Amalgamate(f) = &mut d.kind {
+        f.parameters.insert("Depth".into(), "4 mm".into());
+    }
+    assert!(apply_commands(&h.app, &d).unwrap()[0].1.get("parameters").is_none());
+}
+
+#[test]
+fn amalgam_tag_timeline_editor_round_trips_roles_seat_and_name_without_redefine() {
+    let (mut h, place) = amalgam_dialog_fixture(false, false, true);
+    let seed = apply_commands(&h.app, &place).unwrap()[0].1["seeds"][0].clone();
+    let made = h.app.run("solid.amalgam_tag", json!({"new":["Plate"],"seat":seed,"name":"Seat tool"})).unwrap()["feature"].as_u64().unwrap();
+    let d = for_feature(&h.app, made, None).unwrap();
+    let before = h.app.session.doc.feature(made).unwrap().kind.clone();
+    let commands = apply_commands(&h.app, &d).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].0, "timeline.edit");
+    assert_eq!(commands[0].1["set"]["new"], json!(["Plate"]));
+    assert_eq!(commands[0].1["set"]["seat"]["type"], "sketch_point");
+    h.app.run(&commands[0].0, commands[0].1.clone()).unwrap();
+    assert_eq!(h.app.session.doc.feature(made).unwrap().kind, before);
+}

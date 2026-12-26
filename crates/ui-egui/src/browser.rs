@@ -3832,7 +3832,9 @@ pub(crate) fn joint_origin_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: 
         if r.eye {
             let _ = app.run("browser.visibility", json!({"joints":[{"origin":name}], "visible":!visible}));
         } else if r.clicked
-            && let Some(d) = app.dialog.as_mut().filter(|d| crate::dialogs_align::frames::picking(d))
+            && let Some(d) = app.dialog.as_mut().filter(|d| {
+                crate::dialogs_align::frames::picking(d) || d.active_input().is_some_and(|i| i.accept & crate::selection::JOINT_ORIGINS != 0)
+            })
         {
             d.pick(&app.session, sel);
         } else if r.clicked || (r.secondary.is_some() && !selected) {

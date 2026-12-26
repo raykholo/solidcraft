@@ -3126,4 +3126,17 @@ mod tests {
         assert_eq!(h.app.tool.as_ref().map(|tool| tool.cmd), Some("sketch.circle.center"));
         assert!(h.app.session.take_sketch_finish_event().is_none());
     }
+
+    /// The two added buttons use the shared Components section alongside Insert Design.
+    /// The first three buttons stay in their existing order; no tab or mode is added.
+    #[test]
+    fn amalgam_commands_are_buttons_beside_insert_design() {
+        let specs = solidcraft_engine_app::command_specs();
+        let (commands, promoted) = super::layout("ASSEMBLE", "COMPONENTS", &specs).unwrap();
+        let buttons: Vec<_> = commands.iter().take(promoted).map(|command| command.id).collect();
+        assert_eq!(buttons, ["component.create", "component.from_bodies", "component.insert_design", "solid.amalgam_tag", "solid.amalgamate"]);
+        for (command, icon) in [("solid.amalgam_tag", "amalgam_tag"), ("solid.amalgamate", "amalgamate")] {
+            assert_eq!(solidcraft_engine_app::find_command(command).unwrap().icon, icon);
+        }
+    }
 }

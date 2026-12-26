@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use crate::gpu::{Frame, GpuScene, GpuTarget, SceneSlot};
 use crate::navigation::{CameraInput, NavCaps, orbit_drag};
-use crate::selection::{BoxSel, origin_quads, origin_size, ray_quad};
+use crate::selection::{BoxSel, SelectionExt as _, origin_quads, origin_size, ray_quad};
 use crate::selection_mode::For;
 use crate::{SolveApp, icons};
 use solidcraft_theme::Tokens;
@@ -1540,6 +1540,12 @@ fn base_scene_key_with_names(
         (app.preferences.isolate_others, isolated).hash(&mut h);
     }
     app.dialog.as_ref().map(|d| &d.edit_source_bodies).hash(&mut h);
+    // A draft tag changes only the Remove ghost, without a document/model revision.
+    app.dialog
+        .as_ref()
+        .filter(|d| matches!(d.kind, crate::dialogs::Kind::AmalgamTag(_)))
+        .map(|d| d.inputs.first().map(|i| i.items.body_names()))
+        .hash(&mut h);
     app.session.visibility.hidden_occurrences.hash(&mut h);
     app.session.visibility.disabled_occurrences.hash(&mut h);
     app.session.visibility.hidden_sketches.hash(&mut h);
@@ -2133,6 +2139,7 @@ pub(crate) fn assemble_ghosted(app: &SolveApp, body: &solidcraft_engine::doc::Mo
 struct ToolBodies {
     doc: Arc<solidcraft_engine::doc::Document>,
     state: Arc<solidcraft_engine::doc::ModelState>,
+    draft: Option<(u64, u64)>,
     names: std::collections::HashSet<String>,
 }
 
@@ -2140,18 +2147,26 @@ struct ToolBodies {
 /// its appearance, so it reads as a tool and the Add and New bodies inside it show (#18799). Only
 /// drawn so: it is picked as before, and a body no tag removes has its own look again.
 pub(crate) fn tool_ghosted(app: &SolveApp, body: &solidcraft_engine::doc::ModelBody) -> bool {
+    let dialog = app.dialog.as_ref().filter(|d| matches!(d.kind, crate::dialogs::Kind::AmalgamTag(_)));
+    let draft = dialog.map(|d| (d.opened, d.highlight_key()));
     let s = &app.session;
     let state = s.model.state();
     let Ok(mut cache) = app.viewport.tool_bodies.lock() else { return false };
     if let Some(c) = cache.as_ref()
         && Arc::ptr_eq(&c.doc, &s.doc)
         && Arc::ptr_eq(&c.state, &state)
+        && c.draft == draft
     {
         return c.names.contains(body.definition_name());
     }
-    let names = solidcraft_engine::doc::amalgam::removed_bodies(&s.doc, |id| s.model.result(id).is_some_and(|r| !r.skipped));
+    let editing = dialog.and_then(|d| d.editing.map(|(id, _)| id));
+    let mut names =
+        solidcraft_engine::doc::amalgam::removed_bodies(&s.doc, |id| Some(id) != editing && s.model.result(id).is_some_and(|r| !r.skipped));
+    if let Some(input) = dialog.and_then(|d| d.inputs.first()) {
+        names.extend(input.items.body_names());
+    }
     let ghosted = names.contains(body.definition_name());
-    *cache = Some(ToolBodies { doc: s.doc.clone(), state, names });
+    *cache = Some(ToolBodies { doc: s.doc.clone(), state, draft, names });
     ghosted
 }
 

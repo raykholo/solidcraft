@@ -33,6 +33,8 @@ pub(super) fn command(kind: &Kind) -> Option<&'static str> {
         Kind::Gear(g) => Some(crate::dialogs_gear::command_id(g)),
         Kind::ShaftSpline(_) => Some(crate::dialogs_shaft_spline::COMMAND),
         Kind::InsertDesign(_) => Some("component.insert_design"),
+        Kind::AmalgamTag(_) => Some("solid.amalgam_tag"),
+        Kind::Amalgamate(_) => Some("solid.amalgamate"),
         Kind::Sketch => Some("sketch.create"),
         Kind::ScaleInk { .. } => Some(crate::brush_3d::SCALE),
         Kind::PartingDraft { .. } => Some("solid.parting_draft"),
@@ -1108,6 +1110,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
             enter |= crate::dialogs_shaft_spline::rows(app, host, k, &d.inputs)
         }
         Kind::InsertDesign(f) => crate::dialogs_insert_design::rows(host, f),
+        Kind::AmalgamTag(_) | Kind::Amalgamate(_) => {}
         Kind::Sketch => {
             let edge_on = edge_on_origin_planes(&app.cam);
             if !edge_on.is_empty() {
