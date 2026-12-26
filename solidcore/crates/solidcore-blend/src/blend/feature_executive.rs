@@ -119,6 +119,7 @@ use crate::topology::topology_traverser::{self as traverser, Entity, Marks};
 use crate::topology::{edge, vertex, Brep, EdgeId, FaceId, LoopId, VertexId};
 
 mod annular;
+mod smooth_hole;
 mod trim_neighbours;
 
 const OP: &str = "blend::feature_executive";
@@ -632,6 +633,26 @@ impl<'a> FeatureExecutive<'a> {
     #[must_use]
     pub fn features(&self) -> &[Feature] {
         &self.features
+    }
+
+    /// Close a cylindrical hole whose mouth interrupts straight smooth joins between its
+    /// supports. The joins, rather than a tangential surface intersection, bound the fill.
+    /// Returns false when the selection is outside this geometric class; construction and
+    /// validation errors leave the base unchanged.
+    ///
+    /// # Errors
+    /// Those of the topology reads, face reconstruction and solid validation.
+    pub fn close_smooth_hole(&mut self, k: &mut Kernel) -> Result<bool> {
+        let [feature] = self.features.as_slice() else {
+            return Ok(false);
+        };
+        let closed = smooth_hole::close(k, self.base, feature)?;
+        if closed {
+            self.features.clear();
+            self.patches.clear();
+            self.marks = Marks::default();
+        }
+        Ok(closed)
     }
 
     /// The two retained supports whose surfaces can span a feature's circular

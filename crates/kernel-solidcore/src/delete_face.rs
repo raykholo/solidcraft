@@ -3399,6 +3399,51 @@ mod tests {
         b.mesh(&crate::MeshTolerance::chord(1e-3)).unwrap().measure().volume
     }
 
+    #[test]
+    fn a_hole_crossing_a_smooth_wall_round_join_closes_without_removing_the_round() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+
+        // Floor: 40*30*8; upright above it: 8*30*32. The inner round ADDS a square
+        // minus a quarter-disc along the 30 mm width: (1 - pi/4)*4.5^2*30.
+        // Thus closing the bore must give 17410.37061573605... mm^3, independent of
+        // the bore height, construction order and rigid placement; scaling gives s^3 V.
+        let expected = 40.0 * 30.0 * 8.0 + 8.0 * 30.0 * 32.0 + (1.0 - PI / 4.0) * 4.5 * 4.5 * 30.0;
+        for (scale, above, turned, hole_first) in [
+            (1.0, 3.0, false, false),
+            (1.6, 3.0, false, false),
+            (1.0, 3.0, true, false),
+            (1.0, 3.0, false, true),
+            (1.0, 2.0, false, false),  // nearest previously working case: mouth wholly in the round
+            (1.0, 17.0, false, false), // mouth wholly in the wall
+        ] {
+            let floor = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 8.0) * scale).unwrap();
+            let wall = box_solid(Vec3::new(0.0, 0.0, 8.0) * scale, Vec3::new(8.0, 30.0, 40.0) * scale).unwrap();
+            let angle = boolean(&floor, &wall, BoolOp::Union).unwrap().unwrap();
+            let cutter = cylinder(Vec3::new(0.0, 15.0, 8.0 + above) * scale, Vec3::X, 1.75 * scale, 20.0 * scale).unwrap();
+            let round = |b: &crate::Body| fillet(b, &[Vec3::new(8.0, 1.0, 8.0) * scale], 4.5 * scale).unwrap();
+            let drilled = if hole_first {
+                round(&boolean(&angle, &cutter, BoolOp::Cut).unwrap().unwrap())
+            } else {
+                boolean(&round(&angle), &cutter, BoolOp::Cut).unwrap().unwrap()
+            };
+            let offset = Vec3::new(23.0, -11.0, 6.0);
+            let place = |p: Vec3| if turned { offset + Vec3::new(p.z, p.y, -p.x) } else { p };
+            let drilled = if turned { crate::transform(&drilled, offset, Vec3::ZERO, Vec3::Y, FRAC_PI_2).unwrap() } else { drilled };
+            let pick = drilled.nearest_face(place(Vec3::new(4.0, 15.0, 8.0 + above + 1.75) * scale)).unwrap().1;
+            let healed = delete_faces(&drilled, &[pick]).unwrap();
+            let want = expected * scale * scale * scale;
+            let actual = healed.volume_at(1e-8).unwrap();
+            assert!((actual - want).abs() < 1e-7 * want, "{scale}, {above}, {turned}, {hole_first}: {actual} != {want}");
+            assert!(crate::validation::failing_check(&healed).unwrap().passed());
+            assert!(healed.contains(place(Vec3::new(4.0, 15.0, 8.0 + above) * scale)));
+            // The concave round is still present: material inside its square corner,
+            // air outside the quarter-circle. A flat or overfilled cap fails these.
+            assert!(healed.contains(place(Vec3::new(8.5, 15.0, 8.5) * scale)));
+            assert!(!healed.contains(place(Vec3::new(12.0, 15.0, 12.0) * scale)));
+            assert!(widest_edge_tolerance(&healed) <= widest_edge_tolerance(&drilled));
+        }
+    }
+
     /// The faces of `b` with every triangle corner passing `keep`.
     fn faces_where(b: &crate::Body, keep: impl Fn(Vec3) -> bool) -> Vec<usize> {
         let m = b.mesh(&crate::MeshTolerance::chord(1e-3)).unwrap();
