@@ -462,12 +462,12 @@ A button in the Model tab's **Plugins** group shows the first of these that is s
 
 1. the `label` of the entry's `ribbon` slot;
 2. the entry's own `label`;
-3. the `ribbon` slot's `name`, when it is not a tab's name;
+3. the `ribbon` slot's `name`, when it is not a tab's name (the plugin's own tab included);
 4. the `menu` slot's `name`;
 5. the plugin's name, for a plugin with one entry;
 6. the entry's name.
 
-An item in another tab, or in the File or Help menu, shows that slot's `label`, else the entry's
+An item in another built-in tab, or in the File or Help menu, shows that slot's `label`, else the entry's
 `label`, else the entry's name.
 
 Rows in the Plugins menu and the entry's dialog show the first of these that is set: the entry's
@@ -538,7 +538,8 @@ rules as entry icons; missing or invalid artwork uses the plugin badge. The host
 identity beside the label. Disabling the plugin hides its tab. A person can also hide it from the
 toolbar's menu or in Preferences › Layout, like any other tab. Drawing and Render do not show it.
 Use `ribbon_groups` as below; do not mix entries for different tabs in one group.
-At least one entry's `ribbon` slot must name the tab. There is one tab, at most 32 groups and 32
+At least one entry's `ribbon` slot must name the tab. An entry's own button there shows that slot's
+`label`, else the entry's `label`, else its schema `title`, else its name. There is one tab, at most 32 groups and 32
 entries per plugin. Bad declarations refuse installation; `plugin.check` says how to fix them and
 warns about a tab icon that can't be drawn. Buttons on the tab have no pins of their own in the
 **Plugins** menu or Customize Toolbar, which cover the Model tab.

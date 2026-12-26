@@ -129,7 +129,7 @@ fn declared(plugin: &plugins::Plugin) -> Vec<Item> {
                     (Slot::Menu(name), label.as_deref())
                 }
                 UiSlot::Ribbon { name, label, .. } => {
-                    if plugin.ribbon_tab.as_ref().is_some_and(|t| t.name.trim().eq_ignore_ascii_case(name.trim())) {
+                    if plugin.ribbon_tab.as_ref().is_some_and(|tab| tab.is_named(name)) {
                         continue;
                     }
                     let Some(name) = ribbon_name(name) else { continue };

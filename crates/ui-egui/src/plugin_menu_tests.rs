@@ -7028,6 +7028,12 @@ fn own_tabs_follow_visible_anchors_and_disabled_plugins_disappear() {
     assert_eq!(crate::workspace::visible_tabs(&h.app).last(), Some(&"Other · other"));
     h.app.plugin_menu.listed[1].ribbon_tab.as_mut().unwrap().after = Some("Unknown".into());
     assert_eq!(crate::workspace::visible_tabs(&h.app).last(), Some(&"Other · other"));
+    // A tab does not bring a hidden anchor back: it goes after the built-in tabs instead.
+    crate::workspace::set_tab_shown(&mut h.app, "WELDMENTS", false);
+    let tabs = crate::workspace::visible_tabs(&h.app);
+    assert!(!tabs.contains(&"WELDMENTS"));
+    assert!(tabs.ends_with(&["Joinery · joinery", "Other · other"]), "{tabs:?}");
+    crate::workspace::set_tab_shown(&mut h.app, "WELDMENTS", true);
     crate::workspace::set_tab_shown(&mut h.app, "Joinery · joinery", false);
     assert!(!crate::workspace::visible_tabs(&h.app).contains(&"Joinery · joinery"));
     crate::workspace::set_tab_shown(&mut h.app, "Joinery · joinery", true);
@@ -7040,6 +7046,34 @@ fn own_tabs_follow_visible_anchors_and_disabled_plugins_disappear() {
     h.app.toolbar_custom.tab_order.clear();
     h.app.plugin_menu.listed.clear();
     assert_eq!(crate::workspace::visible_tabs(&h.app), original.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
+/// A button on the plugin's own tab reads as the slot that puts it there, and never as the tab.
+#[test]
+fn own_tab_buttons_are_labelled_by_the_slot_that_names_the_tab() {
+    let mut plugin = listed(
+        "joinery",
+        vec![
+            entry(
+                "mortise",
+                "edit",
+                json!([{"kind":"ribbon","name":"Surface","label":"Cut a slot"},{"kind":"ribbon","name":" joinery ","label":" Mortise "}]),
+            ),
+            entry("tenon", "edit", json!([{"kind":"ribbon","name":"Joinery"}])),
+            entry("dovetail", "edit", json!([{"kind":"ribbon","name":"Joinery"}])),
+            entry("report", "read", json!([{"kind":"ribbon","name":"Report"}])),
+        ],
+    );
+    plugin.entries[1].input_schema = json!({"type":"object","title":"Tenon joint"});
+    plugin.ribbon_tab = Some(serde_json::from_value(json!({"name":"Joinery"})).unwrap());
+    plugin.ribbon_tab_key = tab_key("Joinery", "joinery");
+    assert_eq!(command_title(&plugin, &plugin.entries[2]), "dovetail", "the tab's name is not the command's");
+    let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    app.plugin_menu.listed = vec![plugin];
+    let labels = |tab: &str| ribbon_buttons_for_tab(&app, tab).into_iter().map(|b| (b.label, b.name)).collect::<Vec<_>>();
+    let button = |label: &str| (label.to_owned(), format!("joinery plugin: {label}"));
+    assert_eq!(labels("Joinery · joinery"), [button("Mortise"), button("Tenon joint"), button("dovetail")]);
+    assert_eq!(labels("MODEL"), [("Report".to_owned(), "joinery plugin: report".to_owned())], "other entries read as before");
 }
 
 /// A hidden plugin tab stays hidden after a restart, other preferences can still be changed, and
@@ -7101,6 +7135,13 @@ fn joinery_tab_is_drawn_and_opens() {
     h.step(&json!({"call": "ui.set", "params": {"tab": TAB}})).unwrap();
     h.step(&json!({"expect": {"shown_handles": [format!("tab:{TAB}")]}})).unwrap();
     assert_eq!(h.app.ui.tab, TAB);
+    h.frames(3);
+    let group = "toolbar:plugin_group:joinery:0";
+    h.step(&json!({"expect": {"shown_handles": [group]}})).unwrap();
+    h.step(&json!({"call": "ui.set", "params": {"tab": "MODEL"}})).unwrap();
+    h.frames(3);
+    h.step(&json!({"expect": {"hidden_handles": [group]}})).unwrap();
+    h.step(&json!({"call": "ui.set", "params": {"tab": TAB}})).unwrap();
     h.app.preferences.disabled_plugins.insert("joinery".into());
     h.frames(3);
     h.step(&json!({"expect": {"hidden_handles": [format!("tab:{TAB}")]}})).unwrap();

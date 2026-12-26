@@ -1086,9 +1086,14 @@ pub struct RibbonTab {
 }
 
 impl RibbonTab {
-    /// Whether one of the entry's ribbon slots names this tab (ignoring case).
+    /// Whether a ribbon slot's `name` is this tab's (ignoring case).
+    pub fn is_named(&self, name: &str) -> bool {
+        name.trim().eq_ignore_ascii_case(self.name.trim())
+    }
+
+    /// Whether one of the entry's ribbon slots names this tab.
     pub fn holds(&self, entry: &Entry) -> bool {
-        entry.slots.iter().any(|slot| matches!(slot, UiSlot::Ribbon { name, .. } if name.trim().eq_ignore_ascii_case(self.name.trim())))
+        entry.slots.iter().any(|slot| matches!(slot, UiSlot::Ribbon { name, .. } if self.is_named(name)))
     }
 }
 

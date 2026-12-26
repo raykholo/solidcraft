@@ -991,8 +991,8 @@ pub(crate) fn command_icon<'a>(plugin: &'a Listed, entry: &solidcraft_engine::pl
 pub(crate) fn command_title(plugin: &Listed, entry: &solidcraft_engine::plugin::Entry) -> String {
     schema_text(entry, "title")
         .map(str::to_owned)
-        .or_else(|| slot_label_or_name(entry, "menu"))
-        .or_else(|| slot_label_or_name(entry, "ribbon"))
+        .or_else(|| slot_label_or_name(plugin, entry, "menu"))
+        .or_else(|| slot_label_or_name(plugin, entry, "ribbon"))
         .unwrap_or_else(|| standalone_ribbon_title(plugin, entry))
 }
 
@@ -1027,7 +1027,7 @@ fn slot_name(entry: &solidcraft_engine::plugin::Entry, kind: &str) -> Option<Str
         .and_then(|slot| slot["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned))
 }
 
-fn slot_label_or_name(entry: &solidcraft_engine::plugin::Entry, kind: &str) -> Option<String> {
+fn slot_label_or_name(plugin: &Listed, entry: &solidcraft_engine::plugin::Entry, kind: &str) -> Option<String> {
     for slot in &entry.slots {
         match slot {
             solidcraft_engine::plugin::UiSlot::Ribbon { label: Some(l), .. } if kind == "ribbon" && !l.trim().is_empty() => {
@@ -1042,7 +1042,30 @@ fn slot_label_or_name(entry: &solidcraft_engine::plugin::Entry, kind: &str) -> O
     if !entry.label.trim().is_empty() {
         return Some(entry.label.trim().to_owned());
     }
-    slot_name(entry, kind).filter(|name| kind != "ribbon" || crate::plugin_slots::ribbon_name(name).is_none() && !name.eq_ignore_ascii_case("model"))
+    // A slot name that is a tab's, the plugin's own included, says where the button goes, not what it does.
+    let names_tab = |name: &str| {
+        crate::plugin_slots::ribbon_name(name).is_some()
+            || name.eq_ignore_ascii_case("model")
+            || plugin.ribbon_tab.as_ref().is_some_and(|tab| tab.is_named(name))
+    };
+    slot_name(entry, kind).filter(|name| kind != "ribbon" || !names_tab(name))
+}
+
+/// An entry's button on its plugin's own `tab`: the label of the slot that names the tab, else the
+/// entry's own label, its schema's title, or its name.
+fn own_tab_label(tab: &solidcraft_engine::plugin::RibbonTab, entry: &solidcraft_engine::plugin::Entry) -> String {
+    use solidcraft_engine::plugin::UiSlot;
+    entry
+        .slots
+        .iter()
+        .find_map(|slot| match slot {
+            UiSlot::Ribbon { name, label, .. } if tab.is_named(name) => label.as_deref().map(str::trim).filter(|l| !l.is_empty()),
+            _ => None,
+        })
+        .or_else(|| Some(entry.label.trim()).filter(|l| !l.is_empty()))
+        .or_else(|| schema_text(entry, "title"))
+        .unwrap_or(&entry.name)
+        .to_owned()
 }
 
 /// Whether this entry appears in the Model tab's Plugins group.
@@ -1134,17 +1157,17 @@ pub(crate) fn ribbon_buttons(app: &SolveApp) -> Vec<RibbonButton> {
             if entry.host_ui == Some(false) {
                 continue;
             }
-            let own_tab = plugin.ribbon_tab.as_ref().is_some_and(|tab| tab.holds(entry));
-            if (grouped || (!own_tab && !entry_shows_in_model_group(entry)) || !listed_in_menus(plugin, entry))
+            let own_tab = plugin.ribbon_tab.as_ref().filter(|tab| tab.holds(entry));
+            if (grouped || (own_tab.is_none() && !entry_shows_in_model_group(entry)) || !listed_in_menus(plugin, entry))
                 && !individually_pinned(app, plugin, entry)
             {
                 continue;
             }
-            let title = standalone_ribbon_title(plugin, entry);
+            let title = own_tab.map_or_else(|| standalone_ribbon_title(plugin, entry), |tab| own_tab_label(tab, entry));
             let name = if title == plugin.name { title.clone() } else { format!("{}: {title}", plugin.name) };
             buttons.push(RibbonButton {
                 id: format!("{RIBBON_PREFIX}{}:{}", plugin.id, entry.name),
-                label: slot_label_or_name(entry, "ribbon").unwrap_or(title),
+                label: if own_tab.is_some() { title } else { slot_label_or_name(plugin, entry, "ribbon").unwrap_or(title) },
                 name,
                 icon: command_icon(plugin, entry).to_owned(),
                 description: schema_text(entry, "description").map(str::to_owned),
