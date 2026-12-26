@@ -139,4 +139,15 @@ mod tests {
         let after = page(&reordered);
         assert_eq!(before, after.lines().filter(|l| !l.contains("`view.pan`")).collect::<Vec<_>>().join("\n") + "\n");
     }
+
+    #[test]
+    fn amalgam_tools_keep_the_registry_toolbar_place_in_generated_lists() {
+        let commands = vec![
+            serde_json::json!({"id":"solid.amalgam_tag", "label":"Amalgam Tag", "tab":"ASSEMBLE", "panel":"COMPONENTS"}),
+            serde_json::json!({"id":"solid.amalgamate", "label":"Amalgamate", "tab":"ASSEMBLE", "panel":"COMPONENTS"}),
+        ];
+        let generated = page(&commands);
+        assert!(generated.contains("| Amalgam Tag | `solid.amalgam_tag` | ASSEMBLE › COMPONENTS |"));
+        assert!(generated.contains("| Amalgamate | `solid.amalgamate` | ASSEMBLE › COMPONENTS |"));
+    }
 }

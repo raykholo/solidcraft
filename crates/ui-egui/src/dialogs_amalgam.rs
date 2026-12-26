@@ -76,6 +76,7 @@ pub struct Place {
     pub flip: bool,
     pub inspection: Option<Inspection>,
     request: Option<Value>,
+    inputs_since: Option<(Value, f64)>,
     pending: Option<Reply>,
     error: Option<String>,
     saved_places: Vec<AmalgamSeed>,
@@ -96,6 +97,7 @@ impl Default for Place {
             flip: false,
             inspection: None,
             request: None,
+            inputs_since: None,
             pending: None,
             error: None,
             saved_places: Vec::new(),
@@ -105,6 +107,25 @@ impl Default for Place {
 }
 
 impl Place {
+    /// Use the preview's quiet interval on the host's frame clock: a typed prefix never opens
+    /// the file, and a changed request drops the old receiver before it can fill this form.
+    pub(crate) fn inspection_due(&mut self, wanted: &Value, now: f64) -> bool {
+        if self.request.as_ref() == Some(wanted) {
+            return false;
+        }
+        match &self.inputs_since {
+            Some((seen, since)) if seen == wanted => now - since >= crate::preview::PLUGIN_QUIET_MS,
+            _ => {
+                self.inputs_since = Some((wanted.clone(), now));
+                if self.pending.take().is_some() {
+                    self.request = None;
+                }
+                self.error = None;
+                false
+            }
+        }
+    }
+
     fn has(&self, role: Role) -> bool {
         if !self.saved_roles.is_empty() {
             return self.saved_roles.contains(&role);
@@ -168,12 +189,16 @@ pub(crate) fn start(tag: bool) -> Dialog {
 }
 
 /// Use the same exact frame resolver as Align. A place admits only named points and circles.
-fn frame(app: &SolveApp, input: &SelInput, pick: &Sel) -> Result<AlignFrame, String> {
-    let value = match pick {
+fn frame_value(app: &SolveApp, input: &SelInput, pick: &Sel) -> Result<Value, String> {
+    Ok(match pick {
         Sel::SketchPoint { .. } | Sel::SketchCurve { .. } => construct_ref(app, pick)?,
         Sel::JointOrigin { name } => json!(name),
         _ => crate::dialogs_assembly::snap_in(app, input, pick).ok_or(tr!("amalgam.named_place"))?.param,
-    };
+    })
+}
+
+fn frame(app: &SolveApp, input: &SelInput, pick: &Sel) -> Result<AlignFrame, String> {
+    let value = frame_value(app, input, pick)?;
     if let Some(sketch) = value["sketch"].as_u64() {
         if let Some(point) = value["point"].as_str() {
             return Ok(AlignFrame::SketchPoint { sketch: SketchId(sketch), point: point.into() });
@@ -242,6 +267,10 @@ fn inspect(app: &SolveApp, f: &mut Place, host: &impl ToolBody) {
         "configuration": f.configuration,
         "parameters": f.overrides()
     });
+    if f.request.as_ref() != Some(&wanted) && !f.inspection_due(&wanted, host.time_seconds() * 1000.0) {
+        host.request_frame_after(Duration::from_millis(50));
+        return;
+    }
     if f.request.as_ref() != Some(&wanted) {
         f.request = Some(wanted.clone());
         f.error = None;
@@ -387,12 +416,9 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             }
         }
         let mut remove = None;
-        for (i, seed) in f.saved_places.iter().enumerate() {
+        for (i, label) in saved_place_labels(&app.session, &f.saved_places).iter().enumerate() {
             let mut clicked = false;
-            let label = seed.key().unwrap_or_else(|e| e.to_string());
-            host.show(
-                [Field::labeled_action(&label, &label, tr!("amalgam.remove_place"), true, &mut clicked).with_help(tr!("amalgam.remove_place"))],
-            );
+            host.show([Field::labeled_action(label, label, tr!("amalgam.remove_place"), true, &mut clicked).with_help(tr!("amalgam.remove_place"))]);
             if clicked {
                 remove = Some(i);
             }
@@ -426,6 +452,57 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
     false
 }
 
+/// Display names are independent of the persistent keys that keep copies attached to places.
+/// The body owns an edge's readable name; only repeated captions need a number.
+pub(crate) fn saved_place_labels(s: &Session, seeds: &[AmalgamSeed]) -> Vec<String> {
+    use solidcraft_engine::doc::joints::Snap;
+    use solidcraft_engine::doc::naming::{edge_names, face_names};
+
+    let sketch_name = |id, point: &str| {
+        let name = s.doc.feature(id).map_or("", |f| f.name.as_str());
+        format!("{name} · {point}")
+    };
+    let st = s.model.state();
+    let labels: Vec<String> = seeds
+        .iter()
+        .map(|seed| {
+            let label = match seed {
+                AmalgamSeed::SavedOrigin { origin } => s.doc.assembly.origins.iter().find(|o| o.id == *origin).map(|o| o.name.clone()),
+                AmalgamSeed::Frame { frame: AlignFrame::SketchPoint { sketch, point } } => Some(sketch_name(sketch.0, point)),
+                AmalgamSeed::Frame { frame: AlignFrame::SketchCurve { sketch, curve } } => Some(sketch_name(sketch.0, curve)),
+                AmalgamSeed::Frame { frame: AlignFrame::Origin { origin } } => {
+                    s.doc.assembly.origins.iter().find(|o| o.origin == **origin).map(|o| o.name.clone()).or_else(|| match &origin.snap {
+                        Snap::SketchPoint { sketch, point, .. } => Some(sketch_name(*sketch, point)),
+                        Snap::Edge { edge: Some(edge), .. } => st.bodies.iter().find(|b| edge_names(b).contains(edge)).map(|b| b.name.clone()),
+                        Snap::CircleCenter { face: Some(face), .. } | Snap::FaceCenter { face: Some(face), .. } => {
+                            st.bodies.iter().find(|b| face_names(b).contains(face)).map(|b| b.name.clone())
+                        }
+                        _ => None,
+                    })
+                }
+            };
+            label.unwrap_or_else(|| tr!("amalgam.named_place").into())
+        })
+        .collect();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for label in &labels {
+        *counts.entry(label.clone()).or_default() += 1;
+    }
+    let mut numbered: BTreeMap<String, usize> = BTreeMap::new();
+    labels
+        .iter()
+        .map(|label| {
+            if counts.get(label).copied().unwrap_or(0) > 1 {
+                let number = numbered.entry(label.clone()).or_default();
+                *number += 1;
+                format!("{label} ({number})")
+            } else {
+                label.clone()
+            }
+        })
+        .collect()
+}
+
 fn names(d: &Dialog, i: usize) -> Vec<String> {
     d.inputs.get(i).map(|input| input.items.body_names()).unwrap_or_default()
 }
@@ -451,14 +528,6 @@ fn place_seeds(app: &SolveApp, d: &Dialog, f: &Place) -> Result<Vec<AmalgamSeed>
     Ok(seeds)
 }
 
-fn frame_param(frame: &AlignFrame) -> Value {
-    match frame {
-        AlignFrame::SketchPoint { sketch, point } => json!({"sketch": sketch.0, "point": point}),
-        AlignFrame::SketchCurve { sketch, curve } => json!({"sketch": sketch.0, "curve": curve}),
-        AlignFrame::Origin { origin } => json!(origin),
-    }
-}
-
 pub(crate) fn commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, String> {
     let (command, mut params, name) = match &d.kind {
         Kind::AmalgamTag(f) => {
@@ -474,7 +543,9 @@ pub(crate) fn commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)
             let params = if d.editing.is_some() {
                 json!({"remove": remove, "add": add, "new": new, "seat": seat})
             } else {
-                json!({"remove": remove, "add": add, "new": new, "seat": seat.as_ref().map(frame_param)})
+                json!({"remove": remove, "add": add, "new": new, "seat": if seat.is_some() {
+                    d.inputs.get(3).and_then(|i| i.items.first().map(|p| (i, p))).map(|(i, p)| frame_value(app, i, p)).transpose()?
+                } else { None }})
             };
             ("solid.amalgam_tag", params, Some(f.name.trim()))
         }
@@ -505,15 +576,32 @@ pub(crate) fn commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)
                 if let Some(configuration) = f.configuration {
                     params["configuration"] = json!(configuration);
                 }
-                params["seeds"] = json!(
-                    seeds
-                        .iter()
-                        .map(|seed| match seed {
-                            AmalgamSeed::SavedOrigin { origin } => json!(origin),
-                            AmalgamSeed::Frame { frame } => frame_param(frame),
-                        })
-                        .collect::<Vec<_>>()
-                );
+                // Creation takes public frame picks; timeline.edit takes the stored seed form.
+                // In particular a circular edge's JointOrigin is not a public command argument.
+                let places = d
+                    .inputs
+                    .first()
+                    .map(|input| {
+                        input
+                            .items
+                            .iter()
+                            .map(|pick| match pick {
+                                Sel::JointOrigin { name } => app
+                                    .session
+                                    .doc
+                                    .assembly
+                                    .origins
+                                    .iter()
+                                    .find(|o| o.name == *name)
+                                    .map(|o| json!(o.id))
+                                    .ok_or_else(|| tr!("amalgam.named_place").into()),
+                                _ => frame_value(app, input, pick),
+                            })
+                            .collect::<Result<Vec<_>, String>>()
+                    })
+                    .transpose()?
+                    .unwrap_or_default();
+                params["seeds"] = json!(places);
                 if f.has(Role::Remove) {
                     params["remove_from"] = json!(remove);
                 }

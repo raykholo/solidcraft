@@ -258,6 +258,49 @@ fn suppression_reads(c: &RuleCondition) -> Vec<u64> {
 }
 
 impl Document {
+    /// Applicable parameter restrictions in the current effective design, for display only.
+    /// Bounds use the parameter's own unit and the same evaluator as rule enforcement.
+    /// An unavailable display value adds no restriction and never changes whether a tool opens.
+    pub fn parameter_limit_text(&self) -> BTreeMap<String, String> {
+        let (values, _) = self.param_values();
+        let mut limits = BTreeMap::<String, String>::new();
+        for rule in self.configs.rules.iter().filter(|rule| rule.enabled) {
+            let (parameter, expressions, range) = match &rule.effect {
+                RuleEffect::ParameterRange { parameter, minimum, maximum } => (parameter, vec![minimum, maximum], true),
+                RuleEffect::AllowParameterValues { parameter, expressions } => (parameter, expressions.iter().collect(), false),
+                _ => continue,
+            };
+            if !condition(self, &values, &rule.condition, rule.length_unit.as_deref()).unwrap_or(false) {
+                continue;
+            }
+            let Some(value) = values.get(parameter).copied() else { continue };
+            let unit = self
+                .param(parameter)
+                .map(|parameter| parameter.unit.clone())
+                .unwrap_or_else(|| value.kind().map(|kind| expr::unit_for_design(kind, &self.units)).unwrap_or_default());
+            let terms: Option<Vec<String>> = expressions
+                .into_iter()
+                .map(|expression| {
+                    let (_, bound) = operands(self, &values, parameter, expression, rule.length_unit.as_deref()).ok()?;
+                    let mut bound_value = value;
+                    bound_value.v = bound;
+                    let number = expr::round_reported(expr::value_in_unit(bound_value, &unit));
+                    Some(if unit.is_empty() { number.to_string() } else { format!("{number} {unit}") })
+                })
+                .collect();
+            let Some(terms) = terms else { continue };
+            let text = format!("{}: {}", rule.name, terms.join(if range { " to " } else { ", " }));
+            limits
+                .entry(parameter.clone())
+                .and_modify(|existing| {
+                    existing.push_str("; ");
+                    existing.push_str(&text);
+                })
+                .or_insert(text);
+        }
+        limits
+    }
+
     /// After a plain parameter edit (`before`: the parameter values before it): the enabled rules
     /// that switch a feature's suppression and whose condition reads a parameter whose value
     /// changed, or the suppression of a feature switched earlier in this pass, applied in their
@@ -618,6 +661,53 @@ mod tests {
     }
     fn rule(id: &str, condition: RuleCondition, effect: RuleEffect) -> ConfigRule {
         ConfigRule { id: id.into(), name: id.into(), enabled: true, length_unit: None, enforce_on_edit: false, condition, effect }
+    }
+
+    #[test]
+    fn parameter_limit_text_uses_current_row_overrides_and_own_units() {
+        let mut doc = design();
+        doc.set_param("width", "1 in", Some("in"), None).unwrap();
+        doc.configs.rows.push(std::sync::Arc::new(ConfigRow { id: 2, name: "Wide".into(), cells: vec!["2 in".into(), "5 mm".into()] }));
+        doc.configs.rules = vec![
+            rule(
+                "Width range",
+                RuleCondition::Parameter { parameter: "width".into(), operator: RuleOperator::Ge, expression: "2 in".into() },
+                RuleEffect::ParameterRange { parameter: "width".into(), minimum: "25.4 mm".into(), maximum: "76.2 mm".into() },
+            ),
+            rule(
+                "Stock sizes",
+                RuleCondition::Always,
+                RuleEffect::AllowParameterValues { parameter: "width".into(), expressions: vec!["1 in".into(), "50.8 mm".into()] },
+            ),
+        ];
+        let mut disabled = rule(
+            "Unused depth range",
+            RuleCondition::Always,
+            RuleEffect::ParameterRange { parameter: "depth".into(), minimum: "1 mm".into(), maximum: "20 mm".into() },
+        );
+        disabled.enabled = false;
+        doc.configs.rules.push(disabled);
+        doc.apply_configuration("Wide").unwrap();
+        let before = doc.clone();
+        // One inch is exactly 25.4 mm: the limits are 1 and 3 in, the stock sizes 1 and 2 in.
+        assert_eq!(doc.parameter_limit_text(), BTreeMap::from([("width".into(), "Width range: 1 in to 3 in; Stock sizes: 1 in, 2 in".into())]));
+        assert_eq!(doc, before, "displaying limits never changes the design");
+        doc.set_parameters_within_limits(&[("width".into(), "1 in".into())]).unwrap();
+        assert_eq!(doc.parameter_limit_text(), BTreeMap::from([("width".into(), "Stock sizes: 1 in, 2 in".into())]));
+        doc.configs.rules.clear();
+        assert!(doc.parameter_limit_text().is_empty());
+    }
+
+    #[test]
+    fn parameter_limit_text_keeps_unitless_allowed_values_bare() {
+        let mut doc = design();
+        doc.set_param("count", "2", Some(""), None).unwrap();
+        doc.configs.rules.push(rule(
+            "Counts",
+            RuleCondition::Always,
+            RuleEffect::AllowParameterValues { parameter: "count".into(), expressions: vec!["1".into(), "2".into()] },
+        ));
+        assert_eq!(doc.parameter_limit_text(), BTreeMap::from([("count".into(), "Counts: 1, 2".into())]));
     }
     /// #39409: 3 in comes out as 76.19999999999999 mm, so at 76.2 mm the two are equal.
     #[test]

@@ -327,7 +327,7 @@ const STALE_MOTION_MS: f64 = 500.0;
 
 /// How long a plugin dialog's inputs stay unchanged before its preview runs (#22297). A plugin
 /// preview runs the whole entry, which can take seconds: a quick series of changes costs one run.
-const PLUGIN_QUIET_MS: f64 = 300.0;
+pub(crate) const PLUGIN_QUIET_MS: f64 = 300.0;
 
 /// How long inputs with an unretried fast-preview refusal stay unchanged before the preview
 /// retries them certified (#29568): a quick drag or typed prefix skips the second run (T-4536),

@@ -17,7 +17,7 @@ use crate::schema::{ParamCheck, input_schema_for, output_schema_for};
 
 #[test]
 fn schemas_and_the_key_check_agree() {
-    assert_keys(input_schema_for::<super::amalgam::InspectParams>(), &["feature"]);
+    assert_keys(input_schema_for::<super::amalgam::InspectParams>(), &["configuration", "feature", "parameters", "path", "tag"]);
     assert_keys(
         input_schema_for::<super::component_link::UpdateLinksParams>(),
         &["allow_failing_features", "amalgams", "component", "components", "linked_bodies"],

@@ -1507,3 +1507,83 @@ fn tool_update_can_gain_lose_and_restore_new_without_replacing_the_component() {
         }
     }
 }
+
+/// The Deep row gives 7 mm; the override gives 4 mm. One 7*5*4 cutter
+/// removes 140 mm³ from the 100,000 mm³ plate. The 7*11*3 neighbour stays 231 mm³.
+#[test]
+fn inspect_fill_and_place_the_same_saved_tool() {
+    let dir = crate::tests::Folder::new("amalgam-inspect-file");
+    let file = dir.path("tool.sc");
+    let mut tool = sized_amalgam_tool(&file);
+    run(&mut tool, "parameters.add", json!({"name": "Spacing", "expression": "1 in", "unit": "in"}));
+    run(&mut tool, "solid.amalgam_tag", json!({"new": "Cutter", "name": "Separate cutter"}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let row = tool.doc.configs.rows.iter().find(|r| r.name == "Deep").unwrap().id;
+    let mut s = target();
+    run(&mut s, "solid.box", json!({"length": 7, "width": 11, "height": 3, "corner": [200, 0, 0], "body_name": "Neighbour", "operation": "new"}));
+    s.param_check = crate::schema::ParamCheck::Strict;
+    let before = s.doc.to_json();
+    let undo = s.undo.len();
+    let default = run(&mut s, "amalgam.inspect", json!({"path": file}));
+    assert_eq!(default["tag"], "Separate cutter");
+    assert_eq!(
+        default["tags"],
+        json!([
+            {"name": "Sized cutter", "remove": ["Cutter"], "add": [], "new": []},
+            {"name": "Separate cutter", "remove": [], "add": [], "new": ["Cutter"]}
+        ])
+    );
+    let mut selection = json!({"path": file, "tag": "Sized cutter", "configuration": row});
+    let deep = run(&mut s, "amalgam.inspect", selection.clone());
+    assert!(deep["configurations"].as_array().unwrap().iter().any(|r| r == &json!({"id": row, "name": "Deep"})));
+    let depth = |v: &Value| v["parameters"].as_array().unwrap().iter().find(|p| p["name"] == "Depth").unwrap().clone();
+    assert_eq!(depth(&deep)["value"], "7 mm");
+    selection["parameters"] = json!({"Depth": "4 mm"});
+    let info = run(&mut s, "amalgam.inspect", selection.clone());
+    assert_eq!(info["tag"], "Sized cutter");
+    assert_eq!(depth(&info)["value"], "4 mm");
+    assert!(depth(&info)["limits"].as_str().unwrap().contains("2 mm"));
+    assert!(depth(&info)["limits"].as_str().unwrap().contains("9 mm"));
+    let spacing = info["parameters"].as_array().unwrap().iter().find(|p| p["name"] == "Spacing").unwrap();
+    assert_eq!(spacing["value"], "1 in");
+    assert_eq!(spacing["limits"], "");
+    let schema = crate::schema::output_schema_for::<crate::schema::amalgam::InspectResult>();
+    assert!(crate::schema::tests::conforms(schema.as_value(), schema.as_value(), &info), "{info}");
+    assert_eq!(s.doc.to_json(), before, "inspection is read-only");
+    assert_eq!(s.undo.len(), undo);
+    selection["seeds"] = json!([seed("a")]);
+    selection["remove_from"] = json!(["Plate"]);
+    let placed = run(&mut s, "solid.amalgamate", selection)["feature"].as_u64().unwrap();
+    assert!(s.model.result(placed).unwrap().error.is_none());
+    assert!((volume(&s, "Plate") - 99_860.0).abs() < 1e-6);
+    assert!((volume(&s, "Neighbour") - 231.0).abs() < 1e-6);
+}
+
+#[test]
+fn inspect_and_place_refuse_the_same_missing_untagged_and_out_of_range_tools() {
+    let dir = crate::tests::Folder::new("amalgam-inspect-refusals");
+    let missing = dir.path("missing.sc");
+    let untagged = dir.path("untagged.sc");
+    let sized = dir.path("sized.sc");
+    let mut plain = Session::default();
+    run(&mut plain, "solid.box", json!({"length": 2, "width": 3, "height": 4}));
+    run(&mut plain, "file.save", json!({"path": untagged}));
+    sized_amalgam_tool(&sized);
+    let mut s = target();
+    for (selection, reason) in [
+        (json!({"path": missing}), "missing.sc"),
+        (json!({"path": untagged}), "has no Amalgam Tag"),
+        (json!({"path": sized, "parameters": {"Depth": "11 mm"}}), "Cutter depth range"),
+        (json!({"path": sized, "tag": "Gone"}), "no Amalgam Tag named"),
+    ] {
+        let before = s.doc.to_json();
+        let inspect = s.execute("amalgam.inspect", &selection).unwrap_err().to_string();
+        let mut placement = selection;
+        placement["seeds"] = json!([seed("a")]);
+        placement["remove_from"] = json!(["Plate"]);
+        let place = s.execute("solid.amalgamate", &placement).unwrap_err().to_string();
+        assert!(inspect.contains(reason), "{inspect}");
+        assert_eq!(inspect.replace("amalgam.inspect", "solid.amalgamate"), place);
+        assert_eq!(s.doc.to_json(), before);
+    }
+}

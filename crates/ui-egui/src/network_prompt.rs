@@ -71,7 +71,12 @@ pub(crate) fn update_links(app: &mut SolveApp) {
 pub(crate) fn update_links_for(app: &mut SolveApp, components: Option<Vec<u64>>) {
     let design = app.session.path.as_deref();
     let hosts = blocked_hosts(
-        app.session.doc.links.iter().filter(|(id, _)| components.as_ref().is_none_or(|ids| ids.contains(id))).map(|(_, l)| l.path.as_str()),
+        app.session.doc.links.iter().filter(|(id, _)| components.as_ref().is_none_or(|ids| ids.contains(id))).map(|(_, l)| l.path.as_str()).chain(
+            app.session.doc.features.iter().filter_map(|feature| match &feature.kind {
+                solidcraft_engine::doc::FeatureKind::Amalgamate { tool, .. } if components.is_none() => Some(tool.source.path.as_str()),
+                _ => None,
+            }),
+        ),
         design,
     );
     let then = Then::UpdateLinks(components);
@@ -300,5 +305,41 @@ mod tests {
         assert_eq!(same_host, vec!["Beta.Example".to_string()]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_links_asks_about_remove_only_tool_servers_without_reading_them() {
+        let dir = solidcraft_engine::io::vfs::temp_dir().join(format!("solidcraft-net-tool-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("tool.sc");
+        let mut tool = solidcraft_engine_app::session();
+        tool.execute("solid.box", &json!({"length": 2, "width": 2, "height": 2, "corner": [0, 0, -2], "body_name": "Cut"})).unwrap();
+        tool.execute("solid.amalgam_tag", &json!({"remove": "Cut"})).unwrap();
+        tool.execute("file.save", &json!({"path": source, "overwrite": true})).unwrap();
+        let mut app = SolveApp::new(solidcraft_engine_app::session(), Default::default());
+        app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Plate"})).unwrap();
+        app.run("sketch.create", json!({"plane": {"origin": [0, 0, 10], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "Place"})).unwrap();
+        app.run("sketch.point", json!({"point": [2, 2], "id": "a"})).unwrap();
+        app.run("sketch.finish", json!({})).unwrap();
+        let owner = app
+            .run("solid.amalgamate", json!({"path": source, "seeds": [{"sketch": "Place", "point": "a"}], "remove_from": ["Plate"]}))
+            .unwrap()["feature"]
+            .as_u64()
+            .unwrap();
+        let solidcraft_engine::doc::FeatureKind::Amalgamate { tool, .. } = &mut app.session.doc_mut().feature_mut(owner).unwrap().kind else {
+            panic!("tool")
+        };
+        tool.source.path = r"\\Tool.Example\share\cutter.sc".into();
+        assert!(app.session.doc.links.is_empty());
+        let calls = file_calls();
+        update_links(&mut app);
+        assert_eq!(file_calls(), calls);
+        assert_eq!(
+            app.network_prompt,
+            Some(NetworkPrompt { hosts: vec!["Tool.Example".into()], then: Then::UpdateLinks(None), design: app.session.uid })
+        );
+        answer(&mut app, Answer::Cancel);
+        assert!(app.file_load.idle());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

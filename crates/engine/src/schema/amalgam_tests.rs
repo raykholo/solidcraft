@@ -115,7 +115,7 @@ fn named_origin_seeds_and_the_optional_new_boolean_reach_the_handler() {
 #[test]
 fn inspection_has_a_read_only_contract_and_reports_the_published_reply_shape() {
     use super::{InspectParams, InspectResult};
-    assert_keys(input_schema_for::<InspectParams>(), &["feature"]);
+    assert_keys(input_schema_for::<InspectParams>(), &["configuration", "feature", "parameters", "path", "tag"]);
     let mut s = scene(ParamCheck::Strict);
     let before = s.doc.clone();
     let undo = s.undo.len();
@@ -127,5 +127,22 @@ fn inspection_has_a_read_only_contract_and_reports_the_published_reply_shape() {
     assert_eq!(s.undo.len(), undo);
     for p in [json!({"feature": true}), json!({"feature": []}), json!({"unknown": 1}), json!({"feature": "missing"})] {
         assert!(s.execute("amalgam.inspect", &p).is_err(), "{p}");
+    }
+}
+
+#[test]
+fn inspection_file_and_feature_forms_are_exclusive_and_selection_requires_a_path() {
+    let cases = [
+        json!({"path": "tool.sc", "feature": 1}),
+        json!({"tag": "Tool"}),
+        json!({"configuration": "Deep"}),
+        json!({"parameters": {"Depth": "4 mm"}}),
+        json!({"path": ""}),
+        json!({"path": "tool.sc", "tag": ""}),
+        json!({"path": "tool.sc", "configuration": true}),
+    ];
+    for params in cases {
+        let error = |level| scene(level).execute("amalgam.inspect", &params).unwrap_err().to_string();
+        assert_eq!(error(ParamCheck::Strict), error(ParamCheck::Off), "{params}");
     }
 }

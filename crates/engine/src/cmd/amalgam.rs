@@ -4,7 +4,10 @@
 
 use super::{CommandSpec, not_in_sketch};
 use crate::params::bad;
-use crate::schema::amalgam::{AmalgamTagParams, AmalgamateParams, InspectParams, InspectResult, PlacedSeed, PlacedTool};
+use crate::schema::amalgam::{
+    AmalgamTagParams, AmalgamateParams, InspectParams, InspectResult, PlacedSeed, PlacedTool, ToolConfiguration, ToolInspection, ToolParameter,
+    ToolTag,
+};
 use crate::schema::features::FeatureResult;
 use crate::schema::{Contract, StringList, TypedContract, output_schema_for};
 use crate::{Result, Session};
@@ -17,18 +20,22 @@ const PLACE_CONTRACT: TypedContract<AmalgamateParams> = TypedContract::new();
 const INSPECT_CONTRACT: TypedContract<InspectParams> = TypedContract::new();
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("amalgam.inspect", "Inspect Amalgamate", crate::checked!("amalgam.inspect", inspect))
+    CommandSpec::new("amalgam.inspect", "Inspect Amalgamate Tool", crate::checked!("amalgam.inspect", inspect))
         .noundo()
         .read_only()
         .contract(&INSPECT_CONTRACT)
         .output(output_schema_for::<InspectResult>)
-        .params("feature?: Amalgamate feature id or name (default: all) → amalgams: each tool's file, tag, configuration row, parameters, seeds by stable name, targets, New component and occurrences, outdated and link state/reason. A missing file is reported as data. Read-only."),
+        .params("path?: unplaced tool file; tag?, configuration?, parameters?: as solid.amalgamate → tags [{name, remove, add, new}], chosen tag, configurations [{id, name}], parameters [{name, value, limits}] in tool units after row and overrides. path and feature are mutually exclusive. Without path: feature?: Amalgamate feature id or name (default: all) → amalgams: each tool's file, tag, configuration row, parameters, seeds by stable name, targets, New component and occurrences, outdated and link state/reason. A missing file is reported as data. Read-only."),
     CommandSpec::new("solid.amalgam_tag", "Amalgam Tag", crate::checked!("solid.amalgam_tag", amalgam_tag))
+        .at("ASSEMBLE", "COMPONENTS")
+        .icon("amalgam_tag")
         .contract(&TAG_CONTRACT)
         .output(output_schema_for::<FeatureResult>)
         .enabled(not_in_sketch)
         .params("remove?: body | [body]; add?: body | [body]; new?: body | [body] (at least one body in all, each in one list only); seat?: the tool's origin, a frame as solid.align's from_frame takes one ({sketch, point|curve}, or a joint origin as joint.create takes one: {face | circle | edge | point: [x, y, z]}), on this design (default: the design's origin): makes this design a tool that other designs place with Amalgamate. Where it is placed, the seat goes onto the place (its z on the place's z), the remove bodies are cut from the bodies named for them, then the add bodies are joined into the bodies named for those, and the new bodies come in as a part of their own. Remove and add bodies must be closed solids; no mesh bodies. Changes no geometry. The tag's name is the feature's `name`; a design may hold several tags, each a tool of its own."),
     CommandSpec::new("solid.amalgamate", "Amalgamate", crate::checked!("solid.amalgamate", amalgamate))
+        .at("ASSEMBLE", "COMPONENTS")
+        .icon("amalgamate")
         .contract(&PLACE_CONTRACT)
         .output(output_schema_for::<FeatureResult>)
         .enabled(not_in_sketch)
@@ -116,16 +123,16 @@ fn amalgamate(s: &mut Session, p: &Value) -> Result<Value> {
 /// moved so the tag's seat is the origin, as B-rep records, with the design's names for their
 /// faces.
 pub(super) fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) -> Result<AmalgamTool> {
+    read_tool_design(s, p, given, tag, cmd).map(|(tool, _)| tool)
+}
+
+/// Both inspection and placement read, rebuild, select and validate exactly the same tool.
+fn read_tool_design(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) -> Result<(AmalgamTool, Session)> {
     let (part, mut source) = super::component_link::open_amalgam_tool(s, p, given, cmd)?;
     // Definitions compare whole paths in memory; Save As files them relative to the design.
     source.path = super::design_link::resolve(s.path.as_deref(), &source.path).to_string_lossy().into_owned();
     let shown = given;
-    let tags: Vec<&solidcraft_doc::Feature> = part
-        .doc
-        .features
-        .iter()
-        .filter(|f| !f.suppressed && matches!(f.kind, FeatureKind::AmalgamTag { .. }) && part.model.result(f.id).is_some_and(|r| !r.skipped))
-        .collect();
+    let tags = tool_tags(&part);
     let feature = match tag {
         Some(name) => tags.iter().rev().find(|f| f.name == name).copied().ok_or_else(|| {
             let known: Vec<String> = tags.iter().map(|f| format!("`{}`", f.name)).collect();
@@ -189,7 +196,16 @@ pub(super) fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, 
     }];
     let mut records = solidcraft_kernel::ImportRecords::new(bodies, tree, Vec::new(), "SolidCraft".into());
     records.native = true;
-    Ok(AmalgamTool { new: true, source, tag: feature.name.clone(), records: records.into(), roles, faces })
+    let tool = AmalgamTool { new: true, source, tag: feature.name.clone(), records: records.into(), roles, faces };
+    Ok((tool, part))
+}
+
+fn tool_tags(part: &Session) -> Vec<&solidcraft_doc::Feature> {
+    part.doc
+        .features
+        .iter()
+        .filter(|f| !f.suppressed && matches!(f.kind, FeatureKind::AmalgamTag { .. }) && part.model.result(f.id).is_some_and(|r| !r.skipped))
+        .collect()
 }
 
 /// Parameter edits re-read the source atomically. An ordinary rebuild never does.
@@ -271,8 +287,50 @@ fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("amalgam.inspect", first.message.clone()));
     }
     let args: InspectParams = serde_json::from_value(p.clone()).map_err(|e| bad("amalgam.inspect", e.to_string()))?;
-    let feature = args.feature.as_ref().map(|key| super::edit::feature_id(s, Some(&key.0), "amalgam.inspect")).transpose()?;
-    serde_json::to_value(InspectResult { amalgams: inspect_tools(s, feature)? }).map_err(|e| bad("amalgam.inspect", e.to_string()))
+    let cmd = "amalgam.inspect";
+    let result = if let Some(path) = args.path.as_deref() {
+        if p.get("feature").is_some() {
+            return Err(bad(cmd, "give `path` or `feature`, not both"));
+        }
+        let (tool, part) = read_tool_design(s, p, path, args.tag.as_deref(), cmd)?;
+        let tags = tool_tags(&part)
+            .into_iter()
+            .filter_map(|f| match &f.kind {
+                FeatureKind::AmalgamTag { remove, add, new, .. } => Some(ToolTag {
+                    name: f.name.clone(),
+                    remove: remove.iter().map(ToString::to_string).collect(),
+                    add: add.iter().map(ToString::to_string).collect(),
+                    new: new.iter().map(ToString::to_string).collect(),
+                }),
+                _ => None,
+            })
+            .collect();
+        let configurations = part.doc.configs.rows.iter().map(|r| ToolConfiguration { id: r.id, name: r.name.clone() }).collect();
+        let live = part.model.state().driven_params();
+        let limits = part.doc.parameter_limit_text();
+        let parameters = part
+            .doc
+            .param_completion_rows_with(Some(&live))
+            .into_iter()
+            .filter(|p| !p.read_only)
+            .map(|p| {
+                let value = p.text.unwrap_or_else(|| match p.display_value {
+                    Some(value) if p.unit.is_empty() => value.to_string(),
+                    Some(value) => format!("{value} {}", p.unit),
+                    None => p.expression,
+                });
+                ToolParameter { limits: limits.get(&p.name).cloned().unwrap_or_default(), name: p.name, value }
+            })
+            .collect();
+        InspectResult::File(ToolInspection { tags, tag: tool.tag, configurations, parameters })
+    } else {
+        if ["tag", "configuration", "parameters"].iter().any(|key| p.get(key).is_some()) {
+            return Err(bad(cmd, "`tag`, `configuration` and `parameters` require `path`"));
+        }
+        let feature = args.feature.as_ref().map(|key| super::edit::feature_id(s, Some(&key.0), cmd)).transpose()?;
+        InspectResult::Placed { amalgams: inspect_tools(s, feature)? }
+    };
+    serde_json::to_value(result).map_err(|e| bad(cmd, e.to_string()))
 }
 
 /// Shared with component.links, so polling links also checks tools with no New component.

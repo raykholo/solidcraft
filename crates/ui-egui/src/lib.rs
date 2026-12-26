@@ -1345,7 +1345,7 @@ pub struct SolveApp {
     pub link_folders_prompt: Vec<link_folders_prompt::LinkFoldersPrompt>,
     /// Links held back by Not now, by design ([`solidcraft_engine::Session::uid`]) and component:
     /// not read by themselves, nor asked about again, until their folder is allowed.
-    pub link_folders_held: Vec<(u64, u64)>,
+    pub link_folders_held: Vec<(u64, crate::link_folders_prompt::LinkTarget)>,
     /// Designs left by crashed apps, offered for recovery.
     pub recoverable: Vec<solidcraft_engine::recovery::Entry>,
     /// The recovery folder holding this launch's reopen-guard marker (#5064); `None` when

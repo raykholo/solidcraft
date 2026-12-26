@@ -125,17 +125,75 @@ fn seat<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
     }
 }
 
-/// Inspect every placed tool, or one Amalgamate feature by id or name.
+/// Inspect placed tools, or a tool file with the same selection used for placement.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[schemars(deny_unknown_fields, transform = inspect_forms)]
 pub struct InspectParams {
     #[serde(default)]
     pub feature: Option<super::edit::FeatureRef>,
+    /// Unplaced tool file. Mutually exclusive with `feature`.
+    #[serde(default, deserialize_with = "path_required")]
+    #[schemars(schema_with = "path_schema")]
+    pub path: Option<String>,
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub tag: Option<String>,
+    #[serde(default, deserialize_with = "configuration")]
+    pub configuration: Option<RowRef>,
+    #[serde(default)]
+    pub parameters: Option<serde_json::Map<String, Value>>,
+}
+
+fn inspect_forms(schema: &mut schemars::Schema) {
+    if let Some(object) = schema.as_object_mut() {
+        object.insert(
+            "allOf".into(),
+            serde_json::json!([
+                {"not": {"required": ["path", "feature"]}},
+                {"if": {"anyOf": [{"required": ["tag"]}, {"required": ["configuration"]}, {"required": ["parameters"]}]},
+                 "then": {"required": ["path"]}}
+            ]),
+        );
+    }
 }
 
 #[derive(Debug, serde::Serialize, JsonSchema)]
-pub struct InspectResult {
-    pub amalgams: Vec<PlacedTool>,
+#[serde(untagged)]
+pub enum InspectResult {
+    Placed { amalgams: Vec<PlacedTool> },
+    File(ToolInspection),
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct ToolInspection {
+    pub tags: Vec<ToolTag>,
+    /// The chosen tag, defaulting to the last active tag.
+    pub tag: String,
+    pub configurations: Vec<ToolConfiguration>,
+    pub parameters: Vec<ToolParameter>,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct ToolTag {
+    pub name: String,
+    pub remove: Vec<String>,
+    pub add: Vec<String>,
+    pub new: Vec<String>,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct ToolConfiguration {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct ToolParameter {
+    pub name: String,
+    /// Evaluated value in the tool parameter's units, after the row and overrides.
+    pub value: String,
+    /// The tool's applicable range or allowed-values rules; empty without a rule.
+    pub limits: String,
 }
 
 #[derive(Debug, serde::Serialize, JsonSchema)]

@@ -255,6 +255,14 @@ parameters, stable seed names, targets, New component and occurrences. Its `outd
 is the links' digest comparison, or null when unavailable; `state`/`reason` explain a
 missing file without refusing the read-only inspection. `component.links` returns
 these same entries in `amalgams`.
+Before placement, `amalgam.inspect {path, tag?, configuration?, parameters?}` reads the
+saved tool with the same reader and refusals as `solid.amalgamate`. Do not combine `path`
+with `feature`. Its reply is
+`{tags: [{name, remove, add, new}], tag, configurations: [{id, name}], parameters: [{name, value, limits}]}`:
+tag role fields list body names, `tag` is the chosen tag, and configurations are the saved rows.
+Parameter values and limits are text in the tool parameter's own units after the row and
+overrides. Limits name the applicable enabled range or allowed-values rules, separated by
+semicolons, and are empty without a rule. This inspection changes no design.
 Colours and notes belong to the shared component, not individual occurrences. Pattern/Mirror of the
 feature remain refused; extend its seeds instead.
 Sheet metal targets are refused before placement to keep their flat patterns intact;

@@ -29,6 +29,7 @@
     "amalgam.seat": "Seat",
     "amalgam.tag": "Tag",
     "amalgam.turns": "Quarter turns",
+    "cmd.amalgam_inspect": "Inspect Amalgamate Tool",
     "help.solid.amalgam_tag": "Labels bodies as Remove, Add or New and chooses the seat of a reusable tool. Use Amalgamate to place the saved tool in another design.",
     "help.solid.amalgamate": "Places a tagged tool at named points. Remove bodies cut first, then Add bodies join their required targets; New bodies are optional."
   },
@@ -62,6 +63,7 @@
     "amalgam.seat": "المقعد",
     "amalgam.tag": "الوسم",
     "amalgam.turns": "أرباع الدورة",
+    "cmd.amalgam_inspect": "فحص الأداة",
     "help.solid.amalgam_tag": "يسم الأجسام للإزالة أو الإضافة أو الإنشاء ويختار مقعد أداة قابلة لإعادة الاستخدام. استخدم الملغمة لوضع الأداة المحفوظة في تصميم آخر.",
     "help.solid.amalgamate": "يضع أداة موسومة عند نقاط مسماة. تقطع أجسام الإزالة أولاً ثم تندمج أجسام الإضافة في أهدافها المطلوبة؛ الأجسام الجديدة اختيارية."
   },
@@ -95,6 +97,7 @@
     "amalgam.seat": "מושב",
     "amalgam.tag": "תג",
     "amalgam.turns": "רבעי סיבוב",
+    "cmd.amalgam_inspect": "בדיקת הכלי",
     "help.solid.amalgam_tag": "מסמן גופים להסרה, להוספה או ליצירה ובוחר מושב לכלי לשימוש חוזר. השתמשו באמלגם כדי להציב את הכלי השמור בתכנון אחר.",
     "help.solid.amalgamate": "מציב כלי מתויג בנקודות בעלות שם. גופי ההסרה חותכים תחילה, ואחריהם גופי ההוספה מצטרפים ליעדים הנדרשים; גופים חדשים הם רשות."
   },
@@ -128,6 +131,7 @@
     "amalgam.seat": "座面",
     "amalgam.tag": "タグ",
     "amalgam.turns": "90度回転の回数",
+    "cmd.amalgam_inspect": "ツールを検査",
     "help.solid.amalgam_tag": "ボディに除去、追加、新規の役割を付け、再利用するツールの座面を選びます。保存したツールを別の設計に配置するにはアマルガメートを使用します。",
     "help.solid.amalgamate": "名前付きの点にタグ付きツールを配置します。除去を先に行い、その後追加を指定先に結合します。新規ボディは任意です。"
   },
@@ -161,6 +165,7 @@
     "amalgam.seat": "Mặt tựa",
     "amalgam.tag": "Nhãn",
     "amalgam.turns": "Số phần tư vòng",
+    "cmd.amalgam_inspect": "Kiểm tra công cụ",
     "help.solid.amalgam_tag": "Gắn nhãn Loại bỏ, Thêm hoặc Mới cho vật thể và chọn mặt tựa cho công cụ dùng lại. Dùng Amalgamate để đặt công cụ đã lưu vào thiết kế khác.",
     "help.solid.amalgamate": "Đặt công cụ có nhãn tại các điểm có tên. Vật thể Loại bỏ cắt trước, rồi vật thể Thêm hợp vào đích bắt buộc; vật thể Mới là tuỳ chọn."
   },
@@ -194,6 +199,7 @@
     "amalgam.seat": "基座",
     "amalgam.tag": "标签",
     "amalgam.turns": "四分之一圈数",
+    "cmd.amalgam_inspect": "检查工具",
     "help.solid.amalgam_tag": "将实体标记为移除、添加或新建，并选择可复用工具的基座。使用融合将保存的工具放置到其他设计中。",
     "help.solid.amalgamate": "将带标签的工具放置在命名点上。先执行移除，再将添加实体并入必选目标；新建实体为可选。"
   },
@@ -227,6 +233,7 @@
     "amalgam.seat": "Sitz",
     "amalgam.tag": "Kennzeichnung",
     "amalgam.turns": "Vierteldrehungen",
+    "cmd.amalgam_inspect": "Werkzeug prüfen",
     "help.solid.amalgam_tag": "Kennzeichnet Körper als Entfernen, Hinzufügen oder Neu und wählt den Sitz eines wiederverwendbaren Werkzeugs. Mit Amalgamate wird das gespeicherte Werkzeug in einer anderen Konstruktion platziert.",
     "help.solid.amalgamate": "Platziert ein gekennzeichnetes Werkzeug an benannten Punkten. Entfernen schneidet zuerst, dann verbindet Hinzufügen mit den erforderlichen Zielen; neue Körper sind optional."
   },
@@ -260,6 +267,7 @@
     "amalgam.seat": "시트",
     "amalgam.tag": "태그",
     "amalgam.turns": "90도 회전 횟수",
+    "cmd.amalgam_inspect": "도구 검사",
     "help.solid.amalgam_tag": "바디에 제거, 추가 또는 새 바디 역할을 지정하고 재사용할 도구의 시트를 선택합니다. 저장한 도구를 다른 설계에 배치하려면 아말감 배치를 사용하세요.",
     "help.solid.amalgamate": "태그가 있는 도구를 이름이 있는 점에 배치합니다. 먼저 제거한 다음 필수 대상에 추가 바디를 결합합니다. 새 바디는 선택 사항입니다."
   }

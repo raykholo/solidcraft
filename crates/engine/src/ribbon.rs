@@ -194,8 +194,8 @@ pub const SECTIONS: &[Section] = &[
     Section {
         tab: "ASSEMBLE",
         panel: "COMPONENTS",
-        promoted: 4,
-        ids: &["component.create", "component.from_bodies", "component.insert_design", "parts.library"],
+        promoted: 5,
+        ids: &["component.create", "component.from_bodies", "component.insert_design", "solid.amalgam_tag", "solid.amalgamate", "parts.library"],
     },
     Section {
         tab: "ASSEMBLE",
@@ -876,5 +876,21 @@ mod tests {
         }
         assert!(several > 0, "no command is in two sections, so the order is not tested");
         assert_eq!(first_section("no.such.command"), None);
+    }
+
+    #[test]
+    fn amalgam_tools_are_buttons_immediately_after_insert_design() {
+        let specs = crate::command_specs();
+        let (commands, promoted) = layout("ASSEMBLE", "COMPONENTS", &specs).unwrap();
+        let buttons: Vec<_> = commands.iter().take(promoted).map(|command| command.id).collect();
+        assert_eq!(buttons, ["component.create", "component.from_bodies", "component.insert_design", "solid.amalgam_tag", "solid.amalgamate"]);
+        assert_eq!(commands.get(promoted).map(|command| command.id), Some("parts.library"));
+        for (id, icon) in [("solid.amalgam_tag", "amalgam_tag"), ("solid.amalgamate", "amalgamate")] {
+            let command = specs.iter().find(|command| command.id == id).unwrap();
+            assert_eq!((command.tab, command.panel), ("ASSEMBLE", "COMPONENTS"));
+            assert_eq!(command.icon, icon);
+            assert_eq!(first_section(id), Some(("ASSEMBLE", "COMPONENTS")));
+            assert!(placements(id).iter().any(|place| place.tab == "Assemble" && place.group == "Components" && !place.in_menu));
+        }
     }
 }

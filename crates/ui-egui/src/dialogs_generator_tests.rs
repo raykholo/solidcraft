@@ -437,3 +437,63 @@ fn amalgamate_timeline_dialog_preserves_its_tool_and_only_authors_changed_parame
     assert!(f.flip);
     assert!(apply_commands(&app, &reopened).unwrap()[0].1["set"].get("parameters").is_none());
 }
+
+/// The tool's cut is 2*2*2 = 8 mm³; its boss joins 1*1*3 = 3 mm³ back after
+/// the cut. The 40*30*5 plate is 5995 mm³, the separate New part with length 50
+/// is 50*7*3 = 1050 mm³, and the neighbouring 2 mm cube stays 8 mm³.
+#[test]
+fn amalgamate_reads_a_saved_tool_fills_the_form_and_ok_builds_the_expected_volumes() {
+    let (dir, _) = example();
+    let file = dir.0.join("tnut.sc");
+    let mut tool = Session::default();
+    tool.execute("file.open", &json!({"path": file})).unwrap();
+    tool.execute("solid.box", &json!({"length":2,"width":2,"height":2,"corner":[0,0,-2],"body_name":"Pocket","operation":"new"})).unwrap();
+    tool.execute("solid.box", &json!({"length":1,"width":1,"height":3,"corner":[0,0,-2],"body_name":"Boss","operation":"new"})).unwrap();
+    tool.execute("solid.amalgam_tag", &json!({"remove":"Pocket","add":"Boss","new":"Nut","name":"Seat tool"})).unwrap();
+    tool.execute("file.save", &json!({"path": file})).unwrap();
+
+    let mut app = SolveApp::new(Session::default(), Services::default());
+    app.run("solid.box", json!({"length":40,"width":30,"height":5,"body_name":"Plate"})).unwrap();
+    app.run("solid.box", json!({"length":2,"width":2,"height":2,"corner":[100,0,0],"body_name":"Neighbour","operation":"new"})).unwrap();
+    let sketch = app.run("sketch.create", json!({"plane":{"origin":[0,0,5],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Places"})).unwrap()["sketch"]
+        .as_u64()
+        .unwrap();
+    app.run("sketch.point", json!({"id":"a","point":[10,10]})).unwrap();
+    app.run("sketch.finish", json!({})).unwrap();
+    let reply = app.run("amalgam.inspect", json!({"path":file})).unwrap();
+    assert_eq!(reply["tag"], "Seat tool");
+    let mut d = crate::dialogs_amalgam::start(false);
+    if let Kind::Amalgamate(f) = &mut d.kind {
+        f.path = file.to_string_lossy().into_owned();
+        f.receive(serde_json::from_value(reply).unwrap());
+        assert_eq!(f.parameters["length"], "40 mm");
+        f.parameters.insert("length".into(), "50 mm".into());
+    }
+    d.pick(&app.session, Sel::SketchPoint { id: format!("{sketch}:a") });
+    for target in [1, 2] {
+        d.active = target;
+        d.pick(&app.session, Sel::Body { name: "Plate".into() });
+    }
+    let commands = apply_commands(&app, &d).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].0, "solid.amalgamate");
+    assert_eq!(commands[0].1["parameters"], json!({"length":"50 mm"}));
+    run_all(&mut app, commands);
+    let feature = app.session.doc.features.last().unwrap().id;
+    let measure = |app: &SolveApp| {
+        let st = app.session.model.state();
+        let volume = |body: &solidcraft_engine::doc::ModelBody| solidcraft_engine::doc::kernel::measure(&body.body).unwrap().volume;
+        assert!((volume(st.body("Plate").unwrap()) - 5995.0).abs() < 1e-6);
+        assert!((volume(st.body("Neighbour").unwrap()) - 8.0).abs() < 1e-6);
+        let linked: Vec<_> = st.bodies.iter().filter(|b| b.name != "Plate" && b.name != "Neighbour").collect();
+        assert_eq!(linked.len(), 1);
+        assert!((volume(linked[0]) - 1050.0).abs() < 1e-6);
+    };
+    measure(&app);
+    let before = app.session.doc.feature(feature).unwrap().kind.clone();
+    let edit = crate::dialogs::for_feature(&app, feature, None).unwrap();
+    let commands = apply_commands(&app, &edit).unwrap();
+    run_all(&mut app, commands);
+    assert_eq!(app.session.doc.feature(feature).unwrap().kind, before);
+    measure(&app);
+}

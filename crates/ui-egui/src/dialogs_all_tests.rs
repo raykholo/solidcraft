@@ -8160,3 +8160,61 @@ fn amalgam_tag_timeline_editor_round_trips_roles_seat_and_name_without_redefine(
     h.app.run(&commands[0].0, commands[0].1.clone()).unwrap();
     assert_eq!(h.app.session.doc.feature(made).unwrap().kind, before);
 }
+
+#[test]
+fn amalgamate_inspection_waits_for_a_quiet_input_and_restarts_for_a_new_prefix() {
+    let mut f = crate::dialogs_amalgam::Place::default();
+    let first = json!({"path":"tool.s"});
+    let last = json!({"path":"tool.sc"});
+    assert!(!f.inspection_due(&first, 0.0));
+    assert!(!f.inspection_due(&first, 299.0));
+    assert!(!f.inspection_due(&last, 299.0));
+    assert!(!f.inspection_due(&last, 598.0));
+    assert!(f.inspection_due(&last, 599.0));
+}
+
+#[test]
+fn amalgamate_saved_places_use_sketch_origin_and_body_names_with_only_duplicate_numbers() {
+    use solidcraft_engine::doc::amalgam::AmalgamSeed;
+    use solidcraft_engine::doc::{AlignFrame, SketchId};
+    let (mut h, d) = amalgam_dialog_fixture(false, false, true);
+    let params = apply_commands(&h.app, &d).unwrap();
+    let sketch = params[0].1["seeds"][0]["sketch"].as_u64().unwrap();
+    let point = |id: &str| AmalgamSeed::Frame { frame: AlignFrame::SketchPoint { sketch: SketchId(sketch), point: id.into() } };
+    let origin = h.app.run("joint.origin", json!({"name":"Assembly seat","point":[0,0,0]})).unwrap()["id"].as_u64().unwrap();
+    h.app.run("solid.cylinder", json!({"radius":3,"height":5,"base":[80,0,0],"body_name":"Round","operation":"new"})).unwrap();
+    let edge = {
+        let st = h.app.session.model.state();
+        let body = st.body("Round").unwrap();
+        let mesh = body.mesh();
+        let index = (0..mesh.edges.len()).find(|i| crate::dialogs_align::is_circle(&h.app.session, "Round", *i)).unwrap();
+        let at = mesh.edges[index][0];
+        Sel::Edge { body: "Round".into(), index, point: at }
+    };
+    let mut tag = crate::dialogs_amalgam::start(true);
+    tag.active = 2;
+    tag.pick(&h.app.session, Sel::Body { name: "Round".into() });
+    tag.active = 3;
+    tag.pick(&h.app.session, edge.clone());
+    let commands = apply_commands(&h.app, &tag).unwrap();
+    assert!(commands[0].1["seat"].get("snap").is_none(), "creation sends a public frame pick");
+    let feature = h.app.run(&commands[0].0, commands[0].1.clone()).unwrap()["feature"].as_u64().unwrap();
+    let solidcraft_engine::doc::FeatureKind::AmalgamTag { seat: Some(seat), .. } = &h.app.session.doc.feature(feature).unwrap().kind else {
+        panic!("seat")
+    };
+    let circle = AmalgamSeed::Frame { frame: seat.clone() };
+    assert_eq!(
+        crate::dialogs_amalgam::saved_place_labels(
+            &h.app.session,
+            &[point("a"), point("b"), AmalgamSeed::SavedOrigin { origin }, circle.clone(), circle]
+        ),
+        ["Places · a", "Places · b", "Assembly seat", "Round (1)", "Round (2)"]
+    );
+    let mut place = d;
+    place.inputs[0].items.clear();
+    place.pick(&h.app.session, edge);
+    place.pick(&h.app.session, Sel::JointOrigin { name: "Assembly seat".into() });
+    let commands = apply_commands(&h.app, &place).unwrap();
+    assert!(commands[0].1["seeds"][0].get("snap").is_none(), "creation sends a public circular-edge pick");
+    assert_eq!(commands[0].1["seeds"][1], origin, "a saved origin keeps its stable id");
+}

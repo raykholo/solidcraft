@@ -1031,6 +1031,17 @@ digest, as ordinary links do; it is null if no comparison is available. `state` 
 `reason` explain missing or unreadable files without failing inspection. `component.links`
 also includes these entries in `amalgams`, covering tools with no New component.
 
+To fill a placement form before placing a tool, use
+`amalgam.inspect {path, tag?, configuration?, parameters?}` instead. `path` and `feature`
+are mutually exclusive. This form uses the same reader as `solid.amalgamate`, including
+the same file, tag, configuration and parameter-rule refusals. It returns
+`{tags: [{name, remove, add, new}], tag, configurations: [{id, name}], parameters: [{name, value, limits}]}`.
+The tag entries list each role's body names; `tag` names the chosen tag. The configurations
+list contains the tool's saved rows. Parameter `value` and `limits` are text in each
+parameter's own tool units after the selected row and overrides. Limits name the applicable
+enabled range and allowed-values rules, separated by semicolons; `limits` is empty when
+the parameter has no applicable rule. Inspection does not place or change the tool.
+
 Relink Source, Set Link Parameters, Link Mode, Break Link and Replace with Link refuse
 these managed components: use Update Links for the whole tool or edit its Amalgamate
 feature's parameters. Colours and notes belong to the shared component definition;
