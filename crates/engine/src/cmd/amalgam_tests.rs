@@ -916,11 +916,11 @@ fn new_is_optional_and_uses_the_same_turns_and_flip_as_remove_and_add() {
         )["feature"]
             .as_u64()
             .unwrap();
-        assert!((volume(&s, "Plate") - (100_000.0 - 54.0 * std::f64::consts::PI)).abs() < 1e-3);
+        assert!((volume(&s, "Plate") - (100_000.0 - 54.0 * PI)).abs() < 1e-3);
         assert_eq!(s.doc.occurrences.len(), usize::from(include));
         run(&mut s, "timeline.edit", json!({"feature": owner, "set": {"new": !include}}));
         assert_eq!(s.doc.occurrences.len(), usize::from(!include));
-        assert!((volume(&s, "Plate") - (100_000.0 - 54.0 * std::f64::consts::PI)).abs() < 1e-3);
+        assert!((volume(&s, "Plate") - (100_000.0 - 54.0 * PI)).abs() < 1e-3);
     }
     let mut s = target();
     let owner = run(
@@ -979,8 +979,8 @@ fn new_occurrences_follow_suppression_deletion_undo_and_reopening_without_the_so
     assert!(opened.model.results.iter().all(|result| result.error.is_none()));
 }
 
-/// A disk edit changes neither definition nor boolean snapshot on refresh. Existing link
-/// commands must refuse before reading the whole tool into this New-only definition.
+/// A disk edit changes neither definition nor boolean snapshot on refresh. Other link
+/// commands refuse before reading the whole tool into this New-only definition.
 #[test]
 fn new_definitions_stay_frozen_and_link_commands_cannot_split_the_tool_snapshot() {
     let dir = crate::tests::Folder::new("amalgamate-new-links");
@@ -1001,13 +1001,11 @@ fn new_definitions_stay_frozen_and_link_commands_cannot_split_the_tool_snapshot(
         .unwrap();
     assert_eq!(new_places(&s, second).0, component);
     for (command, params) in [
-        ("component.update_links", json!({"component": component})),
-        ("component.update_links", json!({"components": [component]})),
-        ("component.update_links", json!({})),
         ("component.relink", json!({"component": component, "path": file})),
         ("component.set_link_parameters", json!({"component": component, "parameters": {"Size": "4 mm"}})),
         ("component.link_mode", json!({"component": component, "structure": true})),
         ("component.break_link", json!({"component": component})),
+        ("component.replace_with_link", json!({"component": component, "path": file})),
     ] {
         let before = s.doc.to_json();
         let error = s.execute(command, &params).unwrap_err().to_string();
@@ -1015,7 +1013,16 @@ fn new_definitions_stay_frozen_and_link_commands_cannot_split_the_tool_snapshot(
         assert_eq!(s.doc.to_json(), before, "{command}");
     }
     assert_eq!(s.doc.amalgam_new[&component].tool, snapshot);
-    assert!((volume(&s, "Plate") - (100_000.0 - 108.0 * std::f64::consts::PI)).abs() < 1e-3);
+    assert!((volume(&s, "Plate") - (100_000.0 - 108.0 * PI)).abs() < 1e-3);
+    for params in [json!({"component": component}), json!({"components": [component]}), json!({})] {
+        let reply = run(&mut s, "component.update_links", params);
+        assert!(reply["failed"].as_array().unwrap().is_empty(), "{reply}");
+    }
+    // Nut blank grows from 5*5*2 to 5*5*3; its bore still removes pi*1.5²*2.
+    let nut = s.model.state().bodies.iter().find(|b| s.doc.model_body_component(b) == component).unwrap().name.clone();
+    assert!((volume(&s, &nut) - (75.0 - 4.5 * PI)).abs() < 1e-3);
+    assert_ne!(s.doc.amalgam_new[&component].tool, snapshot);
+    assert!((volume(&s, "Plate") - (100_000.0 - 108.0 * PI)).abs() < 1e-3);
 }
 
 /// Equal geometry in two configuration rows still names two selections; a second tag names
@@ -1131,4 +1138,372 @@ fn saving_and_opening_keep_the_new_definition_key_for_later_placements() {
     assert_eq!(new_places(&opened, third).0, component);
     assert_eq!(opened.doc.amalgam_new.len(), 1);
     assert_eq!(opened.doc.occurrences.len(), 3);
+}
+
+/// Two Cup copies originally remove 2*(144-90)*pi. After the edit each removes
+/// 4*7²*pi and adds 10*4²*pi: the plate is 100000-72*pi. The New nut changes
+/// from 2*5²-2*pi*1.5² to 2*6²-2*pi*2². The independent 7*5*3 block becomes
+/// 7*5*4=140; all three changes undo together, retaining occurrence identity.
+#[test]
+fn update_links_refreshes_every_role_and_owner_in_one_undo_step() {
+    let dir = crate::tests::Folder::new("amalgamate-update-whole-tool");
+    let file = dir.path("tool.sc");
+    let other_file = dir.path("block.sc");
+    let mut tool = new_body_tool(&file, true);
+    let mut other = Session::default();
+    let block = run(&mut other, "solid.box", json!({"length": 7, "width": 5, "height": 3, "body_name": "Block"}))["feature"].as_u64().unwrap();
+    run(&mut other, "file.save", json!({"path": other_file}));
+    let mut s = target();
+    let a = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}))["feature"]
+        .as_u64()
+        .unwrap();
+    let b = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("b")], "remove_from": "Plate", "add_to": "Plate"}))["feature"]
+        .as_u64()
+        .unwrap();
+    run(&mut s, "component.insert_design", json!({"path": other_file, "translate": [200, 0, 0]}));
+    let component = new_places(&s, a).0;
+    let occurrence = *new_places(&s, b).1.values().next().unwrap();
+    s.doc_mut().occurrences.iter_mut().find(|o| o.id == occurrence).unwrap().name = "Second nut".into();
+    run(&mut s, "browser.visibility", json!({"paths": [[occurrence]], "visible": false}));
+    let occurrences = s.doc.occurrences.clone();
+    let before = s.doc.clone();
+    run(&mut tool, "parameters.change", json!({"name": "Size", "expression": "4 mm"}));
+    for (name, radius) in [("Pocket", 7), ("Boss", 4)] {
+        let id = tool.doc.features.iter().find(|f| f.body_names.iter().any(|n| n == name)).unwrap().id;
+        run(&mut tool, "timeline.edit", json!({"feature": id, "set": {"radius": radius.to_string()}}));
+    }
+    run(&mut tool, "file.save", json!({"path": file}));
+    run(&mut other, "timeline.edit", json!({"feature": block, "set": {"height": "4 mm"}}));
+    run(&mut other, "file.save", json!({"path": other_file}));
+    // Disk edits and a refresh never change the downstream design.
+    s.refresh();
+    assert_eq!(s.doc, before);
+    let steps = s.undo.len();
+    let reply = run(&mut s, "component.update_links", json!({}));
+    assert!(reply["failed"].as_array().unwrap().is_empty(), "{reply}");
+    assert_eq!(s.undo.len(), steps + 1);
+    assert_eq!(s.doc.occurrences, occurrences);
+    assert!(s.visibility.hidden_occurrences.contains(&vec![occurrence]));
+    assert_eq!(new_places(&s, b).0, component);
+    assert!((volume(&s, "Plate") - (100_000.0 - 72.0 * PI)).abs() < 1e-3);
+    let nut = s.model.state().bodies.iter().find(|body| s.doc.model_body_component(body) == component).unwrap().name.clone();
+    assert!((volume(&s, &nut) - (72.0 - 8.0 * PI)).abs() < 1e-3);
+    let updated = s.doc.clone();
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc, before);
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(s.doc, updated);
+}
+
+/// Remove-only tools have no component. A scoped refresh changes only the selected
+/// tool's 4³ pocket to 5*4*4=80, while the other tool still removes 54*pi.
+#[test]
+fn update_links_can_select_tools_without_new_and_retains_a_copy_edge_name() {
+    let dir = crate::tests::Folder::new("amalgamate-update-seed-fillet");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut tool = Session::default();
+    run(&mut tool, "file.open", json!({"path": file}));
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Notch", "seeds": [seed("b")], "remove_from": "Plate"}))["feature"]
+        .as_u64()
+        .unwrap();
+    run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Cup", "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}));
+    let round = run(&mut s, "solid.fillet", json!({"body": "Plate", "edges": [[85, 73, 8]], "radius": 1}))["feature"].as_u64().unwrap();
+    let edges = s.doc.feature(round).unwrap().edge_names.clone();
+    let notch = tool.doc.features.iter().find(|f| f.body_names.iter().any(|n| n == "Notch")).unwrap().id;
+    run(&mut tool, "timeline.edit", json!({"feature": notch, "set": {"length": "5 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let reply = run(&mut s, "component.update_links", json!({"amalgams": [owner]}));
+    assert_eq!(reply["updated"].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(s.doc.feature(round).unwrap().edge_names, edges);
+    assert!(s.model.result(round).unwrap().error.is_none());
+    // Concave vertical radius-1 round restores (1-pi/4)*4 = 4-pi.
+    assert!((volume(&s, "Plate") - (100_000.0 - 80.0 - 54.0 * PI + 4.0 - PI)).abs() < 1e-3);
+    assert!(s.doc.amalgam_new.is_empty());
+    // The call without selection also finds this component-free tool. A 6*4*4
+    // pocket removes 96 mm³; the Cup and the round keep their previous contributions.
+    run(&mut tool, "timeline.edit", json!({"feature": notch, "set": {"length": "6 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let all = run(&mut s, "component.update_links", json!({}));
+    assert!(all["failed"].as_array().unwrap().is_empty(), "{all}");
+    assert!((volume(&s, "Plate") - (100_000.0 - 96.0 - 54.0 * PI + 4.0 - PI)).abs() < 1e-3);
+    assert_eq!(s.doc.feature(round).unwrap().edge_names, edges);
+}
+
+/// Inspection reads no geometry and changes no history. Each original nut is
+/// 2*5²-2*pi*1.5²; a missing file remains inspectable from the stored snapshot.
+#[test]
+fn inspect_reports_tools_seeds_occurrences_and_disk_status_without_changing_the_design() {
+    let dir = crate::tests::Folder::new("amalgamate-inspect");
+    let file = dir.path("nut.sc");
+    let moved = dir.path("moved.sc");
+    let mut tool = new_body_tool(&file, false);
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "parameters": {"Size": 3}, "seeds": [seed("a"), seed("b")]}))["feature"]
+        .as_u64()
+        .unwrap();
+    let before = s.doc.clone();
+    let steps = s.undo.len();
+    let row = run(&mut s, "amalgam.inspect", json!({"feature": owner}))["amalgams"][0].clone();
+    assert_eq!(row["file"], file);
+    assert_eq!(row["tag"], "Square nut");
+    assert_eq!(row["parameters"]["Size"], "3");
+    assert_eq!(row["component"], new_places(&s, owner).0);
+    assert_eq!(row["outdated"], false);
+    assert_eq!(row["seeds"].as_array().unwrap().len(), 2);
+    for place in row["seeds"].as_array().unwrap() {
+        assert_eq!(new_places(&s, owner).1[place["name"].as_str().unwrap()], place["occurrence"].as_u64().unwrap());
+        assert!(place["occurrence_name"].is_string());
+        assert_eq!(place["visible"], true);
+    }
+    run(&mut tool, "timeline.edit", json!({"feature": "Nut blank", "set": {"height": "3 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    assert_eq!(run(&mut s, "amalgam.inspect", json!({}))["amalgams"][0]["outdated"], true);
+    assert_eq!(run(&mut s, "component.links", json!({}))["amalgams"][0]["outdated"], true);
+    std::fs::rename(&file, moved).unwrap();
+    let missing = run(&mut s, "amalgam.inspect", json!({"feature": owner}));
+    assert_eq!(missing["amalgams"][0]["state"], "missing");
+    assert!(missing["amalgams"][0]["outdated"].is_null());
+    assert!(missing["amalgams"][0]["reason"].as_str().unwrap().contains("not found"));
+    assert_eq!(s.doc, before);
+    assert_eq!(s.undo.len(), steps);
+}
+
+/// A failed tool always keeps its original nut (2*5²-2*pi*1.5²) and every
+/// owner's snapshot. An ordinary 7*5*3 block still updates to 7*5*4=140 mm³.
+/// Each failure is caused by one explicit edit; no topology outcome is inferred.
+#[test]
+fn tool_update_failures_are_atomic_and_do_not_block_other_links() {
+    for reason in ["missing", "tag", "row", "circle", "new target", "lost target", "seed", "tool circle"] {
+        let dir = crate::tests::Folder::new("amalgamate-update-failures");
+        let file = dir.path("tool.sc");
+        let other_file = dir.path("block.sc");
+        let own = dir.path("receiver.sc");
+        let mut tool = new_body_tool(&file, reason == "lost target");
+        run(&mut tool, "config.configure", json!({"params": ["Size"]}));
+        run(&mut tool, "file.save", json!({"path": file}));
+        let mut other = Session::default();
+        let block = run(&mut other, "solid.box", json!({"length": 7, "width": 5, "height": 3, "body_name": "Block"}))["feature"].as_u64().unwrap();
+        run(&mut other, "file.save", json!({"path": other_file}));
+        let mut s = target();
+        let mut owners = Vec::new();
+        for point in ["a", "b"] {
+            let mut p = json!({"path": file, "configuration": "Default", "seeds": [seed(point)]});
+            if reason == "lost target" {
+                p["remove_from"] = json!("Plate");
+                p["add_to"] = json!("Plate");
+            }
+            owners.push(run(&mut s, "solid.amalgamate", p)["feature"].as_u64().unwrap());
+        }
+        let ordinary = run(&mut s, "component.insert_design", json!({"path": other_file, "translate": [200, 0, 0]}))["component"].as_u64().unwrap();
+        let healthy = if reason == "seed" {
+            let owner = run(
+                &mut s,
+                "solid.amalgamate",
+                json!({"path": file, "configuration": "Default", "parameters": {"Size": 4}, "seeds": [seed("a")]}),
+            )["feature"]
+                .as_u64()
+                .unwrap();
+            Some(new_places(&s, owner).0)
+        } else {
+            None
+        };
+        run(&mut s, "file.save", json!({"path": own}));
+        let tag = tool.doc.features.iter().find(|f| matches!(f.kind, FeatureKind::AmalgamTag { .. })).unwrap().id;
+        match reason {
+            "missing" => std::fs::rename(&file, dir.path("moved.sc")).unwrap(),
+            "tag" => {
+                tool.doc_mut().feature_mut(tag).unwrap().name = "Renamed tag".into();
+                run(&mut tool, "file.save", json!({"path": file}));
+            }
+            "row" => {
+                tool.doc_mut().configs.rows.clear();
+                std::fs::write(&file, solidcraft_io::write_design(&tool.doc).unwrap()).unwrap();
+            }
+            "circle" | "tool circle" => {
+                // Inject a hostile saved graph: creating this circle through a command
+                // would already refuse it before the update gets a chance to read it.
+                let mut path = own.clone();
+                if reason == "tool circle" {
+                    // The intermediate design has no component links: only its embedded
+                    // Amalgamate source closes the loop back to the receiver.
+                    let middle_file = dir.path("middle.sc");
+                    let mut middle = (*s.doc).clone();
+                    middle.links.clear();
+                    middle.amalgam_new.clear();
+                    for f in &mut middle.features {
+                        if let FeatureKind::Amalgamate { tool, .. } = &mut f.kind {
+                            tool.source.path = own.clone();
+                            tool.new = false;
+                        }
+                    }
+                    std::fs::write(&middle_file, solidcraft_io::write_design(&middle).unwrap()).unwrap();
+                    path = middle_file;
+                }
+                let component = tool.doc_mut().add_component_unplaced(Some("Loop"), 0).unwrap();
+                tool.doc_mut().links.insert(component, solidcraft_doc::DesignLink { path, ..Default::default() });
+                std::fs::write(&file, solidcraft_io::write_design(&tool.doc).unwrap()).unwrap();
+            }
+            "new target" => {
+                run(&mut tool, "timeline.edit", json!({"feature": tag, "set": {"new": [], "add": ["Nut"]}}));
+                run(&mut tool, "file.save", json!({"path": file}));
+            }
+            "lost target" => {
+                // A hostile saved reference in just one owner must retain both owners.
+                if let FeatureKind::Amalgamate { remove_from, .. } = &mut s.doc_mut().feature_mut(owners[1]).unwrap().kind {
+                    *remove_from = names(&["Gone plate"]);
+                }
+                s.refresh();
+                run(&mut tool, "parameters.change", json!({"name": "Size", "expression": "4 mm"}));
+                run(&mut tool, "file.save", json!({"path": file}));
+            }
+            "seed" => {
+                if let FeatureKind::Amalgamate { seeds, .. } = &mut s.doc_mut().feature_mut(owners[1]).unwrap().kind {
+                    *seeds = vec![solidcraft_doc::amalgam::AmalgamSeed::SavedOrigin { origin: u64::MAX }];
+                }
+                s.refresh();
+                run(&mut tool, "timeline.edit", json!({"feature": "Nut blank", "set": {"height": "3 mm"}}));
+                run(&mut tool, "file.save", json!({"path": file}));
+            }
+            _ => unreachable!(),
+        }
+        let failing_component = new_places(&s, owners[0]).0;
+        let definition = s.doc.amalgam_new[&failing_component].clone();
+        let snapshots: Vec<_> = owners.iter().map(|id| s.doc.feature(*id).unwrap().kind.clone()).collect();
+        run(&mut other, "timeline.edit", json!({"feature": block, "set": {"height": "4 mm"}}));
+        run(&mut other, "file.save", json!({"path": other_file}));
+        let reply = run(&mut s, "component.update_links", json!({}));
+        assert_eq!(reply["failed"].as_array().unwrap().len(), 1, "{reason}: {reply}");
+        assert_eq!(reply["failed"][0]["feature"], owners[0]);
+        let error = reply["failed"][0]["error"].as_str().unwrap();
+        let expected = match reason {
+            "missing" => "not found",
+            "tag" => "Amalgam Tag",
+            "row" => "configuration",
+            "circle" | "tool circle" => "cycle",
+            "new target" => "add_to",
+            "seed" => "joint origin",
+            _ => "Gone plate",
+        };
+        assert!(error.to_lowercase().contains(&expected.to_lowercase()), "{reason}: {error}");
+        assert_eq!(s.doc.amalgam_new[&failing_component], definition, "{reason}");
+        if let Some(component) = healthy {
+            // The independent size-4 tool still takes the height edit: 6*6*3-2*pi*2².
+            let nut = s.model.state().bodies.iter().find(|b| s.doc.model_body_component(b) == component).unwrap().name.clone();
+            assert!((volume(&s, &nut) - (108.0 - 8.0 * PI)).abs() < 1e-3);
+        }
+        for (id, snapshot) in owners.iter().zip(snapshots) {
+            assert_eq!(s.doc.feature(*id).unwrap().kind, snapshot, "{reason}");
+        }
+        let block = s.model.state().bodies.iter().find(|b| s.doc.model_body_component(b) == ordinary).unwrap().name.clone();
+        assert!((volume(&s, &block) - 140.0).abs() < 1e-6, "{reason}");
+    }
+}
+
+/// Missing one New seed must not discard an unrelated pattern's count/spacing edit.
+/// The ordinary 2 mm cube keeps its 8 mm³ and gains its third occurrence at x=40.
+#[test]
+fn a_missing_amalgam_seed_does_not_stop_other_component_patterns() {
+    let dir = crate::tests::Folder::new("amalgamate-broken-seed-pattern");
+    let file = dir.path("nut.sc");
+    new_body_tool(&file, false);
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("a")]}))["feature"].as_u64().unwrap();
+    let component = run(&mut s, "component.create", json!({"name": "Cube"}))["component"].as_u64().unwrap();
+    run(&mut s, "solid.box", json!({"length": 2, "width": 2, "height": 2, "body_name": "Cube"}));
+    run(&mut s, "component.activate", json!({"component": 0}));
+    let pattern =
+        run(&mut s, "solid.pattern.rectangular", json!({"components": [component], "dir1": [1, 0, 0], "count1": 2, "spacing1": 10}))["feature"]
+            .as_u64()
+            .unwrap();
+    if let FeatureKind::Amalgamate { seeds, .. } = &mut s.doc_mut().feature_mut(owner).unwrap().kind {
+        *seeds = vec![solidcraft_doc::amalgam::AmalgamSeed::SavedOrigin { origin: u64::MAX }];
+    }
+    // Directly edit a saved feature, as reopening a design with a missing seed would.
+    let mut kind = serde_json::to_value(&s.doc.feature(pattern).unwrap().kind).unwrap();
+    kind["pattern"]["count1"] = json!("3");
+    kind["pattern"]["spacing1"] = json!("20");
+    s.doc_mut().feature_mut(pattern).unwrap().kind = serde_json::from_value(kind).unwrap();
+    s.refresh();
+    let copies: Vec<_> = s.doc.occurrences.iter().filter(|o| o.component == component).collect();
+    assert_eq!(copies.len(), 3);
+    assert!(copies.iter().any(|o| o.transform[3][0] == 40.0));
+    assert!(s.model.result(owner).unwrap().error.is_some());
+    assert!((volume(&s, "Cube") - 8.0).abs() < 1e-6);
+}
+
+/// A scoped update keeps the row and overrides of each group. M3's nut grows to
+/// 5*5*3-2*pi*1.5²=75-4.5*pi, while M4 stays 6*6*2-2*pi*2²=72-8*pi.
+/// Both New-only tools leave the ordinary 100000 mm³ plate unchanged.
+#[test]
+fn tool_updates_keep_rows_parameters_and_unselected_tools_and_name_the_rows() {
+    let dir = crate::tests::Folder::new("amalgamate-update-rows");
+    let file = dir.path("nut.sc");
+    let mut tool = new_body_tool(&file, false);
+    run(&mut tool, "config.configure", json!({"params": ["Size"]}));
+    run(&mut tool, "config.row", json!({"name": "Default", "rename": "M3"}));
+    run(&mut tool, "config.row", json!({"name": "M4", "values": {"Size": "4 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let mut s = target();
+    let mut groups = Vec::new();
+    for (row, size, point) in [("M3", 3, "a"), ("M4", 4, "b")] {
+        let id = run(&mut s, "solid.amalgamate", json!({"path": file, "configuration": row, "parameters": {"Size": size}, "seeds": [seed(point)]}))["feature"].as_u64().unwrap();
+        groups.push((id, new_places(&s, id).0));
+    }
+    assert_ne!(groups[0].1, groups[1].1);
+    for ((_, component), name) in groups.iter().zip(["nut (M3)", "nut (M4)"]) {
+        assert_eq!(s.doc.components.iter().find(|c| c.id == *component).unwrap().name, name);
+    }
+    let other = s.doc.amalgam_new[&groups[1].1].clone();
+    run(&mut tool, "timeline.edit", json!({"feature": "Nut blank", "set": {"height": "3 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let reply = run(&mut s, "component.update_links", json!({"component": "nut (M3)"}));
+    assert_eq!(reply["updated"], json!(["nut (M3)"]));
+    assert_eq!(s.doc.amalgam_new[&groups[1].1], other);
+    for ((_, component), expected) in groups.iter().zip([75.0 - 4.5 * PI, 72.0 - 8.0 * PI]) {
+        let nut = s.model.state().bodies.iter().find(|b| s.doc.model_body_component(b) == *component).unwrap().name.clone();
+        assert!((volume(&s, &nut) - expected).abs() < 1e-3);
+    }
+    let inspection = run(&mut s, "amalgam.inspect", json!({}));
+    for ((feature, _), row) in groups.iter().zip(["M3", "M4"]) {
+        let entry = inspection["amalgams"].as_array().unwrap().iter().find(|r| r["feature"] == *feature).unwrap();
+        assert_eq!(entry["configuration_name"], row);
+        assert_eq!(entry["outdated"], row == "M4");
+    }
+    assert!((volume(&s, "Plate") - 100_000.0).abs() < 1e-6);
+}
+
+/// Adding New to a Remove-only tag is permitted without another target: the plate
+/// still loses one 4³=64 pocket, and the new cylinder encloses pi*3²*10=90*pi.
+/// Removing and restoring New keeps the shared component id across these updates.
+#[test]
+fn tool_update_can_gain_lose_and_restore_new_without_replacing_the_component() {
+    let dir = crate::tests::Folder::new("amalgamate-update-gain-new");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut tool = Session::default();
+    run(&mut tool, "file.open", json!({"path": file}));
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Notch", "seeds": [seed("a")], "remove_from": "Plate"}))["feature"]
+        .as_u64()
+        .unwrap();
+    let mut component = None;
+    for include in [true, false, true] {
+        run(&mut tool, "timeline.edit", json!({"feature": "Notch", "set": {"new": if include { vec!["Boss"] } else { Vec::<&str>::new() }}}));
+        run(&mut tool, "file.save", json!({"path": file}));
+        let reply = run(&mut s, "component.update_links", json!({"amalgams": [owner]}));
+        assert!(reply["failed"].as_array().unwrap().is_empty(), "{reply}");
+        assert!((volume(&s, "Plate") - (100_000.0 - 64.0)).abs() < 1e-6);
+        assert_eq!(s.doc.occurrences.len(), usize::from(include));
+        if include {
+            let id = new_places(&s, owner).0;
+            if let Some(previous) = component {
+                assert_eq!(id, previous);
+            }
+            component = Some(id);
+            let boss = s.model.state().bodies.iter().find(|b| s.doc.model_body_component(b) == id).unwrap().name.clone();
+            assert!((volume(&s, &boss) - 90.0 * PI).abs() < 1e-3);
+        }
+    }
 }

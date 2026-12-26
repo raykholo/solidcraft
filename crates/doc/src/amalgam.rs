@@ -109,6 +109,9 @@ pub struct AmalgamSource {
     /// The tool design's configuration row, by stable id. Without one, its saved state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<u64>,
+    /// The selected row's display name when last read; older snapshots have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration_name: Option<String>,
     /// The row's creation identity, so a replaced row is never taken for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration_identity: Option<u64>,

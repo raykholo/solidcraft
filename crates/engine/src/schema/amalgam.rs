@@ -125,6 +125,50 @@ fn seat<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
     }
 }
 
+/// Inspect every placed tool, or one Amalgamate feature by id or name.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct InspectParams {
+    #[serde(default)]
+    pub feature: Option<super::edit::FeatureRef>,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct InspectResult {
+    pub amalgams: Vec<PlacedTool>,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct PlacedTool {
+    pub feature: u64,
+    pub name: String,
+    pub file: String,
+    pub tag: String,
+    pub configuration: Option<u64>,
+    pub configuration_name: Option<String>,
+    pub parameters: std::collections::BTreeMap<String, String>,
+    pub seeds: Vec<PlacedSeed>,
+    pub remove_from: Vec<String>,
+    pub add_to: Vec<String>,
+    pub new: bool,
+    pub component: Option<u64>,
+    pub component_name: Option<String>,
+    /// Null if the file cannot be read or the old snapshot has no digest.
+    pub outdated: Option<bool>,
+    pub state: Option<crate::cmd::LinkState>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct PlacedSeed {
+    /// Stable seed name, independent of the order of the places.
+    pub name: String,
+    pub seed: Value,
+    pub occurrence: Option<u64>,
+    pub occurrence_name: Option<String>,
+    pub visible: Option<bool>,
+}
+
 #[cfg(test)]
 #[path = "amalgam_tests.rs"]
 mod tests;

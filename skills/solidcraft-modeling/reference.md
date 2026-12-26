@@ -239,8 +239,22 @@ parameter values, with one occurrence per seed. `new: false` omits them (default
 New is the only optional role and a New-only tool needs no targets. Seed edits retain
 surviving occurrence identities and visibility, and shared definition colours; suppression/deletion remove
 owned occurrences and undo restores them. New-body records survive saving without linked
-bodies and reopening without the tool. Existing link commands refuse an independent
-update/relink that would split New from Remove/Add; shared Update Links is a later part.
+bodies and reopening without the tool. `component.update_links` refreshes Remove, Add
+and New together in every use of the same file/tag/row/parameters, as one undo step.
+With no selection it updates every tool and ordinary link; selecting a New component
+selects the whole tool. `amalgams: [feature id | name]` selects tools by their owner
+features, including tools without New bodies, and can accompany component selection.
+A failed tool retains all its roles (including when a new role needs an unassigned
+target), is named in `failed` with `feature` and `component` (0 without New), and leaves
+other links free to update. Surviving occurrences retain ids, names and visibility;
+size-only updates preserve seed names for later fillets. New definitions use the tool
+file's name with the selected row name, for example `nut (M3)`.
+Other link mutations refuse managed New components; edit the Amalgamate parameters
+instead. `amalgam.inspect {feature?: id | name}` lists file, tag, stored row id/name,
+parameters, stable seed names, targets, New component and occurrences. Its `outdated`
+is the links' digest comparison, or null when unavailable; `state`/`reason` explain a
+missing file without refusing the read-only inspection. `component.links` returns
+these same entries in `amalgams`.
 Colours and notes belong to the shared component, not individual occurrences. Pattern/Mirror of the
 feature remain refused; extend its seeds instead.
 Sheet metal targets are refused before placement to keep their flat patterns intact;

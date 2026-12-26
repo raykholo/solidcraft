@@ -301,8 +301,8 @@ fn nut_remove_cuts_an_ordinary_plate_at_two_sketch_points() {
     let mut tool = script(NUT);
     run(&mut tool, "config.activate", json!({"row": "M3"}));
     change(&mut tool, "SheetThickness", 2.0);
-    // New is not supported by solid.amalgamate yet. Keep the original two-role
-    // tag untouched and select a separate Remove-only tag for this placement.
+    // Keep the original two-role tag untouched and select a separate Remove-only
+    // tag: this neighbour must keep its hole-only result now that New is placed.
     run(&mut tool, "solid.amalgam_tag", json!({"remove": "Mounting hole", "seat": {"sketch": "Seat", "point": "seat"}, "name": "Hole only"}));
     run(&mut tool, "file.save", json!({"path": file}));
     let mut s = Session::default();
@@ -337,4 +337,58 @@ fn nut_remove_cuts_an_ordinary_plate_at_two_sketch_points() {
     }
     let bounds = plate.exact_bounds().unwrap();
     assert_eq!([bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z], [0.0, 0.0, -2.0, 40.0, 30.0, 0.0]);
+}
+
+/// A 40*30*2 plate loses two diameter-4.25 through holes: 18.0625*pi mm³.
+/// Each M3 nut has shank depth 1.38 and head height 1.5 at this thickness:
+/// pi/4*((4.2²-3²)*1.38+(6.35²-3²)*1.5) = 14.7267375*pi mm³.
+/// Both disjoint placements share one parts-list row of count 2; the unused
+/// sketch point and the neighbouring Remove-only test keep their original result.
+#[test]
+fn m3_nut_tool_places_remove_and_new_at_two_points_in_one_parts_list_row() {
+    let dir = crate::tests::Folder::new("amalgam-press-nut-both-roles");
+    let file = dir.path("nut.sc");
+    let mut tool = script(NUT);
+    run(&mut tool, "file.save", json!({"path": file}));
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 2, "corner": [0, 0, -2], "body_name": "Plate"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Places"}));
+    for (id, point) in [("left", [10, 15]), ("right", [30, 15]), ("unused", [20, 25])] {
+        run(&mut s, "sketch.point", json!({"point": point, "id": id}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    let owner = run(
+        &mut s,
+        "solid.amalgamate",
+        json!({
+            "path": file, "configuration": "M3", "parameters": {"SheetThickness": "2 mm"},
+            "seeds": [{"sketch": "Places", "point": "left"}, {"sketch": "Places", "point": "right"}], "remove_from": "Plate"
+        }),
+    )["feature"]
+        .as_u64()
+        .unwrap();
+    clean(&s);
+    close(kernel::measure(&body(&s, "Plate")).unwrap().volume, 2400.0 - 18.0625 * PI);
+    let (component, link) = s.doc.amalgam_new.iter().find(|(_, link)| link.occurrences.contains_key(&owner)).unwrap();
+    assert_eq!(link.occurrences[&owner].len(), 2);
+    let part = s.model.state().bodies.iter().find(|b| s.doc.model_body_component(b) == *component).unwrap().body.clone();
+    close(kernel::measure(&part).unwrap().volume, 14.7267375 * PI);
+    let component_name = s.doc.components.iter().find(|c| c.id == *component).unwrap().name.clone();
+    assert_eq!(component_name, "nut (M3)");
+    let bom = run(&mut s, "assembly.bom", json!({}));
+    let rows = bom["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{bom}");
+    assert_eq!(rows[0]["count"], 2);
+    // At each placed centre the plate is drilled; at the unused place a radius-1,
+    // height-2 probe intersects the untouched plate in precisely 2*pi mm³.
+    let plate = body(&s, "Plate");
+    for (x, y, present) in [(10.0, 15.0, false), (30.0, 15.0, false), (20.0, 25.0, true)] {
+        let probe = kernel::cylinder(cad_values::Vec3::new(x, y, -2.0), cad_values::Vec3::Z, 1.0, 2.0).unwrap();
+        let common = kernel::boolean(&plate, &probe, BoolOp::Intersect).unwrap();
+        if present {
+            close(kernel::measure(&common.unwrap()).unwrap().volume, 2.0 * PI);
+        } else {
+            assert!(common.is_none());
+        }
+    }
 }

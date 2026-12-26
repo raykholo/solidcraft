@@ -4,7 +4,7 @@
 
 use super::{CommandSpec, not_in_sketch};
 use crate::params::bad;
-use crate::schema::amalgam::{AmalgamTagParams, AmalgamateParams};
+use crate::schema::amalgam::{AmalgamTagParams, AmalgamateParams, InspectParams, InspectResult, PlacedSeed, PlacedTool};
 use crate::schema::features::FeatureResult;
 use crate::schema::{Contract, StringList, TypedContract, output_schema_for};
 use crate::{Result, Session};
@@ -14,8 +14,15 @@ use solidcraft_doc::{BodyName, FeatureKind};
 
 const TAG_CONTRACT: TypedContract<AmalgamTagParams> = TypedContract::new();
 const PLACE_CONTRACT: TypedContract<AmalgamateParams> = TypedContract::new();
+const INSPECT_CONTRACT: TypedContract<InspectParams> = TypedContract::new();
 
 pub static COMMANDS: &[CommandSpec] = &[
+    CommandSpec::new("amalgam.inspect", "Inspect Amalgamate", crate::checked!("amalgam.inspect", inspect))
+        .noundo()
+        .read_only()
+        .contract(&INSPECT_CONTRACT)
+        .output(output_schema_for::<InspectResult>)
+        .params("feature?: Amalgamate feature id or name (default: all) → amalgams: each tool's file, tag, configuration row, parameters, seeds by stable name, targets, New component and occurrences, outdated and link state/reason. A missing file is reported as data. Read-only."),
     CommandSpec::new("solid.amalgam_tag", "Amalgam Tag", crate::checked!("solid.amalgam_tag", amalgam_tag))
         .contract(&TAG_CONTRACT)
         .output(output_schema_for::<FeatureResult>)
@@ -75,7 +82,7 @@ fn amalgamate(s: &mut Session, p: &Value) -> Result<Value> {
             solidcraft_doc::amalgam::check_target(&st, body).map_err(|e| bad(cmd, e.to_string()))?;
         }
     }
-    let mut tool = read_tool(s, p, given, args.tag.as_deref(), cmd)?;
+    let mut tool = super::amalgam_new::frozen_tool(s, read_tool(s, p, given, args.tag.as_deref(), cmd)?);
     tool.new = args.new.unwrap_or(true);
     // The seeds, each found on this design now and named by what it is found by.
     let mut seeds = Vec::with_capacity(args.seeds.len());
@@ -108,7 +115,7 @@ fn amalgamate(s: &mut Session, p: &Value) -> Result<Value> {
 /// design's configuration row in `p` builds it: the tagged bodies at the end of its timeline,
 /// moved so the tag's seat is the origin, as B-rep records, with the design's names for their
 /// faces.
-fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) -> Result<AmalgamTool> {
+pub(super) fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) -> Result<AmalgamTool> {
     let (part, mut source) = super::component_link::open_amalgam_tool(s, p, given, cmd)?;
     // Definitions compare whole paths in memory; Save As files them relative to the design.
     source.path = super::design_link::resolve(s.path.as_deref(), &source.path).to_string_lossy().into_owned();
@@ -182,7 +189,7 @@ fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) 
     }];
     let mut records = solidcraft_kernel::ImportRecords::new(bodies, tree, Vec::new(), "SolidCraft".into());
     records.native = true;
-    Ok(super::amalgam_new::frozen_tool(s, AmalgamTool { new: true, source, tag: feature.name.clone(), records: records.into(), roles, faces }))
+    Ok(AmalgamTool { new: true, source, tag: feature.name.clone(), records: records.into(), roles, faces })
 }
 
 /// Parameter edits re-read the source atomically. An ordinary rebuild never does.
@@ -257,6 +264,77 @@ pub(super) fn edit_parameters(s: &Session, feature: &solidcraft_doc::Feature, se
     next.new = fields.remove("tool.new").and_then(|v| v.as_bool()).unwrap_or(tool.new);
     fields.insert("tool".into(), serde_json::to_value(next).map_err(|e| bad(cmd, e.to_string()))?);
     Ok(true)
+}
+
+fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
+    if let Some(first) = INSPECT_CONTRACT.check(p).first() {
+        return Err(bad("amalgam.inspect", first.message.clone()));
+    }
+    let args: InspectParams = serde_json::from_value(p.clone()).map_err(|e| bad("amalgam.inspect", e.to_string()))?;
+    let feature = args.feature.as_ref().map(|key| super::edit::feature_id(s, Some(&key.0), "amalgam.inspect")).transpose()?;
+    serde_json::to_value(InspectResult { amalgams: inspect_tools(s, feature)? }).map_err(|e| bad("amalgam.inspect", e.to_string()))
+}
+
+/// Shared with component.links, so polling links also checks tools with no New component.
+pub(super) fn inspect_tools(s: &Session, feature: Option<u64>) -> Result<Vec<PlacedTool>> {
+    use super::design_link::{LinkState, link_stat, resolve};
+    if let Some(id) = feature
+        && !s.doc.feature(id).is_some_and(|f| matches!(f.kind, FeatureKind::Amalgamate { .. }))
+    {
+        return Err(bad("amalgam.inspect", format!("feature {id} is not an Amalgamate")));
+    }
+    let mut tools = Vec::new();
+    for f in s.doc.features.iter().filter(|f| feature.is_none_or(|id| f.id == id)) {
+        let FeatureKind::Amalgamate { tool, seeds, remove_from, add_to, .. } = &f.kind else { continue };
+        let definition = s.doc.amalgam_new.iter().find(|(_, link)| super::amalgam_new::same_tool(&link.tool, tool));
+        let occurrences = definition.and_then(|(_, link)| link.occurrences.get(&f.id));
+        let seeds = seeds
+            .iter()
+            .map(|seed| {
+                let name = seed.key()?;
+                let occurrence = occurrences.and_then(|places| places.get(&name)).copied();
+                let placed = occurrence.and_then(|id| s.doc.occurrences.iter().find(|o| o.id == id));
+                Ok(PlacedSeed {
+                    name,
+                    seed: serde_json::to_value(seed).map_err(|e| bad("amalgam.inspect", e.to_string()))?,
+                    occurrence,
+                    occurrence_name: placed.map(|o| o.name.clone()),
+                    visible: occurrence.map(|id| !s.visibility.hidden_occurrences.contains(&vec![id])),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let file = resolve(s.path.as_deref(), &tool.source.path);
+        let (found, problem, _) = link_stat(&file, s.path.as_deref());
+        let outdated = tool
+            .source
+            .file_sha256
+            .as_ref()
+            .filter(|_| found == Some(true))
+            .and_then(|kept| super::component_link::file_sha256_against(&file, s.path.as_deref(), false, kept).map(|now| now != *kept));
+        let (state, reason) = match problem {
+            Some(problem) => (Some(problem.state), Some(problem.reason)),
+            None => (outdated.map(|old| if old { LinkState::OutOfDate } else { LinkState::UpToDate }), None),
+        };
+        tools.push(PlacedTool {
+            feature: f.id,
+            name: f.name.clone(),
+            file: file.to_string_lossy().into_owned(),
+            tag: tool.tag.clone(),
+            configuration: tool.source.configuration,
+            configuration_name: tool.source.configuration_name.clone(),
+            parameters: tool.source.parameters.clone(),
+            seeds,
+            remove_from: remove_from.iter().map(ToString::to_string).collect(),
+            add_to: add_to.iter().map(ToString::to_string).collect(),
+            new: tool.new,
+            component: definition.map(|(id, _)| *id),
+            component_name: definition.and_then(|(id, _)| s.doc.components.iter().find(|c| c.id == *id).map(|c| c.name.clone())),
+            outdated,
+            state,
+            reason,
+        });
+    }
+    Ok(tools)
 }
 
 #[cfg(test)]

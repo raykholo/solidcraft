@@ -32,6 +32,20 @@ buried head and the standoff's buried hex head are omitted because they occupy d
 sheet material; drawing them as separate material would create an overlap with the plate.
 The tools represent the material in the mounting hole and outside the sheet.
 
-Amalgamate currently refuses tools with New bodies. To cut holes with this version,
-use a tag containing only Remove and name the plate in `remove_from`. Changes to a saved
-tool do not change existing placements until **Update Links** runs.
+Amalgamate places both roles: name the ordinary solid plate in `remove_from` and
+select the tool's thread row in `configuration`. For example, two M3 placements with
+`parameters: {"SheetThickness": "2 mm"}` cut two mounting holes and place two nuts.
+The nuts share one linked component named `nut (M3)` and one parts-list row with count 2.
+`new: false` cuts the holes without placing the parts. Sheet metal targets are not yet
+supported; these tools currently take ordinary solid plates.
+
+Changes to a saved tool leave existing placements alone until **Update Links** runs.
+It refreshes Remove and New together for every use of the same file, tag, row and
+parameters. If a tool cannot be read or placed, its whole snapshot stays as it was and
+the reply names the reason; other links still update. Select its New component, or use
+`component.update_links {amalgams: [feature]}` to update just that tool. With no selection,
+Update Links also refreshes tools placed without New bodies.
+
+`amalgam.inspect {feature?}` lists the stored tool selection, targets, seeds, component
+and occurrences, and whether its file has changed. A missing tool file is reported
+without preventing inspection or rebuilding of the stored placements.

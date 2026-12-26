@@ -4922,24 +4922,31 @@ impl Session {
     fn reconcile_component_patterns_if_changed(&mut self, keep: &std::collections::BTreeSet<u64>) -> bool {
         let state = self.model.state();
         let mut doc = (*self.doc).clone();
-        if solidcraft_doc::reconcile_component_patterns(&mut doc, &state).is_ok() && cmd::amalgam_new::reconcile(&mut doc, &state).is_ok() {
-            if !keep.is_empty() {
-                // Amalgamate placements stay with their seeds, like their Remove/Add copies.
-                let seeded: std::collections::BTreeSet<u64> =
-                    doc.amalgam_new.values().flat_map(|link| link.occurrences.values()).flat_map(|seeds| seeds.values().copied()).collect();
-                for occ in &mut doc.occurrences {
-                    if keep.contains(&occ.id)
-                        && !seeded.contains(&occ.id)
-                        && let Some(prev) = self.doc.occurrences.iter().find(|o| o.id == occ.id)
-                    {
-                        occ.transform = prev.transform;
-                    }
+        // Each reconciler is atomic on its own copy. A missing Amalgamate seed must not
+        // discard ordinary pattern changes (nor a failed pattern discard tool placements).
+        if solidcraft_doc::reconcile_component_patterns(&mut doc, &state).is_err() {
+            doc = (*self.doc).clone();
+        }
+        let mut amalgams = doc.clone();
+        if cmd::amalgam_new::reconcile(&mut amalgams, &state).is_ok() {
+            doc = amalgams;
+        }
+        if !keep.is_empty() {
+            // Amalgamate placements stay with their seeds, like their Remove/Add copies.
+            let seeded: std::collections::BTreeSet<u64> =
+                doc.amalgam_new.values().flat_map(|link| link.occurrences.values()).flat_map(|seeds| seeds.values().copied()).collect();
+            for occ in &mut doc.occurrences {
+                if keep.contains(&occ.id)
+                    && !seeded.contains(&occ.id)
+                    && let Some(prev) = self.doc.occurrences.iter().find(|o| o.id == occ.id)
+                {
+                    occ.transform = prev.transform;
                 }
             }
-            if doc != *self.doc {
-                self.set_doc(doc);
-                return true;
-            }
+        }
+        if doc != *self.doc {
+            self.set_doc(doc);
+            return true;
         }
         false
     }
@@ -6671,7 +6678,9 @@ impl Session {
         let staged_section = self.drawing_scenes.staged_section.take();
         let r = match r {
             Ok(r) => r.and_then(|value| {
-                if spec.undoable {
+                // Update Links validates each selected tool separately. A seed missing in
+                // another tool must not roll back successful tools or ordinary links here.
+                if spec.undoable && spec.id != "component.update_links" {
                     cmd::amalgam_new::sync(self)?;
                 }
                 Ok(value)

@@ -111,3 +111,21 @@ fn named_origin_seeds_and_the_optional_new_boolean_reach_the_handler() {
     }
     assert!(serde_json::from_value::<AmalgamateParams>(json!({"path": "nut.sc", "seeds": ["Seat"], "new": "false"})).is_err());
 }
+
+#[test]
+fn inspection_has_a_read_only_contract_and_reports_the_published_reply_shape() {
+    use super::{InspectParams, InspectResult};
+    assert_keys(input_schema_for::<InspectParams>(), &["feature"]);
+    let mut s = scene(ParamCheck::Strict);
+    let before = s.doc.clone();
+    let undo = s.undo.len();
+    let reply = s.execute("amalgam.inspect", &json!({})).unwrap();
+    let schema = output_schema_for::<InspectResult>();
+    assert!(conforms(schema.as_value(), schema.as_value(), &reply));
+    assert_eq!(reply, json!({"amalgams": []}));
+    assert_eq!(s.doc, before);
+    assert_eq!(s.undo.len(), undo);
+    for p in [json!({"feature": true}), json!({"feature": []}), json!({"unknown": 1}), json!({"feature": "missing"})] {
+        assert!(s.execute("amalgam.inspect", &p).is_err(), "{p}");
+    }
+}

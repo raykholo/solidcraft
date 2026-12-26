@@ -475,6 +475,9 @@ type CachedPathsMap = std::collections::HashMap<PathBuf, CachedPathEntry>;
 pub(super) struct CycleWalkCache {
     locations: std::sync::Mutex<std::collections::HashMap<PathBuf, LinkLocation>>,
     paths: std::sync::Mutex<CachedPathsMap>,
+    // Tools can link other tools without a New component. Their graph includes feature
+    // sources as well as component links; ordinary component scans keep their small reader.
+    include_amalgams: bool,
     #[cfg(test)]
     disk_reads: std::sync::atomic::AtomicUsize,
 }
@@ -517,17 +520,25 @@ impl CycleWalkCache {
         #[cfg(test)]
         self.disk_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let before = *scan_left;
-        match solidcraft_io::read_design_link_paths_file(shown, root, scan_left) {
-            Ok(Some(children)) => {
+        let read = if self.include_amalgams {
+            read_tool_link_paths(shown, root, scan_left)
+        } else {
+            match solidcraft_io::read_design_link_paths_file(shown, root, scan_left) {
+                Ok(Some(paths)) => CachedLinkRead::Paths(Arc::new(paths)),
+                Ok(None) => CachedLinkRead::BudgetExceeded,
+                Err(_) => CachedLinkRead::Unreadable,
+            }
+        };
+        match read {
+            CachedLinkRead::Paths(children) => {
                 let charged = before.saturating_sub(*scan_left);
-                let children = Arc::new(children);
                 if let Ok(mut paths) = self.paths.lock() {
                     paths.insert(identity.to_path_buf(), CachedPathEntry::Paths { children: Arc::clone(&children), charged });
                 }
                 CachedLinkRead::Paths(children)
             }
-            Ok(None) => CachedLinkRead::BudgetExceeded,
-            Err(_) => {
+            CachedLinkRead::BudgetExceeded => CachedLinkRead::BudgetExceeded,
+            CachedLinkRead::Unreadable => {
                 let charged = before.saturating_sub(*scan_left);
                 if let Ok(mut paths) = self.paths.lock() {
                     paths.insert(identity.to_path_buf(), CachedPathEntry::Unreadable { charged });
@@ -541,6 +552,38 @@ impl CycleWalkCache {
     pub(super) fn disk_reads(&self) -> usize {
         self.disk_reads.load(std::sync::atomic::Ordering::Relaxed)
     }
+}
+
+/// Dependency paths of a tool, including Amalgamates that have no New component.
+fn tool_paths(doc: &Document) -> Vec<String> {
+    doc.links
+        .values()
+        .map(|link| link.path.clone())
+        .chain(doc.features.iter().filter_map(|f| {
+            let FeatureKind::Amalgamate { tool, .. } = &f.kind else { return None };
+            Some(tool.source.path.clone())
+        }))
+        .filter(|path| !path.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn read_tool_link_paths(shown: &str, root: Option<&str>, scan_left: &mut u64) -> CachedLinkRead {
+    let Ok(bytes) = read_linked_file(Path::new(shown), root, false) else { return CachedLinkRead::Unreadable };
+    let Some(left) = scan_left.checked_sub(bytes.len() as u64) else { return CachedLinkRead::BudgetExceeded };
+    *scan_left = left;
+    match solidcraft_io::read_design(&bytes) {
+        Ok(doc) => CachedLinkRead::Paths(Arc::new(tool_paths(&doc))),
+        Err(_) => CachedLinkRead::Unreadable,
+    }
+}
+
+/// The regular bounded cycle walk, with tool sources included at every depth. The caller
+/// already read the root tool, so its paths need no second file read here.
+pub(super) fn check_amalgam_cycles(root: Option<&str>, source: &Path, doc: &Document) -> crate::Result<bool> {
+    let cache = CycleWalkCache { include_amalgams: true, ..Default::default() };
+    check_component_cycles_cached(root, source, tool_paths(doc), &cache)
 }
 
 fn link_location(file: &Path, root: Option<&str>) -> LinkLocation {

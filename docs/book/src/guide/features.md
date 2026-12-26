@@ -1009,9 +1009,31 @@ visibility and the shared definition's colour. Suppressing or deleting the featu
 removes its occurrences; undo restores them. The exact New bodies stay embedded even when saving with
 `linked_bodies: false`.
 
-Existing link commands refuse to update or relink an Amalgamate component alone: that
-would split its New bodies from the frozen Remove/Add snapshot. Shared Amalgamate
-Update Links is not supported yet. Colours and notes belong to the shared component definition;
+`component.update_links` refreshes the whole tool: Remove, Add and New together, in
+every Amalgamate using the same file, tag, row and parameters, as one undo step. With
+no selection it also updates tools without New bodies and every ordinary link. Selecting
+a New component selects its whole tool; `amalgams: [feature id or name]` selects tools
+by their Amalgamate features, including tools without New components. Component and
+Amalgamate selections may be combined. A tool whose file, tag, row, seed or target is
+missing, or whose link would form a circle, keeps all its stored roles. A new role
+needing an unassigned target also keeps the whole old tool. The reply names failures
+and other links continue. `failed[].feature` identifies a failed tool; its `component`
+is 0 when it has no New component. Later features keep their seed-based face and edge
+references through size-only updates. Surviving occurrences keep their ids, names and
+visibility. A new component is named after the tool file, including the selected row's
+name where present, for example `nut (M3)`.
+
+`amalgam.inspect {feature?}` is read-only. With no feature it lists every Amalgamate;
+otherwise select one by id or name. Each entry gives its file, tag, configuration id and
+stored row name, parameters, seeds by stable name, Remove and Add targets, New choice,
+New component and seed occurrences. `outdated` compares the current file with the stored
+digest, as ordinary links do; it is null if no comparison is available. `state` and
+`reason` explain missing or unreadable files without failing inspection. `component.links`
+also includes these entries in `amalgams`, covering tools with no New component.
+
+Relink Source, Set Link Parameters, Link Mode, Break Link and Replace with Link refuse
+these managed components: use Update Links for the whole tool or edit its Amalgamate
+feature's parameters. Colours and notes belong to the shared component definition;
 individual occurrence colours and notes are not supported.
 
 Sheet metal targets are refused before placement to preserve their flat patterns: make

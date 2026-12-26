@@ -477,6 +477,11 @@ pub struct UpdateLinksKeys {
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ComponentList")]
     pub components: Option<ComponentList>,
+    /// Amalgamate features by id or name. Refreshes every use of each selected tool,
+    /// including tools without New components. May accompany component selection.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 10000))]
+    pub amalgams: Option<Vec<super::edit::FeatureRef>>,
     /// Allow linked designs that currently have failing features to update using their surviving
     /// solid bodies instead of refusing them, reporting those failing features in `warnings`.
     /// Default `false`.
@@ -524,13 +529,13 @@ impl JsonSchema for UpdateLinksParams {
 /// What `component.update_links` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct UpdateLinksResult {
-    /// The components whose bodies changed, by name.
+    /// The components and tools whose stored bodies changed, by name.
     pub updated: Vec<String>,
-    /// The components read whose bodies did not change, by name.
+    /// The components and tools read whose bodies did not change, by name.
     pub unchanged: Vec<String>,
     /// What the update noticed, also joints whose faces are gone or that no longer solve.
     pub warnings: Vec<String>,
-    /// With a `components` list: the designs that could not be read.
+    /// Designs and tools that could not be read or placed; their snapshots are retained.
     pub failed: Vec<LinkFailure>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -545,6 +550,10 @@ pub struct LinkFailure {
     pub name: String,
     /// Why the design could not be read.
     pub error: String,
+    /// An Amalgamate owner when the failure concerns a tool. `component` is 0 for
+    /// a tool without a New component; `feature` identifies that placement instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<u64>,
     /// If the update would form a cycle, the source paths in order, ending at the repeated file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycle: Option<Vec<String>>,
@@ -833,6 +842,8 @@ pub struct LinksParams {}
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct LinksResult {
     pub links: Vec<LinkInfo>,
+    /// Placed tools, including those without New components, checked against their files.
+    pub amalgams: Vec<super::amalgam::PlacedTool>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
