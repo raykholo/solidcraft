@@ -2141,6 +2141,7 @@ pub(crate) fn pole_inside_edge(
     within: Option<f64>,
 ) -> Result<Option<f64>> {
     use crate::geom::tol::{xsect_tol_3d_from_zones, zone_tol3d};
+    k.check_cancelled("topology::edge::pole_inside_edge")?;
     let (start, end) = start_end_vertices(b, e)?;
     for v in [start, end] {
         let v = v.ok_or_else(|| null("an edge beside a pole has no vertex at an end"))?;
@@ -2226,8 +2227,8 @@ fn covering_order(
 ) -> Result<[FaceId; 2]> {
     use crate::surface::surface::SurfaceKind;
     let [face0, face1] = faces;
-    let (SurfaceKind::Sphere(sphere0), SurfaceKind::Sphere(sphere1)) =
-        (surfs[0].kind(), surfs[1].kind())
+    let [surf0, surf1] = surfs;
+    let (SurfaceKind::Sphere(sphere0), SurfaceKind::Sphere(sphere1)) = (surf0.kind(), surf1.kind())
     else {
         return Ok(faces);
     };
@@ -3787,6 +3788,35 @@ mod tests {
         assert!(!at(0.0, 10.0, Some(1.0)));
         assert!(!at(0.0, -10.0, None));
         assert!(!at(-10.0, 0.0, Some(1.0)));
+    }
+
+    /// A stopped pole test must not report that no split is needed, even at an endpoint.
+    #[test]
+    fn a_pole_test_preserves_cancellation_and_spent_fuel() {
+        use crate::kernel::CancelToken;
+
+        let mut k = Kernel::default();
+        let b =
+            crate::primitive::api_primitives::create_sphere(&mut k, Point3::ZERO, 10.0).unwrap();
+        let seam = b.edge_list()[0];
+        for pole in [Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 0.0, 10.0)] {
+            let cancelled = CancelToken::new();
+            cancelled.cancel();
+            k.set_cancel_token(cancelled);
+            assert!(matches!(
+                pole_inside_edge(&k, &b, seam, 1e-6, pole, None),
+                Err(SolidError::Cancelled { .. })
+            ));
+            k.set_cancel_token(CancelToken::with_fuel(0));
+            assert!(matches!(
+                pole_inside_edge(&k, &b, seam, 1e-6, pole, None),
+                Err(SolidError::OutOfFuel {
+                    spent: 1,
+                    limit: 0,
+                    ..
+                })
+            ));
+        }
     }
 
     #[test]

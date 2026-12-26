@@ -5377,6 +5377,46 @@ mod seam_completion_fault_tests {
         assert!(again.is_empty(), "{again:?}");
     }
 
+    /// A stopped pole split restores editing mode and adds no topology.
+    #[test]
+    fn a_stopped_pole_split_restores_editing_mode() {
+        use crate::kernel::CancelToken;
+        use crate::surface::sphere::{MergedPoles, Sphere};
+
+        let mut k = Kernel::default();
+        let mut b =
+            crate::primitive::api_primitives::create_sphere(&mut k, Vec3::ZERO, 10.0).unwrap();
+        let f = b.face_list()[0];
+        let at = Axis2Placement::new(Vec3::ZERO, Vec3::Y, Vec3::Z);
+        let mut turned = Sphere::create_canonical(&k, &at, 10.0).unwrap();
+        turned.set_merged_poles(MergedPoles::Place);
+        b.face_mut(f).unwrap().surface = Some(Surface::from(turned));
+        b.set_editing_enabled(false);
+        let counts = (b.edges().len(), b.vertices().len());
+        let cancelled = CancelToken::new();
+        cancelled.cancel();
+        k.set_cancel_token(cancelled);
+        assert!(matches!(
+            split_edges_at_sphere_poles(&mut k, &mut b, None, f),
+            Err(SolidError::Cancelled { .. })
+        ));
+        assert!(!b.editing_enabled());
+        assert_eq!((b.edges().len(), b.vertices().len()), counts);
+
+        b.set_editing_enabled(true);
+        k.set_cancel_token(CancelToken::with_fuel(0));
+        assert!(matches!(
+            split_edges_at_sphere_poles(&mut k, &mut b, None, f),
+            Err(SolidError::OutOfFuel {
+                spent: 1,
+                limit: 0,
+                ..
+            })
+        ));
+        assert!(b.editing_enabled());
+        assert_eq!((b.edges().len(), b.vertices().len()), counts);
+    }
+
     #[test]
     fn remove_uv_trim_curves_clears_present_and_noop_when_absent() {
         let mut k = Kernel::default();
