@@ -7,6 +7,8 @@
 // The tests index and unwrap as tests do.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
+mod common;
+
 use std::f64::consts::PI;
 
 use solidcore::math::det;
@@ -26,6 +28,102 @@ use solidcore_record::brep::{Brep as Record, Surface};
 
 const DOWN: [f64; 3] = [0.0, 0.0, -1.0];
 const TOL: f64 = 1e-6;
+
+/// A cylindrical bore crosses the smooth join between the inner round and upright wall.
+/// The healed solid is the two boxes plus the round's square-minus-quarter-disc section:
+/// 40*30*8 + 8*30*32 + (1 - pi/4)*4.5^2*30 = 17410.37061573605... mm^3.
+/// The round is (x-12.5)^2 + (z-12.5)^2 = 4.5^2; its wall rail is x=8, z=12.5.
+/// Intersecting that rail with the bore (y-15)^2 + (z-11)^2 = 1.75^2 gives
+/// y = 15 +/- sqrt(13)/4. These are the ends of the missing straight smooth seam.
+/// The cap planes x=0 and x=8 are parallel, so no three-support corner can replace it;
+/// nor is the bore a one-loop feature. Both mouths must close on their own supports.
+#[test]
+fn removing_a_hole_continues_the_smooth_edges_of_its_mouth() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_ops::trim::remove_extending_neighbours;
+    use solidcore_ops::{blend, Blend, Corners};
+
+    common::all_fixes();
+    let floor = make_box([0.0; 3], [40.0, 30.0, 8.0]).unwrap();
+    let wall = make_box([0.0, 0.0, 8.0], [8.0, 30.0, 32.0]).unwrap();
+    let rounded = boolean(floor, wall, BooleanOp::Union).unwrap().unwrap();
+    let corner = common::edge_at(&rounded, [8.0, 1.0, 8.0]);
+    blend(
+        &rounded,
+        Blend::Round,
+        &[corner],
+        &[4.5],
+        &[],
+        Corners::Filled,
+    )
+    .unwrap();
+    // A cylindrical round strip remains the fillet remover's job. Its boundary includes
+    // both end sections and both rails in ONE loop, unlike the drilled cylinder below.
+    solidcore_ops::session::with_body("round_strip_is_not_a_hole", &rounded, |k, b| {
+        use solidcore::blend::feature_executive::{FeatureExecutive, RebuildBrepType};
+        use solidcore::surface::implicit::AnalyticSupport;
+        let strip = *b
+            .face_list()
+            .iter()
+            .find(|&&f| {
+                matches!(b.face(f).unwrap().surface.as_ref().and_then(AnalyticSupport::of),
+                Some(AnalyticSupport::Cylinder { radius, .. }) if (radius - 4.5).abs() < 1e-9)
+            })
+            .unwrap();
+        let mut executive = FeatureExecutive::new(k, b)?;
+        let feature = executive
+            .add_feature(
+                k,
+                &[strip],
+                RebuildBrepType::ExtendSurface,
+                RebuildBrepType::FromOtherBrep,
+            )?
+            .unwrap();
+        assert_eq!(executive.features()[feature].loops.len(), 1);
+        assert!(!executive.close_smooth_hole(k)?);
+        Ok(())
+    })
+    .unwrap();
+    let tool = make_cylinder([0.0; 3], 1.75, 20.0).unwrap();
+    tool.transform(&[
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0, 15.0],
+        [-1.0, 0.0, 0.0, 11.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    .unwrap();
+    let drilled = boolean(rounded, tool, BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    let (before, order) = drilled.to_record().unwrap();
+    let hole: Vec<_> = before
+        .faces
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            matches!(f.surface, Surface::Cylinder { radius, .. } if (radius - 1.75).abs() < 1e-9)
+                .then_some(i)
+        })
+        .collect();
+    assert_eq!(hole.len(), 1);
+    let (healed, history) = remove_extending_neighbours(&drilled, &order, &hole)
+        .unwrap()
+        .unwrap();
+    let expected = 40.0 * 30.0 * 8.0 + 8.0 * 30.0 * 32.0 + (1.0 - PI / 4.0) * 4.5 * 4.5 * 30.0;
+    assert!(rel(healed.volume(1e-8).unwrap(), expected) < 1e-7);
+    assert!(healed.check(CheckLevel::All).unwrap().is_valid());
+    let (after, _) = healed.to_record().unwrap();
+    assert_eq!(after.faces.len() + 1, before.faces.len());
+    // Every retained support still has its source: later saved face picks can follow it.
+    for f in (0..before.faces.len()).filter(|f| !hole.contains(f)) {
+        assert!(history
+            .faces
+            .iter()
+            .any(|face| face.origins.contains(&FaceOrigin::Face(f))));
+    }
+    let widest = |r: &Record| r.edges.iter().map(|e| e.tolerance).fold(0.0, f64::max);
+    assert!(widest(&after) <= widest(&before));
+}
 
 fn line(a: [f64; 3], b: [f64; 3]) -> Curve {
     Curve::Line { start: a, end: b }

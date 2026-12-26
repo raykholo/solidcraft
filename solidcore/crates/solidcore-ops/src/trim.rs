@@ -1078,8 +1078,11 @@ pub fn remove_feature_with_crossing_patches(
 /// neighbours, each on its own surface (plane, cylinder, B-spline...), into that loop and
 /// trimming them where they meet: a straight round with its rolling-ball end caps, or a
 /// flat top beside a groove whose wall and curved side extend to meet. The extended
-/// neighbours are joined back to the faces they came from. Return `None` when the
-/// selection is disconnected or the loop cannot be closed.
+/// neighbours are joined back to the faces they came from. A cylindrical hole with two
+/// mouths can also close where a mouth interrupts straight smooth joins of planar or
+/// cylindrical supports: the missing joins are continued on both supports instead of
+/// intersecting tangent extensions. Return `None` when the selection is disconnected or
+/// its boundary cannot be closed.
 ///
 /// # Errors
 /// As [`remove_feature_with_crossing_patches`].
@@ -1393,6 +1396,17 @@ fn remove_extended_feature_capped(
             else {
                 return Ok(false);
             };
+            // A hole has two mouths. If a mouth crosses smooth support edges, continue
+            // those edges directly: tangent supports do not intersect transversely.
+            if boundary == Boundary::OneLoop
+                && executive.features().get(i).is_some_and(|feature| {
+                    feature.faces.len() == selection.len()
+                        && feature.faces.iter().all(|face| selection.contains(face))
+                })
+                && executive.close_smooth_hole(k)?
+            {
+                return Ok(true);
+            }
             // add_feature starts at the first face. A second disconnected selection
             // must not be silently left behind.
             if !executive.features().get(i).is_some_and(|feature| {
