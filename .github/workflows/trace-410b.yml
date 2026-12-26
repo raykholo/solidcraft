@@ -1,0 +1,42 @@
+name: trace-410b
+
+on:
+  push:
+    branches: [trace-410b]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_BUILD_JOBS: 3
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_OPT_LEVEL: 1
+  CARGO_PROFILE_CI_DEBUG: 0
+
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Room for the compiler
+        run: |
+          df -h / /mnt; free -g
+          for d in /mnt ""; do sudo fallocate -l 24G $d/more-swap && sudo chmod 600 $d/more-swap && sudo mkswap $d/more-swap && sudo swapon $d/more-swap && break; sudo rm -f $d/more-swap; done
+          swapon --show
+      - name: Program
+        run: cargo build -p solidcraft-cli --profile ci --locked && strip -g target/ci/solidcraft-cli && ls -la target/ci/solidcraft-cli
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli
+          path: target/ci/solidcraft-cli
+          retention-days: 3
+      - name: Tests
+        if: always()
+        run: |
+          set -o pipefail
+          cargo test -p solidcraft-engine --test integration --profile ci --locked -- sweep_options_tests 2>&1 | grep -avE '^ *(Compiling|Downloaded|Downloading)' | cut -c1-2000 || echo 'ENGINE TESTS FAILED'
+          cargo test -p solidcraft-kernel-solidcore --lib --profile ci --locked -- smlib_sweeps 2>&1 | grep -avE '^ *(Compiling|Downloaded|Downloading)' | cut -c1-2000
+          cargo test --release --manifest-path solidcore/Cargo.toml -p cad-geom --lib --locked -- path 2>&1 | grep -avE '^ *(Compiling|Downloaded|Downloading)' | cut -c1-2000
