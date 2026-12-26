@@ -188,7 +188,7 @@ fn a_design_without_a_tag_keeps_its_features_when_saved_and_opened() {
     assert!((volume(&s, "Plate") - 231.0).abs() < 1e-6);
 }
 
-// Placing a tool (solid.amalgamate)
+// ---- Placing a tool (solid.amalgamate) ----
 
 /// A tool design saved at `path`: `Pocket`, a cylinder r6 from z -4 to 0 (cut), and `Boss`, a
 /// cylinder r3 from z -4 to 6 standing in it (joined), tagged `Cup`; `Post`, a cylinder r2 from
@@ -344,11 +344,192 @@ fn amalgamate_refuses_what_it_cannot_place() {
     let extra = refused(json!({"path": file, "tag": "Notch", "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}));
     assert!(extra.contains("the tool has no Add bodies: leave `add_to` out"), "{extra}");
     let bare = refused(json!({"path": file, "seeds": [{"point": [50, 50, 10]}], "remove_from": "Plate"}));
-    assert!(bare.contains("not supported yet: a seed at a point or frame"), "{bare}");
+    assert!(bare.contains("a bare point is not a seed"), "{bare}");
     let twice = refused(json!({"path": file, "seeds": [seed("a"), seed("a")], "remove_from": "Plate"}));
     assert!(twice.contains("`seeds[1]` is at the same place as an earlier seed"), "{twice}");
     let missing = refused(json!({"path": file, "tag": "Hinge", "seeds": [seed("a")], "remove_from": "Plate"}));
     assert!(missing.contains("no Amalgam Tag named `Hinge` (it has `Cup`, `Stud`, `Notch`)"), "{missing}");
     assert!(refused(json!({"path": plain, "seeds": [seed("a")], "remove_from": "Plate"})).contains("has no Amalgam Tag"));
     assert!(refused(json!({"path": file, "seeds": [seed("a")], "remove_from": "Plate", "turns": 4})).contains("turns"));
+}
+
+#[test]
+fn amalgamate_refuses_bad_sources_without_changing_the_timeline() {
+    let dir = crate::tests::Folder::new("amalgamate-sources");
+    let broken = dir.path("broken.sc");
+    std::fs::write(&broken, b"not a design").unwrap();
+    let missing = dir.path("missing.sc");
+    let new_tool = dir.path("new.sc");
+    let mut tool = Session::default();
+    run(&mut tool, "solid.box", json!({"length": 9, "width": 5, "height": 3, "body_name": "New insert"}));
+    run(&mut tool, "solid.amalgam_tag", json!({"new": "New insert"}));
+    run(&mut tool, "file.save", json!({"path": new_tool}));
+    let mut s = target();
+    for (path, reason) in [(broken, ""), (missing, ""), (new_tool, "New bodies")] {
+        let before = s.doc.to_json();
+        let error = s.execute("solid.amalgamate", &json!({"path": path, "seeds": [seed("a")]})).unwrap_err().to_string();
+        assert!(!error.is_empty() && error.contains(reason), "{error}");
+        assert_eq!(s.doc.to_json(), before);
+    }
+}
+
+#[test]
+fn pattern_and_mirror_refuse_amalgamate_features_with_a_reason() {
+    let dir = crate::tests::Folder::new("amalgamate-repeat");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut s = target();
+    let id = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Cup", "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}))["feature"].as_u64().unwrap();
+    for (command, params) in [
+        ("solid.pattern.rectangular", json!({"features": [id], "dir1": [1,0,0], "count1": 2, "spacing1": 13})),
+        ("solid.mirror", json!({"features": [id], "plane": "YZ"})),
+    ] {
+        let before = s.doc.to_json();
+        let error = s.execute(command, &params).unwrap_err().to_string();
+        assert!(error.contains("Amalgamate") && error.contains("seeds"), "{error}");
+        assert_eq!(s.doc.to_json(), before);
+    }
+}
+
+/// The file may change while an already placed tool remains frozen. The old cup still
+/// removes 54π mm³, even after replacing its file with an unrelated 9*5*3 mm³ New tool.
+#[test]
+fn editing_a_tool_file_does_not_change_existing_amalgamates_on_rebuild() {
+    let dir = crate::tests::Folder::new("amalgamate-frozen");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut s = target();
+    run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Cup", "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}));
+    let mut changed = Session::default();
+    run(&mut changed, "solid.box", json!({"length":9,"width":5,"height":3,"body_name":"New insert"}));
+    run(&mut changed, "solid.amalgam_tag", json!({"new":"New insert"}));
+    run(&mut changed, "file.save", json!({"path":file}));
+    let reopened = Session::opened(solidcraft_io::read_design(&solidcraft_io::write_design(&s.doc).unwrap()).unwrap(), None);
+    assert!((volume(&reopened, "Plate") - (100_000.0 - 54.0 * std::f64::consts::PI)).abs() < 1e-3);
+}
+
+/// A saved joint origin is followed by id. Changing its point moves the 20π mm³ free post
+/// by 13 mm in x, retaining the copy's names. A sketch origin and a between-faces origin
+/// are both resolvable seeds, rather than coordinates frozen at creation.
+#[test]
+fn amalgamate_follows_saved_origins_and_accepts_between_faces() {
+    let dir = crate::tests::Folder::new("amalgamate-origin-seeds");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut s = target();
+    let origin = run(&mut s, "joint.origin", json!({"sketch":"Seeds","point":"a","name":"Seat"}))["id"].as_u64().unwrap();
+    let id = run(&mut s, "solid.amalgamate", json!({"path":file,"tag":"Stud","seeds":["Seat"],"add_to":"Plate"}))["feature"].as_u64().unwrap();
+    let copy = s.model.state().bodies.iter().find(|b| b.feature == id).unwrap().clone();
+    let old = solidcraft_doc::naming::face_names(&copy).as_ref().clone();
+    let old_bounds = solidcraft_kernel::measure(&copy.body).unwrap().bbox;
+    let named = s.doc_mut().assembly.origins.iter_mut().find(|o| o.id == origin).unwrap();
+    named.name = "Moved seat".into();
+    named.origin.snap = solidcraft_doc::joints::Snap::Point {
+        point: solidcraft_geom::Vec3::new(38.0, 25.0, 10.0),
+        z: Some(solidcraft_geom::Vec3::Z),
+        x: Some(solidcraft_geom::Vec3::X),
+    };
+    s.refresh();
+    let moved = s.model.state().bodies.iter().find(|b| b.feature == id).unwrap().clone();
+    assert_eq!(solidcraft_doc::naming::face_names(&moved).as_ref(), &old);
+    let new_bounds = solidcraft_kernel::measure(&moved.body).unwrap().bbox;
+    assert!((new_bounds.min.x - old_bounds.min.x - 13.0).abs() < 1e-6);
+    let mid = run(&mut s, "joint.origin", json!({"name":"Mid","faces":[[80,20,0],[80,20,10]]}))["id"].as_u64().unwrap();
+    run(&mut s, "solid.amalgamate", json!({"path":file,"tag":"Notch","seeds":[mid],"remove_from":"Plate"}));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()));
+}
+
+/// The tool links a middle design, which links a 7 x 5 x 3 cutter. Both links omit their
+/// bodies when saved, so placement must read the complete chain. Its translations (11,0,0)
+/// and (0,7,0), followed by seed (25,25,10), put the cutter at x32.5..39.5,
+/// y29.5..34.5, z7..10. The 9 x 7 x 10 target loses exactly 7*5*3=105 mm³.
+#[test]
+fn amalgamate_reads_a_tools_nested_links_and_their_placements() {
+    let dir = crate::tests::Folder::new("amalgamate-nested-links");
+    let leaf_file = dir.path("leaf.sc");
+    let middle_file = dir.path("middle.sc");
+    let tool_file = dir.path("tool.sc");
+    let mut leaf = Session::default();
+    run(&mut leaf, "solid.box", json!({"length": 7, "width": 5, "height": 3, "corner": [-3.5, -2.5, -3], "body_name": "Cutter"}));
+    run(&mut leaf, "file.save", json!({"path": leaf_file}));
+    let mut middle = Session::default();
+    run(&mut middle, "component.insert_design", json!({"path": leaf_file, "name": "Inner", "translate": [11, 0, 0]}));
+    run(&mut middle, "file.save", json!({"path": middle_file, "linked_bodies": false}));
+    let mut tool = Session::default();
+    run(&mut tool, "component.insert_design", json!({"path": middle_file, "name": "Middle", "translate": [0, 7, 0]}));
+    let cutter = tool.model.state().bodies.first().unwrap().name.clone();
+    run(&mut tool, "solid.amalgam_tag", json!({"remove": cutter, "name": "Nested cutter"}));
+    run(&mut tool, "file.save", json!({"path": tool_file, "linked_bodies": false}));
+
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 9, "width": 7, "height": 10, "corner": [31.5, 28.5, 0], "body_name": "Plate"}));
+    seeds(&mut s, &[("a", 25.0, 25.0)]);
+    run(&mut s, "solid.amalgamate", json!({"path": tool_file, "seeds": [seed("a")], "remove_from": "Plate"}));
+    assert!((volume(&s, "Plate") - (9.0 * 7.0 * 10.0 - 105.0)).abs() < 1e-6);
+    assert!(s.model.results.iter().all(|result| result.error.is_none()));
+}
+
+/// The source's saved row cuts 7*5*3=105 mm³; its Deep row cuts 7*5*6=210 mm³.
+/// Selecting the row by either its name or its id builds the same tool and keeps the
+/// stable row identity. Reading the selected tool never changes the saved source.
+#[test]
+fn amalgamate_uses_the_tools_configuration_by_name_or_id() {
+    let dir = crate::tests::Folder::new("amalgamate-configured-tool");
+    let file = dir.path("tool.sc");
+    let mut tool = Session::default();
+    run(&mut tool, "parameters.add", json!({"name": "Depth", "expression": "3 mm"}));
+    run(&mut tool, "solid.box", json!({"length": 7, "width": 5, "height": "Depth", "corner": [-3.5, -2.5, "-Depth"], "body_name": "Cutter"}));
+    run(&mut tool, "solid.amalgam_tag", json!({"remove": "Cutter"}));
+    run(&mut tool, "config.configure", json!({"params": ["Depth"]}));
+    run(&mut tool, "config.row", json!({"name": "Default", "rename": "Shallow"}));
+    run(&mut tool, "config.row", json!({"name": "Deep", "values": {"Depth": "6 mm"}}));
+    run(&mut tool, "config.activate", json!({"row": "Shallow"}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let row = tool.doc.configs.rows.iter().find(|row| row.name == "Deep").unwrap().id;
+    let identity = tool.doc.configs.row_identity(row);
+    let original = std::fs::read(&file).unwrap();
+    for (selection, removed, expected_row) in [(None, 105.0, None), (Some(json!("Deep")), 210.0, Some(row)), (Some(json!(row)), 210.0, Some(row))] {
+        let mut s = target();
+        let mut params = json!({"path": file, "seeds": [seed("a")], "remove_from": "Plate"});
+        if let Some(selection) = selection {
+            params["configuration"] = selection;
+        }
+        let id = run(&mut s, "solid.amalgamate", params)["feature"].as_u64().unwrap();
+        assert!((volume(&s, "Plate") - (100_000.0 - removed)).abs() < 1e-6);
+        let FeatureKind::Amalgamate { tool, .. } = &s.doc.feature(id).unwrap().kind else { panic!("not an Amalgamate") };
+        assert_eq!(tool.source.configuration, expected_row);
+        assert_eq!(tool.source.configuration_identity, expected_row.and(identity));
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    let mut s = target();
+    let before = s.doc.to_json();
+    let error = s
+        .execute("solid.amalgamate", &json!({"path": file, "configuration": "Unknown", "seeds": [seed("a")], "remove_from": "Plate"}))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Unknown") && error.contains("configuration"), "{error}");
+    assert_eq!(s.doc.to_json(), before);
+}
+
+/// The source tool links the destination design. Placing it there would close a circle,
+/// even though both files separately open and the tool has a usable tag. The same common
+/// link reader also refuses using the destination file itself as a tool.
+#[test]
+fn amalgamate_refuses_direct_and_nested_link_circles_without_changing_the_timeline() {
+    let dir = crate::tests::Folder::new("amalgamate-link-circles");
+    let destination = dir.path("destination.sc");
+    let tool_file = dir.path("tool.sc");
+    let mut s = target();
+    run(&mut s, "file.save", json!({"path": destination}));
+    let mut tool = Session::default();
+    run(&mut tool, "component.insert_design", json!({"path": destination, "name": "Destination"}));
+    run(&mut tool, "solid.box", json!({"length": 7, "width": 5, "height": 3, "corner": [-3.5, -2.5, -3], "body_name": "Cutter", "operation": "new"}));
+    run(&mut tool, "solid.amalgam_tag", json!({"remove": "Cutter"}));
+    run(&mut tool, "file.save", json!({"path": tool_file}));
+    for file in [&destination, &tool_file] {
+        let before = s.doc.to_json();
+        let error = s.execute("solid.amalgamate", &json!({"path": file, "seeds": [seed("a")], "remove_from": "Plate"})).unwrap_err();
+        assert!(matches!(&error, crate::EngineError::LinkCycle { .. }), "{error}");
+        assert_eq!(s.doc.to_json(), before);
+    }
 }

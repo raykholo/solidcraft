@@ -17814,3 +17814,110 @@ fn a_flange_beside_a_cut_with_a_rounded_corner_keeps_the_strip() {
         }
     }
 }
+
+/// A 73 x 47 sheet, T 2, R 3, K 0.5, with a 17 mm outside flange along its 73 mm
+/// edge: the base keeps 73*47, the upright leg is 17-(3+2)=12 mm, and its neutral
+/// bend is (pi/2)*(3+0.5*2)=2*pi mm wide. The flat area is 4307+146*pi mm².
+/// A radius 2.7 tool bore takes 7.29*pi mm² from that area and twice that volume.
+/// K 0.5 makes the folded, unfolded and refolded volumes equal to flat area times T.
+#[test]
+fn an_amalgamate_cut_in_a_bent_sheet_survives_flat_unfold_and_refold() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bore-tool.sc");
+    let mut tool = Session::default();
+    run(&mut tool, "solid.cylinder", json!({"radius": 2.7, "height": 8, "base": [0, 0, -3], "body_name": "Bore"}));
+    run(&mut tool, "solid.amalgam_tag", json!({"remove": "Bore"}));
+    run(&mut tool, "file.save", json!({"path": path}));
+
+    let mut s = Session::default();
+    run(&mut s, "sheet.manage_rules", json!({"name": "Gauge", "thickness": 2, "bend_radius": 3, "k_factor": 0.5, "active": true}));
+    base(&mut s, 73.0, 47.0);
+    run(&mut s, "sheet.flange", json!({"edges": [[36.5, 0, 2]], "height": 17, "position": "outside"}));
+    let body = s.model.state().surface_sheets[0].body.clone();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Bore place"}));
+    run(&mut s, "sketch.point", json!({"point": [31, 23], "id": "bore"}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.amalgamate", json!({"path": path, "seeds": [{"sketch": "Bore place", "point": "bore"}], "remove_from": [body]}));
+
+    let area = 4307.0 + (146.0 - 7.29) * PI;
+    for command in [None, Some("sheet.unfold"), Some("sheet.refold")] {
+        if let Some(command) = command {
+            run(&mut s, command, json!({}));
+        }
+        let pattern = flat(&mut s);
+        assert_eq!(pattern["cutouts"].as_array().map(Vec::len), Some(1), "{pattern}");
+        let state = s.model.state();
+        let exact_area = state.surface_sheets[0].shown().regions.iter().map(cad_values::Region2::area).sum::<f64>();
+        assert!((exact_area - area).abs() < 0.01, "{command:?}: {exact_area} versus {area}");
+        assert!((exact_volume(&s) - 2.0 * area).abs() < 0.02, "{command:?}: {}", exact_volume(&s));
+    }
+}
+
+/// A 9 x 6 x 7 boss overlaps one millimetre of a 73 x 47 x 2 sheet. The union
+/// adds 9*6*(7-1)=324 mm³. As for Join, this valid solid is kept with a warning,
+/// and exports refuse a flat pattern that cannot include its raised material.
+#[test]
+fn an_amalgamate_add_on_a_sheet_has_the_same_flat_pattern_refusal_as_join() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("boss-tool.sc");
+    let mut tool = Session::default();
+    run(&mut tool, "solid.box", json!({"length": 9, "width": 6, "height": 7, "corner": [-4.5, -3, 1], "body_name": "Boss"}));
+    run(&mut tool, "solid.amalgam_tag", json!({"add": "Boss"}));
+    run(&mut tool, "file.save", json!({"path": path}));
+
+    let mut s = Session::default();
+    run(&mut s, "sheet.manage_rules", json!({"name": "Gauge", "thickness": 2, "active": true}));
+    base(&mut s, 73.0, 47.0);
+    let body = s.model.state().surface_sheets[0].body.clone();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Boss place"}));
+    run(&mut s, "sketch.point", json!({"point": [31, 23], "id": "boss"}));
+    run(&mut s, "sketch.finish", json!({}));
+    let reply = run(
+        &mut s,
+        "solid.amalgamate",
+        json!({"path": path, "seeds": [{"sketch": "Boss place", "point": "boss"}], "add_to": [body], "name": "Mounting boss"}),
+    );
+    assert!(reply["warning"].as_str().unwrap_or_default().contains("is sheet metal: its flat pattern, DXF and bend table"), "{reply}");
+    assert!((exact_volume(&s) - (73.0 * 47.0 * 2.0 + 324.0)).abs() < 1e-6);
+    for result in flat_exports(&mut s) {
+        let error = result.expect_err("a raised boss is not in the flat pattern");
+        assert!(error.contains("can't include Mounting boss"), "{error}");
+    }
+}
+
+/// The same tool first drills a radius 2.7 bore at its seed, then joins a raised boss 12 mm
+/// to its right. The hole's area stays recorded even though the boss has Join's flat refusal.
+#[test]
+fn an_amalgamate_keeps_its_sheet_cut_before_reporting_an_add_the_flat_cannot_include() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bore-and-boss-tool.sc");
+    let mut tool = Session::default();
+    run(&mut tool, "solid.cylinder", json!({"radius": 2.7, "height": 8, "base": [0, 0, -3], "body_name": "Bore"}));
+    run(&mut tool, "solid.box", json!({"length": 9, "width": 6, "height": 7, "corner": [7.5, -3, 1], "body_name": "Boss", "operation": "new"}));
+    run(&mut tool, "solid.amalgam_tag", json!({"remove": "Bore", "add": "Boss"}));
+    run(&mut tool, "file.save", json!({"path": path}));
+
+    let mut s = Session::default();
+    run(&mut s, "sheet.manage_rules", json!({"name": "Gauge", "thickness": 2, "active": true}));
+    base(&mut s, 73.0, 47.0);
+    let body = s.model.state().surface_sheets[0].body.clone();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Mount"}));
+    run(&mut s, "sketch.point", json!({"point": [31, 23], "id": "mount"}));
+    run(&mut s, "sketch.finish", json!({}));
+    let reply = run(
+        &mut s,
+        "solid.amalgamate",
+        json!({"path": path, "seeds": [{"sketch": "Mount", "point": "mount"}], "remove_from": [body], "add_to": [body], "name": "Bore and boss"}),
+    );
+    assert!(reply["warning"].as_str().unwrap_or_default().contains("is sheet metal: its flat pattern, DXF and bend table"), "{reply}");
+    // 73*47*2 minus the bore's pi*2.7²*2, plus the boss's 9*6*(7-1).
+    let expected = 73.0 * 47.0 * 2.0 - 14.58 * PI + 324.0;
+    assert!((exact_volume(&s) - expected).abs() < 0.01);
+    let state = s.model.state();
+    let sheet_area = state.surface_sheets[0].shown().regions.iter().map(cad_values::Region2::area).sum::<f64>();
+    assert!((sheet_area - (73.0 * 47.0 - 7.29 * PI)).abs() < 0.01);
+    assert!(state.surface_sheets[0].altered_by.is_some());
+    for result in flat_exports(&mut s) {
+        assert!(result.expect_err("the raised boss is not in the flat pattern").contains("can't include Bore and boss"));
+    }
+}
