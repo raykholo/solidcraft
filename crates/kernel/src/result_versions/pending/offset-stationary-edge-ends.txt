@@ -1,0 +1,1 @@
+offset: a face move retains corners whose incident supports stay fixed, including the upper end of an edge whose lower end moves (#41710)

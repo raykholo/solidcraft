@@ -61,6 +61,14 @@
 //!   reached first from the edge's other end. That choice also skips, on an open edge's
 //!   second end, a cut at the first trim point again (the fork's `bFirstAgain`, used there
 //!   only; the main candidate search is upstream's, WR-463's opt-in covers closed curves).
+//! - **Stationary material corners.** In a local operation a vertex whose incident
+//!   supports all stay keeps its point, also when the other end of an edge moves.
+//!   `trim_extended_edge` retains that endpoint where its projection lies within half
+//!   the source vertex tolerance (the existing incidence bound). Coincident support
+//!   intervals at a four-face corner then supply no artificial material endpoint.
+//!   Without that proof the ordinary support constraints still determine the corner;
+//!   closed edges keep their seam rules, and edges closing at a fixed corner keep
+//!   their collapse event.
 //! - **A lamina edge's corner at its vertex image (WR-736, #2611, #2769).**
 //!   `trim_extended_edge` ends a lamina edge's offset, at a vertex whose next edge is
 //!   lamina or a tangent sector, where the offset curve passes nearest the vertex's image
@@ -950,6 +958,12 @@ pub trait OffsetExecutive<O> {
     /// its offsets keep their faces' own curves, not mated again; `false` unless the
     /// adapter says so.
     fn keeps_edge(&self, original: O) -> bool {
+        let _ = original;
+        false
+    }
+    /// Whether every incident surface of this original vertex stays fixed in a local
+    /// operation. Its material endpoint stays fixed even if the other end of an edge moves.
+    fn keeps_vertex(&self, original: O) -> bool {
         let _ = original;
         false
     }
@@ -6752,13 +6766,65 @@ impl OffsetGeometryCreation {
             let mut tan_eus: Vec<O> = Vec::new(); // list of NextEdgeuses between tangent faces
             let mut tan_uvs: Vec<Option<O>> = Vec::new(); // list of BaseCurve UVTrimCurves when NextEdgeuse is a tangent sector
 
-            // the base vertex and the neighbours of each iteration
-            let base_vertex: O;
+            // A material endpoint with no moved support stays where it was. Re-solving
+            // its neighbours can instead select an end of a bounded coincidence (at a
+            // four-face corner three supports can share the edge's entire line).
+            let base_vertex = if i == 0 {
+                brep.edgeuse_vertex(base_edgeuse)?
+            } else {
+                let mate = brep
+                    .edgeuse_mate(base_edgeuse)?
+                    .ok_or(dangling("edge use without mate"))?;
+                brep.edgeuse_vertex(mate)?
+            }
+            .ok_or(dangling("edge use without vertex"))?;
+            // A closed edge's one vertex is its chart cut; it is handled by the seam rules.
+            if executive.keeps_vertex(base_vertex) && !brep.edge_is_closed(base_edge)? {
+                if let Some(parameter) = Self::stationary_end(
+                    k,
+                    brep,
+                    base_edgeuse,
+                    base_vertex,
+                    curve_3d,
+                    &mut edge_middle,
+                )? {
+                    // The moving end can reach this fixed corner: retain the same
+                    // edge-collapse event as the ordinary endpoint selection below.
+                    let same_tol = 10.0 * self.this_approx_tol_3d;
+                    if i == 1
+                        && (are_same(parameter, trim_ivl.min())
+                            || is_first_trim_point(
+                                k,
+                                curve_of(brep, curve_3d)?,
+                                trim_ivl.min(),
+                                parameter,
+                            )?
+                            || is_first_point_again(
+                                k,
+                                curve_of(brep, curve_3d)?,
+                                trim_ivl.min(),
+                                parameter,
+                                same_tol,
+                                open_edge_ends_apart(brep, base_edge, same_tol)?,
+                            )?)
+                    {
+                        let point = curve_of(brep, curve_3d)?.evaluate_point(k, trim_ivl.min())?;
+                        executive.note_closed_edgeuse(base_edgeuse, point);
+                        return Ok(None);
+                    }
+                    trim_ivl.add_value(parameter);
+                    if let Some(end) = ends.get_mut(i) {
+                        *end = parameter;
+                    }
+                    continue;
+                }
+                // A tolerant source vertex is a ball, not necessarily a point on the
+                // recomputed curve. Without this incidence proof its corner still needs
+                // the neighbouring surfaces' trim constraints below.
+            }
+            // The neighbours of each iteration.
             if i == 0 {
                 // start at BaseEdgeuse->StartVertex
-                base_vertex = brep
-                    .edgeuse_vertex(base_edgeuse)?
-                    .ok_or(dangling("edge use without vertex"))?;
                 let bcw = brep
                     .edgeuse_cw(base_edgeuse)?
                     .ok_or(dangling("edge use without CW"))?;
@@ -6817,12 +6883,6 @@ impl OffsetGeometryCreation {
                 }
             } else {
                 // 2nd iteration: start at BaseEdgeuse->EndVertex
-                let mate = brep
-                    .edgeuse_mate(base_edgeuse)?
-                    .ok_or(dangling("edge use without mate"))?;
-                base_vertex = brep
-                    .edgeuse_vertex(mate)?
-                    .ok_or(dangling("edge use without vertex"))?;
                 let bccw = brep
                     .edgeuse_ccw(base_edgeuse)?
                     .ok_or(dangling("edge use without CCW"))?;
@@ -8430,6 +8490,67 @@ impl OffsetGeometryCreation {
         } else {
             p0
         }))
+    }
+
+    /// The unchanged material corner on an intersection component. A projection is an
+    /// endpoint only within the source vertex's existing incidence bound. Without that
+    /// proof the neighbouring surfaces determine the end. Repeated passages use the edge's
+    /// own turn, just as the image of a smooth vertex does.
+    fn stationary_end<O: ClassObject + SolutionObject>(
+        k: &Kernel,
+        brep: &mut impl OffsetBrep<O>,
+        base_edgeuse: O,
+        vertex: O,
+        curve: O,
+        edge_middle: &mut Option<Option<f64>>,
+    ) -> Result<Option<f64>> {
+        let edge = brep
+            .edgeuse_edge(base_edgeuse)?
+            .ok_or(dangling("edge use without edge"))?;
+        let point = brep.vertex_point(vertex)?;
+        // AssertValid bounds an edge end by half the vertex's tolerance.
+        let tolerance = 0.5 * brep.vertex_tolerance(vertex)?;
+        let on_curve = Self::point_solve(
+            k,
+            brep,
+            curve,
+            SolverOperation::Minimize,
+            point,
+            tolerance.min(brep.brep_tolerance(edge)?),
+            Some(tolerance),
+            SolutionRequested::All,
+        )?;
+        let mut passages = Vec::new();
+        for solution in on_curve.as_slice() {
+            let parameter = solution.start.param(0)?;
+            if distance(curve_of(brep, curve)?.evaluate_point(k, parameter)?, point) <= tolerance {
+                passages.push(parameter);
+            }
+        }
+        if passages.len() < 2 {
+            return Ok(passages.first().copied());
+        }
+        let middle = match *edge_middle {
+            Some(middle) => middle,
+            None => {
+                let middle = Self::edge_middle_passage(k, brep, base_edgeuse, curve, tolerance)?;
+                *edge_middle = Some(middle);
+                middle
+            }
+        };
+        let Some(middle) = middle else {
+            return Ok(None);
+        };
+        let kept = passages_on_one_turn(
+            k,
+            curve_of(brep, curve)?,
+            &passages,
+            point,
+            point,
+            middle,
+            tolerance,
+        )?;
+        Ok(kept.first().and_then(|&index| passages.get(index)).copied())
     }
 
     /// Not upstream: where the middle of `base_edgeuse`'s edge drops onto `curve_3d`, for a

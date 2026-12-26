@@ -322,6 +322,8 @@ pub struct OffsetExecutive {
     /// (their faces, and every face at their vertices, keep their surfaces), and their
     /// edge uses ([`Self::keep_unmoved_edges`]).
     pub(super) kept_edges: BTreeSet<EdgeId>,
+    /// Stationary endpoints, including those of edges whose other endpoint moves.
+    pub(super) kept_vertices: BTreeSet<VertexId>,
     pub(super) kept_edgeuses: BTreeSet<EdgeuseId>,
     /// Not upstream: the original face uses of a local operation whose face keeps its
     /// surface and every edge and vertex unchanged ([`Self::keep_unmoved_edges`]).
@@ -623,6 +625,7 @@ impl OffsetExecutive {
             carries_round: super::reach::Rounds::default(),
             reads_tori: false,
             kept_edges: BTreeSet::new(),
+            kept_vertices: BTreeSet::new(),
             kept_edgeuses: BTreeSet::new(),
             kept_faceuses: BTreeSet::new(),
             crossing_edgeuses: BTreeSet::new(),
@@ -879,10 +882,16 @@ impl OffsetExecutive {
     /// [`SolidError::NotFound`] for a dangling id.
     pub(super) fn keep_unmoved_edges(&mut self, original: &Brep) -> Result<()> {
         self.kept_edges.clear();
+        self.kept_vertices.clear();
         self.kept_edgeuses.clear();
         self.kept_faceuses.clear();
         if self.operation != OffsetOperation::LocalOperation {
             return Ok(());
+        }
+        for v in bp1::vertices(original, None)? {
+            if self.keeps_vertex(original, v)? {
+                self.kept_vertices.insert(v);
+            }
         }
         for e in bp1::edges(original, None)? {
             let mut faces = edge::faces(original, e, None)?;
