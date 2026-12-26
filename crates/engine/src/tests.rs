@@ -19185,3 +19185,25 @@ fn a_set_screw_in_a_hole_into_a_cross_bore_follows_the_plate() {
     let z = joint["a"]["frame"]["origin"][2].as_f64().unwrap_or(f64::NAN);
     assert!((z - 8.0).abs() < 1e-6, "the screw stays at z = {z}");
 }
+
+#[test]
+fn probe_38010_rim_that_0_70_0_built() {
+    let mut out = String::new();
+    for (r, h, at, a, b) in [
+        (36.15, 15.37, [16.39749978953462, 32.21714606622089], 1.405, 1.605),
+        (20.0, 60.0, [0.0, -20.0], 1.0, 2.0),
+        (20.0, 60.0, [0.0, -20.0], 1.0, 1.1),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"radius": r, "height": h, "base": [0, 0, 0], "operation": "new", "body_name": "Part"}));
+        let got = s.execute(
+            "solid.fillet",
+            &json!({"edges": [[at[0], at[1], h]], "radius": a, "type": "variable", "radius2": a, "start": [r, 0, h], "mid": [[0.5, b]]}),
+        );
+        let got = got.map(|_| ()).map_err(|e| e.to_string());
+        let v = volume(&mut s);
+        let faces = s.world_state().unwrap().body("Part").unwrap().body.face_count();
+        out += &format!("PROBE r {r} {a}-{b}: {got:?} volume {v} faces {faces}\n");
+    }
+    panic!("{out}");
+}
