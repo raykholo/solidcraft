@@ -5848,3 +5848,100 @@ fn a_notched_strip_s_edges_are_rounded_with_one_piece_left_out() {
     let want = above + below;
     assert!((got - want).abs() < 1e-9 * want, "{got} vs {want}");
 }
+
+/// The open pocket has a 10 mm straight back and two radius-4 ends. Its floor is
+/// z = 5 and the front face y = 1.8 cuts it open. The unrounded volume is
+/// 3060 - 5 [10 (4 - 1.8) + 16 acos(1.8/4) - 1.8 sqrt(16 - 1.8^2)].
+/// A floor round r adds 10 (1 - pi/4) r^2 along the straight back. At each end,
+/// polar radius q runs from 4-r to 4, height h(q) = r - sqrt(r^2-(q-4+r)^2),
+/// and the angle above the front is acos(1.8/q). Thus the ends add
+/// 2 int[4-r,4] h(q) q acos(1.8/q) dq (r <= 2.2).
+/// Substitution q = 4-r + r sin^2(t) removes the square-root endpoint;
+/// 48- and 64-point quadrature agree beyond 25 decimal places for both radii.
+/// At r = 2.2 the straight rail is the front rim and the curved rails only touch it.
+#[test]
+fn a_floor_round_as_wide_as_the_floor_with_arc_ends_builds() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_ops::sweep::{self, Curve as Seg};
+    all_fixes();
+    let pi = std::f64::consts::PI;
+    for (s, turned, r, want) in [
+        (1.0, false, 2.1, 2_910.201_161_495_454),
+        (1.0, false, 2.2, 2_911.719_716_405_163),
+        (2.0, false, 2.2, 2_911.719_716_405_163),
+        (1.0, true, 2.2, 2_911.719_716_405_163),
+    ] {
+        let point = |x: f64, y: f64, z: f64| {
+            if turned {
+                [-s * y, s * x, s * z]
+            } else {
+                [s * x, s * y, s * z]
+            }
+        };
+        let line = |a: [f64; 2], b: [f64; 2]| Seg::Line {
+            start: point(a[0], a[1], 5.0),
+            end: point(b[0], b[1], 5.0),
+        };
+        let reference = if turned {
+            [0.0, 1.0, 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let arc = |x, start, end| Seg::Arc {
+            center: point(x, 0.0, 5.0),
+            axis: [0.0, 0.0, 1.0],
+            reference,
+            radius: 4.0 * s,
+            start,
+            end,
+        };
+        let profile = [
+            line([5.0, 4.0], [-5.0, 4.0]),
+            arc(-5.0, pi / 2.0, pi),
+            line([-9.0, 0.0], [-9.0, -2.0]),
+            line([-9.0, -2.0], [9.0, -2.0]),
+            line([9.0, -2.0], [9.0, 0.0]),
+            arc(5.0, 0.0, pi / 2.0),
+        ];
+        let block = if turned {
+            make_box(point(-15.0, 12.0, 0.0), [10.2 * s, 30.0 * s, 10.0 * s])
+        } else {
+            make_box(point(-15.0, 1.8, 0.0), [30.0 * s, 10.2 * s, 10.0 * s])
+        }
+        .unwrap();
+        let tool = sweep::extrude(
+            &profile,
+            [0.0, 0.0, 1.0],
+            5.0 * s,
+            0.0,
+            sweep::DraftCorner::default(),
+            true,
+        )
+        .unwrap();
+        let b = boolean(block, tool, BooleanOp::Subtract).unwrap().unwrap();
+        let v0 = b.volume(1e-12).unwrap();
+        let base = 3060.0
+            - 5.0 * (22.0 + 16.0 * det::acos(0.45) - 1.8 * det::sqrt(16.0 - 1.8 * 1.8));
+        assert!((v0 - base * s * s * s).abs() < 1e-7);
+        // Rebuild the saved input too; the smaller, previously valid round keeps its
+        // geometry through the same record boundary used by saved designs.
+        let (record, _) = b.to_record().unwrap();
+        let (b, _) = Body::from_record(&record, true).unwrap();
+        let e = edge_at(&b, point(0.0, 4.0, 5.0));
+        let chain = tangent_chain(&b, None, &[e], &[], 0.5 * pi / 180.0).unwrap();
+        assert_eq!(chain.members.len(), 3);
+        blend(&b, Blend::Round, &chain.members, &[r * s], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("scale {s}, turned {turned}, radius {r}: {e:?}"));
+        let v = b.volume(1e-12).unwrap();
+        assert!(
+            (v - want * s * s * s).abs() < 1e-6 * s * s * s,
+            "scale {s}, turned {turned}, radius {r}: {v} vs {}",
+            want * s * s * s
+        );
+        assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        let (rounded, _) = b.to_record().unwrap();
+        let (reopened, _) = Body::from_record(&rounded, true).unwrap();
+        assert!(reopened.check(CheckLevel::All).unwrap().is_valid());
+        assert!((reopened.volume(1e-12).unwrap() - v).abs() < 1e-6 * s * s * s);
+    }
+}

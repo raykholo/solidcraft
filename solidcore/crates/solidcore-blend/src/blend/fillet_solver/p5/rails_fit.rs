@@ -40,6 +40,9 @@
 //! `SmFilletCorner::Create`. The
 //! nearest-edge search of `sm_InsideMaterial` keeps the first of equally near edges, in
 //! the face's edge order, as the fork's strict `<` does. There is no recursion.
+//! A rail that only touches a convex rim has no interval on its face. Its classified
+//! contacts still identify the continued walls that trim a concave overflow; they must
+//! be read before adjacent off-face intervals are joined and those contacts are lost.
 
 use super::edge_ride::{edge_ride, ride_beyond};
 use super::{RailClassificationContext, LENT_CLASSIFICATION, OP};
@@ -55,7 +58,7 @@ use crate::error::{EntityRef, Result, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::global_solver::SolverOperation;
 use crate::intersect::api_intersectors::curve_plane_parameters;
-use crate::intersect::curve_class::p1::CurveClassification;
+use crate::intersect::curve_class::p1::{CurveClassification, CurveInterval};
 use crate::intersect::curve_class::p2::ResetOptions;
 use crate::intersect::point_class::{PointClassType, PointClassification};
 use crate::kernel::Kernel;
@@ -476,6 +479,82 @@ fn concave_blend_walls_past(
         }
     }
     Ok(past.then_some(walls))
+}
+
+/// The limiting event of [`concave_blend_walls_past`]: a rail that only touches
+/// its face's convex rim, with no interval on the face. All contacts must name one
+/// planar wall and the *whole* rail must be on its outward side. The point contacts
+/// identify the rim; being outside the trimmed face alone would not prove which wall
+/// bounds the added material. Linear sections keep the consumed-floor construction.
+fn concave_blend_wall_touched(
+    solver: &FilletSolver,
+    k: &Kernel,
+    target: &mut Brep,
+    face: FaceId,
+    rail: &Curve,
+    intervals: &[CurveInterval<FilletClassObject>],
+) -> Result<Option<Vec<(EdgeId, FaceId)>>> {
+    if !solver
+        .fillet_surface_generator()
+        .is_some_and(|g| g.meets_its_faces_tangentially())
+        || intervals
+            .iter()
+            .any(|i| i.mid.point_class() != PointClassType::Unknown)
+    {
+        return Ok(None);
+    }
+    let contacts: Vec<_> = intervals
+        .iter()
+        .flat_map(|i| [&i.start, &i.end])
+        .filter(|p| p.point_class() != PointClassType::Unknown)
+        .collect();
+    let Some(first) = intervals.first().filter(|_| !contacts.is_empty()) else {
+        return Ok(None);
+    };
+    for at in &contacts {
+        let (PointClassType::Edge, Some(object)) = (at.point_class(), at.object()) else {
+            return Ok(None);
+        };
+        let EntityRef::Edge(rim) = object.target_entity()? else {
+            return Ok(None);
+        };
+        if test_manifold_tangent_rollover_at(
+            k,
+            target,
+            rim,
+            at.t_param(),
+            solver.tangency_tolerance,
+        )?
+        .0
+        {
+            return Ok(None);
+        }
+    }
+    let Some(walls) = concave_blend_walls_past(
+        solver,
+        k,
+        target,
+        face,
+        rail,
+        &contacts,
+        first.interval.evaluate(0.5),
+    )? else {
+        return Ok(None);
+    };
+    let Some(&(_, wall)) = walls.first() else {
+        return Ok(None);
+    };
+    if walls.iter().any(|&(_, f)| f != wall) {
+        return Ok(None);
+    }
+    let Some(crate::blend::fillet_overflow::ContinuedWall::Plane { origin, outward }) =
+        crate::blend::fillet_overflow::ContinuedWall::of(k, target, wall)?
+    else {
+        return Ok(None);
+    };
+    Ok(rail
+        .is_on_positive_side_of_planes(k, &[origin], &[outward])?
+        .then_some(walls))
 }
 
 /// The walls a concave chamfer's rail that is nowhere on its face is trimmed by (not the
@@ -1257,6 +1336,26 @@ impl FilletSolver {
                     }
                     None => false,
                 };
+                // A rail that only touches a rim has no on-face interval. Its contact
+                // still bounds an overflow, before the off-face runs below are joined.
+                if trims_concave_overflow && !closed_rail {
+                    if let Some(walls) = concave_blend_wall_touched(
+                        solver.solver(),
+                        k,
+                        target,
+                        face,
+                        &curve,
+                        &intervals,
+                    )? {
+                        concave_overflow_trim = true;
+                        for wall in walls {
+                            if !continued_cliffs.contains(&wall) {
+                                continued_cliffs.push(wall);
+                            }
+                        }
+                        continue;
+                    }
+                }
                 let across_seam = closed_rail && n > 1 && off_face(0) && off_face(n - 1);
                 // the last interval of the run off the face at the rail's start
                 let mut seam_first = 0;
