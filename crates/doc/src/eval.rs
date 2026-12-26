@@ -17494,27 +17494,22 @@ fn eval_amalgamate(
     if imported.bodies.len() != tool.roles.len() {
         return Err(DocError::Invalid("the tool's bodies and their roles don't match".into()));
     }
-    if imported.bodies.iter().any(|b| b.body.is_mesh() || !ModelBody::new(String::new(), b.body.clone(), f.id).is_closed()) {
+    if imported
+        .bodies
+        .iter()
+        .zip(&tool.roles)
+        .any(|(b, role)| b.body.is_mesh() || (*role != Role::New && !ModelBody::new(String::new(), b.body.clone(), f.id).is_closed()))
+    {
         return Err(DocError::Invalid("an Amalgamate tool needs closed solid bodies, never meshes or open surfaces".into()));
     }
     let digest = kernel::records_digest(&tool.records)?.sha256.clone();
-    let author = crate::mat_inverse(&doc.component_transform(f.component))
-        .ok_or_else(|| DocError::Invalid("the Amalgamate's component has no invertible frame".into()))?;
     let mut placed: Vec<(crate::Mat, String)> = Vec::with_capacity(seeds.len());
-    // Select the requested quarter turn; the frame matcher does the geometry.
-    let angle = match turns {
-        0 => 0.0,
-        1 => std::f64::consts::FRAC_PI_2,
-        2 => std::f64::consts::PI,
-        _ => 270.0_f64.to_radians(),
-    };
     for seed in seeds {
         let key = seed.key()?;
         if placed.iter().any(|(_, kept)| kept == &key) {
             return Err(DocError::Invalid(format!("two seeds name the same place ({key})")));
         }
-        let local = crate::mat_mul(&author, &seed.placement(doc, st)?);
-        let frame = crate::AlignFrame::motion(&crate::IDENTITY, &local, !flip, angle, [true; 6])?;
+        let frame = crate::amalgam::seed_motion(doc, st, seed, f.component, turns, flip)?;
         placed.push((frame, key));
     }
     let copies = |role: Role| -> Result<Vec<Traced>> {

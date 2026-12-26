@@ -25,7 +25,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&PLACE_CONTRACT)
         .output(output_schema_for::<FeatureResult>)
         .enabled(not_in_sketch)
-        .params("path: the tool design (.sc); configuration?: its row, by name or id (null or left out: its saved state); parameters?: {name: expression | number} values on top of that row, checked by the tool design's rules and saved with this feature; tag?: the Amalgam Tag to place, by name (default: the last one there); seeds: [frame] (1 to 256, each as solid.align's from_frame takes one: {sketch, point|curve}, or a joint origin on a face, circle or edge: {face | circle | edge: [x, y, z]}); turns?: 0-3 quarter turns about each seed's z; flip?: bool (each copy turned over); remove_from?: [body] (required when the tool has Remove bodies, refused when it has none); add_to?: [body] (the same for Add bodies): places the tool, read from the file now and kept in this design, at every seed, its seat on the seed. At every seed the tool's Remove bodies are cut from remove_from first; only then are its Add bodies joined into add_to. Each copy's faces are named after its seed, so removing a seed renames nothing at the others. Not yet: a tool with New bodies."),
+        .params("path: the tool design (.sc); configuration?: its row, by name or id (null or left out: its saved state); parameters?: {name: expression | number} values on top of that row, checked by the tool design's rules and saved with this feature; tag?: the Amalgam Tag to place, by name (default: the last one there); seeds: [frame] (1 to 256, each as solid.align's from_frame takes one: {sketch, point|curve}, or a joint origin on a face, circle or edge: {face | circle | edge: [x, y, z]}); turns?: 0-3 quarter turns about each seed's z; flip?: bool (each copy turned over); remove_from?: [body] (required when the tool has Remove bodies, refused when it has none); add_to?: [body] (the same for Add bodies): places the tool, read from the file now and kept in this design, at every seed, its seat on the seed. At every seed the tool's Remove bodies are cut from remove_from first; only then are its Add bodies joined into add_to. Each copy's faces are named after its seed, so removing a seed renames nothing at the others. New bodies share one linked component per tool, tag, configuration and parameters, with one occurrence per seed; new?: bool (default true) leaves New bodies out when false."),
 ];
 
 fn amalgam_tag(s: &mut Session, p: &Value) -> Result<Value> {
@@ -75,7 +75,8 @@ fn amalgamate(s: &mut Session, p: &Value) -> Result<Value> {
             solidcraft_doc::amalgam::check_target(&st, body).map_err(|e| bad(cmd, e.to_string()))?;
         }
     }
-    let tool = read_tool(s, p, given, args.tag.as_deref(), cmd)?;
+    let mut tool = read_tool(s, p, given, args.tag.as_deref(), cmd)?;
+    tool.new = args.new.unwrap_or(true);
     // The seeds, each found on this design now and named by what it is found by.
     let mut seeds = Vec::with_capacity(args.seeds.len());
     let mut keys: Vec<String> = Vec::with_capacity(args.seeds.len());
@@ -108,7 +109,9 @@ fn amalgamate(s: &mut Session, p: &Value) -> Result<Value> {
 /// moved so the tag's seat is the origin, as B-rep records, with the design's names for their
 /// faces.
 fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) -> Result<AmalgamTool> {
-    let (part, source) = super::component_link::open_amalgam_tool(s, p, given, cmd)?;
+    let (part, mut source) = super::component_link::open_amalgam_tool(s, p, given, cmd)?;
+    // Definitions compare whole paths in memory; Save As files them relative to the design.
+    source.path = super::design_link::resolve(s.path.as_deref(), &source.path).to_string_lossy().into_owned();
     let shown = given;
     let tags: Vec<&solidcraft_doc::Feature> = part
         .doc
@@ -129,12 +132,6 @@ fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) 
     let FeatureKind::AmalgamTag { remove, add, new, seat } = &feature.kind else {
         return Err(bad(cmd, "the tag is not an Amalgam Tag"));
     };
-    if !new.is_empty() {
-        return Err(bad(
-            cmd,
-            format!("not supported yet: `{}` has New bodies, which come in as a part of their own in a later change", feature.name),
-        ));
-    }
     let st = part.model.state();
     let seat_frame = match seat {
         Some(seat) => {
@@ -167,7 +164,7 @@ fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) 
             placement: None,
             face_origin: (0..count as u64).collect(),
             brep: Some(brep),
-            sheet: false,
+            sheet: !b.is_closed(),
             copy_of: None,
             mesh: None,
             unchecked_faces: Vec::new(),
@@ -185,13 +182,18 @@ fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) 
     }];
     let mut records = solidcraft_kernel::ImportRecords::new(bodies, tree, Vec::new(), "SolidCraft".into());
     records.native = true;
-    Ok(AmalgamTool { source, tag: feature.name.clone(), records: records.into(), roles, faces })
+    Ok(super::amalgam_new::frozen_tool(s, AmalgamTool { new: true, source, tag: feature.name.clone(), records: records.into(), roles, faces }))
 }
 
 /// Parameter edits re-read the source atomically. An ordinary rebuild never does.
 pub(super) fn edit_parameters(s: &Session, feature: &solidcraft_doc::Feature, set: &mut Value, cmd: &str) -> Result<bool> {
     let FeatureKind::Amalgamate { tool, .. } = &feature.kind else { return Ok(false) };
     let Some(fields) = set.as_object_mut() else { return Ok(false) };
+    let changed_new = fields.contains_key("new");
+    if let Some(value) = fields.remove("new") {
+        let enabled = value.as_bool().ok_or_else(|| bad(cmd, "`new` must be true or false"))?;
+        fields.insert("tool.new".into(), Value::Bool(enabled));
+    }
     let mut supplied = fields.remove("parameters");
     if let Some(value) = fields.remove("tool.source.parameters") {
         if supplied.is_some() {
@@ -221,7 +223,12 @@ pub(super) fn edit_parameters(s: &Session, feature: &solidcraft_doc::Feature, se
         }
         supplied = Some(values);
     }
-    let Some(values) = supplied else { return Ok(false) };
+    let Some(values) = supplied else {
+        if changed_new && (fields.contains_key("tool") || fields.keys().any(|key| key.starts_with("tool.") && key != "tool.new")) {
+            return Err(bad(cmd, "changing `new` keeps the embedded tool"));
+        }
+        return Ok(changed_new);
+    };
     // A parameter edit never changes the source path, row, tag or embedded records by hand.
     if fields.contains_key("tool") {
         let expected = serde_json::to_value(tool).map_err(|e| bad(cmd, e.to_string()))?;
@@ -238,7 +245,7 @@ pub(super) fn edit_parameters(s: &Session, feature: &solidcraft_doc::Feature, se
             return Err(bad(cmd, "a tool parameter edit keeps its source and tag"));
         }
     }
-    if fields.keys().any(|k| k.starts_with("tool.")) {
+    if fields.keys().any(|k| k.starts_with("tool.") && k != "tool.new") {
         return Err(bad(cmd, "a tool parameter edit keeps its source and tag"));
     }
     let mut params = serde_json::json!({"configuration": tool.source.configuration, "parameters": values});
@@ -246,7 +253,8 @@ pub(super) fn edit_parameters(s: &Session, feature: &solidcraft_doc::Feature, se
         params["configuration_identity"] = serde_json::json!(tool.source.configuration_identity);
     }
     let file = super::design_link::resolve(s.path.as_deref(), &tool.source.path);
-    let next = read_tool(s, &params, &file.to_string_lossy(), Some(&tool.tag), cmd)?;
+    let mut next = read_tool(s, &params, &file.to_string_lossy(), Some(&tool.tag), cmd)?;
+    next.new = fields.remove("tool.new").and_then(|v| v.as_bool()).unwrap_or(tool.new);
     fields.insert("tool".into(), serde_json::to_value(next).map_err(|e| bad(cmd, e.to_string()))?);
     Ok(true)
 }

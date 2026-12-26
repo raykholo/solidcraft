@@ -8519,6 +8519,9 @@ pub struct Document {
     /// Components linked to another design file (by component id).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub links: std::collections::BTreeMap<u64, DesignLink>,
+    /// Linked New-body definitions and their seed-keyed Amalgamate placements.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub amalgam_new: std::collections::BTreeMap<u64, crate::amalgam::AmalgamNewLink>,
     /// Set in a file saved without the bodies of its linked designs and linked STEP files
     /// (`file.save`'s `linked_bodies: false`): the Import feature of each link is saved with no
     /// STEP text and no records, the Mesh Import feature beside a linked design's link with no
@@ -9296,6 +9299,7 @@ impl Document {
             parts: Default::default(),
             gears: Default::default(),
             links: Default::default(),
+            amalgam_new: Default::default(),
             linked_bodies_left_out: false,
             body_components: Default::default(),
             body_offsets: Default::default(),
@@ -9788,6 +9792,7 @@ impl Document {
             parts,
             gears,
             links,
+            amalgam_new,
             linked_bodies_left_out,
             configs,
             favorites,
@@ -9881,6 +9886,7 @@ impl Document {
             && *plastic == other.plastic
             && *parts == other.parts
             && *gears == other.gears
+            && *amalgam_new == other.amalgam_new
             && *links == other.links
             && *linked_bodies_left_out == other.linked_bodies_left_out
             && *configs == other.configs

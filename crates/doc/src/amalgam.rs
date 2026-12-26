@@ -103,8 +103,8 @@ pub const MAX_SEEDS: usize = 256;
 /// Where a tool design was read from, so it can be read again (Update Links).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AmalgamSource {
-    /// The tool design's file: relative to this design's folder once this design is saved, else
-    /// as given (`/` separates folders).
+    /// The tool design's whole path in memory, relative to this design's folder in its file
+    /// once saved (`/` separates folders).
     pub path: String,
     /// The tool design's configuration row, by stable id. Without one, its saved state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,16 +125,32 @@ pub struct AmalgamSource {
 /// tool's file), each with its role and the names the tool design gives its faces.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AmalgamTool {
+    /// Bring in New bodies (the only optional role).
+    #[serde(default = "bring_new")]
+    pub new: bool,
     pub source: AmalgamSource,
     /// The tag the bodies were taken by: its feature's name in the tool design.
     pub tag: String,
-    /// The bodies, in the tag's order (Remove, then Add).
+    /// The bodies, in the tag's order (Remove, then Add, then New).
     pub records: solidcraft_kernel::SharedRecords,
     /// Each body's role, in the records' order.
     pub roles: Vec<Role>,
     /// Each body's face names in the tool design, by body then face (empty where not known).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faces: Vec<Vec<String>>,
+}
+
+fn bring_new() -> bool {
+    true
+}
+
+/// Ownership of a linked New-body definition, independent of its timeline owners so deleting
+/// an Amalgamate can still remove its placements. The snapshot stays frozen with Remove/Add.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AmalgamNewLink {
+    pub tool: Box<AmalgamTool>,
+    /// Owner feature id, then seed identity, then occurrence id. Never list positions.
+    pub occurrences: std::collections::BTreeMap<u64, std::collections::BTreeMap<String, u64>>,
 }
 
 impl AmalgamTool {
@@ -171,13 +187,19 @@ pub fn check_placement(tool: &AmalgamTool, seeds: usize, turns: u32, remove_from
     if turns > 3 {
         return Err(DocError::Invalid(format!("{turns} quarter turns: give 0 to 3")));
     }
-    if tool.roles.is_empty() || tool.roles.len() != tool.records.bodies.len() || tool.roles.contains(&Role::New) {
+    if tool.roles.is_empty() || tool.roles.len() != tool.records.bodies.len() {
         return Err(DocError::Invalid("the tool's bodies and their roles don't match".into()));
     }
     if tool.roles.len() > MAX_TAGGED {
         return Err(DocError::Invalid(format!("the tool has {} bodies; an Amalgam Tag takes at most {MAX_TAGGED}", tool.roles.len())));
     }
-    if let Some(body) = tool.records.bodies.iter().find(|body| body.mesh.is_some() || body.sheet) {
+    if let Some(body) = tool
+        .records
+        .bodies
+        .iter()
+        .zip(&tool.roles)
+        .find_map(|(body, role)| (body.mesh.is_some() || (body.sheet && *role != Role::New)).then_some(body))
+    {
         return Err(DocError::Invalid(format!("the tool body `{}` is a mesh or surface body: Amalgamate takes closed solids only", body.name)));
     }
     for (role, targets, key, verb) in [(Role::Remove, remove_from, "remove_from", "cut from"), (Role::Add, add_to, "add_to", "joined into")] {
@@ -243,6 +265,22 @@ impl AmalgamSeed {
         };
         Ok(crate::mat_mul(&world, &local))
     }
+}
+
+/// The same seed motion for the boolean bodies and the linked New occurrence, in `component`.
+pub fn seed_motion(doc: &Document, st: &ModelState, seed: &AmalgamSeed, component: u64, turns: u32, flip: bool) -> Result<crate::Mat> {
+    let author = crate::mat_inverse(&doc.component_transform(component))
+        .ok_or_else(|| DocError::Invalid("the Amalgamate's component has no invertible frame".into()))?;
+    let local = crate::mat_mul(&author, &seed.placement(doc, st)?);
+    // The four angles of the existing quarter-turn placement, selected without new maths.
+    let angle = match turns {
+        0 => 0.0,
+        1 => std::f64::consts::FRAC_PI_2,
+        2 => std::f64::consts::PI,
+        3 => 4.712_388_980_384_69,
+        _ => return Err(DocError::Invalid("quarter turns: give 0 to 3".into())),
+    };
+    crate::AlignFrame::motion(&crate::IDENTITY, &local, !flip, angle, [true; 6])
 }
 
 /// A seed's named geometry, rather than coordinates or a list index. Both walls of a

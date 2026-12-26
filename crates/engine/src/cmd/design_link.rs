@@ -324,8 +324,21 @@ fn amalgam_paths_through(design: &mut Cow<'_, Document>, map: impl Fn(&str) -> S
             (next != tool.source.path).then_some((i, next))
         })
         .collect();
-    if changed.is_empty() {
+    let definitions: Vec<_> = design
+        .amalgam_new
+        .iter()
+        .filter_map(|(id, link)| {
+            let next = map(&link.tool.source.path);
+            (next != link.tool.source.path).then_some((*id, next))
+        })
+        .collect();
+    if changed.is_empty() && definitions.is_empty() {
         return;
+    }
+    for (id, path) in definitions {
+        if let Some(link) = design.to_mut().amalgam_new.get_mut(&id) {
+            link.tool.source.path = path;
+        }
     }
     for (i, path) in changed {
         if let Some(FeatureKind::Amalgamate { tool, .. }) = design.to_mut().features.get_mut(i).map(|f| &mut f.kind) {

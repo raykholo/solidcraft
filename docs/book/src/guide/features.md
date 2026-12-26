@@ -990,7 +990,7 @@ geometry, or a saved joint origin's name or stable `id`. Seeds may lie anywhere 
 design. A bare clicked point is refused. Moving a seed moves its tool copy; a saved
 origin keeps that relationship when renamed or edited.
 
-Every role in the tool needs targets: `remove_from` for Remove and `add_to` for Add.
+Remove and Add always need targets: `remove_from` for Remove and `add_to` for Add.
 All Remove bodies are cut at every seed before any Add body is joined. An Add body that
 touches none of its targets comes in as a body of its own, as in a join. `turns` is
 0–3 quarter turns about the seed's z axis; `flip` turns each copy over. Face names
@@ -999,9 +999,24 @@ feature are refused with a reason; place it at more seeds instead.
 
 The tool's exact bodies are embedded in the receiving design, which opens and
 rebuilds without the tool file. Editing that file leaves existing placements alone.
-Tools with New bodies are refused for now. Sheet metal targets are refused before
-placement to preserve their flat patterns: make the hole with Hole or Extrude instead.
-A sheet body elsewhere in the design does not prevent placement on ordinary solids.
+New bodies come in as linked components: one definition per tool file, tag, configuration
+row and set of parameter values, with one occurrence per seed. Two Amalgamates using the
+same selection share that definition, so ten M3 nuts are one parts-list row of ten;
+a second size gets its own row. `new: false` leaves New bodies out (default: true).
+New is the only optional role, and a New-only tool needs no targets. Occurrences follow
+their seed identities through reordering, additions and moves, retaining their individual
+visibility and the shared definition's colour. Suppressing or deleting the feature
+removes its occurrences; undo restores them. The exact New bodies stay embedded even when saving with
+`linked_bodies: false`.
+
+Existing link commands refuse to update or relink an Amalgamate component alone: that
+would split its New bodies from the frozen Remove/Add snapshot. Shared Amalgamate
+Update Links is not supported yet. Colours and notes belong to the shared component definition;
+individual occurrence colours and notes are not supported.
+
+Sheet metal targets are refused before placement to preserve their flat patterns: make
+the hole with Hole or Extrude instead. A sheet body elsewhere in the design does not
+prevent placement on ordinary solids.
 
 ### Tool sizes
 

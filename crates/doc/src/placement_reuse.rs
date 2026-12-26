@@ -1360,6 +1360,7 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         parts,
         gears,
         links,
+        amalgam_new,
         // What a file keeps of its links; a design in memory holds their bodies either way.
         linked_bodies_left_out: _,
         configs,
@@ -1448,6 +1449,7 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         && *plastic == b.plastic
         && *parts == b.parts
         && *gears == b.gears
+        && *amalgam_new == b.amalgam_new
         && *links == b.links
         && *configs == b.configs
         && *favorites == b.favorites

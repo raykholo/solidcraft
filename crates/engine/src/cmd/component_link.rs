@@ -365,7 +365,9 @@ pub(super) fn leave_out_linked_bodies(design: &mut std::borrow::Cow<'_, Document
     let features: Vec<u64> = doc
         .links
         .iter()
-        .filter(|(comp, link)| link.importer.is_none() && link_file_problem(doc, **comp, link, from).is_none())
+        .filter(|(comp, link)| {
+            !doc.amalgam_new.contains_key(*comp) && link.importer.is_none() && link_file_problem(doc, **comp, link, from).is_none()
+        })
         .flat_map(|(comp, l)| {
             let meshes = if l.is_design() { mesh_feature_of(doc, *comp, l) } else { None };
             std::iter::once(l.feature).chain(meshes)
@@ -5189,7 +5191,7 @@ pub(super) fn insert_design(s: &mut Session, p: &Value) -> Result<Value> {
             Source::File(file) => {
                 let target = link_target(file);
                 s.doc.links.iter().find_map(|(&id, link)| {
-                    if selected_configuration(link) != configuration {
+                    if s.doc.amalgam_new.contains_key(&id) || selected_configuration(link) != configuration {
                         return None;
                     }
                     let stored = link_target(&resolve(s.path.as_deref(), &link.path));

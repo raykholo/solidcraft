@@ -63,6 +63,9 @@ pub struct AmalgamateParams {
     #[serde(deserialize_with = "seeds")]
     #[schemars(with = "Vec<SeedSchema>", length(min = 1, max = 256))]
     pub seeds: Vec<Value>,
+    /// Include the tool's New bodies as linked component occurrences. Default: true.
+    #[serde(default)]
+    pub new: Option<bool>,
     /// Quarter turns about each seed's z, the same for every copy. Default: 0.
     #[serde(default)]
     #[schemars(range(max = 3))]
@@ -93,7 +96,7 @@ impl JsonSchema for SeedSchema {
     }
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let frame = generator.subschema_for::<FrameSchema>();
-        schemars::json_schema!({"anyOf": [frame, {"type": "integer", "minimum": 1}]})
+        schemars::json_schema!({"anyOf": [frame, {"type": "integer", "minimum": 1}, {"type": "string", "minLength": 1, "maxLength": 256}]})
     }
 }
 
@@ -104,7 +107,7 @@ fn seeds<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Value>, D::Error> {
         _ => return Err(D::Error::custom("must be a list of 1 to 256 frames")),
     };
     for (i, v) in list.iter().enumerate() {
-        if v.as_u64().is_some_and(|id| id > 0) {
+        if v.as_u64().is_some_and(|id| id > 0) || v.as_str().is_some_and(|name| !name.trim().is_empty() && name.chars().count() <= 256) {
             continue;
         }
         if let Some(problem) = frame_problem(v, &format!("seeds[{i}]")) {

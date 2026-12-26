@@ -18,6 +18,10 @@ use crate::schema::{ParamCheck, input_schema_for, output_schema_for};
 #[test]
 fn schemas_and_the_key_check_agree() {
     assert_keys(
+        input_schema_for::<super::amalgam::AmalgamateParams>(),
+        &["add_to", "configuration", "flip", "name", "new", "parameters", "participants", "path", "remove_from", "seeds", "tag", "turns"],
+    );
+    assert_keys(
         input_schema_for::<MoveParams>(),
         &[
             "about",

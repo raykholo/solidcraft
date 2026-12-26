@@ -16,7 +16,7 @@ fn schemas_and_the_key_check_agree() {
 fn the_amalgamate_schema_and_the_key_check_agree() {
     assert_keys(
         input_schema_for::<AmalgamateParams>(),
-        &["add_to", "configuration", "flip", "name", "parameters", "participants", "path", "remove_from", "seeds", "tag", "turns"],
+        &["add_to", "configuration", "flip", "name", "new", "parameters", "participants", "path", "remove_from", "seeds", "tag", "turns"],
     );
     let schema = input_schema_for::<AmalgamateParams>();
     let mut required: Vec<&str> = schema.as_value()["required"].as_array().unwrap().iter().filter_map(serde_json::Value::as_str).collect();
@@ -95,4 +95,19 @@ fn the_reply_is_a_feature_result() {
     let reply = s.execute("solid.amalgam_tag", &json!({"remove": "Pocket"})).unwrap();
     let schema = output_schema_for::<FeatureResult>();
     assert!(conforms(schema.as_value(), schema.as_value(), &reply), "{reply}");
+}
+
+/// Saved origin names were already accepted by the handler and documented as seeds; the
+/// contract must let them reach that lookup. New is optional and strictly boolean.
+#[test]
+fn named_origin_seeds_and_the_optional_new_boolean_reach_the_handler() {
+    for new in [None, Some(true), Some(false)] {
+        let mut params = json!({"path": "nut.sc", "seeds": ["Seat"]});
+        if let Some(new) = new {
+            params["new"] = json!(new);
+        }
+        let parsed: AmalgamateParams = serde_json::from_value(params).unwrap();
+        assert_eq!(parsed.new, new);
+    }
+    assert!(serde_json::from_value::<AmalgamateParams>(json!({"path": "nut.sc", "seeds": ["Seat"], "new": "false"})).is_err());
 }
