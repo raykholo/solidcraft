@@ -5674,6 +5674,260 @@ fn a_chain_round_a_tower_s_foot_hangs_on_the_floor_s_rim_from_the_floor_s_width_
     }
 }
 
+/// A square plate's corner section of the rolling-ball envelope, with the tower corner's
+/// axis as origin. The centre C = (a cos t, a sin t, z), a = r + R, touches the cylinder r.
+/// Its lower foot E is (min(Cx, bx), min(Cy, by), 0): on the floor or one rim.
+/// Thus z = sqrt(R^2 - |Cxy - Exy|^2). Differentiating gives z' and z'' below.
+///
+/// These are normal sections, not radial sections: with L = sqrt(a^2 + z'^2), k = R z'/L,
+/// h = R a/L and q = a - R cos p, the section is
+/// Pxy = q e_radial + k sin p e_tangent, Pz = z - h sin p,
+/// from p = 0 at the wall to cos p = (a - E dot e_radial)/R at E.
+/// Its upward projected Jacobian is J = R q sin p + k^2 sin p cos p + R k' sin^2 p.
+/// The returned densities are integral(Pz J dp) for volume and integral(J dp) for floor area.
+/// Integrating them over t includes the section's lower end on the rim itself; carrying a
+/// wall's plane on and trimming there gives a different integral.
+fn square_corner_section(
+    r: f64,
+    big: f64,
+    bounds: [f64; 2],
+    t: f64,
+    hanging: [bool; 2],
+) -> [f64; 2] {
+    let a = r + big;
+    let (c, s) = (t.cos(), t.sin());
+    let mut foot = [a * c, a * s];
+    let mut first = [0.0; 2];
+    let mut second = [0.0; 2];
+    if hanging[0] {
+        foot[0] = bounds[0];
+        first[0] = -a * s;
+        second[0] = -a * c;
+    }
+    if hanging[1] {
+        foot[1] = bounds[1];
+        first[1] = a * c;
+        second[1] = -a * s;
+    }
+    let d = [a * c - foot[0], a * s - foot[1]];
+    let z = (big * big - d[0] * d[0] - d[1] * d[1]).sqrt();
+    let zp = -(d[0] * first[0] + d[1] * first[1]) / z;
+    let zpp = -(first[0] * first[0]
+        + d[0] * second[0]
+        + first[1] * first[1]
+        + d[1] * second[1]
+        + zp * zp)
+        / z;
+    let length = (a * a + zp * zp).sqrt();
+    let k = big * zp / length;
+    let h = big * a / length;
+    let kp = big * a * a * zpp / (length * length * length);
+    let co = ((a - foot[0] * c - foot[1] * s) / big).clamp(-1.0, 1.0);
+    let phi = co.acos();
+    let sn = phi.sin();
+    let sin2 = (phi - sn * co) / 2.0;
+    let sin3 = 2.0 / 3.0 - co + co * co * co / 3.0;
+    let i1 = z * (1.0 - co) - h * sin2;
+    let i2 = z * sn * sn / 2.0 - h * sn * sn * sn / 3.0;
+    let i3 = z * sin2 - h * sin3;
+    [
+        big * a * i1 + (k * k - big * big) * i2 + big * kp * i3,
+        big * a * (1.0 - co) + (k * k - big * big) * sn * sn / 2.0 + big * kp * sin2,
+    ]
+}
+
+/// Volume and consumed floor area for a square plate reaching `widths` past the two walls.
+/// Composite Simpson integration in angle, split at every floor/rim transition.
+/// A piece keeps its one-sided contact regime at its ends, where z'' can jump.
+fn square_tower_measures(widths: [f64; 2], r: f64, big: f64, steps: u32) -> [f64; 2] {
+    assert!(steps > 0 && steps % 2 == 0);
+    let a = r + big;
+    let bounds = [r + widths[0], r + widths[1]];
+    let alpha = (bounds[0] / a).min(1.0).acos();
+    let beta = (bounds[1] / a).min(1.0).asin();
+    // A vertex-supported canal can fold; its signed surface integral is not a volume oracle.
+    assert!(
+        alpha <= beta,
+        "vertex contact needs a separate envelope analysis"
+    );
+    let mut cuts = vec![0.0, PI / 2.0, alpha, beta];
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup();
+    let mut corner = [0.0; 2];
+    for pair in cuts.windows(2) {
+        let (lo, hi) = (pair[0], pair[1]);
+        let mid = (lo + hi) / 2.0;
+        let hanging = [a * mid.cos() > bounds[0], a * mid.sin() > bounds[1]];
+        let step = (hi - lo) / f64::from(steps);
+        for i in 0..=steps {
+            let weight = if i == 0 || i == steps {
+                1.0
+            } else if i % 2 == 0 {
+                2.0
+            } else {
+                4.0
+            };
+            let section = square_corner_section(r, big, bounds, lo + f64::from(i) * step, hanging);
+            for (total, value) in corner.iter_mut().zip(section) {
+                *total += step * weight * value / 3.0;
+            }
+        }
+    }
+    let section_area = |w: f64| {
+        let d = (big - w).max(0.0);
+        let z = (big * big - d * d).sqrt();
+        (big - d) * z - PI * big * big / 4.0 + d * z / 2.0 + big * big * (d / big).asin() / 2.0
+    };
+    let original =
+        (30.0 + widths[0]) * (30.0 + widths[1]) * 10.0 + (900.0 - r * r * (1.0 - PI / 4.0)) * 20.0;
+    [
+        original + (30.0 - r) * (section_area(widths[0]) + section_area(widths[1])) + corner[0],
+        (30.0 - r) * (widths[0].min(big) + widths[1].min(big)) + corner[1],
+    ]
+}
+
+/// The integral is independent of the blend implementation. At 128 and 256 steps per angular
+/// piece it gives respectively (mm^3):
+/// (w4, r2, R3) 29659.0919051985 / 29659.0919051985 (floor contact);
+/// (w4, r2, R4.5) 29799.9952279633 / 29799.9952279633;
+/// (w4, r2, R6) 29920.3761701270 / 29920.3761701180;
+/// (w3, r1, R3.5) 29038.7896902758 / 29038.7896902757;
+/// (wx4, wy8, r2, R4.5) 31163.3496630660 / 31163.3496630659;
+/// (wx4, wy8, r2, R6) 31328.1901208513 / 31328.1901208468.
+/// These specify the hanging construction; they do not claim the kernel builds it.
+#[test]
+fn the_square_corner_canal_integral_has_converged_volumes_and_floor_areas() {
+    for (widths, r, big, want) in [
+        ([4.0, 4.0], 2.0, 3.0, 29_659.091_9),
+        ([4.0, 4.0], 2.0, 4.5, 29_799.995_2),
+        ([4.0, 4.0], 2.0, 6.0, 29_920.376_2),
+        ([3.0, 3.0], 1.0, 3.5, 29_038.789_7),
+        ([4.0, 8.0], 2.0, 4.5, 31_163.349_7),
+        ([4.0, 8.0], 2.0, 6.0, 31_328.190_1),
+    ] {
+        let coarse = square_tower_measures(widths, r, big, 128);
+        let fine = square_tower_measures(widths, r, big, 256);
+        assert!((coarse[0] - fine[0]).abs() < 1e-7, "{widths:?} r{r} R{big}");
+        assert!((fine[0] - want).abs() < 0.000_05, "{} vs {want}", fine[0]);
+        // Independently integrate the floor boundary, not its swept sections: the inner
+        // quarter circle r, the outer circle a where on the floor, and the two straight rims.
+        let a = r + big;
+        let (bx, by) = (r + widths[0], r + widths[1]);
+        let alpha = (bx / a).min(1.0).acos();
+        let beta = (by / a).min(1.0).asin();
+        let outer = (bx * a * alpha.sin() + a * a * (beta - alpha) + by * a * beta.cos()) / 2.0;
+        let floor =
+            (30.0 - r) * (widths[0].min(big) + widths[1].min(big)) + outer - PI * r * r / 4.0;
+        assert!((fine[1] - floor).abs() < 1e-7, "{} vs {floor}", fine[1]);
+    }
+}
+
+/// Floor-supported controls use the same oracle as the hanging targets above. The square
+/// and mirrored corner must retain the plate's side areas; only the floor under the round goes.
+#[test]
+fn floor_supported_square_corner_rounds_keep_the_plate_s_sides() {
+    for (w, r, big, mirrored) in [
+        (4.0, 2.0, 3.0, false),
+        (4.0, 2.0, 3.0, true),
+        (3.0, 1.0, 2.5, false),
+    ] {
+        fixes();
+        let (body, foot) = tower_on_plate(w, r, 1, false, mirrored);
+        blend(
+            &body,
+            Blend::Round,
+            &foot,
+            &vec![big; foot.len()],
+            &[],
+            Corners::Filled,
+        )
+        .unwrap();
+        let report = body.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "w{w} r{r} R{big}: {report}");
+        let [volume, consumed] = square_tower_measures([w, w], r, big, 128);
+        assert!((body.volume(1e-10).unwrap() - volume).abs() < 1e-4);
+        let (_, order) = body.to_record().unwrap();
+        let sign = if mirrored { -1.0 } else { 1.0 };
+        for point in [
+            [sign * (30.0 + w), 15.0, -5.0],
+            [sign * 15.0, 30.0 + w, -5.0],
+        ] {
+            let side = body.face_at(&order, point, 1e-6).unwrap().unwrap();
+            let area = body.face_area(&order, side, 1e-10).unwrap();
+            assert!((area - 10.0 * (30.0 + w)).abs() < 1e-6);
+        }
+        let floor = body
+            .face_at(&order, [sign, 30.0 + w - 0.25, 0.0], 1e-6)
+            .unwrap()
+            .unwrap();
+        let before = (30.0 + w) * (30.0 + w) - 900.0 + r * r * (1.0 - PI / 4.0);
+        assert!((body.face_area(&order, floor, 1e-10).unwrap() - (before - consumed)).abs() < 1e-6);
+    }
+}
+
+/// The same floor-supported control with unequal widths, and with the plate's corner cut
+/// across x + y = 64. At R3 the outer floor rail is the circle of radius 5 about (28, 28),
+/// whose largest x + y is 56 + 5 sqrt(2) < 64, so the cut cannot touch the round.
+#[test]
+fn floor_supported_corner_rounds_keep_unequal_and_chamfered_plate_faces() {
+    use solidcore_ops::prism::extrude_planar_regions;
+    use solidcore_record::{Plane, Region2};
+    for chamfer in [false, true] {
+        fixes();
+        let (mut body, _) = tower_on_plate(4.0, 2.0, 1, false, false);
+        let widths = if chamfer { [4.0, 4.0] } else { [4.0, 8.0] };
+        if chamfer {
+            let cutter = Region2 {
+                outer: rounded_outline(&[[30.0, 34.0], [34.0, 30.0], [34.0, 34.0]], &[]),
+                holes: vec![],
+            };
+            let cutter = extrude_planar_regions(&Plane::XY, &[cutter], -10.0, 0.0).unwrap();
+            body = boolean(body, cutter, BooleanOp::Subtract).unwrap().unwrap();
+        } else {
+            let extra = make_box([0.0, 34.0, -10.0], [34.0, 4.0, 10.0]).unwrap();
+            body = boolean(body, extra, BooleanOp::Union).unwrap().unwrap();
+        }
+        let d = 2.0 * std::f64::consts::FRAC_1_SQRT_2;
+        let foot: Vec<_> = [
+            [15.0, 30.0, 0.0],
+            [28.0 + d, 28.0 + d, 0.0],
+            [30.0, 15.0, 0.0],
+        ]
+        .iter()
+        .map(|&p| edge_at(&body, p))
+        .collect();
+        blend(&body, Blend::Round, &foot, &[3.0; 3], &[], Corners::Filled).unwrap();
+        let report = body.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "chamfer {chamfer}: {report}");
+        let cut = if chamfer { 4.0 } else { 0.0 };
+        let [volume, consumed] = square_tower_measures(widths, 2.0, 3.0, 128);
+        assert!((body.volume(1e-10).unwrap() - (volume - 5.0 * cut * cut)).abs() < 1e-4);
+        let (_, order) = body.to_record().unwrap();
+        for (point, length) in [
+            ([34.0, 15.0, -5.0], 30.0 + widths[1] - cut),
+            ([15.0, 30.0 + widths[1], -5.0], 34.0 - cut),
+        ] {
+            let side = body.face_at(&order, point, 1e-6).unwrap().unwrap();
+            assert!((body.face_area(&order, side, 1e-10).unwrap() - 10.0 * length).abs() < 1e-6);
+        }
+        if chamfer {
+            let side = body
+                .face_at(&order, [32.0, 32.0, -5.0], 1e-6)
+                .unwrap()
+                .unwrap();
+            assert!(
+                (body.face_area(&order, side, 1e-10).unwrap() - 40.0 * 2.0_f64.sqrt()).abs() < 1e-6
+            );
+        }
+        let floor = body
+            .face_at(&order, [1.0, 30.0 + widths[1] - 0.25, 0.0], 1e-6)
+            .unwrap()
+            .unwrap();
+        let before = 34.0 * (30.0 + widths[1]) - cut * cut / 2.0 - 900.0 + 4.0 * (1.0 - PI / 4.0);
+        assert!((body.face_area(&order, floor, 1e-10).unwrap() - (before - consumed)).abs() < 1e-6);
+    }
+}
+
 /// #22150: the plate of [`tower_on_plate`] with its corner left sharp, the floor 4 wide along the
 /// walls and wider at the corner. A round of 3 touches the floor all along. Past 4 the ball hangs
 /// on one rim along a wall; round the corner of 2 its centre runs `2 + big` from the corner's axis,
