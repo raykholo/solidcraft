@@ -2612,6 +2612,7 @@ impl Model {
             model.cache = Arc::new(std::sync::Mutex::new(cache));
             model.component_keys = pass1_component_keys;
         }
+        model.show_hardware(doc);
         Ok(model)
     }
 }

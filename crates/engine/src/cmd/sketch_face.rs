@@ -261,6 +261,15 @@ fn capture_impl(
                     continue;
                 }
             };
+            if body.hardware.is_some() && !holding.is_empty() {
+                return Err(bad(
+                    cmd,
+                    format!(
+                        "`{}` is press-in hardware made from a mounting hole; edit the hardware feature instead of modelling on its part",
+                        body.name
+                    ),
+                ));
+            }
             work = work.saturating_add(holding.len());
             for (index, _) in holding {
                 if requested_index.is_some_and(|requested| requested != index) {

@@ -1,0 +1,7 @@
+{
+  "en": {
+    "ui.hardware_part_other_side": "Opposite side",
+    "ui.hardware_show_part": "Show the part",
+    "ui.hardware_show_part_hint": "Show a separate purchased part at each mounting hole. A stud's head and a standoff's hex head are pressed into the sheet's own material, so they are omitted from the part. Standoffs are blind. Opposite side changes the part only; the mounting hole keeps its drilling direction."
+  }
+}
