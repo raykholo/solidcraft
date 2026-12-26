@@ -1,0 +1,1 @@
+blend: loft-foot chamfer corner solves keep the chord's mixed derivative when continued past a band's ends (#38005)

@@ -34524,7 +34524,9 @@ fn assert_chamfered_foot(loft: &Body, made: &Body, d: f64, far: f64, name: &str)
 /// built held before and the larger did not.
 #[test]
 fn a_loft_foot_chamfer_closes_held_at_every_station() {
-    use solidcore::blend::fillet_executive::session::{open_chains_held_stationwise, FilletSession};
+    use solidcore::blend::fillet_executive::session::{
+        open_chains_held_stationwise, FilletSession,
+    };
     use solidcore::surface::procedural_blend::chamfer::ChamferSize;
 
     all_fixes();

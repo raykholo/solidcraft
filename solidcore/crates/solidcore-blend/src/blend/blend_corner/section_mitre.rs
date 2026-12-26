@@ -282,37 +282,52 @@ impl ChordAt {
     /// (`side.along`) the end section carried on straight ([`Self::carried_along`]): a solve may
     /// step there, and the surface's own evaluation would stop at the end. A station found past
     /// an end of `u` is on no section of the chamfer: its trim is held in the domain and proved
-    /// against the edge there. `None` where the evaluation returns too few partials.
+    /// against the edge there. The mixed partial keeps the continued chord's directions: at
+    /// `du, dv` past the evaluated point they are `S_u + S_uv dv` and `S_v + S_uv du`.
+    /// `None` where the evaluation returns too few partials.
     fn of(k: &Kernel, surface: &Surface, uv: Point2, side: Sides) -> Result<Option<Self>> {
-        let flags = EvaluateFlags {
-            u_side: Side::Left,
-            v_side: Side::Left,
-            only_upper_half: true,
-            non_zero_tangents: false,
-        };
         let [u_least, u_most] = side.along;
         let [v_least, v_most] = side.across;
         let u = uv.x.max(u_least).min(u_most);
         let v = uv.y.max(v_least).min(v_most);
+        let inside = u == uv.x && v == uv.y;
+        let flags = EvaluateFlags {
+            u_side: Side::Left,
+            v_side: Side::Left,
+            only_upper_half: inside,
+            non_zero_tangents: false,
+        };
         let d = surface.evaluate(k, Point2::new(u, v), 1, 1, flags)?;
         let at = |i: usize, j: usize| d.get(i).and_then(|row| row.get(j)).copied();
         let (Some(point), Some(along), Some(across)) = (at(0, 0), at(1, 0), at(0, 1)) else {
             return Ok(None);
         };
+        if inside {
+            return Ok(Some(Self {
+                point,
+                along,
+                across,
+            }));
+        }
+        let Some(mixed) = at(1, 1) else {
+            return Ok(None);
+        };
         Ok(Some(
             Self {
                 point: point + across * (uv.y - v),
-                along,
+                along: along + mixed * (uv.y - v),
                 across,
             }
-            .carried_along(uv.x - u),
+            .carried_along(uv.x - u, mixed),
         ))
     }
 
-    /// The chamfer carried on by `du` past an end of its `u`, on its tangent plane there.
-    fn carried_along(self, du: f64) -> Self {
+    /// The chamfer carried on by `du` past an end of its `u`, with the rate `mixed` at which
+    /// its chord's direction changes along `u`.
+    fn carried_along(self, du: f64, mixed: Vec3) -> Self {
         Self {
             point: self.point + self.along * du,
+            across: self.across + mixed * du,
             ..self
         }
     }
@@ -950,19 +965,17 @@ pub fn section_mitre_curve(
     if chords {
         // the ends on the second chamfer's sides, each at its vertex's own feet where the solve
         // has it elsewhere; a free end inside those sides
-        let held = |found: Option<Station>,
-                    point: Point3,
-                    uv: [Point2; 2]|
-         -> Result<Option<Station>> {
-            if let Some(found) = found {
-                if let Some(on) = on_side(k, &surface1, found, uv[1].y, tol)? {
-                    if on.point.distance(point) <= tol {
-                        return Ok(Some(on));
+        let held =
+            |found: Option<Station>, point: Point3, uv: [Point2; 2]| -> Result<Option<Station>> {
+                if let Some(found) = found {
+                    if let Some(on) = on_side(k, &surface1, found, uv[1].y, tol)? {
+                        if on.point.distance(point) <= tol {
+                            return Ok(Some(on));
+                        }
                     }
                 }
-            }
-            station_at_vertex(k, surfaces, point, uv, tol)
-        };
+                station_at_vertex(k, surfaces, point, uv, tol)
+            };
         first = held(first, x_pnt, at_x)?;
         last = if free {
             match last {
@@ -1194,6 +1207,7 @@ pub fn section_mitre_to_free_end(
 mod tests {
     use super::*;
     use crate::geom::axis2_placement::Axis2Placement;
+    use crate::nurbs::b_spline_surface::BSplineSurface;
     use crate::surface::plane::Plane;
 
     fn at(along: Vec3, across: Vec3) -> ChordAt {
@@ -1226,6 +1240,45 @@ mod tests {
     /// The plane through `origin` with `u` along `x` and `v` along `y`.
     fn plane(origin: Point3, x: Vec3, y: Vec3) -> Surface {
         Surface::from(Plane::create_canonical(&Axis2Placement::new(origin, x, y)).unwrap())
+    }
+
+    /// By hand, the bilinear band S(u, v) = (u, v, u v) has S_u = (1, 0, v),
+    /// S_v = (0, 1, u) and S_uv = (0, 0, 1). Its chord continued in v and its end
+    /// section continued in u give the same formula outside [0, 1] too. At (1.5, 2)
+    /// the mixed term du dv is 0.5: without it z would be 2.5 instead of 3.
+    #[test]
+    fn a_continued_chord_keeps_its_point_and_both_partials() {
+        let k = Kernel::default();
+        let band = Surface::from(
+            BSplineSurface::create_bilinear_surface(
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+                Point3::new(1.0, 1.0, 1.0),
+            )
+            .unwrap(),
+        );
+        let unit = Sides {
+            along: [0.0, 1.0],
+            across: [0.0, 1.0],
+        };
+        for (u, v) in [(0.5, 0.5), (0.5, 2.0), (1.5, 0.5), (1.5, 2.0), (-0.5, -1.0)] {
+            let found = ChordAt::of(&k, &band, Point2::new(u, v), unit)
+                .unwrap()
+                .unwrap();
+            assert!(
+                found.point.distance(Point3::new(u, v, u * v)) < 1e-12,
+                "{u}, {v}"
+            );
+            assert!(
+                found.along.distance(Vec3::new(1.0, 0.0, v)) < 1e-12,
+                "{u}, {v}"
+            );
+            assert!(
+                found.across.distance(Vec3::new(0.0, 1.0, u)) < 1e-12,
+                "{u}, {v}"
+            );
+        }
     }
 
     /// Two bands on planes, by hand: the first (u, v, 0), the second (3, u, v). At v = 1/2 the
