@@ -1,0 +1,1 @@
+offset: Delete Face restores the sharp L section of a parallel swept bar whose path bends towards its root round; a short cylinder's axis follows its arc rather than its straight rows, with already supported bends unchanged.

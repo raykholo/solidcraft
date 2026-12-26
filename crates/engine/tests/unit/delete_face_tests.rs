@@ -205,6 +205,54 @@ fn a_root_round_on_a_bar_swept_without_turning_comes_off() {
     assert!((v - want).abs() < 1e-6 * want, "{v}, want {want}");
 }
 
+/// The same removal on both sides of the bend, with independently sized section and path.
+/// A parallel sweep translates its section: its volume is section area times x reach, even
+/// when the path bends towards the root round. The sharp L is 26 * 4 + (32 - 4) * 4 = 216 mm²;
+/// the round adds the part of a 6 mm square outside a quarter circle, 36 (1 - pi/4) mm².
+#[test]
+fn root_round_removal_keeps_the_section_volume_for_both_sweep_bends() {
+    for degrees in [-3.0_f64, -1.0, 1.0, 3.0] {
+        let mut s = crate::session();
+        let theta = degrees.to_radians();
+        let bend = degrees.signum();
+        let angle = theta.abs();
+        let end = [48.0 + 33.0 * angle.det_sin(), bend * 33.0 * (1.0 - angle.det_cos())];
+        let arc_mid = [48.0 + 33.0 * (angle / 2.0).det_sin(), bend * 33.0 * (1.0 - (angle / 2.0).det_cos())];
+        let finish = [end[0] + 54.0 * angle.det_cos(), end[1] + bend * 54.0 * angle.det_sin()];
+        run(&mut s, "sketch.create", json!({"plane": "YZ", "name": "Sec"}));
+        run(&mut s, "sketch.line", json!({"points": [[4, 10], [4, 32], [0, 32], [0, 0], [26, 0], [26, 4], [10, 4]]}));
+        let middle = 10.0 - 6.0 * std::f64::consts::FRAC_1_SQRT_2;
+        run(&mut s, "sketch.arc.three_point", json!({"start": [10, 4], "through": [middle, middle], "end": [4, 10]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Path"}));
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], [48, 0]]}));
+        run(&mut s, "sketch.arc.three_point", json!({"start": [48, 0], "through": arc_mid, "end": end}));
+        run(&mut s, "sketch.line", json!({"points": [end, finish]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(
+            &mut s,
+            "solid.sweep",
+            json!({"sketch": "Sec", "path_sketch": "Path", "path": ["l1", "a1", "l2"], "body_name": "Part", "orientation": "parallel"}),
+        );
+        // Reach = 48 + 33 sin |theta| + 54 cos |theta|; XZ's second coordinate is -z.
+        let reach = finish[0];
+        let rounded = (216.0 + 36.0 * (1.0 - std::f64::consts::FRAC_PI_4)) * reach;
+        let before = volume(&mut s, "Part");
+        assert!((before - rounded).abs() < 1e-6 * rounded, "{degrees}°: {before}, want {rounded}");
+        let picks = [
+            [24.0, middle, middle],
+            [arc_mid[0], middle, middle - arc_mid[1]],
+            [(end[0] + finish[0]) / 2.0, middle, middle - (end[1] + finish[1]) / 2.0],
+        ];
+        run(&mut s, "face.delete", json!({"faces": picks, "body": "Part"}));
+        let (v, want) = (volume(&mut s, "Part"), 216.0 * reach);
+        assert!((v - want).abs() < 1e-6 * want, "{degrees}°: {v}, want {want}");
+        run(&mut s, "edit.undo", json!({}));
+        let restored = volume(&mut s, "Part");
+        assert!((restored - rounded).abs() < 1e-6 * rounded, "{degrees}° after Undo: {restored}, want {rounded}");
+    }
+}
+
 /// #39963: three upright corners of a pocket, or of a boss, rounded, then a smaller round all the
 /// way round the pocket's floor or the boss's top. The three uprights come off together and the
 /// later round stays, mitred at the four sharp corners. At a height where a round of `r` stands `d`

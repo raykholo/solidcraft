@@ -5446,9 +5446,9 @@ impl AnalyticSupport {
         let along_u = *net.last()?.first()? - first;
         let along_v = *net.first()?.last()? - first;
         // the generators run one way or the other; read across them no row is an arc
-        [(along_u, along_v), (along_v, along_u)]
+        [(along_u, along_v, true), (along_v, along_u, false)]
             .into_iter()
-            .find_map(|(generator, across)| {
+            .find_map(|(generator, across, arc_along_v)| {
                 let axis = generator.unitize().ok()?;
                 let x = (across - axis * across.dot(axis)).unitize().ok()?;
                 let nominal = Self::Cylinder {
@@ -5459,7 +5459,29 @@ impl AnalyticSupport {
                 let Self::Cylinder { placement, radius } = read else {
                     return None;
                 };
-                let (origin, axis) = (placement.origin(), placement.z_axis());
+                let (origin, mut axis) = (placement.origin(), placement.z_axis());
+                // The analytic sweep turns counter-clockwise about its axis. The generator
+                // can run either way: on an inward bend it runs against that axis. Keeping
+                // its sign makes `on_axis_from` read a backwards height interval and discard
+                // the cylinder. Read the turn from the first arc's control triangle, with
+                // the weight sign for a complementary arc (The NURBS Book, section 7.3).
+                let point = |i| {
+                    if arc_along_v {
+                        net.first()?.get(i).copied()
+                    } else {
+                        net.get(i)?.first().copied()
+                    }
+                };
+                let turn = (point(1)? - first).cross(point(2)? - first).dot(axis);
+                let (_, nv, cps) = form.control_points().ok()?;
+                let weight = |i| {
+                    let c = cps.get(i)?;
+                    Some(if c.w == NOW { 1.0 } else { c.w })
+                };
+                let complementary = weight(0)? * weight(if arc_along_v { 1 } else { nv })? < 0.0;
+                if (turn < 0.0) != complementary {
+                    axis = -axis;
+                }
                 let radial = first - origin;
                 let x = (radial - axis * radial.dot(axis)).unitize().ok()?;
                 Some(Self::Cylinder {
@@ -6039,6 +6061,89 @@ mod tests {
             form.into_owned(),
             AnalyticSupport::of(s).unwrap().implicit(),
         )
+    }
+
+    /// A 3 degree cylinder of radius 37 and reach 19, translated off the origin. Either
+    /// sweep direction and either generator direction must retain the input's parameters.
+    /// Degree-raised straight rows and exchanged u/v cover the sweep's forms.
+    #[test]
+    fn a_short_cylinder_keeps_its_parameters_with_either_generator_direction() {
+        use crate::nurbs::math::CPoint;
+        use crate::nurbs::srf_basic::Surface as NurbSurface;
+
+        let k = Kernel::default();
+        let form = |turn: f64, along: f64, degree: usize, swap: bool, off: f64| {
+            let angle = turn * 3.0_f64.to_radians();
+            let weight = det::cos(angle / 2.0);
+            let arc = [
+                (37.0, 0.0, 1.0),
+                (37.0, 37.0 * det::tan(angle / 2.0), weight),
+                (37.0 * det::cos(angle), 37.0 * det::sin(angle), 1.0),
+            ];
+            let rows: Vec<Vec<_>> = (0..=degree)
+                .map(|i| {
+                    arc.into_iter()
+                        .enumerate()
+                        .map(|(j, (x, y, w))| {
+                            // Moving just the last row's middle control point makes this
+                            // a non-cylinder, while leaving all four corners unchanged.
+                            let dx = if i == degree && j == 1 { off } else { 0.0 };
+                            let z = 11.0 + along * 19.0 * i as f64 / degree as f64;
+                            CPoint::new((41.0 + x + dx) * w, (-23.0 + y) * w, z * w, w)
+                        })
+                        .collect()
+                })
+                .collect();
+            let knots = |p| [vec![0.0; p + 1], vec![1.0; p + 1]].concat();
+            let (rows, p, q) = if swap {
+                (
+                    (0..3)
+                        .map(|j| rows.iter().map(|r| r[j]).collect())
+                        .collect(),
+                    2,
+                    degree,
+                )
+            } else {
+                (rows, degree, 2)
+            };
+            BSplineSurface::from_nurb(
+                NurbSurface::new(rows, p, q, knots(p), knots(q)).unwrap(),
+                false,
+            )
+        };
+        for turn in [-1.0, 1.0] {
+            for along in [-1.0, 1.0] {
+                for degree in [1, 3] {
+                    for swap in [false, true] {
+                        let source = form(turn, along, degree, swap, 0.0);
+                        let cylinder = AnalyticSupport::short_arc_cylinder(&k, &source)
+                            .unwrap()
+                            .unwrap_or_else(|| {
+                                panic!("turn {turn}, along {along}, degree {degree}, swap {swap}")
+                            });
+                        let Some(AnalyticSupport::Cylinder { placement, radius }) =
+                            AnalyticSupport::of(&cylinder)
+                        else {
+                            panic!("a cylinder is named");
+                        };
+                        assert!((radius - 37.0).abs() < 1e-8, "{radius}");
+                        assert!(placement.z_axis().dot(Vec3::Z) * turn > 0.0);
+                        for u in [0.0, 0.37, 1.0] {
+                            for v in [0.0, 0.63, 1.0] {
+                                let uv = Vec2::new(u, v);
+                                let want = source.evaluate_point(uv).unwrap();
+                                let found = cylinder.evaluate_point(&k, uv).unwrap();
+                                assert!(found.distance(want) < 1e-9, "{found:?}, want {want:?}");
+                            }
+                        }
+                        // The sign correction must not name a deformed control net a cylinder.
+                        let deformed = form(turn, along, degree, swap, 0.01);
+                        let named = AnalyticSupport::short_arc_cylinder(&k, &deformed).unwrap();
+                        assert!(named.is_none());
+                    }
+                }
+            }
+        }
     }
 
     /// The side bounds' reading and decomposition are bounded before they start. A net of
