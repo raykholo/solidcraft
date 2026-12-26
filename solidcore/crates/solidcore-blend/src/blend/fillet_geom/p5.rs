@@ -3404,7 +3404,7 @@ impl FilletBrep {
                     .fillet_vertex(fv)?
                     .fillet_corner()
                     .ok_or_else(|| broken_link(OP_RAIL_EU, VERTEX_NO_CORNER))?;
-                let orig_v = corners.corner(corner)?.filleted_vertex();
+                let orig_v = corners.corner(corner)?.source_vertex_for_edgeuse(target, base_eu)?;
                 let base_orient = target.edgeuse(base_eu)?.orientation;
                 if (base_orient == OrientType::Same && orig_v != Some(base_v))
                     || (base_orient == OrientType::Opposite && orig_v == Some(base_v))

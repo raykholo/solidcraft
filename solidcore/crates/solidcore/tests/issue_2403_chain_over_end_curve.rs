@@ -1590,34 +1590,8 @@ fn tight_corner_near_misses_and_axis_crossing_keep_today_refusal() {
         );
     }
 
-    // 3. Curved flanking wall (R_wall = 25 cylinder meeting planar wall y = 10, vertical corners
-    //    rounded at r = 2, top loop rounded at R = 5).
-    {
-        use solidcore::boolean::api_brep::boolean_intersection;
-
-        let mut k = kernel();
-        let cyl = create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), 25.0, 20.0).unwrap();
-        let clip = create_box(&mut k, Point3::new(-30.0, -30.0, 0.0), 60.0, 40.0, 20.0).unwrap();
-        let mut b = boolean_intersection(&mut k, cyl, clip).unwrap();
-
-        let x_hit = (25.0_f64 * 25.0 - 10.0 * 10.0).sqrt();
-        let v_edges = [
-            pick(&k, &b, [-x_hit, 10.0, 10.0]),
-            pick(&k, &b, [x_hit, 10.0, 10.0]),
-        ];
-        round_radius(&mut k, &mut b, &v_edges, 2.0).unwrap();
-
-        let top_edges = convex_edges_on_z_plane(&k, &mut b, 20.0);
-        // 1 straight planar wall edge + 2 corner r=2 arcs + 2 cylindrical-wall arcs split at the
-        // cylinder's periodic seam = 5 edges.
-        assert_eq!(top_edges.len(), 5, "expected 5 curved-wall top loop edges");
-        let (code, comment) = round_radius(&mut k, &mut b, &top_edges, 5.0).unwrap_err();
-        assert_eq!(code, FilletErrorType::NoRoom as i32, "{comment}");
-        assert!(
-            comment.contains("curves tighter than the rolling ball") && comment.contains('2'),
-            "curved wall near miss changed refusal: {comment}"
-        );
-    }
+    // Curved flanking walls on a planar base are covered by the crease-bridge regression
+    // below. Tilted and curved bases still require their own certified rail construction.
 
     // 4. Standalone convex cylinder top (r = 2, R = 5 > r): ball reaches axis -> today's refusal.
     {
@@ -1993,4 +1967,164 @@ fn a_rib_side_rounded_after_both_feet_ends_on_the_ball_of_the_foot_rounds() {
             "side {side}: {v} {v_all}"
         );
     }
+}
+
+/// Curved-wall part of #20175: a D-shaped cylinder with its two upright corners rounded
+/// r=2, then its top rim R>r. The tight faces remain below a crease between the flanking
+/// cylinder and torus, instead of getting a rolling-ball round of their own. The original
+/// R25 wall / y=10 / R5 near miss is retained with the same inputs.
+#[test]
+fn curved_wall_bridges_keep_the_tight_face_below_the_crease() {
+    use solidcore::blend::definition_check::{bare_blend_faces, BlendFaceLog};
+    use solidcore::boolean::api_brep::boolean_intersection;
+    use solidcore::geom::axis2_placement::Axis2Placement;
+    use solidcore::math::Vec3;
+
+    for (a, b, height, radius, turned, pocket) in [
+        (25.0_f64, 10.0_f64, 20.0, 5.0, false, false),
+        (25.0, 10.0, 20.0, 8.0, false, false),
+        (25.0, 10.0, 20.0, 8.0, true, false),
+        (40.0, 16.0, 30.0, 5.0, false, false),
+        (25.0, 10.0, 20.0, 5.0, false, true),
+        (25.0, 10.0, 20.0, 8.0, true, true),
+        (25.0, 10.0, 20.0, 1.9, false, true),
+        (25.0, 10.0, 20.0, 1.9, false, false), // nearest ordinary rolling-ball case, unchanged
+    ] {
+        let mut k = kernel();
+        let z0 = if pocket { 10.0 } else { 0.0 };
+        let cyl = create_cylinder(&mut k, Point3::new(0.0, 0.0, z0), a, height).unwrap();
+        let clip = create_box(
+            &mut k, Point3::new(-a - 5.0, -a - 5.0, z0),
+            2.0 * (a + 5.0), a + b + 5.0, height,
+        ).unwrap();
+        let mut body = boolean_intersection(&mut k, cyl, clip).unwrap();
+        let outer_volume = 4.0 * (a + 5.0).powi(2) * (height + z0);
+        if pocket {
+            let outer = create_box(
+                &mut k, Point3::new(-a - 5.0, -a - 5.0, 0.0),
+                2.0 * (a + 5.0), 2.0 * (a + 5.0), height + z0,
+            ).unwrap();
+            body = boolean_difference(&mut k, outer, body).unwrap();
+        }
+        let hit = (a * a - b * b).sqrt();
+        let uprights = [
+            pick(&k, &body, [-hit, b, z0 + height / 2.0]),
+            pick(&k, &body, [hit, b, z0 + height / 2.0]),
+        ];
+        let r = 2.0;
+        round_radius(&mut k, &mut body, &uprights, r).unwrap();
+        let top = if pocket {
+            concave_edges_on_z_plane(&k, &mut body, z0)
+        } else {
+            convex_edges_on_z_plane(&k, &mut body, height)
+        };
+        assert_eq!(top.len(), 5);
+        if turned {
+            let mut frame = Axis2Placement::default();
+            frame.set_canonical(
+                Point3::new(125.0, -83.0, 47.0),
+                Vec3::new(2.0, 1.0, 2.0).unitize().unwrap(),
+                Vec3::new(-1.0, 2.0, 0.0).unitize().unwrap(),
+            ).unwrap();
+            solidcore::topology::brep::p5::transform(
+                &mut k, &mut body, &frame, None, false,
+            ).unwrap();
+        }
+        k.blend_face_log = Some(BlendFaceLog::default());
+        round_radius(&mut k, &mut body, &top, radius).unwrap_or_else(|e| {
+            panic!("wall {a}, R {radius}, turned {turned}: {e:?}")
+        });
+        assert!(is_manifold_solid(&body).unwrap());
+        let lines = check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap().lines();
+        assert!(lines.is_empty(), "wall {a}, R {radius}: {lines:?}");
+        let made = k.blend_face_log.as_ref().unwrap().last();
+        assert!(!made.is_empty());
+        assert!(bare_blend_faces(&body, made).unwrap().is_empty());
+        for entry in made {
+            let surface = face2::surface(&body, entry.face).unwrap().unwrap();
+            if let Some(definition) = surface.procedural_blend() {
+                definition.recertify(&k).unwrap();
+            }
+        }
+        let cavity = curved_wall_bridge_volume(a, b, height, r, radius);
+        let expected = if pocket { outer_volume - cavity } else { cavity };
+        let got = volume(&k, &mut body);
+        assert!(
+            (got - expected).abs() <= 1e-9 * expected,
+            "wall {a}, R {radius}, turned {turned}: {got:.12} for {expected:.12}"
+        );
+    }
+}
+
+/// Independent section integral of the crease solid, not a value measured from a kernel
+/// result. The unrounded D is disk(a) intersect y<=b. Its upright r-rounds are the dilation
+/// of disk(s=a-r) intersect y<=v=b-r by disk(r). With c=sqrt(s^2-v^2), beta=acos(v/s),
+/// Steiner's formula gives A0=(a^2-r^2)(pi-beta)+(b+r)c+pi*r^2 and
+/// P0=2s(pi-beta)+2c+2pi*r.
+///
+/// At height h-R+R*sin(t), a flank removes the inset d=R(1-cos(t)). The section is the
+/// intersection of the original rounded D, disk(a-d), and y<=b-d. The last two have area
+/// A^2(pi-acos(B/A))+B*sqrt(A^2-B^2), A=a-d, B=b-d. Only the two original corner arcs can
+/// further clip it. Their centres are (+/-c,v), radius r. The upper crossing of the right
+/// arc with disk(A) is Y=v*L/s^2+(c/s)*sqrt(A^2-(L/s)^2), L=(A^2+s^2-r^2)/2.
+/// Where B>Y, subtract twice the integral from Y to B of
+/// sqrt(A^2-y^2)-c-sqrt(r^2-(y-v)^2). Each term has the elementary primitive below.
+/// Thus the exact volume is (h-R)A0 + integral[0,pi/2] A(d(t))*R*cos(t) dt.
+/// Split at B=Y and evaluate this independent integral by composite Simpson quadrature.
+/// For R<r the ordinary round is the inset of the rounded D: integrate A0-P0*d+pi*d^2,
+/// using integral d=(1-pi/4)R^2 and integral d^2=(5/3-pi/2)R^3.
+fn curved_wall_bridge_volume(a: f64, b: f64, h: f64, r: f64, radius: f64) -> f64 {
+    let (s, v) = (a - r, b - r);
+    let c = (s * s - v * v).sqrt();
+    let beta = (v / s).acos();
+    let area0 = (a * a - r * r) * (PI - beta) + (b + r) * c + PI * r * r;
+    let perimeter0 = 2.0 * s * (PI - beta) + 2.0 * c + 2.0 * PI * r;
+    if radius < r {
+        return h * area0 - perimeter0 * (1.0 - PI / 4.0) * radius.powi(2)
+            + PI * (5.0 / 3.0 - PI / 2.0) * radius.powi(3);
+    }
+    let upper = |d: f64| {
+        let a1 = a - d;
+        let l = (a1 * a1 + s * s - r * r) / 2.0;
+        v * l / (s * s) + (c / s) * (a1 * a1 - (l / s).powi(2)).max(0.0).sqrt()
+    };
+    let (mut low, mut high) = (0.0, r);
+    for _ in 0..60 {
+        let d = (low + high) / 2.0;
+        if b - d > upper(d) { low = d; } else { high = d; }
+    }
+    let switch = (low + high) / 2.0;
+    let split = (1.0 - switch / radius).acos();
+    let primitive = |q: f64, y: f64| {
+        (y * (q * q - y * y).max(0.0).sqrt()
+            + q * q * (y / q).clamp(-1.0, 1.0).asin()) / 2.0
+    };
+    let section = |t: f64| {
+        let d = radius * (1.0 - t.cos());
+        let (a1, b1) = (a - d, b - d);
+        let mut area = a1 * a1 * (PI - (b1 / a1).acos())
+            + b1 * (a1 * a1 - b1 * b1).sqrt();
+        if d < switch {
+            let y = upper(d);
+            area -= 2.0 * (primitive(a1, b1) - primitive(a1, y) - c * (b1 - y)
+                - primitive(r, b1 - v) + primitive(r, y - v));
+        }
+        area * radius * t.cos()
+    };
+    let integral = |n: u32| {
+        let mut sum = 0.0;
+        for (lo, hi) in [(0.0, split), (split, PI / 2.0)] {
+            let step = (hi - lo) / f64::from(n);
+            let mut part = section(lo) + section(hi);
+            for i in 1..n {
+                part += (if i.is_multiple_of(2) { 2.0 } else { 4.0 }) * section(lo + f64::from(i) * step);
+            }
+            sum += part * step / 3.0;
+        }
+        sum
+    };
+    let coarse = integral(2048);
+    let fine = integral(4096);
+    assert!((fine - coarse).abs() < 1e-8, "section integral did not converge");
+    (h - radius) * area0 + fine
 }

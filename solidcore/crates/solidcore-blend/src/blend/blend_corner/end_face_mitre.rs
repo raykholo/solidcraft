@@ -537,7 +537,10 @@ pub(crate) fn place_crease_end(
     let vertex = corner
         .vertex
         .ok_or_else(|| bad_setup(OP_PLACE, FilletSetUp::CornerVertex, None))?;
-    let near = target.vertex(vertex)?.point;
+    let near = match corner.bridge_near(target)? {
+        Some(midpoint) => midpoint,
+        None => target.vertex(vertex)?.point,
+    };
     let tol = corner.approx_tol_3d;
     let geoms = mitre_geoms(pseudo, mitre)?;
     let found = {

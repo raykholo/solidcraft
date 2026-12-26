@@ -375,6 +375,10 @@ pub struct FilletCorner {
     /// blend corner that is one (two blended edges next to each other round a vertex of
     /// four). The later steps know the corner by it.
     pub(crate) end_face_mitre: Option<crate::blend::blend_corner::end_face_mitre::EndFaceMitre>,
+    /// The two source vertices of a mitre across a tight face. Each belongs to the
+    /// corresponding blended edge in `solver_eus`; the two rounds share the base face
+    /// but their edges do not share a vertex. Set only after the bridge is classified.
+    pub(crate) mitre_bridge: Option<[VertexId; 2]>,
     /// Not upstream (#16654, #31207): the Turn of two blends that both shrink to the vertex, their
     /// faces tangent there, so on each side their rails meet at the vertex itself and the mitre
     /// has no length. Each side may be one face or several the blends' faces run on into
@@ -768,6 +772,7 @@ impl FilletCorner {
             end_face: None,
             end_extension: None,
             end_face_mitre: None,
+            mitre_bridge: None,
             pinch: false,
             join_tol_deg: 0.0,
         }
@@ -778,6 +783,55 @@ impl FilletCorner {
     #[must_use]
     pub const fn is_mitre(&self) -> bool {
         self.mitre
+    }
+
+    /// The source vertex of a blended edge use. A bridge owns one endpoint of each
+    /// of its two blended edges; ordinary corners have one source vertex for both.
+    /// The solver may use either side of an edge, so compare the edges, not their uses.
+    ///
+    /// # Errors
+    ///
+    /// A bridge without its two blended edge uses, or an edge use outside them;
+    /// topology lookup errors.
+    pub(crate) fn source_vertex_for_edgeuse(
+        &self,
+        target: &Brep,
+        eu: EdgeuseId,
+    ) -> Result<Option<VertexId>> {
+        let Some(vertices) = self.mitre_bridge else {
+            return Ok(self.vertex);
+        };
+        let bad = || {
+            SolidError::invalid_input(
+                OP_TOPO,
+                "a bridge source edge is not one of its two blended edges",
+            )
+        };
+        let Some([first, second]) = self.solver_eus.as_deref() else {
+            return Err(bad());
+        };
+        let edge = eu1::edge(target, eu)?.ok_or_else(bad)?;
+        for (source, vertex) in [*first, *second].into_iter().zip(vertices) {
+            if eu1::edge(target, source)? == Some(edge) {
+                return Ok(Some(vertex));
+            }
+        }
+        Err(bad())
+    }
+
+    /// A bridge's root and branch reference, between its two source vertices.
+    /// Ordinary corners retain their own vertex as the reference.
+    ///
+    /// # Errors
+    ///
+    /// A source vertex missing from the target.
+    pub(crate) fn bridge_near(&self, target: &Brep) -> Result<Option<Point3>> {
+        let Some([first, second]) = self.mitre_bridge else {
+            return Ok(None);
+        };
+        let p = target.vertex(first)?.point;
+        let q = target.vertex(second)?.point;
+        Ok(Some(p + (q - p) * 0.5))
     }
 
     /// `SmFilletNx2Corner::GetFilletedEdgeuses` (the fork's, WR-634,

@@ -3849,9 +3849,25 @@ pub(crate) fn rails_cross_beside_vertex(
     pairs: [(&FilletSolver, usize); 2],
     vertex: VertexId,
 ) -> Result<bool> {
+    rails_cross_between_ends(k, target, face, pairs, [vertex, vertex])
+}
+
+/// The same rail-crossing test with each edge's own source end. A bridge spans the two
+/// ends of a tight face, rather than a single vertex. On a plane with circular or straight
+/// edges these jets are the exact rails, so a crossing ahead is not a tangent-plane guess.
+///
+/// # Errors
+/// As [`rails_cross_beside_vertex`].
+pub(crate) fn rails_cross_between_ends(
+    k: &Kernel,
+    target: &Brep,
+    face: FaceId,
+    pairs: [(&FilletSolver, usize); 2],
+    vertices: [VertexId; 2],
+) -> Result<bool> {
     const OP: &str = "blend::fillet_geom::p2::rails_cross_beside_vertex";
     let mut ends: [Option<(EdgeId, f64, bool)>; 2] = [None, None];
-    for (end, (fs, index)) in ends.iter_mut().zip(pairs) {
+    for ((end, (fs, index)), vertex) in ends.iter_mut().zip(pairs).zip(vertices) {
         let eu = solver_edgeuse(fs, index, OP)?;
         let e = eu1::edge(target, eu)?.ok_or_else(|| edge_use_without_edge(OP, eu))?;
         let ivl = edge::interval(target, e)?;
@@ -3860,6 +3876,94 @@ pub(crate) fn rails_cross_beside_vertex(
     let common = face_surface(target, Some(face), OP)?;
     let rails = rails_at_vertex(k, target, common, pairs, ends, OP)?;
     Ok(crossings_ahead(rails).is_some_and(|ahead| ahead.iter().any(Option::is_some)))
+}
+
+/// A crease bridge's common-face contact and its two edge-span demands.
+pub(crate) type BridgeRailCrossing = (Point3, [(EdgeId, f64); 2]);
+
+/// An in-span crossing for a crease bridge on a plane. The exact line/circle rail
+/// intersection is lifted back to both original edges: each foot must lie strictly inside
+/// its own edge interval, and moving it by the solver's signed wall offset must give the
+/// same crossing. The returned fractions measure how much of each edge's parameter span
+/// the corner consumes, so two bridges can prove room on a shared curved flank.
+///
+/// # Errors
+/// As [`rails_cross_between_ends`], and the curve drops and offset evaluations.
+pub(crate) fn bridge_rail_crossing(
+    k: &Kernel,
+    target: &Brep,
+    face: FaceId,
+    pairs: [(&FilletSolver, usize); 2],
+    vertices: [VertexId; 2],
+) -> Result<Option<BridgeRailCrossing>> {
+    const OP: &str = "blend::fillet_geom::p2::bridge_rail_crossing";
+    let mut ends = [None, None];
+    for ((end, (fs, index)), vertex) in ends.iter_mut().zip(pairs).zip(vertices) {
+        let eu = solver_edgeuse(fs, index, OP)?;
+        let e = eu1::edge(target, eu)?.ok_or_else(|| edge_use_without_edge(OP, eu))?;
+        let ivl = edge::interval(target, e)?;
+        *end = Some(rail_end_at_vertex(target, eu, e, &ivl, Some(vertex), OP)?);
+    }
+    let common = face_surface(target, Some(face), OP)?;
+    let rails = rails_at_vertex(k, target, common, pairs, ends, OP)?;
+    let validate = |point: Point3| -> Result<Option<[(EdgeId, f64); 2]>> {
+        let mut demands = Vec::new();
+        for ((fs, index), end) in pairs.into_iter().zip(ends) {
+            let (e, _, from_min) = end.ok_or_else(|| defect(OP, NO_RAIL_END))?;
+            let ivl = edge::interval(target, e)?;
+            if !(ivl.length().is_finite() && ivl.length() > 0.0) {
+                return Ok(None);
+            }
+            let curve = edge::curve(target, e)?.ok_or_else(|| edge_without_curve(OP, e))?;
+            let dropped = curve.drop_point(
+                k, &ivl, point, None, BIG_DOUBLE, None, SolverOperation::Minimize,
+            )?;
+            if !dropped.success || !(dropped.parameter > ivl.min() && dropped.parameter < ivl.max()) {
+                return Ok(None);
+            }
+            let foot = curve.evaluate_point(k, dropped.parameter)?;
+            let side = solver_surface(fs, usize::from(index == 0), OP)?;
+            let offset = side.evaluate_point(k, foot_uv(k, side.base_surface(), foot, OP)?)? - foot;
+            let normal = common.evaluate_normal(
+                k, foot_uv(k, common, foot, OP)?, Side::Left, Side::Left,
+            )?.unitize()?;
+            let in_face = offset - normal * offset.dot(normal);
+            if point.distance(foot + in_face) > fs.approx_tol_3d.max(edge::tolerance(target, e)?) {
+                return Ok(None);
+            }
+            let fraction = if from_min {
+                (dropped.parameter - ivl.min()) / ivl.length()
+            } else {
+                (ivl.max() - dropped.parameter) / ivl.length()
+            };
+            if !(fraction.is_finite() && fraction > 0.0 && fraction < 1.0) {
+                return Ok(None);
+            }
+            demands.push((e, fraction));
+        }
+        let [first, second] = demands.as_slice() else {
+            return Ok(None);
+        };
+        Ok(Some([*first, *second]))
+    };
+    let Some(crossings) = rail_crossings(rails) else {
+        return Ok(None);
+    };
+    let [first, _] = rails;
+    let mut found = None;
+    for (uv, ahead) in crossings.into_iter().flatten() {
+        let point = first.point + first.leaving * uv.x + first.binormal * uv.y;
+        let Some(demands) = validate(point)? else {
+            continue;
+        };
+        // The band exemption is only for a local mitre. Another crossing on these two
+        // actual edge spans would be a remote collision, not part of this corner.
+        if found.is_some() || ahead != [true, true] {
+            return Ok(None);
+        }
+        found = Some((point, demands));
+    }
+    Ok(found)
 }
 
 /// Where the blended edge `e` of the solver edge use `eu` meets the corner's vertex
@@ -4033,7 +4137,8 @@ impl FilletBrep {
             let curve = edge::curve(target, e)?.ok_or_else(|| edge_without_curve(OP, e))?;
             let owner_zone_tol_3d = Some(edge::tolerance(target, e)?);
 
-            let at_vertex = rail_end_at_vertex(target, eu, e, &ivl, cp_vertex, OP)?;
+            let source_vertex = corners.corner(corner)?.source_vertex_for_edgeuse(target, eu)?;
+            let at_vertex = rail_end_at_vertex(target, eu, e, &ivl, source_vertex, OP)?;
             let (_, vertex_param, from_min) = at_vertex;
             let offset_param = if from_min {
                 arc_length_param(
@@ -4105,7 +4210,24 @@ impl FilletBrep {
             let mid_uv = (uv0 + uv1) * 0.5;
             Point2::new(mid_uv.x, mid_uv.y)
         };
-        let uv_guess = if past_end {
+        let bridged = corners.corner(corner)?.mitre_bridge.is_some();
+        let uv_guess = if bridged {
+            let owner = corners.corner(corner)?;
+            let source0 = owner.source_vertex_for_edgeuse(
+                target, solver_edgeuse(fs1, rail_index1, OP)?,
+            )?.ok_or_else(|| missing_set_up(OP, FilletSetUp::CornerVertex))?;
+            let source1 = owner.source_vertex_for_edgeuse(
+                target, solver_edgeuse(fs2, rail_index2, OP)?,
+            )?.ok_or_else(|| missing_set_up(OP, FilletSetUp::CornerVertex))?;
+            let common_face = face.ok_or_else(|| missing_set_up(OP, FilletSetUp::PointClassFace))?;
+            let (point, _) = bridge_rail_crossing(
+                k, target, common_face,
+                [(fs1, rail_index1), (fs2, rail_index2)], [source0, source1],
+            )?.ok_or_else(|| SolidError::blend(
+                OP, BlendFailure::RailCrossingNotConverged { face: common_face },
+            ))?;
+            foot_uv(k, face_surface(target, face, OP)?, point, OP)?
+        } else if past_end {
             second_order_rail_guess(
                 k,
                 target,
@@ -4138,7 +4260,7 @@ impl FilletBrep {
         // vertex: the second-order guess can also reach a neighbouring corner's crossing (a notch
         // narrower than its chamfers), which lies farther off, and there the midpoint's crossing
         // stays the corner. Where the midpoint's solve finds none the vertex fails as before.
-        let second_guess = if past_end || near_tangent {
+        let second_guess = if past_end || near_tangent || bridged {
             None
         } else {
             ignore_status(second_order_rail_guess(
@@ -4511,7 +4633,20 @@ impl FilletBrep {
         // get original Brep vertex (or the side edge's near end)
         let cp_vertex = match near {
             Some(near) => Some(near),
-            None => corners.corner(corner)?.filleted_vertex(),
+            None => {
+                let owner = corners.corner(corner)?;
+                match owner.mitre_bridge {
+                    Some(ends) => {
+                        let side = as_edgeuse(self.fillet_vertex(v)?.point_class_object(), OP)?
+                            .ok_or_else(|| missing_set_up(OP, FilletSetUp::PointClassEdgeUse))?;
+                        let edge = eu1::edge(target, side)?
+                            .ok_or_else(|| edge_use_without_edge(OP, side))?;
+                        let (start, end) = edge::start_end_vertices(target, edge)?;
+                        ends.into_iter().find(|v| Some(*v) == start || Some(*v) == end)
+                    }
+                    None => owner.filleted_vertex(),
+                }
+            }
         };
 
         // get this filletVertex->filletEdgeuse[type == SM_FE_RAIL]->FilletGeom(s)
@@ -4705,7 +4840,14 @@ impl FilletBrep {
             let mut tsect1 = self.fillet_vertexuse(vu1)?.tsect_pnt().clone();
             let si = RailSolvers::geom_solver(self, g1)?;
             let orig_g1_ext = solvers.solver(si)?.extension_factor();
-            let section_vertex = corners.corner(corner)?.filleted_vertex();
+            let owner = corners.corner(corner)?;
+            let section_vertex = if owner.mitre_bridge.is_some() {
+                owner.source_vertex_for_edgeuse(
+                    target, solver_edgeuse(solvers.solver(si)?, 0, OP)?,
+                )?
+            } else {
+                owner.filleted_vertex()
+            };
             let g1_rad = solvers
                 .offset_surface(self, g1, 0)?
                 .map(|off_srf| off_srf.offset_distance().abs());

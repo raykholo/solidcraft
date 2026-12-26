@@ -1,0 +1,1 @@
+blend: bridge a tight corner between upright cylindrical walls on a planar base with a crease, retaining the original tight face above it (#20175)

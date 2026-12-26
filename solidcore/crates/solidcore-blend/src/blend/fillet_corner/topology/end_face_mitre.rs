@@ -91,9 +91,14 @@ impl FilletCorner {
                  though the Nx2 topology sends only such a corner here",
             )
         })?;
-        let tangency_tol_deg = crate::math::rad_to_deg(self.tangency_tol_radians);
-        if let Some(step) = classify(k, target, vertex, &ring, solvers, tangency_tol_deg)? {
-            return Err(refused(OP_CLASSIFY, step));
+        // A bridge's ring spans two source vertices, so its crossing and side-edge
+        // convexity were classified together before the tight solver was suppressed.
+        // The ordinary four-edge corner still has its single-vertex classification.
+        if self.mitre_bridge.is_none() {
+            let tangency_tol_deg = crate::math::rad_to_deg(self.tangency_tol_radians);
+            if let Some(step) = classify(k, target, vertex, &ring, solvers, tangency_tol_deg)? {
+                return Err(refused(OP_CLASSIFY, step));
+            }
         }
         let [fs0, fs1] = solvers;
         let geoms = [fs0.first_fillet_geom()?, fs1.first_fillet_geom()?];
@@ -114,7 +119,11 @@ impl FilletCorner {
                  other rail is on",
             ));
         }
-        let run_on = run_on_past_wall(k, target, vertex, &ring, solvers, self.approx_tol_3d)?;
+        let run_on = if self.mitre_bridge.is_some() {
+            None
+        } else {
+            run_on_past_wall(k, target, vertex, &ring, solvers, self.approx_tol_3d)?
+        };
         self.end_face_mitre = Some(EndFaceMitre {
             ring,
             wall_rails: on_wall,

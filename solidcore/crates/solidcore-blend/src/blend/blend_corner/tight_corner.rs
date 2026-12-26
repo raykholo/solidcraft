@@ -63,6 +63,7 @@ use crate::blend::fillet_geom::p1::{
     FilStatus, FilletBrep, FilletEdgeType, FilletSolverId, FilletVertexType,
 };
 use crate::blend::fillet_geom::p4::set_edge_curve;
+use crate::blend::fillet_section::station::as_b_spline;
 use crate::blend::fillet_solver::p1::{
     FilletSolver, FilletSurfaceGenerator, FilletSurfaceGeneratorType,
 };
@@ -80,13 +81,15 @@ use crate::math::{Point2, Point3, Vec3, BIG_DOUBLE, EFF_ZERO};
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
+use crate::nurbs::math::gamma;
 use crate::query::face::p1::{point_3d_classify, Point3dClassifyOptions};
+use crate::surface::implicit::{lies_on, Implicit};
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::edgeuse::p1 as eu1;
 use crate::topology::face::p2 as face2;
-use crate::topology::{edge, vertex, Brep, EdgeId, FaceId, VertexId};
+use crate::topology::{edge, vertex, Brep, EdgeId, EdgeuseId, FaceId, VertexId};
 
 const OP_BRIDGE: &str = "blend::blend_corner::tight_corner";
 
@@ -888,6 +891,351 @@ pub fn classify_tight_corners<'s>(
         }
     }
     Ok(())
+}
+
+/// A bridge that keeps one corner and retires the tight edge's solver and the other corner.
+/// The source endpoints stay in the order of the two flanking solvers.
+pub(crate) type CurvedWallBridgePlan = (FilletSolverId, usize, usize, [VertexId; 2]);
+
+/// The two Join rings, with their tight edge removed: the flanking blends next to each
+/// other and the two tangent seams on the tight face. This ring spans two source vertices.
+struct CurvedWallRing {
+    solver: FilletSolverId,
+    corners: [usize; 2],
+    ends: [VertexId; 2],
+    flanks: [EdgeuseId; 2],
+    sides: [EdgeuseId; 2],
+    /// Fractions of each original flank edge consumed from this bridge's endpoint.
+    demands: [(EdgeId, f64); 2],
+}
+
+/// Proves the planar or cylindrical quadric used to read a bridge from the entire support
+/// form, rather than accepting a surface merely close to that quadric at its contact.
+fn certified_bridge_quadric(k: &Kernel, surface: &Surface, q: BlendQuadric) -> Result<bool> {
+    let implicit = match q.kind {
+        QuadricKind::Plane => Implicit::Plane {
+            origin: q.point,
+            normal: q.dir.unitize()?,
+        },
+        QuadricKind::Cylinder => Implicit::Cone {
+            origin: q.point,
+            axis: q.dir.unitize()?,
+            radius: q.radius,
+            tan_angle: 0.0,
+        },
+        _ => return Ok(false),
+    };
+    match as_b_spline(k, surface)? {
+        Some(form) => lies_on(&form, &implicit),
+        None => Ok(false),
+    }
+}
+
+/// The flank and tangent seam's outward uses in one ordinary Join's ring, by edge identity.
+fn curved_wall_join_uses(
+    target: &Brep,
+    corner: &FilletCorner,
+    flank: EdgeId,
+    seam: EdgeId,
+) -> Result<Option<(EdgeuseId, EdgeuseId)>> {
+    let (Some(blended @ [_, _]), Some(all @ [_, _, _])) =
+        (corner.solver_eus.as_deref(), corner.all_eus.as_deref())
+    else {
+        return Ok(None);
+    };
+    let mut flank_use = None;
+    let mut side_use = None;
+    for &eu in all {
+        let e = eu1::edge(target, eu)?;
+        if blended.contains(&eu) && e == Some(flank) {
+            flank_use = Some(eu);
+        } else if !blended.contains(&eu) && e == Some(seam) {
+            side_use = Some(eu);
+        }
+    }
+    Ok(flank_use.zip(side_use))
+}
+
+/// Reads a tight cylinder's two flanking walls on a plane. Its rails are circles or lines
+/// on that plane; the existing rail intersection therefore decides their crossing exactly.
+/// The mitre subsequently solves its other end and ribs on the actual tight face.
+fn curved_wall_ring(
+    k: &Kernel,
+    target: &mut Brep,
+    sid: FilletSolverId,
+    solver: &FilletSolver,
+    live: &[(FilletSolverId, bool, &FilletSolver)],
+    joins: &BTreeMap<VertexId, usize>,
+    corners: &[FilletCorner],
+) -> Result<Option<CurvedWallRing>> {
+    let Some((radius, offsets, false)) = constant_equal_offset(solver)? else {
+        return Ok(None);
+    };
+    let (Some(eu0), Some(eu1)) = (solver.edgeuse(0)?, solver.edgeuse(1)?) else {
+        return Ok(None);
+    };
+    let Some(tight_edge) = eu1::edge(target, eu0)? else {
+        return Ok(None);
+    };
+    let (Some(v0), Some(v1)) = edge::start_end_vertices(target, tight_edge)? else {
+        return Ok(None);
+    };
+    let (Some(&c0), Some(&c1)) = (joins.get(&v0), joins.get(&v1)) else {
+        return Ok(None);
+    };
+    if v0 == v1 || c0 == c1 {
+        return Ok(None);
+    }
+    let (Some(face0), Some(face1), Some(curve)) = (
+        eu1::face(target, eu0)?,
+        eu1::face(target, eu1)?,
+        edge::curve(target, tight_edge)?,
+    ) else {
+        return Ok(None);
+    };
+    let mid = curve.evaluate_point(k, edge::interval(target, tight_edge)?.mid())?;
+    let tol = solver.approx_tol_3d.max(target.tolerance());
+    let (Some(s0), Some(s1)) = (solver.surface(0)?, solver.surface(1)?) else {
+        return Ok(None);
+    };
+    let (Some(q0), Some(q1)) = (
+        classify_base_quadric(k, s0.surface.base_surface(), mid, tol)?,
+        classify_base_quadric(k, s1.surface.base_surface(), mid, tol)?,
+    ) else {
+        return Ok(None);
+    };
+    let ([d0, d1], [f0, f1]) = (offsets, [face0, face1]);
+    let (base, tight, base_q, tight_q, base_offset, tight_offset) =
+        match (q0.kind, q1.kind) {
+            (QuadricKind::Plane, QuadricKind::Cylinder) => (f0, f1, q0, q1, d0, d1),
+            (QuadricKind::Cylinder, QuadricKind::Plane) => (f1, f0, q1, q0, d1, d0),
+            _ => return Ok(None),
+        };
+    if base == tight
+        || !(tight_q.radius > EFF_ZERO && tight_q.radius < radius - tol)
+        || !certified_bridge_quadric(k, s0.surface.base_surface(), q0)?
+        || !certified_bridge_quadric(k, s1.surface.base_surface(), q1)?
+    {
+        return Ok(None);
+    }
+    let normal = (base_q.dir * base_offset.signum()).unitize()?;
+    // Only circular rails are proved here. A geometrically tilted cylinder cuts the base
+    // in an ellipse, even if its tilt is within the modelling tolerance.
+    let square = gamma(64);
+    let axis = tight_q.dir.unitize()?;
+    if axis.cross(normal).length() > square {
+        return Ok(None);
+    }
+    let radial = mid - tight_q.point;
+    let radial = radial - axis * radial.dot(axis);
+    if radial.dot(tight_q.normal(mid) * tight_offset.signum()) >= 0.0 {
+        return Ok(None);
+    }
+    let Some(convexity) = edge_convexity_readonly(k, target, tight_edge)? else {
+        return Ok(None);
+    };
+    let mut picked = Vec::new();
+    let mut cylindrical = false;
+    let mut walls = Vec::new();
+    for (v, ci) in [(v0, c0), (v1, c1)] {
+        let mut incident = Vec::new();
+        for &(other_id, circular, other) in live {
+            if other_id == sid {
+                continue;
+            }
+            let Some(eu) = other.edgeuse(0)? else {
+                continue;
+            };
+            let Some(e) = eu1::edge(target, eu)? else {
+                continue;
+            };
+            let (start, end) = edge::start_end_vertices(target, e)?;
+            if start == Some(v) || end == Some(v) {
+                incident.push((other_id, circular, other, e));
+            }
+        }
+        let &[(other_id, true, other, flank)] = incident.as_slice() else {
+            return Ok(None);
+        };
+        let Some((other_radius, other_offsets, false)) = constant_equal_offset(other)? else {
+            return Ok(None);
+        };
+        if (other_radius - radius).abs() > tol
+            || edge_convexity_readonly(k, target, flank)? != Some(convexity)
+        {
+            return Ok(None);
+        }
+        let (Some(other_eu0), Some(other_eu1)) = (other.edgeuse(0)?, other.edgeuse(1)?) else {
+            return Ok(None);
+        };
+        let rail = if eu1::face(target, other_eu0)? == Some(base) {
+            0
+        } else if eu1::face(target, other_eu1)? == Some(base) {
+            1
+        } else {
+            return Ok(None);
+        };
+        let wall_rail = usize::from(rail == 0);
+        let Some(wall_eu) = other.edgeuse(wall_rail)? else {
+            return Ok(None);
+        };
+        let Some(wall) = eu1::face(target, wall_eu)? else {
+            return Ok(None);
+        };
+        if wall == base || wall == tight || walls.contains(&wall) {
+            return Ok(None);
+        }
+        let (Some(srf), Some(&wall_offset)) =
+            (other.surface(wall_rail)?, other_offsets.get(wall_rail))
+        else {
+            return Ok(None);
+        };
+        let at = vertex::point(target, v)?;
+        let Some(q) = classify_base_quadric(k, srf.surface.base_surface(), at, tol)? else {
+            return Ok(None);
+        };
+        if !matches!(q.kind, QuadricKind::Plane | QuadricKind::Cylinder) {
+            return Ok(None);
+        }
+        let n_wall = (q.normal(at) * wall_offset.signum()).unitize()?;
+        if !certified_bridge_quadric(k, srf.surface.base_surface(), q)?
+            || n_wall.dot(normal).abs() > square
+            || n_wall.dot((tight_q.normal(at) * tight_offset.signum()).unitize()?)
+                < 1.0 - ORTHO_TOL
+        {
+            return Ok(None);
+        }
+        if q.kind == QuadricKind::Cylinder {
+            let wall_axis = q.dir.unitize()?;
+            let wall_radial = at - q.point;
+            let wall_radial = wall_radial - wall_axis * wall_radial.dot(wall_axis);
+            if wall_axis.cross(normal).length() > square
+                || (wall_radial.dot(n_wall) < 0.0 && q.radius <= radius)
+            {
+                return Ok(None);
+            }
+            cylindrical = true;
+        }
+        let Some(seam) = find_single_seam_edge(target, v, wall, tight)? else {
+            return Ok(None);
+        };
+        let Some(corner) = corners.get(ci) else {
+            return Ok(None);
+        };
+        let Some((flank_use, side_use)) = curved_wall_join_uses(target, corner, flank, seam)?
+        else {
+            return Ok(None);
+        };
+        picked.push((other_id, other, rail, flank_use, side_use));
+        walls.push(wall);
+    }
+    let &[(id0, fs0, rail0, flank0, side0), (id1, fs1, rail1, flank1, side1)] =
+        picked.as_slice()
+    else {
+        return Ok(None);
+    };
+    if !cylindrical || id0 == id1 {
+        return Ok(None);
+    }
+    let Some((crossing, demands)) = crate::blend::fillet_geom::p2::bridge_rail_crossing(
+        k,
+        target,
+        base,
+        [(fs0, rail0), (fs1, rail1)],
+        [v0, v1],
+    )? else {
+        return Ok(None);
+    };
+    if !contact_in_face(k, target, base, crossing, true)? {
+        return Ok(None);
+    }
+    Ok(Some(CurvedWallRing {
+        solver: sid,
+        corners: [c0, c1],
+        ends: [v0, v1],
+        flanks: [flank0, flank1],
+        sides: [side0, side1],
+        demands,
+    }))
+}
+
+/// Combines two Joins around a tight corner into the ordinary end-face mitre, where its
+/// base is a plane and its flanking walls are planes or upright cylinders. The old exact
+/// planar patch remains its own construction, so saved planar designs keep their result.
+/// Nonplanar bases remain refused: a planar rail crossing proves nothing about those rails.
+pub(crate) fn classify_curved_wall_bridges(
+    k: &Kernel,
+    target: &mut Brep,
+    live: &[(FilletSolverId, bool, &FilletSolver)],
+    corners: &mut [FilletCorner],
+) -> Result<Vec<CurvedWallBridgePlan>> {
+    let joins: BTreeMap<_, _> = corners
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.blend.is_some_and(|b| b.event == BlendCornerEvent::Join))
+        .filter_map(|(i, c)| c.filleted_vertex().map(|v| (v, i)))
+        .collect();
+    // Planar patches size room by straight lengths; these mitres use the source curve's
+    // parameter span. Until the two are proved together, do not share a flank between them.
+    let planar_flanks: BTreeSet<_> = corners
+        .iter()
+        .filter_map(|c| c.tight_corner.as_ref())
+        .flat_map(|join| join.bridge.flank_edges)
+        .collect();
+    let mut used = BTreeSet::new();
+    let mut found = Vec::new();
+    for &(sid, circular, solver) in live {
+        if !circular {
+            continue;
+        }
+        let Some(ring) = curved_wall_ring(k, target, sid, solver, live, &joins, corners)? else {
+            continue;
+        };
+        let [keep, retire] = ring.corners;
+        if used.contains(&keep)
+            || used.contains(&retire)
+            || ring.demands.iter().any(|(edge, _)| planar_flanks.contains(edge))
+        {
+            continue;
+        }
+        used.insert(keep);
+        used.insert(retire);
+        found.push(ring);
+    }
+    // A curve can flank two bridges. Their cuts must leave a nonempty interval of that
+    // original edge between them; admitting each demand separately would miss the overlap.
+    let mut demand_by_edge: BTreeMap<EdgeId, f64> = BTreeMap::new();
+    for ring in &found {
+        for &(edge, fraction) in &ring.demands {
+            *demand_by_edge.entry(edge).or_default() += fraction;
+        }
+    }
+    let mut plans = Vec::new();
+    for ring in found {
+        if ring.demands.iter().any(|(edge, _)| {
+            demand_by_edge.get(edge).is_none_or(|&fraction| fraction >= 1.0)
+        }) {
+            continue;
+        }
+        let [keep, retire] = ring.corners;
+        let Some(corner) = corners.get_mut(keep) else {
+            continue;
+        };
+        let [flank0, flank1] = ring.flanks;
+        let [side0, side1] = ring.sides;
+        corner.solver_eus = Some(vec![flank0, flank1]);
+        corner.all_eus = Some(vec![flank0, flank1, side1, side0]);
+        corner.mitre_bridge = Some(ring.ends);
+        corner.blend = Some(BlendCorner {
+            event: BlendCornerEvent::Turn,
+            turn: BlendTurn::Mitre,
+            end: BlendEnd::OnEndFace,
+        });
+        corner.g1_case = false;
+        corner.tight_corner = None;
+        plans.push((ring.solver, keep, retire, ring.ends));
+    }
+    Ok(plans)
 }
 
 /// Computes the exact parameter of `point` along `edge_id`'s curve (analytically along the

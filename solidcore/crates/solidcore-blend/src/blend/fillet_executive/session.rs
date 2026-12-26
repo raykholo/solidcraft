@@ -797,6 +797,29 @@ impl SessionObjects<'_> {
         })
     }
 
+    /// A preclassified bridge trims precisely this pair at their crossing, just as a
+    /// single-vertex mitre does. It grants no exemption to any other pair of bands.
+    fn edges_meet_at_bridge(&self, a: EdgeId, b: EdgeId) -> Result<bool> {
+        for corner in &self.corners {
+            if corner.mitre_bridge.is_none() {
+                continue;
+            }
+            let Some([eu0, eu1]) = corner.solver_eus.as_deref() else {
+                continue;
+            };
+            let (Some(e0), Some(e1)) = (
+                crate::topology::edgeuse::p1::edge(self.target, *eu0)?,
+                crate::topology::edgeuse::p1::edge(self.target, *eu1)?,
+            ) else {
+                continue;
+            };
+            if (a == e0 && b == e1) || (a == e1 && b == e0) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Disarms any classified [`BlendCornerEvent::TightCornerJoin`] corners so a post-match
     /// build failure falls back cleanly to `refuse_irregular_balls`.
     fn clear_tight_corner_bridges(&mut self) {
@@ -3877,6 +3900,36 @@ impl<'target> FilletSession<'target> {
         crate::blend::blend_corner::tight_corner::classify_tight_corners(
             k, target, &live, corners,
         )?;
+        let bridges = crate::blend::blend_corner::tight_corner::classify_curved_wall_bridges(
+            k, target, &live, corners,
+        )?;
+        // A crease has no blend on the tight face. Both original endpoints resolve to
+        // one end-face mitre; solver and corner identities in the arenas stay stable.
+        for (suppressed, keep, retired, ends) in bridges {
+            let keep = FilletCornerId(u32::try_from(keep).map_err(|_| invalid("too many corners"))?);
+            let retired_id = FilletCornerId(
+                u32::try_from(retired).map_err(|_| invalid("too many corners"))?,
+            );
+            let solver_object = FilletObject::Solver(suppressed);
+            self.executive.solvers.retain(|&s| s != solver_object);
+            self.executive.edgeuse_solver_map.retain(|_, s| *s != solver_object);
+            self.executive.corners.retain(|&c| c != FilletObject::Corner(retired_id));
+            for vertex in ends {
+                self.executive.vertex_corner_map.insert(
+                    Some(FilletObject::Topology(FilletBody::Target, EntityRef::Vertex(vertex))),
+                    crate::blend::fillet_executive::p3::VertexEntry::Corner(FilletObject::Corner(keep)),
+                );
+            }
+            if let Some(slot) = solvers.get_mut(suppressed.0 as usize) {
+                *slot = None;
+            }
+            if let Some(corner) = corners.get_mut(retired) {
+                *corner = FilletCorner::new(
+                    FilletCornerKind::Degenerate, None, None, None,
+                    corner.approx_tol_3d, corner.tangency_tol_radians,
+                );
+            }
+        }
         self.plan_end_supports(k)
     }
 
@@ -5671,6 +5724,11 @@ impl crate::blend::fillet_executive::p1::SmoothSequenceAccess<FilletObject> for 
             return Err(invalid("object is not a solver"));
         };
         let corner = self.corner_object(corner)?;
+        // Across a suppressed tight face the flanks meet in a crease, not in a tangent
+        // chain through one target vertex.
+        if corner.mitre_bridge.is_some() {
+            return Ok(None);
+        }
         let tangent =
             corner.tangent_fillet_solver_with_lookup(k, self.target, sid, |eu| match executive
                 .fillet_solver_of_edgeuse(FilletObject::Topology(
@@ -6684,6 +6742,7 @@ impl BrepCreationAccess<FilletObject> for SessionObjects<'_> {
                 if ia == ib
                     || edge == b.edge
                     || a.ends.iter().flatten().any(|v| b.ends.contains(&Some(*v)))
+                    || self.edges_meet_at_bridge(edge, b.edge)?
                 {
                     continue;
                 }
@@ -8506,6 +8565,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
         // Couple two-edge mitred corners and TightCorner joins so `overflow_first` never splits
         // a TightCorner bridge away from its flanking straight rounds on sharp acute noses.
         let coupled = corner.tight_corner.is_some()
+            || corner.mitre_bridge.is_some()
             || (corner.corner_type() == FilletCornerType::NByTwo && corner.is_mitre());
         if !coupled {
             return Ok(None);
@@ -8989,7 +9049,9 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                 if a == b || edge_a == edge_b {
                     continue;
                 }
-                if ends_a.iter().any(|v| ends_b.contains(v)) {
+                if ends_a.iter().any(|v| ends_b.contains(v))
+                    || self.edges_meet_at_bridge(edge_a, edge_b)?
+                {
                     continue; // a corner trims them where they meet
                 }
                 let (Some(rails_a), Some(rails_b)) = (rails.get(a), rails.get(b)) else {

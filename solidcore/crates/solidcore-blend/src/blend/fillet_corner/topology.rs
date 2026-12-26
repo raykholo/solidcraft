@@ -1126,6 +1126,17 @@ impl FilletCorner {
         if self.kind != FilletCornerKind::NByTwo {
             return Err(invalid("requires an NByTwo corner"));
         }
+        // A bridge has two source vertices. Its classified synthetic ring is read by the
+        // end-face mitre builder before any single-vertex continuity or convexity test.
+        if self.mitre_bridge.is_some() {
+            return self.make_end_face_mitre_topology(Nx2TopologyEnv {
+                k,
+                target,
+                pseudo,
+                corner,
+                solvers: [fil_solver1, fil_solver2],
+            });
+        }
         // The fork's (WR-697, e647dac): SmBlendCorner::MakeCornerTopology builds a Swept
         // turn its own way (MakeSweptTopology); its other events are the two-blend
         // construction below
