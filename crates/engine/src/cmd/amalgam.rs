@@ -252,6 +252,11 @@ pub(super) fn edit_parameters(s: &Session, feature: &solidcraft_doc::Feature, se
 }
 
 #[cfg(test)]
+#[path = "amalgam_press_tests.rs"]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod press_tests;
+
+#[cfg(test)]
 #[path = "amalgam_tests.rs"]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
