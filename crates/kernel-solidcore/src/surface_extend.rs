@@ -2235,6 +2235,13 @@ struct TargetWork {
     intersections: usize,
 }
 
+/// The enclosure builds nothing; the crossing proof waits for the first miss.
+#[derive(Clone, Copy)]
+enum TurnCheck {
+    Enclosure,
+    Crossing,
+}
+
 fn up_to_body_with_work(
     body: &Body,
     at: &[Vec3],
@@ -2243,33 +2250,38 @@ fn up_to_body_with_work(
     mode: ExtendMode,
     work: &mut TargetWork,
 ) -> Result<(Body, Vec<usize>)> {
-    match target_turn_refusal(body, at, picked, target, mode, work) {
+    if mode != ExtendMode::Natural || target.is_mesh() || plain_planar(body.record()) {
+        return up_to_body_searched(body, at, picked, target, mode, work, |_| Ok(None));
+    }
+    match target_turn_refusal(body, at, picked, target, TurnCheck::Enclosure, work) {
         Ok(Some(e)) => return Err(e),
         Err(e) if halts(&e) => return Err(e),
-        // A failed enclosure or trial is no proof: let the ordinary search decide.
-        _ => {}
+        // A failed enclosure is no proof: let the ordinary search decide.
+        Err(_) => return up_to_body_searched(body, at, picked, target, mode, work, |_| Ok(None)),
+        Ok(None) => {}
     }
-    up_to_body_searched(body, at, picked, target, mode, work)
+    up_to_body_searched(body, at, picked, target, mode, work, |work| target_turn_refusal(body, at, picked, target, TurnCheck::Crossing, work))
 }
 
-/// A rejection-only preflight. It returns no body: every hit keeps the ordinary
-/// search's extension lengths, cuts, face order and history.
+/// A rejection-only check, first by enclosure, then by crossing only after the
+/// first ordinary trial misses completely. It returns no body: every hit keeps
+/// the ordinary search's extension lengths, cuts, face order and history.
 fn target_turn_refusal(
     body: &Body,
     at: &[Vec3],
     picked: &[(usize, usize)],
     target: &Body,
-    mode: ExtendMode,
+    check: TurnCheck,
     work: &mut TargetWork,
 ) -> Result<Option<KernelError>> {
-    if mode == ExtendMode::Natural && !target.is_mesh() && !plain_planar(body.record()) {
-        let points = if body.face_count() == 1 {
-            at.to_vec()
-        } else {
-            let grow = grown(body, body.record(), picked)?.faces;
-            grown_middles(body.record(), picked, &grow)?
-        };
-        let points: Vec<[f64; 3]> = points.iter().map(|p| [p.x, p.y, p.z]).collect();
+    let points = if body.face_count() == 1 {
+        at.to_vec()
+    } else {
+        let grow = grown(body, body.record(), picked)?.faces;
+        grown_middles(body.record(), picked, &grow)?
+    };
+    let points: Vec<[f64; 3]> = points.iter().map(|p| [p.x, p.y, p.z]).collect();
+    if matches!(check, TurnCheck::Enclosure) {
         let bounds = target.exact_bounds()?;
         let (sb, _) = smlib_body_ordered(body)?;
         let room = sb
@@ -2289,30 +2301,32 @@ fn target_turn_refusal(
                 "body",
             )));
         }
-        let room = sb.extend_room_to_a_turn(&points, body.size() * 0.05 + 1e-6).map_err(|e| failed("extend", e))?;
-        if let Some(room) = room
-            && let Some(builds) = room.builds
-        {
-            let reach = reach_of(body, at, target)?;
-            let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_body(target), reach);
-            if solidcore_ops::ruled_strip::turn_search_is_covered(first, reach, room.limit, builds) {
-                // Every growing edge has a proved circular path, of fixed height:
-                // the sheets are nested. The kernel also checked that no doubling
-                // tries the small interval between the named fit and the limit.
-                // No imprint at the named fit means no shorter sheet can meet the
-                // target, even in part, so main's final met_first try misses too.
-                // A contact, a partial hit or an uncertain construction proves
-                // nothing: keep the ordinary search and its geometry in those cases.
-                match target_missed_at_turn(body, at, picked, target, builds, work) {
-                    Ok(true) => {
-                        return Ok(Some(short_of(
-                            Refusal::TooFar { at: None, distance: room.limit, why: ExtendRefusal::OverATurn, largest: room.builds },
-                            "body",
-                        )));
-                    }
-                    Err(r) if r.halts() => return Err(r.error()),
-                    _ => {}
+        return Ok(None);
+    }
+    let (sb, _) = smlib_body_ordered(body)?;
+    let room = sb.extend_room_to_a_turn(&points, body.size() * 0.05 + 1e-6).map_err(|e| failed("extend", e))?;
+    if let Some(room) = room
+        && let Some(builds) = room.builds
+    {
+        let reach = reach_of(body, at, target)?;
+        let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_body(target), reach);
+        if solidcore_ops::ruled_strip::turn_search_is_covered(first, reach, room.limit, builds) {
+            // Every growing edge has a proved circular path, of fixed height:
+            // the sheets are nested. The kernel also checked that no doubling
+            // tries the small interval between the named fit and the limit.
+            // No imprint at the named fit means no shorter sheet can meet the
+            // target, even in part, so main's final met_first try misses too.
+            // A contact, a partial hit or an uncertain construction proves
+            // nothing: keep the ordinary search and its geometry in those cases.
+            match target_missed_at_turn(body, at, picked, target, builds, work) {
+                Ok(true) => {
+                    return Ok(Some(short_of(
+                        Refusal::TooFar { at: None, distance: room.limit, why: ExtendRefusal::OverATurn, largest: room.builds },
+                        "body",
+                    )));
                 }
+                Err(r) if r.halts() => return Err(r.error()),
+                _ => {}
             }
         }
     }
@@ -2334,21 +2348,36 @@ fn up_to_body_searched(
     target: &Body,
     mode: ExtendMode,
     work: &mut TargetWork,
+    mut after_first_miss: impl FnMut(&mut TargetWork) -> Result<Option<KernelError>>,
 ) -> Result<(Body, Vec<usize>)> {
     let inside = inside_points(body)?;
     let reach = reach_of(body, at, target)?;
     let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_body(target), reach);
     let mut missed = None;
     let mut shortened = false;
+    let mut first_trial = true;
     // the longest shortened extension that missed part of the body, with its sides run on free
     // and the stop's refusal: where no length is cut whole, the faces it meets first may still
     // stop it
     let mut longest: Option<(f64, Body, Vec<usize>, BTreeSet<usize>, KernelError)> = None;
     let attempt = |length: f64| -> Attempted<Option<((Body, Vec<usize>), BTreeSet<usize>)>> {
+        // Consume this before building: a failed first trial must never trigger
+        // the crossing check at a later length.
+        let is_first = std::mem::replace(&mut first_trial, false);
         work.extends = work.extends.saturating_add(1);
         let (long, grown, free, _, _) = continued(body, at, picked, length, mode, false).inspect_err(|r| shortened |= too_long(r))?;
         work.intersections = work.intersections.saturating_add(1);
-        match crate::surface_trim::stop_extension(&long, body, &inside, target) {
+        let mut missed_completely = false;
+        let stopped = crate::surface_trim::stop_extension_observed(&long, body, &inside, target, |placed| missed_completely = !placed);
+        if is_first && missed_completely && stopped.as_ref().is_err_and(never_meets) {
+            match after_first_miss(work) {
+                Ok(Some(e)) => return Err(e.into()),
+                Err(e) if halts(&e) => return Err(e.into()),
+                // A failed proof says nothing: keep the ordinary trial and search.
+                _ => {}
+            }
+        }
+        match stopped {
             Ok(cut) => Ok(Some(((crate::record::after(cut, &long, &crate::record::counts(&[body])), Vec::new()), free))),
             // a shortened extension, or one short of the longest, that misses part of the body
             // may be too short: the search goes on, the longest such kept
@@ -3898,6 +3927,83 @@ mod tests {
         assert!(work.extends > 0 && work.intersections > 0);
     }
 
+    /// A nearer wall y = -5 is met after 7 (asin(5/7) - a), about 2.91 mm,
+    /// with a = acos(13/14). The first length is 1.25 (5 - sqrt(6.75)),
+    /// about 3.00 mm: one trial and one stop cut it whole, just as on main.
+    /// No crossing trial is needed. The total area is 12 * 7 (a + asin(5/7)).
+    #[test]
+    fn a_body_reached_at_the_first_length_takes_only_the_ordinary_trial_and_stop() {
+        let (tube, at) = narrow_tube();
+        let target = crate::box_solid(Vec3::new(-8.0, -5.2, -1.0), Vec3::new(8.0, -5.0, 13.0)).unwrap();
+        let picked = picked_edges(tube.record(), tube.size(), &at).unwrap();
+        let mut previous_work = TargetWork::default();
+        let (previous, previous_faces) = up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work, |_| {
+            panic!("the first trial reaches the target")
+        })
+        .unwrap();
+        assert_eq!((previous_work.extends, previous_work.intersections), (1, 1));
+        let mut work = TargetWork::default();
+        let (out, faces) = up_to_body_with_work(&tube, &at, &picked, &target, ExtendMode::Natural, &mut work).unwrap();
+        assert_eq!((work.extends, work.intersections), (1, 1));
+        let want = 84.0 * ((13.0f64 / 14.0).det_acos() + (5.0f64 / 7.0).det_asin());
+        assert!(rel(area(&out), want) < 1e-6, "{} vs {want}", area(&out));
+        assert_eq!(serde_json::to_value(out.record()).unwrap(), serde_json::to_value(previous.record()).unwrap());
+        assert_eq!(faces, previous_faces);
+        assert_eq!(out.history(), previous.history());
+    }
+
+    /// The same wall shortened to z = 1..11 is met only in part at the first
+    /// length. Main tries about 3, 6, 12 and 24 mm, then 48 (past the turn),
+    /// then the named fit: six extension calls and five stops. The final try
+    /// at the extended face adds one intersection, making six. The crossing
+    /// check must add nothing, even when subsequent trials miss in part too.
+    /// That face y = -5 still gives the area 84 (a + asin(5/7)).
+    #[test]
+    fn a_body_partly_reached_at_the_first_length_never_adds_a_crossing_trial() {
+        let (tube, at) = narrow_tube();
+        let target = crate::box_solid(Vec3::new(-8.0, -5.2, 1.0), Vec3::new(8.0, -5.0, 11.0)).unwrap();
+        let picked = picked_edges(tube.record(), tube.size(), &at).unwrap();
+        let mut previous_work = TargetWork::default();
+        let (previous, previous_faces) = up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work, |_| {
+            panic!("the first trial partly reaches the target")
+        })
+        .unwrap();
+        assert_eq!((previous_work.extends, previous_work.intersections), (6, 6));
+        let mut work = TargetWork::default();
+        let (out, faces) = up_to_body_with_work(&tube, &at, &picked, &target, ExtendMode::Natural, &mut work).unwrap();
+        assert_eq!((work.extends, work.intersections), (6, 6));
+        let want = 84.0 * ((13.0f64 / 14.0).det_acos() + (5.0f64 / 7.0).det_asin());
+        assert!(rel(area(&out), want) < 1e-6, "{} vs {want}", area(&out));
+        assert!(!faces.is_empty());
+        assert_eq!(serde_json::to_value(out.record()).unwrap(), serde_json::to_value(previous.record()).unwrap());
+        assert_eq!(faces, previous_faces);
+        assert_eq!(out.history(), previous.history());
+    }
+
+    /// A block x = -50..-49 is at least 55.5 mm from the picked ruling. The
+    /// first length, 1.25 times that, is past the roughly 38.7 mm turn limit.
+    /// Main refuses it, then builds and misses at the named fit; met_first
+    /// also misses. Two extension calls, one stop and one met_first stage:
+    /// the first failure must disable the crossing check at every later length.
+    #[test]
+    fn a_failed_first_trial_never_adds_a_crossing_trial_after_a_later_miss() {
+        let (tube, at) = narrow_tube();
+        let target = crate::box_solid(Vec3::new(-50.0, -1.0, -1.0), Vec3::new(-49.0, 1.0, 13.0)).unwrap();
+        let picked = picked_edges(tube.record(), tube.size(), &at).unwrap();
+        let mut previous_work = TargetWork::default();
+        let previous =
+            up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work, |_| panic!("the first trial fails"))
+                .unwrap_err();
+        assert_eq!((previous_work.extends, previous_work.intersections), (2, 2));
+        let mut work = TargetWork::default();
+        let e = up_to_body_with_work(&tube, &at, &picked, &target, ExtendMode::Natural, &mut work).unwrap_err();
+        assert_eq!((work.extends, work.intersections), (2, 2));
+        assert_eq!(e, previous);
+        let fit = solidcraft_kernel_api::fit::named_fit(&e.to_string()).unwrap();
+        let most = 7.0 * (2.0 * PI - 2.0 * (13.0f64 / 14.0).det_acos());
+        assert!(fit < most && most - fit < 1e-3, "{e}");
+    }
+
     /// Reversing all face normals changes neither the cylinder nor the outward
     /// boundary tangents, so the same two rulings have the same remaining arc.
     #[test]
@@ -3936,19 +4042,21 @@ mod tests {
     /// doubling it is past the limit (between 19 and 20 mm). It then tries the
     /// named fit: three extension calls, two stops and a final met_first imprint.
     /// The 24 bisections are above the named fit and build nothing (searched).
+    /// Now the first miss costs one trial and one stop, followed by one trial
+    /// at the named fit and one imprint: two extension calls, two intersections.
     #[test]
-    fn a_body_crossing_the_cylinder_beyond_the_shared_turn_takes_one_trial_and_one_imprint() {
+    fn a_body_crossing_the_cylinder_beyond_the_shared_turn_takes_two_trials_and_two_intersections() {
         let (tube, [lower]) = narrow_tube();
         let at = [lower, Vec3::new(lower.x, -lower.y, lower.z)];
         let line = vec![Seg2::Line { a: Vec2::new(-7.1, 0.0), b: Vec2::new(-6.9, 0.0) }];
         let target = crate::extrude_sheet(&Plane::XY, &[line], -1.0, 13.0).unwrap();
         let picked = picked_edges(tube.record(), tube.size(), &at).unwrap();
         let mut previous_work = TargetWork::default();
-        let previous = up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work).unwrap_err();
+        let previous = up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work, |_| Ok(None)).unwrap_err();
         assert_eq!((previous_work.extends, previous_work.intersections), (3, 3), "{previous}");
         let mut work = TargetWork::default();
         let e = up_to_body_with_work(&tube, &at, &picked, &target, ExtendMode::Natural, &mut work).unwrap_err();
-        assert_eq!((work.extends, work.intersections), (1, 1), "{e}");
+        assert_eq!((work.extends, work.intersections), (2, 2), "{e}");
         assert_eq!(e, previous);
         let fit = solidcraft_kernel_api::fit::named_fit(&e.to_string()).unwrap();
         let most = 7.0 * (PI - (13.0f64 / 14.0).det_acos());
@@ -3959,7 +4067,9 @@ mod tests {
     /// y = +/-0.02. Both rulings reach it before the shared turn limit, leaving
     /// only the angle 2 asin(0.02/7) out of a whole turn. Area = 84 times the
     /// remaining angle. The doubling phase is unchanged: one miss, one turn
-    /// refusal, then the named fit, now cut whole by the block.
+    /// refusal, then the named fit, now cut whole by the block: three extension
+    /// calls and two stops. After the first miss the crossing check adds one
+    /// trial and one imprint, which finds contact: four calls, three intersections.
     #[test]
     fn a_body_just_before_the_shared_turn_still_stops_both_edges() {
         let (tube, [lower]) = narrow_tube();
@@ -3967,7 +4077,8 @@ mod tests {
         let target = crate::box_solid(Vec3::new(-7.1, -0.02, -1.0), Vec3::new(-6.9, 0.02, 13.0)).unwrap();
         let picked = picked_edges(tube.record(), tube.size(), &at).unwrap();
         let mut previous_work = TargetWork::default();
-        let (previous, previous_faces) = up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work).unwrap();
+        let (previous, previous_faces) =
+            up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work, |_| Ok(None)).unwrap();
         let mut work = TargetWork::default();
         let (out, faces) = up_to_body_with_work(&tube, &at, &picked, &target, ExtendMode::Natural, &mut work).unwrap();
         let want = 84.0 * (2.0 * PI - 2.0 * (0.02f64 / 7.0).det_asin());
@@ -3984,14 +4095,17 @@ mod tests {
     /// ruling at acos(6.5/7). The total kept angle is 2 pi + a - acos(6.48/7),
     /// so its area is 84 times that. Main's doubling lengths are between 6 and 7,
     /// 12 and 14, 24 and 28, then over the turn at 38..39: four calls, plus the
-    /// named fit (four intersections). A preflight hit must keep that same search.
+    /// named fit (four intersections). After the first miss, one crossing trial
+    /// and one imprint find contact, so the same search continues: six calls,
+    /// five intersections.
     #[test]
     fn a_body_crossing_the_cylinder_just_before_the_turn_keeps_its_exact_geometry() {
         let (tube, at) = narrow_tube();
         let target = crate::box_solid(Vec3::new(6.48, 2.6, -1.0), Vec3::new(6.49, 2.66, 13.0)).unwrap();
         let picked = picked_edges(tube.record(), tube.size(), &at).unwrap();
         let mut previous_work = TargetWork::default();
-        let (previous, previous_faces) = up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work).unwrap();
+        let (previous, previous_faces) =
+            up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work, |_| Ok(None)).unwrap();
         assert_eq!((previous_work.extends, previous_work.intersections), (5, 4));
         let mut work = TargetWork::default();
         let (out, faces) = up_to_body_with_work(&tube, &at, &picked, &target, ExtendMode::Natural, &mut work).unwrap();
@@ -4005,15 +4119,18 @@ mod tests {
 
     /// A neighbour of the patch's reachable block, shortened to z = 1..11.
     /// Its near face y = -6, extended across the sheet's height 0..12, still
-    /// stops it at the same angle, with area 84 (a + asin(6/7)). The preflight
-    /// sees a partial hit, so it must keep main's final try at the extended face.
+    /// stops it at the same angle, with area 84 (a + asin(6/7)). The crossing check
+    /// runs after the first miss (the 1.25 straight-line reach is about 4.25 mm,
+    /// short of the 4.55 mm arc). Its partial hit adds one trial and one imprint,
+    /// but keeps main's final try at the extended face.
     #[test]
     fn a_partial_hit_still_gets_the_second_try_at_the_targets_extended_faces() {
         let (tube, at) = narrow_tube();
         let target = crate::box_solid(Vec3::new(-8.0, -6.2, 1.0), Vec3::new(8.0, -6.0, 11.0)).unwrap();
         let picked = picked_edges(tube.record(), tube.size(), &at).unwrap();
         let mut previous_work = TargetWork::default();
-        let (previous, previous_faces) = up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work).unwrap();
+        let (previous, previous_faces) =
+            up_to_body_searched(&tube, &at, &picked, &target, ExtendMode::Natural, &mut previous_work, |_| Ok(None)).unwrap();
         let mut work = TargetWork::default();
         let (out, faces) = up_to_body_with_work(&tube, &at, &picked, &target, ExtendMode::Natural, &mut work).unwrap();
         let want = 84.0 * ((13.0f64 / 14.0).det_acos() + (6.0f64 / 7.0).det_asin());

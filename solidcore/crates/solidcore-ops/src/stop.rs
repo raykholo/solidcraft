@@ -31,7 +31,9 @@ use solidcore::{EntityRef, Point3, Vec3};
 use solidcore_record::brep::Brep as Record;
 
 use crate::body::Body;
-use crate::boolean::{boolean, imprint, imprint_edges, intersect_copies, union_all, BooleanOp};
+use crate::boolean::{
+    boolean, imprint, imprint_edges, imprint_observed, intersect_copies, union_all, BooleanOp,
+};
 use crate::measure::{box_max_distance_to_point, points_meet};
 use crate::order::{self, Order};
 use crate::pick::{self, Miss};
@@ -201,6 +203,20 @@ pub fn stop_extension(
     inside: &[[f64; 3]],
     body: &Body,
 ) -> Result<Option<Stopped>> {
+    stop_extension_observed(long, order, original, inside, body, |_| {})
+}
+
+/// [`stop_extension`], reporting whether its imprint placed any face, edge or
+/// vertex, including a partial hit that cannot stop the extension. The observer
+/// is called once after a successful imprint, never after a failed one.
+pub fn stop_extension_observed(
+    long: &Body,
+    order: &Order,
+    original: &Body,
+    inside: &[[f64; 3]],
+    body: &Body,
+    mut placed: impl FnMut(bool),
+) -> Result<Option<Stopped>> {
     if inside.is_empty()
         || inside.len() > MAX_STARTS
         || !inside.iter().flatten().all(|x| x.is_finite())
@@ -217,7 +233,10 @@ pub fn stop_extension(
     let (cur, mapped) = long.copy_with_order(order)?;
     let far = far_edges(&cur, original, &before, &border, accept)?;
     tag(&cur, &mapped, &far)?;
-    let Some(cur) = imprinted(cur, &[body])? else {
+    let Some(cur) = imprinted_by(cur, &[body], |cur, tool| {
+        imprint_observed(cur, tool, &mut placed)
+    })?
+    else {
         return Ok(None);
     };
     let (record, rorder) = cur.to_record()?;
@@ -510,7 +529,7 @@ fn imprinted(cur: Body, bodies: &[&Body]) -> Result<Option<Body>> {
 fn imprinted_by(
     mut cur: Body,
     bodies: &[&Body],
-    how: fn(Body, Body) -> Result<(Body, bool)>,
+    mut how: impl FnMut(Body, Body) -> Result<(Body, bool)>,
 ) -> Result<Option<Body>> {
     let mut met = false;
     for body in bodies {
@@ -1407,6 +1426,60 @@ mod tests {
         assert!(matches!(e, Error::Unsupported(_)), "{e}");
         // The bodies are unchanged.
         assert_eq!(roof.counts().unwrap()[0], 2);
+    }
+
+    /// The roof across the ring stops it; half the roof meets it in part; the
+    /// roof beside it never meets it. The existing imprint reports contact in
+    /// the first two cases, once each, without changing the stop's answer.
+    #[test]
+    fn a_stop_distinguishes_partial_contact_from_a_complete_miss() {
+        all_fixes();
+        let (short, long) = (ring(2.0), ring(100.0));
+        let (_, order) = long.to_record().unwrap();
+        let inside = [[3.0, 4.0, 1.0]];
+        let roof = folded(&[[-20.0, 10.0], [0.0, 20.0], [20.0, 10.0]], 20.0);
+        let half = folded(&[[-20.0, 10.0], [0.0, 20.0]], 20.0);
+        let aside = folded(&[[40.0, 10.0], [60.0, 20.0]], 20.0);
+        for (body, contact, cut) in [
+            (&roof, true, true),
+            (&half, true, false),
+            (&aside, false, false),
+        ] {
+            let mut placed = Vec::new();
+            let got = stop_extension_observed(&long, &order, &short, &inside, body, |met| {
+                placed.push(met);
+            })
+            .unwrap();
+            assert_eq!(placed, vec![contact]);
+            assert_eq!(got.is_some(), cut);
+        }
+        let mut placed = Vec::new();
+        let error = stop_extension_observed(&long, &order, &short, &[], &roof, |met| {
+            placed.push(met);
+        })
+        .unwrap_err();
+        assert_eq!(error, Error::Argument);
+        assert!(placed.is_empty());
+    }
+
+    /// The wall x = 30, y = 5..11, z = -2..2 places a slit inside the
+    /// extended sheet 0..100 x 0..20 at z = 0. No face is cut, but its new
+    /// edge is contact: the extension must not be called a complete miss.
+    #[test]
+    fn a_stop_reports_contact_along_a_slit_that_cuts_no_face() {
+        all_fixes();
+        let short = sheet([0.0; 3], [0.0, 20.0, 0.0], [1.0, 0.0, 0.0], 20.0);
+        let long = sheet([0.0; 3], [0.0, 20.0, 0.0], [1.0, 0.0, 0.0], 100.0);
+        let wall = sheet([30.0, 5.0, -2.0], [30.0, 11.0, -2.0], [0.0, 0.0, 1.0], 4.0);
+        let (_, order) = long.to_record().unwrap();
+        let inside = [[10.0, 10.0, 0.0]];
+        let mut placed = Vec::new();
+        let got = stop_extension_observed(&long, &order, &short, &inside, &wall, |met| {
+            placed.push(met);
+        })
+        .unwrap();
+        assert!(got.is_none());
+        assert_eq!(placed, vec![true]);
     }
 
     /// An extension whose sides leave the surface's corners at an angle (a law strip's end

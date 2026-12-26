@@ -324,6 +324,12 @@ pub fn stop_at_bodies(walls: &Body, bodies: &[&Body], starts: &[Vec3], along: Ve
 /// inside the original's faces. An extension part of which never meets the target, or that runs on
 /// past a side of it, is refused. The history is over `[long]`, as [`stop_at_bodies`]'s.
 pub(crate) fn stop_extension(long: &Body, original: &Body, inside: &[Vec3], target: &Body) -> Result<Body> {
+    stop_extension_observed(long, original, inside, target, |_| {})
+}
+
+/// [`stop_extension`], observing contact in its existing imprint, including a
+/// partial hit or a slit. Bodies proved apart report no contact without an imprint.
+pub(crate) fn stop_extension_observed(long: &Body, original: &Body, inside: &[Vec3], target: &Body, mut placed: impl FnMut(bool)) -> Result<Body> {
     const NAME: &str = "the imprint of the body the surface extends up to";
     let _span = solidcraft_profile::span("kernel", "stop_extension");
     if target.is_mesh() {
@@ -331,13 +337,14 @@ pub(crate) fn stop_extension(long: &Body, original: &Body, inside: &[Vec3], targ
     }
     let missed = || KernelError::Invalid("part of the extension never meets the body it would extend up to".into());
     if crate::apart(long, target)? {
+        placed(false);
         return Err(missed());
     }
     let no_form = || KernelError::Failed(format!("{NAME}: a body has no solidcore form"));
     let (form, before, tool) =
         (long.ops_body().ok_or_else(no_form)?, original.ops_body().ok_or_else(no_form)?, target.ops_body().ok_or_else(no_form)?);
     let inside: Vec<[f64; 3]> = inside.iter().map(|p| [p.x, p.y, p.z]).collect();
-    let stopped = stopped(NAME, || solidcore_ops::stop::stop_extension(&form.0, &form.1, &before.0, &inside, &tool.0))?;
+    let stopped = stopped(NAME, || solidcore_ops::stop::stop_extension_observed(&form.0, &form.1, &before.0, &inside, &tool.0, &mut placed))?;
     pieces(stopped.ok_or_else(missed)?, long)
 }
 

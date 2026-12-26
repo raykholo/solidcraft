@@ -1554,6 +1554,20 @@ pub fn imprint(body: Body, tool: Body) -> Result<(Body, bool)> {
     imprint_with(body, tool, Contract::Closed)
 }
 
+/// [`imprint`], also reporting whether any face, edge or vertex was placed, even
+/// when no face was cut. The observer reads the same imprint; it builds nothing.
+pub(crate) fn imprint_observed(
+    body: Body,
+    tool: Body,
+    placed: impl FnOnce(bool),
+) -> Result<(Body, bool)> {
+    let (b, before, after) = imprinted(body, tool, Contract::Closed)?;
+    placed(after != before);
+    let [before_faces, ..] = before;
+    let [after_faces, ..] = after;
+    Ok((b, after_faces != before_faces))
+}
+
 /// [`imprint`] under `contract`. Under [`Contract::Proved`] the result has the result contract
 /// ([`finish_proved`]: a proved solid in gives a proved solid out), and the imprint changed
 /// `body` when its face, edge or vertex count moved (a face cut, an edge split).
