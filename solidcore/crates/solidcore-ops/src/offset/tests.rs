@@ -5396,6 +5396,130 @@ fn a_planar_cut_moves_inward_along_a_thin_ring() {
     }
 }
 
+/// The full-edge step wall changes sides when the block's underside passes the
+/// rib's underside. Volume is L*W*(H-d) + L*R*T: the move removes only the
+/// block's L*W*d slab, leaving the rib whole. In the report this is
+/// 40*20*10 + 40*10*5 - 40*20*1 = 9,200 mm³.
+#[test]
+fn an_offset_underside_passes_a_parallel_underside_along_the_whole_edge() {
+    use crate::boolean::boolean;
+    use crate::BooleanOp;
+
+    for fixes in [false, true] {
+        session::set_thread_fixes(if fixes {
+            solidcore::kernel::UpstreamFixes::NAMES.to_vec()
+        } else {
+            Vec::new()
+        })
+        .unwrap();
+        for (size, rib, gap, distance, turned, reread) in [
+            ([40.0, 20.0, 10.0], [10.0, 5.0], 0.5, 1.0, false, false),
+            ([28.0, 14.0, 9.0], [7.0, 4.0], 0.75, 1.5, false, false),
+            ([40.0, 20.0, 10.0], [10.0, 5.0], 0.5, 1.0, true, false),
+            ([40.0, 20.0, 10.0], [10.0, 5.0], 0.5, 1.0, false, true),
+            // Both neighboring cases built before: the step shortens or vanishes.
+            ([40.0, 20.0, 10.0], [10.0, 5.0], 0.5, 0.25, false, false),
+            ([40.0, 20.0, 10.0], [10.0, 5.0], 0.5, 0.5, false, false),
+            ([40.0, 20.0, 10.0], [10.0, 5.0], 0.5, 0.25, false, true),
+            ([40.0, 20.0, 10.0], [10.0, 5.0], 0.5, 0.5, false, true),
+        ] {
+            let [l, w, h] = size;
+            let [r, t] = rib;
+            let b = boolean(
+                make_box([0.0; 3], size).unwrap(),
+                make_box([0.0, w, gap], [l, r, t]).unwrap(),
+                BooleanOp::Union,
+            )
+            .unwrap()
+            .unwrap();
+            let b = if reread {
+                Body::from_record(&b.to_record().unwrap().0, true)
+                    .unwrap()
+                    .0
+            } else {
+                b
+            };
+            let o = order(&b);
+            let underside = through(&b, &o, [l / 2.0, w / 2.0, 0.0]);
+            let turn = crate::affine::rotation([0.0; 3], [1.0, 2.0, 3.0], 0.7).unwrap();
+            if turned {
+                b.transform(&turn).unwrap();
+            }
+            let what = format!("{size:?}, {rib:?}, gap {gap}, move {distance}, turned {turned}, reread {reread}, fixes {fixes}");
+            offset_faces(&b, &o, &[underside], -distance)
+                .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            let expected = l * w * (h - distance) + l * r * t;
+            assert!(
+                rel(volume(&b), expected) < 1e-9,
+                "{what}: {} for {expected}",
+                volume(&b)
+            );
+            if size == [40.0, 20.0, 10.0] && distance == 1.0 {
+                assert!((volume(&b) - 9_200.0).abs() < 1e-6, "{what}");
+            }
+            assert!(b.is_manifold_solid().unwrap(), "{what}");
+            let check = b.check(crate::CheckLevel::All).unwrap();
+            assert!(check.is_valid(), "{what}: {}", check.text);
+            assert_eq!(
+                b.counts().unwrap(),
+                if distance == gap {
+                    [8, 18, 12]
+                } else {
+                    [10, 24, 16]
+                },
+                "{what}"
+            );
+            let placement = |p| {
+                if turned {
+                    crate::affine::apply_point(&turn, p)
+                } else {
+                    p
+                }
+            };
+            let direction = |v| {
+                if turned {
+                    crate::affine::vector(&turn, v)
+                } else {
+                    v
+                }
+            };
+            let (record, o) = b.to_record().unwrap();
+            assert_offset_plane(
+                &b,
+                &o,
+                &record,
+                placement([l / 2.0, w / 2.0, distance]),
+                direction([0.0, 0.0, -1.0]),
+            );
+            assert_offset_plane(
+                &b,
+                &o,
+                &record,
+                placement([l / 2.0, w + r / 2.0, gap]),
+                direction([0.0, 0.0, -1.0]),
+            );
+            if distance != gap {
+                let sign = if distance > gap { -1.0 } else { 1.0 };
+                assert_offset_plane(
+                    &b,
+                    &o,
+                    &record,
+                    placement([l / 2.0, w, (gap + distance) / 2.0]),
+                    direction([0.0, sign, 0.0]),
+                );
+            }
+            // The new body's saved representation must retain the same solid.
+            let (back, _) = Body::from_record(&record, true).unwrap();
+            assert!(rel(volume(&back), expected) < 1e-9, "{what}: saved result");
+        }
+        let slab = block();
+        let o = order(&slab);
+        let underside = through(&slab, &o, [15.0, 10.0, 0.0]);
+        assert!(offset_faces(&slab, &o, &[underside], -11.0).is_err());
+        assert!(rel(volume(&slab), ABC) < 1e-9);
+    }
+}
+
 #[test]
 fn a_planar_face_moves_past_the_middle_of_a_block() {
     all_fixes();

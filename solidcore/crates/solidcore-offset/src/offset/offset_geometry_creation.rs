@@ -923,6 +923,11 @@ pub trait OffsetExecutive<O> {
     fn is_local_operation(&self) -> bool {
         false
     }
+    /// Whether a certified planar step wall turns over at this original edge.
+    fn turns_at(&self, original: O) -> bool {
+        let _ = original;
+        false
+    }
     /// Whether a local operation replaces this original face's support.
     fn moves_face_surface(&self, face: O) -> bool {
         let _ = face;
@@ -7923,13 +7928,17 @@ impl OffsetGeometryCreation {
         // open edge only (a closed curve's two arcs are chosen below), whose two ends are
         // both cuts by its neighbours' offsets (they crossed over it); an end dropped from
         // its vertex or taken from a mated neighbour's vertex says nothing of a crossing.
-        // Only in an inward shell with faces opened (a rib thinner than two walls), at an
+        // In a local operation a certified planar step wall can also turn over: its
+        // co-oriented supports exchange order at both ends, and the wall changes sides.
+        // Its end edges must retain the order of their endpoint images, not their old
+        // tangent direction. Other local inversions remain refused.
+        // In an inward shell with faces opened (a rib thinner than two walls), at an
         // edge between two faces, where the faces that turn inside out with it are
         // resolved before the merge (`resolve_crossing_loops`, which drops their inverted
         // regions); elsewhere (a solid offset, a sheet's thickening, a lamina edge) an edge
         // whose vertex moves past its other end is refused as vanishing, as before.
-        let inverted = executive.inset()
-            && !executive.shell_faces().is_empty()
+        let inverted = (executive.inset() && !executive.shell_faces().is_empty()
+            || executive.turns_at(base_edgeuse))
             && other_base_edgeuse.is_some()
             && cuts == [true, true]
             && !brep.edge_is_closed(base_edge)?

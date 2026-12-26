@@ -2195,6 +2195,28 @@ impl OffsetExecutive {
             if !inverted {
                 return Ok(Vec::new());
             }
+            if self.operation() == OffsetOperation::LocalOperation
+                && self
+                    .original_face(original, f)
+                    .is_some_and(|source| self.turning_walls.contains(&source))
+            {
+                // The supports exchanged levels, so the whole step wall changes
+                // sides. Its unchanged loop order is now clockwise. Make that loop
+                // valid, then turn the sheet over, retaining its source identities.
+                crate::topology::face::p1::flip_face_orientation(b, f)?;
+                let mut stores = NotificationStores {
+                    records: &mut *notifications.records,
+                    attributes: &mut *notifications.attributes,
+                    key_of: notifications.result_key_of,
+                };
+                NotifyState::from_kernel_stores(&mut stores).with_kernel_env(
+                    kernel,
+                    |kernel, env| {
+                        crate::topology::face::p1::swap_uv_with_notifications(kernel, b, f, env)
+                    },
+                )?;
+                return Ok(Vec::new());
+            }
         }
 
         // (not in the fork) Rebuilding this face trims it alone. Where its loops cross, an

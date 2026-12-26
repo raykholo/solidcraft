@@ -2448,6 +2448,7 @@ fn local_operation_on(
         meets = points;
     }
     executive.set_local_surfaces(&all_faces, new_list, &moved);
+    executive.find_turning_walls(k, b)?;
     executive.find_carries_round(k, b)?;
     if read_tori {
         executive.read_tori();

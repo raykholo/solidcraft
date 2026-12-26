@@ -366,6 +366,10 @@ pub struct OffsetExecutive {
     /// inverted (its neighbours' offsets crossed over it; `TrimmedEdge`), which
     /// `resolve_crossing_loops` resolves when they have one loop.
     pub(super) inverted_faces: BTreeSet<FaceId>,
+    /// Original planar step walls whose supports exchange order at both ends.
+    pub(super) turning_walls: BTreeSet<FaceId>,
+    /// Both uses of each turning wall's end edges, which follow reversed endpoint images.
+    pub(super) turning_edgeuses: BTreeSet<EdgeuseId>,
     /// Not upstream (solidcraft#32440): `resolve_crossing_loops` rebuilt a face with a seam, so
     /// the merged inset is checked for edges left unjoined (`merge::leaves_doubled_edge`).
     pub(super) rebuilt_with_seam: bool,
@@ -635,6 +639,8 @@ impl OffsetExecutive {
             band_opposites: BTreeMap::new(),
             round_ends: super::round_end::RoundEnds::default(),
             inverted_faces: BTreeSet::new(),
+            turning_walls: BTreeSet::new(),
+            turning_edgeuses: BTreeSet::new(),
             rebuilt_with_seam: false,
             outer_loop_cut: false,
             rebuilt_beside_seam: false,
