@@ -1,0 +1,10 @@
+solidcore-ops delete_fillet_chain
+solidcore-ops a_bottom_
+solidcore-ops an_offset_underside
+solidcore-ops removing_a_hole
+solidcraft-kernel-solidcore delete_face
+solidcore-offset offset
+solidcore-blend fillet_removal
+solidcore-ops offset
+solidcore-ops trim
+solidcraft-kernel-solidcore offset
