@@ -1366,6 +1366,50 @@ fn a_mitre_beside_a_short_side_cuts_nothing_else() {
     }
 }
 
+/// The volume of a sweep round a drop: two lines of 30 from one corner of `angle`, joined by the arc
+/// that touches both at their ends. The profile, `w` wide and 2 high, is drawn at the corner square
+/// to the first line, inside the outline or outside, and the path is given as `path`.
+fn round_a_drop(angle: f64, w: f64, path: [&str; 3]) -> Result<f64, String> {
+    let (len, r) = (30.0, 30.0 * (0.5 * angle).det_tan());
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Path"}));
+    let end = [len * angle.det_cos(), len * angle.det_sin()];
+    let half = 0.5 * (PI + angle);
+    let through = [len + r * half.det_sin(), r - r * half.det_cos()];
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [len, 0]], "ids": ["first"], "infer": false}));
+    run(&mut s, "sketch.arc.three_point", json!({"start": [len, 0], "through": through, "end": end, "id": "round"}));
+    run(&mut s, "sketch.line", json!({"points": [end, [0, 0]], "ids": ["second"], "infer": false}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}, "name": "Prof"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [w, 0], [w, 2], [0, 2]], "closed": true, "infer": false}));
+    run(&mut s, "sketch.finish", json!({}));
+    s.execute("solid.sweep", &json!({"sketch": "Prof", "path_sketch": "Path", "path": path, "operation": "new", "body_name": "S"}))
+        .map_err(|e| e.to_string())?;
+    Ok(measure(&s, "S").volume)
+}
+
+/// A closed path with one sharp corner and the profile drawn there builds the same body whichever
+/// way round its curves are given (solidcraft#41084). At `s` inside the drop the outline is
+/// `P - s (pi + a + 2 cot(a / 2))` long: the arc turns by `pi + a`, and the corner of `a` loses
+/// `s cot(a / 2)` on either side. Outside it is longer by as much.
+#[test]
+fn a_closed_path_with_one_corner_sweeps_either_way_round() {
+    for degrees in [60.0_f64, 90.0, 120.0] {
+        let angle = degrees.to_radians();
+        let cot = 1.0 / (0.5 * angle).det_tan();
+        let outline = 60.0 + 30.0 * (0.5 * angle).det_tan() * (PI + angle);
+        for w in [3.0_f64, -3.0] {
+            let want = 2.0 * (outline * w.abs() - 0.5 * w * w.abs() * (PI + angle + 2.0 * cot));
+            // (the other way round, only at the right angle does the profile stand square to a line)
+            let ways = [["first", "round", "second"], ["second", "round", "first"]];
+            for path in ways.into_iter().take(if degrees == 90.0 { 2 } else { 1 }) {
+                let got = round_a_drop(angle, w, path).unwrap_or_else(|e| panic!("{degrees} {w} {path:?}: {e}"));
+                assert!((got - want).abs() < want * 1e-6, "{degrees} {w} {path:?}: {got} vs {want}");
+            }
+        }
+    }
+}
+
 /// A profile at the sharp corner, wider than the path's rounds: it built a body of 5129.47 mm3
 /// where the same profile drawn across the front side gives 4761.53. It is refused, as before the
 /// sweep could begin at the corner.

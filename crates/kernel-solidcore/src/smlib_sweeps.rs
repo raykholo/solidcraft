@@ -1212,6 +1212,15 @@ mod imp {
         {
             return sweep_naming_folds(&plane, pieces, &path, false);
         }
+        if !translate
+            && !along
+            && only_corner_is_its_start(path)?
+            && !folds_in_a_round(&carried, pieces, path)
+            && let Some((plane, path)) = begun_beside_its_corner(&carried, path.to_vec())?
+            && mitre_cuts_only_the_ends(&plane, pieces, &path)?
+        {
+            return sweep_naming_folds(&plane, pieces, &path, false);
+        }
         sweep_naming_folds(&carried, pieces, path, translate)
     }
 
@@ -1265,9 +1274,7 @@ mod imp {
         let outline: Vec<Vec3> =
             pieces.iter().flat_map(|x| (0..=8).map(move |i| x.seg.point_at(f64::from(i) / 8.0))).map(|q| plane.to_world(q)).collect();
         let Some(path) = cad_geom::path::closed_path_leaving_plane(path, plane, &outline, CROSSING_SAMPLES, TOL) else { return Ok(None) };
-        // Swept from here, a profile that folds in a bend can come out as a closed body of the wrong size.
-        let segs: Vec<Seg2> = pieces.iter().map(|x| x.seg).collect();
-        if cad_geom::path::reaches_past_an_arc(&path, plane, &segs) || cad_geom::path::folding_bend(&path, plane, &segs).is_some() {
+        if folds_in_a_round(plane, pieces, &path) {
             return Ok(None);
         }
         if let Some(side) = cad_geom::path::side_short_of_its_mitres(&path, &outline, TOL) {
@@ -1285,6 +1292,26 @@ mod imp {
             )));
         }
         Ok(Some(path))
+    }
+
+    /// Whether the profile on `plane`, where `path` starts, reaches further inside than a round
+    /// corner or bend of the path allows. Begun at a corner, such a sweep can come out as a closed
+    /// body of the wrong size.
+    fn folds_in_a_round(plane: &Plane, pieces: &[Piece], path: &[crate::PathSeg]) -> bool {
+        let segs: Vec<Seg2> = pieces.iter().map(|x| x.seg).collect();
+        cad_geom::path::reaches_past_an_arc(path, plane, &segs) || cad_geom::path::folding_bend(path, plane, &segs).is_some()
+    }
+
+    /// Whether `path` closes on its start at a corner and has no other. Swept from there it is one
+    /// smooth run, whose first and last sections stand at an angle and never meet
+    /// (tangency-labs/solidcraft#41084).
+    fn only_corner_is_its_start(path: &[crate::PathSeg]) -> Result<bool> {
+        let (Some(first), Some(last)) = (path.first(), path.last()) else { return Ok(false) };
+        if seg_ends(last)?.1.dist(seg_ends(first)?.0) > 1e-6 || smooth_runs(path)?.len() > 1 {
+            return Ok(false);
+        }
+        // (the last segment, then the first: two runs where they meet at a corner)
+        Ok(smooth_runs(&[*last, *first])?.len() > 1)
     }
 
     /// The closed `path` begun at a corner, where the profile on `plane` stands, and the profile
