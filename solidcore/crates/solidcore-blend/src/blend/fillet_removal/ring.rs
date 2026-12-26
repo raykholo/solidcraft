@@ -752,7 +752,7 @@ fn shorter_than_neighbours_but(
 /// Not upstream: whether `face`, between neighbours whose profile lines meet at `apex` about
 /// `axis`, is a ring chamfer: itself about the axis, the apex past both its rails
 /// ([`apex_past_rails`]) but the one across a neighbour it takes whole (`consumed`), and
-/// narrower than the other neighbours ([`shorter_than_neighbours`]).
+/// distinguished from its neighbours ([`distinct_from_neighbours`]).
 fn chamfer_about(
     k: &Kernel,
     b: &mut Brep,
@@ -767,7 +767,7 @@ fn chamfer_about(
     }
     let rails = profile_rails(k, b, face, axis)?;
     Ok(apex_past_rails_but(&rails, apex, consumed, tol)
-        && shorter_than_neighbours_but(k, b, &rails, axis, consumed, tol)?)
+        && distinct_from_neighbours(k, b, face, &rails, axis, consumed, tol)?)
 }
 
 /// Not upstream: the axis and the profile rails of `face` when it is chamfer-like: closed
@@ -818,10 +818,9 @@ fn chamfer_shape(k: &Kernel, b: &mut Brep, face: FaceId, tol: f64) -> Result<Opt
     Ok(Some((axis, apex, rails)))
 }
 
-/// Not upstream, a heuristic: of two chamfer-like faces across a rail only their widths tell
-/// the chamfer from the wall or floor beside it, so `face` is taken for the chamfer beside
-/// `beside` only when their kinds say so too: a cone that is no cylinder beside a cylinder or
-/// a plane.
+/// A cone that is no cylinder is the bevel beside a cylinder or a plane, regardless of
+/// their relative widths. The profile intersection and the direction past the rails still
+/// decide whether those neighbours can extend to a sharp edge.
 fn bevel_beside_wall(b: &Brep, face: FaceId, beside: FaceId) -> Result<bool> {
     let bevel = matches!(face_surface(b, face)?.kind(), SurfaceKind::Cone(c) if !c.is_cylinder());
     let wall = match face_surface(b, beside)?.kind() {
@@ -830,6 +829,30 @@ fn bevel_beside_wall(b: &Brep, face: FaceId, beside: FaceId) -> Result<bool> {
         _ => false,
     };
     Ok(bevel && wall)
+}
+
+/// A cone between a plane and a coaxial cylinder is the bevel, even when either neighbour
+/// is narrower. Other profiles retain the width heuristic to avoid taking a wall for a
+/// chamfer. The caller has already checked the supports' intersection past the rails.
+fn distinct_from_neighbours(
+    k: &Kernel,
+    b: &Brep,
+    face: FaceId,
+    rails: &[ProfileRail],
+    axis: &Axis,
+    consumed: Option<FaceId>,
+    tol: f64,
+) -> Result<bool> {
+    let [_, _] = rails else {
+        return Ok(false);
+    };
+    let mut bevel = true;
+    for rail in rails {
+        bevel &= bevel_beside_wall(b, face, rail.across)?;
+    }
+    // Comparing a shoulder bevel's diagonal with the remaining flat rejects it as soon as
+    // d*sqrt(2) >= (outer_radius - inner_radius) - d. Neither is a limit on its sharp edge.
+    Ok(bevel || shorter_than_neighbours_but(k, b, rails, axis, consumed, tol)?)
 }
 
 /// `pE->GetFaces(sFaces)`.
@@ -1283,9 +1306,9 @@ impl RingFilletRemoval {
     }
 
     /// Not upstream: whether `face` is a ring chamfer, decided from its geometry before any
-    /// stage runs: chamfer-like ([`chamfer_like`]), the bevel of any chamfer-like face across
-    /// a rail ([`bevel_beside_wall`]), and narrower than both neighbours
-    /// ([`shorter_than_neighbours`]).
+    /// stage runs: chamfer-like ([`chamfer_like`]) and the bevel of any chamfer-like face across
+    /// a rail ([`bevel_beside_wall`]). A cone between a plane and a cylinder is identified by
+    /// those kinds; other profiles retain the width heuristic ([`shorter_than_neighbours`]).
     /// For a ring chamfer, `CollectRingTopology` on `scratch`, a copy standing for the B-rep,
     /// whose refusals are then the ring removal's own; `None` for any other face.
     fn ring_chamfer(
@@ -1323,9 +1346,10 @@ impl RingFilletRemoval {
                 return Ok(None);
             }
         }
-        if !shorter_than_neighbours_but(
+        if !distinct_from_neighbours(
             k,
             scratch,
+            face,
             &rails,
             &axis,
             consumed.map(|c| c.band),

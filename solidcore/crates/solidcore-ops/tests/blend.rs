@@ -22557,6 +22557,85 @@ fn delete_fillet_chain_takes_a_hole_chamfer_off() {
     assert!((v - want).abs() < 1e-6 * want, "{v} {want}");
 }
 
+/// A conical shoulder chamfer is identified by its plane and cylinder supports, even when
+/// its diagonal is longer than the flat left on the shoulder. For the 7/5 mm shaft the old
+/// width heuristic accepts d = 0.8, but rejects d >= 2/(1 + sqrt(2)), about 0.828 mm.
+///
+/// The sharp shaft is two cylinders: V = pi * (R^2 * h + r^2 * top), hence 1720*pi
+/// (5403.539364174444 mm^3) for R=7, r=5, h=30, top=10. The chamfer removes
+/// integral_0^d pi * (R^2 - (R-t)^2) dt = pi * d^2 * (R - d/3).
+#[test]
+fn delete_fillet_chain_takes_a_shoulder_chamfer_wider_than_the_remaining_flat_off() {
+    use solidcore_record::brep::Surface as S;
+    all_fixes();
+    for (outer, inner, height, top, d, turned) in [
+        (7.0, 5.0, 30.0, 10.0, 0.8, false), // the nearest reported working size, unchanged
+        (7.0, 5.0, 30.0, 10.0, 0.9, false),
+        (7.0, 5.0, 30.0, 10.0, 1.0, false),
+        (7.0, 5.0, 30.0, 10.0, 1.2, false),
+        (7.0, 5.0, 30.0, 10.0, 1.9, false),
+        (11.0, 8.0, 17.0, 6.0, 2.5, false),
+        (7.0, 5.0, 30.0, 10.0, 1.0, true),
+    ] {
+        let case = format!("R {outer}, r {inner}, h {height}, top {top}, d {d}, turned {turned}");
+        let shaft = make_cylinder([0.0; 3], outer, height).unwrap();
+        let tip = make_cylinder([0.0, 0.0, height], inner, top).unwrap();
+        let shaft = solidcore_ops::boolean::boolean(shaft, tip, solidcore_ops::BooleanOp::Union)
+            .unwrap()
+            .unwrap();
+        let sharp = PI * (outer * outer * height + inner * inner * top);
+        let edge = nearest_edge(&shaft, [outer, 0.0, height]);
+        blend(&shaft, Blend::Chamfer, &[edge], &[d], &[], Corners::Filled).unwrap();
+        let bevelled = sharp - PI * d * d * (outer - d / 3.0);
+        let v = shaft.volume(1e-10).unwrap();
+        assert!(rel(v, bevelled) < 1e-9, "{case}: {v}, want {bevelled}");
+        if turned {
+            // A quarter turn about Y, then a translation; the shoulder is now in a YZ plane.
+            shaft
+                .transform(&[
+                    [0.0, 0.0, -1.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [13.0, -9.0, 4.0, 1.0],
+                ])
+                .unwrap();
+        }
+        // Reopen the saved geometry: removal must not depend on the chamfer's history.
+        let record = shaft.to_record().unwrap().0;
+        let (saved, order) = Body::from_record(&record, true).unwrap();
+        let before = saved.to_record().unwrap().0;
+        let cones: Vec<_> = record
+            .faces
+            .iter()
+            .enumerate()
+            .filter_map(|(f, face)| {
+                matches!(face.surface, S::Cone { half_angle, .. } if half_angle != 0.0).then_some(f)
+            })
+            .collect();
+        assert_eq!(cones.len(), 1, "{case}: {cones:?}");
+        let removed = blend::delete_fillet_chain(&saved, &order, &cones)
+            .unwrap_or_else(|e| panic!("{case}: {e}"))
+            .unwrap_or_else(|| panic!("{case}: no removable chamfer"));
+        assert_eq!(removed.record.faces.len(), 5, "{case}");
+        assert!(
+            removed.record.faces.iter().all(|face| !matches!(
+                face.surface,
+                S::Cone { half_angle, .. } if half_angle != 0.0
+            )),
+            "{case}: a bevel remains"
+        );
+        let widest = |r: &Record| r.edges.iter().map(|e| e.tolerance).fold(0.0, f64::max);
+        assert!(widest(&removed.record) <= widest(&before), "{case}: tolerance grew");
+        let (back, _) = Body::from_record(&removed.record, true).unwrap();
+        let report = back.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{case}: {}", report.text);
+        assert!(back.is_manifold_solid().unwrap(), "{case}");
+        let v = back.volume(1e-10).unwrap();
+        assert!(rel(v, sharp) < 1e-9, "{case}: {v}, want {sharp}");
+        assert_eq!(saved.to_record().unwrap().0, before, "{case}: input changed");
+    }
+}
+
 /// A hole's chamfer left as a V groove round a plug joined back into the hole: the plug's side
 /// above the groove is a band from the chamfer's lower rail up to the top's plane, where the top
 /// and the plug's side meet. Taking the chamfer off runs the top on to the plug's top edge, so
