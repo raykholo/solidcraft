@@ -235,3 +235,8 @@ name or id as the whole seed and remain linked to that origin. Inline sketch fra
 and joint origins on named geometry work anywhere in the design; bare points do not.
 The tool file is read when creating or redefining the feature, never by an ordinary
 rebuild. New roles and Pattern/Mirror of the feature are refused for now.
+
+Amalgamate also takes `parameters: {name: expression | number}` on top of its configuration
+row, subject to the tool design's parameter rules. Values and embedded geometry are saved
+per feature. `timeline.edit {feature, set: {parameters: {...}}}` reads the tool file again;
+a missing or invalid file refuses the edit atomically. An ordinary rebuild stays frozen.
