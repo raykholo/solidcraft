@@ -2850,8 +2850,29 @@ impl FilletBrep {
         if let Some(side) = self.fillet_edge(e)?.original_face() {
             if !faces.contains(&side) {
                 on_own_faces = false;
-                let end_face = the_corner
-                    .end_face
+                let extended_rail = if self.fillet_vertex(start_fv)?.fillet_vertex_type()
+                    == FilletVertexType::RailXExtendedEdgeuse
+                {
+                    Some(start_fv)
+                } else if self.fillet_vertex(end_fv)?.fillet_vertex_type()
+                    == FilletVertexType::RailXExtendedEdgeuse
+                {
+                    Some(end_fv)
+                } else {
+                    None
+                };
+                let end_face =
+                    if let (Some(_), Some(rail)) = (the_corner.seam_cap, extended_rail) {
+                        // A split End has one end face per rib. In a concave corner
+                        // each cap side runs on the opposite end face (#41234), so
+                        // the corner's one end_face cannot describe both sides.
+                        let (rib, _, _) = self
+                            .rail_to_end_rib(rail)?
+                            .ok_or_else(|| broken_link(OP_EXT_EDGE, NO_EXTENDED_END_FACE))?;
+                        self.fillet_edge(rib)?.original_face()
+                    } else {
+                        the_corner.end_face
+                    }
                     .ok_or_else(|| broken_link(OP_EXT_EDGE, NO_EXTENDED_END_FACE))?;
                 faces = vec![side, end_face];
             }

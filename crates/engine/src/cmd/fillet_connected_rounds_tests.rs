@@ -2788,3 +2788,61 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
         assert!((v - 13_968.616_885).abs() < 1e-4, "{v}");
     });
 }
+
+/// #41234: the upright edge of a square hole ends where two equal foot chamfers meet.
+/// The round adds the square less a quarter-disc, A = r²(1 - pi/4), at its top. At the
+/// bottom both chamfer planes cut it at z = c + max(s1, s2), where s1 and s2 are the
+/// distances into the hole from its walls. Put d = r(1 - 1/sqrt(2)) and
+/// f(s) = r - sqrt(r² - (r - s)²). Reflection across s1 = s2 gives the moment
+/// M = 2 integral[0,d] s² ds + 2 integral[d,r] s f(s) ds
+///   = r³(4/3 - pi/4 - sqrt(2)/3). Thus the added
+/// volume is (4 - c)A - M. Neither pick order may leave one chamfer under the round.
+#[test]
+fn an_inside_corner_round_ends_on_both_foot_chamfers_in_either_pick_order() {
+    fn check(s: &mut Session, before: f64, chamfer: f64, radius: f64) {
+        let section = radius * radius * (1.0 - std::f64::consts::FRAC_PI_4);
+        let moment = radius * radius * radius * (4.0 / 3.0 - std::f64::consts::FRAC_PI_4 - std::f64::consts::SQRT_2 / 3.0);
+        let expected = (4.0 - chamfer) * section - moment;
+        let added = volume(s) - before;
+        assert!((added - expected).abs() < 1e-6, "c {chamfer}, r {radius}: added {added}, expected {expected}");
+        let state = s.model.state();
+        let body = &state.body("Block").unwrap().body;
+        let area_at = |point| {
+            let face = body.face_at_point(point).unwrap().unwrap();
+            body.face_area(face).unwrap().unwrap()
+        };
+        let first = area_at(Vec3::new(6.0 + chamfer / 2.0, 0.0, chamfer / 2.0));
+        let second = area_at(Vec3::new(0.0, 6.0 + chamfer / 2.0, chamfer / 2.0));
+        assert!((first - second).abs() < 1e-6, "both chamfers have equal area: {first}, {second}");
+        // The top end remains the original square-hole section with its corner filled.
+        let top = area_at(Vec3::new(8.0, 8.0, 4.0));
+        assert!((top - (400.0 - 144.0 + section)).abs() < 1e-6, "top {top}");
+    }
+
+    for (chamfer, radius) in [(0.5, 2.0), (1.0, 1.0)] {
+        for reverse in [false, true] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"corner": [-10, -10, 0], "length": 20, "width": 20, "height": 4, "body_name": "Block"}));
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [-6, -6, -1], "length": 12, "width": 12, "height": 6, "operation": "cut", "targets": ["Block"]}),
+            );
+            let mut edges = [[6, 0, 0], [0, 6, 0]];
+            if reverse {
+                edges.reverse();
+            }
+            run(&mut s, "solid.chamfer", json!({"edges": edges, "distance": chamfer, "tangent_chain": false}));
+            let before = volume(&mut s);
+            run(&mut s, "solid.fillet", json!({"edges": [[6, 6, 2]], "radius": radius, "tangent_chain": false}));
+            check(&mut s, before, chamfer, radius);
+            run(&mut s, "edit.undo", json!({}));
+            assert!((volume(&mut s) - before).abs() < 1e-6);
+            run(&mut s, "edit.redo", json!({}));
+            check(&mut s, before, chamfer, radius);
+            let bytes = crate::io::write_design_container(&s.doc).unwrap();
+            let mut reopened = Session::new(crate::io::read_design(&bytes).unwrap());
+            check(&mut reopened, before, chamfer, radius);
+        }
+    }
+}

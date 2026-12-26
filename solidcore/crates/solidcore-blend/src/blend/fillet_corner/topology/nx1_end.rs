@@ -1698,6 +1698,16 @@ fn split_rolled_cap(
     Ok([first, second])
 }
 
+/// The two-face end selected by the crease crossing. A concave crossing inside
+/// the edge's run crosses the faces at the rails too, rather than following the
+/// original side edges.
+struct NotchEnd {
+    seam: SeamEnd,
+    face: FaceId,
+    edge: EdgeId,
+    crossed: bool,
+}
+
 /// Not upstream (#34108): an End whose two side edges lie on two end faces F0 and F1 (the faces
 /// across them from the blend) that meet at the vertex along a third edge N, a straight notch
 /// edge leaving the vertex away from the blend: a step's wall that turns from a plane into a
@@ -1708,7 +1718,11 @@ fn split_rolled_cap(
 /// its wall). S is where the round's surface meets that line: the ball's section through
 /// it, solved along the filleted edge ([`edge_section`]), with S on the section's arc between
 /// its contacts. Constant radius only; `None` wherever the geometry is not this one (the
-/// caller's picks then decide, as before).
+/// caller's picks then decide, as before). A concave round whose crossing advances
+/// into the filleted edge ends on the opposite face at each rail: F1 from rail 0
+/// to S and F0 from S to rail 1. Its cap sides are intersections of each support
+/// with that opposite end face. A crossing in the vertex's normal section keeps
+/// the existing one-face end (#3330).
 ///
 /// # Errors
 /// Those of the topology walks, the evaluations and the section solves.
@@ -1721,7 +1735,7 @@ fn notch_split(
     vertex: VertexId,
     sides: [EdgeuseId; 2],
     tol: f64,
-) -> Result<Option<(SeamEnd, FaceId, EdgeId)>> {
+) -> Result<Option<NotchEnd>> {
     let SolverObject::ConstantRadius(cr) = solver else {
         return Ok(None);
     };
@@ -1740,9 +1754,15 @@ fn notch_split(
     ) else {
         return Ok(None);
     };
-    // a concave round's End there keeps its cap on one face, extended: the material it adds
-    // under an overhang ends on that face, a valid closed solid (#3330)
-    if f0 == f1 || crate::blend::fillet_solver::p5::is_concave_edge(k, target, ef)? {
+    if f0 == f1 {
+        return Ok(None);
+    }
+    let concave = crate::blend::fillet_solver::p5::is_concave_edge(k, target, ef)?;
+    if concave
+        && cr.solver().fillet_surface_generator().map(
+            crate::blend::fillet_solver::p1::FilletSurfaceGenerator::fillet_surface_generator_type,
+        ) != Some(crate::blend::fillet_solver::p1::FilletSurfaceGeneratorType::Circular)
+    {
         return Ok(None);
     }
     // N: the one other edge at the vertex between F0 and F1
@@ -1783,6 +1803,17 @@ fn notch_split(
     let Ok(out) = (at - target.vertex(far)?.point).unitize() else {
         return Ok(None);
     };
+    // For an additive round the crease must advance into the edge's run. An
+    // overhang's crease in the vertex's normal section (#3330) keeps its existing
+    // single-face cap. This is decided before solving or constructing either cap.
+    let into = if concave {
+        tangent_leaving(k, target, ef, vertex)?
+    } else {
+        None
+    };
+    if concave && into.is_none_or(|into| out.dot(into) <= 0.0) {
+        return Ok(None);
+    }
     // the filleted edge's parameter at the vertex
     let interval = edge::interval(target, ef)?;
     let t_v = if edge::start_vertex(target, ef)? == Some(vertex) {
@@ -1799,6 +1830,34 @@ fn notch_split(
     let (Some(first), Some(second)) = (ops.solver().surface(0)?, ops.solver().surface(1)?) else {
         return Ok(None);
     };
+    // Prove the two crossed rail ends fit before selecting the additive cap.
+    // Straight rails between planes cross another plane at most once. Opposite
+    // signs at the edge's ends prove both crossings lie inside the existing run;
+    // a crease crossing alone does not (one rail can already be past the top).
+    // Other supports retain their existing end construction until that reach is
+    // proved for them too.
+    let mut end_planes = Vec::new();
+    if concave {
+        if !matches!(curve.kind(), CurveKind::Line(_))
+            || !matches!(first.surface.base_surface().kind(), SurfaceKind::Plane(_))
+            || !matches!(second.surface.base_surface().kind(), SurfaceKind::Plane(_))
+        {
+            return Ok(None);
+        }
+        for (side, face) in [(sides[0], f1), (sides[1], f0)] {
+            let Some(surface) = target.face(face)?.surface.as_ref() else {
+                return Ok(None);
+            };
+            let SurfaceKind::Plane(plane) = surface.kind() else {
+                return Ok(None);
+            };
+            let origin = plane.evaluate_point(crate::math::Point2::new(0.0, 0.0));
+            let normal = plane.evaluate_normal();
+            let support = eu1::face(target, super::radial(target, side)?)?;
+            let rail = ops.solver().find_index_of_rail_on_face(target, support)?;
+            end_planes.push((rail, origin, normal));
+        }
+    }
     let domains = [
         first
             .surface
@@ -1828,9 +1887,32 @@ fn notch_split(
         Ok(ball.then_some([c, p0, p1]))
     };
     // the start: u where N's line meets the ball of the vertex's section
-    let Some([c, _, _]) = section_at(t_v)? else {
+    let Some(start_section) = section_at(t_v)? else {
         return Ok(None);
     };
+    if concave {
+        let far = if t_v == interval.min() {
+            interval.max()
+        } else {
+            interval.min()
+        };
+        let Some(far_section) = section_at(far)? else {
+            return Ok(None);
+        };
+        for (rail, origin, normal) in end_planes {
+            let (Some(&start), Some(&end)) =
+                (start_section.get(rail + 1), far_section.get(rail + 1))
+            else {
+                return Ok(None);
+            };
+            let a = (start - origin).dot(normal);
+            let b = (end - origin).dot(normal);
+            if !(a.is_finite() && b.is_finite() && ((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0))) {
+                return Ok(None);
+            }
+        }
+    }
+    let [c, _, _] = start_section;
     let w = at - c;
     let (half_b, cc) = (w.dot(out), w.dot(w) - r * r);
     let disc = half_b * half_b - cc;
@@ -1895,16 +1977,26 @@ fn notch_split(
     if !(converged && u > tol && u < 4.0 * r && on_arc) {
         return Ok(None);
     }
-    Ok(Some((
-        SeamEnd {
+    if concave {
+        let station = curve.evaluate_point(k, t)?;
+        if into.is_none_or(|into| (station - at).dot(into) <= tol)
+            || t <= interval.min()
+            || t >= interval.max()
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(NotchEnd {
+        seam: SeamEnd {
             vertex,
             at,
-            wall: f1,
+            wall: if concave { f0 } else { f1 },
             split,
         },
-        f0,
-        e0,
-    )))
+        face: if concave { f1 } else { f0 },
+        edge: if concave { e1 } else { e0 },
+        crossed: concave,
+    }))
 }
 
 /// The live objects of the end of `SmFilletNx1Corner::MakeCornerTopology`.
@@ -2430,19 +2522,27 @@ impl FilletCorner {
             turned_back,
         )?;
         // Not upstream (#34108): the End's side edges on two faces meeting at the vertex along
-        // a notch edge: the rib is split where it crosses the notch's line, its cap along it
+        // a notch edge: the rib is split where it crosses the notch's line, its cap along it.
+        // A concave End adds material beyond both end faces (#41234), so make that
+        // geometric choice before building, even when a one-face cap would succeed.
+        let split_end = seam.is_none()
+            && mixed
+            && end_face.is_none()
+            && !self.roll_over
+            && total > 3
+            && !tangent_side.contains(&true)
+            && !seam_side.contains(&true)
+            && !same.contains(&true)
+            && turned_back.iter().all(Option::is_none);
+        let split_end = split_end
+            && (self.split_at_notch || {
+                let edge = edge_of(target, filleted)?;
+                crate::blend::fillet_solver::p5::is_concave_edge(k, target, edge)?
+            });
+        let mut crossed_end_faces = false;
         let seam = match seam {
             Some(se) => Some(se),
-            None if self.split_at_notch
-                && mixed
-                && end_face.is_none()
-                && !self.roll_over
-                && total > 3
-                && !tangent_side.contains(&true)
-                && !seam_side.contains(&true)
-                && !same.contains(&true)
-                && turned_back.iter().all(Option::is_none) =>
-            {
+            None if split_end => {
                 match notch_split(
                     k,
                     target,
@@ -2452,10 +2552,11 @@ impl FilletCorner {
                     sides,
                     self.approx_tol_3d,
                 )? {
-                    Some((se, face, edge)) => {
-                        end_face = Some(face);
-                        extend_edge = Some(edge);
-                        Some(se)
+                    Some(end) => {
+                        end_face = Some(end.face);
+                        extend_edge = Some(end.edge);
+                        crossed_end_faces = end.crossed;
+                        Some(end.seam)
                     }
                     None => None,
                 }
@@ -2504,6 +2605,16 @@ impl FilletCorner {
             }
         }
 
+        if crossed_end_faces {
+            // Each rail ends on the opposite end face, named by its adjacent rib.
+            // Keeping RailXEdgeuse here would end both rails on the old side edges
+            // and choose the lower plane instead of cutting by both planes.
+            for &fv in self.vertices.iter().take(2) {
+                pseudo
+                    .fillet_vertex_mut(fv)?
+                    .set_fillet_vertex_type(FilletVertexType::RailXExtendedEdgeuse);
+            }
+        }
         let start = self.vertices.first().copied();
         let end = self.vertices.get(1).copied();
         // the rib, or its two pieces through S (the piece at the tangent end on the end face,
@@ -3080,6 +3191,20 @@ impl FilletCorner {
                 self.edges.push(edge1);
                 edge1
             };
+            if crossed_end_faces {
+                // The cap sides lie where a support meets the other end face,
+                // not on either original side edge. The adjacent rib supplies
+                // that end face to CalcEdgeOnExtendedEdge for each side.
+                let [first, second] = sides;
+                for (cap, own, other) in [(edge1, first, second), (edge2, second, first)] {
+                    let original = eu1::edge(target, other)?;
+                    let on_support = super::radial(target, own)?;
+                    let support = eu1::face(target, on_support)?;
+                    let record = pseudo.fillet_edge_mut(cap)?;
+                    record.set_original_edge(original);
+                    record.set_original_face(support);
+                }
+            }
             // The cap's face is oriented at the corner's vertex from the edges before and after
             // it (`MakeFaceBrep` reads the second and third edges): with a turned-back rail 2,
             // the loop starts after the end rib. (Where the end face stops at rail 2's side
