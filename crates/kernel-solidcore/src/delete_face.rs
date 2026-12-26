@@ -808,6 +808,14 @@ fn delete_faces_plain(body: &Body, faces: &[usize]) -> Result<Body> {
         Err(e) if stopped() => return Err(e),
         Ok(None) | Err(_) => {}
     }
+    // A closed chamfer has two boundary loops, beyond the one-loop extension of a flat pick.
+    // The same blend remover as for rounds plans its straight and conical strips together.
+    // Only a refusal reaches it, so designs that already healed keep their existing result.
+    match guard("delete face", || heal_closed_chamfer_chain(body, faces)) {
+        Ok(Some(healed)) => return Ok(healed.inherit_split_lines(&[body])),
+        Err(e) if stopped() || matches!(e, KernelError::Internal(_)) => return Err(e),
+        Ok(None) | Err(_) => {}
+    }
     Err(match &refused {
         KernelError::Invalid(m) if m.ends_with(OPEN_GAP) => open_gap_with_faces_to_add(body, faces).unwrap_or(refused),
         _ => refused,
@@ -3356,6 +3364,27 @@ fn round_chain(rec: &Brep, del: &BTreeSet<usize>) -> bool {
     del.len() >= 2 && del.iter().all(|&f| !matches!(surf_of(rec, f), Some(Surf::Plane { .. })))
 }
 
+/// Route a refused mixed planar/conical pick to solidcore's closed chamfer-chain planner.
+/// The kernel proves the supports and the complete selection; these kinds only avoid asking
+/// the blend remover again for rounds and unrelated flat-face selections.
+fn heal_closed_chamfer_chain(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
+    let rec = crate::native::shared_brep_record(body)?;
+    let selected: BTreeSet<_> = faces.iter().copied().collect();
+    let mut has_plane = false;
+    let mut has_cone = false;
+    for &face in &selected {
+        match surf_of(&rec, face) {
+            Some(Surf::Plane { .. }) => has_plane = true,
+            Some(Surf::Cone { .. }) => has_cone = true,
+            _ => return Ok(None),
+        }
+    }
+    if !has_plane || !has_cone {
+        return Ok(None);
+    }
+    delete_fillet_chain(body, &selected)
+}
+
 /// Retain the identity of every surviving face, including supports that ran on to the sharp
 /// edges. An edge that used to bound the removed chain is now the meeting of its supports.
 fn delete_fillet_chain(body: &Body, selected: &BTreeSet<usize>) -> Result<Option<Body>> {
@@ -4502,6 +4531,46 @@ mod tests {
         assert_eq!(back.face_count(), holed.face_count());
         assert_eq!(back.unmeshed_faces(), 0);
         assert!(widest_edge_tolerance(&back) <= widest_edge_tolerance(&chamfered), "{}", widest_edge_tolerance(&back));
+    }
+
+    /// All eight chamfer faces of a rounded rectangular hole, including its four flat strips,
+    /// go through the closed-chain heal. V = 30*30*5 - 5*(6.625*12 - (4-pi)*3^2): the four
+    /// square corners of the hole's rectangle are replaced by four quarter discs.
+    #[test]
+    fn deleting_a_rounded_rectangular_holes_eight_chamfer_faces_restores_the_hole() {
+        let plate = box_solid(Vec3::new(-15.0, -15.0, 0.0), Vec3::new(15.0, 15.0, 5.0)).unwrap();
+        let tool = box_solid(Vec3::new(-3.3125, -6.0, 0.0), Vec3::new(3.3125, 6.0, 5.0)).unwrap();
+        let corners = [
+            Vec3::new(-3.3125, -6.0, 2.5),
+            Vec3::new(3.3125, -6.0, 2.5),
+            Vec3::new(3.3125, 6.0, 2.5),
+            Vec3::new(-3.3125, 6.0, 2.5),
+        ];
+        let tool = fillet(&tool, &corners, 3.0).unwrap();
+        let holed = boolean(&plate, &tool, BoolOp::Cut).unwrap().unwrap();
+        let rim = crate::tangent_chain(&holed, &[Vec3::new(0.0, -6.0, 0.0)]).unwrap();
+        assert_eq!(rim.len(), 8);
+        let bevelled = chamfer(&holed, &rim, 0.4).unwrap();
+        let input = crate::native::decode_native_body(&crate::native::encode_native_body(&bevelled).unwrap()).unwrap();
+        let points = [
+            Vec3::new(0.0, -6.2, 0.2),
+            Vec3::new(3.5125, 0.0, 0.2),
+            Vec3::new(0.0, 6.2, 0.2),
+            Vec3::new(-3.5125, 0.0, 0.2),
+            Vec3::new(2.5752416997969525, 5.262741699796953, 0.2),
+            Vec3::new(2.5752416997969525, -5.262741699796953, 0.2),
+            Vec3::new(-2.5752416997969525, 5.262741699796953, 0.2),
+            Vec3::new(-2.5752416997969525, -5.262741699796953, 0.2),
+        ];
+        let picks = picked_faces(&input, &points);
+        assert_eq!(picks.len(), 8);
+        let healed = delete_faces(&input, &picks).unwrap();
+        let want = 4500.0 - 5.0 * (6.625 * 12.0 - (4.0 - std::f64::consts::PI) * 9.0);
+        let got = healed.volume_at(1e-9).unwrap();
+        assert!((got - want).abs() < 1e-9 * want, "{got}, want {want}");
+        assert_eq!(healed.face_count(), holed.face_count());
+        assert!(crate::validation::failing_check(&healed).unwrap().passed());
+        assert!(widest_edge_tolerance(&healed) <= widest_edge_tolerance(&input));
     }
 
     /// A hole's chamfer left as a groove round a plug joined back into the hole: deleting its cone

@@ -831,6 +831,32 @@ fn bevel_beside_wall(b: &Brep, face: FaceId, beside: FaceId) -> Result<bool> {
     Ok(bevel && wall)
 }
 
+/// The conical section of a chamfer chain, between its two supports. Unlike a whole ring,
+/// this face also has neighbours across its ends; only the rails on the supports take part
+/// in its radial profile. The same apex and continuation tests apply to both kinds.
+pub(super) fn conical_chamfer_between(
+    k: &Kernel,
+    b: &mut Brep,
+    face: FaceId,
+    supports: [FaceId; 2],
+    tol: f64,
+) -> Result<bool> {
+    for support in supports {
+        if !bevel_beside_wall(b, face, support)? {
+            return Ok(false);
+        }
+    }
+    let [s0, s1] = supports;
+    let Ok((axis, apex)) = coaxial_apex(face_surface(b, s0)?, face_surface(b, s1)?, tol) else {
+        return Ok(false);
+    };
+    if profile_line(face_surface(b, face)?, &axis, tol).is_none() {
+        return Ok(false);
+    }
+    let rails = profile_rails_where(k, b, face, &axis, |_, f| Ok(supports.contains(&f)))?;
+    Ok(rails.len() == 2 && apex_past_rails(&rails, apex, tol))
+}
+
 /// A cone between a plane and a coaxial cylinder is the bevel, even when either neighbour
 /// is narrower. Other profiles retain the width heuristic to avoid taking a wall for a
 /// chamfer. The caller has already checked the supports' intersection past the rails.

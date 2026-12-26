@@ -22636,6 +22636,132 @@ fn delete_fillet_chain_takes_a_shoulder_chamfer_wider_than_the_remaining_flat_of
     }
 }
 
+/// The four planes and four cones round a rounded rectangle are one closed chamfer chain.
+/// The hole's sharp volume is plate volume minus h*(w*l - (4-pi)*r^2): replace four square
+/// corners of area r^2 by four quarter discs. At w=6.625, l=12, r=3, h=5 this is
+/// 4500 - 5*(79.5 - (4-pi)*9) = 4141.128330588459 mm^3.
+///
+/// An offset of its convex outline by s has area A + P*s + pi*s^2. Integrating from 0 to d
+/// gives the hole chamfer's extra cut P*d^2/2 + pi*d^3/3. At an outer edge the offset is -s,
+/// so the chamfer removes P*d^2/2 - pi*d^3/3. Both must return to the original sharp prism.
+#[test]
+fn delete_fillet_chain_takes_a_closed_chain_of_planes_and_cones_off() {
+    use solidcore_record::brep::Surface as S;
+    all_fixes();
+    for (w, l, r, h, d, outer, turned) in [
+        (6.625, 12.0, 3.0, 5.0, 0.4, false, false),
+        (10.4, 17.0, 4.0, 8.0, 0.7, false, false),
+        (6.625, 12.0, 3.0, 5.0, 0.4, false, true),
+        (18.0, 26.0, 4.0, 5.0, 0.6, true, false),
+    ] {
+        let case = format!("{w} x {l}, r {r}, h {h}, d {d}, outer {outer}, turned {turned}");
+        let (x, y) = (w / 2.0, l / 2.0);
+        let (cx, cy) = (x - r, y - r);
+        let line = |a: [f64; 2], z: [f64; 2]| Curve::Line {
+            start: [a[0], a[1], 0.0],
+            end: [z[0], z[1], 0.0],
+        };
+        let arc = |center: [f64; 2], reference: [f64; 2]| Curve::Arc {
+            center: [center[0], center[1], 0.0],
+            axis: [0.0, 0.0, 1.0],
+            reference: [reference[0], reference[1], 0.0],
+            radius: r,
+            start: 0.0,
+            end: PI / 2.0,
+        };
+        let profile = [
+            line([-cx, -y], [cx, -y]),
+            arc([cx, -cy], [0.0, -1.0]),
+            line([x, -cy], [x, cy]),
+            arc([cx, cy], [1.0, 0.0]),
+            line([cx, y], [-cx, y]),
+            arc([-cx, cy], [0.0, 1.0]),
+            line([-x, cy], [-x, -cy]),
+            arc([-cx, -cy], [-1.0, 0.0]),
+        ];
+        let up = [0.0, 0.0, 1.0];
+        let prism = extrude(&profile, up, h, 0.0, DraftCorner::default(), true).unwrap();
+        let area = w * l - (4.0 - PI) * r * r;
+        let sharp = if outer { area * h } else { 900.0 * h - area * h };
+        let b = if outer {
+            prism
+        } else {
+            let plate = make_box([-15.0, -15.0, 0.0], [30.0, 30.0, h]).unwrap();
+            solidcore_ops::boolean::boolean(plate, prism, solidcore_ops::BooleanOp::Subtract)
+                .unwrap()
+                .unwrap()
+        };
+        let sharp_faces = b.to_record().unwrap().0.faces.len();
+        let rim = nearest_edge(&b, [0.0, -y, 0.0]);
+        let chain = tangent_chain(&b, None, &[rim], &[], PI / 90.0).unwrap().members;
+        assert_eq!(chain.len(), 8, "{case}");
+        blend(&b, Blend::Chamfer, &chain, &[d; 8], &[], Corners::Filled).unwrap();
+        let perimeter = 2.0 * (w + l - 4.0 * r) + 2.0 * PI * r;
+        let sign = if outer { -1.0 } else { 1.0 };
+        let bevel = perimeter * d * d / 2.0 + sign * PI * d * d * d / 3.0;
+        let v = b.volume(1e-10).unwrap();
+        assert!(rel(v, sharp - bevel) < 1e-9, "{case}: {v}, want {}", sharp - bevel);
+        let (picks, original_order) = record_faces_where(&b, |surface| match surface {
+            S::Cone { half_angle, .. } => *half_angle != 0.0,
+            S::Plane { u_axis, v_axis, .. } => {
+                let n = Vec3::new(u_axis[0], u_axis[1], u_axis[2])
+                    .cross(Vec3::new(v_axis[0], v_axis[1], v_axis[2]));
+                n.z.abs() > 1e-9 && (n.x.abs() > 1e-9 || n.y.abs() > 1e-9)
+            }
+            _ => false,
+        });
+        assert_eq!(picks.len(), 8, "{case}: {picks:?}");
+        let ids: Vec<_> = picks.iter().map(|&f| original_order.faces[f]).collect();
+        if turned {
+            b.transform(&[
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [13.0, -9.0, 4.0, 1.0],
+            ])
+            .unwrap();
+        }
+        let (record, order) = b.to_record().unwrap();
+        let picks: Vec<_> = order
+            .faces
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| ids.contains(f).then_some(i))
+            .collect();
+        assert_eq!(picks.len(), 8, "{case}");
+        let cones = picks
+            .iter()
+            .filter(|&&f| matches!(record.faces[f].surface, S::Cone { .. }))
+            .count();
+        assert_eq!(cones, 4, "{case}: four planes and four cones");
+        // Read the geometry without relying on the operation that originally made the chamfer.
+        let (saved, order) = Body::from_record(&record, true).unwrap();
+        let before = saved.to_record().unwrap().0;
+        let removed = blend::delete_fillet_chain(&saved, &order, &picks)
+            .unwrap_or_else(|e| panic!("{case}: {e}"))
+            .unwrap_or_else(|| panic!("{case}: no removable chamfer"));
+        assert_eq!(removed.record.faces.len(), sharp_faces, "{case}");
+        assert!(removed.face_sources.iter().all(|f| !picks.contains(f)), "{case}");
+        let widest = |r: &Record| r.edges.iter().map(|e| e.tolerance).fold(0.0, f64::max);
+        assert!(widest(&removed.record) <= widest(&before), "{case}: tolerance grew");
+        let (back, _) = Body::from_record(&removed.record, true).unwrap();
+        let report = back.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{case}: {}", report.text);
+        assert!(back.is_manifold_solid().unwrap(), "{case}");
+        let v = back.volume(1e-10).unwrap();
+        assert!(rel(v, sharp) < 1e-9, "{case}: {v}, want {sharp}");
+        // Leave one cone out: the open chain must not close over a missing chamfer section.
+        let missing = picks
+            .iter()
+            .copied()
+            .find(|&f| matches!(record.faces[f].surface, S::Cone { .. }))
+            .unwrap();
+        let partial: Vec<_> = picks.iter().copied().filter(|&f| f != missing).collect();
+        assert!(blend::delete_fillet_chain(&saved, &order, &partial).unwrap().is_none(), "{case}");
+        assert_eq!(saved.to_record().unwrap().0, before, "{case}: input changed");
+    }
+}
+
 /// A hole's chamfer left as a V groove round a plug joined back into the hole: the plug's side
 /// above the groove is a band from the chamfer's lower rail up to the top's plane, where the top
 /// and the plug's side meet. Taking the chamfer off runs the top on to the plug's top edge, so

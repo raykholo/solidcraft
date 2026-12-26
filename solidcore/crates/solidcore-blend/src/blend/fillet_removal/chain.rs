@@ -1,5 +1,6 @@
-//! Remove a chain of four-sided rounds as one local edit. The selected neighbours
-//! identify the ends of each section even when all four of its edges are tangent. A
+//! Remove a chain of four-sided rounds or a closed chain of planar and conical chamfers as
+//! one local edit. The selected neighbours identify the ends of each section even when all
+//! four of its edges are tangent. A
 //! three-sided face of the chain whose edges all meet other chain faces tangentially is a
 //! corner where three rounds meet (a ball's patch): each round's sharp edge runs on to the
 //! third support, the plane where the three meet, and the corner's vertices close to that
@@ -8,10 +9,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::chain_edit::{remove_chain, Junction, Section};
-use super::ring::install_extended_surface;
+use super::ring::{conical_chamfer_between, install_extended_surface};
 use super::{
     bspline_part_with_nurb, defect, delete_fillet_face, edge_curve, editing_disabled, face_surface,
-    null, own, refused,
+    is_straight, null, own, refused,
 };
 use crate::blend::fillet_exact::{
     circle_spine_station, classify_blend_spine, BlendQuadric, BlendSpine, ExactBlend, QuadricKind,
@@ -33,6 +34,7 @@ use crate::sweep::skin_flat_walls::flat_spline_plane;
 use crate::topology::brep::p2::{replace_surface, OldSurface};
 use crate::topology::brep::p3::with_kernel_callbacks;
 use crate::topology::brep::validation;
+use crate::topology::edgeuse::p2::{evaluate_binormal_step_off, StepOffOptions};
 use crate::topology::{edge, face, vertex, Brep, EdgeId, FaceId, VertexId};
 
 /// Delete the selected round sections together and join their surviving supports along
@@ -176,10 +178,13 @@ fn delete_group(k: &mut Kernel, b: &mut Brep, group: &BTreeSet<FaceId>, tol: f64
         }
     }
     name_supports(k, b, &bands)?;
+    if bands.values().any(|band| band.chamfer) {
+        check_chamfer_chain(k, b, &bands, &corners, tol)?;
+    }
     let mut sections = Vec::new();
     let mut junctions = BTreeMap::new();
     for (&id, band) in &bands {
-        sections.push(band.plan(k, b, id, tol, &corners, &third, &mut junctions)?);
+        sections.push(band.plan(k, b, id, tol, group, &corners, &third, &mut junctions)?);
     }
     // the three sharp edges at a corner end at one point
     for corner in corners.values() {
@@ -778,9 +783,138 @@ struct Band {
     ends: [EdgeId; 2],
     adjacent: [Option<FaceId>; 2],
     end_faces: [FaceId; 2],
+    /// Sharp rails, joined to other chamfer sections at both ends, rather than round rails.
+    chamfer: bool,
+}
+
+/// A closed chamfer chain has one common flat support and planar or cylindrical walls.
+/// Its straight and conical sections must all be selected. A cylinder wall masquerading
+/// as a chamfer, a mixed round/chamfer chain, or an open piece of the chain is refused.
+fn check_chamfer_chain(
+    k: &Kernel,
+    b: &mut Brep,
+    bands: &BTreeMap<FaceId, Band>,
+    corners: &BTreeMap<FaceId, Corner>,
+    tol: f64,
+) -> Result<()> {
+    let no_chain = || refused(R::NotOneTangentChain);
+    let first = bands.values().next().ok_or_else(no_chain)?;
+    let mut common: BTreeSet<_> = first.supports.into_iter().collect();
+    let mut has_cone = false;
+    if !corners.is_empty() {
+        return Err(no_chain());
+    }
+    for (&id, band) in bands {
+        if !band.chamfer || band.adjacent.iter().any(Option::is_none) {
+            return Err(no_chain());
+        }
+        common.retain(|f| band.supports.contains(f));
+        match face_surface(b, id)?.kind() {
+            SurfaceKind::Plane(_) => {
+                for support in band.supports {
+                    if !matches!(face_surface(b, support)?.kind(), SurfaceKind::Plane(_)) {
+                        return Err(no_chain());
+                    }
+                }
+            }
+            SurfaceKind::Cone(c) if !c.is_cylinder() => {
+                if !conical_chamfer_between(k, b, id, band.supports, tol)? {
+                    return Err(no_chain());
+                }
+                has_cone = true;
+            }
+            _ => return Err(no_chain()),
+        }
+    }
+    let mut flats = 0;
+    for support in common {
+        if matches!(face_surface(b, support)?.kind(), SurfaceKind::Plane(_)) {
+            flats += 1;
+        }
+    }
+    if !has_cone || flats != 1 {
+        return Err(no_chain());
+    }
+    Ok(())
+}
+
+/// A straight cross edge and the retained straight wall join span the section of a bevel.
+/// They share a vertex, so their two lines define the same plane for both adjoining bands.
+fn chamfer_section(
+    k: &Kernel,
+    b: &Brep,
+    cross: EdgeId,
+    vertices: [VertexId; 2],
+    selected: &BTreeSet<FaceId>,
+    tol: f64,
+) -> Result<(Point3, Vec3)> {
+    let no_section = || refused(R::CornerNeedsFittedIntersection);
+    if !is_straight(b, cross, tol)? {
+        return Err(no_section());
+    }
+    let mut side = None;
+    for v in vertices {
+        for e in vertex::edges(b, v, None)? {
+            let faces = edge::faces(b, e, None)?;
+            let retained = matches!(
+                faces.as_slice(),
+                [a, z] if a != z && !selected.contains(a) && !selected.contains(z)
+            );
+            if retained && side.replace(e).is_some() {
+                return Err(no_section());
+            }
+        }
+    }
+    let side = side.ok_or_else(no_section)?;
+    if !is_straight(b, side, tol)? {
+        return Err(no_section());
+    }
+    let [p, q] = vertices;
+    let origin = vertex::point(b, p)?;
+    let across = vertex::point(b, q)? - origin;
+    let mid = edge::interval(b, side)?.mid();
+    let along = super::curve_tangent(k, edge_curve(b, side)?, mid, false)?;
+    let normal = across.cross(along).unitize().map_err(|_| no_section())?;
+    Ok((origin, normal))
 }
 
 impl Band {
+    /// The sharp line must lie on the continuation of each planar support, past its rail.
+    /// Widths do not distinguish a bevel from its wall; the direction into the retained face
+    /// does. The conical sections use the same test in their radial profile.
+    fn check_planar_chamfer(
+        &self,
+        k: &Kernel,
+        b: &Brep,
+        spine: &ExactBlend,
+        tol: f64,
+    ) -> Result<()> {
+        let mut scratch = b.clone_standing_for_self()?;
+        for (rail, support) in self.rails.into_iter().zip(self.supports) {
+            if !is_straight(b, rail, tol)? {
+                return Err(refused(R::ChamferSidesUndecided));
+            }
+            let use_id = edge::edgeuse_of_face(b, rail, Some(support))?
+                .ok_or_else(|| refused(R::EdgeNotBetweenTwoFaces))?;
+            let mid = edge::interval(b, rail)?.mid();
+            let options = StepOffOptions::default();
+            let at = evaluate_binormal_step_off(k, &mut scratch, use_id, mid, 0.0, &options)?;
+            let tangent = super::curve_tangent(k, edge_curve(b, rail)?, mid, false)?.unitize()?;
+            let [a, z] = endpoints(b, rail)?;
+            let length = vertex::point(b, a)?.distance(vertex::point(b, z)?);
+            if spine.spine != BlendSpine::Line
+                || !(tangent.cross(spine.dir).length() * length <= tol)
+            {
+                return Err(refused(R::ChamferSidesUndecided));
+            }
+            let sharp = sharp_corner(spine, at.point, at.point, tangent)?;
+            if !((sharp - at.point).dot(at.binormal) < -tol) {
+                return Err(refused(R::ChamferSidesUndecided));
+            }
+        }
+        Ok(())
+    }
+
     fn read(k: &Kernel, b: &mut Brep, id: FaceId, selected: &BTreeSet<FaceId>) -> Result<Self> {
         let edges = face::p4::edges(b, id, None, false, None)?;
         let mut around = Vec::with_capacity(4);
@@ -803,10 +937,17 @@ impl Band {
             return Err(refused(R::RailsNotBetweenTwoFaces));
         }
         let rails = [rail0, rail1];
-        for &rail in &rails {
-            if !edge::is_tangent_edge(k, b, rail, 2.0, false)? {
-                return Err(refused(R::OppositeEdgeNotTangent));
-            }
+        let tangent = [
+            edge::is_tangent_edge(k, b, rail0, 2.0, false)?,
+            edge::is_tangent_edge(k, b, rail1, 2.0, false)?,
+        ];
+        let chamfer = tangent == [false, false]
+            && matches!(
+                face_surface(b, id)?.kind(),
+                SurfaceKind::Plane(_) | SurfaceKind::Cone(_)
+            );
+        if tangent != [true, true] && !chamfer {
+            return Err(refused(R::OppositeEdgeNotTangent));
         }
         let ends = [end0, end1];
         let end_faces = [next0, next1];
@@ -822,6 +963,7 @@ impl Band {
             ends,
             adjacent,
             end_faces,
+            chamfer,
         })
     }
 
@@ -832,6 +974,7 @@ impl Band {
         b: &Brep,
         id: FaceId,
         tol: f64,
+        selected: &BTreeSet<FaceId>,
         corner_faces: &BTreeMap<FaceId, Corner>,
         third: &BTreeMap<(FaceId, FaceId), FaceId>,
         junctions: &mut BTreeMap<EdgeId, Junction>,
@@ -863,6 +1006,9 @@ impl Band {
             spine.dir = direction;
         } else {
             classify_blend_spine(mid, tol, &mut spine);
+        }
+        if self.chamfer && matches!(face_surface(b, id)?.kind(), SurfaceKind::Plane(_)) {
+            self.check_planar_chamfer(k, b, &spine, tol)?;
         }
         let rail0 = endpoints(b, self.rails[0])?;
         let rail1 = endpoints(b, self.rails[1])?;
@@ -898,6 +1044,11 @@ impl Band {
                     return Err(refused(R::CornerNeedsFittedIntersection));
                 }
                 (plane.point, plane.normal.unitize()?)
+            } else if self.chamfer {
+                // A chamfer's straight cross edge and the retained wall join span its section
+                // plane. Both neighbouring strips use the same two edges, so their sharp
+                // corners must agree before either rail is changed.
+                chamfer_section(k, b, eid, vertices, selected, tol)?
             } else if next.is_some() {
                 // A shared circular section lies in the rolling ball's normal plane.
                 let curve = edge_curve(b, eid)?;
