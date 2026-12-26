@@ -341,6 +341,19 @@ pub(crate) fn stop_extension(long: &Body, original: &Body, inside: &[Vec3], targ
     pieces(stopped.ok_or_else(missed)?, long)
 }
 
+/// Whether imprinting `target` on the trial extension places no face, edge or vertex.
+/// Unlike a stop that misses part of the target, this excludes a partial hit or a slit,
+/// which the up-to-body search must keep for its final try against extended target faces.
+pub(crate) fn extension_places_nothing(long: &Body, target: &Body) -> Result<bool> {
+    const NAME: &str = "the imprint of the body on the longest circular extension";
+    let no_form = || KernelError::Failed(format!("{NAME}: a body has no solidcore form"));
+    let (form, tool) = (long.ops_body().ok_or_else(no_form)?, target.ops_body().ok_or_else(no_form)?);
+    stopped(NAME, || {
+        let (_, met) = solidcore_ops::boolean::imprint_edges(form.0.copy()?, tool.0.copy()?)?;
+        Ok(!met)
+    })
+}
+
 /// The faces of `target` (in its face order, least first) that `long`, the surface body
 /// `original` extended past some of its edges, first meets, each with points along the edges
 /// where it does ([`solidcore_ops::stop::faces_met_first`]): those the kept extension lies

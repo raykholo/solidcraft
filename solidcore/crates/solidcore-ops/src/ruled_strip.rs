@@ -56,6 +56,14 @@ pub const FOLD_HALVINGS: usize = 60;
 /// halved ([`up_to_target`]).
 pub const FOLD_BISECTIONS: usize = 24;
 
+/// Whether the ordinary doubling phase is covered by the named turn fit, before
+/// a turn refusal skips the longer bisections. The kernel checks the lengths;
+/// this does not assert that a sheet's extensions are nested.
+#[must_use]
+pub fn turn_search_is_covered(first: f64, longest: f64, limit: f64, builds: f64) -> bool {
+    kernel::turn_search_is_covered(first, longest, limit, builds)
+}
+
 /// What [`up_to_target`] found.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reach<T> {

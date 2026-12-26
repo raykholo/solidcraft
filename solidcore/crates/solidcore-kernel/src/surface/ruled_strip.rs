@@ -127,6 +127,39 @@ pub fn doubled_length(length: f64) -> f64 {
     2.0 * length
 }
 
+/// Whether the doubling phase of an up-to search tries only lengths at most `builds`
+/// before asking for one past `limit`. Once that turn refusal names `builds`, the
+/// caller tries it and skips every longer bisection. Thus a sheet of nested circular
+/// extensions built at `builds` covers every sheet this search can intersect.
+///
+/// This is deliberately not a claim that `builds` is the last buildable length.
+/// A doubling in `(builds, limit]` may build and reach a target: leave that search alone.
+#[must_use]
+pub fn turn_search_is_covered(first: f64, longest: f64, limit: f64, builds: f64) -> bool {
+    if ![longest, limit, builds].iter().all(|x| x.is_finite())
+        || !(longest > limit && limit >= builds && builds > 0.0)
+    {
+        return false;
+    }
+    let mut length = if first.is_finite() && first > 0.0 && first < longest {
+        first
+    } else {
+        longest
+    };
+    // Doubling a positive finite f64 crosses any other in at most 2098 steps:
+    // from the least subnormal, 2^-1074, past the greatest finite, below 2^1024.
+    for _ in 0..=2098 {
+        if length > limit {
+            return true;
+        }
+        if length > builds {
+            return false;
+        }
+        length = doubled_length(length).min(longest);
+    }
+    false
+}
+
 /// The next, shorter length tried for a strip up to a target while it folds: half of `length`.
 #[must_use]
 pub fn halved_length(length: f64) -> f64 {
@@ -152,6 +185,33 @@ mod tests {
     use super::*;
     use crate::math::det;
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_6};
+
+    /// Doubling 3 tries 3, 6, 12, 24: all the sheets before the turn at 20
+    /// lie within the fit at 19. The search then tries 19 once; its 24 bisections
+    /// are all above 19 and the caller skips them. Starting at 5 instead tries
+    /// 5, 10, 20: the sheet at 20 is not covered by 19 and must still be tried.
+    #[test]
+    fn a_turn_fit_covers_only_searches_with_no_trial_between_fit_and_limit() {
+        assert!(turn_search_is_covered(3.0, 100.0, 20.0, 19.0));
+        assert!(turn_search_is_covered(19.0, 100.0, 20.0, 19.0));
+        assert!(turn_search_is_covered(21.0, 100.0, 20.0, 19.0));
+        assert!(!turn_search_is_covered(5.0, 100.0, 20.0, 19.0));
+        assert!(!turn_search_is_covered(19.5, 100.0, 20.0, 19.0));
+        assert!(!turn_search_is_covered(20.0, 100.0, 20.0, 19.0));
+        // No turn refusal is reached at a reach of 20: main says missed, not too far.
+        assert!(!turn_search_is_covered(3.0, 20.0, 20.0, 19.0));
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(!turn_search_is_covered(3.0, 100.0, 20.0, bad));
+            assert!(!turn_search_is_covered(3.0, bad, 20.0, 19.0));
+            assert!(!turn_search_is_covered(3.0, 100.0, bad, 19.0));
+        }
+        assert!(turn_search_is_covered(
+            f64::from_bits(1),
+            f64::MAX,
+            20.0,
+            19.0
+        ));
+    }
 
     #[test]
     fn the_ruling_angle_is_measured_from_the_normal() {
