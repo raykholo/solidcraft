@@ -2781,3 +2781,137 @@ fn issue_3758_draft_of_hole_judges_face_span_not_cutting_tool() {
         "expected DraftConeCloses refusal at 1.95°, got {err:?}"
     );
 }
+
+/// The slant removes a triangular prism L*(W-t)*t/2 from the foot.
+/// After raising the plate by u, V = L*(W*t + t*(H+u-t)) - L*(W-t)*t/2.
+/// The remaining footprint is A = L*t + L*(W-t)/2, so moving the bottom
+/// inward by d leaves V-d*A: 19035-1215 = 17820 mm³ for the reported bracket.
+fn move_slant_cut_bracket_bottom(
+    scale: f64,
+    height: f64,
+    rise: f64,
+    turned: bool,
+    distance: f64,
+) -> Result<(), String> {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_ops::sweep::{extrude, Curve, DraftCorner};
+    use solidcore_ops::{offset_faces, CheckLevel};
+
+    let point = |[x, y, z]: [f64; 3]| {
+        if turned {
+            [-y * scale, x * scale, z * scale]
+        } else {
+            [x * scale, y * scale, z * scale]
+        }
+    };
+    let polygon = |points: &[[f64; 3]]| -> Vec<Curve> {
+        points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(&a, &b)| Curve::Line {
+                start: point(a),
+                end: point(b),
+            })
+            .collect()
+    };
+    let profile = polygon(&[
+        [0.0, 0.0, 0.0],
+        [0.0, 40.0, 0.0],
+        [0.0, 40.0, height],
+        [0.0, 35.0, height],
+        [0.0, 35.0, 5.0],
+        [0.0, 0.0, 5.0],
+    ]);
+    let direction = if turned {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let body = extrude(
+        &profile,
+        direction,
+        54.0 * scale,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let (_, order) = body.to_record().unwrap();
+    let top = face_at(&body, &order, point([27.0, 37.5, height]));
+    offset_faces(&body, &order, &[top], rise * scale).unwrap();
+    let tool = polygon(&[
+        [0.0, 0.0, 5.0],
+        [54.0, 35.0, 5.0],
+        [54.0, -10.0, 5.0],
+        [0.0, -10.0, 5.0],
+    ]);
+    let tool = extrude(
+        &tool,
+        [0.0, 0.0, -1.0],
+        17.0 * scale,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let body = boolean(body, tool, BooleanOp::Subtract).unwrap().unwrap();
+    let uncut = 54.0 * (40.0 * 5.0 + 5.0 * (height + rise - 5.0));
+    let cut = 54.0 * 35.0 * 5.0 / 2.0;
+    let before = (uncut - cut) * scale.powi(3);
+    let volume = body.volume(1e-8).unwrap();
+    assert!(
+        rel(volume, before) < 1e-8,
+        "{volume} vs {before} before moving"
+    );
+    let report = body.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "before moving: {}", report.text);
+
+    // Keep the surfaces and trims left by the first offset and the cut: a STEP
+    // round-trip here would discard the representation that triggers the refusal.
+    let (_, order) = body.to_record().unwrap();
+    let bottom = face_at(&body, &order, point([5.0, 37.5, 0.0]));
+    offset_faces(&body, &order, &[bottom], distance * scale).map_err(|e| {
+        format!(
+            "scale={scale}, height={height}, rise={rise}, turned={turned}, d={distance}: {e:?}; {:?}",
+            session::take_failure_detail()
+        )
+    })?;
+    let expected = before + distance * (54.0 * 5.0 + 54.0 * 35.0 / 2.0) * scale.powi(3);
+    let volume = body.volume(1e-8).unwrap();
+    assert!(rel(volume, expected) < 1e-8, "{volume} vs {expected}");
+    let report = body.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "after moving: {}", report.text);
+    Ok(())
+}
+
+#[test]
+fn a_bottom_moves_after_a_slanted_cut_through_an_offset_brackets_edge() {
+    all_fixes();
+    // Original: 17820 mm³. Double size: 8*17820 = 142560 mm³.
+    // A quarter turn about Z preserves the original volume and incidence.
+    let mut failures = Vec::new();
+    for (scale, turned, distance) in [
+        (1.0, false, -0.06),
+        (1.0, false, -0.1),
+        (1.0, false, -1.0),
+        (1.0, false, -3.0),
+        (1.0, false, 1.0),
+        (2.0, false, -1.0),
+        (1.0, true, -1.0),
+    ] {
+        if let Err(e) = move_slant_cut_bracket_bottom(scale, 48.0, 5.0, turned, distance) {
+            failures.push(e);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_bottom_still_moves_on_nearby_slant_cut_brackets() {
+    all_fixes();
+    // The reported passing controls: raising the 48 mm plate by 3 mm leaves
+    // 17820-54*5*2 = 17280 mm³; starting at 50 mm and raising it by 5 mm
+    // leaves 17820+54*5*2 = 18360 mm³. Neither input changes to fit a result.
+    move_slant_cut_bracket_bottom(1.0, 48.0, 3.0, false, -1.0).unwrap();
+    move_slant_cut_bracket_bottom(1.0, 50.0, 5.0, false, -1.0).unwrap();
+}

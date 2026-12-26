@@ -1508,6 +1508,15 @@ impl CreatorExecutive<Handle> for Executive<'_> {
         }
     }
 
+    fn keeps_vertex(&self, original: Handle) -> bool {
+        match original.object {
+            Object::Topology(Arena::Original, EntityRef::Vertex(v)) => {
+                self.inner.kept_vertices.contains(&v)
+            }
+            _ => false,
+        }
+    }
+
     fn crosses_at(&self, original: Handle) -> bool {
         match original.object {
             Object::Topology(Arena::Original, EntityRef::Edgeuse(u)) => {
@@ -2197,6 +2206,142 @@ mod tests {
         let mut k = Kernel::default();
         let [before, after] = tolerance_with_moved_trim(&mut k, 1.0e-9, false, Some(true))?;
         assert_eq!(after, before);
+        Ok(())
+    }
+
+    /// Moving a box's bottom changes the lower end of a vertical edge. Its upper
+    /// endpoint is stationary and needs no intersection with the top support. The
+    /// same edge closes at that endpoint when the bottom reaches the top, in either
+    /// edge-use orientation.
+    #[test]
+    fn a_local_edge_keeps_its_stationary_end_and_records_its_closure() -> Result<()> {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::nurbs::b_spline_curve::BSplineCurve;
+
+        for rise in [1.0, 10.0] {
+            for reversed in [false, true] {
+                let mut k = Kernel::default();
+                let mut original = create_box(&mut k, Point3::ZERO, 10.0, 10.0, 10.0)?;
+                let tolerance = original.tolerance();
+                let faces: Vec<_> = original.faces().ids().collect();
+                let face_at_height = |z| {
+                    faces
+                        .iter()
+                        .copied()
+                        .find(|&f| {
+                            let surface = original.face(f).unwrap().surface.as_ref().unwrap();
+                            let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
+                            let point = surface
+                                .evaluate_point(&k, domain.evaluate(0.5, 0.5))
+                                .unwrap();
+                            point.z == z
+                        })
+                        .unwrap()
+                };
+                let bottom = face_at_height(0.0);
+                let top = face_at_height(10.0);
+                let edge = original
+                    .edges()
+                    .ids()
+                    .find(|&e| {
+                        let (a, b) = vertex::edge_vertex_pair(&original, e).unwrap();
+                        let a = vertex::point(&original, a.unwrap()).unwrap();
+                        let b = vertex::point(&original, b.unwrap()).unwrap();
+                        a.x == b.x && a.y == b.y && a.z != b.z
+                    })
+                    .unwrap();
+                let side = edge::faces(&original, edge, None)?[0];
+                let first = edge::upward_edgeuse_of_face(&original, edge, Some(side))?.unwrap();
+                let base = if reversed {
+                    eu::mate(&original, first)?.unwrap()
+                } else {
+                    first
+                };
+                let other = eu::radial(&original, base)?.unwrap();
+                let at = edge::curve(&original, edge)?
+                    .unwrap()
+                    .evaluate_point(&k, edge::interval(&original, edge)?.evaluate(0.5))?;
+                let candidate = Curve::from(BSplineCurve::create_line_segment(
+                    3,
+                    Point3::new(at.x, at.y, -1.0),
+                    Point3::new(at.x, at.y, 11.0),
+                )?);
+                let probe = candidate.clone();
+                let mut offset = original.clone_standing_for_self()?;
+                let moved = offset.face_mut(bottom)?.surface.as_mut().unwrap();
+                moved.transform(
+                    &k,
+                    &Axis2Placement::new(Point3::new(0.0, 0.0, rise), Vec3::X, Vec3::Y),
+                    None,
+                )?;
+                let surfaces = faces
+                    .iter()
+                    .map(|&f| offset.face(f).unwrap().surface.clone().unwrap())
+                    .collect();
+                let mut inner =
+                    OffsetExecutive::new(OffsetOperation::LocalOperation, rise, tolerance);
+                inner.set_local_surfaces(&faces, surfaces, &[bottom]);
+                inner.keep_unmoved_edges(&original)?;
+                assert_eq!(inner.kept_vertices.len(), 4);
+                let marked: BTreeSet<_> = original.edgeuses().ids().collect();
+                for &u in &marked {
+                    inner.relate_edgeuses(u, u);
+                }
+                let mut executive = Executive {
+                    inner: &mut inner,
+                    original_key_of: &dummy_key,
+                    offset_key_of: &dummy_key,
+                    made: BTreeMap::new(),
+                };
+                let mut records = NotifyRecords::new();
+                let mut attributes = AttributeStore::default();
+                let mut backend = EdgeBrep {
+                    kernel: &k,
+                    original: &mut original,
+                    offset: &mut offset,
+                    curves: Vec::new(),
+                    surfaces: Vec::new(),
+                    records: &mut records,
+                    attributes: &mut attributes,
+                    context: None,
+                    original_key_of: &dummy_key,
+                    offset_key_of: &dummy_key,
+                    marks: MarkSource::Set(&marked),
+                };
+                let curve = backend.insert_curve(candidate).unwrap();
+                let trimmed = OffsetGeometryCreation::new(rise, tolerance).trim_extended_edge(
+                    &k,
+                    &mut backend,
+                    &mut executive,
+                    Handle::topology(Arena::Original, EntityRef::Edgeuse(base)),
+                    Some(Handle::topology(Arena::Original, EntityRef::Edgeuse(other))),
+                    None,
+                    None,
+                    curve,
+                    None,
+                    None,
+                    MarkType::Mark,
+                )?;
+                assert!(executive
+                    .made
+                    .contains_key(&dummy_key(EntityRef::Face(bottom)).key.0));
+                assert!(!executive
+                    .made
+                    .contains_key(&dummy_key(EntityRef::Face(top)).key.0));
+                if rise == 1.0 {
+                    let trimmed = trimmed.unwrap();
+                    let low = probe.evaluate_point(&k, trimmed.min())?;
+                    let high = probe.evaluate_point(&k, trimmed.max())?;
+                    assert!(low.distance(Point3::new(at.x, at.y, 1.0)) <= tolerance);
+                    assert!(high.distance(Point3::new(at.x, at.y, 10.0)) <= tolerance);
+                    assert!(!executive.inner.closed_edgeuses.contains_key(&base));
+                } else {
+                    assert!(trimmed.is_none());
+                    let closed = executive.inner.closed_edgeuses.get(&base).unwrap();
+                    assert!(closed.distance(Point3::new(at.x, at.y, 10.0)) <= tolerance);
+                }
+            }
+        }
         Ok(())
     }
 
