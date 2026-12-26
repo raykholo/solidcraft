@@ -2040,6 +2040,69 @@ fn curve_plane_crossing(
     Ok(best.map(|(_, p)| p))
 }
 
+/// Whether an adjacent target plane contains the whole curve to rounding while `f` does
+/// not. A short crease can lie within the modelling tolerance of a support without
+/// being that support's rail. Its length or slope does not decide plane membership.
+///
+/// The positive-weight control hull bounds the whole curve's distance to the other
+/// plane. The bound includes `64 eps scale` for rounding; allowing that much again
+/// for the constructed control points is the same rounding test as [`straight_ends`].
+/// A point of the curve farther from `f` than this bound plus its own dot product's
+/// rounding proves that `f` is only nearby. No modelling tolerance is changed.
+fn has_other_planar_support(
+    k: &Kernel,
+    curve: &Curve,
+    target: &Brep,
+    f: FaceId,
+    faces: &[FaceId],
+) -> Result<bool> {
+    let Some(surface) = face::p2::surface(target, f)? else {
+        return Ok(false);
+    };
+    let Some((at, normal)) = plane_of(k, surface)? else {
+        return Ok(false);
+    };
+    let Some((_, scale)) = hull_points(curve) else {
+        return Ok(false);
+    };
+    let rounding = 64.0 * f64::EPSILON * smos_max(scale, coordinate_scale(at));
+    if distance_to_plane_bound(curve, at, normal).is_some_and(|d| d <= 2.0 * rounding) {
+        return Ok(false);
+    }
+    let ivl = curve.natural_interval();
+    let mut off = 0.0_f64;
+    for t in [ivl.min(), ivl.evaluate(0.5), ivl.max()] {
+        let p = curve.evaluate_point(k, t)?;
+        let gap = (p - at).dot(normal).abs();
+        if !gap.is_finite() {
+            return Ok(false);
+        }
+        off = smos_max(off, gap);
+    }
+    let mut adjacent = BTreeSet::new();
+    for e in face::p4::edges(target, f, None, false, None)? {
+        adjacent.extend(edge::faces(target, e, None)?);
+    }
+    for &g in faces {
+        if g == f || !adjacent.contains(&g) {
+            continue;
+        }
+        let Some(surface) = face::p2::surface(target, g)? else {
+            continue;
+        };
+        let Some((other_at, other_normal)) = plane_of(k, surface)? else {
+            continue;
+        };
+        let other_rounding = 64.0 * f64::EPSILON * smos_max(scale, coordinate_scale(other_at));
+        if let Some(bound) = distance_to_plane_bound(curve, other_at, other_normal) {
+            if bound <= 2.0 * other_rounding && off > bound + rounding {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Whether edge `e` of `sheet` lies along face `f` of `target`: on its surface within `on_tol`
 /// ([`edge_on_surface`]), and not only because it is short.
 ///
@@ -2050,6 +2113,8 @@ fn curve_plane_crossing(
 /// at a slope over 30 degrees, is not taken as along `f` where it lies within `tol` in another of
 /// `faces`, the target's, which takes its imprint. One in no other face is kept: its imprint is
 /// all that closes the blend there.
+/// A curve proved to belong to another plane, rather than `f`, is excluded even where
+/// its entire departure from `f` is smaller than `tol` ([`has_other_planar_support`]).
 ///
 /// # Errors
 /// Those of [`edge_on_surface`].
@@ -2065,6 +2130,12 @@ fn edge_lies_along_face(
     on_tol: f64,
 ) -> Result<bool> {
     if !edge_on_surface(k, sheet, e, target, f, on_tol)? {
+        return Ok(false);
+    }
+    // Use the edge's trimmed curve: a containing curve's hull can extend beyond the
+    // short piece whose support is being decided here.
+    let trimmed = edge_curve(k, sheet, e)?;
+    if has_other_planar_support(k, &trimmed, target, f, faces)? {
         return Ok(false);
     }
     let curve = edge::curve(sheet, e)?.ok_or_else(|| input_missing(OverflowInput::EdgeCurve))?;
@@ -5057,6 +5128,66 @@ mod tests {
 
     /// The trim tolerance the end-construction tests pass.
     const TOL: f64 = 1e-6;
+
+    #[test]
+    fn a_short_crease_belongs_to_its_plane_even_below_the_parts_tolerance() {
+        use crate::primitive::api_primitives::create_box;
+
+        let mut k = Kernel::default();
+        for (scale, turned) in [(1.0, false), (2.0, false), (1.0, true)] {
+            let b =
+                create_box(&mut k, Point3::ZERO, 10.0 * scale, 10.0 * scale, 10.0 * scale).unwrap();
+            let faces = crate::topology::brep::p1::faces(&b, None).unwrap();
+            let plane_face = |normal: Vec3| {
+                faces
+                    .iter()
+                    .copied()
+                    .find(|&f| {
+                        let surface = face::p2::surface(&b, f).unwrap().unwrap();
+                        let (at, n) = plane_of(&k, surface).unwrap().unwrap();
+                        at.dot(normal).abs() < 1e-12 && n.cross(normal).length() < 1e-12
+                    })
+                    .unwrap()
+            };
+            let bottom = plane_face(Vec3::new(0.0, 0.0, 1.0));
+            let side = plane_face(if turned {
+                Vec3::new(0.0, 1.0, 0.0)
+            } else {
+                Vec3::new(1.0, 0.0, 0.0)
+            });
+            let curve = |bow: f64, height: f64| {
+                let points = [
+                    (0.0, 0.0, 0.0),
+                    (bow, 0.000025, height),
+                    (0.0, 0.00005, 0.0),
+                ];
+                let points: Vec<_> = points
+                    .into_iter()
+                    .map(|(x, y, z)| {
+                        if turned {
+                            (scale * y, scale * x, scale * z)
+                        } else {
+                            (scale * x, scale * y, scale * z)
+                        }
+                    })
+                    .collect();
+                quadratic(&points, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
+            };
+            // The entire curve is on the side plane. Its maximum departure from
+            // the bottom is h/2 = 2e-9, well below the modelling tolerance, but
+            // its endpoints are 5e-5 apart. Proximity does not make it a bottom rail.
+            let crease = curve(0.0, 4e-9);
+            assert!(has_other_planar_support(&k, &crease, &b, bottom, &faces).unwrap());
+            assert!(!has_other_planar_support(&k, &crease, &b, side, &faces).unwrap());
+            // True coincidence stays on both planes, and no plane is inferred
+            // from just the endpoints of a curve that bows away in between.
+            let coincident = curve(0.0, 0.0);
+            assert!(!has_other_planar_support(&k, &coincident, &b, bottom, &faces).unwrap());
+            let bowed = curve(1e-6, 4e-9);
+            assert!(!has_other_planar_support(&k, &bowed, &b, bottom, &faces).unwrap());
+            assert!(!has_other_planar_support(&k, &crease, &b, bottom, &[bottom]).unwrap());
+        }
+    }
 
     /// The control points of `c` (a B-spline), each with its weight.
     fn control_polygon(c: &BSplineCurve) -> Vec<(Point3, f64)> {

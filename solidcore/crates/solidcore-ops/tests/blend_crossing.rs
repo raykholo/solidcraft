@@ -42,6 +42,108 @@ use solidcore_ops::*;
 const A: f64 = 12.744_373_655_385_26;
 const B: f64 = 22.692_759_633_669_36;
 
+/// #41706: a round crosses the end of a chamfer, leaving a very short crease on
+/// the slope beyond it. That crease is near the top plane but belongs to the slope.
+///
+/// At top-depth u = 10-z and front-depth v = -y, the chamfered wedge's
+/// width is 10 + sqrt(3)u - 2 max(d-v, 0), d = .6. Before rounding,
+/// V = 1000 + 500 sqrt(3) - 10 d^2 = 1862.4254037844387.
+/// The round removes 0 <= u <= h(v), 0 <= v <= r, where
+/// h(v) = r - sqrt(r^2-(r-v)^2). Integrating the width over u and v gives
+/// (10-2d)(1-pi/4)r^2 + [2(5/6-pi/4)+sqrt(3)(5/3-pi/2)/2]r^3 - 2T,
+/// T = integral_d^r (v-d)h(v)dv (zero for r <= d). With a = r-d,
+/// q = sqrt(r^2-a^2), T = r a^2/2 - a(aq+r^2 asin(a/r))/2
+///                           + (r^3-q^3)/3.
+/// The expected values below are that closed form, including the overrun.
+fn round_a_chamfered_wedge(r: f64, scale: f64, turned: bool, expected: f64) {
+    all_fixes();
+    let point = |[x, y, z]: [f64; 3]| {
+        if turned {
+            [-scale * y, scale * x, scale * z]
+        } else {
+            [scale * x, scale * y, scale * z]
+        }
+    };
+    let profile = [
+        point([2.6794919243112254, 0.0, 0.0]),
+        point([30.0, 0.0, 0.0]),
+        point([30.0, 0.0, 10.0]),
+        point([20.0, 0.0, 10.0]),
+    ];
+    let sides: Vec<Curve> = profile
+        .iter()
+        .zip(profile.iter().cycle().skip(1))
+        .map(|(&start, &end)| Curve::Line { start, end })
+        .collect();
+    let b = extrude(
+        &sides,
+        if turned {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, -1.0, 0.0]
+        },
+        10.0 * scale,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap();
+    let slope = edge_at(&b, point([11.339745962155613, 0.0, 5.0]));
+    blend(
+        &b,
+        Blend::Chamfer,
+        &[slope],
+        &[0.6 * scale],
+        &[],
+        Corners::Filled,
+    )
+    .unwrap();
+    let want_before = (1000.0 + 500.0 * det::sqrt(3.0) - 3.6) * scale.powi(3);
+    assert!((volume(&b) - want_before).abs() < 1e-7 * scale.powi(3));
+    // Rebuild the fillet on the saved chamfered body as well as the live body.
+    let saved = Body::from_smb(b.to_smb(false).unwrap(), false).unwrap();
+    for body in [&b, &saved] {
+        let top = edge_at(body, point([25.0, 0.0, 10.0]));
+        blend(body, Blend::Round, &[top], &[r * scale], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("r {r}, scale {scale}, turned {turned}: {e:?}"));
+        assert_eq!(body.solid_count().unwrap(), 1);
+        assert!(body.check(CheckLevel::All).unwrap().is_valid());
+        let want = expected * scale.powi(3);
+        let actual = volume(body);
+        assert!(
+            (actual - want).abs() < 1e-7 * scale.powi(3),
+            "{actual} vs {want}"
+        );
+        let restored = Body::from_smb(body.to_smb(false).unwrap(), false).unwrap();
+        assert!(restored.check(CheckLevel::All).unwrap().is_valid());
+        assert!((volume(&restored) - want).abs() < 1e-7 * scale.powi(3));
+    }
+}
+
+// These three builds remain known failures until clipping retains a crease that is
+// close to, but distinct from, the sheet's rail. Keep their exact volume assertions.
+#[test]
+fn a_round_just_past_a_crossed_chamfers_corner_builds() {
+    round_a_chamfered_wedge(0.60005, 1.0, false, 1861.7067805486065);
+}
+
+#[test]
+fn a_round_just_past_a_crossed_chamfers_corner_at_twice_the_size_builds() {
+    round_a_chamfered_wedge(0.60005, 2.0, false, 1861.7067805486065);
+}
+
+#[test]
+fn a_round_just_past_a_crossed_chamfers_corner_turned_builds() {
+    round_a_chamfered_wedge(0.60005, 1.0, true, 1861.7067805486065);
+}
+
+#[test]
+fn rounds_beside_the_short_chamfer_crossing_keep_their_volumes() {
+    // The nearest smaller radius, and a larger crossing, that already built.
+    round_a_chamfered_wedge(0.59995, 1.0, false, 1861.707026488967);
+    round_a_chamfered_wedge(0.61, 1.0, false, 1861.6820882597647);
+}
+
 /// The part from #871.
 fn part() -> Body {
     built(|k| {
