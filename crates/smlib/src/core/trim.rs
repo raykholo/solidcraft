@@ -239,6 +239,25 @@ pub(crate) fn extend_room_to_a_turn(sheet: &Body, points: &[[f64; 3]], tol: f64)
     ops_as(CALL, &[("sheet", sheet)], corner_error, || solidcore_ops::extend::extend_room_to_a_turn(sheet, &order, &edges))
 }
 
+/// The turn bound, only where the target box cannot meet a natural continuation.
+pub(crate) fn extend_turn_before_box(
+    sheet: &Body,
+    points: &[[f64; 3]],
+    tol: f64,
+    lo: [f64; 3],
+    hi: [f64; 3],
+    contact: f64,
+) -> Result<Option<TurnRoom>> {
+    const CALL: &str = "smlib_extend_turn_before_box";
+    if points.is_empty() || !points.iter().flatten().all(|x| x.is_finite()) || !tol.is_finite() || !(tol > 0.0) {
+        return Err(Error::Argument);
+    }
+    let order = sheet.own_order();
+    let candidates = candidates(CALL, sheet, &order, corner_error)?;
+    let edges = nearest_edges(CALL, sheet, &order, &candidates, points, tol)?;
+    ops_as(CALL, &[("sheet", sheet)], corner_error, || solidcore_ops::extend::extend_turn_before_box(sheet, &order, &edges, lo, hi, contact))
+}
+
 /// solidcore-ops' refusal of a corner Extend as this crate words it: a sheet it cannot extend so
 /// is [`Error::Unported`] with ops' reason, kept for the application to show; a distance too far
 /// for a face's surface is [`Error::ExtendTooFar`] with the kernel's reason (a shorter one may

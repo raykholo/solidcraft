@@ -1016,6 +1016,54 @@ pub fn extend_room_to_a_turn(
     .and_then(|r| r)
 }
 
+/// The turn refusal before an up-to-body search, only where the target's exact box
+/// (expanded by the caller's contact tolerance) cannot meet any natural continuation.
+/// `None` means that the ordinary extension and intersection search is still needed.
+///
+/// # Errors
+/// As [`extend_room_to_a_turn`].
+pub fn extend_turn_before_box(
+    sheet: &Body,
+    order: &Order,
+    edges: &[usize],
+    lo: [f64; 3],
+    hi: [f64; 3],
+    tolerance: f64,
+) -> Result<Option<TurnRoom>> {
+    if edges.is_empty()
+        || !lo.iter().chain(&hi).all(|x| x.is_finite())
+        || !lo.iter().zip(hi).all(|(a, b)| *a <= b)
+        || !tolerance.is_finite()
+        || tolerance < 0.0
+    {
+        return Err(Error::Argument);
+    }
+    let picked = edges
+        .iter()
+        .map(|&e| order.edges.get(e).copied().ok_or(Error::Argument))
+        .collect::<Result<Vec<EdgeId>>>()?;
+    read_body("extend_turn_before_box", sheet, |k, b| {
+        let mut picks = Vec::new();
+        for &e in &picked {
+            let &[f] = faces_of(b, e)?.as_slice() else {
+                return Ok(Err(Error::Argument));
+            };
+            picks.push((f, e));
+        }
+        Ok(Ok(
+            solidcore::topology::brep::trim_extend::turn::turn_before_box(
+                k,
+                b,
+                &picks,
+                lo.into(),
+                hi.into(),
+                tolerance,
+            )?,
+        ))
+    })
+    .and_then(|r| r)
+}
+
 /// Whether [`extend_sheet_measured`] grows face `f` of `b` past its edge `picked` by its trim
 /// within its surface ([`trim_grown`], [`curved_trim_grown`]) rather than its surface past a side
 /// of its box ([`surface_grown`]), as [`one_face`] routes it at [`Measure::AtMiddle`] (the faces

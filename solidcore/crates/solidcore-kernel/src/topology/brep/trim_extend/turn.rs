@@ -30,7 +30,6 @@ use crate::error::Result;
 use crate::kernel::Kernel;
 use crate::math::{det, Point3};
 use crate::nurbs::b_spline_surface::p1::SurfParamType;
-use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::surface::cylinder_circle::Cylinder;
 use crate::surface::implicit::Implicit;
 use crate::surface::recognise::analytic_of;
@@ -39,7 +38,6 @@ use crate::topology::brep::side_extend::faces_of;
 use crate::topology::face::p2 as fp2;
 use crate::topology::{Brep, EdgeId, FaceId};
 
-use super::curved::{normal_at, winds_left};
 use super::{is_straight, loops_of, Use};
 
 /// How near a point must be to an edge to be on it, in multiples of the body's tolerance, as
@@ -123,6 +121,67 @@ pub fn room_to_a_turn(
         builds: all_build,
         ..l
     }))
+}
+
+/// The same turn refusal, only where the target box is proved to miss every natural
+/// continuation: every face lies on the same cylinder, and the whole box lies strictly
+/// inside each face's cylinder. No trial extension or surface intersection is needed there.
+/// A box that might touch a cylinder, or a sheet with an uncertain build distance, proves nothing.
+///
+/// # Errors
+///
+/// As [`room_to_a_turn`]; a failure to read a cylinder proves nothing.
+pub fn turn_before_box(
+    k: &Kernel,
+    b: &Brep,
+    picked: &[(FaceId, EdgeId)],
+    lo: Point3,
+    hi: Point3,
+    tolerance: f64,
+) -> Result<Option<TurnRoom>> {
+    if ![lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, tolerance]
+        .iter()
+        .all(|x| x.is_finite())
+        || lo.x > hi.x
+        || lo.y > hi.y
+        || lo.z > hi.z
+        || tolerance < 0.0
+    {
+        return Ok(None);
+    }
+    if b.faces().is_empty() {
+        return Ok(None);
+    }
+    let mut cylinder: Option<Cylinder> = None;
+    for (f, _) in b.faces().iter() {
+        let on = match cylinder_of(k, b, f) {
+            Ok(Some(on)) => on,
+            Err(e) if e.is_unported() || e.is_cancelled() => return Err(e),
+            _ => return Ok(None),
+        };
+        if cylinder.is_some_and(|c| !c.same_cylinder(&on, b.tolerance())) {
+            return Ok(None);
+        }
+        cylinder.get_or_insert(on);
+        // The norm of the radial projection is convex, so its maximum on the box
+        // occurs at a corner. Allow the contact tolerance and the rounding of the
+        // projection (32 ulps of the coordinates, radius and origin). Strictly inside
+        // all cylinders means neither the source nor any continuation can meet it.
+        for x in [lo.x, hi.x] {
+            for y in [lo.y, hi.y] {
+                for z in [lo.z, hi.z] {
+                    let p = Point3::new(x, y, z);
+                    let radial = (p - on.centre_at(p)).length();
+                    let scale = p.length() + on.origin.length() + on.radius;
+                    let clearance = tolerance + 32.0 * f64::EPSILON * scale;
+                    if !(radial + clearance < on.radius) {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+    }
+    Ok(room_to_a_turn(k, b, picked)?.filter(|room| room.builds.is_some()))
 }
 
 /// The cylinder face `f` lies on exactly, if it does.
@@ -286,22 +345,22 @@ fn room_of(
     };
     let (h0, h1) = (on.height(start), on.height(end));
     let (low, high) = (h0.min(h1), h0.max(h1));
-    // Which way round is out of the face: the face lies to its loop's left about the surface's
-    // normal where the loop winds counter-clockwise about it.
+    // Both neighbours run from the ruling back into the face. On a cylinder, once they
+    // are square to its axis, their circular tangents decide which way is inward. This is
+    // independent of the surface's UV frame and the face's sense: no surface foot or walk
+    // of the entire loop in UV is needed merely to decide the turn.
     let (radial, round) = on.frame_at(start);
-    let upward = match fp2::upward_faceuse(b, f)? {
-        Some(fu) => b.faceuse(fu)?.orientation == OrientType::Same,
-        None => true,
+    let back_before = -before.direction(k, true)?;
+    let backs = [back_before, after.direction(k, false)?];
+    let out = if back_before.dot(round) > 0.0 {
+        -round
+    } else {
+        round
     };
-    let left = winds_left(k, b, f, upward)?;
-    let dom = surface.natural_uv_domain_with_nurb(k)?;
-    let into = normal_at(k, surface, &dom, start)?.cross(own.direction(k, false)?);
-    let inward = into.dot(round) * if left { 1.0 } else { -1.0 };
-    let out = if inward < 0.0 { round } else { -round };
     // The edges beside it run back into the face square to it: carried on all the way round they
     // leave their height by less than what is still on an edge.
     let rise = near / (TAU * on.radius);
-    for back in [-before.direction(k, true)?, after.direction(k, false)?] {
+    for back in backs {
         if back.dot(on.axis).abs() > rise || back.dot(out) >= 0.0 {
             return Ok(None);
         }

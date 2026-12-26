@@ -2202,6 +2202,48 @@ fn never_meets(e: &KernelError) -> bool {
 /// it meets first, as the whole extension is: a body smaller than the extension (a lid narrower
 /// than the edge) is still reached.
 fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body, mode: ExtendMode) -> Result<(Body, Vec<usize>)> {
+    up_to_body_with_work(body, at, picked, target, mode, &mut TargetWork::default())
+}
+
+/// Work at the two expensive stages of the target search. Kept per operation, so tests
+/// can bound it without a clock or shared counters.
+#[derive(Default)]
+struct TargetWork {
+    extends: usize,
+    intersections: usize,
+}
+
+fn up_to_body_with_work(
+    body: &Body,
+    at: &[Vec3],
+    picked: &[(usize, usize)],
+    target: &Body,
+    mode: ExtendMode,
+    work: &mut TargetWork,
+) -> Result<(Body, Vec<usize>)> {
+    if mode == ExtendMode::Natural && !target.is_mesh() && !plain_planar(body.record()) {
+        let points = if body.face_count() == 1 {
+            at.to_vec()
+        } else {
+            let grow = grown(body, body.record(), picked)?.faces;
+            grown_middles(body.record(), picked, &grow)?
+        };
+        let points: Vec<[f64; 3]> = points.iter().map(|p| [p.x, p.y, p.z]).collect();
+        let bounds = target.exact_bounds()?;
+        let (sb, _) = smlib_body_ordered(body)?;
+        let room = sb
+            .extend_turn_before_box(
+                &points,
+                body.size() * 0.05 + 1e-6,
+                [bounds.min.x, bounds.min.y, bounds.min.z],
+                [bounds.max.x, bounds.max.y, bounds.max.z],
+                10.0 * on_tolerance(body, target),
+            )
+            .map_err(|e| failed("extend", e))?;
+        if let Some(room) = room {
+            return Err(short_of(Refusal::TooFar { at: None, distance: room.limit, why: ExtendRefusal::OverATurn, largest: room.builds }, "body"));
+        }
+    }
     let inside = inside_points(body)?;
     let reach = reach_of(body, at, target)?;
     let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_body(target), reach);
@@ -2212,7 +2254,9 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
     // stop it
     let mut longest: Option<(f64, Body, Vec<usize>, BTreeSet<usize>, KernelError)> = None;
     let attempt = |length: f64| -> Attempted<Option<((Body, Vec<usize>), BTreeSet<usize>)>> {
+        work.extends = work.extends.saturating_add(1);
         let (long, grown, free, _, _) = continued(body, at, picked, length, mode, false).inspect_err(|r| shortened |= too_long(r))?;
+        work.intersections = work.intersections.saturating_add(1);
         match crate::surface_trim::stop_extension(&long, body, &inside, target) {
             Ok(cut) => Ok(Some(((crate::record::after(cut, &long, &crate::record::counts(&[body])), Vec::new()), free))),
             // a shortened extension, or one short of the longest, that misses part of the body
@@ -3650,6 +3694,95 @@ mod tests {
         assert_eq!(built.len(), 3, "{built:?}");
         assert!(built[2] <= 10.0 * PI && 10.0 * PI - built[2] < 1e-3, "{built:?}");
         assert_eq!(refused, 1);
+    }
+
+    /// Radius 7, height 12, clipped to x >= 6.5: its two rim angles are +/- a,
+    /// a = acos(13/14). Moving the lower ruling clockwise has 7 (2 pi - 2 a)
+    /// left before it meets the upper one. The target is just inside the cylinder,
+    /// near the far end of that nearly complete turn: even its farthest corner has
+    /// radius sqrt(6.45² + 2.25²) < 7. No extension on this cylinder can meet it.
+    /// The old search built several trial sheets and intersected each with the target;
+    /// the turn and radial enclosure must now settle it with zero such work.
+    #[test]
+    fn a_body_inside_the_cylinder_is_refused_without_trial_extends_or_intersections() {
+        let (tube, at) = narrow_tube();
+        let target = crate::box_solid(Vec3::new(6.35, 2.15, 1.0), Vec3::new(6.45, 2.25, 11.0)).unwrap();
+        let picked = picked_edges(tube.record(), tube.size(), &at).unwrap();
+        let mut work = TargetWork::default();
+        let e = up_to_body_with_work(&tube, &at, &picked, &target, ExtendMode::Natural, &mut work).unwrap_err().to_string();
+        assert_eq!((work.extends, work.intersections), (0, 0), "{e}");
+        let most = 7.0 * (2.0 * PI - 2.0 * (13.0f64 / 14.0).det_acos());
+        let fits = solidcraft_kernel_api::fit::named_fit(&e).unwrap_or_else(|| panic!("{e}"));
+        // The named distance leaves the sewing clearance (30 kernel tolerances),
+        // then rounds down to a micrometre. As for the half-tube tests above, the
+        // clearance at this scale is below 1e-3 mm.
+        assert!(fits < most && most - fits < 1e-3, "{e}");
+        assert!(
+            e.starts_with("invalid input: the extension can't reach the body it extends up to: it would wrap round its surface past a full turn;"),
+            "{e}"
+        );
+        // The query already used by the old search must name exactly the same fit.
+        let (sb, _) = smlib_body_ordered(&tube).unwrap();
+        let points: Vec<[f64; 3]> = at.iter().map(|p| [p.x, p.y, p.z]).collect();
+        let room = sb.extend_room_to_a_turn(&points, tube.size() * 0.05 + 1e-6).unwrap().unwrap();
+        let previous =
+            short_of(Refusal::TooFar { at: None, distance: most + 1.0, why: ExtendRefusal::OverATurn, largest: room.builds }, "body").to_string();
+        assert_eq!(e, previous);
+    }
+
+    /// A whole cylinder clipped to its narrow strip about +X. The lower ruling is
+    /// (6.5, -sqrt(7² - 6.5²), z); all dimensions are in mm.
+    fn narrow_tube() -> (Body, [Vec3; 1]) {
+        let circle = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 7.0, start: 0.0, sweep: 2.0 * PI }];
+        let tube = crate::extrude_sheet(&Plane::XY, &[circle], 0.0, 12.0).unwrap();
+        let cut = SplitTool::Plane(Plane::from_normal(Vec3::new(6.5, 0.0, 0.0), Vec3::X).unwrap());
+        let tube = crate::trim_keep(&tube, &cut, TrimKeep::Side(Vec3::new(7.0, 0.0, 6.0))).unwrap();
+        (tube, [Vec3::new(6.5, -(49.0f64 - 6.5 * 6.5).sqrt(), 6.0)])
+    }
+
+    /// The same strip reaches the block's near wall y = -6 after turning from -a
+    /// to -asin(6/7), a = acos(13/14). Its area is height * radius * total angle:
+    /// 84 (a + asin(6/7)). A box crossing the cylinder proves no refusal and must
+    /// still take the ordinary construction and intersection path.
+    #[test]
+    fn a_target_crossing_the_cylinder_still_builds_by_the_ordinary_search() {
+        let (tube, at) = narrow_tube();
+        let target = crate::box_solid(Vec3::new(-8.0, -6.2, -1.0), Vec3::new(8.0, -6.0, 13.0)).unwrap();
+        let picked = picked_edges(tube.record(), tube.size(), &at).unwrap();
+        let mut work = TargetWork::default();
+        let (out, _) = up_to_body_with_work(&tube, &at, &picked, &target, ExtendMode::Natural, &mut work).unwrap();
+        let want = 84.0 * ((13.0f64 / 14.0).det_acos() + (6.0f64 / 7.0).det_asin());
+        assert!(rel(area(&out), want) < 1e-6, "{} vs {want}", area(&out));
+        assert!(work.extends > 0 && work.intersections > 0);
+    }
+
+    /// Reversing all face normals changes neither the cylinder nor the outward
+    /// boundary tangents, so the same two rulings have the same remaining arc.
+    #[test]
+    fn a_tubes_turn_limit_is_independent_of_its_face_sense() {
+        let (tube, at) = narrow_tube();
+        let reversed = crate::reverse_faces(&tube, &[]).unwrap();
+        let points: Vec<[f64; 3]> = at.iter().map(|p| [p.x, p.y, p.z]).collect();
+        let room = |body: &Body| {
+            let (sb, _) = smlib_body_ordered(body).unwrap();
+            sb.extend_room_to_a_turn(&points, body.size() * 0.05 + 1e-6).unwrap().unwrap()
+        };
+        let (a, b) = (room(&tube), room(&reversed));
+        assert!((a.limit - b.limit).abs() < 1e-9, "{a:?} vs {b:?}");
+        assert_eq!(fit_note(a.builds), fit_note(b.builds));
+    }
+
+    /// A box reaching the cylinder, or lying within the stated contact allowance of
+    /// it, proves nothing even if most of the box lies strictly inside it.
+    #[test]
+    fn a_target_box_near_the_cylinder_keeps_the_intersection_search() {
+        let (tube, at) = narrow_tube();
+        let (sb, _) = smlib_body_ordered(&tube).unwrap();
+        let points: Vec<[f64; 3]> = at.iter().map(|p| [p.x, p.y, p.z]).collect();
+        for x in [7.0, 7.0 - 0.5e-3] {
+            let room = sb.extend_turn_before_box(&points, tube.size() * 0.05 + 1e-6, [6.9, 0.0, 1.0], [x, 0.0, 11.0], 1e-3).unwrap();
+            assert_eq!(room, None);
+        }
     }
 
     /// Arc length of z = x²/20 from 0 to x.

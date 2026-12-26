@@ -165,6 +165,13 @@ impl Brep {
         core::trim::extend_room_to_a_turn(self.core(), points, tolerance)
     }
 
+    /// The room to a turn, only where the exact target box cannot meet any natural
+    /// continuation of this sheet. `contact` is the contact tolerance, in model units.
+    /// `None` leaves the ordinary extension and intersection search to decide.
+    pub fn extend_turn_before_box(&self, points: &[[f64; 3]], tolerance: f64, lo: [f64; 3], hi: [f64; 3], contact: f64) -> Result<Option<TurnRoom>> {
+        core::trim::extend_turn_before_box(self.core(), points, tolerance, lo, hi, contact)
+    }
+
     /// A point inside each face, in SMLib's face order: on the face's surface, inside its trims
     /// (`SmFace::CalculateAnInternalPoint`).
     pub fn face_points(&self) -> Result<Vec<[f64; 3]>> {
