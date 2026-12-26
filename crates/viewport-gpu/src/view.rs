@@ -124,6 +124,8 @@ pub struct Material {
     pub roughness: f32,
     pub ior: f32,
     pub pbr: bool,
+    /// Linear emission added after lighting, independent of the finish and opacity.
+    pub emissive: [f32; 3],
     /// Lit on both sides: where the eye sees the face's back, it is lit as its front (an open
     /// sheet's back would otherwise be black). Off for solids, which never show their back.
     pub two_sided: bool,
@@ -135,8 +137,9 @@ pub struct Material {
     pub sphere: bool,
 }
 
-/// Texel rows a palette row of materials takes in the material texture ([`Material::texels`]).
-const MATERIAL_TEXEL_ROWS: u32 = 4;
+/// Array layers for base, optics, turn point, turn direction and emission.
+/// Each layer keeps the palette's 2048 × 512 maximum within WebGL2's 2048 pixel limit.
+const MATERIAL_LAYERS: u32 = 5;
 
 impl Material {
     /// The surface `s` as the shader takes it.
@@ -148,6 +151,7 @@ impl Material {
             roughness: s.roughness() as f32,
             ior: s.dielectric_ior() as f32,
             pbr: true,
+            emissive: [0.0; 3],
             two_sided: false,
             turn: None,
             sphere: false,
@@ -155,8 +159,8 @@ impl Material {
     }
 
     /// Its texels in the material texture: base and flag, the optical parameters, then the turn
-    /// axis's point (w 1 when there is one) and direction.
-    fn texels(&self) -> [[f32; 4]; MATERIAL_TEXEL_ROWS as usize] {
+    /// axis's point (w 1 when there is one) and direction, then emission.
+    fn texels(&self) -> [[f32; 4]; MATERIAL_LAYERS as usize] {
         let [at, along] = self.turn.unwrap_or_default();
         [
             [self.base[0], self.base[1], self.base[2], if self.pbr { 1.0 } else { 0.0 }],
@@ -172,6 +176,7 @@ impl Material {
                 },
             ],
             [along[0], along[1], along[2], 0.0],
+            [self.emissive[0], self.emissive[1], self.emissive[2], 0.0],
         ]
     }
 }
@@ -2549,7 +2554,7 @@ struct PaletteGpu {
     palette: Arc<Palette>,
     /// Viewed by the bind group, and bound by the GPU cull, which reads the entries' motion slots.
     texture: wgpu::Texture,
-    /// The PBR materials ([`Material`]): `MATERIAL_TEXEL_ROWS` texel rows for each palette row that has any.
+    /// The PBR materials and emission: one palette-sized layer per material texel.
     materials: wgpu::Texture,
     material_rows: u32,
     bind: wgpu::BindGroup,
@@ -2559,11 +2564,11 @@ struct PaletteGpu {
 /// Bytes of one palette texel.
 const PALETTE_TEXEL: u32 = 8;
 
-/// The material texture for `rows` palette rows of materials (`MATERIAL_TEXEL_ROWS` texel rows each).
+/// The material texture: one palette-sized array layer for each material texel.
 fn material_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sc_materials"),
-        size: wgpu::Extent3d { width: PALETTE_WIDTH, height: MATERIAL_TEXEL_ROWS * rows.max(1), depth_or_array_layers: 1 },
+        size: wgpu::Extent3d { width: PALETTE_WIDTH, height: rows.max(1), depth_or_array_layers: MATERIAL_LAYERS },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -2573,13 +2578,12 @@ fn material_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
     })
 }
 
-/// Palette rows `first..last` of `materials` as the material texture's texels: for each palette
-/// row, one texel row per entry of [`Material::texels`].
+/// Palette rows `first..last` of `materials`, one image per array layer.
 fn material_bytes(materials: &[Material], first: u32, last: u32) -> Vec<u8> {
     let width = PALETTE_WIDTH as usize;
-    let mut out = Vec::with_capacity((last - first) as usize * MATERIAL_TEXEL_ROWS as usize * width * 16);
-    for row in first..last {
-        for half in 0..MATERIAL_TEXEL_ROWS as usize {
+    let mut out = Vec::with_capacity((last - first) as usize * MATERIAL_LAYERS as usize * width * 16);
+    for half in 0..MATERIAL_LAYERS as usize {
+        for row in first..last {
             for col in 0..width {
                 let texels = materials.get(row as usize * width + col).map_or(Default::default(), Material::texels);
                 for v in texels[half] {
@@ -2601,19 +2605,10 @@ fn write_materials(queue: &wgpu::Queue, texture: &wgpu::Texture, materials: &[Ma
     let bytes = material_bytes(materials, first, last);
     *written += bytes.len() as u64;
     queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d { x: 0, y: MATERIAL_TEXEL_ROWS * first, z: 0 },
-            aspect: wgpu::TextureAspect::All,
-        },
+        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: first, z: 0 }, aspect: wgpu::TextureAspect::All },
         &bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(PALETTE_WIDTH * 16),
-            rows_per_image: Some(MATERIAL_TEXEL_ROWS * (last - first)),
-        },
-        wgpu::Extent3d { width: PALETTE_WIDTH, height: MATERIAL_TEXEL_ROWS * (last - first), depth_or_array_layers: 1 },
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(PALETTE_WIDTH * 16), rows_per_image: Some(last - first) },
+        wgpu::Extent3d { width: PALETTE_WIDTH, height: last - first, depth_or_array_layers: MATERIAL_LAYERS },
     );
 }
 
@@ -4451,7 +4446,7 @@ impl Renderer {
                     visibility: wgpu::ShaderStages::VERTEX,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
                     count: None,
@@ -9237,6 +9232,7 @@ mod glass_tests {
             roughness,
             ior: 1.5,
             pbr: true,
+            emissive: [0.0; 3],
             two_sided: false,
             turn: None,
             sphere: false,
@@ -9256,7 +9252,7 @@ mod glass_tests {
         assert!(first.geometry > 0 && first.palette > 0, "the first scene uploads its block and tables: {first:?}");
         let edited = take(&mut r, 2, scene(material(0.6)));
         assert_eq!(edited.geometry, 0, "a material edit uploads no geometry: {edited:?}");
-        assert_eq!(edited.palette, u64::from(MATERIAL_TEXEL_ROWS * PALETTE_WIDTH * 16), "one row of materials (its texel rows): {edited:?}");
+        assert_eq!(edited.palette, u64::from(MATERIAL_LAYERS * PALETTE_WIDTH * 16), "one row of materials (all array layers): {edited:?}");
     }
 
     /// A PBR face takes its own material whatever row of the palette its entry is in: past the
@@ -9372,6 +9368,67 @@ mod glass_tests {
         assert!(opaque.geometry > 0, "new block geometry is uploaded: {opaque:?}");
         let back = take(&mut r, 4, scene(&palette, &bytes));
         assert!(back.geometry >= (3 * TRI_SIZE) as u64, "the stream is rebuilt when the see-through set changes: {back:?}");
+    }
+
+    #[test]
+    fn material_array_preserves_palette_capacity_and_layer_upload_order() {
+        // One million entries need 512 rows of 2048 texels in each of five array layers,
+        // within WebGL2's guaranteed 2048 pixels per side and 256 array layers.
+        assert_eq!(MAX_PALETTE.div_ceil(PALETTE_WIDTH as usize), 512);
+        let limits = wgpu::Limits::downlevel_webgl2_defaults();
+        assert!(PALETTE_WIDTH <= limits.max_texture_dimension_2d);
+        assert!(MAX_PALETTE.div_ceil(PALETTE_WIDTH as usize) <= limits.max_texture_dimension_2d as usize);
+        assert!(MATERIAL_LAYERS <= limits.max_texture_array_layers);
+        let width = PALETTE_WIDTH as usize;
+        let mut materials = vec![Material::default(); width + 1];
+        materials[0] = Material { base: [0.25, 0.0, 0.0], emissive: [2.0, 3.0, 4.0], ..Default::default() };
+        materials[width] = Material { base: [0.5, 0.0, 0.0], emissive: [5.0, 6.0, 7.0], ..Default::default() };
+        let bytes = material_bytes(&materials, 0, 2);
+        let value = |layer, row| {
+            let at = ((layer * 2 + row) * width) * 16;
+            f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+        };
+        assert_eq!((value(0, 0), value(0, 1)), (0.25, 0.5));
+        assert_eq!((value(4, 0), value(4, 1)), (2.0, 5.0));
+        let edited = material_bytes(&materials, 1, 2);
+        // A one-row update starts at row 1 in every layer, never at the first entry's glow.
+        let at = 4 * width * 16;
+        assert_eq!(f32::from_le_bytes(edited[at..at + 4].try_into().unwrap()), 5.0);
+    }
+
+    #[test]
+    fn gpu_glow_is_linear_clipped_and_blended_after_lighting() {
+        let scene = |alpha: u8, emissive| {
+            let palette = Palette::with_stable(vec![[0, 0, 0, alpha]]).with_materials(vec![Material { emissive, ..Default::default() }]);
+            let mut sc = GpuScene::with_palette(palette);
+            // +X points away from the key/half vector and perpendicular to the eye (+Z),
+            // so black has no reflected light. The triangle fills the sampled centre pixel.
+            for p in [[-9.0, -9.0, 0.0], [9.0, -9.0, 0.0], [0.0, 9.0, 0.0]] {
+                if alpha == 255 {
+                    sc.tri(p, [1.0, 0.0, 0.0], PaletteIndex(0));
+                } else {
+                    sc.glass_tri(p, [1.0, 0.0, 0.0], PaletteIndex(0));
+                }
+            }
+            sc
+        };
+        for format in [wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Rgba8UnormSrgb] {
+            let take = |alpha, e, oit| middle_pixel_on(format, scene(alpha, e), GpuScene::default(), oit, 1, [0.0; 4]);
+            let Some(off) = take(255, [0.0; 3], false) else { return };
+            assert_eq!(off, [0, 0, 0, 255]);
+            // encode(1/4)*255 = 136.96, so emission must give 137, not encoded-space 64.
+            let on = take(255, [0.25, 0.0, 0.0], false).unwrap();
+            assert!(on[0].abs_diff(137) <= 1 && on[1] == 0 && on[2] == 0, "{format:?}: {on:?}");
+            for oit in [false, true] {
+                let clipped = take(64, [10_000.0, 0.0, 0.0], oit).unwrap();
+                let unit = take(64, [1.0, 0.0, 0.0], oit).unwrap();
+                assert_eq!(clipped, unit, "clip before blending, {format:?}, OIT {oit}");
+                // One red sheet alpha64/255 over white: red255, green/blue191 in byte
+                // space, or encode(191/255)*255 = 224.5 on a linear attachment.
+                let gb = if format.is_srgb() { 224 } else { 191 };
+                assert!(unit[0] >= 254 && unit[1].abs_diff(gb) <= 2 && unit[2].abs_diff(gb) <= 2, "{format:?}, OIT {oit}: {unit:?}");
+            }
+        }
     }
 
     /// The middle pixel of `scene` drawn looking down -Z (x, y in -10..10) into a 64 × 64 frame,

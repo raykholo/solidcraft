@@ -252,6 +252,7 @@ fn render_over<const DRAW: bool>(
             let inv_w: Vec<f64> = if world_positions { m.positions.iter().map(|p| 1.0 / vp.apply(*p)[3].max(1e-9)).collect() } else { Vec::new() };
             for (ti, t) in m.triangles.iter().enumerate() {
                 let face = m.tri_face.get(ti).copied();
+                let emission = sm.emission(face);
                 let base = sm.face_colors.iter().find(|(f, _, _)| Some(*f) == face).map_or(body, |(_, c, _)| c.f());
                 let wp = t.map(|k| m.positions.get(k as usize).copied().unwrap_or_default());
                 // Seen from inside: where a section cuts a solid body open, and the far side of
@@ -371,6 +372,12 @@ fn render_over<const DRAW: bool>(
                                 continue;
                             }
                             let mut col = light.shade(n, base);
+                            if emission != [0.0; 3] {
+                                col = std::array::from_fn(|k| {
+                                    use solidcraft_color::srgb::{decode, encode};
+                                    encode((decode(col[k]) + f64::from(emission[k])).clamp(0.0, 1.0))
+                                });
+                            }
                             let ndv = n.dot(view_dir).abs();
                             if curved && ndv < 0.14 {
                                 let a = 1.0 - ndv / 0.14;
@@ -796,6 +803,8 @@ mod tests {
             color: Rgb(255, 0, 0),
             face_colors: Vec::new(),
             finish: None,
+            emissive: [0.0; 3],
+            face_emissive: Vec::new(),
             opacity: front_opacity,
             shown: 1.0,
             closed: true,
@@ -819,6 +828,39 @@ mod tests {
         let mut cam = Camera { distance: 60.0, ..Default::default() };
         cam.set_view(StandardView::Front);
         (scene, cam)
+    }
+
+    #[test]
+    fn cpu_glow_is_linear_clipped_and_blended_after_lighting() {
+        let mut mesh = panel(0.0);
+        // With the front camera, +X is perpendicular to the eye and points away from the
+        // key and half vector: diffuse, fill and specular are zero. Legacy k is exactly 0.42.
+        mesh.normals.fill(Vec3::X);
+        let mut body = SceneMesh::sheet(Arc::new(mesh), Rgb(60, 80, 100));
+        let mut cam = Camera { distance: 60.0, ..Default::default() };
+        cam.set_view(StandardView::Front);
+        let picture = |body| {
+            let scene = Scene { meshes: vec![body], radius: 24.0, background: Some((Rgb(0, 0, 0), Rgb(0, 0, 0))), ..Default::default() };
+            let c = render(&scene, &cam, 64, 64);
+            let at = (32 * 64 + 32) * 4;
+            <[u8; 3]>::try_from(&c.rgba[at..at + 3]).unwrap()
+        };
+        // The old encoded-light shading: round((60,80,100)*0.42), byte for byte.
+        assert_eq!(picture(body), [25, 34, 42]);
+        let mut mesh = panel(0.0);
+        mesh.normals.fill(Vec3::X);
+        body = SceneMesh::sheet(Arc::new(mesh), Rgb(0, 0, 0));
+        let red = (2.0 * (10.0 / 255.0) / 12.92) as f32;
+        body.emissive = [red, 0.0, 10_000.0];
+        // Decode sRGB 10 with the straight segment, double in linear light, then encode:
+        // 255*(1.055*(2*10/255/12.92)^(1/2.4)-0.055) = 18.146, rounded to 18.
+        // Blue clips at 1 before blending. One sheet at alpha 1/4 on black gives (5,0,64).
+        body.opacity = 0.25;
+        assert_eq!(picture(body), [5, 0, 64]);
+        let mut body = SceneMesh::sheet(Arc::new(panel(0.0)), Rgb(0, 0, 0));
+        body.emissive = [0.0, 0.0, 1.0];
+        body.face_emissive = vec![(0, [1.0, 0.0, 0.0])];
+        assert_eq!(picture(body)[0], 255, "a face overrides its body's blue glow");
     }
 
     /// The section cuts the model's lines but not the grid, as the viewport draws them.

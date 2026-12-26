@@ -1,0 +1,1 @@
+exchange: existing glowing looks draw in views and snapshots with linear emission and preserved opacity; whole-design library export omits glowing looks with named warnings instead of refusing

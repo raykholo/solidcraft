@@ -36,10 +36,18 @@ look; it is not a partial parameter patch.
 {"command":"appearance.assign","params":{"bodies":["Led"],"color":"#c81e1e","emissive":{"color":"#ff2800","strength":2}}}
 ```
 
-The glow is saved with the look, copied and pasted with it, and written to GLB. The
-views, Render, and the Appearance editor do not show it yet; the editor keeps it when
-you change the look's other values. A library file cannot hold a glowing look, so
-saving one there is refused.
+The glow is saved with the look, copied and pasted with it, and written to GLB.
+The 3D view and CLI snapshots add its linear colour times strength after shading,
+so lights and shadows do not darken it. It clips at the display ceiling without
+bloom, and keeps the look's opacity. Body, face and component looks can glow.
+A look without a glow keeps its previous shading.
+
+The Render workspace preview and path tracer do not show the glow yet. The
+Appearance editor keeps it when you change the look's other values. A library
+file cannot hold a glowing look: `library.export` leaves it out with a warning
+that names it. Physical materials keep their density and engineering card when
+their glowing appearance is left out. Saving a glowing look as a single library
+entry is still refused.
 
 Use `name` with an explicit `color` to copy an inert look label, including labels
 that happen to equal a `starter.*` ID. `name` and `appearance` are mutually

@@ -226,6 +226,8 @@ fn scene(s: &Session, size: [usize; 2], exported: Option<&[String]>) -> Option<(
             color,
             face_colors,
             finish: None,
+            emissive: crate::view::emission(s.doc.model_body_look(body).and_then(|l| l.emissive)),
+            face_emissive: s.doc.face_colors(body).into_iter().map(|(f, l)| (f as u32, crate::view::emission(l.emissive))).collect(),
             opacity,
             shown,
             closed: body.is_closed(),
