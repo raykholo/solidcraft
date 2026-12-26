@@ -2232,8 +2232,8 @@ fn end_on_far_edge(
 /// beyond's surface (its sign following the normals across the edge), each such side's contact
 /// lies on that face, and that face's offset by the ball does not fold there ([`offset_folds`]).
 /// A trial that fails is not carried ([`probe`]). The solver is as before after. `slight`:
-/// whether a ball may hang past a coaxial ledge by as little as the angle tolerance
-/// ([`rolls_off_coaxial_ledge`]), not the tangency tolerance.
+/// whether a ball may hang past a uniform ledge by as little as the angle tolerance
+/// ([`rolls_off_straight_ledge`], [`rolls_off_coaxial_ledge`]), not the tangency tolerance.
 ///
 /// # Errors
 /// [`SolidError::Unported`] and a cancellation from the trial; those of saving and restoring
@@ -2333,6 +2333,42 @@ fn in_fan(to: Vec3, n0: Vec3, n1: Vec3, tol: f64) -> Result<bool> {
     let angle = |a: Vec3, b: Vec3| crate::math::det::acos(a.dot(b).clamp(-1.0, 1.0));
     let (a0, a1, a01) = (angle(d, n0), angle(d, n1), angle(n0, n1));
     Ok(a0 >= tol && a1 >= tol && (a0 + a1 - a01).abs() <= tol)
+}
+
+/// Whether a side rolls onto a straight rim beside two planes parallel to it. Every section
+/// square to that rim is the same, whether the round stands alone or belongs to a tangent
+/// chain: the straight counterpart of [`rolls_off_coaxial_ledge`].
+///
+/// # Errors
+/// Those of the topology queries and the line recognition.
+fn rolls_off_straight_ledge(
+    k: &Kernel,
+    target: &Brep,
+    inputs: &Inputs,
+    rollovers: &[Option<Rollover>; 2],
+) -> Result<bool> {
+    let [first, second] = inputs.faces;
+    for (rollover, (ledge, wall)) in rollovers.iter().zip([(first, second), (second, first)]) {
+        let Some(rollover) = rollover.filter(|r| r.onto_edge) else {
+            continue;
+        };
+        let Some(rim) = edge::evaluation_curve(target, rollover.edge)? else {
+            continue;
+        };
+        let (Some(Support::Plane(_, n0)), Some(Support::Plane(_, n1))) =
+            (support_of(target, ledge)?, support_of(target, wall)?)
+        else {
+            continue;
+        };
+        let Some((_, along)) = rim.is_line(k, LINE_SAMPLES, CURVE_TOL)? else {
+            continue;
+        };
+        let along = along.unitize()?;
+        if n0.dot(along).abs() <= SAME_AXIS && n1.dot(along).abs() <= SAME_AXIS {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether a side of `rollovers` rolls onto the circular rim of a flat ledge square to the
@@ -2454,10 +2490,14 @@ fn carried_rolled(
     // 0.5 degrees), as the solver's angle tests take. The same holds on a flat ledge about a
     // coaxial wall, the circular case of the straight step (#22150: a ledge 2.5 wide at r 3,
     // 9.6 degrees past). A ball rolled onto two edges at once keeps the tangency tolerance, as
-    // before.
+    // before. A straight piece of a chain has the same section as a lone straight round:
+    // its eligibility follows that geometry, not whether the closed-form planner took it.
     let one_edge = rollovers.iter().flatten().count() == 1;
     let fan_margin = if one_edge
-        && (sides.onto_edge_only || slight && rolls_off_coaxial_ledge(target, inputs, &rollovers)?)
+        && (sides.onto_edge_only
+            || slight
+                && (rolls_off_coaxial_ledge(target, inputs, &rollovers)?
+                    || rolls_off_straight_ledge(k, target, inputs, &rollovers)?))
     {
         inputs.tangency.min(ANG_TOL_RAD)
     } else {

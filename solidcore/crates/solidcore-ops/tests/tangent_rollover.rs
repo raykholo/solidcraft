@@ -5452,6 +5452,86 @@ fn a_boss_foot_round_wider_than_its_ledge_rolls_on_the_disc_s_rim() {
     }
 }
 
+/// A wall's foot has the same section along its straight legs and around a concentric
+/// rounded corner. Being part of a chain must not change whether the ball can ride the rim.
+#[test]
+fn a_wall_foot_round_wider_than_its_floor_rolls_around_a_rounded_corner() {
+    use solidcore_ops::tangent_chain;
+
+    // Let x be distance out from the wall, w the floor width, b the tower's corner radius.
+    // The added section has height h(x) = s - sqrt(r² - (r-x)²), 0 <= x <= a,
+    // a = min(w,r), d = r-a, s = sqrt(r²-d²). Thus J = integral_d^r sqrt(r²-u²) du,
+    // area A = a*s-J and first moment I = a²*s/2-r*J+s³/3.
+    // Two straight legs contribute 2*(30-b)*A; the quarter-turn contributes
+    // (pi/2)*(b*A+I), by integrating (b+x)*h(x) over its angle.
+    // The unblended plate and tower lose (1-pi/4)*(6²*10+2²*20) at their corners.
+    let expected = |r: f64| {
+        let a = r.min(4.0);
+        let d = r - a;
+        let s = (r * r - d * d).sqrt();
+        let j = PI * r * r / 4.0 - (d * s + r * r * (d / r).asin()) / 2.0;
+        let area = a * s - j;
+        let moment = a * a * s / 2.0 - r * j + s * s * s / 3.0;
+        34.0 * 34.0 * 10.0 + 30.0 * 30.0 * 20.0
+            - (1.0 - PI / 4.0) * (36.0 * 10.0 + 4.0 * 20.0)
+            + 56.0 * area
+            + PI / 2.0 * (2.0 * area + moment)
+    };
+    assert!((expected(4.5) - 29_722.2012).abs() < 0.00005);
+    // The reported size, a second size, and the nearest previously accepted radius.
+    // Repeat at twice the scale and after a rigid turn and translation.
+    for radius in [4.5, 6.0, 3.999] {
+        for (scale, moved) in [(1.0, false), (2.0, false), (1.0, true)] {
+            fixes();
+            let b = boolean(
+                make_box(
+                    [0.0, 0.0, -10.0 * scale],
+                    [34.0 * scale, 34.0 * scale, 10.0 * scale],
+                )
+                .unwrap(),
+                make_box([0.0; 3], [30.0 * scale, 30.0 * scale, 20.0 * scale]).unwrap(),
+                BooleanOp::Union,
+            )
+            .unwrap()
+            .unwrap();
+            for (point, r) in [([30.0, 30.0, 10.0], 2.0), ([34.0, 34.0, -5.0], 6.0)] {
+                let e = edge_at(&b, point.map(|x| x * scale));
+                blend(&b, Blend::Round, &[e], &[r * scale], &[], Corners::Filled).unwrap();
+            }
+            let pick = if moved {
+                b.transform(&[
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [20.0, -30.0, 7.0, 1.0],
+                ])
+                .unwrap();
+                [50.0, -30.0, 22.0]
+            } else {
+                [30.0 * scale, 15.0 * scale, 0.0]
+            };
+            let e = edge_at(&b, pick);
+            let chain = tangent_chain(&b, None, &[e], &[], PI / 90.0)
+                .unwrap()
+                .members;
+            assert_eq!(chain.len(), 3);
+            blend(&b, Blend::Round, &chain, &[radius * scale], &[], Corners::Filled)
+                .unwrap_or_else(|err| panic!("r {radius}, scale {scale}, moved {moved}: {err:?}"));
+            let report = b.check(CheckLevel::All).unwrap();
+            assert!(
+                report.is_valid(),
+                "r {radius}, scale {scale}, moved {moved}: {report}"
+            );
+            let volume = b.volume(1e-10).unwrap();
+            let closed = expected(radius) * scale * scale * scale;
+            assert!(
+                (volume - closed).abs() < 1e-6 * scale * scale * scale,
+                "r {radius}, scale {scale}, moved {moved}: volume {volume}, expected {closed}"
+            );
+        }
+    }
+}
+
 /// #39329: a round at a boss's foot a little wider than the ledge, where the boss's top edge is
 /// rounded first and the foot's round reaches past what is left of the wall: it touches the top's
 /// round higher up, which leaves its other contact inside the ledge. Beside the wall alone the ball
