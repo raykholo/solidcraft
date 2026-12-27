@@ -51,6 +51,10 @@
 //!   Shared rulings disappear; a one-face wall's own seam keeps its sources;
 //! - P's offset rebuilt: the whole circle of its edge with W.
 //!
+//! After a wall chain is rebuilt, its shared rulings and rim arcs are no longer kept
+//! edges: restoring their original curves and vertices would undo the rebuild. The
+//! rulings are not covered by the move and never enter the reach's covered lists.
+//!
 //! **A through bore leaving a slanted face.** W may instead end on two outer
 //! planes, neither a pocket floor. The end beside F has one wall arc between
 //! two F/end rim pieces; the remote end already has a closed wall rim. Prove
@@ -114,6 +118,9 @@ pub(crate) struct CoveredRecess {
     pub(super) covered: Vec<EdgeId>,
     /// Their ends: no image.
     pub(super) vertices: Vec<VertexId>,
+    /// Rulings between wall faces, with ends on the rims: removed by the rebuild,
+    /// not covered by the move. Their ends are not reach-covered vertices either.
+    rulings: Vec<EdgeId>,
     /// W's arc chain with G, possibly split at the cylinder's seam.
     pub(super) top_arcs: Vec<EdgeId>,
     /// W's arc chain with P, or the closed remote rim of a through bore.
@@ -746,11 +753,17 @@ impl OffsetExecutive {
         // Shared rulings are internal to W and disappear in the rebuild.
         let mut w_edges = Vec::new();
         let mut others = Vec::new();
+        let mut rulings = Vec::new();
         for &wall in &walls {
             for (e, across) in edges_across(original, wall)? {
                 match across.as_slice() {
                     [] => {}
-                    [g] if walls.contains(g) => continue,
+                    [g] if walls.contains(g) => {
+                        if !rulings.contains(&e) {
+                            rulings.push(e);
+                        }
+                        continue;
+                    }
                     [g] => {
                         if *g != f && !others.contains(g) {
                             others.push(*g);
@@ -887,6 +900,7 @@ impl OffsetExecutive {
             floor,
             covered,
             vertices,
+            rulings,
             top_arcs,
             floor_arcs,
             pieces: [*p0, *p1],
@@ -1116,6 +1130,7 @@ impl OffsetExecutive {
             floor,
             covered,
             vertices,
+            rulings: Vec::new(),
             top_arcs,
             floor_arcs: vec![*floor_arc],
             pieces: [*p0, *p1],
@@ -1430,8 +1445,17 @@ impl OffsetExecutive {
             Some((surface, domain)),
             vec![band],
             notifications,
-        )
-        .map(|_| ())
+        )?;
+        if r.walls.len() > 1 {
+            // Keep the original curves through mating, including the rulings
+            // between equal cylinder supports. Only after replacing the chain
+            // are they gone. Its rim arcs still name the new circles, but must
+            // not restore their old partial curves, UV trims or end vertices.
+            for &e in r.rulings.iter().chain(&r.top_arcs).chain(&r.floor_arcs) {
+                self.unkeep_original_edge(original, e)?;
+            }
+        }
+        Ok(())
     }
 
     fn offset_b(&mut self) -> Result<&Brep> {
