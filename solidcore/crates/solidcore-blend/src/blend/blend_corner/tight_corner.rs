@@ -1343,6 +1343,233 @@ mod tests {
         .unwrap()
     }
 
+    /// The supplied block, built from the exact four support surfaces. No triangle
+    /// mesh or tangent-plane replacement participates in the offset construction.
+    fn hollow_corner_supports(k: &Kernel, r: f64) -> ([Surface; 4], Point3, [Vec3; 2]) {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::geom::extent2d::Extent2d;
+        use crate::geom::vector2d::Vec2;
+        use crate::surface::cone::Cone;
+        use crate::surface::plane::Plane;
+
+        let o = Point3::new(r, 55.0 - (225.0 + 90.0 * r).sqrt(), 0.0);
+        let c = Point3::new(20.0, 55.0, 0.0);
+        let normals = [Vec3::new(1.0, 0.0, 0.0), (o - c).unitize().unwrap()];
+        let dom = Extent2d::from_bounds(-100.0, -100.0, 100.0, 100.0);
+        let base = Surface::from(Plane::new(
+            Point3::default(),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec2::new(1.0, 1.0),
+            &dom,
+        ));
+        let plane = Surface::from(Plane::new(
+            Point3::default(),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            &dom,
+        ));
+        let cylinder = |origin, radius| {
+            let frame = Axis2Placement::from_stored(
+                origin,
+                Vec3::new(1.0, 0.0, 0.0),
+                Vec3::new(0.0, 1.0, 0.0),
+            );
+            Surface::from(
+                Cone::create_canonical(k, &frame, radius, radius, 10.0, false, false).unwrap(),
+            )
+        };
+        ([base, cylinder(o, r), plane, cylinder(c, 25.0)], o, normals)
+    }
+
+    #[test]
+    fn hollow_wall_offsets_find_the_real_ball_contacts_and_runout() {
+        use crate::blend::blend_corner::tight_spec::TightCornerSupports;
+        let k = Kernel::default();
+        for (r, big_r) in [(3.0, 3.1), (3.0, 4.0), (1.0, 2.0)] {
+            let ([base, cylinder, plane, hollow], o, hints) = hollow_corner_supports(&k, r);
+            for reversed in [false, true] {
+                let (walls, normals) = if reversed {
+                    ([&hollow, &plane], [hints[1], hints[0]])
+                } else {
+                    ([&plane, &hollow], hints)
+                };
+                let nf = Vec3::new(0.0, 0.0, 1.0);
+                let geometry = TightCornerSpec::derive_support_geometry(
+                    &k, &base, &cylinder, walls, big_r, nf, normals, 1e-6,
+                )
+                .unwrap();
+                let TightCornerSupports::Cylindrical(offsets) = geometry else {
+                    panic!("a hollow wall must not be treated as its tangent plane");
+                };
+                // x=R, |P-(20,55)|=25+R gives y=55-sqrt(225+90R).
+                // In particular, R=4 gives 30.8132267551, not the tangent-plane
+                // construction's 30.7288049513 (an error far above any tolerance).
+                let p = Point3::new(big_r, 55.0 - (225.0 + 90.0 * big_r).sqrt(), 0.0);
+                let center = offsets.ball_center().unwrap();
+                assert!(center.distance(p + nf * big_r) < 1e-11);
+                assert!(offsets.join_at_offset(r).unwrap().distance(o) < 1e-11);
+                let mut feet = offsets.wall_contacts().unwrap();
+                if reversed {
+                    feet.swap(0, 1);
+                }
+                assert!(feet[0].x.abs() < 1e-11);
+                let c = Point3::new(20.0, 55.0, big_r);
+                assert!(((feet[1] - c).length() - 25.0).abs() < 1e-11);
+                for foot in feet {
+                    assert!((center.distance(foot) - big_r).abs() < 1e-11);
+                }
+                // q(h)=R-sqrt(2Rh-h^2). The r-q corner circle vanishes at
+                // h*=R-sqrt(2Rr-r^2), leaving a third seam between the two flanks.
+                let h_star = big_r - (r * (2.0 * big_r - r)).sqrt();
+                assert!((offsets.runout_height() - h_star).abs() < 1e-14);
+                let end = offsets.runout_join(offsets.runout_height()).unwrap();
+                assert!(end.distance(o + nf * h_star) < 1e-11);
+                assert!(end.z > 0.0, "the corner must run out above the floor");
+                for point in offsets.section_tangencies(offsets.runout_height()).unwrap() {
+                    assert!(point.distance(end) < 1e-11);
+                }
+                let mut upper = offsets.section_tangencies(big_r).unwrap();
+                if reversed {
+                    upper.swap(0, 1);
+                }
+                for (point, normal) in upper.into_iter().zip(hints) {
+                    assert!(point.distance(o - normal * r + nf * big_r) < 1e-11);
+                }
+                for step in 0..=20 {
+                    let h = offsets.runout_height() * f64::from(step) / 20.0;
+                    let join = offsets.runout_join(h).unwrap();
+                    let q = big_r - (h * (2.0 * big_r - h)).sqrt();
+                    assert!((join.x - q).abs() < 1e-11);
+                    let distance_to_axis =
+                        ((join.x - 20.0).powi(2) + (join.y - 55.0).powi(2)).sqrt();
+                    // On the planar flank cylinder and hollow flank torus identically:
+                    let on_cylinder = (join.x - big_r).powi(2) + (h - big_r).powi(2);
+                    let on_torus =
+                        (distance_to_axis - (25.0 + big_r)).powi(2) + (h - big_r).powi(2);
+                    assert!((on_cylinder - big_r.powi(2)).abs() < 1e-10);
+                    assert!((on_torus - big_r.powi(2)).abs() < 1e-10);
+                }
+                assert!(offsets.join_at_offset(f64::NAN).is_err());
+                assert!(offsets.join_at_offset(-1.0).is_err());
+                assert!(offsets.join_at_offset(big_r + 1.0).is_err());
+                assert!(offsets.runout_join(f64::INFINITY).is_err());
+                assert!(offsets.runout_join(-1.0).is_err());
+                assert!(offsets.runout_join(h_star + 1.0).is_err());
+                assert!(offsets.section_tangencies(f64::NAN).is_err());
+                assert!(offsets.section_tangencies(-1.0).is_err());
+                assert!(offsets.section_tangencies(big_r + 1.0).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn hollow_wall_offsets_turn_translate_and_scale_with_the_supports() {
+        use crate::blend::blend_corner::tight_spec::TightCornerSupports;
+        use crate::geom::axis2_placement::Axis2Placement;
+        let k = Kernel::default();
+        let (mut supports, _, hints) = hollow_corner_supports(&k, 3.0);
+        let nf = Vec3::new(0.0, 0.0, 1.0);
+        let mut placement = Axis2Placement::default();
+        placement
+            .set_canonical(
+                Point3::new(15.0, -7.0, 3.0),
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap();
+        for surface in &mut supports {
+            surface
+                .transform(&k, &placement, Some(Vec3::new(2.0, 2.0, 2.0)))
+                .unwrap();
+        }
+        // Placement sends (x,y,z) to (z,x,y); all directions must follow it.
+        let turn = |p: Point3| Point3::new(p.z, p.x, p.y);
+        let [base, cylinder, plane, hollow] = supports;
+        let TightCornerSupports::Cylindrical(offsets) = TightCornerSpec::derive_support_geometry(
+            &k,
+            &base,
+            &cylinder,
+            [&plane, &hollow],
+            8.0,
+            turn(nf),
+            [turn(hints[0]), turn(hints[1])],
+            1e-6,
+        )
+        .unwrap() else {
+            panic!("expected cylindrical offsets")
+        };
+        let center = Point3::new(4.0, 55.0 - 585.0_f64.sqrt(), 4.0);
+        let moved = turn(center) * 2.0 + Vec3::new(15.0, -7.0, 3.0);
+        assert!(offsets.ball_center().unwrap().distance(moved) < 1e-10);
+        assert!((offsets.runout_height() - 2.0 * (4.0 - 15.0_f64.sqrt())).abs() < 1e-13);
+    }
+
+    #[test]
+    fn cylindrical_wall_offsets_refuse_collapsed_or_nonintersecting_offsets() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::surface::cone::Cone;
+        let k = Kernel::default();
+        let ([base, mut cylinder, plane, hollow], old_o, _) = hollow_corner_supports(&k, 3.0);
+        let c = Point3::new(20.0, 55.0, 0.0);
+        // The ball now rolls inside the B=25 wall. The original corner centre is
+        // |O-C|=B-r=22 from its axis, not B+r=28. At q=23 its offset cylinder
+        // still has radius 2, but the plane x=23 misses it (distance 3 from C).
+        // At q=26 the cylinder's offset radius has itself become negative.
+        let o = Point3::new(3.0, 55.0 - 195.0_f64.sqrt(), 0.0);
+        let shift = Axis2Placement::from_stored(
+            o - old_o,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        cylinder.transform(&k, &shift, None).unwrap();
+        let hints = [Vec3::new(1.0, 0.0, 0.0), (c - o).unitize().unwrap()];
+        let nf = Vec3::new(0.0, 0.0, 1.0);
+        assert!(TightCornerSpec::derive_support_geometry(
+            &k,
+            &base,
+            &cylinder,
+            [&plane, &hollow],
+            4.0,
+            nf,
+            hints,
+            1e-6,
+        )
+        .is_ok());
+        for radius in [23.0, 26.0, f64::NAN, f64::INFINITY] {
+            assert!(TightCornerSpec::derive_support_geometry(
+                &k,
+                &base,
+                &cylinder,
+                [&plane, &hollow],
+                radius,
+                nf,
+                hints,
+                1e-6,
+            )
+            .is_err());
+        }
+        // A cone is not a cylindrical wall. Its tangent plane must not let it enter
+        // this construction, even if a section at one height looks like the cylinder.
+        let frame =
+            Axis2Placement::from_stored(c, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        let cone = Surface::from(
+            Cone::create_canonical(&k, &frame, 25.0, 24.0, 10.0, false, false).unwrap(),
+        );
+        assert!(TightCornerSpec::derive_support_geometry(
+            &k,
+            &base,
+            &cylinder,
+            [&plane, &cone],
+            4.0,
+            nf,
+            hints,
+            1e-6,
+        )
+        .is_err());
+    }
+
     /// #12127: the chamfer's corner, the chord surface of the round's patch, on the #17346
     /// corner (`O_r` = (28, 8, 10), r = 2, R = 5, P = (25, 5, 10)). Its `v = 0` edge is the arc on
     /// Cr at depth R, its `v = 1` edge the apex P, every `u` section the straight segment between

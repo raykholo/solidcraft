@@ -25105,6 +25105,55 @@ fn tight_corner_testfillet01_r4_and_seam_continuity_report() {
     }
 }
 
+/// The last supplied neighbor below the upright corner's radius must stay unchanged.
+/// Derivation, independent of a built body: write B=25, D=B+r, p=20-r,
+/// k=sqrt(D^2-p^2), Y=55-k, t=p/D, f(t)=t*sqrt(1-t^2)+asin(t).
+/// Integrate the tip's upper circle from x=0 to r*(1+t), then the hollow's lower
+/// circle to x=20:
+/// A0=Y*r*(1+t)+r^2*(f(t)+pi/2)/2+55*p*B/D-B^2*f(t)/2.
+/// The affected perimeter is L=Y+r*pi/2+D*asin(t). For displacement q<=r,
+/// A(q)=A0-L*q+pi*q^2/4. At height h, q=R-sqrt(2Rh-h^2), so integrating
+/// q and q^2 gives V=10*A0-L*R^2*(1-pi/4)+(pi/4)*R^3*(5/3-pi/2).
+/// This gives 6502.52087291809 before, and 6403.770871987862 after the R=2.9 round.
+///
+/// For R>r the tip disappears at h*=R-sqrt(2Rr-r^2). Below that height use
+/// w=20-q, s=B+q and A(q)=55*w-s^2*f(w/s)/2. Splitting the height integral
+/// there gives (r,R)->V: (3,3.1)->6389.8252253469, (3,4)->6315.9930167044,
+/// (1,2)->6536.6533878851 mm^3. Those remain unsupported body cases; testing
+/// the support-offset evaluator alone must not be reported as building those bodies.
+#[test]
+fn a_hollow_wall_round_below_the_tip_radius_keeps_its_volume() {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
+
+    all_fixes();
+    let block = make_box([0.0; 3], [20.0, 50.0, 10.0]).unwrap();
+    let hollow = make_cylinder([20.0, 55.0, 0.0], 25.0, 10.0).unwrap();
+    let body = boolean(block, hollow, BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    let tip = edge_at(&body, [0.0, 40.0, 5.0]);
+    blend(&body, Blend::Round, &[tip], &[3.0], &[], Corners::Filled).unwrap();
+    assert!((volume(&body) - 6_502.520_872_918_09).abs() < 1e-3);
+
+    let side = edge_at(&body, [0.0, 20.0, 0.0]);
+    let chain = tangent_chain(&body, None, &[side], &[], PI / 90.0).unwrap();
+    assert_eq!(chain.members.len(), 3);
+    let made = blend(
+        &body,
+        Blend::Round,
+        &chain.members,
+        &[2.9],
+        &[],
+        Corners::Filled,
+    )
+    .unwrap();
+    assert!(made.dropped.iter().all(|dropped| !dropped));
+    assert_eq!(body.solid_count().unwrap(), 1);
+    let report = body.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{report}");
+    assert!((volume(&body) - 6_403.770_871_987_862).abs() < 1e-3);
+}
+
 /// #24997: a round of a block's top front edge that a boss on the top face stands too near.
 /// The block is 40 x 20 x 10, the boss a cylinder R2, 3 tall, about (8, 2.7) on the top, so its
 /// base circle comes within 2.7 - 2 = 0.7 of the front face at (8, 0.7, 10). An R1 round's
