@@ -1,0 +1,1 @@
+blend: a mitred round at a concave face corner across a smooth seam uses the rounds' intersection instead of an interpolated corner patch (#42229)
