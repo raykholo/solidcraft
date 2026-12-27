@@ -1,0 +1,20 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 4}
+{"click_match": "toast:usage"}
+{"method": "engine.execute", "params": {"command": "doc.open", "params": {"path": "@FILES@/block.sc"}}}
+{"sleep": 6}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.key", "params": {"key": "F6"}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/1-as-saved.png"}}
+{"dump": "engine.execute", "params": {"command": "inspect.measure", "params": {}}, "to": "@SHOTS@/m1.json"}
+{"method": "engine.execute", "params": {"command": "edit.undo", "params": {}}}
+{"sleep": 6}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/2-after-undo.png"}}
+{"dump": "engine.execute", "params": {"command": "inspect.measure", "params": {}}, "to": "@SHOTS@/m2.json"}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/h.json"}
