@@ -863,7 +863,7 @@ fn joined_lines(cycle: Vec<Piece>, tol: f64) -> Vec<Piece> {
         }
         _ => None,
     };
-    let mut joined: Vec<Piece> = Vec::with_capacity(cycle.len());
+    let mut joined: Vec<Piece> = Vec::new();
     for piece in cycle {
         match joined.last_mut() {
             Some(last) => match whole(last, &piece) {
