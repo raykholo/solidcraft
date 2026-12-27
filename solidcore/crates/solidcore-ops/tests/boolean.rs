@@ -3752,6 +3752,154 @@ fn a_frustum_screwed_across_a_ring_sector_cuts_its_groove() {
     );
 }
 
+/// The operands of #39972, including the bridge, which cuts the sector too. Revolve goes
+/// towards the sketch normal, -y: the sector ends at -120 degrees before the -60 degree move.
+/// Round-trip each result as the application's adapter does before the next operation.
+fn sector_with_screwed_roof_tool(radius: f64) -> (Body, Body) {
+    use solidcore_ops::sweep::screw_sweep;
+
+    let recorded = |body: Body| {
+        Body::from_record(&body.to_record().unwrap().0, true)
+            .unwrap()
+            .0
+    };
+    let rectangle = |points: [[f64; 3]; 4]| -> Vec<Curve> {
+        (0..4)
+            .map(|i| Curve::Line {
+                start: points[i],
+                end: points[(i + 1) % 4],
+            })
+            .collect()
+    };
+    let ring = |inner, outer, bottom, top, angle| {
+        recorded(
+            revolve(
+                &rectangle([
+                    [inner, 0.0, bottom],
+                    [outer, 0.0, bottom],
+                    [outer, 0.0, top],
+                    [inner, 0.0, top],
+                ]),
+                [0.0; 3],
+                [0.0, 0.0, -1.0],
+                angle,
+                true,
+            )
+            .unwrap(),
+        )
+    };
+    let stock = ring(5.76, 10.42, -5.358_324, 5.358_324, TAU / 3.0);
+    stock
+        .transform(&solidcore_ops::affine::rotation([0.0; 3], [0.0, 0.0, 1.0], -PI / 3.0).unwrap())
+        .unwrap();
+    let radial = [-0.850_994_481_794_692_1, 0.525_174_629_961_295_4, 0.0];
+    let at = |r, z| [r * radial[0], r * radial[1], z];
+    // The application's screw tolerance: pitch * 1e-4, with no tightening for the contact.
+    let screwed = |profile: &[Curve]| {
+        recorded(
+            screw_sweep(
+                profile,
+                [0.0; 3],
+                [0.0, 0.0, 1.0],
+                2.373,
+                1.176,
+                None,
+                2.373e-4,
+            )
+            .unwrap(),
+        )
+    };
+    let groove = screwed(&rectangle([
+        at(6.76, -1.395_324_000_000_000_2 - 0.59),
+        at(9.42, -1.395_324_000_000_000_2 - 0.59),
+        at(9.42, -1.395_324_000_000_000_2 + 0.59),
+        at(6.76, -1.395_324_000_000_000_2 + 0.59),
+    ]));
+    let target = recorded(
+        boolean(stock, groove, BooleanOp::Subtract)
+            .unwrap()
+            .unwrap(),
+    );
+    let disc = screwed(&[Curve::Arc {
+        center: at(8.09, -0.805_324_000_000_000_3),
+        axis: [0.0, 0.0, 1.0],
+        reference: radial,
+        radius,
+        start: 0.0,
+        end: TAU,
+    }]);
+    let top = ring(5.26, 10.92, 4.958_323_999_999_999, 6.358_324, TAU);
+    let bridge = recorded(make_box([-8.49, -0.5, -5.858_324], [0.8, 1.0, 11.716_648]).unwrap());
+    let connected = recorded(union_copies(&top, &bridge).unwrap().unwrap());
+    let tool = recorded(union_copies(&disc, &connected).unwrap().unwrap());
+    (target, tool)
+}
+
+/// #39972: a large slice must not hide a missed cut at the screwed groove's roof. This pins
+/// the current contract (the right body or the located refusal), and supplies the exact
+/// operands for the diagnostic patch. It does not claim that the exact-size cut builds.
+///
+/// The sector is theta -180..-60, not -60..60. Its groove occupies 120 degrees of one turn
+/// and 31.68 of the next. Let beta = 151.68 degrees and lambda = pitch / (2 pi). Above each
+/// roof the disc removes lambda * a(r), a(r) = acos((r*r + 8.09^2 - radius^2)/(2*8.09*r)).
+/// The polar area identity gives integral r*a(r) dr = pi*radius^2/2. At the second groove's
+/// end, the missing upper wedge before the cap and the added lower wedge past it cancel.
+/// Thus the disc removes beta*pitch*radius^2/4 before overlap with the bridge.
+/// The bridge cuts [-8.49,-7.69] x [-0.5,0], area 0.4, through the height less the top
+/// slice and two 1.18-high grooves. On this rectangle 0.152 < a(r) < 0.166, for both radii
+/// below, so its overlap with the two disc strips is between 2*lambda*0.4*0.152 and
+/// 2*lambda*0.4*0.166. Total removal is between 37.493 and 37.499 mm^3 at radius 1.33.
+/// A result's helical faces inside the sector have area below 240 mm^2; two volume readings
+/// of nets within 2.373e-4 allow 2*240*2.373e-4 < 0.12 mm^3. The reported wrong removal
+/// (34.84) is far outside that bound. The smaller disc is the reported working neighbour.
+#[test]
+fn a_screwed_disc_and_top_slice_never_silently_keep_the_groove_roof() {
+    session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
+    for (radius, turn, may_refuse) in [
+        (1.33, 0.0, true),
+        (1.33, PI / 2.0, true),
+        (1.3299, 0.0, false),
+    ] {
+        eprintln!("DIAG case radius={radius} turn={turn}");
+        let (target, tool) = sector_with_screwed_roof_tool(radius);
+        if turn != 0.0 {
+            let rotation =
+                solidcore_ops::affine::rotation([0.0; 3], [0.0, 0.0, 1.0], turn).unwrap();
+            target.transform(&rotation).unwrap();
+            tool.transform(&rotation).unwrap();
+        }
+        let before = volume(&target);
+        let beta = 151.68 * PI / 180.0;
+        let stock = PI * (10.42 * 10.42 - 5.76 * 5.76) * 10.716_648 / 3.0;
+        let groove = beta * (9.42 * 9.42 - 6.76 * 6.76) * 1.18 / 2.0;
+        assert!((before - (stock - groove)).abs() < 0.12, "{before}");
+        let gross = PI * (10.42 * 10.42 - 5.76 * 5.76) * 0.4 / 3.0
+            + 0.4 * (10.716_648 - 0.4 - 2.0 * 1.18)
+            + beta * 2.373 * radius * radius / 4.0;
+        let overlap = 2.0 * (2.373 / TAU) * 0.4;
+        match boolean(target, tool, BooleanOp::Subtract) {
+            Ok(Some(cut)) => {
+                let removed = before - volume(&cut);
+                eprintln!("DIAG removed={removed} gross={gross} overlap_factor={overlap}");
+                assert!(
+                    (gross - overlap * 0.166 - 0.12..=gross - overlap * 0.152 + 0.12)
+                        .contains(&removed),
+                    "radius {radius}, turn {turn}: removed {removed}"
+                );
+                let report = cut.check(CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "{}", report.text);
+            }
+            Err(Error::LoopLeftOpen(solidcore_ops::OpenLoop::PieceMisplaced { at }))
+                if may_refuse =>
+            {
+                eprintln!("DIAG located refusal at {at:?}");
+                assert!(at.into_iter().all(f64::is_finite));
+            }
+            result => panic!("radius {radius}, turn {turn}: {result:?}"),
+        }
+    }
+}
+
 /// #31191: a tilted box pushed aslant wholly through a plate (the benchmark case
 /// `swept/tilted-box-pushed-aslant-through-plate`). The plate is the box from (-15, -15, 0) to
 /// (15, 15, 4). The tool is the 4 x 3 x 2 box about (-2, -1, -8) with its edges along the
