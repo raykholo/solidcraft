@@ -1,0 +1,5 @@
+solidcraft-engine midplane
+solidcore-ops a_spline_plane_is_proved
+solidcore-kernel planar_tensor
+solidcore-ops face_surface
+solidcraft-kernel-solidcore surface_kind
