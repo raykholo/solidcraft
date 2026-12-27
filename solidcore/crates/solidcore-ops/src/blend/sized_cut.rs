@@ -66,12 +66,16 @@ pub(super) fn at_the_size_asked(
     executives: impl Fn(&Body, Option<&crate::Order>) -> Result<()>,
 ) -> Result<()> {
     let Some(planned) = or_none(planned(asked))? else {
+        eprintln!("DIAG sized_cut planned=false");
         return executives(asked.body, asked.order);
     };
+    eprintln!("DIAG sized_cut planned=true");
     let (seen, together) = (planned.seen, asked.edges.len() > 1);
     let held = planned.cuts.iter().all(|cut| cut.held);
+    eprintln!("DIAG sized_cut held={held}");
     if !held {
         if let Some(out) = cut_to_size(&planned, asked.contract)? {
+            eprintln!("DIAG sized_cut installed before executives");
             return install(asked.body, &out, seen);
         }
         if !together {
@@ -95,6 +99,7 @@ pub(super) fn at_the_size_asked(
             // the executives' chamfer stands wherever it cannot be read again
             let (noted, code) = (note(), code_now());
             let read = elsewhere(&made, &planned.cuts).map(|other| other.then_some(()));
+            eprintln!("DIAG sized_cut elsewhere={read:?}");
             let out = if or_none(read)?.is_some() {
                 let out = cut()?;
                 if together && out.is_none() {
@@ -106,6 +111,7 @@ pub(super) fn at_the_size_asked(
                 code_back(code);
                 None
             };
+            eprintln!("DIAG sized_cut replacement={}", out.is_some());
             install(asked.body, out.as_ref().unwrap_or(&made), seen)
         }
         Err(
@@ -115,7 +121,10 @@ pub(super) fn at_the_size_asked(
             | Error::Argument),
         ) => Err(e),
         Err(refused) => match cut()? {
-            Some(out) => install(asked.body, &out, seen),
+            Some(out) => {
+                eprintln!("DIAG sized_cut installed after refusal={refused:?}");
+                install(asked.body, &out, seen)
+            }
             None => Err(refused),
         },
     }
