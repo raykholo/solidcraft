@@ -5478,7 +5478,8 @@ fn an_offset_underside_passes_a_parallel_underside_along_the_whole_edge() {
             };
             let direction = |v| {
                 if turned {
-                    crate::affine::vector(&turn, v)
+                    // The turn is about the origin, so a direction maps as a point does.
+                    crate::affine::apply_point(&turn, v)
                 } else {
                     v
                 }
