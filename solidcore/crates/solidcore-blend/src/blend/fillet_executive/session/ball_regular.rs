@@ -1224,6 +1224,12 @@ fn solve_section(
             )?;
         }
     }
+    if !found {
+        eprintln!(
+            "DIAG section-solve no-root point={point:?} normal={normal:?} d0=({:?},{:?}) d1=({:?},{:?}) guesses={guesses:?}",
+            d0.min, d0.max, d1.min, d1.max
+        );
+    }
     Ok(found.then_some(section))
 }
 

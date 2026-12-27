@@ -320,6 +320,10 @@ impl FilletSession<'_> {
                 }
                 && sharp_far_edge(k, &*self.objects.target, inputs, &mut tangency)?;
             let onto_edge_only = sharp && closed.is_some();
+            eprintln!(
+                "DIAG rollover edge={:?} offsets={:?} lone={lone} classify_only={} closed={closed:?} sharp={sharp} onto_edge_only={onto_edge_only}",
+                inputs.edge, inputs.offsets, self.executive.classify_only
+            );
             let mut rollovers = if let Some(rollovers) = closed.filter(|_| !sharp) {
                 // the section is every section only on a face beyond that is prismatic
                 // along the edge too; elsewhere the rolled rails are proved after the trace
@@ -422,6 +426,10 @@ impl FilletSession<'_> {
             }
 
             for (rail, rollover) in rollovers.into_iter().enumerate() {
+                eprintln!(
+                    "DIAG chosen edge={:?} rail={rail} rollover={rollover:?}",
+                    inputs.edge
+                );
                 if let Some(rollover) = rollover {
                     self.roll_rail_over(k, id, rail, rollover)?;
                 }
@@ -776,9 +784,11 @@ fn sections(
             )?
         };
         let Some(section) = solved else {
+            eprintln!("DIAG rolled-sections no-section t={t} past_domain={past_domain:?}");
             return Ok(None);
         };
         if !is_ball_at(k, target, solver, offsets, past_domain, curve, t, &section)? {
+            eprintln!("DIAG rolled-sections not-ball t={t} past_domain={past_domain:?}");
             return Ok(None);
         }
         out.push(section);
@@ -945,11 +955,18 @@ pub(super) fn is_ball_at(
         let radius = offsets.get(rail).map_or(f64::NAN, |o| o.abs());
         let miss = ((*centre - contact).length() - radius).abs();
         if miss.is_nan() || miss > tol {
+            eprintln!(
+                "DIAG ball-radius t={t} rail={rail} uv={uv:?} contact={contact:?} centre={centre:?} radius={radius} miss={miss} tol={tol} past_domain={past_domain:?}"
+            );
             return Ok(false);
         }
     }
     let [c0, c1] = centres;
-    Ok((c0 - c1).length() <= tol && (c0 - point).dot(normal).abs() <= tol)
+    let ball = (c0 - c1).length() <= tol && (c0 - point).dot(normal).abs() <= tol;
+    if !ball {
+        eprintln!("DIAG ball-centres t={t} c0={c0:?} c1={c1:?} point={point:?} normal={normal:?} tol={tol}");
+    }
+    Ok(ball)
 }
 
 /// A rail's contact: its offset surface's base point at `uv`, read past the base's domain as
@@ -1146,7 +1163,10 @@ fn probe<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(e) if e.is_unported_or_cancelled() => Err(e),
-        Err(_) => Ok(None),
+        Err(e) => {
+            eprintln!("DIAG swallowed-rollover-error {e:?}");
+            Ok(None)
+        }
     }
 }
 
@@ -1465,6 +1485,11 @@ fn rails_wholly_past(
         tangency,
     ));
     *solver.base_mut() = saved.clone();
+    eprintln!(
+        "DIAG sides-probe edge={:?} result={:?}",
+        inputs.edge,
+        probed.as_ref().map(|p| p.as_ref().map(Option::is_some))
+    );
     let Some(Some(mut sides)) = probed? else {
         return Ok((none, false));
     };
@@ -1930,6 +1955,10 @@ fn sides_wholly_off(
             found.retain(|r| !r.onto_edge);
         }
     }
+    eprintln!(
+        "DIAG candidates edge={:?} candidates={candidates:?} onto_edge_only={onto_edge_only} alone={alone}",
+        inputs.edge
+    );
     if candidates.iter().all(Vec::is_empty) {
         return Ok(None);
     }
@@ -2015,6 +2044,10 @@ fn sides_wholly_off(
                 }
             }
             if !may_reach {
+                eprintln!(
+                    "DIAG original-sections no-ball edge={:?} index={index} t={t} past={past:?} onto_edge_only={onto_edge_only}",
+                    inputs.edge
+                );
                 return Ok(None);
             }
             may_reach = false;
@@ -2048,6 +2081,10 @@ fn sides_wholly_off(
             }
         }
         if wholly_off.iter().all(|&w| !w) {
+            eprintln!(
+                "DIAG original-sections on-faces edge={:?} index={index} wholly_off={wholly_off:?}",
+                inputs.edge
+            );
             return Ok(None);
         }
         if index == 0 {
@@ -2073,6 +2110,10 @@ fn sides_wholly_off(
     if wholly_off.iter().all(|&w| !w) {
         return Ok(None);
     }
+    eprintln!(
+        "DIAG original-sections off-faces edge={:?} wholly_off={wholly_off:?}",
+        inputs.edge
+    );
     Ok(Some(Sides {
         curve,
         ts,
@@ -2389,6 +2430,10 @@ fn carried_rolled(
     slight: bool,
 ) -> Result<bool> {
     // each rolled side's fan, for an edge the ball rolls onto
+    eprintln!(
+        "DIAG trial edge={:?} rollovers={rollovers:?}",
+        inputs.edge
+    );
     let mut fans: [Option<RolledFan>; 2] = [None, None];
     let mut rollovers = rollovers;
     for (rail, rollover) in rollovers.iter_mut().enumerate() {
@@ -2399,8 +2444,13 @@ fn carried_rolled(
             let Some((surface, axis, rolled, swept)) =
                 onto_edge_roll(k, target, inputs, rail, *rollover)?
             else {
+                eprintln!("DIAG trial no-edge-support rail={rail} rollover={rollover:?}");
                 return Ok(false);
             };
+            eprintln!(
+                "DIAG trial edge-support rail={rail} fan={axis:?} opposite_normals={} swept={swept}",
+                rolled.opposite_normals
+            );
             *rollover = rolled;
             roll_solver_surface(k, solver.base_mut(), rail, &surface, *rollover, Some(axis))?;
             let domain = surface.natural_uv_domain_with_nurb(k)?;
@@ -2442,6 +2492,10 @@ fn carried_rolled(
         inputs.seam_split,
     )?
     else {
+        eprintln!(
+            "DIAG trial no-rolled-sections edge={:?}",
+            inputs.edge
+        );
         return Ok(false);
     };
     let tolerance = target.tolerance();
@@ -2534,6 +2588,7 @@ fn carried_rolled(
                 let centre =
                     crate::blend::fillet_solver::p2::eval_offset(k, solver.base_mut(), rail, uv)?;
                 if !in_fan(centre - contact, n0, n1, fan_margin)? {
+                    eprintln!("DIAG trial outside-fan rail={rail} centre={centre:?} contact={contact:?} n0={n0:?} n1={n1:?} margin={fan_margin}");
                     return Ok(false);
                 }
                 continue;
@@ -2569,6 +2624,10 @@ fn carried_rolled(
             return Ok(false);
         }
     }
+    eprintln!(
+        "DIAG trial accepted edge={:?} rollovers={rollovers:?}",
+        inputs.edge
+    );
     Ok(true)
 }
 
@@ -3281,6 +3340,10 @@ impl SessionObjects<'_> {
                     ),
                 };
                 if probe(within)? != Some(true) {
+                    eprintln!(
+                        "DIAG traced-rail rejected solver={id:?} rail={rail:?} which={which} onto={onto:?} rolled_edge={:?} fit={fit}",
+                        rolled_edges.get(which)
+                    );
                     return Ok(false);
                 }
             }

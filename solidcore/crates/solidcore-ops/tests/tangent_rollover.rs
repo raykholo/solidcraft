@@ -5479,6 +5479,48 @@ fn a_round_wider_than_a_step_rolls_on_the_step_s_sharp_rim() {
     );
 }
 
+/// A low boss's foot: ordinary face contact at r = h, then contact on the sharp top rim.
+#[test]
+fn a_low_round_boss_foot_rolls_on_its_sharp_top_rim() {
+    let mut refused = Vec::new();
+    for r in [1.0_f64, 1.1, 2.0] {
+        fixes();
+        let b = boolean(
+            make_box([0.0, 0.0, 0.0], [60.0, 40.0, 20.0]).unwrap(),
+            make_cylinder([30.0, 20.0, 20.0], 10.0, 1.0).unwrap(),
+            BooleanOp::Union,
+        )
+        .unwrap()
+        .unwrap();
+        let e = edge_at(&b, [40.0, 20.0, 20.0]);
+        eprintln!("DIAG case low-round-boss r={r} edge={e}");
+        if let Err(error) = blend(&b, Blend::Round, &[e], &[r], &[], Corners::Filled) {
+            eprintln!("DIAG result r={r} refused={error:?}");
+            refused.push(format!("r={r}: {error:?}"));
+            continue;
+        }
+        let report = b.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "r={r}: {report}");
+        // At height t = z - 20 in [0, 1], the skirt's outer radius is
+        // 10 + d - sqrt(r^2 - (r - t)^2), d = sqrt(2r - 1).
+        // Revolving the section adds 2 pi [(10+d) A - r/2 + 1/3],
+        // A = ((r+1)d - r^2 acos(1-1/r))/2, to 48000 + 100 pi.
+        // At r=1: 48327.94428198; at r=2: 48347.0991514 mm^3.
+        let d = (2.0 * r - 1.0).sqrt();
+        let area = ((r + 1.0) * d - r * r * (1.0 - 1.0 / r).acos()) / 2.0;
+        let expected = 48_000.0
+            + 100.0 * PI
+            + 2.0 * PI * ((10.0 + d) * area - r / 2.0 + 1.0 / 3.0);
+        let volume = b.volume(1e-10).unwrap();
+        eprintln!("DIAG result r={r} volume={volume} expected={expected}");
+        assert!(
+            (volume - expected).abs() < 1e-5,
+            "r={r}: {volume} vs {expected}"
+        );
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
 /// A disc (radius 5, height 5) with a boss (radius 2.5, height 10) on it: a ledge `w` = 2.5 wide.
 fn boss_on_a_disc() -> Body {
     boolean(
