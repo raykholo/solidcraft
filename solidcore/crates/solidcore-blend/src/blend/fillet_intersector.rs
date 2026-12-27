@@ -2461,7 +2461,9 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         }
 
         // 5. add knots so that each span is similiarly sized
+        eprintln!("DIAG flush equalise enter stations={}", pnts.len());
         self.equalise_spans(solver, k, &mut pnts, &mut knots)?;
+        eprintln!("DIAG flush equalise done stations={}", pnts.len());
 
         // 5c. (not upstream, #15256) where the skin is the touch circles of balls whose
         //     radius varies, hold the skin, not only the rails, to the tolerance: steps
@@ -2482,7 +2484,9 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             k.check_cancelled(OP_FLUSH)?;
             out.deviations.truncate(deviations);
             out.curve_types.truncate(curve_types);
+            eprintln!("DIAG skin round={round} stations={} build enter", pnts.len());
             let built = self.build_flush_geometry(solver, k, pseudo, &pnts, &knots, out)?;
+            eprintln!("DIAG skin round={round} build done");
             // (a round whose law has corners, built wholly from the pieces' definitions, is
             // their certified nets joined, not a skin of the stations; where some pieces are
             // skins, those are measured and the definitions passed over, `skin_splits`)
@@ -2512,6 +2516,10 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 worst,
                 not_finite_at,
             } = self.skin_splits(solver, k, &pnts, &skins, &mut mid_sections, &mut proved)?;
+            eprintln!(
+                "DIAG skin round={round} splits={} worst={worst} nonfinite={not_finite_at:?}",
+                splits.len()
+            );
             if splits.is_empty() {
                 break built;
             }

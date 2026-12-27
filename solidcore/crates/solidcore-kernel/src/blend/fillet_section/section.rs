@@ -2403,6 +2403,10 @@ impl GnSectionFsg {
         net_law: bool,
         pieces: &mut usize,
     ) -> Result<CertifiedSpans> {
+        eprintln!(
+            "DIAG certify enter stations={} tolerance={tol} law={}",
+            stations.len(), law.is_some()
+        );
         // "Certify geometry" off: each span is decided by its sampled error, not proved
         // "Certify geometry" off does not skip the proof of a chamfer held at every station
         // (T-7073): sampled, its section can stand off its feet's setbacks unseen
@@ -2811,6 +2815,10 @@ impl GnSectionFsg {
         // the halving rounds taken so far
         let mut rounds = 0_u32;
         loop {
+            eprintln!(
+                "DIAG certify round={rounds} stations={} certifications={certifications} halvings={halvings} budget={budget}",
+                stations.len()
+            );
             let mut all = true;
             let mut unproved = 0_usize;
             // the finest level span `j` is cut to this round: not coarsely where the halving

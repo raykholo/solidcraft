@@ -1602,10 +1602,12 @@ fn set_law_arc_length(
     law: &mut FilletLaw,
     reverse: Option<bool>,
 ) -> Result<()> {
+    eprintln!("DIAG law_length enter interval={interval:?} reverse={reverse:?}");
     if curve.degree()? > 1 {
         let accuracy = approx_tol_3d * 10.0;
         let edge_arc_length = ignored(curve.length(k, interval, accuracy))?.unwrap_or(0.0);
         law.edge_arc_length = edge_arc_length;
+        eprintln!("DIAG law_length measured={edge_arc_length} accuracy={accuracy}");
     }
     let constant = match &law.kind {
         FilletLawKind::Linear {
@@ -1626,10 +1628,15 @@ fn set_law_arc_length(
     };
     // (a law read off the edge is one of the edge's own parameter already)
     if let (false, Some(reverse)) = (constant || law.measured, reverse) {
+        eprintln!("DIAG law_map enter");
         if let Some(along) = law.along_arc_length(k, curve, interval, reverse, LAW_RUN_ON)? {
             *law = along;
+            eprintln!("DIAG law_map installed");
+        } else {
+            eprintln!("DIAG law_map kept_parameter");
         }
     }
+    eprintln!("DIAG law_length done constant={constant} measured={}", law.measured);
     Ok(())
 }
 

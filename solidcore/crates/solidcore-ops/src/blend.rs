@@ -15501,6 +15501,10 @@ fn fillet_variable_impl(
 ) -> Result<()> {
     // `divides`: the round in strips, as every round was before #39682
     let once = |closing: &ClosingCorner, divides, let_by: &RoundingLetBy, smooth: &SmoothRound| {
+        eprintln!(
+            "DIAG variable attempt edge={edge} divides={divides} turning={}",
+            closing.turning
+        );
         fillet_variable_once(
             body, order, edge, start, degree, knots, radii, contract, section, closing, divides,
             let_by, smooth,
@@ -15929,6 +15933,9 @@ fn fillet_variable_once(
                             let lo = curve.evaluate_point(k, edge.interval.min())?;
                             let hi = curve.evaluate_point(k, edge.interval.max())?;
                             let point = Vec3::new(x, y, z);
+                            eprintln!(
+                                "DIAG variable endpoints lo={lo:?} hi={hi:?} start={point:?}",
+                            );
                             point_distance(hi, point)?.value < point_distance(lo, point)?.value
                         }
                     };
@@ -15950,6 +15957,10 @@ fn fillet_variable_once(
                             .map(|piece| piece.edge),
                     );
                     curved.set(beside_a_curved_face(b, &chain)?);
+                    eprintln!(
+                        "DIAG variable reversed={reversed} chain={chain:?} curved={}",
+                        curved.get()
+                    );
                     let laws = if chain.len() == 1 {
                         vec![law.clone()]
                     } else {
