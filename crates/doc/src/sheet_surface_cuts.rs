@@ -2058,7 +2058,8 @@ pub(crate) fn absorb(
     }
     let mut out = Vec::new();
     for (i, sk) in after.surface_sheets.iter().enumerate() {
-        // A sheet the feature changed itself (a cut read straight into it) has its body already.
+        // A sheet the feature changed itself (including an Amalgamate's ordered readbacks)
+        // has its body already. Pattern/Mirror's outer readback must not read those cuts twice.
         if before
             .surface_sheets
             .iter()

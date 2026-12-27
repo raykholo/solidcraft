@@ -1902,3 +1902,36 @@ fn inspect_and_place_refuse_the_same_missing_untagged_and_out_of_range_tools() {
         assert_eq!(s.doc.to_json(), before);
     }
 }
+
+/// New is a linked part, even where it overlaps the sheet. The 73*47*2 panel
+/// keeps 6862 mm³ and 3431 mm² of flat area; the separate 5*5*2 blank minus its
+/// radius 1.5 bore keeps 50-4.5*pi mm³. No press-in hole or sheet mark is made.
+#[test]
+fn new_amalgam_parts_leave_an_overlapping_sheet_and_its_flat_pattern_unchanged() {
+    let dir = crate::tests::Folder::new("amalgamate-new-on-sheet");
+    let path = dir.path("tool.sc");
+    new_body_tool(&path, false);
+    let mut s = Session::default();
+    run(&mut s, "sheet.manage_rules", json!({"name": "Gauge", "thickness": 2, "active": true}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [73, 47]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.flange", json!({"sketch": "Base", "body_name": "Panel"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Places"}));
+    run(&mut s, "sketch.point", json!({"point": [31, 23], "id": "nut"}));
+    run(&mut s, "sketch.finish", json!({}));
+    let flat = run(&mut s, "sheet.flat_pattern", json!({"body": "Panel"}));
+    let sheet = s.model.state().body("Panel").unwrap().body.clone();
+    let record = s.model.state().surface_sheets[0].clone();
+    run(&mut s, "solid.amalgamate", json!({"path": path, "seeds": [{"sketch": "Places", "point": "nut"}]}));
+    assert!(s.model.state().body("Panel").unwrap().body.same_shape(&sheet));
+    assert_eq!(s.model.state().surface_sheets[0], record);
+    assert!((volume(&s, "Panel") - 6862.0).abs() < 1e-6);
+    let area = record.shown().regions.iter().map(cad_values::Region2::area).sum::<f64>();
+    assert!((area - 3431.0).abs() < 1e-6);
+    let state = s.model.state();
+    let nut = state.bodies.iter().find(|b| b.name != "Panel").unwrap();
+    assert!((volume(&s, &nut.name) - (50.0 - 4.5 * PI)).abs() < 1e-6);
+    assert_eq!(run(&mut s, "sheet.flat_pattern", json!({"body": "Panel"})), flat);
+    assert!(s.model.results.iter().all(|r| r.error.is_none() && r.warning.is_none()));
+}

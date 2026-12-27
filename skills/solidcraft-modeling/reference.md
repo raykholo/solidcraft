@@ -284,8 +284,8 @@ check; set `new: false` on the Amalgamate to mirror Remove and Add only.
 `component.update_links` refreshes pattern and mirror copies with their source tool;
 editing the tool file alone leaves all copies frozen.
 
-Sheet metal targets are refused before placement to keep their flat patterns intact;
-make the hole with Hole or Extrude. Unselected sheets are left alone.
+Through Remove cuts on sheets follow the flat pattern through unfolding and refolding.
+Add keeps its material on the body, with the same flat-pattern limitations as Join.
 
 Amalgamate also takes `parameters: {name: expression | number}` on top of its configuration
 row, subject to the tool design's parameter rules. Values and embedded geometry are saved

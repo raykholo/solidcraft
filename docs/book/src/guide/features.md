@@ -1141,9 +1141,8 @@ these managed components: use Update Links for the whole tool or edit its Amalga
 feature's parameters. Colours and notes belong to the shared component definition;
 individual occurrence colours and notes are not supported.
 
-Sheet metal targets are refused before placement to preserve their flat patterns: make
-the hole with Hole or Extrude instead. A sheet body elsewhere in the design does not
-prevent placement on ordinary solids.
+Through Remove cuts on sheets follow the flat pattern through unfolding and refolding.
+Add keeps its material on the body, with the same flat-pattern limitations as Join.
 
 ### Tool sizes
 
