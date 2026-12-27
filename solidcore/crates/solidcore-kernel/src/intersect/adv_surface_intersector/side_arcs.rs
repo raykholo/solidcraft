@@ -374,7 +374,8 @@ impl Side<'_, '_> {
         let [a, b] = uvs;
         let (p1, p2) = (s1.evaluate_point(k, a)?, s2.evaluate_point(k, b)?);
         let size = 1.0 + p1.max_dimension().max(p2.max_dimension());
-        if !(p1.distance(p2) <= EFF_ZERO * size) {
+        let meet = p1.distance(p2) <= EFF_ZERO * size;
+        if !meet {
             return Ok(None);
         }
         let tracer = TangentTracer::new(
@@ -391,7 +392,8 @@ impl Side<'_, '_> {
         };
         // The same zero-cross-product boundary as point_at, not the marcher's much wider
         // near-parallel band. A crossing merely close to a corner must keep its own end.
-        if !(e1.n.cross(e2.n).length() <= 1e-13) {
+        let parallel = e1.n.cross(e2.n).length() <= 1e-13;
+        if !parallel {
             return Ok(None);
         }
         let x = [a.x, a.y, b.x, b.y];
