@@ -177,3 +177,95 @@ fn a_bracket_cut_through_its_corner_edge_moves_its_foot() {
         }
     }
 }
+
+/// The reported L, cut to `40 + 0.25 max(c (x - 20) + s y, 0)`.
+/// A quarter turn maps `(x,y,z)` to `(-y,x,z)` throughout construction and picking.
+fn folded_l(c: f64, s: f64, turned: bool) -> Body {
+    let turn = |[x, y]: [f64; 2]| if turned { [-y, x] } else { [x, y] };
+    let plan = [
+        [-40.0, 0.0],
+        [20.0, 0.0],
+        [20.0, -60.0],
+        [80.0, -60.0],
+        [80.0, 50.0],
+        [-40.0, 50.0],
+    ]
+    .map(turn);
+    let [ox, oy] = turn([20.0, 0.0]);
+    let [cx, cy] = turn([c, s]);
+    let upright = Plane {
+        origin: Vec3::new(ox, oy, 0.0),
+        x: Vec3::new(cx, cy, 0.0),
+        y: Vec3::new(0.0, 0.0, 1.0),
+    };
+    let cutter = prism(
+        &upright,
+        &[
+            [-150.0, 40.0],
+            [0.0, 40.0],
+            [150.0, 77.5],
+            [150.0, 400.0],
+            [-150.0, 400.0],
+        ],
+        -300.0,
+        300.0,
+    );
+    combine(
+        prism(&Plane::XY, &plan, 0.0, 150.0),
+        cutter,
+        BooleanOp::Subtract,
+    )
+}
+
+fn move_folded_wall(b: &Body, at: [f64; 3], distance: f64) {
+    let order = b.to_record().unwrap().1;
+    let face = b.face_at(&order, at, 1e-3).unwrap().expect("inside wall");
+    offset_faces(b, &order, &[face], -distance).unwrap();
+}
+
+/// With `c = s = 1/sqrt(2)`, the area is `120*50 + 60*60 = 9600`.
+/// Above height 40 the ramp is a triangle of area `110^2/2 = 6050`, whose mean
+/// rise is `k*110/3`, `k = 0.25/sqrt(2)`. Thus `V0 = 384000 + k*6050*110/3`.
+/// Moving x = 20 to x = 20 + d removes `40*60*d` and the rise over a triangle
+/// with legs d: `integral(0..d, integral(-t..0, k*(t+y) dy) dt) = k*d^3/6`.
+/// Without the repair the diagonal case loses just `2400*d`, missing that tetrahedron.
+///
+/// The working neighbor has `c = 0, s = 1`: its rise integrates to
+/// `0.25*120*50^2/2 = 37500`. The removed strip is entirely at y <= 0, so it
+/// removes exactly `2400*d`. That volume must remain unchanged.
+#[test]
+fn an_inside_wall_moves_past_a_fold_through_its_corner() {
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    let k = 0.25 * c;
+    for (x, y, was, extra) in [
+        (c, c, 384_000.0 + k * 6050.0 * 110.0 / 3.0, k / 6.0),
+        (0.0, 1.0, 421_500.0, 0.0),
+    ] {
+        let input = folded_l(x, y, false);
+        is_right(&input, was);
+        for d in [1.0_f64, 5.0, 10.0] {
+            let b = input.copy().unwrap();
+            move_folded_wall(&b, [20.0, -30.0, 8.0], d);
+            is_right(&b, was - 2400.0 * d - extra * d.powi(3));
+        }
+    }
+}
+
+/// The same integral as above is invariant under a quarter turn. Moving the
+/// other inside wall removes `[-40,20] x [0,d]`: its nonflat triangle has vertices
+/// `(20,0), (20,d), (20-d,d)`, again area `d^2/2`, mean rise `k*d/3`.
+/// Both variants must therefore remove `2400*d + k*d^3/6`. The old degree-five
+/// corner cannot place the ramp's two closing edges through the new wall corner,
+/// so these cases also distinguish the repair from a coordinate-specific change.
+#[test]
+fn a_turned_fold_and_the_other_inside_wall_keep_the_corner_rise() {
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    let k = 0.25 * c;
+    let was = 384_000.0 + k * 6050.0 * 110.0 / 3.0;
+    for (turned, at) in [(true, [30.0, 20.0, 8.0]), (false, [-10.0, 0.0, 8.0])] {
+        let b = folded_l(c, c, turned);
+        is_right(&b, was);
+        move_folded_wall(&b, at, 5.0);
+        is_right(&b, was - 12_000.0 - k * 125.0 / 6.0);
+    }
+}

@@ -1,0 +1,1 @@
+offset: moving an inside wall beside a fold through a corner keeps the ramp's rise by rebuilding the planar face fan (#42393)
