@@ -2,7 +2,7 @@
 //! radius, and the exact patch they make. The corner surface's definition keeps it.
 
 use crate::blend::blend_corner::patch::{bernstein_product_21, foot_on_surface, rational_span};
-use crate::blend::fillet_exact::class::{BlendQuadric, QuadricKind};
+use crate::blend::fillet_exact::class::{BlendQuadric, ClassInputs, QuadricKind};
 use crate::blend::fillet_exact::rational::FilletGeomParts;
 use crate::blend::fillet_section::station::as_b_spline;
 use crate::curve::curve::Curve;
@@ -15,6 +15,8 @@ use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface::p1::{BSplineSurfaceForm, CanonicalSurfaceData};
 use crate::nurbs::b_spline_surface::{BSplineSurface, SurfParamType};
 use crate::surface::implicit::{lies_on, AnalyticSupport};
+use crate::surface::procedural_blend::exact::{ExactClass, ExactRound};
+use crate::surface::surf_of_revolution::SurfOfRevolution;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::Surface;
 use core::f64::consts::FRAC_1_SQRT_2;
@@ -35,7 +37,7 @@ const MIN_TURN_DROP: f64 = 1.0e-10;
 const UV_LIFT_REL_TOL: f64 = 1.0e-12;
 
 /// Rounding allowance for recognizing the exact parallel-axis class of the curved
-/// construction. A geometric tilt within ORTHO_TOL is not this class: projecting
+/// construction. A geometric tilt within `ORTHO_TOL` is not this class: projecting
 /// such a cylinder into the base would replace its elliptic section by a circle.
 const OFFSET_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 
@@ -90,9 +92,259 @@ pub struct CylindricalCornerOffsets {
     cylinder_side: f64,
     plane_normal: Vec3,
     branch: Vec3,
+    tol: f64,
 }
 
 impl CylindricalCornerOffsets {
+    /// The same offsets with the two walls exchanged, for the opposite direction
+    /// of the pseudo-B-rep's tip rail. The geometric branch itself does not move.
+    #[must_use]
+    pub fn reversed_walls(self) -> Self {
+        let [n0, n1] = self.frame.wall_normals;
+        Self {
+            frame: TightCornerSpec {
+                wall_normals: [n1, n0],
+                ..self.frame
+            },
+            plane_side: 1 - self.plane_side,
+            ..self
+        }
+    }
+
+    /// The original tip cylinder's frame, in the input walls' order.
+    #[must_use]
+    pub const fn frame(&self) -> TightCornerSpec {
+        self.frame
+    }
+
+    /// Signed distance along the selected branch of the offset intersection.
+    /// A positive value identifies the same branch as the original tip cylinder.
+    #[must_use]
+    pub fn branch_coordinate(&self, point: Point3) -> f64 {
+        (point - self.cylinder_origin).dot(self.branch)
+    }
+
+    /// The cylindrical wall's axis projection into the base, radius and offset side.
+    /// Side +1 offsets away from the cylinder axis; side -1 offsets towards it.
+    #[must_use]
+    pub const fn cylindrical_wall(&self) -> (Point3, f64, f64) {
+        (
+            self.cylinder_origin,
+            self.cylinder_radius,
+            self.cylinder_side,
+        )
+    }
+
+    /// The planar wall's unit normal towards the ball.
+    #[must_use]
+    pub const fn plane_normal(&self) -> Vec3 {
+        self.plane_normal
+    }
+
+    /// Rounding enclosure for the subtraction and dot product in
+    /// [`Self::branch_coordinate`], including coordinates of the cylinder's own axis.
+    #[must_use]
+    pub fn branch_roundoff(&self, point: Point3) -> f64 {
+        crate::nurbs::math::gamma(64)
+            * (1.0 + self.cylinder_origin.max_dimension() + point.max_dimension())
+    }
+
+    /// The singular end of the surviving tip torus, above the floor.
+    ///
+    /// # Errors
+    /// Non-finite runout coordinates.
+    pub fn runout_point(&self) -> Result<Point3> {
+        let point = self.frame.axis_origin + self.frame.base_normal * self.runout_height();
+        if !is_finite_point(point) {
+            return Err(SolidError::invalid_input(
+                OP_CREATE,
+                "non-finite corner runout",
+            ));
+        }
+        Ok(point)
+    }
+
+    /// Exact circular seam from wall tangency `U_i` down to the tip torus's pole K,
+    /// or the same seam in reverse. The rational parameter interval is [0,1].
+    /// At height h this is `O+(q(h)-r)*n_i+h*n_F`; the real cylindrical wall's
+    /// section is tangent at this same point, because its offset radius is B+s*q.
+    ///
+    /// # Errors
+    /// Invalid side, non-finite geometry, or failure to construct the rational arc.
+    pub fn upper_seam_curve(&self, side: usize, from_wall_to_runout: bool) -> Result<BSplineCurve> {
+        let normal = self.frame.wall_normals.get(side).copied().ok_or_else(|| {
+            SolidError::invalid_input(OP_CREATE, "corner seam side must be 0 or 1")
+        })?;
+        let big_r = self.frame.round_radius;
+        let difference = big_r - self.frame.corner_radius;
+        let center = self.frame.axis_origin + normal * difference + self.frame.base_normal * big_r;
+        let wall = self.frame.axis_origin - normal * self.frame.corner_radius
+            + self.frame.base_normal * big_r;
+        let pole = self.runout_point()?;
+        // v0.v1/R^2 = (R-r)/R. The middle control is the intersection of
+        // the two circle tangents; its weight is cos(half the section angle).
+        let cosine = difference / big_r;
+        let middle = center + ((wall - center) + (pole - center)) / (1.0 + cosine);
+        let points = if from_wall_to_runout {
+            [wall, middle, pole]
+        } else {
+            [pole, middle, wall]
+        };
+        if !points.into_iter().all(is_finite_point) {
+            return Err(SolidError::invalid_input(
+                OP_CREATE,
+                "non-finite upper corner seam",
+            ));
+        }
+        rational_span(
+            3,
+            2,
+            &points,
+            &[1.0, (0.5 * (1.0 + cosine)).sqrt(), 1.0],
+            BSplineCurveForm::CircularArc,
+            [0.0, 1.0],
+        )
+    }
+
+    /// The unfolded part of the original tip torus, from its radius-r wall rail
+    /// down to K. Revolving the exact upper seam ends before the torus folds.
+    /// The pole rail occupies the base rail's slot; it is at K, not on the base.
+    /// The caller must connect K to the floor apex through the two flank rounds.
+    ///
+    /// This uses the existing exact circle-round definition and record: its real
+    /// supports remain the original base and tip cylinder, with their actual signed
+    /// radius-R offsets. The own-torus identity is certified before attaching it.
+    ///
+    /// # Errors
+    /// No strict runout, inconsistent supports, or failure to build/certify the torus.
+    pub fn build_runout_geom_parts(
+        &self,
+        k: &Kernel,
+        base: &Surface,
+        tip: &Surface,
+        base_is_rail0: bool,
+    ) -> Result<FilletGeomParts> {
+        let frame = self.frame;
+        let difference = frame.round_radius - frame.corner_radius;
+        if !(difference > 0.0 && self.runout_height() > 0.0) {
+            return Err(SolidError::invalid_input(
+                OP_CREATE,
+                "a runout needs a round larger than the tip",
+            ));
+        }
+        let bp = base.is_planar(k, self.tol)?;
+        let (tip_point, tip_axis, tip_radius) = certified_cylinder(k, tip, self.tol)?;
+        let tip_origin =
+            tip_point - frame.base_normal * (tip_point - frame.axis_origin).dot(frame.base_normal);
+        if !bp.is_planar
+            || bp.normal.cross(frame.base_normal).length() > OFFSET_FRAME_ROUNDOFF
+            || (frame.axis_origin - bp.point).dot(bp.normal).abs() > self.tol
+            || tip_axis.cross(frame.base_normal).length() > OFFSET_FRAME_ROUNDOFF
+            || (tip_radius - frame.corner_radius).abs() > self.tol
+            || tip_origin.distance(frame.axis_origin) > self.tol
+        {
+            return Err(SolidError::invalid_input(
+                OP_CREATE,
+                "runout supports disagree with the corner frame",
+            ));
+        }
+        let [n0, n1] = frame.wall_normals;
+        let mut axis = frame.base_normal;
+        let mut turn = axis.ccw_angle_between(-n0, -n1)?;
+        if turn > core::f64::consts::PI {
+            axis = -axis;
+            turn = 2.0 * core::f64::consts::PI - turn;
+        }
+        let generator = self.upper_seam_curve(0, !base_is_rail0)?;
+        let mut revolution = SurfOfRevolution::create_canonical_off_axis(
+            k,
+            Curve::from(generator),
+            frame.axis_origin + frame.base_normal * frame.round_radius,
+            axis,
+            false,
+            self.tol,
+        )?;
+        let mut step_domain = revolution.step_uv_domain();
+        step_domain.max.x = turn * (180.0 / core::f64::consts::PI);
+        revolution.adjust_step_uv_domain(k, &step_domain)?;
+        let mut surface = Surface::from(revolution);
+
+        let arc_center =
+            frame.axis_origin + n0 * difference + frame.base_normal * frame.round_radius;
+        let base_foot = arc_center - frame.base_normal * frame.round_radius;
+        let tip_foot =
+            frame.axis_origin - n0 * frame.corner_radius + frame.base_normal * frame.round_radius;
+        let foot = |support: &Surface, point: Point3, hint: Vec3| -> Result<(Point2, f64)> {
+            let domain = support.natural_uv_domain_with_nurb(k)?;
+            let dropped = support.drop_point::<NoObject>(
+                k,
+                point,
+                &domain,
+                &crate::surface::surface::p5::DropPointOptions::default(),
+            )?;
+            if !dropped.success
+                || support
+                    .evaluate_point(k, dropped.result_uv)?
+                    .distance(point)
+                    > self.tol
+            {
+                return Err(SolidError::invalid_input(
+                    OP_CREATE,
+                    "the exact round's foot is off its support",
+                ));
+            }
+            let normal = support
+                .evaluate_normal(k, dropped.result_uv, Side::Left, Side::Left)?
+                .unitize()?;
+            if normal.cross(hint).length() > ORTHO_TOL {
+                return Err(SolidError::invalid_input(
+                    OP_CREATE,
+                    "the exact round's foot normal disagrees with its support",
+                ));
+            }
+            Ok((
+                dropped.result_uv,
+                frame.round_radius * normal.dot(hint).signum(),
+            ))
+        };
+        let (uv_base, offset_base) = foot(base, base_foot, frame.base_normal)?;
+        let (uv_tip, offset_tip) = foot(tip, tip_foot, n0)?;
+        let definition = ExactRound::create(
+            k,
+            ExactClass::Circle,
+            [base, tip],
+            frame.round_radius,
+            None,
+            ClassInputs {
+                uv: [uv_base, uv_tip],
+                offsets: [offset_base, offset_tip],
+                centre: arc_center,
+                tol: self.tol,
+                ball_on_collapsed: false,
+                radii_can_change: false,
+            },
+        )?;
+        definition.recertify(k, &surface)?;
+        surface.set_exact_round(Some(definition));
+        let domain = surface.natural_uv_domain_with_nurb(k)?;
+        let rail0 = surface
+            .create_iso_parametric_curve(k, SurfParamType::V, domain.min.y, 0.0, None, false)?
+            .curve;
+        let rail1 = surface
+            .create_iso_parametric_curve(k, SurfParamType::V, domain.max.y, 0.0, None, false)?
+            .curve;
+        let intervals = [
+            Some(rail0.natural_interval()),
+            Some(rail1.natural_interval()),
+        ];
+        Ok(FilletGeomParts {
+            surface,
+            rails: [rail0, rail1],
+            rail_intervals: intervals,
+            center_line: None,
+        })
+    }
+
     /// The caller has already checked the base and corner cylinder. Certify the
     /// curved wall on its own cylinder, including tangency and the ball's side.
     fn derive(
@@ -103,10 +355,11 @@ impl CylindricalCornerOffsets {
         tol: f64,
     ) -> Result<Self> {
         let (point, axis, radius) = certified_cylinder(k, wall, tol)?;
-        if !is_finite_point(point)
-            || !is_finite_point(axis)
-            || !(radius.is_finite() && radius > EFF_ZERO)
-            || axis.cross(frame.base_normal).length() > OFFSET_FRAME_ROUNDOFF
+        if !(is_finite_point(point)
+            && is_finite_point(axis)
+            && radius.is_finite()
+            && radius > EFF_ZERO
+            && axis.cross(frame.base_normal).length() <= OFFSET_FRAME_ROUNDOFF)
         {
             return Err(SolidError::invalid_input(
                 OP_CREATE,
@@ -155,6 +408,7 @@ impl CylindricalCornerOffsets {
             cylinder_side,
             plane_normal,
             branch,
+            tol,
         };
         // rho(q)^2-a(q)^2 is affine in q (the quadratic terms cancel), as is rho.
         // Positive endpoints prove a regular intersection over all of [0,R].
@@ -271,7 +525,7 @@ impl CylindricalCornerOffsets {
 
     /// Tangencies between the surviving corner section and the two flanking round
     /// sections, in support order, for h in [h*,R]. At h=R these are the real wall
-    /// contacts at the original tangencies, raised by R; at h=h* both end at O+h* n_F.
+    /// contacts at the original tangencies, raised by R; at h=h* both end at `O+h* n_F`.
     /// The cylinder-side curve uses its real radius B+s*q, not a fixed wall normal.
     ///
     /// # Errors
@@ -311,7 +565,7 @@ impl CylindricalCornerOffsets {
 
     /// Direct intersection of the flanking rounds below the corner's runout. At height
     /// h their displacement is q(h)=R-sqrt(h*(2R-h)). Substitution in the real offsets
-    /// puts the point on both flank surfaces. It ends at O+h* n_F, above the floor.
+    /// puts the point on both flank surfaces. It ends at `O+h* n_F`, above the floor.
     /// This evaluates the exact seam; it does not fit a curve or certify its pcurves.
     ///
     /// # Errors

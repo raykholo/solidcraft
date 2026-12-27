@@ -48,6 +48,14 @@
 //! is the chamfer's right cone over the arc with its apex on the base, as built without the
 //! bridge.
 //!
+//! With one planar wall and one cylindrical wall square to the base, the same corner
+//! path instead keeps the original torus only above its runout `K`, at height
+//! `R-sqrt(r*(2R-r))`. Its two upper circular sections end at `K`; below it the
+//! flanking rounds meet directly on `K -> P`. The real plane and cylinder offsets
+//! determine `P`, and both flanks certify the entire common seam and its pcurves.
+//! This uses the existing exact-round definition/record. The planar fan and its
+//! records remain unchanged; a curved support never substitutes its tangent plane.
+//!
 //! Not upstream. No recursion.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,12 +63,15 @@ use std::sync::Arc;
 
 use crate::blend::blend_corner::ball::BallSolvers;
 pub use crate::blend::blend_corner::tight_spec::TightCornerSpec;
-use crate::blend::blend_corner::tight_spec::ORTHO_TOL;
+use crate::blend::blend_corner::tight_spec::{
+    CylindricalCornerOffsets, TightCornerSupports, ORTHO_TOL,
+};
 use crate::blend::blend_corner::{BlendCorner, BlendCornerEvent, BlendEnd, BlendTurn};
-use crate::blend::fillet_corner::p3::FilletCorner;
+use crate::blend::fillet_corner::p3::{move_vertexuse, FilletCorner};
 use crate::blend::fillet_exact::{BlendQuadric, QuadricKind};
 use crate::blend::fillet_geom::p1::{
-    FilStatus, FilletBrep, FilletEdgeType, FilletSolverId, FilletVertexType,
+    FilStatus, FilletBrep, FilletEdgeType, FilletGeomId, FilletSolverId, FilletVertex,
+    FilletVertexType,
 };
 use crate::blend::fillet_geom::p4::set_edge_curve;
 use crate::blend::fillet_solver::p1::{
@@ -76,7 +87,6 @@ use crate::kernel::Kernel;
 #[cfg(test)]
 use crate::math::det;
 use crate::math::{Point2, Point3, Vec3, BIG_DOUBLE, EFF_ZERO};
-#[cfg(test)]
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
@@ -86,7 +96,7 @@ use crate::surface::surface::p5::DropPointOptions;
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::edgeuse::p1 as eu1;
 use crate::topology::face::p2 as face2;
-use crate::topology::{edge, vertex, Brep, EdgeId, FaceId, VertexId};
+use crate::topology::{edge, vertex, Brep, EdgeId, FaceId, Vertex, VertexId};
 
 const OP_BRIDGE: &str = "blend::blend_corner::tight_corner";
 
@@ -99,21 +109,25 @@ const OP_BRIDGE: &str = "blend::blend_corner::tight_corner";
 pub struct TightCornerBridge {
     /// Exact corner geometry (`wall_normals[0]` at `vertices[0]`, `wall_normals[1]` at `vertices[1]`).
     pub spec: TightCornerSpec,
+    /// Real cylindrical-wall offsets for a bridge with an internal runout.
+    pub curved: Option<CylindricalCornerOffsets>,
+    /// Demand along each original flank (arc length on a cylindrical wall).
+    pub setbacks: [f64; 2],
     /// Solver on the tight vertical cylinder / base arc edge.
     pub bridge_solver: FilletSolverId,
-    /// Flanking straight-edge solvers `[s_0, s_1]` at `[vertices[0], vertices[1]]`.
+    /// Flanking edge solvers `[s_0, s_1]` at `[vertices[0], vertices[1]]`.
     pub flank_solvers: [FilletSolverId; 2],
     /// Target vertices `[v_start, v_end]` of the tight cylinder arc edge.
     pub vertices: [VertexId; 2],
-    /// Flanking straight edges `[fe_0, fe_1]` in `target`.
+    /// Flanking straight or circular edges `[fe_0, fe_1]` in `target`.
     pub flank_edges: [EdgeId; 2],
-    /// Exact straight lengths of `flank_edges` (for cross-bridge room checks on shared edges).
+    /// Exact flank lengths (for cross-bridge room checks on shared edges).
     pub flank_edge_lengths: [f64; 2],
     /// Shared base plane face in `target`.
     pub base_face: FaceId,
     /// Vertical corner cylinder face in `target`.
     pub cyl_face: FaceId,
-    /// Flanking planar wall faces `[f_wall_0, f_wall_1]` in `target`.
+    /// Flanking planar/cylindrical wall faces `[f_wall_0, f_wall_1]` in `target`.
     pub wall_faces: [FaceId; 2],
     /// Whether rail 0 of `bridge_solver` rolls on `base_face` (else rail 1).
     pub base_is_rail0: bool,
@@ -545,6 +559,7 @@ pub fn detect_bridge_for_solver<'s>(
     let mut flank_lengths = [0.0_f64; 2];
     let mut seam_edges_opt: [Option<EdgeId>; 2] = [None, None];
     let mut seam_lengths = [0.0_f64; 2];
+    let mut wall_quadrics = [None; 2];
 
     for (side, v_i) in [v_start, v_end].into_iter().enumerate() {
         let mut others = incident(v_i)
@@ -572,9 +587,6 @@ pub fn detect_bridge_for_solver<'s>(
         if e_i == e_m || edge_convexity_readonly(k, target, e_i)? != Some(convexity) {
             return Ok(None);
         }
-        let Some(flank_len) = straight_edge_length(k, target, e_i, 10.0 * tol)? else {
-            return Ok(None);
-        };
         let (Some(ff0), Some(ff1)) = (eu1::face(target, feu0)?, eu1::face(target, feu1)?) else {
             return Ok(None);
         };
@@ -602,10 +614,27 @@ pub fn detect_bridge_for_solver<'s>(
         else {
             return Ok(None);
         };
-        if q_wall.kind != QuadricKind::Plane {
+        let flank_len = match q_wall.kind {
+            QuadricKind::Plane => straight_edge_length(k, target, e_i, 10.0 * tol)?,
+            QuadricKind::Cylinder if !chord => {
+                let center = q_wall.point
+                    - base_normal_hint * (q_wall.point - q_base.point).dot(base_normal_hint);
+                crate::blend::blend_corner::tight_runout::circular_flank_length(
+                    k,
+                    target,
+                    e_i,
+                    center,
+                    q_wall.radius,
+                    base_normal_hint,
+                    tol,
+                )?
+            }
+            _ => return Ok(None),
+        };
+        let Some(flank_len) = flank_len else {
             return Ok(None);
-        }
-        let n_wall = (q_wall.dir * d_wall.signum()).unitize()?;
+        };
+        let n_wall = (q_wall.normal(v_pt) * d_wall.signum()).unitize()?;
         if n_wall.dot(base_normal_hint).abs() > ORTHO_TOL {
             return Ok(None);
         }
@@ -638,6 +667,9 @@ pub fn detect_bridge_for_solver<'s>(
         if let Some(slot) = seam_lengths.get_mut(side) {
             *slot = seam_len;
         }
+        if let Some(slot) = wall_quadrics.get_mut(side) {
+            *slot = Some(q_wall);
+        }
     }
 
     let (
@@ -664,7 +696,7 @@ pub fn detect_bridge_for_solver<'s>(
     ) else {
         return Ok(None);
     };
-    let (spec, _v_sharp, p_apex) = match TightCornerSpec::derive_from_supports(
+    let geometry = match TightCornerSpec::derive_support_geometry(
         k,
         base_surf,
         cyl_surf,
@@ -678,6 +710,15 @@ pub fn detect_bridge_for_solver<'s>(
         Err(e) if e.is_unported_or_cancelled() => return Err(e),
         Err(_) => return Ok(None),
     };
+    let (spec, p_apex, curved) = match geometry {
+        TightCornerSupports::Planar { spec, apex, .. } => (spec, apex, None),
+        TightCornerSupports::Cylindrical(offsets) if !chord => (
+            offsets.frame(),
+            offsets.join_at_offset(big_r)?,
+            Some(offsets),
+        ),
+        _ => return Ok(None),
+    };
 
     // Arc must lie on the minor corner side (V_0 side of O_r, never a reflex > 180 deg arc).
     let bisector = spec.bisector()?;
@@ -688,6 +729,49 @@ pub fn detect_bridge_for_solver<'s>(
     // Room proof 1: both flanking straight edges leave v_start / v_end outward along walls
     // W1, W2 and have strictly more length than the base apex overhang `(R - r) tan(theta_0 / 2)`.
     let setback = spec.base_setback_from_tangent()?;
+    let mut setbacks = [setback; 2];
+    if let Some(offsets) = curved {
+        for (((slot, contact), v), quadric) in setbacks
+            .iter_mut()
+            .zip(offsets.wall_contacts()?)
+            .zip([v_start, v_end])
+            .zip(wall_quadrics)
+        {
+            let Some(q) = quadric else {
+                return Ok(None);
+            };
+            let start = vertex::point(target, v)?;
+            let foot = contact - spec.base_normal * big_r;
+            *slot = if q.kind == QuadricKind::Plane {
+                start.distance(foot)
+            } else {
+                let center =
+                    q.point - spec.base_normal * (q.point - spec.axis_origin).dot(spec.base_normal);
+                let a = (start - center).unitize()?;
+                let b = (foot - center).unitize()?;
+                crate::math::det::atan2(a.cross(b).length(), a.dot(b)) * q.radius
+            };
+        }
+        for (((contact, face), e), v) in offsets
+            .wall_contacts()?
+            .into_iter()
+            .zip([wf0, wf1])
+            .zip([fe0, fe1])
+            .zip([v_start, v_end])
+        {
+            let Some(direction) = edge_tangent_leaving(k, target, e, v)? else {
+                return Ok(None);
+            };
+            let from = vertex::point(target, v)?;
+            let foot = contact - spec.base_normal * big_r;
+            if (foot - from).dot(direction) <= 0.0 {
+                return Ok(None);
+            }
+            if !contact_in_face(k, target, face, contact, false)? {
+                return Ok(None);
+            }
+        }
+    }
     if !(setback.is_finite() && setback > EFF_ZERO) {
         return Ok(None);
     }
@@ -701,12 +785,13 @@ pub fn detect_bridge_for_solver<'s>(
         return Ok(None);
     }
     let [t0, t1] = spec.flanking_wall_tangents()?;
-    for (((e_i, len_i), v_i), t_i) in [(fe0, flank_lengths[0]), (fe1, flank_lengths[1])]
+    for ((((e_i, len_i), v_i), t_i), demand) in [(fe0, flank_lengths[0]), (fe1, flank_lengths[1])]
         .into_iter()
         .zip([v_start, v_end])
         .zip([t0, t1])
+        .zip(setbacks)
     {
-        if setback >= len_i - tol {
+        if demand >= len_i - tol || !demand.is_finite() {
             return Ok(None);
         }
         let Some(dir) = edge_tangent_leaving(k, target, e_i, v_i)? else {
@@ -754,6 +839,8 @@ pub fn detect_bridge_for_solver<'s>(
 
     Ok(Some(TightCornerBridge {
         spec,
+        curved,
+        setbacks,
         bridge_solver: bridge_solver_id,
         flank_solvers: [fs0, fs1],
         vertices: [v_start, v_end],
@@ -848,8 +935,12 @@ pub fn classify_tight_corners<'s>(
     // of their base-apex setbacks must stay strictly below that edge's length.
     let mut edge_demand: BTreeMap<EdgeId, (f64, f64, f64)> = BTreeMap::new();
     for bridge in &found {
-        let setback = bridge.spec.base_setback_from_tangent()?;
-        for (&fe, &len) in bridge.flank_edges.iter().zip(&bridge.flank_edge_lengths) {
+        for ((&fe, &len), setback) in bridge
+            .flank_edges
+            .iter()
+            .zip(&bridge.flank_edge_lengths)
+            .zip(bridge.setbacks)
+        {
             let entry = edge_demand.entry(fe).or_insert((0.0, len, bridge.tol));
             entry.0 += setback;
             entry.1 = entry.1.min(len);
@@ -972,7 +1063,11 @@ pub fn set_bridge_join_vertices(
         1 => (u1, q1, flank_floor1),
         _ => return Ok(false),
     };
-    let p_apex = bridge.spec.base_apex()?;
+    let p_apex = if let Some(offsets) = bridge.curved {
+        offsets.join_at_offset(bridge.spec.round_radius)?
+    } else {
+        bridge.spec.base_apex()?
+    };
 
     // 1. Wall vertex U_i on vertical tangent side edge.
     let side_edge = eu1::edge(target, side_eu)?
@@ -1114,6 +1209,19 @@ pub fn place_tight_corner_vertices(
     let flank_id = if side == 0 { flank0 } else { flank1 };
     let bridge_solver = solvers.solver(bridge.bridge_solver)?;
     let flank_solver = solvers.solver(flank_id)?;
+    // Stage 15 asks for placement again. After Stage 10 the old floor vertices
+    // have been coalesced and the bridge's base slot is the internal K pole.
+    // Its topology is already placed and must not be turned back into U->P.
+    if bridge.curved.is_some() {
+        let geom = bridge_solver.first_fillet_geom()?;
+        let pole = pseudo
+            .geom(geom)?
+            .rail(usize::from(!bridge.base_is_rail0))
+            .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "runout lost its pole rail"))?;
+        if pseudo.fillet_edge(pole)?.fillet_edge_type() == FilletEdgeType::Precomputed {
+            return Ok(());
+        }
+    }
     if !set_bridge_join_vertices(
         k,
         target,
@@ -1149,6 +1257,20 @@ pub fn build_bridge_solver_geom(
     bridge: &TightCornerBridge,
     bridge_solver: &FilletSolver,
 ) -> Result<()> {
+    if let Some(offsets) = bridge.curved {
+        let base = face2::surface(target, bridge.base_face)?
+            .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "runout base without surface"))?;
+        let tip = face2::surface(target, bridge.cyl_face)?
+            .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "runout tip without surface"))?;
+        let offsets = if bridge_u_reversed(pseudo, bridge, bridge_solver)? {
+            offsets.reversed_walls()
+        } else {
+            offsets
+        };
+        let parts = offsets.build_runout_geom_parts(k, base, tip, bridge.base_is_rail0)?;
+        prepare_runout_topology(k, pseudo, bridge, bridge_solver)?;
+        return store_parts(bridge_solver, pseudo, None, parts);
+    }
     let u_reversed = bridge_u_reversed(pseudo, bridge, bridge_solver)?;
     let oriented = bridge.oriented_spec(u_reversed);
     let [wf0, wf1] = bridge.oriented_wall_faces(u_reversed);
@@ -1181,6 +1303,133 @@ pub fn build_bridge_solver_geom(
         )?
     };
     store_parts(bridge_solver, pseudo, None, parts)
+}
+
+/// Splits the old floor pole into the floor contact P and the internal runout K.
+/// The two upper sections and the bridge's degenerate rail end at K; only the
+/// flanking rounds retain floor rails at P. Their new common side is K->P.
+fn prepare_runout_topology(
+    k: &Kernel,
+    pseudo: &mut FilletBrep,
+    bridge: &TightCornerBridge,
+    solver: &FilletSolver,
+) -> Result<()> {
+    let offsets = bridge.curved.ok_or_else(|| {
+        SolidError::invalid_input(OP_BRIDGE, "runout topology without cylindrical offsets")
+    })?;
+    let geom = solver.first_fillet_geom()?;
+    let rail = pseudo
+        .geom(geom)?
+        .rail(usize::from(!bridge.base_is_rail0))
+        .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "runout without pole rail"))?;
+    if pseudo.fillet_edge(rail)?.fillet_edge_type() == FilletEdgeType::Precomputed {
+        return Ok(());
+    }
+    let (Some(p0), Some(p1)) = edge::start_end_vertices(pseudo.brep(), rail)? else {
+        return Err(SolidError::invalid_input(
+            OP_BRIDGE,
+            "runout pole rail without ends",
+        ));
+    };
+    pseudo.coalesce_corner_vertices(p1, p0)?;
+    let mut sections = Vec::new();
+    let mut flanks: [Option<FilletGeomId>; 2] = [None, None];
+    for &e in pseudo.edge_list() {
+        if pseudo.fillet_edge(e)?.fillet_edge_type() != FilletEdgeType::CrossSection {
+            continue;
+        }
+        let Some(primary) = eu1::primary_edgeuse(pseudo.brep(), e)? else {
+            continue;
+        };
+        let Some(mate) = eu1::mate(pseudo.brep(), primary)? else {
+            continue;
+        };
+        let a = pseudo.fillet_edgeuse(primary)?.fillet_geom();
+        let b = pseudo.fillet_edgeuse(mate)?.fillet_geom();
+        let other = if a == Some(geom) {
+            b
+        } else if b == Some(geom) {
+            a
+        } else {
+            None
+        };
+        let Some(other) = other else {
+            continue;
+        };
+        let ends = edge::start_end_vertices(pseudo.brep(), e)?;
+        if ends.0 != Some(p0) && ends.1 != Some(p0) {
+            continue;
+        }
+        for (slot, id) in flanks.iter_mut().zip(bridge.flank_solvers) {
+            if pseudo.geom(other)?.solver == Some(id) {
+                *slot = Some(other);
+            }
+        }
+        sections.push(e);
+    }
+    let [Some(f0), Some(f1)] = flanks else {
+        return Err(SolidError::invalid_input(
+            OP_BRIDGE,
+            "runout lost a flanking geometry",
+        ));
+    };
+    if sections.len() != 2 || f0 == f1 {
+        return Err(SolidError::invalid_input(
+            OP_BRIDGE,
+            "runout needs two distinct upper sections",
+        ));
+    }
+    let pole = pseudo.brep_mut().add_vertex_record(Vertex {
+        point: offsets.runout_point()?,
+        tolerance: 0.0,
+        ..Vertex::default()
+    })?;
+    let mut record = FilletVertex::new(k, None);
+    record.set_status(FilStatus::Processed);
+    record.set_point_class(PointClassType::Nothing, None);
+    pseudo.insert_fillet_vertex(pole, record);
+    for e in sections.into_iter().chain(core::iter::once(rail)) {
+        let uses = pseudo.brep().edge(e)?.edgeuses.clone();
+        for eu in uses {
+            let Some(vu) = pseudo.brep().edgeuse(eu)?.vertexuse else {
+                continue;
+            };
+            if pseudo.brep().vertexuse(vu)?.vertex == Some(p0) {
+                move_vertexuse(pseudo, vu, p0, pole)?;
+                let moved = pseudo.brep_mut().vertexuse_mut(vu)?;
+                moved.vertex_edge_gap.reset();
+                moved.vertex_face_gap.reset();
+            }
+        }
+        for v in &mut pseudo.brep_mut().edge_mut(e)?.vertices {
+            if *v == p0 {
+                *v = pole;
+            }
+        }
+    }
+    for v in &mut pseudo.geom_mut(geom)?.vertices {
+        if *v == p0 {
+            *v = pole;
+        }
+    }
+    pseudo.fillet_edge_mut(rail)?.set_original_face(None);
+    pseudo
+        .fillet_edge_mut(rail)?
+        .set_fillet_edge_type(FilletEdgeType::Precomputed);
+    let seam = pseudo.make_fillet_edge(Some(pole), Some(p0), None)?;
+    let primary = eu1::primary_edgeuse(pseudo.brep(), seam)?
+        .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "runout seam has no primary use"))?;
+    let mate = eu1::mate(pseudo.brep(), primary)?
+        .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "runout seam has no mate"))?;
+    for (eu, g) in [(primary, f0), (mate, f1)] {
+        pseudo.set_edgeuse_fillet_geom(eu, Some(g))?;
+        pseudo.geom_mut(g)?.add_side_fillet_edgeuse(eu);
+        pseudo.geom_mut(g)?.vertices.push(pole);
+    }
+    pseudo
+        .fillet_edge_mut(seam)?
+        .set_fillet_edge_type(FilletEdgeType::Precomputed);
+    Ok(())
 }
 
 /// Corner-kind Stage 15 dispatch for [`BlendCornerEvent::TightCornerJoin`]: sets the exact 3D
@@ -1233,6 +1482,17 @@ pub fn build_bridge_join_edge(
     bridge_solver: &FilletSolver,
     flank_solver: &FilletSolver,
 ) -> Result<bool> {
+    if bridge.curved.is_some() {
+        return build_runout_join_edges(
+            k,
+            pseudo,
+            corner,
+            bridge,
+            side,
+            bridge_solver,
+            flank_solver,
+        );
+    }
     let u_reversed = bridge_u_reversed(pseudo, bridge, bridge_solver)?;
     let bridge_geom = bridge_solver.first_fillet_geom()?;
     let flank_geom = flank_solver.first_fillet_geom()?;
@@ -1313,6 +1573,184 @@ pub fn build_bridge_join_edge(
         pseudo
             .geom_mut(flank_geom)?
             .add_side_fillet_edgeuse(eu_flank);
+        pseudo
+            .fillet_edge_mut(section)?
+            .set_fillet_edge_type(FilletEdgeType::Precomputed);
+        handled = true;
+    }
+    Ok(handled)
+}
+
+/// Curved-wall joins retain the original upper circle sections, ending at K. The
+/// two flanks additionally share K->P. Every pcurve is certified on its own exact
+/// surface before any of these curves is installed in the pseudo-B-rep.
+fn build_runout_join_edges(
+    k: &Kernel,
+    pseudo: &mut FilletBrep,
+    corner: &FilletCorner,
+    bridge: &TightCornerBridge,
+    side: usize,
+    bridge_solver: &FilletSolver,
+    flank_solver: &FilletSolver,
+) -> Result<bool> {
+    use crate::blend::blend_corner::proved_trim::{lifted_trim, proved_trim_gap};
+    let offsets = bridge
+        .curved
+        .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "curved join without offsets"))?;
+    let bridge_geom = bridge_solver.first_fillet_geom()?;
+    let flank_geom = flank_solver.first_fillet_geom()?;
+    let surface = |g| -> Result<Surface> {
+        pseudo
+            .geom(g)?
+            .fillet_surface(None)?
+            .cloned()
+            .ok_or_else(|| {
+                SolidError::invalid_input(OP_BRIDGE, "runout join without its exact surface")
+            })
+    };
+    let upper_surface = surface(bridge_geom)?;
+    let flank_surface = surface(flank_geom)?;
+    let pole_rail = pseudo
+        .geom(bridge_geom)?
+        .rail(usize::from(!bridge.base_is_rail0))
+        .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "runout lost its pole rail"))?;
+    let pole = edge::vertex(pseudo.brep(), pole_rail)?
+        .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "runout lost its internal vertex"))?;
+    let mut lower = None;
+    for &eu in &pseudo.geom(flank_geom)?.side_eus {
+        let Some(e) = eu1::edge(pseudo.brep(), eu)? else {
+            continue;
+        };
+        let Some(mate) = eu1::mate(pseudo.brep(), eu)? else {
+            continue;
+        };
+        let Some(g) = pseudo.fillet_edgeuse(mate)?.fillet_geom() else {
+            continue;
+        };
+        let ends = edge::start_end_vertices(pseudo.brep(), e)?;
+        if ends.0 != Some(pole) && ends.1 != Some(pole) {
+            continue;
+        }
+        if g != flank_geom
+            && pseudo
+                .geom(g)?
+                .solver
+                .is_some_and(|s| bridge.flank_solvers.contains(&s))
+        {
+            if lower.replace(e).is_some() {
+                return Err(SolidError::invalid_input(
+                    OP_BRIDGE,
+                    "ambiguous runout flank seam",
+                ));
+            }
+        }
+    }
+    let lower =
+        lower.ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "missing runout flank seam"))?;
+    if pseudo.brep().edge(lower)?.curve.is_none() {
+        let primary = eu1::primary_edgeuse(pseudo.brep(), lower)?.ok_or_else(|| {
+            SolidError::invalid_input(OP_BRIDGE, "runout seam lost its primary use")
+        })?;
+        let mate = eu1::mate(pseudo.brep(), primary)?
+            .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "runout seam lost its mate"))?;
+        let a = pseudo
+            .fillet_edgeuse(primary)?
+            .fillet_geom()
+            .ok_or_else(|| {
+                SolidError::invalid_input(OP_BRIDGE, "runout seam lost its first flank")
+            })?;
+        let b = pseudo.fillet_edgeuse(mate)?.fillet_geom().ok_or_else(|| {
+            SolidError::invalid_input(OP_BRIDGE, "runout seam lost its second flank")
+        })?;
+        let first = surface(a)?;
+        let second = surface(b)?;
+        let (curve, [uv0, uv1]) = crate::blend::blend_corner::tight_runout::runout_seam(
+            k,
+            &offsets,
+            [&first, &second],
+            bridge.tol,
+        )?
+        .ok_or_else(|| {
+            SolidError::invalid_input(OP_BRIDGE, "the runout seam trims could not be certified")
+        })?;
+        set_edge_curve(pseudo.brep_mut(), lower, Some(curve))?;
+        pseudo.set_edgeuse_uv_curve(primary, Some(uv0), true, true)?;
+        pseudo.set_edgeuse_uv_curve(mate, Some(uv1), true, true)?;
+    }
+    let mut handled = false;
+    for &section in &corner.edges {
+        if pseudo.fillet_edge(section)?.fillet_edge_type() != FilletEdgeType::CrossSection {
+            continue;
+        }
+        let primary = eu1::primary_edgeuse(pseudo.brep(), section)?.ok_or_else(|| {
+            SolidError::invalid_input(OP_BRIDGE, "upper runout section has no primary")
+        })?;
+        let mate = eu1::mate(pseudo.brep(), primary)?.ok_or_else(|| {
+            SolidError::invalid_input(OP_BRIDGE, "upper runout section has no mate")
+        })?;
+        let (upper_eu, flank_eu) =
+            if pseudo.fillet_edgeuse(primary)?.fillet_geom() == Some(bridge_geom) {
+                (primary, mate)
+            } else if pseudo.fillet_edgeuse(mate)?.fillet_geom() == Some(bridge_geom) {
+                (mate, primary)
+            } else {
+                continue;
+            };
+        let start = edge::vertex(pseudo.brep(), section)?.ok_or_else(|| {
+            SolidError::invalid_input(OP_BRIDGE, "upper runout section has no start")
+        })?;
+        let from_wall =
+            pseudo.fillet_vertex(start)?.fillet_vertex_type() == FilletVertexType::RailXEdgeuse;
+        let curve = Curve::from(offsets.upper_seam_curve(side, from_wall)?);
+        let wall = bridge
+            .spec
+            .wall_rail_ends()
+            .get(side)
+            .copied()
+            .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "invalid runout section side"))?;
+        let wall_uv = drop_on_surface(k, &upper_surface, wall)?.ok_or_else(|| {
+            SolidError::invalid_input(OP_BRIDGE, "upper section is off its torus")
+        })?;
+        let domain = upper_surface.natural_uv_domain_with_nurb(k)?;
+        let (v_wall, v_pole) = if bridge.base_is_rail0 {
+            (domain.max.y, domain.min.y)
+        } else {
+            (domain.min.y, domain.max.y)
+        };
+        let wall_uv = Point3::new(wall_uv.x, v_wall, 0.0);
+        let pole_uv = Point3::new(wall_uv.x, v_pole, 0.0);
+        let (from, to) = if from_wall {
+            (wall_uv, pole_uv)
+        } else {
+            (pole_uv, wall_uv)
+        };
+        let upper_uv = Curve::from(BSplineCurve::create_line_segment(2, from, to)?);
+        if proved_trim_gap(
+            k,
+            &upper_surface,
+            &upper_uv,
+            &curve,
+            curve.natural_interval(),
+            bridge.tol,
+        )?
+        .is_none()
+        {
+            return Err(SolidError::invalid_input(
+                OP_BRIDGE,
+                "upper torus section trim could not be certified",
+            ));
+        }
+        let flank_uv = lifted_trim(k, &flank_surface, &curve, bridge.tol)?.ok_or_else(|| {
+            SolidError::invalid_input(OP_BRIDGE, "upper flank section trim could not be certified")
+        })?;
+        set_edge_curve(pseudo.brep_mut(), section, Some(curve))?;
+        for (eu, g, uv) in [
+            (upper_eu, bridge_geom, upper_uv),
+            (flank_eu, flank_geom, flank_uv),
+        ] {
+            pseudo.set_edgeuse_uv_curve(eu, Some(uv), true, true)?;
+            pseudo.geom_mut(g)?.add_side_fillet_edgeuse(eu);
+        }
         pseudo
             .fillet_edge_mut(section)?
             .set_fillet_edge_type(FilletEdgeType::Precomputed);
@@ -1403,6 +1841,35 @@ mod tests {
                 let TightCornerSupports::Cylindrical(offsets) = geometry else {
                     panic!("a hollow wall must not be treated as its tangent plane");
                 };
+                for base_is_rail0 in [false, true] {
+                    use crate::surface::procedural_blend::convert::{
+                        exact_rebuild, exact_to_record,
+                    };
+                    let parts = offsets
+                        .build_runout_geom_parts(&k, &base, &cylinder, base_is_rail0)
+                        .unwrap();
+                    assert_eq!(
+                        parts
+                            .surface
+                            .procedural_blend()
+                            .unwrap()
+                            .recertify(&k)
+                            .unwrap(),
+                        0.0
+                    );
+                    let record = exact_to_record(&k, &parts.surface).unwrap();
+                    let saved = serde_json::to_string(&record).unwrap();
+                    let rebuilt =
+                        exact_rebuild(&k, &serde_json::from_str(&saved).unwrap()).unwrap();
+                    assert_eq!(exact_to_record(&k, &rebuilt).unwrap(), record);
+                    let pole_rail = &parts.rails[usize::from(!base_is_rail0)];
+                    for t in [0.0, 0.5, 1.0] {
+                        let p = pole_rail
+                            .evaluate_point(&k, pole_rail.natural_interval().evaluate(t))
+                            .unwrap();
+                        assert!(p.distance(offsets.runout_point().unwrap()) < 1e-11);
+                    }
+                }
                 // x=R, |P-(20,55)|=25+R gives y=55-sqrt(225+90R).
                 // In particular, R=4 gives 30.8132267551, not the tangent-plane
                 // construction's 30.7288049513 (an error far above any tolerance).

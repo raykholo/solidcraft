@@ -25119,8 +25119,7 @@ fn tight_corner_testfillet01_r4_and_seam_continuity_report() {
 /// For R>r the tip disappears at h*=R-sqrt(2Rr-r^2). Below that height use
 /// w=20-q, s=B+q and A(q)=55*w-s^2*f(w/s)/2. Splitting the height integral
 /// there gives (r,R)->V: (3,3.1)->6389.8252253469, (3,4)->6315.9930167044,
-/// (1,2)->6536.6533878851 mm^3. Those remain unsupported body cases; testing
-/// the support-offset evaluator alone must not be reported as building those bodies.
+/// (1,2)->6536.6533878851 mm^3, checked below on closed bodies.
 #[test]
 fn a_hollow_wall_round_below_the_tip_radius_keeps_its_volume() {
     use solidcore_ops::{boolean::boolean, BooleanOp};
@@ -25152,6 +25151,109 @@ fn a_hollow_wall_round_below_the_tip_radius_keeps_its_volume() {
     let report = body.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{report}");
     assert!((volume(&body) - 6_403.770_871_987_862).abs() < 1e-3);
+}
+
+/// The section integral above also covers the torus's internal runout. The original
+/// rounded prism has 7 faces. The three bottom rounds add 3 faces. The final edges
+/// are 5 top edges, 5 upright edges, 3 wall rails, 2 untouched bottom edges, 2 end
+/// sections, 2 floor rails, U0->K, U1->K and K->P: 22. Euler then gives 14 vertices.
+#[test]
+fn a_round_larger_than_the_tip_builds_on_a_hollow_wall() {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
+
+    all_fixes();
+    let motions = [
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        [
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [13.0, -7.0, 5.0, 1.0],
+        ],
+        [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [31.0, -4.0, 8.0, 1.0],
+        ],
+    ];
+    for (tip_r, round_r, expected) in [
+        (3.0, 3.1, 6_389.825_225_346_9),
+        (3.0, 4.0, 6_315.993_016_704_4),
+        (1.0, 2.0, 6_536.653_387_885_1),
+    ] {
+        for (motion_index, matrix) in motions.iter().enumerate() {
+            for reversed in [false, true] {
+                let block = make_box([0.0; 3], [20.0, 50.0, 10.0]).unwrap();
+                let hollow = make_cylinder([20.0, 55.0, 0.0], 25.0, 10.0).unwrap();
+                let body = boolean(block, hollow, BooleanOp::Subtract)
+                    .unwrap()
+                    .unwrap();
+                let tip = edge_at(&body, [0.0, 40.0, 5.0]);
+                blend(&body, Blend::Round, &[tip], &[tip_r], &[], Corners::Filled).unwrap();
+                body.transform(matrix).unwrap();
+                let point = |p: [f64; 3]| {
+                    core::array::from_fn(|j| {
+                        p[0] * matrix[0][j]
+                            + p[1] * matrix[1][j]
+                            + p[2] * matrix[2][j]
+                            + matrix[3][j]
+                    })
+                };
+                // Start from either end and exchange the solver input order. This also
+                // prevents a first-wall/first-solver assumption in the shared seam.
+                let pick = if reversed {
+                    [15.0, 55.0 - 600.0_f64.sqrt(), 0.0]
+                } else {
+                    [0.0, 20.0, 0.0]
+                };
+                let seed = edge_at(&body, point(pick));
+                let mut edges = tangent_chain(&body, None, &[seed], &[], PI / 90.0)
+                    .unwrap()
+                    .members;
+                assert_eq!(edges.len(), 3);
+                if reversed {
+                    edges.reverse();
+                }
+                let made = blend(
+                    &body,
+                    Blend::Round,
+                    &edges,
+                    &[round_r],
+                    &[],
+                    Corners::Filled,
+                )
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "r={tip_r}, R={round_r}, motion={motion_index}, reversed={reversed}: {e}"
+                    )
+                });
+                assert!(made.dropped.iter().all(|dropped| !dropped));
+                assert_eq!(body.solid_count().unwrap(), 1);
+                assert_eq!(body.counts().unwrap(), [10, 22, 14]);
+                let report = body.check(CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "{report}");
+                assert!((volume(&body) - expected).abs() < 1e-3);
+
+                // The serialized body includes the exact torus definition and all
+                // three shared seams. Rebuild with certification, including reflected
+                // definitions, rather than trusting a saved triangulation or bounds.
+                let (record, _) = body.to_record().unwrap();
+                let bytes = serde_json::to_vec(&record).unwrap();
+                let saved: Record = serde_json::from_slice(&bytes).unwrap();
+                let (back, _) = Body::from_record(&saved, false).unwrap();
+                assert_eq!(back.counts().unwrap(), [10, 22, 14]);
+                assert_eq!(back.solid_count().unwrap(), 1);
+                assert!(back.check(CheckLevel::All).unwrap().is_valid());
+                assert!((volume(&back) - expected).abs() < 1e-3);
+            }
+        }
+    }
 }
 
 /// #24997: a round of a block's top front edge that a boss on the top face stands too near.

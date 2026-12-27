@@ -104,3 +104,36 @@ fn strips_on_edges_the_spline_face_split_saved_by_0_70_0_open_as_saved() {
     strip(&mut s, "rebuilt", "Fin", 30.0 + over_fillet);
     strip(&mut s, "rebuilt", "Stub", 30.0 + over_fillet);
 }
+
+/// Saving the recipe must rebuild the same solid, including the internal runout
+/// for R>r. The volumes come from the split section integral documented in the
+/// kernel blend area test; the 2.9 mm neighbor keeps the already accepted result.
+#[test]
+fn a_hollow_wall_round_recipe_saves_and_rebuilds_with_its_runout() {
+    for (radius, want) in [(2.9, 6_403.770_871_987_862), (4.0, 6_315.993_016_704_4)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({
+            "corner": [0, 0, 0], "length": 20, "width": 50, "height": 10, "body_name": "Block"
+        }));
+        run(&mut s, "sketch.create", json!({
+            "name": "Hollow", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}
+        }));
+        run(&mut s, "sketch.circle.center", json!({"center": [20, 55], "radius": 25}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({
+            "sketch": "Hollow", "distance": 10, "operation": "cut", "targets": ["Block"]
+        }));
+        run(&mut s, "solid.fillet", json!({"name": "Tip", "edges": [[0, 40, 5]], "radius": 3}));
+        run(&mut s, "solid.fillet", json!({"name": "Bottom", "edges": [[0, 20, 0]], "radius": radius}));
+        let measure = run(&mut s, "inspect.measure", json!({"bodies": ["Block"]}));
+        assert!((measure["bodies"][0]["volume_mm3"].as_f64().unwrap() - want).abs() < 1e-3);
+        let saved = s.doc.to_json();
+        let mut back = Session::new(solidcraft_doc::Document::from_json(&saved).unwrap());
+        assert!(back.model.results.iter().all(|r| r.error.is_none()), "{:?}", back.model.results);
+        let kinds = |s: &Session| s.doc.features.iter().map(|f| f.kind.clone()).collect::<Vec<_>>();
+        assert_eq!(kinds(&back), kinds(&s));
+        let measure = run(&mut back, "inspect.measure", json!({"bodies": ["Block"]}));
+        assert_eq!(measure["bodies"][0]["faces"].as_u64(), Some(10));
+        assert!((measure["bodies"][0]["volume_mm3"].as_f64().unwrap() - want).abs() < 1e-3);
+    }
+}
