@@ -27,14 +27,7 @@ pub(super) struct Choices(Vec<Choice>);
 impl Choices {
     pub fn warn(self, mut out: Value) -> Value {
         for choice in self.0 {
-            out = super::face::warn_body_choice(
-                out,
-                choice.point,
-                &choice.candidates,
-                choice.used.as_deref(),
-                "face",
-                choice.key,
-            );
+            out = super::face::warn_body_choice(out, choice.point, &choice.candidates, choice.used.as_deref(), "face", choice.key);
         }
         out
     }
@@ -51,28 +44,13 @@ pub(super) fn choices(s: &Session, kind: &FeatureKind) -> Result<Choices> {
     };
     let st = s.model.state();
     let input = solidcraft_doc::face_point_state(&s.doc, &st, &kind, s.active_component)?;
-    solidcraft_doc::check_extrude_object_bodies(&input, extent)
-        .map_err(|e| bad("solid.extrude", e.to_string()))?;
-    let exact = solidcraft_doc::ModelState {
-        bodies: input
-            .bodies
-            .iter()
-            .filter(|b| !b.body.is_mesh())
-            .cloned()
-            .collect(),
-        ..Default::default()
-    };
+    solidcraft_doc::check_extrude_object_bodies(&input, extent).map_err(|e| bad("solid.extrude", e.to_string()))?;
+    let exact = solidcraft_doc::ModelState::default().with_bodies(input.bodies.iter().filter(|b| !b.body.is_mesh()).cloned().collect());
     let names = solidcraft_doc::face_point_names(&s.doc, &st, &kind, s.active_component)?;
     let mut choices = Vec::new();
-    for (point, reference, body, key) in [
-        (extent.to, &extent.to_ref, &extent.to_body, "to_body"),
-        (
-            extent.from,
-            &extent.from_ref,
-            &extent.from_body,
-            "from_body",
-        ),
-    ] {
+    for (point, reference, body, key) in
+        [(extent.to, &extent.to_ref, &extent.to_body, "to_body"), (extent.from, &extent.from_ref, &extent.from_body, "from_body")]
+    {
         let Some(point) = point.filter(|_| reference.is_none() && body.is_none()) else {
             continue;
         };
@@ -81,24 +59,9 @@ pub(super) fn choices(s: &Session, kind: &FeatureKind) -> Result<Choices> {
         };
         let body_at = |extent: &solidcraft_doc::Extent| {
             if key == "to_body" {
-                solidcraft_doc::to_object_body(
-                    &s.doc,
-                    &st,
-                    s.active_component,
-                    sketch.0,
-                    extent,
-                    &names,
-                    false,
-                )
+                solidcraft_doc::to_object_body(&s.doc, &st, s.active_component, sketch.0, extent, &names, false)
             } else {
-                solidcraft_doc::from_object_body(
-                    &s.doc,
-                    &st,
-                    s.active_component,
-                    sketch.0,
-                    extent,
-                    &names,
-                )
+                solidcraft_doc::from_object_body(&s.doc, &st, s.active_component, sketch.0, extent, &names)
             }
         };
         let candidates: Vec<String> = candidates
@@ -116,12 +79,7 @@ pub(super) fn choices(s: &Session, kind: &FeatureKind) -> Result<Choices> {
             })
             .collect();
         if candidates.len() > 1 {
-            choices.push(Choice {
-                point: point.0,
-                candidates,
-                used: body_at(extent),
-                key,
-            });
+            choices.push(Choice { point: point.0, candidates, used: body_at(extent), key });
         }
     }
     Ok(Choices(choices))

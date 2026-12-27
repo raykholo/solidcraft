@@ -6013,10 +6013,9 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         && cid == "solid.extrude"
         && let Some(parameters) = params.as_object_mut()
     {
-        for (point_key, body_key, point, body) in [
-            ("to", "to_body", extent.to, &extent.to_body),
-            ("from", "from_body", extent.from, &extent.from_body),
-        ] {
+        for (point_key, body_key, point, body) in
+            [("to", "to_body", extent.to, &extent.to_body), ("from", "from_body", extent.from, &extent.from_body)]
+        {
             if !parameters.contains_key(body_key)
                 && let (Some(point), Some(body)) = (point, body)
                 && parameters.get(point_key).and_then(crate::params::vec3) == Some(point.0)

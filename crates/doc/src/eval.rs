@@ -24963,10 +24963,9 @@ fn extent_object_body(
 /// Explicit To / From body names must hold their numeric point on an exact face. This
 /// validates command creation, saved features and selector-only edits by the same rule.
 pub fn check_extrude_object_bodies(st: &ModelState, extent: &crate::Extent) -> Result<()> {
-    for (key, body, point, reference) in [
-        ("to_body", &extent.to_body, extent.to, &extent.to_ref),
-        ("from_body", &extent.from_body, extent.from, &extent.from_ref),
-    ] {
+    for (key, body, point, reference) in
+        [("to_body", &extent.to_body, extent.to, &extent.to_ref), ("from_body", &extent.from_body, extent.from, &extent.from_ref)]
+    {
         let Some(name) = body.as_deref() else { continue };
         let point = point.filter(|_| reference.is_none()).ok_or_else(|| {
             DocError::Invalid(format!(
