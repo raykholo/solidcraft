@@ -1516,7 +1516,9 @@ const LIMIT_BISECTIONS: usize = 40;
 /// (`sm_TestManifoldTangentRollover`), has a face beyond that carries the ball at every one
 /// ([`carried`]). The first such edge in the face's edge order is taken. Where both sides roll
 /// over, the ball rolled on both faces beyond together must be carried too, or neither side
-/// rolls, unless the one side was a ledge rolled off by a hair: then the other rolls alone. A
+/// rolls, unless the one side was a ledge rolled off by a hair: then the other rolls alone.
+/// If that does not decide it, a unique single trial that puts the other contact back on its
+/// own face displaces that contact's sharp-edge proposal ([`without_displaced_edge_roll`]). A
 /// side whose rail comes onto its own face at one of `joints` (the vertices of the edge another
 /// round of the blend runs on from) does not roll over: its contact lies on its face past the
 /// edge's sections ([`rail_starts_at_a_joint`]); `kept` is set where a side stays so. The ball is
@@ -1574,6 +1576,7 @@ fn rails_wholly_past(
     // a trial rolling onto an edge runs on a copy: its classifications build edge uses' UV trims
     let mut copy: Option<Brep> = None;
     let mut out = none;
+    let mut complete = [false; 2];
     // both sides carried in one trial already: the trial of the pair after is not run again
     let mut pair_carried = false;
     for (rail, (slot, found)) in out.iter_mut().zip(&sides.candidates).enumerate() {
@@ -1590,8 +1593,11 @@ fn rails_wholly_past(
             } else {
                 &mut *target
             };
-            if carried(k, on, solver, inputs, &sides, trial, true)? {
+            if let Some(carried) = carried(k, on, solver, inputs, &sides, trial, true)? {
                 *slot = Some(rollover);
+                if let Some(complete) = complete.get_mut(rail) {
+                    *complete = carried.unrolled_on_face;
+                }
                 break;
             }
         }
@@ -1621,7 +1627,7 @@ fn rails_wholly_past(
                 } else {
                     &mut *target
                 };
-                if carried(k, on, solver, inputs, &sides, trial, true)? {
+                if carried(k, on, solver, inputs, &sides, trial, true)?.is_some() {
                     if let Some(slot) = out.get_mut(rail) {
                         *slot = Some(rollover);
                     }
@@ -1637,7 +1643,7 @@ fn rails_wholly_past(
         } else {
             &mut *target
         };
-        if !carried(k, on, solver, inputs, &sides, out, true)? {
+        if carried(k, on, solver, inputs, &sides, out, true)?.is_none() {
             // rolling the other side can bring the ball back over the ledge: a boss's foot
             // whose round touches the round of its top rests on the ledge, though beside the
             // boss's wall carried on it would hang past the rim (#39329). A ledge that is
@@ -1649,7 +1655,7 @@ fn rails_wholly_past(
                     *ledge = other.take();
                 }
                 if rolls_off_coaxial_ledge(target, inputs, &ledge)?
-                    && !carried(
+                    && carried(
                         k,
                         copy_of(&mut copy, target)?,
                         solver,
@@ -1658,16 +1664,40 @@ fn rails_wholly_past(
                         ledge,
                         false,
                     )?
+                    .is_none()
                 {
                     let past_a_wall = sides.past_a_wall && other.iter().any(Option::is_some);
                     return Ok((other, past_a_wall));
                 }
+            }
+            // The original ball may leave both faces, yet rolling on one rim brings the
+            // other contact back onto its own face. The other rim's independent proposal
+            // then describes a different ball, not a second roll of this one (#42576).
+            // Resolve that conflict from the single trials already solved. Existing
+            // carried pairs and the ledge's choice above keep their decisions.
+            let single = without_displaced_edge_roll(out, complete);
+            if single != out {
+                let past_a_wall = sides.past_a_wall && single.iter().any(Option::is_some);
+                return Ok((single, past_a_wall));
             }
             return Ok((none, false));
         }
     }
     let past_a_wall = sides.past_a_wall && out.iter().any(Option::is_some);
     Ok((out, past_a_wall))
+}
+
+/// Removes a sharp-edge proposal displaced by the other side's complete single roll.
+/// Ambiguous singles and pairs that need both rolls keep their existing joint decision.
+fn without_displaced_edge_roll(
+    rolls: [Option<Rollover>; 2],
+    complete: [bool; 2],
+) -> [Option<Rollover>; 2] {
+    match (rolls, complete) {
+        ([Some(first), Some(second)], [true, false]) if second.onto_edge => [Some(first), None],
+        ([Some(first), Some(second)], [false, true]) if first.onto_edge => [None, Some(second)],
+        _ => rolls,
+    }
 }
 
 /// The vertices of the edge of round `i` that another round's edge has too, `ends` being each
@@ -2326,7 +2356,8 @@ fn end_on_far_edge(
 /// every one of `sides`'s sections: solved with each such side's offset surface on its face
 /// beyond's surface (its sign following the normals across the edge), each such side's contact
 /// lies on that face, and that face's offset by the ball does not fold there ([`offset_folds`]).
-/// A trial that fails is not carried ([`probe`]). The solver is as before after. `slight`:
+/// A trial that fails is not carried ([`probe`]). Also records whether the rolled ball's
+/// unrolled contact is back on its own face. The solver is as before after. `slight`:
 /// whether a ball rolled onto one sharp edge, its other side not, may hang past the face by as
 /// little as the angle tolerance, not the tangency tolerance.
 ///
@@ -2341,7 +2372,7 @@ fn carried(
     sides: &Sides,
     rollovers: [Option<Rollover>; 2],
     slight: bool,
-) -> Result<bool> {
+) -> Result<Option<Carried>> {
     let saved = solver.base().offsets_data()?;
     let saved_rolled = solver.base().rolled_faces;
     let saved_edges = solver.base().rolled_edges;
@@ -2351,7 +2382,13 @@ fn carried(
     solver.base_mut().set_offsets_data(&saved)?;
     solver.base_mut().rolled_faces = saved_rolled;
     solver.base_mut().rolled_edges = saved_edges;
-    Ok(trial?.unwrap_or(false))
+    Ok(trial?.flatten())
+}
+
+/// A carried trial, with whether the originally off-face, unrolled contacts now lie on
+/// their own faces. The classifications use the solved ball, not the original one.
+struct Carried {
+    unrolled_on_face: bool,
 }
 
 /// The support a rail rolls onto an edge on, with the rollover it takes (its sign from the
@@ -2482,7 +2519,7 @@ fn carried_rolled(
     sides: &Sides,
     rollovers: [Option<Rollover>; 2],
     slight: bool,
-) -> Result<bool> {
+) -> Result<Option<Carried>> {
     // each rolled side's fan, for an edge the ball rolls onto
     let mut fans: [Option<RolledFan>; 2] = [None, None];
     let mut rollovers = rollovers;
@@ -2494,7 +2531,7 @@ fn carried_rolled(
             let Some((surface, axis, rolled, swept)) =
                 onto_edge_roll(k, target, inputs, rail, *rollover)?
             else {
-                return Ok(false);
+                return Ok(None);
             };
             *rollover = rolled;
             roll_solver_surface(k, solver.base_mut(), rail, &surface, *rollover, Some(axis))?;
@@ -2509,7 +2546,7 @@ fn carried_rolled(
             continue;
         }
         let Some(surface) = crate::topology::face::p2::surface(target, rollover.face)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let surface = surface.clone_for_evaluation()?;
         roll_solver_surface(k, solver.base_mut(), rail, &surface, *rollover, None)?;
@@ -2537,7 +2574,7 @@ fn carried_rolled(
         inputs.seam_split,
     )?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let tolerance = target.tolerance();
     // How far inside the fan the ball must lie (#24374). For a round with one side rolled onto a
@@ -2556,20 +2593,28 @@ fn carried_rolled(
     } else {
         inputs.tangency
     };
+    let mut unrolled_on_face = true;
     let last = rolled.len().saturating_sub(1);
     for (index, section) in rolled.iter().enumerate() {
         for (rail, rollover) in rollovers.iter().enumerate() {
+            let uv = section.uv_pos(side_of(rail));
             let Some(rollover) = rollover else {
+                if sides.wholly_off.get(rail) == Some(&true) {
+                    let on_face = match inputs.faces.get(rail) {
+                        Some(&face) => probe(classify(k, target, face, uv, tolerance))?,
+                        None => None,
+                    };
+                    unrolled_on_face &= on_face.is_some_and(|class| !off(class));
+                }
                 continue;
             };
-            let uv = section.uv_pos(side_of(rail));
             if rollover.onto_edge {
                 // the ball lies in the fan: its direction from the contact is between the
                 // fan's end normals, each at least `fan_margin` from it
                 let Some((fan_surface, axis, lo, hi, swept)) =
                     fans.get(rail).and_then(Option::as_ref)
                 else {
-                    return Ok(false);
+                    return Ok(None);
                 };
                 // the fan's end directions: the support's normals at the ends of its fan
                 // parameter, at this section's other parameter. Evaluate the underlying pipe
@@ -2604,7 +2649,7 @@ fn carried_rolled(
                     }
                 }
                 let Some(slot) = solver.base().surface(rail)? else {
-                    return Ok(false);
+                    return Ok(None);
                 };
                 let contact = slot.surface.surface.base_point_extending_for_call(k, uv)?;
                 // a swept pipe's fan is the faces' at the edge's middle carried along it, so
@@ -2617,7 +2662,7 @@ fn carried_rolled(
                     };
                     let n1 = outward_normal_near(k, target, rollover.face, contact)?;
                     let (Some(n0), Some(n1)) = (n0, n1) else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     (n0, n1)
                 } else {
@@ -2629,7 +2674,7 @@ fn carried_rolled(
                 let centre =
                     crate::blend::fillet_solver::p2::eval_offset(k, solver.base_mut(), rail, uv)?;
                 if !in_fan(centre - contact, n0, n1, fan_margin)? {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 continue;
             }
@@ -2639,13 +2684,13 @@ fn carried_rolled(
                     .transpose()?
                     .unwrap_or(false)
             {
-                return Ok(false);
+                return Ok(None);
             }
         }
     }
     // the face beyond's offset by the ball, proved not to fold over the whole face
     let Some(first) = rolled.first() else {
-        return Ok(false);
+        return Ok(None);
     };
     for (rail, rollover) in rollovers.iter().enumerate() {
         let (Some(rollover), Some(&offset)) = (rollover, inputs.offsets.get(rail)) else {
@@ -2661,10 +2706,10 @@ fn carried_rolled(
         }
         let uv = first.uv_pos(side_of(rail));
         if !offset_proved_regular(k, target, rollover.face, offset_beyond, uv)? {
-            return Ok(false);
+            return Ok(None);
         }
     }
-    Ok(true)
+    Ok(Some(Carried { unrolled_on_face }))
 }
 
 /// A side rolled onto an edge, as [`carried_rolled`] tests its balls: the edge's support, the
@@ -4698,6 +4743,58 @@ fn clear_of_seam(
 mod tests {
     use super::*;
     use crate::surface::surface::SurfaceKind;
+
+    #[test]
+    fn a_conflicting_edge_roll_keeps_the_unique_complete_single() {
+        let mut k = Kernel::default();
+        let b = crate::primitive::api_primitives::create_cylinder(
+            &mut k,
+            Point3::new(0.0, 0.0, 0.0),
+            7.0,
+            4.0,
+        )
+        .unwrap();
+        let mut edges = b.edges().ids();
+        let mut faces = b.faces().ids();
+        let first = Rollover {
+            edge: edges.next().unwrap(),
+            face: faces.next().unwrap(),
+            opposite_normals: false,
+            prismatic_beyond: false,
+            onto_edge: true,
+        };
+        let second = Rollover {
+            edge: edges.next().unwrap(),
+            face: faces.next().unwrap(),
+            ..first
+        };
+        let pair = [Some(first), Some(second)];
+        assert_eq!(
+            without_displaced_edge_roll(pair, [true, false]),
+            [Some(first), None]
+        );
+        assert_eq!(
+            without_displaced_edge_roll(pair, [false, true]),
+            [None, Some(second)]
+        );
+        // Coupled rolls still need both supports; two complete singles are ambiguous.
+        for complete in [[false, false], [true, true]] {
+            assert_eq!(without_displaced_edge_roll(pair, complete), pair);
+        }
+        let smooth_pair = [
+            Some(first),
+            Some(Rollover {
+                onto_edge: false,
+                ..second
+            }),
+        ];
+        assert_eq!(
+            without_displaced_edge_roll(smooth_pair, [true, false]),
+            smooth_pair
+        );
+        let single = [Some(first), None];
+        assert_eq!(without_displaced_edge_roll(single, [true, false]), single);
+    }
 
     /// A cylinder's offset toward its axis folds past its radius, and away from it never: the
     /// bound proves the offset regular at 4.5 toward the axis of a radius 5 cylinder and away

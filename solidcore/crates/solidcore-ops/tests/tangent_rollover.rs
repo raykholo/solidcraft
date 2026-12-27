@@ -5916,6 +5916,69 @@ fn a_boss_foot_round_wider_than_its_ledge_rolls_on_the_disc_s_rim() {
     }
 }
 
+/// #42576: the post R7 stands 4 high on the ledge from R7 to R9.5, with a groove
+/// R9.5..R10.5 cut 9 deep into an 80 x 80 x 20 block. Its unrounded volume is
+/// `128000 - 9 pi (10.5^2 - 9.5^2) + 4 pi 7^2 = 128000 + 16 pi`.
+/// The ball rests on the ledge's rim: centre `(rho,z) = (7+r,h)`,
+/// `h = sqrt(r^2 - (r-2.5)^2)`. At r4.1, `h = sqrt(57)/2 < 4`, so the
+/// post's top is untouched even though the original plane-supported ball was above it.
+/// Pappus gives the fill `2 pi (7 A + M)`, where `rim_section` integrates the
+/// height `h - sqrt(r^2 - (x-r)^2)` over x0..2.5 for its area A and moment M.
+#[test]
+fn a_post_foot_round_on_a_grooved_ledge_can_be_larger_than_the_post_is_high() {
+    let quarter_about_y = [
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let p = 7.0 * std::f64::consts::FRAC_1_SQRT_2;
+    // 3.9 and 4 are neighbouring successes; 4.1 and 4.3 were refused.
+    // The reported volumes have four decimals, hence their rounding bound is 0.00005.
+    for (r, reported) in [
+        (3.9_f64, 128_170.6046),
+        (4.0, 128_173.8159),
+        (4.1, 128_176.9559),
+        (4.3, 128_183.0383),
+    ] {
+        let h = (r * r - (r - 2.5) * (r - 2.5)).sqrt();
+        assert!(h < 4.0, "r {r}: the rolled contact must fit the post");
+        let before = 128_000.0 + 16.0 * PI;
+        let (area, moment) = rim_section(2.5, r);
+        let want = before + 2.0 * PI * (7.0 * area + moment);
+        assert!((want - reported).abs() < 0.00005, "r {r}: {want}");
+        for turned in [false, true] {
+            fixes();
+            let block = make_box([-40.0, -40.0, -20.0], [80.0, 80.0, 20.0]).unwrap();
+            let pocket = make_cylinder([0.0, 0.0, -9.0], 10.5, 10.0).unwrap();
+            let cut = boolean(block, pocket, BooleanOp::Subtract)
+                .unwrap()
+                .unwrap();
+            let middle = make_cylinder([0.0, 0.0, -9.0], 9.5, 9.0).unwrap();
+            let ledge = boolean(cut, middle, BooleanOp::Union).unwrap().unwrap();
+            let post = make_cylinder([0.0, 0.0, 0.0], 7.0, 4.0).unwrap();
+            let b = boolean(ledge, post, BooleanOp::Union).unwrap().unwrap();
+            let at = if turned {
+                b.transform(&quarter_about_y).unwrap();
+                [0.0, p, -p]
+            } else {
+                [p, p, 0.0]
+            };
+            assert!((b.volume(1e-10).unwrap() - before).abs() < 1e-6);
+            let e = edge_at(&b, at);
+            blend(&b, Blend::Round, &[e], &[r], &[], Corners::Filled)
+                .unwrap_or_else(|err| panic!("r {r}, turned {turned}: {err:?}"));
+            let report = b.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "r {r}, turned {turned}: {report}");
+            let volume = b.volume(1e-10).unwrap();
+            assert!(
+                (volume - want).abs() < 1e-6,
+                "r {r}, turned {turned}: volume {volume}, closed form {want}"
+            );
+        }
+    }
+}
+
 /// #39329: a round at a boss's foot a little wider than the ledge, where the boss's top edge is
 /// rounded first and the foot's round reaches past what is left of the wall: it touches the top's
 /// round higher up, which leaves its other contact inside the ledge. Beside the wall alone the ball
