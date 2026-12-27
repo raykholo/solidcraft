@@ -1224,6 +1224,12 @@ fn solve_section(
             )?;
         }
     }
+    if !found {
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stderr(),
+            format_args!("PROBE original-section-no-root point={point:?} normal={normal:?} domains={domains:?} guesses={guesses:?}\n"),
+        );
+    }
     Ok(found.then_some(section))
 }
 

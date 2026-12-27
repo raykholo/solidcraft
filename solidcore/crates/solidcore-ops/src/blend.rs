@@ -960,6 +960,14 @@ fn blend_failure(
     call: SessionCall,
     names: Names<'_>,
 ) -> (Error, Option<EdgeId>) {
+    let _ = std::io::Write::write_fmt(
+        &mut std::io::stderr(),
+        format_args!(
+            "PROBE raw-session-error {e:?} code={} comment={}\n",
+            s.error_info().code,
+            s.error_info().comment
+        ),
+    );
     if let SolidError::BlendRefused { refusal, .. } = &e {
         if let Some(error) = refused(names, refusal) {
             return (crate::session::noted(&e, error), None);

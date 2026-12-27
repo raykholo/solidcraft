@@ -422,6 +422,13 @@ impl FilletSession<'_> {
             }
 
             for (rail, rollover) in rollovers.into_iter().enumerate() {
+                let _ = std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!(
+                        "PROBE chosen edge={:?} rail={rail} rollover={rollover:?}\n",
+                        inputs.edge
+                    ),
+                );
                 if let Some(rollover) = rollover {
                     self.roll_rail_over(k, id, rail, rollover)?;
                 }

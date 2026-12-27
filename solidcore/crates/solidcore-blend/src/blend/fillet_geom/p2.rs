@@ -5739,6 +5739,13 @@ impl FilletBrep {
             .filleted_vertex()
             .ok_or_else(|| missing_set_up(OP, FilletSetUp::CornerVertex))?;
         let seam_face = owner.seam_short_of_rails;
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stderr(),
+            format_args!(
+                "PROBE join-section vertex={cp_vertex:?} kind={:?} blend={:?} faces=({first_face:?},{other_face:?})\n",
+                owner.kind, owner.blend
+            ),
+        );
 
         let geoms = self.vertex_fillet_geoms(v)?;
         if geoms.is_empty() {
@@ -5908,6 +5915,13 @@ impl FilletBrep {
             let mut domain1 = solver_surface(fs, 0, OP)?.natural_uv_domain_with_nurb(k)?;
             let mut domain2 = solver_surface(fs, 1, OP)?.natural_uv_domain_with_nurb(k)?;
             let [uv0, uv1] = uvs;
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!(
+                    "PROBE join-supports geom={g:?} edge={e:?} param={param} rolled-faces={:?} rolled-edges={:?} guesses={uvs:?} domains=({domain1:?},{domain2:?})\n",
+                    fs.rolled_faces, fs.rolled_edges
+                ),
+            );
             if at_cliff {
                 domain1.add_point(uv0);
                 domain2.add_point(uv1);
@@ -5933,6 +5947,14 @@ impl FilletBrep {
                 uv1,
                 &tsect,
             )?;
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!(
+                    "PROBE join-solve geom={g:?} found={found} first={:?} second={:?}\n",
+                    tsect.uv_pos(SrfIndex::First),
+                    tsect.uv_pos(SrfIndex::Second)
+                ),
+            );
             if !found {
                 if !check_cliff {
                     self.fillet_vertexuse_mut(vu)?.set_tsect_pnt(&tsect);

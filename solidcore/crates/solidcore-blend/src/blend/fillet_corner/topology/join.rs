@@ -1097,7 +1097,18 @@ impl FilletCorner {
         } else {
             join_sides(target, &solver_eus, &all_eus)?
         };
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stderr(),
+            format_args!(
+                "PROBE join-topology vertex={:?} sides={side:?} between-before={between:?}\n",
+                self.vertex
+            ),
+        );
         let rolled = rolled_sides(target, solvers, &solver_eu_solvers, &side, &mut between)?;
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stderr(),
+            format_args!("PROBE join-topology rolled={rolled:?} between-after={between:?}\n"),
+        );
         // The original seam is now internal to the shared support.
         // The other rail meets the seam from the far end of this link.
         let mut crossed = [None; 2];

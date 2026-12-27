@@ -5479,6 +5479,146 @@ fn a_round_wider_than_a_step_rolls_on_the_step_s_sharp_rim() {
     );
 }
 
+/// Diagnose the low boss's rim without changing a support or its search domain.
+///
+/// At height `t` in `[0,h]`, let `d = sqrt(2rh-h^2)`, `alpha = acos(1-h/r)`.
+/// The ball tangent to the plate and rim has centre `(R+d,r)`; its skirt is
+/// `R+d-sqrt(2rt-t^2)`. Thus `A = integral (d-sqrt(2rt-t^2)) dt`
+/// is `((r+h)d-r^2 alpha)/2`, and its added volume is
+/// `2 pi ((R+d) A-r h^2/2+h^3/3)`. Here `R=10,h=1`; the issue's
+/// original volume is `48000+100 pi`, the revolved disc's `8100 pi`.
+/// A shallow blind hole reverses the radial direction: centre `(R-d,r)`,
+/// fill `2 pi ((R-d) A+r h^2/2-h^3/3)`, on `48000-100 pi`.
+/// For the cone `rho=10-t/4`, top radius `T=9.75`, the skirt is
+/// `T+d-sqrt(2rt-t^2)`. Subtract the cone's squared radius and integrate;
+/// `I = integral sqrt(2rt-t^2) dt = ((h-r)d+r^2 alpha)/2`.
+/// The fill is `pi (((T+d)^2-100)h-2(T+d)I+rh^2-h^3/3-10kh^2-k^2h^3/3)`.
+/// Here `k=-1/4`. At `r=2` the original wall
+/// contact would have height `r(1-1/sqrt(17))>1`, so it must roll onto the rim.
+/// All these are integrals of the exact sections, independent of a kernel result.
+#[test]
+fn low_boss_rim_corner_diagnosis() {
+    use solidcore::topology::edge;
+    use solidcore_ops::sweep::{revolve, Curve};
+
+    let mut failures = Vec::new();
+    for (case, r) in [
+        ("issue", 1.0_f64),
+        ("issue", 1.1),
+        ("issue", 2.0),
+        ("turned", 1.1),
+        ("closed", 1.1),
+        ("closed", 2.0),
+        ("cone", 2.0),
+        ("hole", 1.1),
+        ("hole", 2.0),
+    ] {
+        fixes();
+        eprintln!("PROBE case={case} r={r} begin");
+        let b = if case == "closed" {
+            let points = [
+                [0.0, 0.0, 0.0],
+                [20.0, 0.0, 0.0],
+                [20.0, 0.0, 20.0],
+                [10.0, 0.0, 20.0],
+                [10.0, 0.0, 21.0],
+                [0.0, 0.0, 21.0],
+                [0.0, 0.0, 0.0],
+            ];
+            let profile: Vec<_> = points
+                .iter()
+                .zip(points.iter().skip(1))
+                .map(|(&start, &end)| Curve::Line { start, end })
+                .collect();
+            revolve(&profile, [0.0; 3], [0.0, 0.0, 1.0], 2.0 * PI, true).unwrap()
+        } else {
+            let plate = make_box([0.0; 3], [60.0, 40.0, 20.0]).unwrap();
+            let tool = match case {
+                "cone" => {
+                    solidcore_ops::make_cone([30.0, 20.0, 20.0], 10.0, 9.75, 1.0).unwrap()
+                }
+                "hole" => make_cylinder([30.0, 20.0, 19.0], 10.0, 2.0).unwrap(),
+                _ => make_cylinder([30.0, 20.0, 20.0], 10.0, 1.0).unwrap(),
+            };
+            let op = if case == "hole" {
+                BooleanOp::Subtract
+            } else {
+                BooleanOp::Union
+            };
+            boolean(plate, tool, op).unwrap().unwrap()
+        };
+        let at = match case {
+            "closed" => [10.0, 0.0, 20.0],
+            "hole" => [40.0, 20.0, 19.0],
+            "turned" => {
+                b.transform(&[
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [20.0, -30.0, 7.0, 1.0],
+                ])
+                .unwrap();
+                [60.0, -50.0, 27.0]
+            }
+            _ => [40.0, 20.0, 20.0],
+        };
+        let pick = edge_at(&b, at);
+        let (_, brep) = common::kernel_copy(&b);
+        let native = brep.edge_list()[pick];
+        let closed = edge::is_closed(&brep, native).unwrap();
+        eprintln!("PROBE input case={case} r={r} edge={native:?} closed={closed}");
+        if case == "closed" && !closed {
+            failures.push("closed fixture did not retain one closed foot edge".to_owned());
+            continue;
+        }
+        if let Err(error) = blend(&b, Blend::Round, &[pick], &[r], &[], Corners::Filled) {
+            eprintln!("PROBE result case={case} r={r} refused={error:?}");
+            failures.push(format!("{case} r={r}: {error:?}"));
+            continue;
+        }
+        let d = (2.0 * r - 1.0).sqrt();
+        let alpha = (1.0 - 1.0 / r).acos();
+        let area = ((r + 1.0) * d - r * r * alpha) / 2.0;
+        let expected = match case {
+            "hole" => {
+                48_000.0 - 100.0 * PI
+                    + 2.0 * PI * ((10.0 - d) * area + r / 2.0 - 1.0 / 3.0)
+            }
+            "cone" => {
+                let k = -0.25_f64;
+                let top = 10.0 + k;
+                let c = top + d;
+                let integral = ((1.0 - r) * d + r * r * alpha) / 2.0;
+                48_000.0 + PI * (100.0 + 10.0 * top + top * top) / 3.0
+                    + PI
+                        * (c * c - 100.0 - 2.0 * c * integral + r - 1.0 / 3.0
+                            - 10.0 * k
+                            - k * k / 3.0)
+            }
+            _ => {
+                let before = if case == "closed" {
+                    8100.0 * PI
+                } else {
+                    48_000.0 + 100.0 * PI
+                };
+                before + 2.0 * PI * ((10.0 + d) * area - r / 2.0 + 1.0 / 3.0)
+            }
+        };
+        let report = b.check(CheckLevel::All).unwrap();
+        let volume = b.volume(1e-10).unwrap();
+        eprintln!(
+            "PROBE result case={case} r={r} valid={} volume={volume} expected={expected}",
+            report.is_valid()
+        );
+        if !(report.is_valid() && (volume - expected).abs() < 1e-5) {
+            failures.push(format!(
+                "{case} r={r}: {report}; volume {volume} vs {expected}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A disc (radius 5, height 5) with a boss (radius 2.5, height 10) on it: a ledge `w` = 2.5 wide.
 fn boss_on_a_disc() -> Body {
     boolean(
