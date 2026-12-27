@@ -22,7 +22,10 @@
 //! end face whose side edges are both cliff edges, the end face is the side face whose
 //! surface holds the other side edge or, where neither surface holds it and only one tangent
 //! plane at the vertex holds the other side edge's direction there, that plane's face (WR-783);
-//! otherwise, as upstream, the first side's, whatever its surface. There is no recursion.
+//! otherwise, as upstream, the first side's, whatever its surface. An End at a convex crease
+//! runs on both end faces even beyond the original edge; a concave loop keeps its one-face
+//! end unless its crossing is within that edge. The round's crossing is seeded on the
+//! section's tangent cylinder. There is no recursion.
 
 mod chord_end;
 mod foot;
@@ -1722,10 +1725,10 @@ fn split_rolled_cap(
 /// its wall). S is where the round's surface meets that line: the ball's section through
 /// it, solved along the filleted edge ([`edge_section`]), with S on the section's arc between
 /// its contacts. Constant radius only; `None` wherever the geometry is not this one (the
-/// caller's picks then decide, as before). A concave round (#41234) ends the same way where N
-/// continued runs along the filleted edge, so the round crosses it within the edge's run: both
-/// end faces run on under the material it adds. Where N leaves in the vertex's normal section
-/// or away from the edge, its End keeps its one face (#3330).
+/// caller's picks then decide, as before). A concave blend ends the same way at a convex
+/// ridge: both end faces bound the material it adds, even where their crossing lies beyond
+/// the filleted edge's run. At a concave notch it splits only within that run (#41234);
+/// a concave loop under an overhang keeps its one-face End (#3330).
 ///
 /// # Errors
 /// Those of the topology walks, the evaluations and the section solves.
@@ -1804,10 +1807,11 @@ fn notch_split(
     let Ok(out) = (at - target.vertex(far)?.point).unitize() else {
         return Ok(None);
     };
-    // A concave blend's End, a round's or a chamfer's (#41791), keeps its cap on one face,
-    // extended, unless N continued advances into the filleted edge's run: under an overhang it
-    // does not (#3330)
-    let into = if concave {
+    // A convex ridge bounds the added material by both end faces, irrespective of its
+    // direction along the blended edge. A concave notch is different: the next edge of an
+    // overhang's concave loop must keep its one-face cap unless its continuation crosses
+    // inside the blended edge's run (#3330, #41234, #41791).
+    let into = if concave && crate::blend::fillet_solver::p5::is_concave_edge(k, target, notch)? {
         // (of length 1: the crossing's station is measured along it below)
         let Some(into) = tangent_leaving(k, target, ef, vertex)?.and_then(|t| t.unitize().ok())
         else {
@@ -1885,13 +1889,24 @@ fn notch_split(
         }
         u0
     } else {
+        // Seed on the section's tangent cylinder, not its sphere at the vertex: a steep
+        // ridge can miss that sphere while still crossing the blend. Project its direction
+        // into the section plane; Newton below solves the actual moving section.
+        let Ok(m) = (p0 - c).cross(p1 - c).unitize() else {
+            return Ok(None);
+        };
+        let transverse = out - m * out.dot(m);
+        let aa = transverse.dot(transverse);
+        if !(aa > 0.0 && aa.is_finite()) {
+            return Ok(None);
+        }
         let w = at - c;
-        let (half_b, cc) = (w.dot(out), w.dot(w) - r * r);
-        let disc = half_b * half_b - cc;
+        let (half_b, cc) = (w.dot(transverse), w.dot(w) - r * r);
+        let disc = half_b * half_b - aa * cc;
         if disc < 0.0 {
             return Ok(None);
         }
-        let roots = [-half_b - disc.sqrt(), -half_b + disc.sqrt()];
+        let roots = [(-half_b - disc.sqrt()) / aa, (-half_b + disc.sqrt()) / aa];
         let Some(u0) = roots.into_iter().filter(|&u| u > 0.0).reduce(f64::min) else {
             return Ok(None);
         };

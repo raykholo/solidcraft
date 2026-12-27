@@ -47894,3 +47894,171 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Rigid frames for the folded roof: unchanged, mirrored in X, turned so the upright
+/// follows X, and X/Y exchanged. The last also exchanges the two boolean operands.
+fn folded_top_point([x, y, z]: [f64; 3], frame: u8) -> [f64; 3] {
+    match frame {
+        1 => [-x, y, z],
+        2 => [z, x, y],
+        3 => [y, x, z],
+        _ => [x, y, z],
+    }
+}
+
+/// The issue's L plan, intersected with the two side prisms: on the plan its roof is
+/// `min(height-slope*x, height-slope*y)`. All tested roofs stand strictly between 0 and 150.
+fn inside_corner_under_fold(height: f64, slope: f64, frame: u8) -> Body {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    let prism = |points: &[[f64; 3]], direction: [f64; 3], length: f64| {
+        let mut points: Vec<_> = points.iter().map(|&p| folded_top_point(p, frame)).collect();
+        if matches!(frame, 1 | 3) {
+            points.reverse();
+        }
+        let profile: Vec<_> = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .take(points.len())
+            .map(|(&start, &end)| Curve::Line { start, end })
+            .collect();
+        extrude(
+            &profile,
+            folded_top_point(direction, frame),
+            length,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap()
+    };
+    let block = prism(
+        &[
+            [-40.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.0, -40.0, 0.0],
+            [40.0, -40.0, 0.0],
+            [40.0, 40.0, 0.0],
+            [-40.0, 40.0, 0.0],
+        ],
+        [0.0, 0.0, 1.0],
+        150.0,
+    );
+    // Start at the sides of the symmetric sweeps so both tools cover the whole plan.
+    let cut_x = prism(
+        &[
+            [-50.0, 100.0, -10.0],
+            [45.0, 100.0, -10.0],
+            [45.0, 100.0, height - 45.0 * slope],
+            [-50.0, 100.0, height + 50.0 * slope],
+        ],
+        [0.0, -1.0, 0.0],
+        200.0,
+    );
+    let cut_y = prism(
+        &[
+            [-100.0, -50.0, -10.0],
+            [-100.0, 45.0, -10.0],
+            [-100.0, 45.0, height - 45.0 * slope],
+            [-100.0, -50.0, height + 50.0 * slope],
+        ],
+        [1.0, 0.0, 0.0],
+        200.0,
+    );
+    let tools = if frame == 3 {
+        [cut_y, cut_x]
+    } else {
+        [cut_x, cut_y]
+    };
+    tools.into_iter().fold(block, |part, tool| {
+        boolean(part, tool, BooleanOp::Intersect).unwrap().unwrap()
+    })
+}
+
+/// Shared checks for each section below. The flat roof is an unchanged neighbor. Each
+/// test also contains the reported folded roof, which the old one-face End cannot meet:
+/// it misses either the nonzero moment or the crossing of the two roof planes.
+fn check_inside_corner_under_fold(kind: Blend, area: f64, moments: [f64; 2], q: f64) {
+    rig_fixes();
+    for (height, slope, frame) in [
+        (60.0, 0.0, 0),
+        (60.0, -1.2, 0),
+        (60.0, 1.2, 0),
+        (60.0, 1.2, 1),
+        (60.0, 1.2, 2),
+        (60.0, 1.2, 3),
+        // Raising the intercept keeps the slope-2 neighbor above the bottom everywhere.
+        (100.0, 2.0, 0),
+        (100.0, 2.0, 2),
+    ] {
+        let case = format!("{kind:?}, height {height}, slope {slope}, frame {frame}");
+        let b = inside_corner_under_fold(height, slope, frame);
+        // For slope >= 0: 2 integral_0^40 (x+40)(height-slope*x) dx.
+        // For slope < 0, integrate min(x,y) instead of max(x,y): their sum is x+y,
+        // whose integral is 64000, so integral min(x,y) = 64000-320000/3 = -128000/3.
+        let (before, moment) = if slope >= 0.0 {
+            (4800.0 * height - slope * 320000.0 / 3.0, moments[0])
+        } else {
+            (4800.0 * height + slope * 128000.0 / 3.0, moments[1])
+        };
+        assert!(b.check(CheckLevel::All).unwrap().is_valid(), "{case}");
+        assert!((b.volume(1e-12).unwrap() - before).abs() < 2e-5, "{case}");
+        let e = edge_at(&b, folded_top_point([0.0, 0.0, height / 2.0], frame));
+        blend(&b, kind, &[e], &[10.0], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert!(b.check(CheckLevel::All).unwrap().is_valid(), "{case}");
+        let want = before + height * area + slope * moment;
+        let got = b.volume(1e-12).unwrap();
+        assert!((got - want).abs() < 2e-5, "{case}: {got}, want {want}");
+        if slope.abs() > 0.0 {
+            // The rib crosses the continued crease at (-q,-q,height+slope*q), rather
+            // than staying at one height or lying on only one roof plane.
+            let p = folded_top_point([-q, -q, height + slope * q], frame);
+            let want = Vec3::new(p[0], p[1], p[2]);
+            let (_, brep) = kernel_copy(&b);
+            assert!(
+                brep.vertex_list()
+                    .iter()
+                    .any(|&v| brep.vertex(v).unwrap().point.distance(want) < 1e-7),
+                "{case}: no vertex at {want:?}"
+            );
+        }
+    }
+}
+
+/// Put a=-x, b=-y in the missing quadrant. The round adds the square [0,r]^2 less
+/// the quarter disk about (r,r), of area `r^2(1-pi/4)`. With u=r-a, symmetry gives
+/// `integral min(a,b) dA = 2 integral_[r/sqrt(2),r] (r-u)(u-sqrt(r^2-u^2)) du`
+/// `= r^3((1+sqrt(2))/3-pi/4)`. The roof is `H+s min(a,b)`, so the issue adds
+/// `60*100*(1-pi/4) + 1.2*1000*((1+sqrt(2))/3-pi/4) = 1310.81865... mm^3`
+/// to `4800*60 - 1.2*320000/3 = 160000 mm^3`. The crease meets the cylinder at
+/// `a=b=r(1-1/sqrt(2))`. A flat or one-plane cap has a different moment and no such
+/// crossing, so this test fails without the two-face End fix. For the already working
+/// inward crossing (s=-1.2), the fill's height is `H+s max(a,b)`: its moment is
+/// `2 integral a dA - integral min(a,b) dA`, with `integral a dA = r^3(5/6-pi/4)`
+/// (the square's `r^3/2` less the quarter disk's `r^3(pi/4-1/3)`).
+#[test]
+fn an_inside_corner_round_under_a_folded_top_ends_on_both_slopes() {
+    check_inside_corner_under_fold(
+        Blend::Round,
+        100.0 * (1.0 - PI / 4.0),
+        [
+            1000.0 * ((1.0 + 2.0_f64.sqrt()) / 3.0 - PI / 4.0),
+            1000.0 * ((4.0 - 2.0_f64.sqrt()) / 3.0 - PI / 4.0),
+        ],
+        10.0 * (1.0 - std::f64::consts::FRAC_1_SQRT_2),
+    );
+}
+
+/// For the chamfer, a=-x, b=-y obey `a>=0, b>=0, a+b<=d`. Its area is `d^2/2`;
+/// symmetry gives `integral min(a,b) dA = 2 integral_0^(d/2) a(d-2a) da = d^3/12`.
+/// Thus the issue adds `60*10^2/2 + 1.2*10^3/12 = 3100 mm^3` to `160000 mm^3`
+/// (the input integral is derived in the round test above). The crease crosses the
+/// chord at `a=b=d/2`, z=66. A flat cap adds 3000; a one-plane cap adds 3200.
+/// Neither meets this volume and crossing, so this test fails without the fix. The
+/// unchanged inward-crossing neighbor uses `integral max(a,b) dA = d^3/4`, from
+/// `2 integral a dA - integral min(a,b) dA = d^3/3 - d^3/12`.
+#[test]
+fn an_inside_corner_chamfer_under_a_folded_top_ends_on_both_slopes() {
+    check_inside_corner_under_fold(Blend::Chamfer, 50.0, [1000.0 / 12.0, 250.0], 5.0);
+}
