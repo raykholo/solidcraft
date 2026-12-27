@@ -316,11 +316,11 @@ fn section_chain_matches(
         open_chain_ends(k, b, arcs)?,
         open_chain_ends(k, b, closing)?,
     ) else {
-        return Ok(false);
+        { eprintln!("DIAG line 319"); return Ok(false); }
     };
     let [start, end] = arc_ends;
     if closing_ends != arc_ends && closing_ends != [end, start] {
-        return Ok(false);
+        { eprintln!("DIAG line 323"); return Ok(false); }
     }
     let wall = Implicit::Cone {
         origin: centre,
@@ -335,13 +335,13 @@ fn section_chain_matches(
     for &e in arcs {
         k.check_cancelled(OP)?;
         let Some(curve) = edge::create_trimmed_nurbs_curve(k, b, e)? else {
-            return Ok(false);
+            { eprintln!("DIAG line 338"); return Ok(false); }
         };
         let Some(form) = curve.bspline_part(k)? else {
-            return Ok(false);
+            { eprintln!("DIAG line 341"); return Ok(false); }
         };
         if !curve_lies_on(&form, &wall)? || !curve_lies_on(&form, &plane)? {
-            return Ok(false);
+            { eprintln!("DIAG line 344"); return Ok(false); }
         }
     }
     Ok(true)
@@ -624,22 +624,22 @@ impl OffsetExecutive {
         tol: f64,
     ) -> Result<Option<CoveredRecess>> {
         if self.moved_faces.contains(&w) || self.shell_faces().contains(&w) {
-            return Ok(None);
+            { eprintln!("DIAG line 627"); return Ok(None); }
         }
         let Some(surface) = face2::surface(original, w)? else {
-            return Ok(None);
+            { eprintln!("DIAG line 630"); return Ok(None); }
         };
         let SurfaceKind::Cone(cylinder) = surface.kind() else {
-            return Ok(None);
+            { eprintln!("DIAG line 633"); return Ok(None); }
         };
         if !cylinder.is_cylinder() || loop_count(original, w)? != 1 {
-            return Ok(None);
+            { eprintln!("DIAG line 636"); return Ok(None); }
         }
         let frame = cylinder.rev.position;
         let (origin, axis) = (frame.origin(), frame.z_axis());
         let radius = cylinder.radius(0.0);
         if radius.partial_cmp(&tol) != Some(core::cmp::Ordering::Greater) {
-            return Ok(None);
+            { eprintln!("DIAG line 642"); return Ok(None); }
         }
         // W's edges: with F, with two kept planes square to the axis, and its
         // own seam (W on both sides), where it has one
@@ -656,8 +656,9 @@ impl OffsetExecutive {
                 _ => return Ok(None),
             }
         }
+        eprintln!("DIAG w {w:?} f {f:?} others {others:?} edges {w_edges:?} loops {}", loop_count(original, w)?);
         let [a, b] = others.as_slice() else {
-            return Ok(None);
+            { eprintln!("DIAG line 660"); return Ok(None); }
         };
         // Two outward-facing ends bound a through bore, rather than a pocket.
         // Select the topology event before taking any reach; failure of its proof
@@ -678,22 +679,22 @@ impl OffsetExecutive {
         // each plane's height on the axis and its outward normal's component along it
         let height = |g: FaceId| -> Result<Option<(f64, f64)>> {
             if self.moved_faces.contains(&g) {
-                return Ok(None);
+                { eprintln!("DIAG line 681"); return Ok(None); }
             }
             let Some(p) = super::consumed::plane(original, g)? else {
-                return Ok(None);
+                { eprintln!("DIAG line 684"); return Ok(None); }
             };
             let along = p.normal.unitize()?.dot(axis);
             if (along.abs() - 1.0).abs() > 1e-9 {
-                return Ok(None);
+                { eprintln!("DIAG line 688"); return Ok(None); }
             }
             Ok(Some(((p.origin - origin).dot(axis), along)))
         };
         let (Some((ha, na)), Some((hb, nb))) = (height(*a)?, height(*b)?) else {
-            return Ok(None);
+            { eprintln!("DIAG line 693"); return Ok(None); }
         };
         if (ha - hb).abs() <= tol {
-            return Ok(None);
+            { eprintln!("DIAG line 696"); return Ok(None); }
         }
         // the floor faces out into the recess, towards the top; the top faces away from it
         let (top, floor, heights) = match (na * (hb - ha) > 0.0, nb * (ha - hb) > 0.0) {
@@ -707,17 +708,17 @@ impl OffsetExecutive {
                 .iter()
                 .all(|(_, across)| across.as_slice() == [w] || across.as_slice() == [f])
         {
-            return Ok(None);
+            { eprintln!("DIAG line 710"); return Ok(None); }
         }
         let (top_arcs, floor_arcs) = (edges_with(&w_edges, top), edges_with(&w_edges, floor));
         if top_arcs.is_empty() || floor_arcs.is_empty() {
-            return Ok(None);
+            { eprintln!("DIAG line 714"); return Ok(None); }
         }
         let mut covered = edges_with(&w_edges, f);
         let floor_closing = edges_with(&edges_across(original, floor)?, f);
         covered.extend(floor_closing.iter().copied());
         if covered.is_empty() {
-            return Ok(None);
+            { eprintln!("DIAG line 720"); return Ok(None); }
         }
         // Single edges already identify the two sections. For split sections,
         // prove that no branch, separate cycle or off-circle piece is hidden by
@@ -738,7 +739,7 @@ impl OffsetExecutive {
                 &floor_closing,
                 (origin + axis * floor_h, axis, radius),
             )? {
-                return Ok(None);
+                { eprintln!("DIAG line 741"); return Ok(None); }
             }
         }
         let mut vertices: Vec<VertexId> = Vec::new();
@@ -760,13 +761,13 @@ impl OffsetExecutive {
             }
         }
         let [p0, p1] = pieces.as_slice() else {
-            return Ok(None);
+            { eprintln!("DIAG line 763"); return Ok(None); }
         };
         // the band, and with it the floor's disc, on every moved face's material side
         let band = band_box(origin, axis, radius, heights, tol);
         for (_, surface, at, out) in moves {
             if !reach::beyond_surface(k, surface, *at, *out * -1.0, &band, tol)? {
-                return Ok(None);
+                { eprintln!("DIAG line 769"); return Ok(None); }
             }
         }
         Ok(Some(CoveredRecess {
