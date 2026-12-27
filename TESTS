@@ -1,0 +1,5 @@
+solidcraft-engine extrude
+solidcraft-engine flange
+solidcraft-engine schema
+solidcraft-doc tests::
+solidcraft-doc format
