@@ -1818,8 +1818,9 @@ fn status_is_no_answer<T>(r: Result<T>) -> Result<Option<T>> {
 /// failure of the pass), and `None` where no point of face `f` comes within `reach` of that
 /// point. A cancellation, an unported stage and every other error fail the whole call.
 ///
-/// Not upstream. A face lies inside its own box ([`face_bounding_box`]), so a point that box does
-/// not hold within `reach` is further than `reach` from the face, and the face is not solved on.
+/// Not upstream. A face lies inside its whole box ([`mirror_face_boxes`], which also holds a face
+/// that bulges past its edges), so a point that box does not hold within `reach` is further than
+/// `reach` from the face, and the face is not solved on.
 /// A caller that keeps only distances within `reach` therefore reads what
 /// [`face_closest_point_in_shape`] gives face by face, including the nearest face to each point
 /// whenever that distance is within `reach`. The box is the kernel's own, never an approximation
@@ -1847,7 +1848,7 @@ pub fn faces_closest_distances_within(
     // the solver's objects below hold it for the rest of the pass.
     let mut work = Vec::new();
     for (fi, face) in faces.iter().enumerate() {
-        let box3 = face_bounding_box(&*k, brep, *face, false)?;
+        let (box3, _) = mirror_face_boxes(&*k, brep, *face)?;
         let near: Vec<usize> = points
             .iter()
             .enumerate()
@@ -1899,7 +1900,8 @@ const MIRROR_REACH_TOLERANCES: f64 = 10.0;
 /// imported body's edges may lie farther off its faces than any tolerance it records.
 const MIRROR_REACH_FLOOR: f64 = 0.05;
 
-/// For [`mirrored_vertex_off_boundary`], a box the whole of `face` lies in, and the face's loose
+/// For [`mirrored_vertex_off_boundary`] and [`faces_closest_distances_within`], a box the whole of
+/// `face` lies in, and the face's loose
 /// box ([`face_bounding_box`]) where that one can miss part of the face, `None` elsewhere. The
 /// loose box of a face linear in one direction holds only its edges and vertices, and such a face
 /// can bulge past them between interior knots, so its surface box
