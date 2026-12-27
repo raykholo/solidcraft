@@ -595,21 +595,6 @@ fn piece(
     }
 }
 
-/// The floor's loops seen along the frame's normal, each chained end to end (a piece turned
-/// round where its start is not the last one's end), the outer one (the largest) first and
-/// counter-clockwise, the holes clockwise. `None` where a loop does not close within `tol`, a
-/// face beside the floor's boundary is not ruled along the direction, or the outer loop is not
-/// the largest.
-pub(crate) fn floor_profile(
-    k: &Kernel,
-    b: &mut Brep,
-    floor: FaceId,
-    frame: &[Vec3; 3],
-    tol: f64,
-) -> Result<Option<Vec<Vec<Piece>>>> {
-    Ok(floor_profile_data(k, b, floor, frame, tol)?.map(|p| p.loops))
-}
-
 /// A directed boundary piece, retaining the topological endpoints: coincident projections
 /// of different vertices are not a reason to split a boundary walk.
 #[derive(Clone, Copy)]
@@ -638,7 +623,12 @@ struct FloorProfile {
     pinches: BTreeSet<VertexId>,
 }
 
-fn floor_profile_data(
+/// The floor's loops seen along the frame's normal, each chained end to end (a piece turned
+/// round where its start is not the last one's end), the outer one (the largest) first and
+/// counter-clockwise, the holes clockwise. `None` where a loop does not close within `tol`, a
+/// face beside the floor's boundary is not ruled along the direction, or the outer loop is not
+/// the largest.
+fn floor_profile(
     k: &Kernel,
     b: &mut Brep,
     floor: FaceId,
@@ -1105,11 +1095,13 @@ fn plan_with_floor(
         return Ok(None);
     };
     let frame = frame_square_to(origin, direction)?;
-    let Some(data) = floor_profile_data(k, b, floor, &frame, tol)? else {
+    let Some(data) = floor_profile(k, b, floor, &frame, tol)? else {
         return Ok(None);
     };
     let mut profile = data.loops;
-    let (openings, keeps) = if !data.pinches.is_empty() {
+    let (openings, keeps) = if data.pinches.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
         // As in floor_profile, the largest cycle is the outside, the others holes.
         // A whole-circle edge has no endpoint direction; orient each recovered loop
         // with the same area rule as ordinary inner loops, rather than its seam's sense.
@@ -1135,8 +1127,6 @@ fn plan_with_floor(
         };
         profile = vec![outer];
         (holes, keeps)
-    } else {
-        (Vec::new(), Vec::new())
     };
     // the column across the box: the box's corners' levels along the direction
     let mut levels = [f64::INFINITY, f64::NEG_INFINITY];
