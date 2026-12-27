@@ -11124,6 +11124,130 @@ fn rig_fixes() {
     solidcore_ops::session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
 }
 
+/// The tiny notched block of SolidCraft #42229, reflected in x when `mirrored`.
+/// `end` is the notch's end on the front; `0.4 - corner` is the plane/cylinder seam.
+fn tiny_notched_block(corner: f64, end: f64, mirrored: bool) -> Body {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    let sx = if mirrored { -1.0 } else { 1.0 };
+    let origin = [if mirrored { -0.4 } else { 0.0 }, 0.0, 0.0];
+    let b = make_box(origin, [0.4, 0.4, 1.2]).unwrap();
+    let upright = edge_at(&b, [sx * 0.4, 0.0, 0.6]);
+    blend(
+        &b,
+        Blend::Round,
+        &[upright],
+        &[corner],
+        &[],
+        Corners::Filled,
+    )
+    .unwrap();
+    let tool = make_box(
+        [if mirrored { -end } else { -0.1 }, -0.1, 0.3],
+        [end + 0.1, 0.6, 0.6],
+    )
+    .unwrap();
+    boolean(b, tool, BooleanOp::Subtract).unwrap().unwrap()
+}
+
+/// Hand oracle, independent of the kernel, for the mitred rim of the tiny notch.
+/// Write R for the old corner radius, L = 0.4 - R, r for the new radius, H = 0.6,
+/// k = 1 - pi/4, q = sqrt(R^2 - 2Rr), h = R - q and phi = atan(r/q).
+/// The upright round has centre (L + r, h), internally tangent to the old circle.
+/// Subtracting circular segments gives its removed area
+/// A = ((R^2 - r^2) phi - r q)/2 - pi r^2/4.
+///
+/// At height y, put X = sqrt(2Ry - y^2), G = sqrt(r^2 - (y - h)^2),
+/// y0 = h - r and yt = R - Rq/(R - r). With x measured from L, the upright's
+/// removed intervals I(y) are [0, X] for y < y0, [0, r-G] and [r+G, X] for
+/// y0 <= y < yt, and [0, r-G] for yt <= y <= h.
+/// The horizontal round rolls onto the old cylinder as a torus: its depth is
+/// u(d) = r - sqrt(r^2 - (d-r)^2), d = R - sqrt(x^2 + (y-R)^2), for d < r,
+/// and zero otherwise. Thus the total removal, including both mitred corners, is
+/// D = H A + 2 L k r^2 + 2 integral(0..h, integral(I(y), u(d) dx) dy).
+/// Numerical quadrature of these analytic sections gives, in mm^3, 0.000625632,
+/// 0.000708458 and 0.0000549711 for the report's three rows (rounded here).
+/// These are not measured kernel results. The 1e-9 bound includes that rounding.
+///
+/// The control notch ends at 0.2, before the seam at 0.25; even its ball's centre
+/// x = 0.2 + r stays before the seam. All three rounds are cylinders there.
+/// Each strip removes k r^2 per unit length; each corner adds the overlap continued
+/// past the notch, integral(0..r, u(y)^2 dy) = r^3 (5/3 - pi/2). Consequently
+/// `D_control = (H + 2 * 0.2) k r^2 + 2 r^3 (5/3 - pi/2)`.
+/// Reflection and reversal of the picks change neither integral.
+fn assert_tiny_notch_rim(mirrored: bool) {
+    rig_fixes();
+    let r = 0.04237_f64;
+    let k = 1.0 - PI / 4.0;
+    let control = (0.6 + 2.0 * 0.2) * k * r * r + 2.0 * r.powi(3) * (5.0 / 3.0 - PI / 2.0);
+    // Keep the working neighbour in each regression: each test also contains the failing
+    // seam case, so a test cannot pass merely because the control still builds.
+    for (corner, end, radius, removed, turn) in [
+        (0.15, 0.2, r, control, Turn::Mitre),
+        (0.15, 0.25, r, 0.000625632, Turn::Mitre),
+        (0.15, 0.25, r, 0.000625632, Turn::Auto),
+        (0.25, 0.15, 0.05154, 0.000708458, Turn::Auto),
+        (0.2, 0.2, 0.01529, 0.0000549711, Turn::Auto),
+    ] {
+        let b = tiny_notched_block(corner, end, mirrored);
+        assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        // Box less the upright corner's (square minus quarter disc) strip, less the notch.
+        let before = 1.2 * (0.16 - k * corner * corner) - end * 0.4 * 0.6;
+        let got_before = b.volume(1e-8).unwrap();
+        assert!(
+            (got_before - before).abs() < 1e-9,
+            "{got_before} vs {before}"
+        );
+        let sx = if mirrored { -1.0 } else { 1.0 };
+        let mut picks = [
+            edge_at(&b, [sx * end * 0.5, 0.0, 0.3]),
+            edge_at(&b, [sx * end, 0.0, 0.6]),
+            edge_at(&b, [sx * end * 0.5, 0.0, 0.9]),
+        ];
+        if mirrored {
+            picks.reverse();
+        }
+        blend_with(
+            &b,
+            Blend::Round,
+            &picks,
+            &[radius],
+            &[],
+            Corners::Filled,
+            BlendOptions {
+                turn,
+                ..BlendOptions::default()
+            },
+        )
+        .unwrap();
+        let check = b.check(CheckLevel::All).unwrap();
+        assert!(
+            check.is_valid(),
+            "{corner} {end} {radius} mirror {mirrored}: {check}"
+        );
+        let got = b.volume(1e-8).unwrap();
+        let want = before - removed;
+        assert!(
+            (got - want).abs() < 1e-9,
+            "{corner} {end} {radius} mirror {mirrored}: {got} vs {want}"
+        );
+    }
+}
+
+/// A four-edge Turn must mitre its rounds, not fill a triangle between their sections.
+/// Without that change the report's first row removes 4.782e-6 mm^3 too little.
+#[test]
+fn a_tiny_notch_rim_keeps_its_radius_across_the_old_corners_seam() {
+    assert_tiny_notch_rim(false);
+}
+
+/// The same regression reflected in x, with the pick order reversed: the old topology
+/// still selects the interpolated corner rather than the rounds' intersection.
+#[test]
+fn a_mirrored_tiny_notch_rim_keeps_its_radius_with_reversed_picks() {
+    assert_tiny_notch_rim(true);
+}
+
 /// The ledge of the kernel case `10876-fillet-ledge-convex-and-concave-edges-at-bore-r0-5`:
 /// its operand body `b255`.
 fn ledge() -> Body {
