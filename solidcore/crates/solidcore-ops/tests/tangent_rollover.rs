@@ -10247,3 +10247,182 @@ mod seam_beside_a_slanted_end {
         }
     }
 }
+
+/// Case 24: the bar's two tangent circles in yz, and the plate's 45-degree end in xz.
+/// The first round is concave. Its cap on z=0 narrows to a cusp at the bar, so a later
+/// round of the cap's rim can require more than the old round as its end support.
+fn sloped_plate_on_round_bar() -> Body {
+    use solidcore_ops::prism::extrude_planar_regions;
+    use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
+    let v = Vec2::new;
+    let h = 14.0 - det::sqrt(131.25);
+    let theta = det::acos(0.4);
+    let bar_section = Region2 {
+        outer: Loop2 {
+            segs: vec![
+                Seg2::Line {
+                    a: v(-5.0, -20.0),
+                    b: v(2.5, -20.0),
+                },
+                Seg2::Line {
+                    a: v(2.5, -20.0),
+                    b: v(2.5, -h),
+                },
+                Seg2::Arc {
+                    center: v(0.0, -h),
+                    radius: 2.5,
+                    start: 0.0,
+                    sweep: theta,
+                },
+                Seg2::Arc {
+                    center: v(-5.0, -14.0),
+                    radius: 15.0,
+                    start: theta,
+                    sweep: PI / 2.0 - theta,
+                },
+                Seg2::Line {
+                    a: v(-5.0, 1.0),
+                    b: v(-5.0, -20.0),
+                },
+            ],
+        },
+        holes: vec![],
+    };
+    let yz = Plane {
+        origin: Vec3::new(-20.0, 0.0, 0.0),
+        x: Vec3::Y,
+        y: Vec3::Z,
+    };
+    let bar = extrude_planar_regions(&yz, &[bar_section], 0.0, 30.0).unwrap();
+    let plate_section = Region2 {
+        outer: Loop2::polygon(&[v(-7.0, -12.0), v(10.0, -12.0), v(10.0, 0.0), v(5.0, 0.0)]),
+        holes: vec![],
+    };
+    // XZ's normal is -Y: reversing the extrusion puts the plate at y=0..20.
+    let plate = extrude_planar_regions(&Plane::XZ, &[plate_section], -20.0, 0.0).unwrap();
+    boolean(bar, plate, BooleanOp::Union).unwrap().unwrap()
+}
+
+/// Closed-form volume before either round. Let g(z) be the bar's right side:
+/// 2.5 below -h, sqrt(2.5^2-(z+h)^2) up to t, then
+/// -5+sqrt(15^2-(z+14)^2), with h=14-sqrt(131.25), t=-14+15 sin(acos(.4)).
+/// Cavalieri gives 30 integral[-20,1](g+5) dz for the bar, plus
+/// integral[-12,0](5-z)(20-g) dz for the plate outside it. F and G below
+/// are the antiderivatives of sqrt(R^2-u^2) and u sqrt(R^2-u^2).
+/// This is 6883.896415329386 mm^3, derived from the profiles, not a modeller's output.
+fn sloped_plate_bar_volume() -> f64 {
+    let h = 14.0 - det::sqrt(131.25);
+    let t = -14.0 + 15.0 * det::sin(det::acos(0.4));
+    let f = |r: f64, u: f64| 0.5 * (u * det::sqrt(r * r - u * u) + r * r * det::asin(u / r));
+    let g = |r: f64, u: f64| {
+        let q = r * r - u * u;
+        -q * det::sqrt(q) / 3.0
+    };
+    let weighted = |r: f64, c: f64, a: f64, b: f64| {
+        (5.0 - c) * (f(r, b - c) - f(r, a - c)) - (g(r, b - c) - g(r, a - c))
+    };
+    let w = |a: f64, b: f64| 5.0 * (b - a) - (b * b - a * a) / 2.0;
+    let area = 7.5 * (20.0 - h) + 5.0 * (t + h) + f(2.5, t + h) + f(15.0, 15.0) - f(15.0, t + 14.0);
+    30.0 * area + 17.5 * w(-12.0, -h) + 20.0 * w(-h, t) - weighted(2.5, -h, -h, t)
+        + 25.0 * w(t, 0.0)
+        - weighted(15.0, -14.0, t, 0.0)
+}
+
+/// Existing smaller rounds remain buildable. The reported 0.2 and 1 mm rounds need
+/// an end across the older round and the curved bar; this test does not claim that
+/// construction is supplied by the diagnostic correction.
+#[test]
+fn smaller_rounds_on_a_sloped_plate_beside_an_older_round_still_build() {
+    use solidcore_ops::{tangent_chain_with, ChainAngles};
+    fixes();
+    let want = sloped_plate_bar_volume();
+    for (scale, turned) in [(1.0, false), (2.0, true)] {
+        let b = sloped_plate_on_round_bar();
+        let point = |[x, y, z]: [f64; 3]| {
+            if turned {
+                [scale * x, -scale * z, scale * y]
+            } else {
+                [scale * x, scale * y, scale * z]
+            }
+        };
+        let axes = if turned {
+            [
+                [scale, 0.0, 0.0, 0.0],
+                [0.0, 0.0, scale, 0.0],
+                [0.0, -scale, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        } else {
+            [
+                [scale, 0.0, 0.0, 0.0],
+                [0.0, scale, 0.0, 0.0],
+                [0.0, 0.0, scale, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        };
+        b.transform(&axes).unwrap();
+        let cubic_scale = scale * scale * scale;
+        let before = b.volume(1e-8).unwrap();
+        assert!((before - cubic_scale * want).abs() <= cubic_scale * 1e-6);
+        let foot = [
+            edge_at(
+                &b,
+                point([-2.271_780_381_305_200_4, 2.5, -7.271_780_381_305_2]),
+            ),
+            edge_at(
+                &b,
+                point([
+                    3.825_745_631_152_514_6,
+                    2.091_650_066_335_189,
+                    -1.174_254_368_847_485_4,
+                ]),
+            ),
+        ];
+        blend(&b, Blend::Round, &foot, &[scale; 2], &[], Corners::Filled).unwrap();
+        assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        assert!(b.volume(1e-8).unwrap() > before);
+        // Read the stored definitions again, as a saved design does.
+        let saved = b.to_smb(false).unwrap();
+        let mut taken = Vec::new();
+        for radius in [0.1, 0.146] {
+            let copy = Body::from_smb(saved.clone(), false).unwrap();
+            let before = copy.volume(1e-8).unwrap();
+            let e = edge_at(&copy, point([5.0, 10.0, 0.0]));
+            let chain = tangent_chain_with(
+                &copy,
+                None,
+                &[e],
+                &[],
+                ChainAngles {
+                    join: 2.0 * PI / 180.0,
+                    smooth: 0.5 * PI / 180.0,
+                    stop_where_creases_close: true,
+                },
+            )
+            .unwrap();
+            assert!(chain.undecided.is_empty());
+            blend(
+                &copy,
+                Blend::Round,
+                &chain.members,
+                &[scale * radius],
+                &[],
+                Corners::Filled,
+            )
+            .unwrap();
+            assert!(copy.check(CheckLevel::All).unwrap().is_valid());
+            assert_eq!(copy.solid_count().unwrap(), 1);
+            let removed = before - copy.volume(1e-8).unwrap();
+            // Beyond y=2.5 the bar and its first round are absent. Each section
+            // of the 17.5 mm straight run removes r^2(tan(pi/8)-pi/8): the
+            // triangle of the 135-degree wedge less the circular segment.
+            let straight = 17.5 * radius * radius * (det::tan(PI / 8.0) - PI / 8.0);
+            assert!(
+                removed + 2e-8 >= cubic_scale * straight,
+                "{scale} {radius}: {removed}"
+            );
+            taken.push(removed);
+        }
+        assert!(taken[1] > taken[0]);
+    }
+}

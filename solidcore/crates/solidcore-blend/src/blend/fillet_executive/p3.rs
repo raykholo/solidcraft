@@ -233,6 +233,19 @@ impl<O> Default for ErrorInfo<O> {
 }
 
 impl<O: Copy> ErrorInfo<O> {
+    /// Attach a boundary site to a newly recorded, site-free no-room refusal.
+    /// Incomplete bounds keep that refusal site-free.
+    fn note_face_fit_site(&mut self, edge: O, fit: &FaceFit<O>) {
+        if let (Some(face), Some(at)) = (fit.face, fit.at) {
+            self.edge = Some(edge);
+            self.vertex = None;
+            self.end_face = None;
+            self.side_face = Some(face);
+            self.location = Some(at);
+            self.no_room_without_site = false;
+        }
+    }
+
     pub(crate) fn assign(&mut self, source: &Self) {
         self.code = source.code;
         self.status = source.status;
@@ -3920,22 +3933,8 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 // face the rail runs off and the point of its boundary the rail reaches,
                 // not only the edge (whose middle, on a closed edge, can be the far side of
                 // the part)
-                if let Some((
-                    edge,
-                    FaceFit {
-                        face: Some(face),
-                        at: Some(at),
-                        ..
-                    },
-                    _,
-                )) = site
-                {
-                    self.error.edge = Some(edge);
-                    self.error.vertex = None;
-                    self.error.end_face = None;
-                    self.error.side_face = Some(face);
-                    self.error.location = Some(at);
-                    self.error.no_room_without_site = false;
+                if let Some((edge, fit, _)) = site {
+                    self.error.note_face_fit_site(edge, &fit);
                 }
                 return refused;
             }
@@ -4372,14 +4371,13 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             let Some([d0, d1]) = fit.offsets else {
                 break;
             };
-            let Some(FaceFit {
-                size: limit,
-                kind: FitKind::Radius,
-                ..
-            }) = access.creation_largest_size_on_its_faces(k, solver, None)?
-            else {
+            let Some(bound) = access.creation_largest_size_on_its_faces(k, solver, None)? else {
                 break;
             };
+            if bound.kind != FitKind::Radius {
+                break;
+            }
+            let limit = bound.size;
             // a ball: both offsets its radius; within the edge's tolerance of the bound, the
             // blend is at it, not past it
             let radius = smos_max(d0.abs(), d1.abs());
@@ -4404,7 +4402,11 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 NoRoomReason::RailLeavesFace,
                 "Fillet Error: a rail rolled over a smooth edge of its face leaves the face beyond (the blend is larger than the faces allow)",
             );
+            // The edge identifies the failed blend; its middle does not locate the
+            // boundary the rail reached. Keep the site found by the sizing search,
+            // as the pre-rollover overflow refusal does.
             self.error.edge = Some(edge);
+            self.error.note_face_fit_site(edge, &bound);
             return refused;
         }
         Err(failed)

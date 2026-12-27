@@ -9,6 +9,43 @@ use crate::intersect::point_class::ClassObjectKind;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
+/// A failed rollover's size search has already found the limiting boundary.
+/// Keep that site, including after a corner left a different vertex and end face.
+#[test]
+fn a_rollover_fit_names_its_boundary_instead_of_an_earlier_corner() {
+    let at = Point3::new(4.5, 0.4, 0.0);
+    let fit = FaceFit {
+        size: 0.16,
+        kind: FitKind::Radius,
+        face: Some(Handle(2)),
+        at: Some(at),
+        smooth_bound: true,
+    };
+    let mut info = ErrorInfo {
+        vertex: Some(Handle(6)),
+        end_face: Some(Handle(7)),
+        location: Some(Point3::new(5.0, 10.65, 0.0)),
+        ..ErrorInfo::default()
+    };
+    info.note_error(FilletErrorType::NoRoom, Some("rail leaves its face"));
+    assert!(info.no_room_without_site);
+    info.note_face_fit_site(Handle(10), &fit);
+    assert_eq!(info.edge, Some(Handle(10)));
+    assert_eq!(info.side_face, fit.face);
+    assert_eq!(info.location, Some(at));
+    assert_eq!(info.vertex, None);
+    assert_eq!(info.end_face, None);
+    assert!(!info.no_room_without_site);
+
+    // A bound without both a face and a point must not expose the preceding
+    // failure's site through FilletSession::error_site.
+    for (face, at) in [(None, fit.at), (fit.face, None), (None, None)] {
+        info.note_error(FilletErrorType::NoRoom, Some("rail leaves its face"));
+        info.note_face_fit_site(Handle(11), &FaceFit { face, at, ..fit });
+        assert!(info.no_room_without_site);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Handle(u8);
 impl ClassObject for Handle {
