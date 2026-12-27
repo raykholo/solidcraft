@@ -342,6 +342,7 @@ fn crossings_and_roll(
     for i in 0..=STATIONS {
         let t = ivl.evaluate(f64::from(i) / f64::from(STATIONS));
         let Some(contacts) = ball(b, t)? else {
+            eprintln!("DIAG ball-unsolved edge={e:?} r={radius} station={i} t={t}");
             return Ok((None, rolled));
         };
         // a contact on a face across a crease steeper than the default roll-over angle: the
@@ -367,6 +368,10 @@ fn crossings_and_roll(
                     .iter()
                     .any(|(_, fs)| fs.contains(&was.face) && fs.contains(&now.face))
                 {
+                    eprintln!(
+                        "DIAG non-seam-switch edge={e:?} r={radius} t={t} rail={rail} {:?}->{:?}",
+                        was.face, now.face,
+                    );
                     return Ok((None, rolled));
                 }
                 // the crossing: the last parameter whose contact is still on the earlier face
@@ -374,6 +379,7 @@ fn crossings_and_roll(
                 for _ in 0..BISECTIONS {
                     let mid = 0.5 * (lo + hi);
                     let Some(at) = ball(b, mid)? else {
+                        eprintln!("DIAG bisection-unsolved edge={e:?} r={radius} t={mid}");
                         return Ok((None, rolled));
                     };
                     let on = at.get(rail).map(|c| c.face);
@@ -387,8 +393,15 @@ fn crossings_and_roll(
                 // test samples it: the two faces' normals at the last contact on the earlier
                 // face, within the Join's budget
                 if !seam_within_budget_at(k, b, &ball, lo, rail, was.face, now.face, budget_deg)? {
+                    eprintln!(
+                        "DIAG seam-budget edge={e:?} r={radius} t={lo} budget={budget_deg}",
+                    );
                     return Ok((None, rolled));
                 }
+                eprintln!(
+                    "DIAG crossing edge={e:?} r={radius} t={} rail={rail} {:?}->{:?}",
+                    0.5 * (lo + hi), was.face, now.face,
+                );
                 out.push((0.5 * (lo + hi), was.face, now.face));
             }
         }
@@ -413,6 +426,10 @@ fn crossings_and_roll(
         let least = shortest_piece(fit + 2.0 * face_zone(b, on)?) / speed;
         if near > tol && near > least {
             apart.push((t, was, now));
+        } else {
+            eprintln!(
+                "DIAG end-filter edge={e:?} r={radius} t={t} near={near} tol={tol} least={least}",
+            );
         }
     }
     let mut out = apart;
@@ -608,9 +625,14 @@ fn split_at_crossings(
         // an edge whose crossings are not decided is not split, but the creases its solved
         // stations' contacts lie past are rolled over all the same
         let (crossings, creases) = crossings_and_roll(k, b, e, r, &mut neighbours)?;
+        eprintln!("DIAG found edge={e:?} r={r} crossings={crossings:?}");
         let crossings = crossings.unwrap_or_default();
         let all: Vec<f64> = crossings.iter().map(|&(t, _, _)| t).collect();
         let off = crossings_off_junctions(b, e, edges, crossings)?;
+        eprintln!(
+            "DIAG junction-filter edge={e:?} r={r} include={} all={all:?} off={off:?}",
+            junctions == Junctions::Split,
+        );
         at_a_junction |= off.len() < all.len();
         let ts = match junctions {
             Junctions::Whole => off,

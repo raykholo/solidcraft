@@ -48111,3 +48111,226 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Diagnostic only: the issue's exact ruled loft and collar, then its reflection in XY.
+/// A(t) = 40 - 28t, B(t) = 30 - 18t, R(t) = 10 - 5t, z = 32t.
+/// With direct paired quarter arcs its area is 4 A B - (4 - pi) R^2. Adding
+/// the 12 mm collar to its integral gives 132864 - (9200/3)(4 - pi) mm^3.
+/// The top-wall rail of a round r is at z = r k / (s(s+1)), k = 18/32,
+/// s = sqrt(1+k^2); it crosses x = 30 - 23z/32 before the rim's vertex.
+/// This probe records blend failures rather than blessing them as expected results.
+#[test]
+fn diagnose_a_rounded_loft_rim_on_its_straight_collar() {
+    use solidcore::blend::contact_crossings::{
+        contact_crossings, split_at_contact_crossings, split_at_junction_crossings,
+    };
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_ops::sweep::loft;
+
+    all_fixes();
+    let profile = |a: f64, b: f64, r: f64, z: f64| {
+        let at = |x, y| [x, y, z];
+        let line = |x0, y0, x1, y1| Curve::Line {
+            start: at(x0, y0),
+            end: at(x1, y1),
+        };
+        let arc = |x, y, start, end| Curve::Arc {
+            center: at(x, y),
+            axis: [0.0, 0.0, 1.0],
+            reference: [1.0, 0.0, 0.0],
+            radius: r,
+            start,
+            end,
+        };
+        vec![
+            line(-a + r, -b, a - r, -b),
+            arc(a - r, -b + r, -PI / 2.0, 0.0),
+            line(a, -b + r, a, b - r),
+            arc(a - r, b - r, 0.0, PI / 2.0),
+            line(a - r, b, -a + r, b),
+            arc(-a + r, b - r, PI / 2.0, PI),
+            line(-a, b - r, -a, -b + r),
+            arc(-a + r, -b + r, PI, 3.0 * PI / 2.0),
+        ]
+    };
+    let lower = profile(40.0, 30.0, 10.0, 0.0);
+    let upper = profile(12.0, 12.0, 5.0, 32.0);
+    let lofted = loft(&[lower.clone(), upper], 1, true).unwrap();
+    let collar = extrude(
+        &lower,
+        [0.0, 0.0, -1.0],
+        12.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let raw = boolean(lofted, collar, BooleanOp::Union).unwrap().unwrap();
+    let raw_want = 132_864.0 - (9_200.0 / 3.0) * (4.0 - PI);
+    assert!(rel(raw.volume(1e-9).unwrap(), raw_want) < 1e-8);
+    assert!(raw.check(CheckLevel::All).unwrap().is_valid());
+
+    // The command supplies drawn-curve runs. Reproduce its tangent-joint matching too;
+    // it can change the point correspondence between sections, hence the loft's volume.
+    use solidcore_ops::sweep::{loft_runs, LoftCurve, LoftRunSection};
+    let section = |a: f64, b: f64, r: f64, z: f64| {
+        let line = |x0, y0, x1, y1| LoftCurve {
+            degree: 1,
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            points: vec![[x0, y0, z, 1.0], [x1, y1, z, 1.0]],
+        };
+        let arc = |x0, y0, x1, y1, x2, y2| {
+            let w = 0.5_f64.sqrt();
+            LoftCurve {
+                degree: 2,
+                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                points: vec![[x0, y0, z, 1.0], [w * x1, w * y1, w * z, w], [x2, y2, z, 1.0]],
+            }
+        };
+        LoftRunSection {
+            pieces: vec![
+                line(-a + r, -b, a - r, -b),
+                arc(a - r, -b, a, -b, a, -b + r),
+                line(a, -b + r, a, b - r),
+                arc(a, b - r, a, b, a - r, b),
+                line(a - r, b, -a + r, b),
+                arc(-a + r, b, -a, b, -a, b - r),
+                line(-a, b - r, -a, -b + r),
+                arc(-a, -b + r, -a, -b, -a + r, -b),
+            ],
+            joins: vec![false; 8],
+        }
+    };
+    let runs = loft_runs(
+        &[section(40.0, 30.0, 10.0, 0.0), section(12.0, 12.0, 5.0, 32.0)],
+        true,
+        true,
+        true,
+    )
+    .unwrap();
+    let curves: Vec<Vec<Curve>> = runs
+        .into_iter()
+        .map(|runs| {
+            runs.into_iter()
+                .map(|run| {
+                    let c = run.curve;
+                    Curve::Nurbs {
+                        degree: c.degree,
+                        points: c.points.into_iter().map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3], h[3]]).collect(),
+                        knots: c.knots,
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let lofted = loft(&curves, 1, true).unwrap();
+    let collar = extrude(
+        &lower,
+        [0.0, 0.0, -1.0],
+        12.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let input = boolean(lofted, collar, BooleanOp::Union).unwrap().unwrap();
+    let before = input.volume(1e-9).unwrap();
+    eprintln!("DIAG command-input volume={before} paired-input-volume={raw_want}");
+    assert!(input.check(CheckLevel::All).unwrap().is_valid());
+    // Hand-derived overall size: x -40..40, y -30..30, z -12..32.
+    // These cap edges pin every extremum, also after the tangent-joint matching.
+    for p in [
+        [0.0, 30.0, -12.0], [0.0, -30.0, -12.0],
+        [40.0, 0.0, -12.0], [-40.0, 0.0, -12.0],
+        [0.0, 12.0, 32.0], [12.0, 0.0, 32.0],
+    ] {
+        let _ = edge_at(&input, p);
+    }
+
+    for hand in [1.0, -1.0] {
+        let body = input.copy().unwrap();
+        if hand < 0.0 {
+            body.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+        }
+        assert!(rel(body.volume(1e-9).unwrap(), before) < 1e-8);
+        assert!(body.check(CheckLevel::All).unwrap().is_valid());
+        let seed = edge_at(&body, [0.0, 30.0, 0.0]);
+        let chain = tangent_chain(&body, None, &[seed], &[], 2.0_f64.to_radians())
+            .unwrap()
+            .members;
+        assert_eq!(chain.len(), 8);
+
+        // 0.15 is the reported working neighbour; 1 and 3 are the requested sizes.
+        for size in [0.15, 1.0, 3.0] {
+            eprintln!("DIAG begin-crossings hand={hand} r={size}");
+            let (mut k, mut brep) = kernel_copy(&body);
+            let edge = brep.edge_list()[seed];
+            let crossings = contact_crossings(&k, &mut brep, edge, size).unwrap();
+            eprintln!("DIAG raw-crossings hand={hand} r={size} ts={crossings:?}");
+            if let Some(ts) = crossings {
+                let curve = edge::evaluation_curve(&brep, edge).unwrap().unwrap();
+                for t in ts {
+                    let p = curve.evaluate_point(&k, t).unwrap();
+                    eprintln!("DIAG crossing-point hand={hand} r={size} p={p:?}");
+                }
+            }
+            for include in [false, true] {
+                let (mut k, mut brep) = kernel_copy(&body);
+                let edges: Vec<_> = chain.iter().map(|&i| brep.edge_list()[i]).collect();
+                let radii = vec![size; edges.len()];
+                let split = if include {
+                    split_at_junction_crossings(&mut k, &mut brep, &edges, &radii)
+                } else {
+                    split_at_contact_crossings(&mut k, &mut brep, &edges, &radii)
+                };
+                match split {
+                    Ok(Some(split)) => eprintln!(
+                        "DIAG direct-split hand={hand} r={size} include={include} pieces={:?}",
+                        split.pieces,
+                    ),
+                    Ok(None) => eprintln!(
+                        "DIAG direct-split-none hand={hand} r={size} include={include}",
+                    ),
+                    Err(e) => eprintln!(
+                        "DIAG direct-split-error hand={hand} r={size} include={include} error={e:?}",
+                    ),
+                }
+            }
+            for kind in [Blend::Round, Blend::Chamfer] {
+                let b = body.copy().unwrap();
+                // Match a new command's Auto turns and KeepEdges overflow.
+                let options = BlendOptions {
+                    turn: Turn::Auto,
+                    edge_overflow: EdgeOverflow::KeepEdges,
+                    ..BlendOptions::default()
+                };
+                eprintln!("DIAG begin-blend hand={hand} kind={kind:?} size={size}");
+                match blend_with(&b, kind, &chain, &[size], &[], Corners::Filled, options) {
+                    Ok(made) => {
+                        let report = b.check(CheckLevel::All).unwrap();
+                        let got = b.volume(1e-9).unwrap();
+                        eprintln!(
+                            "DIAG built hand={hand} kind={kind:?} size={size} volume={got} valid={} dropped={:?}",
+                            report.is_valid(), made.dropped,
+                        );
+                        assert!(report.is_valid(), "{}", report.text);
+                        assert!(made.dropped.iter().all(|d| !d));
+                        assert!(0.0 < got && got < before);
+                    }
+                    Err(e) => eprintln!(
+                        "DIAG refused hand={hand} kind={kind:?} size={size} error={e:?}",
+                    ),
+                }
+            }
+        }
+    }
+    // Preserve the existing counterexample to indiscriminately splitting every junction.
+    eprintln!("DIAG begin-tunnel-control");
+    tunnel_rim_rounds(13.0, 0.0, true, &[0.1, 0.2, 0.3]);
+}

@@ -2066,12 +2066,26 @@ fn split_from_before(
     let log_failed = k.blend_face_log.take();
     let note = crate::session::note();
     b.restore(saved);
-    for split in [split_at_contact_crossings, split_at_junction_crossings] {
+    for (attempt, split) in [split_at_contact_crossings, split_at_junction_crossings]
+        .into_iter()
+        .enumerate()
+    {
+        eprintln!("DIAG split-pass attempt={attempt} edges={:?}", p.edges);
         k.blend_face_log = log_before.cloned();
         match pass_split_at_contact_crossings(k, b, p, split) {
-            Ok(Some(Ok(made))) => return Ok(Some(made)),
+            Ok(Some(Ok(made))) => {
+                eprintln!("DIAG split-pass-built attempt={attempt}");
+                return Ok(Some(made));
+            }
             Err(e) if e.is_cancelled() => return Err(e),
-            Ok(_) | Err(_) => {}
+            Err(e) => eprintln!("DIAG split-pass-error attempt={attempt} error={e:?}"),
+            Ok(Some(Err(Refused::Error(e)))) => {
+                eprintln!("DIAG split-pass-refused attempt={attempt} error={e:?}");
+            }
+            Ok(Some(Err(Refused::Corner(_)))) => {
+                eprintln!("DIAG split-pass-corner attempt={attempt}");
+            }
+            Ok(None) => eprintln!("DIAG split-pass-no-split attempt={attempt}"),
         }
     }
     b.restore(failed);
@@ -2290,6 +2304,13 @@ fn pass_on(
         let mut step = prepared
             .and_then(|()| s.create_corners(k, None))
             .map(|()| Ok(Vec::new()));
+        if let Err(e) = &step {
+            eprintln!(
+                "DIAG prepare-corners split={} prepared={prepared_ok} chamfer={} error={e:?}",
+                p.seam_split,
+                p.section.chamfer(),
+            );
+        }
         if s.rolled_past_a_wall() {
             note_wall_roll();
         }
@@ -2329,6 +2350,11 @@ fn pass_on(
                     s.corner_patch_faces().map(|marked| Ok((set_back, marked)))
                 }
                 Err(e) => {
+                    eprintln!(
+                        "DIAG do-filleting split={} chamfer={} error={e:?}",
+                        p.seam_split,
+                        p.section.chamfer(),
+                    );
                     if p.overflow.is_some()
                         && s.error_info().code == FilletErrorType::OverflowFirst as i32
                     {
@@ -10546,6 +10572,13 @@ fn blend_on_body_inner(
     };
     // the faces the sessions logged before the pass, for the pass again
     let log_before = before.is_some().then(|| k.blend_face_log.clone());
+    eprintln!(
+        "DIAG split-gate round={} watching={} armed={} saved={} swept={has_swept}",
+        kind == Blend::Round,
+        matches!(split_state, SeamSplit::Watching(_)),
+        split_state == SeamSplit::Armed,
+        before.is_some(),
+    );
     let mut tried = crate::attempts::begin("ops.session.first_pass");
     tried.note("may_go_first", &may_go_first);
     tried.note("may_be_chain", &may_be_chain);

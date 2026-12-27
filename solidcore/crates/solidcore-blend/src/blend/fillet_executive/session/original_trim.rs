@@ -246,6 +246,9 @@ impl OriginalSurfaceTrimAccess<FilletObject, FaceId> for TrimAccess<'_, '_> {
         // 'leaked' outside the fillet's boundaries are an error. The trim used to be
         // dropped then, and the fillet's faces merged into the body left whole.
         if leaked {
+            eprintln!(
+                "DIAG trim-leaked solver={id:?} kept={kept:?} deleted={deleted:?}",
+            );
             executive.error.note_error(
                 FilletErrorType::BadMerge,
                 Some(
