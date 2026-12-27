@@ -14,6 +14,7 @@ use crate::nurbs::b_spline_curve::p1::{BSplineCurveForm, KnotType};
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface::p1::{BSplineSurfaceForm, CanonicalSurfaceData};
 use crate::nurbs::b_spline_surface::{BSplineSurface, SurfParamType};
+use crate::nurbs::knots::Side;
 use crate::surface::implicit::{lies_on, AnalyticSupport};
 use crate::surface::procedural_blend::exact::{ExactClass, ExactRound};
 use crate::surface::surf_of_revolution::SurfOfRevolution;
