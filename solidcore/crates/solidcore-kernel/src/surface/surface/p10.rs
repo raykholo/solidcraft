@@ -48,6 +48,10 @@
 //! - **Contact (not upstream).** Where the combination keeps one of two point
 //!   solutions close together, the point kept takes the
 //!   [`crate::geom::solution_array::Contact::merged`] of both.
+//! - **Repeated curve passages (not upstream).** Point roots with equal surface UVs
+//!   stay distinct when the curve between their parameters is not degenerate at the
+//!   solve's tolerance. A continued circular trim reaches the same surface point on
+//!   every turn; merging those roots by UV or position discarded its original turn.
 //! - **Debug only code** (`SM_DEBUG_CODE` drawing and dumps) and the assertions are not
 //!   ported.
 //! - **Bounds.** The leaf solve takes at most six guesses (upstream's fixed arrays). No
@@ -2029,6 +2033,21 @@ pub fn global_curve_intersect_combine_solutions<O: SolutionObject>(
                 break 'decide;
             }
 
+            // Equal surface coordinates do not identify a curve passage. An
+            // extended circular trim can return to the same point on another turn;
+            // combining those roots loses which piece of curve reaches the surface.
+            // Point hits are duplicates only if the intervening curve is a point
+            // within the solve's existing tolerance. Range joining stays separate.
+            if curr.solution_type == SolutionType::SingleValue {
+                let between = Extent1d::from_min_max(
+                    min2(p(&last_end, 0)?, p(&curr_start, 0)?),
+                    max2(p(&last_end, 0)?, p(&curr_start, 0)?),
+                );
+                if !curve.is_degenerate(k, tol, Some(&between))? {
+                    break 'decide;
+                }
+            }
+
             // When Solution endPoints touch on either curve or surface - combine
             if are_same(p(&last_end, 0)?, p(&curr_start, 0)?)
                 || (are_same(p(&last_end, 1)?, p(&curr_start, 1)?)
@@ -2625,6 +2644,54 @@ mod tests {
         )
         .unwrap();
         array.as_slice().to_vec()
+    }
+
+    /// A curve goes up through `(0.5, 0.5, 0)`, round a rectangle, then up through
+    /// that point again. Its hits at `t = 0.5` and `4.5` have identical surface UVs,
+    /// but are different passages. The old UV equality branch combined them into one.
+    /// A duplicate of the first hit, `1e-9` further along (only `2e-9` in space),
+    /// must still combine within the existing `1e-6` tolerance.
+    #[test]
+    fn separate_curve_passages_through_one_surface_point_stay_separate() {
+        let k = Kernel::default();
+        let cps = [
+            (0.5, -1.0),
+            (0.5, 1.0),
+            (0.75, 1.0),
+            (0.75, -1.0),
+            (0.5, -1.0),
+            (0.5, 1.0),
+        ];
+        let points = cps
+            .iter()
+            .map(|&(x, z)| CPoint::new(x, 0.5, z, NOW))
+            .collect();
+        let nurb = NurbCurve::new(points, 1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0]).unwrap();
+        let curve = Curve::from(BSplineCurve::from_nurb(nurb, 3, false));
+        let mut solutions = SolutionArray::new();
+        for (t, deviation) in [(0.5, 0.0), (0.5 + 1e-9, 2e-9), (4.5, 0.0)] {
+            let mut hit = point_at(t);
+            hit.start.parameters[1] = 0.5;
+            hit.start.solution_value = deviation;
+            solutions.add(&hit);
+        }
+        global_curve_intersect_combine_solutions(
+            &k,
+            &plane(),
+            &Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0),
+            &curve,
+            &curve.natural_interval(),
+            1e-6,
+            &CombineContext::default(),
+            &mut solutions,
+        )
+        .unwrap();
+        let parameters: Vec<f64> = solutions
+            .as_slice()
+            .iter()
+            .map(|s| s.start.parameters[0])
+            .collect();
+        assert_eq!(parameters, vec![0.5, 4.5]);
     }
 
     /// The combination's second phase: a range A (1/100 of the line, long enough to keep,
