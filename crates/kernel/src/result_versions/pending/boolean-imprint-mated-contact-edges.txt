@@ -1,0 +1,1 @@
+boolean: coincident faces acquire contact edges even when their mates already bound other faces (#39221)

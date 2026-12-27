@@ -73,6 +73,9 @@
 //!   upstream's plain `Relate` and its repair. An unambiguous endpoint pairing must fit
 //!   the stored intersection tolerances; existing vertex mates survive coalescing, and
 //!   deleted children leave both the search and the later classification bookkeeping.
+//! - A mated edge is still imprinted into a coincident face that its mate does not
+//!   bound. Coincident copies with shared ends and disjoint faces are glued using
+//!   a whole-curve bound, retaining the existing mate and every incident face.
 //! - **Recursion.** None: `MergeCoincidentSurfaces` calls `MergeCurveOnSurfaces`,
 //!   which calls `MergeCurveClasses`; none calls back.
 
@@ -308,6 +311,89 @@ fn faces_share_surface<O: Copy + PartialEq>(
     } else {
         Ok(false)
     }
+}
+
+/// Join copies of a contact edge without losing either copy's faces. The shared
+/// vertices fix the orientation; the whole-curve bound proves coincidence within
+/// both existing tolerances. Each copy must bound two distinct faces, and no face
+/// may occur on both copies: neither copy can then be a seam or a removable slit.
+///
+/// # Errors
+///
+/// Those of the topology reads and of `GlueEdgesGeneral`.
+fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
+    k: &mut Kernel,
+    brep: &mut impl IntersectorBrepP3<O>,
+    keep: O,
+    delete: O,
+) -> Result<bool> {
+    let faces = brep.edge_faces(keep)?;
+    let other_faces = brep.edge_faces(delete)?;
+    if !brep.edge_is_manifold(keep)? || !brep.edge_is_manifold(delete)? {
+        return Ok(false);
+    }
+    let ([first, last], [other_first, other_last]) = (faces.as_slice(), other_faces.as_slice())
+    else {
+        return Ok(false);
+    };
+    if first == last || other_first == other_last || other_faces.iter().any(|f| faces.contains(f)) {
+        return Ok(false);
+    }
+    // Leave the old successful deletion of redundant same-surface edges alone.
+    if faces_share_surface(brep, keep)? || faces_share_surface(brep, delete)? {
+        return Ok(false);
+    }
+    let Some(start) = brep.edge_start_vertex(keep)? else {
+        return Ok(false);
+    };
+    let Some(end) = brep.edge_other_vertex(keep, Some(start))? else {
+        return Ok(false);
+    };
+    let Some(other_start) = brep.edge_start_vertex(delete)? else {
+        return Ok(false);
+    };
+    let Some(other_end) = brep.edge_other_vertex(delete, Some(other_start))? else {
+        return Ok(false);
+    };
+    // A closed curve's shared vertex alone does not fix its orientation.
+    if start == end {
+        return Ok(false);
+    }
+    let orientation = if start == other_start && end == other_end {
+        OrientType::Same
+    } else if start == other_end && end == other_start {
+        OrientType::Opposite
+    } else {
+        return Ok(false);
+    };
+    let (a, ia) = edge_curve_interval(brep, keep)?;
+    let (b, ib) = edge_curve_interval(brep, delete)?;
+    let tolerance = tol_of(brep, delete)?;
+    let kept_tolerance = tol_of(brep, keep)?;
+    // GlueEdgesGeneral takes the larger existing zone. Preserve the mated edge's
+    // zone as well as its identity; a copy requiring a larger one is not joined here.
+    if !tolerance.is_finite() || !kept_tolerance.is_finite() || tolerance > kept_tolerance {
+        return Ok(false);
+    }
+    if !crate::boolean::api_brep::coincidence_bound(a, &ia, b, &ib).is_some_and(|d| d <= tolerance)
+    {
+        return Ok(false);
+    }
+    let body = brep
+        .edge_brep_handle(keep)?
+        .ok_or(dangling("edge without B-rep"))?;
+    // The bound fits the existing zones; the glue need not grow either one.
+    brep.brep_glue_edges_general(
+        k,
+        body,
+        Some(keep),
+        orientation,
+        0.0,
+        true,
+        Some(delete),
+        None,
+    )?;
+    Ok(true)
 }
 
 /// The full `SmCurveClassification(cpCurve, crInterval, cpUVCurve, sSrcZoneTol3d)`
@@ -1235,8 +1321,10 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
     /// The repair of a failed `Relate(pE1, pE2)` in `MergeCurveClasses`: when exactly
     /// one of the two edges is mated, an unneeded manifold edge between two faces of
     /// one surface (the unmated edge, else the mated edge's mate) is deleted, after
-    /// which the mated edge's mate is replaced by the new pair. When neither repair
-    /// applies, the relation's refusal `relate_error` is the cause of the failure.
+    /// which the mated edge's mate is replaced by the new pair. Copies with shared
+    /// ends, disjoint faces and certified coincident curves are glued instead, keeping
+    /// their faces and the existing relation. When neither repair applies, the
+    /// relation's refusal `relate_error` is the cause of the failure.
     fn repair_edge_relation(
         &mut self,
         k: &mut Kernel,
@@ -1246,6 +1334,21 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         squeezed: &mut SqueezeVertices<O>,
         out: &mut CurveClassesMerge<O>,
     ) -> Result<()> {
+        // A face may have lost an isolated contact loop during the previous Boolean's
+        // cleanup. Imprinting it again must join its edge to the already mated edge,
+        // retaining both sets of faces, rather than delete the new contact again.
+        let copies = match (self.other_mate(Some(e1)), self.brep_mate(Some(e2))) {
+            (None, Some(keep)) => Some((keep, e1)),
+            (Some(keep), None) => Some((keep, e2)),
+            _ => None,
+        };
+        if let Some((keep, delete)) = copies {
+            if glue_contact_copy(k, brep, keep, delete)? {
+                squeezed.deleted_edges.push(delete);
+                out.topology_was_deleted = true;
+                return Ok(());
+            }
+        }
         // when pE2 has a mate but pE1 does not - try to fix things by removing unneeded
         // edges
         if self.brep_mate(Some(e2)).is_some() && self.other_mate(Some(e1)).is_none() {
@@ -2004,14 +2107,22 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             brep.face_edges(this_face_of(b_face, o_face).ok_or(dangling("no face"))?)?;
         let num_edges = edges.len();
         for ii in 0..num_edges {
-            // skip edges already mated to the other side
+            // A mate on another face does not imprint this target face. In particular,
+            // a cavity's tip can belong to its walls but lie inside an unsplit face.
             let edge = *edges.get(ii).ok_or(dangling("edge index past the list"))?;
             let mate = match side {
                 Side::Brep => self.other_mate(Some(edge)),
                 Side::Other => self.brep_mate(Some(edge)),
             };
-            if mate.is_some() {
-                continue;
+            if let Some(mate) = mate {
+                let target = match side {
+                    Side::Brep => o_face,
+                    Side::Other => b_face,
+                }
+                .ok_or(dangling("no face"))?;
+                if brep.edge_faces(mate)?.contains(&target) {
+                    continue;
+                }
             }
 
             // Get the edge's curve and bounding box
