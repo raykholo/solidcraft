@@ -303,7 +303,7 @@ fn update_tool(s: &mut Session, previous: &AmalgamTool) -> Result<bool> {
         {
             solidcraft_doc::amalgam::check_placement(&tool, seeds.len(), *turns, remove_from, add_to)?;
             let include = old.new;
-            *old = Box::new(tool.clone());
+            **old = tool.clone();
             old.new = include;
             owners.push(feature.id);
         }
@@ -337,7 +337,7 @@ fn update_tool(s: &mut Session, previous: &AmalgamTool) -> Result<bool> {
             link.file_sha256 = tool.source.file_sha256.clone();
         }
         if let Some(link) = doc.amalgam_new.get_mut(&component) {
-            link.tool = Box::new(tool.clone());
+            *link.tool = tool.clone();
         }
     }
     trial.set_doc(doc);
