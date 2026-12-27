@@ -817,7 +817,11 @@ fn rolled_off_other_face(body: &Body, rec: &Faces, e: usize, c_face: usize, carr
     let Some(other) = rec.faces_of(e).into_iter().map(|f| f as usize).find(|&f| f != c_face) else {
         return Ok(false);
     };
+    #[cfg(test)]
+    tests::p42565_note(format_args!("rolled_check edge={e} carried_face={c_face} other_face={other}"));
     let (Some(ch), Some(rh)) = (carried.history(), rounded.history()) else {
+        #[cfg(test)]
+        tests::p42565_note(format_args!("rolled_check=false reason=missing_history"));
         return Ok(false);
     };
     let on_carried = |orig: usize| {
@@ -830,7 +834,14 @@ fn rolled_off_other_face(body: &Body, rec: &Faces, e: usize, c_face: usize, carr
     };
     let other_on_carried = on_carried(other);
     let survives = |f: usize| rh.faces.iter().any(|rf| rf.origins.contains(&FaceOrigin::Face { operand: 0, face: f }));
+    #[cfg(test)]
+    tests::p42565_note(format_args!(
+        "rolled_check other_on_carried={other_on_carried:?} surviving={:?}",
+        other_on_carried.iter().copied().filter(|&f| survives(f)).collect::<Vec<_>>()
+    ));
     if other_on_carried.iter().any(|&oc| survives(oc)) {
+        #[cfg(test)]
+        tests::p42565_note(format_args!("rolled_check=false reason=other_face_survives"));
         return Ok(false);
     }
     let own_on_carried = on_carried(c_face);
@@ -848,19 +859,28 @@ fn rolled_off_other_face(body: &Body, rec: &Faces, e: usize, c_face: usize, carr
                     .get(af as usize)
                     .is_some_and(|p| own_on_carried.iter().any(|&oc| p.origins.contains(&FaceOrigin::Face { operand: 0, face: oc })))
             });
+            #[cfg(test)]
+            tests::p42565_note(format_args!("rolled_candidate face={bf} edge={ue} adjacent={adj:?} touches_carried={touches_own}"));
             if !touches_own {
                 candidates.push((bf, ue));
             }
         }
     }
+    #[cfg(test)]
+    tests::p42565_note(format_args!("rolled_check candidates={candidates:?}"));
     if candidates.is_empty() {
         return Ok(false);
     }
     let (Some(bform), Some(rform)) = (body.ops_body(), rounded.ops_body()) else {
+        #[cfg(test)]
+        tests::p42565_note(format_args!("rolled_check=false reason=missing_ops_body"));
         return Ok(false);
     };
-    solidcore_ops::rolled_off_other_face(&bform.0, &bform.1, other, &rform.0, &rform.1, &candidates, along)
-        .map_err(|err| crate::body::ops_failure("checking the rolled face", err))
+    let out = solidcore_ops::rolled_off_other_face(&bform.0, &bform.1, other, &rform.0, &rform.1, &candidates, along)
+        .map_err(|err| crate::body::ops_failure("checking the rolled face", err));
+    #[cfg(test)]
+    tests::p42565_note(format_args!("rolled_check geometric_test={out:?}"));
+    out
 }
 
 /// How many times [`straight_over_mouths`] carries a face on for one blend: once for each of its
@@ -997,6 +1017,8 @@ fn carried_on_round(
     let Some(form) = body.ops_body() else { return Ok(None) };
     let (ops, order) = &*form;
     let Ok(found) = solidcore_ops::carried_faces_ordered(ops, order, e, reach) else { return Ok(None) };
+    #[cfg(test)]
+    tests::p42565_note(format_args!("carried_plan edge={e} reach={reach} faces={found:?}"));
     if found.is_empty() {
         return Ok(None);
     }
@@ -1009,7 +1031,17 @@ fn carried_on_round(
         let lost = std::cell::Cell::new(None);
         let bosses = (beside != Beside::Unread).then_some(BossesBeside { edge: e, reach, lost: &lost });
         let steps = CarryOn { body, faces: Some((&rec, e)), beside: bosses };
-        match solidcore_ops::blend_over_holes(&steps, &Traced::asked(body), &found, body.size(), &blend) {
+        let over = solidcore_ops::blend_over_holes(&steps, &Traced::asked(body), &found, body.size(), &blend);
+        #[cfg(test)]
+        tests::p42565_note(format_args!(
+            "over_holes result={:?}",
+            over.as_ref().map(|out| match out {
+                solidcore_ops::OverHoles::No => "no",
+                solidcore_ops::OverHoles::Refused => "refused",
+                solidcore_ops::OverHoles::Built(_) => "built",
+            })
+        ));
+        match over {
             Ok(solidcore_ops::OverHoles::Built(c)) => {
                 return Ok(Some(carried_over_body(c, body, e)));
             }
@@ -1054,6 +1086,8 @@ fn carried_on_found(
     // A face passed over for a boss or a hole would have carried the round without it: the next
     // face's round ends elsewhere, so it is no answer.
     let mut carried = solidcore_ops::carry_on(&steps, &asked, found, body.size(), made);
+    #[cfg(test)]
+    tests::p42565_note(format_args!("carry_on first={:?} lost={:?}", carried.as_ref().map(Option::is_some), lost.get()));
     // With the holes left unread the round is made on the face as it is, so it has room there and
     // ends there without the boss: on the face carried on it would end elsewhere. Only one that
     // has no room there either is made once more on the faces carried on, keeping the holes.
@@ -1063,6 +1097,8 @@ fn carried_on_found(
         keeping.set(true);
         passed_over.set(false);
         carried = solidcore_ops::carry_on(&steps, &asked, found, body.size(), made);
+        #[cfg(test)]
+        tests::p42565_note(format_args!("carry_on keeping_bores={:?} lost={:?}", carried.as_ref().map(Option::is_some), lost.get()));
         // the same holds for a face the round is refused on for what it would remove
         if passed_over.get() || !matches!(carried, Ok(Some(_))) {
             lost.set(lost.get().or(first));
@@ -1164,7 +1200,14 @@ impl Traced {
     /// picks take it, so what the blend makes of it is made of the asked body's edge.
     fn blended(&self, picks: &[Vec3], edges: &[usize], blend: impl Fn(&Body) -> Result<Body>) -> Result<Traced> {
         use crate::history::EdgeOrigin;
-        let body = blend(&self.body)?;
+        #[cfg(test)]
+        tests::p42565_body("carried_before_blend", &self.body);
+        let out = blend(&self.body);
+        #[cfg(test)]
+        tests::p42565_note(format_args!("carried_blend result={:?}", out.as_ref().map(|_| ())));
+        let body = out?;
+        #[cfg(test)]
+        tests::p42565_body("carried_after_blend", &body);
         let from = body.history().and_then(|h| {
             let mut before = self.from.clone()?;
             let (here, _) = crate::blend_smlib::picked_edges(&self.body, picks).ok()?;
@@ -1269,7 +1312,11 @@ impl solidcore_ops::CarryOnOps for CarryOn<'_> {
             None => Ok(solidcore_ops::Raised::default()),
         };
         match raised {
-            Ok(raised) => Ok(raised),
+            Ok(raised) => {
+                #[cfg(test)]
+                tests::p42565_note(format_args!("raised face={} value={raised:?}", c.face));
+                Ok(raised)
+            }
             Err(solidcore_ops::Error::Cancelled) => Err(crate::watch::cancelled_error("blend")),
             Err(e @ (solidcore_ops::Error::Reentered | solidcore_ops::Error::OutOfFuel { .. })) => {
                 Err(crate::body::ops_failure("taking the flat face's sheet", e))
@@ -1356,19 +1403,29 @@ impl solidcore_ops::CarryOnOps for CarryOn<'_> {
         if beside.lost.get().is_none() {
             beside.lost.set(lost);
         }
+        #[cfg(test)]
+        tests::p42565_note(format_args!("keeps_features lost={lost:?}"));
         Ok(lost.is_none())
     }
 
     fn carried_face_survives(&self, c: &solidcore_ops::CarriedFace, joined: &Traced, history: bool) -> Result<bool> {
+        #[cfg(test)]
+        tests::p42565_body("joined_for_survival", &joined.body);
         if history {
-            return Ok(joined
+            let survives = joined
                 .body
                 .history()
-                .is_some_and(|h| h.faces.iter().any(|f| f.origins.contains(&crate::history::FaceOrigin::Face { operand: 0, face: c.face }))));
+                .is_some_and(|h| h.faces.iter().any(|f| f.origins.contains(&crate::history::FaceOrigin::Face { operand: 0, face: c.face })));
+            #[cfg(test)]
+            tests::p42565_note(format_args!("carried_survives face={} history=true result={survives}", c.face));
+            return Ok(survives);
         }
         let what = "checking the carried face";
         let jform = joined.body.ops_body_result(what, || KernelError::Invalid("a mesh body has no faces".into()))?;
-        solidcore_ops::plane_face_survives(&jform.0, c.origin, c.along, c.across).map_err(|err| crate::body::ops_failure(what, err))
+        let out = solidcore_ops::plane_face_survives(&jform.0, c.origin, c.along, c.across).map_err(|err| crate::body::ops_failure(what, err));
+        #[cfg(test)]
+        tests::p42565_note(format_args!("carried_survives face={} history=false result={out:?}", c.face));
+        out
     }
 }
 
@@ -3976,6 +4033,111 @@ mod tests {
     use cad_geom::det::DetMath;
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::PI;
+
+    // Only this probe enables the test-build observations in the adapter above. Other tests
+    // remain quiet, and release builds contain neither the observations nor this state.
+    thread_local! {
+        static P42565_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(super) fn p42565_note(note: std::fmt::Arguments<'_>) {
+        if P42565_ACTIVE.with(std::cell::Cell::get) {
+            eprintln!("P42565 {note}");
+        }
+    }
+
+    /// Face identities, loop membership and edge ends, without a tessellation or a new solve.
+    pub(super) fn p42565_body(phase: &str, body: &Body) {
+        if !P42565_ACTIVE.with(std::cell::Cell::get) {
+            return;
+        }
+        let rec = body.record();
+        for (f, face) in rec.faces.iter().enumerate() {
+            let history = body.history().and_then(|h| h.faces.get(f));
+            // Keep the analytic supports readable without dumping a round's spline net.
+            let surface = match &face.surface {
+                surface @ (Surface::Plane { .. } | Surface::PlaneThrough { .. } | Surface::Cylinder { .. }) => format!("{surface:?}"),
+                other => format!("{:?}", std::mem::discriminant(other)),
+            };
+            eprintln!("P42565 phase={phase} face={f} surface={surface} loops={:?} history={history:?}", face.loops);
+        }
+        for (e, edge) in rec.edges.iter().enumerate() {
+            let ends = edge.vertices.map(|v| rec.vertices.get(v as usize).map(|v| v.point));
+            eprintln!("P42565 phase={phase} edge={e} ends={ends:?} interval={:?} uses={:?}", edge.interval, edge.uses);
+        }
+    }
+
+    /// Diagnostic only: do not bless the reported wrong volume as an expectation. The route
+    /// log needs `solidcore-attempts`; run this filter alone with `--nocapture --test-threads 1`.
+    #[cfg(feature = "solidcore-attempts")]
+    #[test]
+    fn p42565_round_past_floor_and_wall_routes() {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                P42565_ACTIVE.with(|active| active.set(false));
+            }
+        }
+        P42565_ACTIVE.with(|active| active.set(true));
+        let _restore = Restore;
+        assert!(attempts::enabled());
+        let plane = Plane { origin: Vec3::new(0.0, 20.0, 0.0), x: Vec3::X, y: Vec3::Z };
+        let outline = [(-15.0, -5.0), (2.0, -5.0), (2.0, 0.0), (0.0, 0.0), (-1.2, 1.6), (-15.0, 1.6)].map(|(x, z)| Vec2::new(x, z));
+        let region = Region2 { outer: Loop2::polygon(&outline), holes: vec![] };
+        let pick = Vec3::new(0.0, 17.0, 0.0);
+        let radii = [7.95, 8.0, 8.05];
+        for (variant, length, radii) in [
+            ("blind", 40.0, radii.as_slice()),
+            ("solid_boss", 40.0, radii.as_slice()),
+            ("through", 40.0, radii.as_slice()),
+            ("no_boss", 40.0, radii.as_slice()),
+            // Separate an exact-radius event from a trace event tied to the 40 mm span.
+            ("blind", 39.75, &[8.0][..]),
+            ("blind", 40.25, &[8.0][..]),
+        ] {
+            for &radius in radii {
+                eprintln!("P42565 BEGIN variant={variant} length={length} radius={radius}");
+                let mut body = crate::build::extrude(&plane, std::slice::from_ref(&region), 0.0, length).unwrap().pop().unwrap();
+                if variant != "no_boss" {
+                    let boss = crate::build::cylinder(Vec3::new(1.0, 0.0, -1.0), Vec3::Z, 0.5, 1.1).unwrap();
+                    body = crate::boolean(&body, &boss, crate::BoolOp::Union).unwrap().unwrap();
+                }
+                if variant == "blind" || variant == "through" {
+                    // The through variant ends below the floor (z = -1), rather than in
+                    // the boss (z = 0.05); both cutters end at the reported z = 5.
+                    let bottom = if variant == "blind" { 0.05 } else { -1.0 };
+                    let hole = crate::build::cylinder(Vec3::new(1.0, 0.0, bottom), Vec3::Z, 0.2, 5.0 - bottom).unwrap();
+                    body = crate::boolean(&body, &hole, crate::BoolOp::Cut).unwrap().unwrap();
+                }
+                p42565_body("input", &body);
+                let (picked, _) = crate::blend_smlib::picked_edges(&body, &[pick]).unwrap();
+                eprintln!("P42565 picked={picked:?} before_volume={:.10}", crate::measure(&body).unwrap().volume);
+                let before = crate::encode_native_body(&body).unwrap();
+                // Exclude the setup's booleans from this case's route tree.
+                let _ = attempts::take_jsonl();
+                let out = fillet_removing(&body, &[pick], radius, FilletTurn::Mitre);
+                for line in attempts::take_jsonl().lines() {
+                    eprintln!("P42565 route {line}");
+                }
+                match out {
+                    Ok((out, gone)) => {
+                        match crate::measure(&out) {
+                            Ok(m) => eprintln!(
+                                "P42565 BUILT variant={variant} length={length} radius={radius} volume={:.10} shells={} gone={gone:?}",
+                                m.volume, m.shells
+                            ),
+                            Err(e) => eprintln!("P42565 BUILT_UNMEASURABLE variant={variant} length={length} radius={radius} error={e:?}"),
+                        }
+                        p42565_body("result", &out);
+                        eprintln!("P42565 validity={:?}", out.validity());
+                    }
+                    Err(e) => eprintln!("P42565 REFUSED variant={variant} length={length} radius={radius} error={e:?}"),
+                }
+                assert_eq!(crate::encode_native_body(&body).unwrap(), before, "probe changed its operand");
+                eprintln!("P42565 END variant={variant} length={length} radius={radius}");
+            }
+        }
+    }
 
     /// #39712: how loose an edge has to be before a blend's failure is put down to it. On the parts
     /// measured in a file accurate to 1e-6 mm every blend built at a gap of 3e-5 mm (an edge
