@@ -1,13 +1,16 @@
 //! Tight-corner bridge (tangency-labs/solidcraft#17346 / solidcore#2546): a constant circular round of
-//! radius `R` passing across a tighter same-convexity vertical corner cylinder of radius `r < R`
-//! (either a concave pocket corner or a convex outer corner) between two planar walls square to
-//! the base plane (pocket floor or outer top/bottom face).
+//! radius `R` passing across a tighter same-convexity corner cylinder of radius `r < R`
+//! (either a concave pocket corner or a convex outer corner) between two planar walls.
+//! The cylinder can be inclined to the base plane (pocket floor or outer top/bottom face).
+//! The square-wall construction is described below; `TightCornerSpec` generalizes its
+//! conic sections to drafted walls using their actual contact heights and half-angle weights.
 //!
 //! Concave-over-concave and convex-over-convex are exact solid/air geometric duals: in both
 //! cases, when a rolling ball of radius `R` runs along a tangent chain `W1/F -> Cr/F -> W2/F`,
 //! the ball lies inside `Cr` and does not fit (`1 - R/r < 0`), while the two flanking straight
 //! rounds on `W1/F` and `W2/F` still exist and their base-plane rails meet at the exact
-//! sharp-corner offset point `P` on `F`, at distance `R` from both walls `W1` and `W2`:
+//! sharp-corner offset point `P` on `F`. With square walls it is at distance `R` from
+//! both walls `W1` and `W2`:
 //!
 //! - Let `n_F` be the unit ball-side normal of the base plane `F` (into air / upward on a
 //!   concave pocket floor; into material / downward on a convex top face), `O_r` the point of
@@ -91,15 +94,15 @@ use crate::topology::{edge, vertex, Brep, EdgeId, FaceId, VertexId};
 const OP_BRIDGE: &str = "blend::blend_corner::tight_corner";
 
 /// Active tight-corner corner bridge detected during corner classification: links a tight
-/// same-convexity vertical cylinder solver (`bridge_solver`, radius `r < R`) to its two flanking
+/// same-convexity cylinder solver (`bridge_solver`, radius `r < R`) to its two flanking
 /// planar-wall round solvers (`flank_solvers`, radius `R`) across their shared `base_face`, with
-/// geometric room proved on `base_face`, both flanking edges, both vertical seam edges, and the
+/// geometric room proved on `base_face`, both flanking edges, both cylinder seam edges, and the
 /// corner cylinder.
 #[derive(Debug, Clone)]
 pub struct TightCornerBridge {
     /// Exact corner geometry (`wall_normals[0]` at `vertices[0]`, `wall_normals[1]` at `vertices[1]`).
     pub spec: TightCornerSpec,
-    /// Solver on the tight vertical cylinder / base arc edge.
+    /// Solver on the tight cylinder / base arc edge.
     pub bridge_solver: FilletSolverId,
     /// Flanking straight-edge solvers `[s_0, s_1]` at `[vertices[0], vertices[1]]`.
     pub flank_solvers: [FilletSolverId; 2],
@@ -111,7 +114,7 @@ pub struct TightCornerBridge {
     pub flank_edge_lengths: [f64; 2],
     /// Shared base plane face in `target`.
     pub base_face: FaceId,
-    /// Vertical corner cylinder face in `target`.
+    /// Corner cylinder face in `target`.
     pub cyl_face: FaceId,
     /// Flanking planar wall faces `[f_wall_0, f_wall_1]` in `target`.
     pub wall_faces: [FaceId; 2],
@@ -442,7 +445,7 @@ fn edge_convexity_readonly(
 /// blends on the shared base plane (constant circular rounds, or equal chamfers, #12127: all
 /// three of one kind), derives its exact corner geometry directly from the four actual faces,
 /// and proves single-corner geometric room (`P` strictly inside `base_face`, `setback` inside
-/// both flanking edges, `U_i` inside both vertical seam edges and wall faces, and the top arc
+/// both flanking edges, `U_i` inside both cylinder seam edges and wall faces, and the top arc
 /// midpoint inside `cyl_face`). A chamfer is also declined while its `setback` is within the fit
 /// margin (a thousand of the arc edge's tolerances): `setback > 0` is an open bound, honoured
 /// less the fit margin as every open bound of the blend is.
@@ -521,17 +524,18 @@ pub fn detect_bridge_for_solver<'s>(
     // pocket floors; into material on convex outer top/bottom faces).
     let base_normal_hint = (q_base.dir * d_base.signum()).unitize()?;
     let cyl_axis = q_cyl.dir.unitize()?;
-    if cyl_axis.dot(base_normal_hint).abs() < 1.0 - ORTHO_TOL {
+    let axis_dot_base = cyl_axis.dot(base_normal_hint);
+    if axis_dot_base.abs() <= EFF_ZERO || (chord && axis_dot_base.abs() < 1.0 - ORTHO_TOL) {
         return Ok(None);
     }
-    let axis_origin_hint =
-        q_cyl.point - base_normal_hint * (q_cyl.point - q_base.point).dot(base_normal_hint);
+    let axis_origin_hint = q_cyl.point
+        - cyl_axis * ((q_cyl.point - q_base.point).dot(base_normal_hint) / axis_dot_base);
 
     // Ball must sit on the inside of the r-cylinder (excludes mixed-convexity boss/rim tori,
     // whose ball rolls outside on radius r + R).
     let n_cyl_ball = (q_cyl.normal(mid_pt) * d_cyl.signum()).unitize()?;
-    let radial_in = (axis_origin_hint - mid_pt)
-        - base_normal_hint * (axis_origin_hint - mid_pt).dot(base_normal_hint);
+    let radial_in =
+        (axis_origin_hint - mid_pt) - cyl_axis * (axis_origin_hint - mid_pt).dot(cyl_axis);
     if (radial_in.length() - r).abs() > 10.0 * tol || radial_in.dot(n_cyl_ball) <= 0.0 {
         return Ok(None);
     }
@@ -606,11 +610,14 @@ pub fn detect_bridge_for_solver<'s>(
             return Ok(None);
         }
         let n_wall = (q_wall.dir * d_wall.signum()).unitize()?;
-        if n_wall.dot(base_normal_hint).abs() > ORTHO_TOL {
+        if n_wall.dot(cyl_axis).abs() > ORTHO_TOL
+            || (chord && n_wall.dot(base_normal_hint).abs() > ORTHO_TOL)
+        {
             return Ok(None);
         }
         // Wall plane must meet the cylinder tangentially at v_i.
-        let expected_v = axis_origin_hint - n_wall * r;
+        let expected_v = axis_origin_hint - n_wall * r
+            + cyl_axis * (r * n_wall.dot(base_normal_hint) / axis_dot_base);
         if expected_v.distance(v_pt) > 10.0 * tol {
             return Ok(None);
         }
@@ -688,7 +695,7 @@ pub fn detect_bridge_for_solver<'s>(
     // Room proof 1: both flanking straight edges leave v_start / v_end outward along walls
     // W1, W2 and have strictly more length than the base apex overhang `(R - r) tan(theta_0 / 2)`.
     let setback = spec.base_setback_from_tangent()?;
-    if !(setback.is_finite() && setback > EFF_ZERO) {
+    if !(setback.is_finite() && setback >= 0.0) {
         return Ok(None);
     }
     // (#12127) a chamfer's flanks end on the seam to `P`, which stands `setback` past their
@@ -717,23 +724,24 @@ pub fn detect_bridge_for_solver<'s>(
         }
     }
 
-    // Room proof 2: both vertical wall-cylinder seam edges leave v_start / v_end along
-    // `+base_normal` and have strictly more length than `R`, keeping `U_0` and `U_1` inside
-    // the walls and corner cylinder.
+    // Room proof 2: both wall-cylinder seams follow the cylinder ruling into the part,
+    // with room for their actual contact displacement (not R along the base normal).
     let [u0, u1] = spec.wall_rail_ends();
+    let seam_direction = spec.height_direction().unitize()?;
     for ((((se_i, s_len), v_i), f_wall), u_i) in [(se0, seam_lengths[0]), (se1, seam_lengths[1])]
         .into_iter()
         .zip([v_start, v_end])
         .zip([wf0, wf1])
         .zip([u0, u1])
     {
-        if big_r >= s_len - tol {
+        let v_pt = vertex::point(target, v_i)?;
+        if u_i.distance(v_pt) >= s_len - tol {
             return Ok(None);
         }
         let Some(dir) = edge_tangent_leaving(k, target, se_i, v_i)? else {
             return Ok(None);
         };
-        if dir.dot(spec.base_normal) < 1.0 - 1.0e-3 {
+        if dir.dot(seam_direction) < 1.0 - 1.0e-3 {
             return Ok(None);
         }
         if !contact_in_face(k, target, f_wall, u_i, false)? {
@@ -746,8 +754,7 @@ pub fn detect_bridge_for_solver<'s>(
     if !contact_in_face(k, target, f_base, p_apex, true)? {
         return Ok(None);
     }
-    let top_arc_mid =
-        spec.axis_origin - bisector * spec.corner_radius + spec.base_normal * spec.round_radius;
+    let top_arc_mid = Surface::from(spec.patch()?).evaluate_point(k, Point2::new(0.5, 0.0))?;
     if !contact_in_face(k, target, f_cyl, top_arc_mid, false)? {
         return Ok(None);
     }
@@ -1327,6 +1334,94 @@ mod tests {
     use crate::nurbs::b_spline_surface_n_lib::p2::EvaluateFlags;
     use crate::surface::surf_of_revolution::SurfOfRevolution;
     use core::f64::consts::PI;
+
+    /// Inclining the R5 cylinder changes its base circle to an ellipse, not its radius.
+    /// Inward wall normals `(c,0,-s)`, `(0,c,-s)` and base normal `-Z` give the
+    /// ruling `(t,t,1)` and top-axis point `(30t+5/c,30t+5/c,30)`.
+    /// The R6 flanks' centres are at z=24 and y (or x) `q=24t+6/c`.
+    /// Each seam must stay exactly on that R6 cylinder and meet its ruling tangentially.
+    /// The old specification refuses the first nonzero draft, before constructing a patch.
+    #[test]
+    fn inclined_tight_corner_seams_are_exact_and_g1_after_swapping_or_mirroring() {
+        let k = Kernel::default();
+        for (degrees, other_degrees) in [(2.0_f64, 2.0_f64), (-2.0, -2.0), (0.5, 0.5), (2.0, 3.0)] {
+            let a = degrees.to_radians();
+            let b = other_degrees.to_radians();
+            let n0 = Vec3::new(det::cos(a), 0.0, -det::sin(a));
+            let n1 = Vec3::new(0.0, det::cos(b), -det::sin(b));
+            let origin = Point3::new(
+                30.0 * det::tan(a) + 5.0 / det::cos(a),
+                30.0 * det::tan(b) + 5.0 / det::cos(b),
+                30.0,
+            );
+            for mirror in [1.0, -1.0] {
+                let reflect = |p: Point3| Point3::new(mirror * p.x, p.y, p.z);
+                for walls in [[n0, n1], [n1, n0]] {
+                    let spec = TightCornerSpec::new(
+                        reflect(origin),
+                        Vec3::new(0.0, 0.0, -1.0),
+                        walls.map(reflect),
+                        5.0,
+                        6.0,
+                    )
+                    .unwrap();
+                    assert_eq!(spec.from_stored().unwrap(), spec);
+                    let patch = Surface::from(spec.patch().unwrap());
+                    let axis = spec.wall_normals[0]
+                        .cross(spec.wall_normals[1])
+                        .unitize()
+                        .unwrap();
+                    let apex = spec.base_apex().unwrap();
+                    for (side, normal) in spec.wall_normals.into_iter().enumerate() {
+                        let u = if side == 0 { 0.0 } else { 1.0 };
+                        let ruling = normal.cross(spec.base_normal).unitize().unwrap();
+                        // At P, the circle centre is P + R*n_F; displacement along the
+                        // ruling does not affect distance to the flanking cylinder's axis.
+                        let centre = apex + spec.base_normal * 6.0;
+                        let seam = Curve::from(spec.seam_curve(side, true).unwrap());
+                        for j in 0..=16 {
+                            let v = f64::from(j) / 16.0;
+                            let e = patch
+                                .evaluate(&k, Point2::new(u, v), 1, 1, EvaluateFlags::default())
+                                .unwrap();
+                            let radial = e[0][0] - centre;
+                            let radial = radial - ruling * radial.dot(ruling);
+                            assert!(
+                                (radial.length() - 6.0).abs() < 1e-10,
+                                "{degrees}, {other_degrees}, {side}, {v}"
+                            );
+                            assert!(e[0][0].distance(seam.evaluate_point(&k, v).unwrap()) < 1e-10);
+                            if j < 16 {
+                                assert!(
+                                    e[1][0]
+                                        .unitize()
+                                        .unwrap()
+                                        .dot(radial.unitize().unwrap())
+                                        .abs()
+                                        < 1e-10
+                                );
+                            }
+                        }
+                    }
+                    for j in 0..=16 {
+                        let u = f64::from(j) / 16.0;
+                        let e = patch
+                            .evaluate(&k, Point2::new(u, 0.0), 1, 1, EvaluateFlags::default())
+                            .unwrap();
+                        let radial = e[0][0] - spec.axis_origin;
+                        let radial = radial - axis * radial.dot(axis);
+                        assert!((radial.length() - 5.0).abs() < 1e-10);
+                        assert!(e[0][1].unitize().unwrap().cross(axis).length() < 1e-10);
+                        let e = patch
+                            .evaluate(&k, Point2::new(u, 1.0), 1, 1, EvaluateFlags::default())
+                            .unwrap();
+                        assert!(e[0][0].distance(apex) < 1e-10);
+                        assert!(e[0][1].dot(spec.base_normal).abs() < 1e-10);
+                    }
+                }
+            }
+        }
+    }
 
     fn make_spec_angle(theta_0: f64, r: f64, big_r: f64) -> TightCornerSpec {
         // Bisector along (-1, -1, 0) / sqrt(2) -> rotate by +/- theta_0/2 around +z.

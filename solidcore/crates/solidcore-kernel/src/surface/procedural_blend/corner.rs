@@ -278,7 +278,7 @@ impl TightCornerDefinition {
 
     /// Re-certifies `net` against the four actual support surfaces (`base`, `cylinder`, `walls`):
     /// re-derives the corner centre (intersection of `base` and both walls offset by `R`), virtual
-    /// sharp corner, and exact `3 x 3` rational biquadratic patch directly from the supports,
+    /// sharp corner, and exact rational patch directly from the supports,
     /// verifies agreement with the stored specification, and proves `net` matches the derived
     /// patch within `self.tol`. As an exact corner kind, returns `Ok(0.0)`.
     fn recertify(&self, k: &Kernel, net: &Surface) -> Result<f64> {
@@ -306,11 +306,33 @@ impl TightCornerDefinition {
                 "a tight corner's stored spec disagrees with its support faces",
             ));
         }
-        let patch = derived.patch_from_points(false, v_sharp, p_apex)?;
-        match net_distance(&patch, &form_of(k, net)?) {
+        let mut patch = derived.patch_from_points(false, v_sharp, p_apex)?;
+        let mut form = form_of(k, net)?;
+        // Old records have a biquadratic net. After a rigid move, roundoff can make
+        // their square walls minutely oblique; compare the exact forms at one degree,
+        // including swapped U/V, rather than refusing solely on their representation.
+        let degree = patch
+            .degree(SurfParamType::U)
+            .max(patch.degree(SurfParamType::V))
+            .max(form.degree(SurfParamType::U))
+            .max(form.degree(SurfParamType::V));
+        if degree > 5 {
+            return Err(refuse(
+                "a tight corner's net exceeds its exact patch degree",
+            ));
+        }
+        for param in [SurfParamType::U, SurfParamType::V] {
+            if patch.degree(param) < degree {
+                patch.degree_elevate(param, degree)?;
+            }
+            if form.degree(param) < degree {
+                form.degree_elevate(param, degree)?;
+            }
+        }
+        match net_distance(&patch, &form) {
             Some(d) if d <= self.tol => Ok(0.0),
             _ => Err(refuse(
-                "a tight corner's net is not its exact biquadratic patch",
+                "a tight corner's net is not its exact rational patch",
             )),
         }
     }
