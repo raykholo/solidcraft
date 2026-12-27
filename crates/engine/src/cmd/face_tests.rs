@@ -2796,3 +2796,56 @@ fn offset_face_on_an_island_in_a_pocket_leaves_the_floor_round_it_beside_the_kep
     let by_hand = std::f64::consts::PI * (100.0 - 20.0 * root + 4.0 - 1.0 / 3.0);
     assert!((taken - by_hand).abs() < 1e-3, "{taken}, by hand {by_hand}");
 }
+
+/// The issue's command sequence, including the application's face picking and healing.
+/// The top is `40 + k max(x + y - 20, 0)`, where `k = 0.25 / sqrt(2)`.
+/// The footprint area is 9600; the ramp triangle has area 6050 and mean rise `110 k / 3`.
+/// Moving x = 20 to x = 25 removes `5 * 60 * 40 + k * 5^3 / 6`.
+/// The last term integrates the rise over the 5-by-5 right triangle at the corner.
+#[test]
+fn an_inside_wall_moves_past_a_diagonal_fold_probe() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane":"XY"}));
+    run(
+        &mut s,
+        "sketch.line",
+        json!({"points":[[-40,0],[20,0],[20,-60],[80,-60],[80,50],[-40,50]],"closed":true}),
+    );
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":150,"operation":"new","body_name":"P"}));
+    run(
+        &mut s,
+        "sketch.create",
+        json!({"plane":{"origin":[20,0,0],"x_dir":[0.7071067811865476,0.7071067811865476,0],"y_dir":[0,0,1]}}),
+    );
+    run(
+        &mut s,
+        "sketch.line",
+        json!({"points":[[-150,40],[0,40],[150,77.5],[150,400],[-150,400]],"closed":true}),
+    );
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":600,"direction":"symmetric","operation":"cut","targets":["P"]}));
+    s.refresh();
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    let k = 0.25 * std::f64::consts::FRAC_1_SQRT_2;
+    let was = 40.0 * 9600.0 + k * 6050.0 * 110.0 / 3.0;
+    {
+        let state = s.model.state();
+        assert_eq!(state.bodies.len(), 1);
+        let got = solidcraft_kernel::measure(&state.bodies[0].body).unwrap().volume;
+        eprintln!("DIAG input volume={got} expected={was}");
+        assert!((got - was).abs() < 1e-3, "{got} vs {was}");
+    }
+    let result = s.execute("solid.offset_face", &json!({"faces":[[20,-30,8]],"distance":-5}));
+    eprintln!("DIAG command result={result:?}");
+    result.unwrap();
+    s.refresh();
+    eprintln!("DIAG feature results={:?}", s.model.results);
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    let state = s.model.state();
+    assert_eq!(state.bodies.len(), 1);
+    let want = was - 12_000.0 - k * 125.0 / 6.0;
+    let got = solidcraft_kernel::measure(&state.bodies[0].body).unwrap().volume;
+    eprintln!("DIAG result volume={got} expected={want} error={}", got - want);
+    assert!((got - want).abs() < 1e-3, "{got} vs {want}");
+}

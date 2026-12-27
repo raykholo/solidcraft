@@ -114,6 +114,39 @@ use crate::topology::brep::p9::CurveIdentity;
 use crate::topology::brep::validation::{empty_parameters, lost_manifold, standing};
 use crate::topology::proto_topology::p1::CopyBrepMap;
 
+/// Temporary probe: the assembled faces' edge vertices and curve ends at each stage.
+fn diagnose_fold_sheets(kernel: &Kernel, b: &Brep, stage: &str) -> Result<()> {
+    for f in bp1::faces(b, None)? {
+        kernel.check_cancelled(OP_EXTENDED)?;
+        let edges = crate::topology::face::p4::edges(b, f, None, false, None)?;
+        for e in edges {
+            kernel.check_cancelled(OP_EXTENDED)?;
+            let mut vertices = Vec::new();
+            for v in [
+                crate::topology::edge::start_vertex(b, e)?,
+                crate::topology::edge::end_vertex(b, e)?,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                vertices.push(b.vertex(v)?.point);
+            }
+            let edge = b.edge(e)?;
+            let ends = edge.curve.as_ref().map(|curve| {
+                [
+                    curve.evaluate_point(kernel, edge.interval.min()),
+                    curve.evaluate_point(kernel, edge.interval.max()),
+                ]
+            });
+            eprintln!(
+                "DIAG sheets stage={stage} face={f:?} edge={e:?} \
+                 vertices={vertices:?} curve_ends={ends:?}",
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Not upstream (#26520): the UV trim curves the face `f` holds on the edge uses `keep`
 /// accepts (an edge use of the face's upward face use, or the mate whose slot holds its
 /// trim), each with the edge use whose slot holds it.
@@ -2629,6 +2662,7 @@ impl OffsetExecutive {
     ) -> Result<Brep> {
         let original = given(original, OP_EXTENDED, SM_ERR_NULL_POINTER)?;
         self.check_resolvable(OP_EXTENDED, original)?;
+        diagnose_fold_sheets(kernel, original, "input")?;
         // (not upstream, solidcraft#18301) a local operation's moved face whose loops touch
         // at a vertex has that vertex split into one per fan first: the moved surface meets
         // each side's walls in its own point (`split_moved_face_pinches`). The input here is
@@ -3072,7 +3106,9 @@ impl OffsetExecutive {
             // the edges that run past a step wall's corner or a gap segment's end (after
             // WR-531's caps below, in the fork's order)
             self.reconstruct_periodic_boundaries(kernel, original, notifications)?;
+            diagnose_fold_sheets(kernel, self.required_offset_brep()?, "before-gaps")?;
             let gap_ends = self.close_loop_gaps(kernel, original, notifications)?;
+            diagnose_fold_sheets(kernel, self.required_offset_brep()?, "after-gaps")?;
 
             // Not upstream (WR-531; the fork's tangency-labs/smlib@d5dadaa): a vertex where
             // one face closes on itself to a point (a cone's apex, the tip of a drilled hole:
@@ -3256,7 +3292,13 @@ impl OffsetExecutive {
                 Some(offset) if self.shell_cavity => Some(vertex_balls(offset)?),
                 _ => None,
             };
+            eprintln!(
+                "DIAG assembly merge={} breakthrough={breakthrough}",
+                self.merge_results(),
+            );
+            diagnose_fold_sheets(kernel, self.required_offset_brep()?, "before-assembly")?;
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            diagnose_fold_sheets(kernel, &result, "after-assembly")?;
             let made_by_merge = match before_merge {
                 Some(before) => vertices_made(&result, &before)?,
                 None => Vec::new(),
