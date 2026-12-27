@@ -38266,6 +38266,118 @@ fn floor_and_wall() -> Body {
     .unwrap()
 }
 
+/// P42378: diagnostic only. A floor just narrower than a chamfer of 4, a bore leaning
+/// towards the wall, and a block covering its x-positive half. No reporter data is used.
+/// The floor width d = 4 - sqrt(0.003) clips 40 * (4-d)^2 / 2 = 0.06 from
+/// the triangle of volume 320. The block occupies 1 * 1.6 * 0.5 = 0.8 above it.
+/// In the bore's perpendicular section (u,v), u^2+v^2 <= 0.25, put
+/// q = sqrt(1+s^2), y = 2 + q*v - s*z. The chamfer z = 4-y gives
+/// z = (2-q*v)/(1-s), and dy*dz = q*dv*dz. Over u < 0 the odd v term
+/// integrates to zero: V_hole = pi*0.25*q/(1-s), 0.877... at s = 0.1.
+/// Hence the added volume should be 319.94 - 0.8 - V_hole = 318.263 to 0.001.
+/// Logs, rather than a failing volume assertion, distinguish the unproved paths.
+#[test]
+fn p42378_blend_mouth_rulings_probe() {
+    use solidcore::blend::carried_face::{carried_faces, raised};
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    let d = 4.0 - 0.003_f64.sqrt();
+    let with = |a, b, op| boolean(a, b, op).unwrap().unwrap();
+    // The sunken control closes the covered half below the floor too; the floor-level
+    // block does not. Their desired added volumes above z = 0 are identical.
+    for (slope, hole, boss, sunk) in [
+        (0.0_f64, false, false, false),
+        (0.0, false, true, false),
+        (0.1, true, false, false),
+        (0.0, true, true, false),
+        (0.0, true, true, true),
+        (0.01, true, true, false),
+        (0.01, true, true, true),
+        (0.1, true, true, false),
+        (0.1, true, true, true),
+    ] {
+        let mut body = with(
+            make_box([0.0, -2.0, -3.0], [40.0, d + 2.0, 3.0]).unwrap(),
+            make_box([0.0, -2.0, 0.0], [40.0, 2.0, 10.0]).unwrap(),
+            BooleanOp::Union,
+        );
+        if hole {
+            let q = (1.0 + slope * slope).sqrt();
+            let axis = [0.0, -slope / q, 1.0 / q];
+            let bore = extrude(
+                &[Curve::Arc {
+                    center: [20.0, 2.0 + 5.0 * slope, -5.0],
+                    axis,
+                    reference: [1.0, 0.0, 0.0],
+                    radius: 0.5,
+                    start: 0.0,
+                    end: 2.0 * PI,
+                }],
+                axis,
+                20.0,
+                0.0,
+                DraftCorner::default(),
+                true,
+            )
+            .unwrap();
+            body = with(body, bore, BooleanOp::Subtract);
+        }
+        if boss {
+            let bottom = if sunk { -0.5 } else { 0.0 };
+            body = with(
+                body,
+                make_box([20.0, 1.2, bottom], [1.0, 1.6, 0.5 - bottom]).unwrap(),
+                BooleanOp::Union,
+            );
+        }
+        let picked = edge_at(&body, [2.0, 0.0, 0.0]);
+        let (k, mut b) = kernel_copy(&body);
+        let edge = b.edge_list()[picked];
+        let label = format!("slope={slope} hole={hole} boss={boss} sunk={sunk}");
+        let found = carried_faces(&k, &mut b, edge, 4.0).unwrap();
+        let nominal_aside = slope / (1.0 + slope * slope).sqrt();
+        eprintln!(
+            "P42378 {label}: carried_faces={} nominal_aside={nominal_aside:.9} \
+             within_legacy_lean_limit={}",
+            found.len(),
+            nominal_aside <= 0.02,
+        );
+        for c in found {
+            let r = match raised(&k, &mut b, &c, edge) {
+                Ok(r) => r,
+                Err(error) => {
+                    eprintln!("P42378 {label}: face={:?} raised_error={error:?}", c.face);
+                    continue;
+                }
+            };
+            let up = c.along.cross(c.across);
+            eprintln!(
+                "P42378 {label}: face={:?} up={up:?} contact={:?} short={} ledge={} \
+                 unopened={} lids={} covered={} open={} open_aside={} aside_feet={} bores={}",
+                c.face,
+                c.contact,
+                r.short,
+                r.ledge,
+                r.unopened,
+                r.lids.len(),
+                r.covered.len(),
+                r.open.len(),
+                r.open_aside.len(),
+                r.aside_feet.len(),
+                r.bores.len(),
+            );
+            for (plane, outline) in r.open_aside {
+                eprintln!(
+                    "P42378 {label}: opening_axis={:?} opening_area={:?}",
+                    plane[0].cross(plane[1]),
+                    outline.outer.signed_area(),
+                );
+            }
+        }
+    }
+}
+
 /// [`floor_and_wall`] with a tube `height` tall on the floor, its middle `off` from the wall:
 /// round of radius 1.5, or `square` with sides of 3, its bore of radius 0.8 right through.
 fn wall_and_tube(off: f64, height: f64, square: bool) -> Body {

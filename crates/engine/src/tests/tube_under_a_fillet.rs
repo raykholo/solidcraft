@@ -1089,3 +1089,85 @@ fn a_round_over_a_leaning_hole_is_not_open_over_the_boss_beside_it() {
     );
     assert!((made - right).abs() < 1e-2, "{made} against {right}");
 }
+
+/// P42378, the same invented fixture as the ops mouth probe. The floor ends at
+/// d = 4-sqrt(0.003), so the chamfer's triangle loses exactly 0.06 mm3 over its
+/// length of 40. The bore section is u^2+v^2 <= 0.25, with y = 2+q*v-s*z,
+/// q = sqrt(1+s^2). On z = 4-y its height is (2-q*v)/(1-s); its Jacobian is q.
+/// The uncovered half therefore removes pi*0.25*q/(1-s) = 0.877... at s=0.1.
+/// The boss removes 0.8, giving 318.263 mm3 added, to 0.001.
+/// For the fillet, solve (y-4)^2+(z-4)^2=16 on the same ruling. Its lower root
+/// h(v) is integrated with v=0.5*sin(t): q/4 * integral cos(t)^2*h(v) dt.
+/// The boss removes integral min(0.5, 4-sqrt(16-(y-4)^2)) dy, y=1.2..2.8.
+/// These are independent section integrals, not measurements of another build.
+fn p42378_mouth_probe(chamfer: bool) {
+    let eps = 0.003_f64.sqrt();
+    let d = 4.0 - eps;
+    let height = |y: f64| 4.0 - (16.0 - (y - 4.0).powi(2)).sqrt();
+    let integral = |lo: f64, hi: f64, f: &dyn Fn(f64) -> f64| {
+        let n = 20_000;
+        let step = (hi - lo) / f64::from(n);
+        (0..n).map(|i| f(lo + (f64::from(i) + 0.5) * step) * step).sum::<f64>()
+    };
+    let tail = 4.0 * eps - 0.5 * (eps * (16.0 - eps * eps).sqrt() + 16.0 * (eps / 4.0).det_asin());
+    let full = if chamfer { 319.94 } else { 40.0 * (16.0 * (1.0 - PI / 4.0) - tail) };
+    for (slope, hole, boss, sunk) in [
+        (0.0_f64, false, false, false),
+        (0.0, false, true, false),
+        (0.1, true, false, false),
+        (0.0, true, true, false),
+        (0.0, true, true, true),
+        (0.01, true, true, false),
+        (0.01, true, true, true),
+        (0.1, true, true, false),
+        (0.1, true, true, true),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [0, -2, -3], "length": 40, "width": d+2.0, "height": 3, "operation": "new", "body_name": "B"}));
+        run(&mut s, "solid.box", json!({"corner": [0, -2, 0], "length": 40, "width": 2, "height": 10, "operation": "join", "targets": ["B"]}));
+        let q = (1.0 + slope * slope).sqrt();
+        if hole {
+            run(&mut s, "solid.cylinder", json!({"base": [20, 2.0+5.0*slope, -5], "axis": [0, -slope/q, 1.0/q], "radius": 0.5, "height": 20, "operation": "cut", "targets": ["B"]}));
+        }
+        if boss {
+            let bottom = if sunk { -0.5 } else { 0.0 };
+            run(&mut s, "solid.box", json!({"corner": [20, 1.2, bottom], "length": 1, "width": 1.6, "height": 0.5-bottom, "operation": "join", "targets": ["B"]}));
+        }
+        let bore = if !hole {
+            0.0
+        } else if chamfer {
+            PI * 0.25 * q / (1.0 - slope)
+        } else {
+            integral(-PI / 2.0, PI / 2.0, &|t| {
+                let v = 0.5 * t.det_sin();
+                let a = -2.0 + q * v;
+                let b = 4.0 + a * slope;
+                let h = (b - (b * b - q * q * a * a).sqrt()) / (q * q);
+                q * 0.25 * t.det_cos().powi(2) * h
+            })
+        };
+        let occupied = if !boss { 0.0 } else if chamfer { 0.8 } else { integral(1.2, 2.8, &|y| height(y).min(0.5)) };
+        let expected = full - occupied - if boss { bore } else { 2.0 * bore };
+        let before = volume(&mut s);
+        let command = if chamfer { "solid.chamfer" } else { "solid.fillet" };
+        let params = if chamfer { json!({"edges": [[2, 0, 0]], "distance": 4}) } else { json!({"edges": [[2, 0, 0]], "radius": 4}) };
+        let result = s.execute(command, &params);
+        let added = volume(&mut s) - before;
+        eprintln!(
+            "P42378 {command} slope={slope} hole={hole} boss={boss} sunk={sunk}: result={result:?} added={added:.9} expected={expected:.9} error={:.9}",
+            added - expected,
+        );
+        // This is a probe, not a regression marked passing: print refusals and wrong
+        // successes too, so one log covers every case before a production fix is chosen.
+    }
+}
+
+#[test]
+fn p42378_chamfer_over_a_partly_covered_leaning_hole_probe() {
+    p42378_mouth_probe(true);
+}
+
+#[test]
+fn p42378_fillet_over_a_partly_covered_leaning_hole_probe() {
+    p42378_mouth_probe(false);
+}
