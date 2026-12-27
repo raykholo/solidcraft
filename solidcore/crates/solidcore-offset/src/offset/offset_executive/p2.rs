@@ -735,6 +735,15 @@ fn prove_offset_neither_collapses_nor_folds(
     let resolution = original.tolerance();
     check_reach(distance, resolution)?;
     let least = least_wall_at(kernel, base, distance, Some(uv_box))?;
+    eprintln!(
+        "DIAG offset-preflight op={operation} face={face:?} distance={distance} resolution={resolution} uv-box={uv_box:?} least={least:?}"
+    );
+    if least.is_some_and(|l| l.radius < distance.abs()) {
+        eprintln!(
+            "DIAG offset-preflight-net face={face:?} net={:?}",
+            crate::offset::construction::sheets::witness_net(base),
+        );
+    }
     if let Some(singular) = least.and_then(|least| singular_at(least.radius, distance, resolution))
     {
         if singular.collapses {
@@ -749,7 +758,9 @@ fn prove_offset_neither_collapses_nor_folds(
             .into_error());
         }
     }
-    match face_regularity(kernel, original, face, base, distance, uv_box, least)? {
+    let regularity = face_regularity(kernel, original, face, base, distance, uv_box, least)?;
+    eprintln!("DIAG offset-verdict face={face:?} verdict={regularity:?}");
+    match regularity {
         Regularity::Regular => Ok(()),
         Regularity::Folds { largest, at } => Err(Failure::new(
             operation,
@@ -787,11 +798,24 @@ fn face_regularity(
     };
     let trimmed = TrimmedFace::of(kernel, original, face, uv_box)?;
     let region = trimmed.as_ref().map(|t| t as &dyn FaceRegion);
+    eprintln!(
+        "DIAG fold-region face={face:?} trimmed={} least-class={:?}",
+        trimmed.is_some(),
+        least.and_then(|l| {
+            let [u, v] = l.at;
+            trimmed.as_ref().map(|t| t.classify(u, v))
+        }),
+    );
     // the box's least radius, where its point is the face's own and the offset is proved to fold
     // there, is the whole answer: neither the forms nor a second search for the radius
     if let Some(folds) = least.and_then(|least| fold_at_least_wall(base, distance, region, least)) {
+        eprintln!("DIAG fold-path face={face:?} path=least-wall verdict={folds:?}");
         return Ok(folds);
     }
+    eprintln!(
+        "DIAG fold-path face={face:?} path=subdivision trimmed={}",
+        trimmed.is_some(),
+    );
     match region {
         Some(region) => certify_regular_on(kernel, base, distance, Some(uv_box), region, None),
         None => certify_regular_knowing(kernel, base, distance, Some(uv_box), least),

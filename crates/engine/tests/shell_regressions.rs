@@ -1000,3 +1000,42 @@ fn right_shells_beside_slots_at_small_angles_are_not_refused() {
         assert!((got - want).abs() < 1e-3, "{part}: {got}, not {want}");
     }
 }
+
+/// Diagnostic only: exercise the authored tangent chains, including their different results
+/// when reversed. The 2 mm reverse-order volume follows the cylinder/torus integrals:
+/// `13939.5 + (1174 / 3) pi + (21 / 8) pi^2` cubic millimetres.
+#[test]
+fn shell_top_round_over_tight_upright_diagnostic() {
+    for (reverse, mirrored, wall) in [(false, false, 1.6), (false, false, 2.0), (false, true, 2.0), (true, false, 2.0)] {
+        eprintln!("DIAG case reverse={reverse} mirrored={mirrored} wall={wall}");
+        let mut s = crate::session();
+        run(
+            &mut s,
+            "solid.box",
+            json!({"corner": [0, 0, 0], "length": 60, "width": 40, "height": 30, "operation": "new", "body_name": "P"}),
+        );
+        let upright_x = if mirrored { 60 } else { 0 };
+        let upright = json!({"edges": [[upright_x, 0, 15]], "radius": 2.5});
+        let top = json!({"edges": [[30, 0, 30]], "radius": 6});
+        let rounds = if reverse { [top, upright] } else { [upright, top] };
+        for params in rounds {
+            run(&mut s, "solid.fillet", params);
+        }
+        sound(&s);
+        eprintln!("DIAG before-shell volume={}", volume(&s));
+        let result = s.execute("solid.shell", &json!({"faces": [[30, 20, 0]], "thickness": wall}));
+        eprintln!("DIAG shell-result {result:?}");
+        if result.is_ok() {
+            sound(&s);
+            let got = volume(&s);
+            eprintln!("DIAG after-shell volume={got}");
+            if reverse {
+                let pi = std::f64::consts::PI;
+                let want = 13_939.5 + (1174.0 / 3.0) * pi + (21.0 / 8.0) * pi * pi;
+                assert!((got - want).abs() < 1e-3, "reverse volume {got}, want {want}");
+            }
+        } else {
+            assert!(!reverse && wall > 1.6, "the reported building control was refused: {result:?}");
+        }
+    }
+}

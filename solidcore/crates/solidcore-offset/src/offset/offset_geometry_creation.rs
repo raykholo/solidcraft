@@ -4734,6 +4734,16 @@ impl OffsetGeometryCreation {
             .face_surface(face)?
             .ok_or(dangling("face without surface"))?;
 
+        let corner = brep.surface(sur)?.procedural_blend().and_then(|b| b.corner());
+        if let Some(corner) = corner {
+            eprintln!(
+                "DIAG corner-offset kind={:?} spec={:?} faceuse-sign={sign} executive-distance={}",
+                corner.kind(),
+                corner.as_tight_corner().map(|c| c.spec()),
+                self.offset_distance,
+            );
+        }
+
         // WR-464 (#1072; the fork's 758829c): an
         // offset that shrinks the surface onto its spine or past it is no surface, as the
         // surface says, asked before the offset is made (an exact offset that refuses to pass

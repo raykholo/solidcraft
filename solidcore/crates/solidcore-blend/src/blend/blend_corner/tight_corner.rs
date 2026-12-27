@@ -872,6 +872,7 @@ pub fn classify_tight_corners<'s>(
         if c0 == c1 {
             continue;
         }
+        eprintln!("DIAG tight-bridge spec={:?}", bridge.spec);
         let shared = Arc::new(bridge);
         for (side, corner_idx) in [(0_usize, c0), (1_usize, c1)] {
             if let Some(corner) = corners.get_mut(corner_idx) {

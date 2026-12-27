@@ -6104,7 +6104,13 @@ fn proved_fold(net: &Nurbs, d: f64, u: f64, v: f64) -> bool {
     let x = x2.sqrt();
     let q = x2 * x2 - di * x * h + di * di * k;
     let sum = Ivl::from(2.0) * x2 * x - di * h;
-    q.hi < 0.0 || sum.hi < 0.0
+    let folds = q.hi < 0.0 || sum.hi < 0.0;
+    if folds {
+        eprintln!(
+            "DIAG proved-fold d={d} uv=({u},{v}) normal-squared={x2:?} determinant-numerator={q:?} trace-numerator={sum:?} partials={p:?}"
+        );
+    }
+    folds
 }
 
 /// The normal numerator `S_u x S_v` of `s` at `(u, v)` on the spans `sides` picks, where it is
