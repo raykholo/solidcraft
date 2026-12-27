@@ -1479,6 +1479,15 @@ enum Exact {
     Torus(Implicit),
 }
 
+fn px(c: &Exact) -> String {
+    match c {
+        Exact::Plane(t) => format!("plane {:?} {:?}", t.point, t.raw),
+        Exact::Quadric(q) => format!("quadric {q:?}"),
+        Exact::Torus(q) => format!("torus {q:?}"),
+        Exact::Net(_) => "net".to_string(),
+    }
+}
+
 /// `surface`'s class: its analytic label (a plane, cylinder, cone or sphere) with its NURBS
 /// form proved on that label's implicit equation ([`implicit::lies_on`], the owner's rule
 /// for an exact class at bound 0). [`net::Net::of`] supplies the other exact nets, including
@@ -5852,6 +5861,7 @@ pub fn local_extension_reach_across(
             },
             None => None,
         };
+        eprintln!("P39442 class {face:?} moved={} {}", is_moved(Some(face)), c.as_ref().map_or("NONE".to_string(), px));
         classes.push((face, c.clone()));
         c.ok_or_else(uncertified)
     };
@@ -5916,7 +5926,11 @@ pub fn local_extension_reach_across(
                     &uncertified,
                     &mut found,
                     &mut horizons,
-                )?;
+                )
+                .map_err(|e| {
+                    eprintln!("P39442 corner {vertex:?} of {own_face:?} at {:?} REFUSED: {e:?}", crate::topology::vertex::point(b, vertex));
+                    e
+                })?;
             }
             let (radial, seam) = match eu::radial(b, edgeuse)? {
                 Some(r) if r != edgeuse && eu::face(b, r)? != own_face => (Some(r), false),
@@ -6083,6 +6097,7 @@ pub fn local_extension_reach_across(
                 // a length to extend by ([`Slack::Part`]), not recorded
                 pieces_to(&piece, Slack::Part, bounds, pair, None).map(Some)
             };
+            eprintln!("P39442 edge {e:?} own {own_face:?} moved={own_moved} [{}] other {other_face:?} moved={other_moved} [{}]", px(&own), px(&other));
             let (reach, apart, crosses) = match (&own, &other) {
                 (&Exact::Plane(a), &Exact::Plane(c)) => {
                     match plane_pair(a, c, tangent_sine, tolerance) {
@@ -7240,6 +7255,7 @@ fn corner(
         }
         others.push((f, c));
     }
+    eprintln!("P39442 corner {:?} {p:?} own {:?} [{}] others {:?}", at.vertex, at.own, px(&a), others.iter().map(|(f, c)| format!("{f:?} {}", px(c))).collect::<Vec<_>>());
     // one face besides the own one (a seam's end, the own face on both sides of the seam):
     // no three surfaces meet here, only the two along the edges through the vertex, whose
     // pieces bound the meeting up to their ends, the vertex included (#22809: a drafted

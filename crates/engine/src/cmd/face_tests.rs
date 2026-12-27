@@ -2796,3 +2796,26 @@ fn offset_face_on_an_island_in_a_pocket_leaves_the_floor_round_it_beside_the_kep
     let by_hand = std::f64::consts::PI * (100.0 - 20.0 * root + 4.0 - 1.0 / 3.0);
     assert!((taken - by_hand).abs() < 1e-3, "{taken}, by hand {by_hand}");
 }
+
+#[test]
+fn probe_39442_top_beside_a_chamfered_rim_on_a_slant() {
+    for rim in [false, true] {
+        for by in [0.4, -0.4] {
+            let mut s = crate::Session::new(solidcraft_doc::Document::new("probe"));
+            let mut go = |id: &str, p: serde_json::Value| match s.execute(id, &p) {
+                Ok(r) => eprintln!("P39442 {id} ok {}", r.to_string().chars().take(700).collect::<String>()),
+                Err(e) => eprintln!("P39442 {id} ERROR {e}"),
+            };
+            eprintln!("P39442 ===== rim={rim} by={by}");
+            go("solid.box", serde_json::json!({"corner": [0, 0, 0], "length": 45, "width": 30, "height": 15, "operation": "new", "body_name": "A"}));
+            go("solid.chamfer", serde_json::json!({"edges": [[0, 15, 15]], "distance": 10.34}));
+            go("solid.cylinder", serde_json::json!({"base": [11.797, 14.0, -1], "axis": [0, 0, 1], "radius": 3.284, "height": 40, "operation": "cut", "targets": ["A"]}));
+            if rim {
+                go("solid.chamfer", serde_json::json!({"edges": [[8.656495181, 14.960148678, 13.316495181]], "distance": 1.3136}));
+            }
+            go("solid.offset_face", serde_json::json!({"faces": [[40, 15, 15]], "distance": by}));
+            go("inspect.measure", serde_json::json!({}));
+        }
+    }
+    panic!("probe finished");
+}

@@ -2115,7 +2115,13 @@ fn attempted_once(
         *notifications.attributes = attributes;
     }
     match done {
-        Ok(done) => done,
+        Ok(done) => {
+            match &done {
+                Err(e) => eprintln!("P39442 attempt REFUSED faces={faces:?}: {e:?}"),
+                Ok(r) => eprintln!("P39442 attempt built={}", matches!(r, Some(Run::Built { .. }))),
+            }
+            done
+        }
         Err(panic) => resume_unwind(panic),
     }
 }
