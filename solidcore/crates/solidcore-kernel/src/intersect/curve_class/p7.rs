@@ -1410,16 +1410,13 @@ impl<O: ClassObject> CurveClassification<O> {
                 // shortens it towards that point. And the vertex must stay a vertex of its own
                 // (`run_vertex_is_crowded`): where the curve's next point on either side of it
                 // lies within the imprint's combine radius, the heuristic removes the run. And the
-                // curve must go on past the vertex: a run the curve ends with has no neighbour
+                // curve must go on past the vertex: a run an open curve ends with has no neighbour
                 // there to be joined to and take the class of, and the heuristic removes it as
                 // before (a block's bottom plane over the end of a curvature-continuous round of
                 // a slab's top edge: the whole curve is such a run, 5e-4 to 8e-3 long, and with
                 // it kept the union merged a solid into the outside).
-                let ends_at_vertex = if ii < 2 {
-                    index.checked_add(1).is_none_or(|next| next >= self.size())
-                } else {
-                    index == 0
-                };
+                // The first and last stored intervals of a closed classification are
+                // neighbours too (#39478). Its parameter seam is not a curve end.
                 if !rtn
                     && tgt_end.point_class() == PointClassType::Vertex
                     && near_vertex
@@ -1428,7 +1425,9 @@ impl<O: ClassObject> CurveClassification<O> {
                         || cm_len < total_cc_len / 10.0
                         || cm_len < EFF_ZERO_SQRT)
                     && (on_surface
-                        || ends_at_vertex
+                        || tgt_class
+                            .run_vertex_neighbor(k, geometry, index, ii < 2)?
+                            .is_none()
                         || mate_mid.point_class() != PointClassType::Face
                         || tgt_class.run_vertex_is_crowded(
                             k,
@@ -1481,6 +1480,28 @@ impl<O: ClassObject> CurveClassification<O> {
         Ok((CoincidentMaybe::No, position))
     }
 
+    /// The interval past a run's vertex, including across a closed classification's seam.
+    /// Use the same closure relation as the imprint's boundary classifications, over the
+    /// classified interval rather than the curve's potentially larger natural domain.
+    fn run_vertex_neighbor(
+        &self,
+        k: &Kernel,
+        geometry: &impl ClassGeometry<O>,
+        index: usize,
+        at_max: bool,
+    ) -> Result<Option<usize>> {
+        let next = if at_max {
+            index.checked_add(1).filter(|&i| i < self.size())
+        } else {
+            index.checked_sub(1)
+        };
+        if next.is_some() {
+            return Ok(next);
+        }
+        let last = self.point_class_mate_interval(k, geometry, 0)?;
+        Ok(if at_max { last.map(|_| 0) } else { last })
+    }
+
     /// Not upstream (tangency-labs/solidcraft#35136): whether the vertex that ends interval
     /// `index` of this classification of the 3D curve `curve`, a run along an edge (at the
     /// interval's max when `at_max`, else its min), is crowded: the curve's boundary before
@@ -1518,11 +1539,7 @@ impl<O: ClassObject> CurveClassification<O> {
         if curve_is_degenerate(k, Some(curve), &self.at(index)?.interval, speck_tol)? {
             return Ok(false);
         }
-        let next = if at_max {
-            index.checked_add(1).filter(|&i| i < self.size())
-        } else {
-            index.checked_sub(1)
-        };
+        let next = self.run_vertex_neighbor(k, geometry, index, at_max)?;
         for i in [Some(index), next].into_iter().flatten() {
             let (piece, mate_piece) = (self.at(i)?, mate.at(i)?);
             let mut summed = 0.0;
@@ -4632,6 +4649,69 @@ mod tests {
         }
         cc.set_curve(Some(H(0, K::Curve)), false);
         cc
+    }
+
+    #[test]
+    fn a_closed_classification_has_a_neighbor_on_both_sides_of_its_seam() {
+        let k = Kernel::default();
+        let geo = Geo {
+            curves: vec![meridian(&k, Point3::ZERO, 1.0, 1.0)],
+        };
+        let mut cc = classification(&k, &[0.0, 90.0, 270.0, 360.0]);
+        cc.set_interval(&Extent1d::from_min_max(0.0, 360.0))
+            .unwrap();
+        assert_eq!(cc.run_vertex_neighbor(&k, &geo, 0, false).unwrap(), Some(2));
+        assert_eq!(cc.run_vertex_neighbor(&k, &geo, 2, true).unwrap(), Some(0));
+        assert_eq!(cc.run_vertex_neighbor(&k, &geo, 1, false).unwrap(), Some(0));
+        assert_eq!(cc.run_vertex_neighbor(&k, &geo, 1, true).unwrap(), Some(2));
+
+        // A half-circle has real ends even though its underlying curve is closed.
+        let mut half = classification(&k, &[0.0, 90.0, 180.0]);
+        half.set_interval(&Extent1d::from_min_max(0.0, 180.0))
+            .unwrap();
+        assert_eq!(half.run_vertex_neighbor(&k, &geo, 0, false).unwrap(), None);
+        assert_eq!(half.run_vertex_neighbor(&k, &geo, 1, true).unwrap(), None);
+
+        // The open terminal runs needed by the rounded-slab join remain terminal.
+        let geo = Geo {
+            curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])],
+        };
+        let mut open = classification(&k, &[0.0, 0.5, 1.0]);
+        open.set_interval(&Extent1d::from_min_max(0.0, 1.0))
+            .unwrap();
+        assert_eq!(open.run_vertex_neighbor(&k, &geo, 0, false).unwrap(), None);
+        assert_eq!(open.run_vertex_neighbor(&k, &geo, 1, true).unwrap(), None);
+    }
+
+    #[test]
+    fn crowding_checks_the_neighbor_across_a_closed_classifications_seam() {
+        let k = Kernel::default();
+        let geo = Geo {
+            curves: vec![meridian(&k, Point3::ZERO, 1.0, 1.0)],
+        };
+        // The run itself spans a quadrant. Only its neighbor across the seam is
+        // short: a 0.0001 degree arc of radius 1 has chord < 2e-6, within the
+        // imprint's combine radius. Test both directions through the seam.
+        for (params, index, at_max) in [
+            ([0.0, 90.0, 359.9999, 360.0], 0, false),
+            ([0.0, 0.0001, 270.0, 360.0], 2, true),
+        ] {
+            let mut cc = classification(&k, &params);
+            cc.set_interval(&Extent1d::from_min_max(0.0, 360.0))
+                .unwrap();
+            assert!(cc
+                .run_vertex_is_crowded(&k, &geo, &geo.curves[0], &cc, index, at_max)
+                .unwrap());
+        }
+        let mut clear = classification(&k, &[0.0, 90.0, 270.0, 360.0]);
+        clear
+            .set_interval(&Extent1d::from_min_max(0.0, 360.0))
+            .unwrap();
+        for (index, at_max) in [(0, false), (2, true)] {
+            assert!(!clear
+                .run_vertex_is_crowded(&k, &geo, &geo.curves[0], &clear, index, at_max)
+                .unwrap());
+        }
     }
 
     #[test]
