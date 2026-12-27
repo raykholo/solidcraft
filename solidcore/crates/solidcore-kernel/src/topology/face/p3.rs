@@ -3646,6 +3646,9 @@ pub fn face_intersect_breps_cached(
     };
 
     let mut have_curves = false;
+    eprintln!(
+        "DIAG face-pair {f:?} {other:?} coincident={are_coincident} distance={coinc_dist:e} approx={approx_tol_3d:e} zone={zone_tol:e}"
+    );
     if are_coincident && coinc_dist < approx_tol_3d {
         have_curves = true;
         // (not upstream) an edge whose box lies apart from the other face's box lies inside
@@ -3757,6 +3760,7 @@ pub fn face_intersect_breps_cached(
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
             )?;
+            eprintln!("DIAG raw-ssi {f:?} {other:?}: {r:?}");
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
@@ -3799,6 +3803,7 @@ pub fn face_intersect_breps_cached(
                             })?,
                             _ => CapVerdict::Unsupported,
                         };
+                        eprintln!("DIAG cap {f:?} {other:?} curve={ii}: {verdict:?}");
                         match verdict {
                             CapVerdict::Collapse(centre) => {
                                 k.work_counters.add_cap_enclosure_collapsed();
@@ -3830,6 +3835,7 @@ pub fn face_intersect_breps_cached(
                     ii += 1;
                     continue;
                 };
+                eprintln!("DIAG collapse {f:?} {other:?} curve={ii} centre={centre:?}");
                 if caps.iter().any(|c| c.distance(centre) <= approx_tol_3d) {
                     // another piece of a cap already made a point
                     remove_intersection_entry(
@@ -3886,6 +3892,7 @@ pub fn face_intersect_breps_cached(
                     }
                 }
                 if beside {
+                    eprintln!("DIAG beside-tangent {f:?} {other:?} curve={ii} removed");
                     remove_intersection_entry(
                         &mut curves_3d,
                         &mut uv_curves1,
@@ -4106,6 +4113,9 @@ pub fn face_intersect_breps_cached(
             )?;
         }
 
+        eprintln!(
+            "DIAG classified {f:?} {other:?} curve={ii} type={curve_type:?} first={cc1:?} second={cc2:?}"
+        );
         let extract = ExtractOptions {
             uv_curves1: true,
             uv_curves2: true,
@@ -4137,6 +4147,10 @@ pub fn face_intersect_breps_cached(
             }
             ex?
         };
+        eprintln!(
+            "DIAG extracted {f:?} {other:?} curve={ii}: curves={:?} first={cc1:?} second={cc2:?}",
+            ex.curves_3d
+        );
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
         let found = !ex.curves_3d.is_empty();

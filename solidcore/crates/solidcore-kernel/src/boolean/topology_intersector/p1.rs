@@ -3789,6 +3789,15 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         let mut ci1 = ci1;
                         let mut ci2 = ci2;
 
+                        eprintln!(
+                            "DIAG imprint curve={kk} interval={ll} first={:?}/{:?}/{:?} second={:?}/{:?}/{:?}",
+                            ci1.start.point_class(),
+                            ci1.mid.point_class(),
+                            ci1.end.point_class(),
+                            ci2.start.point_class(),
+                            ci2.mid.point_class(),
+                            ci2.end.point_class(),
+                        );
                         // Have to imprint edges on faces
                         if ci1.mid.point_class() != PointClassType::Face
                             || ci2.mid.point_class() != PointClassType::Face
@@ -3916,6 +3925,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         };
 
                         // Keep track of which faces have new edges
+                        eprintln!(
+                            "DIAG imprinted curve={kk} interval={ll} first={} second={}",
+                            new_edge1.is_some(),
+                            new_edge2.is_some()
+                        );
                         add_unique(&mut out.processed_faces, face1);
                         add_unique(&mut out.processed_faces, face2);
 

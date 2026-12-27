@@ -6417,6 +6417,87 @@ fn tilted_tube_and_ball(deg: f64) -> (f64, f64) {
     (tube, tube + 4.0 * PI / 3.0 - overlap)
 }
 
+/// Diagnostic reproduction of #42040, its reflection in y and the square neighbouring case.
+/// For a unit circle with normal (-c,-s,0) translated L along x, the volume is L pi c.
+/// With the ball centred at the cap, the overlap is 4/3 (pi/2 - a + s c), a = asin(s):
+/// integrate the negative root of rho^2 + t^2 - 2 t rho s sin(theta) = 1 over the disc.
+/// Moving the ball d along x reduces the overlap by pi c d, with remainder between zero
+/// and pi c (s d^2 + c^2 d^3/3), less than 4e-11 here. This follows by bounding the area
+/// of the cap's two overlapping discs below by pi (sqrt(1-c^2 d^2) - s d)^2.
+/// The 1e-7 volume allowance covers that bound and integration, but resolves the missing
+/// thin material: at d = 0 its volume is 4/3 (a - s c), about 1.8e-5.
+#[test]
+#[allow(clippy::disallowed_methods)] // the test's derived answer, not ops geometry
+fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
+    use solidcore_ops::sweep::{sweep_placed, SweepFrame, SweepRoute};
+
+    all_fixes();
+    let length = 9.864;
+    let ball_x = 9.864_020_692_262_25;
+    let delta = ball_x - length;
+    let mut wrong = Vec::new();
+    for (s, c) in [
+        (0.027_278_120_431_990_3_f64, 0.999_627_882_837_257_6),
+        (-0.027_278_120_431_990_3, 0.999_627_882_837_257_6),
+        (0.0, 1.0),
+    ] {
+        let tube = || {
+            let profile = [Curve::Arc {
+                center: [0.0; 3],
+                axis: [-c, -s, 0.0],
+                reference: [0.0, 0.0, 1.0],
+                radius: 1.0,
+                start: 0.0,
+                end: 2.0 * PI,
+            }];
+            let path = [Curve::Line {
+                start: [0.0; 3],
+                end: [length, 0.0, 0.0],
+            }];
+            let (body, _, route) =
+                sweep_placed(&profile, &path, SweepFrame::Follow, true).unwrap();
+            assert!(matches!(route, SweepRoute::Line));
+            through_record(&body)
+        };
+        let ball = || through_record(&make_sphere([ball_x, 0.0, 0.0], 1.0).unwrap());
+        let tube_volume = length * PI * c;
+        let ball_volume = 4.0 * PI / 3.0;
+        let common =
+            4.0 / 3.0 * (PI / 2.0 - det::asin(s.abs()) + s.abs() * c) - PI * c * delta;
+        assert!((tube().volume(1e-10).unwrap() - tube_volume).abs() < 1e-7);
+        for (op, ball_first, want) in [
+            (BooleanOp::Union, false, tube_volume + ball_volume - common),
+            (BooleanOp::Intersect, false, common),
+            (BooleanOp::Subtract, false, tube_volume - common),
+            (BooleanOp::Subtract, true, ball_volume - common),
+        ] {
+            eprintln!("DIAG begin s={s:.17} op={op:?} ball_first={ball_first}");
+            let (a, b) = if ball_first {
+                (ball(), tube())
+            } else {
+                (tube(), ball())
+            };
+            match boolean(a, b, op) {
+                Ok(Some(body)) => {
+                    let report = body.check(CheckLevel::All).unwrap();
+                    let got = body.volume(1e-10).unwrap();
+                    eprintln!("DIAG answer volume={got:.15} want={want:.15} check={report:?}");
+                    if !report.is_valid() || (got - want).abs() > 1e-7 {
+                        wrong.push(format!(
+                            "s={s} {op:?} ball_first={ball_first}: {got} vs {want}, {report:?}"
+                        ));
+                    }
+                }
+                other => wrong.push(format!(
+                    "s={s} {op:?} ball_first={ball_first}: {:?}",
+                    other.map(|body| body.is_some())
+                )),
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// #35905: a ball joined onto the far end of a tube swept with its circle 0.75°, 1° or 1.5° off
 /// square to its path (the app's bodies, `data/issue_35905_tilted_tube_and_ball.bodies.json.gz`)
 /// came back as the ball alone, 4 pi / 3, with no error: the kernel missed where the tube's

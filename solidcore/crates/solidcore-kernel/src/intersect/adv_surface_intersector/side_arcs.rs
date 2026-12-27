@@ -106,6 +106,14 @@ pub(super) fn prove<'a, 's>(
     k: &Kernel,
     si: &'a SurfaceIntersector<'s>,
 ) -> Result<Option<Side<'a, 's>>> {
+    eprintln!(
+        "DIAG arc-support self={} exact={}/{} first={:?} second={:?}",
+        si.doing_self_intersection,
+        exact(si.surface(SrfIndex::First)),
+        exact(si.surface(SrfIndex::Second)),
+        si.surface(SrfIndex::First).kind(),
+        si.surface(SrfIndex::Second).kind()
+    );
     if si.doing_self_intersection
         || !exact(si.surface(SrfIndex::First))
         || !exact(si.surface(SrfIndex::Second))

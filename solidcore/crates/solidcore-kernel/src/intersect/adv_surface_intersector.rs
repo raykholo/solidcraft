@@ -905,6 +905,10 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                                 | TsectCurveType::Touching
                         )
                     ));
+            eprintln!(
+                "DIAG probation low_angle={low_angle_start} closed={} proved_arc={proved_crossing} keep={keep_curve} reject={reject} types={:?}",
+                self.base.curve_is_closed, out.curve_types
+            );
             if reject {
                 while out.curves_3d.len() > num_curves {
                     if let Some(c) = out.curves_3d.pop() {

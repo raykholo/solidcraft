@@ -5225,6 +5225,10 @@ fn editing_stages(
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
     }
+    eprintln!(
+        "DIAG selected {operation:?} keep={:?} delete={:?} other_keep={:?} other_delete={:?}",
+        faces.keep, faces.delete, faces.other_keep, faces.other_delete
+    );
     // A difference has no union-leak refusal to give priority to. Once a
     // classified face has a proved witness across the open cut, copying the
     // other faces cannot repair it: it can only try to insert inconsistent
@@ -5329,6 +5333,11 @@ fn editing_stages(
             intersector.object_key(false, MergeEntity::Region(r)),
         ) {
             let solid = result_solid(operation, data, void(primary, r)? == 0);
+            eprintln!(
+                "DIAG region {operation:?} {r:?} solid={solid} sources={:?}/{:?}",
+                data.this_regions(),
+                data.other_regions()
+            );
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         } else if let (true, Some(solid)) = (joined.contains(&r), deleted_face_sides(operation)) {
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
