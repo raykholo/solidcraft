@@ -1,0 +1,4 @@
+solidcraft-engine chamfer_beside_round_faces
+solidcore-ops chamfer_fill
+solidcore-ops fill
+solidcore-blend fill_past_rim
