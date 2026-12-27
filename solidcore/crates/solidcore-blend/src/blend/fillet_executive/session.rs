@@ -977,6 +977,7 @@ impl SessionObjects<'_> {
         let Err(error) = result else {
             return self.apply_end_plans(k, id, executive);
         };
+        eprintln!("DIAG solver geometry failed solver={id:?} error={error:?}");
         // not upstream (#18506): a round whose trace found no point, refused where its ball
         // runs off a face it rolls on
         let Some(Some(solver)) = self.solvers.get_mut(id.0 as usize) else {
