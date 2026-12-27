@@ -39,6 +39,63 @@ use solidcore_record::brep::Surface as RecordSurface;
 
 const LENGTH: f64 = 10.0;
 
+/// Diagnostic reproduction: the foot round reaches past the riser under a sloped top round.
+#[test]
+fn a_low_step_with_a_sloped_top_reports_its_support_changes() {
+    use solidcore_ops::sweep::{extrude, Curve, DraftCorner};
+
+    fixes();
+    let radius = 5.941;
+    let slope = 0.985 / 30.0;
+    let q = (1.0_f64 + slope * slope).sqrt();
+    let base = make_box([-6.099, 0.0, 0.0], [26.099, 30.0, 10.0]).unwrap();
+    let at = |y, z| [0.0, y, z];
+    let line = |start, end| Curve::Line { start, end };
+    let profile = [
+        line(at(0.0, 10.0), at(30.0, 10.0)),
+        line(at(30.0, 10.0), at(30.0, 18.701999999999998)),
+        line(at(30.0, 18.701999999999998), at(0.0, 17.717)),
+        line(at(0.0, 17.717), at(0.0, 10.0)),
+    ];
+    let step = extrude(
+        &profile,
+        [1.0, 0.0, 0.0],
+        20.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let b = boolean(base, step, BooleanOp::Union).unwrap().unwrap();
+    // 26.099*30*10 + 20*30*(7.717+8.702)/2 = 12755.4 mm³.
+    assert!((b.volume(1e-9).unwrap() - 12755.4).abs() < 1e-6);
+    let top = edge_at(&b, [0.0, 5.0, 17.717 + 5.0 * slope]);
+    eprintln!("DIAG repro top edge={top} radius={radius}");
+    blend(&b, Blend::Round, &[top], &[radius], &[], Corners::Filled).unwrap();
+    // The square spandrel r²(1-π/4), swept along the inclined axis, loses 30*q times
+    // its area. The y=constant section is an ellipse, with vertical scale q.
+    let after_top = 12755.4 - 30.0 * q * radius * radius * (1.0 - PI / 4.0);
+    let measured_top = b.volume(1e-9).unwrap();
+    eprintln!("DIAG repro top-volume={measured_top} expected={after_top}");
+    assert!((measured_top - after_top).abs() < 1e-4);
+    let foot = edge_at(&b, [0.0, 5.0, 10.0]);
+    eprintln!("DIAG repro foot edge={foot} radius={radius}");
+    let made = blend(&b, Blend::Round, &[foot], &[radius], &[], Corners::Filled);
+    eprintln!(
+        "DIAG repro foot-success={} refusal={:?}",
+        made.is_ok(),
+        made.as_ref().err()
+    );
+    made.unwrap();
+    eprintln!("DIAG repro final-volume={}", b.volume(1e-9).unwrap());
+    let report = b.check(CheckLevel::All).unwrap();
+    eprintln!("DIAG repro check={report}");
+    assert!(report.is_valid(), "{report}");
+    // No final-volume assertion: this probe must report the branch even when it builds
+    // the reported 12709.72 mm³. The correct canal is about 12683.5 mm³, derived by
+    // contact with the floor and the top cylinder, not by accepting this run's output.
+}
+
 /// SolidCraft's fix set (`solidcraft_fixes.rs`, the set SolidCraft runs).
 fn fixes() {
     session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();

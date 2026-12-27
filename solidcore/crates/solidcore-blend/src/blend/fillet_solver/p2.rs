@@ -4150,6 +4150,10 @@ pub fn find_rollover_side_edge<O: ClassObject>(
             let off_at_end =
                 io.curr_index == 0 && start_pc.point_class() == PointClassType::Unknown;
             let convex_side_edge = io.is_side_edge_convex(k, b, side_edge, off_at_end)?;
+            eprintln!(
+                "DIAG side-candidate index={} side={side_edge:?} tangent={tangent} opposite={opposite} convex_fillet={convex_fillet} convex_side={convex_side_edge} off_at_end={off_at_end}",
+                io.curr_index,
+            );
 
             // Same convexity: the fillet crashes into the adjoining face (trim it);
             // otherwise it hangs over a cliff.
@@ -4310,6 +4314,10 @@ pub fn find_rollover_side_edge<O: ClassObject>(
         // corner has processed returned above)
         let off_at_end = end_pc.point_class() == PointClassType::Unknown;
         let convex_side_edge = io.is_side_edge_convex(k, b, side_edge, off_at_end)?;
+        eprintln!(
+            "DIAG side-candidate-last index={} side={side_edge:?} tangent={tangent} opposite={opposite} convex_fillet={convex_fillet} convex_side={convex_side_edge} off_at_end={off_at_end}",
+            io.curr_index,
+        );
 
         // Cliff or crash (comment above).
         if convex_fillet == convex_side_edge && !rolls_over_tangent_edge(io) {

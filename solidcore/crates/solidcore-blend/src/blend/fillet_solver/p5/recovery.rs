@@ -175,6 +175,14 @@ pub(super) trait RecoveryOps {
         *corner_edgeuse = io.rollover_corner_eu;
         *corner_vertex = io.rollover_corner_v;
         r?;
+        eprintln!(
+            "DIAG side-search rail={rail:?} index={index} side={:?} tangent={} trim={} opposite={} corner={:?} tolerance={tolerance}",
+            io.side_edge,
+            io.is_tangential_side_edge,
+            io.trim_side_faces,
+            io.opposite_normals,
+            io.rollover_corner_eu,
+        );
         Ok(SideHit {
             edge: io.side_edge,
             tangent: io.is_tangential_side_edge,
@@ -1250,6 +1258,11 @@ impl Recovery<'_> {
             self.fillets.fillet_edge(r1)?.curve_class().ok_or_else(|| {
                 SolidError::blend_solver(OP, Solver::RailNotClassified { which: 1 })
             })?;
+        eprintln!(
+            "DIAG recovery geom={id:?} rail0={:?} rail1={:?}",
+            cc0.intervals(),
+            cc1.intervals(),
+        );
         if n0 == 1 && cc1.size() == 1 {
             let unknown0 = cc0.at(0)?.mid.point_class() == PointClassType::Unknown;
             let unknown1 = cc1.at(0)?.mid.point_class() == PointClassType::Unknown;
@@ -1488,8 +1501,16 @@ impl Recovery<'_> {
                             .geom_mut(current_geom)?
                             .set_offset_surface(which, Some(offset))?;
                     } else if !hit.tangent || hit.trim {
+                        eprintln!(
+                            "DIAG retain-round-add-strip geom={current_geom:?} rail={which} side={side:?} face={face:?} tangent={} trim={}",
+                            hit.tangent,
+                            hit.trim,
+                        );
                         geom_type = FilletGeomType::CliffRollover;
                     } else {
+                        eprintln!(
+                            "DIAG replace-support geom={current_geom:?} rail={which} side={side:?} face={face:?}"
+                        );
                         geom_type = FilletGeomType::TangentRollover;
                         let mut distance = offset_required(self.solver.solver().surface(which)?)?
                             .surface
@@ -1802,6 +1823,9 @@ impl Recovery<'_> {
             // Not upstream (#2406): a piece before a tangent rollover whose ball keeps both
             // its supports keeps its round by its definition, not traced again
             let keeps_round = self.keeps_round(current_geom, geom_type, last, &hits, &saved)?;
+            eprintln!(
+                "DIAG segment geom={current_geom:?} kind={geom_type:?} first={first} last={last} keeps_round={keeps_round} adjacent={adjacent:?}"
+            );
             let mut carried_across = [false; 2];
             if (first ^ last) && geom_type == FilletGeomType::TangentRollover {
                 self.chain_tangent_rollover_to_end(
@@ -1958,6 +1982,7 @@ impl Recovery<'_> {
                 ops.cross_sections(self, current_geom)?;
                 ops.trim_rails(self, current_geom)?;
             } else if hits.iter().any(|h| h.tangent) || last {
+                eprintln!("DIAG retrace geom={current_geom:?} kind={geom_type:?}");
                 self.fillets
                     .geom_mut(current_geom)?
                     .set_fillet_surface(None);

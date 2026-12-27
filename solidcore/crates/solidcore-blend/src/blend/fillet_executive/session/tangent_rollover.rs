@@ -320,6 +320,13 @@ impl FilletSession<'_> {
                 }
                 && sharp_far_edge(k, &*self.objects.target, inputs, &mut tangency)?;
             let onto_edge_only = sharp && closed.is_some();
+            eprintln!(
+                "DIAG rollover-plan solver={id:?} edge={:?} faces={:?} offsets={:?} lone={lone} apart={} closed={closed:?} sharp={sharp}",
+                inputs.edge,
+                inputs.faces,
+                inputs.offsets,
+                apart != Apart::No,
+            );
             let mut rollovers = if let Some(rollovers) = closed.filter(|_| !sharp) {
                 // the section is every section only on a face beyond that is prismatic
                 // along the edge too; elsewhere the rolled rails are proved after the trace
@@ -422,6 +429,7 @@ impl FilletSession<'_> {
             }
 
             for (rail, rollover) in rollovers.into_iter().enumerate() {
+                eprintln!("DIAG rollover-choice solver={id:?} rail={rail} rollover={rollover:?}");
                 if let Some(rollover) = rollover {
                     self.roll_rail_over(k, id, rail, rollover)?;
                 }

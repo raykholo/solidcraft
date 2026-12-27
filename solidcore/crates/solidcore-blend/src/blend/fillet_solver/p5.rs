@@ -390,6 +390,13 @@ impl FilletSolver {
                 fillets.with_rail_classification(rail, |pseudo, cc| {
                     context.classify(k, target, pseudo, face, cc)
                 })?;
+                eprintln!(
+                    "DIAG rail-classified geom={id:?} side={ii} face={face:?} intervals={:?}",
+                    fillets
+                        .fillet_edge(rail)?
+                        .curve_class()
+                        .map(CurveClassification::intervals),
+                );
                 join_intervals_on_face(fillets, rail)?;
                 finish_classification(
                     solver,
@@ -401,6 +408,13 @@ impl FilletSolver {
                     rail,
                     &mut MissingClassification,
                 )?;
+                eprintln!(
+                    "DIAG rail-refined geom={id:?} side={ii} face={face:?} intervals={:?}",
+                    fillets
+                        .fillet_edge(rail)?
+                        .curve_class()
+                        .map(CurveClassification::intervals),
+                );
             }
             context.with_split_corners(&mut |corners| {
                 Self::process_roll_over_with_ops(
