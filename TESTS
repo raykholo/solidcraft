@@ -1,0 +1,4 @@
+solidcore-blend fill_past_rim
+solidcore-ops a_chamfer_fill_
+solidcore-ops past_rim
+solidcore-ops past_the_rim
