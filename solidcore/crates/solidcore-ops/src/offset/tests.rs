@@ -8526,7 +8526,7 @@ fn block_with_blind_rim_notch(y: f64, [x, yy]: [f64; 2]) -> Body {
     use solidcore::primitive::api_primitives::create_cylinder_on;
     use solidcore::Vec3;
 
-    let frame = Axis2Placement::new(
+    let frame = Axis2Placement::from_stored(
         Point3::new(0.0, y, 40.0),
         Vec3::new(x, yy, 0.0),
         Vec3::new(-yy, x, 0.0),
@@ -8549,9 +8549,10 @@ fn block_with_blind_rim_notch(y: f64, [x, yy]: [f64; 2]) -> Body {
 /// By hand: V = 20 * 22 * 50 - pi * 1.2^2 * 10 = 21954.76106578831.
 /// The block's six faces, twelve edges and eight vertices gain a wall, a floor,
 /// two circles and one seam, with one vertex on each circle: [8, 15, 10].
-/// At y = 9.5 both rims split at the cylinder's seam; y = 9.99 is nearly on
-/// the side, and y = 8.9 breaks through it by only 0.1. At y = 10 the seam
-/// ends at the notch corner, the previously supported single-arc case.
+/// At y = 9.5 the retained seam separates two wall faces, each with a top
+/// and floor arc; y = 9.99 is nearly on the side, and y = 8.9 breaks through
+/// it by only 0.1. At y = 10 the seam ends at the notch corner, the previously
+/// supported one-face wall.
 #[test]
 fn a_blind_rim_notch_closes_into_a_pocket() {
     all_fixes();
@@ -8587,19 +8588,22 @@ fn a_blind_rim_notch_closes_after_reflection_in_x_y_or_z() {
 }
 
 /// Turn the cutter's frame independently into all four quarters, for both
-/// the upper and lower notch. The +Y seam is cut away; +X, -X and -Y split
-/// each circular rim into two arcs. The floor then has three edges (the two
-/// arcs and its chord on the side), rather than two. The volume and final
-/// counts are those derived in [`a_blind_rim_notch_closes_into_a_pocket`].
+/// the upper and lower notch. The +Y seam is cut away, leaving one wall face;
+/// +X, -X and -Y leave two wall faces sharing a ruling at the seam. The floor
+/// then has three edges (one arc per wall and its chord on the side), rather
+/// than two. The volume and final counts are those derived in
+/// [`a_blind_rim_notch_closes_into_a_pocket`].
 #[test]
 fn a_blind_rim_notch_closes_with_its_seam_in_each_quarter() {
+    use solidcore::surface::surface::p2::SurfaceKind;
+
     all_fixes();
     let want = 20.0 * 22.0 * 50.0 - PI * 1.44 * 10.0;
-    for (reference, floor_edges) in [
-        ([1.0, 0.0], 3),
-        ([0.0, 1.0], 2),
-        ([-1.0, 0.0], 3),
-        ([0.0, -1.0], 3),
+    for (reference, floor_edges, wall_faces) in [
+        ([1.0, 0.0], 3, 2),
+        ([0.0, 1.0], 2, 1),
+        ([-1.0, 0.0], 3, 2),
+        ([0.0, -1.0], 3, 2),
     ] {
         for lower in [false, true] {
             let b = block_with_blind_rim_notch(9.5, reference);
@@ -8612,6 +8616,19 @@ fn a_blind_rim_notch_closes_with_its_seam_in_each_quarter() {
                 floor_edges,
                 "cutter frame {reference:?}"
             );
+            {
+                let brep = b.lock();
+                let walls = o
+                    .faces
+                    .iter()
+                    .filter(|&&f| {
+                        solidcore::topology::face::p2::surface(&brep, f)
+                            .unwrap()
+                            .is_some_and(|s| matches!(s.kind(), SurfaceKind::Cone(_)))
+                    })
+                    .count();
+                assert_eq!(walls, wall_faces, "cutter frame {reference:?}");
+            }
             if lower {
                 b.transform(&[
                     [1.0, 0.0, 0.0, 0.0],

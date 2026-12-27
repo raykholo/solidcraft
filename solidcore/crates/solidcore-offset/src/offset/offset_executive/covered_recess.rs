@@ -11,9 +11,11 @@
 //!
 //! **The event.** A moved face F, a kept plane G (the top) beside it, and a recess cut down
 //! through their edge: a wall W on a whole cylinder whose axis is square to G, and a kept
-//! plane P (the floor) parallel to G. W meets F, G and P (and itself, along its own seam
-//! where it has one), and P meets W, and F where the recess reaches F's side down to the
-//! floor, and nothing else (a notch through the rim of a block's, a cylinder's or a
+//! plane P (the floor) parallel to G. W is one face or a chain of faces sharing axial
+//! rulings on that cylinder, with the same material side. Each wall face meets only F,
+//! G, P and its chain neighbours (or itself along its own seam). P meets only W and F,
+//! the latter where the recess reaches the moved side down to the floor (a notch
+//! through the rim of a block's, a cylinder's or a
 //! frustum's side; on the frustum the side meets the wall above the floor alone, the two
 //! curves meeting on the wall's seam). Moved onto its new surface F', F
 //! leans out past the recess: the band of W's cylinder between P and G, and with it the
@@ -34,17 +36,19 @@
 //! reach of F's edges with the recess or their ends ([`reach::EdgeBounds::cover`]), the
 //! lens pass leaves P alone ([`Self::in_covered_recess`]), and F's edges with the recess are
 //! mated as any other (their offsets part: not mated, or not cut, and dropped below).
-//! A circular rim split at W's seam is one open chain, not several boundaries. Both
-//! rim chains must have the same ends as the disappearing boundary they close against,
-//! with every piece proved on W's cylinder and its end plane by Bernstein identities.
+//! The top and floor arcs from all wall faces form two open chains. When a section
+//! has several arcs, each chain must have the same ends as the disappearing boundary
+//! it closes against, with every arc proved on W's cylinder and its end plane by
+//! Bernstein identities. The recess is recorded once for the whole wall chain.
 //!
 //! **What is built.** Once every edge is mated, before the loop gaps are closed
 //! (`rebuild_covered_recesses`):
 //! - F's offset rebuilt without its edges with the recess, its two edges with G either
 //!   side of the recess one edge along F' ∩ G';
 //! - G's offset rebuilt the same way, with W's edge with it a whole circle, an inner loop;
-//! - W's offset rebuilt on its whole cylinder: the two circles and the cylinder's seam
-//!   (W's own seam, where it has one, runs on as the new one), its UV curves given;
+//! - W's offsets replaced by one band on its whole cylinder, taking every wall face's
+//!   attributes and map entries: two circles and one closing seam, its UV curves given.
+//!   Shared rulings disappear; a one-face wall's own seam keeps its sources;
 //! - P's offset rebuilt: the whole circle of its edge with W.
 //!
 //! **A through bore leaving a slanted face.** W may instead end on two outer
@@ -62,12 +66,13 @@
 //! contact the existing loop-contact pass joins the touching rim and hole.
 //! A failed proof leaves the reach refusal; no topology is guessed.
 //!
-//! Each offset face is rebuilt on its own surface from its loops' curves, as round an
-//! [`super::open_lens`] (a plane's domain grown to hold its new loops), and takes the old
-//! face's attributes and places in the maps; the merge joins them.
+//! Each offset face is rebuilt from its loops' curves, as round an
+//! [`super::open_lens`] (a plane's domain grown to hold its new loops). The band takes
+//! the first wall's surface and every wall's attributes and places in the maps;
+//! the merge stitches it to the end faces.
 //!
 //! Deviations: none (no upstream counterpart). No recursion. Each open-chain
-//! walk consumes at most 256 pieces; other walks visit input topology.
+//! walk consumes at most 256 pieces; each wall chain at most 256 faces.
 
 use super::open_lens::{ends, OffsetLoop, Slot};
 use super::p1::OffsetExecutive;
@@ -101,8 +106,8 @@ pub(crate) struct CoveredRecess {
     pub(super) moved: FaceId,
     /// G: the kept plane at the recess's top.
     pub(super) top: FaceId,
-    /// W: the recess's wall, on a whole cylinder.
-    pub(super) wall: FaceId,
+    /// W: the connected wall faces, on one cylinder.
+    pub(super) walls: Vec<FaceId>,
     /// P: the recess's floor.
     pub(super) floor: FaceId,
     /// F's edges with W and P: no image.
@@ -593,7 +598,7 @@ impl OffsetExecutive {
         for &(f, _, _, _) in &moves {
             for (_, across) in edges_across(original, f)? {
                 for &w in &across {
-                    if found.iter().any(|r: &CoveredRecess| r.wall == w) {
+                    if found.iter().any(|r: &CoveredRecess| r.walls.contains(&w)) {
                         continue;
                     }
                     if let Some(recess) = self.covered_recess(k, original, f, w, &moves, tol)? {
@@ -610,6 +615,99 @@ impl OffsetExecutive {
         }
         self.covered_recesses = found;
         Ok(())
+    }
+
+    /// The connected faces of W. Only an axial ruling on the same exact
+    /// cylinder and material side joins the chain. Each face is visited once,
+    /// with at most 256 faces, and must be kept and have one loop.
+    fn recess_wall_chain(&self, k: &Kernel, b: &Brep, w: FaceId) -> Result<Option<Vec<FaceId>>> {
+        const MAX_WALL_FACES: usize = 256;
+        let Some(surface) = face2::surface(b, w)? else {
+            return Ok(None);
+        };
+        let SurfaceKind::Cone(c) = surface.kind() else {
+            return Ok(None);
+        };
+        let frame = c.rev.position;
+        let (origin, axis) = (frame.origin(), frame.z_axis().unitize()?);
+        let mut walls = vec![w];
+        let mut next = 0;
+        while let Some(&g) = walls.get(next) {
+            k.check_cancelled(OP)?;
+            next += 1;
+            if self.moved_faces.contains(&g)
+                || self.shell_faces().contains(&g)
+                || loop_count(b, g)? != 1
+            {
+                return Ok(None);
+            }
+            let mut neighbours = Vec::new();
+            for (e, across) in edges_across(b, g)? {
+                let [h] = across.as_slice() else {
+                    if across.is_empty() {
+                        continue; // a one-face wall's own seam
+                    }
+                    return Ok(None);
+                };
+                let Some(other) = face2::surface(b, *h)? else {
+                    continue;
+                };
+                let SurfaceKind::Cone(d) = other.kind() else {
+                    continue;
+                };
+                let delta = d.rev.position.origin() - origin;
+                if surface.procedural_definition().is_some()
+                    || other.procedural_definition().is_some()
+                    || !d.is_cylinder()
+                    || axis.cross(d.rev.position.z_axis().unitize()?).length() > 1e-9
+                    || delta.cross(axis).length() > b.tolerance()
+                    || (d.radius(0.0) - c.radius(0.0)).abs() > b.tolerance()
+                {
+                    continue;
+                }
+                let Some((at, normal)) = outward_normal(k, b, w)? else {
+                    return Ok(None);
+                };
+                let side = normal.dot(at - origin - axis * (at - origin).dot(axis));
+                let Some((at, normal)) = outward_normal(k, b, *h)? else {
+                    return Ok(None);
+                };
+                let radial = at - d.rev.position.origin();
+                let radial = radial - axis * radial.dot(axis);
+                if (side * normal.dot(radial)).partial_cmp(&0.0)
+                    != Some(core::cmp::Ordering::Greater)
+                {
+                    return Ok(None);
+                }
+                // Two plane identities prove the entire trim is one ruling,
+                // rather than recognising a straight edge from samples.
+                let Some(curve) = edge::create_trimmed_nurbs_curve(k, b, e)? else {
+                    return Ok(None);
+                };
+                let Some(form) = curve.bspline_part(k)? else {
+                    return Ok(None);
+                };
+                let at = curve.evaluate_point(k, curve.natural_interval().min())?;
+                for normal in [frame.x_axis(), frame.y_axis()] {
+                    if !curve_lies_on(&form, &Implicit::Plane { origin: at, normal })? {
+                        return Ok(None);
+                    }
+                }
+                if !neighbours.contains(h) {
+                    neighbours.push(*h);
+                }
+                if !walls.contains(h) {
+                    if walls.len() == MAX_WALL_FACES {
+                        return Ok(None);
+                    }
+                    walls.push(*h);
+                }
+            }
+            if neighbours.len() > 2 {
+                return Ok(None);
+            }
+        }
+        Ok(Some(walls))
     }
 
     /// The recess with wall `w` through moved face `f`, where the move covers it (see the
@@ -641,19 +739,26 @@ impl OffsetExecutive {
         if radius.partial_cmp(&tol) != Some(core::cmp::Ordering::Greater) {
             return Ok(None);
         }
-        // W's edges: with F, with two kept planes square to the axis, and its
-        // own seam (W on both sides), where it has one
-        let w_edges = edges_across(original, w)?;
-        let mut others: Vec<FaceId> = Vec::new();
-        for (_, across) in &w_edges {
-            match across.as_slice() {
-                [] => {}
-                [g] => {
-                    if *g != f && !others.contains(g) {
-                        others.push(*g);
+        let Some(walls) = self.recess_wall_chain(k, original, w)? else {
+            return Ok(None);
+        };
+        // The whole wall's exterior edges: F and the two kept end planes.
+        // Shared rulings are internal to W and disappear in the rebuild.
+        let mut w_edges = Vec::new();
+        let mut others = Vec::new();
+        for &wall in &walls {
+            for (e, across) in edges_across(original, wall)? {
+                match across.as_slice() {
+                    [] => {}
+                    [g] if walls.contains(g) => continue,
+                    [g] => {
+                        if *g != f && !others.contains(g) {
+                            others.push(*g);
+                        }
                     }
+                    _ => return Ok(None),
                 }
-                _ => return Ok(None),
+                w_edges.push((e, across));
             }
         }
         let [a, b] = others.as_slice() else {
@@ -671,7 +776,13 @@ impl OffsetExecutive {
                 let ha = (pa.origin - origin).dot(pa.normal) / na;
                 let hb = (pb.origin - origin).dot(pb.normal) / nb;
                 if na * (hb - ha) < 0.0 && nb * (ha - hb) < 0.0 {
-                    return self.covered_through_bore(k, original, [f, w, *a, *b], moves);
+                    // The through-bore proof still requires its one wall and
+                    // already closed remote rim; do not broaden that event.
+                    return if walls.len() == 1 {
+                        self.covered_through_bore(k, original, [f, w, *a, *b], moves)
+                    } else {
+                        Ok(None)
+                    };
                 }
             }
         }
@@ -701,11 +812,11 @@ impl OffsetExecutive {
             (true, false) => (*b, *a, [hb, ha]),
             _ => return Ok(None),
         };
-        // the floor meets only W and F, in one loop
+        // The floor meets only the wall chain and F, in one loop.
         if loop_count(original, floor)? != 1
             || !edges_across(original, floor)?
                 .iter()
-                .all(|(_, across)| across.as_slice() == [w] || across.as_slice() == [f])
+                .all(|(_, across)| matches!(across.as_slice(), [g] if *g == f || walls.contains(g)))
         {
             return Ok(None);
         }
@@ -772,7 +883,7 @@ impl OffsetExecutive {
         Ok(Some(CoveredRecess {
             moved: f,
             top,
-            wall: w,
+            walls,
             floor,
             covered,
             vertices,
@@ -1001,7 +1112,7 @@ impl OffsetExecutive {
         Ok(Some(CoveredRecess {
             moved: f,
             top,
-            wall: w,
+            walls: vec![w],
             floor,
             covered,
             vertices,
@@ -1182,33 +1293,43 @@ impl OffsetExecutive {
         }
 
         // W's offset: the whole band between the circles, closed across its surface's seam
-        let w_face = self.offset_face_of(original, r.wall)?;
+        let w_faces = r
+            .walls
+            .iter()
+            .map(|&wall| self.offset_face_of(original, wall))
+            .collect::<Result<Vec<_>>>()?;
+        let &w_face = w_faces
+            .first()
+            .ok_or_else(|| missing("recess without wall"))?;
         let mut top_old: Option<Slot> = None;
         let mut floor_old: Option<Slot> = None;
-        // W's own seam, where it has one, runs on as the new seam: its uses, up and down
+        // A one-face wall's own seam keeps its sources. Shared rulings
+        // between different wall faces disappear, rather than naming the new seam.
         let mut seam_up = Vec::new();
         let mut seam_down = Vec::new();
-        for slots in self.offset_loops(kernel, original, w_face)? {
-            for (slot, e) in slots {
-                if e.is_some_and(|e| r.top_arcs.contains(&e)) {
-                    if let Some(old) = &mut top_old {
-                        old.sources.extend(slot.sources);
-                    } else {
-                        top_old = Some(slot);
-                    }
-                } else if e.is_some_and(|e| r.floor_arcs.contains(&e)) {
-                    if let Some(old) = floor_old.as_mut().filter(|_| r.floor_arcs.len() > 1) {
-                        old.sources.extend(slot.sources);
-                    } else {
-                        floor_old = Some(slot);
-                    }
-                } else if let Some(e) = e {
-                    if edge::faces(original, e, None)?.iter().all(|&g| g == r.wall) {
-                        let (s, t) = ends(kernel, &slot.curve, slot.orientation)?;
-                        if (t - s).dot(axis) * (top_h - floor_h) > 0.0 {
-                            seam_up.extend(slot.sources);
+        for &wall_face in &w_faces {
+            for slots in self.offset_loops(kernel, original, wall_face)? {
+                for (slot, e) in slots {
+                    if e.is_some_and(|e| r.top_arcs.contains(&e)) {
+                        if let Some(old) = &mut top_old {
+                            old.sources.extend(slot.sources);
                         } else {
-                            seam_down.extend(slot.sources);
+                            top_old = Some(slot);
+                        }
+                    } else if e.is_some_and(|e| r.floor_arcs.contains(&e)) {
+                        if let Some(old) = floor_old.as_mut().filter(|_| r.floor_arcs.len() > 1) {
+                            old.sources.extend(slot.sources);
+                        } else {
+                            floor_old = Some(slot);
+                        }
+                    } else if let (Some(e), [wall]) = (e, r.walls.as_slice()) {
+                        if edge::faces(original, e, None)?.iter().all(|g| g == wall) {
+                            let (s, t) = ends(kernel, &slot.curve, slot.orientation)?;
+                            if (t - s).dot(axis) * (top_h - floor_h) > 0.0 {
+                                seam_up.extend(slot.sources);
+                            } else {
+                                seam_down.extend(slot.sources);
+                            }
                         }
                     }
                 }
@@ -1303,9 +1424,9 @@ impl OffsetExecutive {
                 domain.add_point(Point2::new(hi.x, hi.y));
             }
         }
-        self.replace_offset_face_on(
+        self.replace_offset_faces_on(
             kernel,
-            w_face,
+            &w_faces,
             Some((surface, domain)),
             vec![band],
             notifications,
@@ -1324,6 +1445,6 @@ impl OffsetExecutive {
     pub(super) fn in_covered_recess(&self, f: FaceId) -> bool {
         self.covered_recesses
             .iter()
-            .any(|r| r.wall == f || (r.through_ends.is_none() && r.floor == f))
+            .any(|r| r.walls.contains(&f) || (r.through_ends.is_none() && r.floor == f))
     }
 }
