@@ -2204,7 +2204,9 @@ impl<'a> BrepQuery<'a> {
                     Side::Left,
                 ))?;
                 Ok(normal.is_some_and(|n| {
-                    n.is_finite()
+                    n.x.is_finite()
+                        && n.y.is_finite()
+                        && n.z.is_finite()
                         && n.length_squared() > crate::math::EFF_ZERO_SQ
                         && !n.is_perpendicular_to(direction, crate::math::EFF_ZERO_RAD)
                 }))
@@ -2968,28 +2970,26 @@ mod tests {
         use crate::primitive::api_primitives::create_box;
         use crate::topology::brep::mirror::transform_matrix;
 
-        let mut k = Kernel::default();
-        let first = create_box(&mut k, Point3::new(0.0, -1.0, 0.0), 1.0, 2.0, 1.0).unwrap();
-        let mut second = create_box(&mut k, Point3::ZERO, 1.0, 1.0, 1.0).unwrap();
-        transform_matrix(
-            &mut k,
-            &mut second,
-            &[
-                [0.6, -0.8, 0.0, 0.0],
-                [0.8, 0.6, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [1.0001, 0.0, 0.5002, 1.0],
-            ],
-            false,
-        )
-        .unwrap();
-        let joined = crate::boolean::api_brep::boolean_union(&mut k, first, second).unwrap();
-
         // Repeat with wide local edge zones: even the body's ray tolerance then retains
         // the later edge. That ambiguous hit must yield to another ray, rather than to
         // the sector of an edge that the first ray reaches after leaving the material.
         for (wide_edges, short_ends) in [(false, false), (true, false), (false, true)] {
-            let mut b = joined.clone();
+            let mut k = Kernel::default();
+            let first = create_box(&mut k, Point3::new(0.0, -1.0, 0.0), 1.0, 2.0, 1.0).unwrap();
+            let mut second = create_box(&mut k, Point3::ZERO, 1.0, 1.0, 1.0).unwrap();
+            transform_matrix(
+                &mut k,
+                &mut second,
+                &[
+                    [0.6, -0.8, 0.0, 0.0],
+                    [0.8, 0.6, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [1.0001, 0.0, 0.5002, 1.0],
+                ],
+                false,
+            )
+            .unwrap();
+            let mut b = crate::boolean::api_brep::boolean_union(&mut k, first, second).unwrap();
             if wide_edges {
                 let edges: Vec<_> = b.edges().ids().collect();
                 for e in edges {
