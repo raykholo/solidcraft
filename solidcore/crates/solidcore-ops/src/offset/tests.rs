@@ -8518,6 +8518,114 @@ fn moved_to(b: &Body, points: &[[f64; 3]], d: f64, expected: f64, counts: [usize
     assert_eq!(report.failures, 0, "{}", report.text);
 }
 
+/// The report's 20 x 20 x 50 block with a blind notch of radius 1.2 from
+/// z = 40 to 50, its axis at (0, y). Build the cutter on its own turned frame:
+/// rotating the completed part alone would keep the seam beside the same rim.
+fn block_with_blind_rim_notch(y: f64, [x, yy]: [f64; 2]) -> Body {
+    use solidcore::geom::axis2_placement::Axis2Placement;
+    use solidcore::primitive::api_primitives::create_cylinder_on;
+    use solidcore::Vec3;
+
+    let frame = Axis2Placement::new(
+        Point3::new(0.0, y, 40.0),
+        Vec3::new(x, yy, 0.0),
+        Vec3::new(-yy, x, 0.0),
+    );
+    let cutter = run("blind_rim_notch", |k| {
+        create_cylinder_on(k, &frame, 1.2, 10.0)
+    })
+    .map(Body::new)
+    .unwrap();
+    crate::boolean::boolean(
+        make_box([-10.0, -10.0, 0.0], [20.0, 20.0, 50.0]).unwrap(),
+        cutter,
+        crate::BooleanOp::Subtract,
+    )
+    .unwrap()
+    .unwrap()
+}
+
+/// Moving y = 10 out by 2 closes the notch into a complete round pocket.
+/// By hand: V = 20 * 22 * 50 - pi * 1.2^2 * 10 = 21954.76106578831.
+/// The block's six faces, twelve edges and eight vertices gain a wall, a floor,
+/// two circles and one seam, with one vertex on each circle: [8, 15, 10].
+/// At y = 9.5 both rims split at the cylinder's seam; y = 9.99 is nearly on
+/// the side, and y = 8.9 breaks through it by only 0.1. At y = 10 the seam
+/// ends at the notch corner, the previously supported single-arc case.
+#[test]
+fn a_blind_rim_notch_closes_into_a_pocket() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.44 * 10.0;
+    for y in [9.5, 9.99, 8.9, 10.0] {
+        let b = block_with_blind_rim_notch(y, [1.0, 0.0]);
+        moved_to(&b, &[[0.0, 10.0, 25.0]], 2.0, want, [8, 15, 10]);
+    }
+}
+
+/// Reflections keep the closed form and counts of
+/// [`a_blind_rim_notch_closes_into_a_pocket`], while reversing the wall frame
+/// or its traversal. Reflection about z = 25 puts the notch at z = 0 to 10.
+#[test]
+fn a_blind_rim_notch_closes_after_reflection_in_x_y_or_z() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.44 * 10.0;
+    for [x, y, z, dz] in [
+        [-1.0, 1.0, 1.0, 0.0],
+        [1.0, -1.0, 1.0, 0.0],
+        [1.0, 1.0, -1.0, 50.0],
+    ] {
+        let b = block_with_blind_rim_notch(9.5, [1.0, 0.0]);
+        b.transform(&[
+            [x, 0.0, 0.0, 0.0],
+            [0.0, y, 0.0, 0.0],
+            [0.0, 0.0, z, 0.0],
+            [0.0, 0.0, dz, 1.0],
+        ])
+        .unwrap();
+        moved_to(&b, &[[0.0, 10.0 * y, 25.0]], 2.0, want, [8, 15, 10]);
+    }
+}
+
+/// Turn the cutter's frame independently into all four quarters, for both
+/// the upper and lower notch. The +Y seam is cut away; +X, -X and -Y split
+/// each circular rim into two arcs. The floor then has three edges (the two
+/// arcs and its chord on the side), rather than two. The volume and final
+/// counts are those derived in [`a_blind_rim_notch_closes_into_a_pocket`].
+#[test]
+fn a_blind_rim_notch_closes_with_its_seam_in_each_quarter() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.44 * 10.0;
+    for (reference, floor_edges) in [
+        ([1.0, 0.0], 3),
+        ([0.0, 1.0], 2),
+        ([-1.0, 0.0], 3),
+        ([0.0, -1.0], 3),
+    ] {
+        for lower in [false, true] {
+            let b = block_with_blind_rim_notch(9.5, reference);
+            let o = order(&b);
+            let floor = o.faces[through(&b, &o, [0.0, 9.0, 40.0])];
+            assert_eq!(
+                solidcore::topology::face::p4::edges(&b.lock(), floor, None, false, None)
+                    .unwrap()
+                    .len(),
+                floor_edges,
+                "cutter frame {reference:?}"
+            );
+            if lower {
+                b.transform(&[
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, -1.0, 0.0],
+                    [0.0, 0.0, 50.0, 1.0],
+                ])
+                .unwrap();
+            }
+            moved_to(&b, &[[0.0, 10.0, 25.0]], 2.0, want, [8, 15, 10]);
+        }
+    }
+}
+
 /// The upper half of a cylinder's side (r 50, z 0 to 100, split at z = 50) moved out 4:
 /// the cylinder r 54 beside the cylinder r 50 never meets it, and the annulus at z = 50
 /// closes the step. V = 2500 pi 100 + (54² - 50²) pi 50 = 850743.291. The step is one face

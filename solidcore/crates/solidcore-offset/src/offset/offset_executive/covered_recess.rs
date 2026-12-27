@@ -34,6 +34,9 @@
 //! reach of F's edges with the recess or their ends ([`reach::EdgeBounds::cover`]), the
 //! lens pass leaves P alone ([`Self::in_covered_recess`]), and F's edges with the recess are
 //! mated as any other (their offsets part: not mated, or not cut, and dropped below).
+//! A circular rim split at W's seam is one open chain, not several boundaries. Both
+//! rim chains must have the same ends as the disappearing boundary they close against,
+//! with every piece proved on W's cylinder and its end plane by Bernstein identities.
 //!
 //! **What is built.** Once every edge is mated, before the loop gaps are closed
 //! (`rebuild_covered_recesses`):
@@ -63,8 +66,8 @@
 //! [`super::open_lens`] (a plane's domain grown to hold its new loops), and takes the old
 //! face's attributes and places in the maps; the merge joins them.
 //!
-//! Deviations: none (no upstream counterpart). No recursion. The through-bore
-//! chain walk consumes at most 256 arc pieces; other walks visit input topology.
+//! Deviations: none (no upstream counterpart). No recursion. Each open-chain
+//! walk consumes at most 256 pieces; other walks visit input topology.
 
 use super::open_lens::{ends, OffsetLoop, Slot};
 use super::p1::OffsetExecutive;
@@ -81,6 +84,7 @@ use crate::math::{Point2, Point3, Vec3};
 use crate::nurbs::b_spline_curve::{BSplineCurve, NurbCircleParam, ProjectionType};
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
+use crate::surface::implicit::{curve_lies_on, Implicit};
 use crate::surface::surface::p2::SurfaceKind;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::Surface;
@@ -107,8 +111,8 @@ pub(crate) struct CoveredRecess {
     pub(super) vertices: Vec<VertexId>,
     /// W's arc chain with G, possibly split at the cylinder's seam.
     pub(super) top_arcs: Vec<EdgeId>,
-    /// W's edges with P (one arc).
-    pub(super) floor_arc: EdgeId,
+    /// W's arc chain with P, or the closed remote rim of a through bore.
+    pub(super) floor_arcs: Vec<EdgeId>,
     /// F's two edges with G that end at the recess.
     pub(super) pieces: [EdgeId; 2],
     /// W's cylinder: a point of its axis, the axis (unit), the direction its circles start
@@ -295,6 +299,52 @@ fn open_chain_ends(k: &Kernel, b: &Brep, edges: &[EdgeId]) -> Result<Option<[Ver
         at = if s == at { t } else { s };
     }
     Ok((at == *end && links.is_empty()).then_some([*start, *end]))
+}
+
+/// A split circular section and the boundary it replaces must be simple open
+/// chains with the same two ends. Every section piece lies on the cylinder and
+/// on its section plane, by Bernstein identities on its trimmed rational form.
+/// No sample-based arc recognition or enlarged tolerance is used.
+fn section_chain_matches(
+    k: &Kernel,
+    b: &Brep,
+    arcs: &[EdgeId],
+    closing: &[EdgeId],
+    (centre, axis, radius): (Point3, Vec3, f64),
+) -> Result<bool> {
+    let (Some(arc_ends), Some(closing_ends)) = (
+        open_chain_ends(k, b, arcs)?,
+        open_chain_ends(k, b, closing)?,
+    ) else {
+        return Ok(false);
+    };
+    let [start, end] = arc_ends;
+    if closing_ends != arc_ends && closing_ends != [end, start] {
+        return Ok(false);
+    }
+    let wall = Implicit::Cone {
+        origin: centre,
+        axis,
+        radius,
+        tan_angle: 0.0,
+    };
+    let plane = Implicit::Plane {
+        origin: centre,
+        normal: axis,
+    };
+    for &e in arcs {
+        k.check_cancelled(OP)?;
+        let Some(curve) = edge::create_trimmed_nurbs_curve(k, b, e)? else {
+            return Ok(false);
+        };
+        let Some(form) = curve.bspline_part(k)? else {
+            return Ok(false);
+        };
+        if !curve_lies_on(&form, &wall)? || !curve_lies_on(&form, &plane)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The surface of offset face `face` of `b` and its domain grown to hold every curve of
@@ -591,7 +641,7 @@ impl OffsetExecutive {
         if radius.partial_cmp(&tol) != Some(core::cmp::Ordering::Greater) {
             return Ok(None);
         }
-        // W's edges: with F, and one each with two kept planes square to the axis, and its
+        // W's edges: with F, with two kept planes square to the axis, and its
         // own seam (W on both sides), where it has one
         let w_edges = edges_across(original, w)?;
         let mut others: Vec<FaceId> = Vec::new();
@@ -660,13 +710,36 @@ impl OffsetExecutive {
             return Ok(None);
         }
         let (top_arcs, floor_arcs) = (edges_with(&w_edges, top), edges_with(&w_edges, floor));
-        let ([top_arc], [floor_arc]) = (top_arcs.as_slice(), floor_arcs.as_slice()) else {
+        if top_arcs.is_empty() || floor_arcs.is_empty() {
             return Ok(None);
-        };
+        }
         let mut covered = edges_with(&w_edges, f);
-        covered.extend(edges_with(&edges_across(original, floor)?, f));
+        let floor_closing = edges_with(&edges_across(original, floor)?, f);
+        covered.extend(floor_closing.iter().copied());
         if covered.is_empty() {
             return Ok(None);
+        }
+        // Single edges already identify the two sections. For split sections,
+        // prove that no branch, separate cycle or off-circle piece is hidden by
+        // replacing the chain with one whole circle. The floor closes against F;
+        // the top closes against the disappearing W/F and P/F boundary together.
+        if top_arcs.len() > 1 || floor_arcs.len() > 1 {
+            let [top_h, floor_h] = heights;
+            if !section_chain_matches(
+                k,
+                original,
+                &top_arcs,
+                &covered,
+                (origin + axis * top_h, axis, radius),
+            )? || !section_chain_matches(
+                k,
+                original,
+                &floor_arcs,
+                &floor_closing,
+                (origin + axis * floor_h, axis, radius),
+            )? {
+                return Ok(None);
+            }
         }
         let mut vertices: Vec<VertexId> = Vec::new();
         for &e in &covered {
@@ -703,8 +776,8 @@ impl OffsetExecutive {
             floor,
             covered,
             vertices,
-            top_arcs: vec![*top_arc],
-            floor_arc: *floor_arc,
+            top_arcs,
+            floor_arcs,
             pieces: [*p0, *p1],
             cylinder: (origin, axis, frame.x_axis().unitize()?, radius),
             heights,
@@ -933,7 +1006,7 @@ impl OffsetExecutive {
             covered,
             vertices,
             top_arcs,
-            floor_arc: *floor_arc,
+            floor_arcs: vec![*floor_arc],
             pieces: [*p0, *p1],
             cylinder: (origin, axis, frame.x_axis().unitize()?, c.radius(0.0)),
             heights: planes.map(|p| (p.origin - origin).dot(p.normal) / axis.dot(p.normal)),
@@ -1074,10 +1147,16 @@ impl OffsetExecutive {
         if r.through_ends.is_none() {
             // P's offset: the whole disc
             let p_face = self.offset_face_of(original, r.floor)?;
-            let mut rim = None;
+            let mut rim: Option<Slot> = None;
             for slots in self.offset_loops(kernel, original, p_face)? {
                 for (slot, e) in slots {
-                    if e == Some(r.floor_arc) {
+                    if e.is_some_and(|e| r.floor_arcs.contains(&e)) {
+                        // Only a split rim combines sources. A single source
+                        // edge keeps its existing selection of the last slot.
+                        if let Some(rim) = rim.as_mut().filter(|_| r.floor_arcs.len() > 1) {
+                            rim.sources.extend(slot.sources);
+                            continue;
+                        }
                         let orientation = orient_along(kernel, &floor_circle, &slot)?;
                         rim = Some(Slot {
                             curve: floor_circle.copy(kernel)?,
@@ -1105,7 +1184,7 @@ impl OffsetExecutive {
         // W's offset: the whole band between the circles, closed across its surface's seam
         let w_face = self.offset_face_of(original, r.wall)?;
         let mut top_old: Option<Slot> = None;
-        let mut floor_old = None;
+        let mut floor_old: Option<Slot> = None;
         // W's own seam, where it has one, runs on as the new seam: its uses, up and down
         let mut seam_up = Vec::new();
         let mut seam_down = Vec::new();
@@ -1117,8 +1196,12 @@ impl OffsetExecutive {
                     } else {
                         top_old = Some(slot);
                     }
-                } else if e == Some(r.floor_arc) {
-                    floor_old = Some(slot);
+                } else if e.is_some_and(|e| r.floor_arcs.contains(&e)) {
+                    if let Some(old) = floor_old.as_mut().filter(|_| r.floor_arcs.len() > 1) {
+                        old.sources.extend(slot.sources);
+                    } else {
+                        floor_old = Some(slot);
+                    }
                 } else if let Some(e) = e {
                     if edge::faces(original, e, None)?.iter().all(|&g| g == r.wall) {
                         let (s, t) = ends(kernel, &slot.curve, slot.orientation)?;
