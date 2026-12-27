@@ -1102,7 +1102,11 @@ New is the only optional role, and a New-only tool needs no targets. Occurrences
 their seed identities through reordering, additions and moves, retaining their individual
 visibility and the shared definition's colour. Suppressing or deleting the feature
 removes its occurrences; undo restores them. The exact New bodies stay embedded even when saving with
-`linked_bodies: false`.
+`linked_bodies: false`. Command scripts recreate Amalgamate placements with New bodies
+and their pattern copies after checking that the tool still matches the frozen snapshot. Built-in
+tools use their `builtin:` paths; file tools use absolute paths and require the same file at
+replay. Export refuses changed or unavailable tools and names any occurrence edit it cannot
+preserve; hidden occurrences are kept, while joints on managed occurrences are refused by name.
 
 Patterns place New bodies as further occurrences of the same linked component,
 one per seed at each retained copy. Four placements of a one-seed nut tool give

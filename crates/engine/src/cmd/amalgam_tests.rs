@@ -469,8 +469,17 @@ fn amalgamate_refuses_bad_sources_without_changing_the_timeline() {
     run(&mut s, "solid.amalgamate", json!({"path": new_tool, "seeds": [seed("a")]}));
     assert_eq!(s.doc.amalgam_new.len(), 1);
     assert_eq!(s.doc.occurrences.len(), 1);
-    let refused = s.execute("timeline.export_script", &json!({})).unwrap_err().to_string();
-    assert!(refused.contains("New bodies from an Amalgamate"), "{refused}");
+    let script = run(&mut s, "timeline.export_script", json!({}))["script"].clone();
+    let mut replay = Session::default();
+    replay.run_script(&script).unwrap();
+    assert_eq!(s.doc.amalgam_new, replay.doc.amalgam_new);
+    assert_eq!(s.doc.components, replay.doc.components);
+    assert_eq!(s.doc.occurrences, replay.doc.occurrences);
+    // The New-only 9*5*3 insert must leave the 100*100*10 target unchanged.
+    assert!((volume(&replay, "Plate") - 100_000.0).abs() < 1e-6);
+    let state = replay.model.state();
+    let insert = state.bodies.iter().find(|b| b.name != "Plate").unwrap();
+    assert!((volume(&replay, &insert.name) - 135.0).abs() < 1e-6);
 }
 
 /// A Cup removes 144*pi and restores/adds 90*pi: a net loss of 54*pi.
@@ -2116,4 +2125,58 @@ fn new_amalgam_parts_leave_an_overlapping_sheet_and_its_flat_pattern_unchanged()
     assert!((volume(&s, &nut.name) - (50.0 - 4.5 * PI)).abs() < 1e-6);
     assert_eq!(run(&mut s, "sheet.flat_pattern", json!({"body": "Panel"})), flat);
     assert!(s.model.results.iter().all(|r| r.error.is_none() && r.warning.is_none()));
+}
+
+/// Export resolves a saved relative tool path from its design, and reports that the file
+/// must stay available. Two Cup placements lose 108*pi from the 100000 mm³ plate;
+/// both square nuts share one definition, each with volume 50-4.5*pi mm³.
+#[test]
+fn amalgam_script_file_tool_replays_but_a_changed_snapshot_is_refused_by_feature_name() {
+    let dir = crate::tests::Folder::new("amalgamate-file-script");
+    let file = dir.path("tool.sc");
+    let own = dir.path("assembly.sc");
+    let mut tool = new_body_tool(&file, true);
+    let mut s = target();
+    for point in ["a", "b"] {
+        run(
+            &mut s,
+            "solid.amalgamate",
+            json!({"path": file, "seeds": [seed(point)], "remove_from": "Plate", "add_to": "Plate", "name": format!("Cup at {point}")}),
+        );
+    }
+    run(&mut s, "file.save", json!({"path": own}));
+    let mut s = Session::opened(solidcraft_io::read_design(&solidcraft_io::vfs::read(&own).unwrap()).unwrap(), Some(own));
+    let exported = run(&mut s, "timeline.export_script", json!({}));
+    assert!(exported["omitted"].to_string().contains("must be present and unchanged at replay"));
+    let script = exported["script"].clone();
+    let commands = script["commands"].as_array().unwrap();
+    let paths: Vec<_> = commands.iter().filter(|c| c["command"] == "solid.amalgamate").map(|c| c["params"]["path"].clone()).collect();
+    assert_eq!(paths, vec![json!(file), json!(file)]);
+    let mut replay = Session::default();
+    replay.run_script(&script).unwrap();
+    assert_eq!(s.doc.components, replay.doc.components);
+    assert_eq!(s.doc.occurrences, replay.doc.occurrences);
+    assert_eq!(s.doc.amalgam_new.len(), 1);
+    assert_eq!(replay.doc.amalgam_new.len(), 1);
+    assert!((volume(&replay, "Plate") - (100_000.0 - 108.0 * PI)).abs() < 1e-6);
+    for body in replay.model.state().bodies.iter().filter(|b| b.name != "Plate") {
+        assert!((volume(&replay, &body.name) - (50.0 - 4.5 * PI)).abs() < 1e-6);
+    }
+    let bom = run(&mut replay, "assembly.bom", json!({}));
+    assert_eq!(bom["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(bom["rows"][0]["count"], 2);
+    // The header records the source document's name; replay starts in an unnamed session.
+    assert_eq!(run(&mut replay, "timeline.export_script", json!({}))["script"]["commands"], script["commands"]);
+
+    run(&mut tool, "timeline.edit", json!({"feature": "Nut blank", "set": {"height": "3 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let before = s.doc.to_json();
+    let error = s.execute("timeline.export_script", &json!({})).unwrap_err().to_string();
+    assert!(error.contains("Cup at a") && error.contains("frozen snapshot"), "{error}");
+    assert_eq!(s.doc.to_json(), before);
+    // Opening and ordinary rebuilding still use the frozen bodies; export never updates links.
+    assert!((volume(&s, "Plate") - (100_000.0 - 108.0 * PI)).abs() < 1e-6);
+    drop(dir);
+    let missing = s.execute("timeline.export_script", &json!({})).unwrap_err().to_string();
+    assert!(missing.contains("Cup at a") && missing.contains("tool.sc"), "{missing}");
 }

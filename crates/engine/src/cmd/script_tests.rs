@@ -1984,3 +1984,136 @@ fn cable_routes_are_listed_as_left_out_and_a_cable_body_is_refused() {
     let e = s.execute("timeline.export_script", &json!({})).unwrap_err().to_string();
     assert!(e.contains("not supported yet") && e.contains("a Cable body"), "{e}");
 }
+
+/// A 100*60*2 sheet, with two seeds clear of the edges and of each other.
+#[cfg(feature = "solidcore")]
+fn amalgam_script_sheet(new: bool, flip: bool) -> (Session, u64) {
+    let mut s = Session::default();
+    run(&mut s, "sheet.manage_rules", json!({"name": "Gauge", "thickness": 2, "active": true}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Blank"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [100, 60]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.flange", json!({"sketch": "Blank", "body_name": "Panel"}));
+    let bounds = s.model.state().body("Panel").unwrap().body.exact_bounds().unwrap();
+    let z = if flip { bounds.min.z } else { bounds.max.z };
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "Places"}));
+    for (point, y) in [("a", 20), ("b", 40)] {
+        run(&mut s, "sketch.point", json!({"point": [20, y], "id": point}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    let owner = run(
+        &mut s,
+        "solid.amalgamate",
+        json!({"path": "builtin:press-in/nut", "configuration": "M3", "parameters": {"SheetThickness": "2 mm"},
+            "seeds": [{"sketch": "Places", "point": "b"}, {"sketch": "Places", "point": "a"}],
+            "new": new, "turns": 3, "flip": flip, "remove_from": "Panel", "name": "M3 nuts"}),
+    )["feature"]
+        .as_u64()
+        .unwrap();
+    (s, owner)
+}
+
+#[cfg(feature = "solidcore")]
+fn amalgam_script_volumes(s: &Session, holes: usize, new: bool) {
+    use std::f64::consts::PI;
+    // Each through hole removes pi*(4.25/2)^2*2. Each M3 nut is two annuli:
+    // pi/4 * [(4.2²-3²)*1.38 + (6.35²-3²)*1.5], from the printed catalogue.
+    let panel = 12_000.0 - holes as f64 * PI * (4.25_f64 / 2.0).powi(2) * 2.0;
+    let nut = PI / 4.0 * ((4.2_f64.powi(2) - 9.0) * 1.38 + (6.35_f64.powi(2) - 9.0) * 1.5);
+    assert_eq!(s.model.state().bodies.len(), if new { 2 } else { 1 });
+    for body in &s.model.state().bodies {
+        let expected = if body.name == "Panel" { panel } else { nut };
+        assert!((solidcraft_kernel::measure(&body.body).unwrap().volume - expected).abs() < 1e-6, "{}", body.name);
+    }
+    assert_eq!(s.doc.components.len(), usize::from(new));
+    assert_eq!(s.doc.occurrences.len(), if new { holes } else { 0 });
+    assert!(s.model.results.iter().all(|r| r.error.is_none()));
+}
+
+/// Export brings one definition and two seed-named occurrences, never two Insert Design
+/// copies plus another two from Amalgamate. Turning over uses the opposite sheet face.
+#[cfg(feature = "solidcore")]
+#[test]
+fn amalgam_script_builtin_nut_on_two_sheet_seeds_replays_identically() {
+    for flip in [false, true] {
+        let (mut s, _) = amalgam_script_sheet(true, flip);
+        let first = script(&mut s);
+        let placed = first["commands"].as_array().unwrap().iter().find(|c| c["command"] == "solid.amalgamate").unwrap();
+        assert_eq!(placed["params"]["path"], "builtin:press-in/nut");
+        assert_eq!(placed["params"]["parameters"], json!({"SheetThickness": "2 mm"}));
+        assert_eq!(placed["params"]["turns"], 3);
+        assert_eq!(placed["params"]["flip"], flip);
+        assert!(!commands(&first).contains(&"component.insert_design"));
+        let mut t = replay(&first);
+        amalgam_script_volumes(&s, 2, true);
+        amalgam_script_volumes(&t, 2, true);
+        same(&mut s, &mut t);
+        assert_eq!(s.doc.amalgam_new, t.doc.amalgam_new);
+        let bom = run(&mut t, "assembly.bom", json!({}));
+        assert_eq!(bom["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(bom["rows"][0]["count"], 2);
+        assert_eq!(script(&mut t), first);
+    }
+}
+
+/// Three retained placements times two seeds gives six occurrences and six disjoint holes.
+/// Disabling New is the neighbouring case: the same two holes, with no component at all.
+#[cfg(feature = "solidcore")]
+#[test]
+fn amalgam_script_pattern_and_remove_only_neighbour_replay() {
+    let (mut s, owner) = amalgam_script_sheet(true, false);
+    run(&mut s, "solid.pattern.rectangular", json!({"features": [owner], "dir1": [1, 0, 0], "count1": 3, "spacing1": 20}));
+    let first = script(&mut s);
+    let mut t = replay(&first);
+    amalgam_script_volumes(&s, 6, true);
+    amalgam_script_volumes(&t, 6, true);
+    same(&mut s, &mut t);
+    assert_eq!(s.doc.amalgam_new, t.doc.amalgam_new);
+    assert_eq!(run(&mut t, "assembly.bom", json!({}))["rows"][0]["count"], 6);
+    assert_eq!(script(&mut t), first);
+
+    let (mut s, _) = amalgam_script_sheet(false, false);
+    let mut t = replay(&script(&mut s));
+    amalgam_script_volumes(&s, 2, false);
+    amalgam_script_volumes(&t, 2, false);
+    same(&mut s, &mut t);
+}
+
+/// A seed's saved visibility must survive; a renamed occurrence must be refused by its name.
+#[cfg(feature = "solidcore")]
+#[test]
+fn amalgam_script_keeps_hidden_occurrences_and_names_a_renamed_one() {
+    let (mut s, _) = amalgam_script_sheet(true, false);
+    let occurrence = s.doc.occurrences[0].id;
+    run(&mut s, "browser.visibility", json!({"paths": [[occurrence]], "visible": false}));
+    let first = script(&mut s);
+    let mut t = replay(&first);
+    assert!(t.visibility.hidden_occurrences.contains(&vec![occurrence]));
+    assert_eq!(script(&mut t), first);
+    s.doc_mut().occurrences.iter_mut().find(|o| o.id == occurrence).unwrap().name = "Renamed nut".into();
+    let before = s.doc.to_json();
+    let error = s.execute("timeline.export_script", &json!({})).unwrap_err().to_string();
+    assert!(error.contains("Renamed nut") && error.contains("renamed"), "{error}");
+    assert_eq!(s.doc.to_json(), before);
+}
+
+/// Both seed copies keep their pose. A stored move or a joint must not be dropped on export.
+#[cfg(feature = "solidcore")]
+#[test]
+fn amalgam_script_refuses_moved_or_jointed_occurrences_by_name() {
+    let (mut s, _) = amalgam_script_sheet(true, false);
+    let o = s.doc.occurrences[0].clone();
+    s.doc_mut().occurrences[0].transform[3][0] = 35.0;
+    let error = s.execute("timeline.export_script", &json!({})).unwrap_err().to_string();
+    assert!(error.contains(&o.name) && error.contains("moved"), "{error}");
+    s.doc_mut().occurrences[0] = o.clone();
+    let other = s.doc.occurrences[1].name.clone();
+    run(
+        &mut s,
+        "joint.create",
+        json!({"type": "rigid", "name": "Nut tie", "a": {"occurrence": o.name, "frame": {"origin": [20, 20, 0], "z": [0, 0, 1]}},
+            "b": {"occurrence": other, "frame": {"origin": [20, 20, 0], "z": [0, 0, 1]}}}),
+    );
+    let error = s.execute("timeline.export_script", &json!({})).unwrap_err().to_string();
+    assert!(error.contains("Nut tie") && error.contains(&o.name), "{error}");
+}

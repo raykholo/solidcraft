@@ -44,7 +44,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "path?: write the script to this file → script: {commands: [...]} that rebuilds the design (solidcraft-cli eval/run), \
          steps, path (as given), absolute_path (with path: the file written as an absolute path, left out when it can't be worked out), bytes (with path: the size of the file written), omitted: what the script leaves out (appearances, folders, views, configurations a replay cannot rebuild, print-face assignments, cable routes). \
          Components, their placements and joints are exported. Refused as not supported yet: nested components or a nested \
-         occurrence path; bodies moved between components; New bodies from an Amalgamate; a Cable body; a model parameter outside a sketch dimension; a timeline reordered \
+         occurrence path; bodies moved between components; an Amalgamate whose frozen tool or managed placements cannot be reproduced; a joint on an Amalgamate New occurrence; a Cable body; a model parameter outside a sketch dimension; a timeline reordered \
          relative to creation order in a design with components or placements; an occurrence the replay would name differently; \
          a component whose first placement is missing or another's; a joint made as an assembly constraint; a joint whose snap \
          the export cannot express; a motion link on a joint the design does not keep; a gear, rack-and-pinion, screw or cam \
@@ -544,7 +544,15 @@ pub(crate) fn step_params(cmd: &str, v: Option<&Value>) -> Result<Vec<Param>> {
 fn export_script(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "timeline.export_script";
     let state = s.model.state();
-    let (commands, omitted) = script_steps(&s.doc, &|body| state.body(body).is_some(), s.path.as_deref())?;
+    // Visibility lives in the session between saves. Managed New occurrences must not lose it.
+    let doc = if s.doc.amalgam_new.is_empty() {
+        std::borrow::Cow::Borrowed(s.doc.as_ref())
+    } else {
+        let mut doc = (*s.doc).clone();
+        doc.visibility = s.visibility.clone();
+        std::borrow::Cow::Owned(doc)
+    };
+    let (commands, omitted) = script_steps(&doc, &|body| state.body(body).is_some(), s.path.as_deref())?;
     let steps = commands.len();
     let script = Script {
         about: ScriptAbout {
@@ -608,15 +616,21 @@ pub(crate) fn script_steps(doc: &Document, has_body: &dyn Fn(&str) -> bool, own:
     if doc.components.iter().any(|c| c.parent != 0) {
         return Err(not_supported("nested components"));
     }
-    // A replayed Amalgamate would bring its New bodies in again beside the ones its link step made.
-    if !doc.amalgam_new.is_empty() {
-        return Err(not_supported("New bodies from an Amalgamate"));
-    }
     if !doc.body_components.is_empty()
         || !doc.body_offsets.is_empty()
         || doc.features.iter().any(|f| matches!(f.kind, FeatureKind::BodyTransfer { .. }))
     {
         return Err(not_supported("bodies moved between components"));
+    }
+    for joint in &doc.assembly.joints {
+        if let Some(o) =
+            doc.occurrences.iter().find(|o| doc.amalgam_new.contains_key(&o.component) && (joint.a.occurrence == o.id || joint.b.occurrence == o.id))
+        {
+            return Err(not_supported(&format!(
+                "joint `{}` on Amalgamate occurrence `{}`: joint solving can move a seed-managed placement",
+                joint.name, o.name
+            )));
+        }
     }
     let mut required_ns: BTreeSet<u64> = BTreeSet::new();
     let numbers = doc.params.iter().filter(|p| !p.model).map(|p| &p.name);
@@ -869,8 +883,29 @@ fn timeline_steps(
         part_built.insert(*comp, fresh.len());
     }
 
+    // Amalgamate recreates its partial Import and seed occurrences itself. Exporting those
+    // as ordinary links as well would import the whole tool and duplicate the New bodies.
+    let needs_amalgam_replay = !doc.amalgam_new.is_empty()
+        || doc.features.iter().take(doc.marker.unwrap_or(doc.features.len())).any(|f| {
+            !f.suppressed && matches!(&f.kind, FeatureKind::Amalgamate { tool, .. } if tool.new && tool.has(solidcraft_doc::amalgam::Role::New))
+        });
+    let mut proof = needs_amalgam_replay.then(AmalgamReplay::new);
+    for (component, managed) in &doc.amalgam_new {
+        let link = doc.links.get(component).ok_or_else(|| {
+            let owner = doc
+                .features
+                .iter()
+                .find(|f| matches!(&f.kind, FeatureKind::Amalgamate { tool, .. } if super::amalgam_new::same_tool(tool, &managed.tool)));
+            let name = owner.map(|f| f.name.as_str()).unwrap_or(&managed.tool.tag);
+            not_supported(&format!("Amalgamate `{name}`: its New definition has no link"))
+        })?;
+        skipped.insert(link.feature);
+    }
     // A linked design rebuilds its Import feature from the file at its step.
     for (comp, link) in &doc.links {
+        if doc.amalgam_new.contains_key(comp) {
+            continue;
+        }
         let name = doc.components.iter().find(|c| c.id == *comp).map(|c| c.name.clone()).unwrap_or_default();
         match doc.features.iter().find(|f| f.id == link.feature) {
             Some(f) if f.component == *comp && matches!(f.kind, FeatureKind::Import { .. }) && !f.suppressed => {
@@ -889,17 +924,23 @@ fn timeline_steps(
         Create(&'e solidcraft_doc::Component),
         Copy(&'e solidcraft_doc::Occurrence),
         Feature(&'e Feature),
+        Origin(&'e solidcraft_doc::joints::NamedOrigin),
     }
     let mut events: Vec<(u64, Event<'_>)> = Vec::new();
     // A stream that interleaves features with component, occurrence and
     // constructor steps is walked in id order, so a timeline reordered
     // relative to creation order breaks the interleaving and is refused. A
     // features-only stream keeps the timeline's own order.
-    let interleaved = !doc.components.is_empty() || !doc.occurrences.is_empty();
+    let interleaved = !doc.components.is_empty() || !doc.occurrences.is_empty() || proof.is_some();
     let mut last_feature_id = 0u64;
     for f in &doc.features {
+        // Reconciliation puts the generated definition before its owner in timeline order,
+        // although it was allocated after it. It has no independent replay event.
+        if doc.amalgam_new.keys().any(|c| doc.links.get(c).is_some_and(|link| link.feature == f.id)) {
+            continue;
+        }
         if interleaved && f.id < last_feature_id {
-            return Err(not_supported("a timeline reordered relative to creation order"));
+            return Err(not_supported(&format!("a timeline reordered relative to creation order at feature `{}`", f.name)));
         }
         last_feature_id = f.id;
         if !skipped.contains(&f.id) {
@@ -907,10 +948,28 @@ fn timeline_steps(
         }
     }
     for c in &doc.components {
-        events.push((c.id, Event::Create(c)));
+        if !doc.amalgam_new.contains_key(&c.id) {
+            events.push((c.id, Event::Create(c)));
+        }
+    }
+    let seed_origins: BTreeSet<u64> = doc
+        .features
+        .iter()
+        .filter_map(|f| match &f.kind {
+            FeatureKind::Amalgamate { seeds, .. } if proof.is_some() => Some(seeds),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|seed| match seed {
+            solidcraft_doc::amalgam::AmalgamSeed::SavedOrigin { origin } => Some(*origin),
+            _ => None,
+        })
+        .collect();
+    for origin in doc.assembly.origins.iter().filter(|o| seed_origins.contains(&o.id)) {
+        events.push((origin.id, Event::Origin(origin)));
     }
     for o in &doc.occurrences {
-        if !doc.components.iter().any(|c| c.id == o.component && c.id.saturating_add(1) == o.id) {
+        if !doc.amalgam_new.contains_key(&o.component) && !doc.components.iter().any(|c| c.id == o.component && c.id.saturating_add(1) == o.id) {
             events.push((o.id, Event::Copy(o)));
         }
     }
@@ -1109,42 +1168,67 @@ fn timeline_steps(
             Event::Feature(f) => {
                 sim_next = sim_next.max(f.id.saturating_add(1));
                 flush(&mut pending, &mut texts, &mut known, &namespace_ids, &mut out);
-                // The feature keeps its id; its references follow the items to
-                // the ids the replay gives them.
-                let mut feature = serde_json::to_value(f).map_err(|e| EngineError::Other(e.to_string()))?;
-                // Preserve explicitly empty saved pick lists so replaying a script exported from
-                // an older design does not synthesize names that were absent in the original (#28744).
-                if let Some(o) = feature.as_object_mut() {
-                    if has_edge_picks(&f.kind) {
-                        if f.edge_names.is_empty() {
-                            o.insert("edge_names".into(), Value::Array(Vec::new()));
-                        }
-                        if f.edge_refs.is_empty() {
-                            o.insert("edge_refs".into(), Value::Array(Vec::new()));
+                if proof.is_some() && matches!(f.kind, FeatureKind::Amalgamate { .. }) {
+                    if let Some(proof) = &mut proof {
+                        proof.run(&out, &f.name)?;
+                        if proof.session.doc.next_model_id() != f.id {
+                            return Err(amalgam_refusal(f, "its placement would not keep its feature id"));
                         }
                     }
-                    if !f.kind.face_points().is_empty() && !f.plain_face_names && f.face_names.is_empty() {
-                        o.insert("face_names".into(), Value::Array(Vec::new()));
+                    out.push(step("component.activate", json!({"component": comp_map.get(&f.component).copied().unwrap_or(0)})));
+                    out.push(step("solid.amalgamate", amalgamate_params(doc, f, own, &mut omitted)?));
+                    out.push(step("component.activate", json!({"component": "root"})));
+                    if f.suppressed {
+                        out.push(step("timeline.suppress", json!({"feature": f.id, "suppressed": true})));
                     }
-                }
-                remap_replay_refs(&mut feature, &comp_map, &occ_map)?;
-                let mut params = json!({"feature": feature});
-                if let (Some(list), Some(o)) = (brings.get(&f.id), params.as_object_mut()) {
-                    let list: Vec<Value> = list
-                        .iter()
-                        .map(|p| {
-                            let mut v = json!({"name": p.name, "expression": p.expr, "unit": p.unit});
-                            if let (false, Some(o)) = (p.comment.is_empty(), v.as_object_mut()) {
-                                o.insert("comment".into(), json!(p.comment));
+                } else {
+                    // The feature keeps its id; its references follow the items to
+                    // the ids the replay gives them.
+                    let mut feature = serde_json::to_value(f).map_err(|e| EngineError::Other(e.to_string()))?;
+                    // Preserve explicitly empty saved pick lists so replaying a script exported from
+                    // an older design does not synthesize names that were absent in the original (#28744).
+                    if let Some(o) = feature.as_object_mut() {
+                        if has_edge_picks(&f.kind) {
+                            if f.edge_names.is_empty() {
+                                o.insert("edge_names".into(), Value::Array(Vec::new()));
                             }
-                            v
-                        })
-                        .collect();
-                    o.insert("params".into(), Value::Array(list));
-                    known.extend(brings.get(&f.id).into_iter().flatten().map(|p| p.name.clone()));
+                            if f.edge_refs.is_empty() {
+                                o.insert("edge_refs".into(), Value::Array(Vec::new()));
+                            }
+                        }
+                        if !f.kind.face_points().is_empty() && !f.plain_face_names && f.face_names.is_empty() {
+                            o.insert("face_names".into(), Value::Array(Vec::new()));
+                        }
+                    }
+                    remap_replay_refs(&mut feature, &comp_map, &occ_map)?;
+                    let mut params = json!({"feature": feature});
+                    if let (Some(list), Some(o)) = (brings.get(&f.id), params.as_object_mut()) {
+                        let list: Vec<Value> = list
+                            .iter()
+                            .map(|p| {
+                                let mut v = json!({"name": p.name, "expression": p.expr, "unit": p.unit});
+                                if let (false, Some(o)) = (p.comment.is_empty(), v.as_object_mut()) {
+                                    o.insert("comment".into(), json!(p.comment));
+                                }
+                                v
+                            })
+                            .collect();
+                        o.insert("params".into(), Value::Array(list));
+                        known.extend(brings.get(&f.id).into_iter().flatten().map(|p| p.name.clone()));
+                    }
+                    known.extend(f.param_names.iter().filter(|n| !n.is_empty()).cloned());
+                    out.push(step("timeline.add", params));
                 }
-                known.extend(f.param_names.iter().filter(|n| !n.is_empty()).cloned());
-                out.push(step("timeline.add", params));
+            }
+            Event::Origin(origin) => {
+                if sim_next != origin.id {
+                    return Err(not_supported(&format!("Amalgamate seed origin `{}` whose id would change", origin.name)));
+                }
+                let mut params = joint_origin_arg(&origin.origin, doc)?
+                    .ok_or_else(|| not_supported(&format!("Amalgamate seed origin `{}` whose snap cannot be written", origin.name)))?;
+                params["name"] = json!(origin.name);
+                out.push(step("joint.origin", params));
+                sim_next = sim_next.saturating_add(1);
             }
             Event::Create(c) => {
                 let name = replay_occurrence_name(doc, &sim_occ, c.id);
@@ -1276,6 +1360,30 @@ fn timeline_steps(
                 place_occurrence(doc, o.id, &name, &mut out);
             }
         }
+        if let Some(proof) = &mut proof {
+            let name = match event {
+                Event::Feature(f) => f.name.as_str(),
+                Event::Create(c) => c.name.as_str(),
+                Event::Copy(o) => o.name.as_str(),
+                Event::Origin(o) => o.name.as_str(),
+            };
+            proof.run(&out, name)?;
+            // Reconciliation allocates definitions and occurrences at both Amalgamate and
+            // Pattern steps. Use the allocator itself, rather than guessing their counts.
+            sim_next = proof.session.doc.next_model_id();
+            color_index = proof.session.doc.next_component_color_index;
+            for (component, link) in &proof.session.doc.amalgam_new {
+                comp_map.insert(*component, *component);
+                for id in link.occurrences.values().flat_map(|seeds| seeds.values()) {
+                    occ_map.insert(*id, *id);
+                    if let Some(o) = proof.session.doc.occurrences.iter().find(|o| o.id == *id)
+                        && !sim_occ.iter().any(|(_, name)| *name == o.name)
+                    {
+                        sim_occ.push((*component, o.name.clone()));
+                    }
+                }
+            }
+        }
     }
     for g in &req_tree {
         emit_namespace(g, &mut sim_next, &mut namespace_ids, &mut used_ns_ids, &mut out);
@@ -1298,6 +1406,9 @@ fn timeline_steps(
     // after parameters (joint expressions evaluate at creation). Values are
     // stored in radians and millimetres; commands read degrees and millimetres.
     for origin in &doc.assembly.origins {
+        if seed_origins.contains(&origin.id) {
+            continue;
+        }
         if let Some(arg) = joint_origin_arg(&origin.origin, doc)? {
             let mut params = json!({"name": origin.name});
             if let (Some(o), Some(k)) = (params.as_object_mut(), arg.as_object()) {
@@ -1516,7 +1627,161 @@ fn timeline_steps(
     if let Some(m) = doc.marker.filter(|m| *m < doc.features.len()) {
         out.push(step("timeline.rollback", json!({"position": m})));
     }
+    if let Some(proof) = &mut proof {
+        proof.run(&out, "Amalgamate placements")?;
+        proof.check(doc, own)?;
+        let hidden: Vec<_> = doc
+            .visibility
+            .hidden_occurrences
+            .iter()
+            .filter(|path| path.iter().any(|id| doc.occurrences.iter().any(|o| o.id == *id && doc.amalgam_new.contains_key(&o.component))))
+            .collect();
+        if !hidden.is_empty() {
+            out.push(step("browser.visibility", json!({"paths": hidden, "visible": false})));
+            proof.run(&out, "hidden Amalgamate occurrences")?;
+        }
+    }
     Ok((out, omitted))
+}
+
+/// A named refusal is preferable to replacing a frozen part or dropping an occurrence edit.
+fn amalgam_refusal(feature: &Feature, why: &str) -> EngineError {
+    not_supported(&format!("Amalgamate `{}`: {why}", feature.name))
+}
+
+fn amalgamate_params(doc: &Document, feature: &Feature, own: Option<&str>, omitted: &mut Vec<String>) -> Result<Value> {
+    use solidcraft_doc::AlignFrame;
+    use solidcraft_doc::amalgam::AmalgamSeed;
+    let FeatureKind::Amalgamate { tool, seeds, turns, flip, remove_from, add_to } = &feature.kind else {
+        return Err(amalgam_refusal(feature, "the placement definition is missing"));
+    };
+    let path = if super::amalgam_builtin::is_builtin(&tool.source.path) {
+        tool.source.path.clone()
+    } else {
+        let file = super::design_link::absolute(&super::design_link::resolve(own, &tool.source.path));
+        let path = file.to_string_lossy().into_owned();
+        omitted.push(format!(
+            "Amalgamate `{}`: the file `{path}` must be present and unchanged at replay (the script does not embed its frozen snapshot)",
+            feature.name
+        ));
+        path
+    };
+    let seeds: Vec<Value> = seeds
+        .iter()
+        .map(|seed| match seed {
+            AmalgamSeed::SavedOrigin { origin } => Ok(json!(origin)),
+            AmalgamSeed::Frame { frame: AlignFrame::SketchPoint { sketch, point } } => Ok(json!({"sketch": sketch.0, "point": point})),
+            AmalgamSeed::Frame { frame: AlignFrame::SketchCurve { sketch, curve } } => Ok(json!({"sketch": sketch.0, "curve": curve})),
+            AmalgamSeed::Frame { frame: AlignFrame::Origin { origin } } => {
+                joint_origin_arg(origin, doc)?.ok_or_else(|| amalgam_refusal(feature, "a seed's joint-origin snap cannot be written"))
+            }
+        })
+        .collect::<Result<_>>()?;
+    let mut params = json!({
+        "path": path, "tag": tool.tag, "parameters": tool.source.parameters,
+        "name": feature.name, "seeds": seeds, "new": tool.new,
+        "turns": turns, "flip": flip, "remove_from": remove_from, "add_to": add_to,
+    });
+    if let Some(row) = tool.source.configuration {
+        params["configuration"] = json!(row);
+    }
+    if !feature.participants.is_empty() {
+        params["participants"] = json!(feature.participants);
+    }
+    Ok(params)
+}
+
+/// Replay only when Amalgamate is present. Its automatic allocations (including patterned
+/// copies) cannot be inferred from the ordinary component/first-occurrence naming rule.
+/// Running the emitted prefix once also proves the source still reproduces the frozen tool.
+struct AmalgamReplay {
+    session: Session,
+    done: usize,
+}
+
+impl AmalgamReplay {
+    fn new() -> Self {
+        Self { session: Session::default(), done: 0 }
+    }
+
+    fn run(&mut self, steps: &[Value], name: &str) -> Result<()> {
+        for step in steps.iter().skip(self.done) {
+            let command = step.get("command").and_then(Value::as_str).unwrap_or_default();
+            let params = step.get("params").unwrap_or(&Value::Null);
+            self.session.execute(command, params).map_err(|e| {
+                not_supported(&format!("feature `{name}`: replay of {command} failed ({e}); its frozen tool or placement cannot be reproduced"))
+            })?;
+            // Export itself is a command, so these nested calls do not pin names at the
+            // outer command boundary. A real script replay does, after every step.
+            self.session.pin_body_names();
+        }
+        self.done = steps.len();
+        Ok(())
+    }
+
+    fn check(&self, doc: &Document, own: Option<&str>) -> Result<()> {
+        // Source paths are relative after Save As, absolute in a replay into an empty design.
+        let canonical = |feature: &Feature, own: Option<&str>| {
+            let mut feature = feature.clone();
+            let path = match &mut feature.kind {
+                FeatureKind::Amalgamate { tool, .. } => Some(&mut tool.source.path),
+                FeatureKind::Import { file, .. } => Some(file),
+                _ => None,
+            };
+            if let Some(path) = path
+                && !super::amalgam_builtin::is_builtin(path)
+            {
+                *path = super::design_link::absolute(&super::design_link::resolve(own, path)).to_string_lossy().into_owned();
+            }
+            feature
+        };
+        for f in &doc.features {
+            if matches!(f.kind, FeatureKind::Amalgamate { .. }) {
+                let rebuilt = self.session.doc.feature(f.id);
+                if rebuilt.map(|g| canonical(g, None)) != Some(canonical(f, own)) {
+                    return Err(amalgam_refusal(
+                        f,
+                        "the source no longer reproduces its frozen snapshot, configuration, parameters or feature names",
+                    ));
+                }
+                if let Some(error) = self.session.model.result(f.id).and_then(|r| r.error.as_ref()) {
+                    return Err(amalgam_refusal(f, &format!("the placement cannot be rebuilt ({error})")));
+                }
+            }
+        }
+        for (component, link) in &doc.amalgam_new {
+            let name = doc.components.iter().find(|c| c.id == *component).map(|c| c.name.as_str()).unwrap_or(&link.tool.tag);
+            let fail = |why: &str| not_supported(&format!("Amalgamate New component `{name}`: {why}"));
+            let rebuilt = self.session.doc.amalgam_new.get(component).ok_or_else(|| fail("its definition cannot be reproduced"))?;
+            if rebuilt.occurrences != link.occurrences {
+                return Err(fail("its seed ownership or occurrence ids would change"));
+            }
+            if self.session.doc.components.iter().find(|c| c.id == *component) != doc.components.iter().find(|c| c.id == *component) {
+                return Err(fail("its name or component properties were changed after placement"));
+            }
+            let import = doc.links.get(component).and_then(|l| doc.feature(l.feature));
+            let replay_import = self.session.doc.links.get(component).and_then(|l| self.session.doc.feature(l.feature));
+            if import.map(|f| canonical(f, own)) != replay_import.map(|f| canonical(f, None)) {
+                return Err(fail("its frozen New bodies or their names were changed after placement"));
+            }
+            for o in doc.occurrences.iter().filter(|o| o.component == *component) {
+                if self.session.doc.occurrences.iter().find(|r| r.id == o.id) != Some(o) {
+                    return Err(fail(&format!("occurrence `{}` was moved, renamed or otherwise changed after placement", o.name)));
+                }
+            }
+        }
+        for (component, link) in &self.session.doc.amalgam_new {
+            if !doc.amalgam_new.contains_key(component) {
+                let owner = doc
+                    .features
+                    .iter()
+                    .find(|f| matches!(&f.kind, FeatureKind::Amalgamate { tool, .. } if super::amalgam_new::same_tool(tool, &link.tool)));
+                let name = owner.map(|f| f.name.as_str()).unwrap_or(&link.tool.tag);
+                return Err(not_supported(&format!("Amalgamate `{name}`: replay would create a different New component")));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The steps that rebuild the configuration table: its columns, its rows, its rules, then the
