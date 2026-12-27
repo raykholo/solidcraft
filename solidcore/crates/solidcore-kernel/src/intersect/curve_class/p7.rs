@@ -1458,6 +1458,25 @@ impl<O: ClassObject> CurveClassification<O> {
                 // case 3: not yet an action (a place for a break upstream)
                 let _ = !rtn && angle_rad > eff_zero_ang_rad() * 10.0;
 
+                #[cfg(feature = "attempts")]
+                {
+                    let mut probe = crate::attempts::begin("P42416.coincident_maybe");
+                    probe.note("certify", &k.certify_geometry);
+                    probe.note("interval", &format!("{:?}", tgt_ivl.interval));
+                    probe.note("end", &ii);
+                    probe.note("run_length", &cm_len);
+                    probe.note("edge_length", &edge_len);
+                    probe.note("curve_length", &total_cc_len);
+                    probe.note("tolerance", &xsect_tol_3d);
+                    probe.note("begin_gap", &tgt_beg_gap_3d);
+                    probe.note("near_vertex", &near_vertex);
+                    probe.note("tight_crossing", &tight_crv_xsect);
+                    probe.note("ends_at_vertex", &ends_at_vertex);
+                    probe.note("candidate", &rtn);
+                    probe.note("position", &format!("{position:?}"));
+                    probe.built();
+                }
+
                 // when a coincident segment was identified
                 if rtn {
                     let mb = mate_beg.point_class();
@@ -1469,6 +1488,13 @@ impl<O: ClassObject> CurveClassification<O> {
                         || (mm == PointClassType::Face && mb == PointClassType::Unknown);
 
                     if mate_mergeable {
+                        #[cfg(feature = "attempts")]
+                        {
+                            let mut probe = crate::attempts::begin("P42416.remove_run_end");
+                            probe.note("interval", &format!("{:?}", tgt_ivl.interval));
+                            probe.note("position", &format!("{position:?}"));
+                            probe.built();
+                        }
                         return Ok((CoincidentMaybe::Fixable, position));
                     }
                     // look for other fixable cases of coincident-maybe

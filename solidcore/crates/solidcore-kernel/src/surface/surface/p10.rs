@@ -1581,7 +1581,36 @@ impl<'t, 's, O: SolutionObject + 't> CertifiedLsi<'t, 's, O> {
             return Ok(SideRecord::NotRun);
         };
         let kept = std::mem::take(&mut self.kept);
+        #[cfg(feature = "attempts")]
+        let before: Vec<_> = self
+            .solver
+            .base
+            .solutions
+            .as_slice()
+            .iter()
+            .map(|s| (s.solution_type, s.start.parameters, s.end.parameters, s.contact))
+            .collect();
         let added = self.solver.add_certified_roots(k, &net, &kept, self.passes);
+        #[cfg(feature = "attempts")]
+        {
+            let after: Vec<_> = self
+                .solver
+                .base
+                .solutions
+                .as_slice()
+                .iter()
+                .map(|s| (s.solution_type, s.start.parameters, s.end.parameters, s.contact))
+                .collect();
+            let mut probe = crate::attempts::begin("P42416.line_roots");
+            probe.note("certify", &k.certify_geometry);
+            probe.note("point", &format!("{:?}", self.solver.line_point));
+            probe.note("vector", &format!("{:?}", self.solver.line_vector));
+            probe.note("tolerance", &self.solver.base.tolerance_3d);
+            probe.note("before", &format!("{before:?}"));
+            probe.note("after", &format!("{after:?}"));
+            probe.note("side_record", &format!("{added:?}"));
+            probe.end(&added);
+        }
         self.net = Some(net);
         added
     }
