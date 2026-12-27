@@ -1330,6 +1330,7 @@ impl OffsetExecutive {
             }
             // (solidcraft#19904) the bands the move leaves out, each with its two neighbours
             let bands = self.eliminated_bands.clone();
+            eprintln!("DIAG reach begin face={face:?}");
             let found = super::reach::local_extension_reach_across(
                 kernel,
                 original,
@@ -1342,6 +1343,7 @@ impl OffsetExecutive {
                 &self.carries_round,
                 self.reads_tori,
             )?;
+            eprintln!("DIAG reach face={face:?} result={found:?}");
             for &e in found.iter().flat_map(|r| &r.crossing) {
                 self.crossing_edgeuses
                     .extend(edge::edgeuses(original, e, None, None)?);

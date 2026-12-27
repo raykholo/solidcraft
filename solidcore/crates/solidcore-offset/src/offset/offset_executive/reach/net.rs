@@ -2483,7 +2483,9 @@ fn solve_line_root(
             None => return Ok(None),
         },
     };
+    eprintln!("DIAG line root start={start:?} foot={mx0:?} along={mu:?}");
     let mut root = newton(start, &at, &inverse_of_columns3)?;
+    eprintln!("DIAG line root found={root:?}");
     if root.is_none() && carried.is_some() {
         if let Some(g) = first(net)? {
             root = newton(g, &at, &inverse_of_columns3)?;
@@ -2566,6 +2568,7 @@ pub(super) fn line_meets(
             .map(|jet| [jet.su, jet.sv, minus_u]))
     };
     let Some([a, b, tau]) = krawczyk(root, c, &value, &jacobian)? else {
+        eprintln!("DIAG line root not certified root={root:?}");
         return Ok(None);
     };
     Ok(net.jet_as_built(a, b, mx0)?.map(|_| tau))

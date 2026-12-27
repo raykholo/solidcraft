@@ -61,6 +61,7 @@ fn iso_parameter(spline: &BSplineSurface, plane: &Plane) -> Option<(SurfParamTyp
             Direction::U
         };
         if !net.is_closed(profile_dir) {
+            eprintln!("DIAG cap section: open multi-span net takes general SSI rows={rows}");
             return None;
         }
     }

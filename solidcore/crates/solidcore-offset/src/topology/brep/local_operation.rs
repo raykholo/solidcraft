@@ -2177,6 +2177,15 @@ fn local_operation_on(
     // (not upstream) the input as it was before anything changes, its standing measured only
     // where the final gate (`refuse_unsound`) needs it to hold the operation to what it adds
     let mut input = InputStanding::of(b)?;
+    eprintln!("DIAG local begin faces={faces:?} attempt={:?}", how.attempt);
+    for e in bp1::edges(b, None)? {
+        k.check_cancelled(OP)?;
+        let (a, z) = crate::topology::vertex::edge_vertex_pair(b, e)?;
+        let a = a.map(|v| b.vertex(v).map(|v| v.point)).transpose()?;
+        let z = z.map(|v| b.vertex(v).map(|v| v.point)).transpose()?;
+        let adjacent = crate::topology::edge::faces(b, e, None)?;
+        eprintln!("DIAG input edge={e:?} faces={adjacent:?} ends={a:?} {z:?}");
+    }
     // Make a new list of all surfaces in this Brep: for every face, the new surface if it
     // is in the list to be replaced (turned to the original's side), else a copy of its own.
     let all_faces = bp1::faces(b, None)?;
@@ -2488,6 +2497,7 @@ fn local_operation_on(
     let offset = executive
         .do_extended_offset(k, Some(&mut *b), notifications)
         .map_err(|e| closed_band_refusal(e, &bands, &closes_at));
+    eprintln!("DIAG extended offset={:?}", offset.as_ref().map(|_| ()));
     if let Attempt::BluntEndsExact(made) = how.attempt {
         made.set(executive.blunt_end_made());
     }
@@ -2557,7 +2567,9 @@ fn local_operation_on(
     // outside along a line (a notch's wall tangent to it) into a region of its own, made
     // material: its void flag is read from the faces again (`p5::set_alternating_void_flags`)
     p5::set_alternating_void_flags(b)?;
-    refuse_unsound(k, b, &mut input)?;
+    let sound = refuse_unsound(k, b, &mut input);
+    eprintln!("DIAG local sound={sound:?}");
+    sound?;
     // (a run that is made again without the swallowed skins is judged then)
     if swallowed && !drop_swallowed {
         return Ok(Some(Run::SkinsNested));

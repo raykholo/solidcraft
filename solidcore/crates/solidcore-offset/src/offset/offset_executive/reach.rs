@@ -7514,7 +7514,9 @@ fn corner(
                     }
                 }
                 (&[x, y], [], [n]) => {
+                    eprintln!("DIAG corner plane-plane-net vertex={:?} p={p:?}", at.vertex);
                     let hit = corner_with_net(p, x, y, n, at.tangent_sine, at.tolerance, horizons)?;
+                    eprintln!("DIAG corner plane-plane-net hit={hit:?}");
                     match hit {
                         CornerMeeting::Within(reach) => Some(reach),
                         CornerMeeting::Nowhere => None,
@@ -7787,6 +7789,7 @@ fn corner_with_net(
             .into_iter()
             .map(|side| (side, a)),
     );
+    eprintln!("DIAG corner rows={} p={p:?}", through.len());
     if let Some(&(side, other)) = through.first() {
         if let Some(ball) = planes_apart_near(a, b, tolerance) {
             if ball.radius.is_infinite() {

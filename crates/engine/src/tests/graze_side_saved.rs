@@ -1,5 +1,76 @@
 use super::*;
 
+/// #40415 diagnostic: the exact reported quintic plate and bar, without moving the bar.
+/// In sketch coordinates the cut is 0 <= x <= L, max(y(x), 0) <= v <= 6, 0 <= z <= H.
+/// Raising the cap by .1 therefore adds .1 * (6 L - integral(y dx where y > 0)).
+/// Integrating the degree-nine polynomial y(t) x'(t) between its crossings gives about
+/// 33.5412 cubic millimetres. The isolated touch does not add a flat face of positive area.
+#[test]
+fn a_quintic_plate_cut_at_its_spline_contact_moves_its_top() {
+    let mut s = Session::default();
+    let plane = |z: f64| {
+        json!({
+            "origin": [2.9358981042010512, 43.665756700660936, z],
+            "x_dir": [0.9993176430410898, 0.03693573211405131, 0],
+            "y_dir": [-0.03693573211405131, 0.9993176430410898, 0]
+        })
+    };
+    run(&mut s, "sketch.create", json!({"name": "SP", "plane": plane(-40.73266382333798)}));
+    run(
+        &mut s,
+        "sketch.spline.control_point_5",
+        json!({"points": [
+            [0.0, -0.5853627360728892],
+            [11.513771650267596, 0.4634715346327294],
+            [21.361432709772604, -0.18034600908882004],
+            [33.076274585415085, -0.25308635212933606],
+            [41.43525542617076, 0.8254469729949452],
+            [55.90412206216744, -1.5248958966211985]
+        ]}),
+    );
+    run(
+        &mut s,
+        "sketch.line",
+        json!({"points": [
+            [55.90412206216744, -1.5248958966211985],
+            [55.90412206216744, 6], [0, 6], [0.0, -0.5853627360728892]
+        ]}),
+    );
+    run(&mut s, "sketch.finish", json!({}));
+    run(
+        &mut s,
+        "solid.extrude",
+        json!({"sketch": "SP", "distance": 7.714417687347537, "operation": "new", "body_name": "P", "name": "Plate"}),
+    );
+    run(&mut s, "sketch.create", json!({"name": "ST", "plane": plane(-41.73266382333798)}));
+    run(
+        &mut s,
+        "sketch.line",
+        json!({"points": [[-1, -9], [56.90412206216744, -9], [56.90412206216744, 0], [-1, 0]], "closed": true}),
+    );
+    run(&mut s, "sketch.finish", json!({}));
+    run(
+        &mut s,
+        "solid.extrude",
+        json!({"sketch": "ST", "distance": 9.714417687347538, "operation": "new", "body_name": "T", "name": "Bar"}),
+    );
+    let cut = s.execute("solid.combine", &json!({"target": "P", "tools": ["T"], "operation": "cut", "name": "Comb"}));
+    eprintln!("DIAG command combine={cut:?}");
+    cut.unwrap();
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "Combine: {:?}", s.model.results);
+    let before = measured(&mut s).0;
+    let moved = s.execute(
+        "solid.offset_face",
+        &json!({"faces": [[30.977463233298913, 47.73805635314231, -33.01824613599045]], "distance": 0.1, "name": "Off"}),
+    );
+    eprintln!("DIAG command offset={moved:?}");
+    moved.unwrap();
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "Offset Face: {:?}", s.model.results);
+    let added = measured(&mut s).0 - before;
+    eprintln!("DIAG volume added={added} expected approximately 33.5412");
+    assert!((added - 33.5412).abs() < 0.001, "added {added}");
+}
+
 /// The volume and face count of the design's one body.
 fn measured(s: &mut Session) -> (f64, u64) {
     let m = run(s, "inspect.measure", json!({}));

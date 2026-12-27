@@ -6625,10 +6625,12 @@ impl OffsetGeometryCreation {
                 continue;
             }
             if kept.replace(g).is_some() {
+                eprintln!("DIAG kept end: multiple kept tangent edges");
                 return Ok(None);
             }
         }
         let Some(g) = kept else {
+            eprintln!("DIAG kept end: no kept tangent edge");
             return Ok(None);
         };
         let Some(gh) = brep.edge_create_trimmed_nurbs_curve(k, g)? else {
@@ -6675,6 +6677,7 @@ impl OffsetGeometryCreation {
             },
         )?;
         let mut best: Option<(f64, f64)> = None;
+        eprintln!("DIAG kept end at={at:?} roots={}", roots.as_slice().len());
         for root in roots.as_slice() {
             if root.solution_type != SolutionType::SingleValue {
                 continue;
@@ -6686,16 +6689,20 @@ impl OffsetGeometryCreation {
             }
         }
         let Some((t, _)) = best else {
+            eprintln!("DIAG kept end: no isolated crossing");
             return Ok(None);
         };
         // the faces stay, so the vertex is on both: a run past an end that leaves them (an
         // arc's tangent run on) is no place for it
         let point = curve_of(brep, curve)?.evaluate_point(k, t)?;
+        eprintln!("DIAG kept end chosen={point:?} parameter={t}");
         for f in brep.edge_faces(g)? {
             if !Self::lies_on_face_surface(k, brep, f, point, tol)? {
+                eprintln!("DIAG kept end: chosen point off kept support");
                 return Ok(None);
             }
         }
+        eprintln!("DIAG kept end: accepted");
         Ok(Some(t))
     }
 
@@ -10551,6 +10558,7 @@ impl OffsetGeometryCreation {
                 section,
             )?,
         };
+        eprintln!("DIAG mate raw SSI curves={}", ssi.curves_3d.len());
 
         // Not upstream (WR-495; tangency-labs/smlib@fddc366 and @98ab1b0, #1453/#1130):
         // the analytic copies of the two face surfaces whose exact curves replace the
@@ -10690,10 +10698,14 @@ impl OffsetGeometryCreation {
                 mark,
             ) {
                 Err(e) if is_tangent_end_off_curve(&e) => {
+                    eprintln!("DIAG mate candidate={ii} tangent end off curve={e:?}");
                     off_curve = Some(e);
                     None
                 }
-                r => r?,
+                r => {
+                    eprintln!("DIAG mate candidate={ii} trim={:?}", r.as_ref().map(Option::is_some));
+                    r?
+                }
             };
             // (not upstream) a closed section that runs across a surface's seam is found cut
             // there: its longest piece is open and can hold both trim points with the arc
