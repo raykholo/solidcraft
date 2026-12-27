@@ -263,8 +263,25 @@ tag role fields list body names, `tag` is the chosen tag, and configurations are
 Parameter values and limits are text in the tool parameter's own units after the row and
 overrides. Limits name the applicable enabled range or allowed-values rules, separated by
 semicolons, and are empty without a rule. This inspection changes no design.
-Colours and notes belong to the shared component, not individual occurrences. Pattern/Mirror of the
-feature remain refused; extend its seeds instead.
+Colours and notes belong to the shared component, not individual occurrences.
+
+Rectangular, circular and path patterns accept an Amalgamate in `features`; Mirror
+accepts its Remove and Add roles. Copies use the source's Remove and Add targets.
+For each Amalgamate source, every copied Remove runs before any copied Add, so later
+copies cannot cut earlier copies' Add bodies. They can cut the original's own Add, which is
+already there: where they overlap, add seeds instead. Remove copies that miss are skipped
+as for other patterned cuts; detached Add copies become bodies of their own. Other
+source features keep their timeline order. Face names combine the source seed and
+the pattern's copy identity, retaining surviving names when seeds or counts change.
+Patterns place New bodies as further occurrences of the same linked component:
+four placements of a one-seed nut tool give one parts-list row of four, or eight
+with two seeds. Skipped or removed copies lose their occurrences; undo restores
+them, and saving and reopening retain them. Mirror refuses enabled New bodies
+because placing the same component cannot represent a reflection without a symmetry
+check; set `new: false` on the Amalgamate to mirror Remove and Add only.
+`component.update_links` refreshes pattern and mirror copies with their source tool;
+editing the tool file alone leaves all copies frozen.
+
 Sheet metal targets are refused before placement to keep their flat patterns intact;
 make the hole with Hole or Extrude. Unselected sheets are left alone.
 

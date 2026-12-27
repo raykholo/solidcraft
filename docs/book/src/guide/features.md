@@ -994,8 +994,18 @@ Remove and Add always need targets: `remove_from` for Remove and `add_to` for Ad
 All Remove bodies are cut at every seed before any Add body is joined. An Add body that
 touches none of its targets comes in as a body of its own, as in a join. `turns` is
 0–3 quarter turns about the seed's z axis; `flip` turns each copy over. Face names
-follow the seed, never its order in the list. Pattern and Mirror of an Amalgamate
-feature are refused with a reason; place it at more seeds instead.
+follow the seed, never its order in the list.
+
+Rectangular, Circular and Path Pattern can copy an Amalgamate feature. Mirror can
+copy its Remove and Add roles. Each copy cuts and joins the source's targets. For
+each Amalgamate source, all copied Remove bodies run before any copied Add body;
+a later copy cannot cut an earlier copy's Add. The original is already in the design by
+then, so a copy's Remove that reaches the original's Add cuts it: where they overlap, add
+places to the Amalgamate instead. A Remove copy that misses its targets
+is skipped, as for other patterned cuts. An Add copy that touches none of its targets
+becomes a body of its own. When other source features are included, their timeline
+order is kept. Copy face names combine the source seed with the pattern's copy
+identity, so adding seeds or changing the count preserves surviving names.
 
 The tool's exact bodies are embedded in the receiving design, which opens and
 rebuilds without the tool file. Editing that file leaves existing placements alone.
@@ -1009,8 +1019,16 @@ visibility and the shared definition's colour. Suppressing or deleting the featu
 removes its occurrences; undo restores them. The exact New bodies stay embedded even when saving with
 `linked_bodies: false`.
 
+Patterns place New bodies as further occurrences of the same linked component,
+one per seed at each retained copy. Four placements of a one-seed nut tool give
+one parts-list row of four; two seeds give eight. Skipping or removing a copy removes
+its occurrences, and undo restores them. Mirror refuses an Amalgamate that includes
+New bodies: a reflected part cannot be represented by a placement of the same
+component without a symmetry check. Use `new: false` to mirror only Remove and Add.
+
 `component.update_links` refreshes the whole tool: Remove, Add and New together, in
-every Amalgamate using the same file, tag, row and parameters, as one undo step. With
+every Amalgamate using the same file, tag, row and parameters, including its pattern
+and mirror copies, as one undo step. With
 no selection it also updates tools without New bodies and every ordinary link. Selecting
 a New component selects its whole tool; `amalgams: [feature id or name]` selects tools
 by their Amalgamate features, including tools without New components. Component and

@@ -340,3 +340,24 @@ pub fn copy_roles(seed: &str, body: &str, carried: &[String], faces: usize) -> V
         })
         .collect()
 }
+
+/// A linked New placement made by a feature pattern, reconciled with ordinary seed places.
+#[derive(Clone, Debug)]
+pub struct PatternCopy {
+    pub owner: u64,
+    pub source: u64,
+    pub key: String,
+    pub transform: crate::Mat,
+}
+
+/// Stable across seed insertion, skipped instances and changes to the pattern count.
+pub(crate) fn pattern_copy_key(source: u64, address: &str) -> String {
+    format!("copy:{source}:{:016x}", digest(address))
+}
+
+impl Document {
+    /// New occurrences use the same feature-copy plan as the pattern's solid operations.
+    pub fn amalgam_pattern_copies(&self, st: &ModelState) -> Result<Vec<PatternCopy>> {
+        crate::eval::amalgam_pattern_copies(self, st)
+    }
+}
