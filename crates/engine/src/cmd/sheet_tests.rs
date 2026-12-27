@@ -16955,7 +16955,7 @@ fn an_edge_flange_warns_when_component_priority_chooses_between_equally_near_she
                     assert!(warning.contains("Outside") && warning.contains("Inside"), "{reply}");
                     assert!(warning.contains("Outside was used") && warning.contains("`body`"), "{reply}");
                 } else {
-                    assert!(reply.get("warning").is_none(), "{reply}");
+                    assert!(reply["warning"].is_null(), "{reply}");
                 }
                 let st = s.model.state();
                 for sheet in &st.surface_sheets {
@@ -16967,7 +16967,7 @@ fn an_edge_flange_warns_when_component_priority_chooses_between_equally_near_she
     let mut lone = Session::default();
     base(&mut lone, 100.0, 60.0);
     let reply = run(&mut lone, "sheet.flange", json!({"edges": [[100, 30, 0]], "height": 10}));
-    assert!(reply.get("warning").is_none(), "{reply}");
+    assert!(reply["warning"].is_null(), "{reply}");
 }
 
 /// #25467: when an active sheet metal component has geometry projected from an inactive (and
