@@ -2380,6 +2380,61 @@ fn appearance_inspector_optical_colour_and_opacity_edits_commit_once_with_shared
 }
 
 #[test]
+fn appearance_inspector_glow_edits_preserve_the_surface_and_undo() {
+    use solidcraft_engine::Sel;
+    use solidcraft_engine::doc::emissive::Emissive;
+    let mut h = fixture();
+    h.app.run("appearance.assign", json!({"bodies":["Subject"],"color":"#182c40","opacity":0.37})).unwrap();
+    let original = h.app.session.doc.appearances.bodies["Subject"].clone();
+    h.app.session.selection = vec![Sel::Body { name: "Subject".into() }];
+    {
+        let selection = super::super::object_selection(&h.app);
+        super::super::selection_editor(&mut h.app, &selection);
+    }
+    h.app.run("view.render_stage", json!({"stage":"look"})).unwrap();
+    h.frames(3);
+    let undo = h.app.session.undo.len();
+    reveal_inspector_target(&mut h, "render:appearance:glow");
+    h.step(&json!({"click":{"handle":"render:appearance:glow"}})).unwrap();
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    let strength = format!("dialog:scalar:{}", h.app.tr_by_id("appearance.glow_strength"));
+    reveal_inspector_target(&mut h, &strength);
+    h.step(&json!({"click":{"handle":strength}})).unwrap();
+    h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
+    for text in ["0", ".", "5"] {
+        h.step(&json!({"text":text})).unwrap();
+    }
+    h.step(&json!({"key":"Enter"})).unwrap();
+    assert_eq!(h.app.session.doc.appearances.bodies["Subject"].emissive.unwrap().strength(), 0.5);
+    for (text, expected) in [("NaN", 0.5), ("10001", 10_000.0), ("3.75", 3.75)] {
+        reveal_inspector_target(&mut h, &strength);
+        h.step(&json!({"click":{"handle":strength}})).unwrap();
+        h.step(&json!({"key":"A","cmd":true,"ctrl":true})).unwrap();
+        h.step(&json!({"text":text})).unwrap();
+        h.step(&json!({"key":"Enter"})).unwrap();
+        assert_eq!(h.app.session.doc.appearances.bodies["Subject"].emissive.unwrap().strength(), expected);
+    }
+    let colour = format!("dialog:color:{}", h.app.tr_by_id("appearance.glow_colour"));
+    reveal_inspector_target(&mut h, &colour);
+    h.step(&json!({"click":{"handle":colour}})).unwrap();
+    appearance_picker_paste(&mut h, "#27a54d");
+    h.step(&json!({"key":"Enter"})).unwrap();
+    h.step(&json!({"click":{"handle":colour}})).unwrap();
+    // Hex 27/a5/4d is 39/165/77. Glow stores those bytes and the typed scalar;
+    // the surface colour, opacity and all other look properties remain authored.
+    let mut expected = original.clone();
+    expected.emissive = Emissive::new([39, 165, 77], 3.75).unwrap();
+    assert_eq!(h.app.session.doc.appearances.bodies["Subject"], expected);
+    let undo = h.app.session.undo.len();
+    reveal_inspector_target(&mut h, "render:appearance:glow");
+    h.step(&json!({"click":{"handle":"render:appearance:glow"}})).unwrap();
+    assert_eq!(h.app.session.doc.appearances.bodies["Subject"], original);
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.app.session.doc.appearances.bodies["Subject"], expected);
+}
+
+#[test]
 fn appearance_inspector_hex_edits_validate_and_commit_once() {
     use solidcraft_engine::Sel;
     let mut h = fixture();

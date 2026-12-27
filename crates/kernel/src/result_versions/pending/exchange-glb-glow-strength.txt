@@ -1,0 +1,1 @@
+exchange: GLB export keeps glow colour separate from strengths below 1 and marks authored black glows with KHR_materials_emissive_strength, preserving the authored colour and strength when imported again
