@@ -1,0 +1,1 @@
+blend: held two-distance chamfers keep rail endpoints on the selected edge of their supports instead of accepting the opposite edge and changing sizes (#42377)
