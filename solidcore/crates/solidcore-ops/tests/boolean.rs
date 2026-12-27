@@ -5485,6 +5485,67 @@ fn a_notch_whose_tip_ends_inside_the_bottom_face_cuts_on_as_a_block_touching_its
     }
 }
 
+/// #39221: the V groove is made closed at both ends, not closed later by a union.
+/// Its walls x = +/-0.4 z remove a triangle of area 2.4 * 3 / 2 = 3.6 mm²
+/// over 1 < y < 5. The block therefore holds 180 - 4 * 3.6 = 165.6 mm³.
+/// A transverse slice over 2 < y < 4 removes 2 * (30 - 3.6) = 52.8 mm³,
+/// leaving two pieces of 56.4 mm³ each. Cutting past the bottom is the neighbour
+/// that already worked. Swapping y and z makes the contact face vertical.
+#[test]
+fn a_block_cuts_across_a_groove_closed_at_both_ends() {
+    all_fixes();
+    for vertical in [false, true] {
+        let at = |[x, y, z]: [f64; 3]| if vertical { [x, z, y] } else { [x, y, z] };
+        let sized = |corner, size| make_box(at(corner), at(size)).unwrap();
+        let corners = [[0.0, 1.0, 0.0], [2.0, 1.0, 5.0], [-2.0, 1.0, 5.0]];
+        let outline = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| Curve::Line {
+            start: at(corners[a]),
+            end: at(corners[b]),
+        });
+        let vee = extrude(
+            &outline,
+            at([0.0, 1.0, 0.0]),
+            4.0,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap();
+        let grooved = boolean(
+            sized([-5.0, 0.0, 0.0], [10.0, 6.0, 3.0]),
+            vee,
+            BooleanOp::Subtract,
+        )
+        .unwrap()
+        .unwrap();
+        let grade = |b: &Body, solids, want| {
+            let report = b.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "vertical {vertical}:\n{}", report.text);
+            assert_eq!(b.solid_count().unwrap(), solids, "vertical {vertical}");
+            assert!(near(volume(b), want), "{} vs {want}", volume(b));
+        };
+        grade(&grooved, 1, 165.6);
+        for tripped in [false, true] {
+            for bottom in [0.0, -1.0] {
+                let operand = if tripped {
+                    round_tripped(&grooved)
+                } else {
+                    grooved.copy().unwrap()
+                };
+                let cut = boolean(
+                    operand,
+                    sized([-5.0, 2.0, bottom], [10.0, 2.0, 3.0 - bottom]),
+                    BooleanOp::Subtract,
+                )
+                .unwrap()
+                .unwrap();
+                grade(&cut, 2, 112.8);
+                grade(&round_tripped(&cut), 2, 112.8);
+            }
+        }
+    }
+}
+
 /// #38620: material joined to a notched block that touches itself along the notch's tip, where the
 /// join seals a cavity in the block. The merge lists the cavity's shell before the block's outer
 /// one, and put that right only for a body whose every edge has two faces, so the next record of
