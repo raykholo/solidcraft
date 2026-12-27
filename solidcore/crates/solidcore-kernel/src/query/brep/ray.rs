@@ -303,6 +303,15 @@ fn face_surface_cache(
         entity: EntityRef::Face(face),
     };
     if editing && !loops_close(b, face)? {
+        if std::env::var_os("GITHUB_ACTIONS").is_some() {
+            let bt = std::backtrace::Backtrace::force_capture().to_string();
+            for l in bt.lines().map(str::trim).filter(|l| l.contains("solidcore") && !l.starts_with("at ")).take(24) {
+                println!("PROBE bt {l}");
+            }
+            for e in b.edges().ids().collect::<Vec<_>>() {
+                println!("PROBE edge {e:?} {:?}", b.edge(e).map(|x| x.vertices));
+            }
+        }
         return Err(unavailable);
     }
     let mut mapped =

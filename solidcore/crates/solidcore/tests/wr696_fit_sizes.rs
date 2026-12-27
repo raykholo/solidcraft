@@ -235,6 +235,51 @@ fn check_wall_round(profile: &[[f64; 2]], depth: f64, radius: f64, turned: bool)
 }
 
 #[test]
+fn probe_leaning_wall_checks() {
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+    let base = [
+        [-5.846606, -11.60535],
+        [8.14239, -11.60535],
+        [8.14239, 0.0],
+        [0.0, 0.0],
+        [1.530756, 2.881161],
+        [-5.846606, -7.295929],
+    ];
+    for scale in [1.0] {
+        let profile = base.map(|p| [p[0] * scale, p[1] * scale]);
+        let depth = 24.845149 * scale;
+        for turned in [false] {
+            for part in [0.8, 0.86, 1.0] {
+                let radius = 3.86845 * scale * part;
+                let mut k = kernel();
+                let mut body = wall_prism(&mut k, &profile, depth, turned);
+                let mut want = depth * wall_round_area(profile[4], radius.max(1e-9));
+                let before = volume_of(&k, &mut body);
+                if part > 0.0 {
+                    let at = if turned { Point3::new(0.0, 0.0, -depth / 2.0) } else { Point3::new(0.0, -depth / 2.0, 0.0) };
+                    let e = pick(&k, &body, at);
+                    if let Err(e) = fillet_edges(&mut k, &mut body, &[e], radius, 1, 2, 0.0) {
+                        println!("PROBE {scale} {turned} {part}: REFUSED {e:?}");
+                        continue;
+                    }
+                } else {
+                    want = 0.0;
+                }
+                let got = volume_of(&k, &mut body) - before;
+                let mut lines = String::new();
+                for level in [CheckLevel::Level0, CheckLevel::Level1, CheckLevel::Level2] {
+                    match check_brep(&mut k, &mut body, level) {
+                        Ok(c) => lines += &format!(" {level:?} {} {:?}", c.is_valid(), c.lines()),
+                        Err(e) => lines += &format!(" {level:?} ERR {e:?}"),
+                    }
+                }
+                println!("PROBE {scale} {turned} {part}: added {got} want {want};{lines}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_foot_round_rolls_on_a_thin_walls_top_edge() {
     let profile = [
         [-5.846606, -11.60535],
