@@ -354,6 +354,21 @@ fn feet(
     })
 }
 
+/// The requested contacts in each support's own frame at the edge: distance along its
+/// tangent and towards the other support. Keep these with accepted exact-section offsets:
+/// the offsets alone can intersect in two components, only one of which has these contacts.
+/// Uses the same chord-to-arc conversion as [`offsets`], including angle and chord sizes.
+/// `None` where the size has no feet; callers retain these only for [`Section::Fits`].
+pub(crate) fn contact_coordinates(
+    wedge: f64,
+    kappa: [f64; 2],
+    size: ChamferSize,
+) -> Option<[[f64; 2]; 2]> {
+    let [a, b] = supports(wedge, kappa);
+    let (fa, fb) = feet(&a, &b, wedge, size).ok()?;
+    Some([point_along(a.kappa, fa), point_along(b.kappa, fb)])
+}
+
 /// A chamfer on the section of a convex edge, as the line that cuts it off ([`cut`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Cut {
