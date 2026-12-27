@@ -49,6 +49,9 @@
 //! | [`MakeSurfaceBlendSih`]                                | `SmMakeSurfaceBlendSIH` (constructor, `GetAlgorithmType`) |
 //!
 //! Deviations:
+//! - **Directed tangency.** Inward binormals distinguish a continuing seam from a
+//!   folded-back wedge with the same sine of its turn. The crease planner reads
+//!   the full turn too, so it cannot reclassify a thin wedge as a shallow crease.
 //! - **Object model.** Virtual methods of the solver are the [`FilletSolverOps`] trait;
 //!   [`FilletSolver`] implements the base versions. Offset surfaces are the
 //!   [`OffsetSurface`] rails of `blend::fillet_custom_solver` (the ported
@@ -4017,8 +4020,8 @@ fn binormal_status_ignored(
 /// `sm_TestManifoldTangentRollover(pE, rbOppositeNormals, dTangencyTolRad,
 /// iDebugLevel)`: whether the faces at the edge are tangent (the second edge use's
 /// binormal is within `tangency_tol_rad` of perpendicular to the first face use
-/// normal), and whether their face use normals oppose. Returns `(tangent,
-/// opposite_normals)`.
+/// normal and the two inward binormals point across the edge in opposite directions),
+/// and whether their surface normals oppose. Returns `(tangent, opposite_normals)`.
 ///
 /// # Errors
 ///
@@ -4048,7 +4051,14 @@ pub(crate) fn test_manifold_tangent_rollover_at(
     test_param: f64,
     tangency_tol_rad: f64,
 ) -> Result<(bool, bool)> {
-    let (across, opposite_normals) = manifold_binormal_across(k, b, e, test_param)?;
+    let (across, opposite_normals, continues) = manifold_binormal_across(k, b, e, test_param)?;
+    // The sine below vanishes both at a smooth join and at a folded-back wedge.
+    // Inward binormals point into the two trimmed faces: only a continuation has
+    // them pointing away from each other. This is independent of either surface's
+    // parameter orientation; `opposite_normals` must still follow those orientations.
+    if !continues {
+        return Ok((false, opposite_normals));
+    }
     // Test tangency. Note, we're comparing vectors that would be perpendicular when
     // the Faces are tangent.
     let dot_limit = det::cos(PI / 2.0 - tangency_tol_rad); // [B683]
@@ -4065,12 +4075,11 @@ pub(crate) fn test_manifold_tangent_rollover_at(
     Ok((true, opposite_normals))
 }
 
-/// (not upstream) The angle (radians, 0 to a right angle) by which the faces at `e` turn at
-/// `test_param`, as [`test_manifold_tangent_rollover_at`] measures it: its sine is the second
-/// edge use's binormal across the first face use's normal, so the faces are tangent there
-/// within a tolerance exactly when this is no more than it. As that test, it does not read
-/// whether the face use normals oppose (which face uses an edge's two uses lie in, not the
-/// crease's turn).
+/// (not upstream) The angle (radians, 0 to a half turn) by which the faces at `e` turn at
+/// `test_param`. Its sine is the second inward binormal across the first surface's normal;
+/// the inward binormals' dot product distinguishes a continuation from a folded-back wedge.
+/// Surface-normal orientation is independent of this turn: reversing one face's parameters
+/// does not turn a sharp edge into a smooth one.
 ///
 /// # Errors
 /// As [`test_manifold_tangent_rollover`].
@@ -4080,22 +4089,25 @@ pub(crate) fn manifold_turn_at(
     e: EdgeId,
     test_param: f64,
 ) -> Result<f64> {
-    let (across, _) = manifold_binormal_across(k, b, e, test_param)?;
-    Ok(det::asin(across.abs().min(1.0)))
+    let (across, _, continues) = manifold_binormal_across(k, b, e, test_param)?;
+    let acute = det::asin(across.abs().min(1.0));
+    // Keep the existing calculation bit for bit on continuing seams. At a wedge,
+    // the same sine measures the supplement of the turn, not the turn itself.
+    Ok(if continues { acute } else { PI - acute })
 }
 
 /// `sm_TestManifoldTangentRollover`'s measure at `test_param`: the second edge use's binormal
-/// dotted with the first face use's normal (each normal turned to its face use), and whether
-/// the two face use normals oppose.
+/// dotted with the first surface's normal, whether the surface normals oppose, and
+/// whether the inward binormals point in opposite directions across the edge.
 fn manifold_binormal_across(
     k: &Kernel,
     b: &mut Brep,
     e: EdgeId,
     test_param: f64,
-) -> Result<(f64, bool)> {
+) -> Result<(f64, bool, bool)> {
     let edge_use = eu::primary_edgeuse(b, e)?.ok_or_else(|| invalid("edge without edge use"))?;
     // SE(EvaluateBinormal(dTestParam, FALSE, sPnt, sBinVec, NULL, &sFaceuseNormal))
-    let (_pnt, _bin_vec, mut faceuse_normal) = binormal_status_ignored(k, b, edge_use, test_param)?;
+    let (_pnt, bin_vec, mut faceuse_normal) = binormal_status_ignored(k, b, edge_use, test_param)?;
     let fu = eu::faceuse(b, edge_use)?.ok_or_else(|| invalid("edge use without face use"))?;
     if eu::faceuse_orientation(b, fu)? == OrientType::Opposite {
         faceuse_normal = -faceuse_normal;
@@ -4110,7 +4122,11 @@ fn manifold_binormal_across(
         faceuse_normal2 = -faceuse_normal2;
     }
     let opposite_normals = faceuse_normal.dot(faceuse_normal2) < 0.0;
-    Ok((bin_vec2.dot(faceuse_normal), opposite_normals))
+    Ok((
+        bin_vec2.dot(faceuse_normal),
+        opposite_normals,
+        bin_vec.dot(bin_vec2) < 0.0,
+    ))
 }
 
 /// `sm_TestSideEdgeConvexity(pSideEdge, bIsTangentialSideEdge)`: whether a radial
@@ -4303,6 +4319,71 @@ pub use rails::{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shallow turn and a thin wedge have the same absolute sine. Only the former
+    /// continues across the edge: its inward binormals point away from each other.
+    #[test]
+    fn a_thin_wedge_is_not_a_continuing_seam_or_a_shallow_crease() {
+        use crate::primitive::api_curves::create_line_segment;
+        use crate::query::api_queries::edge_closest_point;
+        use crate::sweep::api_brep::create_linear_sweep;
+
+        for degrees in [5.0_f64, 8.0, 17.0, 20.0, 35.0] {
+            for thin in [false, true] {
+                let turn = if thin { 180.0 - degrees } else { degrees };
+                let angle = turn.to_radians();
+                let points = [
+                    Point3::new(-10.0, 0.0, 0.0),
+                    Point3::ZERO,
+                    Point3::new(10.0 * det::cos(angle), 10.0 * det::sin(angle), 0.0),
+                    Point3::new(10.0, 20.0, 0.0),
+                    Point3::new(-10.0, 20.0, 0.0),
+                ];
+                let curves: Vec<Curve> = points
+                    .iter()
+                    .zip(points.iter().cycle().skip(1))
+                    .map(|(&a, &b)| create_line_segment(a, b).unwrap().into())
+                    .collect();
+                let refs: Vec<_> = curves.iter().map(Some).collect();
+                let mut k = Kernel::default();
+                let mut body = create_linear_sweep(&mut k, &refs, Vec3::Z, 4.0, true).unwrap();
+                let edge = body
+                    .edges()
+                    .ids()
+                    .find(|&e| {
+                        edge_closest_point(&k, &body, e, Point3::new(0.0, 0.0, 2.0))
+                            .unwrap()
+                            .closest
+                            .distance
+                            < 1e-9
+                    })
+                    .unwrap();
+                let at = edge::interval(&body, edge).unwrap().evaluate(0.34);
+                let got = manifold_turn_at(&k, &mut body, edge, at).unwrap();
+                assert!((got - angle).abs() < 1e-12, "{turn}: {got}");
+                if !thin {
+                    let (across, _, _) = manifold_binormal_across(&k, &mut body, edge, at).unwrap();
+                    assert_eq!(got.to_bits(), det::asin(across.abs().min(1.0)).to_bits());
+                }
+                assert_eq!(
+                    test_manifold_tangent_rollover(&k, &mut body, edge, PI / 18.0)
+                        .unwrap()
+                        .0,
+                    !thin && degrees < 10.0,
+                    "turn {turn} without a recorded crease"
+                );
+                // Even a recorded crease must not turn a wedge into a smooth edge.
+                k.rolled_creases.push((edge, PI / 4.0));
+                assert_eq!(
+                    test_manifold_tangent_rollover(&k, &mut body, edge, PI / 18.0)
+                        .unwrap()
+                        .0,
+                    !thin,
+                    "turn {turn}"
+                );
+            }
+        }
+    }
 
     /// The solvers whose ball changes its radius along the round, so that
     /// `skins_varying_balls` holds their exact-circle skin to its balls (#15256): a
