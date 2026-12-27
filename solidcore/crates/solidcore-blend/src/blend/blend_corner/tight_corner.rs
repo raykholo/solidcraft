@@ -78,7 +78,6 @@ use crate::geom::global_solver::SolverOperation;
 use crate::intersect::point_class::{PointClassType, PointClassification};
 use crate::intersect::surface_intersector::p1::{SrfIndex, TsectPnt};
 use crate::kernel::Kernel;
-#[cfg(test)]
 use crate::math::det;
 use crate::math::{Point2, Point3, Vec3, BIG_DOUBLE, EFF_ZERO};
 #[cfg(test)]
