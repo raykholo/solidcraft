@@ -114,6 +114,55 @@ use crate::topology::brep::p9::CurveIdentity;
 use crate::topology::brep::validation::{empty_parameters, lost_manifold, standing};
 use crate::topology::proto_topology::p1::CopyBrepMap;
 
+/// Temporary diagnostic: stored topology and coordinates only, without lazy trim solves.
+pub(super) fn diagnose_offset(k: &Kernel, stage: &str, b: &Brep) -> Result<()> {
+    use crate::topology::edge;
+
+    eprintln!(
+        "DIAG OFFSET {stage} faces={} edges={} regions={} infinite={:?} tol={:.17e}",
+        b.face_list().len(),
+        b.edge_list().len(),
+        b.regions().iter().count(),
+        b.infinite_region(),
+        b.tolerance()
+    );
+    for &f in b.face_list() {
+        k.check_cancelled(OP_EXTENDED)?;
+        let (one, other) = face::faceuses(b, f)?;
+        let region = |u: FaceuseId| -> Result<Option<RegionId>> {
+            Ok(b
+                .faceuse(u)?
+                .shell
+                .map(|s| b.shell(s))
+                .transpose()?
+                .and_then(|s| s.region))
+        };
+        eprintln!(
+            "DIAG FACE {stage} {f:?} type={:?} regions={:?}/{:?}",
+            b.face(f)?.surface.as_ref().map(|s| s.type_code()),
+            one.map(region).transpose()?,
+            other.map(region).transpose()?
+        );
+    }
+    for &e in b.edge_list() {
+        k.check_cancelled(OP_EXTENDED)?;
+        let (v, w) = edge::start_end_vertices(b, e)?;
+        eprintln!(
+            "DIAG EDGE {stage} {e:?} faces={:?} ends={v:?}/{w:?} tol={:.17e}",
+            edge::faces(b, e, None)?,
+            b.edge(e)?.tolerance
+        );
+        for v in [v, w].into_iter().flatten() {
+            let data = b.vertex(v)?;
+            eprintln!(
+                "DIAG VERTEX {stage} {v:?} p={:?} tol={:.17e}",
+                data.point, data.tolerance
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Not upstream (#26520): the UV trim curves the face `f` holds on the edge uses `keep`
 /// accepts (an edge use of the face's upward face use, or the mate whose slot holds its
 /// trim), each with the edge use whose slot holds it.
@@ -2628,6 +2677,7 @@ impl OffsetExecutive {
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Brep> {
         let original = given(original, OP_EXTENDED, SM_ERR_NULL_POINTER)?;
+        diagnose_offset(kernel, "source", original)?;
         self.check_resolvable(OP_EXTENDED, original)?;
         // (not upstream, solidcraft#18301) a local operation's moved face whose loops touch
         // at a vertex has that vertex split into one per fan first: the moved surface meets
@@ -2658,6 +2708,7 @@ impl OffsetExecutive {
             )?;
             self.collapsed_faces
                 .extend(self.round_ends.faces.iter().copied());
+            eprintln!("DIAG ROUND_ENDS {:?}", self.round_ends.faces);
         }
         // Not upstream (#18239): an inset whose opposite planar walls meet (a square boss
         // inset by half its width) is refused, as a round's collapse is below, unless the
@@ -3261,6 +3312,7 @@ impl OffsetExecutive {
                 Some(before) => vertices_made(&result, &before)?,
                 None => Vec::new(),
             };
+            diagnose_offset(kernel, "merged", &result)?;
             // (WR-341: this also runs for a solid input whatever `m_bCreateOffsetSolid`
             // says: a sheet's side walls, built for an offset solid, run from the sheet
             // itself and would be taken for excess; a solid has none. A local operation has no
@@ -3270,6 +3322,7 @@ impl OffsetExecutive {
             if remove_after_merge {
                 self.remove_excess_faces(kernel, original, &mut result)?;
             }
+            diagnose_offset(kernel, "pruned", &result)?;
             // cpp:1772 is called even after stitching in PiecewiseMerge. Its
             // ordinary status is only asserted, but Unported must still defer.
             // Continuation cpp:1836–1920: MakeManifold status is ignored; on success
@@ -3279,6 +3332,7 @@ impl OffsetExecutive {
             // WR-455 (#855; tangency-labs/smlib@601d804): [`stitch_merged_offset`].
             let to_be_solid = self.create_offset_solid() || brep_is_manifold_solid(original)?;
             stitch_merged_offset(kernel, &mut result, to_be_solid)?;
+            diagnose_offset(kernel, "stitched", &result)?;
             // (not upstream, solidcraft#32440) The merge can fail on a face rebuilt with its seam
             // (`resolve_crossing_loops`), as where a wall only just dips through an open face's
             // plane: it leaves two edges in one place, and the cavity is open there.
@@ -3360,6 +3414,8 @@ impl OffsetExecutive {
             // adapters must still propagate Unported even though native ignores
             // ordinary errors. Do not turn that partial path into empty success.
             let left_out = self.dropped_pieces(kernel, &mut result)?;
+            eprintln!("DIAG SELECT keep={keep:?} dropped_points={left_out:?}");
+            diagnose_offset(kernel, "before_manifold", &result)?;
             let manifold_ok = if has_winding {
                 // On the breakthrough winding path, propagate every `make_manifold` error
                 // (empty material selection as `NoRegionsToKeepGiven`, or any extraction
@@ -3377,6 +3433,7 @@ impl OffsetExecutive {
                 .is_some()
             };
             if manifold_ok {
+                diagnose_offset(kernel, "after_manifold", &result)?;
                 if bp1::regions(&result, None)?.len() > 1 {
                     let previous = result.editing_enabled();
                     result.set_editing_enabled(false);
@@ -3434,6 +3491,7 @@ impl OffsetExecutive {
                     && (self.rebuilt_beside_seam
                         || !self.round_ends.faces.is_empty()
                         || super::cavity::has_ball_zone(original)?);
+            eprintln!("DIAG LOST_CHECK manifold_ok={manifold_ok} along_walls={along_walls} dropped={}", left_out.len());
             if manifold_ok
                 && self.operation() == OffsetOperation::SolidOffset
                 && (along_walls || !left_out.is_empty())
@@ -3473,6 +3531,7 @@ impl OffsetExecutive {
                             kernel, original, &result, open, wall,
                         )?;
                 if lost {
+                    eprintln!("DIAG REFUSAL lost_hollow");
                     let what = crate::error::offset::Unsoundness::NotManifoldSolid;
                     return Err(
                         Failure::new(OP_EXTENDED, OffsetFailure::Unsound { what }).into_error()
@@ -6821,6 +6880,7 @@ fn run_shell_offset_closing(
         None
     };
     let Some((mut source, open, triangles)) = regularized else {
+        eprintln!("DIAG ROUTE original");
         let mut executive = configured_shell_executive(original, options, faces);
         // (not upstream) a runaway fit's offset is built to a coarser tolerance, which its
         // result states ([`super::p1::runaway_fit_tolerance`]); any other keeps the body's
@@ -6841,6 +6901,7 @@ fn run_shell_offset_closing(
             notifications,
         );
     };
+    eprintln!("DIAG ROUTE regularized");
     super::isolated::shell_offset(
         kernel,
         &mut source,

@@ -9973,6 +9973,12 @@ impl OffsetGeometryCreation {
                     true,
                     None,
                 )?;
+                eprintln!(
+                    "DIAG DROP edge={:?} gap={:.17e} edge_tol={off_tol:.17e} pieces={}",
+                    brep.topology_entity(edge).map(|(_, e)| e),
+                    dropped.max_drop_to_surf,
+                    dropped.uv_curves.len()
+                );
                 // Not upstream (WR-530, #402; the fork's tangency-labs/smlib@23c5b0a): the edge is
                 // lifted onto one face's new surface and dropped onto the other's. Faces offset
                 // alike stay tangent, so the drop lands on the edge; when only one of them got a
@@ -11661,6 +11667,8 @@ impl OffsetGeometryCreation {
             // extended and trimmed along its old line.
             let tan_sec = !executive.crosses_at(original_edgeuse)
                 && brep.edgeuse_is_tangent_sector(k, original_edgeuse, tan_tol_deg)?;
+            let diag_edge = brep.topology_entity(orig_edge).map(|(_, e)| e);
+            eprintln!("DIAG EDGE_ROUTE edge={diag_edge:?} lamina={lamina} tangent={tan_sec}");
 
             if !lamina
                 && !executive.crosses_at(original_edgeuse)
@@ -11731,6 +11739,7 @@ impl OffsetGeometryCreation {
                 // longer meet along it ([`OffsetFailure::LooseTangentEdge`]) has no later
                 // step that would close the gap: it fails. Any other problem is only
                 // reported, as upstream's
+                eprintln!("DIAG EXTEND edge={diag_edge:?} result={extended:?}");
                 match extended {
                     Err(e) if is_loose_tangent_edge(&e) => return Err(e),
                     r => {
@@ -11761,6 +11770,7 @@ impl OffsetGeometryCreation {
             };
             // Not upstream (WR-344 refinement, #1795): the merge must still intersect the
             // offsets of an edge that could not be mated
+            eprintln!("DIAG MATE edge={diag_edge:?} success={}", mated.is_some());
             if mated.is_none() {
                 executive.note_unmated_edgeuse(original_edgeuse);
                 // (not upstream, solidcraft#39735) a shell refused with this edge open is tried
