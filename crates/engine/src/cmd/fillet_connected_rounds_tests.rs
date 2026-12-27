@@ -3379,3 +3379,59 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
         assert!((v - 13_968.616_885).abs() < 1e-4, "{v}");
     });
 }
+
+/// The public example of #42228, built through commands without opening a reporter's file.
+fn window_lip_probe(rounded: bool) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":40,"height":120,"body_name":"Block"}));
+    if rounded {
+        run(&mut s, "solid.fillet", json!({"edges":[[40,0,60]],"radius":15,"tangent_chain":false}));
+    }
+    run(&mut s, "solid.box", json!({"corner":[8,-1,20],"length":16,"width":11,"height":80,"operation":"cut","targets":["Block"]}));
+    s
+}
+
+/// Probe only: prints a refused pair without claiming it is fixed. Both single-edge commands,
+/// both sequential orders and the neighbour without R15 must build. If the pair builds, it
+/// must remove the sum too. The hand derivation is beside `blend_p42228_window_lips_probe` in
+/// solidcore-ops tests/blend.rs: 154.513322354 + 188.119196220 = 342.632518574 mm3 with R15,
+/// and 2 * 154.513322354 = 309.026644708 mm3 without it. The rounds' x ranges are disjoint.
+#[test]
+fn fillet_p42228_window_lips_probe() {
+    let left = [8, 0, 60];
+    let right = [24, 0, 60];
+    for rounded in [true, false] {
+        for (label, groups) in [
+            ("left", vec![vec![left]]),
+            ("right", vec![vec![right]]),
+            ("both left first", vec![vec![left, right]]),
+            ("both right first", vec![vec![right, left]]),
+            ("left then right", vec![vec![left], vec![right]]),
+            ("right then left", vec![vec![right], vec![left]]),
+        ] {
+            let mut s = window_lip_probe(rounded);
+            let before = volume(&mut s);
+            let mut built = true;
+            for (step, points) in groups.iter().enumerate() {
+                let saved = s.doc.to_json();
+                let undo = s.undo.len();
+                let made = s.execute("solid.fillet", &json!({"edges":points,"radius":3,"tangent_chain":false}));
+                eprintln!("P42228 engine rounded={rounded} case={label} step={step} picks={points:?}");
+                eprintln!("P42228 result {made:?}");
+                if made.is_err() {
+                    assert_eq!(s.doc.to_json(), saved, "refusal changed the design");
+                    assert_eq!(s.undo.len(), undo, "refusal changed undo");
+                    assert!(rounded && points.len() == 2, "{label}: {made:?}");
+                    built = false;
+                    break;
+                }
+            }
+            if built {
+                let expected: f64 = groups.iter().flatten().map(|p| if rounded && *p == right { 188.119_196_220 } else { 154.513_322_354 }).sum();
+                let removed = before - volume(&mut s);
+                eprintln!("P42228 engine rounded={rounded} case={label} removed={removed:.9} expected={expected:.9}");
+                assert!((removed - expected).abs() < 1e-3, "{label}: {removed} vs {expected}");
+            }
+        }
+    }
+}

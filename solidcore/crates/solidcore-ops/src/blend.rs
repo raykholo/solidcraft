@@ -4503,7 +4503,14 @@ fn blend_impl_tried(
         (None, None) => (body, order),
     };
     let build = |body: &Body, order: Option<&crate::Order>, sizes: &[f64]| {
-        or_without_knot_stops(|| {
+        let mut probe = crate::attempts::begin("P42228.ops.build");
+        probe.note("edges", &format_args!("{edges:?}"));
+        probe.note("sizes", &format_args!("{sizes:?}"));
+        probe.note(
+            "edge_overflow",
+            &format_args!("{:?}", options.edge_overflow),
+        );
+        let made = or_without_knot_stops(|| {
             or_with_swept_walls(body, order, edges, || {
                 blend_impl_in(
                     body,
@@ -4519,7 +4526,9 @@ fn blend_impl_tried(
                     SplitEnds::No,
                 )
             })
-        })
+        });
+        probe.end(&made);
+        made
     };
     // an equal chamfer whose two ends run into each other ([`rim_round`], #38749)
     let round_the_rim = |body: &Body, order: Option<&crate::Order>, sizes: &[f64]| {
@@ -9772,6 +9781,11 @@ fn blend_session(
     } else {
         EdgeOverflow::RollPast
     };
+    let mut probe = crate::attempts::begin("P42228.ops.overflow");
+    probe.note("edges", &format_args!("{edges:?}"));
+    probe.note("asked", &format_args!("{:?}", options.edge_overflow));
+    probe.note("effective", &format_args!("{overflow:?}"));
+    probe.none("overflow choice only");
     if overflow.keeps_edges() {
         EDGES_KEPT.with(|n| n.set(n.get().wrapping_add(1)));
     }

@@ -47894,3 +47894,133 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Public, constructed example for #42228: no reporter files. The front stays flat to x = 25
+/// after the R15 on (40, 0); the window is [8, 24] x [0, 10] x [20, 100].
+fn window_lip_probe_body(rounded: bool) -> Body {
+    let block = make_box([0.0; 3], [40.0, 40.0, 120.0]).unwrap();
+    if rounded {
+        let edge = edge_at(&block, [40.0, 0.0, 60.0]);
+        blend(&block, Blend::Round, &[edge], &[15.0], &[], Corners::Filled).unwrap();
+    }
+    let window = make_box([8.0, -1.0, 20.0], [16.0, 11.0, 80.0]).unwrap();
+    solidcore_ops::boolean::boolean(block, window, solidcore_ops::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap()
+}
+
+/// A probe, not a fix or a passing regression claim: a refused pair is printed and must leave
+/// the input unchanged. The singles, sequential orders and unrounded neighbour must build.
+/// Run with the `attempts` feature and `--nocapture --test-threads 1` for the deciding branches.
+///
+/// Expected removals, derived in the xy section, constant along the window's 80 mm height:
+/// * x = 8: a quarter-square spandrel, 80 * 3^2 * (1 - pi/4) = 154.513322354 mm3.
+/// * x = 24: the old circle has centre O = (25, 15), radius 15. The new circle, radius 3,
+///   touches x = 24 at (24, c), so its centre is C = (27, c). Internal tangency requires
+///   |C - O| = 15 - 3 = 12: c = 15 - sqrt(12^2 - 2^2) = 15 - sqrt(140).
+///   Their contact is O + (15/12)(C - O) = (27.5, 15 - 1.25 sqrt(140)).
+///   With F_R(u) = (u sqrt(R^2 - u^2) + R^2 asin(u/R))/2, an antiderivative of
+///   sqrt(R^2 - u^2), the removed area is the integral of the new circle's lower arc
+///   above y = 0 for x in [24, 25], and above the old lower arc for x in [25, 27.5]:
+///   3.5c - [F_3(0.5) - F_3(-3)] - 15*2.5 + F_15(2.5) = 2.351489952751 mm2.
+///   Times 80 gives 188.119196220 mm3. The left round occupies x in [5, 8], the right
+///   x in [24, 27.5], so they cannot meet: the sum is 342.632518574 mm3 (342.633 shown).
+/// Without R15 both sides are the same quarter-square: 309.026644708 mm3 together.
+#[test]
+fn blend_p42228_window_lips_probe() {
+    rig_fixes();
+    eprintln!(
+        "P42228 attempts_enabled={}",
+        solidcore_ops::attempts::enabled()
+    );
+    let left = [8.0, 0.0, 60.0];
+    let right = [24.0, 0.0, 60.0];
+    for rounded in [true, false] {
+        for (label, groups) in [
+            ("left", vec![vec![left]]),
+            ("right", vec![vec![right]]),
+            ("both left first", vec![vec![left, right]]),
+            ("both right first", vec![vec![right, left]]),
+            ("left then right", vec![vec![left], vec![right]]),
+            ("right then left", vec![vec![right], vec![left]]),
+        ] {
+            let body = window_lip_probe_body(rounded);
+            let before = volume(&body);
+            let outer = if rounded {
+                225.0 * (1.0 - PI / 4.0) * 120.0
+            } else {
+                0.0
+            };
+            let unrounded = 40.0 * 40.0 * 120.0 - 16.0 * 10.0 * 80.0;
+            assert!(
+                (before - (unrounded - outer)).abs() < 1e-4,
+                "input: {before}"
+            );
+            let mut built = true;
+            for (step, points) in groups.iter().enumerate() {
+                let edges: Vec<_> = points.iter().map(|&p| edge_at(&body, p)).collect();
+                let at_step = volume(&body);
+                let _ = solidcore_ops::attempts::take_jsonl();
+                let made = blend(&body, Blend::Round, &edges, &[3.0], &[], Corners::Filled);
+                eprintln!("P42228 ops rounded={rounded} case={label} step={step} picks={points:?}");
+                eprintln!("P42228 result {made:?}");
+                for line in solidcore_ops::attempts::take_jsonl().lines() {
+                    eprintln!("P42228 trace {line}");
+                }
+                if made.is_err() {
+                    assert_eq!(
+                        volume(&body).to_bits(),
+                        at_step.to_bits(),
+                        "refusal changed input"
+                    );
+                    assert!(rounded && points.len() == 2, "{label}: {made:?}");
+                    built = false;
+                    break;
+                }
+            }
+            if built {
+                let report = body.check(CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "{label}: {report}");
+                assert!(body.is_manifold_solid().unwrap(), "{label}");
+                assert_eq!(body.solid_count().unwrap(), 1, "{label}");
+                let expected: f64 = groups
+                    .iter()
+                    .flatten()
+                    .map(|p| {
+                        if rounded && *p == right {
+                            188.119_196_220
+                        } else {
+                            154.513_322_354
+                        }
+                    })
+                    .sum();
+                let removed = before - volume(&body);
+                eprintln!("P42228 removed={removed:.9} expected={expected:.9}");
+                assert!(
+                    (removed - expected).abs() < 1e-3,
+                    "{label}: {removed} vs {expected}"
+                );
+            }
+        }
+    }
+    // Existing area's refusal fixture: the pocket's walls are 6 high, so its concave
+    // floor round at 7 leaves them. Keep the cause, words, fitting size and input.
+    let body = rounded_pocket();
+    let before = volume(&body);
+    let floor = pocket_floor(&body);
+    let refused = blend(&body, Blend::Round, &floor, &[7.0], &[], Corners::Filled).unwrap_err();
+    eprintln!("P42228 refusal control {refused:?}: {refused}");
+    let Error::TooLarge {
+        size,
+        kind: FitKind::Radius,
+        why: Some(why),
+        ..
+    } = refused
+    else {
+        panic!("not the pocket's too-large refusal: {refused:?}");
+    };
+    assert_eq!(why, solidcore_ops::RoomReason::RailLeavesFace);
+    assert_eq!(why.words(), "a contact line leaves the face it rolls on");
+    assert!(size > 5.9 && size < 6.0, "{size}");
+    assert_eq!(volume(&body).to_bits(), before.to_bits());
+}
