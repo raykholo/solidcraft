@@ -721,7 +721,7 @@ pub fn detect_bridge_for_solver<'s>(
                 Some(offsets),
             )
         }
-        _ => return Ok(None),
+        TightCornerSupports::Cylindrical(_) => return Ok(None),
     };
 
     // Arc must lie on the minor corner side (V_0 side of O_r, never a reflex > 180 deg arc).
@@ -765,7 +765,7 @@ pub fn detect_bridge_for_solver<'s>(
                 let center = offsets.cylindrical_wall().0;
                 let a = start - center;
                 let b = foot - center;
-                wall.radius * crate::math::det::atan2(a.cross(b).length(), a.dot(b))
+                wall.radius * det::atan2(a.cross(b).length(), a.dot(b))
             };
             let Some(direction) =
                 edge_tangent_leaving(k, target, if side == 0 { fe0 } else { fe1 }, vertex)?
@@ -1703,9 +1703,10 @@ mod tests {
                     let point = jet[0][0];
                     assert!(point.distance(seam.evaluate_point(v).unwrap()) < 1e-10);
                     assert!(point.distance(reversed.evaluate_point(1.0 - v).unwrap()) < 1e-10);
-                    let den = (1.0 - v).powi(2) + std::f64::consts::SQRT_2 * v * (1.0 - v) + v * v;
+                    let den =
+                        (1.0 - v) * (1.0 - v) + std::f64::consts::SQRT_2 * v * (1.0 - v) + v * v;
                     let gamma = v * v / den;
-                    let alpha = (1.0 - v).powi(2) / den;
+                    let alpha = (1.0 - v) * (1.0 - v) / den;
                     assert!((point.z - big_r * alpha).abs() < 1e-10);
                     let normal = if side == offsets.plane_side() {
                         assert!((point.x - big_r * gamma).abs() < 1e-10);
