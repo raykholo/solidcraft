@@ -482,3 +482,38 @@ fn every_builtin_configuration_matches_the_hardware_sizes_table() {
         }
     }
 }
+
+/// A 73*47*2 sheet with M3 nuts. Each 4.25 mm hole takes pi/4*4.25² from the flat
+/// and twice that from the volume; the nuts are a component of their own. A centre
+/// 3 mm from the edge is under the nut's 4.8 mm, and a tool left at its 4 mm default
+/// thickness differs from the 2 mm sheet: both warn and still build.
+#[test]
+fn a_built_in_nut_goes_into_a_sheet_with_its_hole_in_the_flat_and_warns_where_it_does_not_fit() {
+    let hole = PI / 4.0 * 4.25_f64.powi(2);
+    for (x, thickness, near_edge, differs) in [(31, Some("2 mm"), false, false), (3, Some("2 mm"), true, false), (31, None, false, true)] {
+        let mut s = Session::default();
+        run(&mut s, "sheet.manage_rules", json!({"name": "Gauge", "thickness": 2, "active": true}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [73, 47]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"sketch": "Base", "body_name": "Panel"}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 2], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "Places"}));
+        run(&mut s, "sketch.point", json!({"point": [x, 23], "id": "nut"}));
+        run(&mut s, "sketch.finish", json!({}));
+        let mut params = json!({"path": NUT, "configuration": "M3", "seeds": [{"sketch": "Places", "point": "nut"}], "remove_from": "Panel"});
+        if let Some(thickness) = thickness {
+            params["parameters"] = json!({"SheetThickness": thickness});
+        }
+        let feature = run(&mut s, "solid.amalgamate", params)["feature"].as_u64().unwrap();
+        clean(&s);
+        let state = s.model.state();
+        let area = state.surface_sheets[0].shown().regions.iter().map(cad_values::Region2::area).sum::<f64>();
+        close(area, 73.0 * 47.0 - hole);
+        close(kernel::measure(&body(&s, "Panel")).unwrap().volume, 2.0 * (73.0 * 47.0 - hole));
+        assert_eq!(s.doc.occurrences.len(), 1);
+        let warning = s.model.result(feature).unwrap().warning.clone().unwrap_or_default();
+        assert_eq!(warning.contains("3 mm from the nearest edge"), near_edge, "{warning}");
+        assert_eq!(warning.contains("SheetThickness is 4 mm, but Panel is 2 mm thick"), differs, "{warning}");
+        assert_eq!(warning.is_empty(), !near_edge && !differs, "{warning}");
+    }
+}

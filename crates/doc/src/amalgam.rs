@@ -126,6 +126,7 @@ pub struct AmalgamSource {
     pub press_in: Option<PressInTool>,
 }
 
+/// The part a compiled press-in tool was read for: what the sheet checks need of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PressInTool {
     pub kind: crate::hardware_catalog::HardwareKind,
@@ -172,15 +173,8 @@ impl AmalgamTool {
     }
 }
 
-/// Check a resolved target before importing or placing any tool body. Sheet metal must keep
-/// its flat pattern until Amalgamate can carry both ordered phases back onto the sheet.
-pub fn check_target(st: &ModelState, body: &crate::ModelBody) -> Result<()> {
-    if st.surface_sheets.iter().any(|sheet| sheet.body == body.name) {
-        return Err(DocError::Invalid(format!(
-            "`{}` is sheet metal: Amalgamate cannot preserve its flat pattern yet; make the hole with Hole or Extrude",
-            body.name
-        )));
-    }
+/// Check a resolved target before importing or placing any tool body.
+pub fn check_target(body: &crate::ModelBody) -> Result<()> {
     if body.body.is_mesh() {
         return Err(DocError::Invalid(format!("`{}` is a mesh body: Amalgamate takes solid targets only", body.name)));
     }

@@ -34,15 +34,16 @@ buried head and the standoff's buried hex head are omitted because they occupy d
 sheet material; drawing them as separate material would create an overlap with the plate.
 The tools represent the material in the mounting hole and outside the sheet.
 
-Amalgamate places both roles: name the ordinary solid plate in `remove_from` and
+Amalgamate places both roles: name the sheet or solid plate in `remove_from` and
 select the tool's thread row in `configuration`. Commands accept
 `path: "builtin:press-in/nut"`, `"builtin:press-in/flush-nut"`, `"builtin:press-in/stud"`
 or `"builtin:press-in/blind-standoff"`; `amalgam.inspect` accepts the same paths.
 For example, two M3 placements of `builtin:press-in/nut` with
 `parameters: {"SheetThickness": "2 mm"}` cut two mounting holes and place two nuts.
 The nuts share one linked component named `nut (M3)` and one parts-list row with count 2.
-`new: false` cuts the holes without placing the parts. Sheet metal targets are not yet
-supported; these tools currently take ordinary solid plates.
+`new: false` cuts the holes without placing the parts. In a sheet metal
+body the hole is in the flat pattern too; the part itself is a component of its own, so
+it is not in the sheet's volume, mass or flat pattern.
 
 Changes to a saved tool or to a built-in tool in a newer app leave existing placements
 alone until **Update Links** runs. Built-in tools require no file or folder permission;

@@ -16463,13 +16463,28 @@ fn absorb_sheet_cuts(
     validation: kernel::Validation,
     warning: &mut Option<String>,
 ) -> Result<()> {
+    absorb_sheet_changes(doc, vals, before, after, f, validation, warning, takes_material(doc, f, 0))
+}
+
+/// Read each ordered Amalgamate phase separately: Add has Join's warning behaviour even
+/// when the tool also removes material. Ordinary features use their own cut rule above.
+#[allow(clippy::too_many_arguments)]
+fn absorb_sheet_changes(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    before: &ModelState,
+    after: &mut ModelState,
+    f: &Feature,
+    validation: kernel::Validation,
+    warning: &mut Option<String>,
+    cuts: bool,
+) -> Result<()> {
     let weigh = validation == kernel::Validation::EachStep;
     // Only a sheet that takes the cut reads its letters: without one they would be worked out and dropped.
     let letters = if after.surface_sheets.is_empty() { None } else { more::cut_letters(vals, after, f) };
     // What takes material away that the sheet can't hold (a cut, a hole, a chamfer or fillet on
     // a face's edge) is refused; any other change (a join, a mirror into it, a modelled thread)
     // stays on the body, and marks the sheet (see `SurfaceSheet::altered_by`).
-    let cuts = takes_material(doc, f, 0);
     // What isn't a cut is always weighed: material the sheet doesn't show (a join into a bend)
     // is caught there.
     let drawn = after.cut_extents.get(&f.id).copied();
@@ -16538,7 +16553,6 @@ fn absorb_sheet_cuts(
 /// cut are kept as the hardware's, for the flat pattern. Every sheet the feature changed is read,
 /// whether it was cut straight into (a hole's prism) or built again from the body.
 fn note_press_in_hardware(doc: &Document, before: &ModelState, after: &mut ModelState, f: &Feature, warning: &mut Option<String>) {
-    note_amalgam_press_in(doc, before, after, f, warning);
     let hardware = match crate::sheet_hardware::hardware_source(doc, f, 0) {
         crate::sheet_hardware::Source::One(hardware) => hardware,
         crate::sheet_hardware::Source::None => return,
@@ -16620,6 +16634,7 @@ fn note_amalgam_press_in(doc: &Document, before: &ModelState, after: &ModelState
 /// of bodies copies them.
 fn takes_material(doc: &Document, f: &Feature, depth: usize) -> bool {
     match &f.kind {
+        FeatureKind::Amalgamate { tool, .. } => tool.has(crate::amalgam::Role::Remove),
         FeatureKind::Hole { .. } | FeatureKind::Chamfer { .. } | FeatureKind::VertexChamfer { .. } | FeatureKind::Fillet { .. } => true,
         FeatureKind::Extrude { operation, .. }
         | FeatureKind::Revolve { operation, .. }
@@ -18055,7 +18070,7 @@ fn empty_boolean_targets(doc: &Document, state: &ModelState, f: &Feature, tools:
 
 /// Place every Remove copy before joining any Add copy. Records are embedded: rebuilding
 /// never reads the tool file. Persistent face roles use a seed's identity, never its order.
-fn eval_amalgamate(doc: &Document, st: &mut ModelState, f: &Feature) -> Result<()> {
+fn eval_amalgamate(doc: &Document, vals: &BTreeMap<String, Value>, st: &mut ModelState, f: &Feature, warning: &mut Option<String>) -> Result<()> {
     use crate::amalgam::{Role, check_placement};
     let FeatureKind::Amalgamate { tool, seeds, turns, remove_from, add_to, .. } = &f.kind else {
         return Err(DocError::Invalid("expected an Amalgamate source".into()));
@@ -18065,18 +18080,29 @@ fn eval_amalgamate(doc: &Document, st: &mut ModelState, f: &Feature) -> Result<(
         let names = crate::plain::<String, _>(targets);
         for index in boolean_targets(doc, st, f, &names, false)? {
             if let Some(body) = st.bodies.get(index) {
-                crate::amalgam::check_target(st, body)?;
+                crate::amalgam::check_target(body)?;
             }
         }
     }
     let tools = amalgam_tools(doc, st, f, false)?;
     let cut = tools.iter().filter(|(role, _)| *role == Role::Remove).map(|(_, tool)| tool.clone()).collect::<Vec<_>>();
     if !cut.is_empty() {
+        let before = (!st.surface_sheets.is_empty()).then(|| st.clone());
         apply_traced(doc, st, f, cut, Operation::Cut, &crate::plain::<String, _>(remove_from))?;
+        if let Some(before) = before {
+            absorb_sheet_changes(doc, vals, &before, st, f, kernel::Validation::EachStep, warning, true)?;
+            // Here and not where every sheet change is read: that runs again for Add and for the
+            // whole feature, and would say each warning again.
+            note_amalgam_press_in(doc, &before, st, f, warning);
+        }
     }
     let added = tools.into_iter().filter(|(role, _)| *role == Role::Add).map(|(_, tool)| tool).collect::<Vec<_>>();
     if !added.is_empty() {
+        let before = (!st.surface_sheets.is_empty()).then(|| st.clone());
         apply_traced(doc, st, f, added, Operation::Join, &crate::plain::<String, _>(add_to))?;
+        if let Some(before) = before {
+            absorb_sheet_changes(doc, vals, &before, st, f, kernel::Validation::EachStep, warning, false)?;
+        }
     }
     Ok(())
 }
@@ -35688,7 +35714,7 @@ fn replay_planned(
                 flush_cut_batch(doc, vals, f, st, &inputs, own, batch, &mut missed, &mut total, warning, sources)?;
             }
             // Finish both phases before the next source in the timeline.
-            replay_amalgamate(doc, st, f, src, mats, produced.as_mut().map(|(names, _)| &mut **names), warning)?;
+            replay_amalgamate(doc, vals, st, f, src, mats, produced.as_mut().map(|(names, _)| &mut **names), warning)?;
             previous = None;
             continue;
         }
@@ -36731,8 +36757,10 @@ fn amalgam_mirrors_new(doc: &Document, f: &Feature, mats: &[PatternPlacement]) -
 }
 
 /// Replay one source as a pair of ordered phases, even when copies overlap.
+#[allow(clippy::too_many_arguments)]
 fn replay_amalgamate(
     doc: &Document,
+    vals: &BTreeMap<String, Value>,
     st: &mut ModelState,
     f: &Feature,
     src: &Feature,
@@ -36756,7 +36784,7 @@ fn replay_amalgamate(
     for targets in [remove_from, add_to].into_iter().filter(|targets| !targets.is_empty()) {
         for index in boolean_targets(doc, st, &scoped, &crate::plain::<String, _>(targets), false)? {
             if let Some(body) = st.bodies.get(index) {
-                crate::amalgam::check_target(st, body)?;
+                crate::amalgam::check_target(body)?;
             }
         }
     }
@@ -36791,7 +36819,11 @@ fn replay_amalgamate(
         let targets = crate::plain::<String, _>(remove_from);
         let shown = targets_as_shown(st, &scoped, &targets)?.into_owned();
         let (missed, total) = count_copy_misses(&shown, &scoped, &targets, &cut, &instances, &[]);
+        let before = (!st.surface_sheets.is_empty()).then(|| st.clone());
         apply_traced(doc, st, &scoped, cut, Operation::Cut, &targets)?;
+        if let Some(before) = before {
+            absorb_sheet_changes(doc, vals, &before, st, &scoped, kernel::Validation::EachStep, warning, true)?;
+        }
         if missed > 0 {
             append_warning(warning, format!("{missed} of {total} cut copies remove no material"));
         }
@@ -36802,7 +36834,11 @@ fn replay_amalgamate(
         scoped.body_names = f.body_names.iter().skip(start).cloned().collect();
         // Join the whole phase together, as the source does: detached neighbouring Add
         // copies may touch each other even though neither touches a named target.
+        let sheets_before = (!st.surface_sheets.is_empty()).then(|| st.clone());
         apply_traced(doc, st, &scoped, added, Operation::Join, &crate::plain::<String, _>(add_to))?;
+        if let Some(before) = sheets_before {
+            absorb_sheet_changes(doc, vals, &before, st, &scoped, kernel::Validation::EachStep, warning, false)?;
+        }
         if let Some(names) = produced {
             for body in st.bodies.iter().filter(|b| !before.contains(&b.name)) {
                 if let Some(instance) = amalgam_output_copy(body, &output_copies) {
@@ -42818,7 +42854,7 @@ fn eval_feature_kind(
             st.bodies.push(ModelBody::new(name, result, f.id));
             Ok(())
         }
-        FeatureKind::Amalgamate { .. } => eval_amalgamate(doc, st, f),
+        FeatureKind::Amalgamate { .. } => eval_amalgamate(doc, vals, st, f, warning),
         FeatureKind::AmalgamTag { remove, add, new, seat } => crate::amalgam::check_tag(doc, st, remove, add, new, seat.as_ref()),
         FeatureKind::Repair { body, gap, patch_holes } => {
             let gap = val(vals, gap, Kind::Length)?;
