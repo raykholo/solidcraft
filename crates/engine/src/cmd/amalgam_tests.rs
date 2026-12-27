@@ -443,24 +443,306 @@ fn amalgamate_refuses_bad_sources_without_changing_the_timeline() {
     assert!(refused.contains("New bodies from an Amalgamate"), "{refused}");
 }
 
+/// A Cup removes 144*pi and restores/adds 90*pi: a net loss of 54*pi.
+/// Three non-overlapping placements therefore leave 100000-162*pi mm³.
 #[test]
-fn pattern_and_mirror_refuse_amalgamate_features_with_a_reason() {
+fn rectangular_pattern_copies_amalgamate_remove_and_add_and_keeps_its_neighbour() {
     let dir = crate::tests::Folder::new("amalgamate-repeat");
     let file = dir.path("tool.sc");
     tool_design(&file);
     let mut s = target();
-    let id = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Cup", "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}))["feature"]
+    let id = run(
+        &mut s,
+        "solid.amalgamate",
+        json!({"path": file, "tag": "Cup", "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}),
+    )["feature"]
         .as_u64()
         .unwrap();
-    for (command, params) in [
-        ("solid.pattern.rectangular", json!({"features": [id], "dir1": [1,0,0], "count1": 2, "spacing1": 13})),
-        ("solid.mirror", json!({"features": [id], "plane": "YZ"})),
-    ] {
-        let before = s.doc.to_json();
-        let error = s.execute(command, &params).unwrap_err().to_string();
-        assert!(error.contains("Amalgamate") && error.contains("seeds"), "{error}");
-        assert_eq!(s.doc.to_json(), before);
+    let source_volume = volume(&s, "Plate");
+    let pattern = run(&mut s, "solid.pattern.rectangular", json!({"features": [id], "dir1": [1,0,0], "count1": 3, "spacing1": 20}))["feature"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(bodies(&s), ["Plate"]);
+    assert!((volume(&s, "Plate") - (100_000.0 - 162.0 * PI)).abs() < 1e-3);
+    run(&mut s, "timeline.suppress", json!({"feature": pattern, "suppressed": true}));
+    assert!((volume(&s, "Plate") - source_volume).abs() < 1e-6);
+    run(&mut s, "edit.undo", json!({}));
+    let opened = Session::opened(solidcraft_io::read_design(&solidcraft_io::write_design(&s.doc).unwrap()).unwrap(), None);
+    assert!((volume(&opened, "Plate") - (100_000.0 - 162.0 * PI)).abs() < 1e-3);
+}
+
+/// Remove is x[-4,4], y[0,4], z[-4,0]; Add is x[0,4], y[0,6], z[-2,4].
+/// The y[4,6] strip keeps every boss attached. At x offsets 0,4,8 the pockets' union
+/// removes 16*4*4=256. Each boss adds 4*6*6-4*2*2=128 outside the uncut plate;
+/// the first copied Remove also cuts 4*4*2=32 from the source boss. Final volume:
+/// 100000-256+3*128-32=100096. Copy-by-copy would cut another 32 from copy 1.
+#[test]
+fn overlapping_amalgamate_copies_finish_every_remove_before_any_add() {
+    let dir = crate::tests::Folder::new("amalgamate-overlapping-pattern");
+    let file = dir.path("tool.sc");
+    let mut tool = Session::default();
+    run(&mut tool, "solid.box", json!({"length": 8, "width": 4, "height": 4, "corner": [-4,0,-4], "body_name": "Pocket"}));
+    run(&mut tool, "solid.box", json!({"length": 4, "width": 6, "height": 6, "corner": [0,0,-2], "body_name": "Boss", "operation": "new"}));
+    run(&mut tool, "solid.amalgam_tag", json!({"remove": "Pocket", "add": "Boss"}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}))["feature"]
+        .as_u64()
+        .unwrap();
+    assert!((volume(&s, "Plate") - 100_000.0).abs() < 1e-6);
+    run(&mut s, "solid.pattern.rectangular", json!({"features": [owner], "dir1": [1,0,0], "count1": 3, "spacing1": 4}));
+    assert_eq!(bodies(&s), ["Plate"]);
+    assert!((volume(&s, "Plate") - 100_096.0).abs() < 1e-6);
+}
+
+/// Cup then a trim of its upper boss: the pocket loses 144*pi and only its
+/// 4 mm foot (36*pi) remains. Three places therefore lose 3*108*pi, even when
+/// the trim is selected first in the Pattern command.
+#[test]
+fn an_amalgamate_and_another_pattern_source_keep_their_timeline_order() {
+    let dir = crate::tests::Folder::new("amalgamate-pattern-order");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Cup", "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}))
+        ["feature"]
+        .as_u64()
+        .unwrap();
+    let trim = run(
+        &mut s,
+        "solid.box",
+        json!({"length": 8, "width": 8, "height": 6, "corner": [21,21,10], "operation": "cut", "targets": ["Plate"]}),
+    )["feature"]
+        .as_u64()
+        .unwrap();
+    run(&mut s, "solid.pattern.rectangular", json!({"features": [trim, owner], "dir1": [1,0,0], "count1": 3, "spacing1": 20}));
+    assert!((volume(&s, "Plate") - (100_000.0 - 324.0 * PI)).abs() < 1e-3);
+}
+
+/// Four disjoint Cups, centred at (25,25), (75,25), (75,75), (25,75): 4*54*pi lost.
+#[test]
+fn circular_pattern_copies_amalgamate_remove_and_add() {
+    let dir = crate::tests::Folder::new("amalgamate-circular");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Cup", "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}))
+        ["feature"]
+        .as_u64()
+        .unwrap();
+    run(&mut s, "solid.pattern.circular", json!({"features": [owner], "axis": {"origin": [50,50,0], "dir": [0,0,1]}, "count": 4}));
+    assert_eq!(bodies(&s), ["Plate"]);
+    assert!((volume(&s, "Plate") - (100_000.0 - 216.0 * PI)).abs() < 1e-3);
+}
+
+/// Reflection in x=50 puts a second Cup at (75,25): 2*54*pi lost.
+#[test]
+fn mirror_copies_amalgamate_remove_and_add() {
+    let dir = crate::tests::Folder::new("amalgamate-mirror");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Cup", "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}))
+        ["feature"]
+        .as_u64()
+        .unwrap();
+    run(&mut s, "solid.mirror", json!({"features": [owner], "plane": {"origin": [50,0,0], "normal": [1,0,0]}}));
+    assert_eq!(bodies(&s), ["Plate"]);
+    assert!((volume(&s, "Plate") - (100_000.0 - 108.0 * PI)).abs() < 1e-3);
+}
+
+/// Straight path copies at x25,45,65 cut three 4³ notches. The distant fourth
+/// cut misses the plate, leaving the same volume and reporting the usual warning.
+#[test]
+fn path_pattern_copies_amalgamate_and_reports_a_cut_that_misses() {
+    let dir = crate::tests::Folder::new("amalgamate-path");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut s = target();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Path"}));
+    run(&mut s, "sketch.line", json!({"points": [[0,25], [150,25]], "ids": ["rail"]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Notch", "seeds": [seed("a")], "remove_from": "Plate"}))["feature"]
+        .as_u64()
+        .unwrap();
+    run(&mut s, "solid.pattern.path", json!({"features": [owner], "path_sketch": "Path", "path": ["rail"], "count": 3, "spacing": 20}));
+    assert!((volume(&s, "Plate") - (100_000.0 - 3.0 * 64.0)).abs() < 1e-6);
+    let miss = run(&mut s, "solid.pattern.rectangular", json!({"features": [owner], "dir1": [1,0,0], "count1": 2, "spacing1": 200}))["feature"]
+        .as_u64()
+        .unwrap();
+    assert!(s.model.result(miss).unwrap().warning.as_deref().unwrap_or("").contains("remove no material"));
+    assert!((volume(&s, "Plate") - (100_000.0 - 3.0 * 64.0)).abs() < 1e-6);
+}
+
+/// Each notch loses 4³=64. A radius-1 concave vertical round on a copied notch
+/// restores (1-pi/4)*4=4-pi, at every count and after inserting a source place.
+#[test]
+fn a_fillet_on_an_amalgamate_pattern_copy_survives_count_and_seed_changes() {
+    let dir = crate::tests::Folder::new("amalgamate-pattern-face");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Notch", "seeds": [seed("a")], "remove_from": "Plate"}))["feature"]
+        .as_u64()
+        .unwrap();
+    let pattern = run(&mut s, "solid.pattern.rectangular", json!({"features": [owner], "dir1": [1,0,0], "count1": 2, "spacing1": 20}))["feature"]
+        .as_u64()
+        .unwrap();
+    let round = run(&mut s, "solid.fillet", json!({"body": "Plate", "edges": [[55,23,8]], "radius": 1}))["feature"].as_u64().unwrap();
+    let picked = s.doc.feature(round).unwrap().edge_names.clone();
+    assert!(picked.iter().all(|name| !name.is_empty()));
+    for count in [3, 2] {
+        run(&mut s, "timeline.edit", json!({"feature": pattern, "set": {"pattern.count1": count}}));
+        assert_eq!(s.doc.feature(round).unwrap().edge_names, picked);
+        assert!(s.model.result(round).unwrap().error.is_none());
+        assert!((volume(&s, "Plate") - (100_000.0 - f64::from(count) * 64.0 + 4.0 - PI)).abs() < 1e-3);
     }
+    let mut places = stored_seeds(&s, owner);
+    let sketch = s.doc.find_feature("Seeds").unwrap().id;
+    places.insert(
+        0,
+        solidcraft_doc::amalgam::AmalgamSeed::Frame {
+            frame: AlignFrame::SketchPoint { sketch: solidcraft_doc::SketchId(sketch), point: "b".into() },
+        },
+    );
+    run(&mut s, "timeline.edit", json!({"feature": owner, "set": {"seeds": places}}));
+    assert_eq!(s.doc.feature(round).unwrap().edge_names, picked);
+    assert!(s.model.result(round).unwrap().error.is_none());
+    // a, a+20 and b each lose 64; b+20 misses the plate.
+    assert!((volume(&s, "Plate") - (100_000.0 - 3.0 * 64.0 + 4.0 - PI)).abs() < 1e-3);
+}
+
+/// A floating Stud has volume pi*2²*5=20*pi. Its two copies must remain separate
+/// from the 100000 mm³ plate and each other, just as the original does.
+#[test]
+fn detached_amalgamate_add_copies_are_bodies_of_their_own() {
+    let dir = crate::tests::Folder::new("amalgamate-pattern-detached");
+    let file = dir.path("tool.sc");
+    tool_design(&file);
+    let mut s = target();
+    let owner =
+        run(&mut s, "solid.amalgamate", json!({"path": file, "tag": "Stud", "seeds": [seed("a")], "add_to": "Plate"}))["feature"].as_u64().unwrap();
+    run(&mut s, "solid.pattern.rectangular", json!({"features": [owner], "dir1": [1,0,0], "count1": 3, "spacing1": 20}));
+    assert_eq!(bodies(&s).len(), 4);
+    assert!((volume(&s, "Plate") - 100_000.0).abs() < 1e-6);
+    for name in bodies(&s).iter().filter(|name| name.as_str() != "Plate") {
+        assert!((volume(&s, name) - 20.0 * PI).abs() < 1e-6);
+    }
+}
+
+/// A floating Add pad is 4*2*2=16 mm³. Copies shifted 3 and 6 mm touch
+/// each other and unite to 7*2*2=28 mm³. The source pad remains its own body,
+/// since the copies have the same explicit Plate target, not the detached source.
+#[test]
+fn touching_detached_amalgamate_add_copies_join_in_one_phase() {
+    let dir = crate::tests::Folder::new("amalgamate-pattern-add-union");
+    let file = dir.path("pad.sc");
+    let mut tool = Session::default();
+    run(&mut tool, "solid.box", json!({"length": 4, "width": 2, "height": 2, "corner": [0,0,2], "body_name": "Pad"}));
+    run(&mut tool, "solid.amalgam_tag", json!({"add": "Pad"}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("a")], "add_to": "Plate"}))["feature"].as_u64().unwrap();
+    run(&mut s, "solid.pattern.rectangular", json!({"features": [owner], "dir1": [1,0,0], "count1": 3, "spacing1": 3}));
+    assert_eq!(bodies(&s).len(), 3);
+    assert!((volume(&s, "Plate") - 100_000.0).abs() < 1e-6);
+    let mut pads: Vec<_> = bodies(&s).iter().filter(|name| name.as_str() != "Plate").map(|name| volume(&s, name)).collect();
+    pads.sort_by(f64::total_cmp);
+    assert!((pads[0] - 16.0).abs() < 1e-6);
+    assert!((pads[1] - 28.0).abs() < 1e-6);
+}
+
+/// One or two seed nuts, with total pattern count 4: one BOM row has 4 or 8
+/// occurrences of the same definition. Each nut is still 2*5²-pi*3²/2 mm³.
+#[test]
+fn patterned_amalgamate_nuts_share_one_parts_list_row_and_reconcile_edits() {
+    let dir = crate::tests::Folder::new("amalgamate-pattern-nuts");
+    let file = dir.path("nut.sc");
+    new_body_tool(&file, false);
+    for place_count in [1usize, 2] {
+        let mut s = Session::default();
+        seeds(&mut s, &[("a", 0.0, 0.0), ("b", 0.0, 20.0)]);
+        let places: Vec<_> = ["a", "b"].into_iter().take(place_count).map(seed).collect();
+        let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": places}))["feature"].as_u64().unwrap();
+        let component = new_places(&s, owner).0;
+        let pattern = run(&mut s, "solid.pattern.rectangular", json!({"features": [owner], "dir1": [1,0,0], "count1": 4, "spacing1": 20}))["feature"]
+            .as_u64()
+            .unwrap();
+        let row = run(&mut s, "assembly.bom", json!({}));
+        assert_eq!(row["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(row["rows"][0]["count"], json!(4 * place_count));
+        assert_eq!(row["rows"][0]["components"], json!([component]));
+        let (_, kept) = new_places(&s, pattern);
+        assert_eq!(kept.len(), 3 * place_count);
+        run(&mut s, "timeline.edit", json!({"feature": pattern, "set": {"pattern.count1": 3}}));
+        let (_, fewer) = new_places(&s, pattern);
+        assert_eq!(fewer.len(), 2 * place_count);
+        assert!(fewer.iter().all(|(key, id)| kept.get(key) == Some(id)));
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(new_places(&s, pattern).1, kept);
+        let bytes = solidcraft_io::write_design(&s.doc).unwrap();
+        let mut reopened = Session::opened(solidcraft_io::read_design(&bytes).unwrap(), None);
+        assert_eq!(new_places(&reopened, pattern).1, kept);
+        assert_eq!(run(&mut reopened, "assembly.bom", json!({}))["rows"][0]["count"], json!(4 * place_count));
+        run(&mut s, "timeline.edit", json!({"feature": pattern, "set": {"pattern.skip": [3]}}));
+        assert_eq!(s.doc.occurrences.len(), 3 * place_count);
+        run(&mut s, "timeline.suppress", json!({"feature": pattern, "suppressed": true}));
+        assert_eq!(s.doc.occurrences.len(), place_count);
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(s.doc.occurrences.len(), 3 * place_count);
+        run(&mut s, "timeline.delete", json!({"feature": pattern}));
+        assert_eq!(s.doc.occurrences.len(), place_count);
+    }
+}
+
+/// New is a linked definition, not a reflected definition. Without proven symmetry
+/// Mirror must refuse atomically; disabling optional New still permits Remove/Add.
+#[test]
+fn mirror_refuses_amalgamate_new_without_a_proven_symmetry() {
+    let dir = crate::tests::Folder::new("amalgamate-mirror-new");
+    let file = dir.path("nut.sc");
+    new_body_tool(&file, true);
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}))["feature"]
+        .as_u64()
+        .unwrap();
+    let before = s.doc.to_json();
+    let error = s.execute("solid.mirror", &json!({"features": [owner], "plane": "YZ"})).unwrap_err().to_string();
+    assert!(error.contains("New") && error.contains("symmetry"), "{error}");
+    assert_eq!(s.doc.to_json(), before);
+    run(&mut s, "timeline.edit", json!({"feature": owner, "set": {"tool.new": false}}));
+    run(&mut s, "solid.mirror", json!({"features": [owner], "plane": {"origin": [50,0,0], "normal": [1,0,0]}}));
+    // Two disjoint Cups still lose 2*54*pi; optional nuts change no plate volume.
+    assert!((volume(&s, "Plate") - (100_000.0 - 108.0 * PI)).abs() < 1e-3);
+}
+
+/// Four copies of a Size=3 nut become Size=4 together only at Update Links.
+/// The definition changes from 2*5²-pi*3²/2 to 2*6²-pi*4²/2; count stays four.
+#[test]
+fn update_links_refreshes_patterned_new_and_boolean_tools_together() {
+    let dir = crate::tests::Folder::new("amalgamate-pattern-update");
+    let file = dir.path("nut.sc");
+    let mut tool = new_body_tool(&file, true);
+    let mut s = target();
+    let owner = run(&mut s, "solid.amalgamate", json!({"path": file, "seeds": [seed("a")], "remove_from": "Plate", "add_to": "Plate"}))["feature"]
+        .as_u64()
+        .unwrap();
+    run(&mut s, "solid.pattern.rectangular", json!({"features": [owner], "dir1": [1,0,0], "count1": 4, "spacing1": 20}));
+    let component = new_places(&s, owner).0;
+    let before = s.doc.to_json();
+    run(&mut tool, "parameters.change", json!({"name": "Size", "expression": "4 mm"}));
+    let pocket = tool.doc.features.iter().find(|f| f.body_names.iter().any(|name| name == "Pocket")).unwrap().id;
+    run(&mut tool, "timeline.edit", json!({"feature": pocket, "set": {"radius": "7 mm"}}));
+    run(&mut tool, "file.save", json!({"path": file}));
+    s.refresh();
+    assert_eq!(s.doc.to_json(), before);
+    let reply = run(&mut s, "component.update_links", json!({"components": [component]}));
+    assert!(reply["failed"].as_array().unwrap().is_empty(), "{reply}");
+    assert_eq!(run(&mut s, "assembly.bom", json!({}))["rows"][0]["count"], 4);
+    // New pocket removes 7²*4*pi=196*pi; boss restores/adds 90*pi.
+    assert!((volume(&s, "Plate") - (100_000.0 - 4.0 * 106.0 * PI)).abs() < 1e-3);
+    let nut = s.model.state().bodies.iter().find(|b| s.doc.model_body_component(b) == component).unwrap().name.clone();
+    assert!((volume(&s, &nut) - (72.0 - 8.0 * PI)).abs() < 1e-3);
 }
 
 /// The file may change while an already placed tool remains frozen. The old cup still

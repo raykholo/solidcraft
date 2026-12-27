@@ -134,6 +134,18 @@ fn reconcile_tools(doc: &mut Document, st: &ModelState, only: Option<&AmalgamToo
         };
         wanted.entry(component).or_default().insert(owner, poses);
     }
+    for copy in doc.amalgam_pattern_copies(st)? {
+        let Some(FeatureKind::Amalgamate { tool, .. }) = doc.feature(copy.source).map(|f| &f.kind) else { continue };
+        if only.is_some_and(|selected| !same_tool(selected, tool)) {
+            continue;
+        }
+        let component = doc
+            .amalgam_new
+            .iter()
+            .find_map(|(id, link)| same_tool(&link.tool, tool).then_some(*id))
+            .ok_or_else(|| solidcraft_doc::DocError::Invalid("the patterned Amalgamate's New definition is missing".into()))?;
+        wanted.entry(component).or_default().entry(copy.owner).or_default().insert(copy.key, copy.transform);
+    }
     let definitions: Vec<_> =
         doc.amalgam_new.iter().filter_map(|(id, link)| only.is_none_or(|tool| same_tool(tool, &link.tool)).then_some(*id)).collect();
     let mut names: BTreeSet<String> = doc.occurrences.iter().map(|o| o.name.clone()).collect();
