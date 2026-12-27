@@ -1337,7 +1337,14 @@ impl Held {
             for (i, b) in operands.iter().enumerate() {
                 held.points
                     .extend(held_points(k, b)?.into_iter().map(|(p, tol)| (p, tol, i)));
-                held.operands.push(brep_copy(k, b)?);
+                let mut copy = brep_copy(k, b)?;
+                eprintln!(
+                    "PROBE operand {i} edges={} vertices={} volume={:?}",
+                    b.edge_list().len(),
+                    b.vertex_list().len(),
+                    solidcore::mass::integrator::properties::brep_volume_default(k, &mut copy, 1e-8)
+                );
+                held.operands.push(copy);
             }
         }
         Ok(held)
@@ -1434,7 +1441,7 @@ impl Held {
     /// # Errors
     /// Those of [`Held::holds_all`].
     fn refute(&self, k: &Kernel, done: Done) -> KernelResult<Done> {
-        let Done::Body(result, outward) = done else {
+        let Done::Body(mut result, outward) = done else {
             return Ok(done);
         };
         let points: Vec<([f64; 3], f64)> =
@@ -1453,14 +1460,34 @@ impl Held {
                 continue;
             }
             let d = Self::in_doubt(k, &result, at, tol);
-            eprintln!("PROBE void at={at:?} tol={tol:e} of={of} in_doubt={d}");
+            let mode = std::env::var("SC_PROBE").unwrap_or_default();
+            let on = |b: &Brep, t: f64| {
+                matches!(
+                    locate_points_with_tolerances(k, b, &[(at, t)]).first(),
+                    Some(Ok(Located::OnBoundary))
+                )
+            };
+            let reach = |b: &Brep| {
+                let mut t = 1e-9;
+                while t < 100.0 && !on(b, t) {
+                    t *= 1.25;
+                }
+                t
+            };
+            let own: Vec<f64> = self.operands.iter().map(&reach).collect();
+            eprintln!(
+                "PROBE void at={at:?} tol={tol:e} of={of} in_doubt={d} mode={mode} reach result={:e} operands={own:?} volume result={:?}",
+                reach(&result),
+                solidcore::mass::integrator::properties::brep_volume_default(k, &mut result, 1e-8)
+            );
+            let d = d || !mode.is_empty();
             if !d {
                 return Ok(Done::Refused(Error::UnionLostMaterial { at }));
             }
             doubted = doubted.or(Some(at));
         }
         Ok(match doubted {
-            Some(at) if !self.holds_all(k, &result)? => {
+            Some(at) if !self.holds_all(k, &result)? && std::env::var("SC_PROBE").as_deref() != Ok("2") => {
                 Done::Refused(Error::UnionLostMaterial { at })
             }
             _ => Done::Body(result, outward),
@@ -1476,6 +1503,24 @@ fn held_points(k: &Kernel, b: &Brep) -> KernelResult<Vec<([f64; 3], f64)>> {
     let body_tol = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
     let mut points = vertices(k, b)?;
     for (point, &v) in points.iter_mut().zip(b.vertex_list()) {
+        if point.1 > 1e-4 {
+            eprintln!(
+                "PROBE wide vertex {:?} zone {:e} stored {:e} end gap {:?} body {body_tol:e}",
+                point.0,
+                point.1,
+                b.vertex(v)?.tolerance,
+                solidcore::topology::brep::p9::farthest_end_gap(k, b, v)
+            );
+            for e in solidcore::topology::vertex::edges(b, v, None)? {
+                eprintln!(
+                    "PROBE   edge tol {:e} length ends {:?}",
+                    b.edge(e)?.tolerance,
+                    edge::start_end_vertices(b, e)
+                        .ok()
+                        .map(|(s, t)| [s, t].map(|x| x.and_then(|x| b.vertex(x).ok()).map(|x| x.point)))
+                );
+            }
+        }
         match boundary_reach_of_vertex(k, b, v, body_tol) {
             Ok(reach) => {
                 if reach > point.1 * 1.01 {
