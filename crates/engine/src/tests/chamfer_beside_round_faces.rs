@@ -328,3 +328,38 @@ fn chamfers_saved_too_large_by_0_73_0_that_are_refused_now_open_as_saved_and_say
     let got = volume(&mut s);
     assert!((got - part).abs() < 1e-4, "{got} against {part}");
 }
+
+/// #41948: the command keeps the offset chamfer, but names its smallest straight setback.
+/// The boxes, unit concave round and blind bore have volume `21640 - 410*pi` before it.
+/// At y=0 the upper foot is `(34/3,0,9-2*sqrt(2)/3)`, so its distance from `(10,0,8)`
+/// is `sqrt((11-4*sqrt(2))/3)`, between 1.33 and 1.34 mm. The warning truncates to 1.33.
+/// The unequal pair also builds with its inputs swapped and flip set. Without the fix
+/// these successful commands lack the warning.
+#[test]
+fn a_bore_chamfer_beside_a_concave_round_says_how_narrow_it_is() {
+    for (first, second, flip, least) in [(2.0, 2.0, false, "1.33"), (2.0, 3.9, false, "1.2"), (3.9, 2.0, true, "1.2")] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 8, "corner": [-30, -20, 0], "operation": "new", "body_name": "A"}));
+        run(&mut s, "solid.box", json!({"length": 5, "width": 40, "height": 20, "corner": [12, -20, 0], "operation": "join"}));
+        run(&mut s, "solid.fillet", json!({"edges": [[12, 0, 8]], "radius": 1}));
+        run(&mut s, "solid.cylinder", json!({"base": [0, 0, 4], "diameter": 20, "height": 10, "operation": "cut"}));
+        let before = volume(&mut s);
+        let expected = 21640.0 - 410.0 * PI;
+        assert!((before - expected).abs() < 1e-5, "{before} against {expected}");
+        run(&mut s, "solid.chamfer", json!({"name": "BoreChamfer", "edges": [[0, 10, 8]], "distance": first, "distance2": second, "flip": flip}));
+        let result = s.model.results.iter().find(|r| r.name == "BoreChamfer").expect("the chamfer");
+        assert!(result.error.is_none(), "{:?}", result.error);
+        let warning = result.warning.as_deref().unwrap_or_default();
+        assert!(warning.contains(&format!("the chamfer is {least} mm at its narrowest, 2 mm asked")), "{warning}");
+        let down: f64 = if flip { first } else { second };
+        let radius = 1.0 + down;
+        let h = (radius * radius - 1.0).sqrt();
+        let classes = run(
+            &mut s,
+            "inspect.classify_points",
+            json!({"body": "A", "points": [[10.5 + 0.5 / radius, 0, 9.0 - h * (1.0 + 1.0 / radius) / 2.0], [-11, 0, 8.0 - down / 2.0]]}),
+        );
+        assert_eq!(classes["results"][0]["class"], "on", "{classes}");
+        assert_eq!(classes["results"][1]["class"], "on", "{classes}");
+    }
+}
