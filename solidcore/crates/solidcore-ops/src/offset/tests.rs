@@ -8558,6 +8558,7 @@ fn a_blind_rim_notch_closes_into_a_pocket() {
     all_fixes();
     let want = 20.0 * 22.0 * 50.0 - PI * 1.44 * 10.0;
     for y in [9.5, 9.99, 8.9, 10.0] {
+        eprintln!("DIAG VARIANT pocket y={y:?} reference=+X");
         let b = block_with_blind_rim_notch(y, [1.0, 0.0]);
         moved_to(&b, &[[0.0, 10.0, 25.0]], 2.0, want, [8, 15, 10]);
     }
@@ -8575,6 +8576,7 @@ fn a_blind_rim_notch_closes_after_reflection_in_x_y_or_z() {
         [1.0, -1.0, 1.0, 0.0],
         [1.0, 1.0, -1.0, 50.0],
     ] {
+        eprintln!("DIAG VARIANT reflection x={x:?} y={y:?} z={z:?} dz={dz:?}");
         let b = block_with_blind_rim_notch(9.5, [1.0, 0.0]);
         b.transform(&[
             [x, 0.0, 0.0, 0.0],
@@ -8606,6 +8608,7 @@ fn a_blind_rim_notch_closes_with_its_seam_in_each_quarter() {
         ([0.0, -1.0], 3, 2),
     ] {
         for lower in [false, true] {
+            eprintln!("DIAG VARIANT quarter reference={reference:?} lower={lower}");
             let b = block_with_blind_rim_notch(9.5, reference);
             let o = order(&b);
             let floor = o.faces[through(&b, &o, [0.0, 9.0, 40.0])];

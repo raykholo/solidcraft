@@ -2557,7 +2557,17 @@ fn local_operation_on(
     // outside along a line (a notch's wall tangent to it) into a region of its own, made
     // material: its void flag is read from the faces again (`p5::set_alternating_void_flags`)
     p5::set_alternating_void_flags(b)?;
-    refuse_unsound(k, b, &mut input)?;
+    eprintln!(
+        "DIAG after final copy counts {:?}",
+        (
+            bp1::faces(&*b, None).map(|v| v.len()),
+            bp1::edges(&*b, None).map(|v| v.len()),
+            bp1::vertices(&*b, None).map(|v| v.len()),
+        )
+    );
+    let sound = refuse_unsound(k, b, &mut input);
+    eprintln!("DIAG final soundness {sound:?}");
+    sound?;
     // (a run that is made again without the swallowed skins is judged then)
     if swallowed && !drop_swallowed {
         return Ok(Some(Run::SkinsNested));

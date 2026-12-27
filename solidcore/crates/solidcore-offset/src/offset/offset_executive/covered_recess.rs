@@ -329,10 +329,12 @@ fn section_chain_matches(
     (origin, axis, radius): (Point3, Vec3, f64),
     section: super::consumed::Plane,
 ) -> Result<bool> {
-    let (Some(arc_ends), Some(closing_ends)) = (
+    let chain_ends = (
         open_chain_ends(k, b, arcs)?,
         open_chain_ends(k, b, closing)?,
-    ) else {
+    );
+    eprintln!("DIAG section ends arcs={arcs:?} closing={closing:?} ends={chain_ends:?}");
+    let (Some(arc_ends), Some(closing_ends)) = chain_ends else {
         return Ok(false);
     };
     let [start, end] = arc_ends;
@@ -357,7 +359,14 @@ fn section_chain_matches(
         let Some(form) = curve.bspline_part(k)? else {
             return Ok(false);
         };
-        if !curve_lies_on(&form, &wall)? || !curve_lies_on(&form, &plane)? {
+        let on_wall = curve_lies_on(&form, &wall)?;
+        let on_plane = if on_wall {
+            Some(curve_lies_on(&form, &plane)?)
+        } else {
+            None
+        };
+        eprintln!("DIAG section edge={e:?} wall={wall:?} plane={plane:?} on_wall={on_wall} on_plane={on_plane:?}");
+        if !on_wall || on_plane == Some(false) {
             return Ok(false);
         }
     }
@@ -640,7 +649,9 @@ impl OffsetExecutive {
                     if found.iter().any(|r: &CoveredRecess| r.walls.contains(&w)) {
                         continue;
                     }
-                    if let Some(recess) = self.covered_recess(k, original, f, w, &moves, tol)? {
+                    let recognition = self.covered_recess(k, original, f, w, &moves, tol);
+                    eprintln!("DIAG recognition moved={f:?} seed={w:?} result={recognition:?}");
+                    if let Some(recess) = recognition? {
                         found.push(recess);
                     }
                 }
@@ -652,6 +663,7 @@ impl OffsetExecutive {
                 recess.vertices.iter().copied(),
             );
         }
+        eprintln!("DIAG recognized recesses {found:?}");
         self.covered_recesses = found;
         Ok(())
     }
@@ -662,13 +674,16 @@ impl OffsetExecutive {
     fn recess_wall_chain(&self, k: &Kernel, b: &Brep, w: FaceId) -> Result<Option<Vec<FaceId>>> {
         const MAX_WALL_FACES: usize = 256;
         let Some(surface) = face2::surface(b, w)? else {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         };
         let SurfaceKind::Cone(c) = surface.kind() else {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         };
         let frame = c.rev.position;
         let (origin, axis) = (frame.origin(), frame.z_axis().unitize()?);
+        eprintln!("DIAG chain seed={w:?} origin={origin:?} axis={axis:?} radius={:?}", c.radius(0.0));
         let mut walls = vec![w];
         let mut next = 0;
         while let Some(&g) = walls.get(next) {
@@ -678,6 +693,7 @@ impl OffsetExecutive {
                 || self.shell_faces().contains(&g)
                 || loop_count(b, g)? != 1
             {
+                eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                 return Ok(None);
             }
             let mut neighbours = Vec::new();
@@ -686,6 +702,7 @@ impl OffsetExecutive {
                     if across.is_empty() {
                         continue; // a one-face wall's own seam
                     }
+                    eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                     return Ok(None);
                 };
                 let Some(other) = face2::surface(b, *h)? else {
@@ -695,6 +712,10 @@ impl OffsetExecutive {
                     continue;
                 };
                 let delta = d.rev.position.origin() - origin;
+                eprintln!(
+                    "DIAG chain neighbour seed={w:?} g={g:?} h={h:?} edge={e:?} origin={:?} axis={:?} radius={:?} tol={:?}",
+                    d.rev.position.origin(), d.rev.position.z_axis(), d.radius(0.0), b.tolerance()
+                );
                 if surface.procedural_definition().is_some()
                     || other.procedural_definition().is_some()
                     || !d.is_cylinder()
@@ -705,30 +726,37 @@ impl OffsetExecutive {
                     continue;
                 }
                 let Some((at, normal)) = outward_normal(k, b, w)? else {
+                    eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                     return Ok(None);
                 };
                 let side = normal.dot(at - origin - axis * (at - origin).dot(axis));
                 let Some((at, normal)) = outward_normal(k, b, *h)? else {
+                    eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                     return Ok(None);
                 };
                 let radial = at - d.rev.position.origin();
                 let radial = radial - axis * radial.dot(axis);
+                eprintln!("DIAG chain side seed={w:?} h={h:?} first={side:?} second={:?}", normal.dot(radial));
                 if (side * normal.dot(radial)).partial_cmp(&0.0)
                     != Some(core::cmp::Ordering::Greater)
                 {
+                    eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                     return Ok(None);
                 }
                 // Two plane identities prove the entire trim is one ruling,
                 // rather than recognising a straight edge from samples.
                 let Some(curve) = edge::create_trimmed_nurbs_curve(k, b, e)? else {
+                    eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                     return Ok(None);
                 };
                 let Some(form) = curve.bspline_part(k)? else {
+                    eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                     return Ok(None);
                 };
                 let at = curve.evaluate_point(k, curve.natural_interval().min())?;
                 for normal in [frame.x_axis(), frame.y_axis()] {
                     if !curve_lies_on(&form, &Implicit::Plane { origin: at, normal })? {
+                        eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                         return Ok(None);
                     }
                 }
@@ -737,12 +765,14 @@ impl OffsetExecutive {
                 }
                 if !walls.contains(h) {
                     if walls.len() == MAX_WALL_FACES {
+                        eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                         return Ok(None);
                     }
                     walls.push(*h);
                 }
             }
             if neighbours.len() > 2 {
+                eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                 return Ok(None);
             }
         }
@@ -761,24 +791,30 @@ impl OffsetExecutive {
         tol: f64,
     ) -> Result<Option<CoveredRecess>> {
         if self.moved_faces.contains(&w) || self.shell_faces().contains(&w) {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         }
         let Some(surface) = face2::surface(original, w)? else {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         };
         let SurfaceKind::Cone(cylinder) = surface.kind() else {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         };
         if !cylinder.is_cylinder() || loop_count(original, w)? != 1 {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         }
         let frame = cylinder.rev.position;
         let (origin, axis) = (frame.origin(), frame.z_axis());
         let radius = cylinder.radius(0.0);
         if radius.partial_cmp(&tol) != Some(core::cmp::Ordering::Greater) {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         }
         let Some(walls) = self.recess_wall_chain(k, original, w)? else {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         };
         // The whole wall's exterior edges: F and the two kept end planes.
@@ -806,7 +842,9 @@ impl OffsetExecutive {
                 w_edges.push((e, across));
             }
         }
+        eprintln!("DIAG ends moved={f:?} seed={w:?} walls={walls:?} others={others:?}");
         let [a, b] = others.as_slice() else {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         };
         // Two outward-facing ends bound a through bore, rather than a pocket.
@@ -834,22 +872,29 @@ impl OffsetExecutive {
         // each plane's height on the axis and its outward normal's component along it
         let height = |g: FaceId| -> Result<Option<(f64, f64)>> {
             if self.moved_faces.contains(&g) {
+                eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                 return Ok(None);
             }
             let Some(p) = super::consumed::plane(original, g)? else {
+                eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                 return Ok(None);
             };
             let along = p.normal.unitize()?.dot(axis);
             if (along.abs() - 1.0).abs() > 1e-9 {
+                eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                 return Ok(None);
             }
+            eprintln!("DIAG end support seed={w:?} g={g:?} plane_origin={:?} normal={:?} origin={origin:?} axis={axis:?}", p.origin, p.normal);
             let h = (p.origin - origin).dot(p.normal) / axis.dot(p.normal);
             Ok(Some((h, along)))
         };
         let (Some((ha, na)), Some((hb, nb))) = (height(*a)?, height(*b)?) else {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         };
+        eprintln!("DIAG end heights moved={f:?} seed={w:?} a={a:?} b={b:?} ha={ha:?} hb={hb:?} na={na:?} nb={nb:?}");
         if (ha - hb).abs() <= tol {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         }
         // the floor faces out into the recess, towards the top; the top faces away from it
@@ -858,24 +903,29 @@ impl OffsetExecutive {
             (true, false) => (*b, *a, [hb, ha]),
             _ => return Ok(None),
         };
+        eprintln!("DIAG roles moved={f:?} seed={w:?} top={top:?} floor={floor:?} heights={heights:?}");
         // The floor meets only the wall chain and F, in one loop.
         if loop_count(original, floor)? != 1
             || !edges_across(original, floor)?
                 .iter()
                 .all(|(_, across)| matches!(across.as_slice(), [g] if *g == f || walls.contains(g)))
         {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         }
         let (top_arcs, floor_arcs) = (edges_with(&w_edges, top), edges_with(&w_edges, floor));
         if top_arcs.is_empty() || floor_arcs.is_empty() {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         }
         let mut covered = edges_with(&w_edges, f);
         let floor_closing = edges_with(&edges_across(original, floor)?, f);
         covered.extend(floor_closing.iter().copied());
         if covered.is_empty() {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         }
+        eprintln!("DIAG chains moved={f:?} seed={w:?} top={top_arcs:?} floor={floor_arcs:?} covered={covered:?} closing={floor_closing:?}");
         // Single edges already identify the two sections. For split sections,
         // prove that no branch, separate cycle or off-circle piece is hidden by
         // replacing the chain with one whole circle. The floor closes against F;
@@ -902,8 +952,10 @@ impl OffsetExecutive {
                 floor_plane,
             )?)
         {
+            eprintln!("DIAG reject section chains seed={w:?}");
             return Ok(None);
         }
+        eprintln!("DIAG section chains accepted moved={f:?} seed={w:?}");
         let mut vertices: Vec<VertexId> = Vec::new();
         for &e in &covered {
             let (s, t) = edge::start_end_vertices(original, e)?;
@@ -922,7 +974,9 @@ impl OffsetExecutive {
                 pieces.push(e);
             }
         }
+        eprintln!("DIAG pieces moved={f:?} seed={w:?} pieces={pieces:?}");
         let [p0, p1] = pieces.as_slice() else {
+            eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
             return Ok(None);
         };
         // the band, and with it the floor's disc, on every moved face's material side
@@ -946,11 +1000,13 @@ impl OffsetExecutive {
                 least(-Vec3::Y)?,
                 least(-Vec3::Z)?,
             ) else {
+                eprintln!("DIAG section extrema not certified seed={w:?}");
                 exact = false;
                 break;
             };
             low = Point3::new(low.x.min(x0), low.y.min(y0), low.z.min(z0));
             high = Point3::new(high.x.max(-x1), high.y.max(-y1), high.z.max(-z1));
+            eprintln!("DIAG section extrema seed={w:?} low={low:?} high={high:?}");
         }
         // The band is ruled between corresponding points of its sections. The
         // convex hull of their analytic extrema also encloses the floor disc.
@@ -965,7 +1021,10 @@ impl OffsetExecutive {
             band_box(origin, axis, radius, heights, tol)
         };
         for (_, surface, at, out) in moves {
-            if !reach::beyond_surface(k, surface, *at, *out * -1.0, &band, tol)? {
+            let inside = reach::beyond_surface(k, surface, *at, *out * -1.0, &band, tol)?;
+            eprintln!("DIAG band moved={f:?} seed={w:?} band={band:?} at={at:?} out={out:?} inside={inside}");
+            if !inside {
+                eprintln!("DIAG reject {}:{} seed={w:?}", file!(), line!());
                 return Ok(None);
             }
         }
@@ -1259,6 +1318,7 @@ impl OffsetExecutive {
                 [plane(r.top)?, plane(r.floor)?]
             }
         };
+        eprintln!("DIAG projected sections cylinder={:?} planes={planes:?}", r.cylinder);
         let [top_circle, floor_circle] = section_curves((origin, axis, x_axis, radius), planes)?;
 
         // F's offset: without the recess's edges, its pieces along G one edge
@@ -1508,6 +1568,27 @@ impl OffsetExecutive {
             for &e in r.rulings.iter().chain(&r.top_arcs).chain(&r.floor_arcs) {
                 self.unkeep_original_edge(original, e)?;
             }
+        }
+        eprintln!("DIAG rebuilt walls {:?} rulings {:?}", r.walls, r.rulings);
+        for &wall in &r.walls {
+            eprintln!("DIAG wall {wall:?} image {:?}", self.offset_face_of(original, wall));
+        }
+        for &e in r.rulings.iter().chain(&r.top_arcs).chain(&r.floor_arcs) {
+            eprintln!(
+                "DIAG rebuilt source {e:?} kept={} ends={:?}",
+                self.kept_edges.contains(&e),
+                edge::start_end_vertices(original, e)
+            );
+        }
+        if let Some(b) = self.offset_brep() {
+            eprintln!(
+                "DIAG after recess counts {:?}",
+                (
+                    crate::topology::brep::p1::faces(b, None).map(|v| v.len()),
+                    crate::topology::brep::p1::edges(b, None).map(|v| v.len()),
+                    crate::topology::brep::p1::vertices(b, None).map(|v| v.len()),
+                )
+            );
         }
         Ok(())
     }

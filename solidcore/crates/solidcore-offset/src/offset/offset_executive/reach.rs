@@ -6239,6 +6239,7 @@ pub fn local_extension_reach_across(
                             };
                             if let Some(Exact::Plane(old)) = old {
                                 if let Some(largest) = past_extent(old, plane, q, tolerance) {
+                                    eprintln!("DIAG past plane/quadric face={face:?} side={side:?} edge={e:?} own={own_face:?} other={other_face:?} largest={largest:?} covered={} old={old:?} new={plane:?} quadric={q:?}", bounds.covers_edge(e));
                                     return Err(Failure::new(
                                         LOCAL_OP,
                                         OffsetFailure::PastSide {
@@ -6290,6 +6291,7 @@ pub fn local_extension_reach_across(
                         };
                         if let Some(Exact::Plane(old)) = old {
                             if let Some(largest) = past_extent(old, plane, torus, tolerance) {
+                                eprintln!("DIAG past plane/torus face={face:?} side={side:?} edge={e:?} largest={largest:?}");
                                 return Err(Failure::new(
                                     LOCAL_OP,
                                     OffsetFailure::PastSide {
@@ -7204,6 +7206,7 @@ fn corner_sections_part(
     } else {
         second
     };
+    eprintln!("DIAG past corner sections face={face:?} side={side:?} largest={largest:?} faces={faces:?}");
     let why = OffsetFailure::PastSide {
         face,
         side,
