@@ -14605,15 +14605,28 @@ fn held_or_one_offset<T>(
     // picks are indices into its lists)
     let edits = body.edits_now();
     let again = || {
-        noting_narrow_rims(|| {
+        eprintln!("DIAG retry one_offset begin");
+        let result = noting_narrow_rims(|| {
             crate::body::expecting_unchanged(body, edits, || with_open_chains_one_offset(&attempt))
-        })
+        });
+        eprintln!(
+            "DIAG retry one_offset built={} error={:?}",
+            result.is_ok(),
+            result.as_ref().err()
+        );
+        result
     };
     let rim_chamfers = rim_chamfers();
     if matches!(rim_chamfers, RimChamfers::Only | RimChamfers::Asked) {
         return round_the_rim()?.ok_or(Error::Unsupported("no chamfer round the whole rim"));
     }
     let (first, seam_to_clear) = watching_seams_to_clear(&attempt);
+    eprintln!(
+        "DIAG held built={} error={:?} counted={} seam_to_clear={seam_to_clear}",
+        first.is_ok(),
+        first.as_ref().err(),
+        open_chains_held_stationwise() != before
+    );
     let refused = match first {
         Ok(built) => return Ok(built),
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
@@ -14623,12 +14636,16 @@ fn held_or_one_offset<T>(
         Err(e) => e,
     };
     if seam_to_clear {
+        eprintln!("DIAG seam retry begin");
         match crate::body::expecting_unchanged(body, edits, || with_seams_cleared(&attempt)) {
-            Ok(built) => return Ok(built),
+            Ok(built) => {
+                eprintln!("DIAG seam retry built");
+                return Ok(built);
+            }
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
                 return Err(e);
             }
-            Err(_) => {}
+            Err(e) => eprintln!("DIAG seam retry refused={e:?}"),
         }
     }
     let note = crate::session::note();
@@ -14639,7 +14656,10 @@ fn held_or_one_offset<T>(
         }
         crate::body::expecting_unchanged(body, edits, &round_the_rim)
     }) {
-        Ok(Some(round)) => return Ok(round),
+        Ok(Some(round)) => {
+            eprintln!("DIAG rim replacement built");
+            return Ok(round);
+        }
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
             return Err(e);
         }

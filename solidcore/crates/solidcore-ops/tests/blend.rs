@@ -44284,6 +44284,87 @@ fn a_chamfer_to_the_centre_named_along_a_face_not_of_its_edge_is_refused() {
     assert_eq!(volume(&b), before, "refused, yet changed");
 }
 
+/// Diagnostic only: the two sides of a shaft's leaning flat, with the distances assigned
+/// to the same supports. The exact solid is x²+y² <= R², 0 <= z <= H, y >= -c+bz;
+/// reflection in x preserves it and the flat's +Z normal component. Therefore both
+/// chamfers must remove equal volumes. No reported decimal volume is used as an oracle.
+#[test]
+fn diagnose_two_distance_chamfers_on_a_shafts_leaning_flat() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    // Match the command's extrusion and its seam, rather than the primitive's seam.
+    let cylinder = |base: [f64; 3], axis: [f64; 3], radius: f64, height: f64| {
+        extrude(
+            &[Curve::Arc {
+                center: base,
+                axis,
+                reference: [1.0, 0.0, 0.0],
+                radius,
+                start: 0.6131,
+                end: 0.6131 + 2.0 * PI,
+            }],
+            axis,
+            height,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap()
+    };
+    let mut symmetric = true;
+    // The reported A and B, then the working neighbouring part from the issue comment.
+    for (name, radius, height, c, lean, flat, round) in [
+        ("A", 50.0_f64, 90.0, 38.5, 0.05, 15.0, 11.0),
+        ("B", 5.0, 7.0, 4.8, 0.3, 0.45, 0.3),
+        ("neighbour", 60.0, 100.0, 45.0, 0.06, 14.0, 10.0),
+    ] {
+        let s = (1.0 + lean * lean).sqrt();
+        let mut volumes = [None; 2];
+        for (slot, sign) in volumes.iter_mut().zip([-1.0, 1.0]) {
+            eprintln!("DIAG case={name} side={sign} begin");
+            let shaft = cylinder([0.0; 3], [0.0, 0.0, 1.0], radius, height);
+            let tool = cylinder(
+                [0.0, -c, 0.0],
+                [0.0, -1.0 / s, lean / s],
+                10.0 * radius,
+                10.0 * radius,
+            );
+            let body = boolean(shaft, tool, BooleanOp::Subtract).unwrap().unwrap();
+            // Exact point on the ellipse; the issue's decimal pick is rounded.
+            let y = -c + lean * height / 2.0;
+            let pick = [sign * (radius * radius - y * y).sqrt(), y, height / 2.0];
+            let edge = edge_at(&body, pick);
+            let before = body.volume(1e-10);
+            eprintln!("DIAG case={name} side={sign} pick={pick:?} edge={edge} before={before:?}");
+            let made = chamfer_sides_facing(
+                &body,
+                &[edge],
+                flat,
+                ChamferSecond::Distance(round),
+                [0.0, 0.0, 1.0],
+            );
+            eprintln!("DIAG case={name} side={sign} result={made:?}");
+            if made.is_ok() {
+                let after = body.volume(1e-10);
+                let check = body.check(CheckLevel::All);
+                eprintln!("DIAG case={name} side={sign} after={after:?} check={check:?}");
+                *slot = after.ok();
+            }
+            eprintln!("DIAG case={name} side={sign} end");
+        }
+        if let [Some(left), Some(right)] = volumes {
+            eprintln!("DIAG case={name} mirror_volume_delta={}", left - right);
+            // Diagnostic volume comparison, not a relaxed bound for a geometry fix.
+            symmetric &= (left - right).abs() < 1e-4;
+        } else {
+            symmetric = false;
+        }
+    }
+    // Collect every case before failing, so one run retains both orientations' traces.
+    assert!(symmetric, "see DIAG for the first unequal or refused pair");
+}
+
 /// T-7073: the block of [`an_open_edge_whose_wedge_varies_keeps_its_chamfer_setback_everywhere`],
 /// its hole's axis through (0, `middle`, 0) (20: on the side face, the rim open; 0: inside the
 /// block, the rim one closed edge), its rim chamfered by `chamfer`, and the setbacks measured

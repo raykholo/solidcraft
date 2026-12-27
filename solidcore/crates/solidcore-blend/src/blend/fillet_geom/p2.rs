@@ -1476,6 +1476,19 @@ fn rail_edgeuse_intersect(
             change.revert(vrfs);
         }
     }
+    eprintln!(
+        "DIAG rail g={g:?} rail={rail_index} side={side_eu:?} guess={guess:?} temporary={temp_radius_solver:?} result={result:?}"
+    );
+    if matches!(&result, Ok(Some(_))) {
+        let first = rail_surface_point(fb, k, solvers, g, 0, tsect);
+        let second = rail_surface_point(fb, k, solvers, g, 1, tsect);
+        let station = solvers
+            .solver(si)
+            .map(|fs| (fs.edgeuse(0), fs.station_size(), fs.station_weights));
+        eprintln!(
+            "DIAG contacts g={g:?} rail={rail_index} first={first:?} second={second:?} station={station:?}"
+        );
+    }
     result
 }
 
@@ -1700,6 +1713,9 @@ fn corner_section_on_side_edge(
         return Ok(None);
     }
     let t = sols.get(0).map(|sol| sol.start.param(0)).transpose()?;
+    eprintln!(
+        "DIAG corner vertex={vertex:?} rail={rail_index} side={side_edge:?} contact={contact:?} guess={t:?}"
+    );
     Ok(t.map(|t| CornerGuess {
         t,
         in_plane: contact.in_plane,
