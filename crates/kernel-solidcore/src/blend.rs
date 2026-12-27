@@ -3814,6 +3814,27 @@ mod tests {
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::PI;
 
+    #[test]
+    fn probe_wall_file_with_a_corner_off() {
+        let text = include_str!("wall_corner_off.step");
+        let mut bad = 0;
+        for z in ["8.0", "8.0001", "8.0002", "8.0003", "8.0005"] {
+            let file = text.replace("8.0002", z);
+            let body = crate::step_import(&file).unwrap().bodies.remove(0).body;
+            let loose = body.record().vertices.iter().map(|v| v.tolerance).fold(0.0, f64::max);
+            for r in [2.0_f64, 4.0] {
+                match fillet_removing(&body, &[Vec3::new(0.0, 0.0, 4.0)], r, FilletTurn::Mitre) {
+                    Ok((b, _)) => println!("PROBE {z} r{r} loose {loose:e}: {}", crate::measure(&b).unwrap().volume),
+                    Err(e) => {
+                        bad += 1;
+                        println!("PROBE {z} r{r} loose {loose:e}: REFUSED {e}");
+                    }
+                }
+            }
+        }
+        assert_eq!(bad, 0, "refused");
+    }
+
     /// The wall's section at height z has area 20 + 2*(0.4 + z) +
     /// 4*tan(10 degrees): the 10-by-2 left leg, the bent leg, and the corner.
     /// Integrating from 0 to 8 gives 8*(20 + 0.8 + 4*tan(10 deg)) + 64
