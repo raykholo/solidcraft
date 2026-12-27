@@ -3962,6 +3962,50 @@ mod tests {
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::PI;
 
+    #[test]
+    fn probe_every_corner_off() {
+        let text = include_str!("wall_exact.step");
+        let points: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.split_once("=VERTEX_POINT('',")?.1.strip_suffix(");"))
+            .collect();
+        let mut bad = 0;
+        for id in points {
+            let head = format!("{id}=CARTESIAN_POINT('',(");
+            let line = text.lines().find(|l| l.starts_with(&head)).unwrap();
+            let at: Vec<f64> = line[head.len()..].trim_end_matches("));").split(',').map(|x| x.parse().unwrap()).collect();
+            for axis in 0..3 {
+                for off in [0.0002, -0.0002] {
+                    let mut to = at.clone();
+                    to[axis] += off;
+                    let file = text.replace(line, &format!("{head}{:?},{:?},{:?}));", to[0], to[1], to[2]));
+                    let body = match crate::step_import(&file) {
+                        Ok(mut i) => i.bodies.remove(0).body,
+                        Err(e) => {
+                            println!("PROBE {id} {at:?} axis {axis} {off}: IMPORT {e}");
+                            continue;
+                        }
+                    };
+                    match fillet_removing(&body, &[Vec3::new(0.0, 0.0, 4.0)], 4.0, FilletTurn::Mitre) {
+                        Ok((b, _)) => {
+                            let v = crate::measure(&b).unwrap().volume;
+                            let sound = b.validity().is_empty();
+                            if (v - 236.27201192824725).abs() > 0.003 || !sound {
+                                bad += 1;
+                            }
+                            println!("PROBE {id} {at:?} axis {axis} {off}: {v} sound {sound}");
+                        }
+                        Err(e) => {
+                            bad += 1;
+                            println!("PROBE {id} {at:?} axis {axis} {off}: REFUSED {e}");
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(bad, 0, "refused or wrong");
+    }
+
     /// #39712: how loose an edge has to be before a blend's failure is put down to it. On the parts
     /// measured in a file accurate to 1e-6 mm every blend built at a gap of 3e-5 mm (an edge
     /// tolerance of 9e-5 mm at three times the gap), and chamfers failed from 7e-5 mm on (1.4e-4 mm
