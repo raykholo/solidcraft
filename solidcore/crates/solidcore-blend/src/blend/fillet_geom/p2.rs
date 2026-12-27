@@ -69,6 +69,11 @@
 //!   The same rails say whether two rounds next to each other round a vertex of four edges have
 //!   a crossing beside the vertex to mitre on (`rails_cross_beside_vertex`, read by
 //!   [`crate::blend::blend_corner::end_face_mitre`]).
+//! - **A held chamfer's rail end belongs to its selected edge (#42377).** A converged
+//!   root on the same two supports can belong to their other edge. With positive station
+//!   offsets the selected edge must project between the two exact feet; otherwise the
+//!   side-edge search continues. Acute unequal setbacks with a nonpositive offset and
+//!   rolled supports do not have that invariant and keep their existing search.
 //! - **Rails rolled over a smooth far edge, the whole length (#15767, solidcore-native).** A
 //!   solver's rail rolled before the trace onto the face beyond a smooth far edge of its face
 //!   (`FilletSolver::rolled_faces`, [`crate::blend::fillet_tangent_rollover`]) has its section's
@@ -1476,7 +1481,78 @@ fn rail_edgeuse_intersect(
             change.revert(vrfs);
         }
     }
+    if matches!(result, Ok(Some(_)))
+        && !rail_section_belongs_to_edge(fb, k, g, solvers, target, tsect)?
+    {
+        // The equations name both supports, not which of their edges is being chamfered.
+        // Keep searching the side edge rather than ending this rail on the other root.
+        return Ok(None);
+    }
     result
+}
+
+/// Whether a held chamfer's section belongs to its selected edge. Where both signed offsets
+/// are positive, the edge projects between the feet along their chord. For setbacks `a`, `b`
+/// and wedge `w` this requires `a - b cos(w) > 0` and `b - a cos(w) > 0`: always at an obtuse
+/// wedge, but not for every acute unequal chamfer. Do not apply that test to a section whose
+/// normal intersection lies outside its wedge, or to a rail rolled onto another support.
+///
+/// The nearest point of the selected edge, including its ends, supplies the edge's station.
+/// Both it and the feet are evaluated on their exact curves and surfaces. In particular, a
+/// plane meeting a cylinder twice must not supply the other edge's perfectly converged root.
+fn rail_section_belongs_to_edge(
+    fb: &FilletBrep,
+    k: &Kernel,
+    g: FilletGeomId,
+    solvers: &RailSolvers<'_>,
+    target: &Brep,
+    tsect: &TsectPnt,
+) -> Result<bool> {
+    use crate::surface::procedural_blend::chamfer::StationSize;
+
+    let fs = solvers.solver(RailSolvers::geom_solver(fb, g)?)?;
+    if !matches!(fs.station_size(), Some(StationSize::Setbacks(_)))
+        || !fs.station_weights.iter().all(|w| w.is_finite() && *w > 0.0)
+        || fs.rolled_faces.iter().any(Option::is_some)
+        || fs.rolled_edges.iter().any(Option::is_some)
+    {
+        return Ok(true);
+    }
+    let Some(eu) = fs.edgeuse(0)? else {
+        return Ok(true);
+    };
+    let Some(id) = eu1::edge(target, eu)? else {
+        return Ok(true);
+    };
+    let Some(curve) = edge::curve(target, id)? else {
+        return Ok(true);
+    };
+    let a = rail_surface_point(fb, k, solvers, g, 0, tsect)?;
+    let b = rail_surface_point(fb, k, solvers, g, 1, tsect)?;
+    let tol = fs.approx_tol_3d + edge::tolerance(target, id)?;
+    let nearest = curve.global_point_solve(
+        k,
+        &edge::interval(target, id)?,
+        SolverOperation::Minimize,
+        (a + b) * 0.5,
+        tol,
+        SolutionRequested::Single,
+        &GlobalPointSolveOptions::<ObjectHandle>::default(),
+    )?;
+    let [foot] = nearest.as_slice() else {
+        // Without a unique station there is no ownership conclusion to draw.
+        return Ok(true);
+    };
+    let at = curve.evaluate_point(k, foot.start.param(0)?)?;
+    Ok(section_straddles_edge(at, [a, b], tol))
+}
+
+/// The edge lies in the slab through the feet normal to their chord, to the existing
+/// positional tolerance. The unnormalised dot products avoid dividing by a short chord.
+fn section_straddles_edge(at: Point3, [a, b]: [Point3; 2], tol: f64) -> bool {
+    let chord = b - a;
+    let margin = tol * chord.length();
+    (at - a).dot(chord) >= -margin && (at - b).dot(-chord) >= -margin
 }
 
 /// Side-edge metadata and initial curve-parameter guesses for `rail_edgeuse_intersect`
