@@ -735,6 +735,39 @@ impl EdgeBrep<'_> {
 }
 
 impl OffsetBrep<Handle> for EdgeBrep<'_> {
+    fn planar_corner_end(
+        &self,
+        kernel: &Kernel,
+        vertex: Handle,
+        edge: Handle,
+        sheets: &[(Handle, Handle)],
+        tol: f64,
+    ) -> Result<Option<Point3>> {
+        let (Arena::Original, vertex) = vertex.vertex()? else {
+            return Ok(None);
+        };
+        let (Arena::Original, edge) = edge.edge()? else {
+            return Ok(None);
+        };
+        let mut mapped = BTreeMap::new();
+        for &(original, offset) in sheets {
+            let ((Arena::Original, f), (Arena::Offset, g)) = (original.face()?, offset.face()?)
+            else {
+                return Ok(None);
+            };
+            mapped.insert(f, g);
+        }
+        super::step_gaps::planar_corner_end(
+            kernel,
+            self.original,
+            self.offset,
+            vertex,
+            edge,
+            &mapped,
+            tol,
+        )
+    }
+
     fn is_new_support(&self, handle: Handle) -> bool {
         matches!(handle.object, Object::NewSurface(_))
     }

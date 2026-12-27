@@ -1320,6 +1320,19 @@ pub trait OffsetBrep<O>: ProtoGeometry<O> {
     /// `SmEdge::CreateTrimmedNURBSCurve` (`topology::edge::create_trimmed_nurbs_curve`):
     /// the handle of the new curve, `None` when the edge's curve is not a B-spline.
     fn edge_create_trimmed_nurbs_curve(&mut self, k: &Kernel, edge: O) -> Result<Option<O>>;
+    /// The endpoint given by the whole planar face fan, before immediate-neighbor
+    /// cuts are chosen. `sheets` maps original faces to their replacement sheets.
+    /// Backends without a concrete face fan leave it to the ordinary construction.
+    fn planar_corner_end(
+        &self,
+        _k: &Kernel,
+        _vertex: O,
+        _edge: O,
+        _sheets: &[(O, O)],
+        _tol: f64,
+    ) -> Result<Option<Point3>> {
+        Ok(None)
+    }
     /// `SmVertex::GetPoint` (`topology::vertex::point`).
     fn vertex_point(&self, vertex: O) -> Result<Point3>;
     /// `SmVertex::GetTolerance` (`topology::vertex::tolerance`).
@@ -6979,6 +6992,74 @@ impl OffsetGeometryCreation {
                     }
                 }
             } // end 2nd iteration branch
+
+            // An edge at a nonsimple planar corner is bounded by the whole
+            // face fan, not just its two immediate neighbors. In particular two
+            // coplanar neighbors can hide the ramp between them. Use the same
+            // plan here and in gap closure, including a third closing vertex.
+            if executive.is_local_operation()
+                && !executive.is_kept_pinch(base_vertex)
+                && !executive.has_collapsed_faces()
+                && brep.vertex_edges(base_vertex)?.len() > 3
+            {
+                let at_vertex = brep.vertex_edges(base_vertex)?;
+                let mut around = at_vertex.clone();
+                for e in at_vertex {
+                    if let Some(far) = brep.edge_other_vertex(e, base_vertex)? {
+                        for next in brep.vertex_edges(far)? {
+                            if !around.contains(&next) {
+                                around.push(next);
+                            }
+                        }
+                    }
+                }
+                let mut sheets = Vec::new();
+                for e in around {
+                    for u in brep.edge_edgeuses(e)? {
+                        if let Some(off) = executive.offset_edgeuse(u) {
+                            if let (Some(f), Some(g)) =
+                                (brep.edgeuse_face(u)?, brep.edgeuse_face(off)?)
+                            {
+                                if !sheets.contains(&(f, g)) {
+                                    sheets.push((f, g));
+                                }
+                            }
+                        }
+                    }
+                }
+                let tol = 10.0 * max2(brep.brep_tolerance(base_edge)?, self.this_approx_tol_3d);
+                if let Some(point) =
+                    brep.planar_corner_end(k, base_vertex, base_edge, &sheets, tol)?
+                {
+                    let roots = Self::point_solve(
+                        k,
+                        brep,
+                        curve_3d,
+                        SolverOperation::Minimize,
+                        point,
+                        tol,
+                        None,
+                        SolutionRequested::Single,
+                    )?;
+                    if let Some(root) = roots.as_slice().first() {
+                        let param = root.start.param(0)?;
+                        if curve_of(brep, curve_3d)?
+                            .evaluate_point(k, param)?
+                            .distance(point)
+                            <= tol
+                        {
+                            trim_ivl.add_value(param);
+                            if let Some(end) = ends.get_mut(i) {
+                                *end = param;
+                            }
+                            if let Some(cut) = cuts.get_mut(i) {
+                                *cut = true;
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
 
             if executive.refines_thread_corners()
                 && !executive.is_kept_pinch(base_vertex)
