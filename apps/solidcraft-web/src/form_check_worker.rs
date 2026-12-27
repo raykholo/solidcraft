@@ -14,7 +14,9 @@ use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{Event, MessageEvent, Worker, WorkerOptions, WorkerType};
 
 const TIMEOUT_MS: f64 = 60_000.0;
-type Inbox = Rc<RefCell<Option<Result<Vec<u8>, &'static str>>>>;
+// Keep replies in the browser until polled: several mesh workers may finish in
+// one frame, but the loader copies and decodes only one packet per frame.
+type Inbox = Rc<RefCell<Option<Result<wasm_bindgen::JsValue, &'static str>>>>;
 
 pub(crate) struct Port {
     worker: Worker,
@@ -37,7 +39,7 @@ fn app_file(href: &str, suffix: &str) -> bool {
 
 impl Port {
     pub(crate) fn receive(&self) -> Option<Result<Vec<u8>, &'static str>> {
-        self.inbox.borrow_mut().take()
+        self.inbox.borrow_mut().take().map(|message| message.and_then(frame_bytes))
     }
     pub(crate) fn post(&self, bytes: &[u8]) -> bool {
         self.worker.post_message(&js_sys::Uint8Array::from(bytes)).is_ok()
@@ -73,7 +75,7 @@ impl Port {
         let repaint = ctx.clone();
         let receive = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
             let mut slot = messages.borrow_mut();
-            *slot = Some(if slot.is_some() { Err("Form CAD worker sent excess replies") } else { frame_bytes(event.data()) });
+            *slot = Some(if slot.is_some() { Err("Form CAD worker sent excess replies") } else { Ok(event.data()) });
             repaint.request_repaint();
         });
         let errors = inbox.clone();
@@ -252,7 +254,7 @@ impl State {
     fn progress(&mut self) -> Result<(), String> {
         let clock = now()?;
         let port = self.port.as_ref().ok_or("Form CAD worker disconnected")?;
-        let incoming = port.inbox.borrow_mut().take();
+        let incoming = port.receive();
         if let Some(message) = incoming {
             let message = message?;
             match read(&message)? {

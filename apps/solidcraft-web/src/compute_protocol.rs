@@ -8,6 +8,7 @@ use solidcraft_ui_egui::forms_prototype::BrowserPreview;
 #[cfg(target_arch = "wasm32")]
 use solidcraft_ui_egui::preview::BrowserGearPreview;
 
+pub mod mesh_schedule;
 pub mod mesh_wire;
 
 const MAGIC: &[u8; 4] = b"SCF1";
@@ -206,5 +207,155 @@ mod tests {
         assert!(decode(&response, 2).is_none());
         assert!(decode(&response[..response.len() - 1], 1).is_none());
         assert!(generate(&request[..request.len() - 1]).is_none());
+    }
+
+    #[test]
+    fn mesh_pool_reserves_a_page_core_and_bounds_private_worker_memory() {
+        use super::mesh_schedule::worker_count;
+        let mib = 1024 * 1024;
+        assert_eq!(worker_count(None, 8 * mib), 1);
+        for cores in [0, 1, 2] {
+            assert_eq!(worker_count(Some(cores), 8 * mib), 1);
+        }
+        assert_eq!(worker_count(Some(3), 8 * mib), 2);
+        assert_eq!(worker_count(Some(64), 8 * mib), 4);
+        assert_eq!(worker_count(Some(64), 160 * mib), 2);
+        assert_eq!(worker_count(Some(64), usize::MAX), 1);
+        for cores in 1..=64 {
+            for baseline in [0, 8 * mib, 64 * mib, 160 * mib] {
+                let count = worker_count(Some(cores), baseline);
+                assert!((1..=4).contains(&count));
+                assert!(count <= cores.saturating_sub(1).max(1));
+                assert!(count * (baseline.max(8 * mib) + 6 * mesh_wire::LIMIT) <= 512 * mib);
+            }
+        }
+    }
+
+    #[test]
+    fn mesh_batches_start_hardest_definitions_then_prefer_repeated_components() {
+        use super::mesh_schedule::{Packed, Schedule, Work};
+        let work = vec![Work::new(0, 1, 300), Work::new(1, 9, 20), Work::new(2, 1, 20), Work::new(3, 1, 20)];
+        let mut schedule = Schedule::new(1, 2, work);
+        let first = schedule.start(0, |_| Packed::Added).unwrap();
+        assert_eq!(first.indices, [0], "hardest first, regardless of repeated-component count");
+        let second = schedule.start(1, |_| Packed::Added).unwrap();
+        assert_eq!(second.indices, [1, 3, 2], "component priority and original tie order for equal cost");
+        assert!(schedule.start(0, |_| Packed::Added).is_none(), "one batch per worker");
+        assert!(schedule.start(2, |_| Packed::Added).is_none(), "worker bound");
+    }
+
+    #[test]
+    fn mesh_batch_face_and_count_bounds_isolate_one_hard_body() {
+        use super::mesh_schedule::{Packed, Schedule, Work};
+        let mut work: Vec<_> = (0..100).map(|i| Work::new(i, 1, 6)).collect();
+        work.push(Work::new(100, 1, 10_000));
+        let mut schedule = Schedule::new(1, 2, work);
+        let hard = schedule.start(0, |_| Packed::Added).unwrap();
+        assert_eq!(hard.indices, [100], "easy bodies do not wait for the hard body's packet");
+        let easy = schedule.start(1, |_| Packed::Added).unwrap();
+        assert_eq!(easy.indices.len(), mesh_wire::BATCH);
+        assert!(schedule.complete(1, easy.id));
+        assert!(!schedule.finished(), "hard body remains in flight");
+        let mut seen = easy.indices;
+        while let Some(batch) = schedule.start(1, |_| Packed::Added) {
+            assert!(batch.indices.len() <= mesh_wire::BATCH);
+            assert!(batch.indices.len() * 6 <= 192);
+            assert!(schedule.complete(1, batch.id));
+            seen.extend(batch.indices);
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, (0..100).collect::<Vec<_>>());
+        assert!(schedule.complete(0, hard.id));
+        assert!(schedule.finished());
+        let mut first = Schedule::new(1, 1, (0..20).map(|i| Work::new(i, 1, 10)).collect());
+        assert_eq!(first.start(0, |_| Packed::Added).unwrap().indices.len(), 4, "first packet's 48-face budget");
+        let mut light = Schedule::new(1, 1, (0..100).map(|i| Work::new(i, 1, 1)).collect());
+        let batch = light.start(0, |_| Packed::Added).unwrap();
+        assert_eq!(batch.indices.len(), 8, "first packet's old count bound");
+        assert!(light.complete(0, batch.id));
+        assert_eq!(light.start(0, |_| Packed::Added).unwrap().indices.len(), mesh_wire::BATCH);
+    }
+
+    #[test]
+    fn mesh_packet_byte_limit_defers_sources_without_dropping_or_reordering_them() {
+        use super::mesh_schedule::{Packed, Schedule, Work};
+        let mut schedule = Schedule::new(1, 1, (0..4).map(|i| Work::new(i, 1, 6)).collect());
+        let mut added = false;
+        let first = schedule
+            .start(0, |_| {
+                if added {
+                    Packed::Full
+                } else {
+                    added = true;
+                    Packed::Added
+                }
+            })
+            .unwrap();
+        assert_eq!(first.indices, [3]);
+        assert!(schedule.complete(0, first.id));
+        let second = schedule.start(0, |i| if i == 1 { Packed::Skip } else { Packed::Added }).unwrap();
+        assert_eq!(second.indices, [2, 0], "only already-ready or unsupported sources are skipped");
+        assert!(schedule.complete(0, second.id));
+        assert!(schedule.finished());
+    }
+
+    #[test]
+    fn failed_or_closed_mesh_worker_returns_its_bodies_only_once() {
+        use super::mesh_schedule::{Packed, Schedule, Work};
+        let mut schedule = Schedule::new(7, 2, vec![Work::new(0, 1, 1_000), Work::new(1, 1, 2_000)]);
+        let failed = schedule.start(0, |_| Packed::Added).unwrap();
+        let healthy = schedule.start(1, |_| Packed::Added).unwrap();
+        schedule.fail(0);
+        schedule.fail(0); // Duplicate error/timeout notification after termination.
+        assert!(!schedule.complete(0, failed.id));
+        assert!(schedule.complete(1, healthy.id), "a failed worker cannot discard its peer's result");
+        let retry = schedule.start(1, |_| Packed::Added).unwrap();
+        assert_eq!(retry.indices, failed.indices);
+        assert_ne!(retry.id, failed.id);
+        assert!(!schedule.complete(1, failed.id), "the terminated port's reply owns nothing");
+        schedule.fail(1);
+        schedule.fail(1);
+        assert!(schedule.finished(), "second failure releases the existing sliced fallback");
+        assert!(schedule.start(0, |_| Packed::Added).is_none(), "no third attempt or duplicated queue entries");
+    }
+
+    #[test]
+    fn mesh_replies_from_an_old_design_or_an_already_completed_job_are_ignored() {
+        use super::mesh_schedule::{Packed, Schedule, Work};
+        let mut old = Schedule::new(10, 1, vec![Work::new(0, 1, 6)]);
+        let stale = old.start(0, |_| Packed::Added).unwrap();
+        let mut current = Schedule::new(11, 1, vec![Work::new(0, 1, 6)]);
+        let active = current.start(0, |_| Packed::Added).unwrap();
+        assert_eq!(stale.id.sequence, active.id.sequence);
+        assert!(!current.complete(0, stale.id), "design generation also identifies a job");
+        assert!(!current.finished());
+        assert!(current.complete(0, active.id));
+        assert!(!current.complete(0, active.id), "publish only once");
+        assert!(current.finished());
+    }
+
+    #[test]
+    fn simultaneous_mesh_results_are_polled_one_packet_per_frame_in_turn() {
+        use super::mesh_schedule::{Packed, Schedule, Work};
+        let mut schedule = Schedule::new(1, 4, (0..4).map(|i| Work::new(i, 1, 1_000)).collect());
+        let batches: Vec<_> = (0..4).map(|worker| schedule.start(worker, |_| Packed::Added).unwrap()).collect();
+        // All four replies are available. Like the page, ask for one packet each
+        // frame; the other workers retain ownership until their own turn.
+        for frame in 0..4 {
+            let worker = schedule.poll_next().unwrap();
+            assert_eq!(worker, frame);
+            assert!(schedule.complete(worker, batches[worker].id));
+            for (waiting, batch) in batches.iter().enumerate().skip(frame + 1) {
+                assert!(schedule.owns(waiting, batch.id));
+            }
+        }
+        assert_eq!(schedule.poll_next(), None);
+        assert!(schedule.finished());
+        let mut schedule = Schedule::new(2, 2, (0..2).map(|i| Work::new(i, 1, 1_000)).collect());
+        let _ = schedule.start(0, |_| Packed::Added).unwrap();
+        let _ = schedule.start(1, |_| Packed::Added).unwrap();
+        assert_eq!(schedule.poll_next(), Some(0));
+        assert_eq!(schedule.poll_next(), Some(1), "a worker without a reply cannot starve its peer");
+        assert_eq!(schedule.poll_next(), Some(0));
     }
 }
