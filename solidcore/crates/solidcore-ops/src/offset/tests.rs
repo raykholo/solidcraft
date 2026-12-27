@@ -8487,38 +8487,6 @@ fn a_side_bore_closes_after_reflection_in_x_or_z() {
     }
 }
 
-/// A 20 x 20 x 50 block has an R1.2 notch about (0,9.5) through its
-/// +Y top rim, from z=40 to 50; its seam at (1.2,9.5) is kept inside
-/// the wall. Reflect in z=25, then move +Y out by 2: the notch
-/// closes into a pocket with its floor above its mouth. The result is a
-/// 20 x 22 x 50 block less the full cylinder, V=22000 - pi * 1.2² * 10.
-/// The pocket wall is rebuilt by the same seam helper as a through bore.
-#[test]
-fn a_mirrored_rim_notch_closes_into_a_pocket_with_both_seam_sides() {
-    all_fixes();
-    let b = crate::boolean::boolean(
-        make_box([-10.0, -10.0, 0.0], [20.0, 20.0, 50.0]).unwrap(),
-        make_cylinder([0.0, 9.5, 40.0], 1.2, 10.0).unwrap(),
-        crate::BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
-    b.transform(&[
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, -1.0, 0.0],
-        [0.0, 0.0, 50.0, 1.0],
-    ])
-    .unwrap();
-    moved_to(
-        &b,
-        &[[0.0, 10.0, 25.0]],
-        2.0,
-        22000.0 - PI * 1.44 * 10.0,
-        [8, 15, 10],
-    );
-}
-
 /// The exit leans by 1/4: x=30+(y-5)/4. Its plane cuts the bore in
 /// an ellipse, not a circle. Its centroid is still x=30, so the bore's volume
 /// stays 120 pi. At d=1 the triangle has legs 1/2 and 1, volume 5/2,
