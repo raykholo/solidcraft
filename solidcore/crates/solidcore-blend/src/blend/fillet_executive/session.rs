@@ -8713,7 +8713,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
         }))
     }
     fn geometry_faces_outlast(&mut self, k: &mut Kernel, solvers: &[FilletObject]) -> Result<bool> {
-        use crate::blend::fillet_geom::p1::{FilletEdgeType, FilletGeomType};
+        use crate::blend::fillet_geom::p1::FilletGeomType;
         use crate::topology::{edgeuse::p1 as eu, loopuse};
         // Each face and blended edge whose blend's rail on that face is a point, and
         // whether that blend's cross section meets the face tangentially.
@@ -8722,10 +8722,6 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
             let FilletObject::Solver(id) = solver else {
                 return Err(invalid("object is not a solver"));
             };
-            let internal_pole = self
-                .tight_corner_bridge_for_solver(id)
-                .filter(|bridge| bridge.curved.is_some())
-                .map(|bridge| usize::from(!bridge.base_is_rail0));
             let base = self.solver(id)?.base();
             let fil_eu = base
                 .edgeuse(0)?
@@ -8745,15 +8741,6 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                     let rail = geom
                         .rail(ii)
                         .ok_or_else(|| invalid("geometry without rail"))?;
-                    // The unfolded tight torus ends at K inside the blend, not on
-                    // the base face. Its pole is not a target-face point contact.
-                    if internal_pole == Some(ii)
-                        && self.pseudo.fillet_edge(rail)?.fillet_edge_type()
-                            == FilletEdgeType::Precomputed
-                        && self.pseudo.fillet_edge(rail)?.original_face().is_none()
-                    {
-                        continue;
-                    }
                     let curve = crate::topology::edge::curve(self.pseudo.brep(), rail)?
                         .ok_or_else(|| invalid("rail without curve"))?;
                     if curve.is_degenerate(k, base.approx_tol_3d, None)? {

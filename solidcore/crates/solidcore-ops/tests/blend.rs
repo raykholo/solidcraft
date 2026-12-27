@@ -25115,11 +25115,6 @@ fn tight_corner_testfillet01_r4_and_seam_continuity_report() {
 /// A(q)=A0-L*q+pi*q^2/4. At height h, q=R-sqrt(2Rh-h^2), so integrating
 /// q and q^2 gives V=10*A0-L*R^2*(1-pi/4)+(pi/4)*R^3*(5/3-pi/2).
 /// This gives 6502.52087291809 before, and 6403.770871987862 after the R=2.9 round.
-///
-/// For R>r the tip disappears at h*=R-sqrt(2Rr-r^2). Below that height use
-/// w=20-q, s=B+q and A(q)=55*w-s^2*f(w/s)/2. Splitting the height integral
-/// there gives (r,R)->V: (3,3.1)->6389.8252253469, (3,4)->6315.9930167044,
-/// (1,2)->6536.6533878851 mm^3, checked below on closed bodies.
 #[test]
 fn a_hollow_wall_round_below_the_tip_radius_keeps_its_volume() {
     use solidcore_ops::{boolean::boolean, BooleanOp};
@@ -25153,10 +25148,18 @@ fn a_hollow_wall_round_below_the_tip_radius_keeps_its_volume() {
     assert!((volume(&body) - 6_403.770_871_987_862).abs() < 1e-3);
 }
 
-/// The section integral above also covers the torus's internal runout. The original
-/// rounded prism has 7 faces. The three bottom rounds add 3 faces. The final edges
-/// are 5 top edges, 5 upright edges, 3 wall rails, 2 untouched bottom edges, 2 end
-/// sections, 2 floor rails, U0->K, U1->K and K->P: 22. Euler then gives 14 vertices.
+/// A round larger than the original upright corner uses a smooth bridge to the
+/// two actual wall offsets. The independently derived volume bounds below have
+/// lower anchors with a 0.5 mm^3 allowance. Their upper bounds are the creased
+/// section-offset volumes, not the expected volumes of this smooth construction.
+/// For that envelope, below h*=R-sqrt(2Rr-r^2), the corner circle has disappeared:
+/// w=20-q, s=25+q and A(q)=55*w-s^2*f(w/s)/2, with f as above. Integrate this
+/// from h=0 to h*, then A0-L*q+pi*q^2/4 from h* to R and A0 above R.
+///
+/// The rounded prism has 7 faces and the three bottom rounds add 3 faces. Its
+/// edges are 5 top edges, 5 upright edges, 3 wall rails, 2 untouched bottom edges,
+/// 2 end sections, 2 floor rails and 2 smooth-bridge side seams: 21. The two
+/// side seams meet the floor at one pole, so Euler gives 21-10+2=13 vertices.
 #[test]
 fn a_round_larger_than_the_tip_builds_on_a_hollow_wall() {
     use solidcore_ops::{boolean::boolean, BooleanOp};
@@ -25182,10 +25185,12 @@ fn a_round_larger_than_the_tip_builds_on_a_hollow_wall() {
             [31.0, -4.0, 8.0, 1.0],
         ],
     ];
-    for (tip_r, round_r, expected) in [
-        (3.0, 3.1, 6_389.825_225_346_9),
-        (3.0, 4.0, 6_315.993_016_704_4),
-        (1.0, 2.0, 6_536.653_387_885_1),
+    for (tip_r, round_r, reference, upper) in [
+        (3.0, 3.1, 6_389.659_4, 6_389.825_2),
+        (3.0, 4.0, 6_314.326_5, 6_315.993_0),
+        (3.0, 6.0, 6_083.496_2, 6_089.176_685_316_4),
+        (1.0, 2.0, 6_536.384_2, 6_536.653_4),
+        (1.0, 4.0, 6_386.994_1, 6_388.112_811_810_4),
     ] {
         for (motion_index, matrix) in motions.iter().enumerate() {
             for reversed in [false, true] {
@@ -25206,7 +25211,7 @@ fn a_round_larger_than_the_tip_builds_on_a_hollow_wall() {
                     })
                 };
                 // Start from either end and exchange the solver input order. This also
-                // prevents a first-wall/first-solver assumption in the shared seam.
+                // prevents a first-wall/first-solver assumption in the bridge.
                 let pick = if reversed {
                     [15.0, 55.0 - 600.0_f64.sqrt(), 0.0]
                 } else {
@@ -25235,24 +25240,133 @@ fn a_round_larger_than_the_tip_builds_on_a_hollow_wall() {
                 });
                 assert!(made.dropped.iter().all(|dropped| !dropped));
                 assert_eq!(body.solid_count().unwrap(), 1);
-                assert_eq!(body.counts().unwrap(), [10, 22, 14]);
+                assert_eq!(body.counts().unwrap(), [10, 21, 13]);
                 let report = body.check(CheckLevel::All).unwrap();
                 assert!(report.is_valid(), "{report}");
-                assert!((volume(&body) - expected).abs() < 1e-3);
+                let measured = volume(&body);
+                assert!(
+                    measured >= reference - 0.5 && measured < upper,
+                    "r={tip_r}, R={round_r}, motion={motion_index}, reversed={reversed}: \
+                     {measured} outside [{}, {upper})",
+                    reference - 0.5,
+                );
 
-                // The serialized body includes the exact torus definition and all
-                // three shared seams. Rebuild with certification, including reflected
+                // The serialized body keeps the exact rational bridge definition and
+                // its two side seams. Rebuild with certification, including reflected
                 // definitions, rather than trusting a saved triangulation or bounds.
                 let (record, _) = body.to_record().unwrap();
                 let bytes = serde_json::to_vec(&record).unwrap();
                 let saved: Record = serde_json::from_slice(&bytes).unwrap();
                 let (back, _) = Body::from_record(&saved, false).unwrap();
-                assert_eq!(back.counts().unwrap(), [10, 22, 14]);
+                assert_eq!(back.counts().unwrap(), [10, 21, 13]);
                 assert_eq!(back.solid_count().unwrap(), 1);
                 assert!(back.check(CheckLevel::All).unwrap().is_valid());
-                assert!((volume(&back) - expected).abs() < 1e-3);
+                let rebuilt = volume(&back);
+                assert!(rebuilt >= reference - 0.5 && rebuilt < upper, "{rebuilt}");
+                assert!((rebuilt - measured).abs() < 1e-3);
             }
         }
+    }
+}
+
+/// The same curved-wall construction tends to the existing planar bridge as B grows.
+/// Put the hollow axis at (r,B+30). The initial tip centre is exactly (r,30-r),
+/// so its r=3 circle and flat-wall tangency equal the planar corner's. In the
+/// planar limit, a section is a (20-q)*(30-q) rectangle minus k*a^2, where
+/// k=1-pi/4 and a=r*(1-q/R). Thus A0=600-k*r^2 and
+/// Vflat=10*A0-(50-2*k*r^2/R)*I1+(1-k*r^2/R^2)*I2,
+/// I1=R^2*(1-pi/4), I2=R^3*(5/3-pi/2).
+///
+/// With delta=R-r, the bridge moves by at most
+/// E=delta*(3*delta+r)/(2*(B+r)). The section perimeter is at most 101 mm.
+/// The remaining hollow wall's excess area is at most the integral of
+/// x^2/(B+sqrt(B^2-17^2)) for x in [0,17]. Therefore
+/// 0<=VB-Vflat<=10*(101*E+17^3/(3*(B+sqrt(B^2-17^2)))).
+/// At B=1e6 this upper bound is 0.011219 mm^3 for R=4 and 0.026369 for R=6.
+/// The 1e-3 mm^3 allowance below covers the volume query, as in the neighbor test.
+#[test]
+fn a_large_radius_hollow_wall_round_tends_to_the_planar_bridge() {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
+
+    all_fixes();
+    let bore = 1_000_000.0_f64;
+    let tip_r = 3.0_f64;
+    let k = 1.0 - PI / 4.0;
+    for round_r in [4.0_f64, 6.0_f64] {
+        let block = make_box([0.0; 3], [20.0, 50.0, 10.0]).unwrap();
+        let hollow = make_cylinder([tip_r, bore + 30.0, 0.0], bore, 10.0).unwrap();
+        let body = boolean(block, hollow, BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let crossing = 30.0 + tip_r * tip_r / (bore + (bore * bore - tip_r * tip_r).sqrt());
+        let tip = edge_at(&body, [0.0, crossing, 5.0]);
+        blend(&body, Blend::Round, &[tip], &[tip_r], &[], Corners::Filled).unwrap();
+        let seed = edge_at(&body, [0.0, 15.0, 0.0]);
+        let chain = tangent_chain(&body, None, &[seed], &[], PI / 90.0)
+            .unwrap()
+            .members;
+        assert_eq!(chain.len(), 3);
+        let made = blend(
+            &body,
+            Blend::Round,
+            &chain,
+            &[round_r],
+            &[],
+            Corners::Filled,
+        )
+        .unwrap();
+        assert!(made.dropped.iter().all(|dropped| !dropped));
+        assert_eq!(body.solid_count().unwrap(), 1);
+        assert_eq!(body.counts().unwrap(), [10, 21, 13]);
+        let report = body.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{report}");
+
+        let a0 = 600.0 - k * tip_r * tip_r;
+        let i1 = round_r * round_r * k;
+        let i2 = round_r.powi(3) * (5.0 / 3.0 - PI / 2.0);
+        let flat = 10.0 * a0 - (50.0 - 2.0 * k * tip_r * tip_r / round_r) * i1
+            + (1.0 - k * tip_r * tip_r / (round_r * round_r)) * i2;
+        let planar = make_box([0.0; 3], [20.0, 30.0, 10.0]).unwrap();
+        let tip = edge_at(&planar, [0.0, 30.0, 5.0]);
+        blend(
+            &planar,
+            Blend::Round,
+            &[tip],
+            &[tip_r],
+            &[],
+            Corners::Filled,
+        )
+        .unwrap();
+        let seed = edge_at(&planar, [0.0, 15.0, 0.0]);
+        let chain = tangent_chain(&planar, None, &[seed], &[], PI / 90.0)
+            .unwrap()
+            .members;
+        assert_eq!(chain.len(), 3);
+        let made = blend(
+            &planar,
+            Blend::Round,
+            &chain,
+            &[round_r],
+            &[],
+            Corners::Filled,
+        )
+        .unwrap();
+        assert!(made.dropped.iter().all(|dropped| !dropped));
+        assert_eq!(planar.solid_count().unwrap(), 1);
+        assert_eq!(planar.counts().unwrap(), [10, 21, 13]);
+        let report = planar.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{report}");
+        assert!((volume(&planar) - flat).abs() < 1e-3);
+
+        let delta = round_r - tip_r;
+        let patch = delta * (3.0 * delta + tip_r) / (2.0 * (bore + tip_r));
+        let wall = 17.0_f64.powi(3) / (3.0 * (bore + (bore * bore - 17.0_f64.powi(2)).sqrt()));
+        let bound = 10.0 * (101.0 * patch + wall);
+        let measured = volume(&body);
+        assert!(
+            measured >= flat - 1e-3 && measured <= flat + bound + 1e-3,
+            "R={round_r}: {measured}, planar={flat}, curved excess at most {bound}",
+        );
     }
 }
 

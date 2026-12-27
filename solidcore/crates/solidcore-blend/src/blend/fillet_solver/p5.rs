@@ -20,13 +20,11 @@
 use super::p1::{FilletSolver, FilletSolverOps};
 use crate::blend::fillet_classification::{FilletClassObject, LegacyClassificationObjects};
 use crate::blend::fillet_geom::p1::{
-    CornerLookup, FilletBrep, FilletCornerId, FilletCornerType, FilletEdgeType, FilletGeomId,
-    FilletGeomType,
+    CornerLookup, FilletBrep, FilletCornerId, FilletCornerType, FilletGeomId, FilletGeomType,
 };
 use crate::blend::fillet_geom::p3::SplitCorners;
 #[cfg(test)]
 use crate::curve::curve::p2::OwnerChange;
-use crate::error::blend::{BlendFailure, NoRoomReason};
 use crate::error::{ignored, EntityRef, Result, SolidError};
 #[cfg(test)]
 use crate::geom::object::ObjectRef;
@@ -34,7 +32,6 @@ use crate::intersect::curve_class::p1::{CurveClassification, IntervalPosition};
 use crate::intersect::curve_class::p2::ResetOptions;
 use crate::intersect::point_class::PointClassType;
 use crate::kernel::Kernel;
-use crate::math::EFF_ZERO;
 use crate::query::face::p2::{curve_on_classify, CurveOnClassifyObjects};
 use crate::surface::surf_of_revolution::SurfOfRevolution;
 use crate::topology::{edge, edgeuse::p1 as eu, edgeuse::p2, Brep, EdgeId, EdgeuseId};
@@ -352,12 +349,6 @@ impl FilletSolver {
     ) -> Result<()> {
         let geoms = solver.solver().fillet_geoms();
         for id in geoms {
-            let mut has_internal_pole = false;
-            for which in 0..2 {
-                if let Some(rail) = fillets.geom(id)?.rail(which) {
-                    has_internal_pole |= internal_pole_rail(k, fillets, rail)?;
-                }
-            }
             for ii in 0..2 {
                 let rail = fillets
                     .geom(id)?
@@ -367,13 +358,6 @@ impl FilletSolver {
                     SolidError::invalid_input(OP, "TestRollOver: missing rail curve")
                 })?;
                 let interval = curve.natural_interval();
-                if internal_pole_rail(k, fillets, rail)? {
-                    // The tip torus ends inside the blend, not on a target face.
-                    // Its real rail is still classified below; no face or target
-                    // classification is invented for this internal pole.
-                    fillets.fillet_edge_mut(rail)?.set_curve_class(None);
-                    continue;
-                }
                 let primary = eu::primary_edgeuse(fillets.brep(), rail)?.ok_or_else(|| {
                     SolidError::invalid_input(OP, "TestRollOver: missing primary edgeuse")
                 })?;
@@ -399,10 +383,6 @@ impl FilletSolver {
                 fillets.with_rail_classification(rail, |pseudo, cc| {
                     context.classify(k, target, pseudo, face, cc)
                 })?;
-                if has_internal_pole {
-                    // Check before squeezing/refinement can remove a short exit.
-                    require_whole_support_rail(fillets, rail)?;
-                }
                 join_intervals_on_face(fillets, rail)?;
                 finish_classification(
                     solver,
@@ -533,64 +513,6 @@ impl FilletSolver {
         }
         .process(id, adjusted_corners, &mut recovery::Missing)
     }
-}
-
-/// An internal runout pole is a precomputed point rail whose two ends are the
-/// same vertex and which has no target-face adjacency. Missing or nondegenerate
-/// rails without a face are still errors at the ordinary classification boundary.
-fn internal_pole_rail(k: &Kernel, fillets: &FilletBrep, rail: EdgeId) -> Result<bool> {
-    let record = fillets.fillet_edge(rail)?;
-    if record.fillet_edge_type() != FilletEdgeType::Precomputed || record.original_face().is_some()
-    {
-        return Ok(false);
-    }
-    let (Some(start), Some(end)) = edge::start_end_vertices(fillets.brep(), rail)? else {
-        return Ok(false);
-    };
-    if start != end {
-        return Ok(false);
-    }
-    let Some(curve) = edge::curve(fillets.brep(), rail)? else {
-        return Ok(false);
-    };
-    curve.is_degenerate(k, EFF_ZERO, None)
-}
-
-/// Proves that the other rail of an internal-pole geometry lies wholly on its
-/// actual target support. Its classification must cover the entire retained curve
-/// without gaps or outside/unknown intervals. This check runs before squeezing;
-/// even a short exit is a refusal. Continuity puts the intervals' limiting ends on
-/// the same closed face, so no endpoint classification is invented either.
-fn require_whole_support_rail(fillets: &FilletBrep, rail: EdgeId) -> Result<()> {
-    let refuse = || SolidError::blend(OP, BlendFailure::NoRoom(NoRoomReason::RailLeavesFace));
-    let record = fillets.fillet_edge(rail)?;
-    if record.original_face().is_none() {
-        return Err(refuse());
-    }
-    let classification = record.curve_class().ok_or_else(refuse)?;
-    let curve = edge::curve(fillets.brep(), rail)?.ok_or_else(refuse)?;
-    let domain = curve.natural_interval();
-    if !(domain.min().is_finite() && domain.max().is_finite() && domain.min() < domain.max()) {
-        return Err(refuse());
-    }
-    let mut covered = domain.min();
-    for interval in classification.intervals() {
-        if !matches!(
-            interval.mid.point_class(),
-            PointClassType::Face | PointClassType::Edge | PointClassType::Vertex
-        ) || interval.interval.min() != covered
-            || !interval.interval.max().is_finite()
-            || interval.interval.max() < covered
-            || interval.interval.max() > domain.max()
-        {
-            return Err(refuse());
-        }
-        covered = interval.interval.max();
-    }
-    if classification.size() == 0 || covered != domain.max() {
-        return Err(refuse());
-    }
-    Ok(())
 }
 
 /// WR-301 (#485): the rail leaves its face only where it runs outside it. Neighbouring

@@ -105,35 +105,95 @@ fn strips_on_edges_the_spline_face_split_saved_by_0_70_0_open_as_saved() {
     strip(&mut s, "rebuilt", "Stub", 30.0 + over_fillet);
 }
 
-/// Saving the recipe must rebuild the same solid, including the internal runout
-/// for R>r. The volumes come from the split section integral documented in the
-/// kernel blend area test; the 2.9 mm neighbor keeps the already accepted result.
+/// Saving the recipe must rebuild the same smooth bridge for R>r. The bounds are
+/// the independent lower anchors (less 0.5 mm^3) and section-offset upper envelopes
+/// documented in the kernel blend area test. The 2.9 mm neighbor keeps its exact
+/// accepted volume. The smooth bridge has one floor pole and two side seams:
+/// 10 faces, 21 edges and 13 vertices, as derived in that test.
 #[test]
-fn a_hollow_wall_round_recipe_saves_and_rebuilds_with_its_runout() {
-    for (radius, want) in [(2.9, 6_403.770_871_987_862), (4.0, 6_315.993_016_704_4)] {
+fn a_hollow_wall_round_recipe_saves_and_rebuilds_with_its_smooth_bridge() {
+    for (tip_radius, radius, reference, upper) in [
+        (3.0, 2.9, 6_403.770_871_987_862, 0.0),
+        (3.0, 3.1, 6_389.659_4, 6_389.825_2),
+        (3.0, 4.0, 6_314.326_5, 6_315.993_0),
+        (3.0, 6.0, 6_083.496_2, 6_089.176_685_316_4),
+        (1.0, 2.0, 6_536.384_2, 6_536.653_4),
+        (1.0, 4.0, 6_386.994_1, 6_388.112_811_810_4),
+    ] {
         let mut s = Session::default();
-        run(&mut s, "solid.box", json!({
-            "corner": [0, 0, 0], "length": 20, "width": 50, "height": 10, "body_name": "Block"
-        }));
-        run(&mut s, "sketch.create", json!({
-            "name": "Hollow", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}
-        }));
+        run(
+            &mut s,
+            "solid.box",
+            json!({
+                "corner": [0, 0, 0], "length": 20, "width": 50, "height": 10, "body_name": "Block"
+            }),
+        );
+        run(
+            &mut s,
+            "sketch.create",
+            json!({
+                "name": "Hollow", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}
+            }),
+        );
         run(&mut s, "sketch.circle.center", json!({"center": [20, 55], "radius": 25}));
         run(&mut s, "sketch.finish", json!({}));
-        run(&mut s, "solid.extrude", json!({
-            "sketch": "Hollow", "distance": 10, "operation": "cut", "targets": ["Block"]
-        }));
-        run(&mut s, "solid.fillet", json!({"name": "Tip", "edges": [[0, 40, 5]], "radius": 3}));
-        run(&mut s, "solid.fillet", json!({"name": "Bottom", "edges": [[0, 20, 0]], "radius": radius}));
-        let measure = run(&mut s, "inspect.measure", json!({"bodies": ["Block"]}));
-        assert!((measure["bodies"][0]["volume_mm3"].as_f64().unwrap() - want).abs() < 1e-3);
+        run(
+            &mut s,
+            "solid.extrude",
+            json!({
+                "sketch": "Hollow", "distance": 10, "operation": "cut", "targets": ["Block"]
+            }),
+        );
+        run(
+            &mut s,
+            "solid.fillet",
+            json!({"name": "Tip", "edges": [[0, 40, 5]], "radius": tip_radius}),
+        );
+        run(
+            &mut s,
+            "solid.fillet",
+            json!({"name": "Bottom", "edges": [[0, 20, 0]], "radius": radius}),
+        );
+        let measure = |s: &mut Session, when: &str| {
+            let measured = run(s, "inspect.measure", json!({"bodies": ["Block"]}));
+            let body = &measured["bodies"][0];
+            let volume = body["volume_mm3"].as_f64().unwrap();
+            assert_eq!(body["closed"].as_bool(), Some(true), "{when}: {body}");
+            assert_eq!(body["faces"].as_u64(), Some(10), "{when}: {body}");
+            if radius < tip_radius {
+                assert!((volume - reference).abs() < 1e-3, "{when}: {volume}");
+            } else {
+                assert!(
+                    volume >= reference - 0.5 && volume < upper,
+                    "{when}: r={tip_radius}, R={radius}, V={volume}"
+                );
+                let counts = &body["kernel"];
+                assert_eq!(counts["faces"].as_u64(), Some(10), "{when}: {counts}");
+                assert_eq!(counts["edges"].as_u64(), Some(21), "{when}: {counts}");
+                assert_eq!(counts["vertices"].as_u64(), Some(13), "{when}: {counts}");
+            }
+            volume
+        };
+        let before = measure(&mut s, "before saving");
         let saved = s.doc.to_json();
         let mut back = Session::new(solidcraft_doc::Document::from_json(&saved).unwrap());
-        assert!(back.model.results.iter().all(|r| r.error.is_none()), "{:?}", back.model.results);
-        let kinds = |s: &Session| s.doc.features.iter().map(|f| f.kind.clone()).collect::<Vec<_>>();
+        assert!(
+            back.model.results.iter().all(|r| r.error.is_none()),
+            "{:?}",
+            back.model.results
+        );
+        let kinds = |s: &Session| {
+            s.doc
+                .features
+                .iter()
+                .map(|f| f.kind.clone())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(kinds(&back), kinds(&s));
-        let measure = run(&mut back, "inspect.measure", json!({"bodies": ["Block"]}));
-        assert_eq!(measure["bodies"][0]["faces"].as_u64(), Some(10));
-        assert!((measure["bodies"][0]["volume_mm3"].as_f64().unwrap() - want).abs() < 1e-3);
+        let rebuilt = measure(&mut back, "rebuilt");
+        assert!(
+            (rebuilt - before).abs() < 1e-3,
+            "r={tip_radius}, R={radius}: {before} -> {rebuilt}"
+        );
     }
 }

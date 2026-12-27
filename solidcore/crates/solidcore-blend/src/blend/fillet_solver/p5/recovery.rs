@@ -1234,19 +1234,6 @@ impl Recovery<'_> {
                 side: 0,
             },
         )?;
-        if super::internal_pole_rail(self.k, self.fillets, r0)? {
-            let real = caller(
-                self.fillets.geom(id)?.rail(1),
-                Solver::FilletGeomWithoutRail {
-                    fillet_geom: id,
-                    side: 1,
-                },
-            )?;
-            // There is no target classification or rollover at an internal pole.
-            // The other rail must already have proved its complete actual support.
-            super::require_whole_support_rail(self.fillets, real)?;
-            return Ok(());
-        }
         let cc0 =
             self.fillets.fillet_edge(r0)?.curve_class().ok_or_else(|| {
                 SolidError::blend_solver(OP, Solver::RailNotClassified { which: 0 })
@@ -1259,10 +1246,6 @@ impl Recovery<'_> {
                 side: 1,
             },
         )?;
-        if super::internal_pole_rail(self.k, self.fillets, r1)? {
-            super::require_whole_support_rail(self.fillets, r0)?;
-            return Ok(());
-        }
         let cc1 =
             self.fillets.fillet_edge(r1)?.curve_class().ok_or_else(|| {
                 SolidError::blend_solver(OP, Solver::RailNotClassified { which: 1 })

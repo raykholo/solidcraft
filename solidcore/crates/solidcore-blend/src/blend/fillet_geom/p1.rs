@@ -1637,46 +1637,6 @@ impl FilletBrep {
         self.vertices.insert(v, record);
     }
 
-    /// Coalesces two placed corner vertices. Uses and geometry memberships follow
-    /// the survivor. The old record stays readable by its corner, but no longer
-    /// classifies to a target face or participates in a geometry's boundary.
-    pub(crate) fn coalesce_corner_vertices(&mut self, from: VertexId, to: VertexId) -> Result<()> {
-        if from == to {
-            return Ok(());
-        }
-        self.fillet_vertex(to)?;
-        let uses = self.brep.vertex(from)?.vertexuses.clone();
-        for vu in uses {
-            self.brep.vertexuse_mut(vu)?.vertex = Some(to);
-            self.brep.vertex_mut(to)?.vertexuses.push(vu);
-        }
-        self.brep.vertex_mut(from)?.vertexuses.clear();
-        for &e in self.edges.keys() {
-            for v in &mut self.brep.edge_mut(e)?.vertices {
-                if *v == from {
-                    *v = to;
-                }
-            }
-        }
-        for geom in &mut self.geoms {
-            for v in &mut geom.vertices {
-                if *v == from {
-                    *v = to;
-                }
-            }
-        }
-        for vertex in self.vertices.values_mut() {
-            for mate in &mut vertex.mates {
-                if *mate == Some(from) {
-                    *mate = Some(to);
-                }
-            }
-        }
-        self.fillet_vertex_mut(from)?
-            .set_point_class(PointClassType::Nothing, None);
-        Ok(())
-    }
-
     /// Records the fillet members of the pseudo-B-rep edge `e` without adding it to
     /// [`FilletBrep::edge_list`] (a friend write of construction).
     pub fn insert_fillet_edge(&mut self, e: EdgeId, record: FilletEdge) {
