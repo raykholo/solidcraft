@@ -1376,20 +1376,49 @@ impl Held {
         for b in &self.operands {
             let skin = skin_reach_3d(brep_zone_tol_3d(k, b, SmallTopoType::NormalSize));
             for (of, against, material) in [(b, result, true), (result, b, false)] {
+                let t0 = std::time::Instant::now();
                 let points = match boundary_points(k, of, against, skin_reach_3d(skin)) {
                     Ok(points) => points,
                     Err(e) if e.is_cancelled() => return Err(e),
-                    Err(_) => return Ok(false),
+                    Err(e) => {
+                        eprintln!("PROBE holds_all material={material} points error {e}");
+                        return Ok(false);
+                    }
                 };
+                eprintln!("PROBE holds_all material={material} skin={skin:e} n={} after {:?}", points.len(), t0.elapsed());
                 let points: Vec<([f64; 3], f64)> =
                     points.iter().map(|p| ([p.x, p.y, p.z], skin)).collect();
                 let right = locate_points_with_tolerances(k, against, &points)
                     .into_iter()
-                    .all(|l| match l {
-                        Ok(Located::OnBoundary) => true,
-                        Ok(Located::InRegion { material: m, .. }) => m == Some(material),
-                        Err(_) => false,
-                    });
+                    .zip(&points)
+                    .filter(|(l, (at, _))| {
+                        let ok = match l {
+                            Ok(Located::OnBoundary) => true,
+                            Ok(Located::InRegion { material: m, .. }) => *m == Some(material),
+                            Err(_) => false,
+                        };
+                        if !ok {
+                            let mut need = f64::INFINITY;
+                            for f in [2.0, 5.0, 10.0, 30.0, 100.0, 1000.0, 10000.0] {
+                                if matches!(
+                                    locate_points_with_tolerances(k, against, &[(*at, skin * f)]).first(),
+                                    Some(Ok(Located::OnBoundary))
+                                ) {
+                                    need = f;
+                                    break;
+                                }
+                            }
+                            let own = matches!(
+                                locate_points_with_tolerances(k, of, &[(*at, skin)]).first(),
+                                Some(Ok(Located::OnBoundary))
+                            );
+                            eprintln!("PROBE bad material={material} at={at:?} l={l:?} within={need}x skin, on its own body={own}");
+                        }
+                        !ok
+                    })
+                    .count()
+                    == 0;
+                eprintln!("PROBE right={right} total {:?}", t0.elapsed());
                 if !right {
                     return Ok(false);
                 }
@@ -1423,7 +1452,9 @@ impl Held {
             if !in_void || self.on_another(k, at, tol, of) {
                 continue;
             }
-            if !Self::in_doubt(k, &result, at, tol) {
+            let d = Self::in_doubt(k, &result, at, tol);
+            eprintln!("PROBE void at={at:?} tol={tol:e} of={of} in_doubt={d}");
+            if !d {
                 return Ok(Done::Refused(Error::UnionLostMaterial { at }));
             }
             doubted = doubted.or(Some(at));
@@ -1446,7 +1477,13 @@ fn held_points(k: &Kernel, b: &Brep) -> KernelResult<Vec<([f64; 3], f64)>> {
     let mut points = vertices(k, b)?;
     for (point, &v) in points.iter_mut().zip(b.vertex_list()) {
         match boundary_reach_of_vertex(k, b, v, body_tol) {
-            Ok(reach) => point.1 = point.1.max(reach),
+            Ok(reach) => {
+                if reach > point.1 * 1.01 {
+                    let gap = solidcore::topology::brep::p9::farthest_end_gap(k, b, v)?;
+                    eprintln!("PROBE vertex {:?} tol {:e} -> {reach:e} gap {gap:e} body {body_tol:e}", point.0, point.1);
+                }
+                point.1 = point.1.max(reach)
+            }
             Err(stop) if stop.is_cancelled() => return Err(stop),
             // an edge's end that does not evaluate says nothing about the point
             Err(_) => {}
