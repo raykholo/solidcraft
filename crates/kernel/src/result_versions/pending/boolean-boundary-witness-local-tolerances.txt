@@ -1,0 +1,1 @@
+boolean: boundary retention checks carry the sampled edge or face's own tolerance instead of discarding it for the body's skin tolerance (#42103)

@@ -486,7 +486,10 @@ fn has_every_piece(
             Err(e) if e.is_cancelled() => return Err(e),
             Err(_) => return Ok(false),
         };
-        let points: Vec<([f64; 3], f64)> = points.iter().map(|p| ([p.x, p.y, p.z], skin)).collect();
+        let points: Vec<([f64; 3], f64)> = points
+            .iter()
+            .map(|(p, zone)| ([p.x, p.y, p.z], skin.max(*zone)))
+            .collect();
         let sides = locate_points_with_tolerances(k, other, &points);
         let found = locate_points_with_tolerances(k, result, &points);
         for (side, found) in sides.into_iter().zip(found) {
@@ -1367,7 +1370,9 @@ impl Held {
     /// ([`boundary_points`]): no point of an operand's lies in the result's void, and none of the
     /// result's lies in an operand's material, where a union has no boundary (the walls of a notch
     /// a lost bar crosses, though each edge of the bar has its middle in the block). A point that
-    /// cannot be made or located is no such proof.
+    /// cannot be made or located is no such proof. Each evaluated point retains its edge
+    /// or face tolerance: a stored edge can lie off its faces within its own tube, even
+    /// where the body-wide skin is much narrower. This changes no topology tolerance.
     ///
     /// # Errors
     /// A cancellation or a spent work budget.
@@ -1380,8 +1385,10 @@ impl Held {
                     Err(e) if e.is_cancelled() => return Err(e),
                     Err(_) => return Ok(false),
                 };
-                let points: Vec<([f64; 3], f64)> =
-                    points.iter().map(|p| ([p.x, p.y, p.z], skin)).collect();
+                let points: Vec<([f64; 3], f64)> = points
+                    .iter()
+                    .map(|(p, zone)| ([p.x, p.y, p.z], skin.max(*zone)))
+                    .collect();
                 let right = locate_points_with_tolerances(k, against, &points)
                     .into_iter()
                     .all(|l| match l {
@@ -2833,6 +2840,71 @@ mod tests {
             crate::PointClass::OnBoundary
         );
         assert_eq!(tool.classify_point(at).unwrap(), crate::PointClass::Outside);
+    }
+
+    /// An imported edge's tube can be wider than the body's skin. The boundary
+    /// retention check must carry that tube with points evaluated on its curve, but
+    /// a loose vertex elsewhere must not excuse a different edge's missing material.
+    #[test]
+    fn union_boundary_witnesses_keep_each_edges_own_tolerance() {
+        all_fixes();
+        for gap in [0.0001, 0.0002, 0.0005] {
+            let result = make_box([0.0; 3], [10.0; 3]).unwrap();
+            let operand = result.copy().unwrap();
+            {
+                let mut b = operand.lock();
+                let e = b.edge_list()[0];
+                let rec = b.edge(e).unwrap();
+                let curve = rec.curve.as_ref().unwrap();
+                let ends = rec.vertices;
+                let interval = rec.interval;
+                let k = Kernel::default();
+                let start = curve.evaluate_point(&k, rec.interval.min()).unwrap();
+                let end = curve.evaluate_point(&k, rec.interval.max()).unwrap();
+                // Move the entire line outside at least one face, regardless of
+                // which box edge the primitive lists first. No face or vertex moves.
+                let off = solidcore::Vec3::new(-gap, -gap, -gap);
+                let line = solidcore::curve::line::Line::create_line_segment(
+                    3,
+                    start + off,
+                    end + off,
+                    Some(&interval),
+                )
+                .unwrap();
+                let edge = b.edge_mut(e).unwrap();
+                edge.interval = line.natural_interval();
+                edge.curve = Some(solidcore::curve::curve::Curve::from(line));
+                // sqrt(3)*gap < 2*gap bounds the displacement of the line.
+                edge.tolerance = 2.0 * gap;
+                for v in ends {
+                    // The vertex's half-tolerance covers the same displaced end;
+                    // points, faces, and all other curves stay where they were.
+                    b.vertex_mut(v).unwrap().tolerance = 4.0 * gap;
+                }
+            }
+            let operand_before = operand.to_record().unwrap().0;
+            let result_before = result.to_record().unwrap().0;
+            let retained = session::run("local_boundary_tolerances", |k| {
+                let (a, r) = (operand.lock(), result.lock());
+                let held = Held::of(k, &[&a], Expect::SOLID)?;
+                Ok(Some(held.holds_all(k, &r)?))
+            })
+            .unwrap()
+            .unwrap();
+            assert!(retained, "edge gap {gap}");
+            assert_eq!(operand.to_record().unwrap().0, operand_before);
+            assert_eq!(result.to_record().unwrap().0, result_before);
+
+            let missing = make_box([0.0; 3], [5.0, 10.0, 10.0]).unwrap();
+            let retained = session::run("lost_boundary_with_local_tolerance", |k| {
+                let (a, r) = (operand.lock(), missing.lock());
+                let held = Held::of(k, &[&a], Expect::SOLID)?;
+                Ok(Some(held.holds_all(k, &r)?))
+            })
+            .unwrap()
+            .unwrap();
+            assert!(!retained, "a gap of {gap} cannot excuse half the block");
+        }
     }
 
     /// #38320: a round bar beside a block's face, its seam `past` outside it, against a union that

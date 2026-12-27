@@ -3814,6 +3814,85 @@ mod tests {
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::PI;
 
+    /// The wall's section at height z has area 20 + 2*(0.4 + z) +
+    /// 4*tan(10 degrees): the 10-by-2 left leg, the bent leg, and the corner.
+    /// Integrating from 0 to 8 gives 8*(20 + 0.8 + 4*tan(10 deg)) + 64
+    /// = 236.0424633826709 mm^3. A concave round adds plan area
+    /// A = r^2*(tan(10 deg) - pi/18), initially of height 8.
+    /// At r=2 its contact is short of the slope's start (0.4), giving 236.0999.
+    /// At r=4, put d = r*tan(10 deg) - 0.4. Subtract the sloped underside's
+    /// integral I = integral_0^d (d-u)*(r-sqrt(r^2-u^2)) du, giving 236.2720.
+    /// The closed form of I below is its elementary antiderivative, not a run's volume.
+    #[test]
+    fn a_wall_round_keeps_a_distant_imported_corner_with_its_local_gap() {
+        let angle = PI / 9.0;
+        let (sin, cos) = cad_geom::det::sin_cos(angle);
+        let corner = 2.0 * (angle / 2.0).det_tan();
+        let outer = Vec3::new(8.4 * cos + 2.0 * sin, 8.4 * sin - 2.0 * cos, 8.0);
+        let inner = Vec3::new(8.4 * cos, 8.4 * sin, 8.0);
+        let outline = [
+            Vec2::ZERO,
+            Vec2::new(-10.0, 0.0),
+            Vec2::new(-10.0, -2.0),
+            Vec2::new(corner, -2.0),
+            Vec2::new(outer.x, outer.y),
+            Vec2::new(inner.x, inner.y),
+        ];
+        let prism = crate::extrude(&Plane::XY, &[Region2 { outer: Loop2::polygon(&outline), holes: vec![] }], 0.0, 8.0).unwrap().pop().unwrap();
+        let slope_plane = Plane { origin: Vec3::ZERO, x: Vec3::new(cos, sin, 0.0), y: Vec3::Z };
+        let slope = [Vec2::new(0.4, -1.0), Vec2::new(12.0, -1.0), Vec2::new(12.0, 11.6), Vec2::new(0.4, 0.0)];
+        let tool = crate::extrude(&slope_plane, &[Region2 { outer: Loop2::polygon(&slope), holes: vec![] }], -20.0, 20.0)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let wall = crate::boolean(&prism, &tool, crate::BoolOp::Cut).unwrap().unwrap();
+        let wall_volume = 8.0 * (20.8 + 2.0 * corner) + 64.0;
+        assert!((crate::measure(&wall).unwrap().volume - wall_volume).abs() < 1e-6);
+        for at in [outer, inner] {
+            for shift in [0.0_f64, 0.0001, 0.0002, 0.0005] {
+                let mut record = wall.record().clone();
+                let vertex = record.vertices.iter_mut().find(|v| (v3(v.point) - at).length() < 1e-7).unwrap();
+                vertex.point[2] += shift;
+                // A valid tolerant record for export. STEP keeps the stored point and
+                // supporting curves, but has only the body's uncertainty; import measures
+                // the local gap again, including the new edge-end projections.
+                vertex.tolerance = vertex.tolerance.max(4.0 * shift);
+                let source = Body::from_record(record).unwrap();
+                let text = crate::step_export(&[&source], "wall").unwrap();
+                let read = crate::step_import(&text).unwrap().bodies.remove(0).body;
+                for turned in [false, true] {
+                    let body = if turned {
+                        crate::transform_matrix(&read, [[-1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]])
+                            .unwrap()
+                    } else {
+                        read.clone()
+                    };
+                    let distant = if turned { Vec3::new(-at.x, -at.y, at.z + shift) } else { at + Vec3::Z * shift };
+                    let original = body.record().vertices.iter().find(|v| (v3(v.point) - distant).length() < 1e-7).unwrap().point;
+                    for r in [2.0_f64, 4.0] {
+                        let (rounded, _) = fillet_removing(&body, &[Vec3::new(0.0, 0.0, 4.0)], r, FilletTurn::Mitre)
+                            .unwrap_or_else(|e| panic!("{at:?}, shift {shift}, turned {turned}, radius {r}: {e}"));
+                        let d = (r * (angle / 2.0).det_tan() - 0.4).max(0.0);
+                        let root = (r * r - d * d).sqrt();
+                        let below =
+                            r * d * d / 2.0 - d * (d * root + r * r * (d / r).det_asin()) / 2.0 + (r * r * r - root * root * root) / 3.0;
+                        let want = wall_volume + 8.0 * r * r * ((angle / 2.0).det_tan() - angle / 2.0) - below;
+                        // Projecting the moved end onto a 45-degree line moves it at most
+                        // shift along either coordinate. The only changed trim is at the
+                        // end of a 2-mm-wide wall: two triangular slivers of legs at most
+                        // 2*shift enclose at most 8*shift^2 mm^3. Add the measure's
+                        // requested relative accuracy, 1e-8, independently of the shift.
+                        let bound = 1e-8 * want.abs() + 8.0 * shift * shift;
+                        let got = crate::measure(&rounded).unwrap().volume;
+                        assert!((got - want).abs() <= bound, "{r}, {shift}, {turned}: {got} vs {want}, bound {bound}");
+                        assert!(rounded.validity().is_empty(), "{:?}", rounded.validity());
+                        assert!(rounded.record().vertices.iter().any(|v| v.point == original), "the distant vertex moved: {original:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// #39712: how loose an edge has to be before a blend's failure is put down to it. On the parts
     /// measured in a file accurate to 1e-6 mm every blend built at a gap of 3e-5 mm (an edge
     /// tolerance of 9e-5 mm at three times the gap), and chamfers failed from 7e-5 mm on (1.4e-4 mm

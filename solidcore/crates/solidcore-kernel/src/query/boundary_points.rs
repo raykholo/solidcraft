@@ -29,8 +29,10 @@ const FACE_POINTS: u32 = 9;
 
 /// Points of `b`'s boundary: the middle of each piece its edges are cut into by the faces and the
 /// edges of `against` and by [`EDGE_PIECES`] equal steps, and those of a [`FACE_POINTS`] square grid
-/// over each face's domain that lie inside the face. An edge meets a face or an edge within
-/// `tolerance`: one that passes over the rim of a face by less is cut there, by the rim's edge.
+/// over each face's domain that lie inside the face. Each point carries the zone tolerance of
+/// the edge or face it was evaluated on; the body's tolerance does not bound a local gap.
+/// An edge meets a face or an edge within `tolerance`: one that passes over the rim of a face
+/// by less is cut there, by the rim's edge.
 /// Both are read through clones that share their surface caches, and left as they are.
 ///
 /// # Errors
@@ -42,7 +44,7 @@ pub fn boundary_points(
     b: &Brep,
     against: &Brep,
     tolerance: f64,
-) -> Result<Vec<Point3>> {
+) -> Result<Vec<(Point3, f64)>> {
     let mut b = b.clone_sharing_surface_caches();
     let mut against = against.clone_sharing_surface_caches();
     let mut walls: Vec<(FaceId, Extent3d)> = Vec::new();
@@ -66,6 +68,7 @@ pub fn boundary_points(
             continue;
         };
         let interval = edge.interval;
+        let zone = edge.tolerance;
         let curve = curve.copy(k)?;
         let near = edge_box(k, &b, e)?;
         let mut cuts: Vec<f64> = (0..=EDGE_PIECES)
@@ -92,7 +95,7 @@ pub fn boundary_points(
         cuts.retain(|t| (interval.min()..=interval.max()).contains(t));
         cuts.sort_by(f64::total_cmp);
         for (a, z) in cuts.iter().zip(cuts.iter().skip(1)) {
-            points.push(curve.evaluate_point(k, 0.5 * (a + z))?);
+            points.push((curve.evaluate_point(k, 0.5 * (a + z))?, zone));
         }
     }
     for f in b.face_list().to_vec() {
@@ -101,6 +104,7 @@ pub fn boundary_points(
         let Some(surface) = face.surface.as_ref() else {
             continue;
         };
+        let zone = face.tolerance;
         let (min, max) = (face.uv_domain.min, face.uv_domain.max);
         let surface = surface.clone_for_evaluation()?;
         for i in 0..FACE_POINTS {
@@ -112,7 +116,7 @@ pub fn boundary_points(
                 );
                 let p = surface.evaluate_point(k, uv)?;
                 if point_inside_face(k, &mut b, f, p, tolerance)? {
-                    points.push(p);
+                    points.push((p, zone));
                 }
             }
         }
