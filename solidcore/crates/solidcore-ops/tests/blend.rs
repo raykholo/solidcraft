@@ -38217,16 +38217,133 @@ fn a_round_of_one_piece_beside_a_hole_that_nicks_the_wall_leaves_the_other_sharp
     }
 }
 
+/// #39176: round only the right piece of a wall's foot beside a counterbore. The floor's
+/// backing is uniform only as far as the counterbore's shoulder, less than the round's radius.
+/// That shoulder must not prevent the floor's own section from bounding the added round.
+///
+/// Exact volume in unscaled coordinates, with A = .161 the small bore's radius, R = .213
+/// the counterbore's, b = .1299 its distance from the wall, D = .302 the bore's depth,
+/// d the counterbore's depth, h = .123 its height above the floor, and r the round's radius:
+///   S = R^2 acos(b/R) - b sqrt(R^2-b^2), the circular segment cut into the wall;
+///   V0 = 3*6.5*1.2 + 3*2.5*2.2 - (D-d)*pi*A^2 - d*pi*R^2 - h*S;
+///   V = V0 + integral(u=0..r) (r - sqrt(r^2-(r-u)^2))
+///                            * (.9 - sqrt(R^2-(b-u)^2)) du.
+/// At distance u from the wall, the round's section has that height, and its right piece
+/// runs from x = 2.1 + sqrt(R^2-(b-u)^2) to x = 3. Substituting u = r*(1-cos t) gives a
+/// smooth integral on [0, pi/2]; Simpson sums at 4096 and 16384 intervals agree within 1e-14.
+/// Thus V = 39.87211720384929 mm^3 for the reported dimensions, independent of the builder.
+/// The deeper control clears the original backing depth 2*r + .001*r = .298149 and keeps
+/// its volume. Scaling multiplies all these volumes by scale^3; a rigid turn leaves them alone.
+#[test]
+fn a_wall_foot_round_beside_a_shallow_counterbore_keeps_its_section() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+    use solidcore_ops::PointClass::{Inside, Outside};
+    all_fixes();
+    for (scale, turned, depth, radius, expected) in [
+        (1.0, false, 0.07, 0.149, 39.872_117_203_849_29),
+        (10.0, false, 0.07, 0.149, 39.872_117_203_849_29),
+        (1.0, true, 0.07, 0.149, 39.872_117_203_849_29),
+        (1.0, false, 0.07, 0.12, 39.870_932_366_227_87),
+        (1.0, false, 0.3, 0.149, 39.858_064_734_246_08),
+    ] {
+        let scaled = |p: [f64; 3]| p.map(|x| x * scale);
+        let at = |p| {
+            let [x, y, z] = scaled(p);
+            if turned {
+                [z + 7.0, x - 5.0, y + 3.0]
+            } else {
+                [x, y, z]
+            }
+        };
+        let mut b = boolean(
+            make_box(scaled([0.0, -4.0, -1.2]), scaled([3.0, 6.5, 1.2])).unwrap(),
+            make_box([0.0; 3], scaled([3.0, 2.5, 2.2])).unwrap(),
+            BooleanOp::Union,
+        )
+        .unwrap()
+        .unwrap();
+        for (bottom, r) in [(-0.302, 0.161), (-depth, 0.213)] {
+            b = boolean(
+                b,
+                make_cylinder(
+                    scaled([2.1, -0.1299, bottom]),
+                    r * scale,
+                    (0.123 - bottom) * scale,
+                )
+                .unwrap(),
+                BooleanOp::Subtract,
+            )
+            .unwrap()
+            .unwrap();
+        }
+        if turned {
+            b.transform(&[
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [7.0, -5.0, 3.0, 1.0],
+            ])
+            .unwrap();
+        }
+        // Rebuild the blend from saved input geometry too, including the deeper control.
+        let b = Body::from_smb(b.to_smb(false).unwrap(), false).unwrap();
+        let foot = edge_at(&b, at([2.634_402_296, 0.0, 0.0]));
+        blend(
+            &b,
+            Blend::Round,
+            &[foot],
+            &[radius * scale],
+            &[],
+            Corners::Filled,
+        )
+        .unwrap_or_else(|e| {
+            panic!("scale {scale}, turned {turned}, depth {depth}, r {radius}: {e:?}")
+        });
+        assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        assert_eq!(b.solid_count().unwrap(), 1);
+        let cubic_scale = scale * scale * scale;
+        let got = volume(&b);
+        assert!(
+            (got - expected * cubic_scale).abs() < 1e-7 * cubic_scale,
+            "scale {scale}, turned {turned}, depth {depth}, r {radius}: {got}"
+        );
+        // The selected foot is rounded, the other foot stays sharp, and the hole is open.
+        for (probe, class) in [
+            ([2.7, -0.02, 0.02], Inside),
+            ([0.5, -0.02, 0.02], Outside),
+            ([2.7, -0.02, 0.1], Outside),
+            ([2.1, -0.1299, -0.035], Outside),
+            ([2.29, -0.1299, -0.035], Outside),
+            ([2.29, -0.1299, -0.301], Inside),
+        ] {
+            assert_eq!(b.classify_point(at(probe)).unwrap(), class, "{probe:?}");
+        }
+    }
+}
+
 /// tangency-labs/solidcraft#38092: a chamfer of the same foot closed the hole's mouth the same
-/// way (135 mm^3 added, the whole triangle's 4.5 * 30). Nothing builds it with the hole kept
-/// yet: refused, and the body left as it was.
+/// way (135 mm^3 added, the whole triangle's 4.5 * 30). Its floor's section must carry on
+/// past the hole's shallow floor, keeping the hole open, as for a round.
+///
+/// With a = .998, the unchanged part is 39900 - 3*pi - .4*(acos(a)-a*sqrt(1-a^2)).
+/// The chamfer adds 135 less integral(u=0..a+1) 2*(3-u)*sqrt(1-(u-a)^2) du, or
+/// (3-a)*(pi/2 + a*sqrt(1-a^2) + asin(a)) - 2/3*(1-a^2)^(3/2).
+/// The resulting volume is 40019.286192052568 mm^3.
 #[test]
 fn a_chamfer_beside_a_hole_that_nicks_the_wall_never_closes_the_hole() {
     all_fixes();
     let (b, foot) = wall_with_hole_beside(0.998, 0.4);
-    let before = volume(&b);
-    assert!(blend(&b, Blend::Chamfer, &foot, &[3.0], &[], Corners::Filled).is_err());
-    assert_eq!(volume(&b).to_bits(), before.to_bits());
+    blend(&b, Blend::Chamfer, &foot, &[3.0], &[], Corners::Filled).unwrap();
+    assert!(b.check(CheckLevel::All).unwrap().is_valid());
+    assert_eq!(b.solid_count().unwrap(), 1);
+    assert!((volume(&b) - 40_019.286_192_052_57).abs() < 1e-4);
+    for z in [-2.9, -0.1, 0.05] {
+        assert_eq!(
+            b.classify_point([10.0, -0.998, z]).unwrap(),
+            solidcore_ops::PointClass::Outside
+        );
+    }
 }
 
 /// A hole whose mouth a concave round covers (SCX `concave-fill-hole-filled`,

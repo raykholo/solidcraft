@@ -13919,9 +13919,9 @@ fn moved_faces_fill(
 /// Not upstream (tangency-labs/solidcraft#22821): the slab of [`backed_fill`]'s part
 /// behind the first of the concave edge's two faces where that slab is a uniform prism along
 /// the face's outward normal `d`, with the part within it. The slab
-/// ([`solidcore::blend::run_out::BackingSlab`]) is twice the section's reach deep, just behind
-/// the face and square to `d`; the part within it is a uniform prism along `d` where every face
-/// of it runs straight along `d` or is a cap at one of the slab's two levels, within the part's
+/// ([`solidcore::blend::run_out::BackingSlab`]) stops before the first face-bound event behind
+/// the face and is square to `d`; the part within it is a uniform prism along `d` where every
+/// face of it runs straight along `d` or is a cap at one of the slab's two levels, within the part's
 /// own tolerance ([`solidcore::blend::run_out::slab_is_prism`]). The faces it meets (those at
 /// the edge's ends, and those they run on into, a cove split between the two faces' sides among
 /// them) are then extrusions along `d`. `None` where neither slab is such a prism, or the part
@@ -13939,15 +13939,15 @@ fn prism_slab(
     use solidcore_record::{Loop2, Region2, Vec2};
     let r = |v: Vec3| solidcore_record::Vec3::new(v.x, v.y, v.z);
     for s in p.backing_slabs() {
-        // an opening in the face too shallow for the slab to show (#38092)
+        // End openings must show in the slab; a shoulder below the face bounds its depth.
         let shown = measure_body("prism_slab", out, |k, b| {
-            Ok(Ok(p.slab_shows_ends(k, b, &s)?))
+            Ok(Ok(p.backing_slab(k, b, &s)?))
         });
-        match shown.and_then(|known| known) {
-            Ok(true) => {}
+        let s = match shown.and_then(|known| known) {
+            Ok(Some(s)) => s,
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
-            Ok(false) | Err(_) => continue,
-        }
+            Ok(None) | Err(_) => continue,
+        };
         let plane = solidcore_record::Plane {
             origin: r(s.origin),
             x: r(s.x),
@@ -13980,8 +13980,8 @@ fn prism_slab(
 }
 
 /// Not upstream (tangency-labs/solidcraft#22821): [`backed_fill`]'s air within `prism`
-/// backed by `behind`, the part within `slab` ([`prism_slab`]), moved along the face's normal by
-/// the slab's own depth: the part with the faces at the edge's ends carried on past the face,
+/// backed by `behind`, the part within `slab` ([`prism_slab`]), carried along the face's normal:
+/// the part with the faces at the edge's ends carried on past the face,
 /// as far as the blend reaches, each within the part's tolerance of the face it carries on. The
 /// air of `prism` within it is the fill, ended where those faces close it. `None` where the
 /// boolean gives nothing. The backing's faces are not the prism of `p`'s: they give up the mark
@@ -13995,6 +13995,24 @@ fn slab_fill(
     behind: Body,
     p: &solidcore::blend::run_out::RunOut,
 ) -> Result<Option<Body>> {
+    if let Some((frame, levels)) = slab.extension() {
+        let regions = with_body("slab_fill", &behind, |k, b| {
+            solidcore::blend::run_out::regions_in_plane(k, b, &frame, p.tolerance)
+                .map(Ok::<_, Error>)
+        })??;
+        let mut fill = None;
+        for region in &regions {
+            let backing = crate::prism::extrude_in_frame(&frame, region, levels)?;
+            let within =
+                crate::boolean::boolean(prism.body(p)?, backing, crate::BooleanOp::Intersect)?;
+            let Some(within) = within else { continue };
+            fill = match fill {
+                None => Some(within),
+                Some(f) => crate::boolean::boolean(f, within, crate::BooleanOp::Union)?,
+            };
+        }
+        return Ok(fill);
+    }
     let t = slab.shift;
     behind.transform(&[
         [1.0, 0.0, 0.0, 0.0],
