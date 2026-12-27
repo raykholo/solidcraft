@@ -250,6 +250,207 @@ fn a_chamfer_past_the_flat_rolls_onto_the_rim_s_round() {
     }
 }
 
+/// #41948: the plate is 60*40*8, the rib adds 5*40*12, its concave unit round adds
+/// 40*(1-pi/4), and the blind bore takes 400*pi: `21640 - 410*pi` cubic mm.
+fn plate_with_a_rounded_rib_and_bore() -> Body {
+    let plate = make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 8.0]).unwrap();
+    let rib = make_box([12.0, -20.0, 0.0], [5.0, 40.0, 20.0]).unwrap();
+    let b = boolean(plate, rib, BooleanOp::Union).unwrap().unwrap();
+    let e = edge_at(&b, [12.0, 0.0, 8.0]);
+    blend(&b, Blend::Round, &[e], &[1.0], &[], Corners::Filled).unwrap();
+    let bore = make_cylinder([0.0, 0.0, 4.0], 10.0, 10.0).unwrap();
+    let b = boolean(b, bore, BooleanOp::Subtract).unwrap().unwrap();
+    let before = b.volume(1e-9).unwrap();
+    let expected = 21640.0 - 410.0 * PI;
+    assert!(
+        (before - expected).abs() < 1e-5,
+        "{before} against {expected}"
+    );
+    b
+}
+
+/// The volume removed by the existing fixed-offset chamfer, derived independently of the
+/// kernel. Write `R=10+a`, `K=1+b`, `q=R*cos(t)-11`, `h=sqrt(K*K-q*q)`.
+/// Where `q>0`, the spine is `(R*cos(t), R*sin(t), 9-h)`, its bore foot is
+/// `B=(10*cos(t),10*sin(t),9-h)` and its round foot is
+/// `U=(11+q/K,R*sin(t),9-h/K)`. Else the feet are on the original plane and bore.
+///
+/// Project the chord `B+v*(U-B)` onto xy. Put `L=11*(1-1/K)`, `A=R/K-10`.
+/// Its Jacobian is `J0+v*J1`, with `J0=10*((L+A*c)*c+a*s*s)` and
+/// `J1=a*(L*c+A)`. Its depth below z=8 is `H-v*Z`, with `H=h-1`, `Z=h*(1-1/K)`.
+/// Integrating v from 0 to 1 gives `H*J0+(H*J1-Z*J0)/2-Z*J1/3`.
+/// The original round above z=8 adds the integral of `G(Ux)*Uy'`, by Green's theorem,
+/// where `G(11+x)=x-(x*sqrt(1-x*x)+asin(x))/2`. This yields `rolled(t)` below.
+///
+/// On the plane, integrating the triangle with the radial Jacobian gives
+/// `a*b*(10/2+a/6)` per radian. Thus the total cut is
+/// `2*((pi-t0)*flat + integral(rolled(t),0,t0))`, `t0=acos(11/R)`.
+/// For a<=1 the whole cut is `pi*a*b*(10+a/3)` (Pappus's theorem).
+/// Simpson quadrature evaluates this hand-derived integral, not kernel output. For the
+/// tested a<=2, 1.2<=b<=3.9, `h>2`, `q/K<1/2`, `R<=12` bound the integrand's fourth
+/// derivative by `1e12`; 8192 panels give error below `3e-8` cubic mm.
+fn bore_rollover_removed_volume(a: f64, b: f64) -> f64 {
+    let flat = a * b * (5.0 + a / 6.0);
+    if a <= 1.0 {
+        return 2.0 * PI * flat;
+    }
+    let radius = 10.0 + a;
+    let offset_radius = 1.0 + b;
+    let limit = det::acos(11.0 / radius);
+    let rolled = |t: f64| {
+        let (s, c) = det::sin_cos(t);
+        let q = radius * c - 11.0;
+        let h = (offset_radius * offset_radius - q * q).sqrt();
+        let l = 11.0 * (1.0 - 1.0 / offset_radius);
+        let across = radius / offset_radius - 10.0;
+        let j0 = 10.0 * ((l + across * c) * c + a * s * s);
+        let j1 = a * (l * c + across);
+        let depth = h - 1.0;
+        let rise = h * (1.0 - 1.0 / offset_radius);
+        let x = q / offset_radius;
+        let primitive = x - (x * (1.0 - x * x).sqrt() + det::asin(x)) / 2.0;
+        depth * j0 + (depth * j1 - rise * j0) / 2.0 - rise * j1 / 3.0 + primitive * radius * c
+    };
+    let panels = 8192;
+    let step = limit / f64::from(panels);
+    let mut sum = rolled(0.0) + rolled(limit);
+    for i in 1..panels {
+        let weight = if i % 2 == 0 { 2.0 } else { 4.0 };
+        sum += weight * rolled(f64::from(i) * step);
+    }
+    2.0 * ((PI - limit) * flat + step * sum / 3.0)
+}
+
+/// Check the issue's chamfer without changing its definition. At y=0 its round foot is
+/// `(11+(a-1)/(1+b),0,9-sqrt((1+b)^2-(a-1)^2)/(1+b))`, so its straight setback is
+/// the norm from `(10,0,8)`, not its x projection. The symmetry station is the minimum:
+/// as q grows from 0 to a-1 the squared radial gap decreases faster than the squared
+/// height grows (the derivative has negative sign for these sizes).
+fn assert_bore_rollover_noted(b: &Body, a: f64, down: f64, turn: bool) {
+    use solidcore_ops::blend::take_narrow_rim_chamfer;
+    use solidcore_ops::{chamfer_sides_facing, ChamferSecond};
+
+    let _ = take_narrow_rim_chamfer();
+    let before = b.volume(1e-9).unwrap();
+    let at = if turn {
+        [0.0, -8.0, 10.0]
+    } else {
+        [0.0, 10.0, 8.0]
+    };
+    let up = if turn {
+        [0.0, -1.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let e = edge_at(b, at);
+    chamfer_sides_facing(b, &[e], a, ChamferSecond::Distance(down), up).unwrap();
+    let report = b.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{a}, {down}: {report}");
+    let cut = before - b.volume(1e-9).unwrap();
+    let expected = bore_rollover_removed_volume(a, down);
+    assert!(
+        (cut - expected).abs() < 1e-4,
+        "{a}, {down}: cut {cut}, expected {expected}"
+    );
+    let [width, asked] = take_narrow_rim_chamfer().expect("a rolled chamfer must name its width");
+    let h = ((1.0 + down) * (1.0 + down) - (a - 1.0) * (a - 1.0)).sqrt();
+    let x = 1.0 + (a - 1.0) / (1.0 + down);
+    let z = 1.0 - h / (1.0 + down);
+    let least = (x * x + z * z).sqrt();
+    assert!((asked - a).abs() < 1e-9, "{asked} against {a}");
+    assert!((width - least).abs() < 1e-4, "{width} against {least}");
+}
+
+/// #41948: all four reported sizes keep their fixed-offset volume, derived in
+/// [`bore_rollover_removed_volume`], but must now report the smaller straight setback.
+/// Without the fix the geometry passes and the missing-warning assertion fails.
+#[test]
+fn a_bore_chamfer_rolling_onto_a_concave_round_notes_its_width() {
+    fixes();
+    for (a, b) in [(1.2, 1.2), (1.5, 1.5), (2.0, 2.0), (2.0, 3.9)] {
+        assert_bore_rollover_noted(&plate_with_a_rounded_rib_and_bore(), a, b, false);
+    }
+}
+
+/// Reflection in x and a quarter turn about x preserve the volumes and widths derived in
+/// [`bore_rollover_removed_volume`]. Both must warn; neither warned before the fix.
+#[test]
+fn a_bore_rollover_notes_the_same_width_mirrored_and_turned() {
+    fixes();
+    for turn in [false, true] {
+        let b = plate_with_a_rounded_rib_and_bore();
+        let matrix = if turn {
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        } else {
+            [
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        };
+        b.transform(&matrix).unwrap();
+        assert_bore_rollover_noted(&b, 2.0, 2.0, turn);
+    }
+}
+
+/// A warning belongs to the rolled result only. First require that warning (which fails
+/// without the fix), then chamfer the working 0.5 mm neighbor and require silence.
+/// Its top rail has radius 10.5<11, so it stays on the flat. Pappus gives a cut of
+/// `pi*a*b*(10+a/3)` for top a, down b: the triangle's area is a*b/2 and its centroid
+/// radius is 10+a/3. Swapping 0.5 and 0.75 checks the side order without any rollover.
+#[test]
+fn a_bore_chamfer_within_the_flat_keeps_its_volume_and_has_no_rollover_warning() {
+    use solidcore_ops::blend::take_narrow_rim_chamfer;
+    use solidcore_ops::{chamfer_sides_facing, ChamferSecond};
+
+    fixes();
+    assert_bore_rollover_noted(&plate_with_a_rounded_rib_and_bore(), 2.0, 2.0, false);
+    for (a, down) in [(0.5, 0.5), (0.5, 0.75), (0.75, 0.5)] {
+        let b = plate_with_a_rounded_rib_and_bore();
+        let e = edge_at(&b, [0.0, 10.0, 8.0]);
+        chamfer_sides_facing(&b, &[e], a, ChamferSecond::Distance(down), [0.0, 0.0, 1.0]).unwrap();
+        let report = b.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{report}");
+        let expected = 21640.0 - 410.0 * PI - bore_rollover_removed_volume(a, down);
+        let got = b.volume(1e-9).unwrap();
+        assert!((got - expected).abs() < 1e-5, "{got} against {expected}");
+        assert_eq!(take_narrow_rim_chamfer(), None);
+    }
+}
+
+/// The older full-length rollover caller keeps its closed-form volume
+/// ([`chamfer_added_area`]) and also reports the reduced setback. With a=1, r1=2,
+/// d=1.5, its upper foot is `(9/7, -2+4*sqrt(3)/3.5)` and its lower foot is
+/// `(0,2*sqrt(3)-2)`. The upper foot is nearer than 1.5 to the original edge.
+/// Without the fix that reduction is silent too.
+#[test]
+fn a_full_length_chamfer_rollover_notes_its_reduced_setback() {
+    use solidcore_ops::blend::take_narrow_rim_chamfer;
+
+    fixes();
+    let b = step(3.0);
+    let rim = edge_at(&b, [3.0, 0.0, LENGTH / 2.0]);
+    blend(&b, Blend::Round, &[rim], &[2.0], &[], Corners::Filled).unwrap();
+    let _ = take_narrow_rim_chamfer();
+    let e = edge_at(&b, [0.0, 0.0, LENGTH / 2.0]);
+    blend(&b, Blend::Chamfer, &[e], &[1.5], &[], Corners::Filled).unwrap();
+    assert!(b.check(CheckLevel::All).unwrap().is_valid());
+    let expected = 1650.0 - 40.0 * (1.0 - PI / 4.0) + LENGTH * chamfer_added_area(1.0, 2.0, 1.5);
+    let got = b.volume(1e-9).unwrap();
+    assert!((got - expected).abs() < 1e-6, "{got} against {expected}");
+    let [width, asked] = take_narrow_rim_chamfer().expect("the full-length rollover's width");
+    let x = 9.0_f64 / 7.0;
+    let y = -2.0 + 4.0 * 3.0_f64.sqrt() / 3.5;
+    assert!((width - (x * x + y * y).sqrt()).abs() < 1e-5, "{width}");
+    assert!((asked - 1.5).abs() < 1e-9, "{asked}");
+}
+
 /// A 40 x 40 x 5 plate with a boss of radius 8 standing 10 on its middle, the boss's wall cut in
 /// two by the plane z = `seam` just above its foot: a band from the plate up to the seam, and
 /// the rest of the wall above it, one cylinder.
