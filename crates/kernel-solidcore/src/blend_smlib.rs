@@ -577,7 +577,12 @@ mod imp {
         // corner where they meet blends them again with it (crate::blend_corner).
         let fillet_turn = turn;
         let turn = smlib_turn(fillet_turn);
-        match crate::blend_corner::later_corners(body, &picked.edges, sizes, fillet_turn, on_record)? {
+        let later = crate::blend_corner::later_corners(body, &picked.edges, sizes, fillet_turn, on_record);
+        eprintln!(
+            "DIAG adapter picked={:?} sizes={sizes:?} reblend={} error={:?}",
+            picked.edges, matches!(&later, Ok(Some(_))), later.as_ref().err()
+        );
+        match later? {
             Some((later, new)) => {
                 let (b, dropped_new) = reblend(body, what, &later, turn)?;
                 // Left open, a blend with carried rounds has failed here, where the copy's own

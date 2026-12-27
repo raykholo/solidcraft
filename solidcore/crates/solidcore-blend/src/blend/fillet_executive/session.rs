@@ -3859,6 +3859,10 @@ impl<'target> FilletSession<'target> {
                 return Err(refusal);
             }
         }
+        eprintln!(
+            "DIAG create_corners completed={completed_corners}/{expected_corners} error={:?}",
+            created.as_ref().err()
+        );
         created?;
         // Not the fork's (#17346 / solidcore#2546): upgrade Join pairs flanking a tighter
         // same-convexity vertical cylinder (r < R) to TightCornerJoin once geometric room is

@@ -3379,3 +3379,62 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
         assert!((v - 13_968.616_885).abs() < 1e-4, "{v}");
     });
 }
+
+/// Diagnostic reproduction: the report's picks, including the pick before the top edge moves.
+/// For straight sides, A = 1 - pi/4, B = 5/3 - pi/2, r = 5, H = 30. Integrating
+/// the horizontal sections gives V = 72000 - A*r*r*H - 100*A*R*R + B*R*R*R
+/// + A*r*r*R/3 = 71_097.920_096_7 mm^3 at R = 6. Drafted volumes are diagnostic only.
+#[test]
+fn a_larger_top_round_over_a_drafted_upright_round_diagnostic() {
+    let mut refused = Vec::new();
+    for (angle, radius) in [(0.0, 6.0), (2.0, 5.0), (2.0, 6.0)] {
+        eprintln!("DIAG case draft={angle} radius={radius} begin");
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "solid.box",
+            json!({"corner":[0,0,0],"length":60,"width":40,"height":30,"operation":"new","body_name":"P"}),
+        );
+        run(&mut s, "solid.fillet", json!({"edges":[[0,0,15]],"radius":5}));
+        if angle != 0.0 {
+            run(
+                &mut s,
+                "solid.draft",
+                json!({"body":"P","faces":[[30,0,15],[0,20,15]],"angle":angle,"neutral":{"origin":[0,0,0],"normal":[0,0,1]}}),
+            );
+        }
+        {
+            let state = s.model.state();
+            let body = &state.body("P").unwrap().body;
+            eprintln!("DIAG case draft={angle} radius={radius} validity={:?}", body.validity());
+            for face in 0..body.face_count() {
+                eprintln!(
+                    "DIAG input face={face} surface={:?}",
+                    solidcraft_kernel::face_surface(body, face)
+                );
+            }
+            let chain = solidcraft_kernel::tangent_chain(body, &[Vec3::new(30.0, 0.0, 30.0)]);
+            eprintln!("DIAG input chain={chain:?}");
+        }
+        let before = run(&mut s, "inspect.measure", json!({}));
+        eprintln!("DIAG case draft={angle} radius={radius} before={before}");
+        let result = s.execute("solid.fillet", &json!({"edges":[[30,0,30]],"radius":radius}));
+        eprintln!("DIAG case draft={angle} radius={radius} result={result:?}");
+        match result {
+            Ok(_) => {
+                let measured = run(&mut s, "inspect.measure", json!({}));
+                eprintln!("DIAG case draft={angle} radius={radius} after={measured}");
+                assert_eq!(measured["body_count"], 1);
+                let state = s.model.state();
+                let body = &state.body("P").unwrap().body;
+                assert!(body.validity().is_empty(), "{:?}", body.validity());
+                if angle == 0.0 {
+                    let volume = measured["total"]["volume_mm3"].as_f64().unwrap();
+                    assert!((volume - 71_097.920_096_7).abs() < 1e-4, "{volume}");
+                }
+            }
+            Err(error) => refused.push((angle, radius, error.to_string())),
+        }
+    }
+    assert!(refused.is_empty(), "diagnostic reproductions refused: {refused:?}");
+}
