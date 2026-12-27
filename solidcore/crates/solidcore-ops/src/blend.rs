@@ -2288,6 +2288,9 @@ fn pass_on(
         let mut step = prepared
             .and_then(|()| s.create_corners(k, None))
             .map(|()| Ok(Vec::new()));
+        if let Err(error) = &step {
+            eprintln!("DIAG session create_corners failed error={error:?}");
+        }
         if s.rolled_past_a_wall() {
             note_wall_roll();
         }
@@ -2327,6 +2330,7 @@ fn pass_on(
                     s.corner_patch_faces().map(|marked| Ok((set_back, marked)))
                 }
                 Err(e) => {
+                    eprintln!("DIAG session do_filleting failed error={e:?}");
                     if p.overflow.is_some()
                         && s.error_info().code == FilletErrorType::OverflowFirst as i32
                     {

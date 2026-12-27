@@ -697,6 +697,7 @@ pub fn carry_on<O: CarryOnOps>(
     let filled = RefCell::new(None::<FilledBehind<O::Body>>);
     // `Err(None)`: the face does not apply.
     let carry = |c: &CarriedFace| -> Result<Carried<O::Body>, Option<StepFailure<O::Error>>> {
+        eprintln!("DIAG carry candidate={c:?}");
         let plane = Plane {
             origin: v(c.origin),
             x: v(c.along),
@@ -732,6 +733,10 @@ pub fn carry_on<O: CarryOnOps>(
         let (sheet, raised) = ops
             .face_sheet(c)
             .map_err(failed("taking the flat face's sheet"))?;
+        eprintln!(
+            "DIAG carry raised face={} short={} ledge={} rolled_onto_other={rolled_onto_other}",
+            c.face, raised.short, raised.ledge,
+        );
         // The fill touches the edge, so it stands no further off the face's plane or the edge's
         // line than its own box is across.
         let bounds = ops
@@ -861,7 +866,13 @@ pub fn carry_on<O: CarryOnOps>(
     let mut first = None;
     for c in found {
         match carry(c) {
-            Ok(b) => return Ok(Some(b)),
+            Ok(b) => {
+                eprintln!(
+                    "DIAG carry selected face={} history={} volume={:?}",
+                    c.face, b.history, ops.volume(&b.body).map_err(|_| ()),
+                );
+                return Ok(Some(b));
+            }
             Err(None) => {}
             Err(Some(f)) => {
                 first.get_or_insert(f);

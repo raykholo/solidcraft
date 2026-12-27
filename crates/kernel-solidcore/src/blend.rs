@@ -3977,6 +3977,57 @@ mod tests {
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::PI;
 
+    /// Diagnostic for #42288: separate the requested radius from a verified smaller fit,
+    /// then follow the application's recovery on the same top-rounded part.
+    /// The raw volume is `26.099*30*10 + 20*30*(7.717+8.702)/2 = 12755.4` mm³.
+    /// The upper quarter cylinder removes `30*sqrt(1+k²)*r²*(1-π/4)`, `k=0.985/30`.
+    /// A foot radius below the remaining wall adds `30*r²*(1-π/4)`; the consumed-wall
+    /// case has a canal on an elliptical spine and deliberately has no decimal oracle here.
+    #[test]
+    fn a_sloped_step_reports_the_refusal_and_the_app_recovery() {
+        assert!(attempts::enabled(), "enable the existing solidcore-attempts feature");
+        let radius = 5.941_f64;
+        let slope = 0.985_f64 / 30.0;
+        let q = (1.0_f64 + slope * slope).sqrt();
+        let base = crate::box_solid(Vec3::new(-6.099, 0.0, 0.0), Vec3::new(20.0, 30.0, 10.0)).unwrap();
+        let outline = [Vec2::new(0.0, 10.0), Vec2::new(30.0, 10.0), Vec2::new(30.0, 18.702), Vec2::new(0.0, 17.717)];
+        let region = Region2 { outer: Loop2::polygon(&outline), holes: vec![] };
+        let step = crate::extrude(&Plane::YZ, &[region], 0.0, 20.0).unwrap().pop().unwrap();
+        let part = crate::boolean(&base, &step, crate::BoolOp::Union).unwrap().unwrap();
+        assert!((crate::measure(&part).unwrap().volume - 12755.4).abs() < 1e-6);
+        let upper = [Vec3::new(0.0, 5.0, 17.717 + 5.0 * slope)];
+        let (part, _) = fillet_removing(&part, &upper, radius, FilletTurn::Auto).unwrap();
+        let expected_top = 12755.4 - 30.0 * q * radius * radius * (1.0 - PI / 4.0);
+        let top_volume = crate::measure(&part).unwrap().volume;
+        eprintln!("DIAG top volume={top_volume} expected={expected_top}");
+        assert!((top_volume - expected_top).abs() < 1e-4);
+        let _ = attempts::take_jsonl();
+        let foot = [Vec3::new(0.0, 5.0, 10.0)];
+        // Independent calls: the returned refusal's `size` must not be confused with `r`.
+        // Keep going after a refusal so the adapter's recovery is reached in this run.
+        for r in [1.772_f64, radius] {
+            eprintln!("DIAG direct begin asked={r}");
+            let made = crate::blend_smlib::fillet_removing(&part, &foot, r, FilletTurn::Auto);
+            eprintln!("DIAG direct end asked={r} result={:?}", made.as_ref().map(|_| ()));
+            eprintln!("DIAG direct attempts asked={r}\n{}", attempts::take_jsonl());
+            if let Ok((body, _)) = made {
+                let volume = crate::measure(&body).unwrap().volume;
+                eprintln!("DIAG direct volume asked={r} volume={volume} validity={:?}", body.validity());
+                if r < 7.717 - radius * q {
+                    let expected = expected_top + 30.0 * r * r * (1.0 - PI / 4.0);
+                    eprintln!("DIAG direct expected asked={r} expected={expected}");
+                }
+            }
+        }
+        eprintln!("DIAG app begin asked={radius}");
+        let made = fillet_removing(&part, &foot, radius, FilletTurn::Auto);
+        eprintln!("DIAG app end asked={radius} result={:?}", made.as_ref().map(|_| ()));
+        eprintln!("DIAG app attempts\n{}", attempts::take_jsonl());
+        if let Ok((body, gone)) = made {
+            eprintln!("DIAG app volume={} gone={gone:?} validity={:?}", crate::measure(&body).unwrap().volume, body.validity());
+        }
+    }
+
     /// #39712: how loose an edge has to be before a blend's failure is put down to it. On the parts
     /// measured in a file accurate to 1e-6 mm every blend built at a gap of 3e-5 mm (an edge
     /// tolerance of 9e-5 mm at three times the gap), and chamfers failed from 7e-5 mm on (1.4e-4 mm
