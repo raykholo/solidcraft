@@ -328,3 +328,45 @@ fn chamfers_saved_too_large_by_0_73_0_that_are_refused_now_open_as_saved_and_say
     let got = volume(&mut s);
     assert!((got - part).abs() < 1e-4, "{got} against {part}");
 }
+
+/// Diagnostic reproduction: the blind bore's chamfer reaches the concave round only near +x.
+#[test]
+#[allow(clippy::print_stderr)]
+fn a_bore_chamfer_beside_a_concave_round_reports_its_station_path() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "solid.box",
+        json!({"length": 60, "width": 40, "height": 8, "corner": [-30, -20, 0], "operation": "new", "body_name": "A"}),
+    );
+    run(&mut s, "solid.box", json!({"length": 5, "width": 40, "height": 20, "corner": [12, -20, 0], "operation": "join"}));
+    run(&mut s, "solid.fillet", json!({"edges": [[12, 0, 8]], "radius": 1}));
+    run(&mut s, "solid.cylinder", json!({"base": [0, 0, 4], "diameter": 20, "height": 10, "operation": "cut"}));
+    // Boxes: 19200 + 2400. Round adds 40(1 - pi/4); the blind bore removes 400 pi.
+    let before = volume(&mut s);
+    let expected = 21640.0 - 410.0 * PI;
+    eprintln!("DIAG before volume={before:?} expected={expected:?}");
+    assert!((before - expected).abs() < 1e-5, "{before} against {expected}");
+    eprintln!("DIAG chamfer_begin distance=2 distance2=2");
+    let made = s.execute("solid.chamfer", &json!({"edges": [[0, 10, 8]], "distance": 2, "distance2": 2}));
+    eprintln!("DIAG command result={made:?}");
+    made.unwrap();
+
+    // At y=0, E=(10,8), round centre=(11,9), radius=1. The held foot solves
+    // (x-10)^2+(z-8)^2=4 and (x-11)^2+(z-9)^2=1, with x>=11, 8<=z<=9:
+    // U=(11+(1+sqrt(7))/4, 9+(1-sqrt(7))/4). Lower foot is B=(10,6).
+    // Test chord interiors: U itself lies on the retained round even in the wrong result.
+    let root = 7.0_f64.sqrt();
+    let held = [10.5 + (1.0 + root) / 8.0, 0.0, 7.5 + (1.0 - root) / 8.0];
+    // Fixed offsets 2,2 instead give U=(34/3,9-2sqrt(2)/3), B=(10,9-2sqrt(2)).
+    let offsets = [32.0 / 3.0, 0.0, 9.0 - 4.0 * 2.0_f64.sqrt() / 3.0];
+    let classes = run(
+        &mut s,
+        "inspect.classify_points",
+        json!({"body": "A", "points": [offsets, held, [-11, 0, 7]]}),
+    );
+    eprintln!("DIAG witnesses offsets={offsets:?} held={held:?} classes={classes}");
+    // The opposite side stays on the flat, where the chord is from (-12,8) to (-10,6).
+    assert_eq!(classes["results"][2]["class"], "on", "{classes}");
+    assert_eq!(classes["results"][1]["class"], "on", "the requested setback must hold: {classes}");
+}

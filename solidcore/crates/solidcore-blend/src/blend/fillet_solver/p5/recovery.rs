@@ -1250,6 +1250,8 @@ impl Recovery<'_> {
             self.fillets.fillet_edge(r1)?.curve_class().ok_or_else(|| {
                 SolidError::blend_solver(OP, Solver::RailNotClassified { which: 1 })
             })?;
+        #[allow(clippy::print_stderr)]
+        eprintln!("DIAG recovery geom={id:?} intervals={n0},{} chamfer={:?}", cc1.size(), self.solver.solver().chamfer);
         if n0 == 1 && cc1.size() == 1 {
             let unknown0 = cc0.at(0)?.mid.point_class() == PointClassType::Unknown;
             let unknown1 = cc1.at(0)?.mid.point_class() == PointClassType::Unknown;
@@ -1488,8 +1490,12 @@ impl Recovery<'_> {
                             .geom_mut(current_geom)?
                             .set_offset_surface(which, Some(offset))?;
                     } else if !hit.tangent || hit.trim {
+                        #[allow(clippy::print_stderr)]
+                        eprintln!("DIAG recovery_cliff rail={which} side={side:?} from={original_face:?} onto={face:?}");
                         geom_type = FilletGeomType::CliffRollover;
                     } else {
+                        #[allow(clippy::print_stderr)]
+                        eprintln!("DIAG recovery_tangent rail={which} side={side:?} from={original_face:?} onto={face:?} opposite={}", hit.opposite_normals);
                         geom_type = FilletGeomType::TangentRollover;
                         let mut distance = offset_required(self.solver.solver().surface(which)?)?
                             .surface
@@ -1498,6 +1504,8 @@ impl Recovery<'_> {
                             distance *= -1.0;
                             *get_mut(&mut self.solver.solver_mut().orientations, which)? *= -1.0;
                         }
+                        #[allow(clippy::print_stderr)]
+                        eprintln!("DIAG recovery_switch rail={which} distance={distance:?} chamfer={:?}", self.solver.solver().chamfer);
                         let base = self.target.face(face)?.surface.as_ref().ok_or_else(|| {
                             Failure::new(OP, BlendFailure::FaceHasNoSurface)
                                 .with_status(SM_ERR_NULL_POINTER)

@@ -1489,6 +1489,8 @@ impl FilletSession<'_> {
                 .zip(chamfer.and_then(ChamferDefinition::station_size))
                 .map(|(c, size)| size.scale(-det::cos(c.wedge)));
             let angle = 20.0 * (crate::math::PI / 180.0);
+            #[allow(clippy::print_stderr)]
+            eprintln!("DIAG solver edge={id:?} stationwise={} first={r1:?} second={:?}", station.is_some(), value(OP, second, index)?);
             let solver = if let Some(scale) = &station {
                 // The constant-distance solver seeds a radius of chord / sqrt(2).
                 // Use the radius from this edge's reference wedge as the seed.
@@ -2512,6 +2514,10 @@ impl FilletSession<'_> {
                     }
                 }
             }
+            #[allow(clippy::print_stderr)]
+            eprintln!(
+                "DIAG measure index={index} size={size:?} wedge={wedge:?} closed={closed} varying={varying_chain} stationwise={stationwise}"
+            );
             measured.push((wedge, stationwise));
         }
         self.objects.open_held_chamfers.extend(open_held);
@@ -2828,6 +2834,8 @@ impl FilletSession<'_> {
             chamfers.push(Some(held.unwrap_or(chamfer)));
         }
         let offsets: Vec<[f64; 2]> = first.iter().zip(&second).map(|(&a, &b)| [a, b]).collect();
+        #[allow(clippy::print_stderr)]
+        eprintln!("DIAG prepared edges={edges:?} offsets={offsets:?} definitions={chamfers:?} on_curves={on_curves:?}");
         self.prepare_two_offsets(
             k,
             edges,

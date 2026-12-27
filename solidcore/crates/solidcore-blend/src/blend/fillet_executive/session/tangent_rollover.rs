@@ -309,6 +309,12 @@ impl FilletSession<'_> {
             } else {
                 None
             };
+            #[allow(clippy::print_stderr)]
+            eprintln!(
+                "DIAG pretrace solver={id:?} edge={:?} faces={:?} offsets={:?} chamfer={} lone={lone} closed={:?}",
+                inputs.edge, inputs.faces, inputs.offsets, inputs.chamfer,
+                closed.map(|sides| sides.map(|side| side.map(|r| r.face)))
+            );
             // a round main leaves unrolled (its closed form rolls no side, or a straight
             // edge it does not decide) goes to its sections only by a sharp far edge
             let sharp = !self.executive.classify_only
@@ -690,6 +696,8 @@ fn roll_solver_surface(
         old.surface.offset_distance() * sign,
         old.surface.surface.allow_extension(),
     );
+    #[allow(clippy::print_stderr)]
+    eprintln!("DIAG pretrace_switch rail={rail} face={:?} distance={distance:?} chamfer={:?}", rollover.face, solver.chamfer);
     let key = solver
         .surfaces
         .iter()

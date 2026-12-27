@@ -66,8 +66,12 @@ pub(super) fn at_the_size_asked(
     executives: impl Fn(&Body, Option<&crate::Order>) -> Result<()>,
 ) -> Result<()> {
     let Some(planned) = or_none(planned(asked))? else {
+        #[allow(clippy::print_stderr)]
+        eprintln!("DIAG sized_cut no_plan edges={:?} size={:?}", asked.edges, asked.size);
         return executives(asked.body, asked.order);
     };
+    #[allow(clippy::print_stderr)]
+    eprintln!("DIAG sized_cut planned cuts={} whole={}", planned.cuts.len(), planned.whole);
     let (seen, together) = (planned.seen, asked.edges.len() > 1);
     let held = planned.cuts.iter().all(|cut| cut.held);
     if !held {

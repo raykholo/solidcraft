@@ -2874,6 +2874,8 @@ fn chamfer_sides_in_one_go(body: &Body, edges: &[Vec3], d1: f64, side: ChamferSi
             None => Ok(made),
         }
     });
+    #[allow(clippy::print_stderr)]
+    eprintln!("DIAG adapter_plain d1={d1:?} side={side:?} result={:?}", plain.as_ref().map(|_| ()));
     match plain {
         // As the equal chamfer: past its face SMLib refuses it as too large, and just past the
         // largest that fits it fails it as an operation (its status 1001).
