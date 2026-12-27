@@ -1933,6 +1933,7 @@ fn law_by_law(
         }
         let chain = kernel::tangent_chain_edges(&input.body, &[*p])?;
         let along = chain.len() > 1 && !kernel::tangent_chain_closes(&input.body, *p)?;
+        eprintln!("DIAG law_by_law pick={p:?} chain={chain:?} along={along} start={start:?} law={law:?}");
         let picked = kernel::pick_edges(&input.body, &[kernel::EdgePick::Point(*p)])?;
         picks.push((*p, along, chain, picked));
     }

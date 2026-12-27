@@ -472,7 +472,12 @@ impl FilletSolver {
         };
 
         // :1495-1553 SetExtensionFlags, edge, curve end points, surfaces, geometry 0
+        eprintln!("DIAG solver setup enter");
         let mut st = c1_setup(ops, &mut cx)?;
+        eprintln!(
+            "DIAG solver setup done interval={:?} start={:?} end={:?}; collect enter",
+            st.ivl, st.pv_start, st.pv_end
+        );
 
         // :1582-1867 build the ordered sTsectPnts on one of the two edge uses
         for (tried, which_surf) in c1_sides_to_sort_on(ops).into_iter().enumerate() {
@@ -497,7 +502,9 @@ impl FilletSolver {
 
         // From smlib#82 (WR-697): at an end its corner does not blend, a trace that stops
         // short of the edge's end runs on to it first
+        eprintln!("DIAG solver collect done points={}; trace_ends enter", st.tsect_pnts.len());
         c2_trace_to_edge_ends(ops, &mut cx, &mut st)?;
+        eprintln!("DIAG solver trace_ends done; clean_ends enter");
 
         // :1872-1920 no points; drop near-duplicate end points
         c2_clean_ends(ops, &mut cx, &mut st)?;
@@ -507,28 +514,39 @@ impl FilletSolver {
             ops.solver().fsg,
             Some(super::p1::FilletSurfaceGenerator::Conic)
         );
+        eprintln!("DIAG solver clean_ends done points={}; exact_class enter", st.tsect_pnts.len());
         let exact = if conic || cx.k.fixes.fillet_exact_round_classes {
             c3_exact_by_class(ops, &mut cx, &mut st)?
         } else {
             c3_try_analytic(ops, &mut cx, &mut st)?
         };
+        eprintln!("DIAG solver exact_class taken={exact}");
         if exact {
             return Ok(());
         }
 
         // :2028-2034 domains (and the intersector's surfaces)
+        eprintln!("DIAG solver trace_setup enter");
         let surfaces = c3_trace_setup(ops, &mut cx, &mut st)?;
+        eprintln!("DIAG solver trace_setup done");
         {
             // :2037-2052 SmFilletIntersector sFI(..), extension distance
             let mut fi = c3_make_intersector(ops, cx.k, &st, &surfaces)?;
             // :2054-2090 trace locals, reversal at a tangent last point
+            eprintln!("DIAG solver trace_start enter");
             c3_trace_start(ops, &mut cx, &mut st)?;
+            eprintln!("DIAG solver trace_start done");
             // :2093-2467 while (!bFoundAllPoints)
+            eprintln!("DIAG solver trace enter");
             c4_trace(ops, &mut cx, &mut st, &mut fi)?;
+            eprintln!("DIAG solver trace done");
         }
 
         // :2470-2671 split, self-intersection patches, undo the reversal
-        c5_post_process(ops, &mut cx, &mut st)
+        eprintln!("DIAG solver post_process enter");
+        let made = c5_post_process(ops, &mut cx, &mut st);
+        eprintln!("DIAG solver post_process done result={made:?}");
+        made
     }
 
     /// `ComputePointValues(aUVValues, crUVDomain1, crUVDomain2, dCurveTraceDirection,
@@ -921,6 +939,10 @@ fn c1_collect_points(
     // the radius law are through points too, after the G1 knots, so the trace has a point
     // where the fillet turns (a failed one fails the trace, as a G1 knot's does).
     let corner_knots = ops.radius_corner_parameters()?;
+    eprintln!(
+        "DIAG collect side={which_surf} g1_knots={:?} law_corners={corner_knots:?}",
+        ops.solver().g1_knots
+    );
     let mut k = 0;
     while k < ops.solver().g1_knots.len() + corner_knots.len() {
         // get position and tangent at G1 knot (status checked, values unused)
@@ -3070,7 +3092,12 @@ fn c4_trace(
             ang_tol_rad: st.trace.angle_tol,
         };
         let mut points = st.store.snapshot(cx.fillets, &st.tsect_pnts)?;
+        eprintln!(
+            "DIAG trace pass={loop_count} points={} before={} after={}",
+            points.len(), args.extend_before, args.extend_after
+        );
         let stat = do_point_intersection(fi, ops, cx, &mut points, args);
+        eprintln!("DIAG trace pass={loop_count} result={stat:?}");
         if let Err(e) = stat.as_ref() {
             if e.is_unported_or_cancelled() {
                 return stat;
@@ -5764,6 +5791,10 @@ impl crate::blend::fillet_intersector::FilletSolverOps for IntersectorSolver<'_>
             ang_tol_rad: this_ang_tol_rad,
             law,
         };
+        eprintln!(
+            "DIAG generator enter solver={solver_type:?} points={} tolerance={approx_tol_3d}",
+            points.len()
+        );
         let (surface, kept) = generator.create_surface_replacing_uv(
             k,
             approx_tol_3d,
@@ -5778,6 +5809,7 @@ impl crate::blend::fillet_intersector::FilletSolverOps for IntersectorSolver<'_>
         )?;
         // (the fork's `rFilletSolver.AddLawCornerPieces`, 7babe17, is `FlushCurve`'s, once
         // its stations are final: `keep_law_corner_pieces`)
+        eprintln!("DIAG generator done pieces={}", kept.as_ref().map_or(0, |p| p.pieces.len()));
         Ok((Some(surface), kept))
     }
 

@@ -532,17 +532,26 @@ impl FilletLaw {
         run_on: f64,
     ) -> Result<Option<Self>> {
         if self.keeps_parameter || matches!(self.kind, FilletLawKind::Base) {
+            eprintln!("DIAG law_map keeps_parameter_or_base");
             return Ok(None);
         }
         // a law with corners keeps the edge's parameter: a law-cornered round's pieces carry
         // each side's law on past its corner as the side's end span, which a piece of the
         // fitted law (a short quintic) does not continue as the side's own law does
-        if !self.corner_parameters(interval, reverse)?.is_empty() {
+        let corners = self.corner_parameters(interval, reverse)?;
+        eprintln!("DIAG law_map original_corners={corners:?}");
+        if !corners.is_empty() {
             return Ok(None);
         }
+        eprintln!("DIAG arc_table enter interval={interval:?} run_on={run_on}");
         let Some(map) = ArcLengthMap::for_edge(k, curve, interval, run_on)? else {
+            eprintln!("DIAG arc_table no_map");
             return Ok(None);
         };
+        eprintln!(
+            "DIAG arc_table nodes={} first={} last={} curvature_jumps={}",
+            map.nodes.len(), map.first.t, map.last.t, map.curvature_jumps
+        );
         let closed = curve.is_closed(k, interval, CLOSED_GAP)?;
         let (t0, t1) = (interval.min(), interval.max());
         let length = t1 - t0;
@@ -609,9 +618,11 @@ impl FilletLaw {
             let end = at(b, true)?;
             joint = Some(end.s);
             if !fit_piece(&mut at, start, end, 0, &mut pieces, &mut knots)? {
+                eprintln!("DIAG law_fit no_fit cut=[{a}, {b}] pieces={}", pieces.len());
                 return Ok(None);
             }
         }
+        eprintln!("DIAG law_fit done pieces={}", pieces.len());
         let (Some(&first), Some(last)) = (cuts.first(), pieces.last()) else {
             return Ok(None);
         };
@@ -687,6 +698,10 @@ fn fit_piece(
     // (a NaN is not within it either)
     if worst.is_nan() || worst > tol {
         if halvings >= MAX_HALVINGS {
+            eprintln!(
+                "DIAG law_fit limit start={} end={} worst={worst} tol={tol}",
+                start.t, end.t
+            );
             // not held after the last halving: no law is made
             return Ok(false);
         }

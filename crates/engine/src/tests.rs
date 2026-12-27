@@ -17958,6 +17958,130 @@ fn a_fillet_radius_that_cannot_be_read_is_refused_and_not_skipped() {
     assert_eq!(volume(&mut s), whole);
 }
 
+/// Diagnostic replay of the reported splines and the same roofs without the plan cut.
+/// The uncut volume is `100 sum integral (60 + Z(q)) Y'(q) dq`, over each natural
+/// cubic span `q` in `[0, 1]`. Writing `Z(q) = sum z_i q^i` and `Y(q) = sum y_j q^j`
+/// gives `100 sum (z_i + 60 delta_i0) j y_j / (i + j)`, `i = 0..3`, `j = 1..3`.
+/// This gives 910684.644619, 910633.821730 and 910723.649617 cubic mm for the 16,
+/// 20 and 5 mm inputs respectively. These are construction checks, not filleted volumes.
+/// All radius controls lie in `[2, 8]`; this says nothing about the continuation past
+/// the ends. The mirrored case reflects world Y, including the pick and start hint.
+/// This is an unapplied diagnostic, not a proved regression or a filleted-volume oracle.
+#[test]
+fn diagnostic_variable_fillet_beside_a_spline_side() {
+    let recipes = [
+        ("curved_16", r#"{"commands":[
+  {"command": "sketch.create", "params": {"plane": "YZ", "name": "Side"}},
+  {"command": "sketch.spline.fit_point", "params": {"points": [[-80, -10.8634], [-64, -6.9062], [-48, -3.8649], [-32, -1.7115], [-16, -0.427], [0, 0.0], [16, -0.427], [32, -1.5498], [48, -2.9777], [64, -4.6943], [80, -6.7011]]}},
+  {"command": "sketch.line", "params": {"points": ["s1.end", [80, -60], [-80, -60], "s1.start"], "infer": false}},
+  {"command": "sketch.constraint.fix", "params": {"entities": ["s1", "l1", "l2", "l3"], "fixed": true}},
+  {"command": "sketch.solve", "params": {}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.extrude", "params": {"distance": 100, "operation": "new", "name": "Slab", "body_name": "Slab"}},
+  {"command": "sketch.create", "params": {"plane": "XY", "name": "Plan"}},
+  {"command": "sketch.spline.fit_point", "params": {"points": [[20, -90], [35, -50], [25, -10], [40, 30], [60, 60], [50, 90]]}},
+  {"command": "sketch.line", "params": {"points": ["s1.end", [-10, 90], [-10, -90], "s1.start"], "infer": false}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.extrude", "params": {"distance": 200, "direction": "symmetric", "operation": "cut", "name": "Wavy side"}},
+  {"command": "solid.fillet", "params": {"edges": [[25, -10, -0.1667]], "body": "Slab", "name": "Round", "radius": 2, "type": "variable", "start": [23, -80, -10.8634], "radius2": 2, "mid": [[0.2, 3], [0.35, 7], [0.5, 8], [0.65, 7], [0.8, 3]], "smooth": true}}
+]}"#),
+        ("curved_20", r#"{"commands":[
+  {"command": "sketch.create", "params": {"plane": "YZ", "name": "Side"}},
+  {"command": "sketch.spline.fit_point", "params": {"points": [[-80, -10.8634], [-60, -6.0612], [-40, -2.6786], [-20, -0.6674], [0, 0.0], [20, -0.6674], [40, -2.2278], [60, -4.238], [80, -6.7011]]}},
+  {"command": "sketch.line", "params": {"points": ["s1.end", [80, -60], [-80, -60], "s1.start"], "infer": false}},
+  {"command": "sketch.constraint.fix", "params": {"entities": ["s1", "l1", "l2", "l3"], "fixed": true}},
+  {"command": "sketch.solve", "params": {}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.extrude", "params": {"distance": 100, "operation": "new", "name": "Slab", "body_name": "Slab"}},
+  {"command": "sketch.create", "params": {"plane": "XY", "name": "Plan"}},
+  {"command": "sketch.spline.fit_point", "params": {"points": [[20, -90], [35, -50], [25, -10], [40, 30], [60, 60], [50, 90]]}},
+  {"command": "sketch.line", "params": {"points": ["s1.end", [-10, 90], [-10, -90], "s1.start"], "infer": false}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.extrude", "params": {"distance": 200, "direction": "symmetric", "operation": "cut", "name": "Wavy side"}},
+  {"command": "solid.fillet", "params": {"edges": [[25, -10, -0.1667]], "body": "Slab", "name": "Round", "radius": 2, "type": "variable", "start": [23, -80, -10.8634], "radius2": 2, "mid": [[0.2, 3], [0.35, 7], [0.5, 8], [0.65, 7], [0.8, 3]], "smooth": true}}
+]}"#),
+        ("straight_5", r#"{"commands":[
+  {"command": "sketch.create", "params": {"plane": "YZ", "name": "Side"}},
+  {"command": "sketch.spline.fit_point", "params": {"points": [[-80, -10.8634], [-75, -9.5262], [-70, -8.281], [-65, -7.1263], [-60, -6.0612], [-55, -5.0848], [-50, -4.196], [-45, -3.3942], [-40, -2.6786], [-35, -2.0487], [-30, -1.5038], [-25, -1.0435], [-20, -0.6674], [-15, -0.3752], [-10, -0.1667], [-5, -0.0417], [0, 0.0], [5, -0.0417], [10, -0.1667], [15, -0.3752], [20, -0.6674], [25, -1.0155], [30, -1.3915], [35, -1.7956], [40, -2.2278], [45, -2.6881], [50, -3.1765], [55, -3.6931], [60, -4.238], [65, -4.8112], [70, -5.4127], [75, -6.0426], [80, -6.7011]]}},
+  {"command": "sketch.line", "params": {"points": ["s1.end", [80, -60], [-80, -60], "s1.start"], "infer": false}},
+  {"command": "sketch.constraint.fix", "params": {"entities": ["s1", "l1", "l2", "l3"], "fixed": true}},
+  {"command": "sketch.solve", "params": {}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.extrude", "params": {"distance": 100, "operation": "new", "name": "Slab", "body_name": "Slab"}},
+  {"command": "solid.fillet", "params": {"edges": [[0, -10, -0.1667]], "body": "Slab", "name": "Round", "radius": 2, "type": "variable", "start": [0, -80, -10.8634], "radius2": 2, "mid": [[0.2, 3], [0.35, 7], [0.5, 8], [0.65, 7], [0.8, 3]], "smooth": true}}
+]}"#),
+    ];
+    let mut cases = Vec::new();
+    let mut curved = Vec::new();
+    for (name, recipe) in recipes {
+        let recipe: Value = serde_json::from_str(recipe).unwrap();
+        if name == "straight_5" {
+            cases.push((name.to_owned(), recipe, Some(910_723.649_616_692_9_f64)));
+            continue;
+        }
+        let mut commands: Vec<Value> = recipe["commands"].as_array().unwrap().iter().take(7).cloned().collect();
+        let mut fillet = recipe["commands"].as_array().unwrap().last().unwrap().clone();
+        fillet["params"]["edges"][0][0] = json!(0);
+        fillet["params"]["start"][0] = json!(0);
+        commands.push(fillet);
+        let expected = if name == "curved_16" { 910_684.644_618_517_8_f64 } else { 910_633.821_730_026_7_f64 };
+        cases.push((format!("{name}_without_plan_cut"), json!({"commands": commands}), Some(expected)));
+        if name == "curved_16" {
+            let mut mirrored = recipe.clone();
+            for index in [1_usize, 2, 8, 9] {
+                let axis = if index < 7 { 0 } else { 1 };
+                for point in mirrored["commands"][index]["params"]["points"].as_array_mut().unwrap() {
+                    if point.is_array() {
+                        point[axis] = json!(-point[axis].as_f64().unwrap());
+                    }
+                }
+            }
+            for point in mirrored["commands"][12]["params"]["edges"].as_array_mut().unwrap() {
+                point[1] = json!(-point[1].as_f64().unwrap());
+            }
+            let start = &mut mirrored["commands"][12]["params"]["start"];
+            start[1] = json!(-start[1].as_f64().unwrap());
+            curved.push(("curved_16_mirrored_y".to_owned(), mirrored, None));
+        }
+        curved.push((name.to_owned(), recipe, None));
+    }
+    cases.extend(curved);
+    let mut failures = Vec::new();
+    // Complete all constant controls before any variable operation can get stuck.
+    // The straight variable neighbors also precede the curved-wall variable operations.
+    for variable in [false, true] {
+        for (name, recipe, expected) in &cases {
+            let mut s = Session::default();
+            for (step, entry) in recipe["commands"].as_array().unwrap().iter().enumerate() {
+                let command = entry["command"].as_str().unwrap();
+                let mut params = entry["params"].clone();
+                if command == "solid.fillet" && !variable {
+                    let object = params.as_object_mut().unwrap();
+                    for key in ["type", "radius2", "start", "mid", "smooth"] {
+                        object.remove(key);
+                    }
+                }
+                if command == "solid.fillet" {
+                    let before = volume(&mut s);
+                    eprintln!("DIAG replay case={name} unrounded_volume={before} expected_uncut={expected:?}");
+                }
+                eprintln!("DIAG replay case={name} variable={variable} step={} command={command} enter", step + 1);
+                let result = s.execute(command, &params);
+                eprintln!("DIAG replay case={name} variable={variable} step={} result={result:?}", step + 1);
+                if let Err(error) = result {
+                    assert_eq!(command, "solid.fillet", "{name}: part construction failed: {error}");
+                    if !variable {
+                        panic!("{name}: constant R2 control failed: {error}");
+                    }
+                    failures.push(format!("{name}: {error:?}"));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "DIAG variable failures: {failures:?}");
+}
+
 #[test]
 fn variable_fillet_runs_its_radius_along_a_rounded_corner_chain() {
     // #6473: the same line, R10 quarter arc and line, rounded from R2 at the far end of the first
