@@ -99,11 +99,8 @@ pub fn export_beside(s: &mut Session, design: &str, formats: &[&str], writer: Op
             let path = sibling_path(design, format);
             // Each choice goes only to the formats it is for: `file.export` refuses compact for STEP.
             let option = if *format == "step" { ("writer", writer) } else { ("flat_faces", flat_faces) };
-            let (error, hardware_bodies_omitted) = match export_one(s, design, &path, option) {
-                Ok(omitted) => (None, omitted),
-                Err(error) => (Some(error), None),
-            };
-            AlsoExported { format: (*format).to_string(), path, error, hardware_bodies_omitted }
+            let error = export_one(s, design, &path, option).err();
+            AlsoExported { format: (*format).to_string(), path, error }
         })
         .collect()
 }
@@ -111,7 +108,7 @@ pub fn export_beside(s: &mut Session, design: &str, formats: &[&str], writer: Op
 /// One export beside the design: written in a private folder beside `path`, then moved over
 /// `path` in one atomic write. `option` is a `file.export` parameter and its value, left out when
 /// `None`. The error leaves out `path`, which the caller reports with it.
-fn export_one(s: &mut Session, design: &str, path: &str, option: (&str, Option<&str>)) -> std::result::Result<Option<usize>, String> {
+fn export_one(s: &mut Session, design: &str, path: &str, option: (&str, Option<&str>)) -> std::result::Result<(), String> {
     if cfg!(target_arch = "wasm32") {
         return Err("the browser keeps only the design file".into());
     }
@@ -155,15 +152,14 @@ fn export_one(s: &mut Session, design: &str, path: &str, option: (&str, Option<&
     if let (key, Some(value)) = option {
         params[key] = json!(value);
     }
-    let exported = super::file::export(s, &params).map_err(|e| e.to_string())?;
+    super::file::export(s, &params).map_err(|e| e.to_string())?;
     let bytes = std::fs::read(&staged).map_err(|e| e.to_string())?;
     let written = match network {
         // A link put at the name since it was asked about is replaced, not followed.
         Some(_) => solidcraft_io::safe_write::write_atomic_no_follow(target, &bytes),
         None => solidcraft_io::write_atomic(target, &bytes, false),
     };
-    written.map_err(|e| e.to_string())?;
-    Ok(exported.get("hardware_bodies_omitted").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0))
+    written.map_err(|e| e.to_string())
 }
 
 /// The private folder an export is written in before it replaces the file beside the design;
