@@ -1,0 +1,38 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Amalgam tool"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 8, "height": 12, "base": [0, 0, 0], "operation": "new", "body_name": "Bore"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"radius": 3, "height": 18, "base": [0, 0, 0], "operation": "new", "body_name": "Post"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/ghost-before-1280.png"}}
+{"method": "ui.resize", "params": {"width": 1024, "height": 600}}
+{"sleep": 3}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 512, "y": 585}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/ghost-before-1024.png"}}
+{"method": "engine.execute", "params": {"command": "solid.amalgam_tag", "params": {"remove": "Bore", "add": "Post", "name": "Bore and post"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 640, "y": 705}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/ghost-tagged-1280.png"}}
+{"method": "ui.resize", "params": {"width": 1024, "height": 600}}
+{"sleep": 3}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 512, "y": 585}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/ghost-tagged-1024.png"}}
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
