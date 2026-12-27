@@ -6746,6 +6746,7 @@ impl OffsetGeometryCreation {
     /// As [`Self::trim_extended_edge`]; those of the two tangent evaluations
     /// ([`Self::trim_points_inverted`]).
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(clippy::print_stderr, reason = "temporary diagnostic patch")]
     fn trim_extended_edge_ends<O: ClassObject + SolutionObject>(
         &self,
         k: &Kernel,
@@ -6765,6 +6766,12 @@ impl OffsetGeometryCreation {
         let base_edge = brep
             .edgeuse_edge(base_edgeuse)?
             .ok_or(dangling("edge use without edge"))?;
+
+        eprintln!(
+            "DIAG trim_begin other={} own_span={own_span:?} candidate={:?}",
+            other_base_edgeuse.is_some(),
+            curve_of(brep, curve_3d),
+        );
 
         // (not upstream, #24625) an edge whose two ends are both vertices of a lens on an
         // open face's plane whose offset is empty (`empty_lens::open_lens`), not an edge of
@@ -7237,6 +7244,12 @@ impl OffsetGeometryCreation {
                         &tan_eus,
                     )?
                     || self.smooth_vertex(k, brep, executive, base_vertex, tan_tol_deg)?);
+            eprintln!(
+                "DIAG trim_branch end={i} vertex={:?} vertex_image={vertex_image} tangent={} adjacent={} own_span={own_span:?}",
+                brep.vertex_point(base_vertex),
+                tan_eus.len(),
+                off_adj_eus.len(),
+            );
             if vertex_image {
                 let tol_3d = brep.brep_tolerance(base_edge)?;
                 let image = self.offset_vertex_image(k, brep, base_edgeuse, base_vertex)?;
@@ -7528,6 +7541,10 @@ impl OffsetGeometryCreation {
 
                 // intersect pF->ExtendedSurface with 3DCurve
                 let crv_ivl = curve_of(brep, curve_3d)?.natural_interval();
+                eprintln!(
+                    "DIAG trim_cut_surface end={i} domain={ext_domain:?} curve_interval={crv_ivl:?} surface={:?}",
+                    surface_of(brep, ext_surface),
+                );
                 let Some(sols2) = ignore_soft(surface_global_curve_intersect(
                     k,
                     brep,
@@ -7547,6 +7564,12 @@ impl OffsetGeometryCreation {
                 face_solutions.push((solutions.len(), solutions.len()));
                 let mut grazes: Vec<(f64, Point2)> = Vec::new();
                 for sol in sols2.as_slice() {
+                    eprintln!(
+                        "DIAG trim_raw_cut end={i} type={:?} start={:?} finish={:?}",
+                        sol.solution_type,
+                        sol.start.param(0),
+                        sol.end.param(0),
+                    );
                     // Not upstream (WR-495): a curve that lies on the surface all the way
                     // (the exact circle on a neighbour's offset plane, its one coincident
                     // range the whole curve) is not cut by it anywhere: the range's ends are
@@ -7632,6 +7655,10 @@ impl OffsetGeometryCreation {
                                 uv,
                                 tol_3d,
                             )?);
+                    eprintln!(
+                        "DIAG trim_cut_filter end={i} t={:?} angle={angle_deg:.17e} transversal={transversal} crosses={crosses}",
+                        sol.start.param(0),
+                    );
                     if angle_deg < 85.0 || angle_deg > 95.0 || crosses {
                         // save solution as possible trimPoint
                         solutions.add(sol);
@@ -7888,6 +7915,10 @@ impl OffsetGeometryCreation {
 
                     // search for the best solution
                     let dist_moved = distance(pnt, base_point);
+                    eprintln!(
+                        "DIAG trim_candidate end={i} vertex={base_point:?} index={ix} type={:?} t={t:.17e} point={pnt:?} distance={dist_moved:.17e} best={found_dist:.17e} twin={is_twin}",
+                        sol.solution_type,
+                    );
                     if open_second && dist_moved < again_dist && (at_first(t)? || first_again(t)?) {
                         again_dist = dist_moved;
                     }
@@ -7905,6 +7936,10 @@ impl OffsetGeometryCreation {
                     let t = sol.end.param(0)?;
                     let pnt = curve_of(brep, curve_3d)?.evaluate_point(k, t)?;
                     let dist_moved = distance(pnt, base_point);
+
+                    eprintln!(
+                        "DIAG trim_range_end end={i} vertex={base_point:?} index={ix} t={t:.17e} point={pnt:?} distance={dist_moved:.17e} best={found_dist:.17e}",
+                    );
 
                     if dist_moved < found_dist && !at_first(t)? && !first_again(t)? {
                         found_param = t;
@@ -8028,6 +8063,10 @@ impl OffsetGeometryCreation {
             }
 
             // else set Interval
+            eprintln!(
+                "DIAG trim_selected end={i} vertex={base_point:?} t={found_param:.17e} point={:?} index={found_at:?} cut={cut} dropped={dropped:?} own_span={own_span:?}",
+                curve_of(brep, curve_3d)?.evaluate_point(k, found_param),
+            );
             trim_ivl.add_value(found_param);
             if let Some(end) = ends.get_mut(i) {
                 *end = found_param;
@@ -8096,6 +8135,9 @@ impl OffsetGeometryCreation {
                 let other_arc = distance(out_mid, hi) > tol
                     || (other_len > seam_tol
                         && !open_edge_ends_apart(brep, base_edge, 10.0 * tol)?);
+                eprintln!(
+                    "DIAG trim_arc natural={nat_ivl:?} selected={trim_ivl:?} base_mid={base_mid:?} in_mid={in_mid:?} out_mid={out_mid:?} other_arc={other_arc}",
+                );
                 if other_arc && distance(out_mid, base_mid) < distance(in_mid, base_mid) {
                     let seam = curve.evaluate_point(k, nat_ivl.min())?;
                     if distance(lo, seam) <= tol {
@@ -8114,6 +8156,12 @@ impl OffsetGeometryCreation {
         }
 
         // cull zero length curves
+        eprintln!(
+            "DIAG trim_final interval={trim_ivl:?} ends={ends:?} cuts={cuts:?} dropped={dropped:?} across_seam={across_seam} inverted={inverted} own_span={own_span:?} middle={edge_middle:?} point_low={:?} point_mid={:?} point_high={:?}",
+            curve_of(brep, curve_3d)?.evaluate_point(k, trim_ivl.min()),
+            curve_of(brep, curve_3d)?.evaluate_point(k, trim_ivl.evaluate(0.5)),
+            curve_of(brep, curve_3d)?.evaluate_point(k, trim_ivl.max()),
+        );
         let scaled_zero = EFF_ZERO * (1.0 + trim_ivl.max_dimension());
         if trim_ivl.length() > scaled_zero {
             Ok(Some(TrimmedEdge {

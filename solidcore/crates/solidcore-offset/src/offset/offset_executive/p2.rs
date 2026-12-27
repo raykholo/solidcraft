@@ -2174,6 +2174,7 @@ impl OffsetExecutive {
     }
 
     /// [`Self::shell_brep`] with the pieces of one surface among `faces` as `splits` says.
+    #[allow(clippy::print_stderr, reason = "temporary diagnostic patch")]
     fn shell_brep_as(
         kernel: &mut Kernel,
         original: Brep,
@@ -2207,6 +2208,14 @@ impl OffsetExecutive {
             let radius = options.offset.distance.abs();
             let tolerance = original.tolerance();
             let input_is_manifold = brep_is_manifold_solid(original)?;
+            eprintln!(
+                "DIAG shell_input distance={} manifold={input_is_manifold} create_solid={} extend={} merge={} openings={} body={original:#?}",
+                options.offset.distance,
+                options.create_offset_solid,
+                options.offset.extend_convex_edges,
+                options.offset.merge_results,
+                faces.len(),
+            );
             check_shell_radius(radius, tolerance)?;
             let own_edges = ends_of_edges(original)?;
 
@@ -2353,8 +2362,10 @@ impl OffsetExecutive {
                 // Stitch lamina edges, for 4 progressively larger tolerances (or up
                 // to half the offset distance). SER_DELETE drops the shell.
                 let distance = options.offset.distance;
+                eprintln!("DIAG shell_before_stitch body={shell:#?}");
                 let lamina =
                     stitch_sheet_to_offset(kernel, &mut shell, tolerance, distance, notifications)?;
+                eprintln!("DIAG shell_after_stitch lamina={lamina} body={shell:#?}");
                 if lamina > 0 {
                     // (refused as it is: nothing that closes comes here)
                     take_out_walls_inside(
@@ -2364,6 +2375,7 @@ impl OffsetExecutive {
                         [tolerance, distance],
                         notifications,
                     )?;
+                    eprintln!("DIAG shell_after_inside_wall_removal body={shell:#?}");
                 }
                 // SER_DELETE: an error drops the shell
                 merge_sheet_side_walls(
@@ -2373,7 +2385,9 @@ impl OffsetExecutive {
                     options.merge_sheet_side_walls,
                     notifications,
                 )?;
+                eprintln!("DIAG shell_after_wall_merge body={shell:#?}");
                 make_shell_edges_exact(kernel, &mut shell, notifications)?;
+                eprintln!("DIAG shell_after_exact_edges body={shell:#?}");
                 return Ok(shell);
             }
 
@@ -2621,6 +2635,7 @@ impl OffsetExecutive {
     /// p1's real `piecewise_merge`; they never bypass stitching with an empty result.
     /// Mutable input keeps lazy UV trim geometry from copied-face and tangency
     /// queries in the original arena, without adding constructive capability.
+    #[allow(clippy::print_stderr, reason = "temporary diagnostic patch")]
     pub fn do_extended_offset(
         &mut self,
         kernel: &mut Kernel,
@@ -2706,6 +2721,7 @@ impl OffsetExecutive {
         }
         // Not upstream (solidcraft#13704): the tangent edges of open faces whose wall's
         // offset, run straight on, crosses the open face are mated, not bridged
+        eprintln!("DIAG offset_face_sheets body={:#?}", self.offset_brep());
         self.record_open_face_crossings(kernel, original)?;
 
         let extinct = self.remove_extinct_branches(kernel, original, notifications)?;
@@ -3073,6 +3089,7 @@ impl OffsetExecutive {
             // WR-531's caps below, in the fork's order)
             self.reconstruct_periodic_boundaries(kernel, original, notifications)?;
             let gap_ends = self.close_loop_gaps(kernel, original, notifications)?;
+            eprintln!("DIAG offset_after_trim_and_gaps body={:#?}", self.offset_brep());
 
             // Not upstream (WR-531; the fork's tangency-labs/smlib@d5dadaa): a vertex where
             // one face closes on itself to a point (a cone's apex, the tip of a drilled hole:
@@ -3162,6 +3179,7 @@ impl OffsetExecutive {
                 self.side_walls_at_cone_tips(kernel, original, notifications)?;
             }
 
+            eprintln!("DIAG offset_after_side_walls body={:#?}", self.offset_brep());
             // cpp:1613–1703: retain owning-list order and the active face mark.
             // Temporarily replace each eligible surface before computing unrestricted
             // trim bounds; restore the original before reporting an out-of-domain error.
@@ -3256,7 +3274,9 @@ impl OffsetExecutive {
                 Some(offset) if self.shell_cavity => Some(vertex_balls(offset)?),
                 _ => None,
             };
+            eprintln!("DIAG offset_before_piecewise_merge body={:#?}", self.offset_brep());
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            eprintln!("DIAG offset_after_piecewise_merge body={result:#?}");
             let made_by_merge = match before_merge {
                 Some(before) => vertices_made(&result, &before)?,
                 None => Vec::new(),
@@ -3360,6 +3380,10 @@ impl OffsetExecutive {
             // adapters must still propagate Unported even though native ignores
             // ordinary errors. Do not turn that partial path into empty success.
             let left_out = self.dropped_pieces(kernel, &mut result)?;
+            eprintln!(
+                "DIAG offset_before_manifold left_out={} keep={keep:?} body={result:#?}",
+                left_out.len(),
+            );
             let manifold_ok = if has_winding {
                 // On the breakthrough winding path, propagate every `make_manifold` error
                 // (empty material selection as `NoRegionsToKeepGiven`, or any extraction
@@ -3409,6 +3433,7 @@ impl OffsetExecutive {
                     ));
                 }
             }
+            eprintln!("DIAG offset_after_manifold ok={manifold_ok} body={result:#?}");
             // (not upstream, solidcraft#32440) After a face is rebuilt with its seam, the merge
             // can still lose a pocket of the cavity and close the rest into a sound body: where
             // the open face's copy comes out with a wrong outline, the pocket stays solid and

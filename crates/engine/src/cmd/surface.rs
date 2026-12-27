@@ -2107,6 +2107,48 @@ mod tests {
         solidcraft_kernel::measure(&st.body(name).unwrap().body).unwrap().volume
     }
 
+    /// Keep the report's rounded coordinates, without replacing its inputs by exact circles.
+    /// The paper target is 8907.57 mm^3 at report precision:
+    /// `A = 1925 pi`, `w = 55`, `h = 25`, `t = 1`, and
+    /// `V = A t + 2 w h t + w t^2 + 2 (I_80(t) - I_25(t))`,
+    /// where `I_r(t)` is the integral from 0 to t of `(t-u) sqrt(r^2-u^2)`.
+    #[test]
+    fn diagnose_ring_sector_roof_and_ends_thicken() {
+        let mut s = Session::default();
+        for (cmd, params) in [
+            ("sketch.create", json!({"plane": "XY", "name": "S"})),
+            (
+                "sketch.arc.center_point",
+                json!({"center": [0, 0], "start": [80.0, 0.0], "end": [-40.0, 69.282032], "clockwise": false}),
+            ),
+            (
+                "sketch.arc.center_point",
+                json!({"center": [0, 0], "start": [25.0, 0.0], "end": [-12.5, 21.650635], "clockwise": false}),
+            ),
+            ("sketch.line", json!({"points": [[-40.0, 69.282032], [-12.5, 21.650635]]})),
+            ("sketch.line", json!({"points": [[25.0, 0.0], [80.0, 0.0]]})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"sketch": "S", "distance": 25, "operation": "new", "body_name": "A"})),
+            (
+                "face.delete",
+                json!({"body": "A", "faces": [[26.25, 45.466334, 0], [12.5, 21.650635, 12.5], [40.0, 69.282032, 12.5]], "heal": false}),
+            ),
+        ] {
+            let result = run(&mut s, cmd, params);
+            eprintln!("DIAG command={cmd} result={result}");
+        }
+        let result = s.execute("surface.thicken", &json!({"bodies": ["A"], "thickness": 1, "body_name": "T"}));
+        eprintln!("DIAG thicken_command result={result:?}");
+        if result.is_ok() {
+            let st = s.world_state().unwrap();
+            let body = &st.body("T").expect("Thicken reported success without T").body;
+            let measured = solidcraft_kernel::measure(body).unwrap();
+            eprintln!("DIAG thicken_result faces={} measured={measured:?}", body.face_count());
+            eprintln!("DIAG thicken_exported_record body={:#?}", body.record());
+            assert!((measured.volume - 8907.57).abs() < 0.01, "wrong volume: {} mm^3", measured.volume);
+        }
+    }
+
     fn area(s: &Session, name: &str) -> f64 {
         solidcraft_kernel::measure(&s.world_state().unwrap().body(name).unwrap().body).unwrap().area
     }
