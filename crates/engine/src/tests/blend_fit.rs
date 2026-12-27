@@ -4479,3 +4479,63 @@ fn a_sheet_chamfer_past_its_open_end_saved_by_0_73_0_is_said_and_refused_when_re
     assert_eq!(rebuilt.len(), 4, "{rebuilt:?}");
     assert!(rebuilt.iter().zip(want).all(|(g, w)| rel(*g, w) < 1e-6), "{rebuilt:?}, want {want:?}");
 }
+
+/// #42392, command-path probe. These are constructed inputs, not a reporter's file.
+/// The expected bore volumes use t=10-z, R=5+max(d-t,0), a=(1-t/h)/2 (V) or .5
+/// (rectangle), and the circular stripe S=2*(a*sqrt(R*R-a*a)+R*R*asin(a/R)):
+/// V=16000-250*pi-pi*(5*d*d+d*d*d/3)-integral_0^h(80*a-S)dt.
+/// In particular h=.5,d=1 gives 15190.7615753 mm3, rounding to 15190.7616.
+/// For a straight edge V=16000-20*h-20*d*d+integral_0^min(h,d)(d-t)*(1-t/h)dt;
+/// the rectangular groove removes 40*h and its overlap integrand is d-t.
+/// Refused target cases are logged pending diagnosis; reported working neighbours are required.
+#[test]
+fn chamfer_p42392_groove_probe() {
+    let mut problems = Vec::new();
+    for (h, d, rectangular, bore_volume, straight_volume, neighbour) in [
+        (0.5, 1.0, false, 15_190.761_575_3, 15_970.208_333_3, false),
+        (0.5, 0.6, false, 15_201.435_545_9, 15_982.908_333_3, false),
+        (0.5, 0.45, false, 15_203.965_349_0, 15_986.020_875, true),
+        (2.0, 1.0, false, 15_168.672_558_1, 15_940.416_666_7, true),
+        (0.5, 1.0, true, 15_183.589_416_6, 15_960.375, true),
+    ] {
+        for hole in [true, false] {
+            let mut s = Session::default();
+            let want = if hole { bore_volume } else { straight_volume };
+            eprintln!("P42392 engine.case hole={hole} h={h} d={d} rectangular={rectangular} want={want}");
+            run(&mut s, "solid.box", json!({"length": 40, "width": 40, "height": 10}));
+            if hole {
+                run(&mut s, "solid.cylinder", json!({"base": [20, 20, -1], "radius": 5, "height": 12, "operation": "cut"}));
+            }
+            if rectangular {
+                run(&mut s, "solid.box", json!({"corner": [-1, 19.5, 10.0 - h], "length": 42, "width": 1, "height": h + 1.0, "operation": "cut"}));
+            } else {
+                run(&mut s, "sketch.create", json!({"plane": "YZ"}));
+                run(&mut s, "sketch.line", json!({"points": [[19.5, 10], [20, 10.0 - h], [20.5, 10]], "closed": true}));
+                run(&mut s, "sketch.finish", json!({}));
+                run(&mut s, "solid.extrude", json!({"distance": 40, "operation": "cut"}));
+            }
+            let before = volume(&mut s);
+            let picks = if hole { json!([[20, 15, 10], [20, 25, 10]]) } else { json!([[0, 10, 10], [0, 30, 10]]) };
+            let result = s.execute("solid.chamfer", &json!({"edges": picks, "distance": d}));
+            eprintln!("P42392 engine.result={result:?}");
+            match result {
+                Ok(_) => {
+                    let v = volume(&mut s);
+                    eprintln!("P42392 engine.volume={v:.10}");
+                    if (v - want).abs() >= 1e-4 {
+                        problems.push(format!("hole={hole} h={h} d={d}: {v} vs {want}"));
+                    }
+                    assert_eq!(chamfer_error(&s), None);
+                }
+                Err(e) => {
+                    eprintln!("P42392 engine.refused={e}");
+                    assert!((volume(&mut s) - before).abs() < 1e-6, "a refusal changed the part");
+                    if hole && neighbour {
+                        problems.push(format!("h={h} d={d}: a neighbour must build: {e}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{problems:?}");
+}

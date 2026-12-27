@@ -4443,3 +4443,259 @@ fn an_inside_corner_s_round_leaves_a_duct_between_its_foot_chamfers_open() {
     let added = b.volume(1e-12).unwrap() - before;
     assert!((added - want).abs() < 1e-6, "{added} vs {want}");
 }
+
+/// Public, constructed input for #42392; no saved reporter geometry. The groove is along x,
+/// centred at y = 20, one mm wide at z = 10. Its V section has depth `h`.
+fn p42392_plate(hole: bool) -> Body {
+    let plate = make_box([0.0; 3], [40.0, 40.0, 10.0]).unwrap();
+    if hole {
+        solidcore_ops::boolean::boolean(
+            plate,
+            solidcore_ops::make_cylinder([20.0, 20.0, -1.0], 5.0, 12.0).unwrap(),
+            solidcore_ops::BooleanOp::Subtract,
+        )
+        .unwrap()
+        .unwrap()
+    } else {
+        plate
+    }
+}
+
+fn p42392_groove(plate: Body, h: f64, rectangular: bool) -> Body {
+    let tool = if rectangular {
+        make_box([-1.0, 19.5, 10.0 - h], [42.0, 1.0, h + 1.0]).unwrap()
+    } else {
+        let points = [
+            [-1.0, 19.5, 10.0],
+            [-1.0, 20.0, 10.0 - h],
+            [-1.0, 20.5, 10.0],
+        ];
+        let profile: Vec<_> = (0..3)
+            .map(|i| Curve::Line {
+                start: points[i],
+                end: points[(i + 1) % 3],
+            })
+            .collect();
+        extrude(
+            &profile,
+            [1.0, 0.0, 0.0],
+            42.0,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap()
+    };
+    solidcore_ops::boolean::boolean(plate, tool, solidcore_ops::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap()
+}
+
+/// Observe the unassisted session as well as ops' later attempts: ops restores the first
+/// refusal when a later construction fails, so its final fit alone cannot identify the cause.
+fn p42392_trace(body: &Body, picks: &[usize], d: f64) {
+    use common::kernel_copy;
+    use solidcore::blend::blend_corner::{separate_ends::SectionKind, step_ends};
+    use solidcore::blend::fillet_executive::session::FilletSession;
+    use solidcore::blend::run_out::{plan, plan_chamfer_cut, RunOutKind};
+    use solidcore::surface::procedural_blend::chamfer::ChamferSize;
+
+    // Every planner and the raw session gets an independent native copy, in native edge order.
+    let (mut k, mut b) = kernel_copy(body);
+    let selected: Vec<_> = picks.iter().map(|&i| b.edge_list()[i]).collect();
+    for &e in &selected {
+        use solidcore::topology::{edge, face::p2 as face, vertex};
+        eprintln!(
+            "P42392 native.pick={e:?} faces={:?}",
+            edge::faces(&b, e, None)
+        );
+        for v in [edge::start_vertex(&b, e), edge::end_vertex(&b, e)] {
+            let v = v.unwrap().unwrap();
+            eprintln!(
+                "P42392 native.vertex={v:?} point={:?} edges={:?} faces={:?}",
+                vertex::point(&b, v),
+                vertex::edges(&b, v, None),
+                vertex::faces(&b, v)
+            );
+        }
+        for f in edge::faces(&b, e, None).unwrap() {
+            eprintln!(
+                "P42392 native.face={f:?} surface={:?}",
+                face::surface(&b, f).unwrap().map(|s| s.kind())
+            );
+        }
+    }
+    let mut session = FilletSession::new(&mut k, &mut b).unwrap();
+    session.set_chamfer_corner(solidcore::blend::blend_corner::BlendChamferCorner::Mitre);
+    session.set_turns(solidcore::blend::blend_corner::TurnChoice::Mitre);
+    let sizes = vec![ChamferSize::Distances([d, d]); picks.len()];
+    let prepared = session.prepare_chamfers_along(&k, &selected, &sizes, &[]);
+    eprintln!("P42392 raw.prepare={prepared:?}");
+    let corners = prepared.and_then(|_| session.create_corners(&k, None));
+    eprintln!("P42392 raw.corners={corners:?}");
+    let result = corners.and_then(|()| {
+        // Match ops' chamfer preparation: every live corner is bevelled before filleting.
+        for id in session.fillet_corners()? {
+            session.set_corner_bevel(id, true)?;
+        }
+        session.do_filleting(&mut k, None)
+    });
+    let fit = session.fit_size();
+    let distance = fit.and_then(|fit| session.chamfer_fit(fit));
+    eprintln!(
+        "P42392 raw.result={result:?} info={:?}",
+        session.error_info()
+    );
+    eprintln!(
+        "P42392 raw.fit={:?} distance={distance:?} open_limit={:?}",
+        session.fit_size().map(|f| (f.size, f.kind, f.edge)),
+        session.fit_open_limit()
+    );
+    eprintln!(
+        "P42392 raw.crossing={:?} meeting={:?} run_ons={:?} carried={:?}",
+        session.bands_crossing_past_ends(),
+        session.bands_meeting_at_free_ends(),
+        session.run_ons_along_rails(),
+        session.size_carried_past()
+    );
+
+    let (mut k, mut b) = kernel_copy(body);
+    let selected: Vec<_> = picks.iter().map(|&i| b.edge_list()[i]).collect();
+    let steps = step_ends::plan(
+        &mut k,
+        &mut b,
+        &selected,
+        &vec![d; picks.len()],
+        SectionKind::Chamfer,
+    )
+    .map(|p| p.map(|p| (p.groups, p.concave)));
+    eprintln!("P42392 step_ends={steps:?}");
+
+    let (k, mut b) = kernel_copy(body);
+    let selected: Vec<_> = picks.iter().map(|&i| b.edge_list()[i]).collect();
+    let run = plan(
+        &k,
+        &mut b,
+        &selected,
+        RunOutKind::Chamfer,
+        &vec![d; picks.len()],
+    )
+    .map(|p| p.map(|p| p.len()));
+    eprintln!("P42392 run_out={run:?}");
+    let (k, mut b) = kernel_copy(body);
+    let selected: Vec<_> = picks.iter().map(|&i| b.edge_list()[i]).collect();
+    let cut = plan_chamfer_cut(&k, &mut b, &selected, &vec![d; picks.len()], false)
+        .map(|p| p.map(|p| p.into_parts().0.len()));
+    eprintln!("P42392 half_space={cut:?}");
+}
+
+/// Diagnostic, not a fix: refused cases are printed rather than asserted to build.
+/// All successful results are checked against an independent integral, including the
+/// chamfer-before-groove control. The three neighbours reported to build must still build.
+///
+/// Let t = 10-z, R(t) = 5 + max(d-t, 0). The hole and chamfer remove
+/// 250*pi + pi*(5*d^2 + d^3/3). The groove's half-width is a(t) = (1-t/h)/2
+/// for the V, or 1/2 for a rectangle, for 0 <= t <= h. A circle's stripe |y| <= a
+/// has area S(R,a) = 2*(a*sqrt(R^2-a^2) + R^2*asin(a/R)). Subtracting the groove
+/// outside that circle gives V = 16000 - 250*pi - pi*(5*d^2+d^3/3)
+/// - integral_0^h (80*a(t)-S(R(t),a(t))) dt. Splitting at t=d and integrating
+/// gives the constants below; h=.5, d=1 gives 15190.7615753, hence 15190.7616 mm3.
+/// For the straight x=0 edge the chamfer removes 20*d^2; add back its overlap
+/// integral_0^min(h,d) (d-t)*2*a(t) dt with the groove (20*h, or 40*h rectangular).
+#[test]
+fn chamfer_p42392_groove_probe() {
+    use solidcore_ops::attempts;
+    all_fixes();
+    let mut problems = Vec::new();
+    for (h, d, rectangular, bore_volume, straight_volume, neighbour) in [
+        (0.5, 1.0, false, 15_190.761_575_3, 15_970.208_333_3, false),
+        (0.5, 0.6, false, 15_201.435_545_9, 15_982.908_333_3, false),
+        (0.5, 0.45, false, 15_203.965_349_0, 15_986.020_875, true),
+        (2.0, 1.0, false, 15_168.672_558_1, 15_940.416_666_7, true),
+        (0.5, 1.0, true, 15_183.589_416_6, 15_960.375, true),
+    ] {
+        for hole in [true, false] {
+            let want = if hole { bore_volume } else { straight_volume };
+            let at = if hole {
+                [[20.0, 15.0, 10.0], [20.0, 25.0, 10.0]]
+            } else {
+                [[0.0, 10.0, 10.0], [0.0, 30.0, 10.0]]
+            };
+            eprintln!("P42392 case hole={hole} h={h} d={d} rectangular={rectangular} want={want}");
+            let b = p42392_groove(p42392_plate(hole), h, rectangular);
+            let picked = at.map(|p| edge_at(&b, p));
+            let (record, _) = b.to_record().unwrap();
+            p42392_trace(&b, &picked, d);
+            let _ = attempts::take_jsonl();
+            let made = blend(&b, Blend::Chamfer, &picked, &[d], &[], Corners::Filled);
+            eprintln!(
+                "P42392 ops.result={made:?} attempts_enabled={}",
+                attempts::enabled()
+            );
+            for line in attempts::take_jsonl().lines() {
+                eprintln!("P42392 attempt={line}");
+            }
+            match made {
+                Ok(_) => {
+                    let v = b.volume(1e-10).unwrap();
+                    eprintln!(
+                        "P42392 ops.volume={v:.10} check={:?}",
+                        b.check(CheckLevel::All)
+                    );
+                    if (v - want).abs() >= 1e-4 || !b.check(CheckLevel::All).unwrap().is_valid() {
+                        problems.push(format!("hole={hole} h={h} d={d}: {v} vs {want}"));
+                    }
+                }
+                Err(e) => {
+                    eprintln!(
+                        "P42392 ops.refused={e:?} detail={:?}",
+                        session::take_failure_detail()
+                    );
+                    assert!(
+                        b.to_record().unwrap().0 == record,
+                        "a refusal changed the part"
+                    );
+                    // The straight-edge analogue is exploratory; its current result is unknown.
+                    if hole && neighbour {
+                        problems.push(format!("h={h} d={d}: a neighbour must build: {e:?}"));
+                    }
+                }
+            }
+            // The independent command order defines the same union of removed material.
+            let first = p42392_plate(hole);
+            let uncut = [edge_at(&first, at[0])];
+            let result = blend(&first, Blend::Chamfer, &uncut, &[d], &[], Corners::Filled);
+            eprintln!("P42392 chamfer_first.result={result:?}");
+            if result.is_ok() {
+                let first = p42392_groove(first, h, rectangular);
+                let v = first.volume(1e-10).unwrap();
+                eprintln!("P42392 chamfer_first.volume={v:.10}");
+                if (v - want).abs() >= 1e-4 {
+                    problems.push(format!(
+                        "chamfer first hole={hole} h={h} d={d}: {v} vs {want}"
+                    ));
+                }
+            } else {
+                problems.push(format!("chamfer first hole={hole} h={h} d={d}: {result:?}"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
+/// The two top edges of a 1 mm rib cannot both have .75 mm setbacks: the rails cross
+/// past the half-width .5. A diagnostic of groove overflow must not weaken this refusal.
+#[test]
+fn chamfer_p42392_crossing_rails_stay_refused() {
+    all_fixes();
+    let b = make_box([0.0; 3], [40.0, 1.0, 10.0]).unwrap();
+    let (before, _) = b.to_record().unwrap();
+    let picks = [[20.0, 0.0, 10.0], [20.0, 1.0, 10.0]].map(|p| edge_at(&b, p));
+    let result = blend(&b, Blend::Chamfer, &picks, &[0.75], &[], Corners::Filled);
+    eprintln!("P42392 crossing_rails={result:?}");
+    assert!(matches!(
+        result,
+        Err(Error::TooLarge { .. } | Error::NoRoom)
+    ));
+    assert!(b.to_record().unwrap().0 == before);
+}
