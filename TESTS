@@ -1,0 +1,6 @@
+solidcraft-engine a_round_wider_than_its_face_builds_with_a_far_corner
+solidcore-kernel query::brep
+solidcore-ops measure
+solidcore-ops boolean
+solidcraft-engine blend_fit
+solidcore-kernel classify
