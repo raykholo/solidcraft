@@ -11,6 +11,55 @@ fn run(s: &mut Session, command: &str, params: Value) -> Value {
     s.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e}"))
 }
 
+/// Diagnostic for the open recess in #42385; no geometry expectations are taken from a run.
+#[test]
+fn diagnose_recess_corner_at_exact_depth() {
+    // Plate volume: 40*40*4 - 30*30*3 = 3700 mm^3.
+    // At R3 the straight upright round's height is 3 - 3 = 0 mm.
+    // A quarter torus (major radius 6, tube radius 3, axis through (13,13))
+    // joins the two rim cylinders to the floor at z=1 without crossing it.
+    for (radius, selection, mirror) in [
+        (2.5, "all", false),
+        (2.999, "all", false),
+        (3.0, "all", false),
+        (3.0, "rims", false),
+        (3.0, "upright", false),
+        (3.001, "all", false),
+        (3.0, "all", true),
+    ] {
+        let mut s = Session::default();
+        let corner = if mirror { [0, 10, 1] } else { [10, 10, 1] };
+        run(&mut s, "solid.box", json!({"length":40,"width":40,"height":4,"name":"Plate","body_name":"Plate"}));
+        run(
+            &mut s,
+            "solid.box",
+            json!({"length":30,"width":30,"height":3,"corner":corner,"operation":"cut","targets":["Plate"],"name":"Recess"}),
+        );
+        let measured = run(&mut s, "inspect.measure", json!({}));
+        let before = measured["total"]["volume_mm3"].as_f64().unwrap();
+        assert!((before - 3700.0).abs() < 1e-6, "{measured}");
+        let mut edges = match selection {
+            "rims" => vec![[25.0, 10.0, 4.0], [10.0, 25.0, 4.0]],
+            "upright" => vec![[10.0, 10.0, 2.5]],
+            _ => vec![[25.0, 10.0, 4.0], [10.0, 25.0, 4.0], [10.0, 10.0, 2.5]],
+        };
+        if mirror {
+            for p in &mut edges {
+                p[0] = 40.0 - p[0];
+            }
+        }
+        eprintln!("DIAG CASE radius={radius} selection={selection} mirror={mirror} edges={edges:?}");
+        let result = s.execute("solid.fillet", &json!({"edges":edges,"radius":radius,"name":"Rounds"}));
+        eprintln!("DIAG CASE result={result:?}");
+        if result.is_ok() {
+            eprintln!("DIAG CASE measure={:?}", s.execute("inspect.measure", &json!({})));
+            let state = s.model.state();
+            let body = &state.body("Plate").unwrap().body;
+            eprintln!("DIAG CASE validity={:?}", body.validity());
+        }
+    }
+}
+
 fn bottom_rounds() -> Session {
     let mut s = Session::default();
     run(&mut s, "parameters.change", json!({"name":"corner_radius", "expression":"2 mm"}));

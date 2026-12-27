@@ -356,6 +356,10 @@ impl FilletSolver {
     ) -> Result<()> {
         let geoms = solver.solver().fillet_geoms();
         for id in geoms {
+            eprintln!(
+                "DIAG classify geom={id:?} source_edgeuse={:?}",
+                solver.solver().edgeuse(0)
+            );
             for ii in 0..2 {
                 let rail = fillets
                     .geom(id)?
@@ -387,10 +391,14 @@ impl FilletSolver {
                 })?;
                 // Install the classification before calling the fallible operation:
                 // upstream leaves that object attached even when classification fails.
-                fillets.with_rail_classification(rail, |pseudo, cc| {
+                let classified = fillets.with_rail_classification(rail, |pseudo, cc| {
                     context.classify(k, target, pseudo, face, cc)
-                })?;
+                });
+                eprintln!("DIAG classify geom={id:?} side={ii} face={face:?} result={classified:?}");
+                diag_rail(k, fillets, rail, "raw");
+                classified?;
                 join_intervals_on_face(fillets, rail)?;
+                diag_rail(k, fillets, rail, "joined");
                 finish_classification(
                     solver,
                     k,
@@ -401,8 +409,9 @@ impl FilletSolver {
                     rail,
                     &mut MissingClassification,
                 )?;
+                diag_rail(k, fillets, rail, "finished");
             }
-            context.with_split_corners(&mut |corners| {
+            let recovered = context.with_split_corners(&mut |corners| {
                 Self::process_roll_over_with_ops(
                     solver,
                     k,
@@ -413,7 +422,9 @@ impl FilletSolver {
                     adjusted_corners,
                     ownership,
                 )
-            })?;
+            });
+            eprintln!("DIAG recovery geom={id:?} result={recovered:?}");
+            recovered?;
         }
         Ok(())
     }
@@ -519,6 +530,37 @@ impl FilletSolver {
             ownership,
         }
         .process(id, adjusted_corners, &mut recovery::Missing)
+    }
+}
+
+// Diagnostic only: report stored intervals and evaluated endpoints without changing them.
+fn diag_rail(k: &Kernel, fillets: &FilletBrep, rail: EdgeId, stage: &str) {
+    let Ok(edge_data) = fillets.fillet_edge(rail) else {
+        return;
+    };
+    let Some(cc) = edge_data.curve_class() else {
+        return;
+    };
+    eprintln!(
+        "DIAG rail stage={stage} rail={rail:?} face={:?} intervals={}",
+        edge_data.original_face(),
+        cc.size()
+    );
+    let Ok(Some(curve)) = edge::curve(fillets.brep(), rail) else {
+        return;
+    };
+    eprintln!(
+        "DIAG rail domains natural={:?} edge={:?}",
+        curve.natural_interval(),
+        edge::interval(fillets.brep(), rail)
+    );
+    for (index, interval) in cc.intervals().iter().enumerate() {
+        eprintln!("DIAG interval stage={stage} rail={rail:?} index={index} data={interval:?}");
+        eprintln!(
+            "DIAG xyz start={:?} end={:?}",
+            curve.evaluate_point(k, interval.interval.min()),
+            curve.evaluate_point(k, interval.interval.max()),
+        );
     }
 }
 

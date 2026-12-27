@@ -1250,9 +1250,11 @@ impl Recovery<'_> {
             self.fillets.fillet_edge(r1)?.curve_class().ok_or_else(|| {
                 SolidError::blend_solver(OP, Solver::RailNotClassified { which: 1 })
             })?;
+        eprintln!("DIAG recovery geom={id:?} counts=({n0},{})", cc1.size());
         if n0 == 1 && cc1.size() == 1 {
             let unknown0 = cc0.at(0)?.mid.point_class() == PointClassType::Unknown;
             let unknown1 = cc1.at(0)?.mid.point_class() == PointClassType::Unknown;
+            eprintln!("DIAG recovery geom={id:?} single_unknown=({unknown0},{unknown1})");
             if !unknown0 && !unknown1 {
                 return Ok(());
             }
@@ -1266,6 +1268,9 @@ impl Recovery<'_> {
             let corner_type = self.corners.corner_type(corner)?;
             let meets_itself =
                 corner_type == FilletCornerType::NByTwo && self.corners.meets_itself(corner)?;
+            eprintln!(
+                "DIAG recovery geom={id:?} corner={corner:?} kind={corner_type:?} meets_itself={meets_itself}"
+            );
             if !meets_itself {
                 return Err(SolidError::blend_solver(
                     OP,
@@ -1299,6 +1304,7 @@ impl Recovery<'_> {
             .iter()
             .any(|e| !e.is_empty());
         let walked = self.segments(id, adjusted, ops);
+        eprintln!("DIAG recovery geom={id:?} branch=segments result={walked:?}");
         if rides && walked.is_err() {
             self.solver.solver_mut().set_offsets_data(&saved)?;
             self.solver.solver_mut().rolled_edges = saved_rolled_edges;

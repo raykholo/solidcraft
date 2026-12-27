@@ -4948,6 +4948,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             while let Some(solver) = self.solvers.get(index).copied() {
                 k.check_cancelled(OP)?;
                 if let Err(stage) = caught(access.rails_classify(k, solver, &mut adjusted, self))? {
+                    eprintln!("DIAG executive classify solver_index={index} cause={stage:?}");
                     self.record_solver_failure(
                         access.geometry_edge(solver)?,
                         7,
