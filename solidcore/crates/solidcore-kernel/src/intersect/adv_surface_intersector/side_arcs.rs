@@ -26,6 +26,11 @@
 //! their fits are off. A loop whose tips turn in less than twenty tolerances is left out, as before:
 //! the B-spline check takes an edge that turns in under nine for a kink, and a span within the
 //! tolerance of the tip can turn about half as wide as the tip does.
+//!
+//! A crossing can also end at a node at a domain corner, where both normals are parallel.
+//! That is not a turning tip: two branches cross there. The branch entering both domains
+//! comes from the null lines of the second fundamental forms' difference, not their zero
+//! normal cross product. Its direction is oriented by the derivative of that cross product.
 
 use core::cell::Cell;
 
@@ -41,8 +46,10 @@ use crate::intersect::surface_intersector::p1::{
     SurfaceIntersector, TsectId, TsectPnt,
 };
 use crate::intersect::surface_intersector::p2::drop_crv_deriv;
+use crate::intersect::surface_intersector::singular_splits::branch_lines;
+use crate::intersect::surface_intersector::tangent_tracer::TangentTracer;
 use crate::kernel::Kernel;
-use crate::math::{det, min2, PI};
+use crate::math::{det, min2, EFF_ZERO, PI};
 use crate::surface::surface::p2::SurfaceKind;
 use crate::surface::surface::Surface;
 
@@ -279,6 +286,17 @@ impl Side<'_, '_> {
                 }
             }
         }
+        // A node at the corner is this arc's end only when the side reaches it without
+        // crossing the other surface first. The walk also brings the foot up to that corner.
+        if bad.is_none_or(|w| w == limit) {
+            let held = self.foot.get();
+            let node = self.corner_node(k, limit);
+            self.foot.set(held);
+            if node?.is_some() {
+                self.foot.set(foot);
+                return Ok((limit, false));
+            }
+        }
         if let (Some(mut bad), true) = (bad, tip) {
             loop {
                 let mid = 0.5 * (good + bad);
@@ -332,6 +350,125 @@ impl Side<'_, '_> {
     ) -> Result<Option<f64>> {
         self.foot.set(foot);
         self.across(k, w, sign, near)
+    }
+
+    /// The unique branch entering both domains at a corner on this side, if the surfaces
+    /// meet there to rounding with parallel normals and an indefinite curvature difference.
+    /// A touch, a gap, or two branches entering the domains leaves the ordinary end search.
+    fn corner_node(&self, k: &Kernel, w: f64) -> Result<Option<TsectPnt>> {
+        let (lo, hi) = self.along();
+        if (w != lo && w != hi) || self.height(k, w, self.value)?.is_none() {
+            return Ok(None);
+        }
+        let own = self.uv(w, self.value);
+        let foot = snapped_to_side(self.foot.get(), self.si.domain(other(self.on)));
+        let uvs = match self.on {
+            SrfIndex::First => [own, foot],
+            SrfIndex::Second => [foot, own],
+        };
+        let surfaces = [
+            self.si.surface(SrfIndex::First),
+            self.si.surface(SrfIndex::Second),
+        ];
+        let [s1, s2] = surfaces;
+        let [a, b] = uvs;
+        let (p1, p2) = (s1.evaluate_point(k, a)?, s2.evaluate_point(k, b)?);
+        let size = 1.0 + p1.max_dimension().max(p2.max_dimension());
+        if !(p1.distance(p2) <= EFF_ZERO * size) {
+            return Ok(None);
+        }
+        let tracer = TangentTracer::new(
+            surfaces,
+            self.si.uv_domains,
+            self.si.this_approx_tol_3d,
+            size,
+        );
+        let Some(e1) = tracer.eval(k, 0, a.x, a.y)? else {
+            return Ok(None);
+        };
+        let Some(e2) = tracer.eval(k, 1, b.x, b.y)? else {
+            return Ok(None);
+        };
+        // The same zero-cross-product boundary as point_at, not the marcher's much wider
+        // near-parallel band. A crossing merely close to a corner must keep its own end.
+        if !(e1.n.cross(e2.n).length() <= 1e-13) {
+            return Ok(None);
+        }
+        let x = [a.x, a.y, b.x, b.y];
+        let Some(lines) = branch_lines(k, &tracer, &x)? else {
+            return Ok(None);
+        };
+        let mut entering = None;
+        for line in lines {
+            for direction in [line, -line] {
+                let Some([du1, dv1, du2, dv2]) = tracer.drop_dir(k, &x, direction)? else {
+                    continue;
+                };
+                let derivatives = [Point2::new(du1, dv1), Point2::new(du2, dv2)];
+                let Some(entered) = self.entering_parameters(uvs, derivatives) else {
+                    continue;
+                };
+                if entering.is_some() {
+                    return Ok(None);
+                }
+                // Just inside the corner, n1 x n2 = step * change + O(step^2).
+                // Orient the exact line as that cross product, as point_at does elsewhere.
+                let change =
+                    (e1.nu * du1 + e1.nv * dv1).cross(e2.n) + e1.n.cross(e2.nu * du2 + e2.nv * dv2);
+                let along = change.dot(direction);
+                if !(along.is_finite() && along != 0.0) {
+                    return Ok(None);
+                }
+                let direction = if along > 0.0 { direction } else { -direction };
+                entering = Some((direction, entered));
+            }
+        }
+        let Some((direction, uvs)) = entering else {
+            return Ok(None);
+        };
+        let mut p = TsectPnt::zeroed();
+        // Suppress the marcher's singularity guess: the branch is already determined.
+        p.point_type = IntersectionPointType::Singularity;
+        p.curve_pv[1] = direction;
+        self.si.compute_point_values(k, uvs, &mut p, None, None)?;
+        p.point_type = IntersectionPointType::Singularity;
+        p.curve_pv[1] = direction;
+        drop_crv_deriv(&mut p)?;
+        Ok(Some(p))
+    }
+
+    /// Parameters on the sides a branch enters. This side's own corner must be entered;
+    /// the other surface's periodic seam may need its equivalent parameter on the far side.
+    fn entering_parameters(
+        &self,
+        uvs: [Point2; 2],
+        derivatives: [Point2; 2],
+    ) -> Option<[Point2; 2]> {
+        let mut entered = uvs;
+        for (((((s, uv), d), out), closed_u), closed_v) in [SrfIndex::First, SrfIndex::Second]
+            .into_iter()
+            .zip(uvs)
+            .zip(derivatives)
+            .zip(&mut entered)
+            .zip(self.si.closed_u)
+            .zip(self.si.closed_v)
+        {
+            let dom = self.si.domain(s);
+            let into = |at: f64, rate: f64, lo: f64, hi: f64, closed: bool| {
+                if at == lo && rate < 0.0 {
+                    (closed && s != self.on).then_some(hi)
+                } else if at == hi && rate > 0.0 {
+                    (closed && s != self.on).then_some(lo)
+                } else {
+                    Some(at)
+                }
+            };
+            *out = Point2::new(
+                into(uv.x, d.x, dom.min().x, dom.max().x, closed_u)?,
+                into(uv.y, d.y, dom.min().y, dom.max().y, closed_v)?,
+            );
+        }
+        Some(entered)
     }
 
     /// The point on both surfaces at `w` along the side and `a` across.
@@ -430,6 +567,14 @@ impl Side<'_, '_> {
             }
             let w = w_of(t);
             let end = t <= 0.0 || t >= 1.0;
+            if end {
+                let held = self.foot.get();
+                let node = self.corner_node(k, w);
+                self.foot.set(held);
+                if let Some(p) = node? {
+                    return Ok(Some((t, p)));
+                }
+            }
             let tip = (t <= 0.0 && tip0) || (t >= 1.0 && tip1);
             let a = if tip {
                 self.value
@@ -701,6 +846,72 @@ pub(super) fn take_as_trace(si: &mut SurfaceIntersector<'_>, points: Vec<TsectPn
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eval::{Frame, Surface as Definition};
+    use crate::intersect::adv_surface_intersector::AdvSurfaceIntersector;
+    use crate::surface::from_parameters::from_parameters;
+    use crate::surface::surface::p4::NoObject;
+
+    /// At (200, 0, 0), the normal sections of the torus have curvatures 1/200 and
+    /// 1/50, while the sphere has 1/199.999 in both directions. Their difference
+    /// vanishes along z/y = +/-sqrt(0.001/599.997). One ray enters each corner.
+    #[test]
+    fn a_crossing_at_a_seam_corner_keeps_its_branch_direction() {
+        let k = Kernel::default();
+        let frame = |x| Frame {
+            origin: [x, 0.0, 0.0],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 1.0, 0.0],
+        };
+        let turn = core::f64::consts::TAU;
+        let (torus, td) = from_parameters(
+            &k,
+            &Definition::Torus {
+                frame: frame(0.0),
+                major_radius: 150.0,
+                minor_radius: 50.0,
+                tube_start: 0.0,
+            },
+            [[0.0, turn], [0.0, turn]],
+        )
+        .unwrap();
+        for radius in [199.999, 199.998] {
+            let (sphere, sd) = from_parameters(
+                &k,
+                &Definition::Sphere {
+                    frame: frame(0.001),
+                    radius,
+                },
+                [[0.0, turn], [-0.5 * PI, 0.5 * PI]],
+            )
+            .unwrap();
+            let si: AdvSurfaceIntersector<'_, '_, NoObject> =
+                AdvSurfaceIntersector::new(&k, &torus, &td, &sphere, &sd, false).unwrap();
+            let side = Side {
+                si: &si.base,
+                on: SrfIndex::First,
+                along_u: true,
+                value: td.min().y,
+                point: (0.5 * (td.min().x + td.max().x), td.min().y + 0.1),
+                foot: Cell::new(Point2::new(
+                    0.5 * (sd.min().x + sd.max().x),
+                    0.5 * (sd.min().y + sd.max().y),
+                )),
+            };
+            for w in [td.min().x, td.max().x] {
+                let found = side.corner_node(&k, w).unwrap();
+                if radius == 199.998 {
+                    assert!(found.is_none(), "an ordinary crossing is not a corner node");
+                    continue;
+                }
+                let p = found.expect("the branch entering the corner");
+                assert!(p.crv_pos().distance(Point3::new(200.0, 0.0, 0.0)) < 1e-9);
+                let d = p.crv_deriv();
+                let slope = (0.001_f64 / 599.997).sqrt();
+                assert!(d.x.abs() < 1e-10);
+                assert!((d.z.abs() / d.y.abs() - slope).abs() < 1e-10);
+            }
+        }
+    }
 
     /// The try outward that lands on the root itself, or a step between that does, is the root.
     #[test]
