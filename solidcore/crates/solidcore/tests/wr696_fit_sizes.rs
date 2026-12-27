@@ -155,6 +155,133 @@ fn a_concave_round_past_a_wall_rolls_on_its_top_edge_and_ends_on_the_end_faces()
     );
 }
 
+/// A prism in the sketch's XZ plane, swept toward -Y, as the wall in the report.
+fn wall_prism(k: &mut Kernel, profile: &[[f64; 2]], depth: f64, turned: bool) -> Brep {
+    use solidcore::curve::curve::Curve;
+    use solidcore::math::Vec3;
+    use solidcore::primitive::api_curves::create_line_segment;
+    use solidcore::sweep::api_brep::create_linear_sweep;
+
+    let placed = |p: Point3| {
+        if turned {
+            Point3::new(p.z, p.x, p.y)
+        } else {
+            p
+        }
+    };
+    let points: Vec<_> = profile
+        .iter()
+        .map(|p| placed(Point3::new(p[0], 0.0, p[1])))
+        .collect();
+    let curves: Vec<Curve> = points
+        .iter()
+        .zip(points.iter().cycle().skip(1))
+        .map(|(&a, &b)| create_line_segment(a, b).unwrap().into())
+        .collect();
+    let refs: Vec<_> = curves.iter().map(Some).collect();
+    let direction = placed(Vec3::new(0.0, -1.0, 0.0));
+    create_linear_sweep(k, &refs, direction, depth, true).unwrap()
+}
+
+/// Green's theorem for the added section, bounded by the foot O=(0,0), the floor,
+/// the ball's arc, and the wall OT, T=(a,h). A ball touching the floor and T has
+/// centre C=(a+s,r), s=sqrt(r^2-(r-h)^2), and an arc of angle
+/// beta=acos((r-h)/r). The straight segments contribute zero; the arc integral is
+/// (C.x*h + r*s - r^2*beta)/2. Multiplying by depth gives the exact added volume.
+/// Below overflow the ball touches both planes: the usual spandrel is
+/// r^2*(cot(theta/2)-(pi-theta)/2), theta=atan2(h,a).
+fn wall_round_area(top: [f64; 2], radius: f64) -> f64 {
+    let [a, h] = top;
+    let theta = det::atan2(h, a);
+    let fit = h / (1.0 + det::cos(theta));
+    if radius <= fit {
+        return radius * radius * (1.0 / det::tan(theta / 2.0) - (PI - theta) / 2.0);
+    }
+    let s = (2.0 * radius * h - h * h).sqrt();
+    ((a + s) * h + radius * s - radius * radius * det::acos((radius - h) / radius)) / 2.0
+}
+
+fn check_wall_round(profile: &[[f64; 2]], depth: f64, radius: f64, turned: bool) {
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+
+    // The original prism's exact volume is its polygon's shoelace area times depth.
+    let area = profile
+        .iter()
+        .zip(profile.iter().cycle().skip(1))
+        .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+        .sum::<f64>()
+        .abs()
+        / 2.0;
+    let expected = depth * (area + wall_round_area(profile[4], radius));
+    let mut k = kernel();
+    let mut body = wall_prism(&mut k, profile, depth, turned);
+    let at = if turned {
+        Point3::new(0.0, 0.0, -depth / 2.0)
+    } else {
+        Point3::new(0.0, -depth / 2.0, 0.0)
+    };
+    let e = pick(&k, &body, at);
+    fillet_edges(&mut k, &mut body, &[e], radius, 1, 2, 0.0).unwrap();
+    for level in [CheckLevel::Level0, CheckLevel::Level1, CheckLevel::Level2] {
+        let checked = check_brep(&mut k, &mut body, level).unwrap();
+        assert!(checked.is_valid(), "{level:?}: {:?}", checked.lines());
+    }
+    assert_eq!(lumps(&body), 1);
+    let got = volume_of(&k, &mut body);
+    assert!(
+        (got - expected).abs() < 1e-6 * expected,
+        "{got} != {expected}"
+    );
+}
+
+#[test]
+fn a_foot_round_rolls_on_a_thin_walls_top_edge() {
+    let profile = [
+        [-5.846606, -11.60535],
+        [8.14239, -11.60535],
+        [8.14239, 0.0],
+        [0.0, 0.0],
+        [1.530756, 2.881161],
+        [-5.846606, -7.295929],
+    ];
+    // The report's rounded 124.367 mm^3 is 124.367369203927 from the arc above.
+    let added = 24.845149 * wall_round_area(profile[4], 3.86845);
+    assert!((added - 124.367369203927).abs() < 1e-9);
+    for scale in [1.0, 2.0] {
+        let sized = profile.map(|p| [p[0] * scale, p[1] * scale]);
+        for turned in [false, true] {
+            check_wall_round(&sized, 24.845149 * scale, 3.86845 * scale, turned);
+        }
+    }
+    // Just before contact passes the top edge the old plane/plane round is right.
+    let theta = det::atan2(profile[4][1], profile[4][0]);
+    let on_wall = profile[4][1] / (1.0 + det::cos(theta));
+    check_wall_round(&profile, 24.845149, on_wall * 0.999, false);
+}
+
+#[test]
+fn a_foot_round_keeps_the_top_edge_at_small_and_large_wedge_angles() {
+    // The second report: top (2,3.5), R5, depth 20. The same arc adds
+    // 158.898242407327 mm^3, independent of the wall's back slope. The 17-degree
+    // wedge also exercises the crease planner, whose angle budget exceeds 10 degrees.
+    let top = [2.0, 3.5];
+    assert!((20.0 * wall_round_area(top, 5.0) - 158.898242407327).abs() < 1e-9);
+    for wedge in [5.0_f64, 8.0, 10.7, 17.0, 20.0, 35.0] {
+        let slope = det::atan2(top[1], top[0]) - wedge.to_radians();
+        let profile = [
+            [-10.0, -30.0],
+            [12.0, -30.0],
+            [12.0, 0.0],
+            [0.0, 0.0],
+            top,
+            [-10.0, top[1] - 12.0 * det::tan(slope)],
+        ];
+        for turned in [false, true] {
+            check_wall_round(&profile, 20.0, 5.0, turned);
+        }
+    }
+}
+
 /// The L's inner edge blended at a chord width 13: the chord of a ball of radius r in the
 /// square corner is r sqrt 2, its rail reaches the wall's top at r = 8: a width of 8 sqrt 2
 /// (open). The fork's build: 11.303708498984761, kind `SM_FIT_CHORD`.
