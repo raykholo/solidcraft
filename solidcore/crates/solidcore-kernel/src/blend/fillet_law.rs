@@ -156,8 +156,9 @@ pub struct FilletLaw {
     /// Not upstream: the work of the fillet's short proofs; `None`: each proof counts by itself.
     pub proof_work: Option<ProofWork>,
     /// Not upstream: the round is not built as one face, or was refused as one
-    /// ([`Self::dividing_at_rounding`]): the law keeps the fork's limit for a corner, without
-    /// [`slope_rounding`], and rounding in its slope divides the round as it always did (#39682).
+    /// ([`Self::dividing_at_rounding`]): an unfitted law keeps the fork's limit for a corner,
+    /// without [`slope_rounding`]. This does not introduce corners into a law fitted
+    /// from a smooth law along arc length ([`Self::joins_smoothly`]).
     /// Fitted along its edge ([`Self::along_arc_length`]), a law takes it for these edges:
     ///
     /// - A spline edge whose curvature jumps at a knot inside it. The balls' centres change speed
@@ -300,10 +301,10 @@ impl FilletLaw {
     /// Deviation from the fork: an edge interval or edge map that is not finite or has no
     /// length is refused, where the fork returns no corners. And a jump no larger than rounding
     /// makes between two spans as short as those beside the knot ([`slope_rounding`]) is no
-    /// corner, where the fork takes every jump over `1e-12` as one: a smooth law fitted in short
-    /// pieces ([`Self::along_arc_length`]) got a corner at one joint in ten. A law along a
-    /// closed edge, or one whose curvature jumps, keeps the fork's limit
-    /// ([`Self::divides_at_rounding`]).
+    /// corner, where the fork takes every jump over `1e-12` as one. A law fitted from a
+    /// smooth law along arc length ([`Self::joins_smoothly`]) has no interior corners:
+    /// neither rounding of its control radii nor a jump of the edge's curvature creates one.
+    /// Other laws keep the fork's limit when [`Self::divides_at_rounding`] is set.
     ///
     /// # Errors
     ///
@@ -353,6 +354,12 @@ impl FilletLaw {
             if !(ivl.min().is_finite() && ivl.max().is_finite() && ivl.length() > 0.0) {
                 return Err(SolidError::invalid_input(OP_CORNERS, what));
             }
+        }
+        // This is continuity of the defining radius along arc length, not a comparison
+        // of derivatives reconstructed from rounded controls of short Hermite pieces.
+        // A turn of the edge itself is collected separately among the solver's G1 knots.
+        if self.joins_smoothly {
+            return Ok(Vec::new());
         }
         let FilletLawKind::BSpline { law_curve, .. } = &self.kind else {
             return Ok(Vec::new());

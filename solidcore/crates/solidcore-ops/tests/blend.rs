@@ -47894,3 +47894,347 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Natural roof and plan supports from the variable-round report. The prism is
+/// `g(y) <= x <= 100, -80 <= y <= 80, -60 <= z <= f(y)`; without the cut `g = 0`.
+/// On a cubic span write `Y(q) = sum y_j q^j`, `Z(q) = sum z_i q^i`. Its uncut
+/// volume is `100 sum (z_i + 60 delta_i0) j y_j / (i + j)` for `i = 0..3, j = 1..3`.
+/// This gives 910684.644618518 and 910633.821730027 mm³, independently of the fillet.
+///
+/// The plan area is `A = integral (100 - X(q)) Y'(q) dq`, clipped at `y = +/-80`.
+/// The roof's Bezier hull is in `[-11, 1]`, so the cut prism's volume is in `[49 A, 61 A]`.
+/// For the rounded volume we use an enclosure, not the square-wedge formula: every
+/// retained ball has radius below 9 (the fitted control hull is checked below); a point
+/// on it and its roof contact differ in y by at most 18. The roof continued to
+/// `[-98, 98]` is above -24 (checked below by its polynomial hull), so none of these
+/// balls removes the prism below `z = -42`. Thus `18 A <= V_round < V_prism`. These deliberately coarse volume bounds accompany
+/// the exact law-continuity assertion and full validity check; they are not a numerical
+/// prediction of the free-form fillet's mass. Reflection preserves all the integrals.
+///
+/// Without the fix, the 16 mm cut case reports hundreds of law corners and fails at
+/// one of their mandatory sections. The reflected and 20 mm cut cases fail too. The
+/// uncut 16 mm neighbor already builds and stays in this same regression test.
+#[test]
+fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() {
+    use solidcore::blend::fillet_law::{FilletLaw, FilletLawKind};
+    use solidcore::curve::fit_projection::{fit_beziers, fit_splines};
+    use solidcore::geom::extent1d::Extent1d;
+    use solidcore::nurbs::b_spline_curve::{
+        BSplineCurve, BSplineCurveForm, CanonicalData, KnotType,
+    };
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    // Integral of a(q) b'(q), with cubic power coefficients, between the two limits.
+    let integral = |a: [f64; 4], b: [f64; 4], lo: f64, hi: f64| {
+        let mut sum = 0.0;
+        for (i, a) in a.into_iter().enumerate() {
+            for (j, b) in b.into_iter().enumerate().skip(1) {
+                let n = i32::try_from(i + j).unwrap();
+                sum += a * b * j as f64 * (hi.powi(n) - lo.powi(n)) / f64::from(n);
+            }
+        }
+        sum
+    };
+    let power = |p: [f64; 4]| {
+        [
+            p[0],
+            3.0 * (p[1] - p[0]),
+            3.0 * (p[0] - 2.0 * p[1] + p[2]),
+            -p[0] + 3.0 * p[1] - 3.0 * p[2] + p[3],
+        ]
+    };
+    let value = |p: [f64; 4], q: f64| ((p[3] * q + p[2]) * q + p[1]) * q + p[0];
+    let roof16 = [
+        [-80.0, -10.8634],
+        [-64.0, -6.9062],
+        [-48.0, -3.8649],
+        [-32.0, -1.7115],
+        [-16.0, -0.427],
+        [0.0, 0.0],
+        [16.0, -0.427],
+        [32.0, -1.5498],
+        [48.0, -2.9777],
+        [64.0, -4.6943],
+        [80.0, -6.7011],
+    ];
+    let roof20 = [
+        [-80.0, -10.8634],
+        [-60.0, -6.0612],
+        [-40.0, -2.6786],
+        [-20.0, -0.6674],
+        [0.0, 0.0],
+        [20.0, -0.6674],
+        [40.0, -2.2278],
+        [60.0, -4.238],
+        [80.0, -6.7011],
+    ];
+    let plan = [
+        [20.0, -90.0],
+        [35.0, -50.0],
+        [25.0, -10.0],
+        [40.0, 30.0],
+        [60.0, 60.0],
+        [50.0, 90.0],
+    ];
+    let vecs = |points: &[[f64; 2]]| {
+        points
+            .iter()
+            .map(|p| Point2::new(p[0], p[1]))
+            .collect::<Vec<_>>()
+    };
+    let plan_spans = fit_beziers(&vecs(&plan), false).unwrap();
+    let mut area = 0.0;
+    for span in &plan_spans {
+        assert!(span.windows(2).all(|p| p[0].y < p[1].y));
+        let y = power(span.map(|p| p.y));
+        let mut width = power(span.map(|p| -p.x));
+        width[0] += 100.0;
+        let limit = |target: f64| {
+            let (mut lo, mut hi) = (0.0, 1.0);
+            for _ in 0..60 {
+                let mid = 0.5 * (lo + hi);
+                if value(y, mid) < target {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        };
+        if span[3].y > -80.0 && span[0].y < 80.0 {
+            area += integral(width, y, limit(-80.0), limit(80.0));
+        }
+    }
+    let knots = [
+        0.0, 0.0, 0.0, 0.0, 0.2, 0.2, 0.2, 0.35, 0.35, 0.35, 0.5, 0.5, 0.5, 0.65, 0.65, 0.65, 0.8,
+        0.8, 0.8, 1.0, 1.0, 1.0, 1.0,
+    ];
+    // The six Hermite cubics of the report, derived from its seven radii and secant slopes.
+    let radii = [
+        2.0,
+        7.0 / 3.0,
+        43.0 / 21.0,
+        3.0,
+        26.0 / 7.0,
+        37.0 / 6.0,
+        7.0,
+        47.0 / 6.0,
+        8.0,
+        8.0,
+        8.0,
+        47.0 / 6.0,
+        7.0,
+        37.0 / 6.0,
+        26.0 / 7.0,
+        3.0,
+        43.0 / 21.0,
+        7.0 / 3.0,
+        2.0,
+    ];
+    let mut reflected_volumes = Vec::new();
+    let mut failures = Vec::new();
+    for (roof, cut, mirror) in [
+        (roof16.as_slice(), false, false),
+        (roof16.as_slice(), true, false),
+        (roof16.as_slice(), true, true),
+        (roof20.as_slice(), true, false),
+    ] {
+        all_fixes();
+        let roof_spans = fit_beziers(&vecs(roof), false).unwrap();
+        let mut uncut = 0.0;
+        for span in &roof_spans {
+            assert!(span.iter().all(|p| (-11.0..=1.0).contains(&p.y)));
+            let mut height = power(span.map(|p| p.y));
+            height[0] += 60.0;
+            uncut += 100.0 * integral(height, power(span.map(|p| p.x)), 0.0, 1.0);
+        }
+        let want = if roof.len() == roof16.len() {
+            910_684.644_618_518
+        } else {
+            910_633.821_730_027
+        };
+        assert!((uncut - want).abs() < 1e-6);
+        // Continue each natural end span two spans: these cover y in [-98, 98].
+        // Reparameterising the cubic on [-2, 0] or [1, 3] gives its Bezier hull there.
+        for (span, a, b, target) in [
+            (roof_spans[0], -2.0, 0.0, -98.0),
+            (*roof_spans.last().unwrap(), 1.0, 3.0, 98.0),
+        ] {
+            let y = power(span.map(|p| p.x));
+            let z = power(span.map(|p| p.y));
+            assert!(value(y, a) <= target && value(y, b) >= target);
+            let dz = |q: f64| (3.0 * z[3] * q + 2.0 * z[2]) * q + z[1];
+            let ends = [
+                value(z, a),
+                value(z, a) + (b - a) * dz(a) / 3.0,
+                value(z, b) - (b - a) * dz(b) / 3.0,
+                value(z, b),
+            ];
+            assert!(ends.into_iter().all(|z| z > -24.0));
+        }
+        let sign = if mirror { -1.0 } else { 1.0 };
+        let roof_place = |p: Point2| [0.0, sign * p.x, p.y];
+        let profile =
+            |points: &[[f64; 2]], closure: [[f64; 2]; 4], place: &dyn Fn(Point2) -> [f64; 3]| {
+                let mut curves: Vec<Curve> = fit_splines(&vecs(points), false, 16_384)
+                    .unwrap()
+                    .into_iter()
+                    .map(|s| Curve::Nurbs {
+                        degree: s.degree,
+                        points: s
+                            .points
+                            .into_iter()
+                            .map(|p| {
+                                let [x, y, z] = place(p);
+                                [x, y, z, 1.0]
+                            })
+                            .collect(),
+                        knots: s.knots,
+                    })
+                    .collect();
+                for pair in closure.windows(2) {
+                    curves.push(Curve::Line {
+                        start: place(Point2::new(pair[0][0], pair[0][1])),
+                        end: place(Point2::new(pair[1][0], pair[1][1])),
+                    });
+                }
+                curves
+            };
+        let roof_profile = profile(
+            roof,
+            [
+                [80.0, -6.7011],
+                [80.0, -60.0],
+                [-80.0, -60.0],
+                [-80.0, -10.8634],
+            ],
+            &roof_place,
+        );
+        let mut body = extrude(
+            &roof_profile,
+            [1.0, 0.0, 0.0],
+            100.0,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap();
+        assert!((volume(&body) - uncut).abs() < 1e-6);
+        if cut {
+            let plan_profile = profile(
+                &plan,
+                [[50.0, 90.0], [-10.0, 90.0], [-10.0, -90.0], [20.0, -90.0]],
+                &|p| [p.x, sign * p.y, -100.0],
+            );
+            let tool = extrude(
+                &plan_profile,
+                [0.0, 0.0, 1.0],
+                200.0,
+                0.0,
+                DraftCorner::default(),
+                true,
+            )
+            .unwrap();
+            body = boolean(body, tool, BooleanOp::Subtract).unwrap().unwrap();
+        }
+        let a = if cut { area } else { 16_000.0 };
+        let before = volume(&body);
+        assert!((49.0 * a..=61.0 * a).contains(&before));
+        let pick = [if cut { 25.0 } else { 0.0 }, -10.0 * sign, -0.1667];
+        // The report's picks are displaced from the exact edge: select the nearest edge,
+        // just as the command does, rather than requiring the test helper's 1e-6 distance.
+        let (k, brep) = kernel_copy(&body);
+        let (index, &eid) = brep
+            .edge_list()
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                let gap = |e| {
+                    edge_closest_point(&k, &brep, e, Vec3::new(pick[0], pick[1], pick[2]))
+                        .unwrap()
+                        .closest
+                        .distance
+                };
+                gap(**a).total_cmp(&gap(**b))
+            })
+            .unwrap();
+        let cps: Vec<Vec3> = radii.iter().map(|&r| Vec3::new(r, 0.0, 0.0)).collect();
+        let law_curve = BSplineCurve::create_canonical(&CanonicalData {
+            dim: 3,
+            degree: 3,
+            control_points: &cps,
+            form: BSplineCurveForm::Unspecified,
+            knot_multiplicities: &[4, 3, 3, 3, 3, 3, 4],
+            knots: &[0.0, 0.2, 0.35, 0.5, 0.65, 0.8, 1.0],
+            knot_type: KnotType::Unspecified,
+            weights: None,
+            trim: None,
+        })
+        .unwrap();
+        let law = FilletLaw::bspline(law_curve, &Extent1d::from_min_max(0.0, 1.0));
+        let ivl = brep.edge(eid).unwrap().interval;
+        if let Some(fitted) = law
+            .along_arc_length(
+                &k,
+                edge::curve(&brep, eid).unwrap().unwrap(),
+                &ivl,
+                false,
+                0.5,
+            )
+            .unwrap()
+        {
+            let corners = fitted.corner_parameters(&ivl, false).unwrap();
+            if !corners.is_empty() {
+                failures.push(format!(
+                    "{} points, cut={cut}, mirror={mirror}: false corners {corners:?}",
+                    roof.len()
+                ));
+            }
+            let FilletLawKind::BSpline { law_curve, .. } = &fitted.kind else {
+                panic!("an arc-length fit is a spline")
+            };
+            assert!(law_curve
+                .control_points()
+                .unwrap()
+                .iter()
+                .all(|p| p.x < 9.0));
+        }
+        let made = fillet_variable_from(
+            &body,
+            index,
+            [if cut { 23.0 } else { 0.0 }, -80.0 * sign, -10.8634],
+            3,
+            &knots,
+            &radii,
+        );
+        if let Err(error) = made {
+            failures.push(format!(
+                "{} points, cut={cut}, mirror={mirror}: {error:?}",
+                roof.len()
+            ));
+            continue;
+        }
+        let report = body.check(CheckLevel::All).unwrap();
+        if !report.is_valid() {
+            failures.push(format!(
+                "{} points, cut={cut}, mirror={mirror}: {}",
+                roof.len(),
+                report.text
+            ));
+        }
+        let after = volume(&body);
+        if !(18.0 * a..before).contains(&after) {
+            failures.push(format!(
+                "{} points, cut={cut}, mirror={mirror}: volume {after} of {before}",
+                roof.len()
+            ));
+        }
+        if cut && roof.len() == roof16.len() {
+            reflected_volumes.push(after);
+        }
+    }
+    if reflected_volumes.len() == 2 {
+        assert!((reflected_volumes[0] - reflected_volumes[1]).abs() < 1e-6 * reflected_volumes[0]);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

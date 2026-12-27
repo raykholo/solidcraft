@@ -1,0 +1,1 @@
+blend: a smooth variable radius fitted along an edge keeps its defining continuity instead of acquiring corners from rounded fit controls, including beside a spline wall (#42139)

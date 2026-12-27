@@ -1,0 +1,1 @@
+offset: a cut's tool grown with a smooth variable round takes no corners from rounding in the round's radius, as the fillet does (#42139)
