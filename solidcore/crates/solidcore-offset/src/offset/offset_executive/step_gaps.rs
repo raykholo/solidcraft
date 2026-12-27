@@ -1168,6 +1168,10 @@ impl OffsetExecutive {
         };
         let ivl = curve.natural_interval();
         let gap_end = curve.evaluate_point(if at_curve_start { ivl.min() } else { ivl.max() })?;
+        eprintln!(
+            "DIAG close-gap face={f:?} original={original_vertex:?} \
+             vertex={vertex_point:?} curve_end={gap_end:?} tolerance={tol}",
+        );
 
         // A vertex that moved along the edge into it (a step down): the edge is trimmed to
         // it.
@@ -2753,6 +2757,12 @@ fn corner_split(
     let mut edges = crate::topology::vertex::edges(original, v0, None)?;
     edges.sort_unstable();
     edges.dedup();
+    eprintln!(
+        "DIAG planar-corner point={:?} degree={} skipped={}",
+        original.vertex(v0)?.point,
+        edges.len(),
+        edges.len() != 4,
+    );
     if edges.len() != 4 {
         return Ok(None);
     }
@@ -4728,11 +4738,21 @@ impl OffsetExecutive {
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Option<CornerSplit>> {
         if pinches_an_outline(original, v0)? {
+            eprintln!(
+                "DIAG curved-corner point={:?} pinched=true",
+                original.vertex(v0)?.point,
+            );
             return Ok(None);
         }
         let mut edges = crate::topology::vertex::edges(original, v0, None)?;
         edges.sort_unstable();
         edges.dedup();
+        eprintln!(
+            "DIAG curved-corner point={:?} degree={} skipped={}",
+            original.vertex(v0)?.point,
+            edges.len(),
+            edges.len() != 4,
+        );
         if edges.len() != 4 {
             return Ok(None);
         }

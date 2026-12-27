@@ -6980,6 +6980,20 @@ impl OffsetGeometryCreation {
                 }
             } // end 2nd iteration branch
 
+            if executive.is_local_operation() {
+                let far = brep
+                    .edge_other_vertex(base_edge, base_vertex)?
+                    .map(|v| brep.vertex_point(v))
+                    .transpose()?;
+                eprintln!(
+                    "DIAG neighbours base={:?} far={far:?} end={i} degree={} tangent={} adjacent={}",
+                    brep.vertex_point(base_vertex)?,
+                    brep.vertex_edges(base_vertex)?.len(),
+                    tan_eus.len(),
+                    off_adj_eus.len(),
+                );
+            }
+
             if executive.refines_thread_corners()
                 && !executive.is_kept_pinch(base_vertex)
                 && !brep.edge_is_closed(base_edge)?
@@ -7888,6 +7902,15 @@ impl OffsetGeometryCreation {
 
                     // search for the best solution
                     let dist_moved = distance(pnt, base_point);
+                    if executive.is_local_operation() {
+                        let face_cut = face_solutions
+                            .iter()
+                            .any(|&(lo, hi)| lo <= ix && ix < hi);
+                        eprintln!(
+                            "DIAG candidate base={base_point:?} end={i} candidate={ix} \
+                             point={pnt:?} distance={dist_moved} face_cut={face_cut}",
+                        );
+                    }
                     if open_second && dist_moved < again_dist && (at_first(t)? || first_again(t)?) {
                         again_dist = dist_moved;
                     }
@@ -8027,6 +8050,14 @@ impl OffsetGeometryCreation {
                 }
             }
 
+            if executive.is_local_operation() {
+                let point = curve_of(brep, curve_3d)?.evaluate_point(k, found_param)?;
+                eprintln!(
+                    "DIAG chosen base={base_point:?} end={i} point={point:?} cut={cut} \
+                     dropped={} adjacent_ranges={face_solutions:?}",
+                    dropped.get(i) == Some(&true),
+                );
+            }
             // else set Interval
             trim_ivl.add_value(found_param);
             if let Some(end) = ends.get_mut(i) {
@@ -8484,6 +8515,13 @@ impl OffsetGeometryCreation {
             None
         };
 
+        eprintln!(
+            "DIAG cut-rule base={:?} end={i} degree={} classified={} convex={convex_count} \
+             sided={sided} last={last:?}",
+            brep.vertex_point(base_vertex)?,
+            v_edges.len(),
+            kinds.len(),
+        );
         // Each face's cut nearest the vertex, and which comes first from the edge's other
         // end: the cut nearer, along the curve, to the base edge's middle.
         let mut face_param = [0.0, 0.0];
