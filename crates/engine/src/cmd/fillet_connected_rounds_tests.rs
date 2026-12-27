@@ -3379,3 +3379,69 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
         assert!((v - 13_968.616_885).abs() < 1e-4, "{v}");
     });
 }
+
+/// Diagnostic for #42252, not a regression oracle. The initial rounded notch has
+/// volume 160*100*60 - 60*40*60 + 2*15^2*(1-pi/4)*60 mm^3.
+/// On the left wall a rim round drops r*(1-sin(2 degrees)); it crosses the
+/// chamfer's lower edge at r = 10*tan(20 degrees)/(1-sin(2 degrees)), about 3.77 mm.
+#[test]
+fn a_drafted_notch_rim_at_a_shallow_chamfer_diagnostic() {
+    fn geometry(s: &Session, stage: &str) {
+        let state = s.model.state();
+        let body = &state.body("P").unwrap().body;
+        let record = body.try_record().unwrap();
+        eprintln!("DIAG geometry stage={stage} vertices={:?}", record.vertices);
+        for (i, edge) in record.edges.iter().enumerate() {
+            eprintln!("DIAG geometry stage={stage} edge={i} ends={:?} curve={:?}", edge.vertices, edge.curve);
+        }
+        for (i, face) in record.faces.iter().enumerate() {
+            eprintln!(
+                "DIAG geometry stage={stage} face={i} surface={:?} loops={:?}",
+                solidcraft_kernel::face_surface(body, i),
+                face.loops,
+            );
+        }
+    }
+
+    // Every variant starts afresh. A refused final feature must not prevent the
+    // remaining comparisons from reaching the deciding branches in the same run.
+    for (label, radius, draft, chamfer, first) in [
+        ("draft20-r3", 3.0, true, Some(20), false),
+        ("draft20-r3.5", 3.5, true, Some(20), false),
+        ("draft20-r4", 4.0, true, Some(20), false),
+        ("draft20-r5", 5.0, true, Some(20), false),
+        ("no-draft-r5", 5.0, false, Some(20), false),
+        ("no-chamfer-r5", 5.0, true, None, false),
+        ("draft45-r5", 5.0, true, Some(45), false),
+        ("round-first-r5", 5.0, true, Some(20), true),
+    ] {
+        eprintln!("DIAG variant={label} begin");
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner":[0,0,0],"length":160,"width":100,"height":60,"operation":"new","body_name":"P"}));
+        run(&mut s, "solid.box", json!({"corner":[50,60,-5],"length":60,"width":60,"height":80,"operation":"cut","targets":["P"]}));
+        run(&mut s, "solid.fillet", json!({"edges":[[50,60,30],[110,60,30]],"radius":15}));
+        let measure = run(&mut s, "inspect.measure", json!({}));
+        let expected = 816_000.0 + 27_000.0 * (1.0 - std::f64::consts::PI / 4.0);
+        let measured = measure["total"]["volume_mm3"].as_f64().unwrap();
+        assert!((measured - expected).abs() < 1e-3, "{label}: initial volume {measured}, expected {expected}");
+        if draft {
+            run(&mut s, "solid.draft", json!({"body":"P","faces":[[80,60,30],[50,90,30]],"angle":2,"neutral":{"origin":[0,0,0],"normal":[0,0,1]}}));
+        }
+        geometry(&s, "before-chamfer");
+        let round = json!({"edges":[[80,60,60]],"radius":radius});
+        if first {
+            run(&mut s, "solid.fillet", round.clone());
+        }
+        if let Some(angle) = chamfer {
+            run(&mut s, "solid.chamfer", json!({"edges":[[25,100,60]],"distance":10,"angle":angle}));
+        }
+        geometry(&s, "before-final-round");
+        if !first {
+            let made = s.execute("solid.fillet", &round);
+            eprintln!("DIAG variant={label} final_round={made:?}");
+        }
+        eprintln!("DIAG variant={label} features={:?}", s.model.results);
+        let measured = s.execute("inspect.measure", &json!({}));
+        eprintln!("DIAG variant={label} measure={measured:?} end");
+    }
+}

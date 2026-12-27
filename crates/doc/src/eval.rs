@@ -42216,6 +42216,7 @@ fn eval_feature_kind(
                 let edges = if chain { kernel::tangent_chain(&mb.body, picked_edges)? } else { picked_edges.to_vec() };
                 let mut note = None;
                 let propagated = edges.len() > picked;
+                eprintln!("DIAG chain radius={r} picked={picked_edges:?} expanded={edges:?}");
                 // This body's edges' own radii, found by their resolved points.
                 let each: Option<Vec<f64>> =
                     each_r.as_ref().map(|_| edges.iter().map(|e| radius_of.get(&key(ti, e)).map_or(r, |(_, x)| *x)).collect());

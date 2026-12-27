@@ -3654,6 +3654,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         while let Some(solver) = self.solvers.get(index).copied() {
             index += 1;
             let judged = access.geometry_rails_fit_judged(k, solver, self)?;
+            eprintln!("DIAG rails solver_number={index} judged={judged:?}");
             let continued = !judged.continued_cliffs.is_empty();
             self.passed_end_rim |= judged.end_rim_passed;
             if judged.concave_overflow_trim {
@@ -3689,6 +3690,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             // rail passes the side's far end to within the tolerance, which overflows
             // nothing.
             let end_run = access.geometry_mixed_end_run(k, solver, self)?;
+            eprintln!("DIAG end_fit solver_number={index} fit={end_fit} continued={continued}");
+            if let Some(run) = end_run {
+                eprintln!("DIAG mixed_end clear={} into_material={} fit={:?}", run.clear, run.into_material, run.fit.map(|f| (f.size, f.kind)));
+            }
             if let Some(run) = end_run {
                 self.end_runs.push((solver, run));
                 if run.clear && run.into_material && access.geometry_generator_is_linear(solver)? {
@@ -3818,6 +3823,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                     .into();
             return Err(failure());
         }
+        eprintln!(
+            "DIAG overflow overflow={overflow} concave={concave} concave_overflow={concave_overflow} rolled={rolled_overflow} crash={concave_crash} wraps={wraps} into_material={round_into_material} rolls_over={rolls_over} global_merge={}",
+            self.options.global_merge,
+        );
         if overflow {
             // Known cliffs, the Roll-over's concave chain and certified fixed-offset
             // concave crashes are trimmed at their creases. A rail leaving its support
@@ -4742,6 +4751,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
     /// `NoteError(NoRoom, comment)` (`NoRoom` is not an upstream code), then `SM_ERR`; the
     /// error info also names the refusal (`reason`, not upstream).
     pub(super) fn record_no_room(&mut self, reason: NoRoomReason, comment: &str) -> Result<()> {
+        eprintln!("DIAG no_room reason={reason:?} comment={comment} fit_radius={}", self.fit_radius);
         // The generic NoteError overload changes exactly these two members.
         self.error.code = FilletErrorType::NoRoom as i32;
         self.error.comment = comment.into();

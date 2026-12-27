@@ -875,6 +875,7 @@ fn session_refusal_in(
     names: Names<'_>,
 ) -> std::result::Result<SessionRefusal, SolidError> {
     let info = s.error_info();
+    eprintln!("DIAG session raw={e:?} info={info:?} fit={:?} corner={}", s.fit_size(), call.corner);
     if let SolidError::BlendRefused {
         refusal: BlendRefusal::SetbackTooShort { vertex, least, why },
         ..
@@ -2270,6 +2271,7 @@ fn pass_on(
         });
         let prepared = prepare(k, &mut s, p.edges, p.section, p.laws);
         let prepared_ok = prepared.is_ok();
+        eprintln!("DIAG prepare ok={prepared_ok}");
         // a set-back vertex is no Ball: its corner is the one the setback is set on
         if !p.section.chamfer() {
             for &(v, _) in p.setbacks {
@@ -2288,6 +2290,7 @@ fn pass_on(
         let mut step = prepared
             .and_then(|()| s.create_corners(k, None))
             .map(|()| Ok(Vec::new()));
+        eprintln!("DIAG create_corners ok={}", step.is_ok());
         if s.rolled_past_a_wall() {
             note_wall_roll();
         }
@@ -4093,6 +4096,7 @@ fn blend_impl(
     corners: Corners,
     options: BlendOptions,
 ) -> Result<Blended> {
+    eprintln!("DIAG blend kind={kind:?} edges={edges:?} sizes={sizes:?}");
     let mut op = crate::attempts::begin("ops.blend");
     if crate::attempts::enabled() {
         attempt_features::note_blend_features(
