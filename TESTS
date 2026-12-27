@@ -1,0 +1,6 @@
+solidcore-kernel seam_corner
+solidcore-kernel side_arcs
+solidcore-kernel singular_splits
+solidcore-ops ring_standing_out
+solidcore-ops torus
+solidcore-ops sphere
