@@ -1361,6 +1361,7 @@ fn edge_closes_read(body: &Body, order: &Order, face: usize, motion: Motion) -> 
 }
 
 /// [`transform_face_with`] as built, its refusal as the local operation gives it.
+#[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
 fn transform_face_once(
     body: &Body,
     order: &Order,
@@ -1401,21 +1402,29 @@ fn transform_face_once(
         // and so does any other move, whose result designs already hold.
         if angle == 0.0 && matches!(surface.kind(), SurfaceKind::Plane(_)) {
             let by = Vec3::from_array(translate);
+            eprintln!("DIAG transform picked={picked:?} by={by:?} contract={contract:?}");
             match moved_out_with_fillets(k, b, picked, by, &surface, contract, expect, kept) {
-                Ok(Ok(false)) => {}
-                Ok(stop) => return Ok(stop),
+                Ok(Ok(false)) => eprintln!("DIAG remove-reblend declined"),
+                Ok(stop) => {
+                    eprintln!("DIAG remove-reblend returns {stop:?}");
+                    return Ok(stop);
+                }
                 Err(e) if e.is_cancelled() => return Ok(Err(status(e, &in_order(order)))),
-                Err(_) => {}
+                Err(e) => eprintln!("DIAG remove-reblend error {e:?}"),
             }
             // (solidcraft#38382) a slot or a notch through the fillet stops that: the flat and
             // the pieces of fillet beside it then move as one, where nothing is in the way
             match slid_out_with_fillets(k, b, picked, by, contract, expect, kept) {
-                Ok(Ok(false)) => {}
-                Ok(stop) => return Ok(stop),
+                Ok(Ok(false)) => eprintln!("DIAG slide declined"),
+                Ok(stop) => {
+                    eprintln!("DIAG slide returns {stop:?}");
+                    return Ok(stop);
+                }
                 Err(e) if e.is_cancelled() => return Ok(Err(status(e, &in_order(order)))),
-                Err(_) => {}
+                Err(e) => eprintln!("DIAG slide error {e:?}"),
             }
         }
+        eprintln!("DIAG plain local operation");
         if let Err(e) = local_operation_simple(k, b, &[picked], vec![surface]) {
             return Ok(Err(status(e, &in_order(order))));
         }
@@ -1438,6 +1447,7 @@ fn transform_face_once(
 /// # Errors
 /// The kernel's, from finding the fillets, the move or the proof; `b` is then as it came in.
 #[allow(clippy::too_many_arguments)] // the call's own state, handed on
+#[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
 fn moved_out_with_fillets(
     k: &mut Kernel,
     b: &mut Brep,
@@ -1455,7 +1465,9 @@ fn moved_out_with_fillets(
         |b| {
             let mut exec = OffsetFacesExecutive::inside_corners();
             let tol = b.tolerance();
-            if exec.collect(k, b, &[picked], tol)?.is_empty() {
+            let collected = exec.collect(k, b, &[picked], tol)?;
+            eprintln!("DIAG remove-reblend collected={}", collected.len());
+            if collected.is_empty() {
                 return Ok(Ok(false));
             }
             exec.move_onto(k, b, &[picked], vec![surface.copy(k)?])?;
@@ -1464,6 +1476,7 @@ fn moved_out_with_fillets(
                 Contract::Proved => replace_keeping(k, b, moved, expect, kept)?,
                 Contract::Closed => replace_closed(k, b, moved, expect)?,
             };
+            eprintln!("DIAG remove-reblend gate {made:?}");
             Ok(match made {
                 Ok(()) => Ok(true),
                 Err(e) => ring_failed(e).map_or(Ok(false), Err),
@@ -1480,6 +1493,7 @@ fn moved_out_with_fillets(
 ///
 /// # Errors
 /// The kernel's, from finding the fillets, the move or the proof; `b` is then as it came in.
+#[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
 fn slid_out_with_fillets(
     k: &mut Kernel,
     b: &mut Brep,
@@ -1499,6 +1513,7 @@ fn slid_out_with_fillets(
                 Contract::Proved => replace_keeping(k, b, moved, expect, kept)?,
                 Contract::Closed => replace_closed(k, b, moved, expect)?,
             };
+            eprintln!("DIAG slide gate {made:?}");
             Ok(match made {
                 Ok(()) => Ok(true),
                 Err(e) => ring_failed(e).map_or(Ok(false), Err),

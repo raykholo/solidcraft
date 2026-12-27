@@ -901,6 +901,125 @@ fn transform_face_requires_an_unambiguous_owner() {
     assert!((body_volume(&mut s, "Big") - 24000.).abs() < 1e-6);
 }
 
+/// Diagnostic for #42196: replay the report through commands, including adapter postprocessing.
+#[cfg(feature = "solidcore")]
+#[test]
+#[allow(clippy::disallowed_methods, clippy::print_stderr)] // oracle and temporary probe diagnostics
+fn two_in_line_ribs_with_a_slot_keep_their_foot_fillets_when_the_plate_rises() {
+    struct Part {
+        plate: [f64; 2],
+        h: f64,
+        top: f64,
+        half_rib: f64,
+        radius: f64,
+        ribs: [[f64; 2]; 2],
+        slot: [f64; 2],
+        half_slot: f64,
+        floor: f64,
+        cut_height: f64,
+        rise: f64,
+        reported: f64,
+        pick: [f64; 2],
+    }
+    let mut failures = Vec::new();
+    for p in [
+        Part {
+            plate: [30.0, 27.0],
+            h: 3.693,
+            top: 8.671,
+            half_rib: 1.336,
+            radius: 0.997,
+            ribs: [[-10.5, -4.5], [3.0, 9.0]],
+            slot: [-5.1, 3.6],
+            half_slot: 1.735,
+            floor: 1.508,
+            cut_height: 30.0,
+            rise: 0.199,
+            reported: 3220.8093,
+            pick: [-14.7, -13.2],
+        },
+        Part {
+            plate: [100.0, 90.0],
+            h: 12.192,
+            top: 30.019,
+            half_rib: 5.8945,
+            radius: 3.536,
+            ribs: [[-35.0, -15.0], [10.0, 30.0]],
+            slot: [-17.0, 12.0],
+            half_slot: 7.309,
+            floor: 6.158,
+            cut_height: 100.0,
+            rise: 0.707,
+            reported: 120_597.6473,
+            pick: [-49.0, -44.0],
+        },
+    ] {
+        let [length, width] = p.plate;
+        let [[a, c], [d, f]] = p.ribs;
+        let [lo, hi] = p.slot;
+        let (b, r, s) = (p.half_rib, p.radius, p.half_slot);
+        let build = |h| {
+            let mut session = Session::default();
+            run(&mut session, "solid.box", json!({"corner":[-length/2.0,-width/2.0,0],"length":length,"width":width,"height":h,"operation":"new","body_name":"P"}));
+            for [from, to] in p.ribs {
+                run(&mut session, "solid.box", json!({"corner":[from,-b,0],"length":to-from,"width":2.0*b,"height":p.top,"operation":"join","targets":["P"]}));
+            }
+            run(&mut session, "solid.fillet", json!({"body":"P","edges":[[(a+c)/2.0,b,h],[(d+f)/2.0,b,h]],"radius":r}));
+            run(&mut session, "sketch.create", json!({"plane":"XY","name":"Ps1","offset":p.floor}));
+            run(&mut session, "sketch.line", json!({"points":[[lo,-s],[hi,-s],[hi,s],[lo,s]],"closed":true}));
+            run(&mut session, "sketch.finish", json!({}));
+            run(&mut session, "solid.extrude", json!({"sketch":"Ps1","distance":p.cut_height,"operation":"cut","targets":["P"]}));
+            session
+        };
+        // Full foot area A=r²(1-pi/4). The clipped tails have area
+        // T=integral of r-sqrt(r²-v²), v=0..b+r-s. Remaining rib lengths total
+        // ell_R=(lo-a)+(f-hi); clipped ends total ell_T=(c-lo)+(hi-d).
+        // V(u)=LWu-(hi-lo)2s(u-floor)+ell_R*2b(top-u)+ell_R*A+ell_T*T.
+        let tail_width = b + r - s;
+        let full = r * r * (1.0 - PI / 4.0);
+        let tail =
+            r * tail_width - 0.5 * (tail_width * (r * r - tail_width * tail_width).sqrt() + r * r * (tail_width / r).det_asin());
+        let rib_length = lo - a + f - hi;
+        let tail_length = c - lo + hi - d;
+        let want = |u| {
+            length * width * u - (hi - lo) * 2.0 * s * (u - p.floor) + rib_length * 2.0 * b * (p.top - u) + rib_length * full + tail_length * tail
+        };
+        let raised = p.h + p.rise;
+        let expected = want(raised);
+        assert!((expected - p.reported).abs() < 0.00005);
+        eprintln!("DIAG part plate={:?} rise={} expected={expected:.12}", p.plate, p.rise);
+        let mut original = build(p.h);
+        let mut rebuilt = build(raised);
+        for (name, session, expected) in [("input", &mut original, want(p.h)), ("rebuilt", &mut rebuilt, expected)] {
+            let got = body_volume(session, "P");
+            let state = session.model.state();
+            let body = &state.body("P").unwrap().body;
+            let faces = body.face_count();
+            eprintln!("DIAG {name} volume={got:.12} expected={expected:.12} faces={faces} results={:?}", session.model.results);
+            if (got - expected).abs() >= expected * 1e-9 || faces != 23 {
+                failures.push(format!("{:?} {name}: volume={got} expected={expected} faces={faces}", p.plate));
+            }
+        }
+        // These are the report's own picks, not centroids inferred from a mesh.
+        let at = [p.pick[0], p.pick[1], p.h];
+        let result = original.execute("solid.transform_face", &json!({"body":"P","face":at,"translate":[0,0,p.rise]}));
+        eprintln!("DIAG command result={result:?}");
+        let got = body_volume(&mut original, "P");
+        let state = original.model.state();
+        let body = &state.body("P").unwrap().body;
+        let faces = body.face_count();
+        eprintln!("DIAG command volume={got:.12} expected={expected:.12} faces={faces} results={:?}", original.model.results);
+        if result.is_err()
+            || original.model.results.iter().any(|r| r.error.is_some() || r.warning.is_some())
+            || (got - expected).abs() >= expected * 1e-9
+            || faces != 23
+        {
+            failures.push(format!("{:?} command: volume={got} expected={expected} faces={faces}", p.plate));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A cap r 30, 20 high, with a round groove (torus 15 / 2) in its top. The face inside the groove
 /// keeps the top's own name, as the groove is all it has beside it. Offset Face moves the faces
 /// picked and no other, when it is made, edited, picked again and opened again.

@@ -822,6 +822,7 @@ pub(crate) fn moved_faces(r: Body, history: Option<History>, input: &Body, chose
 
 /// Retrim a single support. Resolve the pick on the original body, without healing away
 /// split faces, and carry that exact face into the tagged copy in its native order.
+#[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
 pub fn transform_face(b: &Body, at: Vec3, translate: Vec3, origin: Vec3, axis: Vec3, angle: f64) -> Result<Body> {
     const NAME: &str = "transform face";
     let _span = solidcraft_profile::span("kernel", "transform_face");
@@ -860,20 +861,24 @@ pub fn transform_face(b: &Body, at: Vec3, translate: Vec3, origin: Vec3, axis: V
             return Ok(past.with_split_lines(b.splits.clone()).inherit_regularization_protection(b));
         }
     };
+    eprintln!("DIAG adapter raw changed={changed}");
     if !changed {
         solidcraft_smlib::trace::exported(&r, b.record());
         return Ok(b.unchanged_step());
     }
     let (r, h) = finish_run(NAME, b, &sb, Some(order), r)?;
+    eprintln!("DIAG adapter exported volume={:?} boxes={:?}", r.measured_volume(), r.face_boxes());
     let mut moved = moved_faces(r, h, b, &[chosen]);
     let apart = solidcore_ops::boolean::kept_so_far();
     if let Some(settled) = crate::swept_face::settled(NAME, b, &[chosen], along, &moved)? {
+        eprintln!("DIAG adapter settled replaces result");
         if let Some(along) = along.filter(|_| solidcore_ops::boolean::kept_so_far() != apart) {
             // (moved the same way, a face that lies on this one goes into its own solid where this goes out)
             crate::swept_face::one_meant(NAME, b, &[chosen], &[at], [along, -along], &settled)?;
         }
         moved = settled;
     }
+    eprintln!("DIAG adapter final volume={:?} boxes={:?}", moved.measured_volume(), moved.face_boxes());
     Ok(moved.with_split_lines(b.splits.clone()).inherit_regularization_protection(b))
 }
 

@@ -1308,6 +1308,7 @@ impl OffsetFacesExecutive {
     /// evaluations and drops (`SER`); `SM_ERR_NULL_POINTER` for a moved face or blend
     /// surface missing.
     #[allow(clippy::too_many_lines)] // one fork routine
+    #[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
     pub fn collect(
         &mut self,
         k: &mut Kernel,
@@ -1343,6 +1344,10 @@ impl OffsetFacesExecutive {
                 }
 
                 let mut id = identify_along(k, b, blend, e, &options)?;
+                eprintln!(
+                    "DIAG collect moved={moved:?} candidate={blend:?} edge={e:?} fillet={} rails={:?}/{:?}",
+                    id.is_fillet, id.rail_edges_min, id.rail_edges_max
+                );
                 if !id.is_fillet {
                     let trimmed = b.with_rollback(
                         |b| self.trimmed_beside(k, b, blend, faces, &options),
@@ -1364,7 +1369,13 @@ impl OffsetFacesExecutive {
                     continue;
                 }
                 match Self::recognised(k, b, blend, &id, tol, &[])? {
-                    Recognised::Blend(followed, _) => blends.push(*followed),
+                    Recognised::Blend(followed, _) => {
+                        eprintln!(
+                            "DIAG collect takes face={:?} size={} rails={:?}",
+                            followed.blend, followed.size, followed.rails
+                        );
+                        blends.push(*followed);
+                    }
                     Recognised::NoEdge => {}
                     Recognised::EndOfLink(supports) => ends_of_links.push(supports),
                     Recognised::Unsupported(why) => {
@@ -5164,6 +5175,7 @@ impl OffsetFacesExecutive {
     /// # Errors
     ///
     /// Those of [`Self::reblend`].
+    #[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
     fn reblend_some(
         &mut self,
         k: &mut Kernel,
@@ -5181,6 +5193,7 @@ impl OffsetFacesExecutive {
             if !which.contains(&ii) {
                 continue;
             }
+            eprintln!("DIAG reblend index={ii} size={} old_face={:?}", rb.size, rb.blend);
             let base = code_term(ii) * MARK_STRIDE;
             let mut found = 0usize;
             for &e in &all {
@@ -5192,6 +5205,7 @@ impl OffsetFacesExecutive {
                     continue;
                 }
                 found += 1;
+                eprintln!("DIAG reblend index={ii} sharp={e:?}");
                 // (not in the fork) the pieces of one round, taken off together, met at
                 // one sharp edge: it is blended once, as they were all one size (each
                 // piece's size measured on its own face, so to the B-rep's tolerance)
@@ -7524,6 +7538,7 @@ impl OffsetFacesExecutive {
     }
 
     /// One pass of [`Self::follow`].
+    #[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
     fn follow_once(
         &mut self,
         k: &mut Kernel,
@@ -7538,8 +7553,10 @@ impl OffsetFacesExecutive {
         };
         // 2. What each stands for, kept, and marks on the faces around it.
         self.keep_and_mark(b, &mut blends)?;
+        eprintln!("DIAG follow before take_off blends={}", blends.len());
         // 3. Each taken off, its faces met at the sharp edge.
         self.take_off(k, b, &mut blends)?;
+        eprintln!("DIAG follow take_off succeeded");
         // 4. The faces moved.
         match how {
             Move::By { distance, tol } => self.move_faces(k, b, distance, tol)?,
@@ -7551,6 +7568,7 @@ impl OffsetFacesExecutive {
         }
         // 5. The sharp edges blended again, all in one call.
         self.reblend(k, b, &blends)?;
+        eprintln!("DIAG follow reblend succeeded");
         if hanging_feet(k, b)? > hanging {
             self.hung_over = true;
             return Err(self.refuse(

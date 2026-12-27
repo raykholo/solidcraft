@@ -68,6 +68,7 @@ struct Slide {
 ///
 /// A cancellation; those of finding the fillets, of the copies and of the walls' continuation,
 /// with `b` as it came in; those of the edit, with `b` part way through it.
+#[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
 pub fn slide_out_with_fillets(
     k: &mut Kernel,
     b: &mut Brep,
@@ -84,10 +85,12 @@ pub fn slide_out_with_fillets(
         return Ok(false);
     }
     let moving = with_inside_fillets(k, b, picked, tol)?;
+    eprintln!("DIAG slide moving={moving:?} along={along:?} reach={reach}");
     if moving.len() < 2 || !clear(k, b, &moving, along, reach, tol)? {
         return Ok(false);
     }
     let Some(slide) = planned(k, b, &moving, along, reach, tol)? else {
+        eprintln!("DIAG slide plan declined");
         return Ok(false);
     };
     let editing = b.editing_enabled();
@@ -105,6 +108,7 @@ pub fn slide_out_with_fillets(
 /// piece taken. The seam of a boss parts the fillet at its foot, and a slot beside the seam can
 /// leave a piece that has lost its whole rail on the boss, or its whole rail on `picked`, and so
 /// reads as no fillet by itself (solidcraft#41765).
+#[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
 fn with_inside_fillets(k: &Kernel, b: &mut Brep, picked: FaceId, tol: f64) -> Result<Vec<FaceId>> {
     let options = IdentifyFilletOptions {
         tol_3d: tol,
@@ -127,7 +131,12 @@ fn with_inside_fillets(k: &Kernel, b: &mut Brep, picked: FaceId, tol: f64) -> Re
         }
         let id = identify_along(k, b, blend, e, &options)?;
         let on_rail = id.rail_edges_min.contains(&e) || id.rail_edges_max.contains(&e);
+        eprintln!(
+            "DIAG slide candidate={blend:?} edge={e:?} fillet={} on_rail={on_rail} rails={:?}/{:?}",
+            id.is_fillet, id.rail_edges_min, id.rail_edges_max
+        );
         if id.is_fillet && on_rail && rises_from(k, b, picked, &id, e)? {
+            eprintln!("DIAG slide takes direct {blend:?}");
             moving.push(blend);
         } else {
             unread.push(blend);
@@ -145,6 +154,7 @@ fn with_inside_fillets(k: &Kernel, b: &mut Brep, picked: FaceId, tol: f64) -> Re
         }
         for piece in near {
             if !moving.contains(&piece) && rolled_as_one(k, b, piece, fillet, tol)? {
+                eprintln!("DIAG slide takes same-surface piece={piece:?} beside={fillet:?}");
                 moving.push(piece);
             }
         }
@@ -214,6 +224,7 @@ fn is_upright(k: &Kernel, b: &Brep, f: FaceId, along: Vec3, reach: f64, tol: f64
 /// Whether every face of `b` but the faces `moving` either is parallel to the move
 /// ([`is_upright`]) or stays clear of the space they sweep: its box ([`proved_face_box`]) apart
 /// from the box of each of them over the whole move. A face with no proved box is not clear.
+#[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
 fn clear(
     k: &Kernel,
     b: &Brep,
@@ -226,6 +237,7 @@ fn clear(
     let mut swept: Vec<Extent3d> = Vec::new();
     for &f in moving {
         let Some(at) = proved_face_box(k, b, f, &mut scratch)? else {
+            eprintln!("DIAG slide moving face has no proved box face={f:?}");
             return Ok(false);
         };
         let mut whole = at;
@@ -240,9 +252,11 @@ fn clear(
             continue;
         }
         let Some(at) = proved_face_box(k, b, f, &mut scratch)? else {
+            eprintln!("DIAG slide stationary face has no proved box face={f:?}");
             return Ok(false);
         };
         if !swept.iter().all(|s| s.are_disjoint(&at, tol)) {
+            eprintln!("DIAG slide blocked face={f:?} box={at:?}");
             return Ok(false);
         }
     }
@@ -252,6 +266,7 @@ fn clear(
 /// The new geometry of the faces `moving` moved `reach` along the unit vector `along`, and of the
 /// edges and walls that follow them, or `None` where an edge from a moved vertex is no straight
 /// line along the move, would end at or past its other end, or runs between two moved vertices.
+#[allow(clippy::print_stderr)] // temporary diagnostics in the unapplied probe
 fn planned(
     k: &Kernel,
     b: &Brep,
@@ -303,6 +318,10 @@ fn planned(
         };
         let starts = vertices.contains(&start);
         if starts == vertices.contains(&end) || !curve.is_linear(k, tol, false)?.linear {
+            eprintln!(
+                "DIAG slide cannot draw edge={e:?} starts_moving={starts} ends_moving={}",
+                vertices.contains(&end)
+            );
             return Ok(None);
         }
         let (from, to) = (vertex::point(b, start)?, vertex::point(b, end)?);
@@ -320,6 +339,7 @@ fn planned(
             || old.cross(along).length() > tol
             || new.cross(along).length() > tol
         {
+            eprintln!("DIAG slide cannot draw edge={e:?} from={from:?} to={to:?} new_from={new_from:?} new_to={new_to:?} tol={tol}");
             return Ok(None);
         }
         let line = BSplineCurve::create_line_segment(3, new_from, new_to)?;
@@ -355,6 +375,7 @@ fn planned(
             .collect();
         let grown = surface.extended_sides(k, &ends, Continuity::Natural, reach)?;
         if grown.source + grown.extension > tol {
+            eprintln!("DIAG slide extension not exact face={f:?} source={} extension={} tol={tol}", grown.source, grown.extension);
             return Ok(None);
         }
         surfaces.push((f, grown.surface));
