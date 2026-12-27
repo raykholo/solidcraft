@@ -43,7 +43,8 @@ pub struct AmalgamTagParams {
 #[schemars(deny_unknown_fields, transform = path_only_required)]
 pub struct AmalgamateParams {
     // Optional in the type and required in the schema (`path_only_required`).
-    /// The tool design (`.sc`), by file path.
+    /// The tool design (`.sc`), by file path, or `builtin:press-in/nut`,
+    /// `builtin:press-in/flush-nut`, `builtin:press-in/stud`, `builtin:press-in/blind-standoff`.
     #[serde(default, deserialize_with = "path_required", skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "path_schema")]
     pub path: Option<String>,
@@ -152,7 +153,7 @@ fn seat<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
 pub struct InspectParams {
     #[serde(default)]
     pub feature: Option<super::edit::FeatureRef>,
-    /// Unplaced tool file. Mutually exclusive with `feature`.
+    /// Unplaced tool file or `builtin:press-in/…` tool. Mutually exclusive with `feature`.
     #[serde(default, deserialize_with = "path_required")]
     #[schemars(schema_with = "path_schema")]
     pub path: Option<String>,
@@ -232,7 +233,8 @@ pub struct PlacedTool {
     pub new: bool,
     pub component: Option<u64>,
     pub component_name: Option<String>,
-    /// Null if the file cannot be read or the old snapshot has no digest.
+    /// Null if the source is unavailable or the old snapshot has no digest. Built-in sources
+    /// compare the compiled script text, without reading a file.
     pub outdated: Option<bool>,
     pub state: Option<crate::cmd::LinkState>,
     pub reason: Option<String>,

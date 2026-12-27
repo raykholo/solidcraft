@@ -57,6 +57,7 @@ macro_rules! planned {
 
 pub mod also_export;
 mod amalgam;
+mod amalgam_builtin;
 pub(crate) mod amalgam_new;
 pub(crate) mod annotation;
 pub(crate) mod annotation_check;

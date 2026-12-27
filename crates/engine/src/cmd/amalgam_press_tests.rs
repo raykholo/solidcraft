@@ -6,15 +6,14 @@ use std::f64::consts::PI;
 use crate::Session;
 use serde_json::Value;
 use solidcraft_derive::json;
-use solidcraft_doc::hardware_catalog::{HardwareKind, hardware_sizes_of};
-use solidcraft_doc::hardware_part::hardware_part;
+use solidcraft_doc::hardware_catalog::{HardwareKind, hardware_sizes, hardware_sizes_of};
 use solidcraft_doc::{AlignFrame, FeatureKind};
 use solidcraft_kernel::{self as kernel, BoolOp};
 
-const NUT: &str = include_str!("../../../../examples/tools/press-in/nut.json");
-const FLUSH_NUT: &str = include_str!("../../../../examples/tools/press-in/flush-nut.json");
-const STUD: &str = include_str!("../../../../examples/tools/press-in/stud.json");
-const STANDOFF: &str = include_str!("../../../../examples/tools/press-in/blind-standoff.json");
+const NUT: &str = "builtin:press-in/nut";
+const FLUSH_NUT: &str = "builtin:press-in/flush-nut";
+const STUD: &str = "builtin:press-in/stud";
+const STANDOFF: &str = "builtin:press-in/blind-standoff";
 
 fn run(s: &mut Session, command: &str, params: Value) -> Value {
     s.execute(command, &params).unwrap_or_else(|error| panic!("{command} {params}: {error}"))
@@ -26,7 +25,8 @@ fn clean(s: &Session) {
     }
 }
 
-fn script(text: &str) -> Session {
+fn script(path: &str) -> Session {
+    let text = super::amalgam_builtin::script(path).unwrap();
     let mut s = Session::default();
     let commands: Value = serde_json::from_str(text).unwrap();
     s.run_script(&commands).unwrap();
@@ -59,7 +59,7 @@ fn geometry(body: &kernel::Body, volume: f64, radius: f64, low: f64, high: f64) 
 }
 
 /// The figures below are transcribed from docs/hardware-catalogue.md, independently of
-/// hardware_outer and the scripts. Each row supplies (thin sheet, shank depth there, depth at
+/// the scripts. Each row supplies (thin sheet, shank depth there, depth at
 /// 4 mm). For projecting parts depth is L, not L-t. No embedded head adds to that cylinder.
 struct Row {
     thread: &'static str,
@@ -152,11 +152,21 @@ fn check_row(s: &Session, kind: HardwareKind, row: &Row, thickness: f64, depth: 
     };
     let part = body(s, "Part");
     geometry(&part, volume, radius, low, high);
-    let expected = hardware_part(kind, row.thread, kind.has_length().then_some(length), thickness).unwrap();
-    geometry(&expected.body, volume, radius, low, high);
+    // Build an independent analytic solid from the printed cylinders: a nut's two
+    // annuli, a flush nut's single annulus, a pin, or a barrel with a blind bore.
+    let cylinder = |radius, low, high| kernel::cylinder(cad_values::Vec3::new(0.0, 0.0, low), cad_values::Vec3::Z, radius, high - low).unwrap();
+    let mut expected = cylinder(if kind == HardwareKind::Stud { row.diameter / 2.0 } else { row.shank / 2.0 }, low, high);
+    if kind == HardwareKind::Nut {
+        expected = kernel::boolean(&cylinder(row.shank / 2.0, -depth, 0.0), &cylinder(row.head / 2.0, 0.0, high), BoolOp::Union).unwrap().unwrap();
+    }
+    if kind != HardwareKind::Stud {
+        let bore_low = if kind == HardwareKind::Standoff { high - bore_depth } else { low };
+        expected = kernel::boolean(&expected, &cylinder(row.diameter / 2.0, bore_low, high), BoolOp::Cut).unwrap().unwrap();
+    }
+    geometry(&expected, volume, radius, low, high);
     // Equal boxes and volume alone would miss a displaced bore. Neither solid may have
     // material outside the other: check both exact differences, including the blind bottom.
-    for (a, b) in [(&part, &expected.body), (&expected.body, &part)] {
+    for (a, b) in [(&part, &expected), (&expected, &part)] {
         if let Some(difference) = kernel::boolean(a, b, BoolOp::Cut).unwrap() {
             close(kernel::measure(&difference).unwrap().volume, 0.0);
         }
@@ -212,7 +222,6 @@ fn nut_scripts_do_not_invent_a_shank_for_thin_stock_and_recover_when_a_code_fits
         for row in rows(kind) {
             run(&mut s, "config.activate", json!({"row": row.thread}));
             let too_thin = row.thin - 0.01;
-            assert!(hardware_part(kind, row.thread, None, too_thin).is_err());
             change(&mut s, "SheetThickness", too_thin);
             assert!(s.model.state().body("Part").is_none(), "{} at {too_thin} invented a part", row.thread);
             assert!(s.model.results.iter().any(|result| result.error.is_some()));
@@ -275,14 +284,12 @@ fn projecting_scripts_follow_overall_length_and_refuse_a_part_that_cannot_projec
                 check_row(&s, kind, &row, 2.0, length, length, bore);
             }
             let bad = if kind == HardwareKind::Stud { 2.0 } else { 5.99 };
-            assert!(hardware_part(kind, row.thread, Some(bad), 2.0).is_err());
             change(&mut s, "OverallLength", bad);
             assert!(s.model.state().body("Part").is_none());
             assert!(s.model.results.iter().any(|result| result.error.is_some()));
             change(&mut s, "OverallLength", 12.0);
             check_row(&s, kind, &row, 2.0, 12.0, 12.0, 5.0);
             change(&mut s, "SheetThickness", 12.0);
-            assert!(hardware_part(kind, row.thread, Some(12.0), 12.0).is_err());
             assert!(s.model.state().body("Part").is_none());
             change(&mut s, "SheetThickness", 2.0);
             check_row(&s, kind, &row, 2.0, 12.0, 12.0, 5.0);
@@ -350,6 +357,15 @@ fn m3_nut_tool_places_remove_and_new_at_two_points_in_one_parts_list_row() {
     let file = dir.path("nut.sc");
     let mut tool = script(NUT);
     run(&mut tool, "file.save", json!({"path": file}));
+    two_nuts(&file);
+}
+
+#[test]
+fn builtin_m3_nut_places_two_copies_in_one_parts_list_row_and_cuts_only_holes() {
+    two_nuts(NUT);
+}
+
+fn two_nuts(file: &str) {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 2, "corner": [0, 0, -2], "body_name": "Plate"}));
     run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Places"}));
@@ -389,6 +405,80 @@ fn m3_nut_tool_places_remove_and_new_at_two_points_in_one_parts_list_row() {
             close(kernel::measure(&common.unwrap()).unwrap().volume, 2.0 * PI);
         } else {
             assert!(common.is_none());
+        }
+    }
+}
+
+/// A YZ sketch's normal is +X. The M3 stud has radius 1.5 and length 12,
+/// starting 2 mm behind the seed: its world x interval is -2..10. Flip
+/// reverses that interval to -10..2. Its buried head is omitted entirely.
+#[test]
+fn builtin_stud_follows_the_seeds_direction() {
+    placed_stud(false, [-2.0, 10.0]);
+}
+
+#[test]
+fn flip_reverses_the_builtin_stud_about_its_seed() {
+    placed_stud(true, [-10.0, 2.0]);
+}
+
+fn placed_stud(flip: bool, axial: [f64; 2]) {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 4, "width": 30, "height": 30, "corner": [-2, 0, 0], "body_name": "Plate"}));
+    run(&mut s, "sketch.create", json!({"plane": "YZ", "name": "Places"}));
+    run(&mut s, "sketch.point", json!({"point": [10, 15], "id": "stud"}));
+    run(&mut s, "sketch.finish", json!({}));
+    let owner = run(
+        &mut s,
+        "solid.amalgamate",
+        json!({"path": STUD, "configuration": "M3", "parameters": {"SheetThickness": "2 mm", "OverallLength": "12 mm"},
+            "seeds": [{"sketch": "Places", "point": "stud"}], "remove_from": "Plate", "flip": flip}),
+    )["feature"]
+        .as_u64()
+        .unwrap();
+    clean(&s);
+    let (component, link) = s.doc.amalgam_new.iter().find(|(_, link)| link.occurrences.contains_key(&owner)).unwrap();
+    let occurrence = *link.occurrences[&owner].values().next().unwrap();
+    let state = s.model.state();
+    let part = state.bodies.iter().find(|body| s.doc.model_body_component(body) == *component).unwrap();
+    let frame = s.doc.body_frame_at(part, &[occurrence]).unwrap();
+    let placed = kernel::transform_matrix(&part.body, frame).unwrap();
+    close(kernel::measure(&placed).unwrap().volume, 27.0 * PI);
+    let bounds = placed.exact_bounds().unwrap();
+    for (got, expected) in [bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z]
+        .into_iter()
+        .zip([axial[0], 8.5, 13.5, axial[1], 11.5, 16.5])
+    {
+        close(got, expected);
+    }
+}
+
+/// The warning limit is the catalogue's common minimum, distinct from the
+/// available shank codes: e.g. M6 nuts warn below 1.4 mm although a 0.92 mm
+/// code exists. Every script row must carry the table's hole, thread and limit.
+#[test]
+fn every_builtin_configuration_matches_the_hardware_sizes_table() {
+    for (path, kind) in
+        [(NUT, HardwareKind::Nut), (FLUSH_NUT, HardwareKind::FlushNut), (STUD, HardwareKind::Stud), (STANDOFF, HardwareKind::Standoff)]
+    {
+        let commands: Value = serde_json::from_str(super::amalgam_builtin::script(path).unwrap()).unwrap();
+        let rows: Vec<_> = commands["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|command| command["command"] == "config.row" && command["params"]["values"].is_object())
+            .map(|command| &command["params"])
+            .collect();
+        let sizes: Vec<_> = hardware_sizes().iter().filter(|size| size.kind == kind).collect();
+        assert_eq!(rows.len(), sizes.len(), "{path}");
+        for (row, size) in rows.into_iter().zip(sizes) {
+            assert_eq!(row["name"], size.thread, "{path}");
+            let millimetres = |name: &str| row["values"][name].as_str().unwrap().strip_suffix(" mm").unwrap().parse::<f64>().unwrap();
+            close(millimetres("HoleDiameter"), size.hole);
+            close(millimetres("MinimumSheetThickness"), size.min_sheet);
+            let nominal = size.thread.strip_prefix('M').unwrap().parse::<f64>().unwrap();
+            close(millimetres("ThreadDiameter"), nominal);
+            assert_eq!(row["values"][format!("suppress:Thread {}", size.thread)], false);
         }
     }
 }

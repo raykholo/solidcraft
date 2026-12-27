@@ -497,3 +497,55 @@ fn amalgamate_reads_a_saved_tool_fills_the_form_and_ok_builds_the_expected_volum
     assert_eq!(app.session.doc.feature(feature).unwrap().kind, before);
     measure(&app);
 }
+
+/// The choice is a command path and tag, while the size and length remain ordinary tool
+/// parameters. Changing the choice discards values from the previous tool.
+#[test]
+fn amalgamate_builtin_choices_fill_path_and_tag_and_leave_file_tools_available() {
+    let mut form = crate::dialogs_amalgam::Place::default();
+    for (choice, path, tag) in [
+        (1, "builtin:press-in/nut", "Press-in nut"),
+        (2, "builtin:press-in/flush-nut", "Press-in flush nut"),
+        (3, "builtin:press-in/stud", "Press-in stud"),
+        (4, "builtin:press-in/blind-standoff", "Press-in blind standoff"),
+        (0, "", ""),
+    ] {
+        form.parameters.insert("OverallLength".into(), "12 mm".into());
+        form.choose_tool(choice);
+        assert_eq!(form.path, path);
+        assert_eq!(form.tag, tag);
+        assert!(form.parameters.is_empty());
+    }
+}
+
+/// A 2 mm sheet supplies exactly 2 mm, a changed 3 mm sheet supplies exactly 3 mm.
+/// Authoring 4 mm stops those updates; a file tool keeps its 1 mm default unchanged.
+#[test]
+fn amalgamate_sheet_thickness_follows_known_targets_until_the_author_types() {
+    let mut form = crate::dialogs_amalgam::Place::default();
+    form.choose_tool(1);
+    form.receive(
+        serde_json::from_value(json!({
+            "tags":[], "tag":"Press-in nut", "configurations":[],
+            "parameters":[{"name":"SheetThickness","value":"1 mm","limits":""}]
+        }))
+        .unwrap(),
+    );
+    form.fill_sheet_thickness(Some(2.0));
+    assert_eq!(form.parameters["SheetThickness"], "2 mm");
+    assert_eq!(form.overrides()["SheetThickness"], "2 mm");
+    form.fill_sheet_thickness(Some(3.0));
+    assert_eq!(form.parameters["SheetThickness"], "3 mm");
+    form.fill_sheet_thickness(None);
+    assert_eq!(form.parameters["SheetThickness"], "1 mm");
+    assert!(!form.overrides().contains_key("SheetThickness"));
+    form.fill_sheet_thickness(Some(2.0));
+    form.parameters.insert("SheetThickness".into(), "4 mm".into());
+    form.fill_sheet_thickness(Some(3.0));
+    assert_eq!(form.parameters["SheetThickness"], "4 mm");
+    assert_eq!(form.overrides()["SheetThickness"], "4 mm");
+    form.path = "other-tool.sc".into();
+    form.parameters.insert("SheetThickness".into(), "1 mm".into());
+    form.fill_sheet_thickness(Some(3.0));
+    assert_eq!(form.parameters["SheetThickness"], "1 mm");
+}

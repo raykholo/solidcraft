@@ -103,8 +103,8 @@ pub const MAX_SEEDS: usize = 256;
 /// Where a tool design was read from, so it can be read again (Update Links).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AmalgamSource {
-    /// The tool design's whole path in memory, relative to this design's folder in its file
-    /// once saved (`/` separates folders).
+    /// The tool design's whole path in memory, relative to this design's folder once saved
+    /// (`/` separates folders), or an unchanged `builtin:` resource name.
     pub path: String,
     /// The tool design's configuration row, by stable id. Without one, its saved state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -115,12 +115,22 @@ pub struct AmalgamSource {
     /// The row's creation identity, so a replaced row is never taken for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration_identity: Option<u64>,
-    /// SHA-256 of the tool design's bytes as last read, to tell when the file changed.
+    /// SHA-256 of the tool design's bytes, or the compiled script text, as last read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_sha256: Option<String>,
     /// Tool-design values applied on top of the selected configuration row.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub parameters: std::collections::BTreeMap<String, String>,
+    /// Evaluated catalogue selection of a compiled press-in tool, kept with its snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press_in: Option<PressInTool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PressInTool {
+    pub kind: crate::hardware_catalog::HardwareKind,
+    pub thread: String,
+    pub sheet_thickness: f64,
 }
 
 /// What an Amalgamate took from its tool design: the tagged bodies, moved so the tag's seat is

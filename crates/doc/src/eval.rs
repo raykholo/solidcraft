@@ -16538,6 +16538,7 @@ fn absorb_sheet_cuts(
 /// cut are kept as the hardware's, for the flat pattern. Every sheet the feature changed is read,
 /// whether it was cut straight into (a hole's prism) or built again from the body.
 fn note_press_in_hardware(doc: &Document, before: &ModelState, after: &mut ModelState, f: &Feature, warning: &mut Option<String>) {
+    note_amalgam_press_in(doc, before, after, f, warning);
     let hardware = match crate::sheet_hardware::hardware_source(doc, f, 0) {
         crate::sheet_hardware::Source::One(hardware) => hardware,
         crate::sheet_hardware::Source::None => return,
@@ -16575,6 +16576,40 @@ fn note_press_in_hardware(doc: &Document, before: &ModelState, after: &mut Model
         let marks = crate::sheet_hardware::marks(old, sk, f.id, hardware, length);
         if let Some(sk) = after.surface_sheets.get_mut(i) {
             sk.hardware.extend(marks);
+        }
+    }
+}
+
+/// Built-in press-in tools share the Hole checks, using the saved catalogue selection and each
+/// seed's exact frame. The old flat hardware marks are not involved in Amalgamate placements.
+fn note_amalgam_press_in(doc: &Document, before: &ModelState, after: &ModelState, f: &Feature, warning: &mut Option<String>) {
+    let FeatureKind::Amalgamate { tool, seeds, turns, flip, remove_from, .. } = &f.kind else { return };
+    let Some(part) = &tool.source.press_in else { return };
+    // Use the same body resolution as placement: wildcards and targets already joined into
+    // another body must check the actual sheet, rather than the literal target name.
+    let targets = match boolean_targets(doc, before, f, &crate::plain::<String, _>(remove_from), false) {
+        Ok(targets) => targets,
+        Err(error) => {
+            append_warning(warning, format!("Press-in sheet checks could not resolve their targets: {error}"));
+            return;
+        }
+    };
+    let planes: Vec<Plane> = seeds
+        .iter()
+        .filter_map(|seed| {
+            let motion = crate::amalgam::seed_motion(doc, before, seed, f.component, *turns, *flip).ok()?;
+            Plane::new(crate::apply_point(&motion, Vec3::ZERO), crate::apply_vector(&motion, Vec3::X), crate::apply_vector(&motion, Vec3::Y))
+        })
+        .collect();
+    for target in targets {
+        let Some(body) = before.bodies.get(target) else { continue };
+        let Some(sheet) = after.surface_sheets.iter().find(|sheet| sheet.body == body.name) else { continue };
+        if let Some(note) = sheet.press_in_thickness_warning(part.sheet_thickness, body.body.tolerance()) {
+            append_warning(warning, note);
+        }
+        let centres: Vec<Vec2> = planes.iter().filter_map(|plane| sheet.flat_point(plane, Vec2::ZERO)).collect();
+        for note in sheet.press_in_findings(part.kind, &part.thread, &centres) {
+            append_warning(warning, note);
         }
     }
 }

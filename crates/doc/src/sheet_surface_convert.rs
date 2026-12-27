@@ -5632,22 +5632,36 @@ impl SurfaceSheet {
     /// the panels' order). None where no panel does. Laid flat, the plane is read straight onto
     /// the flat, whatever the regions lie on: a panel, a bend or a roll.
     pub fn flat_of(&self, plane: &Plane, regions: &[Region2]) -> Option<Vec<Region2>> {
+        let (frame, at) = self.flat_mapping(plane, regions.first().map(Region2::interior_point))?;
+        let map = |p: Vec2| {
+            let q = frame.point(plane.to_world(p));
+            let p = Vec2::new(q.x, q.y);
+            at.map_or(p, |at| at.point(p))
+        };
+        Some(regions.iter().map(|r| rigid_region(r, map)).collect())
+    }
+
+    /// One mounting-hole centre in a plane parallel to its panel, projected into the flat by
+    /// the same panel selection as [`Self::flat_of`]. No flat circle or hardware mark is needed.
+    pub fn flat_point(&self, plane: &Plane, point: Vec2) -> Option<Vec2> {
+        let (frame, at) = self.flat_mapping(plane, Some(point))?;
+        let q = frame.point(plane.to_world(point));
+        let p = Vec2::new(q.x, q.y);
+        Some(at.map_or(p, |at| at.point(p)))
+    }
+
+    fn flat_mapping(&self, plane: &Plane, first: Option<Vec2>) -> Option<(Rigid3, Option<Rigid2>)> {
         let normal = plane.normal();
-        let parallel = |z: Vec3| z.cross(normal).len() <= 1e-6;
+        let parallel = |z: Vec3| cad_geom::vector::length(cad_geom::vector::cross(z.into(), normal.into())) <= 1e-6;
         if self.unfolded {
             if !parallel(self.flat.z) {
                 return None;
             }
-            let inv = self.flat.inverse();
-            let map = |p: Vec2| {
-                let q = inv.point(plane.to_world(p));
-                Vec2::new(q.x, q.y)
-            };
-            return Some(regions.iter().map(|r| rigid_region(r, map)).collect());
+            return Some((self.flat.inverse(), None));
         }
         let dev = self.develop().ok()?;
         let frames = crate::sheet_surface_cuts::frames(self, &dev).ok()?;
-        let first = regions.first()?.interior_point();
+        let first = first?;
         let chart = |frame: &Rigid3, p: Vec2| {
             let q = frame.inverse().point(plane.to_world(p));
             Vec2::new(q.x, q.y)
@@ -5659,7 +5673,7 @@ impl SurfaceSheet {
             if !parallel(frame.z) || !crate::sheet_surface_cuts::holds(&panel.region.outer, chart(frame, first)) {
                 continue;
             }
-            let d = (frame.shift - plane.origin).dot(normal).abs();
+            let d = cad_geom::vector::distance_along(frame.shift.into(), plane.origin.into(), normal.into()).abs();
             let nearer = best.as_ref().is_none_or(|(e, other, ..)| {
                 d.total_cmp(e).then_with(|| other.region.area().total_cmp(&panel.region.area())).then_with(|| panel.name.cmp(&other.name)).is_lt()
             });
@@ -5668,7 +5682,7 @@ impl SurfaceSheet {
             }
         }
         let (_, _, at, frame) = best?;
-        Some(regions.iter().map(|r| rigid_region(r, |p| at.point(chart(&frame, p)))).collect())
+        Some((frame.inverse(), Some(at)))
     }
 
     /// A perforation field's outline in the flat: closed `regions` of a sketch in `plane`, read
@@ -6728,6 +6742,108 @@ mod tests {
         let region =
             Region2 { outer: Loop2::polygon(&[Vec2::ZERO, Vec2::new(20.0, 0.0), Vec2::new(20.0, 10.0), Vec2::new(0.0, 10.0)]), holes: Vec::new() };
         crate::SurfaceSheet::base("Plate", "Rule", &rule, cad_values::Plane::XY, region, &[], 1).unwrap().0
+    }
+
+    #[test]
+    fn explicit_press_in_centres_share_the_hole_warnings_without_hardware_marks() {
+        use crate::hardware_catalog::HardwareKind;
+
+        let before = review_source_plate();
+        // The 20 by 10 plate's flat chart reverses sketch Y. Its centre is 5 mm from
+        // the nearest edge, above the M3 nut's 4.8 mm minimum; 4.7 mm from X=0 warns.
+        assert!(before.press_in_findings(HardwareKind::Nut, "M3", &[Vec2::new(10.0, -5.0)]).is_empty());
+        assert!(before.press_in_findings(HardwareKind::Nut, "M3", &[Vec2::new(4.8, -5.0)]).is_empty());
+        let near = before.press_in_findings(HardwareKind::Nut, "M3", &[Vec2::new(4.7, -5.0)]);
+        assert_eq!(near.len(), 1);
+        assert!(near[0].contains("4.7 mm from the nearest edge"), "{near:?}");
+
+        let mut after = before.clone();
+        let centres = [Vec2::new(4.0, -5.0), Vec2::new(10.0, -5.0)];
+        // M3 mounting diameter 4.25 gives radius 2.125. The second hole's centre
+        // is 6 - 2.125 = 3.875 mm from the first hole's edge, so it also warns.
+        after.regions[0].holes.extend(centres.map(|c| Loop2::circle(c, 2.125)));
+        let hardware = crate::Hardware { kind: HardwareKind::Nut, thread: "M3".into(), length: None, part: "nut.m3".into() };
+        let old = crate::sheet_hardware::findings(Some(&before), &after, &hardware);
+        let placed = after.press_in_findings(HardwareKind::Nut, "M3", &centres);
+        assert_eq!(old, placed);
+        assert_eq!(placed.len(), 2);
+        assert!(placed[1].contains("3.88 mm from the nearest edge"), "{placed:?}");
+        assert!(after.hardware.is_empty(), "explicit centres need no legacy flat hardware marks");
+    }
+
+    #[test]
+    fn press_in_sheet_checks_warn_for_gauge_cutouts_and_bends() {
+        use crate::hardware_catalog::HardwareKind;
+
+        let mut sheet = review_source_plate();
+        // A 0.5 mm sheet is 0.3 mm below the M3 nut's 0.8 mm minimum. Gauge 2
+        // remains accepted; this check reports only warnings and never changes the sheet.
+        sheet.thickness = 0.5;
+        let thin = sheet.press_in_findings(HardwareKind::Nut, "M3", &[Vec2::new(10.0, -5.0)]);
+        assert_eq!(thin, vec!["Plate is 0.5 mm thick: an M3 nut is made for a sheet of at least 0.8 mm"]);
+        assert_eq!(sheet.thickness, 0.5);
+        sheet.thickness = 2.0;
+        assert_eq!(sheet.press_in_thickness_warning(2.000_000_5, 1e-6), None);
+        assert_eq!(sheet.press_in_thickness_warning(1.5, 1e-6).as_deref(), Some("SheetThickness is 1.5 mm, but Plate is 2 mm thick"));
+
+        let rectangle = |lo: Vec2, hi: Vec2| Loop2::polygon(&[lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)]);
+        sheet.regions[0].holes.push(rectangle(Vec2::new(12.0, -6.0), Vec2::new(14.0, -4.0)));
+        // At (8,-5), the cut-out starts 4 mm away, below the required 4.8 mm.
+        let cutout = sheet.press_in_findings(HardwareKind::Nut, "M3", &[Vec2::new(8.0, -5.0)]);
+        assert_eq!(cutout.len(), 1);
+        assert!(cutout[0].contains("4 mm from the nearest edge, cut-out or other hole"), "{cutout:?}");
+        sheet.regions[0].holes.clear();
+        sheet.bends.push(crate::SurfaceBendLine {
+            zone: Region2 { outer: rectangle(Vec2::new(0.0, -9.0), Vec2::new(20.0, -7.0)), holes: Vec::new() },
+            start: Vec2::new(0.0, -8.0),
+            end: Vec2::new(20.0, -8.0),
+            angle: PI / 2.0,
+            radius: 1.0,
+            up: true,
+            allowance: 2.0,
+            k_factor: None,
+            tabs: Vec::new(),
+            joint: 0,
+        });
+        // (10,-5) is 2 mm from the bend zone; (10,-8) is inside the zone.
+        let beside = sheet.press_in_findings(HardwareKind::Nut, "M3", &[Vec2::new(10.0, -5.0)]);
+        assert_eq!(beside.len(), 1);
+        assert!(beside[0].contains("2 mm from a bend"), "{beside:?}");
+        let inside = sheet.press_in_findings(HardwareKind::Nut, "M3", &[Vec2::new(10.0, -8.0)]);
+        assert!(inside.iter().any(|n| n.contains("is in a bend")), "{inside:?}");
+    }
+
+    #[test]
+    fn press_in_gauge_is_known_only_for_nonempty_targets_of_one_sheet_thickness() {
+        let mut state = crate::ModelState::default();
+        let mut first = review_source_plate();
+        first.body = "First".into();
+        let mut second = first.clone();
+        second.body = "Second".into();
+        state.surface_sheets.push(first);
+        state.surface_sheets.push(second);
+        let targets = [crate::BodyName("First".into()), crate::BodyName("Second".into())];
+        // Both gauges are exactly 2 mm. Empty targets, a non-sheet and a 1 mm neighbour
+        // give no unambiguous gauge, leaving the parameter for the user to type.
+        assert_eq!(state.known_sheet_thickness(&targets), Some(2.0));
+        assert_eq!(state.known_sheet_thickness(&[]), None);
+        assert_eq!(state.known_sheet_thickness(&[crate::BodyName("Solid".into())]), None);
+        state.surface_sheets.get_mut(1).unwrap().thickness = 1.0;
+        assert_eq!(state.known_sheet_thickness(&targets), None);
+    }
+
+    #[test]
+    fn a_press_in_centre_projects_through_the_same_sheet_chart_as_its_region() {
+        let mut sheet = review_source_plate();
+        // The base sheet's local chart reverses sketch Y. Projection of (10,5) onto
+        // its plane is therefore (10,-5), both folded and shown as the flat pattern.
+        for unfolded in [false, true] {
+            sheet.unfolded = unfolded;
+            assert_eq!(sheet.flat_point(&cad_values::Plane::XY, Vec2::new(10.0, 5.0)), Some(Vec2::new(10.0, -5.0)));
+            let region = Region2 { outer: Loop2::circle(Vec2::new(10.0, 5.0), 2.125), holes: Vec::new() };
+            let projected = sheet.flat_of(&cad_values::Plane::XY, &[region]).unwrap();
+            assert_eq!(solidcraft_kernel::affine::loop_circle(&projected[0].outer), Some((Vec2::new(10.0, -5.0), 2.125)));
+        }
     }
 
     #[test]

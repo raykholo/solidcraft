@@ -1902,3 +1902,155 @@ fn inspect_and_place_refuse_the_same_missing_untagged_and_out_of_range_tools() {
         assert_eq!(s.doc.to_json(), before);
     }
 }
+
+#[cfg(feature = "solidcore")]
+fn builtin_nut_placement() -> (Session, u64) {
+    let mut s = target();
+    let owner = run(
+        &mut s,
+        "solid.amalgamate",
+        json!({"path": "builtin:press-in/nut", "configuration": "M3", "parameters": {"SheetThickness": "10 mm"},
+            "seeds": [seed("a")], "remove_from": "Plate"}),
+    )["feature"]
+        .as_u64()
+        .unwrap();
+    (s, owner)
+}
+
+/// Built-in scripts and their selected rows are app resources, so no tool needs a
+/// readable folder. An unknown resource names every choice and leaves history alone.
+#[cfg(feature = "solidcore")]
+#[test]
+fn builtin_tools_inspect_and_place_without_any_file_access() {
+    solidcraft_io::vfs::scoped(Some(solidcraft_io::vfs::PathScope::new([])), || {
+        let mut s = target();
+        let before = s.doc.clone();
+        for (path, tag) in [
+            ("builtin:press-in/nut", "Press-in nut"),
+            ("builtin:press-in/flush-nut", "Press-in flush nut"),
+            ("builtin:press-in/stud", "Press-in stud"),
+            ("builtin:press-in/blind-standoff", "Press-in blind standoff"),
+        ] {
+            let inspected = run(&mut s, "amalgam.inspect", json!({"path": path, "configuration": "M3"}));
+            assert_eq!(inspected["tag"], tag);
+            assert!(inspected["configurations"].as_array().unwrap().iter().any(|row| row["name"] == "M3"));
+            assert_eq!(inspected["tags"][0]["remove"], json!(["Mounting hole"]));
+            assert_eq!(inspected["tags"][0]["new"], json!(["Part"]));
+        }
+        assert_eq!(s.doc, before);
+        let unknown = "builtin:press-in/unknown";
+        for (command, params) in [
+            ("amalgam.inspect", json!({"path": unknown})),
+            ("solid.amalgamate", json!({"path": unknown, "seeds": [seed("a")], "remove_from": "Plate"})),
+        ] {
+            let error = s.execute(command, &params).unwrap_err().to_string();
+            assert!(error.contains("unknown built-in tool"), "{error}");
+            for known in ["nut", "flush-nut", "stud", "blind-standoff"] {
+                assert!(error.contains(&format!("builtin:press-in/{known}")), "{error}");
+            }
+            assert_eq!(s.doc, before);
+        }
+        let (mut placed, owner) = builtin_nut_placement();
+        let status = run(&mut placed, "amalgam.inspect", json!({"feature": owner}));
+        assert_eq!(status["amalgams"][0]["state"], "up_to_date");
+        assert_eq!(status["amalgams"][0]["outdated"], false);
+        assert_eq!(status["amalgams"][0]["file"], "builtin:press-in/nut");
+    });
+}
+
+/// A diameter-4.25 hole through a 10 mm plate removes 45.15625*pi mm³.
+/// Simulating a previous app's text digest changes no snapshot or body until
+/// Update Links runs, which refreshes the digest with the same selected row.
+#[cfg(feature = "solidcore")]
+#[test]
+fn builtins_report_changed_text_but_keep_the_snapshot_until_update_links() {
+    solidcraft_io::vfs::scoped(Some(solidcraft_io::vfs::PathScope::new([])), || {
+        let (mut s, owner) = builtin_nut_placement();
+        let component = new_places(&s, owner).0;
+        let old = solidcraft_doc::DesignLink::file_digest(b"previous app's tool script");
+        if let FeatureKind::Amalgamate { tool, .. } = &mut s.doc_mut().feature_mut(owner).unwrap().kind {
+            tool.source.file_sha256 = Some(old.clone());
+        }
+        s.doc_mut().amalgam_new.get_mut(&component).unwrap().tool.source.file_sha256 = Some(old.clone());
+        s.doc_mut().links.get_mut(&component).unwrap().file_sha256 = Some(old);
+        let snapshot = s.doc.amalgam_new[&component].tool.records.clone();
+        let occurrences = new_places(&s, owner).1;
+        s.refresh();
+        let before = s.doc.clone();
+        for command in ["amalgam.inspect", "component.links"] {
+            let status = run(&mut s, command, json!({}));
+            assert_eq!(status["amalgams"][0]["state"], "out_of_date");
+            assert_eq!(status["amalgams"][0]["outdated"], true);
+            assert_eq!(s.doc, before, "checking the app's digest changes nothing");
+        }
+        assert_eq!(s.doc.amalgam_new[&component].tool.records, snapshot);
+        assert!((volume(&s, "Plate") - (100_000.0 - 45.15625 * PI)).abs() < 1e-6);
+        let reply = run(&mut s, "component.update_links", json!({"amalgams": [owner]}));
+        assert!(reply["failed"].as_array().unwrap().is_empty(), "{reply}");
+        assert_eq!(reply["updated"].as_array().unwrap().len(), 1, "{reply}");
+        let status = run(&mut s, "amalgam.inspect", json!({"feature": owner}));
+        assert_eq!(status["amalgams"][0]["outdated"], false);
+        assert_eq!(status["amalgams"][0]["state"], "up_to_date");
+        assert_eq!(s.doc.amalgam_new[&component].tool.source.file_sha256, super::amalgam_builtin::digest("builtin:press-in/nut"));
+        assert_eq!(s.doc.amalgam_new[&component].tool.records, snapshot);
+        assert_eq!(new_places(&s, owner).1, occurrences);
+        assert!((volume(&s, "Plate") - (100_000.0 - 45.15625 * PI)).abs() < 1e-6);
+    });
+}
+
+/// Saved paths are resource names, including a resource absent from a later build.
+/// Its embedded records still drill the same 45.15625*pi hole without a source file.
+#[cfg(feature = "solidcore")]
+#[test]
+fn saving_reopening_and_save_as_keep_builtin_paths_and_unavailable_snapshots() {
+    let dir = crate::tests::Folder::new("amalgamate-builtin-lifecycle");
+    for (index, path) in ["builtin:press-in/nut", "builtin:press-in/absent-in-this-build"].into_iter().enumerate() {
+        let (mut s, owner) = builtin_nut_placement();
+        let component = new_places(&s, owner).0;
+        if let FeatureKind::Amalgamate { tool, .. } = &mut s.doc_mut().feature_mut(owner).unwrap().kind {
+            tool.source.path = path.into();
+        }
+        s.doc_mut().amalgam_new.get_mut(&component).unwrap().tool.source.path = path.into();
+        s.doc_mut().links.get_mut(&component).unwrap().path = path.into();
+        let imported = s.doc.links[&component].feature;
+        if let FeatureKind::Import { file, .. } = &mut s.doc_mut().feature_mut(imported).unwrap().kind {
+            *file = path.into();
+        }
+        s.refresh();
+        let snapshot = s.doc.amalgam_new[&component].tool.records.clone();
+        let saved = dir.path(&format!("original-{index}.sc"));
+        let moved = dir.path(&format!("renamed-{index}.sc"));
+        run(&mut s, "file.save", json!({"path": saved, "linked_bodies": false}));
+        run(&mut s, "file.save_as", json!({"path": moved, "linked_bodies": false}));
+        let mut opened = Session::default();
+        run(&mut opened, "file.open", json!({"path": moved}));
+        solidcraft_io::vfs::scoped(Some(solidcraft_io::vfs::PathScope::new([])), || {
+            opened.refresh();
+            assert!(opened.model.results.iter().all(|result| result.error.is_none()));
+            assert!((volume(&opened, "Plate") - (100_000.0 - 45.15625 * PI)).abs() < 1e-6);
+            let FeatureKind::Amalgamate { tool, .. } = &opened.doc.feature(owner).unwrap().kind else { panic!("not an Amalgamate") };
+            assert_eq!(tool.source.path, path);
+            assert_eq!(tool.records, snapshot);
+            assert_eq!(opened.doc.amalgam_new[&component].tool.source.path, path);
+            assert_eq!(opened.doc.links[&component].path, path);
+            for command in ["amalgam.inspect", "component.links"] {
+                let status = run(&mut opened, command, json!({}));
+                assert_eq!(status["amalgams"][0]["file"], path);
+                assert_ne!(status["amalgams"][0]["state"], "missing");
+                assert_ne!(status["amalgams"][0]["state"], "not_allowed");
+                if let Some(links) = status["links"].as_array() {
+                    assert_eq!(links.len(), 1);
+                    assert_eq!(links[0]["path"], path);
+                    assert_ne!(links[0]["state"], "missing");
+                    assert_ne!(links[0]["state"], "not_allowed");
+                    assert_eq!(links[0]["found"], true);
+                }
+                if index == 1 {
+                    assert_eq!(status["amalgams"][0]["state"], "unreadable");
+                    assert!(status["amalgams"][0]["outdated"].is_null());
+                    assert!(status["amalgams"][0]["reason"].as_str().unwrap().contains("snapshot"));
+                }
+            }
+        });
+    }
+}

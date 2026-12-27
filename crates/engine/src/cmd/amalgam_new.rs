@@ -309,6 +309,11 @@ pub(super) fn update_links(s: &mut Session, p: &Value, components: Option<&[u64]
 
 fn update_tool(s: &mut Session, previous: &AmalgamTool) -> Result<bool> {
     let cmd = "component.update_links";
+    if super::amalgam_builtin::is_builtin(&previous.source.path)
+        && super::amalgam_builtin::digest(&previous.source.path).is_some_and(|digest| Some(&digest) == previous.source.file_sha256.as_ref())
+    {
+        return Ok(false);
+    }
     let mut params = serde_json::json!({"configuration": previous.source.configuration, "parameters": previous.source.parameters});
     if previous.source.configuration.is_some() {
         params["configuration_identity"] = serde_json::json!(previous.source.configuration_identity);

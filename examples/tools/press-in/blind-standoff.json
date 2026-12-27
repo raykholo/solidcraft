@@ -3,6 +3,7 @@
   {"command": "parameters.add", "params": {"name": "OverallLength", "expression": "12 mm", "comment": "Overall length from the sheet's far face to the free end, including the sheet thickness; the projection is OverallLength - SheetThickness.", "favorite": true}},
   {"command": "parameters.add", "params": {"name": "PartLength", "expression": "if(gt(SheetThickness, 0 mm) * gt(OverallLength, SheetThickness) * ge(OverallLength, 6 mm), OverallLength, 0 mm)", "comment": "No part when the overall length does not project; a blind standoff also needs at least 6 mm."}},
   {"command": "parameters.add", "params": {"name": "BoreDepth", "expression": "if(ge(OverallLength, 18 mm), 9.5 mm, if(ge(OverallLength, 14 mm), 6.5 mm, if(ge(OverallLength, 12 mm), 5 mm, if(ge(OverallLength, 8 mm), 4 mm, 3.2 mm))))", "comment": "Minimum blind bore depth for the next shorter listed overall length."}},
+  {"command": "parameters.add", "params": {"name": "MinimumSheetThickness", "expression": "1 mm", "comment": "Catalogue warning limit; the available shank codes are independent of this limit."}},
   {"command": "parameters.add", "params": {"name": "ThreadDiameter", "expression": "3 mm", "comment": "Catalogue dimension; select a thread configuration row."}},
   {"command": "parameters.add", "params": {"name": "HoleDiameter", "expression": "4.2 mm", "comment": "Catalogue dimension; select a thread configuration row."}},
   {"command": "parameters.add", "params": {"name": "ShankDiameter", "expression": "4.19 mm", "comment": "Catalogue dimension; select a thread configuration row."}},
@@ -33,10 +34,10 @@
   {"command": "sketch.point", "params": {"point": [0, 0], "id": "seat"}},
   {"command": "sketch.finish", "params": {}},
   {"command": "solid.amalgam_tag", "params": {"remove": ["Mounting hole"], "new": ["Part"], "seat": {"sketch": "Seat", "point": "seat"}, "name": "Press-in blind standoff"}},
-  {"command": "config.configure", "params": {"params": ["ThreadDiameter", "HoleDiameter", "ShankDiameter"], "features": ["Thread M3", "Thread M4", "Thread M5"]}},
+  {"command": "config.configure", "params": {"params": ["MinimumSheetThickness", "ThreadDiameter", "HoleDiameter", "ShankDiameter"], "features": ["Thread M3", "Thread M4", "Thread M5"]}},
   {"command": "config.row", "params": {"name": "Default", "rename": "M3"}},
-  {"command": "config.row", "params": {"name": "M3", "values": {"ThreadDiameter": "3 mm", "HoleDiameter": "4.2 mm", "ShankDiameter": "4.19 mm", "suppress:Thread M3": false, "suppress:Thread M4": true, "suppress:Thread M5": true}}},
-  {"command": "config.row", "params": {"name": "M4", "values": {"ThreadDiameter": "4 mm", "HoleDiameter": "7.2 mm", "ShankDiameter": "7.12 mm", "suppress:Thread M3": true, "suppress:Thread M4": false, "suppress:Thread M5": true}}},
-  {"command": "config.row", "params": {"name": "M5", "values": {"ThreadDiameter": "5 mm", "HoleDiameter": "7.2 mm", "ShankDiameter": "7.12 mm", "suppress:Thread M3": true, "suppress:Thread M4": true, "suppress:Thread M5": false}}},
+  {"command": "config.row", "params": {"name": "M3", "values": {"MinimumSheetThickness": "1 mm", "ThreadDiameter": "3 mm", "HoleDiameter": "4.2 mm", "ShankDiameter": "4.19 mm", "suppress:Thread M3": false, "suppress:Thread M4": true, "suppress:Thread M5": true}}},
+  {"command": "config.row", "params": {"name": "M4", "values": {"MinimumSheetThickness": "1.3 mm", "ThreadDiameter": "4 mm", "HoleDiameter": "7.2 mm", "ShankDiameter": "7.12 mm", "suppress:Thread M3": true, "suppress:Thread M4": false, "suppress:Thread M5": true}}},
+  {"command": "config.row", "params": {"name": "M5", "values": {"MinimumSheetThickness": "1.3 mm", "ThreadDiameter": "5 mm", "HoleDiameter": "7.2 mm", "ShankDiameter": "7.12 mm", "suppress:Thread M3": true, "suppress:Thread M4": true, "suppress:Thread M5": false}}},
   {"command": "config.activate", "params": {"row": "M3"}}
 ]}

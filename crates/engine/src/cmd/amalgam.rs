@@ -2,7 +2,7 @@
 //! the design a tool that other designs place: where it is placed, the Remove bodies are cut
 //! first, then the Add bodies are joined, and the New bodies come in as a part of their own.
 
-use super::{CommandSpec, not_in_sketch};
+use super::{CommandSpec, amalgam_builtin, not_in_sketch};
 use crate::params::bad;
 use crate::schema::amalgam::{
     AmalgamTagParams, AmalgamateParams, InspectParams, InspectResult, PlacedSeed, PlacedTool, ToolConfiguration, ToolInspection, ToolParameter,
@@ -25,7 +25,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .read_only()
         .contract(&INSPECT_CONTRACT)
         .output(output_schema_for::<InspectResult>)
-        .params("path?: unplaced tool file; tag?, configuration?, parameters?: as solid.amalgamate → tags [{name, remove, add, new}], chosen tag, configurations [{id, name}], parameters [{name, value, limits}] in tool units after row and overrides. path and feature are mutually exclusive. Without path: feature?: Amalgamate feature id or name (default: all) → amalgams: each tool's file, tag, configuration row, parameters, seeds by stable name, targets, New component and occurrences, outdated and link state/reason. A missing file is reported as data. Read-only."),
+        .params("path?: unplaced tool file or builtin:press-in/{nut,flush-nut,stud,blind-standoff}; tag?, configuration?, parameters?: as solid.amalgamate → tags [{name, remove, add, new}], chosen tag, configurations [{id, name}], parameters [{name, value, limits}] in tool units after row and overrides. path and feature are mutually exclusive. Without path: feature?: Amalgamate feature id or name (default: all) → amalgams: each tool's file, tag, configuration row, parameters, seeds by stable name, targets, New component and occurrences, outdated and link state/reason. A missing file is reported as data. Read-only."),
     CommandSpec::new("solid.amalgam_tag", "Amalgam Tag", crate::checked!("solid.amalgam_tag", amalgam_tag))
         .at("ASSEMBLE", "COMPONENTS")
         .icon("amalgam_tag")
@@ -39,7 +39,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&PLACE_CONTRACT)
         .output(output_schema_for::<FeatureResult>)
         .enabled(not_in_sketch)
-        .params("path: the tool design (.sc); configuration?: its row, by name or id (null or left out: its saved state); parameters?: {name: expression | number} values on top of that row, checked by the tool design's rules and saved with this feature; tag?: the Amalgam Tag to place, by name (default: the last one there); seeds: [place] (1 to 256 sketch points {sketch, point}, circle centres {sketch, curve} or {circle: [x, y, z]}, or saved joint origins by name or id; an inline between-faces joint origin {faces: [pick, pick]} is also allowed; direct face centres, non-circular edges and bare points are refused); turns?: 0-3 quarter turns about each seed's z; flip?: bool (each copy turned over); remove_from?: [body] (required when the tool has Remove bodies, refused when it has none); add_to?: [body] (the same for Add bodies): places the tool, read from the file now and kept in this design, at every seed, its seat on the seed. At every seed the tool's Remove bodies are cut from remove_from first; only then are its Add bodies joined into add_to. Each copy's faces are named after its seed, so removing a seed renames nothing at the others. New bodies share one linked component per tool, tag, configuration and parameters, with one occurrence per seed; new?: bool (default true) leaves New bodies out when false."),
+        .params("path: the tool design (.sc) or builtin:press-in/{nut,flush-nut,stud,blind-standoff}; configuration?: its row, by name or id (null or left out: its saved state); parameters?: {name: expression | number} values on top of that row, checked by the tool design's rules and saved with this feature; tag?: the Amalgam Tag to place, by name (default: the last one there); seeds: [place] (1 to 256 sketch points {sketch, point}, circle centres {sketch, curve} or {circle: [x, y, z]}, or saved joint origins by name or id; an inline between-faces joint origin {faces: [pick, pick]} is also allowed; direct face centres, non-circular edges and bare points are refused); turns?: 0-3 quarter turns about each seed's z; flip?: bool (each copy turned over); remove_from?: [body] (required when the tool has Remove bodies, refused when it has none); add_to?: [body] (the same for Add bodies): places the tool, read from the file now and kept in this design, at every seed, its seat on the seed. At every seed the tool's Remove bodies are cut from remove_from first; only then are its Add bodies joined into add_to. Each copy's faces are named after its seed, so removing a seed renames nothing at the others. New bodies share one linked component per tool, tag, configuration and parameters, with one occurrence per seed; new?: bool (default true) leaves New bodies out when false."),
 ];
 
 fn amalgam_tag(s: &mut Session, p: &Value) -> Result<Value> {
@@ -130,7 +130,19 @@ pub(super) fn read_tool(s: &Session, p: &Value, given: &str, tag: Option<&str>, 
 fn read_tool_design(s: &Session, p: &Value, given: &str, tag: Option<&str>, cmd: &str) -> Result<(AmalgamTool, Session)> {
     let (part, mut source) = super::component_link::open_amalgam_tool(s, p, given, cmd)?;
     // Definitions compare whole paths in memory; Save As files them relative to the design.
-    source.path = super::design_link::resolve(s.path.as_deref(), &source.path).to_string_lossy().into_owned();
+    if !amalgam_builtin::is_builtin(&source.path) {
+        source.path = super::design_link::resolve(s.path.as_deref(), &source.path).to_string_lossy().into_owned();
+    }
+    if let Some(kind) = amalgam_builtin::kind(given) {
+        let rows = part.doc.param_rows();
+        let sheet_thickness = rows
+            .iter()
+            .find(|row| row.name == "SheetThickness")
+            .and_then(|row| row.value)
+            .ok_or_else(|| bad(cmd, "the built-in tool has no evaluated SheetThickness"))?;
+        let thread = part.doc.configs.active_row().map(|row| row.name.clone()).ok_or_else(|| bad(cmd, "the built-in tool has no active size"))?;
+        source.press_in = Some(solidcraft_doc::amalgam::PressInTool { kind, thread, sheet_thickness });
+    }
     let shown = given;
     let tags = tool_tags(&part);
     let feature = match tag {
@@ -362,16 +374,31 @@ pub(super) fn inspect_tools(s: &Session, feature: Option<u64>) -> Result<Vec<Pla
             })
             .collect::<Result<Vec<_>>>()?;
         let file = resolve(s.path.as_deref(), &tool.source.path);
-        let (found, problem, _) = link_stat(&file, s.path.as_deref());
-        let outdated = tool
-            .source
-            .file_sha256
-            .as_ref()
-            .filter(|_| found == Some(true))
-            .and_then(|kept| super::component_link::file_sha256_against(&file, s.path.as_deref(), false, kept).map(|now| now != *kept));
-        let (state, reason) = match problem {
-            Some(problem) => (Some(problem.state), Some(problem.reason)),
-            None => (outdated.map(|old| if old { LinkState::OutOfDate } else { LinkState::UpToDate }), None),
+        let (outdated, state, reason) = if amalgam_builtin::is_builtin(&tool.source.path) {
+            let current = amalgam_builtin::digest(&tool.source.path);
+            let outdated = current.as_ref().zip(tool.source.file_sha256.as_ref()).map(|(now, kept)| now != kept);
+            let state = Some(if current.is_none() {
+                LinkState::Unreadable
+            } else if outdated == Some(true) {
+                LinkState::OutOfDate
+            } else {
+                LinkState::UpToDate
+            });
+            let reason = current.is_none().then(|| "this build has no such built-in tool; its saved snapshot is kept".to_string());
+            (outdated, state, reason)
+        } else {
+            let (found, problem, _) = link_stat(&file, s.path.as_deref());
+            let outdated = tool
+                .source
+                .file_sha256
+                .as_ref()
+                .filter(|_| found == Some(true))
+                .and_then(|kept| super::component_link::file_sha256_against(&file, s.path.as_deref(), false, kept).map(|now| now != *kept));
+            let (state, reason) = match problem {
+                Some(problem) => (Some(problem.state), Some(problem.reason)),
+                None => (outdated.map(|old| if old { LinkState::OutOfDate } else { LinkState::UpToDate }), None),
+            };
+            (outdated, state, reason)
         };
         tools.push(PlacedTool {
             feature: f.id,

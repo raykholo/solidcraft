@@ -25,6 +25,13 @@ const PLACES: &str = "amalgam.places";
 const REMOVE_FROM: &str = "amalgam.remove_from";
 const ADD_TO: &str = "amalgam.add_to";
 
+const BUILTIN_TOOLS: [(&str, &str); 4] = [
+    ("builtin:press-in/nut", "Press-in nut"),
+    ("builtin:press-in/flush-nut", "Press-in flush nut"),
+    ("builtin:press-in/stud", "Press-in stud"),
+    ("builtin:press-in/blind-standoff", "Press-in blind standoff"),
+];
+
 #[derive(Clone, Debug, Default)]
 pub struct Tag {
     pub name: String,
@@ -72,6 +79,7 @@ pub struct Place {
     baseline: BTreeMap<String, String>,
     /// Only author edits enter the parameter map. Merely displaying a default sends nothing.
     original_parameters: BTreeMap<String, String>,
+    automatic_thickness: Option<String>,
     pub new: bool,
     pub turns: usize,
     pub flip: bool,
@@ -93,6 +101,7 @@ impl Default for Place {
             parameters: BTreeMap::new(),
             baseline: BTreeMap::new(),
             original_parameters: BTreeMap::new(),
+            automatic_thickness: None,
             new: true,
             turns: 0,
             flip: false,
@@ -108,6 +117,35 @@ impl Default for Place {
 }
 
 impl Place {
+    pub(crate) fn choose_tool(&mut self, choice: usize) {
+        let (path, tag) = choice.checked_sub(1).and_then(|i| BUILTIN_TOOLS.get(i)).copied().unwrap_or(("", ""));
+        *self = Self { path: path.into(), tag: tag.into(), ..Default::default() };
+    }
+
+    /// An automatic value follows the selected sheets until the author edits it. An absent
+    /// or mixed target selection restores the tool's default instead of keeping stale input.
+    pub(crate) fn fill_sheet_thickness(&mut self, thickness: Option<f64>) {
+        if !BUILTIN_TOOLS.iter().any(|(path, _)| *path == self.path) || !self.parameters.contains_key("SheetThickness") {
+            return;
+        }
+        if self.original_parameters.contains_key("SheetThickness") {
+            return;
+        }
+        let current = self.parameters.get("SheetThickness");
+        let previous = self.automatic_thickness.as_ref().or_else(|| self.baseline.get("SheetThickness"));
+        if current != previous {
+            if let Some(value) = current {
+                self.original_parameters.insert("SheetThickness".into(), value.clone());
+            }
+            self.automatic_thickness = None;
+            return;
+        }
+        self.automatic_thickness = thickness.map(|value| format!("{value} mm"));
+        if let Some(value) = self.automatic_thickness.as_ref().or_else(|| self.baseline.get("SheetThickness")) {
+            self.parameters.insert("SheetThickness".into(), value.clone());
+        }
+    }
+
     /// Use the preview's quiet interval on the host's frame clock: a typed prefix never opens
     /// the file, and a changed request drops the old receiver before it can fill this form.
     pub(crate) fn inspection_due(&mut self, wanted: &Value, now: f64) -> bool {
@@ -156,6 +194,9 @@ impl Place {
 
     pub(crate) fn overrides(&self) -> BTreeMap<String, String> {
         let mut values = self.original_parameters.clone();
+        if let Some(value) = &self.automatic_thickness {
+            values.insert("SheetThickness".into(), value.clone());
+        }
         for (name, value) in &self.parameters {
             if self.baseline.get(name) != Some(value) {
                 values.insert(name.clone(), value.clone());
@@ -317,6 +358,17 @@ fn inspect(app: &SolveApp, f: &mut Place, host: &impl ToolBody) {
 
 pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody) -> bool {
     let editing = d.editing.is_some();
+    let thickness = d.inputs.get(1).and_then(|input| {
+        let bodies: Vec<_> = input
+            .items
+            .iter()
+            .filter_map(|pick| match pick {
+                Sel::Body { name } => Some(name.as_str().into()),
+                _ => None,
+            })
+            .collect();
+        app.session.model.state().known_sheet_thickness(&bodies)
+    });
     if matches!(d.kind, Kind::AmalgamTag(_)) {
         picks_range(host, d, &app.session, 0..3, PickLayout::Group);
         if let Kind::AmalgamTag(f) = &mut d.kind
@@ -353,11 +405,30 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             host.show([Field::text("amalgam_name", tr!("amalgam.name"), &mut f.name, "").target("dialog:amalgam:name")]);
         }
     } else if let Kind::Amalgamate(f) = &mut d.kind {
+        let mut selected = BUILTIN_TOOLS.iter().position(|(path, _)| *path == f.path).map_or(0, |i| i + 1);
+        let old_choice = selected;
+        host.show([Field::choice(
+            "amalgam_tool",
+            tr!("amalgam.tool"),
+            &mut selected,
+            &[
+                tr!("amalgam.from_file"),
+                tr!("amalgam.press_nut"),
+                tr!("amalgam.press_flush_nut"),
+                tr!("amalgam.press_stud"),
+                tr!("amalgam.press_blind_standoff"),
+            ],
+        )
+        .enabled(!editing)
+        .target("dialog:amalgam:tool")]);
+        if selected != old_choice {
+            f.choose_tool(selected);
+        }
         let mut browse = false;
         let old_path = f.path.clone();
         host.show([
             Field::text("amalgam_file", tr!("amalgam.file"), &mut f.path, "").enabled(!editing).target("dialog:amalgam:file"),
-            Field::action("amalgam_browse", tr!("amalgam.browse"), !editing && !app.file_picker_busy(), &mut browse),
+            Field::action("amalgam_browse", tr!("amalgam.browse"), !editing && selected == 0 && !app.file_picker_busy(), &mut browse),
         ]);
         if f.path != old_path {
             **f = Place { path: f.path.clone(), ..Default::default() };
@@ -374,6 +445,9 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                     **f = Place { path, ..Default::default() };
                 }
             });
+        }
+        if !editing {
+            f.fill_sheet_thickness(thickness);
         }
         inspect(app, f, host);
         if editing {
@@ -400,7 +474,12 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                 f.configuration = selected.checked_sub(1).and_then(|i| info.configurations.get(i)).map(|c| c.id);
                 f.baseline.clear();
                 f.parameters.clear();
-                f.original_parameters.clear();
+                if BUILTIN_TOOLS.iter().any(|(path, _)| *path == f.path) {
+                    f.original_parameters.retain(|name, _| name == "SheetThickness");
+                } else {
+                    f.original_parameters.clear();
+                }
+                f.automatic_thickness = None;
             }
             parameter_rows(host, &mut f.parameters, Some(&info.parameters));
         } else {

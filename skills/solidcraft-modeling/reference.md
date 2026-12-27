@@ -229,7 +229,8 @@ tags can describe different tools in one design. Placement always cuts Remove be
 joining Add. Tag edits are validated like creation.
 
 `solid.amalgamate {path, configuration?, parameters?, tag?, seeds, remove_from?, add_to?, new?, turns?, flip?, name?}`
-embeds the tool's exact Remove and Add bodies at persistent seed frames. Each role
+accepts a saved tool path or `builtin:press-in/nut` (also `flush-nut`, `stud` and
+`blind-standoff`) and embeds its exact Remove and Add bodies at persistent seed frames. Each role
 present requires targets; Remove always runs before Add. Saved joint origins take a
 name or id as the whole seed and remain linked to that origin. Sketch points, circle
 centres (including circular arcs), and inline joint origins between two faces work
@@ -258,7 +259,8 @@ is the links' digest comparison, or null when unavailable; `state`/`reason` expl
 missing file without refusing the read-only inspection. `component.links` returns
 these same entries in `amalgams`.
 Before placement, `amalgam.inspect {path, tag?, configuration?, parameters?}` reads the
-saved tool with the same reader and refusals as `solid.amalgamate`. Do not combine `path`
+saved or built-in tool with the same reader and refusals as `solid.amalgamate`.
+The Amalgamate dialog offers these four built-in press-in tools directly. Do not combine `path`
 with `feature`. Its reply is
 `{tags: [{name, remove, add, new}], tag, configurations: [{id, name}], parameters: [{name, value, limits}]}`:
 tag role fields list body names, `tag` is the chosen tag, and configurations are the saved rows.

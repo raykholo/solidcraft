@@ -68,6 +68,7 @@ impl Recorder {
                 (false, "pick_0") => Some("seeds"),
                 (false, "pick_1") => Some("remove_from"),
                 (false, "pick_2") => Some("add_to"),
+                (false, "amalgam_tool") => None,
                 (false, "amalgam_file") => Some("path"),
                 (false, "amalgam_tag") => Some("tag"),
                 (false, "amalgam_configuration") => Some("configuration"),

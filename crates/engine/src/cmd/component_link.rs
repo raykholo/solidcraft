@@ -2458,18 +2458,27 @@ pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) 
     let selection = configuration_key(p, None, cmd)?;
     let values = link_parameters(p, &std::collections::BTreeMap::new(), cmd)?;
     let expected = expected_configuration_identity(p, cmd)?;
-    link_refused(s.path.as_deref(), given).map_err(|e| bad(cmd, e.to_string()))?;
-    let file = absolute(Path::new(given));
-    let bytes = read_link(&file, s.path.as_deref(), false)?;
-    if !check_link_candidate(&file, s.path.as_deref(), &bytes)? {
-        return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
-    }
+    let builtin = super::amalgam_builtin::is_builtin(given);
+    let (source, bytes) = if builtin {
+        let bytes = super::amalgam_builtin::design(given, cmd)?.to_vec();
+        let text = String::from_utf8(bytes.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+        (Source::Session { name: given.into(), text }, bytes)
+    } else {
+        link_refused(s.path.as_deref(), given).map_err(|e| bad(cmd, e.to_string()))?;
+        let file = absolute(Path::new(given));
+        let bytes = read_link(&file, s.path.as_deref(), false)?;
+        if !check_link_candidate(&file, s.path.as_deref(), &bytes)? {
+            return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
+        }
+        (Source::File(file), bytes)
+    };
     let configuration = configuration_id(&bytes, selection, expected).map_err(|e| bad(cmd, e.to_string()))?;
     let configuration = with_parameters(configuration, &values);
-    let source = Source::File(file.clone());
     let (doc, saved) = parse_design_bytes(&source, &bytes)?;
-    if !super::design_link::check_amalgam_cycles(s.path.as_deref(), &file, &doc)? {
-        return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
+    if let Some(file) = source.file() {
+        if !super::design_link::check_amalgam_cycles(s.path.as_deref(), file, &doc)? {
+            return Err(bad(cmd, "the tool link graph exceeds the cycle-check limits; simplify its links before placing it"));
+        }
     }
     let restrictions: Vec<(String, String)> = doc
         .configs
@@ -2486,7 +2495,9 @@ pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) 
         })
         .collect();
     let _opening = Opening::enter(s.path.as_deref(), LinkedRead::All);
-    let (part, warnings, _) = open_parsed_design(&source, &bytes, doc, saved, configuration, s.validation(), false, None).map_err(|error| {
+    let open = || open_parsed_design(&source, &bytes, doc, saved, configuration, s.validation(), false, None);
+    let opened = if builtin { solidcraft_io::vfs::scoped(Some(solidcraft_io::vfs::PathScope::new([])), open) } else { open() };
+    let (part, warnings, _) = opened.map_err(|error| {
         let message = error.to_string();
         if let Some((_, parameter)) = restrictions.iter().find(|(rule, _)| message.contains(&format!("`{rule}`"))) {
             bad(cmd, format!("tool parameter `{parameter}`: {message}"))
@@ -2495,7 +2506,7 @@ pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) 
         }
     })?;
     if let Some(error) = part.model.results.iter().find_map(|r| r.error.as_ref()) {
-        return Err(bad(cmd, format!("{}: the tool design has a feature that fails ({error}); fix it first", file.display())));
+        return Err(bad(cmd, format!("{}: the tool design has a feature that fails ({error}); fix it first", source.shown())));
     }
     if let Some(note) = warnings.iter().find(|note| note.contains("feature fails when this version") || note.contains(FAILING_FEATURE_NOTE)) {
         return Err(bad(cmd, format!("the tool design cannot be rebuilt: {note}")));
@@ -2505,12 +2516,13 @@ pub(super) fn open_amalgam_tool(s: &Session, p: &Value, given: &str, cmd: &str) 
     Ok((
         part,
         solidcraft_doc::amalgam::AmalgamSource {
-            path: stored(s.path.as_deref(), &file),
+            path: source.file().map_or_else(|| given.to_string(), |file| stored(s.path.as_deref(), file)),
             configuration: configuration.and_then(|c| c.row),
             configuration_name,
             configuration_identity: configuration.and_then(|c| c.identity),
-            file_sha256: Some(DesignLink::file_digest(&bytes)),
+            file_sha256: if builtin { super::amalgam_builtin::digest(given) } else { Some(DesignLink::file_digest(&bytes)) },
             parameters: parameters_map(configuration),
+            press_in: None,
         },
     ))
 }
@@ -2808,11 +2820,17 @@ fn file_digests(file: &Path, own: Option<&str>, any: bool, need_whole: bool) -> 
 
 /// What a link made from the file at `file` now keeps as its digest, `None` when it can't be read.
 pub(super) fn file_sha256(file: &Path, own: Option<&str>, any: bool) -> Option<String> {
+    if super::amalgam_builtin::is_builtin(&file.to_string_lossy()) {
+        return super::amalgam_builtin::digest(&file.to_string_lossy());
+    }
     file_digests(file, own, any, false).map(|d| d.current().to_string())
 }
 
 /// The digest of the file at `file` now in the version `kept` was saved with, to compare with it.
 pub(super) fn file_sha256_against(file: &Path, own: Option<&str>, any: bool, kept: &str) -> Option<String> {
+    if super::amalgam_builtin::is_builtin(&file.to_string_lossy()) {
+        return super::amalgam_builtin::digest(&file.to_string_lossy());
+    }
     let need_whole = !kept.starts_with(CONTENT_DIGEST_PREFIX);
     file_digests(file, own, any, need_whole).and_then(|d| d.against(kept).map(str::to_string))
 }
@@ -9399,6 +9417,13 @@ fn importer_needs(importer: &solidcraft_doc::LinkImporter, status: &crate::plugi
 }
 
 enum ListEntry {
+    Builtin {
+        c: u64,
+        name: Option<String>,
+        configuration: Option<u64>,
+        path: String,
+        kept_sha256: Option<String>,
+    },
     Empty {
         c: u64,
         name: Option<String>,
@@ -9455,6 +9480,10 @@ fn list_links(s: &mut Session, _p: &Value) -> Result<Value> {
 
     for (&c, l) in &s.doc.links {
         let name = comp_names.get(&c).cloned();
+        if super::amalgam_builtin::is_builtin(&l.path) {
+            entries.push(ListEntry::Builtin { c, name, configuration: l.configuration, path: l.path.clone(), kept_sha256: l.file_sha256.clone() });
+            continue;
+        }
         // A design that came from this session has no file: it is not looked for.
         if l.path.is_empty() {
             entries.push(ListEntry::Empty { c, name, configuration: l.configuration });
@@ -9611,6 +9640,33 @@ fn list_links(s: &mut Session, _p: &Value) -> Result<Value> {
     let links: Vec<LinkInfo> = entries
         .into_iter()
         .map(|entry| match entry {
+            ListEntry::Builtin { c, name, configuration, path, kept_sha256 } => {
+                recorded_stamps.insert(c, None);
+                let current = super::amalgam_builtin::digest(&path);
+                let changed = current.as_ref().zip(kept_sha256.as_ref()).map(|(now, kept)| now != kept);
+                let available = current.is_some();
+                let (structure, flexible) = keeping(c);
+                LinkInfo::Looked {
+                    component: c,
+                    configuration,
+                    importer: None,
+                    name,
+                    file: path.clone(),
+                    path,
+                    found: Some(true),
+                    changed,
+                    structure,
+                    flexible,
+                    state: Some(if !available {
+                        LinkState::Unreadable
+                    } else if changed == Some(true) {
+                        LinkState::OutOfDate
+                    } else {
+                        LinkState::UpToDate
+                    }),
+                    reason: (!available).then(|| "this build has no such built-in tool; its saved snapshot is kept".to_string()),
+                }
+            }
             ListEntry::Empty { c, name, configuration } => {
                 recorded_stamps.insert(c, None);
                 let (structure, flexible) = keeping(c);
