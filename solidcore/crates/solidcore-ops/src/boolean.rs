@@ -1322,6 +1322,12 @@ impl Witnesses {
 /// ([`skin_reach_3d`]). The boolean takes a wall that parts from another by so little as lying on
 /// it, and drops the skin between them: a coil inside a rod, 2e-5 past its wall, joins to the rod,
 /// its volume right to that skin. There the whole boundary is asked ([`Held::holds_all`]).
+///
+/// Nor where it lies inside another operand. No boundary of the union is left there, so the
+/// classifier's ray alone locates it, and that ray can pass a corner of an imported body whose
+/// edges end short of it (#42103: a vertex 0.8 mm inside the other operand located in the void of a
+/// union that held both). An operand that is really lost keeps vertices outside the others. So
+/// there, too, the whole boundary is asked.
 #[derive(Default)]
 struct Held {
     /// Each point ([`held_points`]), its 3D zone tolerance, and the operand it is of.
@@ -1351,6 +1357,21 @@ impl Held {
                 && matches!(
                     locate_points_with_tolerances(k, b, &[(at, tol)]).first(),
                     Some(Ok(Located::OnBoundary))
+                )
+        })
+    }
+
+    /// Whether the vertex `at` (tolerance `tol`) of operand `of` lies in another operand's
+    /// material, clear of its boundary.
+    fn inside_another(&self, k: &Kernel, at: [f64; 3], tol: f64, of: usize) -> bool {
+        self.operands.iter().enumerate().any(|(j, b)| {
+            j != of
+                && matches!(
+                    locate_points_with_tolerances(k, b, &[(at, tol)]).first(),
+                    Some(Ok(Located::InRegion {
+                        material: Some(true),
+                        ..
+                    }))
                 )
         })
     }
@@ -1400,7 +1421,7 @@ impl Held {
 
     /// `done` as it is, or [`Error::UnionLostMaterial`] for a result that leaves a vertex of an
     /// operand, clear of the other operands' boundaries, in its void, unless that vertex is
-    /// [`Held::in_doubt`] and the result [`Held::holds_all`].
+    /// [`Held::in_doubt`] or [`Held::inside_another`] and the result [`Held::holds_all`].
     ///
     /// # Errors
     /// Those of [`Held::holds_all`].
@@ -1423,7 +1444,7 @@ impl Held {
             if !in_void || self.on_another(k, at, tol, of) {
                 continue;
             }
-            if !Self::in_doubt(k, &result, at, tol) {
+            if !Self::in_doubt(k, &result, at, tol) && !self.inside_another(k, at, tol, of) {
                 return Ok(Done::Refused(Error::UnionLostMaterial { at }));
             }
             doubted = doubted.or(Some(at));
