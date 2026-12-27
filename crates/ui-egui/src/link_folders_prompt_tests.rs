@@ -12,19 +12,14 @@ fn many_folders_scroll_and_keep_the_buttons_on_screen() {
     let session = h.app.session.uid;
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
     // A question about one folder first: its short list is not where the next question starts.
-    h.app.link_folders_prompt.push(LinkFoldersPrompt {
-        session,
-        folders: vec!["/home/user/designs/bracket".into()],
-        components: vec![9],
-        amalgams: Vec::new(),
-    });
+    h.app.link_folders_prompt.push(LinkFoldersPrompt { session, folders: vec!["/home/user/designs/bracket".into()], components: vec![9] });
     h.frames(3);
     let one = crate::scenario::rect_of("dialog:list:link_folders").expect("the folder is listed");
     h.step(&json!({"click": {"handle": "dialog:cancel"}})).unwrap();
     h.frames(2);
 
     let folders: Vec<String> = (0..60).map(|i| format!("/home/user/designs/pod/parts/241-{i:04}-00-A-part-with-a-long-name")).collect();
-    h.app.link_folders_prompt.push(LinkFoldersPrompt { session, folders: folders.clone(), components: vec![1, 2], amalgams: Vec::new() });
+    h.app.link_folders_prompt.push(LinkFoldersPrompt { session, folders: folders.clone(), components: vec![1, 2] });
     h.frames(3);
     let list = crate::scenario::rect_of("dialog:list:link_folders").expect("the folders are listed");
     assert!(list.height() < 400.0, "the list is held to a few rows, not one per folder: {list:?}");

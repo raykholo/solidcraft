@@ -1,5 +1,6 @@
 //! Amalgam Tag and Amalgamate are forms over the existing commands. File inspection and
 //! geometry previews run beside the window; editing preserves the embedded tool snapshot.
+pub(crate) mod registration;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -217,13 +218,14 @@ fn seed(app: &SolveApp, input: &SelInput, pick: &Sel) -> Result<AmalgamSeed, Str
     }
     match pick {
         Sel::SketchPoint { .. } => {}
-        Sel::SketchCurve { .. } => {} // Align's frame resolver checks that the curve has a centre.
+        Sel::SketchCurve { .. } => {} // The seed resolver checks that the curve is circular.
         Sel::Edge { body, index, .. } if crate::dialogs_align::is_circle(&app.session, body, *index) => {}
         _ => return Err(tr!("amalgam.named_place").into()),
     }
     let frame = frame(app, input, pick)?;
-    frame.resolve(&app.session.doc, &app.session.model.state()).map_err(|e| e.to_string())?;
-    Ok(AmalgamSeed::Frame { frame })
+    let seed = AmalgamSeed::Frame { frame };
+    seed.placement(&app.session.doc, &app.session.model.state()).map_err(|e| e.to_string())?;
+    Ok(seed)
 }
 
 /// Admission runs before the common pick path, so moving a body between roles is one undo step.
@@ -232,10 +234,14 @@ pub(crate) fn admit(s: &Session, d: &mut Dialog, sel: &Sel) -> bool {
         let valid = match sel {
             Sel::SketchPoint { .. } | Sel::JointOrigin { .. } => true,
             Sel::SketchCurve { sketch: Some(sketch), id } => {
-                AlignFrame::SketchCurve { sketch: SketchId(*sketch), curve: id.clone() }.resolve(&s.doc, &s.model.state()).is_ok()
+                AmalgamSeed::Frame { frame: AlignFrame::SketchCurve { sketch: SketchId(*sketch), curve: id.clone() } }
+                    .placement(&s.doc, &s.model.state())
+                    .is_ok()
             }
             Sel::SketchCurve { sketch: None, id } => s.active_sketch.is_some_and(|sketch| {
-                AlignFrame::SketchCurve { sketch: SketchId(sketch), curve: id.clone() }.resolve(&s.doc, &s.model.state()).is_ok()
+                AmalgamSeed::Frame { frame: AlignFrame::SketchCurve { sketch: SketchId(sketch), curve: id.clone() } }
+                    .placement(&s.doc, &s.model.state())
+                    .is_ok()
             }),
             Sel::Edge { body, index, .. } => crate::dialogs_align::is_circle(s, body, *index),
             _ => false,
@@ -365,7 +371,7 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                     && let Some(d) = app.dialog.as_mut().filter(|d| d.opened == opened)
                     && let Kind::Amalgamate(f) = &mut d.kind
                 {
-                    *f = Box::new(Place { path, ..Default::default() });
+                    **f = Place { path, ..Default::default() };
                 }
             });
         }
@@ -396,14 +402,7 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                 f.parameters.clear();
                 f.original_parameters.clear();
             }
-            for p in &info.parameters {
-                if let Some(value) = f.parameters.get_mut(&p.name) {
-                    host.show([Field::expr(&p.name, &p.name, value, "").with_help(&p.limits)]);
-                    if !p.limits.is_empty() {
-                        host.show([Field::hint(&format!("amalgam_limit:{}", p.name), &p.limits)]);
-                    }
-                }
-            }
+            parameter_rows(host, &mut f.parameters, Some(&info.parameters));
         } else {
             host.show([Field::value("amalgam_tag", tr!("amalgam.tag"), &f.tag)]);
             let row = f.configuration.map(|id| id.to_string()).unwrap_or_else(|| tr!("amalgam.saved_configuration").into());
@@ -411,14 +410,13 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             let text = f.error.as_deref().unwrap_or(tr!("amalgam.reading"));
             host.show([Field::hint("amalgam_reading", text)]);
             // A missing tool file does not prevent editing the embedded placement.
-            for (name, value) in &mut f.parameters {
-                host.show([Field::expr(name, name, value, "")]);
-            }
+            parameter_rows(host, &mut f.parameters, None);
         }
         let mut remove = None;
         for (i, label) in saved_place_labels(&app.session, &f.saved_places).iter().enumerate() {
             let mut clicked = false;
-            host.show([Field::labeled_action(label, label, tr!("amalgam.remove_place"), true, &mut clicked).with_help(tr!("amalgam.remove_place"))]);
+            host.show([Field::labeled_action(&format!("amalgam_place:{i}"), label, tr!("amalgam.remove_place"), true, &mut clicked)
+                .with_help(tr!("amalgam.remove_place"))]);
             if clicked {
                 remove = Some(i);
             }
@@ -450,6 +448,30 @@ pub(crate) fn rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
         host.show([Field::hint("amalgam_required", &reason)]);
     }
     false
+}
+
+/// Tool expressions are authored in the tool's units and evaluated by its engine. A host
+/// borrows their strings without inventing a length or angle manipulation for unknown units.
+fn parameter_rows(host: &mut impl ToolBody, parameters: &mut BTreeMap<String, String>, metadata: Option<&[Parameter]>) {
+    if parameters.is_empty() {
+        return;
+    }
+    let ids: Vec<_> = (0..parameters.len()).map(|i| format!("parameter:{i}")).collect();
+    let fields = parameters
+        .iter_mut()
+        .zip(&ids)
+        .map(|((name, value), id)| {
+            let field = Field::text(id, name, value, "");
+            match metadata.and_then(|parameters| parameters.iter().find(|parameter| parameter.name == *name)) {
+                Some(parameter) => field.with_help(&parameter.limits),
+                None => field,
+            }
+        })
+        .collect();
+    host.show([Field::section("amalgam_parameters", tr!("ui.parameters"), true, fields)]);
+    for (i, parameter) in metadata.into_iter().flatten().enumerate().filter(|(_, parameter)| !parameter.limits.is_empty()) {
+        host.show([Field::hint(&format!("amalgam_limit:{i}"), &parameter.limits)]);
+    }
 }
 
 /// Display names are independent of the persistent keys that keep copies attached to places.

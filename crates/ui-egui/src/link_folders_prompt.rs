@@ -12,13 +12,6 @@
 use crate::SolveApp;
 use crate::ui_kit;
 
-/// A component and an Amalgamate feature may have the same numeric id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LinkTarget {
-    Component(u64),
-    Amalgam(u64),
-}
-
 /// The question waiting for its answer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkFoldersPrompt {
@@ -28,8 +21,6 @@ pub struct LinkFoldersPrompt {
     pub folders: Vec<String>,
     /// The links in them that are out of date.
     pub components: Vec<u64>,
-    /// Whole tool selections, identified by a representative Amalgamate feature.
-    pub amalgams: Vec<u64>,
 }
 
 /// The answer.
@@ -43,14 +34,6 @@ pub enum Answer {
 /// (`links`: each link with its folder). Nothing is asked when there are none. Each design keeps
 /// its own question: one waiting for a design in another tab is asked when that tab is shown.
 pub(crate) fn ask(app: &mut SolveApp, links: Vec<(u64, String)>) {
-    ask_for(app, links, false);
-}
-
-pub(crate) fn ask_amalgams(app: &mut SolveApp, links: Vec<(u64, String)>) {
-    ask_for(app, links, true);
-}
-
-fn ask_for(app: &mut SolveApp, links: Vec<(u64, String)>, amalgam: bool) {
     if links.is_empty() {
         return;
     }
@@ -62,15 +45,14 @@ fn ask_for(app: &mut SolveApp, links: Vec<(u64, String)>, amalgam: bool) {
             let open: Vec<u64> = crate::documents::open_sessions(app).iter().map(|s| s.uid).collect();
             app.link_folders_prompt.retain(|p| open.contains(&p.session));
             app.link_folders_held.retain(|(s, _)| open.contains(s));
-            app.link_folders_prompt.push(LinkFoldersPrompt { session, folders: Vec::new(), components: Vec::new(), amalgams: Vec::new() });
+            app.link_folders_prompt.push(LinkFoldersPrompt { session, folders: Vec::new(), components: Vec::new() });
             app.link_folders_prompt.len() - 1
         }
     };
     let Some(prompt) = app.link_folders_prompt.get_mut(at) else { return };
     for (component, folder) in links {
-        let targets = if amalgam { &mut prompt.amalgams } else { &mut prompt.components };
-        if !targets.contains(&component) {
-            targets.push(component);
+        if !prompt.components.contains(&component) {
+            prompt.components.push(component);
         }
         if !prompt.folders.contains(&folder) {
             prompt.folders.push(folder);
@@ -82,40 +64,27 @@ fn ask_for(app: &mut SolveApp, links: Vec<(u64, String)>, amalgam: bool) {
 /// question is still open.
 pub(crate) fn held(app: &SolveApp, component: u64) -> bool {
     let session = app.session.uid;
-    app.link_folders_held.contains(&(session, LinkTarget::Component(component)))
+    app.link_folders_held.contains(&(session, component))
         || app.link_folders_prompt.iter().any(|p| p.session == session && p.components.contains(&component))
-}
-
-pub(crate) fn held_amalgam(app: &SolveApp, feature: u64) -> bool {
-    let session = app.session.uid;
-    app.link_folders_held.contains(&(session, LinkTarget::Amalgam(feature)))
-        || app.link_folders_prompt.iter().any(|p| p.session == session && p.amalgams.contains(&feature))
 }
 
 /// Act on the answer to the shown design's question. Load remembers the folders and reads the links.
 pub fn answer(app: &mut SolveApp, answer: Answer) {
     let shown = app.session.uid;
     let Some(at) = app.link_folders_prompt.iter().position(|p| p.session == shown) else { return };
-    let LinkFoldersPrompt { session, folders, components, amalgams } = app.link_folders_prompt.remove(at);
+    let LinkFoldersPrompt { session, folders, components } = app.link_folders_prompt.remove(at);
     if answer == Answer::NotNow {
-        app.link_folders_held.extend(components.into_iter().map(|c| (session, LinkTarget::Component(c))));
-        app.link_folders_held.extend(amalgams.into_iter().map(|f| (session, LinkTarget::Amalgam(f))));
+        app.link_folders_held.extend(components.into_iter().map(|c| (session, c)));
         return;
     }
-    app.link_folders_held.retain(|(s, target)| {
-        *s != session
-            || match target {
-                LinkTarget::Component(c) => !components.contains(c),
-                LinkTarget::Amalgam(f) => !amalgams.contains(f),
-            }
-    });
+    app.link_folders_held.retain(|(s, c)| *s != session || !components.contains(c));
     for folder in folders {
         if !app.preferences.linked_file_folders.contains(&folder) {
             app.preferences.linked_file_folders.push(folder);
         }
     }
     if session == app.session.uid {
-        crate::linked_source::read(app, components, amalgams);
+        crate::linked_source::read(app, components);
     }
 }
 

@@ -1106,6 +1106,27 @@ pub struct JointDynamics {
     pub damping: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub friction: Option<f64>,
+    /// The rotor inertia a motor adds at the joint, seen through its gearing: kg m² (a turning
+    /// value) or kg (a sliding one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub armature: Option<f64>,
+    /// A position drive: a motor holding the value at its target, its output limited by `effort`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive: Option<JointDrive>,
+}
+
+/// A position drive on one joint value, in SI: its output is `stiffness · (target − value) −
+/// damping · speed`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct JointDrive {
+    /// N m/rad or N/m.
+    pub stiffness: f64,
+    /// N m s/rad or N s/m.
+    #[serde(default)]
+    pub damping: f64,
+    /// rad or m.
+    #[serde(default)]
+    pub target: f64,
 }
 
 impl JointDynamics {
@@ -1118,6 +1139,10 @@ impl JointDynamics {
             velocity: self.velocity.filter(positive),
             damping: self.damping.filter(not_negative),
             friction: self.friction.filter(not_negative),
+            armature: self.armature.filter(not_negative),
+            drive: self
+                .drive
+                .filter(|d| not_negative(&d.stiffness) && not_negative(&d.damping) && d.target.is_finite() && d.target.abs() <= MAX_DYNAMICS),
         }
     }
 }
@@ -2453,9 +2478,12 @@ fn round_of(doc: &Document, st: &ModelState, o: &JointOrigin) -> Result<face::Ro
     if let Some(cyl) = cyl {
         let s = (pick - cyl.axis_point).dot(cyl.axis);
         let (at, dir) = if (s - cyl.start).abs() <= (cyl.end - s).abs() { (cyl.start, -1.0) } else { (cyl.end, 1.0) };
-        return Ok(face::Round { cylinder: cyl, centre: cyl.axis_point + cyl.axis * at, z: cyl.axis * dir });
+        return Ok(face::Round { cylinder: Some(cyl), centre: cyl.axis_point + cyl.axis * at, z: cyl.axis * dir });
     }
     if let Some(r) = face::cone_round_at(doc, st, comp, pick) {
+        return Ok(r);
+    }
+    if let Some(r) = face::torus_round_at(doc, st, comp, pick) {
         return Ok(r);
     }
     Err(DocError::Invalid("joint origin: no cylindrical face there".into()))
@@ -2463,7 +2491,7 @@ fn round_of(doc: &Document, st: &ModelState, o: &JointOrigin) -> Result<face::Ro
 
 /// The cylindrical face of a circle-centre snap (component coordinates).
 fn circle_at(doc: &Document, st: &ModelState, o: &JointOrigin) -> Result<solidcraft_kernel::CylinderFace> {
-    round_of(doc, st, o).map(|r| r.cylinder)
+    round_of(doc, st, o)?.cylinder.ok_or_else(|| DocError::Invalid("joint origin: a torus face has no single cylinder radius".into()))
 }
 
 /// The radius of the round face a circle-centre origin names, found by that name alone (`None`:
@@ -2473,7 +2501,7 @@ pub fn named_round_radius(doc: &Document, st: &ModelState, o: &JointOrigin) -> O
     let Snap::CircleCenter { pick, face: Some(name), .. } = &o.snap else { return None };
     let comp = component_of(doc, o.part()).ok()?;
     // The end does not change the radius: none is looked for.
-    face::named_round(doc, st, comp, *pick, name, None).ok().flatten().map(|r| r.cylinder.radius)
+    face::named_round(doc, st, comp, *pick, name, None).ok().flatten().and_then(|r| r.cylinder).map(|c| c.radius)
 }
 
 /// Whether a circle-centre origin still takes the end it names: `Some(true)` when a rim of its
@@ -5540,8 +5568,8 @@ pub use reach::ball_values_from_rotation_vector;
 #[path = "joints_face.rs"]
 mod face;
 pub use face::{
-    between_face_pick, between_prism_ends, between_round_axis, end_faces, face_is_round, face_name_at, face_names_holding, named_face_spot, pin_end,
-    round_edge_axis_at, round_end_at, round_ends_at, round_face_end_near, single_rim_end,
+    between_face_pick, between_prism_ends, between_round_axis, end_faces, face_is_off_surface_torus, face_is_round, face_name_at, face_names_holding,
+    named_face_spot, pin_end, round_edge_axis_at, round_end_at, round_ends_at, round_face_end_near, single_rim_end, torus_flat_rim_centre,
 };
 #[path = "joints_relations.rs"]
 mod relations;
@@ -6037,6 +6065,61 @@ mod tests {
         assert_eq!(seed_key(&forward).unwrap(), seed_key(&reverse).unwrap());
         assert!(seed_key(&joint(Snap::Point { point: Vec3::ZERO, z: None, x: None })).is_err());
         assert_ne!(AmalgamSeed::SavedOrigin { origin: 27 }.key().unwrap(), AmalgamSeed::SavedOrigin { origin: 28 }.key().unwrap());
+    }
+
+    #[test]
+    fn amalgamate_refuses_direct_faces_and_edges_but_keeps_between_faces_origins() {
+        use crate::amalgam::seed_key;
+        let joint = |snap| crate::AlignFrame::Origin { origin: Box::new(JointOrigin::new(0, snap)) };
+        let wall = |face: &str| FacePick { face: face.into(), pick: Vec3::ZERO };
+        for (snap, key) in [
+            (Snap::FaceCenter { pick: Vec3::ZERO, face: Some("F2:top".into()), x: None }, "face:F2:top"),
+            (Snap::Edge { pick: Vec3::ZERO, edge: Some("F2:left|F2:top".into()), face: None, corner: None, axis: None }, "edge:F2:left|F2:top|"),
+        ] {
+            let error = seed_key(&joint(snap.clone())).unwrap_err().to_string();
+            assert!(error.contains("sketch point") && error.contains("circle centre") && error.contains("joint origin"), "{error}");
+            // The outer joint origin names both walls; its nested snap still contributes the
+            // same identity after the walls' names have been sorted.
+            let between = joint(Snap::BetweenFaces { a: wall("F2:right"), b: wall("F2:left"), snap: Some(Box::new(snap)) });
+            assert_eq!(seed_key(&between).unwrap(), format!("o0/between:F2:left|F2:right/{key}"));
+        }
+    }
+
+    #[test]
+    fn saved_amalgamate_seeds_refuse_ellipses_and_lines_but_keep_circle_centres() {
+        use crate::amalgam::AmalgamSeed;
+        use cad_values::Vec2;
+        use solidcraft_sketch::{CurveKind, Sketch};
+        let mut sketch = Sketch::new();
+        let c = sketch.add_point(Vec2::new(3.0, 4.0), Some("centre")).unwrap();
+        let a = sketch.add_point(Vec2::new(5.0, 4.0), Some("a")).unwrap();
+        let b = sketch.add_point(Vec2::new(3.0, 6.0), Some("b")).unwrap();
+        sketch.add_curve(CurveKind::Circle { c, r: 2.0 }, Some("circle")).unwrap();
+        sketch.add_curve(CurveKind::Arc { c, a, b }, Some("arc")).unwrap();
+        sketch.add_curve(CurveKind::Ellipse { c, m: a, r: 1.0 }, Some("ellipse")).unwrap();
+        sketch.add_curve(CurveKind::Line { a, b }, Some("line")).unwrap();
+        let mut doc = Document::default();
+        let id = doc.add_feature(FeatureKind::Sketch { plane: PlaneRef::Origin { name: "XY".into() }, sketch }, Some("Seeds")).unwrap();
+        let mut model = crate::Model::new();
+        model.evaluate(&doc);
+        let state = model.state();
+        for curve in ["ellipse", "line", "circle", "arc"] {
+            // Deserialising a saved seed bypasses command and schema validation.
+            let seed: AmalgamSeed = serde_json::from_value(serde_json::json!({
+                "type": "frame", "frame": {"type": "sketch_curve", "sketch": id, "curve": curve}
+            }))
+            .unwrap();
+            if matches!(curve, "circle" | "arc") {
+                // Both circular curves have centre (3,4,0) on XY, with unchanged XY axes.
+                let mut expected = IDENTITY;
+                expected[3] = [3.0, 4.0, 0.0, 1.0];
+                assert_eq!(seed.placement(&doc, &state).unwrap(), expected);
+                assert_eq!(seed.key().unwrap(), format!("S{id}.curve:{curve}"));
+            } else {
+                let error = seed.placement(&doc, &state).unwrap_err().to_string();
+                assert!(error.contains("not circular") && error.contains("circle centre"), "{error}");
+            }
+        }
     }
 
     use crate::FeatureKind;

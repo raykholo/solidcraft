@@ -190,8 +190,9 @@ fn a_face_picks_body_is_remapped_with_the_body() {
             body: body.map(|b| crate::BodyName(b.into())),
         })
     };
-    let mut kind =
-        FeatureKind::ConstructionPlane { plane: crate::PlaneRef::Midplane { a: face(Some("Body1 (1)")), b: face(None), old_frame: false } };
+    let mut kind = FeatureKind::ConstructionPlane {
+        plane: crate::PlaneRef::Midplane { a: face(Some("Body1 (1)")), b: face(None), old_frame: false, other_bisector: false },
+    };
     kind.remap_bodies(&BTreeMap::from([("Body1 (1)".into(), "Body1 (2)".into()), ("Other".into(), "Other (1)".into())]));
     let FeatureKind::ConstructionPlane { plane: crate::PlaneRef::Midplane { a, b, .. } } = &kind else { panic!("a midplane") };
     assert!(matches!(&**a, GeoRef::Face { body: Some(on), .. } if *on == "Body1 (2)"), "{a:?}");
@@ -510,4 +511,13 @@ fn amalgamate_saved_and_inline_origins_report_their_sketch_dependencies() {
     let first = doc.add_feature(saved, Some("Saved origin tool")).unwrap();
     let second = doc.add_feature(inline, Some("Inline origin tool")).unwrap();
     assert_eq!(doc.delete_feature(sketch).unwrap(), vec![sketch, first, second]);
+}
+
+#[test]
+fn an_amalgam_tag_cannot_supply_bodies_but_amalgamate_can() {
+    // A tag only labels existing bodies; Amalgamate can cut or join them.
+    for (name, value) in fixtures().into_iter().filter(|(name, _)| matches!(*name, "amalgam_tag" | "amalgamate")) {
+        let kind: FeatureKind = serde_json::from_value(value).unwrap();
+        assert_eq!(kind.can_supply_bodies(), name == "amalgamate", "{name}");
+    }
 }

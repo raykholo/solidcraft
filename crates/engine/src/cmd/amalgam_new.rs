@@ -136,7 +136,9 @@ fn reconcile_tools(doc: &mut Document, st: &ModelState, only: Option<&AmalgamToo
     }
     let definitions: Vec<_> =
         doc.amalgam_new.iter().filter_map(|(id, link)| only.is_none_or(|tool| same_tool(tool, &link.tool)).then_some(*id)).collect();
+    let mut names: BTreeSet<String> = doc.occurrences.iter().map(|o| o.name.clone()).collect();
     for component in definitions {
+        let component_name = doc.components.iter().find(|c| c.id == component).map(|c| c.name.clone()).unwrap_or_default();
         let previous = doc.amalgam_new.get(&component).map(|link| link.occurrences.clone()).unwrap_or_default();
         let mut leftover: BTreeSet<u64> = previous.values().flat_map(|seeds| seeds.values().copied()).collect();
         let mut made = BTreeMap::new();
@@ -153,7 +155,18 @@ fn reconcile_tools(doc: &mut Document, st: &ModelState, only: Option<&AmalgamToo
                     batch = None;
                     o.id
                 } else {
-                    batch.get_or_insert_with(|| OccurrenceBatch::new(doc)).add(doc, component, parent, transform)?
+                    let batch = batch.get_or_insert_with(|| OccurrenceBatch::new(doc));
+                    let id = batch.add(doc, component, parent, transform)?;
+                    // A place names its copy. The owner's identity distinguishes two uses
+                    // of the same tool at the same seed without relying on list order.
+                    let base = format!("{component_name}@F{owner}:{key}");
+                    let name = if names.contains(&base) { solidcraft_doc::copy_name(&base, |name| names.contains(name)) } else { base };
+                    names.insert(name.clone());
+                    if let Some(o) = doc.occurrences.iter_mut().find(|o| o.id == id) {
+                        let previous = std::mem::replace(&mut o.name, name);
+                        batch.rename(&previous, &o.name);
+                    }
+                    id
                 };
                 leftover.remove(&id);
                 placed.insert(key, id);

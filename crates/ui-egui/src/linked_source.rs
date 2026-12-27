@@ -289,51 +289,6 @@ fn files_from(links: &Value) -> Vec<(u64, PathBuf)> {
     links["links"].as_array().into_iter().flatten().filter_map(|l| Some((l["component"].as_u64()?, PathBuf::from(l["file"].as_str()?)))).collect()
 }
 
-/// One row per tool selection, including tools with no New component. Several placements of
-/// the same file, tag, row and parameter values are updated together by the engine.
-fn amalgams_from(links: &Value) -> Vec<&Value> {
-    let mut tools: Vec<&Value> = Vec::new();
-    for tool in links["amalgams"].as_array().into_iter().flatten() {
-        if let Some(old) = tools.iter_mut().find(|old| ["file", "tag", "configuration", "parameters"].iter().all(|key| old[*key] == tool[*key])) {
-            if old["outdated"] != true && tool["outdated"] == true {
-                *old = tool;
-            }
-        } else {
-            tools.push(tool);
-        }
-    }
-    tools
-}
-
-/// Changed tools use the same folder consent as ordinary links. Their saved digest is the
-/// engine's authority, including when a tool has no New bodies and therefore no component.
-fn update_changed_amalgams(app: &mut SolveApp, links: &Value) -> Vec<u64> {
-    let design_folder = DesignFolder::of(app.session.path.as_deref());
-    let mut changed = Vec::new();
-    let mut ask = Vec::new();
-    for tool in amalgams_from(links) {
-        if tool["outdated"] != true {
-            continue;
-        }
-        let (Some(feature), Some(file)) = (tool["feature"].as_u64(), tool["file"].as_str()) else { continue };
-        if design_folder.as_ref().is_some_and(|folder| folder.contains(file)) {
-            changed.push(feature);
-            continue;
-        }
-        if app.docs.quiet_open {
-            continue;
-        }
-        let Some(folder) = lexical(Path::new(file)).parent().map(Path::to_path_buf) else { continue };
-        if app.preferences.linked_file_folders.iter().any(|allowed| folder_within(&folder, Path::new(allowed))) {
-            changed.push(feature);
-        } else if !crate::link_folders_prompt::held_amalgam(app, feature) {
-            ask.push((feature, folder.to_string_lossy().into_owned()));
-        }
-    }
-    crate::link_folders_prompt::ask_amalgams(app, ask);
-    changed
-}
-
 /// The shown design's linked components with their files as they are on disk now: `None` for a
 /// file that is missing, or on a network location not allowed, which is never looked at
 /// (`component.links` reports it unfound). The web build keeps no times, so it looks at nothing.
@@ -382,7 +337,6 @@ pub(crate) fn update_changed(app: &mut SolveApp) {
         return;
     }
     let links = query_links(&mut app.session, app.preferences.update_changed_links);
-    let amalgams = links.as_ref().map(|links| update_changed_amalgams(app, links)).unwrap_or_default();
     let now = links.as_ref().map(|l| stamps_from(&app.session, l)).unwrap_or_default();
     // Links met here for the first time: those whose files changed since the design last read
     // them (#9739) are read again too.
@@ -452,10 +406,10 @@ pub(crate) fn update_changed(app: &mut SolveApp) {
     }
     crate::link_folders_prompt::ask(app, ask);
     // No room to wait: they are still changed when the tab next comes back.
-    if (changed.is_empty() && amalgams.is_empty()) || app.file_load.room() == 0 {
+    if changed.is_empty() || app.file_load.room() == 0 {
         return;
     }
-    read_unasked(app, changed, amalgams);
+    read_unasked(app, changed);
 }
 
 /// Remember the links in `after` that `before` did not have, or that name another file now, as
@@ -474,17 +428,16 @@ pub(crate) fn remember_links_brought_in(
     }
 }
 
-/// Read the selected components and whole tools as one background Update Links, as the user
-/// asked to (Load in the linked-folders question). Tool feature ids represent every placement
-/// of the same file, tag, configuration and parameters: Remove, Add and New stay together.
-pub(crate) fn read(app: &mut SolveApp, components: Vec<u64>, amalgams: Vec<u64>) {
-    begin_read_links(app, components, amalgams, None);
+/// Read `components`, links of the shown design, again off the window thread (Update Links for
+/// those alone), as the user asked to (Load in the linked-folders question).
+pub(crate) fn read(app: &mut SolveApp, components: Vec<u64>) {
+    begin_read(app, components, None);
 }
 
 /// [`read`], for the reads the design makes by itself (its tab came back, it was just opened):
 /// within the folders of the program that opened the design, if one did. Otherwise a link a
 /// plugin inserted is read within the folders that plugin could read, on its own.
-fn read_unasked(app: &mut SolveApp, components: Vec<u64>, amalgams: Vec<u64>) {
+fn read_unasked(app: &mut SolveApp, components: Vec<u64>) {
     let (mut plain, mut scoped) = (Vec::new(), Vec::new());
     for c in components {
         let plugin = app
@@ -498,9 +451,9 @@ fn read_unasked(app: &mut SolveApp, components: Vec<u64>, amalgams: Vec<u64>) {
             None => plain.push(c),
         }
     }
-    if !plain.is_empty() || !amalgams.is_empty() {
+    if !plain.is_empty() {
         let scope = app.docs.link_scope.clone();
-        begin_read_links(app, plain, amalgams, scope);
+        begin_read(app, plain, scope);
     }
     for (components, scope) in scoped {
         begin_read(app, components, Some(scope));
@@ -509,20 +462,11 @@ fn read_unasked(app: &mut SolveApp, components: Vec<u64>, amalgams: Vec<u64>) {
 
 /// One Update Links run for `components`, within `scope` when given (otherwise the caller's own).
 fn begin_read(app: &mut SolveApp, components: Vec<u64>, scope: Option<solidcraft_engine::io::vfs::PathScope>) {
-    begin_read_links(app, components, Vec::new(), scope);
-}
-
-fn begin_read_links(app: &mut SolveApp, components: Vec<u64>, amalgams: Vec<u64>, scope: Option<solidcraft_engine::io::vfs::PathScope>) {
     let mut request = crate::file_load::Request::new("", crate::file_load::Kind::UpdateLinks);
     if scope.is_some() {
         request.scope = scope;
     }
-    if !components.is_empty() || amalgams.is_empty() {
-        request.options.insert("components".into(), json!(components));
-    }
-    if !amalgams.is_empty() {
-        request.options.insert("amalgams".into(), json!(amalgams));
-    }
+    request.options.insert("components".into(), json!(components));
     // A linked design saved without the bodies of its own links reads them no further than this
     // design's folder and its own: the user allowed those two, not what the design names.
     request.options.insert("linked_bodies".into(), json!("folder"));
@@ -2250,31 +2194,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_rows_group_only_the_same_file_tag_row_and_parameters() {
-        let first = json!({"feature": 1, "file": "tool.sc", "tag": "Cut", "configuration": 3, "parameters": {"Size": "2 mm"}});
-        let mut rows = vec![first.clone(), first.clone()];
-        rows[1]["feature"] = json!(2);
-        for (key, value) in [("file", json!("other.sc")), ("tag", json!("Add")), ("configuration", json!(4)), ("parameters", json!({"Size": "3 mm"}))]
-        {
-            let mut row = first.clone();
-            row[key] = value;
-            rows.push(row);
-        }
-        let reply = json!({"amalgams": rows});
-        assert_eq!(amalgams_from(&reply).len(), 5);
-        assert_eq!(amalgams_from(&reply)[0]["feature"], 1);
-        assert!(amalgams_from(&json!({"links": []})).is_empty());
-        let mut fresh = first.clone();
-        fresh["outdated"] = json!(false);
-        let mut stale = first;
-        stale["feature"] = json!(9);
-        stale["outdated"] = json!(true);
-        let reply = json!({"amalgams": [fresh, stale]});
-        assert_eq!(amalgams_from(&reply)[0]["feature"], 9);
-    }
-
-    #[test]
-    fn changed_tools_without_new_bodies_ask_once_and_update_every_placement() {
+    fn changed_tools_wait_for_explicit_update_links() {
         let root = solidcraft_engine::io::vfs::temp_dir().join(format!("solidcraft-tool-links-{}", std::process::id()));
         let tool_folder = root.join("tools");
         let design_folder = root.join("designs");
@@ -2295,17 +2215,12 @@ mod tests {
             app.run("sketch.point", json!({"point": point, "id": id})).unwrap();
         }
         app.run("sketch.finish", json!({})).unwrap();
-        let mut owners = Vec::new();
         for point in ["a", "b"] {
-            owners.push(
-                app.run(
-                    "solid.amalgamate",
-                    json!({"path": source, "tag": "Cut", "seeds": [{"sketch": "Places", "point": point}], "remove_from": ["Plate"]}),
-                )
-                .unwrap()["feature"]
-                    .as_u64()
-                    .unwrap(),
-            );
+            app.run(
+                "solid.amalgamate",
+                json!({"path": source, "tag": "Cut", "seeds": [{"sketch": "Places", "point": point}], "remove_from": ["Plate"]}),
+            )
+            .unwrap();
         }
         app.run("file.save", json!({"path": design_folder.join("target.sc"), "overwrite": true})).unwrap();
         assert!(app.session.doc.links.is_empty(), "a Remove-only tool has no component link");
@@ -2313,18 +2228,12 @@ mod tests {
         assert!((volume(&app) - 1011.0).abs() < 1e-6);
         tool.execute("timeline.edit", &json!({"feature": "Cutter", "set": {"length": 3}})).unwrap();
         tool.execute("file.save", &json!({"path": source})).unwrap();
-        update_changed(&mut app);
-        assert!(app.file_load.idle(), "the external folder waits for consent");
-        let prompt = app.link_folders_prompt.first().unwrap();
-        assert!(prompt.components.is_empty());
-        assert_eq!(prompt.amalgams, vec![owners[0]], "same selection asks once");
-        assert!((volume(&app) - 1011.0).abs() < 1e-6);
-        crate::link_folders_prompt::answer(&mut app, crate::link_folders_prompt::Answer::NotNow);
-        update_changed(&mut app);
-        assert!(app.link_folders_prompt.is_empty(), "Not now holds the tool back");
-        assert!(!crate::link_folders_prompt::held(&app, owners[0]), "a feature id never holds an unrelated component id");
         app.preferences.linked_file_folders.push(tool_folder.to_string_lossy().into_owned());
         update_changed(&mut app);
+        assert!(app.file_load.idle(), "a tool waits for explicit Update Links even in an allowed folder");
+        assert!(app.link_folders_prompt.is_empty());
+        assert!((volume(&app) - 1011.0).abs() < 1e-6);
+        crate::network_prompt::update_links(&mut app);
         settle(&mut app);
         // The two cuts are now 3*2*2: 1000 - 24 + 27 = 1003 mm³.
         assert!((volume(&app) - 1003.0).abs() < 1e-6);
