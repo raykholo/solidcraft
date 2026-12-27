@@ -546,14 +546,21 @@ fn rounds_overlap(body: &Body, edges: &[Vec3], radius: f64) -> bool {
 
 /// [`fillet_removing`] in one go: SMLib's rounds of `edges`, or where it refuses them, the round
 /// of a single edge or of a closed loop carried on past its flat face.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 fn fillet_carrying(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Result<(Body, Vec<Vec3>)> {
     let first = attempts::run("app.fillet.smlib", || crate::blend_smlib::fillet_removing(body, edges, radius, turn));
+    match &first {
+        Ok(_) => eprintln!("DIAG primary built picks={edges:?} radius={radius} turn={turn:?}"),
+        Err(e) => eprintln!("DIAG primary refused picks={edges:?} radius={radius} turn={turn:?}: {e}"),
+    }
     let one = |b: &Body| crate::blend_smlib::fillet(b, edges, radius, turn);
     let straight = |b: &Body, made: Body| straight_over_mouths(b, made, edges, (Reaches::Round(radius), Beside::Read), &one);
     match first {
         Ok((b, gone)) => {
             let b = attempts::run("app.fillet.closed_check", || closed(body, b))?;
-            Ok((straight(body, b)?, gone))
+            let b = straight(body, b)?;
+            eprintln!("DIAG primary accepted after straight_over_mouths");
+            Ok((b, gone))
         }
         Err(e) if solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped()) => Err(e),
         // Just past the largest round that fits, SMLib fails it as an operation (its status 1001)
@@ -983,6 +990,7 @@ fn mouths_run_on(body: &Body, pick: Vec3, contact: Reaches, made: &Body) -> Resu
 /// one carried on was refused for a pin or hole it would remove, that refusal: it names what is in
 /// the way, which the blend's own first failure may not. `rolls`: whether the blend is a round of
 /// radius `reach` ([`concave_rolling_round`]).
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 fn carried_on_round(
     body: &Body,
     pick: Vec3,
@@ -1000,6 +1008,7 @@ fn carried_on_round(
     if found.is_empty() {
         return Ok(None);
     }
+    eprintln!("DIAG carried_on_round rolls={rolls} edge={e} faces={found:?}");
     let rec = Faces::of(body)?;
     // the blend of the edge on a body the recipe made, with what each of its faces came from
     let blend = |carried: &Traced| carried.blended(&[pick], &[e], &blend);
@@ -1014,7 +1023,7 @@ fn carried_on_round(
                 return Ok(Some(carried_over_body(c, body, e)));
             }
             Ok(solidcore_ops::OverHoles::Refused) => return lost.take().map_or(Ok(None), |lost| Err(feature_lost(lost))),
-            Ok(solidcore_ops::OverHoles::No) => {}
+            Ok(solidcore_ops::OverHoles::No) => eprintln!("DIAG adapter over_holes No; carrying all found faces"),
             Err(f) => return Err(carried_on_failure(failed_step(f))),
         }
     }
@@ -1262,6 +1271,7 @@ impl solidcore_ops::CarryOnOps for CarryOn<'_> {
         })
     }
 
+    #[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
     fn raised(&self, c: &solidcore_ops::CarriedFace) -> Result<solidcore_ops::Raised> {
         let (_, picked) = self.faces.ok_or_else(|| KernelError::Invalid("no faces to take a sheet of".into()))?;
         let raised = match self.body.ops_body() {
@@ -1276,7 +1286,10 @@ impl solidcore_ops::CarryOnOps for CarryOn<'_> {
             }
             // Deliberate: where what stands on the face cannot be read, the face's own outline, as
             // it is.
-            Err(_) => Ok(solidcore_ops::Raised::default()),
+            Err(e) => {
+                eprintln!("DIAG raised error replaced by default face={}: {e}", c.face);
+                Ok(solidcore_ops::Raised::default())
+            }
         }
     }
 

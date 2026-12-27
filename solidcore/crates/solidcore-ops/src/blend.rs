@@ -2201,6 +2201,7 @@ fn seam_crossing(e: &Error) -> bool {
 /// [`pass`] on `b` as it is, with the seams `turned` (none, or [`turn_seams`]'s) put back once
 /// the pass is stitched, and a refusal's entities named by their places in `names` (the body
 /// as [`pass`] was given it), or with none, in the session's body.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 fn pass_on(
     k: &mut Kernel,
     b: &mut Brep,
@@ -2375,6 +2376,14 @@ fn pass_on(
                 }
             }
         };
+        eprintln!(
+            "DIAG session returned_ok={} keep_edges={} trim_on={} trim_taken={} passed_end_rim={}",
+            matches!(&ran, Ok(Ok(_))),
+            p.trim.keep_edges.get(),
+            p.trim.on,
+            s.took_concave_overflow_trim(),
+            s.passed_end_rim(),
+        );
         // what the session reports of the blend's concave-overflow trim, kept for
         // [`blend_session`]'s retry
         if s.took_concave_overflow_trim() {

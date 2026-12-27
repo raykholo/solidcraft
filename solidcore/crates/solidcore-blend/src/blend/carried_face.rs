@@ -836,9 +836,14 @@ pub fn run_on_in_plane(k: &Kernel, b: &mut Brep, c: &CarriedFace) -> Result<Vec<
 ///
 /// # Errors
 /// Those of [`face_get_boundary_loops`], [`is_concave_edge`] and [`plane_section_regions`].
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Result<Raised> {
     let up = c.along.cross(c.across);
     let faces = run_on_in_plane(k, b, c)?;
+    eprintln!(
+        "DIAG raised begin face={:?} normal={up:?} contact={:?} pieces={faces:?}",
+        c.face, c.contact,
+    );
     let mut out = Raised {
         faces: faces.clone(),
         ..Raised::default()
@@ -862,6 +867,10 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
                 let [contact, level] = c.contact;
                 out.short = ends_short(c, &outline, contact);
                 out.ledge = level > 0.0 && ends_short(c, &outline, level);
+                eprintln!(
+                    "DIAG raised outer face={face:?} edges={count} short={} ledge={}",
+                    out.short, out.ledge,
+                );
             }
             if i == 0 || rim.is_empty() || rim.iter().any(|&(e, _)| e == picked) {
                 continue;
@@ -901,7 +910,12 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
             }
         }
     }
+    eprintln!(
+        "DIAG raised loops face={:?} feet={} mouths={}",
+        c.face, feet.len(), mouths.len(),
+    );
     if feet.is_empty() && mouths.is_empty() {
+        eprintln!("DIAG raised no inner features face={:?}", c.face);
         return Ok(out);
     }
     let [contact, _] = c.contact;
@@ -960,7 +974,15 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
         crate::math::det::hypot(a.x - b.x, a.y - b.y) <= BORE_ASIDE * depth
     };
     let square = |hole: &Loop2| half.iter().any(|o| still(hole, o, depth));
+    eprintln!(
+        "DIAG raised sections face={:?} depth={depth} deep={} half={}",
+        c.face, deep.len(), half.len(),
+    );
     if !feet.is_empty() && !deep.iter().all(square) {
+        eprintln!(
+            "DIAG raised non-square hole under foot; dropping feet face={:?} lids={}",
+            c.face, out.lids.len(),
+        );
         return Ok(Raised {
             faces,
             unopened: !out.lids.is_empty(),
@@ -1097,6 +1119,18 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
             holes: Vec::new(),
         });
     }
+    eprintln!(
+        "DIAG raised end face={:?} feet={} lids={} bores={} open={} aside={} unopened={} short={} ledge={}",
+        c.face,
+        out.feet.len(),
+        out.lids.len(),
+        out.bores.len(),
+        out.open.len(),
+        out.open_aside.len(),
+        out.unopened,
+        out.short,
+        out.ledge,
+    );
     Ok(out)
 }
 

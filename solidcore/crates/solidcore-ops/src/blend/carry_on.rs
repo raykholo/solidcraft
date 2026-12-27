@@ -405,6 +405,7 @@ pub enum OverHoles<B> {
 ///
 /// # Errors
 /// The step that failed before or after the blend.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 pub fn blend_over_holes<O: CarryOnOps>(
     ops: &O,
     body: &O::Body,
@@ -417,7 +418,21 @@ pub fn blend_over_holes<O: CarryOnOps>(
         .map(|c| ops.raised(c).map(|r| (c, r)))
         .collect::<Result<Vec<_>, _>>()
         .map_err(failed("reading the holes in the flat faces"))?;
+    for (c, r) in &faces {
+        eprintln!(
+            "DIAG over_holes face={} normal_axes={:?},{:?} short={} ledge={} lids={} feet={} unopened={}",
+            c.face,
+            c.along,
+            c.across,
+            r.short,
+            r.ledge,
+            r.lids.len(),
+            r.feet.len(),
+            r.unopened,
+        );
+    }
     if !faces.iter().any(|(_, r)| r.short) || faces.iter().all(|(_, r)| r.lids.is_empty()) {
+        eprintln!("DIAG over_holes No at short/lids guard");
         return Ok(OverHoles::No);
     }
     let whole: Vec<CarriedFace> = faces
@@ -425,7 +440,16 @@ pub fn blend_over_holes<O: CarryOnOps>(
         .filter(|(_, r)| !r.ledge)
         .map(|&(c, _)| *c)
         .collect();
-    match over_holes(ops, body, &faces, size, &blend) {
+    let made = over_holes(ops, body, &faces, size, &blend);
+    match &made {
+        Ok(OverHoles::No) => eprintln!("DIAG over_holes result No; whole_faces={}", whole.len()),
+        Ok(OverHoles::Refused) => {
+            eprintln!("DIAG over_holes result Refused; whole_faces={}", whole.len());
+        }
+        Ok(OverHoles::Built(_)) => eprintln!("DIAG over_holes result Built"),
+        Err(f) => eprintln!("DIAG over_holes failed {}; whole_faces={}", f.what, whole.len()),
+    }
+    match made {
         out @ Ok(OverHoles::No | OverHoles::Built(_)) => out,
         // over a hole that leans, past what covers it in part: made with the hole open, the blend is
         // open over all of the hole
@@ -687,6 +711,7 @@ fn opened<O: CarryOnOps>(
 ///
 /// # Errors
 /// The first face's failed step, where every face failed and one did so at a later step.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 pub fn carry_on<O: CarryOnOps>(
     ops: &O,
     body: &O::Body,
@@ -860,10 +885,18 @@ pub fn carry_on<O: CarryOnOps>(
     };
     let mut first = None;
     for c in found {
+        eprintln!(
+            "DIAG carry attempt face={} origin={:?} across={:?}",
+            c.face, c.origin, c.across,
+        );
         match carry(c) {
-            Ok(b) => return Ok(Some(b)),
-            Err(None) => {}
+            Ok(b) => {
+                eprintln!("DIAG carry accepted face={}", c.face);
+                return Ok(Some(b));
+            }
+            Err(None) => eprintln!("DIAG carry inapplicable face={}", c.face),
             Err(Some(f)) => {
+                eprintln!("DIAG carry failed face={} step={}", c.face, f.what);
                 first.get_or_insert(f);
             }
         }

@@ -1089,3 +1089,61 @@ fn a_round_over_a_leaning_hole_is_not_open_over_the_boss_beside_it() {
     );
     assert!((made - right).abs() < 1e-2, "{made} against {right}");
 }
+
+/// Diagnostic for a covered bore that also notches the top of a low wall.
+/// The correct section has centre (60 - 8 sqrt(2), 32), radius 12, and area
+/// 80 sqrt(2) - 72 acos(1/3). The boss already occupies 9 pi / 8 of its volume.
+#[test]
+fn a_low_wall_round_with_a_covered_bore_reports_its_route() {
+    let plain = 100.0 * (80.0 * 2.0_f64.sqrt() - 72.0 * (1.0_f64 / 3.0).det_acos());
+    let boss_only = plain - 9.0 * PI / 8.0;
+    let mut additions = [None; 4];
+    let mut far_section = None;
+    for (i, (label, hole, boss)) in [
+        ("plain", false, false),
+        ("boss", false, true),
+        ("hole", true, false),
+        ("both", true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        eprintln!("DIAG case begin {label}");
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 100, "width": 80, "height": 20, "operation": "new", "body_name": "B"}));
+        run(&mut s, "solid.box", json!({"corner": [0, 60, 20], "length": 100, "width": 20, "height": 8, "operation": "join", "targets": ["B"]}));
+        if hole {
+            run(
+                &mut s,
+                "solid.cylinder",
+                json!({"base": [50, 55.705904774487394, 15.17037086855466], "axis": [0, 0.25881904510252074, 0.9659258262890683], "radius": 1, "height": 60, "operation": "cut", "targets": ["B"]}),
+            );
+        }
+        if boss {
+            run(&mut s, "solid.cylinder", json!({"base": [50, 57, 19], "axis": [0, 0, 1], "radius": 1.5, "height": 1.5, "operation": "join", "targets": ["B"]}));
+        }
+        let before = volume(&mut s);
+        match s.execute("solid.fillet", &json!({"edges": [[3, 60, 20]], "radius": 12})) {
+            Ok(reply) => {
+                let after = volume(&mut s);
+                let added = after - before;
+                additions[i] = Some(added);
+                eprintln!("DIAG case {label} before={before:.12} after={after:.12} added={added:.12} reply={reply}");
+                if hole && boss {
+                    // A two-mm slice at x=2..4 misses every bore and boss. Its new material
+                    // must have twice the analytic section area, independently of the holes.
+                    run(&mut s, "solid.box", json!({"corner": [2, 40, 20], "length": 2, "width": 20, "height": 8, "operation": "intersect", "targets": ["B"]}));
+                    let section = volume(&mut s);
+                    far_section = Some(section);
+                    eprintln!("DIAG far section volume={section:.12} expected={:.12}", plain / 50.0);
+                }
+            }
+            Err(e) => eprintln!("DIAG case {label} refused: {e}"),
+        }
+        eprintln!("DIAG case end {label}");
+    }
+    assert!((additions[0].expect("plain round") - plain).abs() < 1e-3);
+    assert!((additions[1].expect("boss-only round") - boss_only).abs() < 1e-3);
+    assert!((far_section.expect("both round's far section") - plain / 50.0).abs() < 1e-3);
+    assert!(additions[3].expect("round over covered bore") <= boss_only + 1e-3);
+}
