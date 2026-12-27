@@ -227,6 +227,10 @@ impl OffsetExecutive {
     ) -> Result<()> {
         // the offset vertices moved back to the original points
         let mut moved = BTreeSet::new();
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("SCDIAG recesses {:?}", self.covered_recesses);
+        }
         for &e in &self.kept_edges {
             // a kept edge is restored from its 3D curve; one without (a degenerate edge)
             // would keep its two lifted offsets apart
@@ -235,6 +239,21 @@ impl OffsetExecutive {
                 .clone();
             let interval = edge::interval(original, e)?;
             let tolerance = edge::tolerance(original, e)?;
+            #[allow(clippy::print_stderr)]
+            for u in edge::edgeuses(original, e, None, None)? {
+                let seconds: Vec<_> = self
+                    .edgeuse_to_edgeuses
+                    .seconds(u)
+                    .into_iter()
+                    .map(|o| (o, eu::edge(b, o), eu::orientation(b, o), eu::face(b, o)))
+                    .collect();
+                eprintln!(
+                    "SCDIAG kept {e:?} use {u:?} orient {:?} face {:?} ends {:?} seconds {seconds:?}",
+                    eu::orientation(original, u),
+                    eu::face(original, u),
+                    edge::start_end_vertices(original, e),
+                );
+            }
             for u in edge::edgeuses(original, e, None, None)? {
                 let Some(offset_u) = self.offset_edgeuse(u) else {
                     // of an edge use and its mate (the two sides of one face), one is related
