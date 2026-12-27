@@ -14,7 +14,6 @@
 //! the result valid and facing out, refuses a result it cannot prove, and keeps the proof on
 //! the result for the next proved operation that takes it (#14830).
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use solidcore::boolean::apart::{union_if_apart, Apart};
@@ -48,7 +47,6 @@ use solidcore::topology::brep::validity_failure;
 use solidcore::topology::edge;
 use solidcore::topology::face::p4::at_faces_between_voids;
 use solidcore::topology::proto_topology::p1::CopyBrepMap;
-use solidcore::topology::VertexId;
 use solidcore::Result as KernelResult;
 use solidcore::{Brep, EntityRef, SolidError};
 
@@ -1443,22 +1441,8 @@ impl Held {
 /// vertices, and where those lie on the other operand nothing else would tell that the cylinder
 /// was lost (#37969).
 fn held_points(k: &Kernel, b: &Brep) -> KernelResult<Vec<([f64; 3], f64)>> {
-    let body_tol = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
     let mut points = vertices(k, b)?;
-    let gaps = gaps_from_edge_ends(k, b)?;
-    for (point, v) in points.iter_mut().zip(b.vertex_list()) {
-        // The end of the curve is known to the body's zone, the stored point to its gap from
-        // that end on top. A gap past the vertex's own skin is not its tolerance's: it stays out.
-        let skin = skin_reach_3d(zone_tol3d(k, b.vertex(*v)?.tolerance));
-        let gap = gaps
-            .get(v)
-            .copied()
-            .filter(|gap| *gap <= skin)
-            .unwrap_or(0.0);
-        if gap > 0.0 {
-            point.1 = point.1.max(gap + body_tol);
-        }
-    }
+    let body_tol = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
     for &e in b.edge_list() {
         let rec = b.edge(e)?;
         let p = match edge::closed_edge_middle(k, b, e) {
@@ -1475,42 +1459,6 @@ fn held_points(k: &Kernel, b: &Brep) -> KernelResult<Vec<([f64; 3], f64)>> {
         points.push(([p.x, p.y, p.z], tol.max(body_tol)));
     }
     Ok(points)
-}
-
-/// How far each vertex's stored point lies from the ends of the curves of the edges it bounds, the
-/// largest of them. In an imported body the point can lie off its edges, and then says no more
-/// than this about where the body's boundary runs (#42103).
-///
-/// # Errors
-/// A cancellation or a spent work budget; an end that does not evaluate gives no gap.
-fn gaps_from_edge_ends(k: &Kernel, b: &Brep) -> KernelResult<BTreeMap<VertexId, f64>> {
-    let mut gaps: BTreeMap<VertexId, f64> = BTreeMap::new();
-    for &e in b.edge_list() {
-        let rec = b.edge(e)?;
-        let Some(curve) = rec.curve.as_ref() else {
-            continue;
-        };
-        let mut ends = Vec::with_capacity(2);
-        for t in [rec.interval.min(), rec.interval.max()] {
-            match curve.evaluate_point(k, t) {
-                Ok(end) => ends.push(end),
-                Err(stop) if stop.is_cancelled() => return Err(stop),
-                Err(_) => {}
-            }
-        }
-        for v in rec.vertices {
-            let at = b.vertex(v)?.point;
-            let nearest = ends
-                .iter()
-                .map(|end| end.distance(at))
-                .fold(f64::INFINITY, f64::min);
-            if nearest.is_finite() {
-                let gap = gaps.entry(v).or_insert(0.0);
-                *gap = gap.max(nearest);
-            }
-        }
-    }
-    Ok(gaps)
 }
 
 fn vertices(k: &Kernel, b: &Brep) -> KernelResult<Vec<([f64; 3], f64)>> {
