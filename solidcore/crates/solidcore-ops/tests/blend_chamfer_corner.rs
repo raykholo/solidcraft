@@ -4449,7 +4449,7 @@ fn an_inside_corner_s_round_leaves_a_duct_between_its_foot_chamfers_open() {
 fn p42392_plate(hole: bool) -> Body {
     let plate = make_box([0.0; 3], [40.0, 40.0, 10.0]).unwrap();
     if hole {
-        solidcore_ops::boolean(
+        solidcore_ops::boolean::boolean(
             plate,
             solidcore_ops::make_cylinder([20.0, 20.0, -1.0], 5.0, 12.0).unwrap(),
             solidcore_ops::BooleanOp::Subtract,
@@ -4486,7 +4486,7 @@ fn p42392_groove(plate: Body, h: f64, rectangular: bool) -> Body {
         )
         .unwrap()
     };
-    solidcore_ops::boolean(plate, tool, solidcore_ops::BooleanOp::Subtract)
+    solidcore_ops::boolean::boolean(plate, tool, solidcore_ops::BooleanOp::Subtract)
         .unwrap()
         .unwrap()
 }
