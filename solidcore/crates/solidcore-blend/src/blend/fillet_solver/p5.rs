@@ -15,6 +15,7 @@
 //! The four-argument classification constructor calls the real `reset`
 //! (`intersect.curve_class_p2`), preserving its defaults and source tolerance.
 //! Internal short intervals are retained in descending order for refinement.
+//! A geometry consumed to one section by its ends has no rail span to classify or recover.
 //! See `p5/recovery.rs` for the bounded segment-walk deviation. No recursion.
 
 use super::p1::{FilletSolver, FilletSolverOps};
@@ -356,6 +357,10 @@ impl FilletSolver {
     ) -> Result<()> {
         let geoms = solver.solver().fillet_geoms();
         for id in geoms {
+            // The two end sections met: there is no rail span to roll over.
+            if fillets.is_section(id)? {
+                continue;
+            }
             for ii in 0..2 {
                 let rail = fillets
                     .geom(id)?
