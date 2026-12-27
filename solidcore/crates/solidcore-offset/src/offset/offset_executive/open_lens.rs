@@ -1267,8 +1267,11 @@ fn rebuild_face_in(
     Ok((face, owned))
 }
 
-/// The face constructor can reuse one edge for several slots. Keep the
-/// occurrence on the first face side as well as the source of each slot.
+/// The source of each loop occurrence on the first face side. The face constructor makes
+/// one edge for the two coincident slots of a seam and names it as the first slot's owner
+/// only. So the slots with an owner take their occurrences first, and each occurrence left
+/// over on one of those edges (a seam's other side) takes the ownerless slot that runs its
+/// way at its place. A degenerate slot has no occurrence and stays without one.
 fn rebuilt_sources(
     k: &Kernel,
     b: &Brep,
@@ -1277,37 +1280,54 @@ fn rebuilt_sources(
     slots: Vec<SlotSource>,
 ) -> Result<UseSources> {
     let first = b.face(face)?.faceuse;
-    let mut owned = Vec::new();
-    let mut assigned = BTreeSet::new();
-    for (owner, SlotSource { at, along, sources }) in owners.into_iter().zip(slots) {
-        let Some(owner) = owner else { continue };
-        // Match the occurrence, not just its edge and face side. The two sides
-        // of a seam share an edge and a face use, but have different UV branches
-        // and opposite loop directions. Use each occurrence exactly once.
-        let mut best = None;
-        for nu in edge::edgeuses(b, owner, None, None)? {
-            if side_of(b, nu)? != first || assigned.contains(&nu) {
+    // The occurrences of each owning edge, with their place and direction in the loop. A
+    // seam's two share the edge and the face use, but lie on different UV branches and run
+    // opposite ways.
+    let mut open = Vec::new();
+    let edges: BTreeSet<EdgeId> = owners.iter().copied().flatten().collect();
+    for e in edges {
+        for nu in edge::edgeuses(b, e, None, None)? {
+            if side_of(b, nu)? != first {
                 continue;
             }
             let uv = eu::uv_trim_curve(b, nu)?
                 .0
                 .ok_or_else(|| missing("a rebuilt edge use has no UV curve"))?;
-            let (point, tangent) = oriented_uv_middle(k, uv, eu::orientation(b, nu)?)?;
-            if tangent.dot(along).partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater) {
-                continue;
-            }
-            let distance = point.distance_squared(at);
-            if !distance.is_finite() {
-                return Err(missing("a rebuilt slot has no finite UV position"));
-            }
-            if best.is_none_or(|(d, _)| distance < d) {
-                best = Some((distance, nu));
-            }
+            let (at, along) = oriented_uv_middle(k, uv, eu::orientation(b, nu)?)?;
+            open.push((e, nu, at, along));
         }
-        let (_, nu) =
-            best.ok_or_else(|| missing("a rebuilt slot has no matching loop occurrence"))?;
-        assigned.insert(nu);
-        owned.push((nu, sources));
+    }
+    let runs_with = |slot: &SlotSource, along: Vec3| {
+        slot.along.dot(along).partial_cmp(&0.0) == Some(core::cmp::Ordering::Greater)
+    };
+    let mut owned = Vec::new();
+    let mut ownerless = Vec::new();
+    for (owner, slot) in owners.into_iter().zip(slots) {
+        let Some(owner) = owner else {
+            ownerless.push(slot);
+            continue;
+        };
+        let nearest = open
+            .iter()
+            .enumerate()
+            .filter(|(_, (e, _, _, along))| *e == owner && runs_with(&slot, *along))
+            .map(|(i, (_, _, at, _))| (i, at.distance_squared(slot.at)))
+            .min_by(|(_, x), (_, y)| x.total_cmp(y));
+        let (i, _) =
+            nearest.ok_or_else(|| missing("a rebuilt slot has no matching loop occurrence"))?;
+        let (_, nu, _, _) = open.swap_remove(i);
+        owned.push((nu, slot.sources));
+    }
+    for (_, nu, at, along) in open {
+        let nearest = ownerless
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| runs_with(slot, along))
+            .map(|(i, slot)| (i, at.distance_squared(slot.at)))
+            .min_by(|(_, x), (_, y)| x.total_cmp(y));
+        if let Some((i, _)) = nearest {
+            owned.push((nu, ownerless.swap_remove(i).sources));
+        }
     }
     Ok(owned)
 }
