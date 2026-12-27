@@ -725,6 +725,11 @@ impl OffsetExecutive {
                             .or_else(|| eus.first())
                             .ok_or_else(|| null("loop without edge uses"))?;
                         if this == next {
+                            #[cfg(test)]
+                            {
+                                let ends = [0.0, 1.0].map(|t| point_at(kernel, b, this, t));
+                                eprintln!("P42136 gap singleton face={f:?} use={this:?} ends={ends:?} skipped=true");
+                            }
                             continue;
                         }
                         let v = edgeuse_vertex(b, next)?;
@@ -744,6 +749,12 @@ impl OffsetExecutive {
                             .left_open(max2(max2(tol_this, tol_next), approx_tol));
                         let end = point_at(kernel, b, this, 1.0)?;
                         let start = point_at(kernel, b, next, 0.0)?;
+                        #[cfg(test)]
+                        eprintln!(
+                            "P42136 gap face={f:?} uses={this:?},{next:?} vertex={v:?} end={end:?} start={start:?} distance={:e} threshold={tol:e} close={}",
+                            end.distance(start),
+                            end.distance(start) > tol,
+                        );
                         if end.distance(start) <= tol {
                             continue;
                         }

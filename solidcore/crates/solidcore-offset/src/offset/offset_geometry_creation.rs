@@ -10551,6 +10551,8 @@ impl OffsetGeometryCreation {
                 section,
             )?,
         };
+        #[cfg(test)]
+        tests::p42136_intersections(k, &ssi, "marched");
 
         // Not upstream (WR-495; tangency-labs/smlib@fddc366 and @98ab1b0, #1453/#1130):
         // the analytic copies of the two face surfaces whose exact curves replace the
@@ -10605,6 +10607,15 @@ impl OffsetGeometryCreation {
             }
         }
 
+        #[cfg(test)]
+        {
+            eprintln!(
+                "P42136 mate closed={:?} same_face={} domains={domain1:?},{domain2:?} tol={ssi_tol:e}",
+                brep.edge_is_closed(edge),
+                face1 == face2,
+            );
+            tests::p42136_intersections(k, &ssi, "finished");
+        }
         let mut curves_3d: Vec<O> = Vec::new();
         let mut surface1_uv_curves: Vec<Option<O>> = Vec::new();
         let mut surface2_uv_curves: Vec<Option<O>> = Vec::new();
@@ -10786,6 +10797,20 @@ impl OffsetGeometryCreation {
                 t => t,
             };
 
+            #[cfg(test)]
+            eprintln!(
+                "P42136 candidate={ii} trim={:?}",
+                my_trim.as_ref().map(|t| (
+                    t.interval,
+                    t.ends,
+                    t.dropped,
+                    t.unreached,
+                    t.inverted,
+                    t.across_seam,
+                    t.periodic_ends.len(),
+                    t.periodic_corner,
+                )),
+            );
             // when intersection was successfully trimmed
             if let Some(TrimmedEdge {
                 interval: my_trim,
@@ -10942,6 +10967,16 @@ impl OffsetGeometryCreation {
                 off_curve.unwrap_or_else(|| failed(OP_MATE, OffsetFailure::ExtendedEdgeUntrimmed))
             );
         };
+        #[cfg(test)]
+        {
+            let ends = [trim_ivl.min(), trim_ivl.max()].map(|t| {
+                curve_of(brep, curve_3d_found).and_then(|curve| curve.evaluate_point(k, t))
+            });
+            eprintln!(
+                "P42136 selected interval={trim_ivl:?} ends={ends:?} ranked_dropped={min_dropped} unreached={unreached} inverted={inverted} periodic_ends={}",
+                periodic_ends.len(),
+            );
+        }
 
         // arrive here after finding the XSectCurve result whose midpoint that is closest
         // to the pEdgeuse->Curve->midPoint (its UV curves are the candidate's, which the loop
@@ -13444,6 +13479,38 @@ fn runs_round_same_side<O: ClassObject + SolutionObject>(
 mod tests {
     use super::*;
     use crate::nurbs::math::CPoint;
+
+    /// Test-only observations for the closed-rim offset probe in `p2::tests`.
+    pub(super) fn p42136_intersections(k: &Kernel, ssi: &SurfaceIntersection, stage: &str) {
+        eprintln!("P42136 ssi stage={stage} pieces={}", ssi.curves_3d.len());
+        for (i, curve) in ssi.curves_3d.iter().enumerate() {
+            let ivl = curve.natural_interval();
+            let ends = [ivl.min(), ivl.max()].map(|t| curve.evaluate_point(k, t));
+            eprintln!("P42136 piece={i} interval={ivl:?} ends={ends:?}");
+            for (side, curves) in [&ssi.surface1_uv_curves, &ssi.surface2_uv_curves]
+                .into_iter()
+                .enumerate()
+            {
+                if let Some(Some(uv)) = curves.get(i) {
+                    let uv_ivl = uv.natural_interval();
+                    let ends = [uv_ivl.min(), uv_ivl.max()].map(|t| uv.evaluate_point(k, t));
+                    eprintln!("P42136 piece={i} side={side} uv_interval={uv_ivl:?} uv_ends={ends:?}");
+                }
+            }
+            for (j, other) in ssi.curves_3d.iter().enumerate().skip(i + 1) {
+                let other_ivl = other.natural_interval();
+                for (a, t) in [ivl.min(), ivl.max()].into_iter().enumerate() {
+                    for (b, u) in [other_ivl.min(), other_ivl.max()].into_iter().enumerate() {
+                        if let (Ok(p), Ok(q)) =
+                            (curve.evaluate_point(k, t), other.evaluate_point(k, u))
+                        {
+                            eprintln!("P42136 join pieces={i},{j} ends={a},{b} distance={:e}", p.distance(q));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /// The quadratic `UV(t) = (t, -d - (t - 1/2)^2)` on `[0, 1]`, as a Bezier curve.
     fn dipping_uv_piece(d: f64) -> BSplineCurve {
