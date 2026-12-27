@@ -1303,8 +1303,8 @@ pub fn make_face_with_curve_owners(
 }
 
 /// [`make_face_with_curves`] retaining each input curve slot's owning edge.
-/// Degenerate and coincident curves discarded by construction have no owner;
-/// output slots preserve their original input positions. Completed owners remain
+/// Degenerate curves have no owner; coincident slots report their shared edge.
+/// Output slots preserve their original input positions. Completed owners remain
 /// in `curve_owners` if a later construction step fails.
 ///
 /// (not upstream) Each slot in `vertex_slots` stands for a vertex, not an edge: its curve
@@ -1944,6 +1944,11 @@ fn make_face_with_curves_transfer_impl(
                             // share the coincident edge (the curve is dropped)
                             let coin = *at(&edges, c.index)?;
                             edges.push(coin);
+                            // This slot still owns an occurrence of the edge;
+                            // callers must retain both sides of a seam.
+                            if let Some(owner) = curve_owners.get_mut(slot) {
+                                *owner = Some(coin);
+                            }
                             if !c.same_orientation {
                                 l_orient = 1 - l_orient;
                             }

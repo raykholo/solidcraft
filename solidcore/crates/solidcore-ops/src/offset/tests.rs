@@ -8333,11 +8333,20 @@ fn slanted_bore_volume(distance: f64, lean: f64) -> f64 {
 }
 
 fn offset_slanted_side_bore(b: &Body, distance: f64, lean: f64, mirrored: bool) {
+    offset_slanted_side_bore_at(
+        b,
+        distance,
+        lean,
+        [27.75, if mirrored { 19.0 } else { 1.0 }, 5.0],
+    );
+}
+
+fn offset_slanted_side_bore_at(b: &Body, distance: f64, lean: f64, at: [f64; 3]) {
     use solidcore::surface::surface::SurfaceKind;
     let o = order(b);
-    let picked = through(b, &o, [27.75, if mirrored { 19.0 } else { 1.0 }, 5.0]);
+    let picked = through(b, &o, at);
     offset_faces(b, &o, &[picked], distance)
-        .unwrap_or_else(|e| panic!("distance {distance}, lean {lean}, mirrored {mirrored}: {e:?}"));
+        .unwrap_or_else(|e| panic!("distance {distance}, lean {lean}, at {at:?}: {e:?}"));
     let want = slanted_bore_volume(distance, lean);
     let got = volume(b);
     assert!(
@@ -8442,6 +8451,71 @@ fn a_mirrored_side_bore_closes_but_an_unproved_end_keeps_its_refusal() {
         b.to_record().unwrap().0,
         before,
         "refusal must leave the body intact"
+    );
+}
+
+/// Reflecting in x=15 or z=5 preserves the volume integral and both bore
+/// rims, but changes the cylinder frame and the kept seam's traversal.
+#[test]
+fn a_side_bore_closes_after_reflection_in_x_or_z() {
+    all_fixes();
+    for (reflection, at) in [
+        (
+            [
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [30.0, 0.0, 0.0, 1.0],
+            ],
+            [2.25, 1.0, 5.0],
+        ),
+        (
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 0.0, 10.0, 1.0],
+            ],
+            [27.75, 1.0, 5.0],
+        ),
+    ] {
+        for distance in [1.0, 2.0] {
+            let b = slanted_corner_with_side_bore(0.0);
+            b.transform(&reflection).unwrap();
+            offset_slanted_side_bore_at(&b, distance, 0.0, at);
+        }
+    }
+}
+
+/// A 20 x 20 x 50 block has an R1.2 notch about (0,9.5) through its
+/// +Y top rim, from z=40 to 50; its seam at (1.2,9.5) is kept inside
+/// the wall. Reflect in z=25, then move +Y out by 2: the notch
+/// closes into a pocket with its floor above its mouth. The result is a
+/// 20 x 22 x 50 block less the full cylinder, V=22000 - pi * 1.2² * 10.
+/// The pocket wall is rebuilt by the same seam helper as a through bore.
+#[test]
+fn a_mirrored_rim_notch_closes_into_a_pocket_with_both_seam_sides() {
+    all_fixes();
+    let b = crate::boolean::boolean(
+        make_box([-10.0, -10.0, 0.0], [20.0, 20.0, 50.0]).unwrap(),
+        make_cylinder([0.0, 9.5, 40.0], 1.2, 10.0).unwrap(),
+        crate::BooleanOp::Subtract,
+    )
+    .unwrap()
+    .unwrap();
+    b.transform(&[
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 0.0, 50.0, 1.0],
+    ])
+    .unwrap();
+    moved_to(
+        &b,
+        &[[0.0, 10.0, 25.0]],
+        2.0,
+        22000.0 - PI * 1.44 * 10.0,
+        [8, 15, 10],
     );
 }
 
