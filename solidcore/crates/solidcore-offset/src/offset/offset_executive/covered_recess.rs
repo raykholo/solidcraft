@@ -1455,6 +1455,27 @@ impl OffsetExecutive {
                 self.unkeep_original_edge(original, e)?;
             }
         }
+        eprintln!("DIAG rebuilt walls {:?} rulings {:?}", r.walls, r.rulings);
+        for &wall in &r.walls {
+            eprintln!("DIAG wall {wall:?} image {:?}", self.offset_face_of(original, wall));
+        }
+        for &e in r.rulings.iter().chain(&r.top_arcs).chain(&r.floor_arcs) {
+            eprintln!(
+                "DIAG rebuilt source {e:?} kept={} ends={:?}",
+                self.kept_edges.contains(&e),
+                edge::start_end_vertices(original, e)
+            );
+        }
+        if let Some(b) = self.offset_brep() {
+            eprintln!(
+                "DIAG after recess counts {:?}",
+                (
+                    crate::topology::brep::p1::faces(b, None).map(|v| v.len()),
+                    crate::topology::brep::p1::edges(b, None).map(|v| v.len()),
+                    crate::topology::brep::p1::vertices(b, None).map(|v| v.len()),
+                )
+            );
+        }
         Ok(())
     }
 

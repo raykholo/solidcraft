@@ -3280,7 +3280,31 @@ impl OffsetExecutive {
                 Some(offset) if self.shell_cavity => Some(vertex_balls(offset)?),
                 _ => None,
             };
+            if let Some(b) = self.offset_brep() {
+                eprintln!(
+                    "DIAG before merge counts {:?}",
+                    (
+                        bp1::faces(b, None).map(|v| v.len()),
+                        bp1::edges(b, None).map(|v| v.len()),
+                        bp1::vertices(b, None).map(|v| v.len()),
+                    )
+                );
+            }
+            for source in self.faceuse_to_faces.all_firsts() {
+                eprintln!(
+                    "DIAG face map {source:?} -> {:?}",
+                    self.faceuse_to_faces.seconds(source)
+                );
+            }
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            eprintln!(
+                "DIAG after merge counts {:?}",
+                (
+                    bp1::faces(&result, None).map(|v| v.len()),
+                    bp1::edges(&result, None).map(|v| v.len()),
+                    bp1::vertices(&result, None).map(|v| v.len()),
+                )
+            );
             let made_by_merge = match before_merge {
                 Some(before) => vertices_made(&result, &before)?,
                 None => Vec::new(),
@@ -3303,6 +3327,14 @@ impl OffsetExecutive {
             // WR-455 (#855; tangency-labs/smlib@601d804): [`stitch_merged_offset`].
             let to_be_solid = self.create_offset_solid() || brep_is_manifold_solid(original)?;
             stitch_merged_offset(kernel, &mut result, to_be_solid)?;
+            eprintln!(
+                "DIAG after stitch counts {:?}",
+                (
+                    bp1::faces(&result, None).map(|v| v.len()),
+                    bp1::edges(&result, None).map(|v| v.len()),
+                    bp1::vertices(&result, None).map(|v| v.len()),
+                )
+            );
             // (not upstream, solidcraft#32440) The merge can fail on a face rebuilt with its seam
             // (`resolve_crossing_loops`), as where a wall only just dips through an open face's
             // plane: it leaves two edges in one place, and the cavity is open there.
@@ -3433,6 +3465,14 @@ impl OffsetExecutive {
                     ));
                 }
             }
+            eprintln!(
+                "DIAG after manifold counts {:?}",
+                (
+                    bp1::faces(&result, None).map(|v| v.len()),
+                    bp1::edges(&result, None).map(|v| v.len()),
+                    bp1::vertices(&result, None).map(|v| v.len()),
+                )
+            );
             // (not upstream, solidcraft#32440) After a face is rebuilt with its seam, the merge
             // can still lose a pocket of the cavity and close the rest into a sound body: where
             // the open face's copy comes out with a wrong outline, the pocket stays solid and

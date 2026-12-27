@@ -214,6 +214,15 @@ impl OffsetExecutive {
             true,
         )
         .and_then(|()| self.restore_kept_edges_in(kernel, original, &mut b, notifications));
+        eprintln!("DIAG restore kept {r:?}");
+        eprintln!(
+            "DIAG after kept restoration counts {:?}",
+            (
+                bp1::faces(&b, None).map(|v| v.len()),
+                bp1::edges(&b, None).map(|v| v.len()),
+                bp1::vertices(&b, None).map(|v| v.len()),
+            )
+        );
         self.set_offset_brep(b);
         r
     }
