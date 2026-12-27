@@ -1,0 +1,1 @@
+blend: a straight round consumed exactly by its end corners contributes a section rather than classifying its discarded rail continuation; recess corner rounds can meet the floor at the recess depth (#42385)

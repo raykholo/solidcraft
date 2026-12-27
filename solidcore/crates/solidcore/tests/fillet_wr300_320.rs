@@ -820,3 +820,134 @@ fn no_room_refusals_are_named() {
         "size 25: {volume}"
     );
 }
+
+#[derive(Clone, Copy)]
+enum RecessPlacement {
+    Original,
+    Mirrored,
+    Turned,
+}
+
+/// The open recess of solidcraft#42385. Reflection is in x = 20; the turn sends
+/// (x, y, z) to (z, x, y), so neither the construction nor the checks depend on Z being up.
+fn recess_corner_round(radius: f64, placement: RecessPlacement, reverse: bool) -> f64 {
+    let mut k = Kernel {
+        fixes: UpstreamFixes::all(),
+        ..Kernel::default()
+    };
+    let map = |p: Point3| match placement {
+        RecessPlacement::Original => p,
+        RecessPlacement::Mirrored => Point3::new(40.0 - p.x, p.y, p.z),
+        RecessPlacement::Turned => Point3::new(p.z, p.x, p.y),
+    };
+    let (plate_size, cut_origin, cut_size) = match placement {
+        RecessPlacement::Original => (
+            [40.0, 40.0, 4.0],
+            Point3::new(10.0, 10.0, 1.0),
+            [30.0, 30.0, 3.0],
+        ),
+        RecessPlacement::Mirrored => (
+            [40.0, 40.0, 4.0],
+            Point3::new(0.0, 10.0, 1.0),
+            [30.0, 30.0, 3.0],
+        ),
+        RecessPlacement::Turned => (
+            [4.0, 40.0, 40.0],
+            Point3::new(1.0, 10.0, 10.0),
+            [3.0, 30.0, 30.0],
+        ),
+    };
+    let [length, width, height] = plate_size;
+    let plate = create_box(&mut k, Point3::ZERO, length, width, height).unwrap();
+    let [length, width, height] = cut_size;
+    let cut = create_box(&mut k, cut_origin, length, width, height).unwrap();
+    let mut body = boolean_difference(&mut k, plate, cut).unwrap();
+    assert!((volume(&k, &mut body) - 3700.0).abs() < 1e-6);
+    let corner = map(Point3::new(10.0, 10.0, 4.0)).to_array();
+    let mut edges = [
+        edge_between(
+            &k,
+            &body,
+            corner,
+            map(Point3::new(40.0, 10.0, 4.0)).to_array(),
+        ),
+        edge_between(
+            &k,
+            &body,
+            corner,
+            map(Point3::new(10.0, 40.0, 4.0)).to_array(),
+        ),
+        edge_between(
+            &k,
+            &body,
+            corner,
+            map(Point3::new(10.0, 10.0, 1.0)).to_array(),
+        ),
+    ];
+    if reverse {
+        edges.reverse();
+    }
+    fillet_edges(&mut k, &mut body, &edges, radius, 1, 1, 1.0).unwrap();
+    assert!(is_manifold_solid(&body).unwrap());
+    let checked = check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap();
+    assert!(checked.lines().is_empty(), "{:?}", checked.lines());
+    volume(&k, &mut body)
+}
+
+/// With L = 30, r <= 3 and z0 = 4-r, the cavity below z0 has area
+/// L^2 - (1-pi/4)r^2. Above z0 put t = z-z0 and q = 2r-sqrt(r^2-t^2).
+/// Its area is (L-r)^2 + 2(L-r)q + pi*q^2/4: a square with its southwest
+/// corner rounded by the quarter torus (major radius 2r, minor radius r).
+/// Integrals from 0 to r are int(q) = r^2(2-pi/4) and
+/// int(q^2) = r^3(14/3-pi). Subtract both cavity slabs from 40*40*4.
+/// At r = 3 this reduces to 3241 + 90*pi + 27*pi^2/4 mm^3;
+/// the upright cylinder's height 3-r is zero and contributes no face.
+fn recess_corner_volume(radius: f64) -> f64 {
+    let pi = std::f64::consts::PI;
+    let side = 30.0 - radius;
+    6400.0
+        - (3.0 - radius) * (900.0 - (1.0 - pi / 4.0) * radius * radius)
+        - radius * side * side
+        - 2.0 * side * radius * radius * (2.0 - pi / 4.0)
+        - pi / 4.0 * radius * radius * radius * (14.0 / 3.0 - pi)
+}
+
+/// The three rounds meet the floor exactly. Before the fix the coincident endpoints
+/// of the open upright rails bypass trimming, and rollover classifies their discarded span.
+#[test]
+fn recess_corner_round_reaches_the_floor_exactly() {
+    let actual = recess_corner_round(3.0, RecessPlacement::Original, false);
+    assert!(
+        (actual - recess_corner_volume(3.0)).abs() < 1e-4,
+        "{actual}"
+    );
+}
+
+/// The same zero-height event after reflection, with the edge order reversed. It reaches
+/// the same untrimmed-rail branch without the fix; handedness must not decide a collapse.
+#[test]
+fn mirrored_recess_corner_round_reaches_the_floor_exactly() {
+    let actual = recess_corner_round(3.0, RecessPlacement::Mirrored, true);
+    assert!(
+        (actual - recess_corner_volume(3.0)).abs() < 1e-4,
+        "{actual}"
+    );
+}
+
+/// R2.999 already builds and retains a cylinder 0.001 mm high. Check it on both sides
+/// of the exact-depth case in a turned part with swapped edge order. The neighbor alone
+/// passes before the fix; this paired regression fails on its R3 operation without it.
+#[test]
+fn a_positive_recess_corner_span_survives_beside_the_collapsed_span() {
+    let expected = recess_corner_volume(2.999);
+    let before = recess_corner_round(2.999, RecessPlacement::Turned, false);
+    let at_floor = recess_corner_round(3.0, RecessPlacement::Turned, true);
+    let after = recess_corner_round(2.999, RecessPlacement::Turned, true);
+    assert!((before - expected).abs() < 1e-4, "{before}");
+    assert!(
+        (at_floor - recess_corner_volume(3.0)).abs() < 1e-4,
+        "{at_floor}"
+    );
+    assert!((after - expected).abs() < 1e-4, "{after}");
+    assert!((after - before).abs() < 1e-6, "{before}, {after}");
+}
