@@ -6980,6 +6980,15 @@ impl OffsetGeometryCreation {
                 }
             } // end 2nd iteration branch
 
+            eprintln!(
+                "DIAG trim distance {} end {i} at {:?} adjacent {} tangent {} collapsed {} local {}",
+                self.offset_distance,
+                brep.vertex_point(base_vertex)?,
+                off_adj_eus.len(),
+                tan_eus.len(),
+                collapsed_across.len(),
+                executive.is_local_operation(),
+            );
             if executive.refines_thread_corners()
                 && !executive.is_kept_pinch(base_vertex)
                 && !brep.edge_is_closed(base_edge)?
@@ -7632,6 +7641,13 @@ impl OffsetGeometryCreation {
                                 uv,
                                 tol_3d,
                             )?);
+                    eprintln!(
+                        "DIAG cut end {i} at {:?} point {:?} normal {normal:?} angle {angle_deg} transversal {transversal} crosses {crosses} range {} accepted {}",
+                        brep.vertex_point(base_vertex)?,
+                        pv.first(),
+                        sol.solution_type == SolutionType::RangeOfValues,
+                        angle_deg < 85.0 || angle_deg > 95.0 || crosses,
+                    );
                     if angle_deg < 85.0 || angle_deg > 95.0 || crosses {
                         // save solution as possible trimPoint
                         solutions.add(sol);
@@ -7738,6 +7754,7 @@ impl OffsetGeometryCreation {
                     &collapsed_across,
                     brep.brep_tolerance(base_edge)?,
                 )? {
+                    eprintln!("DIAG tangent_seam_end at {:?} solutions {}", brep.vertex_point(base_vertex)?, met.len());
                     solutions = met;
                     face_solutions.clear();
                     crossing_surfaces.clear();
@@ -7748,6 +7765,7 @@ impl OffsetGeometryCreation {
             // cut), use the mated rail's corner vertex where it lies on this
             // curve within tolerance.
             if solutions.is_empty() && !collapsed_across.is_empty() {
+                eprintln!("DIAG mated_collapsed_rail_ends at {:?}", brep.vertex_point(base_vertex)?);
                 self.mated_collapsed_rail_ends(
                     k,
                     brep,
@@ -7758,6 +7776,10 @@ impl OffsetGeometryCreation {
                 )?;
             }
 
+            eprintln!(
+                "DIAG candidates end {i} at {:?} count {} face_ranges {} uncut {} touch {touch:?}",
+                brep.vertex_point(base_vertex)?, solutions.len(), face_solutions.len(), uncut.len(),
+            );
             let mut found = false;
             let mut found_dist = BIG_DOUBLE;
             let mut found_param = 0.0;
@@ -7799,6 +7821,7 @@ impl OffsetGeometryCreation {
                     &solutions,
                     tol_3d,
                 )? {
+                    eprintln!("DIAG grazing_end at {:?} solutions {}", brep.vertex_point(base_vertex)?, met.len());
                     solutions = met;
                 }
             }
@@ -8027,6 +8050,12 @@ impl OffsetGeometryCreation {
                 }
             }
 
+            eprintln!(
+                "DIAG selected end {i} at {:?} point {:?} param {found_param} cut {cut} dropped {:?}",
+                brep.vertex_point(base_vertex)?,
+                curve_of(brep, curve_3d)?.evaluate_point(k, found_param)?,
+                dropped.get(i),
+            );
             // else set Interval
             trim_ivl.add_value(found_param);
             if let Some(end) = ends.get_mut(i) {
@@ -9112,6 +9141,7 @@ impl OffsetGeometryCreation {
             {
                 if let Some(off_across) = executive.offset_edgeuse(across) {
                     let span = Self::collapsed_across_span(brep, base_vertex, across)?;
+                    eprintln!("DIAG neighbour collapsed at {:?} span {span}", brep.vertex_point(base_vertex)?);
                     off_adj_eus.push(off_across);
                     collapsed_across.push(CollapsedAcross {
                         across,
@@ -9127,6 +9157,7 @@ impl OffsetGeometryCreation {
         // surfaces the curve does, so their cuts of the curve are no trim points; its offset
         // vertices are, as a mated tangent neighbour's are (and nothing else: no UV curve)
         if between_faces(brep, neighbour, curve_faces)? {
+            eprintln!("DIAG neighbour between_faces at {:?}", brep.vertex_point(base_vertex)?);
             tan_eus.push(neighbour);
             tan_uvs.push(None);
             return Ok(());
@@ -9142,11 +9173,19 @@ impl OffsetGeometryCreation {
             || brep.edgeuse_is_tangent_sector(k, neighbour, tan_tol_deg)?
         {
             // save it and this baseEdgeuse in the Tan lists
+            eprintln!("DIAG neighbour tangent_or_lamina_or_parted at {:?}", brep.vertex_point(base_vertex)?);
             tan_eus.push(neighbour);
             tan_uvs.push(base_uv);
         } else {
             // Look for intersecting surface
-            if !brep.vertex_are_edges_tangent(vertex, base_edge, n_edge, 1.0)? {
+            let excluded = brep.vertex_are_edges_tangent(vertex, base_edge, n_edge, 1.0)?;
+            let at_corner = brep.vertex_are_edges_tangent(base_vertex, base_edge, n_edge, 1.0);
+            eprintln!(
+                "DIAG neighbour at {:?} queried {:?} excluded {excluded} at_corner {at_corner:?}",
+                brep.vertex_point(base_vertex)?,
+                brep.vertex_point(vertex)?,
+            );
+            if !excluded {
                 let adj_eu = brep
                     .edgeuse_radial(neighbour)?
                     .ok_or(dangling("edge use without radial"))?;

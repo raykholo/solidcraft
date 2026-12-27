@@ -1000,3 +1000,46 @@ fn right_shells_beside_slots_at_small_angles_are_not_refused() {
         assert!((got - want).abs() < 1e-3, "{part}: {got}, not {want}");
     }
 }
+
+/// The reported recipe, without changing its picks, wall or tangent-chain defaults.
+/// Hand checks: apothem 22.46, circumradius 22.46 / cos(30 degrees), height 12.17.
+/// The bottom chamfer ends at y = -(22.46 - 0.85) = -21.61 on the bottom plane.
+/// Its other end is (y, z) = (-22.46 + 0.85 sin(0.3 degrees), 0.85 cos(0.3 degrees)).
+/// The reported 5678.337 volume is diagnostic data, not an independently derived oracle.
+#[test]
+fn drafted_hexagon_with_rounded_chamfer_shell_diagnostic() {
+    let recipe: serde_json::Value = serde_json::from_str(
+        r#"{"commands": [
+ {"command": "sketch.create", "params": {"plane": "XY", "name": "S"}},
+ {"command": "sketch.line", "params": {"points": [[12.967287045998997, -22.459999999999997], [25.934574091997987, 0.0], [12.967287045998997, 22.459999999999997], [-12.967287045998988, 22.46], [-25.934574091997987, 3.176069314901521e-15], [-12.967287045999004, -22.45999999999999], [12.967287045998997, -22.459999999999997]]}},
+ {"command": "sketch.finish", "params": {}},
+ {"command": "solid.extrude", "params": {"sketch": "S", "distance": 12.17, "operation": "new", "body_name": "T", "taper": "-0.3 deg"}},
+ {"command": "solid.fillet", "params": {"edges": [[12.948891929342226, -22.428138723339313, 6.085], [25.897783858684445, 0.0, 6.085], [12.948891929342226, 22.428138723339313, 6.085], [-12.948891929342217, 22.428138723339316, 6.085], [-25.897783858684445, 3.1715638107547895e-15, 6.085], [-12.948891929342233, -22.428138723339305, 6.085]], "radius": 4.3}},
+ {"command": "solid.chamfer", "params": {"edges": [[0, -22.46, 0]], "distance": 0.85}},
+ {"command": "solid.fillet", "params": {"edges": [[0, -22.455549430743293, 0.8499883484103127]], "radius": 0.281}},
+ {"command": "solid.shell", "params": {"body": "T", "faces": [[0, 0, 0]], "thickness": 1.7}},
+ {"command": "inspect.measure", "params": {}}
+]}"#,
+    )
+    .unwrap();
+    let mut s = crate::session();
+    for row in recipe["commands"].as_array().unwrap() {
+        let command = row["command"].as_str().unwrap();
+        eprintln!("DIAG command {command} begin");
+        run(&mut s, command, row["params"].clone());
+        let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
+        eprintln!("DIAG command {command} errors {errors:?}");
+        assert!(errors.is_empty(), "{command}: {errors:?}");
+    }
+    sound(&s);
+    let state = s.model.state();
+    let body = &state.bodies[0].body;
+    // These two exact face queries check the hand-derived height and bottom chamfer size.
+    for point in [cad_values::Vec3::new(0.0, 0.0, 12.17), cad_values::Vec3::new(0.0, -21.61, 0.0)] {
+        let (distance, _) = body.nearest_face(point).expect("the outside remains on its original planes");
+        assert!(distance < 1e-6, "{point:?}: distance {distance}");
+    }
+    let got = volume(&s);
+    eprintln!("DIAG shell volume {got}; report says 5678.337 mm3 (unverified)");
+    assert!(got > 0.0 && got.is_finite(), "{got}");
+}

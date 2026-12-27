@@ -1444,6 +1444,10 @@ fn certified_vertex_gaps<O: ClassObject>(
             } else {
                 min2(rounded(point, ends[0]), rounded(point, ends[1]))
             };
+            eprintln!(
+                "DIAG gap vertex {vid:?} at {point:?} member {ovid:?} edge {e:?} ends {ends:?} gap {edge_gap} tolerance {}",
+                ed.tolerance,
+            );
             if edge_gap > ed.tolerance {
                 if let Some(h) = brep.topology_handle_in(ob, EntityRef::Edge(e)) {
                     out.push((h, edge_gap));
@@ -1471,9 +1475,11 @@ fn certified_vertex_gaps<O: ClassObject>(
             let w = point - position.origin();
             let face_gap = (w.dot(normal) / length).abs()
                 + gamma(8) * (point.length() + position.origin().length() + w.length());
+            eprintln!("DIAG plane_gap vertex {vid:?} at {point:?} face {f:?} origin {:?} normal {normal:?} gap {face_gap}", position.origin());
             gap = max2(gap, face_gap);
         }
     }
+    eprintln!("DIAG vertex_cover vertex {vid:?} at {point:?} gap {gap}");
     let cover = merged_reach(brep, v, mates)?.map(|(reach, own_tolerance)| {
         let cover = Growth {
             vertex: v,
@@ -1521,6 +1527,7 @@ fn merged_reach<O: ClassObject>(
                 let apart =
                     point.distance(f.point) - gamma(8) * (point.length() + f.point.length());
                 let handle = brep.topology_handle_in(ob, EntityRef::Vertex(far));
+                eprintln!("DIAG reach vertex {vid:?} at {point:?} far {:?} apart {apart} tolerance {}", f.point, f.tolerance);
                 reach.push((handle, apart, f.tolerance));
             }
         }
@@ -2977,7 +2984,10 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         growths.extend(raise_growths(&raises, &merged_with, |m, mates| {
             merged_reach(&*brep, m, mates)
         })?);
-        if let Some((_, needed, fits_below)) = first_reaching(&growths) {
+        if let Some((at, needed, fits_below)) = first_reaching(&growths) {
+            if let Some((body, EntityRef::Vertex(id))) = ClassGeometry::topology_entity(&*brep, at) {
+                eprintln!("DIAG refused_vertex {id:?} at {:?} needed {needed} fits_below {fits_below:?}", body.vertex(id)?.point);
+            }
             return Err(Failure::new(
                 OP_CERTIFIED_GAPS,
                 BooleanFailure::MergedVertexReaches { needed, fits_below },
