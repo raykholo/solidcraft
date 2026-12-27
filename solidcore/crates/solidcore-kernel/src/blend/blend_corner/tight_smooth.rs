@@ -241,6 +241,24 @@ fn fan_net(offsets: &CylindricalCornerOffsets) -> Result<FanNet> {
         points.push(point);
         weights.push(weight);
     }
+    // Only the weights' ratios matter. A common power of two brings the largest into
+    // (1/2, 1] without rounding, inside the range a spline's weights may have.
+    let mut largest = weights.iter().copied().fold(0.0_f64, f64::max);
+    if !(largest.is_finite() && largest > 0.0) {
+        return Err(refuse("smooth fan has no positive finite weight"));
+    }
+    let mut scale = 1.0_f64;
+    while largest > 1.0 {
+        largest *= 0.5;
+        scale *= 0.5;
+    }
+    while largest <= 0.5 {
+        largest *= 2.0;
+        scale *= 2.0;
+    }
+    for weight in &mut weights {
+        *weight *= scale;
+    }
     if offsets.plane_side() == 1 {
         points = points.chunks_exact(ROW).rev().flatten().copied().collect();
         weights = weights.chunks_exact(ROW).rev().flatten().copied().collect();
