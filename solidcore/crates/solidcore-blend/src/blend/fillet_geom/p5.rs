@@ -58,6 +58,9 @@
 //!   interval (`iso_v_line`), and after its trim with the rail its ends are put back on the
 //!   interval the trim kept (`trim_iso_v_line`). Upstream's `CreateLineSegment` and the
 //!   trim's knot insertion leave the ends an ulp or so off that interval.
+//! - **Rail end selection (not upstream).** A foot on the retained interval within the
+//!   solve's accuracy takes precedence over a closer foot before the start on an extended
+//!   rail. With no such foot the reversed-end check still diagnoses the closest solution.
 //! - **Object model.** As in `blend.fillet_geom_p1` / `_p4`, a fillet vertex, edge or
 //!   geometry is an id of the [`FilletBrep`] (`self`, upstream's pseudo B-rep
 //!   `pPseudoBrep`). `GetFilletSolver()` is an opaque [`FilletSolverId`] resolved in
@@ -682,6 +685,33 @@ fn rail_solve_options(curve: &Curve) -> GlobalPointSolveOptions<'static, CurveOb
         analytic_handle: Some(CurveObjectHandle { id: 1, ivl }),
         ..GlobalPointSolveOptions::default()
     }
+}
+
+/// Select the end vertex's foot on the retained rail, not on its extension before `start`.
+/// The solve's existing accuracy admits a foot; distance ranks the admitted feet. A closer
+/// foot before the start must not disqualify them. With no admitted forward foot, keep the
+/// closest solution so that a genuinely reversed rail still reaches `RailEndsCross`.
+fn rail_end_parameter(
+    solutions: impl IntoIterator<Item = (f64, f64)>,
+    start: f64,
+    tolerance: f64,
+) -> Option<f64> {
+    let mut closest: Option<(f64, f64)> = None;
+    let mut forward: Option<(f64, f64)> = None;
+    for (parameter, distance) in solutions {
+        if closest
+            .is_none_or(|(_, best)| distance < best || (parameter > start && distance <= best))
+        {
+            closest = Some((parameter, distance));
+        }
+        if parameter > start
+            && distance <= tolerance
+            && forward.is_none_or(|(_, best)| distance <= best)
+        {
+            forward = Some((parameter, distance));
+        }
+    }
+    forward.or(closest).map(|(parameter, _)| parameter)
 }
 
 /// Ignores a status upstream does not check, but never an [`SolidError::Unported`].
@@ -3921,21 +3951,14 @@ impl FilletBrep {
                         SolutionRequested::All,
                         &opts,
                     )?;
-                    let n = sols.len();
-                    let first = sols
-                        .get(0)
-                        .ok_or_else(|| defect(OP_TRIM, RAIL_END_NO_SOLUTION))?;
-                    param2 = first.start.parameters[0];
-                    if n > 1 {
-                        let mut best = first.start.solution_value;
-                        for s in sols.as_slice().iter().skip(1) {
-                            // Check only those beyond dParam1
-                            if s.start.parameters[0] > param1 && s.start.solution_value <= best {
-                                param2 = s.start.parameters[0];
-                                best = s.start.solution_value;
-                            }
-                        }
-                    }
+                    param2 = rail_end_parameter(
+                        sols.as_slice()
+                            .iter()
+                            .map(|s| (s.start.parameters[0], s.start.solution_value)),
+                        param1,
+                        app_tol,
+                    )
+                    .ok_or_else(|| defect(OP_TRIM, RAIL_END_NO_SOLUTION))?;
 
                     // fork 7d79866: no end span shorter than the zone tolerance
                     let mut from_start = Extent1d::default();
@@ -4921,6 +4944,42 @@ mod tests {
 
     fn kernel() -> Kernel {
         Kernel::default()
+    }
+
+    /// Two visits to an end vertex on an extended rail: the retained visit is after the
+    /// start, even when the extension's visit has a smaller floating-point residual.
+    #[test]
+    fn a_rail_end_is_selected_on_the_retained_interval() {
+        let feet = [(0.1, 1e-12), (0.9, 2e-12), (0.8, 3e-12)];
+        assert_eq!(rail_end_parameter(feet, 0.2, 1e-6), Some(0.9));
+        assert_eq!(
+            rail_end_parameter(feet.into_iter().rev(), 0.2, 1e-6),
+            Some(0.9)
+        );
+        // The same geometry with reversed parameters chooses the other visit.
+        let reversed = feet.map(|(t, d)| (1.0 - t, d));
+        assert_eq!(rail_end_parameter(reversed, 0.2, 1e-6), Some(0.9));
+    }
+
+    /// A forward local minimum off the end vertex cannot hide an actual corner overlap.
+    #[test]
+    fn a_rail_without_a_forward_foot_keeps_its_reversed_end() {
+        assert_eq!(
+            rail_end_parameter([(0.1, 1e-12), (0.9, 0.01)], 0.2, 1e-6),
+            Some(0.1)
+        );
+        assert_eq!(rail_end_parameter([(0.1, 1e-12)], 0.2, 1e-6), Some(0.1));
+        assert_eq!(rail_end_parameter([], 0.2, 1e-6), None);
+        // Keep the old tie rule even for a solve whose best residual exceeds its accuracy.
+        assert_eq!(
+            rail_end_parameter([(0.1, 0.01), (0.9, 0.01)], 0.2, 1e-6),
+            Some(0.9)
+        );
+        // A forward foot that already won the distance comparison stays exactly there.
+        assert_eq!(
+            rail_end_parameter([(0.1, 2e-12), (0.9, 1e-12)], 0.2, 1e-6),
+            Some(0.9)
+        );
     }
 
     /// #14073 review: a rail-limited pair off a tangent seam takes the crossing main took

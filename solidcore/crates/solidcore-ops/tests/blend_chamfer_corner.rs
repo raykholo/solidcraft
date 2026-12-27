@@ -26,6 +26,190 @@ use solidcore_ops::{
     Body, ChamferCorner, ChamferSecond, CheckLevel, Corners, Error, FitKind, Order,
 };
 
+/// The natural (not periodic) fit spline, bore and joined box of #40673. Reflection in
+/// x = 0 changes the orientation without changing the setbacks. The repeated fit point is
+/// intentional: replacing this with a periodic fit changes the seam's end conditions.
+fn spline_rim_with_crossing_box(sign: f64, join_box: bool) -> Body {
+    use solidcore::curve::curve::Curve as KernelCurve;
+    use solidcore::curve::fit_projection::fit_splines;
+    use solidcore::math::{Vec2, Vec3};
+    use solidcore::nurbs::b_spline_curve::BSplineCurve;
+    use solidcore::nurbs::crv_basic::Curve as NurbCurve;
+    use solidcore::nurbs::math::CPoint;
+    use solidcore::sweep::api_brep::create_linear_sweep;
+
+    let points = [
+        [1003.520817528608, 2.0],
+        [1003.2132349946639, 3.2411233837264657],
+        [1002.1, 3.6997073116406014],
+        [1001.0357333486509, 2.9250719302951484],
+        [1000.3352329491711, 2.0],
+        [1001.0074095656888, 1.0423794875025252],
+        [1002.1, 0.41040542278277004],
+        [1003.2002651159793, 0.9179485479645175],
+        [1003.520817528608, 2.0],
+    ]
+    .map(|[x, y]| Vec2::new(sign * x, y));
+    built(|k| {
+        let curves = fit_splines(&points, false, 64)?
+            .into_iter()
+            .map(|s| {
+                let controls = s
+                    .points
+                    .iter()
+                    .map(|p| CPoint::new(p.x, p.y, 0.0, 1.0))
+                    .collect();
+                Ok(KernelCurve::from(BSplineCurve::from_nurb(
+                    NurbCurve::new(controls, s.degree, s.knots)?,
+                    3,
+                    false,
+                )))
+            })
+            .collect::<solidcore::Result<Vec<_>>>()?;
+        let refs: Vec<_> = curves.iter().map(Some).collect();
+        let a = create_linear_sweep(k, &refs, Vec3::Z, 2.0, true)?;
+        let bore = create_cylinder(
+            k,
+            Point3::new(sign * 1001.8167699578702, 1.9542664188005259, -0.1),
+            0.3926525266420826,
+            3.0,
+        )?;
+        let a = boolean_difference(k, a, bore)?;
+        if !join_box {
+            return Ok(a);
+        }
+        let x = if sign > 0.0 {
+            1001.3649261131717
+        } else {
+            -(1001.3649261131717 + 1.6224338973792816)
+        };
+        let across = create_box(
+            k,
+            Point3::new(x, 2.905037764062965, 1.7605321713020685),
+            1.6224338973792816,
+            1.221074610818138,
+            0.40842015239951607,
+        )?;
+        boolean_union(k, a, across)
+    })
+}
+
+/// At an interior station Q on this vertical extrusion's top rim the supports meet square.
+/// A chamfer d therefore has feet Q - d Z on the wall and Q + d N on the top, N the inward
+/// planar unit normal. Its section is a right triangle of area d^2 / 2. These sizes follow
+/// from the two support planes, independently of the fitted blend and any measured volume.
+fn check_crossed_spline_rim_chamfer(sign: f64, join_box: bool, distance: f64) {
+    use solidcore::math::Vec3;
+    use solidcore::query::api_queries::{edge_closest_point, edge_inward};
+    use solidcore::surface::surface::SurfaceKind;
+    use solidcore::topology::edge;
+    use solidcore_ops::blend::tangent_chain;
+
+    all_fixes();
+    let body = spline_rim_with_crossing_box(sign, join_box);
+    let (k, mut raw) = common::kernel_copy(&body);
+    let seed = Point3::new(sign * 1003.520817528608, 2.0, 2.0);
+    let mut nearest = (f64::INFINITY, None);
+    for &e in raw.edge_list() {
+        let t = raw.edge(e).unwrap().interval.evaluate(0.5);
+        let curve = edge::curve(&raw, e).unwrap().unwrap();
+        // The reported pick is at the rim's seam, also the end of a vertical edge.
+        // Resolve the top rim explicitly, then pass its interior point through ops.
+        if (curve.evaluate_point(&k, t).unwrap().z - 2.0).abs() > 1e-9 {
+            continue;
+        }
+        let gap = edge_closest_point(&k, &raw, e, seed)
+            .unwrap()
+            .closest
+            .distance;
+        if gap < nearest.0 {
+            nearest = (gap, Some(e));
+        }
+    }
+    let e = nearest.1.unwrap();
+    let t = raw.edge(e).unwrap().interval.evaluate(0.5);
+    let q = edge::curve(&raw, e)
+        .unwrap()
+        .unwrap()
+        .evaluate_point(&k, t)
+        .unwrap();
+    let top = edge::faces(&raw, e, None)
+        .unwrap()
+        .into_iter()
+        .find(|&f| {
+            matches!(
+                raw.face(f).unwrap().surface.as_ref().unwrap().kind(),
+                SurfaceKind::Plane(_)
+            )
+        })
+        .unwrap();
+    let inward = edge_inward(&k, &mut raw, e, top).unwrap();
+    let picked = edge_at(&body, [q.x, q.y, q.z]);
+    let chain = tangent_chain(&body, None, &[picked], &[], 2.0_f64.to_radians()).unwrap();
+    blend(
+        &body,
+        Blend::Chamfer,
+        &chain.members,
+        &[distance],
+        &[],
+        Corners::Filled,
+    )
+    .unwrap();
+    assert!(body.check(CheckLevel::All).unwrap().is_valid());
+    let (k, raw) = common::kernel_copy(&body);
+    for want in [q - Vec3::Z * distance, q + inward * distance] {
+        let gap = raw
+            .edge_list()
+            .iter()
+            .map(|&e| {
+                edge_closest_point(&k, &raw, e, want)
+                    .unwrap()
+                    .closest
+                    .distance
+            })
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            gap <= 1e-6,
+            "sign {sign}, box {join_box}, d {distance}: {gap}"
+        );
+    }
+}
+
+#[test]
+fn a_spline_rim_chamfers_where_a_box_crosses_it_at_neighbouring_sizes() {
+    for d in [
+        0.014,
+        0.018,
+        0.0196,
+        0.020000000000000004,
+        0.022,
+        0.026,
+        0.040,
+    ] {
+        check_crossed_spline_rim_chamfer(1.0, true, d);
+    }
+}
+
+#[test]
+fn a_mirrored_spline_rim_chamfers_where_a_box_crosses_it() {
+    for d in [
+        0.014,
+        0.018,
+        0.0196,
+        0.020000000000000004,
+        0.022,
+        0.026,
+        0.040,
+    ] {
+        check_crossed_spline_rim_chamfer(-1.0, true, d);
+    }
+}
+
+#[test]
+fn the_spline_rim_without_the_crossing_box_still_chamfers() {
+    check_crossed_spline_rim_chamfer(1.0, false, 0.020000000000000004);
+}
+
 /// The record's edge indices (the order `blend_ordered` reads) of the edges from `a` to `b`, each
 /// pair either way round.
 fn edges(body: &Body, pairs: &[([f64; 3], [f64; 3])]) -> (Order, Vec<usize>) {
