@@ -204,6 +204,34 @@ const OP_CLOSE_LOOP: &str = "boolean::topology_intersector::p2::close_intersecti
 const OP_IIR_EDGE: &str = "boolean::topology_intersector::p2::iir_edge_brep";
 const OP: &str = "boolean::topology_intersector::p2";
 
+// Diagnostic reads only: no evaluations, new solves, edits or widened tolerances.
+fn diag_intersections<O: ClassObject + Ord>(
+    k: &Kernel,
+    brep: &impl IntersectorBrepP2<O>,
+    pairs: &[super::coincident_strip::FacePairIntersection<O>],
+    stage: &str,
+) -> Result<()> {
+    for (a, b, coincident, fi, _) in pairs {
+        k.check_cancelled(OP_INTERSECT_TOPOLOGY)?;
+        let a = brep.topology_entity(*a).map(|(_, e)| e);
+        let b = brep.topology_entity(*b).map(|(_, e)| e);
+        for (side, classes) in [(false, &fi.cc1), (true, &fi.cc2)] {
+            for (curve, cc) in classes.iter().enumerate() {
+                for i in 0..cc.size() {
+                    let interval = cc.at(i)?;
+                    for (end, pc) in [("start", &interval.start), ("mid", &interval.mid), ("end", &interval.end)] {
+                        let entity = pc.object().and_then(|o| brep.topology_entity(o).map(|(_, e)| e));
+                        let point = pc.sss_point_flag().then(|| pc.sss_point());
+                        eprintln!("DIAG {stage} {a:?} {b:?} coincident={coincident} side={side} curve={curve} interval={:?} {end} class={:?} entity={entity:?} point={point:?}", interval.interval, pc.point_class());
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+
 /// The error for a handle or state upstream dereferences without checking (part 1's
 /// `dangling`, with `op` naming the part 2 function).
 const fn invalid(op: &'static str, reason: &'static str) -> SolidError {
@@ -2026,37 +2054,45 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         // docs of `curved_strip`).
         #[cfg(test)]
         super::curved_strip::probe(k, &*brep, &intersections)?;
+        diag_intersections(k, &*brep, &intersections, "raw-pairs")?;
         drop_strip_crossings(k, &*brep, &mut intersections, approx_tol)?;
+        diag_intersections(k, &*brep, &intersections, "strip")?;
 
         // Not upstream (#29376): an edge that lies along a face of the other operand within
         // the error of its own construction takes the curves that face cuts beside it
         // (module docs of `edge_along_face`).
         merge_runs_beside_edges(k, brep, &mut intersections)?;
+        diag_intersections(k, &*brep, &intersections, "edge-runs")?;
 
         // Not upstream (tangency-labs/solidcraft#36677): where the operands share an edge, the
         // curve of two faces at it that weaves beside it is that edge (same module docs).
         drop_runs_beside_shared_edges(k, brep, &mut intersections)?;
+        diag_intersections(k, &*brep, &intersections, "shared-edge-runs")?;
 
         // Not upstream (tangency-labs/solidcraft#29265): a run along an edge that the
         // classification splits where it enters a neighbour edge's zone is one run along
         // that edge (module docs of `duplicate_edge_run`).
         merge_runs_read_on_neighbour_edges(k, &*brep, &mut intersections)?;
+        diag_intersections(k, &*brep, &intersections, "neighbour-edges")?;
 
         // Not upstream (WR-647): a curve's run along part of an edge that another curve of
         // the same pair is from end to end is a second copy of that edge, no event
         // (module docs of `duplicate_edge_run`).
         drop_duplicate_edge_runs(k, &*brep, &mut intersections)?;
+        diag_intersections(k, &*brep, &intersections, "duplicates")?;
 
         // Not upstream (tangency-labs/solidcore#3655): a curve's run along an edge whose
         // other face is the same analytic surface as the pair's other face, and copied onto
         // it by their coincident pair, is a second copy of that edge (module docs of
         // `coincident_copy_run`).
         drop_runs_along_coincident_copies(k, &*brep, &mut intersections, approx_tol)?;
+        diag_intersections(k, &*brep, &intersections, "coincident-copies")?;
 
         // Not upstream (tangency-labs/solidcraft#30355): a grazing stub along a boundary edge E
         // whose UV piece is certified outside E's trim on the face right before E's vertex V,
         // unsupported by E's other faces Z or any other event at its free end, is no edge.
         drop_grazing_edge_spurs(k, brep, &mut intersections)?;
+        diag_intersections(k, &*brep, &intersections, "spurs")?;
 
         // Not upstream: the contact points the strip rule proves (module docs of
         // `coincident_strip`), declared before any proto vertex of a face pair is made.
@@ -2067,6 +2103,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         // (tangency-labs/solidcraft#41283) and a curve as near a seam as an edge may be is on it
         // (module docs of `seam_run`)
         read_runs_on_seams(k, &*brep, &mut intersections, &seam_runs)?;
+        diag_intersections(k, &*brep, &intersections, "seams")?;
         self.proto_topo_mgr
             .as_mut()
             .ok_or(invalid(OP_INTERSECT_TOPOLOGY, "no proto topology manager"))?

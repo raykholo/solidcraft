@@ -3645,6 +3645,7 @@ pub fn face_intersect_breps_cached(
         coincidence_check(k, surface_of(b, f)?, surface_of(ob, other)?, approx_tol_3d)?
     };
 
+    eprintln!("DIAG face-pair {f:?} {other:?} other_side={other_side} coincident={are_coincident} gap={coinc_dist} tol={approx_tol_3d}");
     let mut have_curves = false;
     if are_coincident && coinc_dist < approx_tol_3d {
         have_curves = true;
@@ -3761,6 +3762,7 @@ pub fn face_intersect_breps_cached(
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
             curve_types = r.curve_types;
+            eprintln!("DIAG raw-ssi {f:?} {other:?} kinds={curve_types:?}");
             curve_own_edges.clear();
             curve_edge_tols.clear();
 
@@ -4106,6 +4108,7 @@ pub fn face_intersect_breps_cached(
             )?;
         }
 
+        eprintln!("DIAG face-classes {f:?} {other:?} curve={ii} kind={curve_type:?} first={cc1:?} second={cc2:?}");
         let extract = ExtractOptions {
             uv_curves1: true,
             uv_curves2: true,
@@ -4137,6 +4140,7 @@ pub fn face_intersect_breps_cached(
             }
             ex?
         };
+        eprintln!("DIAG extracted {f:?} {other:?} curve={ii} kept={} first={cc1:?} second={cc2:?}", ex.curves_3d.len());
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
         let found = !ex.curves_3d.is_empty();

@@ -1547,6 +1547,14 @@ fn mark_common(
             break;
         }
     }
+    eprintln!("DIAG common closed={} first={:?} second={:?}", state.intersection_loop_closed, state.edges, state.other_edges);
+    for (in_other, source, edges) in [(false, &*primary, &state.edges), (true, &*other, &state.other_edges)] {
+        for &e in edges {
+            kernels.primary.check_cancelled(OP)?;
+            let ends = edge::vertices(source, e, None).map(|ends| ends.into_iter().map(|v| v.and_then(|v| source.vertex(v).ok().map(|v| v.point))).collect::<Vec<_>>());
+            eprintln!("DIAG common-edge other={in_other} edge={e:?} ends={ends:?}");
+        }
+    }
     intersector.set_intersection_loop_closed(state.intersection_loop_closed);
     Ok(())
 }
@@ -1963,6 +1971,7 @@ fn classify_edge_faces(
              uses lie outside a face",
         )?;
         let source_marked = source_marks.is_marked(source_k, Entity::Face(source_face), mark);
+        eprintln!("DIAG classify edge={edge_id:?}/{other_edge:?} reverse={reverse} face={source_face:?} marked={source_marked} closed={}", state.intersection_loop_closed);
         if source_marked
             && (operation != BooleanOperation::Difference || state.intersection_loop_closed)
         {
@@ -2006,6 +2015,7 @@ fn classify_edge_faces(
                 )
             };
             let keep = region_keep(operation, reverse, void(opposite, r)? != 0, None);
+            eprintln!("DIAG strip-region face={source_face:?} reverse={reverse} region={r:?} keep={keep:?}");
             let mut collected = Vec::new();
             traverser::collect_faces(
                 source_k,
@@ -2071,6 +2081,7 @@ fn classify_edge_faces(
                 None,
             ))?
         };
+        eprintln!("DIAG sector face={source_face:?} edge={edge_id:?}/{other_edge:?} reverse={reverse} sector={sector:?}");
         let Some(sector) = sector else {
             // A missing sector alone does not prove that a union or a closed cut
             // is invalid. Only an open difference needs this early cut refusal.
@@ -2527,6 +2538,7 @@ fn classify_edge_faces(
                         state.against.unproved.push(set);
                     }
                 }
+                eprintln!("DIAG flood face={source_face:?} reverse={reverse} region={r:?} keep={keep} set={collected:?}");
                 match (reverse, keep) {
                     (false, true) => faces.keep.extend(collected),
                     (false, false) => faces.delete.extend(collected),
@@ -3165,6 +3177,7 @@ fn sector_conflict(
                 }
                 let tolerance =
                     primary.edge(edge_id)?.tolerance + other.edge(other_edge)?.tolerance;
+                eprintln!("DIAG witness face={face:?} other={in_other} edge={edge_id:?}/{other_edge:?} recorded={recorded} at={at:?} clear={clear}");
                 proved.push(Misplaced {
                     conflict: SectorConflict {
                         face,
@@ -3903,6 +3916,7 @@ fn classify_remaining(
                 }
                 continue;
             };
+            eprintln!("DIAG remaining face={f:?} reverse={reverse} region={region:?}");
             if reverse {
                 traverser::collect_faces(
                     source_k,
@@ -5198,6 +5212,7 @@ fn editing_stages(
     // A closed loop does not show it either (tangency-labs/solidcraft#39067): where two crossings a
     // hair apart are drawn as one, the loop closes round one piece and the other goes with the
     // wrong side. There only a point clear of the other operand by [`LOST_PIECE_DEPTH`] counts.
+    eprintln!("DIAG lists settled={settled} keep={:?} delete={:?} other_keep={:?} other_delete={:?}", faces.keep, faces.delete, faces.other_keep, faces.other_delete);
     let closed = state.intersection_loop_closed;
     let proofs = if settled {
         let clear = if closed { LOST_PIECE_DEPTH } else { 0.0 };
@@ -5437,6 +5452,7 @@ fn editing_stages(
         open_loop.map(|conflict| (conflict, None))
     };
     if let Some((conflict, misplaced)) = refuted {
+        eprintln!("DIAG refused face={:?} edge={:?} other={} misplaced={misplaced:?}", conflict.face, conflict.edge, conflict.in_other);
         if let Some(crossing) = crossing {
             return Err(SolidError::boolean(OP, crossing));
         }
@@ -5927,6 +5943,7 @@ fn manifold_boolean_translated(
             orient_sheet_surfaces(kernels, b, first, true)?;
         }
     }
+    eprintln!("DIAG boolean operation={operation:?} first_faces={} second_faces={}", a.face_list().len(), b.face_list().len());
     kernels.doing_boolean(true);
     let edit_a = a.editing_enabled();
     let edit_b = b.editing_enabled();
