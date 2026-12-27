@@ -1073,8 +1073,8 @@ fn a_fillet_survives_deleting_an_unrelated_cut_listed_only_in_its_edge_qualifier
 #[test]
 fn a_blend_on_a_whole_edge_follows_both_sides_of_a_hole_breakthrough() {
     for (command, size_key, corner_gap, initial_volume) in [
-        ("solid.fillet", "radius", 18.0_f64.det_sqrt() - 3.0, 18840.0 - 102.0 * PI),
-        ("solid.chamfer", "distance", 3.0 / 2.0_f64.det_sqrt(), 19020.0 - 192.0 * PI),
+        ("solid.fillet", "radius", 18.0_f64.sqrt() - 3.0, 18840.0 - 102.0 * PI),
+        ("solid.chamfer", "distance", 3.0 / 2.0_f64.sqrt(), 19020.0 - 192.0 * PI),
     ] {
         for (side, moved, touching) in [(40.0, "38", "44"), (0.0, "2", "-4")] {
             let mut s = crate::session();
