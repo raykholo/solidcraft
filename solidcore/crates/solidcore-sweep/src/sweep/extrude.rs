@@ -224,6 +224,272 @@ mod tests {
         parallel: 1e-9,
     };
 
+    fn p42235_cubic(points: [(f64, f64); 4]) -> Curve {
+        use crate::nurbs::b_spline_curve::BSplineCurve;
+        use crate::nurbs::crv_basic::Curve as NurbCurve;
+        use crate::nurbs::math::CPoint;
+        let points = points
+            .into_iter()
+            .map(|(x, y)| CPoint::from_point(Point3::new(x, y, 0.0)))
+            .collect();
+        Curve::from(BSplineCurve::from_nurb(
+            NurbCurve::new(points, 3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]).unwrap(),
+            3,
+            false,
+        ))
+    }
+
+    /// Diagnostic for #42235; acceptance is logged until the solver cause is settled.
+    /// In power form the two cubics are
+    /// A = (-12.7264 - 1.6404t + .8508t² - .0152t³,
+    ///       17.0668 + .6099t - .2826t² - .0112t³),
+    /// B = (-13.5312 + .0153t + .8052t² - .0157t³,
+    ///       17.3829 + .0111t - .3162t² - .011t³).
+    /// Green's theorem gives V = 10 |integral_0^1 (Ax Ay' - Ay Ax'
+    /// + Bx By' - By Bx') dt| / 2 = .073692795 mm³ = .0736928 (six digits).
+    /// Cutting A at .6 partitions the same integral, so leaves V unchanged.
+    /// At the sharp end A'(1) = (.0156, .0111), A''(1) = (1.6104, -.6324).
+    /// A(.95) = (-13.5299651, 17.3815559), hence |A(1)-A(.95)|
+    /// = sqrt(.0012349² + .0013441²) = .00182526239757466 mm, the reported gap.
+    /// (A(1)-A(.95)) dot A'(1) = -.00000434493: the endpoint is a constrained
+    /// local minimum of squared distance, but A(.95) itself has distance zero.
+    #[test]
+    fn extrude_sliver_gap_probe_p42235() {
+        use crate::curve::curve::p1::GlobalPointSolveOptions;
+        use crate::geom::extent1d::Extent1d;
+        use crate::geom::extent2d::Extent2d;
+        use crate::geom::global_solver::{SolutionRequested, SolverOperation};
+        use crate::math::Point2;
+        use crate::nurbs::b_spline_curve_n_lib::TrimMode;
+        use crate::surface::surf_of_extrusion::p1::SurfOfExtrusion;
+        use crate::surface::surface::p4::NoObject;
+        use crate::surface::surface::p5::DropPointOptions;
+        use crate::surface::surface::Surface;
+        use crate::topology::brep::validation::{check_brep, CheckLevel};
+        use crate::topology::edgeuse::p1 as eu;
+        use solidcore_kernel::heal::gap::GapFunction;
+
+        let first = p42235_cubic([
+            (-12.7264, 17.0668),
+            (-13.2732, 17.2701),
+            (-13.5364, 17.3792),
+            (-13.5312, 17.3829),
+        ]);
+        let back = p42235_cubic([
+            (-13.5312, 17.3829),
+            (-13.5261, 17.3866),
+            (-13.2526, 17.2849),
+            (-12.7264, 17.0668),
+        ]);
+        let k = Kernel::default();
+        let mut wall = SurfOfExtrusion::create_canonical(&k, first.clone(), Vec3::Z).unwrap();
+        wall.adjust_step_uv_domain(&k, &Extent2d::from_bounds(0.0, 0.0, 1.0, 10.0))
+            .unwrap();
+        let wall = Surface::from(wall);
+        let domain = wall.natural_uv_domain_with_nurb(&k).unwrap();
+        let point = first.evaluate_point(&k, 0.95).unwrap();
+        let witness = wall.evaluate_point(&k, Point2::new(0.95, 0.0)).unwrap();
+        assert!(point.distance(witness) < 1e-10);
+        println!(
+            "P42235 exact-witness point={point:?} uv=(.95,0) gap={:e}",
+            point.distance(witness)
+        );
+
+        let roots = first.global_point_solve::<NoObject>(
+            &k,
+            &first.natural_interval(),
+            SolverOperation::Minimize,
+            point,
+            1e-5,
+            SolutionRequested::All,
+            &GlobalPointSolveOptions::default(),
+        );
+        println!("P42235 generator-roots {roots:?}");
+        for guess_uv in [
+            None,
+            Some(Point2::new(0.9, 0.0)),
+            Some(Point2::new(1.0, 0.0)),
+        ] {
+            let drop = wall.drop_point::<NoObject>(
+                &k,
+                point,
+                &domain,
+                &DropPointOptions {
+                    guess_uv,
+                    ..Default::default()
+                },
+            );
+            println!("P42235 wall-drop guess={guess_uv:?} result={drop:?}");
+        }
+        let mut sampled = GapFunction::crv_srf(2e-5, &first, &first.natural_interval(), &wall, 20);
+        println!(
+            "P42235 raw-wall-max {:?}",
+            sampled.max_gap_sample(&k, false)
+        );
+        for sample in sampled.samples() {
+            let t = sample.this_param().x;
+            let exact = wall.evaluate_point(&k, Point2::new(t, 0.0)).unwrap();
+            println!(
+                "P42235 raw-wall-sample t={t:.17} uv={:?} measured={:e} witness={:e}",
+                sample.other_param(),
+                sample.length(),
+                sample.this_pos().distance(exact)
+            );
+        }
+
+        for cut in [false, true] {
+            let mut k = Kernel::default();
+            let curves = if cut {
+                let mut head = first.clone();
+                let mut tail = first.clone();
+                head.trim(&k, &mut Extent1d::from_min_max(0.0, 0.6), TrimMode::Notify)
+                    .unwrap();
+                tail.trim(&k, &mut Extent1d::from_min_max(0.6, 1.0), TrimMode::Notify)
+                    .unwrap();
+                vec![head, tail, back.clone()]
+            } else {
+                vec![first.clone(), back.clone()]
+            };
+            let built = extrude(&mut k, &curves, Vec3::Z, 10.0, None, true, &TOL);
+            let mut b = match built {
+                Ok(TaperExtrude::Solid(b)) => b,
+                other => {
+                    println!("P42235 extrude cut={cut} result={other:?}");
+                    // Retain the primitive's partially built body if its stitch refuses
+                    // it: the public entry returns only an error, losing that evidence.
+                    let mut b = crate::topology::brep::p3::new_brep(
+                        &mut k,
+                        crate::geom::tol::USE_DEFAULT,
+                        crate::geom::tol::USE_DEFAULT,
+                    )
+                    .unwrap();
+                    let result = crate::primitive::primitive_creation::p1::PrimitiveCreation::new(
+                        None, 0, false,
+                    )
+                    .create_linear_sweep(
+                        &mut k,
+                        &mut b,
+                        curves,
+                        Vec3::Z,
+                        10.0,
+                        true,
+                    );
+                    println!("P42235 retained-primitive cut={cut} result={result:?}");
+                    b
+                }
+            };
+            let check = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+            println!(
+                "P42235 body-check cut={cut} valid={} lines={:?}",
+                check.is_valid(),
+                check.lines()
+            );
+            let uses: Vec<_> = b.edgeuses().iter().map(|(id, _)| id).collect();
+            for id in uses {
+                let Some(face) = eu::face(&b, id).unwrap() else {
+                    continue;
+                };
+                let Some(edge) = eu::edge(&b, id).unwrap() else {
+                    continue;
+                };
+                let cached = eu::cached_max_edge_face_gap(&b, id).unwrap();
+                let measured = eu::calc_max_edge_face_gap(&k, &mut b, id, false);
+                println!("P42235 body-gap-status cut={cut} use={id:?} result={measured:?}");
+                let Ok(measured) = measured else {
+                    continue;
+                };
+                let curve = b.edge(edge).unwrap().curve.as_ref().unwrap();
+                let surface = b.face(face).unwrap().surface.as_ref().unwrap();
+                let p = curve.evaluate_point(&k, measured.edge_t).unwrap();
+                // Independent witnesses: both paces on all four natural sides, without
+                // reading the stored trim or asking a nearest-point solver.
+                let interval = b.edge(edge).unwrap().interval;
+                let fraction = (measured.edge_t - interval.min()) / interval.length();
+                let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
+                let boundary_witness = [fraction, 1.0 - fraction]
+                    .into_iter()
+                    .flat_map(|f| [(f, 0.0), (f, 1.0), (0.0, f), (1.0, f)])
+                    .filter_map(|(u, v)| surface.evaluate_point(&k, domain.evaluate(u, v)).ok())
+                    .map(|q| p.distance(q))
+                    .fold(f64::INFINITY, f64::min);
+                let trim_lift = eu::uv_trim_curve(&b, id).unwrap().0.map(|trim| {
+                    let uv = trim.evaluate_point(&k, measured.edge_t).unwrap();
+                    let q = surface.evaluate_point(&k, Point2::new(uv.x, uv.y)).unwrap();
+                    p.distance(q)
+                });
+                println!(
+                    "P42235 body-gap cut={cut} edge={edge:?} face={face:?} use={id:?} \
+                     interval={interval:?} tolerance={:e} cached={cached:?} fresh={measured:?} \
+                     trim-lift={trim_lift:?} boundary-witness={boundary_witness:e}",
+                    b.edge(edge).unwrap().tolerance
+                );
+                if measured.gap_3d > b.edge(edge).unwrap().tolerance {
+                    println!(
+                        "P42235 bad-pair curve={:?} surface={:?}",
+                        curve.kind(),
+                        surface.kind()
+                    );
+                }
+            }
+            let volume =
+                crate::mass::integrator::properties::brep_volume_default(&k, &mut b, 1e-10);
+            println!("P42235 volume cut={cut} expected=.073692795 measured={volume:?}");
+        }
+    }
+
+    /// A straight wall of the 2 by 2 square lies in y=0. Move its bottom edge to
+    /// y=-.0018, leaving the wall and its tolerances alone: its true distance to the
+    /// wall is .0018 everywhere. Test #4 must still refuse it, not just the vertex tests.
+    #[test]
+    fn extrude_real_wall_gap_is_refused_p42235() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::topology::brep::validation::{check_brep, CheckLevel};
+        let mut k = Kernel::default();
+        let TaperExtrude::Solid(mut b) =
+            extrude(&mut k, &square(), Vec3::Z, 10.0, None, true, &TOL).unwrap()
+        else {
+            panic!("a straight extrusion must be a solid");
+        };
+        assert!(check_brep(&mut k, &mut b, CheckLevel::Level2)
+            .unwrap()
+            .is_valid());
+        let edge = b
+            .edges()
+            .iter()
+            .find_map(|(id, edge)| {
+                let ends = edge.curve.as_ref()?.ends(&k).ok()?;
+                (ends.start.y.abs() < 1e-10
+                    && ends.end.y.abs() < 1e-10
+                    && ends.start.z.abs() < 1e-10
+                    && ends.end.z.abs() < 1e-10)
+                    .then_some(id)
+            })
+            .unwrap();
+        let mut shift = Axis2Placement::IDENTITY;
+        shift.translate(Vec3::new(0.0, -0.0018, 0.0));
+        b.edge_mut(edge)
+            .unwrap()
+            .curve
+            .as_mut()
+            .unwrap()
+            .transform(&k, &shift, None)
+            .unwrap();
+        let uses: Vec<_> = b.edgeuses().iter().map(|(id, _)| id).collect();
+        for id in uses {
+            b.edgeuse_mut(id).unwrap().max_edge_face_gap.reset();
+        }
+        let check = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+        let lines = check.lines();
+        println!("P42235 real-gap expected=.0018 lines={lines:?}");
+        assert!(!check.is_valid());
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("SmBrep::Test #4 Bad Gap")),
+            "{lines:?}"
+        );
+    }
+
     fn square() -> Vec<Curve> {
         let p = [
             Point3::ZERO,
