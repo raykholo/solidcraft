@@ -7703,7 +7703,9 @@ fn a_failed_sketch_shown_for_editing_keeps_the_press_in_parts_in_view() {
     redraw_front(&mut s, outline, &front);
     assert!(s.model.result(outline).unwrap().lost_projections.is_some());
     assert!(s.model.state().sketch(outline).is_none(), "not shown until it is edited");
-    run(&mut s, "sketch.edit", json!({"sketch":outline}));
+    assert_eq!(parts(&s), 1);
+    // The timeline stays in place: rolled back to the sketch, it would leave out the plate, made after it.
+    run(&mut s, "sketch.edit", json!({"sketch":outline,"restore_marker":false}));
     assert!(s.model.state().sketch(outline).is_some(), "shown for its editor");
     assert_eq!(parts(&s), 1, "and the nut with it");
 }
