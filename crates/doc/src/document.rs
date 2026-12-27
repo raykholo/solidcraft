@@ -7752,6 +7752,15 @@ pub struct Feature {
     /// of the first of them (`frame_source`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_frame: Option<crate::Mat>,
+    /// This Remove was added by opening the design, to take away what this version's rebuild left
+    /// beside a body kept as it was saved ([`Document::add_remove_for_open`]). A version that
+    /// builds the steps before it otherwise may not leave those bodies, so it takes away the ones
+    /// that are there and does nothing about the rest (#38071). `None` on a Remove the user made
+    /// or has edited since, and on those saved before this mark: a body missing there is an error.
+    /// A saved design lists here the bodies the step had, so the mark goes when a version that
+    /// doesn't know it changed them (`format::serialize_features`). The list is empty otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by_open: Option<Vec<BodyName>>,
     #[serde(flatten)]
     pub kind: FeatureKind,
 }
@@ -8536,7 +8545,7 @@ pub struct Document {
         deserialize_with = "crate::params::deserialize_user_parameter_groups"
     )]
     pub user_parameter_groups: crate::params::UserParameterGroups,
-    #[serde(deserialize_with = "crate::format::deserialize_features")]
+    #[serde(serialize_with = "crate::format::serialize_features", deserialize_with = "crate::format::deserialize_features")]
     pub features: Vec<Feature>,
     /// Timeline marker: features at or after this index are rolled back (not evaluated).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -11036,9 +11045,21 @@ impl Document {
             requested_kept_names: Vec::new(),
             split_names: Vec::new(),
             profile_frame: None,
+            added_by_open: None,
             kind,
         };
         self.place_feature(f);
+        Ok(id)
+    }
+
+    /// Add the Remove feature `name` for `bodies`, which opening the design adds and the user did
+    /// not ask for: a body of them that is gone when it builds is no error
+    /// ([`Feature::added_by_open`]).
+    pub fn add_remove_for_open(&mut self, bodies: Vec<BodyName>, name: &str) -> Result<u64> {
+        let id = self.add_feature(FeatureKind::Remove { bodies, body_features: Vec::new() }, Some(name))?;
+        if let Some(f) = self.feature_mut(id) {
+            f.added_by_open = Some(Vec::new());
+        }
         Ok(id)
     }
 
