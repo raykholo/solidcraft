@@ -619,6 +619,8 @@ impl Builder {
                 through_all_by_direction: false,
                 corner: None,
                 to_body_apart: false,
+                to_body: None,
+                from_body: None,
                 through_all2: false,
                 to2: None,
                 to_offset2: None,

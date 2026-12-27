@@ -797,6 +797,13 @@ fn flange(s: &mut Session, p: &Value) -> Result<Value> {
                 return Err(no_sheet_body(cmd));
             }
             let body = sheet_body_in_active_component(s, p, cmd)?;
+            let body_choice = if body.is_none() {
+                edges.first().and_then(|edge| {
+                    s.doc.flange_body_choice(&s.model.state(), edge.point.0, s.active_component).map(|choice| (edge.point.0, choice))
+                })
+            } else {
+                None
+            };
             // An edge flange is bent from the sheet it stands on, with that sheet's rule: another
             // rule given for it was read by nobody, and the bend unfolded with another K-factor
             // than asked (#32315). The sheet's own rule says nothing new and builds as none does.
@@ -981,6 +988,9 @@ fn flange(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some((feature, name)) = named_feature {
                 reply["feature"] = feature;
                 reply["name"] = name;
+            }
+            if let Some((point, (candidates, used))) = body_choice {
+                reply = super::face::warn_body_choice(reply, point, &candidates, Some(&used), "edge", "body");
             }
             Ok(reply)
         }

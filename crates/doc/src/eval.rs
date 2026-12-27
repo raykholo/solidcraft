@@ -24915,17 +24915,71 @@ pub fn to_object_body(
     face_names: &[String],
     second: bool,
 ) -> Option<String> {
+    extent_object_body(doc, st, component, sketch, extent, face_names, if second { ObjectSide::Second } else { ObjectSide::To })
+}
+
+/// The body an extrude starts From Object on, found exactly as its evaluation finds it.
+pub fn from_object_body(
+    doc: &Document,
+    st: &ModelState,
+    component: u64,
+    sketch: u64,
+    extent: &crate::Extent,
+    face_names: &[String],
+) -> Option<String> {
+    extent_object_body(doc, st, component, sketch, extent, face_names, ObjectSide::From)
+}
+
+enum ObjectSide {
+    To,
+    From,
+    Second,
+}
+
+fn extent_object_body(
+    doc: &Document,
+    st: &ModelState,
+    component: u64,
+    sketch: u64,
+    extent: &crate::Extent,
+    face_names: &[String],
+    side: ObjectSide,
+) -> Option<String> {
     // The face names follow the picks as the extrude reads them: To, From, then the second side's To.
-    let (p, at) = if second {
+    let (p, at, body) = if matches!(side, ObjectSide::From) {
+        (extent.from.filter(|_| extent.from_ref.is_none())?, usize::from(extent.named_picks()[0]), extent.from_body.as_deref())
+    } else if matches!(side, ObjectSide::Second) {
         let [to_named, from_named, _] = extent.named_picks();
-        (extent.to2.filter(|_| extent.to2_ref.is_none())?, usize::from(to_named) + usize::from(from_named))
+        (extent.to2.filter(|_| extent.to2_ref.is_none())?, usize::from(to_named) + usize::from(from_named), None)
     } else {
-        (extent.to.filter(|_| extent.to_ref.is_none())?, 0)
+        (extent.to.filter(|_| extent.to_ref.is_none())?, 0, extent.to_body.as_deref())
     };
     let ss = sketch_in_feature_frame(doc, st.sketch(sketch)?, component).ok()?;
     let tst = state_in_frame_pinned_to(doc, st, component, &extent.picked_placements).ok()?;
-    let (body, _) = object_face_at_level(&tst, face_names.get(at).map(String::as_str), p.0, &ss.plane)?;
+    let (body, _) = object_face_at_level_in(&tst, face_names.get(at).map(String::as_str), p.0, &ss.plane, body)?;
     tst.bodies.get(body).map(|b| b.name.clone())
+}
+
+/// Explicit To / From body names must hold their numeric point on an exact face. This
+/// validates command creation, saved features and selector-only edits by the same rule.
+pub fn check_extrude_object_bodies(st: &ModelState, extent: &crate::Extent) -> Result<()> {
+    for (key, body, point, reference) in [
+        ("to_body", &extent.to_body, extent.to, &extent.to_ref),
+        ("from_body", &extent.from_body, extent.from, &extent.from_ref),
+    ] {
+        let Some(name) = body.as_deref() else { continue };
+        let point = point.filter(|_| reference.is_none()).ok_or_else(|| {
+            DocError::Invalid(format!(
+                "`{key}` needs a point in `{}` on that body's face, not a construction reference",
+                key.trim_end_matches("_body")
+            ))
+        })?;
+        let body = st.body(name).ok_or_else(|| DocError::Invalid(format!("`{key}`: no body `{name}`")))?;
+        if body.body.is_mesh() || body.body.face_at_point(point.0)?.is_none() {
+            return Err(DocError::Invalid(format!("`{key}`: the point is not on a face of `{name}`")));
+        }
+    }
+    Ok(())
 }
 
 /// How far apart (mm) profiles must stay for their extruded tools to be cut as one.
@@ -25356,6 +25410,7 @@ fn feature_tools_with_constructor(
             } else {
                 std::borrow::Cow::Borrowed(st)
             };
+            check_extrude_object_bodies(&tst, extent)?;
             // Through all, and where the tool meets its targets, is measured where they are shown.
             let mut shown_targets = crate::plain(targets);
             for id in target_features {
@@ -25373,7 +25428,10 @@ fn feature_tools_with_constructor(
             let name = |k: usize| f.face_names.get(k).map(String::as_str);
             let (to_name, from_name) = if extent.named_picks()[0] { (name(0), name(1)) } else { (None, name(0)) };
             // To / From Object on a construction plane or point has no face (#8527).
-            let to_face = extent.to.filter(|_| extent.to_ref.is_none()).and_then(|p| object_face_at_level(&tst, to_name, p.0, &ss.plane));
+            let to_face = extent
+                .to
+                .filter(|_| extent.to_ref.is_none())
+                .and_then(|p| object_face_at_level_in(&tst, to_name, p.0, &ss.plane, extent.to_body.as_deref()));
             // A vertex or an edge point where a plane the extrusion runs along meets another face:
             // its own level is the end (#12968), not the surface of one of the faces there.
             let to_end_face = to_face.filter(|face| !extent.to.is_some_and(|p| on_edge_without_cap(&tst, *face, p.0, n)));
@@ -25419,7 +25477,10 @@ fn feature_tools_with_constructor(
             let ctx = crate::construct::Ctx { doc, vals, st: &tst, depth: 0, component: f.component };
             let to_at = extent.to_ref.as_ref().map(|r| reference_end(&ctx, r, &ss.plane, centre, &regions)).transpose()?;
             let from_at = extent.from_ref.as_ref().map(|r| reference_end(&ctx, r, &ss.plane, centre, &regions)).transpose()?;
-            let from_face = extent.from.filter(|_| extent.from_ref.is_none()).and_then(|p| object_face_at_level(&tst, from_name, p.0, &ss.plane));
+            let from_face = extent
+                .from
+                .filter(|_| extent.from_ref.is_none())
+                .and_then(|p| object_face_at_level_in(&tst, from_name, p.0, &ss.plane, extent.from_body.as_deref()));
             let from = match (&from_at, extent.from) {
                 (Some(ReferenceEnd::Level(h)), _) => *h,
                 (Some(ReferenceEnd::Slanted(pl)), _) => level_on(&ss.plane, centre, pl)?,
@@ -37713,6 +37774,16 @@ fn object_face_at_level(st: &ModelState, name: Option<&str>, p: Vec3, plane: &Pl
     }
 }
 
+/// An explicitly named To / From face is looked up only on that body. With no name this
+/// is the original automatic lookup, including its tie breaking.
+fn object_face_at_level_in(st: &ModelState, name: Option<&str>, p: Vec3, plane: &Plane, body: Option<&str>) -> Option<(usize, usize)> {
+    let Some(body) = body else { return object_face_at_level(st, name, p, plane) };
+    let index = st.bodies.iter().position(|b| b.name == body)?;
+    let own = ModelState { bodies: vec![st.bodies.get(index)?.clone()], ..ModelState::default() };
+    let (_, face) = object_face_at_level(&own, name, p, plane)?;
+    Some((index, face))
+}
+
 /// Whether `p` lies where a plane parallel to `n` meets another face of the body of `face`, and no
 /// plane square to `n` is there: the pick is then a vertex or an edge point, whose level is the
 /// end, not the surface of whichever neighbour came first (#12968). Decided on the B-rep: the
@@ -38371,6 +38442,11 @@ pub fn same_extrude_from_face(doc: &Document, st: &ModelState, a: &Feature, b: &
         _ => None,
     };
     let (Some(pa), Some(pb)) = (pick(a), pick(b)) else { return false };
+    if let (FeatureKind::Extrude { extent: a, .. }, FeatureKind::Extrude { extent: b, .. }) = (&a.kind, &b.kind)
+        && a.from_body != b.from_body
+    {
+        return false;
+    }
     if pa.dist(pb.0) < 1e-8 {
         return true;
     }
@@ -44380,12 +44456,14 @@ pub fn face_point_names(doc: &Document, st: &ModelState, kind: &FeatureKind, com
     let normal = extrude_normal(doc, st, kind, comp);
     Ok(pts
         .iter()
-        .map(|p| {
+        .enumerate()
+        .map(|(slot, p)| {
+            let body = kind.face_slot_body(slot);
             let mut at: Vec<(f64, usize, usize)> = fst
                 .bodies
                 .iter()
                 .enumerate()
-                .filter(|(_, b)| !b.body.is_mesh())
+                .filter(|(_, b)| !b.body.is_mesh() && body.is_none_or(|name| b.name == name))
                 .filter_map(|(bi, b)| {
                     let (d, fi) = nearest_object_face(b, *p, normal)?;
                     (d <= (b.body.size() * 1e-3).max(1e-3)).then_some((d, bi, fi))
@@ -44401,7 +44479,7 @@ pub fn face_point_names(doc: &Document, st: &ModelState, kind: &FeatureKind, com
                     return false;
                 };
                 let hit = if matches!(kind, FeatureKind::Extrude { .. }) {
-                    crate::name_lookup::locate_level_face_on_body(&fst, None, &name, *p)
+                    crate::name_lookup::locate_level_face_on_body(&fst, body, &name, *p)
                 } else {
                     crate::name_lookup::locate_face_on_body(&fst, None, &name, *p)
                 };

@@ -106,7 +106,8 @@ impl FeatureKind {
             FeatureKind::Emboss { .. } | FeatureKind::Dome { .. } | FeatureKind::TransformFace { .. } => &["face"],
             FeatureKind::EditFace { .. } => &["face"],
             FeatureKind::Revolve { .. } => &["to"],
-            FeatureKind::Extrude { .. } | FeatureKind::SurfaceExtrude { .. } => &["extent.to", "extent.from", "extent.to2"],
+            FeatureKind::Extrude { .. } => &["extent.to", "extent.from", "extent.to2", "extent.to_body", "extent.from_body"],
+            FeatureKind::SurfaceExtrude { .. } => &["extent.to", "extent.from", "extent.to2"],
             FeatureKind::SurfaceExtend { .. } => &["up_to"],
             _ => &[],
         }
@@ -180,6 +181,14 @@ impl FeatureKind {
     /// tool face of Split Face, Surface Trim and Surface Extend. The point is named, and found again, on that body only.
     pub fn face_slot_body(&self, slot: usize) -> Option<&str> {
         match self {
+            FeatureKind::Extrude { extent, .. } => {
+                let [to, from, _] = extent.named_picks();
+                [(to, extent.to_body.as_ref()), (from, extent.from_body.as_ref())]
+                    .into_iter()
+                    .filter(|(named, _)| *named)
+                    .nth(slot)
+                    .and_then(|(_, body)| body.map(AsRef::as_ref))
+            }
             FeatureKind::SurfaceFillet { a, b, .. } | FeatureKind::SurfaceChamfer { a, b, .. } => match slot {
                 0 => Some(a.body.0.as_str()),
                 1 => Some(b.body.0.as_str()),

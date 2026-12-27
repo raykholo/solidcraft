@@ -6006,6 +6006,25 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         };
         parameters.entry("convention").or_insert_with(|| json!(convention));
     }
+    // The Extrude window sends the saved points but has no To / From body fields. Keep each
+    // explicit body while its point stays the same; a name or null supplied by a caller wins.
+    // The command boundary has already mapped the points into this feature's frame.
+    if let FeatureKind::Extrude { extent, .. } = &old.kind
+        && cid == "solid.extrude"
+        && let Some(parameters) = params.as_object_mut()
+    {
+        for (point_key, body_key, point, body) in [
+            ("to", "to_body", extent.to, &extent.to_body),
+            ("from", "from_body", extent.from, &extent.from_body),
+        ] {
+            if !parameters.contains_key(body_key)
+                && let (Some(point), Some(body)) = (point, body)
+                && parameters.get(point_key).and_then(crate::params::vec3) == Some(point.0)
+            {
+                parameters.insert(body_key.into(), json!(body));
+            }
+        }
+    }
     // The Stitch dialog does not send this script option. Preserve it unless explicitly changed.
     if let FeatureKind::Stitch { allow_open: true, .. } = &old.kind
         && cid == "surface.stitch"

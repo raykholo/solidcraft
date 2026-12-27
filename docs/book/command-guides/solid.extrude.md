@@ -52,6 +52,21 @@ One sketch can drive several features, each with its own distance:
 Each Apply is its own step in the timeline and in Undo. When the window closes, the sketch
 is hidden again unless you showed it yourself. **Revolve** on the same menu works the same way.
 
+#### Choosing a part in a command
+
+For `solid.extrude`, a `to` or `from` point can lie on faces of several parts.
+The result warns when the command has to choose between them and names the part used.
+Give `to_body` with `to`, or `from_body` with `from`, to choose a part explicitly:
+
+```json
+{"sketch": "Pin", "to": [1.5, 2, 10], "to_body": "Slanted", "operation": "new"}
+```
+
+The named part must exist and have a face at the point. These fields take a part's
+name and go with point coordinates, not a construction plane or point reference.
+Without them, the command keeps its existing choice. The saved extrusion keeps
+each explicit part name when the design rebuilds or reopens.
+
 #### Tips and common mistakes
 
 - **Do** check the operation before confirming. Automatic operation can join an

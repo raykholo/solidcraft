@@ -16916,6 +16916,60 @@ fn flat_pattern_reports_blank_size_angle_and_axes() {
     assert_eq!(fd["blank_axes"], "min_area", "{fd}");
 }
 
+/// Component priority still chooses the active component's sheet, but a shared edge point now
+/// says which sheet it used. A named body or a point fitting only one sheet needs no warning.
+#[test]
+fn an_edge_flange_warns_when_component_priority_chooses_between_equally_near_sheets() {
+    for inner_first in [false, true] {
+        for shared in [false, true] {
+            for named in [None, Some("Outside"), Some("Inside")] {
+                if !shared && named == Some("Inside") {
+                    continue;
+                }
+                let mut s = Session::default();
+                let plate = |s: &mut Session, name: &str, p0: [f64; 2], p1: [f64; 2]| {
+                    let sketch = format!("{name}Sketch");
+                    rectangle_tool(s, &sketch, p0, p1);
+                    run(s, "sheet.flange", json!({"sketch": sketch, "body_name": name}));
+                };
+                if !inner_first {
+                    plate(&mut s, "Outside", [0.0, 0.0], [100.0, 60.0]);
+                }
+                run(&mut s, "component.create", json!({"name": "Inner", "activate": true}));
+                let x = if shared { 100.0 } else { 200.0 };
+                plate(&mut s, "Inside", [x, 0.0], [x + 100.0, 60.0]);
+                run(&mut s, "component.activate", json!({"component": "root"}));
+                if inner_first {
+                    plate(&mut s, "Outside", [0.0, 0.0], [100.0, 60.0]);
+                }
+                let mut params = json!({"edges": [[100, 30, 0]], "height": 10});
+                if let Some(body) = named {
+                    params["body"] = json!(body);
+                }
+                let reply = run(&mut s, "sheet.flange", params);
+                let changed = named.unwrap_or("Outside");
+                assert_eq!(reply["changed_bodies"], json!([changed]), "{reply}");
+                if shared && named.is_none() {
+                    let warning = reply["warning"].as_str().unwrap();
+                    assert!(warning.contains("the edge at [100, 30, 0]"), "{reply}");
+                    assert!(warning.contains("Outside") && warning.contains("Inside"), "{reply}");
+                    assert!(warning.contains("Outside was used") && warning.contains("`body`"), "{reply}");
+                } else {
+                    assert!(reply.get("warning").is_none(), "{reply}");
+                }
+                let st = s.model.state();
+                for sheet in &st.surface_sheets {
+                    assert_eq!(sheet.sheet.panels.len(), if sheet.body == changed { 2 } else { 1 });
+                }
+            }
+        }
+    }
+    let mut lone = Session::default();
+    base(&mut lone, 100.0, 60.0);
+    let reply = run(&mut lone, "sheet.flange", json!({"edges": [[100, 30, 0]], "height": 10}));
+    assert!(reply.get("warning").is_none(), "{reply}");
+}
+
 /// #25467: when an active sheet metal component has geometry projected from an inactive (and
 /// hidden) component so both sheets share an edge coordinate, `sheet.flange` and `sheet.hem`
 /// must act on the active component's sheet — never the inactive component's — and must refuse

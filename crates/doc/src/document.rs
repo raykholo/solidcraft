@@ -854,6 +854,9 @@ pub struct Extent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[walk(pick_if = to_ref.is_none())]
     pub to: Option<FacePick>,
+    /// The body whose face `to` picks. Absent: keep the automatic face choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_body: Option<BodyName>,
     /// Offset past the To Object face (expression; negative stops short).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[walk(length = "To offset")]
@@ -863,6 +866,9 @@ pub struct Extent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[walk(pick_if = from_ref.is_none())]
     pub from: Option<FacePick>,
+    /// The body whose face `from` picks. Absent: keep the automatic face choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_body: Option<BodyName>,
     /// Two Sides: the second side runs through all bodies instead of `distance2`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub through_all2: bool,

@@ -1436,5 +1436,164 @@
       }
     ],
     "value": 0.25
+  },
+  {
+    "call": {
+      "command": "solid.extrude",
+      "params": {
+        "distance": "1 in",
+        "from": [
+          "$V",
+          12.7,
+          -25.4
+        ],
+        "from_body": "F"
+      }
+    },
+    "field": ".from",
+    "read": {
+      "bbox": "z",
+      "stat": "size"
+    },
+    "recorded": {
+      "number": "taken",
+      "reads": {
+        "number": 50.8,
+        "text": "refused",
+        "unit": "refused"
+      },
+      "text": "refused",
+      "units": "takes no units",
+      "why": "call step 1 (solid.extrude): invalid parameters for `solid.extrude`: `from` must be a point [x, y, z] on the face or point to start from, a plane ({plane: XY|name}) or a construction point ({construct_point: name})"
+    },
+    "setup": [
+      {
+        "command": "solid.box",
+        "params": {
+          "body_name": "F",
+          "corner": [
+            0,
+            0,
+            "-2 in"
+          ],
+          "height": "1 in",
+          "length": "4 in",
+          "width": "4 in"
+        }
+      },
+      {
+        "command": "sketch.create",
+        "params": {
+          "plane": "XY"
+        }
+      },
+      {
+        "command": "sketch.rectangle.two_point",
+        "params": {
+          "p0": [
+            0,
+            0
+          ],
+          "p1": [
+            "1 in",
+            "1 in"
+          ]
+        }
+      },
+      {
+        "command": "sketch.finish",
+        "params": {}
+      }
+    ],
+    "value": 0.25,
+    "note": "Explicit from_body keeps the target part while the point uses the existing coordinate units rule."
+  },
+  {
+    "call": {
+      "command": "solid.extrude",
+      "params": {
+        "body_name": "E",
+        "to": [
+          "$V",
+          12.7,
+          50.8
+        ],
+        "to_body": "U"
+      }
+    },
+    "field": ".to",
+    "note": "Explicit to_body keeps the target part while the point uses the existing coordinate units rule.",
+    "read": {
+      "path": "bodies.2.bbox.max.2",
+      "query": {
+        "command": "inspect.measure",
+        "params": {}
+      }
+    },
+    "recorded": {
+      "number": "taken",
+      "reads": {
+        "number": 50.8,
+        "text": "refused",
+        "unit": "refused"
+      },
+      "text": "refused",
+      "units": "takes no units",
+      "why": "call step 1 (solid.extrude): invalid parameters for `solid.extrude`: `to` must be a point [x, y, z] on the face, vertex or point to extrude to, a plane ({plane: XY|name}) or a construction point ({construct_point: name})"
+    },
+    "setup": [
+      {
+        "command": "solid.box",
+        "params": {
+          "body_name": "U",
+          "corner": [
+            0,
+            0,
+            "2 in"
+          ],
+          "height": "1 in",
+          "length": "4 in",
+          "width": "4 in"
+        }
+      },
+      {
+        "command": "solid.box",
+        "params": {
+          "body_name": "D",
+          "corner": [
+            0,
+            0,
+            "-3 in"
+          ],
+          "height": "1 in",
+          "length": "4 in",
+          "width": "4 in"
+        }
+      },
+      {
+        "command": "sketch.create",
+        "params": {
+          "plane": "XY"
+        }
+      },
+      {
+        "command": "sketch.rectangle.two_point",
+        "params": {
+          "p0": [
+            0,
+            0
+          ],
+          "p1": [
+            "1 in",
+            "1 in"
+          ]
+        }
+      },
+      {
+        "command": "sketch.finish",
+        "params": {}
+      }
+    ],
+    "value": 0.25
   }
 ]

@@ -161,6 +161,7 @@ pub(crate) const BODY_NAME_KEYS: &[&str] = &[
     "exclude_pairs",
     "face_bodies",
     "face_body",
+    "from_body",
     "ignore",
     "keep_body",
     "part",
@@ -175,6 +176,7 @@ pub(crate) const BODY_NAME_KEYS: &[&str] = &[
     "target_bodies",
     "target_body",
     "targets",
+    "to_body",
     "tool",
     "tool_bodies",
     "tools",
@@ -188,7 +190,9 @@ fn table(id: &str) -> &'static [(&'static str, K)] {
             ("faces", Picks),
             ("face_body", Body),
             ("from", Object),
+            ("from_body", Body),
             ("to", Object),
+            ("to_body", Body),
             ("to2", Object),
             ("targets", Body),
             ("participants", Body),
@@ -397,13 +401,17 @@ impl Frames {
 /// inverse(body shown)`. Nothing changes while no move is pending, nor for a pick on the active
 /// component's own body (its shown and designed frames cancel).
 pub(crate) fn pending_pick_frame(s: &Session, p: Vec3) -> Option<Mat> {
+    pending_pick_frame_in(s, p, None)
+}
+
+fn pending_pick_frame_in(s: &Session, p: Vec3, body: Option<&str>) -> Option<Mat> {
     if s.pending_moves.is_empty() {
         return None;
     }
     let world = s.world_state().ok()?;
     let f = frames(s);
     let mut placements = Vec::new();
-    let (shown, _) = frame_at(s, &world, &f, p, None, Some(&mut placements))?;
+    let (shown, _) = frame_at(s, &world, &f, p, body, Some(&mut placements))?;
     let name = placements.first()?;
     let designed = s.doc.body_frames_with_source(&s.model.state()).into_iter().find(|(world, ..)| world == name).map(|(.., m)| m)?;
     pending_frame_between(s, &f.active, &shown, &designed)
@@ -722,13 +730,13 @@ impl Mapper<'_> {
 
     /// [`K::Object`]: a point on a body goes to where the design has it, then as [`Self::make`].
     /// For a face profile, a point on a body its capture clears stays where it is shown.
-    fn object_point(&mut self, v: &Value, face: bool) -> Option<Value> {
+    fn object_point(&mut self, v: &Value, face: bool, body: Option<&str>) -> Option<Value> {
         let xyz = xyz_array(v);
         let at = vec3(xyz.as_ref().unwrap_or(v));
         if face && at.is_some_and(|p| self.on_face_captured_body(p)) {
             return self.make(v);
         }
-        let Some((p, m)) = at.and_then(|p| Some((p, pending_pick_frame(self.s, p)?))) else { return self.make(v) };
+        let Some((p, m)) = at.and_then(|p| Some((p, pending_pick_frame_in(self.s, p, body)?))) else { return self.make(v) };
         let q = pt(apply_point(&m, p));
         self.changed = true;
         Some(self.make_in(&q, false).unwrap_or(q))
@@ -2622,8 +2630,14 @@ fn map_local_with_input(
                 // A new box's corner or centre went with its sizes.
                 Make if box_done => None,
                 Make => m.make(v),
-                Object if face_profile(obj) => m.object_point(v, true),
-                Object => m.object_point(v, false),
+                Object => {
+                    let body_key = match (id, *k) {
+                        ("solid.extrude", "to") => Some("to_body"),
+                        ("solid.extrude", "from") => Some("from_body"),
+                        _ => None,
+                    };
+                    m.object_point(v, face_profile(obj), body_key.and_then(|key| obj.get(key)).and_then(Value::as_str))
+                }
                 SheetPoints => m.sheet_points(v, body.as_deref()),
                 ActiveDir => m.active_dir(v),
                 PendingPicks => m.pending_points(v),

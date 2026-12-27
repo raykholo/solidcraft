@@ -129,6 +129,7 @@ mod edit_face;
 mod envelopes;
 mod export_stamp;
 mod extrude_component;
+mod extrude_objects;
 mod face;
 mod face_dxf;
 mod fastener_rationalize;

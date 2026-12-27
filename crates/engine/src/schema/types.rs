@@ -332,12 +332,14 @@ macro_rules! object_target {
 }
 
 object_target!(
-    /// Extrude's `to`: a point, a plane, a construction point or a sketch point, with the handler's message.
+    /// Extrude's `to`: a point (optionally scoped by `to_body`), a plane, a construction point
+    /// or a sketch point, with the handler's message.
     ToObject,
     "must be a point [x, y, z] on the face, vertex or point to extrude to, a plane ({plane: XY|name}), a construction point ({construct_point: name}) or a sketch point ({sketch, point})"
 );
 object_target!(
-    /// Extrude's `from`: a point, a plane, a construction point or a sketch point, with the handler's message.
+    /// Extrude's `from`: a point (optionally scoped by `from_body`), a plane, a construction point
+    /// or a sketch point, with the handler's message.
     FromObject,
     "must be a point [x, y, z] on the face or point to start from, a plane ({plane: XY|name}), a construction point ({construct_point: name}) or a sketch point ({sketch, point})"
 );

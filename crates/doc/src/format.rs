@@ -2908,6 +2908,8 @@ mod tests {
                         to_offset: Some("offset + 1 mm".into()),
                         from: Some(crate::FacePick(cad_values::Vec3::new(0.0, 0.0, 5.0))),
                         to_body_apart: false,
+                        to_body: None,
+                        from_body: None,
                         through_all2: false,
                         to2: None,
                         to_offset2: None,

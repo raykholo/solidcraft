@@ -2913,6 +2913,23 @@ pub(super) fn replay_sheet_fold(
 }
 
 impl Document {
+    /// The equally near sheets at an edge flange's first pick, and the one the build chooses.
+    /// Component priority can choose one even where the point lies on both; a command can name
+    /// that choice in its warning without changing it. An unresolved tie stays a refusal.
+    pub fn flange_body_choice(&self, st: &ModelState, point: Vec3, component: u64) -> Option<(Vec<String>, String)> {
+        let on = edge_fits(self, st, None, point, component);
+        let at = one_sheet(st, None, &on).ok().flatten()?;
+        let chosen = on.iter().find(|x| x.at == at)?;
+        let body = st.surface_sheets.get(at)?.body.clone();
+        let candidates: Vec<String> = on
+            .iter()
+            .filter(|x| x.off <= chosen.off + AS_NEAR && chosen.off <= x.off + AS_NEAR)
+            .filter_map(|x| st.surface_sheets.get(x.at))
+            .map(|sheet| sheet.body.clone())
+            .collect();
+        (candidates.len() > 1).then_some((candidates, body))
+    }
+
     /// The rule of the sheet an edge flange on `edges` would stand on, found as its build finds
     /// the sheet: the named `body`, else the sheet with a free edge at the first pick, in
     /// `component`. `None` where the build finds no sheet either (it says why).

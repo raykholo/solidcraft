@@ -275,23 +275,10 @@ impl FacesBody {
 
     /// The command's result, with a warning when a pick lay on coincident faces of several
     /// bodies: it names them and the body that changed, so a caller can name one with `body`.
-    pub fn warn(&self, mut out: Value) -> Value {
+    pub fn warn(&self, out: Value) -> Value {
         let Some((pt, tied)) = &self.tie else { return out };
-        let at = [pt.x, pt.y, pt.z].map(short_number).join(", ");
         let changed = out.get("changed_bodies").and_then(Value::as_array).and_then(|a| a.first()).and_then(Value::as_str).map(str::to_string);
-        let mut note = format!("the face at [{at}] is on {}", and_list(tied));
-        if let Some(c) = changed {
-            note.push_str(&format!(", and {c} was changed"));
-        }
-        note.push_str("; name one with `body` to choose");
-        let note = match out.get("warning").and_then(Value::as_str) {
-            Some(w) if !w.is_empty() => format!("{w}; {note}"),
-            _ => note,
-        };
-        if let Some(o) = out.as_object_mut() {
-            o.insert("warning".into(), json!(note));
-        }
-        out
+        warn_body_choice_with_action(out, *pt, tied, changed.as_deref(), "face", "body", "changed")
     }
 
     /// `err`, the refusal of a feature on the picks, said for a pick on coincident faces of
@@ -317,6 +304,39 @@ impl FacesBody {
             and_list(tied)
         ))
     }
+}
+
+/// Report an ambiguous point pick without changing the command's choice.
+pub(super) fn warn_body_choice(out: Value, point: Vec3, candidates: &[String], used: Option<&str>, what: &str, key: &str) -> Value {
+    warn_body_choice_with_action(out, point, candidates, used, what, key, "used")
+}
+
+fn warn_body_choice_with_action(
+    mut out: Value,
+    point: Vec3,
+    candidates: &[String],
+    used: Option<&str>,
+    what: &str,
+    key: &str,
+    action: &str,
+) -> Value {
+    if candidates.len() < 2 {
+        return out;
+    }
+    let at = [point.x, point.y, point.z].map(short_number).join(", ");
+    let mut note = format!("the {what} at [{at}] is on {}", and_list(candidates));
+    if let Some(used) = used {
+        note.push_str(&format!(", and {used} was {action}"));
+    }
+    note.push_str(&format!("; name one with `{key}` to choose"));
+    let note = match out.get("warning").and_then(Value::as_str) {
+        Some(w) if !w.is_empty() => format!("{w}; {note}"),
+        _ => note,
+    };
+    if let Some(o) = out.as_object_mut() {
+        o.insert("warning".into(), json!(note));
+    }
+    out
 }
 
 /// A coordinate for a message: at most three decimals, without trailing zeros.

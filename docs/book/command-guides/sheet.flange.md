@@ -48,6 +48,9 @@ solid edge does not become a sheet metal edge just by selecting Flange.
   (`start_setback`/`end_setback`) under Advanced.
 - **Do** inspect warnings and the flat pattern; a relief that cannot fit may be
   left out with a warning.
+- In a `sheet.flange` command, name the sheet with `body` when an edge point lies
+  on two sheets. If component priority chooses a sheet without `body`, the result
+  warns which sheet was used. Equally preferred sheets still require `body`.
 - **Don't** confuse height with sheet thickness. The rule owns thickness.
 - **Don't** select a sketch point for an edge flange: choose an edge of the
   sheet. For a base flange, select a closed sketch region instead.

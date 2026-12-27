@@ -229,6 +229,10 @@ pub struct ExtrudeParams {
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "ToObject")]
     pub to: Option<ToObject>,
+    /// The body whose face holds the point `to`. Without it the automatic choice is unchanged;
+    /// a point equally near faces of several bodies warns which body was used.
+    #[serde(default)]
+    pub to_body: Option<String>,
     /// How far past `to` to go.
     #[serde(default)]
     pub to_offset: Option<LengthExpr>,
@@ -258,6 +262,9 @@ pub struct ExtrudeParams {
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "FromObject")]
     pub from: Option<FromObject>,
+    /// The body whose face holds the point `from`, as `to_body` does for `to`.
+    #[serde(default)]
+    pub from_body: Option<String>,
     /// How the extrusion combines with existing bodies. Default: new.
     #[serde(default)]
     pub operation: Option<ExtrudeOperation>,

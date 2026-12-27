@@ -599,6 +599,155 @@ fn volume(s: &mut Session) -> f64 {
     measure(s)["total"]["volume_mm3"].as_f64().unwrap_or(f64::NAN)
 }
 
+/// The two target faces of #40867 meet at [1.5, 2, 10]. The slanted top is
+/// z = 8.5 + x, so a 2 x 2 pin over x 1..3 has volume 4 * 10.5 = 42 mm3;
+/// the flat top at z = 10 gives 40 mm3. `names` also chooses creation order.
+fn extrude_object_parts(names: &[&str]) -> Session {
+    let mut s = Session::default();
+    for &name in names {
+        match name {
+            "Flat" => {
+                run(&mut s, "solid.box", json!({"length":10,"width":10,"height":10,"body_name":"Flat"}));
+            }
+            "Slanted" => {
+                run(&mut s, "sketch.create", json!({"plane":"XZ","name":"Wedge"}));
+                run(&mut s, "sketch.line", json!({"points":[[0,0],[5,0],[5,-13.5],[0,-8.5]],"closed":true}));
+                run(&mut s, "sketch.finish", json!({}));
+                run(&mut s, "solid.extrude", json!({"sketch":"Wedge","distance":5,"operation":"new","body_name":"Slanted"}));
+            }
+            other => panic!("unknown target {other}"),
+        }
+    }
+    run(&mut s, "sketch.create", json!({"plane":"XY","name":"Pin profile"}));
+    run(&mut s, "sketch.line", json!({"points":[[1,1],[3,1],[3,3],[1,3]],"closed":true}));
+    run(&mut s, "sketch.finish", json!({}));
+    s
+}
+
+fn extrude_object_pin(key: &str) -> Value {
+    let mut params = json!({"sketch":"Pin profile","operation":"new","body_name":"Pin","name":"Pin extrusion"});
+    params[key] = json!([1.5, 2, 10]);
+    if key == "from" {
+        // Run back to XY: the pin lies between the chosen top and z = 0 in either case.
+        params["to"] = json!({"plane":"XY"});
+    }
+    params
+}
+
+fn extrude_object_pin_volume(s: &Session) -> f64 {
+    solidcraft_kernel::measure(&s.model.state().body("Pin").unwrap().body).unwrap().volume
+}
+
+#[test]
+fn extrude_object_points_warn_and_allow_either_part_in_both_orders() {
+    for names in [["Flat", "Slanted"], ["Slanted", "Flat"]] {
+        let base = extrude_object_parts(&names);
+        for key in ["to", "from"] {
+            let body_key = format!("{key}_body");
+            for body in [None, Some("Flat"), Some("Slanted")] {
+                let mut s = base.scratch();
+                let mut params = extrude_object_pin(key);
+                if let Some(body) = body {
+                    params[&body_key] = json!(body);
+                }
+                let reply = run(&mut s, "solid.extrude", params);
+                let warning = reply["warning"].as_str().unwrap_or("");
+                match body {
+                    None => {
+                        assert!(warning.contains("Flat") && warning.contains("Slanted"), "{names:?} {key}: {reply}");
+                        assert!(warning.contains("Flat was used") && warning.contains(&body_key), "{names:?} {key}: {reply}");
+                    }
+                    Some(_) => assert!(warning.is_empty(), "{names:?} {key} {body:?}: {reply}"),
+                }
+                let want = if body == Some("Slanted") { 42. } else { 40. };
+                let got = extrude_object_pin_volume(&s);
+                assert!((got - want).abs() < 1e-6, "{names:?} {key} {body:?}: {got}, want {want}");
+            }
+        }
+    }
+    // A single qualifying part needs no guess or warning, including the slope on its own.
+    for (name, want) in [("Flat", 40.), ("Slanted", 42.)] {
+        let base = extrude_object_parts(&[name]);
+        for key in ["to", "from"] {
+            let mut s = base.scratch();
+            let reply = run(&mut s, "solid.extrude", extrude_object_pin(key));
+            assert!(reply["warning"].as_str().unwrap_or("").is_empty(), "{name} {key}: {reply}");
+            let got = extrude_object_pin_volume(&s);
+            assert!((got - want).abs() < 1e-6, "{name} {key}: {got}, want {want}");
+        }
+    }
+}
+
+#[test]
+fn extrude_object_body_names_refuse_missing_and_off_face_parts_atomically() {
+    let mut s = extrude_object_parts(&["Flat", "Slanted"]);
+    run(&mut s, "solid.box", json!({"corner":[30,0,0],"length":5,"width":5,"height":5,"body_name":"Away"}));
+    let before = s.doc.to_json();
+    for key in ["to", "from"] {
+        let body_key = format!("{key}_body");
+        for (body, message) in [("Missing", "no body"), ("Away", "not on")] {
+            let mut params = extrude_object_pin(key);
+            params[&body_key] = json!(body);
+            let err = s.execute("solid.extrude", &params).unwrap_err().to_string();
+            assert!(err.contains(&body_key) && err.contains(body) && err.contains(message), "{err}");
+            assert_eq!(s.doc.to_json(), before, "{err}");
+        }
+        for target in [None, Some(json!({"plane":"XY"}))] {
+            let mut params = extrude_object_pin(key);
+            params[&body_key] = json!("Flat");
+            match target {
+                Some(target) => params[key] = target,
+                None => {
+                    params.as_object_mut().unwrap().remove(key);
+                    params["distance"] = json!(3);
+                }
+            }
+            let err = s.execute("solid.extrude", &params).unwrap_err().to_string();
+            assert!(err.contains(&body_key) && err.contains("point"), "{err}");
+            assert_eq!(s.doc.to_json(), before, "{err}");
+        }
+    }
+}
+
+#[test]
+fn extrude_object_body_names_survive_reopening_and_selector_only_edits() {
+    for key in ["to", "from"] {
+        let body_key = format!("{key}_body");
+        let mut s = extrude_object_parts(&["Slanted", "Flat"]);
+        let mut params = extrude_object_pin(key);
+        params[&body_key] = json!("Slanted");
+        run(&mut s, "solid.extrude", params.clone());
+        let saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+        let pin = saved["features"].as_array().unwrap().iter().find(|feature| feature["name"] == "Pin extrusion").unwrap();
+        assert_eq!(pin["extent"][&body_key], json!("Slanted"));
+        let mut s = reopen(&s.doc.to_json());
+        assert!((extrude_object_pin_volume(&s) - 42.).abs() < 1e-6);
+        // Change only the part name: the same point must get a fresh face name on that part.
+        for (body, want) in [("Flat", 40.), ("Slanted", 42.)] {
+            let mut set = json!({});
+            set[format!("extent.{body_key}")] = json!(body);
+            run(&mut s, "timeline.edit", json!({"feature":"Pin extrusion","set":set}));
+            let got = extrude_object_pin_volume(&s);
+            assert!((got - want).abs() < 1e-6, "{key} edit {body}: {got}, want {want}");
+        }
+        for (body, want) in [("Flat", 40.), ("Slanted", 42.)] {
+            params[&body_key] = json!(body);
+            run(&mut s, "timeline.redefine", json!({"feature":"Pin extrusion","command":"solid.extrude","params":params}));
+            let got = extrude_object_pin_volume(&s);
+            assert!((got - want).abs() < 1e-6, "{key} redefine {body}: {got}, want {want}");
+        }
+        // The window has no selector field: submitting the same point keeps its saved part.
+        params.as_object_mut().unwrap().remove(&body_key);
+        let reply = run(&mut s, "timeline.redefine", json!({"feature":"Pin extrusion","command":"solid.extrude","params":params}));
+        assert!((extrude_object_pin_volume(&s) - 42.).abs() < 1e-6, "{key}: an omitted selector keeps Slanted");
+        assert!(reply["warning"].as_str().unwrap_or("").is_empty(), "{reply}");
+        // A script can still clear the selector explicitly and return to the automatic choice.
+        params[&body_key] = Value::Null;
+        run(&mut s, "timeline.redefine", json!({"feature":"Pin extrusion","command":"solid.extrude","params":params}));
+        assert!((extrude_object_pin_volume(&s) - 40.).abs() < 1e-6, "{key}: null clears the selector");
+    }
+}
+
 #[test]
 fn separated_profile_cut_preserves_participants_and_removes_only_consumed_bodies() {
     for explicit in [false, true] {

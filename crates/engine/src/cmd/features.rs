@@ -98,6 +98,8 @@ pub static COMMANDS: &[CommandSpec] = &[
             "start_offset?: expr (along the sketch normal, also with direction: negative); ",
             "symmetric_offset?: bool (with direction: symmetric and start_offset: offset both sides symmetrically away from the sketch plane, leaving a clearance gap); ",
             "to?: [x,y,z] (To Object: a face, vertex or point; to_offset?: expr past it; extend_to_face?: bool, default false: carry the To face's surface on past its edges (a plane without end; a cylinder, cone, sphere or torus along its surface) so a profile wider than the face, or over a bore in it, ends on it instead of being refused; refused where that surface never crosses the extrusion's path over part of the profile, and not with a taper), or a plane or point the extrude follows when it moves: {plane: XY|name} or a plane's name (parallel to the sketch: ends on it; at a slant: the end is cut along it; along the extrusion: refused), {construct_point: name} or a point of another sketch {sketch, point} (ends on the plane through it, parallel to the sketch); ",
+            "to_body?: name (the body whose face holds the to point; without it the automatic choice stays, with a warning for an equally near choice); ",
+            "from_body?: name (the body whose face holds the from point, as to_body does for to); ",
             "to_body_apart?: bool (kept for older designs: a Join To Object joins the bodies `to` and the second side's `to2` lie on only when they are among the targets; false, which designs saved before that keep, joins them whatever the targets say; an edit that leaves it out keeps the extrude's own); ",
             "from?: [x,y,z] (From Object: start at that face or point; on a flat face at a slant the start follows the face, and a distance moves it along the extrusion), or a plane or point it follows, as for `to`; ",
             "operation?: new|join|cut|intersect|auto|new_component (auto: cut into a body, otherwise join existing solids; new in an empty component. new_component: new bodies in a new component under the active one, which stays active; the feature belongs to that component); ",
@@ -2367,7 +2369,8 @@ fn extrude_from(s: &mut Session, p: &Value, grouped: Option<FaceProfile>) -> Res
         target_features,
         thin,
     };
-    let mut reply = add_feature(s, &p, kind)?;
+    let choices = super::extrude_objects::choices(s, &kind)?;
+    let mut reply = choices.warn(add_feature(s, &p, kind)?);
     append_extrude_advice(s, &p, &mut reply);
     Ok(reply)
 }
@@ -3091,6 +3094,8 @@ pub(super) fn extent_param(s: &Session, p: &Value, cmd: &str) -> Result<Extent> 
         to_offset,
         from,
         to_body_apart,
+        to_body: super::extrude_objects::body_param(p, "to_body", cmd)?,
+        from_body: super::extrude_objects::body_param(p, "from_body", cmd)?,
         through_all2,
         to2,
         to_offset2,
