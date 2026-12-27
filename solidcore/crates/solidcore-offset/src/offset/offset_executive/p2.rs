@@ -72,6 +72,8 @@
 //!
 //! Cancellation: the solid, extended and shell paths poll the kernel's cancel token (#2136, #2372) per face, edge use, vertex and stitch pass; the static offset's status collapse passes `Cancelled` through, and the shell and offset APIs return `Cancelled`, not `Ok`, under a fired token.
 
+#![allow(clippy::print_stderr, reason = "temporary shell diagnostic probe")]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::attributes;
@@ -2244,8 +2246,9 @@ impl OffsetExecutive {
                 Some(copy) => copy,
                 None => &mut *original,
             };
-            let mut shell =
-                run_shell_offset(kernel, source, options, faces, notifications, splits)?;
+            let offset = run_shell_offset(kernel, source, options, faces, notifications, splits);
+            eprintln!("DIAG shell offset error={:?}", offset.as_ref().err());
+            let mut shell = offset?;
             // (not upstream, solidcore#3762) a sharp inward shell that is no manifold solid
             // where a neck narrower than two walls joins two heads (the neck's faces' insets
             // run back over the heads' faces): the cavity is made again from the body with
@@ -2285,6 +2288,7 @@ impl OffsetExecutive {
             }
             // (a runaway fit's shell states its coarser tolerance: its nets are fitted to it)
             let fit_tolerance = tolerance.max(shell.tolerance());
+            eprintln!("DIAG shell replace implicit offsets begin");
             OffsetExecutive::replace_implicit_offsets(
                 kernel,
                 &mut shell,
@@ -2377,6 +2381,7 @@ impl OffsetExecutive {
                 return Ok(shell);
             }
 
+            eprintln!("DIAG shell difference begin");
             let mut shell = shell_difference(
                 kernel,
                 &mut input,
@@ -2399,6 +2404,7 @@ impl OffsetExecutive {
             {
                 return Err(Failure::new(OP_SHELL, OffsetFailure::Unsound { what }).into_error());
             }
+            eprintln!("DIAG shell difference closed manifold");
             collapse_short_shell_edges(kernel, &mut shell, &own_edges, notifications)?;
             make_shell_edges_exact(kernel, &mut shell, notifications)?;
             // (not upstream, solidcraft#35746) a shell whose difference leaves a face of no

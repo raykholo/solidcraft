@@ -13,6 +13,8 @@
 //! ([`FaceOrigin::Offset`]), and its edges as where its faces meet. A face SMLib makes new along
 //! a sheet's open edge (a thickened sheet's wall) is recorded as made in place of that edge.
 
+#![allow(clippy::print_stderr, reason = "temporary shell diagnostic probe")]
+
 use solidcraft_geom::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -401,10 +403,18 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
     // alone (the plain call's contract), so this check is the one the result gets.
     // A refusal comes with the kernel's own, where the shell itself was refused.
     let once = |t: f64, rules: ShellRules| {
+        eprintln!("DIAG shell begin t={t} rules={rules:?}");
         crate::validation::validating(crate::Validation::EachStep, || {
             let (result, walls) =
-                tagged.shell_faces_with_walls(&opened, -t, rules).map_err(|e| Box::new((refused("shell", Some(t), e.clone()), Some(e))))?;
-            finish_run("shell", b, &sb, order.clone(), result).map(|made| (made, walls)).map_err(|e| Box::new((e, None)))
+                tagged.shell_faces_with_walls(&opened, -t, rules).map_err(|e| {
+                    eprintln!("DIAG shell kernel t={t} rules={rules:?} error={e:?}");
+                    Box::new((refused("shell", Some(t), e.clone()), Some(e)))
+                })?;
+            eprintln!("DIAG shell kernel built t={t} rules={rules:?}");
+            finish_run("shell", b, &sb, order.clone(), result).map(|made| (made, walls)).map_err(|e| {
+                eprintln!("DIAG shell finish t={t} rules={rules:?} error={e}");
+                Box::new((e, None))
+            })
         })
         .0
     };

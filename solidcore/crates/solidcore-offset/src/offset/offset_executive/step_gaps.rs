@@ -23,6 +23,8 @@
 //! #2981), run by `close_loop_gaps` before it closes any gap; the splits of
 //! `split_edges_at_step_corners` at the ends of the segments `close_loop_gaps` adds.
 
+#![allow(clippy::print_stderr, reason = "temporary shell diagnostic probe")]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::p1::{forget_seconds, OffsetExecutive, OffsetOperation};
@@ -395,7 +397,9 @@ impl OffsetExecutive {
         let approx_tol = self.approximation_tol_3d();
         let mut segments: Vec<GapSegment> = Vec::new();
         // (WR-657) the corners whose offset planes no longer meet in one point
+        eprintln!("DIAG gaps split corners begin");
         self.split_corner_vertices(kernel, original, b, approx_tol, notifications)?;
+        eprintln!("DIAG gaps split corners done");
         // (fork ccbf77a) each edge that closed to a point: its offset face, and the original
         // edge and the original face across it
         let mut closed_edges: Vec<(FaceId, Option<(EdgeId, FaceId)>)> = Vec::new();
@@ -410,6 +414,7 @@ impl OffsetExecutive {
             &mut closed_edges,
             &mut segments,
         );
+        eprintln!("DIAG gaps close faces error={:?}", closing.as_ref().err());
         if closing.is_ok() {
             closing = self.squeeze_point_edges(
                 kernel,
@@ -1278,6 +1283,11 @@ impl OffsetExecutive {
         let chord = BSplineCurve::create_line_segment(3, vertex_point, gap_end)?;
         let exact = self.create_offset_solid();
         let straight = chord_on_surface(kernel, &ext, &ext_domain, &chord, tol, exact)?;
+        eprintln!(
+            "DIAG gap face={:?} vertex={original_vertex:?} from={vertex_point:?} to={gap_end:?} tol={tol} straight={straight} pinched={pinched} touching={}",
+            self.original_face(original, f),
+            kernel.touching_wall_rules(),
+        );
 
         // The segment, from the vertex to the gap end, joined at the gap end: the face's
         // section by the offset face that holds both ends (#21215), straight where the chord
@@ -1308,6 +1318,7 @@ impl OffsetExecutive {
                 tol,
                 notifications,
             );
+            eprintln!("DIAG gap section={:?}", made.as_ref().map(Option::is_some));
             match made {
                 // a section that cannot be made is no reason against a segment proved on this
                 // face: the result is judged with it. A defect is, and is passed on.
@@ -1915,6 +1926,12 @@ impl OffsetExecutive {
     ) -> Result<Held> {
         let [from, to] = ends;
         let off = |p: Point3| (p - origin).dot(normal).abs();
+        eprintln!(
+            "DIAG gap holding plane face={:?} origin={origin:?} normal={normal:?} ends={ends:?} off_from={} off_to={} tol={tol}",
+            self.original_face(original, g),
+            off(from),
+            off(to),
+        );
         if off(from) > tol || off(to) > tol {
             return Ok(Held::None);
         }
@@ -1950,6 +1967,7 @@ impl OffsetExecutive {
             plane_ext,
             Some(0.25 * tol),
         );
+        eprintln!("DIAG gap plane section curves={} error={:?}", curves.len(), status.as_ref().err());
         if let Err(e) = status {
             if e.is_cancelled() {
                 return Err(e);
@@ -1969,7 +1987,13 @@ impl OffsetExecutive {
             .caused_by(e)
             .into_error());
         }
-        held_section(kernel, &curves, ends, off, tol)
+        let held = held_section(kernel, &curves, ends, off, tol);
+        eprintln!("DIAG gap held={:?}", held.as_ref().map(|h| match h {
+            Held::None => "none",
+            Held::One(_) => "one",
+            Held::Two => "two",
+        }));
+        held
     }
 
     /// Not in the fork (#41872): the bridge between `ends` (the vertex, then the gap's end) of
@@ -3201,6 +3225,7 @@ fn chord_on_surface(
         [tol, tol],
         exact_offset,
     )?;
+    eprintln!("DIAG gap curve bound={bound:?} tol={tol} exact_offset={exact_offset}");
     Ok(bound.is_some_and(|g| g <= tol))
 }
 
@@ -3275,6 +3300,7 @@ fn held_section(
             <= tol
         {
             // a closed section has two ways between the ends
+            eprintln!("DIAG held candidate closed");
             continue;
         }
         let (Some((t0, d0)), Some((t1, d1))) = (
@@ -3283,6 +3309,7 @@ fn held_section(
         ) else {
             continue;
         };
+        eprintln!("DIAG held candidate t0={t0} t1={t1} d0={d0} d1={d1} tol={tol}");
         if d0 > tol || d1 > tol || (t1 - t0).abs() <= EFF_ZERO * (1.0 + ivl.max_dimension()) {
             continue;
         }
@@ -3295,6 +3322,7 @@ fn held_section(
         }
         let (polygon, _) = piece.control_polygon()?;
         if polygon.iter().any(|&p| off(p) > tol) {
+            eprintln!("DIAG held candidate polygon leaves plane");
             continue;
         }
         if found.is_some() {
@@ -4773,6 +4801,7 @@ impl OffsetExecutive {
         if all_planar {
             return Ok(None);
         }
+        eprintln!("DIAG corner begin vertex={v0:?} at={p0:?} faces={faces:?} tol={tol}");
         // out of the body: the offset's surface runs as the input's, whose normal points either
         // way (solidcore#3776: a loft's walls, whose corner then split between the wrong two
         // faces)
@@ -4897,7 +4926,9 @@ impl OffsetExecutive {
             |kernel: &Kernel, [b, d]: [usize; 2], t_b: Point3, t_d: Point3| -> Result<bool> {
                 let Some(corner) = &corner else {
                     let inside = |i: usize, p: Point3| -> Result<bool> {
-                        Ok(outside_surf(kernel, i, p)?.is_some_and(|(far, _)| far < -tol))
+                        let outside = outside_surf(kernel, i, p)?;
+                        eprintln!("DIAG corner side index={i} point={p:?} outside={outside:?} tol={tol}");
+                        Ok(outside.is_some_and(|(far, _)| far < -tol))
                     };
                     return Ok(inside(d, t_b)? && inside(b, t_d)?);
                 };
@@ -5026,10 +5057,16 @@ impl OffsetExecutive {
             if t_b.distance(t_d) <= tol {
                 continue;
             }
-            if opens(kernel, [bb, d], t_b, t_d)? {
+            let opens = opens(kernel, [bb, d], t_b, t_d)?;
+            eprintln!(
+                "DIAG corner vertex={v0:?} at={p0:?} pair={bb},{d} t_b={t_b:?} t_d={t_d:?} opens={opens} touching={}",
+                kernel.touching_wall_rules(),
+            );
+            if opens {
                 return Ok(Some(CornerSplit { b: fb, t_b, t_d }));
             }
         }
+        eprintln!("DIAG corner vertex={v0:?} at={p0:?} no split");
         Ok(None)
     }
 

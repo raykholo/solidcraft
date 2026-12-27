@@ -544,3 +544,33 @@ fn lofts_with_straight_edges_of_uneven_pace_mesh_finely() {
         assert!((volume - exact.volume).abs() < chord * exact.area, "{name}: mesh {volume}, body {}", exact.volume);
     }
 }
+
+/// The reported closed duct: the circle's diameter is the rectangle's short side, 29.575.
+/// Hand-derived outer bounds are [-13.996, 61.529] x [0, 43.349] x [0, 29.575].
+/// At y = 21.6745 the inner floor is z = 0.125, so z = 0.0625 is material and
+/// z = 0.25 is cavity. No expected volume is taken from a previous release.
+#[test]
+fn a_rectangle_to_equal_width_circle_duct_shells_closed() {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"corner": [-13.996, 0, 0], "length": 13.996, "width": 43.349, "height": 29.575, "operation": "new", "body_name": "A"}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}, "name": "R"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [43.349, 29.575]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [52.211, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}, "name": "O"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [21.6745, 14.7875], "radius": 14.7875}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.loft", json!({"sections": [{"sketch": "R"}, {"sketch": "O"}], "operation": "join", "targets": ["A"]}));
+    run(&mut s, "solid.cylinder", json!({"base": [52.211, 21.6745, 14.7875], "axis": [1, 0, 0], "radius": 14.7875, "height": 9.318, "operation": "join", "targets": ["A"]}));
+    run(&mut s, "solid.shell", json!({"thickness": 0.125, "faces": [], "body": "A"}));
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(measured["bodies"][0]["kernel"]["shells"], 2);
+    for (end, want) in [("min", [-13.996, 0.0, 0.0]), ("max", [61.529, 43.349, 29.575])] {
+        for (axis, want) in want.into_iter().enumerate() {
+            let got = measured["bodies"][0]["bbox"][end][axis].as_f64().unwrap();
+            assert!((got - want).abs() < 1e-5, "{end}[{axis}]: {got}, expected {want}");
+        }
+    }
+    let classes = run(&mut s, "inspect.classify_points", json!({"body": "A", "points": [[56, 21.6745, 0.0625], [56, 21.6745, 0.25]]}));
+    assert_eq!(classes["results"][0]["class"], "inside");
+    assert_eq!(classes["results"][1]["class"], "outside");
+}
