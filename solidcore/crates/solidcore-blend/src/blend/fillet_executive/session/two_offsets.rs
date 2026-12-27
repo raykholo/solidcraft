@@ -1694,6 +1694,7 @@ impl FilletSession<'_> {
         if let Some(fit) =
             super::fit_size::largest_size_on_its_faces(k, self.objects.target, current, None)?
         {
+            eprintln!("DIAG station-room edge={edge:?} witness={fit:?}");
             if fit.kind == FitKind::Scale && fit.size < 1.0 {
                 let at = fit.face.map_or(EntityRef::Edge(edge), EntityRef::Face);
                 let reason = Some(NoRoomReason::RailLeavesFace);
@@ -1739,7 +1740,9 @@ impl FilletSession<'_> {
                 });
             }
         }
-        self.check_station_end_peaks(k, edge, solver)
+        let peaks = self.check_station_end_peaks(k, edge, solver);
+        eprintln!("DIAG station-end-peaks edge={edge:?} error={:?}", peaks.as_ref().err());
+        peaks
     }
 
     /// Not upstream (T-7073): at an end of a chamfer held at every station, a side edge of one
@@ -1826,6 +1829,9 @@ impl FilletSession<'_> {
                         }
                     }
                 }
+                eprintln!(
+                    "DIAG end-peak edge={edge:?} face={face:?} pieces={pieces:?} far={far:?} setback={d:.17e} peak={peak:.17e}"
+                );
                 if peak > 0.0 && peak <= d {
                     // the largest setback whose rail still lands on the edge: the peak, an
                     // open bound (at it the rail touches the edge), less the fit margin (a
@@ -2512,6 +2518,10 @@ impl FilletSession<'_> {
                     }
                 }
             }
+            eprintln!(
+                "DIAG measure index={index} size={size:?} wedge={wedge:.17e} held={stationwise} closed={closed} one_offset={}",
+                super::open_chains_one_offset()
+            );
             measured.push((wedge, stationwise));
         }
         self.objects.open_held_chamfers.extend(open_held);
@@ -2823,6 +2833,10 @@ impl FilletSession<'_> {
                     reason: "these setbacks put the offset intersection on a face",
                 });
             }
+            eprintln!(
+                "DIAG offsets edge={id:?} r1={r1:.17e} r2={r2:.17e} held={} curved={on_curve}",
+                held.is_some()
+            );
             first.push(r1);
             second.push(r2);
             chamfers.push(Some(held.unwrap_or(chamfer)));

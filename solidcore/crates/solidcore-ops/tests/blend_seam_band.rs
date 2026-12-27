@@ -2071,3 +2071,94 @@ fn two_sizes_on_the_pieces_of_an_arc_a_seam_splits_are_not_made_one() {
         assert!(rel(volume(&b), want) < 1e-9, "seam at {seam}");
     }
 }
+
+/// Diagnostic for #42151. The cutter's base cap alone meets the stock, leaving
+/// `x^2 + y^2 <= 400`, `0 <= z <= H = 63.451`, `y >= k z - b`, with
+/// `k = 0.196685`, `b = 0.98125`, `s = sqrt(1 + k^2)` and `T = k H - b`.
+/// The unchamfered volume is `[F(T) - F(-b)] / k = 26904.50929845`, where
+/// `F(t) = 400(t acos(t/20) - sqrt(400-t^2)) + (400-t^2)^(3/2)/3`.
+///
+/// For equal held setbacks `d`, let `v = sin(theta)` at the cylinder contact,
+/// `r(v) = d sqrt((s-v)/(s+v))`, and `u` run from cylinder to plane contact.
+/// At height `z`, `t = k z - b = 20v - d sqrt(s^2-v^2) + u r k^2/s`.
+/// The section has `X = (20-u r) sqrt(1-v^2)`, `Y = (20-u r)v - u r/s`.
+/// Its removed area is `G(20v(t,0)) - G(t) + integral(X dY/du, u=0..1)`,
+/// where `G(y) = (y sqrt(400-y^2) + 400 asin(y/20))/2`. Integrating this area
+/// from `-b` to `T`, divided by `k`, removes respectively `333.54806554`,
+/// `811.84123381`, `2675.33480494` for `d = 3.5, 5.7132, 12`. The bounds
+/// `0 <= z <= H` clip both ends; no negative square root or far branch is used.
+/// These integrals, independent of the kernel, give the expected volumes below.
+///
+/// Preserve the app's 0.6131 radian seam. Also turn the whole part and pick the
+/// mirrored edge, and move the seam away without changing the physical solid.
+#[test]
+fn chamfer_beside_a_leaning_flat_diagnostic() {
+    use solidcore_ops::sweep::{extrude, Curve, DraftCorner};
+
+    all_fixes();
+    let s = (1.0 + 0.196_685_f64.powi(2)).sqrt();
+    let cylinder = |base, axis, radius, height, seam| {
+        extrude(
+            &[Curve::Arc {
+                center: base,
+                axis,
+                reference: [1.0, 0.0, 0.0],
+                radius,
+                start: seam,
+                end: seam + std::f64::consts::TAU,
+            }],
+            axis,
+            height,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap()
+    };
+    let mut failures = Vec::new();
+    for seam in [0.6131, -std::f64::consts::FRAC_PI_2] {
+        for (size, want) in [
+            (5.7132, 26_092.668_064_63),
+            (3.5, 26_570.961_232_91),
+            (12.0, 24_229.174_493_51),
+        ] {
+            for mirrored_and_turned in [false, true] {
+                eprintln!("DIAG CASE seam={seam:.17e} size={size:.17e} turned={mirrored_and_turned}");
+                let stock = cylinder([0.0; 3], [0.0, 0.0, 1.0], 20.0, 63.451, seam);
+                let tool = cylinder(
+                    [0.0, -0.98125, 0.0],
+                    [0.0, -1.0 / s, 0.196_685 / s],
+                    717.255,
+                    717.255,
+                    0.6131,
+                );
+                let b = boolean(stock, tool, BooleanOp::Subtract).unwrap().unwrap();
+                let x = if mirrored_and_turned {
+                    -19.666_655_424
+                } else {
+                    19.666_655_424
+                };
+                let e = edge_near(&b, [x, 3.636_298_176, 23.47687]);
+                if mirrored_and_turned {
+                    b.transform(&rotation([0.0; 3], [0.6, 0.48, 0.64], 0.7).unwrap())
+                        .unwrap();
+                }
+                match blended_edge(&b, Blend::Chamfer, size, e) {
+                    Ok((after, faces)) => {
+                        eprintln!("DIAG CASE built picked={e} volume={after:.17e} faces={faces}");
+                        if (after - want).abs() > 0.02 {
+                            failures.push(format!(
+                                "seam={seam} size={size} turned={mirrored_and_turned}: volume={after}, expected={want}"
+                            ));
+                        }
+                    }
+                    Err(why) => {
+                        eprintln!("DIAG CASE refused picked={e} {why}");
+                        failures.push(format!("seam={seam} size={size}: {why}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

@@ -37,6 +37,7 @@ pub struct Attempt {
 /// `"ops.blend.exact_round"`), nested in the thread's innermost open try.
 #[inline]
 pub fn begin(path: &'static str) -> Attempt {
+    eprintln!("DIAG enter {path}");
     #[cfg(feature = "attempts")]
     {
         Attempt {
@@ -163,6 +164,7 @@ pub fn run<T, E: core::fmt::Debug>(
 ) -> Result<T, E> {
     let a = begin(path);
     let r = f();
+    eprintln!("DIAG leave {path}: {:?}", r.as_ref().map(|_| ()));
     a.end(&r);
     r
 }
@@ -176,6 +178,7 @@ pub fn run_opt<T, E: core::fmt::Debug>(
 ) -> Result<Option<T>, E> {
     let a = begin(path);
     let r = f();
+    eprintln!("DIAG leave {path}: {:?}", r.as_ref().map(Option::is_some));
     a.end_opt(&r);
     r
 }
@@ -197,6 +200,10 @@ pub fn run_nested<T, R: core::fmt::Debug, E: core::fmt::Debug>(
 ) -> Result<Result<T, R>, E> {
     let a = begin(path);
     let r = f();
+    eprintln!(
+        "DIAG leave {path}: {:?}",
+        r.as_ref().map(|inner| inner.as_ref().map(|_| ()))
+    );
     a.end_nested(&r);
     r
 }

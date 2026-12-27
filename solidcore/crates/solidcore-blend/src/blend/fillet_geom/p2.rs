@@ -4749,6 +4749,9 @@ impl FilletBrep {
                     &curr_ivl1,
                 )?;
                 let at_corner = section_vertex == curr_near1;
+                eprintln!(
+                    "DIAG end-search vertex={section_vertex:?} near={curr_near1:?} rail={rail_index} side={curr_edge1:?} step={step1} corner={corner_guess:?} defaults={curr_guesses1:?}"
+                );
                 if step1 == 0 {
                     if let Some(t) = joined_rollover_end(
                         self,
@@ -4912,6 +4915,9 @@ impl FilletBrep {
                 // across that vertex: the rail that runs past the edge's far end ends on the next
                 // edge, between the same two faces. Its end is looked for there, from that vertex
                 // on.
+                eprintln!(
+                    "DIAG end-search-result rail={rail_index} side={curr_edge1:?} found={found} parameter={edgeuse_parameter:.17e}"
+                );
                 if !found && !curr_closed1 {
                     let far = if edge::start_vertex(target, curr_edge1)? == curr_near1 {
                         edge::end_vertex(target, curr_edge1)?

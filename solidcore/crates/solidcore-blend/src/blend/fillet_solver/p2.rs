@@ -3147,6 +3147,10 @@ impl FilletSolver {
         if let Some(selected) = ops.solver_surface_mut(rail_index)? {
             *selected = surface1;
         }
+        eprintln!(
+            "DIAG rail-initial side={side_edge:?} rail={rail_index} error={:?} parameters={guess_t:?}",
+            loaded.as_ref().err()
+        );
         let loaded = loaded?;
 
         let side_tol = edge::tolerance(
@@ -3168,7 +3172,15 @@ impl FilletSolver {
             ls.set_maximum_iterations(30);
             ls.solve_it(guess, tol)
         };
+        eprintln!(
+            "DIAG rail-solve-start side={side_edge:?} rail={rail_index} guess={guess_edge_parameter:.17e} station={:?} parameters={guess_t:?}",
+            ops.solver().station_size()
+        );
         let mut sol = solve(&mut *ops, &uv_trim, &guess_t)?;
+        eprintln!(
+            "DIAG rail-solve-end side={side_edge:?} rail={rail_index} found={} parameters={:?}",
+            sol.found, sol.x
+        );
         if !sol.found {
             return Ok(None);
         }
@@ -3260,6 +3272,13 @@ impl FilletSolver {
             }
         }
         ops.solver_mut().stamp_station_weights(k, tsect)?;
+        let foot = base.evaluate_point(
+            k,
+            Point2::new(sol_at(x, surf1_index)?, sol_at(x, surf1_index + 1)?),
+        );
+        eprintln!(
+            "DIAG rail-solve-contact side={side_id:?} rail={rail_index} parameter={edgeuse_parameter:.17e} point={foot:?}"
+        );
         Ok(Some(edgeuse_parameter))
     }
 

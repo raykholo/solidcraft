@@ -2271,6 +2271,7 @@ fn pass_on(
             ChamferCorner::Facet => solidcore::blend::blend_corner::BlendChamferCorner::Facet,
         });
         let prepared = prepare(k, &mut s, p.edges, p.section, p.laws);
+        eprintln!("DIAG prepare error={:?}", prepared.as_ref().err());
         let prepared_ok = prepared.is_ok();
         // a set-back vertex is no Ball: its corner is the one the setback is set on
         if !p.section.chamfer() {
@@ -2290,6 +2291,7 @@ fn pass_on(
         let mut step = prepared
             .and_then(|()| s.create_corners(k, None))
             .map(|()| Ok(Vec::new()));
+        eprintln!("DIAG create-corners error={:?}", step.as_ref().err());
         if s.rolled_past_a_wall() {
             note_wall_roll();
         }
@@ -2312,6 +2314,10 @@ fn pass_on(
         if let Ok(Ok(_)) = step {
             step = corners(&mut s, p.section, p.setbacks);
         }
+        eprintln!(
+            "DIAG corner-options {:?}",
+            step.as_ref().map(|inner| inner.as_ref().map(|_| ()))
+        );
         s.set_mark_corner_patches(p.patches);
         s.set_concave_overflow_trim(p.trim.on);
         s.set_end_rim_trim(END_RIMS.with(std::cell::Cell::get) == EndRims::Trimmed);
@@ -2325,10 +2331,16 @@ fn pass_on(
             // the marks go with the session: read them before it drops
             Ok(Ok(set_back)) => match s.do_filleting(k, None) {
                 Ok(()) => {
+                    eprintln!("DIAG do-filleting built");
                     note_carried_past(s.size_carried_past());
                     s.corner_patch_faces().map(|marked| Ok((set_back, marked)))
                 }
                 Err(e) => {
+                    eprintln!(
+                        "DIAG do-filleting error={e:?} code={} room={:?}",
+                        s.error_info().code,
+                        s.error_info().no_room
+                    );
                     if p.overflow.is_some()
                         && s.error_info().code == FilletErrorType::OverflowFirst as i32
                     {
@@ -2416,6 +2428,7 @@ fn pass_on(
         }
     };
     let stitched = stitch_and_orient(k, b, &StitchAndOrientOptions::default());
+    eprintln!("DIAG stitch error={:?}", stitched.as_ref().err());
     // the cached topology, true again for what reads the body next
     b.refresh_cached_topology();
     if let Err(e) = stitched {
@@ -4095,6 +4108,7 @@ fn blend_impl(
     corners: Corners,
     options: BlendOptions,
 ) -> Result<Blended> {
+    eprintln!("DIAG blend kind={kind:?} edges={edges:?} sizes={sizes:?}");
     let mut op = crate::attempts::begin("ops.blend");
     if crate::attempts::enabled() {
         attempt_features::note_blend_features(
@@ -4164,6 +4178,7 @@ fn blend_impl(
         )
     };
     let made = then_at_end_rims(tried, ends_the_work);
+    eprintln!("DIAG blend-result {:?}", made.as_ref().map(|_| ()));
     if wider && made.is_ok() && FAR_EDGES_KEPT.with(std::cell::Cell::get) == kept_at.get() {
         CHAMFERS_CUT_PAST.with(|n| n.set(n.get().wrapping_add(1)));
     }
@@ -14608,7 +14623,12 @@ fn held_or_one_offset<T>(
     let edits = body.edits_now();
     let again = || {
         noting_narrow_rims(|| {
-            crate::body::expecting_unchanged(body, edits, || with_open_chains_one_offset(&attempt))
+            eprintln!("DIAG one-offset enter");
+            let made = crate::body::expecting_unchanged(body, edits, || {
+                with_open_chains_one_offset(&attempt)
+            });
+            eprintln!("DIAG one-offset error={:?}", made.as_ref().err());
+            made
         })
     };
     let rim_chamfers = rim_chamfers();
@@ -14616,6 +14636,11 @@ fn held_or_one_offset<T>(
         return round_the_rim()?.ok_or(Error::Unsupported("no chamfer round the whole rim"));
     }
     let (first, seam_to_clear) = watching_seams_to_clear(&attempt);
+    eprintln!(
+        "DIAG held-result error={:?} seam_to_clear={seam_to_clear} counted={}",
+        first.as_ref().err(),
+        open_chains_held_stationwise() != before
+    );
     let refused = match first {
         Ok(built) => return Ok(built),
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {

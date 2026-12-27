@@ -1021,6 +1021,9 @@ impl FilletSolver {
                     Some(c) => context.corner_blend_tests(c)?.1,
                     None => false,
                 };
+                eprintln!(
+                    "DIAG end-vertex edge={fil_edge:?} vertex={v:?} nx1={is_nx1} incident={vertex_edges:?}"
+                );
                 if !is_nx1 || vertex_edges.len() != 3 {
                     continue;
                 }
@@ -1125,6 +1128,9 @@ impl FilletSolver {
                             }
                         }
                     }
+                    eprintln!(
+                        "DIAG end-rail vertex={v:?} rail={ii} face={face:?} sides={run:?} nearest={nearest:.17e} crossing={cross_at:?}"
+                    );
                     if nearest == BIG_DOUBLE {
                         // The rail crosses no side edge at the vertex because it runs
                         // past the side edge's far end P
@@ -1155,6 +1161,7 @@ impl FilletSolver {
                                     rail_at_end_surface(k, target, g, &curve, v_point, approx_tol)?
                                 }
                             };
+                            eprintln!("DIAG end-surface vertex={v:?} rail={ii} face={g:?} crossing={crossing:?}");
                             // Not the fork's: a convex blend's rail that leaves its face into the
                             // air before it meets the end face's surface at all (a chamfer
                             // between two chamfered notches, its rail on the notch's wall
@@ -1177,6 +1184,7 @@ impl FilletSolver {
                                     tangency_tol,
                                 )?
                             {
+                                eprintln!("DIAG end-cut no-crossing-into-air vertex={v:?} rail={ii}");
                                 fit = false;
                             }
                             // the ball over the rail's face: its surface and the solver's
@@ -1240,6 +1248,9 @@ impl FilletSolver {
                                         convex_off_face,
                                         tangency_tol,
                                     )? {
+                                        eprintln!(
+                                            "DIAG end-cut past-side vertex={v:?} far={far:?} point={p:?} crossing={x:?} off={convex_off_face}"
+                                        );
                                         fit = false;
                                         if past_corner.is_none()
                                             && end_normal.is_some()
@@ -1266,6 +1277,7 @@ impl FilletSolver {
                 let end_surface = end_surface.clone();
                 // the end section, and whether the end face holds it
                 let [from, to] = cross;
+                eprintln!("DIAG end-section face={end_face:?} from={from:?} to={to:?}");
                 let curves = srf_srf_intersection(
                     k,
                     Some(from),
@@ -1332,6 +1344,11 @@ impl FilletSolver {
                     if !fit {
                         break;
                     }
+                    eprintln!(
+                        "DIAG end-class face={end_face:?} interval={:?} class={:?}",
+                        ivl.interval,
+                        ivl.mid.point_class()
+                    );
                     if ivl.mid.point_class() != PointClassType::Unknown {
                         continue;
                     }
@@ -1395,11 +1412,13 @@ impl FilletSolver {
                         }
                     }
                     if leaves {
+                        eprintln!("DIAG end-cut section-off-face face={end_face:?}");
                         fit = false;
                     }
                 }
             }
         }
+        eprintln!("DIAG end-result fit={fit} past_corner={past_corner:?}");
         Ok((fit, past_corner))
     }
 }

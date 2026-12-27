@@ -1610,6 +1610,9 @@ pub fn largest_size_on_its_faces(
         return Ok(None);
     };
     let blended = eu::edge(target, eu0)?.ok_or_else(|| edgeuse_without_edge(eu0))?;
+    eprintln!(
+        "DIAG fit-start edge={blended:?} kind={kind:?} ratio={ratio:?} max={max:.17e} station={station:?}"
+    );
     let v0 = edge::vertex(target, blended)?;
     let ends = [v0, edge::other_vertex(target, blended, v0)?];
     let rolled = solver.base().rolled_faces;
@@ -1672,14 +1675,17 @@ pub fn largest_size_on_its_faces(
         }
         for e in crate::topology::face::p4::edges(target, face, None, false, None)? {
             if e == blended || over.contains(&e) || beside.contains(&e) {
+                eprintln!("DIAG fit-skip edge={e:?} rail={rail} chain-or-side");
                 continue;
             }
             if station.is_some() && splits_one_surface(k, target, e)? {
+                eprintln!("DIAG fit-skip edge={e:?} rail={rail} split");
                 continue;
             }
             let other = pair.get(1 - rail).copied().flatten();
             if let Some(other) = other {
                 if meets_surface_of(target, e, face, other, tolerance)? {
+                    eprintln!("DIAG fit-skip edge={e:?} rail={rail} other-support");
                     continue;
                 }
             }
@@ -1689,6 +1695,7 @@ pub fn largest_size_on_its_faces(
             let p0 = edge::vertex(target, e)?;
             let p1 = edge::other_vertex(target, e, p0)?;
             if rail_ends.contains(&p0) || rail_ends.contains(&p1) {
+                eprintln!("DIAG fit-skip edge={e:?} rail={rail} incident-end");
                 continue; // a side edge at an end of the rail: the rail ends on it
             }
             let curve = curve.clone();
@@ -1764,12 +1771,16 @@ pub fn largest_size_on_its_faces(
                 least = f2;
                 least_at = x2;
             }
+            eprintln!(
+                "DIAG fit-candidate edge={e:?} face={face:?} rail={rail} least={least:.17e} fraction={least_at:.17e}"
+            );
             if found.is_none_or(|(r, _, _, _)| least < r) {
                 let t = ivl.evaluate(smos_max(0.0, smos_min(1.0, least_at)));
                 found = Some((least, face, Some(curve.evaluate_point(k, t)?), e));
             }
         }
     }
+    eprintln!("DIAG fit-witness {found:?}");
     let Some((size, face, at, bound)) = found else {
         return Ok(None);
     };
