@@ -16594,11 +16594,33 @@ fn note_press_in_hardware(doc: &Document, before: &ModelState, after: &mut Model
     }
 }
 
-/// Built-in press-in tools share the Hole checks, using the saved catalogue selection and each
-/// seed's exact frame. The old flat hardware marks are not involved in Amalgamate placements.
-fn note_amalgam_press_in(doc: &Document, before: &ModelState, after: &ModelState, f: &Feature, warning: &mut Option<String>) {
-    let FeatureKind::Amalgamate { tool, seeds, turns, flip, remove_from, .. } = &f.kind else { return };
+/// The exact frames of the press-in parts that Amalgamate `f` places, moved by `motion`: the
+/// identity for the placed parts, a pattern's own motion for its copies. None for any other tool.
+fn amalgam_press_in_places(doc: &Document, st: &ModelState, f: &Feature, motion: &crate::Mat) -> Vec<Plane> {
+    let FeatureKind::Amalgamate { tool, seeds, turns, flip, .. } = &f.kind else { return Vec::new() };
+    if tool.source.press_in.is_none() {
+        return Vec::new();
+    }
+    seeds
+        .iter()
+        .filter_map(|seed| {
+            let at = crate::amalgam::seed_motion(doc, st, seed, f.component, *turns, *flip).ok()?;
+            let at = crate::mat_mul(motion, &at);
+            Plane::new(crate::apply_point(&at, Vec3::ZERO), crate::apply_vector(&at, Vec3::X), crate::apply_vector(&at, Vec3::Y))
+        })
+        .collect()
+}
+
+/// Built-in press-in tools share the Hole checks, using the saved catalogue selection and the
+/// exact frame of each place. The sheet is read after every Remove body has cut it, so the
+/// distance to other holes counts the placed parts and their copies. The old flat hardware marks
+/// are not involved in Amalgamate placements.
+fn note_amalgam_press_in(doc: &Document, before: &ModelState, after: &ModelState, f: &Feature, planes: &[Plane], warning: &mut Option<String>) {
+    let FeatureKind::Amalgamate { tool, remove_from, .. } = &f.kind else { return };
     let Some(part) = &tool.source.press_in else { return };
+    if planes.is_empty() {
+        return;
+    }
     // Use the same body resolution as placement: wildcards and targets already joined into
     // another body must check the actual sheet, rather than the literal target name.
     let targets = match boolean_targets(doc, before, f, &crate::plain::<String, _>(remove_from), false) {
@@ -16608,13 +16630,6 @@ fn note_amalgam_press_in(doc: &Document, before: &ModelState, after: &ModelState
             return;
         }
     };
-    let planes: Vec<Plane> = seeds
-        .iter()
-        .filter_map(|seed| {
-            let motion = crate::amalgam::seed_motion(doc, before, seed, f.component, *turns, *flip).ok()?;
-            Plane::new(crate::apply_point(&motion, Vec3::ZERO), crate::apply_vector(&motion, Vec3::X), crate::apply_vector(&motion, Vec3::Y))
-        })
-        .collect();
     for target in targets {
         let Some(body) = before.bodies.get(target) else { continue };
         let Some(sheet) = after.surface_sheets.iter().find(|sheet| sheet.body == body.name) else { continue };
@@ -18093,7 +18108,8 @@ fn eval_amalgamate(doc: &Document, vals: &BTreeMap<String, Value>, st: &mut Mode
             absorb_sheet_changes(doc, vals, &before, st, f, kernel::Validation::EachStep, warning, true)?;
             // Here and not where every sheet change is read: that runs again for Add and for the
             // whole feature, and would say each warning again.
-            note_amalgam_press_in(doc, &before, st, f, warning);
+            let places = amalgam_press_in_places(doc, &before, f, &crate::IDENTITY);
+            note_amalgam_press_in(doc, &before, st, f, &places, warning);
         }
     }
     let added = tools.into_iter().filter(|(role, _)| *role == Role::Add).map(|(_, tool)| tool).collect::<Vec<_>>();
@@ -36794,12 +36810,16 @@ fn replay_amalgamate(
     let mut instances = Vec::new();
     let mut added = Vec::new();
     let mut output_copies = Vec::new();
+    let mut press_in_places = Vec::new();
     for p in mats.iter().filter(|p| p.keeps(Some(&PatternMemberKey::Stable(PatternMemberIdentity::Single)))) {
         let motion = match &frame {
             Some(at) => moved_in(&p.transform, at)?,
             None => p.transform,
         };
         let key = amalgam_copy_key(src.id, p)?;
+        if !st.surface_sheets.is_empty() {
+            press_in_places.extend(amalgam_press_in_places(doc, st, src, &motion));
+        }
         let first = cut.len();
         output_copies.push((format!("{key}:"), p.slot.number.saturating_sub(2)));
         for (role, tool) in &tools {
@@ -36823,6 +36843,8 @@ fn replay_amalgamate(
         apply_traced(doc, st, &scoped, cut, Operation::Cut, &targets)?;
         if let Some(before) = before {
             absorb_sheet_changes(doc, vals, &before, st, &scoped, kernel::Validation::EachStep, warning, true)?;
+            // In the cut phase only, as for the placed parts.
+            note_amalgam_press_in(doc, &before, st, &scoped, &press_in_places, warning);
         }
         if missed > 0 {
             append_warning(warning, format!("{missed} of {total} cut copies remove no material"));

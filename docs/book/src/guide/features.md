@@ -1088,6 +1088,9 @@ is skipped, as for other patterned cuts. An Add copy that touches none of its ta
 becomes a body of its own. When other source features are included, their timeline
 order is kept. Copy face names combine the source seed with the pattern's copy
 identity, so adding seeds or changing the count preserves surviving names.
+Built-in press-in copies get the same sheet thickness, edge, bend and other-hole
+clearance checks as placed tools. The pattern shows the warnings; copies
+left out are not checked. These checks do not change the geometry.
 
 The tool's exact bodies are embedded in the receiving design, which opens and
 rebuilds without the tool file. Editing that file leaves existing placements alone.

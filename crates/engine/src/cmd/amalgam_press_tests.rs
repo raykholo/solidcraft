@@ -517,3 +517,155 @@ fn a_built_in_nut_goes_into_a_sheet_with_its_hole_in_the_flat_and_warns_where_it
         assert_eq!(warning.is_empty(), !near_edge && !differs, "{warning}");
     }
 }
+
+/// A 100 x 60 base with a 20 mm outside flange at Y=0 (R=1, T=2, K=0.5).
+/// Outside leaves the base intact: the bend starts at Y=0, its flat zone extends
+/// below that, and the far edge is Y=60. All mounting holes below lie on the base.
+fn patterned_sheet_nut(direction: [f64; 3], spacing: f64, thickness: f64) -> (Session, u64, u64, f64) {
+    let mut s = Session::default();
+    run(&mut s, "sheet.manage_rules", json!({"name": "Gauge", "thickness": 2, "bend_radius": 1, "k_factor": 0.5, "active": true}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [100, 60]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.flange", json!({"sketch": "Base", "body_name": "Panel"}));
+    run(&mut s, "sheet.flange", json!({"edges": [[50, 0, 2]], "height": 20, "radius": 1, "position": "outside"}));
+    // Base: 100*60*2; leg: 100*(20-R-T)*2 = 3400; bend: a quarter
+    // annulus, 100*pi/4*((R+T)^2-R^2) = 200*pi. No relief at full-width ends.
+    let uncut = 15_400.0 + 200.0 * PI;
+    close(kernel::measure(&body(&s, "Panel")).unwrap().volume, uncut);
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 2], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "Places"}));
+    run(&mut s, "sketch.point", json!({"point": [30, 24], "id": "nut"}));
+    run(&mut s, "sketch.finish", json!({}));
+    let source = run(
+        &mut s,
+        "solid.amalgamate",
+        json!({"path": NUT, "configuration": "M3", "parameters": {"SheetThickness": thickness},
+            "seeds": [{"sketch": "Places", "point": "nut"}], "remove_from": "Panel", "name": "Placed nut"}),
+    )["feature"]
+        .as_u64()
+        .unwrap();
+    let pattern = run(
+        &mut s,
+        "solid.pattern.rectangular",
+        json!({"features": [source], "dir1": direction, "count1": 3, "spacing1": spacing, "name": "Nut copies"}),
+    )["feature"]
+        .as_u64()
+        .unwrap();
+    clean(&s);
+    (s, source, pattern, uncut)
+}
+
+fn press_warning(s: &Session, feature: u64) -> String {
+    s.model.result(feature).unwrap().warning.clone().unwrap_or_default()
+}
+
+fn check_pattern_nut_volume(s: &Session, source: u64, pattern: u64, uncut: f64, count: usize) {
+    let size = hardware_sizes_of(HardwareKind::Nut).into_iter().find(|size| size.thread == "M3").unwrap();
+    // Each disjoint, fully contained mounting hole removes T*pi*(d/2)^2.
+    // The table gives d=4.25; T=2. Cutter run-out and the New nut remove no more.
+    let expected = uncut - count as f64 * 2.0 * PI * (size.hole / 2.0).powi(2);
+    close(kernel::measure(&body(s, "Panel")).unwrap().volume, expected);
+    assert_eq!(s.doc.occurrences.len(), count);
+    // The same frozen tool and pattern, with only the warning metadata removed,
+    // must produce the same volume. No catalogue check may change the booleans.
+    let mut unchecked = s.doc.clone();
+    let FeatureKind::Amalgamate { tool, .. } = &mut unchecked.feature_mut(source).unwrap().kind else { unreachable!() };
+    tool.source.press_in = None;
+    let unchecked = Session::opened(unchecked, None);
+    clean(&unchecked);
+    close(kernel::measure(&body(&unchecked, "Panel")).unwrap().volume, expected);
+    assert!(press_warning(&unchecked, source).is_empty());
+    assert!(press_warning(&unchecked, pattern).is_empty());
+}
+
+/// M3 has a 4.8 mm minimum centre-to-edge/bend clearance and a 4.25 mm hole.
+/// Centres (30,24), (45,24), (60,24) are at least 24 from any free edge/bend;
+/// neighbouring hole rims are 15-4.25/2=12.875 away, also above 4.8.
+#[test]
+fn amalgam_pattern_of_nuts_clear_of_edges_bends_and_each_other_has_no_warning() {
+    let (s, source, pattern, uncut) = patterned_sheet_nut([1.0, 0.0, 0.0], 15.0, 2.0);
+    assert!(press_warning(&s, source).is_empty());
+    assert!(press_warning(&s, pattern).is_empty());
+    check_pattern_nut_volume(&s, source, pattern, uncut, 3);
+}
+
+/// Moving by -10 in Y puts copies at Y=14 (clear) and Y=4, only 4 mm from
+/// the bend's start Y=0: below M3's 4.8. The R=2.125 hole stays in the base.
+#[test]
+fn amalgam_pattern_warns_once_at_the_copy_too_near_a_bend() {
+    let (s, source, pattern, uncut) = patterned_sheet_nut([0.0, -1.0, 0.0], 10.0, 2.0);
+    let warning = press_warning(&s, pattern);
+    assert!(press_warning(&s, source).is_empty());
+    assert_eq!(warning.matches("4 mm from a bend").count(), 1, "{warning}");
+    assert_eq!(warning.matches("The hole at").count(), 1, "{warning}");
+    assert!(warning.contains("(30, 4)"), "{warning}");
+    check_pattern_nut_volume(&s, source, pattern, uncut, 3);
+}
+
+/// Moving by -13.5 in X puts copies at X=16.5 (clear) and X=3, only
+/// 3 mm from X=0: below M3's 4.8, but the R=2.125 hole remains contained.
+#[test]
+fn amalgam_pattern_warns_once_at_the_copy_too_near_an_edge() {
+    let (s, source, pattern, uncut) = patterned_sheet_nut([-1.0, 0.0, 0.0], 13.5, 2.0);
+    let warning = press_warning(&s, pattern);
+    assert!(press_warning(&s, source).is_empty());
+    assert_eq!(warning.matches("3 mm from the nearest edge").count(), 1, "{warning}");
+    assert_eq!(warning.matches("The hole at").count(), 1, "{warning}");
+    assert!(warning.contains("(3, 24)"), "{warning}");
+    check_pattern_nut_volume(&s, source, pattern, uncut, 3);
+}
+
+/// At X=30,36,42, each copy is 6-4.25/2=3.875 mm from another mounting
+/// hole's rim (below M3's 4.8). The holes are disjoint since 6 > 4.25.
+/// The X=36 copy must count the original X=30 hole as well as the X=42 copy.
+#[test]
+fn amalgam_pattern_checks_clearance_between_copies_and_the_original() {
+    let (mut s, source, pattern, uncut) = patterned_sheet_nut([1.0, 0.0, 0.0], 6.0, 2.0);
+    let warning = press_warning(&s, pattern);
+    assert!(press_warning(&s, source).is_empty());
+    assert_eq!(warning.matches("3.88 mm from the nearest edge").count(), 2, "{warning}");
+    for at in ["(36, 24)", "(42, 24)"] {
+        assert!(warning.contains(at), "{warning}");
+    }
+    assert!(!warning.contains("(30, 24)"), "do not repeat the source's findings: {warning}");
+    check_pattern_nut_volume(&s, source, pattern, uncut, 3);
+    let first_copy_warning = warning.split(';').next().unwrap().to_string();
+    // With only one copy left, the original's hole alone still triggers the warning.
+    run(&mut s, "timeline.edit", json!({"feature": pattern, "set": {"pattern.count1": 2}}));
+    clean(&s);
+    let warning = press_warning(&s, pattern);
+    assert_eq!(warning.matches("3.88 mm from the nearest edge").count(), 1, "{warning}");
+    assert!(warning.contains("(36, 24)"), "{warning}");
+    assert_eq!(warning, first_copy_warning);
+    check_pattern_nut_volume(&s, source, pattern, uncut, 2);
+}
+
+/// Excluding address 3 removes the X=3 copy, leaving X=30 and X=16.5.
+/// Both exceed 4.8 from X=0, and their hole-rim separation is 11.375.
+#[test]
+fn amalgam_pattern_does_not_check_a_bad_copy_that_was_left_out() {
+    let (mut s, source, pattern, uncut) = patterned_sheet_nut([-1.0, 0.0, 0.0], 13.5, 2.0);
+    let warning = press_warning(&s, pattern);
+    assert!(warning.contains("3 mm from the nearest edge"), "{warning}");
+    run(&mut s, "timeline.edit", json!({"feature": pattern, "set": {"pattern.skip": [3]}}));
+    clean(&s);
+    assert!(press_warning(&s, source).is_empty());
+    assert!(press_warning(&s, pattern).is_empty());
+    check_pattern_nut_volume(&s, source, pattern, uncut, 2);
+    run(&mut s, "edit.undo", json!({}));
+    clean(&s);
+    assert_eq!(press_warning(&s, pattern), warning);
+    check_pattern_nut_volume(&s, source, pattern, uncut, 3);
+}
+
+/// A tool built for 4 mm stock still drills through a 2 mm sheet. All places
+/// are clear, so the only finding is the gauge mismatch, shared by both copies.
+#[test]
+fn amalgam_pattern_reports_a_shared_thickness_warning_once() {
+    let (s, source, pattern, uncut) = patterned_sheet_nut([1.0, 0.0, 0.0], 15.0, 4.0);
+    let note = "SheetThickness is 4 mm, but Panel is 2 mm thick";
+    assert_eq!(press_warning(&s, source), note);
+    let warning = press_warning(&s, pattern);
+    assert_eq!(warning, note);
+    check_pattern_nut_volume(&s, source, pattern, uncut, 3);
+}
