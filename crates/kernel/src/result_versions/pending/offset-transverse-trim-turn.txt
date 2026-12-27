@@ -1,0 +1,1 @@
+offset: Repeated transverse trim cuts stay on the original edge turn when thickening folded sheets with circular boundaries (#42418)

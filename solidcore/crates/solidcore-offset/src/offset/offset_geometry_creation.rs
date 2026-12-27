@@ -76,6 +76,12 @@
 //!   the edge itself runs on the curve it continued, and that span's middle is taken, not a
 //!   drop, whose solve can give a point of another turn only (#38395). Solidcore-native, no fork
 //!   commit.
+//! - **Transverse cuts on the edge's turn.** A sharp neighbour's intersection, and
+//!   a dropped endpoint, can also occur on several turns of a continued curve. Once
+//!   the curve/surface solver preserves distinct passages, the nearest geometric cut
+//!   is taken on the edge's turn by the same `passages_on_one_turn` rule. The cut's
+//!   position and the solve's tolerance do not change. Closed edges keep both ends
+//!   of their full curve; range solutions retain both endpoint candidates.
 //! - **An edge between coplanar planes, at its vertex's image.** `trim_extended_edge` takes
 //!   the vertex's image as an end candidate, as for a lamina edge, for an edge between two
 //!   planar faces on one plane whose tangent neighbours at the vertex run between the same
@@ -7952,8 +7958,63 @@ impl OffsetGeometryCreation {
                 }
             }
 
-            // search every solution for the one closest to the BaseVertex to use as the trimPoint
+            // A transverse cut, like a vertex image, can occur on every turn of an
+            // extended curve. Distance to the old vertex chooses the geometric cut,
+            // but cannot choose its passage: residual ordering can give the two ends
+            // different turns. Keep that cut on the edge's turn before comparing
+            // candidates. Ranges still contribute both ends in the search below.
             let base_point = brep.vertex_point(base_vertex)?;
+            let same_tol = 10.0 * self.this_approx_tol_3d;
+            let mut on_turn = None;
+            if !vertex_image && !brep.edge_is_closed(base_edge)? && solutions.len() > 1 {
+                let mut passages = Vec::new();
+                let mut points = Vec::new();
+                let mut nearest: Option<(f64, Point3)> = None;
+                for solution in solutions.as_slice() {
+                    let parameter = solution.start.param(0)?;
+                    let point = curve_of(brep, curve_3d)?.evaluate_point(k, parameter)?;
+                    passages.push(parameter);
+                    points.push(point);
+                    if solution.solution_type != SolutionType::RangeOfValues {
+                        let off = distance(point, base_point);
+                        if nearest.is_none_or(|(least, _)| off < least) {
+                            nearest = Some((off, point));
+                        }
+                    }
+                }
+                if let Some((_, point)) = nearest {
+                    let repeats = points
+                        .iter()
+                        .filter(|&&p| distance(p, point) <= same_tol)
+                        .count();
+                    if repeats > 1 {
+                        let middle = match edge_middle {
+                            Some(middle) => middle,
+                            None => Self::edge_middle_passage(
+                                k,
+                                brep,
+                                base_edgeuse,
+                                curve_3d,
+                                same_tol,
+                            )?,
+                        };
+                        edge_middle = Some(middle);
+                        if let Some(middle) = middle {
+                            on_turn = Some(passages_on_one_turn(
+                                k,
+                                curve_of(brep, curve_3d)?,
+                                &passages,
+                                point,
+                                base_point,
+                                middle,
+                                same_tol,
+                            )?);
+                        }
+                    }
+                }
+            }
+
+            // search every solution for the one closest to the BaseVertex to use as the trimPoint
             // Not upstream (WR-673, #2174; the fork's
             // tangency-labs/smlib@7ee0876): an open edge's second trim point is where its
             // other vertex goes, never the first trim point again reached round a closed 3D
@@ -7964,7 +8025,6 @@ impl OffsetGeometryCreation {
             // that is short now keeps its real second point, however near the first, on
             // either side of the seam.
             let open_second = i == 1 && !brep.edge_is_closed(base_edge)?;
-            let same_tol = 10.0 * self.this_approx_tol_3d;
             let ends_apart = open_second && open_edge_ends_apart(brep, base_edge, same_tol)?;
             let first_again = |t: f64| -> Result<bool> {
                 if !open_second {
@@ -8011,6 +8071,11 @@ impl OffsetGeometryCreation {
                 None
             };
             for (ix, sol) in solutions.as_slice().iter().enumerate() {
+                if sol.solution_type != SolutionType::RangeOfValues
+                    && on_turn.as_ref().is_some_and(|kept| !kept.contains(&ix))
+                {
+                    continue;
+                }
                 let t = sol.start.param(0)?;
                 let twin = if closed_second {
                     seam_twin(k, curve_of(brep, curve_3d)?, t, same_tol)?
