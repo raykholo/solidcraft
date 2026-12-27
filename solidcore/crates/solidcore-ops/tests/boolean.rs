@@ -61,6 +61,62 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// A torus R=150, r=50 in a sphere of radius 199.999, centre (0.001, 0, 0).
+/// Writing rho=150+50 cos(phi), its intersection satisfies
+/// (15000 - 0.1 cos(theta)) (1 - cos(phi)) = 0.4 (1 - cos(theta)).
+/// The upper and lower branches meet at (200, 0, 0), a corner of the torus's domain.
+///
+/// By hand, with e=0.001, the radial gap at height z is
+/// e (1-cos(theta)) - 3 z^2/400 to leading order. Integrating rho d(rho) dz d(theta)
+/// over that cap gives 256000/9 sqrt(2/3) e^(3/2) = 0.7344323975 mm^3.
+/// For |z| < 0.517 the exact radial gap is between D - 0.00750027 z^2 and
+/// (1 + 0.000005001) D - 0.00749998 z^2, D=e (1-cos(theta)), and the mean
+/// radius lies in [199.997, 200]. Integrating those parabolas bounds the error below
+/// 0.0001 mm^3; 0.005 resolves the missing sliver.
+/// The y-offset row is the issue's working neighbour, with the same volume by rotation.
+#[test]
+fn a_ring_standing_out_of_a_ball_except_at_its_seam_corner_keeps_the_sliver() {
+    all_fixes();
+    let radius = 199.999;
+    let sphere = 4.0 * PI / 3.0 * radius * radius * radius;
+    let torus = 2.0 * PI * PI * 150.0 * 50.0 * 50.0;
+    let sliver = 0.734_432_397_5;
+    let upright = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    // A rigid quarter turn about x puts the ring's axis along -y, keeping its seam corner.
+    let sideways = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (center, pose) in [
+        ([0.001, 0.0, 0.0], upright),
+        ([0.001, 0.0, 0.0], sideways),
+        ([0.0, 0.001, 0.0], upright),
+    ] {
+        for (op, want) in [
+            (BooleanOp::Intersect, torus - sliver),
+            (BooleanOp::Union, sphere + sliver),
+            (BooleanOp::Subtract, sphere - torus + sliver),
+        ] {
+            let ball = make_sphere(center, 199.999).unwrap();
+            let ring = solidcore_ops::make_torus([0.0; 3], 150.0, 50.0).unwrap();
+            ball.transform(&pose).unwrap();
+            ring.transform(&pose).unwrap();
+            let made = boolean(ball, ring, op).unwrap().expect("a nonempty solid");
+            let got = volume(&made);
+            assert!((got - want).abs() < 0.005, "{center:?}: {got}, want {want}");
+            let report = made.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "{}", report.text);
+        }
+    }
+}
+
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
 /// boxes made as the app makes them (tangency-labs/solidcraft#27209): each a rectangle extruded
 /// up, the pocket from z = 0.17 by 0.25 - 0.17 (a rounding under 0.08), and every tolerance
