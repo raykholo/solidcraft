@@ -409,6 +409,8 @@ fn amalgamate_refuses_bad_sources_without_changing_the_timeline() {
     run(&mut s, "solid.amalgamate", json!({"path": new_tool, "seeds": [seed("a")]}));
     assert_eq!(s.doc.amalgam_new.len(), 1);
     assert_eq!(s.doc.occurrences.len(), 1);
+    let refused = s.execute("timeline.export_script", &json!({})).unwrap_err().to_string();
+    assert!(refused.contains("New bodies from an Amalgamate"), "{refused}");
 }
 
 #[test]
