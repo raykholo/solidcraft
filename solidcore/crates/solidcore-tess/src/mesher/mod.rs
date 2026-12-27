@@ -5225,8 +5225,21 @@ fn plan_face_split(
     // up without them. A strip between two straight edges that join the same two vertices (an
     // imported sliver, its short sides within the vertices' tolerance) is made of them alone:
     // both edges have the same nodes, and the faces either side of it meet there.
-    if lenient == Lenient::No && !closed_boundary(&ranges, &fixed, &uvs, &triangles) {
-        return Err(fail("triangulation does not follow the boundary"));
+    if lenient == Lenient::No
+        && let Some(defect) = boundary_defect(&ranges, &fixed, &uvs, &triangles)
+    {
+        let (a, b) = defect.nodes;
+        return Err(fail(&format!(
+            "triangulation does not follow the boundary: side {a}-{b}, \
+             boundary runs {:?}, triangle uses {}; parameters {:?} to {:?}, \
+             shared points {:?} to {:?}",
+            defect.runs,
+            defect.triangles,
+            uvs.get(a as usize),
+            uvs.get(b as usize),
+            fixed.get(a as usize),
+            fixed.get(b as usize),
+        )));
     }
     // At a pole the boundary has two copies of one node: a triangle on both copies has two
     // corners at one point and no area (its other two sides are one segment both ways).
@@ -5646,6 +5659,15 @@ fn graded(a: [f64; 2], b: [f64; 2], sa: f64, sb: f64, h: f64, speed: [f64; 2], f
     all.into_iter().filter(|t| *t > 0.0 && *t < 1.0).collect()
 }
 
+/// A missing or multiply covered boundary or interior side.
+#[derive(Debug, PartialEq, Eq)]
+struct BoundaryDefect {
+    nodes: (u32, u32),
+    /// Forward and reverse boundary runs; absent for an interior triangle side.
+    runs: Option<(u32, u32)>,
+    triangles: u32,
+}
+
 /// Every boundary segment (consecutive nodes of a loop) is the side of one triangle — two for
 /// an interior slit where the face lies on both sides, or none where an exterior slit or seam
 /// runs outside the face — and every interior triangle side is shared by two triangles: the face
@@ -5655,12 +5677,16 @@ fn graded(a: [f64; 2], b: [f64; 2], sa: f64, sb: f64, h: f64, speed: [f64; 2], f
 /// the very same (u, v), which the triangulation takes as one point: two loops touching at a vertex
 /// they share (a ring standing on a perforated plate, tangent to the holes beside it). A seam's two
 /// uses are at one point in space but a period apart in (u, v), and stay two.
-fn closed_boundary(
+///
+/// Reports the first boundary defect by canonical node pair, or the first interior defect
+/// when every boundary side is covered. The check is topological: a stored edge/face gap
+/// cannot justify an absent triangle or an open mesh.
+fn boundary_defect(
     ranges: &[std::ops::Range<usize>],
     fixed: &[Vec3],
     uvs: &[[f64; 2]],
     triangles: &[[u32; 3]],
-) -> bool {
+) -> Option<BoundaryDefect> {
     let mut one: Vec<u32> = (0..fixed.len() as u32).collect();
     let root = |one: &[u32], mut i: u32| {
         while let Some(&j) = one.get(i as usize).filter(|j| **j != i) {
@@ -5754,18 +5780,48 @@ fn closed_boundary(
             .count();
         crossed % 2 == 0
     };
-    runs.iter().all(|(k, &(fwd, bwd, ends))| match sides.get(k) {
-        Some(&t) => {
-            if fwd + bwd == 1 {
-                t == 1
-            } else {
-                fwd == bwd && t == fwd + bwd
-            }
-        }
-        None => fwd == bwd && outside(*k, ends),
-    }) && sides
+    let boundary = runs
         .iter()
-        .all(|(k, &m)| runs.contains_key(k) || m == 2)
+        .filter(|(k, entry)| {
+            let (fwd, bwd, ends) = **entry;
+            !match sides.get(*k) {
+                Some(&t) => {
+                    if fwd + bwd == 1 {
+                        t == 1
+                    } else {
+                        fwd == bwd && t == fwd + bwd
+                    }
+                }
+                None => fwd == bwd && outside(**k, ends),
+            }
+        })
+        .min_by_key(|(k, _)| **k)
+        .map(|(k, &(fwd, bwd, ends))| BoundaryDefect {
+            nodes: ends,
+            runs: Some((fwd, bwd)),
+            triangles: sides.get(k).copied().unwrap_or(0),
+        });
+    boundary.or_else(|| {
+        sides
+            .iter()
+            .filter(|(k, m)| !runs.contains_key(*k) && **m != 2)
+            .min_by_key(|(k, _)| **k)
+            .map(|(&nodes, &triangles)| BoundaryDefect {
+                nodes,
+                runs: None,
+                triangles,
+            })
+    })
+}
+
+#[cfg(test)]
+fn closed_boundary(
+    ranges: &[std::ops::Range<usize>],
+    fixed: &[Vec3],
+    uvs: &[[f64; 2]],
+    triangles: &[[u32; 3]],
+) -> bool {
+    boundary_defect(ranges, fixed, uvs, triangles).is_none()
 }
 
 #[cfg(test)]

@@ -1592,6 +1592,37 @@ fn closed_boundary_allows_exterior_slits_and_rejects_broken_interior_slits() {
     );
 }
 
+/// A missing triangle leaves the square's sides 2-3 and 3-0 uncovered. Report 3-0 first by
+/// canonical node order, independently of map order, including its one reverse boundary run.
+#[test]
+fn a_boundary_failure_names_the_missing_side_and_its_triangle_count() {
+    let uvs = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]];
+    let mut fixed: Vec<Vec3> = uvs.iter().map(|q| Vec3::new(q[0], q[1], 0.0)).collect();
+    let ranges = std::slice::from_ref(&(0..4));
+    for _ in 0..16 {
+        assert_eq!(
+            boundary_defect(ranges, &fixed, &uvs, &[[0, 1, 2]]),
+            Some(BoundaryDefect {
+                nodes: (3, 0),
+                runs: Some((0, 1)),
+                triangles: 0,
+            }),
+        );
+    }
+    assert_eq!(
+        boundary_defect(ranges, &fixed, &uvs, &[[0, 1, 2], [0, 1, 2]]),
+        Some(BoundaryDefect {
+            nodes: (0, 1),
+            runs: Some((1, 0)),
+            triangles: 2,
+        }),
+    );
+    // A shared boundary point off the support changes no side incidence: local tolerance
+    // belongs to the geometric boundary validation, never to this closure check.
+    fixed[3].z = 0.003;
+    assert!(boundary_defect(ranges, &fixed, &uvs, &[[0, 1, 2], [0, 2, 3]]).is_none());
+}
+
 /// #20804: `inverted_exterior_pinch_cycles` catches non-crossing sub-tolerance pinched sub-cycles
 /// whose winding opposes their own loop area (outer CCW and inner CW), while ignoring valid
 /// figure-8 pinches, zero-area exterior slit whiskers, and slit-connected CW holes (`winding != 0`).

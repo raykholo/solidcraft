@@ -849,6 +849,145 @@ fn edges_off_their_face_within_tolerance_are_not_split_without_end_on_the_mesh_p
     assert_closed(&w, "box with a lifted top");
 }
 
+/// A rational spline wall and its planar cap share an imported-style closed rim displaced
+/// radially and axially by g = 0.002 mm. Its distance to either support is g; its distance
+/// to their exact intersection is sqrt(2) g, covered by the stated local tolerances. The
+/// supports and their pcurves still define V = integral_0^h pi r^2 dz = pi r^2 h.
+#[test]
+fn a_tolerant_closed_rim_between_a_spline_and_a_plane_meshes_closed() {
+    for (radius, height) in [(3.0, 8.0), (6.0, 11.0)] {
+        for gap in [0.0, 0.002] {
+            let mut b = record(&make_cylinder([0.0; 3], radius, height).expect("cylinder"));
+            let wall = b.faces.iter().position(|f| matches!(f.surface, brep::Surface::Cylinder { .. })).expect("wall");
+            // The record's domains and pcurves already use these exact NURBS parameters.
+            b.faces[wall].surface = b.faces[wall].nurbs.take().expect("the cylinder's spline form");
+            assert!(matches!(b.faces[wall].surface, brep::Surface::RationalSpline { .. } | brep::Surface::Spline { .. }));
+            let rim = b.edges.iter().position(|e| {
+                e.vertices[0] == e.vertices[1]
+                    && matches!(&e.curve, brep::Curve::Circle { frame, .. } if (frame.origin[2] - height).abs() < 1e-9)
+            }).expect("top rim");
+            let vertex = b.edges[rim].vertices[0] as usize;
+            let original_vertex = b.vertices[vertex].point;
+            let seam = b.edges.iter().position(|e| {
+                e.vertices[0] != e.vertices[1] && e.vertices.contains(&(vertex as u32))
+            }).expect("the wall's seam");
+            let mut curve = b.edges[rim].nurbs.take().expect("the rim's spline form");
+            let scale = (radius + gap) / radius;
+            match &mut curve {
+                brep::Curve::Spline { points, .. } => {
+                    for p in points {
+                        p[0] *= scale;
+                        p[1] *= scale;
+                        p[2] += gap;
+                    }
+                }
+                brep::Curve::RationalSpline { homogeneous, .. } => {
+                    for p in homogeneous {
+                        p[0] *= scale;
+                        p[1] *= scale;
+                        p[2] += gap * p[3];
+                    }
+                }
+                other => panic!("a rim spline: {other:?}"),
+            }
+            b.edges[rim].curve = curve;
+            b.vertices[vertex].point = [original_vertex[0] * scale, original_vertex[1] * scale, height + gap];
+            if gap > 0.0 {
+                b.edges[rim].tolerance = 0.008;
+                b.edges[seam].tolerance = 0.008;
+                b.vertices[vertex].tolerance = 0.012;
+            }
+            let exact = std::f64::consts::PI * radius * radius * height;
+            let size = 2.0 * radius + height;
+            let mut enclosures = Vec::new();
+            for level in 0..3 {
+                let chord = radius / (15000.0 * f64::from(2_u32.pow(level)));
+                // Zero is outside MeshSpec's angle range. One degree keeps shaping cheap;
+                // the shrinking chord and side, rather than triangle quality, are under test.
+                let spec = MeshSpec { chord, size: Some(radius / (3.0 * f64::from(2_u32.pow(level)))), min_angle: 1.0 };
+                let what = format!("r={radius}, h={height}, gap={gap}, chord={chord}");
+                if gap > 0.0 && level == 2 {
+                    // The chord allowance alone cannot cover the lifted pcurve's gap. A
+                    // copy lacking the rim's stated allowance must still be refused.
+                    assert!(10.0 * chord < gap);
+                    let mut uncovered = b.clone();
+                    uncovered.edges[rim].tolerance = 0.0;
+                    let error = crate::mesh(&uncovered, &spec, size, None).err().expect("an uncovered trim gap is refused");
+                    assert!(matches!(error, TessError::Failed(why) if why.contains("pcurve") && why.contains("off the edge")));
+                }
+                let (plan, stats) = meshed(&b, &spec, size, None);
+                assert!(stats.unmeshed.is_empty(), "{what}: {:?}", stats.unmeshed);
+                let (drawn, refused) = plan.evaluate();
+                assert!(refused.is_empty(), "{what}: {refused:?}");
+                assert_nothing_folds(&drawn, &what);
+                assert!(drawn.tri_face.iter().any(|&f| f as usize == wall), "{what}: the spline wall is present");
+                let (w, refused) = plan.welded().expect("welded");
+                assert!(refused.is_empty(), "{what}: {refused:?}");
+                assert_closed(&w, &what);
+
+                // Pull the displaced boundary nodes back to the known supports, retaining
+                // exactly the mesh's connectivity. The line seam uses its shared vertices,
+                // so its interior nodes move with the rim vertex and are restored too.
+                let mut on_support = w.clone();
+                for &i in &w.edges[rim] {
+                    let p = w.positions[i as usize];
+                    on_support.positions[i as usize] = P::new(p.x / scale, p.y / scale, height);
+                }
+                for &i in &w.edges[seam] {
+                    let p = w.positions[i as usize];
+                    on_support.positions[i as usize] = P::new(original_vertex[0], original_vertex[1], p.z * height / (height + gap));
+                }
+
+                // On the supports, every wall triangle spans an angular arc Delta < pi/2.
+                // Its radial projection stays between r cos(Delta/2) and r, so the volume
+                // deficit is at most pi r^2 h sin^2(Delta/2) = V (1-cos Delta)/2.
+                let mut least_cos = 1.0_f64;
+                for (t, &face) in on_support.triangles.iter().zip(&on_support.tri_face) {
+                    if face as usize != wall {
+                        continue;
+                    }
+                    for k in 0..3 {
+                        let (a, c) = (on_support.positions[t[k] as usize], on_support.positions[t[(k + 1) % 3] as usize]);
+                        least_cos = least_cos.min((a.x * c.x + a.y * c.y) / (radius * radius));
+                    }
+                }
+                assert!(least_cos > 0.0, "{what}: wall triangles stay in one quarter turn");
+                let curvature = 0.5 * exact * (1.0 - least_cos).max(0.0);
+
+                // For the closed linear homotopy q_i(s)=p_i+s d_i, the divergence
+                // theorem gives V'(s)=sum_t (d_a+d_b+d_c) dot ((q_b-q_a) cross
+                // (q_c-q_a))/6. Enclose the three polynomial coefficients and integrate
+                // their absolute values. Shared rim ribbons cancel in this flux; the
+                // bound tends to zero with the adjacent triangles' support areas.
+                let mut boundary = 0.0;
+                for t in &w.triangles {
+                    let p = t.map(|i| on_support.positions[i as usize]);
+                    let d = t.map(|i| sub(w.positions[i as usize], on_support.positions[i as usize]));
+                    let total: [f64; 3] = std::array::from_fn(|k| d.iter().map(|p| p[k]).sum());
+                    let (e, f) = (sub(p[1], p[0]), sub(p[2], p[0]));
+                    let de: [f64; 3] = std::array::from_fn(|k| d[1][k] - d[0][k]);
+                    let df: [f64; 3] = std::array::from_fn(|k| d[2][k] - d[0][k]);
+                    let (ef, ed) = (cross(de, f), cross(e, df));
+                    let mixed = std::array::from_fn(|k| ef[k] + ed[k]);
+                    boundary += (dot(total, cross(e, f)).abs()
+                        + 0.5 * dot(total, mixed).abs()
+                        + dot(total, cross(de, df)).abs() / 3.0) / 6.0;
+                }
+                // Each determinant and its accumulation round at this origin/size scale.
+                let rounding = 64.0 * f64::EPSILON * w.triangles.len() as f64 * det::powi(size, 3);
+                let supported = enclosed_volume(&on_support);
+                let volume = enclosed_volume(&w);
+                assert!((supported - exact).abs() <= curvature + rounding, "{what}: support volume {supported}, exact {exact}");
+                assert!((volume - supported).abs() <= boundary + rounding, "{what}: boundary displacement volume");
+                let enclosure = curvature + boundary + rounding;
+                assert!((volume - exact).abs() <= enclosure, "{what}: volume {volume}, exact {exact}, enclosure {enclosure}");
+                enclosures.push(enclosure);
+            }
+            assert!(enclosures[2] < enclosures[0], "the volume enclosure shrinks with the chord: {enclosures:?}");
+        }
+    }
+}
+
 /// A size function that asks for half the side inside a ball on the box's top face: the sides
 /// there are shorter (none longer than 1.5 times the local side, its edge segments no longer
 /// than it) and the face has more triangles there than without it; it stays closed.
