@@ -37,6 +37,8 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use solidcore_kernel::attempts;
+
 use super::ball_regular::{ball_section_at, ball_section_from, ops_of, set_ball_radius};
 use super::fit_size::{circle_of, support_of, Support};
 use super::{FilletObject, FilletSession, PastWalls, SessionObjects, SolverObject};
@@ -286,15 +288,25 @@ impl FilletSession<'_> {
         // (a plate's face beside 408 rims has their 1632 edges: #6478)
         let mut tangency = Tangency::default();
         for (i, &id) in ids.iter().enumerate() {
+            let mut traced = attempts::begin("P42228.roll_over_tangent_edges");
+            traced.note("solver", &i);
+            traced.note("lone", &lone);
+            traced.note("classify_only", &self.executive.classify_only);
+            traced.note("own_decision", &format_args!("{:?}", own_decisions.get(i)));
             self.objects.solver_mut(id)?.base_mut().rollover_proof = RolloverProof::AfterTrace;
             let Some(inputs) = all_inputs.get(i).and_then(Option::as_ref) else {
+                traced.none("no rollover inputs");
                 continue;
             };
+            traced.note("edge", &format_args!("{:?}", inputs.edge));
+            traced.note("faces", &format_args!("{:?}", inputs.faces));
+            traced.note("offsets", &format_args!("{:?}", inputs.offsets));
             let apart = if lone {
                 Apart::No
             } else {
                 self.round_apart(k, i, ends.as_deref(), inputs, &decided, &mut tangency)?
             };
+            traced.note("apart", &(apart != Apart::No));
             let closed = if lone || apart != Apart::No {
                 match own_decisions.get_mut(i).and_then(Option::take) {
                     Some(decision) => decision?,
@@ -309,6 +321,7 @@ impl FilletSession<'_> {
             } else {
                 None
             };
+            traced.note("closed", &format_args!("{closed:?}"));
             // a round main leaves unrolled (its closed form rolls no side, or a straight
             // edge it does not decide) goes to its sections only by a sharp far edge
             let sharp = !self.executive.classify_only
@@ -320,6 +333,7 @@ impl FilletSession<'_> {
                 }
                 && sharp_far_edge(k, &*self.objects.target, inputs, &mut tangency)?;
             let onto_edge_only = sharp && closed.is_some();
+            traced.note("sharp", &sharp);
             let mut rollovers = if let Some(rollovers) = closed.filter(|_| !sharp) {
                 // the section is every section only on a face beyond that is prismatic
                 // along the edge too; elsewhere the rolled rails are proved after the trace
@@ -366,7 +380,7 @@ impl FilletSession<'_> {
                 // smooth edge onto a face that no face at an open end of its edge meets: noted
                 // with the largest radius whose rail does not
                 if !lone && !onto_edge_only {
-                    if let Some(limit) = rolled_end_unbuilt(
+                    let limit = rolled_end_unbuilt(
                         k,
                         on,
                         solver,
@@ -374,7 +388,10 @@ impl FilletSession<'_> {
                         i,
                         ends.as_deref(),
                         &mut tangency,
-                    )? {
+                    )?;
+                    traced.note("rolled_end_unbuilt", &limit.is_some());
+                    traced.note("rolled_end_limit", &format_args!("{limit:?}"));
+                    if let Some(limit) = limit {
                         self.objects.rolled_ends_unbuilt.push((id, limit));
                     }
                 }
@@ -421,11 +438,13 @@ impl FilletSession<'_> {
                 }
             }
 
+            traced.note("selected_rollovers", &format_args!("{rollovers:?}"));
             for (rail, rollover) in rollovers.into_iter().enumerate() {
                 if let Some(rollover) = rollover {
                     self.roll_rail_over(k, id, rail, rollover)?;
                 }
             }
+            traced.built();
         }
         Ok(())
     }
@@ -455,7 +474,11 @@ impl FilletSession<'_> {
         decided: &[Decision],
         tangency: &mut Tangency,
     ) -> Result<Apart> {
+        let mut traced = attempts::begin("P42228.round_apart");
+        traced.note("solver", &i);
+        traced.note("ends", &format_args!("{ends:?}"));
         let Some(ends) = ends else {
+            traced.none("no ends");
             return Ok(Apart::No);
         };
         let others: Vec<VertexId> = ends
@@ -466,6 +489,7 @@ impl FilletSession<'_> {
             .collect();
         let met = |vertices: &[VertexId]| vertices.iter().any(|v| others.contains(v));
         if ends.get(i).is_none_or(|own| met(own)) {
+            traced.none("shared end or missing own ends");
             return Ok(Apart::No);
         }
         let target = &mut *self.objects.target;
@@ -486,6 +510,10 @@ impl FilletSession<'_> {
                     let on_face = face_vertices(target, f)?;
                     if f == face {
                         if met(&on_face) {
+                            traced.note("source_face", &format_args!("{face:?}"));
+                            traced.note("smooth_edge", &format_args!("{e:?}"));
+                            traced.note("face_vertices", &format_args!("{on_face:?}"));
+                            traced.none("another pick has a vertex on the source face");
                             return Ok(Apart::No);
                         }
                         continue;
@@ -499,12 +527,17 @@ impl FilletSession<'_> {
                             None => true,
                         };
                         if rolls_over_t || own.iter().any(|v| t_ends.contains(v)) {
+                            traced.note("other_solver", &j);
+                            traced.note("rolls_over_t", &rolls_over_t);
+                            traced.note("smooth_edge", &format_args!("{e:?}"));
+                            traced.none("another pick reaches the seam or the face beyond");
                             return Ok(Apart::No);
                         }
                     }
                 }
             }
         }
+        traced.built();
         Ok(Apart::Clear)
     }
 
@@ -1284,14 +1317,19 @@ fn rolled_end_unbuilt(
     ends: Option<&[Vec<VertexId>]>,
     tangency: &mut Tangency,
 ) -> Result<Option<f64>> {
+    let mut observed = attempts::begin("P42228.rolled_end_unbuilt");
+    observed.note("edge", &format_args!("{:?}", inputs.edge));
     let Some(ends) = ends else {
+        observed.none("no ends");
         return Ok(None);
     };
     if inputs.chamfer {
+        observed.none("chamfer");
         return Ok(None);
     }
     let own = inputs.offsets.iter().fold(0.0_f64, |m, d| m.max(d.abs()));
     if own.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        observed.none("no positive offset");
         return Ok(None);
     }
     let mut open_ends: Vec<(VertexId, Vec<FaceId>, Vec<FaceId>)> = Vec::new();
@@ -1316,7 +1354,9 @@ fn rolled_end_unbuilt(
             open_ends.push((v, at_v, end_faces));
         }
     }
+    observed.note("open_ends", &format_args!("{open_ends:?}"));
     if open_ends.is_empty() {
+        observed.none("no open ends");
         return Ok(None);
     }
     // the sides whose face has a smooth far edge onto a face that no end face meets, found from
@@ -1360,13 +1400,16 @@ fn rolled_end_unbuilt(
             }
         }
     }
+    observed.note("sides_unbuilt", &format_args!("{sides_unbuilt:?}"));
     if !sides_unbuilt.contains(&true) {
+        observed.none("end faces meet the faces beyond");
         return Ok(None);
     }
     // a convex round only: a concave one whose contact runs off over a sharp cliff is the cliff
     // overflow's (its test builds edge uses' UV trims: asked on the pass's copy)
     let copy = tangency.concavity_copy(k, target)?;
     if !edge_bounds_material(copy, inputs.edge)? || is_concave_edge(k, copy, inputs.edge)? {
+        observed.none("not a convex material edge");
         return Ok(None);
     }
     // a side so placed whose rail lies past its face all along the edge
@@ -1376,12 +1419,15 @@ fn rolled_end_unbuilt(
     ));
     *solver.base_mut() = saved.clone();
     let Some(Some(sides)) = off? else {
+        observed.none("no sections decided");
         return Ok(None);
     };
+    observed.note("wholly_off", &format_args!("{:?}", sides.wholly_off));
     let unbuilt = (0..2).find(|&rail| {
         sides_unbuilt.get(rail) == Some(&true) && sides.wholly_off.get(rail) == Some(&true)
     });
     let Some(rail) = unbuilt else {
+        observed.none("no rail wholly off an unbuilt side");
         return Ok(None);
     };
     let mut lo = 0.0_f64;
@@ -1412,6 +1458,8 @@ fn rolled_end_unbuilt(
     }
     set_ball_radius(solver, own)?;
     *solver.base_mut() = saved;
+    observed.note("limit", &lo);
+    observed.built();
     Ok(Some(lo))
 }
 
@@ -3250,6 +3298,11 @@ impl SessionObjects<'_> {
             )
         };
         if proof == RolloverProof::ClosedForm || rolled.iter().all(Option::is_none) {
+            let mut traced = attempts::begin("P42228.rolled_rails_on_their_faces");
+            traced.note("solver_id", &format_args!("{id:?}"));
+            traced.note("closed_form", &(proof == RolloverProof::ClosedForm));
+            traced.note("rolled_faces", &format_args!("{rolled:?}"));
+            traced.none("no after-trace proof required");
             return Ok(true);
         }
         for g in geoms {
@@ -3280,7 +3333,14 @@ impl SessionObjects<'_> {
                         seam_split,
                     ),
                 };
-                if probe(within)? != Some(true) {
+                let mut traced = attempts::begin("P42228.rolled_rail_proof");
+                traced.note("solver_id", &format_args!("{id:?}"));
+                traced.note("side", &which);
+                traced.note("onto", &format_args!("{onto:?}"));
+                let within = probe(within)?;
+                traced.note("within", &format_args!("{within:?}"));
+                traced.built();
+                if within != Some(true) {
                     return Ok(false);
                 }
             }
