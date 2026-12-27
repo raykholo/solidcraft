@@ -494,6 +494,7 @@ pub fn classify_exact_blend(
             .surface
             .surface
             .with_extended_base_surface(|ext| point_and_normal(k, ext.unwrap_or(base), at))?;
+        eprintln!("DIAG solved rail={i} uv={uv:?} foot={p:?} normal={n:?} offset_point={q:?}");
         if let (Some(f), Some(u), Some(o)) = (faces.get_mut(i), uvs.get_mut(i), offs.get_mut(i)) {
             *f = face;
             *u = uv;
@@ -513,6 +514,11 @@ pub fn classify_exact_blend(
         radii_can_change,
     };
     let mut blend = classify_faces(faces, &inputs);
+    eprintln!(
+        "DIAG classified centre={centre:?} offsets={offs:?} spine={:?} chord_feet={:?}",
+        blend.spine,
+        circle_chord_feet(&blend)
+    );
     if blend.spine == BlendSpine::ConicPair {
         use crate::topology::edge;
         if let Some(curve) = edge::curve(b, e)? {

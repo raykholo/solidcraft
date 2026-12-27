@@ -18031,6 +18031,54 @@ fn two_parts_of_a_turn_read_as_one_split_wall_only_on_one_cylinder() {
     );
 }
 
+/// Diagnostic for a large chamfer of a bored ball, with a smaller chamfer as a control.
+/// In `(rho, z)`, `E = (6, 8)`, `P = (6, 8 - d)`, and Q is E rotated down by
+/// `2 asin(d / 20)`. The volume is the sphere's zone from -6 to `Q.z`, less the bore
+/// from -6 to `P.z` and the conical frustum from P to Q. At `d = 12`, `Q = (9.36, -3.52)`,
+/// `P = (6, -4)`, and `V = 168328 pi / 1875 = 282.036...` cubic millimetres.
+#[test]
+fn a_large_bored_ball_rim_chamfer_diagnoses_its_two_offset_crossings() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::{make_sphere, BooleanOp};
+
+    all_fixes();
+    for d in [4.0, 12.0] {
+        let ball = make_sphere([0.0; 3], 10.0).unwrap();
+        let floor = make_box([-20.0; 3], [40.0, 40.0, 14.0]).unwrap();
+        let cut = boolean(ball, floor, BooleanOp::Subtract).unwrap().unwrap();
+        let bore = make_cylinder([0.0, 0.0, -20.0], 6.0, 40.0).unwrap();
+        let b = boolean(cut, bore, BooleanOp::Subtract).unwrap().unwrap();
+        assert!(rel(volume(&b), PI * 1960.0 / 3.0) < 1e-9);
+        let rim = edge_at(&b, [0.0, 6.0, 8.0]);
+        eprintln!("DIAG case distance={d} rim={rim}");
+        let made = blend(&b, Blend::Chamfer, &[rim], &[d], &[], Corners::Filled);
+        eprintln!("DIAG outcome distance={d} result={made:?}");
+        made.unwrap();
+        let turn = 2.0 * det::asin(d / 20.0);
+        let (sin, cos) = det::sin_cos(turn);
+        let (rho, z) = (6.0 * cos + 8.0 * sin, 8.0 * cos - 6.0 * sin);
+        let p = 8.0 - d;
+        let want = PI
+            * (100.0 * (z + 6.0) - (z.powi(3) + 216.0) / 3.0
+                - 36.0 * (p + 6.0)
+                - (z - p) * (36.0 + 6.0 * rho + rho * rho) / 3.0);
+        let got = volume(&b);
+        eprintln!("DIAG volume distance={d} got={got} want={want} Q=({rho}, {z}) P=(6, {p})");
+        let (k, brep) = kernel_copy(&b);
+        for &e in brep.edge_list() {
+            if let Some(curve) = edge::curve(&brep, e).unwrap() {
+                let at = curve
+                    .evaluate_point(&k, edge::interval(&brep, e).unwrap().mid())
+                    .unwrap();
+                eprintln!("DIAG result_edge distance={d} edge={e:?} at={at:?}");
+            }
+        }
+        assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        assert_eq!(b.solid_count().unwrap(), 1);
+        assert!(rel(got, want) < 1e-9, "distance {d}: {got} vs {want}");
+    }
+}
+
 /// The volume and area of a ball of radius 5 about the origin with a bore of radius 2 along z,
 /// its upper rim E = (2, sqrt 21) chamfered `on_ball` on the ball and `down_bore` down the
 /// bore, each the straight line from the edge to its foot in the plane through the axis. In

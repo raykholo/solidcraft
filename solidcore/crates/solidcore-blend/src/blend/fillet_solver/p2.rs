@@ -2217,6 +2217,11 @@ impl FilletSolver {
             (_, end_p0, end_p1) = class_section(class, end_centre)?;
         }
 
+        eprintln!(
+            "DIAG revolved linear={linear_section} centre={arc_center:?} feet={:?} end_feet={:?} axis={axis_of_revolution:?} start_extension={start_on_extension} end_extension={end_on_extension}",
+            [p0, p1],
+            [end_p0, end_p1]
+        );
         // (#32353: at the start section's rail)
         let mut end_vec = if turn_at_1 { end_p1 } else { end_p0 } - origin;
 

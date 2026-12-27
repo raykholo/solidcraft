@@ -2652,6 +2652,9 @@ impl FilletSession<'_> {
                 // read on the straight section at the measured wedge, as before.
                 let own_wedge = (own - wedge).abs() <= 1e-5;
                 let exact = own_wedge && section_is_exact(k, target, id, u0, u1)?;
+                eprintln!(
+                    "DIAG section edge={id:?} size={size:?} wedge={wedge:?} own={own:?} exact={exact} stationwise={stationwise} conic={conic}"
+                );
                 // Beside a cone, along a flat that is not square to its axis, the section is no
                 // circle and changes along the edge (#38176). Two distances kept as one pair of
                 // offsets are measured on the cone's own section at the edge's middle, where
@@ -2690,7 +2693,9 @@ impl FilletSession<'_> {
                         // where a face is in the way of the one asked
                         // (`chamfer_section::blocked_by`) and the one built would land on that
                         // face all the same, at another size than the one asked.
-                        match chamfer_section::offsets(wedge, bends, size)? {
+                        let measured = chamfer_section::offsets(wedge, bends, size)?;
+                        eprintln!("DIAG measured edge={id:?} bends={bends:?} result={measured:?}");
+                        match measured {
                             chamfer_section::Section::Fits(along_first) => {
                                 let r = if on_second {
                                     [along_first[1], along_first[0]]
@@ -2813,6 +2818,10 @@ impl FilletSession<'_> {
             };
             on_curves.push(on_curve);
             let [r1, r2] = chamfer.offsets().map_err(|_| size_invalid(id))?;
+            eprintln!(
+                "DIAG chosen edge={id:?} whole_chain={whole_chain} on_curve={on_curve} offsets={:?}",
+                [r1, r2]
+            );
             // A negative offset (an acute wedge with unequal setbacks, #31223) puts the
             // offsets' meeting point past one face; the conic takes it (`tangent_conic`
             // turns that face's normal back inside the wedge). A zero one puts it on a rail,

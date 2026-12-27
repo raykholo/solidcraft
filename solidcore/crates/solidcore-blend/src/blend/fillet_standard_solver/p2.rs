@@ -665,6 +665,10 @@ fn cr_initial_body<S: ConstantRadiusOps + ?Sized>(
         at(guess_t, plus(surface1_index, 1, OP)?, OP)?,
     );
     let pnt = offset_evaluate_point(k, surface1, uv)?;
+    eprintln!(
+        "DIAG initial other_rail={other_rail} uv={uv:?} offset_point={pnt:?} radii={:?} orientations={:?}",
+        fs.fillet_radii, fs.solver.orientations
+    );
 
     let mut srf2_guess_uv = Point3::UNDEF;
 
@@ -940,6 +944,7 @@ fn cr_initial_body<S: ConstantRadiusOps + ?Sized>(
     // set output
     guess_t.push(srf2_guess_uv.x);
     guess_t.push(srf2_guess_uv.y);
+    eprintln!("DIAG initial_done other_rail={other_rail} guesses={guess_t:?}");
 
     Ok(Some(InitialValues {
         surface2_rail: other_rail,
