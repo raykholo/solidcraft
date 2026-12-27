@@ -352,3 +352,63 @@ fn a_chamfer_fills_a_corner_beside_a_hole_that_touches_the_wall() {
         assert!((added - want).abs() < 1e-4, "{edges}: {added} against {want}");
     }
 }
+
+/// #42189's two sketched rectangles extrude to 20*22*8 + 20*8*16 = 6080 mm³.
+/// A radius-r bore removes 8*pi*r². The filling adds 20*10*8/2 = 800 mm³, less
+/// integral(2*10*(1-y/8)*sqrt(r²-(y-5)²), y=max(0,5-r)..8).
+/// With t=y-5, primitives A=(t*sqrt(r²-t²)+r²*asin(t/r))/2 and
+/// B=-(r²-t²)^(3/2)/3 give the removed filling as 20*[(3/8)*A-B/8].
+/// Thus the final volumes are 5945.757751... for r=5 and 5983.760599... for r=4.9.
+/// The sketch and primitive bores must agree: changing the circle's seam cannot choose
+/// another floor. Without the fix the primitive's touching bore has two candidate plans
+/// and is refused; the sketched touching bore and the smaller bore keep their results.
+#[test]
+fn a_chamfer_fill_is_the_same_for_sketched_and_primitive_bores() {
+    for radius in [5.0_f64, 4.9] {
+        for sketched in [true, false] {
+            let mut s = Session::default();
+            for (name, z, front, height, operation) in [("A", 0, 14, 8, "new"), ("B", 8, 0, 16, "join")] {
+                run(
+                    &mut s,
+                    "sketch.create",
+                    json!({"name": name, "plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}),
+                );
+                for points in [
+                    json!([[-10, -8], [10, -8]]),
+                    json!([[10, -8], [10, front]]),
+                    json!([[10, front], [-10, front]]),
+                    json!([[-10, front], [-10, -8]]),
+                ] {
+                    run(&mut s, "sketch.line", json!({"points": points}));
+                }
+                run(&mut s, "sketch.finish", json!({}));
+                run(&mut s, "solid.extrude", json!({"sketch": name, "distance": height, "operation": operation}));
+            }
+            if sketched {
+                run(
+                    &mut s,
+                    "sketch.create",
+                    json!({"name": "H", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}),
+                );
+                run(&mut s, "sketch.circle.center", json!({"center": [0, 5], "radius": radius}));
+                run(&mut s, "sketch.finish", json!({}));
+                run(&mut s, "solid.extrude", json!({"sketch": "H", "distance": 8, "operation": "cut"}));
+            } else {
+                run(&mut s, "solid.cylinder", json!({"base": [0, 5, 0], "axis": [0, 0, 1], "radius": radius, "height": 8, "operation": "cut"}));
+            }
+            let before = 6080.0 - 8.0 * std::f64::consts::PI * radius * radius;
+            assert!((volume(&mut s) - before).abs() < 1e-4);
+            let edges = if radius == 5.0 { json!([[-5, 0, 8], [5, 0, 8]]) } else { json!([[-5, 0, 8]]) };
+            run(&mut s, "solid.chamfer", json!({"edges": edges, "distance": 10, "distance2": 8, "flip": true, "tangent_chain": false}));
+            let primitive = |t: f64| {
+                let root = (radius * radius - t * t).max(0.0).sqrt();
+                let a = (t * root + radius * radius * (t / radius).det_asin()) / 2.0;
+                let b = -root * root * root / 3.0;
+                20.0 * (0.375 * a - b / 8.0)
+            };
+            let want = before + 800.0 - (primitive(3.0) - primitive(-radius));
+            let got = volume(&mut s);
+            assert!((got - want).abs() < 1e-4, "r={radius}, sketched={sketched}: {got} against {want}");
+        }
+    }
+}

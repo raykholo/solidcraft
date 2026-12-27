@@ -47835,6 +47835,140 @@ fn a_chamfer_fill_reopens_a_hole_touching_its_wall_after_joining() {
     }
 }
 
+/// The issue's 20*22*8 floor and 20*8*16 wall have volume 6080 before boring.
+/// The radius-5 hole removes 200*pi. A 10-high, 8-deep triangular filling adds 800,
+/// less integral(20*(1-y/8)*sqrt(25-(y-5)²), y=0..8).
+/// Put t=y-5: A=(t*sqrt(25-t²)+25*asin(t/5))/2, B=-(25-t²)^(3/2)/3,
+/// so the missing fill is 20*[(3/8)*A-B/8] from -5 to 3 = 305.9237179... .
+/// Thus V=5945.757751...; taking one half of the edge gives V=5698.719610... .
+/// Rigid turns and reflection preserve these integrals. Reversing the picks or naming
+/// the wall as the first chamfer face also preserves them when its setback stays 10.
+/// The seam-zero neighbour already plans successfully. At seam 0.6131 both arc middles
+/// miss the swapped wall's apparent rim, so without the fix the two plans give `None`.
+#[test]
+fn a_chamfer_fill_chooses_its_floor_independently_of_the_bores_seam() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    all_fixes();
+    for (seam, turn, mirror, one, wall_first) in [
+        (0.0, false, false, false, false),
+        (0.6131, false, false, false, false),
+        (0.6131, true, false, false, false),
+        (0.6131, false, true, false, false),
+        (0.6131, true, true, true, false),
+        (0.6131, false, false, false, true),
+    ] {
+        let part = boolean(
+            make_box([-10.0, -8.0, 0.0], [20.0, 22.0, 8.0]).unwrap(),
+            make_box([-10.0, -8.0, 8.0], [20.0, 8.0, 16.0]).unwrap(),
+            BooleanOp::Union,
+        )
+        .unwrap()
+        .unwrap();
+        // The application's primitive is an extruded arc with this seam, rather than
+        // make_cylinder's canonical seam. Keep the same construction in this regression.
+        let bore = extrude(
+            &[Curve::Arc {
+                center: [0.0, 5.0, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                reference: [1.0, 0.0, 0.0],
+                radius: 5.0,
+                start: seam,
+                end: seam + 2.0 * PI,
+            }],
+            [0.0, 0.0, 1.0],
+            8.0,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap();
+        let body = boolean(part, bore, BooleanOp::Subtract).unwrap().unwrap();
+        let sign = if mirror { -1.0 } else { 1.0 };
+        let map = |[x, y, z]: [f64; 3]| {
+            if turn {
+                [z, x, sign * y]
+            } else {
+                [x, sign * y, z]
+            }
+        };
+        let [x, y, z] = [
+            map([1.0, 0.0, 0.0]),
+            map([0.0, 1.0, 0.0]),
+            map([0.0, 0.0, 1.0]),
+        ];
+        if turn || mirror {
+            body.transform(&[
+                [x[0], y[0], z[0], 0.0],
+                [x[1], y[1], z[1], 0.0],
+                [x[2], y[2], z[2], 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+        }
+        let picks: Vec<_> = if one {
+            vec![[-5.0, 0.0, 8.0]]
+        } else {
+            vec![[5.0, 0.0, 8.0], [-5.0, 0.0, 8.0]]
+        }
+        .into_iter()
+        .map(map)
+        .collect();
+        let edges: Vec<_> = picks.iter().map(|&p| edge_at(&body, p)).collect();
+        let plan = solidcore_ops::fill_past_rim_ordered(&body, &body.own_order(), &edges, 10.0)
+            .unwrap()
+            .expect("one floor has walls whose sides are ruled along its direction");
+        assert!(plan
+            .direction
+            .iter()
+            .zip(z)
+            .all(|(a, b)| (a - b).abs() < 1e-9));
+        assert!(!plan.openings.is_empty());
+        let out = solidcore_ops::fill_past_rim(&RimRecipeOps, &body, &plan, |carried| {
+            let result = carried.copy()?;
+            let mut edges: Vec<_> = picks.iter().map(|&p| edge_at(&result, p)).collect();
+            edges.sort_unstable();
+            edges.dedup();
+            let (first, second, normal) = if wall_first {
+                (10.0, 8.0, map([0.0, 1.0, 0.0]))
+            } else {
+                (8.0, 10.0, z)
+            };
+            chamfer_sides_facing(
+                &result,
+                &edges,
+                first,
+                ChamferSecond::Distance(second),
+                normal,
+            )?;
+            Ok(result)
+        })
+        .unwrap()
+        .unwrap();
+        let primitive = |t: f64| {
+            let root = (25.0 - t * t).sqrt();
+            let a = (t * root + 25.0 * (t / 5.0).asin()) / 2.0;
+            let b = -root * root * root / 3.0;
+            20.0 * (0.375 * a - b / 8.0)
+        };
+        let added = (800.0 - (primitive(3.0) - primitive(-5.0))) * if one { 0.5 } else { 1.0 };
+        let want = 6080.0 - 200.0 * PI + added;
+        let got = volume(&out);
+        assert!(
+            (got - want).abs() < 1e-3,
+            "seam={seam}, turn={turn}, mirror={mirror}, one={one}, wall_first={wall_first}: {got} vs {want}"
+        );
+        assert!(out.check(CheckLevel::All).unwrap().is_valid());
+        assert_eq!(
+            out.classify_point(map([0.0, 5.0, 8.5])).unwrap(),
+            solidcore_ops::PointClass::Outside
+        );
+        assert_eq!(
+            out.classify_point(map([0.0, -1.0, 12.0])).unwrap(),
+            solidcore_ops::PointClass::Inside
+        );
+    }
+}
+
 /// Two radius-2 holes at x=±4, y=2 divide the foot into spans of lengths 6, 8, 6.
 /// Pick the first two: the 14 mm run adds 14*10*8/2 = 560 before reopening holes.
 /// One whole circle and half the other are under that fill. Its height averaged

@@ -1198,13 +1198,36 @@ fn plan_with_floor(
     }))
 }
 
+/// Whether the walls' remaining neighbours are ruled along the construction's direction.
+/// The floor and outside cap are transverse; the side faces must carry on with the walls.
+/// This distinguishes two possible floors without depending on where an edge's seam puts
+/// its midpoint. A hole through a planar wall, for example, has a cylindrical neighbour
+/// whose axis crosses that direction, even when neither arc's midpoint looks like a rim.
+fn has_ruled_wall_sides(k: &Kernel, b: &Brep, plan: &FillPastRim) -> Result<bool> {
+    for &wall in &plan.walls {
+        for e in crate::topology::face::p4::edges(b, wall, None, false, None)? {
+            for face in edge::faces(b, e, None)? {
+                if face == plan.floor || plan.walls.contains(&face) || plan.outside.contains(&face)
+                {
+                    continue;
+                }
+                if !exact_ruling(k, b, face)?.is_some_and(|r| r.holds(plan.direction)) {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// Where a concave chamfer of the chain `edges`, reaching `reach` from them (its larger
 /// distance), fills past its walls' rims, and the solids that build it (the module docs).
 /// `None` where the construction does not apply: an edge not concave or not between two
 /// faces; no face, or two, that every edge has (a lone edge whose two faces both qualify is
-/// taken only where one of them gives a plan); a face beside the floor's boundary that is not a
-/// plane or a cylinder ruled along the walls' direction; faces across the walls' rims not on
-/// one plane or one cylinder holding the material, or a wall that leans more than 60 degrees
+/// taken where only one gives a plan, or only one plan has ruled wall sides); a face beside
+/// the floor's boundary that is not a plane or a cylinder ruled along the walls' direction;
+/// faces across the walls' rims not on one plane or one cylinder holding the material, or a
+/// wall that leans more than 60 degrees
 /// from square to it ([`RISE`]); an edge not below it; a floor that is not a plane or a
 /// cylinder holding the material, facing out up the direction within [`RISE`] at every edge.
 ///
@@ -1250,6 +1273,18 @@ pub fn plan(k: &Kernel, b: &mut Brep, edges: &[EdgeId], reach: f64) -> Result<Op
             let second = plan_with_floor(k, b, edges, *c, reach, tol, size)?;
             Ok(match (first, second) {
                 (Some(p), None) | (None, Some(p)) => Some(p),
+                (Some(p), Some(q)) => {
+                    // A midpoint can miss a wall's hole, admitting the swapped floor as well.
+                    // Use the complete adjacency and exact surface kinds to resolve that
+                    // ambiguity. A sole plan keeps its existing construction.
+                    let p_sides = has_ruled_wall_sides(k, b, &p)?;
+                    let q_sides = has_ruled_wall_sides(k, b, &q)?;
+                    match (p_sides, q_sides) {
+                        (true, false) => Some(p),
+                        (false, true) => Some(q),
+                        _ => None,
+                    }
+                }
                 _ => None,
             })
         }
