@@ -1,0 +1,6 @@
+solidcraft-doc tests::
+solidcraft-doc appearance
+solidcraft-doc naming
+solidcraft-engine face
+solidcraft-engine net_edits
+solidcraft-engine pick
