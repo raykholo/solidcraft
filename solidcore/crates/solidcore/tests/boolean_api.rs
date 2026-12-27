@@ -1788,6 +1788,194 @@ fn a_slab_a_hair_past_a_fillets_tangent_line_joins_valid() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// P42416: the sign of a sub-tolerance plane offset does not decide coincidence.
+/// The slab is 10 x 8 x 2; the block is 3 x 3 x 4, with its whole foot above the
+/// slab's interior. Their union is 160 + 36 - 9 d mm3 for a sink d. At sinks
+/// below the contact tolerance the shared 9 d is inside that tolerance band.
+/// Larger sinks are neighbours, not grounds for changing the coincidence rule.
+#[test]
+fn p42416_certify_planes_obey_the_contact_tolerance() {
+    use solidcore::topology::face::p2::surface;
+
+    for certify in [true, false] {
+        for depth in [1e-8, 3e-8, 0.0001, 0.001, 0.01] {
+            let mut k = rig_kernel();
+            k.certify_geometry = certify;
+            let a = api::create_box(&mut k, Point3::ZERO, 10.0, 8.0, 2.0).unwrap();
+            for offset in [-depth, depth] {
+                let b = api::create_box(
+                    &mut k,
+                    Point3::new(1.0, 1.0, 2.0 + offset),
+                    3.0,
+                    3.0,
+                    4.0,
+                )
+                .unwrap();
+                // The horizontal faces are picked by the centre of their bounds,
+                // not by primitive face numbering.
+                let horizontal = |body: &Brep, z: f64| {
+                    body.faces()
+                        .ids()
+                        .find(|&f| {
+                            let s = surface(body, f).unwrap().unwrap();
+                            let d = s.natural_uv_domain_with_nurb(&k).unwrap();
+                            let p = s.evaluate_point(&k, d.evaluate(0.5, 0.5)).unwrap();
+                            (p.z - z).abs() < 1e-12
+                        })
+                        .unwrap()
+                };
+                let af = horizontal(&a, 2.0);
+                let bf = horizontal(&b, 2.0 + offset);
+                let sa = surface(&a, af).unwrap().unwrap();
+                let sb = surface(&b, bf).unwrap().unwrap();
+                let tolerance = a.tolerance();
+                for (s, other) in [(sa, sb), (sb, sa)] {
+                    let c = s.coincidence_check(&k, other, tolerance, false).unwrap();
+                    println!(
+                        "P42416 plane certify={certify} offset={offset:e} tolerance={tolerance:e} answer={c:?}"
+                    );
+                    assert_eq!(c.are_coincident, depth < tolerance);
+                }
+            }
+            for reverse in [false, true] {
+                let b = api::create_box(
+                    &mut k,
+                    Point3::new(1.0, 1.0, 2.0 - depth),
+                    3.0,
+                    3.0,
+                    4.0,
+                )
+                .unwrap();
+                let a = a.clone_standing_for_self_keeping_definitions().unwrap();
+                let (a, b) = if reverse { (b, a) } else { (a, b) };
+                let union = boolean_union(&mut k, a, b).unwrap();
+                assert!(solidcore::topology::brep::p2::is_manifold_solid(&union).unwrap());
+                assert_eq!(
+                    union
+                        .regions()
+                        .ids()
+                        .filter(|&r| union.region(r).unwrap().is_void() == 0)
+                        .count(),
+                    1
+                );
+                assert_closed_with_volume(
+                    &mut k,
+                    union,
+                    196.0 - 9.0 * depth,
+                    196.0 * VOLUME_REL_TOL,
+                );
+            }
+        }
+    }
+}
+
+/// A diagnostic, not a claimed reproduction or a regression expectation for #42416.
+/// The slab, its two rounds, and the block are the issue's first example.
+///
+/// Build once per construction mode and copy the same geometry into each join
+/// mode: this separates changed blend construction from changed classification.
+/// Each attempts record is printed even when construction or the join refuses.
+#[cfg(feature = "attempts")]
+#[test]
+fn p42416_certify_join_probe() {
+    use solidcore::blend::fillet_executive::api::fillet_edges;
+    use solidcore::query::api_queries::edge_closest_point;
+
+    let drain = || {
+        for line in solidcore::attempts::take_jsonl().lines() {
+            println!("P42416 {line}");
+        }
+    };
+    for build_certify in [true, false] {
+        let mut k = rig_kernel();
+        k.certify_geometry = build_certify;
+        let built = (|| -> solidcore::Result<Brep> {
+            let mut slab = api::create_box(&mut k, Point3::ZERO, 10.0, 8.0, 2.0)?;
+            for (point, radius, xsect, continuity) in [
+                (Point3::new(5.0, 8.0, 2.0), 0.54, 2, 2),
+                (Point3::new(0.0, 3.2, 2.0), 0.19, 1, 1),
+            ] {
+                let edge = slab
+                    .edges()
+                    .ids()
+                    .find(|&e| {
+                        edge_closest_point(&k, &slab, e, point)
+                            .is_ok_and(|p| p.closest.distance < 1e-9)
+                    })
+                    .unwrap();
+                fillet_edges(&mut k, &mut slab, &[edge], radius, xsect, continuity, 1.0)?;
+            }
+            Ok(slab)
+        })();
+        println!(
+            "P42416 construction certify={build_certify} result={:?}",
+            built.as_ref().map(|b| b.faces().ids().count())
+        );
+        drain();
+        let Ok(slab) = built else {
+            continue;
+        };
+        for f in slab.faces().ids() {
+            let face = slab.face(f).unwrap();
+            let surface = face.surface.as_ref().unwrap();
+            println!(
+                "P42416 built_face certify={build_certify} face={f:?} tolerance={:e} bound={:e} fitted={}",
+                face.tolerance,
+                surface.certified_bound(),
+                surface.net_is_fitted()
+            );
+        }
+        // The issue's own block, from x = left to 5, and its sink; 0.0001 joins there.
+        for (left, length) in [(0.08414055570198163, 4.915859444298018)] {
+            for depth in [1e-8, 0.0001] {
+                for join_certify in [true, false] {
+                    for reverse in [false, true] {
+                        let mut k = rig_kernel();
+                        k.certify_geometry = join_certify;
+                        println!(
+                            "P42416 join build_certify={build_certify} join_certify={join_certify} left={left} length={length} sink={depth:e} reverse={reverse}"
+                        );
+                        let a = solidcore::topology::brep::p3::brep_copy(&mut k, &slab).unwrap();
+                        let b = api::create_box(
+                            &mut k,
+                            Point3::new(left, -2.0, 2.0 - depth),
+                            length,
+                            10.045200020401078,
+                            3.0,
+                        )
+                        .unwrap();
+                        let (a, b) = if reverse { (b, a) } else { (a, b) };
+                        let result = boolean_union(&mut k, a, b);
+                        drain();
+                        match result {
+                            Ok(mut b) => {
+                                let check = check_brep(&mut k, &mut b, CheckLevel::Level2)
+                                    .map(|r| (r.is_valid(), format!("{:?}", r.lines())));
+                                let solids: Vec<_> = b
+                                    .regions()
+                                    .ids()
+                                    .filter(|&r| b.region(r).unwrap().is_void() == 0)
+                                    .collect();
+                                let store = AttributeStore::new();
+                                let attrs = PropertyAttributes {
+                                    store: &store,
+                                    key_of: &|_| ObjectKey(0),
+                                };
+                                let volume = brep_volume(&k, &mut b, 1e-7, &attrs);
+                                println!(
+                                    "P42416 result solids={solids:?} volume={volume:?} check={check:?}"
+                                );
+                            }
+                            Err(error) => println!("P42416 refusal {error:?}"),
+                        }
+                        drain();
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A through bore whose cap is almost coincident with a cylinder's cap. The two
 /// cylinder seams differ, and the bore axis tilts by 1e-5 radians. Both bore caps
 /// lie outside the stock, so every slice normal to the stock axis loses the same

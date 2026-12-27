@@ -1954,8 +1954,26 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     }
                     _ => tol,
                 };
-                let (are_coincident, _coincident_distance) =
+                let (are_coincident, coincident_distance) =
                     surface_coincidence_check(k, brep, surf1, surf2, coinc_tol, false)?;
+                let _ = coincident_distance;
+                #[cfg(feature = "attempts")]
+                {
+                    let mut probe = crate::attempts::begin("P42416.coincidence");
+                    probe.note("certify", &k.certify_geometry);
+                    probe.note("faces", &format!("{:?}", [ii, jj]));
+                    probe.note(
+                        "entities",
+                        &format!(
+                            "{:?}",
+                            [f1, f2].map(|f| brep.topology_entity(f).map(|(_, e)| e))
+                        ),
+                    );
+                    probe.note("tolerance", &coinc_tol);
+                    probe.note("coincident", &are_coincident);
+                    probe.note("distance", &coincident_distance);
+                    probe.built();
+                }
 
                 // Not upstream (#15718; replaces WR-614's removal after the fact): two planes
                 // whose crossing lies inside a coincident pair of their faces make no curve,
@@ -1988,6 +2006,40 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     },
                     Some(are_coincident),
                 )?;
+                #[cfg(feature = "attempts")]
+                {
+                    let mut probe = crate::attempts::begin("P42416.face_intersection");
+                    probe.note("certify", &k.certify_geometry);
+                    probe.note("faces", &format!("{:?}", [ii, jj]));
+                    probe.note("tolerance", &tol);
+                    probe.note("curves", &fi.curves_3d.len());
+                    probe.note("points", &format!("{int_pts:?}"));
+                    for (side, classes) in [("primary", &fi.cc1), ("other", &fi.cc2)] {
+                        let intervals: Vec<_> = classes
+                            .iter()
+                            .map(|cc| {
+                                cc.intervals()
+                                    .iter()
+                                    .map(|i| {
+                                        (
+                                            i.interval,
+                                            [i.start, i.mid, i.end].map(|p| {
+                                                (
+                                                    p.point_class(),
+                                                    p.object().and_then(|o| {
+                                                        brep.topology_entity(o).map(|(_, e)| e)
+                                                    }),
+                                                )
+                                            }),
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .collect();
+                        probe.note(side, &format!("{intervals:?}"));
+                    }
+                    probe.built();
+                }
 
                 // All of the curves created in FaceIntersect() are copied into new
                 // EdgeDefinition objects and deleted here (SmObjsDelete).
@@ -2071,6 +2123,26 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             .as_mut()
             .ok_or(invalid(OP_INTERSECT_TOPOLOGY, "no proto topology manager"))?
             .set_declared_contacts(contacts);
+
+        #[cfg(feature = "attempts")]
+        for (f1, f2, _, fi, _) in &intersections {
+            let mut probe = crate::attempts::begin("P42416.before_imprint");
+            probe.note(
+                "faces",
+                &format!(
+                    "{:?}",
+                    [*f1, *f2].map(|f| brep.topology_entity(f).map(|(_, e)| e))
+                ),
+            );
+            for (side, classes) in [("primary", &fi.cc1), ("other", &fi.cc2)] {
+                let intervals: Vec<_> = classes
+                    .iter()
+                    .map(|cc| cc.intervals().iter().map(|i| i.interval).collect::<Vec<_>>())
+                    .collect();
+                probe.note(side, &format!("{intervals:?}"));
+            }
+            probe.built();
+        }
 
         let mut found_intervals = false;
         for (f1, f2, are_coincident, mut fi, int_pts) in intersections {

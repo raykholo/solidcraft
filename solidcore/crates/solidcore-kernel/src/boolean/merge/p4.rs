@@ -588,6 +588,18 @@ struct Faces {
     kept_patches: Vec<(FaceId, FaceId)>,
 }
 
+// Diagnostic only, printed by the P42416 test. The existing attempts feature keeps
+// these observations out of ordinary builds; no modelling decision reads them.
+#[cfg(feature = "attempts")]
+fn p42416_faces(stage: &'static str, faces: &Faces) {
+    let mut probe = crate::attempts::begin(stage);
+    probe.note("keep", &format!("{:?}", faces.keep));
+    probe.note("delete", &format!("{:?}", faces.delete));
+    probe.note("other_keep", &format!("{:?}", faces.other_keep));
+    probe.note("other_delete", &format!("{:?}", faces.other_delete));
+    probe.built();
+}
+
 /// Not upstream (#17118): a face found coincident at a common edge with a face of the other
 /// body on a surface of another analytic kind, which the coincidence repair did not pair with
 /// it (or whose partner was classified first). The source face is `of` when `reverse`, `pf`
@@ -5182,6 +5194,14 @@ fn editing_stages(
                 done = false;
                 break;
             }
+            #[cfg(feature = "attempts")]
+            {
+                let mut probe = crate::attempts::begin("P42416.common_edge");
+                probe.note("edges", &format!("{e:?}, {oe:?}"));
+                probe.note("loop_closed", &state.intersection_loop_closed);
+                probe.built();
+                p42416_faces("P42416.after_edge_pair", faces);
+            }
         }
         if done {
             settled = true;
@@ -5211,13 +5231,19 @@ fn editing_stages(
         proofs.first().map(|p| p.conflict)
     };
     resolve_tangent_patches(kernels, state, faces, marks);
+    #[cfg(feature = "attempts")]
+    p42416_faces("P42416.after_tangent_patches", faces);
     let candidates = classify_remaining(kernels, primary, other, state, operation, marks, faces)?;
+    #[cfg(feature = "attempts")]
+    p42416_faces("P42416.after_remaining", faces);
     if ((solid_operands && manifold) || touching_operands)
         && !options.cookie_cutter
         && !options.imprint_and_classify_faces
     {
         decide_live_faces(kernels, primary, other, operation, faces, &candidates)?;
     }
+    #[cfg(feature = "attempts")]
+    p42416_faces("P42416.after_live_faces", faces);
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
     }
@@ -5315,6 +5341,17 @@ fn editing_stages(
     } else {
         Vec::new()
     };
+    #[cfg(feature = "attempts")]
+    {
+        p42416_faces("P42416.before_delete", faces);
+        for &f in &faces.delete {
+            let mut probe = crate::attempts::begin("P42416.deleted_face");
+            probe.note("face", &format!("{f:?}"));
+            probe.note("sides", &format!("{:?}", face::face_side_regions(primary, f)));
+            probe.note("tolerance", &format!("{:?}", face::tolerance(primary, f)));
+            probe.built();
+        }
+    }
     let joined = joined_without_data(primary, intersector, attributes, &faces.delete)?;
     intersector.delete_faces(
         kernels,
@@ -5424,6 +5461,26 @@ fn editing_stages(
         intersector.post_process(kernels, primary, attributes, state, false)?;
     }
     for leak in &leaks {
+        #[cfg(feature = "attempts")]
+        {
+            let mut probe = crate::attempts::begin("P42416.leak");
+            probe.note("face", &format!("{:?}", leak.face));
+            probe.note("old_region", &format!("{:?}", leak.region));
+            probe.note("infinite", &format!("{:?}", primary.infinite_region()));
+            let uses: Vec<_> = leak
+                .bounding
+                .iter()
+                .map(|&fu| {
+                    (
+                        fu,
+                        eu::faceuse_region(primary, fu)
+                            .map(|r| r.map(|r| (r, void(primary, r)))),
+                    )
+                })
+                .collect();
+            probe.note("remaining_uses", &format!("{uses:?}"));
+            probe.built();
+        }
         if !leak_stays_solid(primary, leak)? {
             return Err(
                 Failure::new(OP, BooleanFailure::SolidLeaks { face: leak.face }).into_error(),
