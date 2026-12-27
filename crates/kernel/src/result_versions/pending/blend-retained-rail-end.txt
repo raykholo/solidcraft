@@ -1,0 +1,1 @@
+blend: choose a rail end on the retained interval when an extended spline offers a closer foot before its start (#40673)
