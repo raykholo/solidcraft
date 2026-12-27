@@ -30,8 +30,9 @@
 //!
 //! **How it is decided.** From the topology and the move alone, before any reach is taken:
 //! the faces as above (of W's two planes, P is the one whose outward normal points along the
-//! axis towards the other, into the recess; G's points away from it), and the band's box (W's cylinder from P's height to G's, grown by
-//! the body's tolerance) proved on the material side of every moved face's new surface
+//! axis towards the other, into the recess; G's points away from it), and the band's box
+//! (the extrema of its exact end sections, grown by the body's tolerance) proved on the
+//! material side of every moved face's new surface
 //! ([`reach::beyond_surface`] across the face's outward normal). The reach then asks no
 //! reach of F's edges with the recess or their ends ([`reach::EdgeBounds::cover`]), the
 //! lens pass leaves P alone ([`Self::in_covered_recess`]), and F's edges with the recess are
@@ -40,6 +41,9 @@
 //! has several arcs, each chain must have the same ends as the disappearing boundary
 //! it closes against, with every arc proved on W's cylinder and its end plane by
 //! Bernstein identities. The recess is recorded once for the whole wall chain.
+//! Section planes are the kept faces' definitions, not planes reconstructed square to
+//! the cylinder axis. Both rims are projected along the same rulings onto those planes;
+//! turning the seam or reflecting the part does not select another section construction.
 //!
 //! **What is built.** Once every edge is mated, before the loop gaps are closed
 //! (`rebuild_covered_recesses`):
@@ -322,7 +326,8 @@ fn section_chain_matches(
     b: &Brep,
     arcs: &[EdgeId],
     closing: &[EdgeId],
-    (centre, axis, radius): (Point3, Vec3, f64),
+    (origin, axis, radius): (Point3, Vec3, f64),
+    section: super::consumed::Plane,
 ) -> Result<bool> {
     let (Some(arc_ends), Some(closing_ends)) = (
         open_chain_ends(k, b, arcs)?,
@@ -335,14 +340,14 @@ fn section_chain_matches(
         return Ok(false);
     }
     let wall = Implicit::Cone {
-        origin: centre,
+        origin,
         axis,
         radius,
         tan_angle: 0.0,
     };
     let plane = Implicit::Plane {
-        origin: centre,
-        normal: axis,
+        origin: section.origin,
+        normal: section.normal,
     };
     for &e in arcs {
         k.check_cancelled(OP)?;
@@ -573,6 +578,33 @@ fn join_pieces(
         out.extend(slot);
     }
     Ok((out, Some(made)))
+}
+
+/// Both end sections of one cylinder, projected along its rulings onto the
+/// kept planes. A square end is a circle; a tilted end is the exact ellipse.
+fn section_curves(
+    (origin, axis, x_axis, radius): (Point3, Vec3, Vec3, f64),
+    planes: [(Point3, Vec3); 2],
+) -> Result<[Curve; 2]> {
+    let frame = Axis2Placement::new(origin, x_axis, axis.cross(x_axis));
+    let circle = BSplineCurve::create_circle_segment(
+        3,
+        &frame,
+        radius,
+        0.0,
+        360.0,
+        NurbCircleParam::Quadratic,
+    )?;
+    let section = |(point, normal)| -> Result<Curve> {
+        Ok(Curve::from(circle.create_plane_projection(
+            ProjectionType::Parallel,
+            point,
+            normal,
+            axis,
+        )?))
+    };
+    let [first, second] = planes;
+    Ok([section(first)?, section(second)?])
 }
 
 impl OffsetExecutive {
@@ -811,7 +843,8 @@ impl OffsetExecutive {
             if (along.abs() - 1.0).abs() > 1e-9 {
                 return Ok(None);
             }
-            Ok(Some(((p.origin - origin).dot(axis), along)))
+            let h = (p.origin - origin).dot(p.normal) / axis.dot(p.normal);
+            Ok(Some((h, along)))
         };
         let (Some((ha, na)), Some((hb, nb))) = (height(*a)?, height(*b)?) else {
             return Ok(None);
@@ -847,23 +880,29 @@ impl OffsetExecutive {
         // prove that no branch, separate cycle or off-circle piece is hidden by
         // replacing the chain with one whole circle. The floor closes against F;
         // the top closes against the disappearing W/F and P/F boundary together.
-        if top_arcs.len() > 1 || floor_arcs.len() > 1 {
-            let [top_h, floor_h] = heights;
-            if !section_chain_matches(
+        let end_plane = |g| {
+            super::consumed::plane(original, g)?.ok_or_else(|| missing("recess end without plane"))
+        };
+        let planes = [end_plane(top)?, end_plane(floor)?];
+        let [top_plane, floor_plane] = planes;
+        if (top_arcs.len() > 1 || floor_arcs.len() > 1)
+            && (!section_chain_matches(
                 k,
                 original,
                 &top_arcs,
                 &covered,
-                (origin + axis * top_h, axis, radius),
+                (origin, axis, radius),
+                top_plane,
             )? || !section_chain_matches(
                 k,
                 original,
                 &floor_arcs,
                 &floor_closing,
-                (origin + axis * floor_h, axis, radius),
-            )? {
-                return Ok(None);
-            }
+                (origin, axis, radius),
+                floor_plane,
+            )?)
+        {
+            return Ok(None);
         }
         let mut vertices: Vec<VertexId> = Vec::new();
         for &e in &covered {
@@ -887,7 +926,44 @@ impl OffsetExecutive {
             return Ok(None);
         };
         // the band, and with it the floor's disc, on every moved face's material side
-        let band = band_box(origin, axis, radius, heights, tol);
+        let mut low = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut high = Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let mut exact = true;
+        for end in [top, floor] {
+            let end = face2::surface(original, end)?
+                .ok_or_else(|| missing("recess end without surface"))?;
+            let least = |normal| -> Result<Option<f64>> {
+                Ok(
+                    reach::cylinder_section_height(k, (Point3::ZERO, normal), end, surface, tol)?
+                        .map(|height| height.lo),
+                )
+            };
+            let (Some(x0), Some(y0), Some(z0), Some(x1), Some(y1), Some(z1)) = (
+                least(Vec3::X)?,
+                least(Vec3::Y)?,
+                least(Vec3::Z)?,
+                least(-Vec3::X)?,
+                least(-Vec3::Y)?,
+                least(-Vec3::Z)?,
+            ) else {
+                exact = false;
+                break;
+            };
+            low = Point3::new(low.x.min(x0), low.y.min(y0), low.z.min(z0));
+            high = Point3::new(high.x.max(-x1), high.y.max(-y1), high.z.max(-z1));
+        }
+        // The band is ruled between corresponding points of its sections. The
+        // convex hull of their analytic extrema also encloses the floor disc.
+        // A control-polygon box would depend on the seam and could reject a
+        // rotated section even where the whole cylinder fits behind F'.
+        // Where an extremum is not certified, the box of the two circles stands.
+        let band = if exact {
+            let mut band = Extent3d::from_points(low, high);
+            band.expand_absolute(tol);
+            band
+        } else {
+            band_box(origin, axis, radius, heights, tol)
+        };
         for (_, surface, at, out) in moves {
             if !reach::beyond_surface(k, surface, *at, *out * -1.0, &band, tol)? {
                 return Ok(None);
@@ -1171,40 +1247,19 @@ impl OffsetExecutive {
     ) -> Result<()> {
         let tol = original.tolerance();
         let (origin, axis, x_axis, radius) = r.cylinder;
-        let circle_at = |h: f64| -> Result<Curve> {
-            let frame = Axis2Placement::new(origin + axis * h, x_axis, axis.cross(x_axis));
-            Ok(Curve::from(BSplineCurve::create_circle_segment(
-                3,
-                &frame,
-                radius,
-                0.0,
-                360.0,
-                NurbCircleParam::Quadratic,
-            )?))
-        };
         let [top_h, floor_h] = r.heights;
-        let (top_circle, floor_circle) = if let Some(planes) = r.through_ends {
-            let frame = Axis2Placement::new(origin, x_axis, axis.cross(x_axis));
-            let circle = BSplineCurve::create_circle_segment(
-                3,
-                &frame,
-                radius,
-                0.0,
-                360.0,
-                NurbCircleParam::Quadratic,
-            )?;
-            let section = |(point, normal)| -> Result<Curve> {
-                Ok(Curve::from(circle.create_plane_projection(
-                    ProjectionType::Parallel,
-                    point,
-                    normal,
-                    axis,
-                )?))
-            };
-            (section(planes[0])?, section(planes[1])?)
-        } else {
-            (circle_at(top_h)?, circle_at(floor_h)?)
+        let planes = match r.through_ends {
+            Some(planes) => planes,
+            None => {
+                let plane = |g| -> Result<(Point3, Vec3)> {
+                    let p = super::consumed::plane(original, g)?
+                        .ok_or_else(|| missing("recess end without plane"))?;
+                    Ok((p.origin, p.normal))
+                };
+                [plane(r.top)?, plane(r.floor)?]
+            }
         };
+        let [top_circle, floor_circle] = section_curves((origin, axis, x_axis, radius), planes)?;
 
         // F's offset: without the recess's edges, its pieces along G one edge
         let f_face = self.offset_face_of(original, r.moved)?;
@@ -1428,16 +1483,15 @@ impl OffsetExecutive {
         // An oblique end's height has extrema away from the seam. Its two
         // endpoints alone do not bound the band's parameters. Enclose every
         // trim curve, including those interior extrema, before installing it.
-        if r.through_ends.is_some() {
-            for uv in band.iter().filter_map(|s| s.uv.as_ref()) {
-                let Some(extent) = uv.certified_bounding_box(kernel, &uv.natural_interval())?
-                else {
-                    return Err(unsupported("a bore's end section has no certified UV box"));
-                };
-                let (lo, hi) = (extent.min(), extent.max());
-                domain.add_point(Point2::new(lo.x, lo.y));
-                domain.add_point(Point2::new(hi.x, hi.y));
-            }
+        for uv in band.iter().filter_map(|s| s.uv.as_ref()) {
+            let Some(extent) = uv.certified_bounding_box(kernel, &uv.natural_interval())? else {
+                return Err(unsupported(
+                    "a recess's end section has no certified UV box",
+                ));
+            };
+            let (lo, hi) = (extent.min(), extent.max());
+            domain.add_point(Point2::new(lo.x, lo.y));
+            domain.add_point(Point2::new(hi.x, hi.y));
         }
         self.replace_offset_faces_on(
             kernel,
