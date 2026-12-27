@@ -850,6 +850,42 @@ fn profile_cycles(profile: &[ProfileEdge]) -> Option<Vec<Vec<Piece>>> {
     path.is_empty().then_some(cycles)
 }
 
+/// The closed outline `cycle` with each run of lines that go on straight into one another
+/// (every inner end within `tol` of the whole) as one line, also across its start.
+fn joined_lines(cycle: Vec<Piece>, tol: f64) -> Vec<Piece> {
+    let whole = |p: &Piece, q: &Piece| match (*p, *q) {
+        (Piece::Line { a, b }, Piece::Line { b: c, .. }) => {
+            let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+            let w = [c[0] - a[0], c[1] - a[1]];
+            let off = (w[0] * u[1] - w[1] * u[0]).abs();
+            (u[0] * v[0] + u[1] * v[1] > 0.0 && off <= tol * det::hypot(w[0], w[1]))
+                .then_some(Piece::Line { a, b: c })
+        }
+        _ => None,
+    };
+    let mut joined: Vec<Piece> = Vec::with_capacity(cycle.len());
+    for piece in cycle {
+        match joined.last_mut() {
+            Some(last) => match whole(last, &piece) {
+                Some(line) => *last = line,
+                None => joined.push(piece),
+            },
+            None => joined.push(piece),
+        }
+    }
+    if joined.len() > 1 {
+        let across = joined
+            .last()
+            .zip(joined.first())
+            .and_then(|(p, q)| whole(p, q));
+        if let (Some(line), Some(first)) = (across, joined.first_mut()) {
+            *first = line;
+            joined.pop();
+        }
+    }
+    joined
+}
+
 /// Limits at the pinches for a straight chain between the same two planes. Joining the
 /// hole temporarily removes the vertices delimiting the picked spans. Limit each span
 /// at every pinch, including a pinch shared by two picks; the union of those intervals
@@ -1125,7 +1161,9 @@ fn plan_with_floor(
         let Some(keeps) = pinch_keeps(k, b, edges, &data.pinches, tol, [lo, hi])? else {
             return Ok(None);
         };
-        profile = vec![outer];
+        // The wall runs on past the touching holes as one line, so that it is carried on as
+        // one face and the chamfer runs along one edge.
+        profile = vec![joined_lines(outer, tol)];
         (holes, keeps)
     };
     // the column across the box: the box's corners' levels along the direction
@@ -1266,6 +1304,30 @@ mod tests {
         }
         // An open topological walk is never silently truncated into some cycles.
         assert!(profile_cycles(&pieces[..7]).is_none());
+    }
+
+    /// A 6 x 4 rectangle whose bottom is cut at x = 2 and 5, started in the middle of that
+    /// side: four lines, the corners kept and the area 24.
+    #[test]
+    fn a_side_cut_by_touching_holes_is_one_line_again() {
+        let points = [
+            [2.0, 0.0],
+            [5.0, 0.0],
+            [6.0, 0.0],
+            [6.0, 4.0],
+            [0.0, 4.0],
+            [0.0, 0.0],
+        ];
+        let cycle: Vec<_> = (0..points.len())
+            .map(|i| Piece::Line {
+                a: points[i],
+                b: points[(i + 1) % points.len()],
+            })
+            .collect();
+        let joined = joined_lines(cycle, 1e-9);
+        assert_eq!(joined.len(), 4);
+        assert_eq!(joined.iter().map(Piece::twice_area).sum::<f64>(), 48.0);
+        assert_eq!(joined[0].ends(), ([0.0, 0.0], [6.0, 0.0]));
     }
 
     #[test]
