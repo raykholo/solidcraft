@@ -2624,7 +2624,7 @@ fn three_planes(planes: [(Point3, Vec3); 3]) -> Option<Point3> {
     Some(sum * (1.0 / det))
 }
 
-/// An edge at a corner of four faces, as [`corner_edges`] reads it.
+/// An edge at a face fan, as [`corner_edges`] reads it.
 struct CornerEdge {
     /// Its two faces, as places in the corner's list of faces.
     of: [usize; 2],
@@ -2637,7 +2637,7 @@ impl CornerEdge {
     /// Whether the edge is convex where its faces' normals out of the body are `normals` (one for
     /// each of the corner's faces); `None` where they lie within the angle of this `sine`, as at
     /// two tangent faces.
-    fn convex(&self, normals: &[Vec3; 4], sine: f64) -> Option<bool> {
+    fn convex(&self, normals: &[Vec3], sine: f64) -> Option<bool> {
         let [first, second] = self.of;
         let across = normals.get(first)?.cross(*normals.get(second)?);
         (across.length() > sine).then(|| across.dot(self.along) > 0.0)
@@ -2731,119 +2731,511 @@ fn side_of_other(edges: &[CornerEdge], convex: &[Option<bool>], other: usize) ->
     Some(if at_odd { odd } else { most })
 }
 
-/// How a corner of the original splits in the offset (see
-/// [`OffsetExecutive::split_corner_vertices`]): the edges on face `b` end where `a`,
-/// `b` and `c` meet (`t_b`), the others where `c`, `d` and `a` meet (`t_d`).
-struct CornerSplit {
-    b: FaceId,
-    t_b: Point3,
-    t_d: Point3,
+/// How an original corner splits in the offset. Curved four-face corners have
+/// two destinations; planar fans also carry each face's closing anchor.
+enum CornerSplit {
+    Two { b: FaceId, t_b: Point3, t_d: Point3 },
+    Planar(PlanarCorner),
 }
 
-/// The split of the original's vertex `v0` (see
-/// [`OffsetExecutive::split_corner_vertices`]), `None` where `v0` is no convex corner
-/// of four plane faces or its four offset planes still meet in one point (to `tol`).
+/// A planar corner has one destination per old edge and one anchor per face. Two
+/// gaps on a face can therefore close through a third point, rather than a chord.
+struct PlanarCorner {
+    ends: BTreeMap<EdgeId, Point3>,
+    anchors: BTreeMap<FaceId, Point3>,
+}
+
+/// A halfspace expression for a plane fan: intersections of unions (`both`), or
+/// its dual. Concave edges join terms in the former, convex edges in the latter.
+struct FanSolid {
+    groups: Vec<Vec<usize>>,
+    both: bool,
+}
+
+impl FanSolid {
+    fn contains(&self, sides: &[bool]) -> bool {
+        let inside = |i: &usize| sides.get(*i).copied().unwrap_or(false);
+        if self.both {
+            self.groups.iter().all(|group| group.iter().any(inside))
+        } else {
+            self.groups.iter().any(|group| group.iter().all(inside))
+        }
+    }
+
+    /// Whether the two support planes still bound an edge with its original turn.
+    fn edge(&self, sides: &[bool], pair: [usize; 2], convex: bool) -> bool {
+        let [a, b] = pair;
+        for (sa, sb) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut at = sides.to_vec();
+            let Some(x) = at.get_mut(a) else {
+                return false;
+            };
+            *x = sa;
+            let Some(y) = at.get_mut(b) else {
+                return false;
+            };
+            *y = sb;
+            if self.contains(&at) != if convex { sa && sb } else { sa || sb } {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// The sector of a planar face at the vertex, seen from outside: counterclockwise
+/// from its outgoing ray to its incoming ray. A reflex sector uses a union.
+struct FanSector {
+    outgoing: Vec3,
+    incoming: Vec3,
+    normal: Vec3,
+}
+
+impl FanSector {
+    fn contains(&self, direction: Vec3) -> bool {
+        let left = self.outgoing.cross(direction).dot(self.normal) > 0.0;
+        let right = direction.cross(self.incoming).dot(self.normal) > 0.0;
+        if self.outgoing.cross(self.incoming).dot(self.normal) >= 0.0 {
+            left && right
+        } else {
+            left || right
+        }
+    }
+}
+
+/// Directions in every open cell of the central plane arrangement restricted to
+/// one plane. Checking one per cell is exhaustive: no plane changes sign inside a
+/// cell. This is not a sampling test of a curved surface.
+fn fan_cells(normal: Vec3, normals: &[Vec3]) -> Result<Vec<Vec3>> {
+    let mut rays = Vec::new();
+    for &other in normals {
+        let cross = normal.cross(other);
+        if cross.length() > EFF_ZERO {
+            let ray = cross.unitize()?;
+            rays.extend([ray, -ray]);
+        }
+    }
+    let Some(&x) = rays.first() else {
+        return Ok(Vec::new());
+    };
+    let y = normal.cross(x);
+    let angle = |v: Vec3| det::atan2(v.dot(y), v.dot(x));
+    rays.sort_by(|&a, &b| angle(a).total_cmp(&angle(b)));
+    rays.dedup_by(|a, b| (*a - *b).length() <= EFF_ZERO);
+    if rays.len() > 1
+        && rays
+            .first()
+            .zip(rays.last())
+            .is_some_and(|(a, b)| (*a - *b).length() <= EFF_ZERO)
+    {
+        rays.pop();
+    }
+    let mut cells = Vec::new();
+    for (&a, &b) in rays.iter().zip(rays.iter().skip(1).chain(rays.first())) {
+        let middle = a + b;
+        cells.push(if middle.length() > EFF_ZERO {
+            middle.unitize()?
+        } else {
+            normal.cross(a)
+        });
+    }
+    Ok(cells)
+}
+
+/// Certify the Boolean expression against *all* sectors of the original fan,
+/// including separate faces on the same support plane. Boundary equality on the
+/// plane arrangement, with outward orientations, establishes equality of solids.
+fn fan_matches(
+    kernel: &Kernel,
+    solid: &FanSolid,
+    normals: &[Vec3],
+    sectors: &[(usize, FanSector)],
+) -> Result<bool> {
+    for (i, &normal) in normals.iter().enumerate() {
+        for direction in fan_cells(normal, normals)? {
+            kernel.check_cancelled(OP)?;
+            let mut sides: Vec<bool> = normals.iter().map(|&n| n.dot(direction) < 0.0).collect();
+            let Some(slot) = sides.get_mut(i) else {
+                return Ok(false);
+            };
+            *slot = true;
+            let inside = solid.contains(&sides);
+            let Some(slot) = sides.get_mut(i) else {
+                return Ok(false);
+            };
+            *slot = false;
+            let outside = solid.contains(&sides);
+            let boundary = sectors
+                .iter()
+                .any(|(support, s)| *support == i && s.contains(direction));
+            let agrees = match (inside, outside) {
+                (true, false) => boundary,
+                (false, true) => false,
+                _ => !boundary,
+            };
+            if !agrees {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// A segment closes a face gap only if it lies on the solid's boundary for its
+/// entire length. Split its parameter interval at every plane crossing; within
+/// each open interval the halfspace signs are constant.
+fn fan_bridge(
+    solid: &FanSolid,
+    planes: &[(Point3, Vec3)],
+    face: usize,
+    from: Point3,
+    to: Point3,
+    tol: f64,
+) -> bool {
+    if from.distance(to) <= tol {
+        return true;
+    }
+    let mut cuts = vec![0.0, 1.0];
+    for &(at, n) in planes {
+        let a = n.dot(from - at);
+        let rate = n.dot(to - from);
+        if rate.abs() > EFF_ZERO {
+            let t = -a / rate;
+            if t > 0.0 && t < 1.0 {
+                cuts.push(t);
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    for (&a, &b) in cuts.iter().zip(cuts.iter().skip(1)) {
+        if b - a <= EFF_ZERO {
+            continue;
+        }
+        let p = from + (to - from) * ((a + b) * 0.5);
+        let sides: Vec<bool> = planes.iter().map(|&(at, n)| n.dot(p - at) < 0.0).collect();
+        let on_edge = planes.iter().enumerate().any(|(other, &(at, n))| {
+            other != face
+                && n.dot(from - at).abs() <= tol
+                && n.dot(to - at).abs() <= tol
+                && (solid.edge(&sides, [face, other], true)
+                    || solid.edge(&sides, [face, other], false))
+        });
+        if !on_edge {
+            return false;
+        }
+    }
+    true
+}
+
+/// Rebuild a planar fan from its oriented halfspaces. Certify its local Boolean
+/// expression on the original arrangement before translating any plane. Curved,
+/// tangent and nonseparable fans are left to their existing constructions.
+///
+/// Each old edge ends at a transition from no boundary to boundary in its leaving
+/// direction. Each face then closes through an arrangement vertex connected to
+/// both ends by boundary segments. Thus a fold through an inside corner can open
+/// into three vertices; neither valence nor the relative sizes of turns decide it.
+#[allow(clippy::too_many_lines)]
 fn corner_split(
+    kernel: &Kernel,
     original: &Brep,
     b: &Brep,
     v0: VertexId,
     sheet_of: &BTreeMap<FaceId, FaceId>,
     tol: f64,
 ) -> Result<Option<CornerSplit>> {
+    if pinches_an_outline(original, v0)? {
+        return Ok(None);
+    }
     let mut edges = crate::topology::vertex::edges(original, v0, None)?;
     edges.sort_unstable();
     edges.dedup();
-    if edges.len() != 4 {
-        return Ok(None);
-    }
     let p0 = original.vertex(v0)?.point;
-    let mut faces: Vec<FaceId> = Vec::new();
-    let mut dirs: Vec<Vec3> = Vec::new();
-    let mut pairs: Vec<[FaceId; 2]> = Vec::new();
+    let mut faces = Vec::new();
     for &e in &edges {
-        let Some(other) = edge::other_vertex(original, e, Some(v0))? else {
-            return Ok(None);
-        };
-        let Ok(dir) = (original.vertex(other)?.point - p0).unitize() else {
-            return Ok(None);
-        };
-        let [f1, f2] = edge::faces(original, e, None)?[..] else {
-            return Ok(None);
-        };
-        if f1 == f2 {
+        if straight_ends(kernel, original, e)?.is_none() {
             return Ok(None);
         }
-        for f in [f1, f2] {
+        let pair = edge::faces(original, e, None)?;
+        if pair.len() != 2 || pair.first() == pair.get(1) {
+            return Ok(None);
+        }
+        for f in pair {
             if !faces.contains(&f) {
                 faces.push(f);
             }
         }
-        dirs.push(dir);
-        pairs.push([f1, f2]);
     }
-    if faces.len() != 4 {
+    let Some((corner, signs)) = corner_edges(kernel, original, v0, &edges, &faces)? else {
         return Ok(None);
-    }
-    // the offset planes, each normal turned out of the corner (the edges run into it)
-    let inward = dirs
-        .iter()
-        .fold(Vec3::new(0.0, 0.0, 0.0), |sum, &d| sum + d);
+    };
+    let mut normals: Vec<Vec3> = Vec::new();
     let mut planes: Vec<(Point3, Vec3)> = Vec::new();
-    for f in &faces {
-        let Some(sheet) = sheet_of.get(f) else {
+    let mut supports = Vec::new();
+    let mut sectors = Vec::new();
+    for (&f, sign) in faces.iter().zip(signs) {
+        kernel.check_cancelled(OP)?;
+        let Some(&sheet) = sheet_of.get(&f) else {
             return Ok(None);
         };
-        let Some(surface) = b.face(*sheet)?.surface.as_ref() else {
+        let (Some(SurfaceKind::Plane(old)), Some(SurfaceKind::Plane(new))) = (
+            original.face(f)?.surface.as_ref().map(Surface::kind),
+            b.face(sheet)?.surface.as_ref().map(Surface::kind),
+        ) else {
             return Ok(None);
         };
-        let SurfaceKind::Plane(plane) = surface.kind() else {
-            return Ok(None);
-        };
-        let (point, normal, _) = plane.is_planar();
-        let side = normal.dot(inward);
-        if side.abs() < EFF_ZERO {
+        let (_, n, _) = old.is_planar();
+        let normal = n * sign;
+        let (at, new_n, _) = new.is_planar();
+        if normals.iter().any(|&n| (normal + n).length() <= EFF_ZERO) {
             return Ok(None);
         }
-        planes.push((point, if side > 0.0 { normal * -1.0 } else { normal }));
+        let support = if let Some(i) = normals
+            .iter()
+            .position(|&n| (normal - n).length() <= EFF_ZERO)
+        {
+            if planes.get(i).is_none_or(|&(p, n)| {
+                n.dot(at - p).abs() > tol || (n - new_n * sign).length() > EFF_ZERO
+            }) {
+                return Ok(None);
+            }
+            i
+        } else {
+            let i = normals.len();
+            normals.push(normal);
+            planes.push((at, new_n * sign));
+            i
+        };
+        supports.push(support);
+        let Some(outside) = face2::outer_faceuse(original, f)? else {
+            return Ok(None);
+        };
+        let (mut outgoing, mut incoming) = (None, None);
+        for &e in &edges {
+            for u in edge::edgeuses(original, e, None, None)? {
+                if eu::faceuse(original, u)? != Some(outside) {
+                    continue;
+                }
+                let from = edgeuse_vertex(original, u)?;
+                let to = edgeuse_vertex(original, required_mate(original, u)?)?;
+                if from == v0 {
+                    if outgoing.is_some() {
+                        return Ok(None);
+                    }
+                    outgoing = Some((original.vertex(to)?.point - p0).unitize()?);
+                } else if to == v0 {
+                    if incoming.is_some() {
+                        return Ok(None);
+                    }
+                    incoming = Some((original.vertex(from)?.point - p0).unitize()?);
+                }
+            }
+        }
+        let (Some(outgoing), Some(incoming)) = (outgoing, incoming) else {
+            return Ok(None);
+        };
+        sectors.push((
+            support,
+            FanSector {
+                outgoing,
+                incoming,
+                normal,
+            },
+        ));
     }
-    // a convex corner: every edge runs inside every face's plane
-    if dirs
+    let face_normals: Vec<Vec3> = supports
         .iter()
-        .any(|&d| planes.iter().any(|&(_, n)| n.dot(d) > EFF_ZERO_SQRT))
-    {
+        .filter_map(|&i| normals.get(i).copied())
+        .collect();
+    let mut turns = Vec::new();
+    for c in &corner {
+        let Some(convex) = c.convex(&face_normals, EFF_ZERO) else {
+            return Ok(None);
+        };
+        let [a, d] = c.of;
+        let (Some(&a), Some(&d)) = (supports.get(a), supports.get(d)) else {
+            return Ok(None);
+        };
+        turns.push(([a, d], convex));
+    }
+    // Build both dual expressions, then identify which describes this fan by its
+    // exact planar cells. No angle threshold guesses which edges are folds.
+    let mut expressions = Vec::new();
+    for both in [true, false] {
+        let mut labels: Vec<usize> = (0..normals.len()).collect();
+        for &([a, d], convex) in &turns {
+            if convex == both {
+                continue;
+            }
+            let (Some(&x), Some(&y)) = (labels.get(a), labels.get(d)) else {
+                return Ok(None);
+            };
+            for label in &mut labels {
+                if *label == x || *label == y {
+                    *label = x.min(y);
+                }
+            }
+        }
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (i, label) in labels.into_iter().enumerate() {
+            groups.entry(label).or_default().push(i);
+        }
+        let solid = FanSolid {
+            groups: groups.into_values().collect(),
+            both,
+        };
+        if fan_matches(kernel, &solid, &normals, &sectors)? {
+            expressions.push(solid);
+        }
+    }
+    let Some(solid) = expressions.first() else {
         return Ok(None);
+    };
+    let mut vertices = Vec::new();
+    for (i, &a) in planes.iter().enumerate() {
+        for (j, &d) in planes.iter().enumerate().skip(i + 1) {
+            for &c in planes.iter().skip(j + 1) {
+                kernel.check_cancelled(OP)?;
+                if let Some(p) = three_planes([a, d, c]) {
+                    if !vertices.iter().any(|q: &Point3| q.distance(p) <= tol) {
+                        vertices.push(p);
+                    }
+                }
+            }
+        }
     }
-    // `a` and `c` across the corner (no edge between them), both ends inside the fourth
-    // face
-    let inside = |p: Point3, (at, n): (Point3, Vec3)| n.dot(p - at) < -tol;
-    for (a, c, bb, d) in [
-        (0, 1, 2, 3),
-        (0, 2, 1, 3),
-        (0, 3, 1, 2),
-        (1, 2, 0, 3),
-        (1, 3, 0, 2),
-        (2, 3, 0, 1),
-    ] {
-        let (Some(&fa), Some(&fb), Some(&fc)) = (faces.get(a), faces.get(bb), faces.get(c)) else {
+    let mut ends = BTreeMap::new();
+    for (&e, &(pair, convex)) in edges.iter().zip(&turns) {
+        let Some(other) = edge::other_vertex(original, e, Some(v0))? else {
             return Ok(None);
         };
-        let (Some(&pa), Some(&pb), Some(&pc), Some(&pd)) =
-            (planes.get(a), planes.get(bb), planes.get(c), planes.get(d))
+        let old_leaving = original.vertex(other)?.point - p0;
+        let [a, d] = pair;
+        let (Some(&(_, a)), Some(&(_, d))) = (planes.get(a), planes.get(d)) else {
+            return Ok(None);
+        };
+        let Ok(along) = a.cross(d).unitize() else {
+            return Ok(None);
+        };
+        let leaving = if along.dot(old_leaving) > 0.0 {
+            along
+        } else {
+            -along
+        };
+        let mut target: Option<Point3> = None;
+        for &p in &vertices {
+            if !pair.iter().all(|&i| {
+                planes
+                    .get(i)
+                    .is_some_and(|&(at, n)| n.dot(p - at).abs() <= tol)
+            }) {
+                continue;
+            }
+            let sides = |direction: f64| -> Vec<bool> {
+                planes
+                    .iter()
+                    .map(|&(at, n)| {
+                        let height = n.dot(p - at);
+                        if height.abs() <= tol {
+                            n.dot(leaving) * direction < 0.0
+                        } else {
+                            height < 0.0
+                        }
+                    })
+                    .collect()
+            };
+            if solid.edge(&sides(1.0), pair, convex)
+                && !solid.edge(&sides(-1.0), pair, convex)
+                && target.is_none_or(|q| (p - q).dot(leaving) > 0.0)
+            {
+                target = Some(p);
+            }
+        }
+        let Some(target) = target else {
+            return Ok(None);
+        };
+        ends.insert(e, target);
+    }
+    let mut anchors = BTreeMap::new();
+    for (&f, &support) in faces.iter().zip(&supports) {
+        let targets: Vec<Point3> = edges
+            .iter()
+            .zip(&corner)
+            .filter_map(|(e, c)| {
+                if c.of.iter().any(|&i| faces.get(i) == Some(&f)) {
+                    ends.get(e).copied()
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let [a, d] = targets[..] else {
+            return Ok(None);
+        };
+        let Some(&(at, n)) = planes.get(support) else {
+            return Ok(None);
+        };
+        let anchor = if fan_bridge(solid, &planes, support, a, d, tol) {
+            a
+        } else {
+            let mut candidates = vertices.iter().copied().filter(|&p| {
+                n.dot(p - at).abs() <= tol
+                    && fan_bridge(solid, &planes, support, a, p, tol)
+                    && fan_bridge(solid, &planes, support, p, d, tol)
+            });
+            let (Some(anchor), None) = (candidates.next(), candidates.next()) else {
+                return Ok(None);
+            };
+            anchor
+        };
+        anchors.insert(f, anchor);
+    }
+    Ok(Some(CornerSplit::Planar(PlanarCorner { ends, anchors })))
+}
+
+/// The same planar fan plan used by gap closure, requested before an edge is
+/// trimmed. All mapped sheets must already exist; no curve or topology is edited.
+///
+/// # Errors
+///
+/// Those of the topology and curve queries and the planar fan construction.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn planar_corner_end(
+    kernel: &Kernel,
+    original: &Brep,
+    offset: &Brep,
+    vertex: VertexId,
+    edge: EdgeId,
+    sheets: &BTreeMap<FaceId, FaceId>,
+    tol: f64,
+) -> Result<Option<Point3>> {
+    let Some(CornerSplit::Planar(fan)) =
+        corner_split(kernel, original, offset, vertex, sheets, tol)?
+    else {
+        return Ok(None);
+    };
+    // Gap planning leaves a corner alone if one of its edges would vanish. Do
+    // the same before trimming, using both ends' plans, not the old edge length.
+    // The caller has mapped this vertex's sheets; an incomplete far fan leaves
+    // early trimming to its ordinary path and can still be planned at gap time.
+    for (&e, &target) in &fan.ends {
+        let Some(other) = edge::other_vertex(original, e, Some(vertex))? else {
+            return Ok(None);
+        };
+        let Some(CornerSplit::Planar(far)) =
+            corner_split(kernel, original, offset, other, sheets, tol)?
         else {
             return Ok(None);
         };
-        if pairs.iter().any(|p| p.contains(&fa) && p.contains(&fc)) {
-            continue;
-        }
-        let (Some(t_b), Some(t_d)) = (three_planes([pa, pb, pc]), three_planes([pc, pd, pa]))
-        else {
-            continue;
+        let Some(&end) = far.ends.get(&e) else {
+            return Ok(None);
         };
-        if inside(t_b, pd) && inside(t_d, pb) {
-            return Ok(Some(CornerSplit { b: fb, t_b, t_d }));
+        let leaving = original.vertex(other)?.point - original.vertex(vertex)?.point;
+        if target.distance(end) <= tol || (end - target).dot(leaving) <= 0.0 {
+            return Ok(None);
         }
     }
-    Ok(None)
+    Ok(fan.ends.get(&edge).copied())
 }
 
 /// (#1126) An edge of the original whose offset ends cross (see
@@ -4371,8 +4763,12 @@ struct CornerEdits {
 
 impl OffsetExecutive {
     /// Not in the fork (the only path since #2981; WR-657, before the gaps are
-    /// closed): a convex corner of the
-    /// original where four plane faces meet, whose four offset planes no longer meet in
+    /// closed): a planar fan is reconstructed from its oriented halfspaces by
+    /// [`corner_split`], with one endpoint per edge and one anchor per face. This
+    /// includes a fold passing through a reentrant corner, whose ramp closes
+    /// through a third vertex rather than the chord between its fold ends.
+    ///
+    /// In particular, a convex corner where four plane faces meet, whose offsets no longer meet in
     /// one point, becomes an edge between the two faces across the corner from each
     /// other (`a` and `c`; the other two are `b` and `d`). Its ends are where `a`, `b`
     /// and `c` meet and where `c`, `d` and `a` meet, for whichever pair leaves both
@@ -4425,7 +4821,7 @@ impl OffsetExecutive {
             if self.keeps_vertex(original, v0)? {
                 continue;
             }
-            if let Some(split) = corner_split(original, b, v0, &sheet_of, tol)? {
+            if let Some(split) = corner_split(kernel, original, b, v0, &sheet_of, tol)? {
                 corners.insert(v0, split);
             } else if let Some(split) =
                 self.curved_corner_split(kernel, original, b, v0, &sheet_of, tol, notifications)?
@@ -4455,7 +4851,7 @@ impl OffsetExecutive {
                 for v in flip.ends {
                     corners.insert(
                         v,
-                        CornerSplit {
+                        CornerSplit::Two {
                             b: flip.wall,
                             t_b: flip.p,
                             t_d: flip.q,
@@ -4475,7 +4871,7 @@ impl OffsetExecutive {
             for v in mitre.ends {
                 corners.insert(
                     v,
-                    CornerSplit {
+                    CornerSplit::Two {
                         b: mitre.floor,
                         t_b: mitre.m,
                         t_d: mitre.p,
@@ -4540,11 +4936,20 @@ impl OffsetExecutive {
                                 flip.q
                             });
                         }
-                        Ok(if edge::faces(original, e, None)?.contains(&split.b) {
-                            split.t_b
-                        } else {
-                            split.t_d
-                        })
+                        match split {
+                            CornerSplit::Two { b, t_b, t_d } => {
+                                Ok(if edge::faces(original, e, None)?.contains(b) {
+                                    *t_b
+                                } else {
+                                    *t_d
+                                })
+                            }
+                            CornerSplit::Planar(fan) => fan
+                                .ends
+                                .get(&e)
+                                .copied()
+                                .ok_or_else(|| null("planar corner without edge end")),
+                        }
                     };
                     let (t_this, t_next) = (end_of(o_this)?, end_of(o_next)?);
                     let plan = plans.entry(v0).or_default();
@@ -4573,10 +4978,19 @@ impl OffsetExecutive {
                         }
                     }
                     let here = b.vertex(v)?.point;
-                    let anchor = if here.distance(t_this) <= here.distance(t_next) {
-                        t_this
-                    } else {
-                        t_next
+                    let anchor = match split {
+                        CornerSplit::Planar(fan) => sheet_of
+                            .iter()
+                            .find_map(|(of, sf)| if *sf == f { fan.anchors.get(of) } else { None })
+                            .copied()
+                            .ok_or_else(|| null("planar corner without face anchor"))?,
+                        CornerSplit::Two { .. } => {
+                            if here.distance(t_this) <= here.distance(t_next) {
+                                t_this
+                            } else {
+                                t_next
+                            }
+                        }
                     };
                     plan.vertices.push((v, anchor));
                 }
@@ -5027,7 +5441,7 @@ impl OffsetExecutive {
                 continue;
             }
             if opens(kernel, [bb, d], t_b, t_d)? {
-                return Ok(Some(CornerSplit { b: fb, t_b, t_d }));
+                return Ok(Some(CornerSplit::Two { b: fb, t_b, t_d }));
             }
         }
         Ok(None)
