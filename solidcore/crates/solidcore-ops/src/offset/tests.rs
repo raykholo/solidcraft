@@ -10288,6 +10288,7 @@ fn a_plate_with_round_corners_thickens_to_its_prism() {
 }
 
 /// The roof and optionally the two radial ends of an extruded annular sector.
+#[allow(clippy::disallowed_methods)] // builds the test's sheet, not ops geometry
 fn ring_sector_sheet(r: f64, outer: f64, h: f64, angle: f64, ends: bool) -> Body {
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     let at = |radius: f64| Vec2::new(radius * det::cos(angle), radius * det::sin(angle));
