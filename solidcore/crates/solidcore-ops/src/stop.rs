@@ -224,12 +224,24 @@ pub fn stop_extension(
     let Edges { cut, far } = Edges::of(&cur, &rorder);
     let cuts = cut_samples(&cur, &record, &rorder, &cut, original, &border, accept)?;
     let kept = regions_at(&cur, &record, &rorder, &cut, inside, accept)?;
+    #[cfg(test)]
+    tests::trace_extension_regions(
+        &cur,
+        &record,
+        &rorder,
+        (&cut, &far, &kept),
+        &starts,
+        original,
+        &border,
+    )?;
     let reached = record.edges.iter().zip(&far).any(|(edge, far)| {
         *far && edge
             .uses
             .iter()
             .any(|u| kept.get(u.face as usize).copied().unwrap_or(false))
     });
+    #[cfg(test)]
+    eprintln!("P42533 reached_far={reached}");
     if reached {
         return Ok(None);
     }
@@ -243,6 +255,8 @@ pub fn stop_extension(
         original,
         &border,
     )?;
+    #[cfg(test)]
+    tests::trace_extension_sides(&cur, &cuts, &feet)?;
     runs_away(&cur, &feet)?;
     taken(cur, &rorder, &kept).map(Some)
 }
@@ -1341,6 +1355,114 @@ mod tests {
         session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
     }
 
+    // P42533: test-only probes, not a new stop decision. Log the actual imprint before the far
+    // end shortcut, including the endpoints needed to distinguish half-height from full-height
+    // contact. Endpoint projections are diagnostic values, not a coverage proof for curved edges.
+    pub(super) fn trace_extension_regions(
+        cur: &Body,
+        record: &Record,
+        order: &Order,
+        flags: (&[bool], &[bool], &[bool]),
+        starts: &Starts,
+        original: &Body,
+        border: &Order,
+    ) -> Result<()> {
+        let (cut, far, kept) = flags;
+        let parent = joined(record, cut);
+        eprintln!(
+            "P42533 starts={:?} by_long_face={:?} kept={kept:?}",
+            starts.all, starts.by_long_face
+        );
+        let (before, _) = original.to_record()?;
+        for &start in &starts.all {
+            let ends = before.edges[start]
+                .vertices
+                .map(|v| before.vertices[v as usize].point);
+            eprintln!("P42533 start={start} ends={ends:?}");
+        }
+        {
+            let b = cur.lock();
+            for (i, &f) in order.faces.iter().enumerate() {
+                let piece = provenance::read::<Piece>(&b, EntityRef::Face(f));
+                eprintln!(
+                    "P42533 face={i} id={f:?} region={} kept={:?} piece={piece:?}",
+                    root(&parent, i),
+                    kept.get(i)
+                );
+            }
+        }
+        for (i, edge) in record.edges.iter().enumerate() {
+            let ends = edge.vertices.map(|v| record.vertices[v as usize].point);
+            let uses: Vec<_> = edge
+                .uses
+                .iter()
+                .map(|u| {
+                    let f = u.face as usize;
+                    (f, root(&parent, f), kept.get(f))
+                })
+                .collect();
+            eprintln!(
+                "P42533 edge={i} cut={:?} far={:?} ends={ends:?} uses_face_region_kept={uses:?}",
+                cut.get(i),
+                far.get(i)
+            );
+            if !cut.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            for &start in &starts.all {
+                let drops = ends
+                    .into_iter()
+                    .map(|p| original.edge_closest_point(border, start, p))
+                    .collect::<Result<Vec<_>>>()?;
+                eprintln!("P42533 edge={i} start={start} endpoint_projections={drops:?}");
+            }
+        }
+        Ok(())
+    }
+
+    // Print the old (nearest on the original sheet) and current (nearest on the extended start
+    // edge) comparisons on precisely the edge uses and samples that runs_away checks.
+    pub(super) fn trace_extension_sides(
+        cur: &Body,
+        cuts: &[CutEdge],
+        feet: &[FaceFeet],
+    ) -> Result<()> {
+        with_body("P42533", cur, |k, b| {
+            for &(f, e, ref at) in feet {
+                let c = cuts.iter().find(|c| c.edge == e).unwrap();
+                for eu in edge::edgeuses(b, e, None, None)? {
+                    if eu1::face(b, eu)? != Some(f) {
+                        continue;
+                    }
+                    for ((s, foot), sample) in SIDE_SAMPLES.into_iter().zip(at).zip(&c.samples) {
+                        let old_foot = sample.map(|(_, old)| old);
+                        let old = old_foot
+                            .map(|[x, y, z]| {
+                                edgeuse_binormal_away_from(k, b, eu, s, Point3::new(x, y, z))
+                            })
+                            .transpose()?
+                            .flatten();
+                        let new = foot
+                            .map(|[x, y, z]| {
+                                edgeuse_binormal_away_from(k, b, eu, s, Point3::new(x, y, z))
+                            })
+                            .transpose()?
+                            .flatten();
+                        eprintln!(
+                            "P42533 face={f:?} cut={} use={eu:?} fraction={s} sample={sample:?} \
+                             old_foot={old_foot:?} old_part={old:?} new_foot={foot:?} new_part={new:?} \
+                             old_refuses={} new_refuses={}",
+                            c.index,
+                            old.is_some_and(|p| p > ON_PAST),
+                            new.is_some_and(|p| p > ON_PAST)
+                        );
+                    }
+                }
+            }
+            Ok(Ok(()))
+        })?
+    }
+
     /// The line from `a` to `b` swept `distance` along `direction`: a sheet of one face.
     fn sheet(a: [f64; 3], b: [f64; 3], direction: [f64; 3], distance: f64) -> Body {
         let line = [Curve::Line { start: a, end: b }];
@@ -1773,6 +1895,243 @@ mod tests {
                 "{p:?}"
             );
         }
+    }
+
+    /// Diagnostic table for #42533 and the #41812 controls. This is a probe, not the fix: the
+    /// folded cases log their expected and observed outcomes; the established hook controls
+    /// are asserted. Every decision trace starts with P42533 so one logged run can settle it.
+    ///
+    /// The sheet is 20 high from z = 0, but the block ends at z = 10: it covers only 10/20 of
+    /// the start edge, leaving z = 10..20 to pass above it and reach the wall. Raising the block
+    /// to z = 20 covers the whole edge. Removing the wall leaves the upper half unstopped.
+    ///
+    /// On the last cubic span, with s measured past its end, the exact continuation is
+    /// x = (5/8) s (s - 6)^2, y = 2s: x = 20 at s = 2 and x = 0 at s = 6. At s = 8 it is
+    /// (20, 16), inside the wall's XY footprint. Its length to there is at most the total
+    /// variation in x plus y, 20 + 20 + 20 + 16 = 76, so extending 100 reaches past the wall.
+    #[test]
+    fn probe_p42533_extension_stops() {
+        use crate::extend::{extend_sheet, Continuation};
+
+        all_fixes();
+        let curve = Curve::Nurbs {
+            degree: 3,
+            points: vec![
+                [18.0, -2.0, 0.0, 1.0],
+                [18.0, -17.0, 0.0, 1.0],
+                [18.0, -45.0, 0.0, 1.0],
+                [-38.0, -45.0, 0.0, 1.0],
+                [-43.75, -2.6666666666666665, 0.0, 1.0],
+                [-17.5, -1.3333333333333333, 0.0, 1.0],
+                [-7.5, -0.6666666666666666, 0.0, 1.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0],
+        };
+        let folded_short = extrude(
+            &[curve],
+            [0.0, 0.0, 1.0],
+            20.0,
+            0.0,
+            DraftCorner::Curvature,
+            false,
+        )
+        .unwrap();
+        let (_, folded_order) = folded_short.to_record().unwrap();
+        let start = (0..folded_order.edges.len())
+            .find(|&i| {
+                folded_short
+                    .edge_closest_point(&folded_order, i, [0.0, 0.0, 10.0])
+                    .unwrap()
+                    .is_some_and(|p| p.distance < 1e-6)
+            })
+            .unwrap();
+        let folded_inside = folded_short.face_internal_points(&folded_order).unwrap();
+        eprintln!("P42533 setup folded_start={start} inside={folded_inside:?}");
+        let folded_long = extend_sheet(
+            &folded_short,
+            &folded_order,
+            start,
+            100.0,
+            Continuation::Natural,
+        )
+        .unwrap();
+        let hook = |end_x: f64| {
+            let points = [
+                [16.0, 3.0],
+                [16.0, 20.0],
+                [-10.0, 20.0],
+                [-10.0, 0.0],
+                [end_x, 0.0],
+            ];
+            let lines: Vec<_> = points
+                .windows(2)
+                .map(|w| Curve::Line {
+                    start: [w[0][0], w[0][1], 0.0],
+                    end: [w[1][0], w[1][1], 0.0],
+                })
+                .collect();
+            extrude(
+                &lines,
+                [0.0, 0.0, 1.0],
+                20.0,
+                0.0,
+                DraftCorner::Curvature,
+                false,
+            )
+            .unwrap()
+        };
+        let hook_short = hook(0.0);
+        let hook_natural = hook(28.0);
+        let hook_mid = hook(14.0);
+        let strip = sheet([0.0; 3], [28.0, 0.0, 0.0], [0.0, 0.0, 1.0], 20.0);
+        let hook_law = crate::stitch::sew(&[&hook_short, &strip], 1e-6)
+            .unwrap()
+            .body;
+        let hook_inside = [
+            [16.0, 11.5, 10.0],
+            [3.0, 20.0, 10.0],
+            [-10.0, 10.0, 10.0],
+            [-5.0, 0.0, 10.0],
+        ];
+        #[derive(Clone, Copy)]
+        enum Shape {
+            Folded,
+            HookNatural,
+            HookLaw,
+            HookMid,
+        }
+        let cases = [
+            (
+                "folded half block and wall",
+                Shape::Folded,
+                10.0,
+                true,
+                "refused",
+            ),
+            (
+                "folded full block and wall",
+                Shape::Folded,
+                20.0,
+                true,
+                "stopped",
+            ),
+            (
+                "folded half block alone",
+                Shape::Folded,
+                10.0,
+                false,
+                "incomplete",
+            ),
+            (
+                "hook natural half block and wall",
+                Shape::HookNatural,
+                10.0,
+                true,
+                "refused",
+            ),
+            (
+                "hook law half block and wall",
+                Shape::HookLaw,
+                10.0,
+                true,
+                "refused",
+            ),
+            (
+                "hook natural full block",
+                Shape::HookNatural,
+                25.0,
+                false,
+                "stopped",
+            ),
+            (
+                "hook law full block",
+                Shape::HookLaw,
+                25.0,
+                false,
+                "stopped",
+            ),
+            (
+                "hook before the wall",
+                Shape::HookMid,
+                10.0,
+                true,
+                "incomplete",
+            ),
+        ];
+        let mut control_failures = Vec::new();
+        for (label, shape, top, wall, expected) in cases {
+            eprintln!("P42533 CASE {label} expected={expected}");
+            let (short, long, inside, target) = if matches!(shape, Shape::Folded) {
+                let block = make_box([15.0, 0.0, -5.0], [7.0, 9.0, top + 5.0]).unwrap();
+                let bar = make_box([15.0, 0.0, -5.0], [7.0, 22.0, 4.0]).unwrap();
+                let mut bodies = vec![block, bar];
+                if wall {
+                    bodies.push(make_box([12.0, 13.0, -5.0], [18.0, 9.0, 30.0]).unwrap());
+                }
+                (
+                    &folded_short,
+                    &folded_long,
+                    folded_inside.as_slice(),
+                    union_all(bodies).unwrap(),
+                )
+            } else {
+                let block = make_box([7.0, -5.0, -5.0], [2.0, 7.0, top + 5.0]).unwrap();
+                let target = if wall {
+                    let bar = make_box([9.0, -5.0, -5.0], [11.0, 7.0, 4.0]).unwrap();
+                    let far = make_box([20.0, -5.0, -5.0], [6.0, 7.0, 30.0]).unwrap();
+                    union_all(vec![block, bar, far]).unwrap()
+                } else {
+                    block
+                };
+                let long = match shape {
+                    Shape::HookLaw => &hook_law,
+                    Shape::HookMid => &hook_mid,
+                    _ => &hook_natural,
+                };
+                (&hook_short, long, hook_inside.as_slice(), target)
+            };
+            let (_, order) = long.to_record().unwrap();
+            let result = stop_extension(long, &order, short, inside, &target);
+            let observed = match &result {
+                Ok(Some(_)) => "stopped",
+                Ok(None) => "incomplete",
+                Err(Error::Unsupported(m)) if m.contains("runs on past the side") => "refused",
+                Err(_) => "other error",
+            };
+            eprintln!("P42533 RESULT {label} expected={expected} observed={observed}");
+            if let Err(e) = &result {
+                eprintln!("P42533 ERROR {label} {e:?}");
+            }
+            if !matches!(shape, Shape::Folded) && observed != expected {
+                control_failures.push(label);
+            }
+            if let Ok(Some(stopped)) = &result {
+                let (kept, _) = Body::from_record(&stopped.record, false).unwrap();
+                let area = kept.mass_properties(1e-6).unwrap().area;
+                eprintln!("P42533 KEPT {label} area={area} bounds={:?}", kept.bounds());
+                // Original hook: (17 + 26 + 20 + 10) * 20 = 1460; extension: 7 * 20 = 140.
+                if !matches!(shape, Shape::Folded) && (area - 1600.0).abs() >= 1e-3 {
+                    control_failures.push(label);
+                }
+            }
+            if matches!(shape, Shape::HookMid) {
+                let (_, target_order) = target.to_record().unwrap();
+                let near = target
+                    .face_at(&target_order, [7.0, 0.0, 5.0], 1e-6)
+                    .unwrap()
+                    .unwrap();
+                let met = faces_met_first(long, &order, short, inside, &target, &target_order);
+                eprintln!("P42533 FIRST {label} expected_face={near} observed={met:?}");
+                if !met.is_ok_and(|met| met.iter().map(|m| m.face).eq([near])) {
+                    control_failures.push(label);
+                }
+            }
+        }
+        assert!(
+            control_failures.is_empty(),
+            "P42533 controls: {control_failures:?}"
+        );
     }
 
     /// SolidCraft #41759: a hooked sheet `(16, 3) -> (16, 20) -> (-10, 20) -> (-10, 0) -> (0, 0)`,
