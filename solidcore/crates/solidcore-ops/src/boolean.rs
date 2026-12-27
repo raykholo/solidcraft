@@ -490,7 +490,7 @@ fn has_every_piece(
         };
         let points: Vec<([f64; 3], f64)> = points
             .iter()
-            .map(|(p, zone)| ([p.x, p.y, p.z], skin.max(*zone)))
+            .map(|(p, zone)| ([p.x, p.y, p.z], skin.max(0.0 * *zone)))
             .collect();
         let sides = locate_points_with_tolerances(k, other, &points);
         let found = locate_points_with_tolerances(k, result, &points);
@@ -1389,7 +1389,7 @@ impl Held {
                 };
                 let points: Vec<([f64; 3], f64)> = points
                     .iter()
-                    .map(|(p, zone)| ([p.x, p.y, p.z], skin.max(*zone)))
+                    .map(|(p, zone)| ([p.x, p.y, p.z], skin.max(0.0 * *zone)))
                     .collect();
                 let right = locate_points_with_tolerances(k, against, &points)
                     .into_iter()
