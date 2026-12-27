@@ -906,10 +906,10 @@ fn recess_corner_volume(radius: f64) -> f64 {
     let pi = std::f64::consts::PI;
     let side = 30.0 - radius;
     6400.0
-        - (3.0 - radius) * (900.0 - (1.0 - pi / 4.0) * radius.powi(2))
-        - radius * side.powi(2)
-        - 2.0 * side * radius.powi(2) * (2.0 - pi / 4.0)
-        - pi / 4.0 * radius.powi(3) * (14.0 / 3.0 - pi)
+        - (3.0 - radius) * (900.0 - (1.0 - pi / 4.0) * radius * radius)
+        - radius * side * side
+        - 2.0 * side * radius * radius * (2.0 - pi / 4.0)
+        - pi / 4.0 * radius * radius * radius * (14.0 / 3.0 - pi)
 }
 
 /// The three rounds meet the floor exactly. Before the fix the coincident endpoints
