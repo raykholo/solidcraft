@@ -1,0 +1,1 @@
+boolean: Classify remote ray hits at the body's tolerance and retry ambiguous boundary hits instead of accepting their sectors.
