@@ -254,20 +254,32 @@ impl ChordAt {
     /// the surface's own evaluation would stop at the end. `None` where the evaluation returns
     /// too few partials.
     fn of(k: &Kernel, surface: &Surface, uv: Point2, side: [f64; 2]) -> Result<Option<Self>> {
+        let v = uv.y.max(side[0]).min(side[1]);
+        let beyond = uv.y - v;
         let flags = EvaluateFlags {
             u_side: Side::Left,
             v_side: Side::Left,
-            only_upper_half: true,
+            only_upper_half: beyond == 0.0,
             non_zero_tangents: false,
         };
-        let v = uv.y.max(side[0]).min(side[1]);
         let d = surface.evaluate(k, Point2::new(uv.x, v), 1, 1, flags)?;
         let at = |i: usize, j: usize| d.get(i).and_then(|row| row.get(j)).copied();
         let (Some(point), Some(along), Some(across)) = (at(0, 0), at(1, 0), at(0, 1)) else {
             return Ok(None);
         };
+        // The continued chord is S(u, v) + (uv.y - v) Sv(u, v), with v held on the
+        // side. Its u derivative is Su + (uv.y - v) Suv, not Su at that side.
+        // Inside the band keep the original evaluation, without asking for Suv.
+        let along = if beyond == 0.0 {
+            along
+        } else {
+            let Some(mixed) = at(1, 1) else {
+                return Ok(None);
+            };
+            along + mixed * beyond
+        };
         Ok(Some(Self {
-            point: point + across * (uv.y - v),
+            point: point + across * beyond,
             along,
             across,
         }))
@@ -962,6 +974,88 @@ pub fn section_mitre_curve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nurbs::b_spline_surface::BSplineSurface;
+
+    /// A bilinear band S(u,v) = scale (u,v,uv) is straight across v, just like a
+    /// chamfer. Its exact continuation has Su = scale (1,0,v), Sv = scale (0,1,u),
+    /// and Suv = scale (0,0,1). Holding Su on v=0 or 1 loses the last component
+    /// scale (v-held_v). Check both sides, two sizes and an orthogonal turned and
+    /// mirrored copy; the sides themselves and the band's interior stay unchanged.
+    #[test]
+    fn a_continued_chords_tangent_follows_its_chord() {
+        let k = Kernel::default();
+        for scale in [1.0, 4.0] {
+            for turned in [false, true] {
+                let place = |p: Vec3| {
+                    let p = p * scale;
+                    if turned {
+                        Vec3::new(-p.z, p.x, p.y)
+                    } else {
+                        p
+                    }
+                };
+                let point = |u: f64, v: f64| place(Vec3::new(u, v, u * v));
+                let surface = Surface::from(
+                    BSplineSurface::create_bilinear_surface(
+                        point(0.0, 0.0),
+                        point(1.0, 0.0),
+                        point(0.0, 1.0),
+                        point(1.0, 1.0),
+                    )
+                    .unwrap(),
+                );
+                for v in [-0.5, 0.0, 0.5, 1.0, 1.5] {
+                    let at = ChordAt::of(&k, &surface, Point2::new(0.25, v), [0.0, 1.0])
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(at.point, point(0.25, v));
+                    assert_eq!(at.along, place(Vec3::new(1.0, 0.0, v)));
+                    assert_eq!(at.across, place(Vec3::new(0.0, 1.0, 0.25)));
+                }
+            }
+        }
+    }
+
+    /// S1(u,v) = (u, y+v, 1/2) and S2(a,b) = (a,b,ab). Holding v=1/4 gives
+    /// b=y+1/4 and a=u=1/(2b). For y=2 the second chord is continued beyond b=1.
+    /// Its old tangent (1,0,1) gave the iteration a_next=0.5-1.25 a, which diverges;
+    /// (1,0,b) solves in one step. For y=1/2 the root lies inside the band, as before.
+    #[test]
+    fn two_chords_meet_even_when_a_search_step_is_past_a_side() {
+        let k = Kernel::default();
+        let saddle = Surface::from(
+            BSplineSurface::create_bilinear_surface(
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+                Point3::new(1.0, 1.0, 1.0),
+            )
+            .unwrap(),
+        );
+        for y in [0.5, 2.0] {
+            let plane = Surface::from(
+                BSplineSurface::create_bilinear_surface(
+                    Point3::new(0.0, y, 0.5),
+                    Point3::new(1.0, y, 0.5),
+                    Point3::new(0.0, y + 1.0, 0.5),
+                    Point3::new(1.0, y + 1.0, 0.5),
+                )
+                .unwrap(),
+            );
+            let found = meet_on_chords(
+                &k,
+                [&plane, &saddle],
+                [[0.0, 1.0]; 2],
+                [0.25, y + 0.25],
+                [0.0; 2],
+                1e-12,
+            )
+            .unwrap()
+            .unwrap();
+            let want = Point3::new(0.5 / (y + 0.25), y + 0.25, 0.5);
+            assert!(found.point.distance(want) < 1e-12, "{:?}", found.point);
+        }
+    }
 
     fn at(along: Vec3, across: Vec3) -> ChordAt {
         ChordAt {
