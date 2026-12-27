@@ -281,23 +281,32 @@ pub struct RecognisedTorus {
 /// those of [`lies_on`] and of evaluating the form.
 pub fn torus_of(k: &Kernel, s: &Surface, domain: &Extent2d) -> Result<Option<RecognisedTorus>> {
     let Some(whole) = crate::blend::fillet_section::station::as_b_spline(k, s)? else {
+        eprintln!("DIAG torus no form");
         return Ok(None);
     };
+    eprintln!("DIAG torus whole={:?} face={domain:?}", whole.natural_uv_domain());
     let Ok(form) = whole.copy_sub_patch(domain) else {
+        eprintln!("DIAG torus cannot cut form");
         return Ok(None);
     };
     let Some(samples) = Samples::of(k, &form)? else {
+        eprintln!("DIAG torus no samples");
         return Ok(None);
     };
     if let Some(proved) = proved_torus(k, &form, &samples)? {
+        eprintln!("DIAG torus structural {proved:?}");
         return Ok(Some(proved));
     }
+    eprintln!("DIAG torus structural not proved; fitting");
     let zone = context_zone_tol_3d(k, None, SmallTopoType::NormalSize);
     // the samples' first kind that fits them within the zone tolerance, as `analytic_of_form`
     // takes it: a simpler kind (a sphere, of a ring radius 0) is that kind, not a torus
     let fitted = match samples.fit(zone)? {
         Some(torus @ Implicit::Torus { .. }) => torus,
-        Some(_) => return Ok(None),
+        Some(other) => {
+            eprintln!("DIAG torus simpler kind {other:?}");
+            return Ok(None);
+        }
         None => {
             // a lemon, which that fit leaves out: its meridian circle's centre across the axis
             let Some((origin, axis)) = samples.axis()? else {
@@ -313,6 +322,7 @@ pub fn torus_of(k: &Kernel, s: &Surface, domain: &Extent2d) -> Result<Option<Rec
             }
         }
     };
+    eprintln!("DIAG torus fitted {fitted:?}");
     let Implicit::Torus {
         centre,
         axis,
@@ -323,8 +333,10 @@ pub fn torus_of(k: &Kernel, s: &Surface, domain: &Extent2d) -> Result<Option<Rec
         return Ok(None);
     };
     if !within(&form, &fitted, zone)? {
+        eprintln!("DIAG torus fitted outside zone={zone:e}");
         return Ok(None);
     }
+    eprintln!("DIAG torus fitted accepted zone={zone:e}");
     Ok(Some(RecognisedTorus {
         implicit: Implicit::Torus {
             centre,
@@ -660,8 +672,10 @@ impl Samples {
             }
         }
         let Ok(eig) = Matrix::from_row_major(6, 6, m.to_vec())?.eigen_system_jacobi() else {
+            eprintln!("DIAG normal-line eigen system refused");
             return Ok(None);
         };
+        eprintln!("DIAG normal-line eigenvalues {:?}", eig.values);
         // the eigenvalues ascend: column 0 is the least's
         let v = |r| eig.vectors.at(r, 0);
         let a = Vec3::new(v(0)?, v(1)?, v(2)?);

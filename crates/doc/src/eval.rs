@@ -21947,6 +21947,10 @@ pub(super) fn axis_state<'a>(doc: &Document, st: &'a ModelState, comp: u64, axis
 fn line_in_sketch_plane(ss: &SolvedSketch, origin: Vec3, dir: Vec3) -> Result<(Vec2, Vec2)> {
     let pl = &ss.plane;
     let d = dir.normalized().ok_or_else(|| DocError::Invalid("revolve axis has no direction".into()))?;
+    eprintln!(
+        "DIAG revolve plane origin={:?} x={:?} y={:?} axis_origin={origin:?} axis_dir={d:?} tilt={:e} height={:e} limit={REVOLVE_AXIS_TILT:e}",
+        pl.origin, pl.x, pl.y, d.dot(pl.normal()).abs(), pl.height(origin).abs(),
+    );
     if d.dot(pl.normal()).abs() > REVOLVE_AXIS_TILT || pl.height(origin).abs() > REVOLVE_AXIS_TILT {
         return Err(DocError::Invalid("the revolve axis does not lie in the sketch plane".into()));
     }

@@ -336,6 +336,157 @@ fn a_torus_form_written_with_8_digits_is_that_torus() {
     assert!(found.is_none(), "{found:?}");
 }
 
+/// Diagnose the axes of the two torus supports described in #40515, before and after
+/// cutting the full 9 x 9 STEP form to a face. The report omits the ring's meridian
+/// endpoints; the inner semicircle here is an explicit reconstruction, not its missing file.
+/// The full support's radii range from 18.133511829 to 100.493905395. The top round has
+/// ring radius 29.312260055 - 9.667826629 = 19.644433426 and centre height
+/// 24.335653258 - 9.667826629 = 14.667826629. No axis accuracy is assumed from a run.
+#[test]
+fn round_face_axes_from_low_precision_full_torus_forms() {
+    use solidcore::curve::curve::Curve;
+    use solidcore::primitive::api_curves::{create_arc, create_line_segment};
+    use solidcore::sweep::api_brep::create_rotational_sweep;
+
+    // Closed canonical parts in the XY meridian plane, turned about Y. The ring's
+    // omitted arc endpoints are taken to be the inner semicircle. Its volume is
+    // (pi/2) (pi r^2/2) (R - 4r/(3pi)) = pi^2 R r^2/4 - pi r^3/3.
+    let mut k = Kernel::default();
+    let (major, minor, height) = (59.313708612, 41.180196783, 40.986367998);
+    let ring_arc = Curve::from(
+        create_arc(Vec3::new(major, height, 0.0), minor, 90.0, 270.0).unwrap(),
+    );
+    let ring_cap = Curve::from(
+        create_line_segment(
+            Vec3::new(major, height - minor, 0.0),
+            Vec3::new(major, height + minor, 0.0),
+        )
+        .unwrap(),
+    );
+    let ring = create_rotational_sweep(
+        &mut k,
+        &[Some(&ring_arc), Some(&ring_cap)],
+        Vec3::ZERO,
+        Vec3::new(0.0, 1.0, 0.0),
+        90.0,
+        true,
+    )
+    .unwrap();
+    assert!(!ring.face_list().is_empty());
+    let (radius, height, round) = (29.312260055, 24.335653258, 9.667826629);
+    let p = |rho, h| Vec3::new(rho, h, 0.0);
+    let line = |a, b| Curve::from(create_line_segment(a, b).unwrap());
+    let bottom = line(p(0.0, 0.0), p(radius, 0.0));
+    let side = line(p(radius, 0.0), p(radius, height - round));
+    let rim = Curve::from(
+        create_arc(p(radius - round, height - round), round, 0.0, 90.0).unwrap(),
+    );
+    let top = line(p(radius - round, height), p(0.0, height));
+    let axis = line(p(0.0, height), p(0.0, 0.0));
+    let cylinder = create_rotational_sweep(
+        &mut k,
+        &[Some(&bottom), Some(&side), Some(&rim), Some(&top), Some(&axis)],
+        Vec3::ZERO,
+        Vec3::new(0.0, 1.0, 0.0),
+        360.0,
+        true,
+    )
+    .unwrap();
+    assert!(!cylinder.face_list().is_empty());
+
+    // Rodrigues' rotation: move first, then rotate, as the report describes it.
+    let turn = |p: Vec3| {
+        let k = Vec3::new(0.733, -0.165, 0.425).unitize().unwrap();
+        let (s, c) = det::sin_cos(161.992_f64.to_radians());
+        p * c + k.cross(p) * s + k * (k.dot(p) * (1.0 - c))
+    };
+    let quarters = [
+        (1.0, 0.0, 1.0),
+        (1.0, 1.0, W),
+        (0.0, 1.0, 1.0),
+        (-1.0, 1.0, W),
+        (-1.0, 0.0, 1.0),
+        (-1.0, -1.0, W),
+        (0.0, -1.0, 1.0),
+        (1.0, -1.0, W),
+        (1.0, 0.0, 1.0),
+    ];
+    let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0];
+    let translation = Vec3::new(219.739, -290.396, -282.7);
+    let cases = [
+        (
+            "ring arc",
+            turn(translation + Vec3::new(0.0, 0.0, 40.986367998)),
+            turn(Vec3::new(1.0, 0.0, 0.0)),
+            turn(Vec3::new(0.0, 1.0, 0.0)),
+            turn(Vec3::new(0.0, 0.0, 1.0)),
+            59.313708612,
+            41.180196783,
+            Extent2d::from_bounds(1.0, 0.0, 3.0, 1.0),
+            12,
+        ),
+        (
+            "rounded cylinder",
+            Vec3::new(0.0, 0.0, 14.667826629),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            19.644433426,
+            9.667826629,
+            Extent2d::from_bounds(0.0, 0.0, 1.0, 4.0),
+            8,
+        ),
+    ];
+    for (label, centre, x, y, z, major, minor, face, digits) in cases {
+        for mirror in [false, true] {
+            let reflect = |p: Vec3| if mirror { Vec3::new(-p.x, p.y, p.z) } else { p };
+            let (centre, x, y, z) = (reflect(centre), reflect(x), reflect(y), reflect(z));
+            let rows = quarters
+                .iter()
+                .map(|&(a, b, wm)| {
+                    quarters
+                        .iter()
+                        .map(|&(c, d, ws)| {
+                            let rho = major + minor * a;
+                            let p = centre + x * (rho * c) + y * (rho * d) + z * (minor * b);
+                            let w = wm * ws;
+                            CPoint::new(p.x * w, p.y * w, p.z * w, w)
+                        })
+                        .collect()
+                })
+                .collect();
+            let nurb = solidcore::nurbs::srf_basic::Surface::new(
+                rows,
+                2,
+                2,
+                knots.clone(),
+                knots.clone(),
+            )
+            .unwrap();
+            let form = BSplineSurface::from_nurb(nurb, true);
+            for digits in [16, digits] {
+                let rounded = written_with(&form, digits);
+                for (region, domain) in [("whole", rounded.natural_uv_domain()), ("face", face)] {
+                    let found = found_over(&k, rounded.clone(), &domain);
+                    eprintln!("DIAG {label} mirror={mirror} digits={digits} region={region} found={found:?}");
+                    if let Some(((c, axis, m, n, past), exact)) = found {
+                        // These two orthogonal planes through the true axis distinguish a
+                        // direction error from an origin error without choosing a favourable plane.
+                        let delta = c - centre;
+                        let tilt = axis.dot(x).abs().max(axis.dot(y).abs());
+                        let height = delta.dot(x).abs().max(delta.dot(y).abs());
+                        eprintln!(
+                            "DIAG axis exact={exact} past={past} tilt={tilt:e} height={height:e} major_error={:e} minor_error={:e}",
+                            m - major,
+                            n - minor,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A torus's form raised by one degree along its meridian (u), along its turn (v) and along
 /// both is the same surface, so it is the same torus: the ring torus of
 /// `a_torus_form_is_its_torus` and the lemon of `a_lemon_form_is_its_torus_past_the_axis`,
