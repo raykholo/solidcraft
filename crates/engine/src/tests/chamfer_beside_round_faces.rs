@@ -328,3 +328,27 @@ fn chamfers_saved_too_large_by_0_73_0_that_are_refused_now_open_as_saved_and_say
     let got = volume(&mut s);
     assert!((got - part).abs() < 1e-4, "{got} against {part}");
 }
+
+/// #42189: a floor 20 x 22 x 8 with a wall 8 thick and 16 high on it, and a hole through the floor
+/// that just touches the foot of the wall (radius 5, its axis 5 from the wall). The chamfer in that
+/// corner, 10 up the wall and 8 along the floor, was refused. The filling is a triangle, 10 x 8 / 2,
+/// along the picked length. At `y` from the wall it is `10 (1 - y / 8)` high, and the hole runs up
+/// through it: with `t = y - 5` that takes `20 (3/8 - t/8) sqrt(25 - t^2)`, added up from -5 to 3.
+/// The touching point parts the edge into two, so one of them alone takes half of all this.
+#[test]
+fn a_chamfer_fills_a_corner_beside_a_hole_that_touches_the_wall() {
+    let area = |t: f64| (t * (25.0 - t * t).sqrt() + 25.0 * (t / 5.0).det_asin()) / 2.0;
+    let moment = |t: f64| -(25.0 - t * t) * (25.0 - t * t).sqrt() / 3.0;
+    let part = |t: f64| 20.0 * (0.375 * area(t) - moment(t) / 8.0);
+    let whole = 10.0 * 8.0 / 2.0 * 20.0 - (part(3.0) - part(-5.0));
+    for (edges, want) in [(json!([[-5, 0, 8], [5, 0, 8]]), whole), (json!([[-5, 0, 8]]), whole / 2.0)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [-10, -8, 0], "length": 20, "width": 22, "height": 8, "operation": "new"}));
+        run(&mut s, "solid.box", json!({"corner": [-10, -8, 8], "length": 20, "width": 8, "height": 16, "operation": "join"}));
+        run(&mut s, "solid.cylinder", json!({"base": [0, 5, 0], "axis": [0, 0, 1], "radius": 5, "height": 8, "operation": "cut"}));
+        let before = volume(&mut s);
+        run(&mut s, "solid.chamfer", json!({"edges": edges, "distance": 10, "distance2": 8, "flip": true, "tangent_chain": false}));
+        let added = volume(&mut s) - before;
+        assert!((added - want).abs() < 1e-4, "{edges}: {added} against {want}");
+    }
+}
