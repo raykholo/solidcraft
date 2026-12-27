@@ -1,0 +1,16 @@
+solidcraft-engine amalgam
+solidcraft-doc amalgam
+solidcraft-ui-egui amalgam
+solidcraft-ui-intent registration
+solidcraft-ui-egui registration
+solidcraft-ui-egui link
+solidcraft-doc feature_walk
+solidcraft-doc parameter_limit
+solidcraft-doc format
+solidcraft-engine schemas_and_the_key_check_agree
+solidcraft-engine every_command_has_input_and_output_schemas
+solidcraft-engine component_pattern
+solidcraft-engine component_clone
+solidcraft-engine script
+solidcraft-ui-egui dialogs_all
+solidcraft-engine hostile_params_never_panic
