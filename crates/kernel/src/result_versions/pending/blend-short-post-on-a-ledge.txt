@@ -1,0 +1,1 @@
+blend: a round at the foot of a post lower than its radius builds again where the ball rests on the edge of a narrow ledge (#42576)
