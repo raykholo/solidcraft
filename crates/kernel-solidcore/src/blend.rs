@@ -1407,14 +1407,15 @@ fn filled_past_rim_failure((what, why, _): FailedStep) -> KernelError {
 /// [`filled_past_rim`]'s steps: where it applies, the kernel's recipe
 /// ([`solidcore_ops::fill_past_rim`]) on this body's operations.
 fn filled_past_rim_steps(body: &Body, picks: &[Vec3], reach: f64, blend: impl Fn(&Body) -> Result<Body>) -> Result<Option<Body>> {
-    let Ok((picked, _)) = crate::blend_smlib::picked_edges(body, picks) else { return Ok(None) };
+    let Ok((picked, _)) = crate::blend_smlib::picked_edges(body, picks) else { { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) } };
     if picked.is_empty() {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     }
-    let Some(form) = body.ops_body() else { return Ok(None) };
+    let Some(form) = body.ops_body() else { { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) } };
     let (ops, order) = &*form;
     let plan = solidcore_ops::fill_past_rim_ordered(ops, order, &picked, reach);
-    let Ok(Some(plan)) = plan else { return Ok(None) };
+    eprintln!("DIAG plan {plan:?}");
+    let Ok(Some(plan)) = plan else { { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) } };
     let steps = CarryOn { body, faces: None, beside: None };
     let blend = |carried: &Traced| carried.blended(picks, &picked, &blend);
     solidcore_ops::fill_past_rim(&steps, &Traced::asked(body), &plan, blend)
@@ -2867,7 +2868,7 @@ fn chamfer_sides_in_one_go(body: &Body, edges: &[Vec3], d1: f64, side: ChamferSi
             or_refused(e, || {
                 if let [pick] = edges {
                     // Deliberate: where the first face cannot be told, SMLib's refusal stands.
-                    let Some(normal) = first_face_normal(body, *pick, first) else { return Ok(None) };
+                    let Some(normal) = first_face_normal(body, *pick, first) else { { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) } };
                     if let Some(b) = attempts::run_opt("app.chamfer_sides.concave_overflow_round", || {
                         concave_overflow_round(body, *pick, reach, Beside::Unread, |carried| {
                             let made = crate::blend_smlib::chamfer_sides_along(carried, &[*pick], d1, side, normal)?;
@@ -2881,7 +2882,7 @@ fn chamfer_sides_in_one_go(body: &Body, edges: &[Vec3], d1: f64, side: ChamferSi
                 // the walls' rims, clipped there. The walls and the floor carried on lie on the
                 // same surfaces, so each edge's first face on `body` is found there by its own
                 // normal ([`first_directions`]); where it cannot be told, SMLib's refusal stands.
-                let Some(firsts) = first_directions(body, edges, first, true) else { return Ok(None) };
+                let Some(firsts) = first_directions(body, edges, first, true) else { { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) } };
                 attempts::run_opt("app.chamfer_sides.filled_past_rim", || {
                     filled_past_rim(body, edges, reach, |carried| crate::blend_smlib::chamfer_sides_each_along(carried, edges, d1, side, &firsts))
                 })

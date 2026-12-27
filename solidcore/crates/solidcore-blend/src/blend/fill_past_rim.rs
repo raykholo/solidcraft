@@ -517,14 +517,14 @@ fn piece(
     tol: f64,
 ) -> Result<Option<(Piece, f64)>> {
     let (Some(s), Some(t)) = (edge::start_vertex(b, e)?, edge::end_vertex(b, e)?) else {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     };
     let (a, z) = (
         seen(frame, vertex::point(b, s)?),
         seen(frame, vertex::point(b, t)?),
     );
     let Some(u) = edge::edgeuse_of_face(b, e, Some(floor))? else {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     };
     let middle = evaluate_binormal(
         k,
@@ -549,14 +549,14 @@ fn piece(
             let n = [normal.dot(frame[1]), normal.dot(frame[2])];
             let length = det::hypot(n[0], n[1]);
             if s == t || length <= SQUARE {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             }
             let n = [n[0] / length, n[1] / length];
             let o = seen(frame, origin);
             let level = n[0] * o[0] + n[1] * o[1];
             let past = |p: [f64; 2]| n[0] * p[0] + n[1] * p[1] - level;
             if past(a).abs() > allow || past(z).abs() > allow || past(m).abs() > allow {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             }
             let on = |p: [f64; 2]| {
                 let h = past(p);
@@ -569,7 +569,7 @@ fn piece(
             let angle = |p: [f64; 2]| det::atan2(p[1] - c[1], p[0] - c[0]);
             let off = |p: [f64; 2]| (det::hypot(p[0] - c[0], p[1] - c[1]) - radius).abs() > allow;
             if off(a) || off(z) || off(m) {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             }
             let tau = 2.0 * crate::math::PI;
             let ccw = |from: f64, to: f64| (to - from).rem_euclid(tau);
@@ -644,21 +644,21 @@ fn floor_profile(
         for e in crate::topology::face::p4::edges(b, floor, None, true, Some(&[lp]))? {
             let beside = edge::faces(b, e, None)?;
             let Some(&w) = beside.iter().find(|f| **f != floor) else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             let Some(r) = ruling(k, b, w)? else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             if !r.holds(d) {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             }
             let Some((p, allow)) = piece(k, b, e, floor, r, frame, tol)? else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             fit = fit.max(allow);
             let (Some(start), Some(end)) = (edge::start_vertex(b, e)?, edge::end_vertex(b, e)?)
             else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             pieces.push(ProfileEdge {
                 piece: p,
@@ -692,7 +692,7 @@ fn floor_profile(
                         }
                         p = p.reversed();
                     } else {
-                        return Ok(None);
+                        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
                     }
                 }
             }
@@ -702,7 +702,7 @@ fn floor_profile(
             continue;
         };
         if !near(first.ends().0, last.ends().1) {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         }
         let mut visits = BTreeSet::new();
         for p in &pieces {
@@ -772,16 +772,16 @@ pub(crate) fn faces_profile(
                 continue;
             }
             let Some(&w) = beside.iter().find(|g| !faces.contains(g)) else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             let Some(r) = exact_ruling(k, b, w)? else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             if !r.holds(d) {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             }
             let Some((p, allow)) = piece(k, b, e, f, r, frame, tol)? else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             fit = fit.max(allow);
             left.push(p);
@@ -795,7 +795,7 @@ pub(crate) fn faces_profile(
         let mut pieces = vec![first];
         loop {
             let Some(end) = pieces.last().map(|p| p.ends().1) else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             if near(end, start) {
                 break;
@@ -804,7 +804,7 @@ pub(crate) fn faces_profile(
                 .iter()
                 .position(|p| near(p.ends().0, end) || near(p.ends().1, end))
             else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             let p = left.swap_remove(i);
             pieces.push(if near(p.ends().0, end) {
@@ -904,13 +904,13 @@ fn pinch_keeps(
     let mut wedges: Vec<StraightWedge> = Vec::new();
     for &e in edges {
         let Some(w) = flat_wedge(k, b, e, tol)? else {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         };
         if let Some(first) = wedges.first() {
             if !w.faces.iter().all(|f| first.faces.contains(f))
                 || w.along.cross(first.along).length() > SQUARE
             {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             }
         }
         wedges.push(w);
@@ -963,10 +963,10 @@ fn plan_with_floor(
     let mut floor_side: Option<(Point3, Vec3)> = None;
     for &e in edges {
         let Some(u0) = edge::blend_edgeuse(k, b, e)? else {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         };
         let Some(u1) = eu1::radial(b, u0)? else {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         };
         let interval = b.edge(e)?.interval;
         let (f0, _) = outward(k, b, u0, interval.evaluate(0.5))?;
@@ -978,7 +978,7 @@ fn plan_with_floor(
         }
         let (wall, _) = outward(k, b, wall_use, interval.evaluate(0.5))?;
         if wall == floor {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         }
         if !walls.contains(&wall) {
             walls.push(wall);
@@ -993,21 +993,21 @@ fn plan_with_floor(
     for &w in &walls {
         match ruling(k, b, w)? {
             Some(r) => rulings.push(r),
-            None => return Ok(None),
+            None => { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) },
         }
     }
     let Some(&up) = ups.first() else {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     };
     let Some(mut direction) = walls_direction(&rulings, up) else {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     };
     if direction.dot(up) < 0.0 {
         direction *= -1.0;
     }
     // the walls go up the direction from each edge
     if ups.iter().any(|u| u.dot(direction) < RISE) {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     }
     // the faces the walls meet across their rims (the walls' edges where the way down the
     // wall is down the direction), and the outside surface they lie on
@@ -1028,27 +1028,27 @@ fn plan_with_floor(
             }
             let beside = edge::faces(b, e, None)?;
             let Some(&o) = beside.iter().find(|f| **f != w) else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             if o == floor || walls.contains(&o) {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             }
             let Some(uo) = edge::edgeuse_of_face(b, e, Some(o))? else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             let (_, n) = outward(k, b, uo, t)?;
             let p = evaluate_binormal(k, b, uo, t, false, &opts)?.point;
             let Some(here) = implicit_of(k, b, o)?.and_then(|a| Outside::of(a, p, n)) else {
-                return Ok(None);
+                { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
             };
             match surface {
-                Some(ref known) if !known.same(&here, tol) => return Ok(None),
+                Some(ref known) if !known.same(&here, tol) => { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) },
                 Some(_) => {}
                 None => surface = Some(here),
             }
             match here.normal(p) {
                 Some(out) if out.dot(direction) >= RISE => {}
-                _ => return Ok(None),
+                _ => { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) },
             }
             if !outside.contains(&o) {
                 outside.push(o);
@@ -1056,22 +1056,22 @@ fn plan_with_floor(
         }
     }
     let Some(surface) = surface else {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     };
     // the floor's surface, a plane or a cylinder holding the material, its way out up the
     // direction at every edge
     let Some((p, n)) = floor_side else {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     };
     let Some(floor_surface) = implicit_of(k, b, floor)?.and_then(|a| Outside::of(a, p, n)) else {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     };
     if points.iter().any(|q| {
         floor_surface
             .normal(*q)
             .is_none_or(|m| m.dot(direction) < RISE)
     }) {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     }
     // the planes the floor meets that are not walls, holding every edge behind them
     let mut ends: Vec<Outside> = Vec::new();
@@ -1102,7 +1102,7 @@ fn plan_with_floor(
     }
     // every edge lies below the outside surface
     if points.iter().any(|p| surface.depth(*p) <= 1e3 * tol) {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     }
     // the box: the edges' box grown by four times the reach and a margin. Each edge's own box,
     // not its sample points: an arc reaches past the points between them (a circle's quarter
@@ -1117,7 +1117,7 @@ fn plan_with_floor(
         let Some(edge_box) =
             crate::query::edge::calculate_bounding_box(k, b, e, whole, false)?.normal
         else {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         };
         let (a, z) = (edge_box.min, edge_box.max);
         lo = Point3::new(lo.x.min(a.x), lo.y.min(a.y), lo.z.min(a.z));
@@ -1128,11 +1128,11 @@ fn plan_with_floor(
     let (lo, hi) = (lo - pad, hi + pad);
     let diag = (hi - lo).length();
     let Some(&origin) = points.first() else {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     };
     let frame = frame_square_to(origin, direction)?;
     let Some(data) = floor_profile(k, b, floor, &frame, tol)? else {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     };
     let mut profile = data.loops;
     let (openings, keeps) = if data.pinches.is_empty() {
@@ -1142,24 +1142,24 @@ fn plan_with_floor(
         // A whole-circle edge has no endpoint direction; orient each recovered loop
         // with the same area rule as ordinary inner loops, rather than its seam's sense.
         let Some(cycles) = data.cycles else {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         };
         let areas: Vec<_> = cycles
             .into_iter()
             .map(|cycle| (cycle.iter().map(Piece::twice_area).sum::<f64>(), cycle))
             .collect();
         let Some(loops) = oriented_loops(&areas) else {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         };
         let mut loops = loops.into_iter();
         let Some(outer) = loops.next() else {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         };
         let holes = loops
             .map(|cycle| cycle.iter().rev().map(Piece::reversed).collect())
             .collect();
         let Some(keeps) = pinch_keeps(k, b, edges, &data.pinches, tol, [lo, hi])? else {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         };
         // The wall runs on past the touching holes as one line, so that it is carried on as
         // one face and the chamfer runs along one edge.
@@ -1222,21 +1222,21 @@ pub fn plan(k: &Kernel, b: &mut Brep, edges: &[EdgeId], reach: f64) -> Result<Op
         .size()
         .length();
     if !(size > 0.0 && size.is_finite()) {
-        return Ok(None);
+        { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
     }
     let tol = (size * SQUARE).max(1e-9);
     // the faces every edge has
     let mut common: Option<Vec<FaceId>> = None;
     for &e in edges {
         if !is_concave_edge(k, b, e)? {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         }
         let faces = edge::faces(b, e, None)?;
         let [f0, f1] = faces.as_slice() else {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         };
         if f0 == f1 {
-            return Ok(None);
+            { eprintln!("DIAG {}:{}", file!(), line!()); return Ok(None) };
         }
         common = Some(match common {
             None => faces,
