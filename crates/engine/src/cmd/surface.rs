@@ -2107,6 +2107,41 @@ mod tests {
         solidcraft_kernel::measure(&st.body(name).unwrap().body).unwrap().volume
     }
 
+    /// The reported ring-sector sheet, retaining the decimal arc endpoints and face picks.
+    /// Its roof area is `1925 pi`; its ends have total area `2750 mm^2`.
+    /// At thickness 1 the two sharp corners add `110 mm^3`. Twice the integral of
+    /// `(1-u) (sqrt(80^2-u^2) - sqrt(25^2-u^2))` gives a circular correction of
+    /// `0.002292 mm^3` beyond those polynomial terms: `8907.57 mm^3`, to the
+    /// report's precision. A closed body of another volume is not success.
+    #[test]
+    fn a_ring_sector_roof_and_ends_thicken_with_the_reported_endpoints() {
+        let mut s = Session::default();
+        for (cmd, params) in [
+            ("sketch.create", json!({"plane": "XY", "name": "S"})),
+            (
+                "sketch.arc.center_point",
+                json!({"center": [0, 0], "start": [80.0, 0.0], "end": [-40.0, 69.282032], "clockwise": false}),
+            ),
+            (
+                "sketch.arc.center_point",
+                json!({"center": [0, 0], "start": [25.0, 0.0], "end": [-12.5, 21.650635], "clockwise": false}),
+            ),
+            ("sketch.line", json!({"points": [[-40.0, 69.282032], [-12.5, 21.650635]]})),
+            ("sketch.line", json!({"points": [[25.0, 0.0], [80.0, 0.0]]})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"sketch": "S", "distance": 25, "operation": "new", "body_name": "A"})),
+            (
+                "face.delete",
+                json!({"body": "A", "faces": [[26.25, 45.466334, 0], [12.5, 21.650635, 12.5], [40.0, 69.282032, 12.5]], "heal": false}),
+            ),
+        ] {
+            run(&mut s, cmd, params);
+        }
+        run(&mut s, "surface.thicken", json!({"bodies": ["A"], "thickness": 1, "body_name": "T"}));
+        let got = volume(&s, "T");
+        assert!((got - 8907.57).abs() < 0.01, "{got} mm^3, expected 8907.57");
+    }
+
     fn area(s: &Session, name: &str) -> f64 {
         solidcraft_kernel::measure(&s.world_state().unwrap().body(name).unwrap().body).unwrap().area
     }

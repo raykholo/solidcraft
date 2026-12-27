@@ -10287,6 +10287,137 @@ fn a_plate_with_round_corners_thickens_to_its_prism() {
     }
 }
 
+/// The roof and optionally the two radial ends of an extruded annular sector.
+fn ring_sector_sheet(r: f64, outer: f64, h: f64, angle: f64, ends: bool) -> Body {
+    use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
+    let at = |radius: f64| Vec2::new(radius * det::cos(angle), radius * det::sin(angle));
+    let section = Region2 {
+        outer: Loop2 {
+            segs: vec![
+                Seg2::Arc {
+                    center: Vec2::new(0.0, 0.0),
+                    radius: outer,
+                    start: 0.0,
+                    sweep: angle,
+                },
+                Seg2::Line {
+                    a: at(outer),
+                    b: at(r),
+                },
+                Seg2::Arc {
+                    center: Vec2::new(0.0, 0.0),
+                    radius: r,
+                    start: angle,
+                    sweep: -angle,
+                },
+                Seg2::Line {
+                    a: Vec2::new(r, 0.0),
+                    b: Vec2::new(outer, 0.0),
+                },
+            ],
+        },
+        holes: Vec::new(),
+    };
+    let b = crate::prism::extrude_planar_regions(&Plane::XY, &[section], 0.0, h).unwrap();
+    let o = order(&b);
+    let middle = 0.5 * (r + outer);
+    let mut kept = vec![through(
+        &b,
+        &o,
+        [
+            middle * det::cos(0.5 * angle),
+            middle * det::sin(0.5 * angle),
+            h,
+        ],
+    )];
+    if ends {
+        kept.push(through(&b, &o, [middle, 0.0, 0.5 * h]));
+        kept.push(through(
+            &b,
+            &o,
+            [middle * det::cos(angle), middle * det::sin(angle), 0.5 * h],
+        ));
+    }
+    let removed: Vec<usize> = (0..o.faces.len()).filter(|i| !kept.contains(i)).collect();
+    crate::trim::remove_faces(&b, &o, &removed).unwrap()
+}
+
+/// A 120 degree annular roof (radii 25 and 80) with two ends 25 high, thickened out.
+/// Put `A = (2 pi/3)(80^2-25^2)/2 = 1925 pi`, `w = 55`, `h = 25`.
+/// Integrating the offset area gives
+/// `V = A t + 2 w h t + w t^2 + 2 (I_80(t) - I_25(t))`, where
+/// `I_r(t) = integral_0^t (t-u) sqrt(r^2-u^2) du`. Expanding the square root gives
+/// `V = A t + 2 w h t + 2 w t^2 + (1/25-1/80)t^4/12`
+/// `+ (1/25^3-1/80^3)t^6/120 + ...`. For `t <= 1` the omitted terms are below
+/// `1e-9 mm^3`: 8907.568150 and 7108.453625 at `t = 1` and `0.8`.
+/// Compare at the report's hundredth of a cubic millimetre, also covering the finite
+/// free-edge wall closure. Reflection and cyclic axis permutation preserve the answer.
+///
+/// Without the ends the same roof is a prism of volume `A t`; its lamina neighbours
+/// already use the original turn. Keeping it in this regression also guards that path.
+/// With the ends, sharp neighbours supply repeated transverse cuts instead: the old
+/// search could take different turns at the two ends and return the wrong volume.
+#[test]
+fn a_ring_sectors_roof_and_ends_thicken_on_the_original_turn() {
+    all_fixes();
+    let poses = [
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        [
+            [0.0, 1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        [
+            [0.0, 0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+    ];
+    let area = 1925.0 * PI;
+    for (pose, matrix) in poses.iter().enumerate() {
+        for t in [1.0_f64, 0.8_f64] {
+            let t2 = t * t;
+            let correction = (1.0 / 25.0 - 1.0 / 80.0) * t2 * t2 / 12.0
+                + (1.0 / 15625.0 - 1.0 / 512000.0) * t2 * t2 * t2 / 120.0;
+            for ends in [false, true] {
+                let b = ring_sector_sheet(25.0, 80.0, 25.0, 2.0 * PI / 3.0, ends);
+                b.transform(matrix).unwrap();
+                thicken(&b, t, false)
+                    .unwrap_or_else(|e| panic!("pose {pose}, t {t}, ends {ends}: {e:?}"));
+                let want = if ends {
+                    area * t + 2750.0 * t + 110.0 * t2 + correction
+                } else {
+                    area * t
+                };
+                let got = volume(&b);
+                assert!(
+                    (got - want).abs() < 0.01,
+                    "pose {pose}, t {t}, ends {ends}: {got} not {want}"
+                );
+                assert!(b.is_manifold_solid().unwrap());
+                let report = b.check(crate::CheckLevel::All).unwrap();
+                assert!(
+                    report.is_valid(),
+                    "pose {pose}, t {t}, ends {ends}: {}",
+                    report.text
+                );
+            }
+        }
+    }
+    // An existing working neighbour: the quarter-circle plate uses vertex images,
+    // not transverse cuts. Its area is 30*40 - 2*(1-pi/4)*18^2.
+    let plate = plate_with_round_corners(30.0, 40.0, 18.0);
+    thicken(&plate, 2.0, false).unwrap();
+    assert!(rel(volume(&plate), 2.0 * (1200.0 - 648.0 * (1.0 - PI / 4.0))) < 1e-9);
+}
+
 /// tangency-labs/solidcraft#32027: [`super::sheet_turns_sharply`] pairs an edge's uses as the
 /// construction does (a manifold edge has four uses: two faces, two sides each). What is left of
 /// the block: its top and a side meet at a right angle; the top alone, or the top and the bottom
