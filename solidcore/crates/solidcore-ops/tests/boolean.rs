@@ -30,6 +30,253 @@ fn all_fixes() {
     session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
 }
 
+/// Profiles from #40553, integrated independently of the boolean's geometry.
+/// Let `C(t) = (X(t), Y(t)) = sum_i (i, a_i) N_i,p(t)` with unit weights.
+/// Every derivative control for `X` is positive, so `X' > 0`. On each knot span,
+/// multiply the Cox--de Boor polynomials for `Y` and `X'`, integrate each monomial,
+/// and join the antiderivatives continuously to obtain `F`, with `F(0) = 0`.
+/// If `A` is the positive area, the sign changes of the ordinate controls give:
+///
+/// - 318: roots `r1` in `(3, 4)`, `r2` in `(8, 9)`, `r3` in `(10, 11)`;
+///   `A = F(r2) - F(r1) + F(11) - F(r3)`.
+/// - 718: one root `r` in `(3, 4)`; `A = F(r) - F(0)`.
+/// - 836: roots `r1` in `(0, 4)` and `r2` in `(4, 8)`;
+///   `A = F(r2) - F(r1)`.
+/// - 1072: a flat first span, then one root `r` in `(6, 7)`;
+///   `A = F(7) - F(r)`.
+///
+/// The box is `[-1, L+1] x [-5, 0] x [-1, 3]`, volume `20 (L+2)`.
+/// Each plate has thickness 2 and lies between the spline and `y = -3`, except
+/// 1072, whose opposite side is `y = 3`. Below `y = 0` the box contains the plate.
+/// Thus the joins are `300 + 2 A = 301.130453` and `180 + 2 A = 180.001212`,
+/// the lower plate's cut is `2 A = 1.507269`, and the upper plate's cut is
+/// `6 L - 2 A = 65.999527` cubic millimetres, rounded to six decimals.
+/// The flat neighbour is entirely inside its box, so its union stays `180`.
+fn check_plates_leaving_a_box_top(turned: bool) {
+    struct Part {
+        name: &'static str,
+        degree: usize,
+        ordinates: &'static [f64],
+        knots: &'static [f64],
+        opposite: f64,
+        operation: BooleanOp,
+        expected: f64,
+    }
+    let parts = [
+        Part {
+            name: "318",
+            degree: 3,
+            ordinates: &[
+                0.0,
+                0.0,
+                0.0,
+                -0.000_791_522_537_838_999_7,
+                -0.000_524_831_241_643_449_6,
+                0.000_458_764_260_091_756_74,
+                0.0,
+                0.011_479_341_812_336_48,
+                0.178_608_159_805_295_68,
+                0.0,
+                -0.003_871_746_591_289_260_7,
+                -0.001_441_046_980_688_462_6,
+                0.002_974_339_262_460_113,
+                0.603_084_977_198_688_9,
+            ],
+            knots: &[
+                0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 11.0,
+                11.0, 11.0,
+            ],
+            opposite: -3.0,
+            operation: BooleanOp::Union,
+            expected: 301.130_453,
+        },
+        Part {
+            name: "718",
+            degree: 3,
+            ordinates: &[
+                0.0,
+                0.0,
+                0.0,
+                0.000_224_946_089_051_801_72,
+                0.000_587_041_832_413_236_9,
+                0.0,
+                -0.069_393_003_445_542_11,
+                0.0,
+            ],
+            knots: &[0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0],
+            opposite: -3.0,
+            operation: BooleanOp::Union,
+            expected: 180.001_212,
+        },
+        Part {
+            name: "836",
+            degree: 5,
+            ordinates: &[
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                -0.005_052_407_045_891_801,
+                -0.001_562_943_616_802_450_5,
+                0.266_205_878_826_023_6,
+                0.572_878_908_784_543_4,
+                0.0,
+                -0.224_329_148_184_244_15,
+                -0.000_308_403_015_750_504_8,
+                0.0,
+            ],
+            knots: &[
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 8.0, 8.0,
+                8.0, 8.0, 8.0,
+            ],
+            opposite: -3.0,
+            operation: BooleanOp::Subtract,
+            expected: 1.507_269,
+        },
+        Part {
+            name: "1072",
+            degree: 5,
+            ordinates: &[
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                -0.018_703_230_173_583_843,
+                0.0,
+                -0.000_212_949_870_364_377_02,
+                0.000_475_260_039_373_495_4,
+                0.0,
+                0.0,
+            ],
+            knots: &[
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.0, 7.0, 7.0,
+                7.0, 7.0,
+            ],
+            opposite: 3.0,
+            operation: BooleanOp::Subtract,
+            expected: 65.999_527,
+        },
+    ];
+    all_fixes();
+    let saved = |body: Body| {
+        if turned {
+            // Proper rotation (x, y, z) -> (z, x, y); rows act on row vectors.
+            body.transform(&[
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+        }
+        let (record, _) = body.to_record().unwrap();
+        Body::from_record(&record, true).unwrap().0
+    };
+    let build = |curves: &[Curve], height: f64| {
+        saved(
+            extrude(
+                curves,
+                [0.0, 0.0, 1.0],
+                height,
+                0.0,
+                DraftCorner::default(),
+                true,
+            )
+            .unwrap(),
+        )
+    };
+    let mut wrong = Vec::new();
+    for p in &parts {
+        for swapped in [false, true] {
+            if swapped && p.operation != BooleanOp::Union {
+                continue;
+            }
+            let name = format!("{} turned={turned} swapped={swapped}", p.name);
+            let mut points = Vec::new();
+            let mut last_x = 0.0;
+            for &y in p.ordinates {
+                points.push([last_x, y, 0.0, 1.0]);
+                last_x += 1.0;
+            }
+            last_x -= 1.0;
+            let last_y = p.ordinates.last().copied().unwrap();
+            let mut curves = vec![Curve::Nurbs {
+                degree: p.degree,
+                points,
+                knots: p.knots.to_vec(),
+            }];
+            for (start, end) in [
+                ([last_x, last_y, 0.0], [last_x, p.opposite, 0.0]),
+                ([last_x, p.opposite, 0.0], [0.0, p.opposite, 0.0]),
+                ([0.0, p.opposite, 0.0], [0.0, 0.0, 0.0]),
+            ] {
+                curves.push(Curve::Line { start, end });
+            }
+            let plate = build(&curves, 2.0);
+            let corner = [
+                [-1.0, -5.0, -1.0],
+                [last_x + 1.0, -5.0, -1.0],
+                [last_x + 1.0, 0.0, -1.0],
+                [-1.0, 0.0, -1.0],
+            ];
+            let ends = corner.iter().skip(1).chain(corner.first());
+            let sides: Vec<_> = corner
+                .iter()
+                .zip(ends)
+                .map(|(&start, &end)| Curve::Line { start, end })
+                .collect();
+            let box_body = build(&sides, 4.0);
+            let result = if swapped {
+                boolean(box_body, plate, p.operation)
+            } else {
+                boolean(plate, box_body, p.operation)
+            };
+            match result {
+                Ok(Some(result)) => {
+                    let got = result
+                        .volume(1e-10)
+                        .unwrap_or_else(|e| panic!("{name}: measure: {e:?}"));
+                    let check = result
+                        .check(CheckLevel::All)
+                        .unwrap_or_else(|e| panic!("{name}: check: {e:?}"));
+                    // Rounding the integrals to six decimals costs at most 0.5e-6 mm^3.
+                    if !got.is_finite() || (got - p.expected).abs() > 1e-6 || !check.is_valid() {
+                        wrong.push(format!("{name}: {got} vs {}, {check:?}", p.expected));
+                    }
+                }
+                Ok(None) => wrong.push(format!("{name}: empty")),
+                Err(error) => wrong.push(format!("{name}: refused: {error:?}")),
+            }
+        }
+    }
+    let plate = saved(make_box([0.0, -3.0, 0.0], [7.0, 3.0, 2.0]).unwrap());
+    let box_body = saved(make_box([-1.0, -5.0, -1.0], [9.0, 5.0, 4.0]).unwrap());
+    let joined = boolean(plate, box_body, BooleanOp::Union)
+        .unwrap_or_else(|e| panic!("flat neighbour: {e:?}"))
+        .unwrap_or_else(|| panic!("flat neighbour: empty"));
+    let got = joined.volume(1e-10).unwrap();
+    let check = joined.check(CheckLevel::All).unwrap();
+    if !got.is_finite() || (got - 180.0).abs() > 1e-6 || !check.is_valid() {
+        wrong.push(format!("flat neighbour: {got} vs 180, {check:?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The three refused parts must build; 1072 must retain its positive lobe's boundary.
+#[test]
+fn plates_leaving_a_box_top_keep_their_volume() {
+    check_plates_leaving_a_box_top(false);
+}
+
+/// A proper rotation changes no volume or inside relation, including the flat neighbour.
+#[test]
+fn turned_plates_leaving_a_box_top_keep_their_volume() {
+    check_plates_leaving_a_box_top(true);
+}
+
 fn volume(b: &Body) -> f64 {
     b.volume(1e-8).unwrap()
 }

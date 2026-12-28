@@ -15,6 +15,7 @@ use super::Plane;
 use crate::curve::curve::{Curve, CurveKind};
 use crate::error::{Result, SolidError};
 use crate::geom::expansion as exact;
+use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::vector3d::Point3;
 use crate::kernel::{Dip, Kernel};
@@ -389,6 +390,34 @@ impl HeightProfile {
         Ok(self.height.evaluate_point(k, t)?.x.abs())
     }
 
+    /// Knot spans whose height is identically zero, from their entire control hull.
+    /// Small nonzero heights are never flat, irrespective of the model tolerance.
+    fn flat_spans(&self, start: f64, end: f64) -> Vec<Extent1d> {
+        let mut spans = Vec::new();
+        let CurveKind::BSpline(spline) = self.height.kind() else {
+            return spans;
+        };
+        let Some(nurb) = spline.gw_nurb() else {
+            return spans;
+        };
+        for s in self.degree..nurb.cpts().len() {
+            let (Some(&a), Some(&b)) = (self.knots.get(s), self.knots.get(s + 1)) else {
+                continue;
+            };
+            let (a, b) = (a.max(start), b.min(end));
+            if a >= b {
+                continue;
+            }
+            let hull = s
+                .checked_sub(self.degree)
+                .and_then(|first| nurb.cpts().get(first..=s));
+            if hull.is_some_and(|h| h.iter().all(|p| p.x == 0.0)) {
+                spans.push(Extent1d::from_min_max(a, b));
+            }
+        }
+        spans
+    }
+
     /// The heights between `start` and `end`. On each knot span the height is a polynomial of
     /// degree `n`, read at the `2 n` Chebyshev points. The largest of those readings is at least
     /// `cos(pi / 4)` of the polynomial's largest value there (Ehlich and Zeller).
@@ -459,10 +488,10 @@ impl HeightProfile {
 
     /// The places among `places` where the profile crosses the plane, if `places`, in the
     /// profile's order, are all its contacts with the plane between `start` and `end`, with a true
-    /// touch among them (#38047, review); `None` if that is not shown. The profile must stay on
-    /// one side of the plane between two neighbours, and where it is on the same side before and
-    /// after a place, it must truly touch the plane there ([`Self::touches`]). Then no contact is
-    /// missing. A side that misses a touch by a few nanometres has none, or two crossings close
+    /// touch or an exactly flat span among them; `None` if that is not shown. Between two
+    /// neighbours the profile must stay on one side or exactly on the plane. On the same side
+    /// before and after a place, it must truly touch the plane there ([`Self::touches`]). Then no
+    /// contact is missing. A side that misses a touch by a few nanometres has none, or two crossings close
     /// together, and is left to the general intersector.
     fn crossings(
         &self,
@@ -475,20 +504,36 @@ impl HeightProfile {
         let mut crossed = Vec::new();
         let mut from = start;
         let mut before: Option<bool> = None;
+        let flat = self.flat_spans(start, end);
+        let is_flat = |a: f64, b: f64| {
+            let mut covered = a;
+            for span in &flat {
+                if span.min() <= covered && span.max() > covered {
+                    covered = span.max();
+                }
+            }
+            covered >= b
+        };
         for (i, &t) in places.iter().enumerate() {
             let to = places.get(i + 1).copied().unwrap_or(end);
             // (a place at the very end of the profile has one side only)
             if t > from {
                 before = self.side_between(k, from, t)?;
                 if before.is_none() {
-                    return Ok(None);
+                    if !is_flat(from, t) {
+                        return Ok(None);
+                    }
+                    touched = true;
                 }
             }
             if to > t {
-                let Some(after) = self.side_between(k, t, to)? else {
-                    return Ok(None);
-                };
-                if before == Some(after) {
+                let after = self.side_between(k, t, to)?;
+                if after.is_none() {
+                    if !is_flat(t, to) {
+                        return Ok(None);
+                    }
+                    touched = true;
+                } else if before == after {
                     if !self.touches(k, t, from, to)? {
                         return Ok(None);
                     }
@@ -555,7 +600,8 @@ fn separate_places(
 /// Each line found belongs to the ruling nearest to it, and a crossing with none is lost. What was
 /// found is never changed: where every crossing has its line, the section stays as it is. A
 /// touch without one is not added, as the wall is on the same side of the plane before and
-/// after it.
+/// after it. A nearest line counts only within the requested intersection tolerance: a
+/// distant boundary of a coincident strip does not account for an isolated crossing.
 ///
 /// A crossing close behind its touch makes a strip far thinner than the tolerance, which a boolean
 /// may put on the wrong side, and whose edges a later offset cannot move. So an added crossing is
@@ -606,7 +652,14 @@ pub(crate) fn add_lost_crossings(
             .map(|(from, along)| (middle - *from).cross(*along).length())
             .enumerate()
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some(own) = nearest.and_then(|(i, _)| lost.get_mut(i)) {
+        // A line elsewhere in the section does not account for this ruling.
+        // In particular a flat strip's boundary can be the nearest line to a
+        // missing crossing several millimetres away.
+        let tolerance = approx_tol_3d.unwrap_or(k.tolerances.approx_tol_3d);
+        if let Some(own) = nearest
+            .filter(|&(_, distance)| distance <= tolerance)
+            .and_then(|(i, _)| lost.get_mut(i))
+        {
             *own = false;
         }
     }
@@ -686,10 +739,11 @@ fn dips_between(
 /// extrusion kept as its net, as a body read from a record holds it), solved on the profile
 /// as the surface of extrusion's own section is, and which of its rulings are crossings. `None`
 /// where that is not certain: the rows are not exact translates, the line does not run along the
-/// plane, the profile's section is refused, or no ruling is tangent to it.
+/// plane, the profile's section is refused, or it has neither a touch nor a flat strip.
 ///
 /// One contact gives one ruling ([`separate_places`]), and the rulings are given only where they
-/// are shown to be all of them, with a true touch among them ([`HeightProfile::crossings`]).
+/// are shown to be all of them, with a true touch or an exactly flat span among them
+/// ([`HeightProfile::crossings`]).
 fn rulings(
     k: &Kernel,
     spline: &BSplineSurface,
@@ -771,10 +825,16 @@ fn rulings(
     let patch = section
         .curve_types
         .contains(&TsectCurveType::RegionBoundary);
+    // Point rulings precede the coincident patch's boundary curves, which have
+    // no single generator parameter. Keep the former for crossing recovery.
     if section.needs_more_intersections
-        || patch
-        || !tangent
-        || places.len() != section.curves_3d.len()
+        || (!patch && !tangent)
+        || places.len() > section.curves_3d.len()
+        || section
+            .curve_types
+            .iter()
+            .take(places.len())
+            .any(|kind| *kind == TsectCurveType::RegionBoundary)
     {
         return Ok(None);
     }
@@ -784,7 +844,12 @@ fn rulings(
         .filter_map(|&i| places.get(i))
         .copied()
         .collect();
+    for span in heights.flat_spans(profile.min(), profile.max()) {
+        contacts.push(span.min());
+        contacts.push(span.max());
+    }
     contacts.sort_by(f64::total_cmp);
+    contacts.dedup();
     let Some(crossed) = heights.crossings(k, profile.min(), profile.max(), &contacts)? else {
         return Ok(None);
     };
@@ -835,6 +900,45 @@ fn rulings(
 mod tests {
     use super::*;
     use crate::geom::vector3d::Vec3;
+
+    /// The piecewise linear height is zero on [0, 1], falls to -1 at 2 and
+    /// rises to 1 at 3. Its only isolated crossing is therefore at 2.5.
+    /// A flat neighbour has no isolated crossing; a small nonzero first height
+    /// is not a flat strip, even when below a model tolerance.
+    #[test]
+    fn a_flat_strip_does_not_hide_the_crossing_after_it() {
+        let k = Kernel::default();
+        let profile = |offset: f64| HeightProfile {
+            height: Curve::from(BSplineCurve::from_nurb(
+                NurbCurve::new(
+                    [offset, offset, -1.0, 1.0]
+                        .map(|h| CPoint::new(h, 0.0, 0.0, NOW))
+                        .to_vec(),
+                    1,
+                    vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+                )
+                .unwrap(),
+                3,
+                false,
+            )),
+            degree: 1,
+            knots: vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+            noise: 1e-14,
+        };
+        assert_eq!(
+            profile(0.0)
+                .crossings(&k, 0.0, 3.0, &[0.0, 1.0, 2.5])
+                .unwrap(),
+            Some(vec![2.5])
+        );
+        assert!(profile(-1e-16).flat_spans(0.0, 3.0).is_empty());
+        assert_eq!(
+            over_the_plane(&[0.0, 0.0])
+                .crossings(&k, 0.0, 1.0, &[0.0, 1.0])
+                .unwrap(),
+            Some(Vec::new())
+        );
+    }
 
     /// The height profile over the plane z = 0 of one Bezier span with the control `heights`.
     fn over_the_plane(heights: &[f64]) -> HeightProfile {
