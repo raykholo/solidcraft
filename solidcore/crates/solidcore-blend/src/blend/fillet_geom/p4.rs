@@ -1259,6 +1259,8 @@ pub fn create_uv_curve_on_face(
         }
 
         // StartPt to EndPt 3d unit-vector
+        eprintln!("DIAG UV start={start_pnt:?} end={end_pnt:?}");
+        eprintln!("DIAG UV start_uv={start_uv:?} end_uv={end_uv:?} domain={uv_domain:?}");
         let mut dir = (end_pnt - start_pnt).unitize()?;
 
         // pick a likely ZAxis: the cone's axis, else a fillet vertex use's curve
@@ -1290,6 +1292,7 @@ pub fn create_uv_curve_on_face(
         if z_axis.length() > EFF_ZERO_SQRT {
             // build plane with planeNormal perp to sDir in [sZAxis sDir] plane
             let view_vec = z_axis.cross(dir);
+            eprintln!("DIAG UV z_axis={z_axis:?} chord={dir:?} view={view_vec:?}");
             let plane_normal = view_vec.cross(dir).unitize()?;
             let mut plane = Plane::from_normal(end_pnt, plane_normal);
             plane.make_nurb()?;

@@ -454,6 +454,7 @@ pub fn surface_plane_curve(
         .step_uv_domain_with_nurb(k)?
         .clamp_point(Point2::new(0.0, 0.0));
     let (origin, plane_u, plane_v) = first_derivs(k, plane, base)?;
+    eprintln!("DIAG PLANE origin={origin:?} u={plane_u:?} v={plane_v:?}");
     let normal = plane_u.cross(plane_v).unitize()?;
     let (g11, g12, g22) = (
         plane_u.dot(plane_u),
