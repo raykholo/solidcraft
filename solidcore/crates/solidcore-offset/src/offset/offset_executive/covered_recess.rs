@@ -815,7 +815,6 @@ impl OffsetExecutive {
                     |(_, across)| matches!(across.as_slice(), [h] if *h == f || walls.contains(h)),
                 ))
         };
-        let floors = (is_floor(*a)?, is_floor(*b)?);
         // Two outward-facing ends bound a through bore, rather than a pocket.
         // Select the topology event before taking any reach; failure of its proof
         // leaves the original, typed refusal in place.
@@ -824,7 +823,7 @@ impl OffsetExecutive {
             super::consumed::plane(original, *b)?,
         ) {
             let (na, nb) = (pa.normal.dot(axis), pb.normal.dot(axis));
-            if floors == (false, false) && na * nb < 0.0 {
+            if na * nb < 0.0 {
                 let ha = (pa.origin - origin).dot(pa.normal) / na;
                 let hb = (pb.origin - origin).dot(pb.normal) / nb;
                 if na * (hb - ha) < 0.0 && nb * (ha - hb) < 0.0 {
@@ -853,20 +852,24 @@ impl OffsetExecutive {
             let h = (p.origin - origin).dot(p.normal) / axis.dot(p.normal);
             Ok(Some((h, along)))
         };
-        let (Some((ha, _)), Some((hb, _))) = (height(*a)?, height(*b)?) else {
+        let (Some((ha, na)), Some((hb, nb))) = (height(*a)?, height(*b)?) else {
             return Ok(None);
         };
         if (ha - hb).abs() <= tol {
             return Ok(None);
         }
-        // Identify the floor by incidence, not by the end planes' traversal.
-        // Only the floor is bounded entirely by F and the wall chain. This
-        // property is unchanged by reflection or by moving the cylinder seam.
-        let (top, floor, heights) = match floors {
+        // The floor faces into the recess towards the top; the top faces away
+        // from the floor. Adjacency alone cannot tell them apart: on a round
+        // body both ends meet only F and W. Reversing the axis negates both
+        // factors of each product; exchanging the ends exchanges the products.
+        let (top, floor, heights) = match (na * (hb - ha) > 0.0, nb * (ha - hb) > 0.0) {
             (false, true) => (*a, *b, [ha, hb]),
             (true, false) => (*b, *a, [hb, ha]),
             _ => return Ok(None),
         };
+        if !is_floor(floor)? {
+            return Ok(None);
+        }
         let (top_arcs, floor_arcs) = (edges_with(&w_edges, top), edges_with(&w_edges, floor));
         if top_arcs.is_empty() || floor_arcs.is_empty() {
             return Ok(None);
