@@ -3732,3 +3732,20 @@ fn reconstruct_keeps_a_shafts_straight_foot_under_a_ball() {
         assert!((got - exact).abs() < 0.1, "{name}: got {got} vs exact {exact}");
     }
 }
+
+/// Diagnostic replay only: requires the original issue mesh in `.lane/ISSUE.stl`.
+/// No dimensions or expected volume were supplied with the report.
+#[cfg(feature = "mesh-convert")]
+#[test]
+fn diagnose_reconstruct_loop_nesting_from_issue_mesh() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane/ISSUE.stl");
+    assert!(path.is_file(), "the original issue mesh is required at {}", path.display());
+    let mut s = Session::default();
+    run(&mut s, "file.insert_mesh", json!({"path": path}));
+    assert_eq!(s.model.state().bodies.len(), 1, "the report converts one mesh body");
+    let body = s.model.state().bodies[0].name.clone();
+    let result = s.execute("mesh.convert", &json!({"body": body, "method": "reconstruct", "tolerance": "0.05 mm"}));
+    eprintln!("DIAG mesh.convert result={result:?}");
+    result.unwrap_or_else(|e| panic!("issue mesh conversion: {e}"));
+    assert!(!s.model.state().body(&body).unwrap().body.is_mesh());
+}

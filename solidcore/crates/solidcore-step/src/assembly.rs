@@ -3135,6 +3135,7 @@ impl<'t> Assembly<'t> {
             (None, Some(l)) if shapes.iter().all(Option::is_some) => l,
             (None, _) => 0,
         };
+        eprintln!("DIAG step outer face={} marked={marked:?} sizes={sizes:?} largest={largest:?} chosen={outer} periods={periods:?}", face.origin);
         face.outer = positions.get(outer).copied();
         if wound || extended {
             face.surface = surface.clone();

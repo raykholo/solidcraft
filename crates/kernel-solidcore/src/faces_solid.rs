@@ -19,6 +19,7 @@ use crate::{KernelError, Result};
 /// not close, is too large for the round trip ([`few_enough`], [`fits_the_reader`]), that the STEP import does
 /// not accept as one body, or that SMLib's check fails beyond its warnings ([`usable`]).
 pub fn solid_from_faces(solid: &faces::Solid) -> Result<Body> {
+    eprintln!("DIAG reconstruct fitted faces {solid:#?}");
     few_enough(solid.faces.len())?;
     let step = crate::guard("building a solid from its faces", || step_text(solid))?;
     fits_the_reader(step.len(), crate::step_max_bytes())?;

@@ -3861,10 +3861,13 @@ pub fn assert_test_face37(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<bool> {
             crate::surface::surface::p1::map_to_2d(k, zone_tol_3d, sample_uv, surface)?
         };
 
+        eprintln!("DIAG face37 sample face={f:?} inner={ii} uv={sample_uv:?} zone={zone_tol_3d:?} uv_tol={uv_tol:?}");
         // every InnerLoop must lie inside the OuterLoop
         let containment = contains_uv_point(k, b, outer_loop, None, sample_uv, uv_tol)?.containment;
         stale |= use_hulls && may_build(&hulls, 0);
         if containment == PointContainment::Outside || containment == PointContainment::OnBoundary {
+            eprintln!("DIAG face37 outer failure face={f:?} inner={ii} containment={containment:?}");
+            diag_face37(k, b, f, &loops)?;
             return Ok(false);
         }
 
@@ -3927,6 +3930,8 @@ pub fn assert_test_face37(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<bool> {
                         == PointContainment::Inside;
                     stale |= may_build(&hulls, jj);
                     if inside {
+                        eprintln!("DIAG face37 nested failure face={f:?} inner={ii} other={jj} indexed=true");
+                        diag_face37(k, b, f, &loops)?;
                         return Ok(false);
                     }
                     if stale {
@@ -3961,6 +3966,8 @@ pub fn assert_test_face37(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<bool> {
                     == PointContainment::Inside;
                 stale |= use_hulls && may_build(&hulls, jj);
                 if inside {
+                    eprintln!("DIAG face37 nested failure face={f:?} inner={ii} other={jj} indexed=false");
+                    diag_face37(k, b, f, &loops)?;
                     return Ok(false);
                 }
             }
@@ -3969,6 +3976,35 @@ pub fn assert_test_face37(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<bool> {
 
     // arrive here when all InnerLoops are properly nested
     Ok(true)
+}
+
+/// Diagnostic snapshot at a failed nesting decision; no additional geometry queries.
+fn diag_face37(k: &Kernel, b: &Brep, f: FaceId, loops: &[LoopId]) -> Result<()> {
+    eprintln!(
+        "DIAG face37 surface face={f:?} domain={:?} surface={:#?}",
+        super::p2::uv_domain(b, f)?,
+        b.face(f)?.surface.as_ref().map(Surface::kind)
+    );
+    for (i, &lp) in loops.iter().enumerate() {
+        k.check_cancelled("diagnose face nesting")?;
+        for eu in loopuse::loop_edgeuses(b, lp)? {
+            k.check_cancelled("diagnose face nesting")?;
+            let edge_id = eu1::edge(b, eu)?.ok_or_else(|| null("diagnostic missing edge"))?;
+            let edge = b.edge(edge_id)?;
+            let [a, z] = edge.vertices;
+            eprintln!(
+                "DIAG face37 edge face={f:?} loop_index={i} loop={lp:?} edge={edge_id:?} orientation={:?} start={:?} end={:?} interval={:?} tolerance={:?} curve={:#?} trim={:#?}",
+                eu1::orientation(b, eu)?,
+                b.vertex(a)?.point,
+                b.vertex(z)?.point,
+                edge.interval,
+                edge.tolerance,
+                edge.curve.as_ref().map(Curve::kind),
+                eu1::uv_trim_curve(b, eu)?.0.map(Curve::kind)
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Conservatively padded 2D UV box for `WindingHull` matching `WindingHull::excludes`'s
