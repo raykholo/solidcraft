@@ -892,3 +892,101 @@ fn a_blend_keeps_a_contact_that_was_already_in_its_input() {
         assert!((body.volume(1e-8).unwrap() - want).abs() < 1e-5);
     }
 }
+
+/// The wall has volume 5432. Its R3 round adds 28 * 3^2 * (1 - pi/4), so the
+/// filled wall has volume 5684 - 63 pi. A ball of radius 0.2 at section (0.4, 0.4)
+/// is swallowed: 2.6 sqrt(2) - 0.2 > 3, and both supports are at least 0.2 away.
+/// A neighbouring 0.2 cube occupies [2.2, 2.4]^2 in section. Its farthest corner
+/// from the rolling axis is 0.8 sqrt(2) < 3, so it stays wholly in the empty quadrant.
+/// The final volume is therefore 5684 - 63 pi + 0.2^3, in two solids. Each cube face
+/// must keep its geometry and history even though the swallowed ball forces a union.
+/// Before the fix the swallowed shell contaminates the filled region's boundary selection,
+/// and the result fails the solid check (as the measured swallowed-ball cases do).
+/// Mirroring Y, cycling XYZ and reversing the operands preserve this derivation.
+#[test]
+fn an_inside_round_swallows_a_ball_and_keeps_a_clear_pieces_faces() {
+    use crate::history::{recorded, Change, FaceOrigin, Made};
+
+    crate::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
+        .unwrap();
+    for (side, turned, swapped) in [
+        (-1.0, false, false),
+        (1.0, false, true),
+        (-1.0, true, true),
+        (1.0, true, false),
+    ] {
+        let wall = loose_piece_wall(side);
+        let ball = crate::make_sphere([14.0, side * 6.4, 7.4], 0.2).unwrap();
+        let cube_y = if side < 0.0 { -8.4 } else { 8.2 };
+        let clear = crate::make_box([14.0, cube_y, 9.2], [0.2; 3]).unwrap();
+        if turned {
+            let cycle = [
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ];
+            for piece in [&wall, &ball, &clear] {
+                piece.transform(&cycle).unwrap();
+            }
+        }
+        let (cube, _) = clear.to_record().unwrap();
+        let pieces = if swapped {
+            [&clear, &ball, &wall]
+        } else {
+            [&wall, &ball, &clear]
+        };
+        let body = crate::stitch::gather(&pieces).unwrap();
+        let (before, order) = body.to_record().unwrap();
+        let kept: Vec<_> = before
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(_, face)| {
+                cube.faces
+                    .iter()
+                    .any(|f| f.parameters() == face.parameters())
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(kept.len(), 6);
+        let foot = if turned {
+            [7.0, 2.0, side * 6.0]
+        } else {
+            [2.0, side * 6.0, 7.0]
+        };
+        let picked = crate::pick::edges(&body, &[foot], 1e-8).unwrap().unwrap();
+        let history = recorded(&body, &order, Made::Plain, || {
+            blend(&body, Blend::Round, &picked, &[3.0], &[], Corners::Filled).map(|_| ())
+        })
+        .unwrap();
+        body.check_solid().unwrap();
+        assert_eq!(body.solid_count().unwrap(), 2);
+        let want = 5684.0 - 63.0 * std::f64::consts::PI + 0.2_f64.powi(3);
+        assert!((body.volume(1e-8).unwrap() - want).abs() < 1e-5);
+        let (after, _) = body.to_record().unwrap();
+        for (at, edge) in before.edges.iter().enumerate() {
+            if edge.uses.iter().any(|u| kept.contains(&(u.face as usize))) {
+                assert_eq!(
+                    history.edges.iter().filter(|from| **from == [at]).count(),
+                    1
+                );
+            }
+        }
+        for face in kept {
+            let copies: Vec<_> = history
+                .faces
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.origins == [FaceOrigin::Face(face)])
+                .collect();
+            assert_eq!(copies.len(), 1);
+            let (at, origin) = copies[0];
+            assert_eq!(origin.change, Change::Kept);
+            assert_eq!(
+                after.faces[at].parameters(),
+                before.faces[face].parameters()
+            );
+        }
+    }
+}

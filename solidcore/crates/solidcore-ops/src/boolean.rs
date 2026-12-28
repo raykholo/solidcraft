@@ -1804,14 +1804,13 @@ impl solidcore::geom::attribute::AttributeHandlers for MaterialOrigin {}
 
 const MATERIAL_ORIGIN_ID: u64 = solidcore::geom::attribute::ids::USER_1 - 14;
 
-/// One region's whole boundary, including cavity shells, and its certified enclosure.
-struct MaterialRegion {
-    id: solidcore::topology::RegionId,
+/// A material piece's whole boundary, including cavity shells, and its certified enclosure.
+struct MaterialPiece {
     faces: Vec<FaceId>,
     bounds: Option<solidcore::geom::extent3d::Extent3d>,
 }
 
-fn material_regions(k: &Kernel, b: &Brep) -> KernelResult<Vec<MaterialRegion>> {
+fn material_regions(k: &Kernel, b: &Brep) -> KernelResult<Vec<MaterialPiece>> {
     let mut regions = Vec::new();
     for (id, region) in b.regions().iter().filter(|(_, r)| r.is_void() == 0) {
         let mut faces = BTreeSet::new();
@@ -1822,8 +1821,7 @@ fn material_regions(k: &Kernel, b: &Brep) -> KernelResult<Vec<MaterialRegion>> {
                 }
             }
         }
-        regions.push(MaterialRegion {
-            id,
+        regions.push(MaterialPiece {
             faces: faces.into_iter().collect(),
             bounds: solidcore::boolean::apart::certified_region_box(k, b, id)?,
         });
@@ -1831,12 +1829,92 @@ fn material_regions(k: &Kernel, b: &Brep) -> KernelResult<Vec<MaterialRegion>> {
     Ok(regions)
 }
 
-/// Copy only a region's boundary, with the existing attribute-carrying face copy. No copy
-/// of the other regions is made. Alternating flags retain the enclosed voids as voids.
+/// Whether this blend began with separate material pieces. A one-piece input must not
+/// enter the repair even if the construction temporarily creates more regions.
+pub(crate) fn has_material_contacts(b: &Brep) -> bool {
+    b.face_list().iter().any(|&f| {
+        b.entity_attributes(EntityRef::Face(f))
+            .into_iter()
+            .any(|(_, a)| a.attribute_id() == MATERIAL_ORIGIN_ID)
+    })
+}
+
+/// Boundaries of the original pieces after blending, before using result region nesting.
+/// A swallowed loose shell can already be filed inside the filled piece's region. Taking
+/// that region's shells would then copy the ball into both operands, or read it as a cavity.
+/// Edges connect the new blend faces to their supports; common input provenance also keeps
+/// a piece's cavity walls with its outside. An edge shared only by old faces does not weld
+/// their input pieces. The exact contact query sees each whole fill.
+fn blended_material_pieces(k: &Kernel, b: &Brep) -> KernelResult<Vec<MaterialPiece>> {
+    let mut links: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
+    let mut origins: BTreeMap<usize, (MaterialOrigin, FaceId)> = BTreeMap::new();
+    let mut sourced = BTreeSet::new();
+    for &face in b.face_list() {
+        k.check_cancelled("blend::material_boundaries")?;
+        for (_, attr) in b.entity_attributes(EntityRef::Face(face)) {
+            if attr.attribute_id() != MATERIAL_ORIGIN_ID {
+                continue;
+            }
+            let Some(origin) = attr.application_value::<MaterialOrigin>() else {
+                continue;
+            };
+            sourced.insert(face);
+            match origins.get(&origin.index) {
+                Some((first, other)) if Arc::ptr_eq(&first.input, &origin.input) => {
+                    links.entry(face).or_default().push(*other);
+                    links.entry(*other).or_default().push(face);
+                }
+                Some(_) => {}
+                None => {
+                    origins.insert(origin.index, (origin.clone(), face));
+                }
+            }
+        }
+    }
+    for &edge in b.edge_list() {
+        k.check_cancelled("blend::material_boundaries")?;
+        let faces = edge::faces(b, edge, None)?;
+        if let Some(&fresh) = faces.iter().find(|f| !sourced.contains(*f)) {
+            for &face in &faces {
+                if face != fresh {
+                    links.entry(fresh).or_default().push(face);
+                    links.entry(face).or_default().push(fresh);
+                }
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut regions = Vec::new();
+    for &root in b.face_list() {
+        if seen.contains(&root) {
+            continue;
+        }
+        let mut todo = vec![root];
+        let mut faces = BTreeSet::new();
+        while let Some(face) = todo.pop() {
+            k.check_cancelled("blend::material_boundaries")?;
+            if !seen.insert(face) {
+                continue;
+            }
+            faces.insert(face);
+            todo.extend(links.get(&face).into_iter().flatten().copied());
+        }
+        let faces: Vec<_> = faces.into_iter().collect();
+        regions.push(MaterialPiece {
+            bounds: solidcore::boolean::apart::certified_faces_box(k, b, &faces)?,
+            faces,
+        });
+    }
+    Ok(regions)
+}
+
+/// Copy only a piece's boundary, with the existing attribute-carrying face copy. No copy
+/// of the other pieces is made. Alternating flags retain the enclosed voids as voids.
+/// A cut may have divided an original piece into several closed material regions.
 fn material_region_copy(
     k: &mut Kernel,
     b: &mut Brep,
-    region: &MaterialRegion,
+    region: &MaterialPiece,
 ) -> KernelResult<Brep> {
     use solidcore::geom::tol::USE_DEFAULT;
     use solidcore::topology::brep::p3::new_brep;
@@ -1848,17 +1926,12 @@ fn material_region_copy(
     part.set_tolerance(b.tolerance());
     copy_faces_carrying_checked(k, b, &region.faces, &mut part, |_, cause| cause)?;
     solidcore::topology::brep::p5::set_alternating_void_flags(&mut part)?;
-    if part
-        .regions()
-        .iter()
-        .filter(|(_, r)| r.is_void() == 0)
-        .count()
-        != 1
+    if !part.regions().iter().any(|(_, r)| r.is_void() == 0)
         || !solidcore::topology::brep::p2::is_manifold_solid(&part)?
     {
         return Err(SolidError::invalid_input(
             "blend::material_region_copy",
-            "the selected boundary is not one closed material region",
+            "the selected boundary does not enclose closed material",
         ));
     }
     Ok(part)
@@ -1869,7 +1942,7 @@ fn material_region_copy(
 fn material_contact(
     k: &mut Kernel,
     b: &mut Brep,
-    regions: &[MaterialRegion],
+    regions: &[MaterialPiece],
     cache: &mut BTreeMap<usize, Brep>,
     pair: (usize, usize),
 ) -> KernelResult<solidcore::geom::certified::Verdict> {
@@ -1987,8 +2060,8 @@ pub(crate) fn remember_material_contacts_at(
 
 /// Whether these result regions came from input regions proved apart. Missing provenance
 /// or a pre-existing/undecided contact preserves the input's decomposition.
-fn materials_were_apart(b: &Brep, a: &MaterialRegion, other: &MaterialRegion) -> bool {
-    let origins = |r: &MaterialRegion| {
+fn materials_were_apart(b: &Brep, a: &MaterialPiece, other: &MaterialPiece) -> bool {
+    let origins = |r: &MaterialPiece| {
         r.faces
             .iter()
             .flat_map(|&f| {
@@ -2033,7 +2106,7 @@ pub(crate) fn forget_material_contacts(b: &mut Brep) -> KernelResult<()> {
 }
 
 /// Unite only material regions newly reached by faces this blend made. First select candidate
-/// pairs on the body itself using certified region boxes; no candidate means no copy/union.
+/// pairs on the body itself using certified boundary boxes; no candidate means no copy/union.
 /// Exact contact must then prove a new meeting before a union (and any refusal) is allowed.
 /// The other regions keep their topology and attributes, outside the union.
 ///
@@ -2046,12 +2119,11 @@ pub(crate) fn unite_material_regions(
 ) -> KernelResult<bool> {
     use solidcore::boolean::apart::boxes_meet;
     use solidcore::geom::certified::Verdict;
-    use solidcore::topology::brep::p5::{make_manifold, set_alternating_void_flags};
 
-    if changed.is_empty() {
+    if changed.is_empty() || !has_material_contacts(b) {
         return Ok(false);
     }
-    let regions = match material_regions(k, b) {
+    let regions = match blended_material_pieces(k, b) {
         Ok(regions) => regions,
         Err(e) if e.is_cancelled() => return Err(e),
         // No exact contact has been established, so this cannot introduce a new refusal.
@@ -2118,20 +2190,19 @@ pub(crate) fn unite_material_regions(
             groups.push(united);
         }
     }
-    let untouched: Vec<_> = regions
+    let removed: Vec<_> = regions
         .iter()
         .enumerate()
-        .filter(|(i, _)| !reached.contains(i))
-        .map(|(_, r)| r.id)
+        .filter(|(i, _)| reached.contains(i))
+        .flat_map(|(_, r)| r.faces.iter().copied())
         .collect();
     let mut groups = groups.into_iter();
-    if untouched.is_empty() {
+    if reached.len() == regions.len() {
         if let Some(first) = groups.next() {
             *b = first;
         }
     } else {
-        make_manifold(k, b, Some(&untouched), false)?;
-        set_alternating_void_flags(b)?;
+        touching::without(k, b, &removed)?;
     }
     // As gather does, insert topology, without the union tail's global nesting relabel.
     // Pre-existing contacts among the unselected regions are not a new union request.

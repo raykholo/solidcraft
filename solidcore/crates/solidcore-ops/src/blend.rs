@@ -1725,9 +1725,7 @@ fn pass(
     p: Pass<'_>,
     stopped: &mut Stopped,
 ) -> solidcore::Result<std::result::Result<Made, Refused>> {
-    if k.blend_face_log.is_some()
-        || b.regions().iter().filter(|(_, r)| r.is_void() == 0).count() < 2
-    {
+    if k.blend_face_log.is_some() || !crate::boolean::has_material_contacts(b) {
         return as_this_try_asks(k, |k| pass_as_asked(k, b, p, stopped));
     }
     // Sided chamfers and variable rounds also call this pass without with_made_faces.
@@ -11616,7 +11614,7 @@ fn done(
     // An inside blend adds material. Regions that were separate before it may now overlap:
     // they must be united before the result contract, which checks closure, not their union.
     // Open corners are sheets and keep their native hole indices, so they do not enter here.
-    if expect.solid() && b.regions().iter().filter(|(_, r)| r.is_void() == 0).count() > 1 {
+    if expect.solid() && crate::boolean::has_material_contacts(b) {
         tag_pass_faces(b, k.blend_face_log.as_ref(), UNITED_FACE_ID)?;
         let changed: Vec<_> = b
             .face_list()

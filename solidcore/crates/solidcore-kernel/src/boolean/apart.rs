@@ -261,32 +261,43 @@ fn shell_boxes(k: &Kernel, b: &Brep, shells: &[Vec<FaceId>]) -> Result<Option<Ve
 /// # Errors
 /// A cancellation; invalid region or shell links.
 pub fn certified_region_box(k: &Kernel, b: &Brep, region: RegionId) -> Result<Option<Extent3d>> {
-    let mut held = Extent3d::new();
-    let mut any = false;
+    let mut faces = Vec::new();
     for id in b.region(region)?.get_shells(None, |_, _| Ok(false))? {
         let shell = b.shell(id)?;
         if !matches!(shell.shell_type, ShellType::Faceuse) {
             return Ok(None);
         }
-        let mut shell_box = Extent3d::new();
-        for fu in shell.get_faceuses()? {
-            k.check_cancelled(OP)?;
+        let uses = shell.get_faceuses()?;
+        if uses.is_empty() {
+            return Ok(None);
+        }
+        for fu in uses {
             let Some(face) = b.faceuse(fu)?.face else {
                 return Ok(None);
             };
-            let Some(bounds) = proved_face_box_as_stored(k, b, face)? else {
-                return Ok(None);
-            };
-            shell_box = shell_box.union(&bounds);
+            faces.push(face);
         }
-        if shell_box.has_negative_volume() {
+    }
+    certified_faces_box(k, b, &faces)
+}
+
+/// A certified enclosure of a boundary selected before its shells are assigned to regions.
+/// Uses the stored face domains and the same margins as [`certified_region_box`]. A missing
+/// certificate gives `None`, never evidence of separation.
+///
+/// # Errors
+/// A cancellation.
+pub fn certified_faces_box(k: &Kernel, b: &Brep, faces: &[FaceId]) -> Result<Option<Extent3d>> {
+    let mut held = Extent3d::new();
+    for &face in faces {
+        k.check_cancelled(OP)?;
+        let Some(bounds) = proved_face_box_as_stored(k, b, face)? else {
             return Ok(None);
-        }
-        any = true;
-        held = held.union(&shell_box);
+        };
+        held = held.union(&bounds);
     }
     held.expand_absolute(brep_xsect_tol_3d(k, b, SmallTopoType::NormalSize));
-    Ok((any && !held.has_negative_volume()).then_some(held))
+    Ok((!faces.is_empty() && !held.has_negative_volume()).then_some(held))
 }
 
 /// A box round each of `groups` (faces of `b`), for finding the groups that may touch, and

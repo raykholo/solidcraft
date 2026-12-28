@@ -49,7 +49,8 @@ use solidcore_ops::{
 
 /// A 32 x 24 x 8 base and a 32 x 8 x 10 wall. The inside foot is parallel to X,
 /// at y = +/-8, z = 8. `side` mirrors the entire part across y = 0.
-fn wall_with_loose_ball(side: f64, off: [f64; 2], radius: f64) -> (Body, [f64; 3]) {
+/// Also returns the ball's exact record before Join, for identifying its faces afterward.
+fn wall_with_loose_ball(side: f64, off: [f64; 2], radius: f64) -> (Body, [f64; 3], Record) {
     use solidcore_ops::{boolean::boolean, make_sphere, BooleanOp};
 
     let base_y = if side < 0.0 { -24.0 } else { 0.0 };
@@ -64,10 +65,13 @@ fn wall_with_loose_ball(side: f64, off: [f64; 2], radius: f64) -> (Body, [f64; 3
         .unwrap_or_else(|| panic!("{label}: empty wall join"));
     let center = [16.0, side * (8.0 + off[0]), 8.0 + off[1]];
     let ball = make_sphere(center, radius).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+    let (ball_record, _) = ball
+        .to_record()
+        .unwrap_or_else(|e| panic!("{label}: {e:?}"));
     let body = boolean(body, ball, BooleanOp::Union)
         .unwrap_or_else(|e| panic!("{label}: {e:?}"))
         .unwrap_or_else(|| panic!("{label}: empty ball join"));
-    (body, [3.0, side * 8.0, 8.0])
+    (body, [3.0, side * 8.0, 8.0], ball_record)
 }
 
 /// The initial ball is clear of the wall and base by 0.25. Its centre is (0.5, 0.5)
@@ -86,7 +90,7 @@ fn inside_blends_unite_a_separate_ball_their_fill_swallows() {
             (Blend::Chamfer, 4.0, 256.0),
         ] {
             let label = format!("{kind:?}, side {side}");
-            let (body, foot) = wall_with_loose_ball(side, [0.5, 0.5], 0.25);
+            let (body, foot, _) = wall_with_loose_ball(side, [0.5, 0.5], 0.25);
             assert_eq!(
                 body.solid_count()
                     .unwrap_or_else(|e| panic!("{label}: {e:?}")),
@@ -126,7 +130,7 @@ fn a_round_reaching_part_of_a_loose_ball_counts_the_common_volume_once() {
 
     all_fixes();
     for side in [-1.0, 1.0] {
-        let (body, foot) = wall_with_loose_ball(side, [1.2, 1.4], 0.5);
+        let (body, foot, _) = wall_with_loose_ball(side, [1.2, 1.4], 0.5);
         let edge = edge_at(&body, foot);
         blend(&body, Blend::Round, &[edge], &[4.0], &[], Corners::Filled)
             .unwrap_or_else(|e| panic!("side {side}: {e:?}"));
@@ -177,39 +181,64 @@ fn a_round_reaching_part_of_a_loose_ball_counts_the_common_volume_once() {
 /// The neighbouring case stays separate: (3, 3) is sqrt(2) from the R4 axis, and
 /// sqrt(2) + 0.25 < 4, so the whole ball is on the empty side of the round. Its
 /// 4 pi * 0.25^3 / 3 = pi/48 mm^3 is kept once, with every original face and edge.
+/// Thus 32 * 24 * 8 + 32 * 8 * 10 + 32 * (16 - 4 pi) + pi/48
+/// = 9216 - 128 pi + pi/48 mm^3, in two solids. The optional second ball has
+/// section centre (0.5, 0.5): 3.5 sqrt(2) - 0.25 > 4, so it is entirely swallowed
+/// and contributes no extra volume or boundary. Mirroring Y preserves both conclusions.
 #[test]
 fn a_round_leaves_an_unreached_loose_ball_and_its_history_untouched() {
     use solidcore_ops::history::{recorded, Change, FaceOrigin, Made};
     use solidcore_ops::{boolean::boolean, make_sphere, BooleanOp};
-    use solidcore_record::brep::Surface;
 
     all_fixes();
     for (side, reached) in [(-1.0, false), (1.0, false), (-1.0, true), (1.0, true)] {
         let label = format!("side {side}, reached ball {reached}");
-        let (body, foot) = wall_with_loose_ball(side, [3.0, 3.0], 0.25);
+        let (body, foot, clear) = wall_with_loose_ball(side, [3.0, 3.0], 0.25);
         // A second ball at x = 8 is swallowed, forcing a real union while this one stays.
-        let body = if reached {
+        let (body, swallowed) = if reached {
             let ball = make_sphere([8.0, side * 8.5, 8.5], 0.25)
                 .unwrap_or_else(|e| panic!("{label}: {e:?}"));
-            boolean(body, ball, BooleanOp::Union)
+            let (record, _) = ball
+                .to_record()
+                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            let joined = boolean(body, ball, BooleanOp::Union)
                 .unwrap_or_else(|e| panic!("{label}: {e:?}"))
-                .unwrap_or_else(|| panic!("{label}: empty join"))
+                .unwrap_or_else(|| panic!("{label}: empty join"));
+            (joined, Some(record))
         } else {
-            body
+            (body, None)
         };
+        assert_eq!(
+            body.solid_count()
+                .unwrap_or_else(|e| panic!("{label}: {e:?}")),
+            if reached { 3 } else { 2 },
+            "{label}: before"
+        );
         let (before, order) = body
             .to_record()
             .unwrap_or_else(|e| panic!("{label}: {e:?}"));
-        let balls: Vec<_> = before
-            .faces
-            .iter()
-            .enumerate()
-            .filter_map(|(i, f)| match f.parameters() {
-                Surface::Sphere { frame, .. } if (frame.origin[0] - 16.0).abs() < 1e-9 => Some(i),
-                _ => None,
-            })
-            .collect();
-        assert!(!balls.is_empty(), "{label}: sphere faces");
+        // A sphere's parameters are its exact rational net, even when its surface label
+        // is Sphere. Match each primitive face exactly, without assuming a label or order.
+        let ball_faces = |primitive: &Record| -> Vec<usize> {
+            assert!(!primitive.faces.is_empty(), "{label}: primitive faces");
+            primitive
+                .faces
+                .iter()
+                .map(|face| {
+                    let matches: Vec<_> = before
+                        .faces
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, f)| f.parameters() == face.parameters())
+                        .map(|(i, _)| i)
+                        .collect();
+                    assert_eq!(matches.len(), 1, "{label}: primitive face kept by Join");
+                    matches[0]
+                })
+                .collect()
+        };
+        let balls = ball_faces(&clear);
+        let swallowed: Vec<_> = swallowed.as_ref().map(ball_faces).unwrap_or_default();
         let edge = edge_at(&body, foot);
         let history = recorded(&body, &order, Made::Plain, || {
             blend(&body, Blend::Round, &[edge], &[4.0], &[], Corners::Filled).map(|_| ())
@@ -228,12 +257,26 @@ fn a_round_leaves_an_unreached_loose_ball_and_its_history_untouched() {
         let (after, _) = body
             .to_record()
             .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        assert_eq!(history.faces.len(), after.faces.len(), "{label}");
+        assert_eq!(history.edges.len(), after.edges.len(), "{label}");
         for (e, edge) in before.edges.iter().enumerate() {
             if edge.uses.iter().any(|u| balls.contains(&(u.face as usize))) {
-                assert_eq!(
-                    history.edges.iter().filter(|from| **from == [e]).count(),
-                    1,
-                    "{label}: edge {e}"
+                let kept: Vec<_> = history
+                    .edges
+                    .iter()
+                    .filter(|from| from.contains(&e))
+                    .collect();
+                assert_eq!(kept.len(), 1, "{label}: edge {e}");
+                assert_eq!(kept[0].as_slice(), &[e], "{label}: edge {e} origins");
+            }
+            if edge
+                .uses
+                .iter()
+                .any(|u| swallowed.contains(&(u.face as usize)))
+            {
+                assert!(
+                    history.edges.iter().all(|from| !from.contains(&e)),
+                    "{label}: swallowed edge {e}"
                 );
             }
         }
@@ -242,12 +285,22 @@ fn a_round_leaves_an_unreached_loose_ball_and_its_history_untouched() {
                 .faces
                 .iter()
                 .enumerate()
-                .filter(|(_, f)| f.origins == [FaceOrigin::Face(ball)])
+                .filter(|(_, f)| f.origins.contains(&FaceOrigin::Face(ball)))
                 .collect();
             assert_eq!(kept.len(), 1, "{label}: face {ball}");
             let (i, face) = kept[0];
+            assert_eq!(face.origins, [FaceOrigin::Face(ball)], "{label}: origins");
             assert_eq!(face.change, Change::Kept, "{label}: face {ball}");
             assert_eq!(after.faces[i].parameters(), before.faces[ball].parameters());
+        }
+        for ball in swallowed {
+            assert!(
+                history
+                    .faces
+                    .iter()
+                    .all(|f| !f.origins.contains(&FaceOrigin::Face(ball))),
+                "{label}: swallowed face {ball}"
+            );
         }
     }
 }
