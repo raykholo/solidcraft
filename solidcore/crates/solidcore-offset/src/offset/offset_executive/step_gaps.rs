@@ -1168,6 +1168,7 @@ impl OffsetExecutive {
         };
         let ivl = curve.natural_interval();
         let gap_end = curve.evaluate_point(if at_curve_start { ivl.min() } else { ivl.max() })?;
+        eprintln!("BOUND gap face={f:?} edge={e:?} use={u:?} vertex={v:?} source_vertex={original_vertex:?} at_start={at_start} pinched={pinched} tol={tol:?} vertex_point={vertex_point:?} gap_end={gap_end:?}");
 
         // A vertex that moved along the edge into it (a step down): the edge is trimmed to
         // it.
@@ -1278,6 +1279,7 @@ impl OffsetExecutive {
         let chord = BSplineCurve::create_line_segment(3, vertex_point, gap_end)?;
         let exact = self.create_offset_solid();
         let straight = chord_on_surface(kernel, &ext, &ext_domain, &chord, tol, exact)?;
+        eprintln!("BOUND bridge face={f:?} straight={straight} margin={margin:?} domain={ext_domain:?}");
 
         // The segment, from the vertex to the gap end, joined at the gap end: the face's
         // section by the offset face that holds both ends (#21215), straight where the chord
@@ -1308,6 +1310,7 @@ impl OffsetExecutive {
                 tol,
                 notifications,
             );
+            eprintln!("BOUND section face={f:?} has_section={:?} error={:?}", made.as_ref().map(Option::is_some), made.as_ref().err());
             match made {
                 // a section that cannot be made is no reason against a segment proved on this
                 // face: the result is judged with it. A defect is, and is passed on.
@@ -3187,6 +3190,7 @@ fn chord_on_surface(
             tol,
             SolutionRequested::Single,
         )?;
+        eprintln!("BOUND chord quarter={ii} point={pnt:?} nearest={:?} tol={tol:?}", sols.first().map(|s| s.solution_value));
         if !sols.first().is_some_and(|s| s.solution_value <= tol) {
             return Ok(false);
         }
@@ -3201,6 +3205,7 @@ fn chord_on_surface(
         [tol, tol],
         exact_offset,
     )?;
+    eprintln!("BOUND chord certificate={bound:?} tol={tol:?} range={ivl:?} domain={ext_domain:?}");
     Ok(bound.is_some_and(|g| g <= tol))
 }
 

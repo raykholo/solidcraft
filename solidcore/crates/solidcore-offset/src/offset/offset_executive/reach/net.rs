@@ -236,8 +236,6 @@ pub(super) struct Net {
     /// edge (a thread's flank winds many turns: its stations are thousands, and on every
     /// piece of every edge they were enclosed again).
     stations: std::sync::OnceLock<Vec<((f64, f64), Vec3)>>,
-    /// Whether this is the net of a round that stays ([`Net::of_kept_round`]).
-    kept_round: bool,
 }
 
 /// The homogeneous lines `H + s (H_u + μ H)` the executive continues the rows by past a u
@@ -341,16 +339,7 @@ impl Net {
         let SurfaceKind::ProceduralBlend(round) = surface.kind() else {
             return Ok(None);
         };
-        let net = Self::of_bare(k, &Surface::from(round.net.clone()), tolerance, true)?;
-        Ok(net.map(|net| Self {
-            kept_round: true,
-            ..net
-        }))
-    }
-
-    /// Whether this is the net of a round that stays ([`Net::of_kept_round`]).
-    pub(super) fn is_kept_round(&self) -> bool {
-        self.kept_round
+        Self::of_bare(k, &Surface::from(round.net.clone()), tolerance, true)
     }
 
     /// [`Net::of`] for a surface that is no offset surface. A swept wall's definition
@@ -458,7 +447,6 @@ impl Net {
             offset: None,
             nurb,
             stations: std::sync::OnceLock::new(),
-            kept_round: false,
         }))
     }
 
@@ -2529,6 +2517,7 @@ fn solve_line_root(
         }
     }
     let Some(root) = root else {
+        eprintln!("BOUND line Newton missing x0={mx0:?} u={mu:?} start={start:?} carried={carried:?} range={:?}", net.range);
         return Ok(None);
     };
     guess.set(Some(root));
@@ -2536,6 +2525,7 @@ fn solve_line_root(
         return Ok(None);
     };
     let Some(c) = inverse_of_columns3(&j) else {
+        eprintln!("BOUND line singular candidate root={root:?} x0={mx0:?} u={mu:?} jac={j:?}");
         return Ok(None);
     };
     Ok(Some((root, c)))
@@ -2578,9 +2568,14 @@ pub(super) fn line_meets(
             .map(|jet| [jet.su, jet.sv, minus_u]))
     };
     let Some([a, b, tau]) = krawczyk(root, c, &value, &jacobian)? else {
+        eprintln!("BOUND direct certificate missing root={root:?} residual={:?} x0={x0:?} u={u:?} range={:?}", value(root.map(Ivl::from))?, net.range);
         return Ok(None);
     };
-    Ok(net.jet_as_built(a, b, mx0)?.map(|_| tau))
+    let built = net.jet_as_built(a, b, mx0)?;
+    if built.is_none() {
+        eprintln!("BOUND direct outside built net uv=({a:?},{b:?}) tau={tau:?} range={:?}", net.range);
+    }
+    Ok(built.map(|_| tau))
 }
 
 /// [`line_meets`] over a parameter piece `[t0, t1]` using a first-order linear predictor
@@ -2664,6 +2659,7 @@ pub(super) fn line_meets_piece(
             .map(|jet| [jet.su, jet.sv, minus_u]))
     };
     let Some([za, zb, ztau]) = krawczyk([0.0; 3], c, &value, &jacobian)? else {
+        eprintln!("BOUND predictor certificate missing root={root:?} slope={slope:?} dt={dt:?} f0={f0:?} uv=({a_lin:?},{b_lin:?}) jac={:?} range={:?}", jacobian([Ivl::from(0.0); 3])?, net.range);
         return Ok(None);
     };
     if has_continued && net.jet_as_built(a_lin + za, b_lin + zb, mx0)?.is_none() {
