@@ -1,1 +1,1 @@
-boolean: a ring protruding from a ball except at their seam contact keeps the protruding sliver (#39891)
+boolean: preserve branch and parameter tangents of shallow crossings at a seam contact (#39891)

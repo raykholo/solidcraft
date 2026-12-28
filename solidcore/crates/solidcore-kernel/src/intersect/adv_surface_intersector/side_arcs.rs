@@ -40,7 +40,7 @@ use crate::error::Result;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::global_solver::SolverOperation;
 use crate::geom::vector2d::Point2;
-use crate::geom::vector3d::Point3;
+use crate::geom::vector3d::{Point3, Vec3};
 use crate::intersect::surface_intersector::p1::{
     surface_evaluate_normal, surface_local_point_solve, IntersectionPointType, SrfIndex,
     SurfaceIntersector, TsectId, TsectPnt,
@@ -428,15 +428,22 @@ impl Side<'_, '_> {
         let Some((direction, uvs)) = entering else {
             return Ok(None);
         };
+        Ok(Some(self.point_with_direction(k, uvs, direction)?))
+    }
+
+    /// Populate a solved point without asking the marcher to guess its already known tangent.
+    /// This also keeps the surface derivatives used by the UV tangents out of the Dupin solve.
+    fn point_with_direction(
+        &self,
+        k: &Kernel,
+        uvs: [Point2; 2],
+        direction: Vec3,
+    ) -> Result<TsectPnt> {
         let mut p = TsectPnt::zeroed();
-        // Suppress the marcher's singularity guess: the branch is already determined.
         p.point_type = IntersectionPointType::Singularity;
         p.curve_pv[1] = direction;
         self.si.compute_point_values(k, uvs, &mut p, None, None)?;
-        p.point_type = IntersectionPointType::Singularity;
-        p.curve_pv[1] = direction;
-        drop_crv_deriv(&mut p)?;
-        Ok(Some(p))
+        Ok(p)
     }
 
     /// Parameters on the sides a branch enters. This side's own corner must be entered;
@@ -487,22 +494,25 @@ impl Side<'_, '_> {
             SrfIndex::First => [own, foot],
             SrfIndex::Second => [foot, own],
         };
-        let mut p = TsectPnt::zeroed();
-        match self.si.compute_point_values(k, uvs, &mut p, None, None) {
-            Err(e) if e.is_unported_or_cancelled() => return Err(e),
-            Err(_) => return Ok(None),
-            Ok(()) => {}
-        }
-        let across = p
-            .srf_norm(SrfIndex::First)
-            .cross(p.srf_norm(SrfIndex::Second));
+        let [a, b] = uvs;
+        let n1 = surface_evaluate_normal(k, self.si.surface(SrfIndex::First), a)?;
+        let n2 = surface_evaluate_normal(k, self.si.surface(SrfIndex::Second), b)?;
+        let across = n1.cross(n2);
         let length = across.length();
         let crosses = length > 1e-13;
         if !crosses {
             return Ok(None);
         }
+        // The bracket has already located a crossing. At a shallow regular point the
+        // marcher's singularity classifier can equate distinct curvatures and give it a
+        // contact tangent instead. Populate with the actual crossing tangent, including
+        // its pullback into both surfaces, just as at a corner with a known branch.
+        let mut p = match self.point_with_direction(k, uvs, across / length) {
+            Err(e) if e.is_unported_or_cancelled() => return Err(e),
+            Err(_) => return Ok(None),
+            Ok(p) => p,
+        };
         p.point_type = IntersectionPointType::Crossing;
-        p.curve_pv[1] = across / length;
         Ok(Some(p))
     }
 
@@ -853,20 +863,19 @@ mod tests {
     use crate::surface::from_parameters::from_parameters;
     use crate::surface::surface::p4::NoObject;
 
-    /// At (200, 0, 0), the normal sections of the torus have curvatures 1/200 and
-    /// 1/50, while the sphere has 1/199.999 in both directions. Their difference
-    /// vanishes along z/y = +/-sqrt(0.001/599.997). One ray enters each corner.
-    #[test]
-    fn a_crossing_at_a_seam_corner_keeps_its_branch_direction() {
-        let k = Kernel::default();
+    fn ring_and_ball(
+        k: &Kernel,
+        radius: f64,
+        y_axis: [f64; 3],
+    ) -> (Surface, Extent2d, Surface, Extent2d) {
         let frame = |x| Frame {
             origin: [x, 0.0, 0.0],
             x_axis: [1.0, 0.0, 0.0],
-            y_axis: [0.0, 1.0, 0.0],
+            y_axis,
         };
         let turn = core::f64::consts::TAU;
         let (torus, td) = from_parameters(
-            &k,
+            k,
             &Definition::Torus {
                 frame: frame(0.0),
                 major_radius: 150.0,
@@ -876,41 +885,148 @@ mod tests {
             [[0.0, turn], [0.0, turn]],
         )
         .unwrap();
-        for radius in [199.999, 199.998] {
-            let (sphere, sd) = from_parameters(
-                &k,
-                &Definition::Sphere {
-                    frame: frame(0.001),
-                    radius,
-                },
-                [[0.0, turn], [-0.5 * PI, 0.5 * PI]],
-            )
-            .unwrap();
-            let si: AdvSurfaceIntersector<'_, '_, NoObject> =
-                AdvSurfaceIntersector::new(&k, &torus, &td, &sphere, &sd, false).unwrap();
-            let side = Side {
-                si: &si.base,
-                on: SrfIndex::First,
-                along_u: true,
-                value: td.min().y,
-                point: (0.5 * (td.min().x + td.max().x), td.min().y + 0.1),
-                foot: Cell::new(Point2::new(
-                    0.5 * (sd.min().x + sd.max().x),
-                    0.5 * (sd.min().y + sd.max().y),
-                )),
-            };
-            for w in [td.min().x, td.max().x] {
-                let found = side.corner_node(&k, w).unwrap();
-                if radius == 199.998 {
-                    assert!(found.is_none(), "an ordinary crossing is not a corner node");
-                    continue;
+        let (sphere, sd) = from_parameters(
+            k,
+            &Definition::Sphere {
+                frame: frame(0.001),
+                radius,
+            },
+            [[0.0, turn], [-0.5 * PI, 0.5 * PI]],
+        )
+        .unwrap();
+        (torus, td, sphere, sd)
+    }
+
+    /// At (200, 0, 0), the normal sections of the torus have curvatures 1/200 and
+    /// 1/50, while the sphere has 1/s in both directions, s=199.999. Thus
+    /// (z/y)^2 = (1/s - 1/200)/(1/50 - 1/s) = (200-s)/(4(s-50))
+    /// = 0.001/599.996. The denominator is not 3s: that substitutes s for 200
+    /// in the torus's curvature. One ray enters each corner. A quarter turn and
+    /// either surface order keep these lines, with the normal cross product's orientation.
+    #[test]
+    fn a_crossing_at_a_seam_corner_keeps_its_branch_direction() {
+        let k = Kernel::default();
+        for y_axis in [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+            for radius in [199.999, 199.998] {
+                let (torus, td, sphere, sd) = ring_and_ball(&k, radius, y_axis);
+                for on in [SrfIndex::First, SrfIndex::Second] {
+                    let ((s1, d1), (s2, d2)) = match on {
+                        SrfIndex::First => ((&torus, &td), (&sphere, &sd)),
+                        SrfIndex::Second => ((&sphere, &sd), (&torus, &td)),
+                    };
+                    let si: AdvSurfaceIntersector<'_, '_, NoObject> =
+                        AdvSurfaceIntersector::new(&k, s1, d1, s2, d2, false).unwrap();
+                    for value in [td.min().y, td.max().y] {
+                        let side = Side {
+                            si: &si.base,
+                            on,
+                            along_u: true,
+                            value,
+                            point: (0.5 * (td.min().x + td.max().x), value + 0.1),
+                            foot: Cell::new(Point2::new(
+                                0.5 * (sd.min().x + sd.max().x),
+                                0.5 * (sd.min().y + sd.max().y),
+                            )),
+                        };
+                        for w in [td.min().x, td.max().x] {
+                            let found = side.corner_node(&k, w).unwrap();
+                            if radius == 199.998 {
+                                assert!(
+                                    found.is_none(),
+                                    "an ordinary crossing is not a corner node"
+                                );
+                                continue;
+                            }
+                            let p = found.expect("the branch entering the corner");
+                            assert!(p.crv_pos().distance(Point3::new(200.0, 0.0, 0.0)) < 1e-9);
+                            let d = p.crv_deriv();
+                            let slope = (0.001_f64 / 599.996).sqrt();
+                            let (along, across) = if y_axis[1] == 1.0 {
+                                (d.y, d.z)
+                            } else {
+                                (d.z, -d.y)
+                            };
+                            assert!(d.x.abs() < 1e-10);
+                            assert!((across.abs() / along.abs() - slope).abs() < 1e-10);
+                        }
+                    }
                 }
-                let p = found.expect("the branch entering the corner");
-                assert!(p.crv_pos().distance(Point3::new(200.0, 0.0, 0.0)) < 1e-9);
-                let d = p.crv_deriv();
-                let slope = (0.001_f64 / 599.997).sqrt();
-                assert!(d.x.abs() < 1e-10);
-                assert!((d.z.abs() / d.y.abs() - slope).abs() < 1e-10);
+            }
+        }
+    }
+
+    /// A regular root beside the same node has a small but nonzero normal angle.
+    /// For theta=0.0002 the squared gap is solved by
+    /// q=1-cos(phi)=0.8 sin(theta/2)^2/(15000-0.1 cos(theta)). Use
+    /// phi=2 asin(sqrt(q/2)) to keep its significant digits. Its angle is about
+    /// 7.75e-7, below the marcher's singularity threshold, while the curvatures
+    /// 1/200 and 1/199.999 differ by only 1.25e-8. That classifier chooses the
+    /// equatorial contact tangent. A solved root must instead retain n1 x n2
+    /// and its pullback into both surfaces. Mirroring the branch and swapping
+    /// surfaces must preserve that identity. At s=199.998 add the exact corner
+    /// residual (199.999-s)(199.999+s) to the numerator: an ordinary neighbour.
+    #[test]
+    fn a_shallow_crossing_beside_a_seam_node_keeps_its_uv_direction() {
+        let k = Kernel::default();
+        for radius in [199.999, 199.998] {
+            let (torus, td, sphere, sd) = ring_and_ball(&k, radius, [0.0, 1.0, 0.0]);
+            for theta in [0.0002_f64, core::f64::consts::TAU - 0.0002] {
+                let sin_half = det::sin(0.5 * theta);
+                let q = ((199.999 - radius) * (199.999 + radius) + 0.8 * sin_half * sin_half)
+                    / (15000.0 - 0.1 * det::cos(theta));
+                let phi = 2.0 * det::asin((0.5_f64 * q).sqrt());
+                let rho = 200.0 - 50.0 * q;
+                let point = Point3::new(
+                    rho * det::cos(theta),
+                    rho * det::sin(theta),
+                    50.0 * det::sin(phi),
+                );
+                let uv = torus
+                    .convert_uv_from_step_to_nurbs(
+                        &k,
+                        Point2::new(theta.to_degrees(), phi.to_degrees()),
+                    )
+                    .unwrap();
+                let alpha = det::atan2(point.y, point.x - 0.001);
+                let alpha = if alpha < 0.0 {
+                    alpha + core::f64::consts::TAU
+                } else {
+                    alpha
+                };
+                let latitude = det::asin(point.z / radius);
+                let foot = sphere
+                    .convert_uv_from_step_to_nurbs(
+                        &k,
+                        Point2::new(alpha.to_degrees(), latitude.to_degrees()),
+                    )
+                    .unwrap();
+                for on in [SrfIndex::First, SrfIndex::Second] {
+                    let ((s1, d1), (s2, d2)) = match on {
+                        SrfIndex::First => ((&torus, &td), (&sphere, &sd)),
+                        SrfIndex::Second => ((&sphere, &sd), (&torus, &td)),
+                    };
+                    let si: AdvSurfaceIntersector<'_, '_, NoObject> =
+                        AdvSurfaceIntersector::new(&k, s1, d1, s2, d2, false).unwrap();
+                    let side = Side {
+                        si: &si.base,
+                        on,
+                        along_u: true,
+                        value: td.min().y,
+                        point: (uv.x, uv.y),
+                        foot: Cell::new(foot),
+                    };
+                    let p = side.point_at(&k, uv.x, uv.y, false).unwrap().unwrap();
+                    assert!(p.crv_pos().distance(point) < 1e-9);
+                    assert_eq!(p.point_type, IntersectionPointType::Crossing);
+                    if radius == 199.999 {
+                        assert!(p.tangent_plane_angle_rad < si.base.start_parallel_tol_radians);
+                    }
+                    for s in [SrfIndex::First, SrfIndex::Second] {
+                        let uv_d = p.uv_deriv(s);
+                        let lifted = p.srf_du(s) * uv_d.x + p.srf_dv(s) * uv_d.y;
+                        assert!(lifted.distance(p.crv_deriv()) < 1e-10, "{on:?}: {s:?}");
+                    }
+                }
             }
         }
     }

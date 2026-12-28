@@ -73,6 +73,9 @@ fn two_overlapping_boxes() {
 /// (1 + 0.000005001) D - 0.00749998 z^2, D=e (1-cos(theta)), and the mean
 /// radius lies in [199.997, 200]. Integrating those parabolas bounds the error below
 /// 0.0001 mm^3; 0.005 resolves the missing sliver.
+/// The primitive volumes are 2 pi^2 R r^2 and 4 pi s^3/3. Subtracting the cap
+/// from the torus gives intersect, adding it to the sphere gives union, and
+/// sphere - torus + cap gives the sphere cut by the torus.
 /// The y-offset row is the issue's working neighbour, with the same volume by rotation.
 #[test]
 fn a_ring_standing_out_of_a_ball_except_at_its_seam_corner_keeps_the_sliver() {
@@ -94,10 +97,11 @@ fn a_ring_standing_out_of_a_ball_except_at_its_seam_corner_keeps_the_sliver() {
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    for (center, pose) in [
-        ([0.001, 0.0, 0.0], upright),
-        ([0.001, 0.0, 0.0], sideways),
-        ([0.0, 0.001, 0.0], upright),
+    let mut failures = Vec::new();
+    for (name, center, pose) in [
+        ("seam corner", [0.001, 0.0, 0.0], upright),
+        ("quarter turn", [0.001, 0.0, 0.0], sideways),
+        ("working neighbour", [0.0, 0.001, 0.0], upright),
     ] {
         for (op, want) in [
             (BooleanOp::Intersect, torus - sliver),
@@ -108,13 +112,31 @@ fn a_ring_standing_out_of_a_ball_except_at_its_seam_corner_keeps_the_sliver() {
             let ring = solidcore_ops::make_torus([0.0; 3], 150.0, 50.0).unwrap();
             ball.transform(&pose).unwrap();
             ring.transform(&pose).unwrap();
-            let made = boolean(ball, ring, op).unwrap().expect("a nonempty solid");
-            let got = volume(&made);
-            assert!((got - want).abs() < 0.005, "{center:?}: {got}, want {want}");
-            let report = made.check(CheckLevel::All).unwrap();
-            assert!(report.is_valid(), "{}", report.text);
+            // Measure every operation and placement even when an earlier one is refused.
+            let made = match boolean(ball, ring, op) {
+                Ok(Some(made)) => made,
+                Ok(None) => {
+                    failures.push(format!("{name}, {op:?}: empty result"));
+                    continue;
+                }
+                Err(err) => {
+                    failures.push(format!("{name}, {op:?}: {err:?}"));
+                    continue;
+                }
+            };
+            match made.volume(1e-8) {
+                Ok(got) if got.is_finite() && (got - want).abs() < 0.005 => {}
+                Ok(got) => failures.push(format!("{name}, {op:?}: {got}, want {want}")),
+                Err(err) => failures.push(format!("{name}, {op:?}: volume error: {err:?}")),
+            }
+            match made.check(CheckLevel::All) {
+                Ok(report) if report.is_valid() => {}
+                Ok(report) => failures.push(format!("{name}, {op:?}: {}", report.text)),
+                Err(err) => failures.push(format!("{name}, {op:?}: validity error: {err:?}")),
+            }
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
