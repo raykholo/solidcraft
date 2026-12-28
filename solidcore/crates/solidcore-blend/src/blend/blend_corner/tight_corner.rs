@@ -1789,6 +1789,115 @@ mod tests {
         }
     }
 
+    /// The analytic cylinder must use the same UV lift as its stored rational form.
+    /// As in the command part, O=(30*t+5/c,30*t+5/c,30), and the ball centre is
+    /// C=(30*t+R*(1-s)/c,30*t+R*(1-s)/c,30-R), with s=sin(a), c=cos(a), t=tan(a).
+    /// Its flanking circle turns through acos(s)=90 degrees-a. Thus the -2 degree
+    /// seam crosses a knot of a two-span cylinder even though it is one conic.
+    /// This isolates the analytic conversion path rejected in the command part;
+    /// its pre-fix failure is to be checked alongside that command regression.
+    /// The 0 degree R6 and +2 degree R5.1 rows retain working
+    /// one-span neighbors. Swapping walls, UV axes and seam direction cannot change
+    /// S(uv(t))=C(t); reflecting or turning the part preserves that identity too.
+    fn check_analytic_cylinder_seam_lift(x_sign: f64, y_sign: f64) {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::nurbs::b_spline_curve::NurbCircleParam;
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::surface::cone::Cone;
+
+        let k = Kernel::default();
+        let transform = |p: Point3| Point3::new(x_sign * p.x, y_sign * p.y, p.z);
+        for (degrees, radius) in [(0.0_f64, 6.0), (2.0, 5.1), (-2.0, 8.0)] {
+            let angle = degrees.to_radians();
+            let (sine, cosine) = det::sin_cos(angle);
+            let origin = 30.0 * det::tan(angle) + 5.0 / cosine;
+            let normals = [Vec3::new(cosine, 0.0, -sine), Vec3::new(0.0, cosine, -sine)];
+            for walls in [normals, [normals[1], normals[0]]] {
+                let spec = TightCornerSpec::new(
+                    transform(Point3::new(origin, origin, 30.0)),
+                    Vec3::new(0.0, 0.0, -1.0),
+                    walls.map(transform),
+                    5.0,
+                    radius,
+                )
+                .unwrap();
+                let centre = spec.base_apex().unwrap() + spec.base_normal * radius;
+                for (side, normal) in spec.wall_normals.into_iter().enumerate() {
+                    let x_axis = -normal;
+                    let radial_tangent = -spec.base_normal - x_axis * x_axis.dot(-spec.base_normal);
+                    let y_axis = radial_tangent.unitize().unwrap();
+                    let z_axis = x_axis.cross(y_axis);
+                    let mut placement = Axis2Placement::default();
+                    placement
+                        .set_canonical(centre - z_axis * 20.0, x_axis, y_axis)
+                        .unwrap();
+                    for swapped in [false, true] {
+                        let mut patch = BSplineSurface::create_cone_patch(
+                            &placement,
+                            radius,
+                            radius,
+                            0.0,
+                            90.0 - degrees,
+                            60.0,
+                            NurbCircleParam::Quadratic,
+                        )
+                        .unwrap();
+                        if swapped {
+                            patch.swap_uv().unwrap();
+                        }
+                        // The same analytic representation as class_cylinder, rather
+                        // than the raw NURBS fixture above. Reparameterize builds its net.
+                        let mut cone = Cone::new_bounded(
+                            placement.origin(),
+                            placement.x_axis(),
+                            placement.y_axis(),
+                            radius,
+                            radius,
+                            0.0,
+                            90.0 - degrees,
+                            60.0,
+                            swapped,
+                            false,
+                            false,
+                        );
+                        cone.reparameterize(&k, &patch.natural_uv_domain()).unwrap();
+                        let cyl = Surface::from(cone);
+                        for forward in [false, true] {
+                            let seam = Curve::from(spec.seam_curve(side, forward).unwrap());
+                            let uv = TightCornerSpec::cylinder_seam_uv_curve(&k, &cyl, &seam, 1e-6)
+                                .unwrap()
+                                .expect("the analytic cylinder has the exact piecewise UV lift");
+                            for j in 0..=64 {
+                                let t = f64::from(j) / 64.0;
+                                let parameter = uv.evaluate_point(t).unwrap();
+                                let actual = cyl
+                                    .evaluate_point(&k, Point2::new(parameter.x, parameter.y))
+                                    .unwrap();
+                                let expected = seam.evaluate_point(&k, t).unwrap();
+                                assert!(
+                                    actual.distance(expected) < 1e-11,
+                                    "draft {degrees}, signs {x_sign},{y_sign}, side {side}, \
+                                     swapped {swapped}, forward {forward}, t {t}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn analytic_cylinder_seam_lift_keeps_one_span_neighbors() {
+        check_analytic_cylinder_seam_lift(1.0, 1.0);
+    }
+
+    #[test]
+    fn analytic_cylinder_seam_lift_survives_mirroring_and_turning() {
+        check_analytic_cylinder_seam_lift(-1.0, 1.0);
+        check_analytic_cylinder_seam_lift(-1.0, -1.0);
+    }
+
     #[test]
     fn closed_form_volume_matches_numerical_integration_and_issue_17346() {
         let k = Kernel::default();

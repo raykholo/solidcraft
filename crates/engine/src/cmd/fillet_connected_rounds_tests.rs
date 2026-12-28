@@ -3395,8 +3395,20 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
 /// +(q*q*h-2qJ+K-b*b*h+b*t*h*h-t*t*h*h*h/3)+E*(h-I).
 /// At a=0 this reduces to V0-100*(1-pi/4)*R^2+(5/3-pi/2)*R^3
 /// +(1-pi/4)*25*R/3, including the already-working R6 and R8 neighbors.
-/// Each orientation checks those controls beside the drafted cases: without the fix the
-/// first drafted R6 is refused, so none of these paired regression tests can pass.
+/// The ball C=(q,q,30-R) stands R from the top and both drafted walls. Let O be
+/// the upright round's axis point on the top and n0,n1 its inward wall normals.
+/// Then n0.(C-O)=n1.(C-O)=R-5. Every intermediate cylinder tangent normal is
+/// n=(alpha*n0+beta*n1)/|alpha*n0+beta*n1| with alpha,beta >= 0. Its plane's
+/// distance from C is 5+(R-5)*(alpha+beta)/|alpha*n0+beta*n1| >= R by the
+/// triangle inequality. Thus the ball fits the whole rounded corner for either
+/// draft sign; it need not touch the original R5 cylinder. At -2 degrees, R8,
+/// h=8*(1-sin(-2 degrees)) is about 8.279 mm, below the 30 mm wall height;
+/// q+R is below 40 mm and the ball's bottom is z=14, clearing the other faces.
+/// Each orientation pairs the working straight neighbors with the drafted cases.
+/// The outward R8 row also requires the lift to invert the cylinder's rational
+/// form at its internal knot, before certifying it on the actual analytic surface.
+/// Without that correction the bridge is accepted, then disarmed when the lift
+/// returns no first span; the eventual R5 curvature refusal hides that failure.
 fn check_top_round_over_drafted_corner(x_sign: f64, y_sign: f64) {
     for (angle, radius, want) in [
         (0.0, 6.0, 71_097.920_096_021_3),

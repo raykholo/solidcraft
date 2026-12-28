@@ -813,7 +813,10 @@ impl TightCornerSpec {
     /// circular cylinder whose rational parameterization is linear along the ruling and Möbius
     /// across each circular span, its exact UV lift on each span is a rational cubic with
     /// denominator `W(s) (g s + 1)`. The seam is split at the cylinder's knot meridians,
-    /// preserving its parameter on both sides. Returns `Ok(None)` if `cylinder_surface`
+    /// preserving its parameter on both sides. Invert the stored rational form, whose
+    /// parameters define these spans, rather than tracing through an analytic surface's
+    /// polar converter at their common knot. Certify the lift on `cylinder_surface`
+    /// itself. Returns `Ok(None)` if `cylinder_surface`
     /// does not admit this exact lift within `1e-12 * size`.
     ///
     /// # Errors
@@ -847,8 +850,15 @@ impl TightCornerSpec {
                 knot_sections.push(uv);
             }
         }
+        let parameter_surface = Surface::from(form.into_owned());
         if knot_sections.is_empty() {
-            return Self::cylinder_seam_uv_span(k, cylinder_surface, seam_3d, tol);
+            return Self::cylinder_seam_uv_span(
+                k,
+                cylinder_surface,
+                &parameter_surface,
+                seam_3d,
+                tol,
+            );
         }
 
         // A rational circle's parameter is fractional-linear in the seam's conic
@@ -869,8 +879,8 @@ impl TightCornerSpec {
         let interval = seam_3d.natural_interval();
         let mut breaks = vec![0.0, 1.0];
         for uv in knot_sections {
-            let point = cylinder_surface.evaluate_point(k, uv)?;
-            let normal = cylinder_surface.evaluate_normal(
+            let point = parameter_surface.evaluate_point(k, uv)?;
+            let normal = parameter_surface.evaluate_normal(
                 k,
                 uv,
                 crate::nurbs::knots::Side::Left,
@@ -895,7 +905,13 @@ impl TightCornerSpec {
         breaks.sort_by(f64::total_cmp);
         breaks.dedup();
         if breaks.len() == 2 {
-            return Self::cylinder_seam_uv_span(k, cylinder_surface, seam_3d, tol);
+            return Self::cylinder_seam_uv_span(
+                k,
+                cylinder_surface,
+                &parameter_surface,
+                seam_3d,
+                tol,
+            );
         }
         let mut pieces = Vec::new();
         let mut previous = 0.0;
@@ -920,8 +936,13 @@ impl TightCornerSpec {
                 BSplineCurveForm::Unspecified,
                 [interval.evaluate(previous), interval.evaluate(end)],
             )?;
-            let Some(lift) =
-                Self::cylinder_seam_uv_span(k, cylinder_surface, &Curve::from(piece), tol)?
+            let Some(lift) = Self::cylinder_seam_uv_span(
+                k,
+                cylinder_surface,
+                &parameter_surface,
+                &Curve::from(piece),
+                tol,
+            )?
             else {
                 return Ok(None);
             };
@@ -935,12 +956,13 @@ impl TightCornerSpec {
     fn cylinder_seam_uv_span(
         k: &Kernel,
         cylinder_surface: &Surface,
+        parameter_surface: &Surface,
         seam_3d: &Curve,
         tol: f64,
     ) -> Result<Option<BSplineCurve>> {
         let curve_ivl = seam_3d.natural_interval();
-        let domain = cylinder_surface.natural_uv_domain_with_nurb(k)?;
-        let dropped = cylinder_surface
+        let domain = parameter_surface.natural_uv_domain_with_nurb(k)?;
+        let dropped = parameter_surface
             .drop_curve::<NoObject>(k, &domain, seam_3d, &curve_ivl, tol, false, None, true)?;
         let ([drop], false) = (dropped.uv_curves.as_slice(), dropped.max_drop_to_surf > tol) else {
             return Ok(None);
@@ -954,7 +976,7 @@ impl TightCornerSpec {
             let p = seam_3d.evaluate_point(k, curve_ivl.evaluate(s_at))?;
             max_coord = max_coord.max(p.max_dimension());
             let Some(found) =
-                foot_on_surface(k, cylinder_surface, p, Point2::new(guess.x, guess.y))?
+                foot_on_surface(k, parameter_surface, p, Point2::new(guess.x, guess.y))?
             else {
                 return Ok(None);
             };

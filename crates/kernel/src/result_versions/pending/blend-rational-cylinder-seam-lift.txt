@@ -1,0 +1,1 @@
+blend: construct tight-corner seam UV lifts in the cylinder's stored rational parameterization and certify them on the actual surface, including outward-drafted flanks with internal knots (#42253)
