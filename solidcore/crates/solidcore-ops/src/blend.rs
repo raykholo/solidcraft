@@ -6151,7 +6151,12 @@ fn or_refused_at_the_wall<T>(run: impl Fn() -> Result<T>) -> Result<T> {
         return run();
     }
     let (note, failed) = (crate::session::note(), crate::session::failed_so_far());
-    match with_wall_rolls(WallRolls::Watching(false), &run) {
+    let first = with_wall_rolls(WallRolls::Watching(false), &run);
+    match &first {
+        (Ok(_), rolls) => crate::attempts::p42565(format_args!("stage=wall-first outcome=built wall_rolls={rolls:?}")),
+        (Err(e), rolls) => crate::attempts::p42565(format_args!("stage=wall-first outcome=failed wall_rolls={rolls:?} reason={e} cause={e:?} note={:?} failed={:?}", crate::session::note(), crate::session::failed_so_far())),
+    }
+    match first {
         (Err(e), WallRolls::Watching(true))
             if !matches!(
                 e,
@@ -6160,12 +6165,20 @@ fn or_refused_at_the_wall<T>(run: impl Fn() -> Result<T>) -> Result<T> {
         {
             crate::session::note_back(note);
             crate::session::failure_back(failed);
-            with_wall_rolls(WallRolls::Withheld, || {
+            crate::attempts::p42565(format_args!("stage=wall-withheld outcome=start"));
+            let retry = with_wall_rolls(WallRolls::Withheld, || {
                 crate::attempts::run("ops.blend.without_wall_rolls", &run)
-            })
-            .0
+            }).0;
+            match &retry {
+                Ok(_) => crate::attempts::p42565(format_args!("stage=wall-withheld outcome=built source=wall-withheld")),
+                Err(e) => crate::attempts::p42565(format_args!("stage=wall-withheld outcome=failed reason={e} cause={e:?} note={:?} failed={:?}", crate::session::note(), crate::session::failed_so_far())),
+            }
+            retry
         }
-        (made, _) => made,
+        (made, _) => {
+            crate::attempts::p42565(format_args!("stage=wall-withheld outcome=not-run"));
+            made
+        },
     }
 }
 

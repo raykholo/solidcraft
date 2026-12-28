@@ -1766,12 +1766,31 @@ pub(crate) fn finish_under_or_keep(
         && !is_manifold_solid(&b)?
         && !(expect.touching && brep_is_closed_touching_solids(&b)?)
     {
+        p42565_dump(&b)?;
         return Ok(Err((Error::NotSolid, b)));
     }
     if let Some(test) = invalid_as_held(k, &mut b, expect)? {
         return Ok(Err((Error::NotSolidBecause(test), b)));
     }
     Ok(Ok((b, None)))
+}
+
+// Temporary: the faces of a refused result, each with its edges, their ends, and how many faces
+// each edge has.
+fn p42565_dump(b: &Brep) -> solidcore::Result<()> {
+    use solidcore::topology::{edge, face, vertex};
+    for &f in b.face_list() {
+        let kind = face::p2::surface(b, f)?.map(|s| format!("{:?}", s.kind()).chars().take(260).collect::<String>());
+        solidcore::attempts::p42565(format_args!("stage=not-solid face={} surface={kind:?}", f.index()));
+        for e in face::p4::edges(b, f, None, false, None)? {
+            let mut ends = Vec::new();
+            for v in edge::vertices(b, e, None)?.into_iter().flatten() {
+                ends.push(vertex::point(b, v)?);
+            }
+            solidcore::attempts::p42565(format_args!("stage=not-solid face={} edge={} faces={} ends={ends:?}", f.index(), e.index(), edge::faces(b, e, None)?.len()));
+        }
+    }
+    Ok(())
 }
 
 /// Copies of each attribute `from` carries in `src`.

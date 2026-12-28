@@ -304,6 +304,7 @@ impl FilletSession<'_> {
             let Some(inputs) = all_inputs.get(i).and_then(Option::as_ref) else {
                 continue;
             };
+            solidcore_kernel::attempts::p42565(format_args!("stage=roll-input edge={} solvers={} faces={},{} radius={:.17e} other_offset={:.17e} classify_only={} past_walls={:?}", inputs.edge.index(), ids.len(), inputs.faces[0].index(), inputs.faces[1].index(), inputs.offsets[0].abs(), inputs.offsets[1], self.executive.classify_only, self.objects.past_walls));
             let apart = if lone {
                 Apart::No
             } else {
@@ -436,6 +437,10 @@ impl FilletSession<'_> {
             }
 
             for (rail, rollover) in rollovers.into_iter().enumerate() {
+                match rollover {
+                    Some(r) => solidcore_kernel::attempts::p42565(format_args!("stage=roll-selected edge={} rail={rail} far_edge={} beyond={} support={} past_a_wall={}", inputs.edge.index(), r.edge.index(), r.face.index(), if r.onto_edge { "edge-pipe" } else { "face" }, self.objects.past_walls == PastWalls::Taken)),
+                    None => solidcore_kernel::attempts::p42565(format_args!("stage=roll-selected edge={} rail={rail} far_edge=none support=original past_a_wall={}", inputs.edge.index(), self.objects.past_walls == PastWalls::Taken)),
+                }
                 if let Some(rollover) = rollover {
                     self.roll_rail_over(k, id, rail, rollover)?;
                 }
@@ -1170,7 +1175,13 @@ pub(super) fn off(class: PointClassType) -> bool {
 
 /// A probe's result: a failure (a solve, a classification or a query that errs) finds nothing,
 /// and only [`SolidError::Unported`] and a cancellation are passed on.
+#[track_caller]
 fn probe<T>(result: Result<T>) -> Result<Option<T>> {
+    let site = std::panic::Location::caller();
+    match &result {
+        Ok(_) => solidcore_kernel::attempts::p42565_detail(format_args!("stage=roll-probe site={site} outcome=some")),
+        Err(e) => solidcore_kernel::attempts::p42565(format_args!("stage=roll-probe site={site} outcome={} reason={e} cause={e:?}", if e.is_unported_or_cancelled() { "propagated" } else { "none" })),
+    }
     match result {
         Ok(value) => Ok(Some(value)),
         Err(e) if e.is_unported_or_cancelled() => Err(e),
@@ -1482,6 +1493,34 @@ fn rails_wholly_past(
     alone: bool,
     tangency: &mut Tangency,
 ) -> Result<([Option<Rollover>; 2], bool)> {
+    let result = rails_wholly_past_unlogged(
+        k, target, solver, inputs, joints, kept, onto_edge_only, alone, tangency,
+    );
+    match &result {
+        Ok((sides, past)) => for (rail, side) in sides.iter().enumerate() {
+            match side {
+                Some(r) => solidcore_kernel::attempts::p42565(format_args!("stage=rails-wholly-past edge={} rail={rail} far_edge={} beyond={} onto_edge={} past_a_wall={past}", inputs.edge.index(), r.edge.index(), r.face.index(), r.onto_edge)),
+                None => solidcore_kernel::attempts::p42565(format_args!("stage=rails-wholly-past edge={} rail={rail} far_edge=none past_a_wall={past}", inputs.edge.index())),
+            }
+        },
+        Err(e) => solidcore_kernel::attempts::p42565(format_args!("stage=rails-wholly-past edge={} outcome=error reason={e} cause={e:?}", inputs.edge.index())),
+    }
+    result
+}
+
+// The unchanged probe construction, separated only to observe every return above.
+#[allow(clippy::too_many_arguments)]
+fn rails_wholly_past_unlogged(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &mut SolverObject,
+    inputs: &Inputs,
+    joints: &[VertexId],
+    kept: &mut bool,
+    onto_edge_only: bool,
+    alone: bool,
+    tangency: &mut Tangency,
+) -> Result<([Option<Rollover>; 2], bool)> {
     let none = [None, None];
     // the section solves set the solver's trace state: it is put back after the probe
     let saved = solver.base().clone();
@@ -1542,6 +1581,7 @@ fn rails_wholly_past(
     // both contacts can lie past their faces until the ball rests on both edges together.
     // Try those pairs before leaving both sides unrolled. The same fan and section checks
     // apply, including the tangency margin for a ball carried on two edges.
+    solidcore_kernel::attempts::p42565(format_args!("stage=pair-search edge={} singles={:?} wholly_off={:?} candidates={:?} onto_edge_only={onto_edge_only} seam_split={}", inputs.edge.index(), out.map(|r| r.map(|r| r.edge.index())), sides.wholly_off, sides.candidates.each_ref().map(|c| c.iter().map(|r| (r.edge.index(), r.onto_edge)).collect::<Vec<_>>()), inputs.seam_split));
     if out.iter().all(Option::is_none) && sides.wholly_off.iter().all(|off| *off) {
         let [first, second] = &sides.candidates;
         for &a in first.iter().filter(|r| r.onto_edge) {
@@ -1549,7 +1589,9 @@ fn rails_wholly_past(
                 k.check_cancelled(OP)?;
                 let trial = [Some(a), Some(b)];
                 let on = copy_of(&mut copy, target)?;
-                if carried(k, on, solver, inputs, &sides, trial, true)? {
+                let pair = carried(k, on, solver, inputs, &sides, trial, true)?;
+                solidcore_kernel::attempts::p42565(format_args!("stage=pair-trial edges={},{} carried={pair} past_a_wall={}", a.edge.index(), b.edge.index(), sides.past_a_wall));
+                if pair {
                     return Ok((trial, sides.past_a_wall));
                 }
             }
@@ -2008,6 +2050,11 @@ fn sides_wholly_off(
             found.retain(|r| !r.onto_edge);
         }
     }
+    for (rail, found) in candidates.iter().enumerate() {
+        for r in found {
+            solidcore_kernel::attempts::p42565_detail(format_args!("stage=roll-candidate edge={} rail={rail} far_edge={} beyond={} onto_edge={}", inputs.edge.index(), r.edge.index(), r.face.index(), r.onto_edge));
+        }
+    }
     if candidates.iter().all(Vec::is_empty) {
         return Ok(None);
     }
@@ -2093,6 +2140,7 @@ fn sides_wholly_off(
                 }
             }
             if !may_reach {
+                solidcore_kernel::attempts::p42565_detail(format_args!("stage=section edge={} parameter={t:.17e} ball=false exit=no-ball", inputs.edge.index()));
                 return Ok(None);
             }
             may_reach = false;
@@ -2123,6 +2171,7 @@ fn sides_wholly_off(
                         section.uv_pos(side_of(rail)),
                     )?;
                 *off_face = off(cl) || on_far_edge;
+                solidcore_kernel::attempts::p42565_detail(format_args!("stage=section edge={} rail={rail} face={} parameter={t:.17e} ball=true class={cl:?} wholly_off={off_face}", inputs.edge.index(), face.index()));
             }
         }
         if wholly_off.iter().all(|&w| !w) {
@@ -2334,7 +2383,9 @@ fn carried(
     solver.base_mut().set_offsets_data(&saved)?;
     solver.base_mut().rolled_faces = saved_rolled;
     solver.base_mut().rolled_edges = saved_edges;
-    Ok(trial?.unwrap_or(false))
+    let trial = trial?;
+    solidcore_kernel::attempts::p42565_detail(format_args!("stage=carried-trial edge={} outcome={}", inputs.edge.index(), match trial { Some(true) => "true", Some(false) => "false", None => "probe-none" }));
+    Ok(trial.unwrap_or(false))
 }
 
 /// Whether the ball, the other side rolled onto its edge as `other` says, touches the own face of
@@ -2536,6 +2587,7 @@ fn carried_rolled(
             let Some((surface, axis, rolled, swept)) =
                 onto_edge_roll(k, target, inputs, rail, *rollover)?
             else {
+                solidcore_kernel::attempts::p42565(format_args!("stage=no-pipe rail={rail} edge={}", rollover.edge.index()));
                 return Ok(false);
             };
             *rollover = rolled;
@@ -2579,8 +2631,10 @@ fn carried_rolled(
         inputs.seam_split,
     )?
     else {
+        solidcore_kernel::attempts::p42565(format_args!("stage=no-rolled-sections rollovers={:?}", rollovers.map(|r| r.map(|r| r.edge.index()))));
         return Ok(false);
     };
+    solidcore_kernel::attempts::p42565(format_args!("stage=rolled-sections count={} rollovers={:?}", rolled.len(), rollovers.map(|r| r.map(|r| (r.edge.index(), r.onto_edge)))));
     let tolerance = target.tolerance();
     // How far inside the fan the ball must lie (#24374). For a round with one side rolled onto a
     // sharp edge and the other on its own face, that side's contact lies off its face at every
@@ -2670,7 +2724,9 @@ fn carried_rolled(
                 };
                 let centre =
                     crate::blend::fillet_solver::p2::eval_offset(k, solver.base_mut(), rail, uv)?;
-                if !in_fan(centre - contact, n0, n1, fan_margin)? {
+                let held = in_fan(centre - contact, n0, n1, fan_margin)?;
+                solidcore_kernel::attempts::p42565(format_args!("stage=fan section={index} rail={rail} edge={} held={held} centre={centre:?} contact={contact:?} n0={n0:?} n1={n1:?} margin={fan_margin} swept={swept}", rollover.edge.index()));
+                if !held {
                     return Ok(false);
                 }
                 continue;

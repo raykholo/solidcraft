@@ -29,6 +29,8 @@
 #[derive(Debug)]
 #[must_use = "an attempt records its outcome when it is closed"]
 pub struct Attempt {
+    #[allow(dead_code)] // the field keeps the diagnostic nesting alive until the attempt ends
+    p42565: P42565Attempt,
     #[cfg(feature = "attempts")]
     open: Option<enabled::Open>,
 }
@@ -41,12 +43,13 @@ pub fn begin(path: &'static str) -> Attempt {
     {
         Attempt {
             open: Some(enabled::open(path)),
+            p42565: P42565Attempt::open(path),
         }
     }
     #[cfg(not(feature = "attempts"))]
     {
         let _ = path;
-        Attempt {}
+        Attempt { p42565: P42565Attempt::open(path) }
     }
 }
 
@@ -73,6 +76,7 @@ impl Attempt {
     /// The try built its result.
     #[inline]
     pub fn built(mut self) {
+        p42565_detail(format_args!("stage=attempt-result outcome=built"));
         #[cfg(feature = "attempts")]
         if let Some(o) = self.open.take() {
             enabled::close(o, "built", None);
@@ -84,6 +88,7 @@ impl Attempt {
     /// The try failed with `reason`.
     #[inline]
     pub fn failed(mut self, reason: &dyn core::fmt::Debug) {
+        p42565(format_args!("stage=attempt-result outcome=failed cause={reason:?}"));
         #[cfg(feature = "attempts")]
         if let Some(o) = self.open.take() {
             enabled::close(o, "failed", Some(format!("{reason:?}")));
@@ -95,6 +100,7 @@ impl Attempt {
     /// The try found nothing to build, for `why`.
     #[inline]
     pub fn none(mut self, why: &str) {
+        p42565_detail(format_args!("stage=attempt-result outcome=none reason={why}"));
         #[cfg(feature = "attempts")]
         if let Some(o) = self.open.take() {
             enabled::close(o, "none", (!why.is_empty()).then(|| why.to_owned()));
@@ -402,5 +408,99 @@ mod tests {
             lines[1].contains("\"path\":\"t.outer\"") && lines[1].contains("\"parent\":null"),
             "{log}"
         );
+    }
+}
+
+// Temporary, opt-in P42565 instrumentation. Separate detail and essential budgets keep
+// the single diagnostic run below 19,000 lines, including nested operand attempts.
+thread_local! {
+    static P42565: std::cell::RefCell<P42565Log> = std::cell::RefCell::new(P42565Log { case: Some("all"), ..P42565Log::default() });
+}
+
+#[derive(Default)]
+struct P42565Log {
+    case: Option<&'static str>,
+    next: u64,
+    stack: Vec<(u64, &'static str)>,
+    detail: usize,
+    essential: usize,
+}
+
+/// Enables the temporary trace for one case, without changing any kernel setting.
+pub fn p42565_case(case: Option<&'static str>) {
+    P42565.with(|s| {
+        let mut s = s.borrow_mut();
+        s.case = case;
+        s.detail = 0;
+    });
+}
+
+/// Prints an essential P42565 result (up to 5,000 across the entire test).
+pub fn p42565(args: core::fmt::Arguments<'_>) {
+    p42565_line(args, false);
+}
+
+/// Prints a detailed P42565 observation (up to 1,800 per case).
+pub fn p42565_detail(args: core::fmt::Arguments<'_>) {
+    p42565_line(args, true);
+}
+
+fn p42565_line(args: core::fmt::Arguments<'_>, detail: bool) {
+    P42565.with(|s| {
+        let mut s = s.borrow_mut();
+        let Some(case) = s.case else { return };
+        if detail {
+            if s.detail >= 6000 {
+                if s.detail == 6000 {
+                    eprintln!("P42565 case={case} stage=trace-limit budget=detail lines=6000 essential=continuing");
+                    s.detail += 1;
+                }
+                return;
+            }
+            s.detail += 1;
+        } else {
+            if s.essential >= 20000 {
+                if s.essential == 20000 {
+                    eprintln!("P42565 case={case} stage=trace-limit budget=essential lines=20000 verdicts=continuing");
+                    s.essential += 1;
+                }
+                return;
+            }
+            s.essential += 1;
+        }
+        let (id, path) = s.stack.last().copied().unwrap_or((0, "case"));
+        let parent = s.stack.iter().rev().nth(1).map_or(0, |&(id, _)| id);
+        // Escape newlines so even a multiline error occupies one prefixed log line.
+        eprintln!("P42565 case={case} attempt={id} parent={parent} depth={} path={path} {}",
+            s.stack.len(), args.to_string().replace('\n', "\\n").replace('\r', "\\r"));
+    });
+}
+
+#[derive(Debug)]
+struct P42565Attempt(Option<u64>);
+
+impl P42565Attempt {
+    fn open(path: &'static str) -> Self {
+        Self(P42565.with(|s| {
+            let mut s = s.borrow_mut();
+            s.case?;
+            s.next += 1;
+            let id = s.next;
+            s.stack.push((id, path));
+            Some(id)
+        }))
+    }
+}
+
+impl Drop for P42565Attempt {
+    fn drop(&mut self) {
+        if let Some(id) = self.0 {
+            P42565.with(|s| {
+                let mut s = s.borrow_mut();
+                if let Some(at) = s.stack.iter().rposition(|&(i, _)| i == id) {
+                    s.stack.truncate(at);
+                }
+            });
+        }
     }
 }
