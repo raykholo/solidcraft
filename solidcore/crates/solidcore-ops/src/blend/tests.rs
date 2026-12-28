@@ -744,3 +744,249 @@ fn an_edit_after_the_places_were_read_refuses_rims_before_feet() {
     );
     assert_eq!(body.edits_now(), before + 1, "only the other edit was kept");
 }
+
+/// A 28 x 20 x 7 base and a 28 x 6 x 9 wall: 3920 + 1512 = 5432 mm^3.
+/// The R3 inside foot adds 28 * 9 * (1 - pi/4) = 252 - 63 pi mm^3.
+/// `side` mirrors all the geometry; a caller can also swap the order of the loose pieces.
+fn loose_piece_wall(side: f64) -> Body {
+    let base_y = if side < 0.0 { -20.0 } else { 0.0 };
+    let wall_y = if side < 0.0 { -6.0 } else { 0.0 };
+    let base = crate::make_box([0.0, base_y, 0.0], [28.0, 20.0, 7.0]).unwrap();
+    let wall = crate::make_box([0.0, wall_y, 7.0], [28.0, 6.0, 9.0]).unwrap();
+    crate::boolean::boolean(base, wall, crate::BooleanOp::Union)
+        .unwrap()
+        .unwrap()
+}
+
+fn round_loose_piece_wall(body: &Body, side: f64) -> Result<Blended> {
+    let picked =
+        crate::pick::edges(body, &[[2.0, side * 6.0, 7.0]], 1e-8)?.map_err(|_| Error::Argument)?;
+    blend(body, Blend::Round, &picked, &[3.0], &[], Corners::Filled)
+}
+
+/// Of 200 loose pieces only the r0.2 ball at section (0.4, 0.4) is reached:
+/// its nearest distance to the R3 axis is 2.6 sqrt(2) - 0.2 > 3, so it is wholly
+/// swallowed, and its centre is 0.4 from both original supports. The other 199 pieces
+/// are boxes, each 0.5 * 0.75 * 1.5 = 9/16 mm^3, beyond x = 50. Thus the final
+/// volume is 5684 - 63 pi + 199 * 9/16, in 200 solids. Only the united pair is
+/// processed, then inserted into the untouched body once by a topology merge.
+/// The first-round helper sends all 201 regions through the union tree, so this work
+/// assertion fails even if its volume is right. Main instead counts the swallowed ball.
+#[test]
+fn a_fillet_reaches_one_of_many_loose_pieces_without_uniting_the_others() {
+    crate::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
+        .unwrap();
+    for side in [-1.0, 1.0] {
+        let wall = loose_piece_wall(side);
+        let mut pieces = vec![
+            wall,
+            crate::make_sphere([14.0, side * 6.4, 7.4], 0.2).unwrap(),
+        ];
+        for i in 0..199 {
+            pieces.push(
+                crate::make_box(
+                    [50.0 + 2.0 * f64::from(i), side * 24.0, 12.0],
+                    [0.5, 0.75, 1.5],
+                )
+                .unwrap(),
+            );
+        }
+        if side > 0.0 {
+            pieces.reverse();
+        }
+        let refs: Vec<_> = pieces.iter().collect();
+        let body = crate::stitch::gather(&refs).unwrap();
+        assert_eq!(body.solid_count().unwrap(), 201);
+        let (made, apart) =
+            crate::session::counted(solidcore::kernel::WorkCounters::apart_unions, || {
+                round_loose_piece_wall(&body, side)
+            });
+        assert!(!made.unwrap().made.is_empty(), "side {side}: face log");
+        assert_eq!(apart, 0, "side {side}: no union of untouched pieces");
+        body.check_solid().unwrap();
+        assert_eq!(body.solid_count().unwrap(), 200, "side {side}");
+        let want = 5684.0 - 63.0 * std::f64::consts::PI + 199.0 * 9.0 / 16.0;
+        assert!((body.volume(1e-8).unwrap() - want).abs() < 1e-5);
+    }
+}
+
+/// The loose ball is inside the wall region's box, but in the fillet's empty quadrant:
+/// section centre (2.25, 2.25), r0.2, distance to the R3 axis 0.75 sqrt(2) + 0.2 < 3.
+/// It is clear of the wall and base before and after. The volume is the rounded wall's
+/// 5684 - 63 pi plus 4 pi * 0.2^3 / 3 = 4 pi/375. No union is justified by the
+/// box overlap: the first-round helper runs a boolean here, so its work count fails.
+/// The sided D3/D2 chamfer is also clear (2.25/3 + 2.25/2 > 1, by a margin greater
+/// than the ball radius). It adds 28 * 3 * 2 / 2 = 84, for volume 5516 + 4 pi/375,
+/// and exercises a pass without the ordinary blend face log.
+#[test]
+fn a_loose_piece_with_a_meeting_box_but_a_clear_boundary_needs_no_union() {
+    crate::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
+        .unwrap();
+    for (side, sided) in [(-1.0, false), (1.0, false), (-1.0, true), (1.0, true)] {
+        let wall = loose_piece_wall(side);
+        let ball = crate::make_sphere([14.0, side * 8.25, 9.25], 0.2).unwrap();
+        let pieces = if side < 0.0 {
+            [&wall, &ball]
+        } else {
+            [&ball, &wall]
+        };
+        let body = crate::stitch::gather(&pieces).unwrap();
+        let (made, booleans) =
+            crate::session::counted(solidcore::kernel::WorkCounters::booleans, || {
+                if sided {
+                    let picked = crate::pick::edges(&body, &[[2.0, side * 6.0, 7.0]], 1e-8)?
+                        .map_err(|_| Error::Argument)?;
+                    chamfer_sides_facing(
+                        &body,
+                        &picked,
+                        3.0,
+                        ChamferSecond::Distance(2.0),
+                        [0.0, 0.0, 1.0],
+                    )
+                } else {
+                    round_loose_piece_wall(&body, side).map(|_| ())
+                }
+            });
+        made.unwrap();
+        assert_eq!(booleans, 0, "side {side}: boxes alone justify no boolean");
+        body.check_solid().unwrap();
+        assert_eq!(body.solid_count().unwrap(), 2, "side {side}");
+        let bare = if sided {
+            5516.0
+        } else {
+            5684.0 - 63.0 * std::f64::consts::PI
+        };
+        let want = bare + 4.0 * std::f64::consts::PI / 375.0;
+        assert!((body.volume(1e-8).unwrap() - want).abs() < 1e-5);
+    }
+}
+
+/// A unit cube already sits on the base, with its nearest side 6 mm from the wall's foot:
+/// it meets the base before the R3 round, and the round never reaches its face. Lowering
+/// it by 0.25 instead gives a pre-existing overlap. The input's two-region decomposition
+/// is preserved as on main: the sum 5684 - 63 pi + 1, including its old common material.
+/// The first-round helper unites that pre-existing contact/overlap and fails the region-count
+/// and work assertions. The blend must not repair unrelated contacts in its input.
+#[test]
+fn a_blend_keeps_a_contact_that_was_already_in_its_input() {
+    crate::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
+        .unwrap();
+    for (side, z) in [(-1.0, 7.0), (1.0, 7.0), (-1.0, 6.75), (1.0, 6.75)] {
+        let wall = loose_piece_wall(side);
+        let cube_y = if side < 0.0 { -13.0 } else { 12.0 };
+        let cube = crate::make_box([8.0, cube_y, z], [1.0; 3]).unwrap();
+        let pieces = if side < 0.0 {
+            [&wall, &cube]
+        } else {
+            [&cube, &wall]
+        };
+        let body = crate::stitch::gather(&pieces).unwrap();
+        let (made, booleans) =
+            crate::session::counted(solidcore::kernel::WorkCounters::booleans, || {
+                round_loose_piece_wall(&body, side)
+            });
+        made.unwrap();
+        assert_eq!(booleans, 0, "side {side}: pre-existing contact");
+        assert_eq!(body.solid_count().unwrap(), 2, "side {side}");
+        let want = 5685.0 - 63.0 * std::f64::consts::PI;
+        assert!((body.volume(1e-8).unwrap() - want).abs() < 1e-5);
+    }
+}
+
+/// The wall has volume 5432. Its R3 round adds 28 * 3^2 * (1 - pi/4), so the
+/// filled wall has volume 5684 - 63 pi. A ball of radius 0.2 at section (0.4, 0.4)
+/// is swallowed: 2.6 sqrt(2) - 0.2 > 3, and both supports are at least 0.2 away.
+/// A neighbouring 0.2 cube occupies [2.2, 2.4]^2 in section. Its farthest corner
+/// from the rolling axis is 0.8 sqrt(2) < 3, so it stays wholly in the empty quadrant.
+/// The final volume is therefore 5684 - 63 pi + 0.2^3, in two solids. Each cube face
+/// must keep its geometry and history even though the swallowed ball forces a union.
+/// Before the fix the swallowed shell contaminates the filled region's boundary selection,
+/// and the result fails the solid check (as the measured swallowed-ball cases do).
+/// Mirroring Y, cycling XYZ and reversing the operands preserve this derivation.
+#[test]
+fn an_inside_round_swallows_a_ball_and_keeps_a_clear_pieces_faces() {
+    use crate::history::{recorded, Change, FaceOrigin, Made};
+
+    crate::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
+        .unwrap();
+    for (side, turned, swapped) in [
+        (-1.0, false, false),
+        (1.0, false, true),
+        (-1.0, true, true),
+        (1.0, true, false),
+    ] {
+        let wall = loose_piece_wall(side);
+        let ball = crate::make_sphere([14.0, side * 6.4, 7.4], 0.2).unwrap();
+        let cube_y = if side < 0.0 { -8.4 } else { 8.2 };
+        let clear = crate::make_box([14.0, cube_y, 9.2], [0.2; 3]).unwrap();
+        if turned {
+            let cycle = [
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ];
+            for piece in [&wall, &ball, &clear] {
+                piece.transform(&cycle).unwrap();
+            }
+        }
+        let (cube, _) = clear.to_record().unwrap();
+        let pieces = if swapped {
+            [&clear, &ball, &wall]
+        } else {
+            [&wall, &ball, &clear]
+        };
+        let body = crate::stitch::gather(&pieces).unwrap();
+        let (before, order) = body.to_record().unwrap();
+        let kept: Vec<_> = before
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(_, face)| {
+                cube.faces
+                    .iter()
+                    .any(|f| f.parameters() == face.parameters())
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(kept.len(), 6);
+        let foot = if turned {
+            [7.0, 2.0, side * 6.0]
+        } else {
+            [2.0, side * 6.0, 7.0]
+        };
+        let picked = crate::pick::edges(&body, &[foot], 1e-8).unwrap().unwrap();
+        let history = recorded(&body, &order, Made::Plain, || {
+            blend(&body, Blend::Round, &picked, &[3.0], &[], Corners::Filled).map(|_| ())
+        })
+        .unwrap();
+        body.check_solid().unwrap();
+        assert_eq!(body.solid_count().unwrap(), 2);
+        let want = 5684.0 - 63.0 * std::f64::consts::PI + 0.2_f64.powi(3);
+        assert!((body.volume(1e-8).unwrap() - want).abs() < 1e-5);
+        let (after, _) = body.to_record().unwrap();
+        for (at, edge) in before.edges.iter().enumerate() {
+            if edge.uses.iter().any(|u| kept.contains(&(u.face as usize))) {
+                assert_eq!(
+                    history.edges.iter().filter(|from| **from == [at]).count(),
+                    1
+                );
+            }
+        }
+        for face in kept {
+            let copies: Vec<_> = history
+                .faces
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.origins == [FaceOrigin::Face(face)])
+                .collect();
+            assert_eq!(copies.len(), 1);
+            let (at, origin) = copies[0];
+            assert_eq!(origin.change, Change::Kept);
+            assert_eq!(
+                after.faces[at].parameters(),
+                before.faces[face].parameters()
+            );
+        }
+    }
+}
