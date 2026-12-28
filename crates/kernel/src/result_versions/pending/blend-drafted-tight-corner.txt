@@ -1,1 +1,1 @@
-blend: top rounds larger than a tangent upright round build across drafted walls using their exact inclined cylinder and circular flank seams (#42253)
+blend: top rounds larger than a tangent upright round build across drafted walls using their exact inclined cylinder and circular flank seams, including trims across the flanks' rational spans (#42253)

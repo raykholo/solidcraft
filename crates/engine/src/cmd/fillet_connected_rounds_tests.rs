@@ -3419,7 +3419,8 @@ fn check_top_round_over_drafted_corner(x_sign: f64, y_sign: f64) {
                 json!({"body":"Block","faces":[[30.0*x_sign,0,15],[0,20.0*y_sign,15]],"angle":angle,"neutral":{"origin":[0,0,0],"normal":[0,0,1]}}),
             );
         }
-        run(&mut s, "solid.fillet", json!({"edges":[[30.0*x_sign,0,30]],"radius":radius}));
+        s.execute("solid.fillet", &json!({"edges":[[30.0*x_sign,0,30]],"radius":radius}))
+            .unwrap_or_else(|error| panic!("top round: draft {angle}, R{radius}, signs {x_sign},{y_sign}: {error}"));
         let got = volume(&mut s);
         assert!((got - want).abs() < 1e-4, "draft {angle}, R{radius}, signs {x_sign},{y_sign}: {got}, exact {want}");
     }

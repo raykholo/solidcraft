@@ -1716,6 +1716,79 @@ mod tests {
         }
     }
 
+    /// The flanking circle turns through `acos(sin(a)) = 90 degrees - a`.
+    /// At -2 degrees that is 92 degrees: the cylinder has two quadratic spans,
+    /// while the 3D seam is still one conic. Its UV pullback must split where the
+    /// seam crosses the cylinder's middle meridian. One rational cubic cannot
+    /// invert both circle spans. The old lift returns `None` for this case.
+    /// The zero and positive drafts retain the already-working one-span neighbors.
+    #[test]
+    fn inclined_seam_lift_crosses_cylinder_knots_in_both_uv_orders() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::nurbs::b_spline_curve::NurbCircleParam;
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+
+        let k = Kernel::default();
+        let radius = 8.0_f64;
+        for degrees in [0.0_f64, -2.0, 2.0] {
+            let angle = degrees.to_radians();
+            let (sine, cosine) = det::sin_cos(angle);
+            let origin = 30.0 * det::tan(angle) + 5.0 / cosine;
+            let spec = TightCornerSpec::new(
+                Point3::new(origin, origin, 30.0),
+                Vec3::new(0.0, 0.0, -1.0),
+                [Vec3::new(cosine, 0.0, -sine), Vec3::new(0.0, cosine, -sine)],
+                5.0,
+                radius,
+            )
+            .unwrap();
+            let centre = spec.base_apex().unwrap() + spec.base_normal * radius;
+            let mut placement = Axis2Placement::default();
+            placement
+                .set_canonical(
+                    centre - Vec3::new(0.0, 20.0, 0.0),
+                    Vec3::new(-cosine, 0.0, sine),
+                    Vec3::new(sine, 0.0, cosine),
+                )
+                .unwrap();
+            for swapped in [false, true] {
+                let mut cylinder = Surface::from(
+                    BSplineSurface::create_cone_patch(
+                        &placement,
+                        radius,
+                        radius,
+                        0.0,
+                        90.0 - degrees,
+                        60.0,
+                        NurbCircleParam::Quadratic,
+                    )
+                    .unwrap(),
+                );
+                if swapped {
+                    cylinder.swap_uv(&k).unwrap();
+                }
+                for forward in [false, true] {
+                    let seam = Curve::from(spec.seam_curve(0, forward).unwrap());
+                    let uv = TightCornerSpec::cylinder_seam_uv_curve(&k, &cylinder, &seam, 1e-6)
+                        .unwrap()
+                        .expect("the conic lifts exactly across the cylinder's knots");
+                    for j in 0..=64 {
+                        let t = f64::from(j) / 64.0;
+                        let parameter = uv.evaluate_point(t).unwrap();
+                        let actual = cylinder
+                            .evaluate_point(&k, Point2::new(parameter.x, parameter.y))
+                            .unwrap();
+                        let expected = seam.evaluate_point(&k, t).unwrap();
+                        assert!(
+                            actual.distance(expected) < 1e-11,
+                            "draft {degrees}, swapped {swapped}, forward {forward}, t {t}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn closed_form_volume_matches_numerical_integration_and_issue_17346() {
         let k = Kernel::default();
@@ -1770,6 +1843,10 @@ mod tests {
         assert!(TightCornerSpec::new(o, nf, [n0, n0], 2.0, 5.0).is_err()); // parallel walls
         assert!(TightCornerSpec::new(o, nf, [n0, -n0], 2.0, 5.0).is_err()); // anti-parallel
         assert!(TightCornerSpec::new(o, nf, [Vec3::new(0.0, -1.0, 0.2), n1], 2.0, 5.0).is_err());
+        // Scaling a normal changes n.(X-O)=-r to a plane r/|n| from O.
+        // Normalization may remove roundoff in a unit direction, not move that support.
+        assert!(TightCornerSpec::new(o, 2.0 * nf, [n0, n1], 2.0, 5.0).is_err());
+        assert!(TightCornerSpec::new(o, nf, [2.0 * n0, n1], 2.0, 5.0).is_err());
     }
 
     #[test]

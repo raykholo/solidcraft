@@ -256,6 +256,16 @@ impl TightCornerSpec {
                 "a tight-corner corner requires 0 < corner_radius <= round_radius",
             ));
         }
+        // The support planes stand r from O along these unit normals. Silently
+        // normalizing a non-unit input changes those distances, hence the supports.
+        for normal in [base_normal, w0, w1] {
+            if (normal.length() - 1.0).abs() > ORTHO_TOL {
+                return Err(SolidError::invalid_input(
+                    OP_CREATE,
+                    "a tight-corner corner's normals must be unit vectors",
+                ));
+            }
+        }
         let nf = base_normal.unitize()?;
         let n0 = w0.unitize()?;
         let n1 = w1.unitize()?;
@@ -796,19 +806,133 @@ impl TightCornerSpec {
         BSplineCurve::create_line_segment(2, Point3::new(u, v0, 0.0), Point3::new(u, v1, 0.0))
     }
 
-    /// Exact 2D rational cubic UV trim curve of `seam_3d` on a flanking cylindrical round
+    /// Exact piecewise rational cubic UV trim curve of `seam_3d` on a flanking cylindrical round
     /// `cylinder_surface`, parameterized on `seam_3d.natural_interval()` (`[0, 1]`).
     ///
     /// Because `seam_3d` is a planar rational quadratic ellipse lying on a
     /// circular cylinder whose rational parameterization is linear along the ruling and Möbius
-    /// across the circular arc, its exact UV lift is a rational cubic with denominator
-    /// `W(s) (g s + 1)`. Returns `Ok(None)` if `cylinder_surface` does not admit this exact lift
-    /// within `1e-12 * size`.
+    /// across each circular span, its exact UV lift on each span is a rational cubic with
+    /// denominator `W(s) (g s + 1)`. The seam is split at the cylinder's knot meridians,
+    /// preserving its parameter on both sides. Returns `Ok(None)` if `cylinder_surface`
+    /// does not admit this exact lift within `1e-12 * size`.
     ///
     /// # Errors
     ///
     /// Those of surface evaluation, curve drop, foot solving, and curve creation.
     pub fn cylinder_seam_uv_curve(
+        k: &Kernel,
+        cylinder_surface: &Surface,
+        seam_3d: &Curve,
+        tol: f64,
+    ) -> Result<Option<BSplineCurve>> {
+        let Some(form) = as_b_spline(k, cylinder_surface)? else {
+            return Ok(None);
+        };
+        let domain = cylinder_surface.natural_uv_domain_with_nurb(k)?;
+        let mut knot_sections = Vec::new();
+        for direction in [SurfParamType::U, SurfParamType::V] {
+            let (knots, _) = form.knots(direction, None)?;
+            let (lo, hi) = if direction == SurfParamType::U {
+                (domain.min.x, domain.max.x)
+            } else {
+                (domain.min.y, domain.max.y)
+            };
+            for knot in knots.into_iter().filter(|&t| t > lo && t < hi) {
+                let mut uv = domain.mid();
+                if direction == SurfParamType::U {
+                    uv.x = knot;
+                } else {
+                    uv.y = knot;
+                }
+                knot_sections.push(uv);
+            }
+        }
+        if knot_sections.is_empty() {
+            return Self::cylinder_seam_uv_span(k, cylinder_surface, seam_3d, tol);
+        }
+
+        // A rational circle's parameter is fractional-linear in the seam's conic
+        // parameter only within ONE circle span. Split at every knot's meridian
+        // plane before taking that pullback. Intersect in homogeneous coordinates:
+        // sum B_i(s) w_i (P_i - K).m = 0, a quadratic, not a fitted UV curve.
+        let Some(seam) = seam_3d.b_spline_base() else {
+            return Ok(None);
+        };
+        let canonical = seam.canonical()?;
+        let ([p0, p1, p2], [w0, w1, w2]) = (
+            canonical.control_points.as_slice(),
+            canonical.weights.as_slice(),
+        ) else {
+            return Ok(None);
+        };
+        let (_, axis, _) = certified_cylinder(k, cylinder_surface, tol)?;
+        let interval = seam_3d.natural_interval();
+        let mut breaks = vec![0.0, 1.0];
+        for uv in knot_sections {
+            let point = cylinder_surface.evaluate_point(k, uv)?;
+            let normal = cylinder_surface.evaluate_normal(
+                k,
+                uv,
+                crate::nurbs::knots::Side::Left,
+                crate::nurbs::knots::Side::Left,
+            )?;
+            let meridian = axis.cross(normal).unitize()?;
+            let a = (*p0 - point).dot(meridian) * *w0;
+            let b = (*p1 - point).dot(meridian) * *w1;
+            let c = (*p2 - point).dot(meridian) * *w2;
+            let coefficients = [a, 2.0 * (b - a), a - 2.0 * b + c];
+            let scale = coefficients.iter().fold(0.0_f64, |s, x| s.max(x.abs()));
+            if scale == 0.0 {
+                continue;
+            }
+            let coefficients = coefficients.map(|x| x / scale);
+            for &root in crate::geom::polynomial::solve_quadratic(&coefficients, EFF_ZERO).iter() {
+                if root > 0.0 && root < 1.0 {
+                    breaks.push(root);
+                }
+            }
+        }
+        breaks.sort_by(f64::total_cmp);
+        breaks.dedup();
+        if breaks.len() == 2 {
+            return Self::cylinder_seam_uv_span(k, cylinder_surface, seam_3d, tol);
+        }
+        let mut pieces = Vec::new();
+        let mut previous = 0.0;
+        for end in breaks.into_iter().skip(1) {
+            // Restrict the conic by its homogeneous blossom, without the knot
+            // snapping of a general curve trim. The original parameter is kept.
+            let mut points = Vec::new();
+            let mut weights = Vec::new();
+            for (s, t) in [(previous, previous), (previous, end), (end, end)] {
+                let a = (1.0 - s) * (1.0 - t) * *w0;
+                let b = (s + t - 2.0 * s * t) * *w1;
+                let c = s * t * *w2;
+                let weight = a + b + c;
+                points.push((*p0 * a + *p1 * b + *p2 * c) / weight);
+                weights.push(weight);
+            }
+            let piece = rational_span(
+                3,
+                2,
+                &points,
+                &weights,
+                BSplineCurveForm::Unspecified,
+                [interval.evaluate(previous), interval.evaluate(end)],
+            )?;
+            let Some(lift) =
+                Self::cylinder_seam_uv_span(k, cylinder_surface, &Curve::from(piece), tol)?
+            else {
+                return Ok(None);
+            };
+            pieces.push(lift);
+            previous = end;
+        }
+        Ok(Some(BSplineCurve::create_by_joining(&mut pieces, None)?))
+    }
+
+    /// The exact rational cubic pullback within one angular span of the cylinder.
+    fn cylinder_seam_uv_span(
         k: &Kernel,
         cylinder_surface: &Surface,
         seam_3d: &Curve,
