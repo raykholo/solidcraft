@@ -48,6 +48,7 @@ fn thicken(merge_sheet_side_walls: bool) -> Brep {
             .unwrap();
     }
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: 2.0,
             extend_convex_edges: true,

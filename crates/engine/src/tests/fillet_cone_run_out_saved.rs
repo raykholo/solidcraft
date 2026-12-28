@@ -200,22 +200,87 @@ fn a_shell_whose_end_wall_holds_a_rounds_first_piece_saved_by_0_70_0_rebuilds() 
     assert!((rebuilt - 15992.34085).abs() < 1e-3, "rebuilt: {rebuilt}");
 }
 
-/// solidcraft#40687: a block of 24 x 15 x 18 with an edge rounded 1.5 mm, 1.52 mm at 1.305009 along it,
-/// then closed and hollowed by 1.305 mm. The hollow's end wall stands 0.000009 mm from that corner of the
-/// radius. The merge kept only a sliver of two faces as the hollow, and the part came back solid,
-/// without a message. The hollow is 21.39 x 12.39 x 15.39 mm less its rounded edge, so the part is
-/// 2394.083 mm³, or the shell is refused.
+/// The same section integral as `a_closed_shell_resolves_a_round_corner_beside_its_end_wall`
+/// in `solidcore-ops/tests/blend.rs`: a box less k*integral(R²), minus the inset box
+/// less k*integral((R-w)²), where k=1-pi/4 and each linear span integrates to
+/// h*(R0²+R0*R1+R1²)/3. The rolling-cone and crease correction is bounded there
+/// below 0.001 mm³. In particular, 6480-7.340-4078.690119+0.113 = 2394.083
+/// to 0.001 mm³ for the reported shell. Refusal used to satisfy this test; it must now
+/// build through `solid.shell`, including its adapter validation and command defaults.
 #[test]
 fn a_shell_with_a_bulge_beside_the_hollows_end_wall_is_not_left_solid() {
-    let mut s = Session::default();
-    run(&mut s, "solid.box", json!({"length": 24, "width": 15, "height": 18, "corner": [0, 0, 0], "operation": "new", "body_name": "Part"}));
-    run(
-        &mut s,
-        "solid.fillet",
-        json!({"edges": [[0, 7.5, 18]], "radius": 1.5, "type": "variable", "radius2": 1.5, "start": [0, 0, 18], "mid": [[1.305_009 / 15.0, 1.52]], "smooth": false}),
-    );
-    if s.execute("solid.shell", &json!({"body": "Part", "faces": [], "thickness": 1.305})).is_ok() {
-        let got = run(&mut s, "inspect.measure", json!({}))["bodies"][0]["volume_mm3"].as_f64().unwrap();
-        assert!((got - 2394.083).abs() < 1e-2, "{got}");
+    let cases: [([f64; 3], f64, f64, u8); 11] = [
+        ([24.0, 15.0, 18.0], 0.0870006, 1.305, 0),
+        ([24.0, 15.0, 18.0], 0.0870006, 1.304, 0),
+        ([24.0, 15.0, 18.0], 0.0870006, 1.306, 0),
+        ([24.0, 15.0, 18.0], 0.0870012, 1.305, 0),
+        ([24.0, 15.0, 18.0], 0.0870012, 1.304, 0),
+        ([24.0, 15.0, 18.0], 0.0870012, 1.306, 0),
+        ([24.0, 15.0, 18.0], 0.0870006, 1.305, 1),
+        ([24.0, 15.0, 18.0], 0.0870006, 1.305, 2),
+        ([27.0, 15.0, 21.0], 0.0870006, 1.305, 0),
+        ([22.0, 15.0, 17.0], 0.0870006, 1.305, 0),
+        ([24.0, 15.0, 18.0], 0.0870006, 0.6525, 0),
+    ];
+    let mut failures = Vec::new();
+    for ([x, long, high], at, wall, placement) in cases {
+        let case = format!("{x}x{long}x{high}, at={at}, wall={wall}, placement={placement}");
+        let mut s = Session::default();
+        // Building on the other side of x=0 mirrors every face normal as well as its
+        // coordinates, and keeps the variable law's start at the same end.
+        let corner_x = if placement == 1 { -x } else { 0.0 };
+        run(
+            &mut s,
+            "solid.box",
+            json!({"length": x, "width": long, "height": high, "corner": [corner_x, 0, 0], "operation": "new", "body_name": "Part"}),
+        );
+        run(
+            &mut s,
+            "solid.fillet",
+            json!({"body": "Part", "edges": [[0, long / 2.0, high]], "radius": 1.5, "type": "variable", "radius2": 1.5, "start": [0, 0, high], "mid": [[at, 1.52]], "smooth": false}),
+        );
+        if placement == 2 {
+            run(&mut s, "solid.move", json!({"bodies": ["Part"], "axis": [1, 2, 3], "angle": "37 deg", "translate": [3, -5, 7]}));
+        }
+        if let Err(error) = s.execute("solid.shell", &json!({"body": "Part", "faces": [], "thickness": wall})) {
+            failures.push(format!("{case}: {error}"));
+            continue;
+        }
+        let m = run(&mut s, "inspect.measure", json!({}));
+        let got = m["bodies"][0]["volume_mm3"].as_f64().unwrap();
+        let a = long * at;
+        let integral = |lo: f64, hi: f64, inset: f64| {
+            [(0.0, a, 1.5, 1.52), (a, long, 1.52, 1.5)]
+                .into_iter()
+                .map(|(start, end, r0, r1)| {
+                    let left = lo.max(start);
+                    let right = hi.min(end);
+                    if right <= left {
+                        return 0.0;
+                    }
+                    let slope = (r1 - r0) / (end - start);
+                    let p = r0 + slope * (left - start) - inset;
+                    let q = r0 + slope * (right - start) - inset;
+                    (right - left) * (p * p + p * q + q * q) / 3.0
+                })
+                .sum::<f64>()
+        };
+        let k = 1.0 - PI / 4.0;
+        let want = x * long * high - k * integral(0.0, long, 0.0)
+            - (x - 2.0 * wall) * (long - 2.0 * wall) * (high - 2.0 * wall)
+            + k * integral(wall, long - wall, wall);
+        if !got.is_finite() || (got - want).abs() >= 0.002 {
+            failures.push(format!("{case}: {got} mm³, want {want} mm³"));
+        }
+        if (wall - 1.305).abs() < f64::EPSILON {
+            let faces = m["bodies"][0]["kernel"]["faces"].as_u64().unwrap();
+            if faces != 16 {
+                failures.push(format!("{case}: {faces} faces, want all 16 walls"));
+            }
+        }
+        if s.model.results.iter().any(|result| result.error.is_some()) {
+            failures.push(format!("{case}: command left a feature error"));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

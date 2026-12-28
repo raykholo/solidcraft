@@ -446,9 +446,32 @@ pub struct OffsetOptions {
     pub merge_results: bool,
 }
 
+/// The rules a shell's offset is made by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShellRules {
+    /// Those of every offset.
+    #[default]
+    Usual,
+    /// With the rules for a curved wall that touches its neighbours at a corner of four faces
+    /// ([`Kernel::with_touching_wall_rules`], solidcore#3776). They build shells the usual rules
+    /// refuse and refuse or change others, so they are for a shell [`Self::Usual`] refused.
+    TouchingWalls,
+    /// With each hair of a trimmed offset that closes to a point carried on until it does not
+    /// ([`Kernel::with_closing_hairs`], solidcraft#40953). That moves where the walls beside it
+    /// meet, and some shells the usual rules build are refused with it, so it is for a shell
+    /// [`Self::Usual`] refused, and only one that left such a hair
+    /// (`solidcore_ops::offset::shells_leaving_a_closing_hair`).
+    ClosingHairs,
+    /// A refused closed inset whose short offset edges are resolved by certified widths
+    /// before merging. Every assembled wall must survive on the one closed cavity.
+    ResolvedCorners,
+}
+
 /// Shell options, including whether to join sheet boundaries to their offsets.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ShellOptions {
+    /// The construction requested explicitly by the workflow; ordinary callers use the default.
+    pub rules: ShellRules,
     /// Distance and convex/concave offset flags, forwarded without modification.
     pub offset: OffsetOptions,
     /// `bCreateOffsetSolid`: construct ruled side walls at lamina edges.
@@ -2189,6 +2212,7 @@ impl OffsetExecutive {
         // exits (SmMerge.cpp:2551, 3114, 4148); a refused shell hands the kernel back as
         // it came, as `with_doing_boolean` does, so a reused kernel carries no stale flag.
         let doing_boolean = kernel.context.doing_boolean();
+        let zone = kernel.tolerances.zone_tol_3d;
         let result = (|| {
             let original = input.insert(original);
             // (not upstream) the source's own attributes go to the caller's stores, as
@@ -2262,6 +2286,15 @@ impl OffsetExecutive {
                     shell = again;
                 }
             }
+            // The executive checked these identities after extraction. Keep them through
+            // fitting, difference and short-edge cleanup even on the ordinary construction.
+            let required_walls: Vec<i64> = super::merge::wall_ids(
+                &shell,
+                notifications.result_key_of,
+                notifications.attributes,
+            )
+            .into_iter()
+            .collect();
             // Not upstream (WR-454, #380; tangency-labs/smlib@fbe43bb): an inset of a solid
             // whose offset leaves nothing has no cavity to take away (the difference would
             // hand the input back unhollowed). Its non-empty non-manifold case is the shell
@@ -2284,7 +2317,13 @@ impl OffsetExecutive {
                 return Ok(shell);
             }
             // (a runaway fit's shell states its coarser tolerance: its nets are fitted to it)
-            let fit_tolerance = tolerance.max(shell.tolerance());
+            let fit_tolerance = if options.rules == ShellRules::ResolvedCorners {
+                // The retry has certified finer walls. Fitting them at the original body's
+                // width could erase the separation their merge just proved.
+                shell.tolerance()
+            } else {
+                tolerance.max(shell.tolerance())
+            };
             OffsetExecutive::replace_implicit_offsets(
                 kernel,
                 &mut shell,
@@ -2377,14 +2416,25 @@ impl OffsetExecutive {
                 return Ok(shell);
             }
 
+            let difference_tolerance = if options.rules == ShellRules::ResolvedCorners {
+                fit_tolerance
+            } else {
+                tolerance
+            };
             let mut shell = shell_difference(
                 kernel,
                 &mut input,
                 shell,
                 options.offset.distance,
-                tolerance,
+                difference_tolerance,
                 notifications,
             )?;
+            if options.rules == ShellRules::ResolvedCorners && shell.tolerance() > fit_tolerance {
+                // The difference uses the outer operand's arena and can inherit its coarser
+                // body width. Re-enclose the unchanged geometry before its short-edge cleanup;
+                // otherwise that width could identify the corners the cavity just separated.
+                crate::heal::bad_gaps::resolve_offset_corners(kernel, &mut shell)?;
+            }
             // (not upstream) a shell of a manifold solid is a manifold solid or a refusal (the
             // ops contract, `finish`): the guard above refuses a shell that is no closed
             // manifold solid where the shell is the result, and this final gate refuses a
@@ -2408,8 +2458,24 @@ impl OffsetExecutive {
             if let Some(what) = empty_parameters(&shell)? {
                 return Err(Failure::new(OP_SHELL, OffsetFailure::Unsound { what }).into_error());
             }
+            if options.rules == ShellRules::ResolvedCorners || !required_walls.is_empty() {
+                let key_of = if shell.key() == original_key {
+                    notifications.original_key_of
+                } else {
+                    notifications.result_key_of
+                };
+                super::merge::require_walls(
+                    &shell,
+                    &required_walls,
+                    3,
+                    key_of,
+                    notifications.attributes,
+                )?;
+                super::merge::clear_wall_ids(&shell, key_of, notifications.attributes)?;
+            }
             Ok(shell)
         })();
+        kernel.tolerances.zone_tol_3d = zone;
         if result.is_err() {
             kernel.context.set_doing_boolean(doing_boolean);
         }
@@ -3503,6 +3569,26 @@ impl OffsetExecutive {
             {
                 let what = crate::error::offset::Unsoundness::NotManifoldSolid;
                 return Err(Failure::new(OP_EXTENDED, OffsetFailure::Unsound { what }).into_error());
+            }
+            // An ordinary non-manifold offset is still offered to neck cutting by the
+            // outer shell workflow. This check grades a claimed closed cavity, not that
+            // temporary. The resolved construction must itself supply a closed cavity.
+            if !self.required_walls.is_empty()
+                && (manifold_ok || self.shell_rules == ShellRules::ResolvedCorners)
+            {
+                if !manifold_ok || !brep_is_manifold_solid(&result)? {
+                    return Err(SolidError::invalid_input(
+                        OP_EXTENDED,
+                        "offset walls do not close",
+                    ));
+                }
+                super::merge::require_walls(
+                    &result,
+                    &self.required_walls,
+                    2,
+                    notifications.result_key_of,
+                    notifications.attributes,
+                )?;
             }
             let _ = self.take_offset_brep();
             Ok(result)
@@ -6660,6 +6746,7 @@ pub(super) fn configured_shell_executive(
     executive.set_shell_faces(faces);
     executive.set_create_offset_solid(options.create_offset_solid);
     executive.shell_cavity = true;
+    executive.shell_rules = options.rules;
     executive
 }
 
@@ -8859,6 +8946,7 @@ mod tests {
             for merge_results in [false, true] {
                 for create_offset_solid in [false, true] {
                     let options = ShellOptions {
+                        rules: ShellRules::Usual,
                         offset: OffsetOptions {
                             distance: -0.25,
                             extend_convex_edges,
@@ -10449,6 +10537,7 @@ mod tests {
                     &mut kernel,
                     original,
                     ShellOptions {
+                        rules: ShellRules::Usual,
                         offset: OffsetOptions {
                             distance,
                             extend_convex_edges: true,
@@ -10588,6 +10677,7 @@ mod tests {
                     &mut kernel,
                     Some(source(&original, 3)),
                     ShellOptions {
+                        rules: ShellRules::Usual,
                         offset: OffsetOptions {
                             distance,
                             extend_convex_edges: true,
@@ -10688,6 +10778,7 @@ mod tests {
                 &mut kernel,
                 sheet,
                 ShellOptions {
+                    rules: ShellRules::Usual,
                     offset: OffsetOptions {
                         distance: 1.0,
                         extend_convex_edges: true,
@@ -10749,6 +10840,7 @@ mod tests {
                 &mut kernel,
                 part,
                 ShellOptions {
+                    rules: ShellRules::Usual,
                     offset: OffsetOptions {
                         distance: -1.5,
                         extend_convex_edges: true,
@@ -10809,6 +10901,7 @@ mod tests {
             &mut kernel,
             part,
             ShellOptions {
+                rules: ShellRules::Usual,
                 offset: OffsetOptions {
                     distance: -2.0,
                     extend_convex_edges: true,
@@ -10857,6 +10950,7 @@ mod tests {
                 &mut kernel,
                 part,
                 ShellOptions {
+                    rules: ShellRules::Usual,
                     offset: OffsetOptions {
                         distance: -2.0,
                         extend_convex_edges: true,
@@ -10922,6 +11016,7 @@ mod tests {
             &mut kernel,
             part,
             ShellOptions {
+                rules: ShellRules::Usual,
                 offset: OffsetOptions {
                     distance: -1.5,
                     extend_convex_edges: true,
@@ -11009,6 +11104,7 @@ mod tests {
             &mut kernel,
             part,
             ShellOptions {
+                rules: ShellRules::Usual,
                 offset: OffsetOptions {
                     distance: -2.0,
                     extend_convex_edges: true,
@@ -11243,6 +11339,7 @@ mod tests {
                 &mut kernel,
                 part,
                 ShellOptions {
+                    rules: ShellRules::Usual,
                     offset: OffsetOptions {
                         distance: -1.5,
                         extend_convex_edges: true,
@@ -11304,6 +11401,7 @@ mod tests {
                 &mut kernel,
                 part,
                 ShellOptions {
+                    rules: ShellRules::Usual,
                     offset: OffsetOptions {
                         distance: -wall,
                         extend_convex_edges: true,

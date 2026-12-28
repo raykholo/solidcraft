@@ -420,6 +420,7 @@ fn the_shelled_box_keeps_its_corners_on_concentric_spheres() {
     }
     stitch_and_orient(&mut k, &mut part, &StitchAndOrientOptions::default()).unwrap();
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -2.0,
             extend_convex_edges: true,
@@ -811,6 +812,7 @@ fn a_box_rounded_all_round_shells_in_and_out_after_a_round_trip() {
         ),
     ];
     let options = |distance| ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance,
             extend_convex_edges: true,

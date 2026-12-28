@@ -1006,16 +1006,7 @@ fn prepare_copied_edge_trims(k: &Kernel, b: &mut Brep, candidate: EdgeId) -> Res
         }
         let edge = b.edge(e)?;
         let (interval, width) = (edge.interval, edge.tolerance);
-        let mut built_trim = false;
-        for eu in b.edge(e)?.edgeuses.clone() {
-            if eu1::is_loop_edgeuse(b, eu)? && eu1::uv_trim_curve(b, eu)?.0.is_none() {
-                let fetch = k.with_held_trim_raise_ref(|k| {
-                    eu3::get_or_create_uv_trim_curve(k, b, eu, false, false, true)
-                })?;
-                fetch.status?;
-                built_trim = true;
-            }
-        }
+        let built_trim = prepare_edge_trims(k, b, e)?;
         if b.edge(e)?.interval != interval {
             return Ok(false);
         }
@@ -1032,6 +1023,138 @@ fn prepare_copied_edge_trims(k: &Kernel, b: &mut Brep, candidate: EdgeId) -> Res
         }
     }
     Ok(true)
+}
+
+/// Materialize lazy trims before asking for a certificate. Building a representation does
+/// not certify it: the caller must still enclose its gap over the entire active interval.
+/// Hold tolerance raises so that preparing the proof cannot change the widths being proved.
+fn prepare_edge_trims(k: &Kernel, b: &mut Brep, e: EdgeId) -> Result<bool> {
+    let mut built = false;
+    for eu in b.edge(e)?.edgeuses.clone() {
+        if eu1::is_loop_edgeuse(b, eu)? && eu1::uv_trim_curve(b, eu)?.0.is_none() {
+            let fetch = k.with_held_trim_raise_ref(|k| {
+                eu3::get_or_create_uv_trim_curve(k, b, eu, false, false, true)
+            })?;
+            fetch.status?;
+            built = true;
+        }
+    }
+    Ok(built)
+}
+
+/// Resolve the separate ends of short edges before an offset's face-at-a-time merge.
+/// Missing trims are materialized first; no existing point, curve, trim or surface moves.
+/// Every narrowed tube encloses its whole curve's
+/// gaps; every narrowed ball encloses all its incident ends. Unproved widths stay unchanged.
+/// Unlike import healing this is requested explicitly by a refused shell's second try.
+///
+/// The resolution is a quarter of the shortest positive endpoint separation, rounded down
+/// by its distance enclosure. Two endpoint balls at that width leave half the separation
+/// clear. The final clearance check includes the actual widths (which may be larger) and
+/// the kernel's contact floor. A failure therefore cannot silently erase a short wall.
+///
+/// # Errors
+/// The enclosure and topology errors, cancellation, or a separation not resolved by the
+/// certified widths. The caller owns this temporary; a refused edit must be discarded.
+pub fn resolve_offset_corners(k: &mut Kernel, b: &mut Brep) -> Result<()> {
+    use crate::geom::certified::{distance, next_down};
+    use crate::geom::tol::{coincidence_tol_3d, contact_reach};
+
+    let edges = b.edge_list().to_vec();
+    let vertices = b.vertex_list().to_vec();
+    let faces = b.face_list().to_vec();
+    let mut separation = f64::INFINITY;
+    for &e in &edges {
+        k.check_cancelled(OP)?;
+        let (Some(a), Some(z)) = edge::start_end_vertices(b, e)? else {
+            continue;
+        };
+        if a != z {
+            let apart = distance(b.vertex(a)?.point, b.vertex(z)?.point);
+            let lower = next_down(apart.value - apart.bound);
+            if lower > 0.0 {
+                separation = separation.min(lower);
+            }
+        }
+    }
+    let resolution = 0.25 * separation;
+    if !(resolution.is_finite() && resolution > 0.0 && resolution < b.tolerance()) {
+        return Err(SolidError::invalid_input(OP, "no unresolved offset corner"));
+    }
+    // The adapter and direct ops can reach this point with different lazy caches.
+    // Missing evidence is not a geometric gap. Build every incident trim before reading
+    // vertex gaps, which can refer to a neighbouring edge's trim as well as this one's.
+    for &e in &edges {
+        k.check_cancelled(OP)?;
+        let interval = b.edge(e)?.interval;
+        let built = prepare_edge_trims(k, b, e)?;
+        eprintln!("CORNER prepare edge={e:?} built={built} interval={interval:?}");
+        if b.edge(e)?.interval != interval {
+            return Err(SolidError::invalid_input(
+                OP,
+                "offset trim changed its edge interval",
+            ));
+        }
+    }
+    let mut widths = Vec::new();
+    for &e in &edges {
+        k.check_cancelled(OP)?;
+        let old = b.edge(e)?.tolerance;
+        let proved = certified_edge_width(k, b, e, old)?;
+        // The enclosure stops as soon as it meets its requested limit. A bound below the
+        // old width need not resolve this corner: request the separation's budget too.
+        // Keep the coarse certificate if refinement cannot prove the smaller budget;
+        // it may still provide enough clearance, as the final check decides.
+        let width = match proved {
+            Some(width) if width > resolution => {
+                certified_edge_width(k, b, e, resolution)?.unwrap_or(width)
+            }
+            _ => proved.unwrap_or(old),
+        };
+        eprintln!("CORNER refine edge={e:?} old={old:.17e} coarse={proved:?} target={resolution:.17e} kept={width:.17e}");
+        widths.push((e, old, width.max(resolution).min(old)));
+    }
+    // lower_to_widths shares the import healer's certified ball, face and ratio-band rules.
+    // Its context floor is local to this calculation; no caller tolerance changes.
+    let held = k.tolerances.zone_tol_3d;
+    k.tolerances.zone_tol_3d = held.min(resolution);
+    let body_old = b.tolerance();
+    let lowered = lower_to_widths(k, b, &widths, &vertices, &faces, body_old);
+    k.tolerances.zone_tol_3d = held;
+    eprintln!("CORNER lowered old={body_old:.17e} new={:.17e} target={resolution:.17e} result={lowered:?}", b.tolerance());
+    if lowered?.is_none() {
+        return Err(SolidError::invalid_input(
+            OP,
+            "offset corner widths cannot be certified",
+        ));
+    }
+    for &e in &edges {
+        k.check_cancelled(OP)?;
+        let (Some(a), Some(z)) = edge::start_end_vertices(b, e)? else {
+            continue;
+        };
+        if a == z {
+            continue;
+        }
+        let ids = (a, z);
+        let (a, z) = (b.vertex(a)?, b.vertex(z)?);
+        let apart = distance(a.point, z.point);
+        let size = a.point.length().max(z.point.length());
+        // Use the contact floor the merge will hold, with its rounding allowance.
+        let held = k.tolerances.zone_tol_3d;
+        k.tolerances.zone_tol_3d = held.min(b.tolerance());
+        let contact = coincidence_tol_3d(k, a.tolerance, z.tolerance);
+        k.tolerances.zone_tol_3d = held;
+        let reach = contact_reach(contact, size);
+        if next_down(apart.value - apart.bound) <= reach {
+            eprintln!("CORNER blocked edge={e:?} vertices={ids:?} a={:?} z={:?} distance={apart:?} lower={:.17e} reach={reach:.17e} widths=({:.17e},{:.17e})", a.point, z.point, next_down(apart.value - apart.bound), a.tolerance, z.tolerance);
+            return Err(SolidError::invalid_input(
+                OP,
+                "offset corner remains unresolved",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// What [`tighten_wide_tolerances`] lowered.
@@ -1188,11 +1311,9 @@ fn lower_to_widths(
         for e in vertex::edges(b, v, None)? {
             width = width.max(b.edge(e)?.tolerance);
         }
-        let new = if width < old && certified_vertex_width(k, b, v, width)? {
-            width
-        } else {
-            old
-        };
+        let proved = width < old && certified_vertex_width(k, b, v, width)?;
+        eprintln!("CORNER vertex v={v:?} point={:?} old={old:.17e} requested={width:.17e} proved={proved}", b.vertex(v)?.point);
+        let new = if proved { width } else { old };
         vertex_widths.push((v, old, new));
     }
     for &(v, _, new) in &vertex_widths {
@@ -1409,13 +1530,17 @@ pub(super) fn certified_vertex_width(
     if gaps.missing_curve {
         return Ok(false);
     }
-    let Ok(bound) = gaps.bound(k, b, v)? else {
+    let bound = gaps.bound(k, b, v)?;
+    eprintln!("CORNER vertex-bound vertex={v:?} width={width:.17e} bound={bound:?}");
+    let Ok(bound) = bound else {
         return Ok(false);
     };
     if (Ivl::from(2.0) * Ivl::from(bound)).hi > width {
         return Ok(false);
     }
-    trim_ends_within(k, b, v, width)
+    let ends = trim_ends_within(k, b, v, width)?;
+    eprintln!("CORNER vertex-trims vertex={v:?} width={width:.17e} within={ends}");
+    Ok(ends)
 }
 
 /// The width an edge needs without its edge/face gap and the bounds at its vertices that
@@ -1445,7 +1570,9 @@ fn geometric_needs(k: &Kernel, b: &mut Brep, e: EdgeId, limit: f64) -> Result<Op
             return Ok(None);
         }
     }
-    let Some(trim_gap) = crate::query::api_queries::edge_trim_gap_bound(k, b, e, limit)? else {
+    let trim_gap = crate::query::api_queries::edge_trim_gap_bound(k, b, e, limit)?;
+    eprintln!("CORNER trim edge={e:?} interval={:?} limit={limit:.17e} bound={trim_gap:?}", b.edge(e)?.interval);
+    let Some(trim_gap) = trim_gap else {
         return Ok(None);
     };
     let mut needed = trim_gap;
@@ -2571,6 +2698,68 @@ mod tests {
     use super::*;
     use crate::topology::brep::p3::edit_brep;
     use crate::topology::brep::validation::{check_brep, CheckLevel};
+
+    /// A 10 by 10 by 0.001 box has volume 0.1 mm³. Its 0.001-high rails need
+    /// distinct ends even if the stored widths are 0.00105. Materialized and lazy trims
+    /// must enclose the unchanged geometry. A quarter-height resolution is the requested
+    /// minimum width, not an upper bound on the returned widths: a larger certified tube
+    /// is allowed if the actual coincidence reach still separates its ends. Check that
+    /// invariant directly, rather than requiring the body width below half the height.
+    #[test]
+    fn resolving_offset_corners_keeps_geometry_and_only_narrows_certified_widths() {
+        for lazy in [false, true] {
+            let mut k = Kernel::default();
+            let mut b =
+                crate::primitive::api_primitives::create_box(&mut k, Point3::ZERO, 10.0, 10.0, 0.001)
+                    .unwrap();
+            let old_zone = k.tolerances.zone_tol_3d;
+            b.set_tolerance(0.00105);
+            for f in b.face_list().to_vec() {
+                face::p3::set_tolerance(&mut b, f, 0.00105, false, false).unwrap();
+            }
+            for e in b.edge_list().to_vec() {
+                edge::set_tolerance(&mut b, e, 0.00105, false, true).unwrap();
+            }
+            if lazy {
+                // A missing representation is not evidence of a large geometric gap. With all
+                // loop trims lazy, the former certificate returns None for every edge.
+                let uses: Vec<_> = b.edgeuses().iter().map(|(eu, _)| eu).collect();
+                for eu in uses {
+                    b.edgeuse_mut(eu).unwrap().uv_trim_curve = None;
+                }
+            }
+            let before: Vec<_> = b
+                .vertex_list()
+                .iter()
+                .map(|&v| (v, b.vertex(v).unwrap().point))
+                .collect();
+            resolve_offset_corners(&mut k, &mut b).unwrap();
+            assert_eq!(k.tolerances.zone_tol_3d, old_zone);
+            assert!(b.tolerance() < 0.001, "lazy={lazy}: {}", b.tolerance());
+            for &e in b.edge_list() {
+                let (Some(a), Some(z)) = edge::start_end_vertices(&b, e).unwrap() else {
+                    panic!("a box rail has two ends");
+                };
+                let (a, z) = (b.vertex(a).unwrap(), b.vertex(z).unwrap());
+                let apart = crate::geom::certified::distance(a.point, z.point);
+                let lower = crate::geom::certified::next_down(apart.value - apart.bound);
+                let contact = crate::geom::tol::coincidence_tol_3d(&k, a.tolerance, z.tolerance);
+                let reach = crate::geom::tol::contact_reach(
+                    contact,
+                    a.point.length().max(z.point.length()),
+                );
+                assert!(lower > reach, "lazy={lazy}, {e:?}: {lower} <= {reach}");
+            }
+            for (v, p) in before {
+                assert_eq!(b.vertex(v).unwrap().point, p);
+            }
+            assert_eq!(b.face_list().len(), 6);
+            assert_eq!(b.edge_list().len(), 12);
+            assert!(check_brep(&mut k, &mut b, CheckLevel::Level2)
+                .unwrap()
+                .is_valid());
+        }
+    }
 
     #[test]
     fn global_width_pass_tightens_a_body_wider_than_its_thin_faces() {

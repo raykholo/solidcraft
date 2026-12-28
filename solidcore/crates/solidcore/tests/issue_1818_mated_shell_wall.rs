@@ -110,6 +110,7 @@ fn shell(fixes: UpstreamFixes, square: bool) -> (Kernel, ShellOutcome) {
         &mut k,
         part,
         ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance: -1.0,
                 extend_convex_edges: true,

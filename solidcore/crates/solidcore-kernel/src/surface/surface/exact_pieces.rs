@@ -2226,6 +2226,7 @@ pub fn certified_lift(
     for end_t in [lo, hi] {
         let end_part = eval_span(end_t, end_t)?;
         if end_part.at_middle > tol {
+            eprintln!("CORNER lift-end t={end_t:.17e} lower={:.17e} upper={:.17e} limit={tol:.17e}", end_part.at_middle, end_part.bound);
             return Err(lift_too_far());
         }
     }
@@ -2251,6 +2252,7 @@ pub fn certified_lift(
             k.check_cancelled(OP)?;
         }
         if parts > LIFT_MAX_PARTS {
+            eprintln!("CORNER lift-parts interval=({a:.17e},{b:.17e}) depth={depth} parts={parts} limit={tol:.17e}");
             return Err(lift_not_certified());
         }
         let part = ahead.take(a, b, &todo, &eval_span)?;
@@ -2259,11 +2261,13 @@ pub fn certified_lift(
             continue;
         }
         if part.at_middle > tol {
+            eprintln!("CORNER lift-middle interval=({a:.17e},{b:.17e}) lower={:.17e} upper={:.17e} limit={tol:.17e}", part.at_middle, part.bound);
             return Err(lift_too_far());
         }
         let m = 0.5 * (a + b);
         let halves = m > a && m < b;
         if depth >= LIFT_MAX_DEPTH || !halves {
+            eprintln!("CORNER lift-depth interval=({a:.17e},{b:.17e}) depth={depth} parts={parts} lower={:.17e} upper={:.17e} limit={tol:.17e}", part.at_middle, part.bound);
             return Err(lift_not_certified());
         }
         todo.push((m, b, depth + 1));

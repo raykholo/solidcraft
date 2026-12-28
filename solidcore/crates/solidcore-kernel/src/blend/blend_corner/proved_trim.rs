@@ -69,9 +69,14 @@ pub fn proved_trim_gap(
     // the two roundings of the budget and of the sum
     let room = (tol - bound) * (1.0 - 4.0 * f64::EPSILON);
     if room.partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater) {
+        eprintln!("CORNER definition-budget surface={} limit={tol:.17e} bound={bound:.17e}", surface.class_string());
         return Ok(None);
     }
-    match certified_lift(k, net.as_ref().unwrap_or(surface), uv, curve, ivl, room) {
+    let result = certified_lift(k, net.as_ref().unwrap_or(surface), uv, curve, ivl, room);
+    if let Err(error) = &result {
+        eprintln!("CORNER lift-refused surface={} uv={} curve={} interval={ivl:?} limit={tol:.17e} definition_bound={bound:.17e} room={room:.17e} reason={error:?}", surface.class_string(), uv.class_string(), curve.class_string());
+    }
+    match result {
         Ok(gap) => Ok(Some((gap + bound) * (1.0 + 4.0 * f64::EPSILON))),
         Err(SolidError::Unsupported { .. }) => Ok(None),
         Err(e) => Err(e),

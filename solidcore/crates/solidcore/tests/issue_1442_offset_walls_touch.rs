@@ -51,6 +51,7 @@ fn shell(distance: f64) -> (Kernel, solidcore::Result<Brep>) {
         &mut k,
         part,
         ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance,
                 extend_convex_edges: true,

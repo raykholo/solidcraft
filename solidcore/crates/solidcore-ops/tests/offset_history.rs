@@ -504,6 +504,7 @@ fn prism_shell_propagates_edge_and_vertex_attributes_matching_general_shell() {
         let mut k = Kernel::default();
         k.fixes.linear_sweep_arc_is_cylinder = true;
         let opts = ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance: -wall,
                 extend_convex_edges: true,

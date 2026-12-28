@@ -89,6 +89,7 @@ fn walls_two_tolerances_wide_are_decided_alike() {
         &mut k,
         sheet,
         ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance: -2e-6,
                 extend_convex_edges: true,

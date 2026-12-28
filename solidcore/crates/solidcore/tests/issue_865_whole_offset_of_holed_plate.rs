@@ -441,6 +441,7 @@ fn a_thickened_sheet_with_crossing_loops_unmerged_is_refused() {
     let thicken = |k: &mut Kernel, hole_x: f64| {
         let sheet = l_sheet(k, hole_x);
         let options = ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance: 2.0,
                 extend_convex_edges: true,
@@ -504,6 +505,7 @@ fn a_ring_of_holes_whose_offsets_close_round_an_island_shells_closed() {
         b = boolean_difference(&mut k, b, hole).unwrap();
     }
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -0.95,
             extend_convex_edges: true,
@@ -558,6 +560,7 @@ fn a_ring_of_holes_whose_offsets_cover_the_outer_loop_keeps_the_island() {
         b = boolean_difference(&mut k, b, hole).unwrap();
     }
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -0.95,
             extend_convex_edges: true,

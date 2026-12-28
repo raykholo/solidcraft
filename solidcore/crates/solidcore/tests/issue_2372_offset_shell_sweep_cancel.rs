@@ -98,6 +98,7 @@ fn shell_swept_bar(k: &mut Kernel, token: Option<CancelToken>) -> Result<Brep> {
         k,
         &mut part,
         ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance: -0.5,
                 extend_convex_edges: true,
@@ -265,6 +266,7 @@ fn cancel_shell_after(
         &mut k,
         &mut part,
         ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance: -0.5,
                 extend_convex_edges: true,

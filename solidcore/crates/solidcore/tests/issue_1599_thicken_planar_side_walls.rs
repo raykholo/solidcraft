@@ -89,6 +89,7 @@ fn thicken(distance: f64) -> (Kernel, Brep) {
         &mut k,
         sheet,
         ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance,
                 extend_convex_edges: true,
@@ -208,6 +209,7 @@ fn thin_thickened_sheet_is_a_closed_slab() {
             &mut k,
             sheet,
             ShellOptions {
+                rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
                 offset: OffsetOptions {
                     distance: t,
                     extend_convex_edges: true,

@@ -258,6 +258,10 @@ pub struct OffsetExecutive {
     /// Not upstream (solidcraft#35926): the offset is a shell's cavity, whose merge's split
     /// vertices that mark nothing are joined away (`join_merge_splits`).
     pub(super) shell_cavity: bool,
+    /// Explicit construction selected by the shell workflow.
+    pub(super) shell_rules: super::p2::ShellRules,
+    /// Assembled walls required on the closed cavity, before manifold extraction.
+    pub(super) required_walls: Vec<i64>,
 
     /// (not upstream, solidcraft#37182) Which gaps in the offset faces' loops are closed.
     pub(super) loop_gaps: super::step_gaps::LoopGaps,
@@ -600,6 +604,8 @@ impl OffsetExecutive {
             shell_faces: Vec::new(),
             recharted_shell_triangles: false,
             shell_cavity: false,
+            shell_rules: super::p2::ShellRules::Usual,
+            required_walls: Vec::new(),
 
             loop_gaps: super::step_gaps::LoopGaps::default(),
             offset_brep: None,
@@ -3203,6 +3209,7 @@ impl OffsetExecutive {
         original: &mut Brep,
         mut notifications: Option<&mut OffsetNotifications<'_>>,
     ) -> Result<Brep> {
+        self.required_walls.clear();
         self.mark_offset_roles(original, notifications.as_deref_mut())?;
         if !self.merge_results {
             return self.stitch_assembled_offset(kernel, notifications, self.create_offset_solid);
@@ -3382,6 +3389,22 @@ impl OffsetExecutive {
                 return self.stitch_assembled_offset(kernel, notifications, false);
             }
         }
+        // A complete, already-mitred closed inset with unresolved corners has one wall
+        // per source face. Unlike an open shell or an inset with consumed pieces, no wall
+        // was intentionally omitted.
+        // A manifold region alone does not prove that its merge kept this boundary: near a
+        // corner it can close the rest after dropping one curved wall (also when mirrored).
+        let complete_shell = self.shell_cavity
+            && self.inset()
+            && self.shell_faces().is_empty()
+            && original.regions().iter().count() == 2
+            && faceuses.len() == original.face_list().len()
+            && result.face_list().len() == faceuses.len()
+            && faceuses
+                .iter()
+                .all(|&faceuse| self.faceuse_to_faces.seconds(faceuse).len() == 1)
+            && crate::topology::brep::p2::is_manifold_solid(original)?
+            && super::merge::has_unresolved_corners(kernel, result)?;
         self.clear_relations();
         // Shrink the geometry - this helps some for self intersections
         shrink_geometry(kernel, present(self.offset_brep.as_mut(), NO_OFFSET)?)?;
@@ -3390,10 +3413,16 @@ impl OffsetExecutive {
             SolidError::invalid_input(OP, "a merging PiecewiseMerge needs notification stores")
         })?;
         let offset = present(self.offset_brep.take(), NO_OFFSET)?;
+        if complete_shell
+            || self.shell_rules == super::p2::ShellRules::ResolvedCorners && self.shell_cavity
+        {
+            self.required_walls = super::merge::mark_walls(&offset, notifications)?;
+        }
         let (result, offset) = super::merge::merge_offset(
             kernel,
             offset,
             original.tolerance(),
+            self.shell_rules,
             &no_ssi,
             &first,
             notifications,
