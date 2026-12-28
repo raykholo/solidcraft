@@ -390,6 +390,17 @@ impl FilletSolver {
                 fillets.with_rail_classification(rail, |pseudo, cc| {
                     context.classify(k, target, pseudo, face, cc)
                 })?;
+                {
+                    use std::io::Write as _;
+                    if let Some(class) = fillets.fillet_edge(rail)?.curve_class() {
+                        for ivl in class.intervals() {
+                            let _ = writeln!(std::io::stderr(),
+                                "DIAG raw_rail geom={id:?} side={ii} rail={rail:?} span={:?} start={:?}/{:?} mid={:?} end={:?}/{:?}",
+                                ivl.interval, ivl.start.point_class(), ivl.start.object(),
+                                ivl.mid.point_class(), ivl.end.point_class(), ivl.end.object());
+                        }
+                    }
+                }
                 join_intervals_on_face(fillets, rail)?;
                 finish_classification(
                     solver,
@@ -401,6 +412,21 @@ impl FilletSolver {
                     rail,
                     &mut MissingClassification,
                 )?;
+            }
+            {
+                use std::io::Write as _;
+                for side in 0..2 {
+                    if let Some(rail) = fillets.geom(id)?.rail(side) {
+                        if let Some(class) = fillets.fillet_edge(rail)?.curve_class() {
+                            for ivl in class.intervals() {
+                                let _ = writeln!(std::io::stderr(),
+                                    "DIAG ready_rail geom={id:?} side={side} rail={rail:?} span={:?} start={:?}/{:?} mid={:?} end={:?}/{:?}",
+                                    ivl.interval, ivl.start.point_class(), ivl.start.object(),
+                                    ivl.mid.point_class(), ivl.end.point_class(), ivl.end.object());
+                            }
+                        }
+                    }
+                }
             }
             context.with_split_corners(&mut |corners| {
                 Self::process_roll_over_with_ops(
@@ -678,6 +704,12 @@ fn squeeze_rail(
             let end = curve.evaluate_point(k, interval.max())?;
             if start.distance(end) > 50.0 * tolerance {
                 continue;
+            }
+            {
+                use std::io::Write as _;
+                let _ = writeln!(std::io::stderr(),
+                    "DIAG squeeze rail={rail:?} index={index} count={count} length={:.17e} fit={tolerance:.17e}",
+                    start.distance(end));
             }
             if index == 0 {
                 ops.connect(k, fillets, rail, 0, false, true)?;

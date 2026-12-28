@@ -27,6 +27,10 @@
 //! | [`FilletBrep::update_geom_split_face`]            | `SmFilletGeom::UpdateSplitFace`                  |
 //!
 //! Deviations:
+//! - **Side planes continued to the rib ends (not upstream).** An extended corner's
+//!   rib can end past the original face's parameter rectangle. Its plane is continued
+//!   as the same plane only after the original rib is refused or clips an end, without
+//!   the original face's trimmed cache. Complete original ribs keep their surface/cache.
 //! - **Both ends of a bevel split (not upstream).** When both side-edge rail
 //!   crossings separate, the fillet/fillet edge has two unprocessed ends. Each end
 //!   is the crossing of its remaining rail with the opposite fillet surface; the
@@ -2247,7 +2251,7 @@ impl FilletBrep {
             // the `NULL` on to `sm_SrfSrfIntersection`, whose `NER(pSurf2)` takes the
             // failure branch below
             let the_corner = corners.corner(corner)?;
-            let (surface, surface2_id): (Option<Surface>, Option<ExecutiveErrorObject>) =
+            let (mut surface, mut surface2_id): (Option<Surface>, Option<ExecutiveErrorObject>) =
                 if let Some(cap) = the_corner.end_cap.as_ref() {
                     // SolidCraft change (the fork's 41a39ec): an End at a smooth vertex is
                     // cut by its plane square to its edge there
@@ -2561,6 +2565,44 @@ impl FilletBrep {
                         [approx_tol, ang_tol],
                     )
                 })
+            } else {
+                intersection
+            };
+            // Keep the original construction first, including its bounded face cache.
+            // A successful closest-point solve can still have clipped a rib's end:
+            // check the actual curve before using the side plane's continuation.
+            let complete = match &intersection {
+                Ok(curves) => match side_rib_reaches_ends(k, curves, [start_pnt, end_pnt]) {
+                    Err(e) if e.is_unported_or_cancelled() => Err(e),
+                    // An unavailable check must not refuse an existing construction.
+                    Err(_) => Ok(true),
+                    checked => checked,
+                },
+                Err(e) if e.is_unported_or_cancelled() => return Err(e.clone()),
+                Err(_) => Ok(false),
+            }?;
+            let continued = !complete
+                && the_corner.is_extended_surface_patch()
+                && surface
+                    .as_mut()
+                    .is_some_and(|side| continue_side_plane(side, [start_pnt, end_pnt]));
+            let intersection = if continued {
+                if let Some(ExecutiveErrorObject::TargetFaceSurface { face, .. }) = surface2_id {
+                    surface2_id = Some(ExecutiveErrorObject::TargetFaceSurface {
+                        face,
+                        extended: true,
+                    });
+                }
+                self.side_face_intersection(
+                    k,
+                    [start_fv, end_fv],
+                    &mut dir,
+                    &fillet_surface1,
+                    surface.as_ref(),
+                    surface2_id,
+                    target,
+                    [approx_tol, ang_tol],
+                )
             } else {
                 intersection
             };
@@ -4539,6 +4581,46 @@ fn exact_surface(s: &Surface) -> Result<Surface> {
     s.clone_for_evaluation()
 }
 
+/// Continue an extended corner's side plane to the rib's endpoints. Projection onto
+/// the infinite plane gives the required parameter rectangle without moving either
+/// endpoint or the plane. This changes no curved support and takes no tolerance.
+/// Returns whether the surface is now a continuation rather than the original patch.
+pub(crate) fn continue_side_plane(surface: &mut Surface, ends: [Point3; 2]) -> bool {
+    let SurfaceKind::Plane(plane) = surface.kind() else {
+        return false;
+    };
+    let own = plane.step_uv_domain();
+    let mut through = own;
+    for point in ends {
+        through.add_point(plane.project_point_to_uv_domain(point));
+    }
+    if through == own {
+        return false;
+    }
+    if let SurfaceKind::Plane(plane) = surface.kind_mut() {
+        plane.update_analytical_domain(&through);
+    }
+    // A surface owner can also supply a face-bounded solve context. This copy is
+    // independent of that face; its pcurves still use the same placement and scales.
+    surface.set_owner(None);
+    true
+}
+
+/// A rib must close on its solved vertices, not on nearby points clamped to a
+/// bounded support. The existing point-rounding bound distinguishes the two.
+fn side_rib_reaches_ends(k: &Kernel, curves: &SrfSrfCurves, ends: [Point3; 2]) -> Result<bool> {
+    let Some(curve) = curves.curve_3d.as_ref() else {
+        return Ok(false);
+    };
+    let span = curve.natural_interval();
+    for (t, point) in [span.min(), span.max()].into_iter().zip(ends) {
+        if curve.evaluate_point(k, t)?.distance(point) > EFF_ZERO * (1.0 + point.max_dimension()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// `DropVectors(uv, TRUE, TRUE, 1, &direction, &uv_dir)`.
 fn drop_vector(k: &Kernel, surface: &Surface, uv: Point2, direction: Vec3) -> Result<Vec2> {
     let dropped = drop_vectors_at(k, surface, uv, Side::Left, Side::Left, &[direction])?;
@@ -5318,6 +5400,127 @@ mod tests {
         plane.set_owner(Some(owner));
         let copy = exact_surface(&plane).unwrap();
         assert_eq!(copy.owner(), Some(owner));
+    }
+
+    /// The rib is the circle x² + y² = 100 at z = 5, from (0, 10) to (-6, 8).
+    /// The original side plane has x >= 0, so it contains only the first point.
+    /// Continuing its domain must recover the arc, including its two pcurves, in
+    /// either surface order. The neighbour (0, 10) to (6, 8) needs no continuation.
+    /// Without the fix the first rib is clipped to its start, as in #42229.
+    fn assert_side_plane_continuation(turned: bool) {
+        use crate::blend::fillet_geom::p2::{srf_srf_intersection, SrfSrfOptions};
+        use crate::geom::assert_array::labels::FACE_TYPE;
+        use crate::geom::attribute::ObjectKey;
+        use crate::geom::object::ObjectRef;
+        use crate::surface::cone::Cone;
+
+        let k = kernel();
+        let at = |p: Point3| {
+            if turned {
+                Point3::new(p.z, p.x, p.y)
+            } else {
+                p
+            }
+        };
+        let frame = Axis2Placement::new(at(Point3::ZERO), at(Vec3::X), at(Vec3::Y));
+        let mut cylinder = Cone::create_canonical_cylinder(&k, &frame, 10.0).unwrap();
+        cylinder
+            .adjust_step_uv_domain(&k, &Extent2d::from_bounds(0.0, 0.0, 360.0, 40.0))
+            .unwrap();
+        let cylinder = Surface::from(cylinder);
+        let own = Extent2d::from_bounds(0.0, -30.0, 30.0, 30.0);
+        let mut side = Surface::from(Plane::new(
+            at(Point3::new(0.0, 0.0, 5.0)),
+            at(Vec3::X),
+            at(Vec3::Y),
+            Vec2::new(1.0, 1.0),
+            &own,
+        ));
+        let owner = ObjectRef {
+            type_code: FACE_TYPE,
+            key: ObjectKey(7),
+        };
+        side.set_owner(Some(owner));
+        for x in [-6.0, 6.0] {
+            let ends = [at(Point3::new(0.0, 10.0, 5.0)), at(Point3::new(x, 8.0, 5.0))];
+            let mut plane = exact_surface(&side).unwrap();
+            assert_eq!(continue_side_plane(&mut plane, ends), x < 0.0);
+            assert_eq!(plane.owner(), if x < 0.0 { None } else { Some(owner) });
+            assert_eq!(side.natural_uv_domain_with_nurb(&k).unwrap(), own);
+            if x > 0.0 {
+                assert_eq!(plane.natural_uv_domain_with_nurb(&k).unwrap(), own);
+            }
+            for swapped in [false, true] {
+                let surfaces = if swapped {
+                    [&plane, &cylinder]
+                } else {
+                    [&cylinder, &plane]
+                };
+                let mut dir = ends[1] - ends[0];
+                let curves = srf_srf_intersection(
+                    &k,
+                    Some(ends[0]),
+                    Some(ends[1]),
+                    Some(&mut dir),
+                    None,
+                    surfaces[0],
+                    surfaces[1],
+                    1e-8,
+                    0.2,
+                    SrfSrfOptions::default(),
+                )
+                .unwrap();
+                let curve = curves.curve_3d.unwrap();
+                let uv = [curves.uv_curve1.unwrap(), curves.uv_curve2.unwrap()];
+                let interval = curve.natural_interval();
+                for (t, end) in [(interval.min(), ends[0]), (interval.max(), ends[1])] {
+                    assert!(curve.evaluate_point(&k, t).unwrap().distance(end) < 1e-8);
+                }
+                for part in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    let t = interval.evaluate(part);
+                    let point = curve.evaluate_point(&k, t).unwrap();
+                    let p = if turned {
+                        Point3::new(point.y, point.z, point.x)
+                    } else {
+                        point
+                    };
+                    assert!((p.x * p.x + p.y * p.y - 100.0).abs() < 1e-7);
+                    assert!((p.z - 5.0).abs() < 1e-8);
+                    for (surface, uv) in surfaces.into_iter().zip(&uv) {
+                        let q = uv.evaluate_point(&k, t).unwrap();
+                        let q = surface.evaluate_point(&k, Point2::new(q.x, q.y)).unwrap();
+                        assert!(q.distance(point) < 1e-8);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_side_plane_continues_to_a_split_rib_end() {
+        assert_side_plane_continuation(false);
+    }
+
+    #[test]
+    fn a_turned_side_plane_continues_to_a_split_rib_end() {
+        assert_side_plane_continuation(true);
+    }
+
+    /// The first construction is retained when its curve reaches both vertices.
+    /// A clamped end only 1e-5 away still opens the exact loop and needs the
+    /// continuation; accepting a closest-point solve alone misses that distinction.
+    #[test]
+    fn a_side_rib_keeps_complete_original_ends_and_detects_a_clipped_end() {
+        let k = kernel();
+        let start = Point3::ZERO;
+        let end = Point3::X;
+        let curves = SrfSrfCurves {
+            curve_3d: Some(Curve::from(crate::curve::line::Line::from_points(start, end, 3))),
+            uv_curve1: None,
+            uv_curve2: None,
+        };
+        assert!(side_rib_reaches_ends(&k, &curves, [start, end]).unwrap());
+        assert!(!side_rib_reaches_ends(&k, &curves, [start, end + 1e-5 * Vec3::Y]).unwrap());
     }
 
     #[test]

@@ -3748,6 +3748,12 @@ fn properties_pass(
         for summand in &summands {
             let mut alone = PreciseProperties::default();
             summand.add_to(&mut alone);
+            {
+                use std::io::Write as _;
+                let _ = writeln!(std::io::stderr(),
+                    "DIAG face_volume face={f:?} surface={:?} contribution={:.17e} origin={origin:?}",
+                    b.face(f)?.surface.as_ref().map(|s| format!("{:?}", s.kind()).chars().take(24).collect::<String>()), alone.volume);
+            }
             spread += alone.volume.abs();
             summand.add_to(&mut total);
             record(&mut terms, |t| summand.add_to(t));
