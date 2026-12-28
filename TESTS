@@ -1,0 +1,6 @@
+solidcore-ops ring_standing_out
+solidcore-kernel grid_rows_still
+solidcore-kernel seam_corner
+solidcore-ops sliver
+solidcore-ops lens
+solidcore-kernel boolean::merge
