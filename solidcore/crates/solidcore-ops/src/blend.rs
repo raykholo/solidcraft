@@ -80,8 +80,8 @@ use solidcore::blend::fillet_executive::p3::{
 };
 pub use solidcore::blend::fillet_executive::session::take_narrow_rim_chamfer;
 use solidcore::blend::fillet_executive::session::{
-    closed_rim_joins, not_noting_narrow_rims, runs_on_across_seams, with_closed_rim_joins,
-    ClosedRimJoins, FilletObject, FilletSession, BAND_CHAIN_TANGENCY,
+    closed_rim_input_size, closed_rim_joins, not_noting_narrow_rims, runs_on_across_seams,
+    with_closed_rim_joins, ClosedRimJoins, FilletObject, FilletSession, BAND_CHAIN_TANGENCY,
 };
 use solidcore::blend::fillet_executive::FilletLaw;
 use solidcore::blend::fillet_geom::p1::{FilletCornerType, FilletErrorType};
@@ -6048,6 +6048,15 @@ fn trimming_at_end_rims() -> bool {
         .is_ok_and(|state| state == EndRims::Trimmed)
 }
 
+// One substantial intersection allowance per input topology entity. 262,144 is the next
+// power of two above the measured corpus maximum of 171,864 polls for one ops call (fuel.rs).
+// Multiply by vertices + edges + faces at the eligible Join: a constant-time exact input
+// measure, invariant under reflection, rigid motion, edge reversal and support-face exchange.
+// This is a provisional work allowance, not a geometric rejection bound. RUN.txt has no fuel
+// counts: the unapplied probe measures both attempts to calibrate this one constant against
+// every successful retry before release. The first attempt is never counted here.
+const CLOSED_RIM_UNITS_PER_ENTITY: u64 = 262_144;
+
 /// `run`, a whole blend including its caller's ways past a refusal, with the plain Join at
 /// a closed edge. Only after all of it refuses, and only if a Join's end angle exceeded the
 /// section's intersection limit but met the tangency tolerance, try it once with that tighter
@@ -6055,7 +6064,9 @@ fn trimming_at_end_rims() -> bool {
 /// its note and its failure detail. `stops` identifies cancellation and exhausted fuel.
 ///
 /// The extra attempt never verifies smaller sizes, and is never made within a size search or
-/// another second attempt. Its nested blends belong to that one attempt.
+/// another second attempt. Its nested blends belong to that one attempt. One input-sized
+/// total fuel tank bounds all of its ops calls. Exhausting only that tank restores the first
+/// refusal; the caller's own cancellation and fuel exhaustion still stop immediately.
 ///
 /// # Errors
 /// Those of `run`.
@@ -6075,15 +6086,52 @@ pub fn then_with_closed_rim_corners<T, E: std::fmt::Debug>(
     {
         return run();
     }
-    let refused = match with_closed_rim_joins(ClosedRimJoins::Watching(false), &run) {
+    let input_size = std::cell::Cell::new(0_u64);
+    let first_units = std::cell::Cell::new(0_u64);
+    // Probe only: count the whole plain attempt, including workers and finish judges.
+    // An effectively unlimited shared tank avoids omitting their calls from the count.
+    let refused = match with_closed_rim_joins(ClosedRimJoins::Watching(false), || {
+        let (made, _) = crate::fuel::within_total(u64::MAX, || {
+            let made = run();
+            first_units.set(crate::fuel::diagnostic_total_spent());
+            made
+        });
+        input_size.set(closed_rim_input_size());
+        made
+    }) {
         (Err(e), ClosedRimJoins::Watching(true)) if !stops(&e) => e,
-        (made, _) => return made,
+        (made, _) => {
+            eprintln!(
+                "DIAG CLOSED_RIM input_size={} first_units={} tight_units=0 built={} \
+                 tight_built=false total_ran_out=false retried=false",
+                input_size.get(), first_units.get(), made.is_ok(),
+            );
+            return made;
+        }
     };
     let (note, failed) = (crate::session::note(), crate::session::failed_so_far());
-    let made = with_closed_rim_joins(ClosedRimJoins::Tight, || {
-        with_estimated_sizes(|| crate::attempts::run("ops.blend.closed_rim_corners", &run))
-    })
-    .0;
+    let units = input_size.get().saturating_mul(CLOSED_RIM_UNITS_PER_ENTITY);
+    let tight_units = std::cell::Cell::new(0_u64);
+    let (made, ran_out) = crate::fuel::within_total(units, || {
+        let made = with_closed_rim_joins(ClosedRimJoins::Tight, || {
+            with_estimated_sizes(|| crate::attempts::run("ops.blend.closed_rim_corners", &run))
+        })
+        .0;
+        tight_units.set(crate::fuel::diagnostic_total_spent());
+        made
+    });
+    eprintln!(
+        "DIAG CLOSED_RIM input_size={} first_units={} tight_units={} built={} \
+         tight_built={} total_ran_out={} retried=true budget={units}",
+        input_size.get(), first_units.get(), tight_units.get(),
+        made.is_ok() && !ran_out, made.is_ok(), ran_out,
+    );
+    if ran_out {
+        // Even a swallowed ops error cannot turn an exhausted optional attempt into success.
+        crate::session::note_back(note);
+        crate::session::failure_back(failed);
+        return Err(refused);
+    }
     match made {
         Err(e) if !stops(&e) => {
             crate::session::note_back(note);
