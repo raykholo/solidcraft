@@ -1250,6 +1250,11 @@ impl Recovery<'_> {
             self.fillets.fillet_edge(r1)?.curve_class().ok_or_else(|| {
                 SolidError::blend_solver(OP, Solver::RailNotClassified { which: 1 })
             })?;
+        #[allow(clippy::print_stderr)]
+        eprintln!(
+            "DIAG recovery_begin geom={id:?} intervals={n0},{} definition={:?}",
+            cc1.size(), self.solver.solver().chamfer
+        );
         if n0 == 1 && cc1.size() == 1 {
             let unknown0 = cc0.at(0)?.mid.point_class() == PointClassType::Unknown;
             let unknown1 = cc1.at(0)?.mid.point_class() == PointClassType::Unknown;
@@ -1299,6 +1304,8 @@ impl Recovery<'_> {
             .iter()
             .any(|e| !e.is_empty());
         let walked = self.segments(id, adjusted, ops);
+        #[allow(clippy::print_stderr)]
+        eprintln!("DIAG recovery_end geom={id:?} result={walked:?}");
         if rides && walked.is_err() {
             self.solver.solver_mut().set_offsets_data(&saved)?;
             self.solver.solver_mut().rolled_edges = saved_rolled_edges;
@@ -1488,8 +1495,18 @@ impl Recovery<'_> {
                             .geom_mut(current_geom)?
                             .set_offset_surface(which, Some(offset))?;
                     } else if !hit.tangent || hit.trim {
+                        #[allow(clippy::print_stderr)]
+                        eprintln!(
+                            "DIAG recovery_cliff rail={which} edge={side:?} from={original_face:?} onto={face:?} tangent={} trim={}",
+                            hit.tangent, hit.trim
+                        );
                         geom_type = FilletGeomType::CliffRollover;
                     } else {
+                        #[allow(clippy::print_stderr)]
+                        eprintln!(
+                            "DIAG recovery_tangent rail={which} edge={side:?} from={original_face:?} onto={face:?} opposite={}",
+                            hit.opposite_normals
+                        );
                         geom_type = FilletGeomType::TangentRollover;
                         let mut distance = offset_required(self.solver.solver().surface(which)?)?
                             .surface
