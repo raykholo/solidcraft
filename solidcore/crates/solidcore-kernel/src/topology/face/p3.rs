@@ -3761,6 +3761,22 @@ pub fn face_intersect_breps_cached(
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
             curve_types = r.curve_types;
+            eprintln!(
+                "DIAG raw SSI faces={f:?},{other:?} kinds={},{} curves={}",
+                surface.type_code(),
+                other_surface.type_code(),
+                curves_3d.len(),
+            );
+            for (i, curve) in curves_3d.iter().enumerate() {
+                k.check_cancelled("diagnose_offset_intersection")?;
+                let interval = curve.natural_interval();
+                let ends = [interval.min(), interval.evaluate(0.5), interval.max()]
+                    .map(|t| curve.evaluate_point(k, t));
+                eprintln!(
+                    "DIAG raw SSI component={i} type={:?} interval={interval:?} points={ends:?}",
+                    curve_types.get(i),
+                );
+            }
             curve_own_edges.clear();
             curve_edge_tols.clear();
 

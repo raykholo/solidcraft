@@ -16728,6 +16728,46 @@ fn combine_cut_offset_round_edges() {
     assert_eq!(saved["offset_edges"], "round", "{saved}");
 }
 
+/// The clearance tool from #43195, built by the report's commands. The XZ sketch's
+/// negative ordinates give positive Z, and the symmetric extrusion spans Y=-10..10.
+/// By hand A=690, L=116+6*sqrt(26), a=atan(1/5), c=pi+a/2-tan(a/2).
+/// At offset d the central section has area A+Ld+cd^2. Integrating the end
+/// sections, of radius sqrt(d^2-u^2), adds 2Ad+pi*Ld^2/2+4cd^3/3.
+/// The resulting tool volume at d=0.5 is 16029.7384457... mm^3, leaving
+/// 303970.2615543... mm^3 in the enclosing box. This is an unapplied diagnostic.
+#[test]
+fn combine_cut_offset_round_at_a_shallow_inside_corner() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Side"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [60, 0], [60, -16], [30, -10], [0, -10]], "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 20, "direction": "symmetric", "operation": "new_body", "name": "Tool", "body_name": "Tool"}));
+    let volume = solidcraft_kernel::measure(&s.model.state().body("Tool").unwrap().body).unwrap().volume;
+    assert!((volume - 13_800.0).abs() < 1e-6, "input volume: {volume}");
+    run(&mut s, "solid.box", json!({"corner": [-20, -20, -20], "length": 100, "width": 40, "height": 80, "name": "Block", "body_name": "Block"}));
+    let result = s.execute(
+        "solid.combine",
+        &json!({"target": "Block", "tools": ["Tool"], "operation": "cut", "keep_tools": false, "name": "Clearance cut", "offset": "0.5", "offset_edges": "round"}),
+    );
+    eprintln!("DIAG Combine result={result:?}");
+    result.unwrap();
+    let state = s.model.state();
+    assert!(state.body("Tool").is_none(), "the cut uses the tool up");
+    let cut = &state.body("Block").unwrap().body;
+    assert!(cut.is_manifold_solid().unwrap(), "the cut must be a solid");
+    let (d, a, area) = (0.5_f64, 0.2_f64.det_atan(), 690.0);
+    let length = 116.0 + 6.0 * 26.0_f64.sqrt();
+    let c = PI + a / 2.0 - (a / 2.0).det_tan();
+    let grown = 20.0 * (area + length * d + c * d * d)
+        + 2.0 * area * d
+        + PI * length * d * d / 2.0
+        + 4.0 * c * d * d * d / 3.0;
+    let expected = 320_000.0 - grown;
+    let actual = solidcraft_kernel::measure(cut).unwrap().volume;
+    eprintln!("DIAG cut volume={actual:.10} expected={expected:.10}");
+    assert!((actual - expected).abs() < 1e-4, "{actual} vs {expected}");
+}
+
 /// #37280: a 3 x 2 x 4 box with one edge chamfered 0.5 by 1, grown 3 mm with rounded edges, came
 /// back as a leftover piece of a few mm³ instead of the grown body (536.479 mm³). Until such a
 /// body is grown whole, the cut is refused, naming the offset and the tool.

@@ -1989,6 +1989,36 @@ impl crate::offset::construction::sheets::FaceRegion for TrimmedFace<'_> {
     }
 }
 
+/// Unapplied diagnostic: stored vertices and actual curve ends at each offset stage.
+fn diagnose_rounded_offset(k: &Kernel, b: &Brep, stage: &str) -> Result<()> {
+    eprintln!("DIAG offset stage={stage} body_tol={:.17e}", b.tolerance());
+    for v in bp1::vertices(b, None)? {
+        k.check_cancelled(OP_SOLID)?;
+        let vertex = b.vertex(v)?;
+        eprintln!(
+            "DIAG vertex stage={stage} id={v:?} point={:?} tol={:.17e}",
+            vertex.point, vertex.tolerance,
+        );
+    }
+    for e in bp1::edges(b, None)? {
+        k.check_cancelled(OP_SOLID)?;
+        let edge = b.edge(e)?;
+        if let Some(curve) = edge.curve.as_ref() {
+            let ends = [edge.interval.min(), edge.interval.max()]
+                .map(|t| curve.evaluate_point(k, t));
+            eprintln!(
+                "DIAG edge stage={stage} id={e:?} tol={:.17e} vertices={:?} ends={ends:?}",
+                edge.tolerance,
+                [
+                    crate::topology::edge::start_vertex(b, e)?,
+                    crate::topology::edge::end_vertex(b, e)?,
+                ],
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Static offset entry point, with a non-null original and an owned result.
 ///
 /// Only ordinary inner failures collapse to native `SM_ERR` (1001).
@@ -2604,15 +2634,19 @@ impl OffsetExecutive {
                 self.relate_vertex_face(vertex, new_face);
             }
 
+            diagnose_rounded_offset(kernel, self.required_offset_brep()?, "assembled")?;
             // cpp:874–882: hand over the temporary unstitched.
             if options.skip_stitch_merge {
                 return present(self.take_offset_brep(), OP_SOLID, NO_OFFSET);
             }
 
             // cpp:887–902: a failed merge drops its partial result.
+            eprintln!("DIAG rounded offset merge begin");
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            diagnose_rounded_offset(kernel, &result, "merged")?;
             // cpp:965: the stitch status is only asserted.
             crate::error::ignore_status(stitch::stitch_into_solid(kernel, &mut result))?;
+            diagnose_rounded_offset(kernel, &result, "stitched")?;
             // (not upstream, solidcraft#33641) a rounded inset keeps the regions that are
             // cavity, as the extended one does (WR-667): where an edge's tube or a face's
             // offset crosses the planes' offsets beyond a corner of the body (a hole's offset
@@ -2633,6 +2667,7 @@ impl OffsetExecutive {
                     result.region_mut(region)?.is_void = i32::from(is_void);
                 }
             }
+            diagnose_rounded_offset(kernel, &result, "manifold")?;
             // cpp:1046: delete the temporary, if PiecewiseMerge left one.
             let _ = self.take_offset_brep();
             Ok(result)
@@ -5931,7 +5966,9 @@ pub fn api_offset_brep_full(
     let mut result = offset_brep(kernel, original, options, notifications)?;
     // (not upstream: the port's cached topology, true again for the caller)
     result.refresh_cached_topology();
+    diagnose_rounded_offset(kernel, &result, "before-api-tolerances")?;
     update_result_tolerances(kernel, &mut result)?;
+    diagnose_rounded_offset(kernel, &result, "after-api-tolerances")?;
     // (not upstream, #2136 / #2372: a cancel a status-ignoring helper absorbed still
     // ends the offset as `Cancelled`, never `Ok`)
     kernel.check_cancelled(OP_API_OFFSET)?;

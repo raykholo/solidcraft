@@ -2744,6 +2744,10 @@ impl OffsetExecutive {
                 self.offset_brep = Some(result);
                 made
             })?;
+            eprintln!(
+                "DIAG offset cap edge={edge:?} surface={} closing_wall={}",
+                cap.surface.is_some(), cap.closing_wall,
+            );
             let Some(surface) = cap.surface else {
                 continue;
             };
