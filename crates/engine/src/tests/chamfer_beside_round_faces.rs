@@ -368,11 +368,7 @@ fn a_chamfer_fill_is_the_same_for_sketched_and_primitive_bores() {
         for sketched in [true, false] {
             let mut s = Session::default();
             for (name, z, front, height, operation) in [("A", 0, 14, 8, "new"), ("B", 8, 0, 16, "join")] {
-                run(
-                    &mut s,
-                    "sketch.create",
-                    json!({"name": name, "plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}),
-                );
+                run(&mut s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
                 for points in [
                     json!([[-10, -8], [10, -8]]),
                     json!([[10, -8], [10, front]]),
@@ -385,11 +381,7 @@ fn a_chamfer_fill_is_the_same_for_sketched_and_primitive_bores() {
                 run(&mut s, "solid.extrude", json!({"sketch": name, "distance": height, "operation": operation}));
             }
             if sketched {
-                run(
-                    &mut s,
-                    "sketch.create",
-                    json!({"name": "H", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}),
-                );
+                run(&mut s, "sketch.create", json!({"name": "H", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
                 run(&mut s, "sketch.circle.center", json!({"center": [0, 5], "radius": radius}));
                 run(&mut s, "sketch.finish", json!({}));
                 run(&mut s, "solid.extrude", json!({"sketch": "H", "distance": 8, "operation": "cut"}));
