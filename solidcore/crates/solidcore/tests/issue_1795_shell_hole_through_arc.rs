@@ -81,6 +81,7 @@ fn drilled(k: &mut Kernel) -> Brep {
 /// The shell options of the issue: 2 inward, extended convex edges, merged results.
 fn options(create_offset_solid: bool) -> ShellOptions {
     ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -2.0,
             extend_convex_edges: true,

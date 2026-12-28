@@ -45,6 +45,7 @@ use solidcore::offset::offset_executive::closed_thicken::{
     orient_closed_sheet_outward, thicken_closed_symmetric,
 };
 use solidcore::offset::offset_executive::p1::certified_offset_surface_with_joints;
+pub use solidcore::offset::offset_executive::p2::ShellRules;
 use solidcore::offset::offset_executive::p2::{
     cone_tip_on_rim, inset_cutting_necks, local_operation_simple, offset_brep_simple,
     shell_brep_simple, OffsetOptions, ShellOptions,
@@ -599,7 +600,7 @@ fn shell_brep_full(
     distance: f64,
     open: &[FaceId],
 ) -> solidcore::Result<Brep> {
-    shell_brep_full_with_walls(k, b, distance, open).map(|s| s.made)
+    shell_brep_full_with_walls(k, b, distance, open, ShellRules::Usual).map(|s| s.made)
 }
 
 /// What [`shell_brep_full_with_walls`] makes.
@@ -618,8 +619,10 @@ fn shell_brep_full_with_walls(
     b: &Brep,
     distance: f64,
     open: &[FaceId],
+    rules: ShellRules,
 ) -> solidcore::Result<Shelled> {
     let options = ShellOptions {
+        rules,
         offset: offset_options(distance),
         create_offset_solid: true,
         merge_sheet_side_walls: true,
@@ -799,8 +802,9 @@ pub fn shell(body: &Body, order: &Order, open: &[usize], thickness: f64) -> Resu
 /// more with it carried on ([`ShellRules::ClosingHairs`], solidcraft#40953): the pole there is found
 /// by that check alone, so a caller under [`Contract::Closed`] asks for it itself. A
 /// refused shell of a body with a curved wall at a corner of four faces is made once more by the
-/// rules for such a wall ([`ShellRules::TouchingWalls`], solidcore#3776). Where those are refused
-/// too, the first refusal is the answer.
+/// rules for such a wall ([`ShellRules::TouchingWalls`], solidcore#3776). A closed inward
+/// shell still refused is made with certified corner widths ([`ShellRules::ResolvedCorners`]).
+/// Where these constructions are refused too, the first refusal is the answer.
 ///
 /// # Errors
 /// Those of [`shell`], the result's under `contract`; under [`Contract::Closed`] a closed
@@ -823,7 +827,11 @@ pub fn shell_with(
     if invalid && shells_leaving_a_closing_hair() != left {
         first = crate::session::settling_by(first, || by(ShellRules::ClosingHairs), stands);
     }
-    crate::session::settling_by(first, || by(ShellRules::TouchingWalls), stands)
+    let first = crate::session::settling_by(first, || by(ShellRules::TouchingWalls), stands);
+    if matches!(first, Err(Error::OutOfFuel { .. })) {
+        return first;
+    }
+    crate::session::settling_by(first, || by(ShellRules::ResolvedCorners), stands)
 }
 
 std::thread_local! {
@@ -836,23 +844,6 @@ std::thread_local! {
 #[must_use]
 pub fn shells_leaving_a_closing_hair() -> u64 {
     LEFT_A_CLOSING_HAIR.with(std::cell::Cell::get)
-}
-
-/// The rules a shell's offset is made by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShellRules {
-    /// Those of every offset.
-    Usual,
-    /// With the rules for a curved wall that touches its neighbours at a corner of four faces
-    /// ([`Kernel::with_touching_wall_rules`], solidcore#3776). They build shells the usual rules
-    /// refuse and refuse or change others, so they are for a shell [`Self::Usual`] refused.
-    TouchingWalls,
-    /// With each hair of a trimmed offset that closes to a point carried on until it does not
-    /// ([`Kernel::with_closing_hairs`], solidcraft#40953). That moves where the walls beside it
-    /// meet, and some shells the usual rules build are refused with it, so it is for a shell
-    /// [`Self::Usual`] refused, and only one that left such a hair
-    /// ([`shells_leaving_a_closing_hair`]).
-    ClosingHairs,
 }
 
 /// [`shell_with`] by one set of `rules`, with each place where a feature it left solid leaves the
@@ -885,6 +876,13 @@ pub fn shell_with_walls(
             Ok(f) => f,
             Err(e) => return Ok(Err(e)),
         };
+        if rules == ShellRules::ResolvedCorners
+            && (thickness >= 0.0 || !open.is_empty() || b.regions().iter().count() != 2)
+        {
+            return Ok(Err(Error::Unsupported(
+                "resolved corners require one closed inward shell",
+            )));
+        }
         // (the input's proof taken where the body holds one that stands)
         let expect = Expect::under(k, b, proof, contract)?;
         // a closed manifold body that is no solid (facing in, or invalid) has no inside the
@@ -925,10 +923,12 @@ pub fn shell_with_walls(
         let regions = b.regions().iter().count();
         k.narrow_gaps.close(crate::session::gap_closing());
         let made = if touching {
-            k.with_touching_wall_rules(|k| shell_brep_full_with_walls(k, b, thickness, &open))
+            k.with_touching_wall_rules(|k| {
+                shell_brep_full_with_walls(k, b, thickness, &open, rules)
+            })
         } else {
             let (made, hair_left) = k.with_closing_hairs(rules == ShellRules::ClosingHairs, |k| {
-                shell_brep_full_with_walls(k, b, thickness, &open)
+                shell_brep_full_with_walls(k, b, thickness, &open, rules)
             });
             left = hair_left;
             made
@@ -944,8 +944,29 @@ pub fn shell_with_walls(
                     "SmApiShellBrepFull: the closed shell came out with no cavity".into(),
                 )))
             }
+            Ok(s)
+                if rules == ShellRules::ResolvedCorners
+                    && s.made.regions().iter().count() != regions.saturating_add(1) =>
+            {
+                Ok(Err(Error::Internal(
+                    "the resolved shell has the wrong cavity count".into(),
+                )))
+            }
             Ok(mut s) => {
                 short_ended_trims_healed(k, &mut s.made)?;
+                if rules == ShellRules::ResolvedCorners {
+                    let checked = solidcore::topology::brep::validation::check_brep(
+                        k,
+                        &mut s.made,
+                        solidcore::topology::brep::validation::CheckLevel::Level2,
+                    )?;
+                    if !checked.is_valid() {
+                        return Ok(Err(Error::NotSolidBecause(crate::SolidTest::Invalid)));
+                    }
+                    // The second try carries a proof even when its caller asked only for closure.
+                    thick = s.walls;
+                    return replace_keeping(k, b, s.made, expect, kept);
+                }
                 thick = s.walls;
                 // (solidcraft#38713) a hollow that meets a pocket along an edge still does
                 let expect = if s.by_shell {
@@ -2235,6 +2256,7 @@ pub fn thicken_closed(body: &Body, thickness: f64, symmetric: bool) -> Result<()
                 }
             }
             let options = ShellOptions {
+                rules: ShellRules::Usual,
                 offset: offset_options(effective),
                 create_offset_solid: true,
                 merge_sheet_side_walls: true,

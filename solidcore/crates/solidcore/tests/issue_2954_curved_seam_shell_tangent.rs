@@ -49,6 +49,7 @@ fn shell_solid(
         k,
         part,
         ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance,
                 extend_convex_edges: true,
@@ -152,6 +153,7 @@ fn check_quarter_torus_seam_case(mut k: Kernel) -> solidcore::Result<()> {
         &mut k,
         &quarter_part,
         ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance: -1.0,
                 extend_convex_edges: true,

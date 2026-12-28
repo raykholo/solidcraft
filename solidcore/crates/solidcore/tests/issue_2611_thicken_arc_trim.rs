@@ -179,6 +179,7 @@ fn sheet(k: &mut Kernel, r: f64, sweep: f64) -> Brep {
 /// edges, merged results).
 fn thicken(k: &mut Kernel, sheet: &mut Brep, t: f64) -> solidcore::Result<Brep> {
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: t,
             extend_convex_edges: true,

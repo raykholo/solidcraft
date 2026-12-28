@@ -210,6 +210,9 @@ pub mod ids {
     /// `PiecewiseMerge` with `Behavior::Copy` so split fragments carry it to winding-number
     /// region selection, and removed immediately after.
     pub const OFFSET_VOID_ORIENT: u64 = 144;
+    /// Temporary identity of each assembled wall in a refused shell's resolved-corner try.
+    /// Copied through its merge and removed after every wall is found on the closed cavity.
+    pub const OFFSET_MERGE_WALL: u64 = 146;
     /// `SM_AI_METRIC_BASE`: first of the ids used by metric attributes (150-199).
     pub const METRIC_BASE: u64 = 150;
     /// `SM_AI_MASS_PROPERTIES`.

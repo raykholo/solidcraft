@@ -49,6 +49,7 @@ fn frame(k: &mut Kernel, ring_top: f64) -> Brep {
 
 fn shell_options() -> ShellOptions {
     ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -0.5,
             extend_convex_edges: true,

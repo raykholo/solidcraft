@@ -6316,6 +6316,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 continue;
             }
             if this_dist < min_dist && compatible(id)? {
+                eprintln!("CORNER proto accepted point={position:?} candidate={:?} distance={this_dist:.17e} point_width={tolerance:.17e} candidate_width={:.17e} apart={apart}", pv.position, pv.tolerance(k));
                 ret_val = Some(id);
                 min_dist = this_dist;
             }

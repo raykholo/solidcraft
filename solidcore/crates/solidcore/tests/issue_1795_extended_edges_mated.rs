@@ -67,6 +67,7 @@ fn shell_with_an_unmated_edge_closes_under_wr344() {
         &mut k,
         b,
         ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance: -2.0,
                 extend_convex_edges: true,

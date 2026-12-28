@@ -154,6 +154,7 @@ fn shell_15108(c: [f64; 3]) -> f64 {
     let top = planar_faces_at(&k, &b, 2, c[2] + 10.0);
     assert_eq!(top.len(), 1, "the top face");
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -2.0,
             extend_convex_edges: true,
@@ -233,6 +234,7 @@ fn shell_ribbed_box(t: f64) -> f64 {
     let bottom = planar_faces_at(&k, &b, 2, 0.0);
     assert_eq!(bottom.len(), 1, "the bottom face");
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -t,
             extend_convex_edges: true,
@@ -370,6 +372,7 @@ fn issue_22785_a_boss_tangent_to_the_outer_edge_stays_solid_in_a_closed_shell() 
                 create_cylinder(&mut k, Point3::new(27.6 - inside, 0.0, 25.0), 2.4, 4.8).unwrap();
             let b = boolean_union(&mut k, block, boss).unwrap();
             let options = ShellOptions {
+                rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
                 offset: OffsetOptions {
                     distance: -t,
                     extend_convex_edges: true,
@@ -433,6 +436,7 @@ fn issue_22787_a_boss_overhanging_the_outer_edge_by_the_contact_tolerance_shells
             let boss = turned(&mut k, boss, SEAM_ANGLE_DEG, 27.6 + over);
             let b = boolean_union(&mut k, block, boss).unwrap();
             let options = ShellOptions {
+                rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
                 offset: OffsetOptions {
                     distance: -t,
                     extend_convex_edges: true,

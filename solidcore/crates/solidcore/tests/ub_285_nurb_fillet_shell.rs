@@ -77,6 +77,7 @@ fn ub_285_nurb_fillet_shell_returns_for_every_open_face() {
                 &mut k,
                 &mut copy,
                 ShellOptions {
+                    rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
                     offset: OffsetOptions {
                         distance: -0.5,
                         extend_convex_edges: true,

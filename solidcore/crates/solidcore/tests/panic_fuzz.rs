@@ -2397,6 +2397,7 @@ fn execute(steps: &[Step], cancel: &CancelToken) {
                     k,
                     &mut b,
                     ShellOptions {
+                        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
                         offset: OffsetOptions {
                             distance: *distance,
                             extend_convex_edges: true,

@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::boolean::merge::p4::KernelManifoldIntersector;
 use crate::curve::curve::Curve;
 use crate::error::{EntityRef, Result, SolidError};
-use crate::geom::attribute::{AttributeStore, ObjectKey};
+use crate::geom::attribute::{ids, Attribute, AttributeStore, AttributeValue, Behavior, ObjectKey};
 use crate::geom::certified::gamma;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent3d::Extent3d;
@@ -40,7 +40,7 @@ use crate::topology::brep::p1 as bp1;
 use crate::topology::brep::p2 as bp2;
 use crate::topology::{edge, vertex, Brep, BrepId, EdgeId, FaceId, RegionId, VertexId};
 
-use super::p2::OffsetNotifications;
+use super::p2::{OffsetNotifications, ShellRules};
 
 const OP: &str = "offset::offset_executive::merge";
 
@@ -115,6 +115,7 @@ pub(crate) fn merge_offset(
     kernel: &mut Kernel,
     offset: Brep,
     tolerance: f64,
+    rules: ShellRules,
     no_ssi: &Relation<FaceId, FaceId>,
     first: &[FaceId],
     notifications: &mut OffsetNotifications<'_>,
@@ -123,6 +124,7 @@ pub(crate) fn merge_offset(
         kernel,
         offset,
         tolerance,
+        rules,
         no_ssi,
         first,
         notifications,
@@ -136,6 +138,7 @@ fn merge_offset_after(
     kernel: &mut Kernel,
     mut offset: Brep,
     tolerance: f64,
+    rules: ShellRules,
     no_ssi: &Relation<FaceId, FaceId>,
     first: &[FaceId],
     notifications: &mut OffsetNotifications<'_>,
@@ -188,11 +191,45 @@ fn merge_offset_after(
             Some(offset),
         );
     }
+    // Only a refused shell asks for this construction. Narrowing is certified against the
+    // existing curves and surfaces; it must not be undone by tolerance equalization.
+    let tolerance = if rules == ShellRules::ResolvedCorners {
+        if let Err(error) = crate::heal::bad_gaps::resolve_offset_corners(kernel, &mut offset) {
+            return (Err(error), Some(offset));
+        }
+        offset.tolerance()
+    } else {
+        tolerance
+    };
     // the step only prepares the merge: where it cannot answer, the faces merge with the
     // tolerances they came with; a stop the caller asked for still stops the offset
-    match unify(kernel, &mut offset) {
-        Err(error) if error.is_cancelled() => return (Err(error), Some(offset)),
-        Ok(()) | Err(_) => {}
+    if rules != ShellRules::ResolvedCorners {
+        match unify(kernel, &mut offset) {
+            Err(error) if error.is_cancelled() => return (Err(error), Some(offset)),
+            Ok(()) | Err(_) => {}
+        }
+    }
+    // The shell's operation scope restores this floor after the cavity's subtraction too:
+    // raising it between merging the walls and subtracting them would identify the corners again.
+    if rules == ShellRules::ResolvedCorners {
+        kernel.tolerances.zone_tol_3d = kernel.tolerances.zone_tol_3d.min(tolerance);
+    }
+    eprintln!("CORNER merge rules={rules:?} body_width={:.17e} merge_width={tolerance:.17e} floor={:.17e}", offset.tolerance(), kernel.tolerances.zone_tol_3d);
+    for &e in offset.edge_list() {
+        if let Err(error) = kernel.check_cancelled(OP) {
+            return (Err(error), Some(offset));
+        }
+        let (a, z) = match edge::start_end_vertices(&offset, e) {
+            Ok(ends) => ends,
+            Err(error) => return (Err(error), Some(offset)),
+        };
+        eprintln!("CORNER prepared edge={e:?} ends={a:?}/{z:?}");
+        for v in [a, z].into_iter().flatten() {
+            match offset.vertex(v) {
+                Ok(v) => eprintln!("CORNER prepared point={:?} width={:.17e}", v.point, v.tolerance),
+                Err(error) => return (Err(error), Some(offset)),
+            }
+        }
     }
     let mut next_handle = 0;
     let mut store = SweepStore::new(
@@ -241,7 +278,97 @@ fn merge_offset_after(
         )?;
         Ok(merged)
     });
+    eprintln!("CORNER merged rules={rules:?} error={:?}", result.as_ref().err());
+    if let Ok(b) = &result {
+        eprintln!("CORNER merged faces={} edges={} regions={}", b.face_list().len(), b.edge_list().len(), b.regions().iter().count());
+    }
     (result, offset)
+}
+
+/// Mark every assembled wall before the merge. The copy attribute survives face splitting;
+/// the check after manifold extraction reads actual surviving faces, not region count alone.
+pub(super) fn mark_walls(
+    offset: &Brep,
+    notifications: &mut OffsetNotifications<'_>,
+) -> Result<Vec<i64>> {
+    let mut required = Vec::new();
+    for &f in offset.face_list() {
+        let id = i64::try_from(f.index())
+            .map_err(|_| SolidError::invalid_input(OP, "offset wall identity exhausted"))?;
+        let key = (notifications.result_key_of)(EntityRef::Face(f)).key;
+        let tag = notifications.attributes.insert(Attribute::long(
+            ids::OFFSET_MERGE_WALL,
+            id,
+            Behavior::Copy,
+        ))?;
+        notifications.attributes.add_attribute(key, tag)?;
+        required.push(id);
+    }
+    Ok(required)
+}
+
+/// The assembled wall identities carried by the live faces of a body, after splitting,
+/// manifold extraction, or the final shell difference. No spatial samples stand for a wall.
+pub(super) fn wall_ids(
+    result: &Brep,
+    key_of: &dyn Fn(EntityRef) -> ObjectRef,
+    attributes: &AttributeStore,
+) -> BTreeSet<i64> {
+    let mut present = BTreeSet::new();
+    for &f in result.face_list() {
+        let key = key_of(EntityRef::Face(f)).key;
+        for h in attributes.attributes(key) {
+            let Some(a) = attributes
+                .get(h)
+                .filter(|a| a.attribute_id() == ids::OFFSET_MERGE_WALL)
+            else {
+                continue;
+            };
+            if let AttributeValue::Long(id) = a.value() {
+                present.insert(*id);
+            }
+        }
+    }
+    present
+}
+
+/// Every assembled wall must still bound the closed cavity or finished shell. A closed
+/// lens, an extra cavity, or one with a wall missing is refused. The tags stay until the
+/// final difference and cleanup have been checked too.
+pub(super) fn require_walls(
+    result: &Brep,
+    required: &[i64],
+    regions: usize,
+    key_of: &dyn Fn(EntityRef) -> ObjectRef,
+    attributes: &AttributeStore,
+) -> Result<()> {
+    let present = wall_ids(result, key_of, attributes);
+    eprintln!("CORNER proof required={required:?} present={present:?} want_regions={regions} got_regions={}", result.regions().iter().count());
+    if required.is_empty()
+        || result.regions().iter().count() != regions
+        || !required.iter().all(|id| present.contains(id))
+    {
+        return Err(SolidError::invalid_input(
+            OP,
+            "the resolved offset lost a wall or a cavity region",
+        ));
+    }
+    Ok(())
+}
+
+/// Remove temporary wall identities only once the final result has passed their check.
+pub(super) fn clear_wall_ids(
+    result: &Brep,
+    key_of: &dyn Fn(EntityRef) -> ObjectRef,
+    attributes: &mut AttributeStore,
+) -> Result<()> {
+    for &f in result.face_list() {
+        let key = key_of(EntityRef::Face(f)).key;
+        while let Some(h) = attributes.find_attribute(key, ids::OFFSET_MERGE_WALL) {
+            attributes.remove_attribute(key, h, false)?;
+        }
+    }
+    Ok(())
 }
 
 /// (not upstream, solidcraft#32440) Whether the merge left two edges of `result` in one place:
@@ -656,7 +783,17 @@ mod tests {
             merge_identities: Some(&attributes::SimpleIdentities),
         };
         let none = Relation::default();
-        merge_offset_after(&mut k, b, 1e-5, &none, &[], &mut notifications, unify).0
+        merge_offset_after(
+            &mut k,
+            b,
+            1e-5,
+            ShellRules::Usual,
+            &none,
+            &[],
+            &mut notifications,
+            unify,
+        )
+        .0
     }
 
     #[test]

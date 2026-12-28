@@ -305,6 +305,7 @@ fn thicken_of_a_caller_keyed_sheet_checks_valid() {
         boolean_source_lists: &working_lists,
     };
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: 2.0,
             extend_convex_edges: true,

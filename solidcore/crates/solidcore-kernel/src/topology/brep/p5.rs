@@ -429,6 +429,7 @@ fn combine_vertices(
     let mut notifications = Some(&mut *env);
     *deleted_edge = None;
     let target = coincident_vertex_target(b, survivor, deleted)?;
+    eprintln!("CORNER combine survivor={survivor:?} point={:?} deleted={deleted:?} point={:?} target={:?} width={:.17e}", b.vertex(survivor)?.point, b.vertex(deleted)?.point, target.point, target.tolerance);
     let edges = vertex::edges(b, survivor, None)?;
     let edges2 = vertex::edges(b, deleted, None)?;
     if edges2.is_empty() {

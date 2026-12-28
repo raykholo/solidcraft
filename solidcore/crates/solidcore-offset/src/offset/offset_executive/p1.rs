@@ -258,6 +258,10 @@ pub struct OffsetExecutive {
     /// Not upstream (solidcraft#35926): the offset is a shell's cavity, whose merge's split
     /// vertices that mark nothing are joined away (`join_merge_splits`).
     pub(super) shell_cavity: bool,
+    /// Explicit construction selected by the shell workflow.
+    pub(super) shell_rules: super::p2::ShellRules,
+    /// Assembled walls required on the resolved-corner cavity, before manifold extraction.
+    pub(super) resolved_walls: Vec<i64>,
 
     /// (not upstream, solidcraft#37182) Which gaps in the offset faces' loops are closed.
     pub(super) loop_gaps: super::step_gaps::LoopGaps,
@@ -600,6 +604,8 @@ impl OffsetExecutive {
             shell_faces: Vec::new(),
             recharted_shell_triangles: false,
             shell_cavity: false,
+            shell_rules: super::p2::ShellRules::Usual,
+            resolved_walls: Vec::new(),
 
             loop_gaps: super::step_gaps::LoopGaps::default(),
             offset_brep: None,
@@ -3203,6 +3209,7 @@ impl OffsetExecutive {
         original: &mut Brep,
         mut notifications: Option<&mut OffsetNotifications<'_>>,
     ) -> Result<Brep> {
+        self.resolved_walls.clear();
         self.mark_offset_roles(original, notifications.as_deref_mut())?;
         if !self.merge_results {
             return self.stitch_assembled_offset(kernel, notifications, self.create_offset_solid);
@@ -3390,10 +3397,14 @@ impl OffsetExecutive {
             SolidError::invalid_input(OP, "a merging PiecewiseMerge needs notification stores")
         })?;
         let offset = present(self.offset_brep.take(), NO_OFFSET)?;
+        if self.shell_rules == super::p2::ShellRules::ResolvedCorners && self.shell_cavity {
+            self.resolved_walls = super::merge::mark_walls(&offset, notifications)?;
+        }
         let (result, offset) = super::merge::merge_offset(
             kernel,
             offset,
             original.tolerance(),
+            self.shell_rules,
             &no_ssi,
             &first,
             notifications,

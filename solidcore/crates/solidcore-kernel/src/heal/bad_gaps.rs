@@ -1034,6 +1034,95 @@ fn prepare_copied_edge_trims(k: &Kernel, b: &mut Brep, candidate: EdgeId) -> Res
     Ok(true)
 }
 
+/// Resolve the separate ends of short edges before an offset's face-at-a-time merge.
+/// No point, curve, trim or surface moves. Every narrowed tube encloses its whole curve's
+/// gaps; every narrowed ball encloses all its incident ends. Unproved widths stay unchanged.
+/// Unlike import healing this is requested explicitly by a refused shell's second try.
+///
+/// The resolution is a quarter of the shortest positive endpoint separation, rounded down
+/// by its distance enclosure. Two endpoint balls at that width leave half the separation
+/// clear. The final clearance check includes the actual widths (which may be larger) and
+/// the kernel's contact floor. A failure therefore cannot silently erase a short wall.
+///
+/// # Errors
+/// The enclosure and topology errors, cancellation, or a separation not resolved by the
+/// certified widths. The caller owns this temporary; a refused edit must be discarded.
+pub fn resolve_offset_corners(k: &mut Kernel, b: &mut Brep) -> Result<()> {
+    use crate::geom::certified::{distance, next_down};
+    use crate::geom::tol::{coincidence_tol_3d, contact_reach};
+
+    let edges = b.edge_list().to_vec();
+    let vertices = b.vertex_list().to_vec();
+    let faces = b.face_list().to_vec();
+    let mut separation = f64::INFINITY;
+    for &e in &edges {
+        k.check_cancelled(OP)?;
+        let (Some(a), Some(z)) = edge::start_end_vertices(b, e)? else {
+            continue;
+        };
+        if a != z {
+            let apart = distance(b.vertex(a)?.point, b.vertex(z)?.point);
+            let lower = next_down(apart.value - apart.bound);
+            if lower > 0.0 {
+                separation = separation.min(lower);
+            }
+        }
+    }
+    let resolution = 0.25 * separation;
+    if !(resolution.is_finite() && resolution > 0.0 && resolution < b.tolerance()) {
+        return Err(SolidError::invalid_input(OP, "no unresolved offset corner"));
+    }
+    let mut widths = Vec::new();
+    for &e in &edges {
+        k.check_cancelled(OP)?;
+        let old = b.edge(e)?.tolerance;
+        let proved = certified_edge_width(k, b, e, old)?;
+        eprintln!("CORNER width edge={e:?} old={old:.17e} resolution={resolution:.17e} proved={proved:?}");
+        let width = proved.unwrap_or(old);
+        widths.push((e, old, width.max(resolution).min(old)));
+    }
+    // lower_to_widths shares the import healer's certified ball, face and ratio-band rules.
+    // Its context floor is local to this calculation; no caller tolerance changes.
+    let held = k.tolerances.zone_tol_3d;
+    k.tolerances.zone_tol_3d = held.min(resolution);
+    let body_old = b.tolerance();
+    let lowered = lower_to_widths(k, b, &widths, &vertices, &faces, body_old);
+    k.tolerances.zone_tol_3d = held;
+    eprintln!("CORNER lower old={body_old:.17e} new={:.17e} outcome={lowered:?}", b.tolerance());
+    if lowered?.is_none() {
+        return Err(SolidError::invalid_input(
+            OP,
+            "offset corner widths cannot be certified",
+        ));
+    }
+    for &e in &edges {
+        k.check_cancelled(OP)?;
+        let (Some(a), Some(z)) = edge::start_end_vertices(b, e)? else {
+            continue;
+        };
+        if a == z {
+            continue;
+        }
+        let (a, z) = (b.vertex(a)?, b.vertex(z)?);
+        let apart = distance(a.point, z.point);
+        let size = a.point.length().max(z.point.length());
+        // Use the contact floor the merge will hold, with its rounding allowance.
+        let held = k.tolerances.zone_tol_3d;
+        k.tolerances.zone_tol_3d = held.min(b.tolerance());
+        let contact = coincidence_tol_3d(k, a.tolerance, z.tolerance);
+        k.tolerances.zone_tol_3d = held;
+        let reach = contact_reach(contact, size);
+        eprintln!("CORNER clear edge={e:?} from={:?} to={:?} lower={:.17e} reach={reach:.17e}", a.point, z.point, next_down(apart.value - apart.bound));
+        if next_down(apart.value - apart.bound) <= reach {
+            return Err(SolidError::invalid_input(
+                OP,
+                "offset corner remains unresolved",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What [`tighten_wide_tolerances`] lowered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Tightened {
@@ -2571,6 +2660,38 @@ mod tests {
     use super::*;
     use crate::topology::brep::p3::edit_brep;
     use crate::topology::brep::validation::{check_brep, CheckLevel};
+
+    #[test]
+    fn resolving_offset_corners_keeps_geometry_and_only_narrows_certified_widths() {
+        let mut k = Kernel::default();
+        let mut b =
+            crate::primitive::api_primitives::create_box(&mut k, Point3::ZERO, 10.0, 10.0, 0.001)
+                .unwrap();
+        let old_zone = k.tolerances.zone_tol_3d;
+        b.set_tolerance(0.00105);
+        for f in b.face_list().to_vec() {
+            face::p3::set_tolerance(&mut b, f, 0.00105, false, false).unwrap();
+        }
+        for e in b.edge_list().to_vec() {
+            edge::set_tolerance(&mut b, e, 0.00105, false, true).unwrap();
+        }
+        let before: Vec<_> = b
+            .vertex_list()
+            .iter()
+            .map(|&v| (v, b.vertex(v).unwrap().point))
+            .collect();
+        resolve_offset_corners(&mut k, &mut b).unwrap();
+        assert_eq!(k.tolerances.zone_tol_3d, old_zone);
+        assert!(b.tolerance() < 0.0005);
+        for (v, p) in before {
+            assert_eq!(b.vertex(v).unwrap().point, p);
+        }
+        assert_eq!(b.face_list().len(), 6);
+        assert_eq!(b.edge_list().len(), 12);
+        assert!(check_brep(&mut k, &mut b, CheckLevel::Level2)
+            .unwrap()
+            .is_valid());
+    }
 
     #[test]
     fn global_width_pass_tightens_a_body_wider_than_its_thin_faces() {
