@@ -6152,7 +6152,8 @@ pub fn local_extension_reach_across(
     let tolerance = b.tolerance();
     let own_face = b.faceuse(faceuse)?.face;
     let is_moved = |f: Option<FaceId>| f.is_some_and(|f| moved.iter().any(|(m, _)| *m == f));
-    let uncertified = || match own_face {
+    #[allow(clippy::print_stderr)]
+    let uncertified = || { eprintln!("P42589 uncertified own {own_face:?} at {}", std::backtrace::Backtrace::force_capture().to_string().lines().filter(|l| l.contains("solidcore")).take(14).collect::<Vec<_>>().join(" | ")); match own_face {
         Some(face) => Failure::new(LOCAL_OP, OffsetFailure::ReachUncertified { face }).into_error(),
         None => Failure::new(
             LOCAL_OP,
@@ -6163,7 +6164,7 @@ pub fn local_extension_reach_across(
         )
         .with_status(crate::error::SM_ERR_NULL_POINTER)
         .into_error(),
-    };
+    } };
     // each face's exact class, proved once
     let mut classes: Vec<(FaceId, Option<Exact>)> = Vec::new();
     let mut class_of = |b: &Brep, face: Option<FaceId>| -> Result<Exact> {
@@ -7774,7 +7775,7 @@ fn corner(
                             None
                         }
                         CornerMeeting::Nowhere => None,
-                        CornerMeeting::Uncertified => return Err(refuse()),
+                        CornerMeeting::Uncertified => { eprintln!("P42589 corner {:?} own {:?} with {fc:?} {fd:?} p {p:?} {a:?} {c:?} {d:?}", at.vertex, at.own); return Err(refuse()); }
                     }
                 }
                 (&[x, y], [], [n]) => {
@@ -7782,7 +7783,7 @@ fn corner(
                     match hit {
                         CornerMeeting::Within(reach) => Some(reach),
                         CornerMeeting::Nowhere => None,
-                        CornerMeeting::Uncertified => return Err(refuse()),
+                        CornerMeeting::Uncertified => { eprintln!("P42589 corner {:?} own {:?} with {fc:?} {fd:?} p {p:?} {a:?} {c:?} {d:?}", at.vertex, at.own); return Err(refuse()); }
                     }
                 }
                 (&[x], [q], [n]) => {
