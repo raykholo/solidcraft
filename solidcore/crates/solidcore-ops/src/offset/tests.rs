@@ -8358,6 +8358,242 @@ fn through(b: &Body, o: &Order, p: [f64; 3]) -> usize {
     hits[0]
 }
 
+/// A slanted corner, 4x - 3y = 108, and a bore along x about (y,z) = (5,5).
+/// The exit plane is x = 30 + lean (y - 5). Its intersection with the corner
+/// is y = (3 - 5 lean) / (3/4 - lean). Drawing the profile makes the picked
+/// plane independent of any face order produced by a corner-cut boolean.
+fn slanted_corner_with_side_bore(lean: f64) -> Body {
+    use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
+    let y = (3.0 - 5.0 * lean) / (0.75 - lean);
+    let section = Region2 {
+        outer: Loop2::polygon(&[
+            Vec2::new(0.0, 0.0),
+            Vec2::new(27.0, 0.0),
+            Vec2::new(27.0 + 0.75 * y, y),
+            Vec2::new(30.0 + 15.0 * lean, 20.0),
+            Vec2::new(0.0, 20.0),
+        ]),
+        holes: vec![],
+    };
+    let xy = Plane {
+        origin: Vec3::ZERO,
+        x: Vec3::X,
+        y: Vec3::Y,
+    };
+    let block = crate::prism::extrude_planar_regions(&xy, &[section], 0.0, 10.0).unwrap();
+    let bore = side_bore_tool(5.0, 2.0);
+    crate::boolean::boolean(block, bore, crate::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap()
+}
+
+fn side_bore_tool(y: f64, radius: f64) -> Body {
+    let bore = make_cylinder([0.0; 3], radius, 40.0).unwrap();
+    // Row-vector transform: cylinder z -> x, x -> y, y -> z.
+    bore.transform(&[
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [-1.0, y, 5.0, 1.0],
+    ])
+    .unwrap();
+    bore
+}
+
+/// Geometry-only volume oracle. The uncut prism is 6000 + 1000 lean.
+/// Moving the unit-normal plane by d gives 4x - 3y = 108 + 5d.
+/// At y=0 the removed triangle has horizontal leg L=3-5 lean-5d/4,
+/// vertical leg b=L/(3/4-lean), and volume 10 L b/2. The whole bore
+/// removes pi 2² 30: the exit's lean integrates to zero over the round disc.
+/// If b>3 the corner also removes part of that bore, which must be added
+/// back once. With t=b-5 and s=y-5, that overlap is
+/// (3/4-lean) integral[-2,t] (t-s) 2 sqrt(4-s²) ds.
+/// Its area primitive is t sqrt(4-t²)+4(asin(t/2)+pi/2), and its first
+/// moment is -2(4-t²)^(3/2)/3. Once b<=3 there is no overlap.
+#[allow(clippy::disallowed_methods)] // analytic test oracle
+fn slanted_bore_volume(distance: f64, lean: f64) -> f64 {
+    let leg = 3.0 - 5.0 * lean - 1.25 * distance;
+    let b = leg / (0.75 - lean);
+    let t = b - 5.0;
+    let overlap = if t > -2.0 {
+        let root = (4.0 - t * t).sqrt();
+        let area = t * root + 4.0 * ((t / 2.0).asin() + PI / 2.0);
+        (0.75 - lean) * (t * area + 2.0 * root * root * root / 3.0)
+    } else {
+        0.0
+    };
+    6000.0 + 1000.0 * lean - 5.0 * leg * b - 120.0 * PI + overlap
+}
+
+fn offset_slanted_side_bore(b: &Body, distance: f64, lean: f64, mirrored: bool) {
+    offset_slanted_side_bore_at(
+        b,
+        distance,
+        lean,
+        [27.75, if mirrored { 19.0 } else { 1.0 }, 5.0],
+    );
+}
+
+fn offset_slanted_side_bore_at(b: &Body, distance: f64, lean: f64, at: [f64; 3]) {
+    use solidcore::surface::surface::SurfaceKind;
+    let o = order(b);
+    let picked = through(b, &o, at);
+    offset_faces(b, &o, &[picked], distance)
+        .unwrap_or_else(|e| panic!("distance {distance}, lean {lean}, at {at:?}: {e:?}"));
+    let want = slanted_bore_volume(distance, lean);
+    let got = volume(b);
+    assert!(
+        rel(got, want) < 1e-9,
+        "distance {distance}: {got} vs {want}"
+    );
+    assert!(b.is_manifold_solid().unwrap());
+    b.check_solid().unwrap();
+    let report = b.check(crate::CheckLevel::All).unwrap();
+    assert_eq!(report.failures, 0, "distance {distance}: {}", report.text);
+    if distance > 0.6 && lean == 0.0 {
+        // Seven outer planes and the bore. A through bore has two additional
+        // rim edges and one seam: V=12, E=18, F=8, two inner loops, hence
+        // V-E+F-2=0, the Euler characteristic of a genus-one boundary.
+        // Check the two full rims and the wall seam directly as well as volume.
+        assert_eq!(b.counts().unwrap(), [8, 18, 12]);
+        let order = order(b);
+        let brep = b.lock();
+        let wall = order
+            .faces
+            .iter()
+            .copied()
+            .find(|&f| {
+                solidcore::topology::face::p2::surface(&brep, f)
+                    .unwrap()
+                    .is_some_and(|s| matches!(s.kind(), SurfaceKind::Cone(_)))
+            })
+            .unwrap();
+        let edges = solidcore::topology::face::p4::edges(&brep, wall, None, false, None).unwrap();
+        assert_eq!(edges.len(), 3, "two complete rims and one seam");
+        let closed = edges
+            .iter()
+            .filter(|&&e| {
+                let (s, t) = solidcore::topology::edge::start_end_vertices(&brep, e).unwrap();
+                s.is_some() && s == t
+            })
+            .count();
+        assert_eq!(closed, 2, "the exit arc must become a full circle");
+    }
+}
+
+/// The plane at x=30 has y=4-5d/3; its lowest hole point is y=5-2=3.
+/// Thus the exact limiting move is d=3/5. Short of it the existing arcs stay;
+/// beyond it the hole's exit is a full circle. Every distance is checked
+/// against the same integral, including the reported values rounded to 4 places.
+#[test]
+fn a_slanted_face_moves_off_a_side_bore_onto_its_next_face() {
+    all_fixes();
+    for (d, rounded) in [
+        (0.5, 5585.4137),
+        (0.59, 5588.8829),
+        (0.6, 5589.2589),
+        (1.0, 5602.5922),
+        (2.0, 5621.3422),
+    ] {
+        assert!((slanted_bore_volume(d, 0.0) - rounded).abs() < 0.00005);
+        offset_slanted_side_bore(&slanted_corner_with_side_bore(0.0), d, 0.0, false);
+    }
+    let limit = 3.0 / 5.0;
+    for d in [limit - 0.0001, limit + 0.0001] {
+        offset_slanted_side_bore(&slanted_corner_with_side_bore(0.0), d, 0.0, false);
+    }
+}
+
+/// Reflection keeps both the analytic volume and the end-on-bore topology.
+/// A second inner loop in the end is deliberately outside the proof: it must
+/// retain the refusal and the input, rather than delete a hole to make a disc.
+#[test]
+fn a_mirrored_side_bore_closes_but_an_unproved_end_keeps_its_refusal() {
+    all_fixes();
+    let b = slanted_corner_with_side_bore(0.0);
+    b.transform(&[
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 20.0, 0.0, 1.0],
+    ])
+    .unwrap();
+    offset_slanted_side_bore(&b, 1.0, 0.0, true);
+    let b = crate::boolean::boolean(
+        slanted_corner_with_side_bore(0.0),
+        side_bore_tool(10.0, 0.5),
+        crate::BooleanOp::Subtract,
+    )
+    .unwrap()
+    .unwrap();
+    let before = b.to_record().unwrap().0;
+    let o = order(&b);
+    let picked = through(&b, &o, [27.75, 1.0, 5.0]);
+    let error = offset_faces(&b, &o, &[picked], 1.0).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::OffsetRefused {
+                why: crate::OffsetRefusal::SideMissesFace { .. },
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        b.to_record().unwrap().0,
+        before,
+        "refusal must leave the body intact"
+    );
+}
+
+/// Reflecting in x=15 or z=5 preserves the volume integral and both bore
+/// rims, but changes the cylinder frame and the kept seam's traversal.
+#[test]
+fn a_side_bore_closes_after_reflection_in_x_or_z() {
+    all_fixes();
+    for (reflection, at) in [
+        (
+            [
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [30.0, 0.0, 0.0, 1.0],
+            ],
+            [2.25, 1.0, 5.0],
+        ),
+        (
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 0.0, 10.0, 1.0],
+            ],
+            [27.75, 1.0, 5.0],
+        ),
+    ] {
+        for distance in [1.0, 2.0] {
+            let b = slanted_corner_with_side_bore(0.0);
+            b.transform(&reflection).unwrap();
+            offset_slanted_side_bore_at(&b, distance, 0.0, at);
+        }
+    }
+}
+
+/// The exit leans by 1/4: x=30+(y-5)/4. Its plane cuts the bore in
+/// an ellipse, not a circle. Its centroid is still x=30, so the bore's volume
+/// stays 120 pi. At d=1 the triangle has legs 1/2 and 1, volume 5/2,
+/// and the complete volume is 6250-5/2-120 pi.
+#[test]
+fn a_side_bore_left_by_a_slanted_face_closes_on_an_oblique_end() {
+    all_fixes();
+    assert!((slanted_bore_volume(1.0, 0.25) - (6247.5 - 120.0 * PI)).abs() < 1e-10);
+    offset_slanted_side_bore(&slanted_corner_with_side_bore(0.25), 1.0, 0.25, false);
+    // Opposite lean: the exit's greatest axial height is across the cylinder
+    // from its seam. Bounding the rebuilt wall by seam endpoints would clip it.
+    offset_slanted_side_bore(&slanted_corner_with_side_bore(-0.25), 2.0, -0.25, false);
+}
+
 /// The faces of `b` through `points` (each once) moved `d`: one closed, sound solid of `expected` volume,
 /// with `counts` faces, edges and vertices.
 fn moved_to(b: &Body, points: &[[f64; 3]], d: f64, expected: f64, counts: [usize; 3]) {
@@ -8373,6 +8609,376 @@ fn moved_to(b: &Body, points: &[[f64; 3]], d: f64, expected: f64, counts: [usize
     b.check_solid().unwrap();
     let report = b.check(crate::CheckLevel::All).unwrap();
     assert_eq!(report.failures, 0, "{}", report.text);
+}
+
+/// The report's 20 x 20 x 50 block with a blind notch of radius 1.2 from
+/// z = 40 to 50, its axis at (0, y). Build the cutter on its own turned frame:
+/// rotating the completed part alone would keep the seam beside the same rim.
+fn block_with_blind_rim_notch(y: f64, [x, yy]: [f64; 2]) -> Body {
+    use solidcore::geom::axis2_placement::Axis2Placement;
+    use solidcore::primitive::api_primitives::create_cylinder_on;
+    use solidcore::Vec3;
+
+    let frame = Axis2Placement::from_stored(
+        Point3::new(0.0, y, 40.0),
+        Vec3::new(x, yy, 0.0),
+        Vec3::new(-yy, x, 0.0),
+    );
+    let cutter = run("blind_rim_notch", |k| {
+        create_cylinder_on(k, &frame, 1.2, 10.0)
+    })
+    .map(Body::new)
+    .unwrap();
+    crate::boolean::boolean(
+        make_box([-10.0, -10.0, 0.0], [20.0, 20.0, 50.0]).unwrap(),
+        cutter,
+        crate::BooleanOp::Subtract,
+    )
+    .unwrap()
+    .unwrap()
+}
+
+/// Moving y = 10 out by 2 closes the notch into a complete round pocket.
+/// By hand: V = 20 * 22 * 50 - pi * 1.2^2 * 10 = 21954.76106578831.
+/// The block's six faces, twelve edges and eight vertices gain a wall, a floor,
+/// two circles and one seam, with one vertex on each circle: [8, 15, 10].
+/// At y = 9.5 the retained seam separates two wall faces, each with a top
+/// and floor arc; y = 9.99 is nearly on the side, and y = 8.9 breaks through
+/// it by only 0.1. At y = 10 the seam ends at the notch corner, the previously
+/// supported one-face wall.
+#[test]
+fn a_blind_rim_notch_closes_into_a_pocket() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.44 * 10.0;
+    for y in [9.5, 9.99, 8.9, 10.0] {
+        let b = block_with_blind_rim_notch(y, [1.0, 0.0]);
+        moved_to(&b, &[[0.0, 10.0, 25.0]], 2.0, want, [8, 15, 10]);
+    }
+}
+
+/// Reflections keep the closed form and counts of
+/// [`a_blind_rim_notch_closes_into_a_pocket`], while reversing the wall frame
+/// or its traversal. Reflection about z = 25 puts the notch at z = 0 to 10.
+#[test]
+fn a_blind_rim_notch_closes_after_reflection_in_x_y_or_z() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.44 * 10.0;
+    for [x, y, z, dz] in [
+        [-1.0, 1.0, 1.0, 0.0],
+        [1.0, -1.0, 1.0, 0.0],
+        [1.0, 1.0, -1.0, 50.0],
+    ] {
+        let b = block_with_blind_rim_notch(9.5, [1.0, 0.0]);
+        b.transform(&[
+            [x, 0.0, 0.0, 0.0],
+            [0.0, y, 0.0, 0.0],
+            [0.0, 0.0, z, 0.0],
+            [0.0, 0.0, dz, 1.0],
+        ])
+        .unwrap();
+        moved_to(&b, &[[0.0, 10.0 * y, 25.0]], 2.0, want, [8, 15, 10]);
+    }
+}
+
+/// Turn the cutter's frame independently into all four quarters, for both
+/// the upper and lower notch. The +Y seam is cut away, leaving one wall face;
+/// +X, -X and -Y leave two wall faces sharing a ruling at the seam. The floor
+/// then has three edges (one arc per wall and its chord on the side), rather
+/// than two. The volume and final counts are those derived in
+/// [`a_blind_rim_notch_closes_into_a_pocket`].
+#[test]
+fn a_blind_rim_notch_closes_with_its_seam_in_each_quarter() {
+    use solidcore::surface::surface::p2::SurfaceKind;
+
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.44 * 10.0;
+    for (reference, floor_edges, wall_faces) in [
+        ([1.0, 0.0], 3, 2),
+        ([0.0, 1.0], 2, 1),
+        ([-1.0, 0.0], 3, 2),
+        ([0.0, -1.0], 3, 2),
+    ] {
+        for lower in [false, true] {
+            let b = block_with_blind_rim_notch(9.5, reference);
+            let o = order(&b);
+            let floor = o.faces[through(&b, &o, [0.0, 9.0, 40.0])];
+            assert_eq!(
+                solidcore::topology::face::p4::edges(&b.lock(), floor, None, false, None)
+                    .unwrap()
+                    .len(),
+                floor_edges,
+                "cutter frame {reference:?}"
+            );
+            {
+                let brep = b.lock();
+                let walls = o
+                    .faces
+                    .iter()
+                    .filter(|&&f| {
+                        solidcore::topology::face::p2::surface(&brep, f)
+                            .unwrap()
+                            .is_some_and(|s| matches!(s.kind(), SurfaceKind::Cone(_)))
+                    })
+                    .count();
+                assert_eq!(walls, wall_faces, "cutter frame {reference:?}");
+            }
+            if lower {
+                b.transform(&[
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, -1.0, 0.0],
+                    [0.0, 0.0, 50.0, 1.0],
+                ])
+                .unwrap();
+            }
+            moved_to(&b, &[[0.0, 10.0, 25.0]], 2.0, want, [8, 15, 10]);
+        }
+    }
+}
+
+/// The lower notch is the report's block reflected about z = 25. Moving y = 10
+/// to 12 makes a 20 by 22 by 50 prism. The whole radius-1.2 pocket is then
+/// inside it and removes pi * 1.2^2 * 10, so V = 22000 - 14.4 pi. The six
+/// block faces gain a wall and floor; twelve edges gain two circles and a seam;
+/// eight vertices gain its ends: [8, 15, 10]. The upper neighbor has the same
+/// volume and topology and already builds. Without the ruling certificate fix
+/// the lower input rejects the shared seam before recognition, with `PastSide`.
+#[test]
+fn a_lower_blind_rim_notch_and_its_upper_neighbor_close_to_equal_pockets() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.2 * 1.2 * 10.0;
+    for lower in [false, true] {
+        let b = block_with_blind_rim_notch(9.5, [1.0, 0.0]);
+        if lower {
+            b.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 0.0, 50.0, 1.0],
+            ])
+            .unwrap();
+        }
+        moved_to(&b, &[[0.0, 10.0, 25.0]], 2.0, want, [8, 15, 10]);
+    }
+}
+
+/// Reflecting the lower notch in x or cyclically exchanging (x,y,z) with
+/// (z,x,y) preserves the prism volume 20 * 22 * 50 and the removed pocket
+/// volume pi * 1.2^2 * 10 derived above. The face moved is transformed too.
+/// The identity case pins the measured lower failure, so this test fails on
+/// the old certificate even if another transform happens to mask its rounding.
+#[test]
+fn a_lower_blind_rim_notch_closes_when_mirrored_or_its_axis_is_exchanged() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.2 * 1.2 * 10.0;
+    for (motion, picked) in [
+        (
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [0.0, 10.0, 25.0],
+        ),
+        (
+            [
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [0.0, 10.0, 25.0],
+        ),
+        (
+            [
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [25.0, 0.0, 10.0],
+        ),
+    ] {
+        let b = block_with_blind_rim_notch(9.5, [1.0, 0.0]);
+        b.transform(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 0.0, 50.0, 1.0],
+        ])
+        .unwrap();
+        // Keep the identity case identical to the measured input: another
+        // record round trip can re-read its analytic frame differently.
+        if picked != [0.0, 10.0, 25.0] || motion[0][0] != 1.0 {
+            b.transform(&motion).unwrap();
+        }
+        moved_to(&b, &[picked], 2.0, want, [8, 15, 10]);
+    }
+}
+
+/// Moving y = 10 to 12 adds a 20 * 2 * 50 slab to the 20 * 20 * 50
+/// block. The radius-1.2, depth-10 cylinder is then wholly inside the prism,
+/// removing pi * 1.2^2 * 10: V = 22000 - 14.4 pi. Closing the notch adds a
+/// wall and floor to six faces, two circles and a seam to twelve edges, and
+/// the seam's ends to eight vertices: [8, 15, 10]. Mirrors and exchanged
+/// axes preserve this volume and topology; all four independent cutter
+/// seams and the already building y = 10 neighbour must give the same solid.
+/// Without the ruling proof repair, the y = 9.5 lower and x-mirrored cases
+/// refuse with `PastSide`. Collect every failure so one refusal does not
+/// hide the neighbour, the other seams or the record-query control.
+#[test]
+fn blind_rim_notch_wall_chains_close_independently_of_seam_and_motion() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.2 * 1.2 * 10.0;
+    let mut failures = Vec::new();
+    for y in [9.5, 10.0] {
+        for reference in [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]] {
+            for lower in [false, true] {
+                for motion in ["original", "queried", "mirror_x", "exchange_axes"] {
+                    let b = block_with_blind_rim_notch(y, reference);
+                    if lower {
+                        b.transform(&[
+                            [1.0, 0.0, 0.0, 0.0],
+                            [0.0, 1.0, 0.0, 0.0],
+                            [0.0, 0.0, -1.0, 0.0],
+                            [0.0, 0.0, 50.0, 1.0],
+                        ])
+                        .unwrap();
+                    }
+                    let picked = match motion {
+                        "mirror_x" => {
+                            b.transform(&[
+                                [-1.0, 0.0, 0.0, 0.0],
+                                [0.0, 1.0, 0.0, 0.0],
+                                [0.0, 0.0, 1.0, 0.0],
+                                [0.0, 0.0, 0.0, 1.0],
+                            ])
+                            .unwrap();
+                            [0.0, 10.0, 25.0]
+                        }
+                        "exchange_axes" => {
+                            b.transform(&[
+                                [0.0, 1.0, 0.0, 0.0],
+                                [0.0, 0.0, 1.0, 0.0],
+                                [1.0, 0.0, 0.0, 0.0],
+                                [0.0, 0.0, 0.0, 1.0],
+                            ])
+                            .unwrap();
+                            [25.0, 0.0, 10.0]
+                        }
+                        _ => [0.0, 10.0, 25.0],
+                    };
+                    let label = format!("y={y} frame={reference:?} lower={lower} motion={motion}");
+                    eprintln!("POCKET BEGIN {label}");
+                    if motion == "queried" {
+                        let _ = order(&b);
+                    }
+                    let o = order(&b);
+                    let face = through(&b, &o, picked);
+                    let result = offset_faces(&b, &o, &[face], 2.0);
+                    eprintln!("POCKET END {label}: {result:?}");
+                    if let Err(error) = result {
+                        failures.push(format!("{label}: {error:?}"));
+                        continue;
+                    }
+                    let got = volume(&b);
+                    let counts = b.counts().unwrap();
+                    let manifold = b.is_manifold_solid().unwrap();
+                    let solid = b.check_solid();
+                    let report = b.check(crate::CheckLevel::All).unwrap();
+                    eprintln!(
+                        "POCKET CHECK {label}: V={got} expected={want} counts={counts:?} manifold={manifold} solid={solid:?} {}",
+                        report.text
+                    );
+                    if !got.is_finite()
+                        || rel(got, want) >= 1e-9
+                        || counts != [8, 15, 10]
+                        || !manifold
+                        || solid.is_err()
+                        || report.failures != 0
+                    {
+                        failures.push(format!(
+                            "{label}: V={got} expected={want} counts={counts:?} manifold={manifold} solid={solid:?} {}",
+                            report.text
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A round body's top and the notch floor both touch only the moved side and
+/// notch walls. Their outward normals distinguish them even with identical
+/// adjacency. Moving the side from radius 10 to 12 leaves a complete blind
+/// bore of radius 1.2 and depth 10: V = pi * (12^2 * 50 - 1.2^2 * 10).
+/// The three cylinder faces gain a wall and floor; its three edges gain two
+/// circles and a seam; its two vertices gain the seam ends: [5, 6, 4].
+/// The neighboring block at y = 10 already closes a one-face notch. Its
+/// volume stays 20 * 22 * 50 - pi * 1.2^2 * 10, with [8, 15, 10].
+/// Without the end-role correction the round body's two floor candidates
+/// cause recognition to decline before the move, so this test fails there.
+#[test]
+fn a_round_rim_notch_and_its_block_neighbor_close_to_their_whole_pockets() {
+    all_fixes();
+    for y in [9.5, 10.0] {
+        let b = crate::boolean::boolean(
+            make_cylinder([0.0; 3], 10.0, 50.0).unwrap(),
+            make_cylinder([0.0, y, 40.0], 1.2, 10.0).unwrap(),
+            crate::BooleanOp::Subtract,
+        )
+        .unwrap()
+        .unwrap();
+        let want = PI * (144.0 * 50.0 - 1.44 * 10.0);
+        moved_to(&b, &[[10.0, 0.0, 25.0]], 2.0, want, [5, 6, 4]);
+    }
+    let neighbor = block_with_blind_rim_notch(10.0, [1.0, 0.0]);
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.44 * 10.0;
+    moved_to(&neighbor, &[[0.0, 10.0, 25.0]], 2.0, want, [8, 15, 10]);
+}
+
+/// Reflecting z about 25 exchanges the spatial order of the ends. Turning
+/// (x,y,z) into (z,x,y) exchanges the cylinder axis with a radial direction.
+/// Both preserve the volume pi * (12^2 * 50 - 1.2^2 * 10) and [5, 6, 4]
+/// derived in [`a_round_rim_notch_and_its_block_neighbor_close_to_their_whole_pockets`].
+/// Both ends still meet only the moved side and wall chain, so the old
+/// adjacency-only choice declines either transformed pocket as well.
+#[test]
+fn a_round_rim_notch_closes_after_reflection_or_exchange_of_axes() {
+    all_fixes();
+    for (motion, picked) in [
+        (
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 0.0, 50.0, 1.0],
+            ],
+            [10.0, 0.0, 25.0],
+        ),
+        (
+            [
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [25.0, 10.0, 0.0],
+        ),
+    ] {
+        let b = crate::boolean::boolean(
+            make_cylinder([0.0; 3], 10.0, 50.0).unwrap(),
+            make_cylinder([0.0, 9.5, 40.0], 1.2, 10.0).unwrap(),
+            crate::BooleanOp::Subtract,
+        )
+        .unwrap()
+        .unwrap();
+        b.transform(&motion).unwrap();
+        let want = PI * (144.0 * 50.0 - 1.44 * 10.0);
+        moved_to(&b, &[picked], 2.0, want, [5, 6, 4]);
+    }
 }
 
 /// The upper half of a cylinder's side (r 50, z 0 to 100, split at z = 50) moved out 4:

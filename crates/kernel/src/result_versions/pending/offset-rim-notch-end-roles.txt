@@ -1,0 +1,1 @@
+offset: distinguish a covered rim notch's floor from the outer end by its outward normal when both ends touch only the moved side and cylindrical wall
