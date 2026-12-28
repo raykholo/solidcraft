@@ -1,0 +1,6 @@
+solidcore-kernel planar_tensor
+solidcore-ops face_surface_eval
+solidcraft-engine midplane_between_flat
+solidcraft-engine boundary_crown_saved
+solidcraft-engine match_surface_gap_saved
+solidcraft-kernel-solidcore surface_kind
