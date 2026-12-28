@@ -1080,7 +1080,7 @@ pub struct Caches {
     /// Set only for a shell's second try after the first was refused
     /// ([`Kernel::with_touching_wall_rules`]); every shell that builds without them keeps its
     /// result. A [`Cell`] as [`Self::refit_raising_trims`]. Crate-private: not a kernel option.
-    pub(crate) touching_wall_rules: Cell<bool>,
+    touching_wall_rules: Cell<ShellCorners>,
     /// Not upstream (tangency-labs/solidcraft#38310): whether a round is run on past an end
     /// where a curved side comes back, and whether one was ([`Kernel::with_rim_reach`]).
     /// [`Cell`]s as [`Self::refit_raising_trims`]. Crate-private: not a kernel option.
@@ -1128,7 +1128,7 @@ impl Default for Caches {
             cover_spline_by_analytic: Cell::new(false),
             close_trim_proofs_at_largest_gap: Cell::new(false),
             loose_vertex_reach: Cell::new(false),
-            touching_wall_rules: Cell::new(false),
+            touching_wall_rules: Cell::new(ShellCorners::Usual),
             no_rim_reach: Cell::new(false),
             took_rim_reach: Cell::new(false),
             loft_walls_remade: Cell::new(false),
@@ -1180,6 +1180,16 @@ const COUNTERS: usize = size_of::<WorkCounters>() / 8;
 /// worked out beside the caller (`crate::beside`), so it holds only what that work counted.
 #[derive(Debug, Default)]
 pub(crate) struct Counted(Vec<(u8, u64)>);
+
+/// The corner construction used by a whole-shell attempt. Earlier constructions
+/// keep their results; `IncidentImages` is tried only after a corner-gap refusal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ShellCorners {
+    #[default]
+    Usual,
+    TouchingWalls,
+    IncidentImages,
+}
 
 /// Not upstream (tangency-labs/solidcraft#37129): whether the insets of two plane faces that share
 /// an edge are cut where they cross again further along its line, and whether any were. Only a
@@ -4399,7 +4409,10 @@ impl Kernel {
     /// of four faces ([`Caches::touching_wall_rules`]), then restores the previous mode, whether
     /// `f` returns a result or an error.
     pub fn with_touching_wall_rules<T>(&mut self, f: impl FnOnce(&mut Kernel) -> T) -> T {
-        let held = self.caches.touching_wall_rules.replace(true);
+        let held = self
+            .caches
+            .touching_wall_rules
+            .replace(ShellCorners::TouchingWalls);
         let r = f(self);
         self.caches.touching_wall_rules.set(held);
         r
@@ -4408,7 +4421,26 @@ impl Kernel {
     /// Whether an offset takes the rules of [`Kernel::with_touching_wall_rules`].
     #[must_use]
     pub fn touching_wall_rules(&self) -> bool {
-        self.caches.touching_wall_rules.get()
+        self.caches.touching_wall_rules.get() != ShellCorners::Usual
+    }
+
+    /// Runs the last whole-shell construction, locating corners on the exact
+    /// incident offsets. The caller must have exhausted the earlier attempts
+    /// with a corner-gap refusal; a refused result leaves that refusal intact.
+    pub fn with_incident_corner_images<T>(&mut self, f: impl FnOnce(&mut Kernel) -> T) -> T {
+        let held = self
+            .caches
+            .touching_wall_rules
+            .replace(ShellCorners::IncidentImages);
+        let r = f(self);
+        self.caches.touching_wall_rules.set(held);
+        r
+    }
+
+    /// Whether the last whole-shell corner construction is running.
+    #[must_use]
+    pub fn incident_corner_images(&self) -> bool {
+        self.caches.touching_wall_rules.get() == ShellCorners::IncidentImages
     }
 
     /// Runs `f` with rounds run on past an end where a curved side comes back (`on`) or not,
@@ -4676,6 +4708,34 @@ impl Kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The last construction is local to its whole-shell attempt, including an
+    /// error return, and survives clearing the caches. The earlier touching-wall attempt
+    /// keeps its own construction; neither enables incident images for ordinary work.
+    #[test]
+    fn shell_corner_attempts_restore_the_earlier_construction() {
+        let mut k = Kernel::default();
+        assert!(!k.touching_wall_rules());
+        assert!(!k.incident_corner_images());
+        let refused: Result<(), ()> = k.with_touching_wall_rules(|k| {
+            assert!(k.touching_wall_rules());
+            assert!(!k.incident_corner_images());
+            let refused = k.with_incident_corner_images(|k| {
+                assert!(k.touching_wall_rules());
+                assert!(k.incident_corner_images());
+                // Clearing the caches in the middle of an attempt changes no result.
+                k.caches.clear();
+                assert!(k.incident_corner_images());
+                Err(())
+            });
+            assert!(k.touching_wall_rules());
+            assert!(!k.incident_corner_images());
+            refused
+        });
+        assert!(refused.is_err());
+        assert!(!k.touching_wall_rules());
+        assert!(!k.incident_corner_images());
+    }
 
     #[test]
     fn all_turns_every_flag_on_and_default_none() {

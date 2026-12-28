@@ -366,9 +366,9 @@ type Stretch<O> = (O, Extent2d, f64, [(f64, Point2); 2]);
 /// How the incident offsets locate an end of their edges.
 #[derive(Clone, Copy, Debug)]
 enum VertexImages {
-    /// Every oriented normal gives the same displacement within the vertex's budget.
+    /// A crease ends with every normal image within the vertex's end-gap budget.
     Common(Point3),
-    /// Tangent sectors, but no common image: keep each face's own image as a candidate.
+    /// Tangent sectors keep each face's own image and the adjacent cuts.
     PerFace,
 }
 
@@ -386,6 +386,53 @@ fn normals_share_vertex_image(normals: &[Vec3], distance: f64, budget: f64) -> b
                 gap.is_finite() && gap < budget
             })
         })
+}
+
+/// Parameters of a known three-surface `corner` on this branch, within its edge
+/// tolerance. A nearest-point solve alone does not establish incidence: a bounded
+/// branch always has a nearest point, even when it stops short of the corner.
+/// An empty result rules out this branch, rather than supplying its nearest end.
+///
+/// # Errors
+///
+/// Those of the point solve and curve evaluations.
+fn corner_on_curve<O: SolutionObject>(
+    k: &Kernel,
+    curve: &Curve,
+    handle: Option<O>,
+    corner: Point3,
+    tolerance: f64,
+) -> Result<SolutionArray<O>> {
+    let candidates = curve.global_point_solve(
+        k,
+        &curve.natural_interval(),
+        SolverOperation::Minimize,
+        corner,
+        tolerance,
+        SolutionRequested::All,
+        &GlobalPointSolveOptions {
+            target_distance: Some(tolerance),
+            handle,
+            ..GlobalPointSolveOptions::default()
+        },
+    )?;
+    let mut on_corner = SolutionArray::new();
+    for solution in candidates.as_slice() {
+        let at = curve.evaluate_point(k, solution.start.param(0)?)?;
+        let gap = distance(at, corner);
+        if !gap.is_finite() || gap > tolerance {
+            continue;
+        }
+        if solution.solution_type == SolutionType::RangeOfValues {
+            let end = curve.evaluate_point(k, solution.end.param(0)?)?;
+            let gap = distance(end, corner);
+            if !gap.is_finite() || gap > tolerance {
+                continue;
+            }
+        }
+        on_corner.add(solution);
+    }
+    Ok(on_corner)
 }
 
 /// (not upstream, solidcraft#16983) An extended edge's trim interval on its curve, and
@@ -1586,7 +1633,7 @@ impl<O: ClassObject, B: OffsetBrep<O>> FaceOffsetBrep<O> for OffsetFaceBrep<'_, 
 
 /// `pEdgeuse->NormalizedEvaluate(t, bParameterSpaceEval, rPoint, pOptFirstDeriv = NULL,
 /// bOKToMakeUVTrimCurve = TRUE)`: the point at the normalised parameter (every call
-/// here passes `FALSE`, a 3D evaluation, and no derivative).
+/// here requests no derivative; vertex contacts read UV endpoints).
 fn edgeuse_normalized_evaluate<O>(
     k: &Kernel,
     brep: &mut impl OffsetBrep<O>,
@@ -7252,13 +7299,17 @@ impl OffsetGeometryCreation {
             // their corner, which the validity check refuses as a cusp. A sheet's free edges
             // at the vertex change none of this (#23139: a cut of a lofted sheet that ends on
             // the sheet's border): they bound one face each and end at the image themselves.
-            let images = contact_branches::as_found_unless_defect(self.vertex_images(
-                k,
-                brep,
-                executive,
-                base_vertex,
-            ))?
-            .flatten();
+            let images = if k.incident_corner_images() {
+                contact_branches::as_found_unless_defect(self.vertex_images(
+                    k,
+                    brep,
+                    executive,
+                    base_vertex,
+                ))?
+                .flatten()
+            } else {
+                None
+            };
             let smooth_image = match images {
                 Some(VertexImages::Common(image)) => Some(image),
                 _ => None,
@@ -7273,7 +7324,11 @@ impl OffsetGeometryCreation {
                             other_base_edgeuse,
                             &tan_eus,
                         )?
-                        || matches!(images, Some(VertexImages::PerFace))));
+                        || if k.incident_corner_images() {
+                            matches!(images, Some(VertexImages::PerFace))
+                        } else {
+                            self.smooth_vertex(k, brep, executive, base_vertex, tan_tol_deg)?
+                        }));
             if vertex_image {
                 let tol_3d = brep.brep_tolerance(base_edge)?;
                 let image = match smooth_image {
@@ -7839,12 +7894,23 @@ impl OffsetGeometryCreation {
                     brep,
                     executive,
                     [Some(base_edgeuse), other_base_edgeuse],
+                    base_vertex,
                     curve_3d,
                     &uncut,
                     &solutions,
                     tol_3d,
                 )? {
                     solutions = met;
+                    // This end is bounded by the three offsets, not by the old
+                    // vertex's drop. In particular it must outrank a branch that
+                    // stops at the two-face contact short of that corner.
+                    if let Some(d) = dropped
+                        .get_mut(i)
+                        .filter(|d| k.incident_corner_images() && **d)
+                    {
+                        *d = false;
+                        let _ = dropped_vertices.pop();
+                    }
                 }
             }
 
@@ -8750,7 +8816,14 @@ impl OffsetGeometryCreation {
     /// three surfaces within `tol` (the edge's tolerance), the point lies on the curve within
     /// it, and it lies no farther from the drop than the offset distance (an offset vertex
     /// moves no farther from its edge's offset); `None` otherwise (the drops stand), and
-    /// where the edge has no offset on both its faces.
+    /// where the edge has no offset on both its faces. Once the common corner is
+    /// established, an empty array means this branch does not reach it: the caller
+    /// must not replace it with an unrestricted drop onto the branch's end. Those
+    /// incidence checks, exact evaluations and the seed at `vertex`'s two normal
+    /// images apply only to the last whole-shell attempt. Earlier attempts keep
+    /// the drop seed, reach test and unrestricted projection unchanged. In the
+    /// last attempt reach is measured from the image midpoint, so a short branch
+    /// cannot move the search from one source corner to the other end of its edge.
     ///
     /// # Errors
     ///
@@ -8762,6 +8835,7 @@ impl OffsetGeometryCreation {
         brep: &mut impl OffsetBrep<O>,
         executive: &mut impl OffsetExecutive<O>,
         edgeuses: [Option<O>; 2],
+        vertex: O,
         curve_3d: O,
         uncut: &[(O, Extent2d, f64)],
         drops: &SolutionArray<O>,
@@ -8777,7 +8851,20 @@ impl OffsetGeometryCreation {
         else {
             return Ok(None);
         };
-        let from = curve_of(brep, curve_3d)?.evaluate_point(k, drop.start.param(0)?)?;
+        let _exact = k.incident_corner_images().then(|| NetScope::exact(k));
+        let from = if k.incident_corner_images() {
+            let [Some(a), Some(b)] = edgeuses else {
+                return Ok(None);
+            };
+            // A bounded, wrong branch may stop halfway along the source edge. Its
+            // nearest point must not move the corner search there. Seed the exact
+            // solve at the source corner's two normal images instead.
+            let a = self.offset_vertex_image(k, brep, a, vertex)?;
+            let b = self.offset_vertex_image(k, brep, b, vertex)?;
+            a + (b - a) * 0.5
+        } else {
+            curve_of(brep, curve_3d)?.evaluate_point(k, drop.start.param(0)?)?
+        };
         // the curve's two offset surfaces, extended
         let mut own: Vec<(Surface, Extent2d)> = Vec::with_capacity(2);
         for eu in edgeuses {
@@ -8797,7 +8884,8 @@ impl OffsetGeometryCreation {
             return Ok(None);
         };
         let base_reach = self.offset_distance().abs();
-        let mut best: Option<(f64, Point3)> = None;
+        let mut best: Option<(f64, SolutionArray<O>)> = None;
+        let mut nearest = None;
         for (ext, domain, collapsed_span) in uncut {
             let s3 = surface_of(brep, *ext)?.clone();
             let (found, sss) = s1.local_surface_surface_intersect_xyz::<NoObject>(
@@ -8808,11 +8896,28 @@ impl OffsetGeometryCreation {
             }
             let at = s1.evaluate_point(k, Point2::new(sss.start.param(0)?, sss.start.param(1)?))?;
             let moved = distance(at, from);
-            if moved <= base_reach + *collapsed_span && best.is_none_or(|(d, _)| moved < d) {
-                best = Some((moved, at));
+            if !k.incident_corner_images() {
+                if moved <= base_reach + *collapsed_span && nearest.is_none_or(|(d, _)| moved < d) {
+                    nearest = Some((moved, at));
+                }
+                continue;
+            }
+            if moved <= base_reach + *collapsed_span {
+                let on_curve =
+                    corner_on_curve(k, curve_of(brep, curve_3d)?, Some(curve_3d), at, tol)?;
+                // A nearer corner off this branch cannot hide one it reaches.
+                if best
+                    .as_ref()
+                    .is_none_or(|(d, prior)| (on_curve.is_empty(), moved) < (prior.is_empty(), *d))
+                {
+                    best = Some((moved, on_curve));
+                }
             }
         }
-        let Some((_, at)) = best else {
+        if k.incident_corner_images() {
+            return Ok(best.map(|(_, on_curve)| on_curve));
+        }
+        let Some((_, at)) = nearest else {
             return Ok(None);
         };
         let on_curve = Self::point_solve(
@@ -8989,7 +9094,85 @@ impl OffsetGeometryCreation {
         solve_corner(guess)?.map_or(Ok(None), project)
     }
 
-    /// Classifies the incident offset images at `vertex`. A common image requires
+    /// Not upstream: whether `vertex` is smooth and every face at it moves by the one
+    /// distance to the one point: it has edges, it joins two faces or more
+    /// (a vertex of one face only, a sphere's pole or a seam's end, has no neighbour's offset
+    /// to graze), every use of each edge that is no sheet's free (lamina) edge is a tangent
+    /// sector within `tol_deg` (a free edge bounds one face, so a cut of a sheet that ends on
+    /// the sheet's border is smooth there too, #23139), the operation is no local operation (whose faces move by
+    /// their own distances, or not at all), no face at it is one the shell keeps unmoved,
+    /// and every face's own image of it, `V + d n(V)` with that face's normal
+    /// ([`Self::offset_vertex_image`]), lies within the body's tolerance at the vertex of
+    /// the first. Faces tangent only within `tol_deg` have images up to about `d` times
+    /// the angle apart, no one point for the offset edges to end at; only where the images
+    /// meet is that image the end of each offset edge at the vertex.
+    ///
+    /// # Errors
+    ///
+    /// Those of the topology queries, the tangent sector test and the images.
+    fn smooth_vertex<O: ClassObject + SolutionObject>(
+        &self,
+        k: &Kernel,
+        brep: &mut impl OffsetBrep<O>,
+        executive: &impl OffsetExecutive<O>,
+        vertex: O,
+        tol_deg: f64,
+    ) -> Result<bool> {
+        if executive.is_local_operation() {
+            return Ok(false);
+        }
+        let edges = brep.vertex_edges(vertex)?;
+        if edges.is_empty() {
+            return Ok(false);
+        }
+        let shell_faces = executive.shell_faces();
+        let mut uses = Vec::new();
+        for edge in edges {
+            // a sheet's free edge bounds one face and has no sector to be tangent; its own
+            // offset ends at the vertex's image as it is
+            let lamina = brep.edge_is_lamina(edge)?;
+            for eu in brep.edge_edgeuses(edge)? {
+                let unmoved = brep
+                    .edgeuse_face(eu)?
+                    .is_some_and(|face| contains(&shell_faces, &face));
+                if unmoved || !(lamina || brep.edgeuse_is_tangent_sector(k, eu, tol_deg)?) {
+                    return Ok(false);
+                }
+                // the uses the offset carries (a face's other use, below it, has the image
+                // on the other side)
+                if executive.offset_edgeuse(eu).is_some() {
+                    uses.push(eu);
+                }
+            }
+        }
+        // a vertex of one face only (a sphere's pole, a seam's end) has no two faces whose
+        // offsets could graze each other there
+        let mut faces: Vec<O> = Vec::new();
+        for &eu in &uses {
+            if let Some(face) = brep.edgeuse_face(eu)? {
+                if !contains(&faces, &face) {
+                    faces.push(face);
+                }
+            }
+        }
+        if faces.len() < 2 {
+            return Ok(false);
+        }
+        let tol = brep.brep_tolerance(vertex)?;
+        let mut first: Option<Point3> = None;
+        for eu in uses {
+            let image = self.offset_vertex_image(k, brep, eu, vertex)?;
+            match first {
+                None => first = Some(image),
+                Some(p) if p.distance(image) > tol => return Ok(false),
+                Some(_) => {}
+            }
+        }
+        Ok(true)
+    }
+
+    /// Classifies the incident offset images at `vertex`. Tangent sectors keep their
+    /// per-face images and adjacent cuts. Only an ending crease uses a common image:
     /// `|d| |n_i - n_j|` below half the smaller of the vertex and body tolerances, for
     /// every pair of oriented normals. The half is the vertex's end-gap budget in
     /// `AssertValid`; the body's tolerance alone says nothing about that budget.
@@ -8997,15 +9180,17 @@ impl OffsetGeometryCreation {
     ///
     /// Smoothness is local to the vertex: a crease can end where its faces become tangent.
     /// Requiring tangency along its whole edge loses that common point and instead trims
-    /// the incident curves at ill-conditioned grazing cuts. A loft meeting a cylinder as
-    /// wide as its short side has exactly this contact. It keeps a point, not two corners
-    /// joined by a short edge. Sheet borders are allowed too (#23139).
+    /// the incident curves at ill-conditioned grazing cuts. Two loft walls can
+    /// have such a contact on a circular rim. Every other face at that vertex
+    /// must share the image too; a pipe with another normal does not. An actual
+    /// common image keeps a point, not two corners joined by a short edge.
+    /// Sheet borders are allowed too (#23139).
     ///
-    /// Where there is no common image, retain the prior smooth-sector construction:
-    /// all edges must be tangent sectors or lamina, and the face images must agree to
-    /// the body tolerance. Each face then supplies its own image as a candidate, and
-    /// adjacent surfaces still supply their cuts. A local operation, an unmoved opening,
-    /// or fewer than two carried faces keeps the ordinary trim construction.
+    /// For tangent sectors or lamina edges the face images must agree to the body
+    /// tolerance, as before. Even equal normals at a smooth vertex do not establish
+    /// an isolated crossing of the offsets: their contact can run along an edge.
+    /// Each face therefore keeps its own image and adjacent cuts. A local operation,
+    /// an unmoved opening, or fewer than two carried faces keeps the ordinary trim.
     ///
     /// # Errors
     ///
@@ -9026,13 +9211,18 @@ impl OffsetGeometryCreation {
         }
         let shell_faces = executive.shell_faces();
         let mut uses = Vec::new();
-        for &edge in &edges {
+        let mut has_crease = false;
+        for edge in edges {
+            let lamina = brep.edge_is_lamina(edge)?;
             for eu in brep.edge_edgeuses(edge)? {
                 let unmoved = brep
                     .edgeuse_face(eu)?
                     .is_some_and(|face| contains(&shell_faces, &face));
                 if unmoved {
                     return Ok(None);
+                }
+                if !lamina && !brep.edgeuse_is_tangent_sector(k, eu, self.tangency_tol_degrees())? {
+                    has_crease = true;
                 }
                 // the uses the offset carries (a face's other use, below it, has the image
                 // on the other side)
@@ -9054,21 +9244,13 @@ impl OffsetGeometryCreation {
         if faces.len() < 2 {
             return Ok(None);
         }
-        let common = self.common_vertex_image(k, brep, vertex, &uses);
-        if let Some(Some(image)) = contact_branches::as_found_unless_defect(common)? {
-            return Ok(Some(VertexImages::Common(image)));
-        }
-        // No common normal: the old construction is still needed for nearly smooth
-        // rounds. It takes per-face images and does not suppress the adjacent cuts.
-        for edge in edges {
-            let lamina = brep.edge_is_lamina(edge)?;
-            for eu in brep.edge_edgeuses(edge)? {
-                if !(lamina
-                    || brep.edgeuse_is_tangent_sector(k, eu, self.tangency_tol_degrees())?)
-                {
-                    return Ok(None);
-                }
-            }
+        // The common-point construction is for an isolated contact at the end of a
+        // crease. Do not replace the established trims of ordinary smooth sectors,
+        // including a round's rails, just because their normals happen to agree here.
+        if has_crease {
+            return self
+                .common_vertex_image(k, brep, vertex, &uses)
+                .map(|image| image.map(VertexImages::Common));
         }
         let tol = brep.brep_tolerance(vertex)?;
         let mut first: Option<Point3> = None;
@@ -9083,16 +9265,18 @@ impl OffsetGeometryCreation {
         Ok(Some(VertexImages::PerFace))
     }
 
-    /// The representative normal image, only where every incident displacement fits
-    /// the existing vertex end-gap budget. No available certificate means no common image.
+    /// The representative normal image of an ending crease, only where every incident
+    /// displacement fits the existing vertex end-gap budget. Read the normals at the
+    /// incident UV endpoints: a distance-tolerant point solve need not recover their
+    /// parameters accurately enough to distinguish a tangent contact from a crossing.
     ///
     /// # Errors
     ///
-    /// Those of the vertex queries and [`Self::offset_vertex_normal`].
+    /// Those of the topology queries, endpoint and surface evaluations.
     fn common_vertex_image<O: ClassObject + SolutionObject>(
         &self,
         k: &Kernel,
-        brep: &impl OffsetBrep<O>,
+        brep: &mut impl OffsetBrep<O>,
         vertex: O,
         uses: &[O],
     ) -> Result<Option<Point3>> {
@@ -9107,7 +9291,40 @@ impl OffsetGeometryCreation {
         let _exact = NetScope::exact(k);
         let mut normals = Vec::new();
         for &eu in uses {
-            normals.push(Self::offset_vertex_normal(k, brep, eu, vertex, budget)?);
+            // A missing trim supplies no parameter certificate for this contact.
+            if brep.edgeuse_uv_trim_curve(eu)?.is_none() {
+                return Ok(None);
+            }
+            let t = if brep.edgeuse_vertex(eu)? == Some(vertex) {
+                0.0
+            } else {
+                1.0
+            };
+            let uv = edgeuse_normalized_evaluate(k, brep, eu, t, true, false, false)?;
+            let face = brep
+                .edgeuse_face(eu)?
+                .ok_or(dangling("edge use without face"))?;
+            let sur = brep
+                .face_surface(face)?
+                .ok_or(dangling("face without surface"))?;
+            let surface = surface_of(brep, sur)?;
+            let uv = Point2::new(uv.x, uv.y);
+            let foot_gap = surface
+                .evaluate_point(k, uv)?
+                .distance(brep.vertex_point(vertex)?);
+            if !foot_gap.is_finite() || foot_gap > budget {
+                return Ok(None);
+            }
+            let normal = surface.evaluate_normal(k, uv, Side::Left, Side::Left)?;
+            let faceuse = brep
+                .edgeuse_faceuse(eu)?
+                .ok_or(dangling("edge use without face use"))?;
+            let sign = if brep.faceuse_orientation(faceuse)? == OrientType::Opposite {
+                -1.0
+            } else {
+                1.0
+            };
+            normals.push(normal * sign);
         }
         if !normals_share_vertex_image(&normals, self.offset_distance, budget) {
             return Ok(None);
@@ -9135,24 +9352,6 @@ impl OffsetGeometryCreation {
         edgeuse: O,
         vertex: O,
     ) -> Result<Point3> {
-        let normal =
-            Self::offset_vertex_normal(k, brep, edgeuse, vertex, brep.brep_tolerance(vertex)?)?;
-        Ok(brep.vertex_point(vertex)? + normal * self.offset_distance)
-    }
-
-    /// The oriented unit normal defining an offset vertex image, evaluated on its
-    /// face at the vertex's foot with the requested point-solve `tolerance`.
-    ///
-    /// # Errors
-    ///
-    /// Those of [`Self::offset_vertex_image`].
-    fn offset_vertex_normal<O: ClassObject + SolutionObject>(
-        k: &Kernel,
-        brep: &impl OffsetBrep<O>,
-        edgeuse: O,
-        vertex: O,
-        tolerance: f64,
-    ) -> Result<Vec3> {
         let faceuse = brep
             .edgeuse_faceuse(edgeuse)?
             .ok_or(dangling("edge use without face use"))?;
@@ -9179,7 +9378,7 @@ impl OffsetGeometryCreation {
             &domain,
             SolverOperation::Minimize,
             point,
-            tolerance,
+            brep.brep_tolerance(vertex)?,
             None,
             SolutionRequested::Single,
         )?;
@@ -9188,7 +9387,7 @@ impl OffsetGeometryCreation {
             .ok_or(dangling("vertex off its face's surface"))?;
         let uv = Point2::new(sol.start.param(0)?, sol.start.param(1)?);
         let normal = surface.evaluate_normal(k, uv, Side::Left, Side::Left)?;
-        Ok(normal * sign)
+        Ok(point + normal * (sign * self.offset_distance))
     }
 
     /// The neighbour classification of `TrimExtendedEdge` (repeated for each end of
@@ -10696,11 +10895,15 @@ impl OffsetGeometryCreation {
         // (not upstream, solidcore#3776) where the edge's two faces touch at an end of it, so do
         // their offsets, and their intersection's branches cross there: the marched curves,
         // which can turn from one branch onto the other, run through that point. Where a step of
-        // that fails, the intersection stays as it is. The common normal image is a
-        // geometric constraint in every run, including the first shell attempt.
-        let ends = [edgeuse, other_edgeuse];
-        let found = self.contacts_at_ends(k, brep, &*executive, ends, tol);
-        let contacts = contact_branches::as_found_unless_defect(found)?.unwrap_or_default();
+        // that fails, the intersection stays as it is. The earlier touching-wall
+        // attempt keeps its original branch construction.
+        let contacts = if k.touching_wall_rules() {
+            let ends = [edgeuse, other_edgeuse];
+            let found = self.contacts_at_ends(k, brep, &*executive, ends, tol);
+            contact_branches::as_found_unless_defect(found)?.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         if !contacts.is_empty() {
             let through = contact_branches::run_through_contacts(
                 k,
@@ -13554,6 +13757,57 @@ fn runs_round_same_side<O: ClassObject + SolutionObject>(
 mod tests {
     use super::*;
     use crate::nurbs::math::CPoint;
+
+    /// Reduced corner: two planes through `V = (0, 5, 0)` with unit inward normals
+    /// `(-1, -2, 2)/3` and `(-1, -2, -2)/3`, moved inward by `t`, meet on
+    /// `z = 0, x + 2(y - 5) = -3t`. The cylinder about x, inset from radius 5,
+    /// meets this line at `y = 5 - t, x = -t` on V's side of the axis.
+    /// The drop of V onto the line is instead `P = (-3t/5, 5 - 6t/5, 0)`:
+    /// it misses that corner by `t / sqrt(5)`. A branch ending at P cannot supply
+    /// the corner. The continued line is the working neighbour and keeps it.
+    fn check_grazing_corner_branch(place: fn(Vec3) -> Vec3) {
+        let k = Kernel::default();
+        let t = 0.25_f64;
+        let tolerance = 1.0e-5;
+        let corner = place(Vec3::new(-t, 5.0 - t, 0.0));
+        let stopped = place(Vec3::new(-3.0 * t / 5.0, 5.0 - 6.0 * t / 5.0, 0.0));
+        let far = stopped + place(Vec3::new(2.0, -1.0, 0.0));
+        let past = corner - place(Vec3::new(0.2, -0.1, 0.0));
+        for reversed in [false, true] {
+            let line = |end| {
+                let (a, b) = if reversed { (end, far) } else { (far, end) };
+                Curve::from(BSplineCurve::create_line_segment(3, a, b).unwrap())
+            };
+            let short = line(stopped);
+            let rejected =
+                corner_on_curve::<NoObject>(&k, &short, None, corner, tolerance).unwrap();
+            assert!(rejected.is_empty(), "a nearest endpoint is not the corner");
+            let continued = line(past);
+            let kept =
+                corner_on_curve::<NoObject>(&k, &continued, None, corner, tolerance).unwrap();
+            assert!(!kept.is_empty());
+            for solution in kept.as_slice() {
+                let at = continued
+                    .evaluate_point(&k, solution.start.param(0).unwrap())
+                    .unwrap();
+                assert!(distance(at, corner) <= tolerance);
+            }
+        }
+    }
+
+    #[test]
+    fn a_grazing_corner_requires_a_branch_that_reaches_it() {
+        check_grazing_corner_branch(|p| p);
+    }
+
+    /// Isometries preserve the three support equations and the missed distance;
+    /// swapping the curve's ends must not turn a missing corner into an endpoint.
+    #[test]
+    fn a_turned_or_mirrored_grazing_corner_requires_the_same_branch() {
+        check_grazing_corner_branch(|p| Vec3::new(p.y, p.z, p.x));
+        check_grazing_corner_branch(|p| Vec3::new(-p.x, p.y, p.z));
+        check_grazing_corner_branch(|p| Vec3::new(p.y, p.x, p.z));
+    }
 
     /// A body tolerance is not a vertex's end-gap budget. Normals turned by
     /// `theta = 0.000075` radians from z have displacement `2 |d| sin(theta/2)`

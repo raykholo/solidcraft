@@ -64,9 +64,8 @@ impl OffsetGeometryCreation {
     /// the images `V + d n(V)` of its ends that both faces have within `tol`. None for an edge
     /// the faces are tangent along, where the offsets touch all along it; none in a local
     /// operation, whose faces move by their own distances, nor beside a face the shell keeps
-    /// unmoved. On the first attempt only a common image of all incident faces is a
-    /// contact. Pair-only contacts keep the existing touching-wall rules: a nearly
-    /// smooth pair does not justify replacing the ordinary first construction.
+    /// unmoved. Only the last whole-shell attempt considers a common image of
+    /// every incident face. The earlier touching-wall attempt keeps its pair images.
     ///
     /// # Errors
     ///
@@ -98,14 +97,13 @@ impl OffsetGeometryCreation {
             _ => None,
         };
         for vertex in [start, end].into_iter().flatten() {
-            if let Some(Some(VertexImages::Common(image))) =
-                as_found_unless_defect(self.vertex_images(k, brep, executive, vertex))?
-            {
-                contacts.push(image);
-                continue;
-            }
-            if !k.touching_wall_rules() {
-                continue;
+            if k.incident_corner_images() {
+                if let Some(Some(VertexImages::Common(image))) =
+                    as_found_unless_defect(self.vertex_images(k, brep, executive, vertex))?
+                {
+                    contacts.push(image);
+                    continue;
+                }
             }
             let on_a = self.offset_vertex_image(k, brep, a, vertex)?;
             let on_b = self.offset_vertex_image(k, brep, b, vertex)?;
@@ -166,11 +164,12 @@ pub(super) fn run_through_contacts(
             cut = true;
             // Moving an existing end onto the exact contact creates no unmatched branch.
             // Only a split into two halves must be paired by the join below.
-            let before = if halves.len() == 1 {
-                Some(ends_at(k, &ssi, contacts, tol)?)
-            } else {
-                None
-            };
+            let before =
+                if halves.len() == 1 && (!k.touching_wall_rules() || k.incident_corner_images()) {
+                    Some(ends_at(k, &ssi, contacts, tol)?)
+                } else {
+                    None
+                };
             let kind = ssi.curve_types.get(piece).copied();
             let deviation = max2(ssi.deviations.get(piece).copied().unwrap_or(0.0), moved);
             for (i, [c3, uv1, uv2]) in halves.into_iter().enumerate() {
@@ -297,11 +296,14 @@ fn halves_to(
         onward.push(direction);
         worst = max2(worst, gap);
     }
-    let at_contact = miss <= crate::math::EFF_ZERO * (1.0 + contact.length());
+    // The earlier touching-wall attempt keeps its original tangent-only reading.
+    // Direct callers otherwise use the incident construction too.
+    let incident = !k.touching_wall_rules() || k.incident_corner_images();
+    let at_contact = !incident || miss <= crate::math::EFF_ZERO * (1.0 + contact.length());
     let straight = match *onward.as_slice() {
         [a, b] => at_contact && runs_on(a, b, sine),
         // it ends there
-        [a] => {
+        [a] if incident || miss <= tol => {
             let last = at > whole.mid();
             let end = if last { whole.max() } else { whole.min() };
             let tangent = c3.evaluate(k, end, 1, last, true)?;
