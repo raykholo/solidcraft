@@ -3402,6 +3402,21 @@ impl FilletBrep {
                             .ok_or_else(|| invalid(OP_TRIM, "no mark lock for the context"))?;
                         let orig_mark_type = lock.mark_type();
 
+                        // Snapshot the barriers before collect_faces marks the edges it crosses.
+                        let barriers: Vec<_> = target
+                            .edge_list()
+                            .iter()
+                            .copied()
+                            .filter(|&e| {
+                                marks.is_marked(
+                                    k,
+                                    TrimOriginalBody::Target,
+                                    Entity::Edge(e),
+                                    orig_mark_type,
+                                )
+                            })
+                            .collect();
+                        let mut walked_edges = Vec::new();
                         // collect all faces connected to pMatchedOrigFace without stepping
                         // over marked vertices and edges
                         collect_faces(
@@ -3414,7 +3429,7 @@ impl FilletBrep {
                             matched_orig_face,
                             orig_mark_type,
                             &mut collected_faces,
-                            None,
+                            Some(&mut walked_edges),
                             None,
                         )?;
 
@@ -3423,6 +3438,88 @@ impl FilletBrep {
                         for &f in &collected_faces {
                             // check for faces that 'leaked out' of the closed loop
                             if Some(f) == adj_orig_face {
+                                if !bad_trim {
+                                    eprintln!(
+                                        "DIAG trim-leak geom={g:?} solver={solver_id:?} side={ii} \
+                                         main={main_rail:?} intermediate={fb_edge:?} target={brep_edge:?} \
+                                         split={} uses={:?} rolled={:?} reverse={} \
+                                         seed={matched_orig_face:?} reached={adj_orig_face:?} \
+                                         inside={inside:?} candidates={pieces:?} midpoint={mid_pnt:?} \
+                                         binormal={:?} collected={collected_faces:?} \
+                                         barriers-before={barriers:?} crossed={walked_edges:?}",
+                                        fs.seam_split, fs.edgeuses, fs.rolled_faces, fs.reverse_trim,
+                                        fillet_eval.binormal,
+                                    );
+                                    let dump_edge = |body: &str, b: &Brep, e: EdgeId| -> Result<()> {
+                                        let (start, end) = edge::start_end_vertices(b, e)?;
+                                        let ivl = edge::interval(b, e)?;
+                                        let curve = b.edge(e)?.curve.as_ref();
+                                        let curve_ends = curve.map(|c| {
+                                            let range = c.natural_interval();
+                                            (
+                                                c.evaluate_point(k, range.min()),
+                                                c.evaluate_point(k, range.max()),
+                                            )
+                                        });
+                                        eprintln!(
+                                            "DIAG trim-edge body={body} edge={e:?} ends={start:?},{end:?} \
+                                             supports={:?} interval={ivl:?} curve-ends={curve_ends:?}",
+                                            edge::faces(b, e, None),
+                                        );
+                                        for (which, v, t) in [
+                                            ("start", start, ivl.min()),
+                                            ("end", end, ivl.max()),
+                                        ] {
+                                            eprintln!(
+                                                "DIAG trim-end body={body} edge={e:?} end={which} vertex={v:?} \
+                                                 point={:?} curve-point={:?} incident={:?}",
+                                                v.map(|v| crate::topology::vertex::point(b, v)),
+                                                curve.map(|c| c.evaluate_point(k, t)),
+                                                v.map(|v| crate::topology::vertex::edges(b, v, None)),
+                                            );
+                                            if body == "pseudo" {
+                                                eprintln!(
+                                                    "DIAG trim-class vertex={v:?} class={:?}",
+                                                    v.map(|v| self.fillet_vertex(v).map(|r| r.point_class_object())),
+                                                );
+                                            }
+                                        }
+                                        Ok(())
+                                    };
+                                    // All pieces, not just the geometry whose flood first leaked.
+                                    for (piece, geometry) in self.geoms().iter().enumerate() {
+                                        for side in 0..2 {
+                                            let others = if side == 0 {
+                                                &geometry.other_rails1
+                                            } else {
+                                                &geometry.other_rails2
+                                            };
+                                            for rail in geometry.rail(side).into_iter().chain(others.iter().copied()) {
+                                                eprintln!(
+                                                    "DIAG trim-rail geom={piece} solver={:?} side={side} rail={rail:?} record={:?}",
+                                                    geometry.fillet_solver(), self.fillet_edge(rail),
+                                                );
+                                                eprintln!("DIAG trim-dump {:?}", dump_edge("pseudo", self.brep(), rail));
+                                            }
+                                        }
+                                    }
+                                    // Include unmated rails and every inserted split piece.
+                                    for &e in fillet_brep.edge_list() {
+                                        let mate = (env.brep_mate)(e);
+                                        eprintln!("DIAG trim-mate intermediate={e:?} target={mate:?}");
+                                        eprintln!("DIAG trim-dump {:?}", dump_edge("intermediate", fillet_brep, e));
+                                        if let Some(mate) = mate {
+                                            eprintln!("DIAG trim-dump {:?}", dump_edge("target-mate", target, mate));
+                                        }
+                                    }
+                                    for &e in &barriers {
+                                        eprintln!("DIAG trim-dump {:?}", dump_edge("target-barrier", target, e));
+                                    }
+                                    for &e in &walked_edges {
+                                        eprintln!("DIAG trim-dump {:?}", dump_edge("target-crossed", target, e));
+                                    }
+                                    eprintln!("DIAG trim-leak-end geom={g:?} side={ii}");
+                                }
                                 bad_trim = true;
                             }
 

@@ -2157,7 +2157,9 @@ fn pass_split_at_contact_crossings(
             // the creases the pieces roll over, their contacts lying past them, taken as tangent
             // by the roll-over for this pass alone (`Kernel::rolled_creases`)
             let before = std::mem::replace(&mut k.rolled_creases, split.rolled_creases);
+            eprintln!("DIAG split-pass-begin overflow={} edges={edges:?} sizes={sizes:?}", p.overflow.is_some());
             let made = pass(k, b, again, &mut stopped);
+            eprintln!("DIAG split-pass-end outcome={:?}", made.as_ref().map(|r| r.as_ref().map(|_| ())));
             k.rolled_creases = before;
             Ok(Some(made?))
         },
