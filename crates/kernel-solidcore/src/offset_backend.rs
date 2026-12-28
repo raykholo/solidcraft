@@ -502,7 +502,7 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
             // trying incident corners. Never multiply this extra construction through the
             // node/gap retries or the hint probes. A refused extra attempt keeps the complete
             // original refusal, including its tested hint and failure code.
-            let first = Err(Box::new((crate::failure::remember(error, code), None)));
+            let first = Err(Box::new((crate::failure::remember(error, code.clone()), None)));
             let settled = if corner_gap && crate::rigor::rigor() != crate::rigor::Rigor::Fast {
                 solidcore_ops::session::settling_by(first, || once(thickness, ShellRules::IncidentImages), stands)
             } else {
