@@ -1,0 +1,1 @@
+offset: offset edges at a smooth end of a crease share the vertex normal image instead of separate grazing cuts (#39208)

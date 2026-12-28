@@ -544,3 +544,76 @@ fn lofts_with_straight_edges_of_uneven_pace_mesh_finely() {
         assert!((volume - exact.volume).abs() < chord * exact.area, "{name}: mesh {volume}, body {}", exact.volume);
     }
 }
+
+/// #39208: the exact reported recipe, including its block-first joins. At the two
+/// cardinal contacts the loft, block and cylinder have one normal, so their insets
+/// share a point. The old trim could stop on different grazing roots instead.
+///
+/// Independent volume checks use straight portions of the completed shell, avoiding
+/// an unproved integral of the reparameterised loft. A block slice of length B - 2
+/// has volume `(B - 2) * (W*H - (W - 2t)*(H - 2t))`; a cylinder slice of length P - 2
+/// has volume `(P - 2) * pi * (r*r - (r - t)*(r - t))`. Both cuts stand 1 mm from the
+/// joins and end caps, beyond these walls. These are material volumes, not cavity
+/// volumes or values measured from an earlier release. The reported 1371.31059 is
+/// deliberately not a whole-duct oracle.
+#[test]
+fn a_rectangle_to_equal_width_circle_duct_shells_closed() {
+    for wall in [0.125, 0.03125] {
+        equal_width_duct_volumes([13.996, 43.349, 29.575, 52.211, 9.318, 21.6745], wall, false);
+    }
+    // A neighbour already covered in solidcore's offset tests: block first, circle
+    // diameter equal to the short side, without the straight cylinder. Its existing
+    // whole-volume expectations remain unchanged there.
+    equal_width_duct_volumes([10.0, 47.809, 31.016, 46.051, 0.0, 23.904], 0.2, false);
+}
+
+/// The same failing duct turned cyclically, (x,y,z) -> (y,z,x). All dimensions and
+/// the two closed-form slice volumes above are invariant under this proper rotation.
+/// It also exchanges the long and short world-coordinate directions.
+#[test]
+fn a_turned_equal_width_circle_duct_uses_the_same_inner_corners() {
+    equal_width_duct_volumes([13.996, 43.349, 29.575, 52.211, 9.318, 21.6745], 0.125, true);
+}
+
+fn equal_width_duct_volumes([block, width, height, loft, pipe, a]: [f64; 6], wall: f64, turned: bool) {
+    let place = |p: [f64; 3]| if turned { [p[1], p[2], p[0]] } else { p };
+    let r = 0.5 * height;
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"corner": place([-block, 0.0, 0.0]), "length": if turned { width } else { block }, "width": if turned { height } else { width }, "height": if turned { block } else { height }, "operation": "new", "body_name": "A"}));
+    for (name, x) in [("R", 0.0), ("O", loft)] {
+        run(&mut s, "sketch.create", json!({"plane": {"origin": place([x, 0.0, 0.0]), "x_dir": place([0.0, 1.0, 0.0]), "y_dir": place([0.0, 0.0, 1.0])}, "name": name}));
+        if name == "R" {
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [width, height]}));
+        } else {
+            run(&mut s, "sketch.circle.center", json!({"center": [a, r], "radius": r}));
+        }
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    run(&mut s, "solid.loft", json!({"sections": [{"sketch": "R"}, {"sketch": "O"}], "operation": "join", "targets": ["A"]}));
+    if pipe > 0.0 {
+        run(&mut s, "solid.cylinder", json!({"base": place([loft, a, r]), "axis": place([1.0, 0.0, 0.0]), "radius": r, "height": pipe, "operation": "join", "targets": ["A"]}));
+    }
+    run(&mut s, "solid.shell", json!({"thickness": wall, "faces": [], "body": "A"}));
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(measured["bodies"][0]["kernel"]["shells"], 2, "{measured}");
+    let classes = run(&mut s, "inspect.classify_points", json!({"body": "A", "points": [place([-0.5 * block, a, 0.5 * wall]), place([-0.5 * block, a, 2.0 * wall])]}));
+    assert_eq!(classes["results"][0]["class"], "inside", "{classes}");
+    assert_eq!(classes["results"][1]["class"], "outside", "{classes}");
+
+    let mut slices = vec![(
+        -block + 1.0,
+        block - 2.0,
+        (block - 2.0) * (width * height - (width - 2.0 * wall) * (height - 2.0 * wall)),
+    )];
+    if pipe > 2.0 {
+        slices.push((loft + 1.0, pipe - 2.0, (pipe - 2.0) * std::f64::consts::PI * (r * r - (r - wall) * (r - wall))));
+    }
+    for (x, length, want) in slices {
+        let size = place([length, width + 2.0, height + 2.0]);
+        run(&mut s, "solid.box", json!({"corner": place([x, -1.0, -1.0]), "length": size[0], "width": size[1], "height": size[2], "operation": "intersect", "targets": ["A"]}));
+        let measured = run(&mut s, "inspect.measure", json!({}));
+        let got = measured["bodies"][0]["volume_mm3"].as_f64().unwrap();
+        assert!((got - want).abs() < 1e-5 * want, "turned={turned}, wall={wall}, x={x}: {got} mm³, expected {want}");
+        run(&mut s, "edit.undo", json!({}));
+    }
+}

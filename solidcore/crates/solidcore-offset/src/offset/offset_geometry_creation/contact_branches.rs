@@ -24,8 +24,9 @@
 //! with the station's point and tangent, runs to `Q`, the longest of a halving run that is
 //! proved within the edge's tolerance of both surfaces over its length, and its image in each
 //! surface's parameters within it of the span at every parameter. A curve whose two
-//! halves do not run straight on is cut at `Q`, one that ends there with another tangent than
-//! its span's is given the span, and the pieces are joined again by these tangents.
+//! halves do not run straight on is cut at `Q`, one that misses `Q` or ends there with
+//! another tangent than its span's is given the span, and the pieces are joined again by
+//! these tangents.
 
 use super::{
     b_spline_part, contains, det, distance, join_through_tangent_points, max2, BSplineCurve,
@@ -95,6 +96,10 @@ impl OffsetGeometryCreation {
             _ => None,
         };
         for vertex in [start, end].into_iter().flatten() {
+            if let Some(image) = self.smooth_vertex_image(k, brep, executive, vertex)? {
+                contacts.push(image);
+                continue;
+            }
             let on_a = self.offset_vertex_image(k, brep, a, vertex)?;
             let on_b = self.offset_vertex_image(k, brep, b, vertex)?;
             if distance(on_a, on_b) <= tol {
@@ -124,9 +129,10 @@ pub(super) fn as_found_unless_defect<T>(r: Result<T>) -> Result<Option<T>> {
 /// one of the `contacts` that it meets, or cut there (see the module docs). A curve whose spans
 /// to a point are not proved is left as it is: it does not meet it.
 ///
-/// `None` where nothing is cut, or where more curves end at the contacts than in `found`: a cut
+/// `None` where nothing is cut, or where a split leaves unmatched ends at the contacts: a cut
 /// at a turn gives two halves that each run on along another curve, so one whose halves are
 /// left over was no turn (the spans' directions at the point are only as good as the spans).
+/// Moving an existing endpoint to its contact needs no matching half.
 ///
 /// # Errors
 ///
@@ -142,6 +148,7 @@ pub(super) fn run_through_contacts(
     let mut ssi = found.clone();
     let sine = det::sin(tangency_tol_radians.abs().min(PI / 2.0));
     let mut cut = false;
+    let mut end_budget = ends_at(k, found, contacts, tol)?;
     for &contact in contacts {
         for piece in 0..ssi.curves_3d.len() {
             k.check_cancelled(OP_MATE)?;
@@ -150,6 +157,13 @@ pub(super) fn run_through_contacts(
                 continue;
             };
             cut = true;
+            // Moving an existing end onto the exact contact creates no unmatched branch.
+            // Only a split into two halves must be paired by the join below.
+            let before = if halves.len() == 1 {
+                Some(ends_at(k, &ssi, contacts, tol)?)
+            } else {
+                None
+            };
             let kind = ssi.curve_types.get(piece).copied();
             let deviation = max2(ssi.deviations.get(piece).copied().unwrap_or(0.0), moved);
             for (i, [c3, uv1, uv2]) in halves.into_iter().enumerate() {
@@ -162,6 +176,10 @@ pub(super) fn run_through_contacts(
                     put(&mut ssi.curve_types, at, kind);
                 }
             }
+            if let Some(before) = before {
+                let after = ends_at(k, &ssi, contacts, tol)?;
+                end_budget = end_budget.saturating_add(after.saturating_sub(before));
+            }
         }
     }
     if !cut {
@@ -169,7 +187,7 @@ pub(super) fn run_through_contacts(
     }
     let [(s1, _), (s2, _)] = supports;
     join_through_tangent_points(k, &mut ssi, [s1, s2], tol, tangency_tol_radians)?;
-    let left_over = ends_at(k, &ssi, contacts, tol)? > ends_at(k, found, contacts, tol)?;
+    let left_over = ends_at(k, &ssi, contacts, tol)? > end_budget;
     Ok((!left_over).then_some(ssi))
 }
 
@@ -200,7 +218,8 @@ fn put<T>(list: &mut Vec<T>, at: usize, value: T) {
 
 /// The halves of curve `piece` of `ssi` cut where it is nearest `contact`, each run to it, and
 /// the bound on their end spans' distance from the `supports`. `None` for an exact curve, for
-/// one that runs through the point, or ends at it, along its spans' tangents (within `sine`),
+/// one that runs through the point to rounding, or ends at it, along its spans' tangents
+/// (within `sine`),
 /// and where a span is not proved: the curve does not meet the point.
 ///
 /// # Errors
@@ -271,16 +290,20 @@ fn halves_to(
         onward.push(direction);
         worst = max2(worst, gap);
     }
+    let at_contact = miss <= crate::math::EFF_ZERO * (1.0 + contact.length());
     let straight = match *onward.as_slice() {
-        [a, b] => runs_on(a, b, sine),
+        [a, b] => at_contact && runs_on(a, b, sine),
         // it ends there
-        [a] if miss <= tol => {
+        [a] => {
             let last = at > whole.mid();
             let end = if last { whole.max() } else { whole.min() };
             let tangent = c3.evaluate(k, end, 1, last, true)?;
-            tangent
-                .get(1)
-                .is_some_and(|&d| runs_on(a, if last { -d } else { d }, sine))
+            // A correct tangent does not put the endpoint at the common point. Two
+            // independently stopped traces can otherwise leave a gap wider than tol.
+            at_contact
+                && tangent
+                    .get(1)
+                    .is_some_and(|&d| runs_on(a, if last { -d } else { d }, sine))
         }
         _ => true,
     };
@@ -477,6 +500,7 @@ mod tests {
     /// the point stay as they are, and so does one that turns there with no other to run on
     /// along.
     #[test]
+    #[allow(clippy::too_many_lines)] // shared 3D/UV fixture, branch and endpoint invariants
     fn a_curve_turning_onto_the_other_branch_is_cut_where_the_surfaces_touch() {
         let k = Kernel::default();
         let p = Point3::new;
@@ -564,6 +588,22 @@ mod tests {
             &[(0.0, -1.0), (0.0, 1.0)],
         ]);
         assert!(through(&straight).is_none());
+        // An end short of the contact has the right tangent already. It still has to
+        // reach the shared point, including where its miss exceeds the edge tolerance.
+        // On z = xy, (x, 0, 0) is exact for every x: extending to x = 0 needs no tolerance.
+        for sign in [-1.0, 1.0] {
+            for miss in [0.5e-6, 3e-6] {
+                for swapped in [false, true] {
+                    let xy = |x| if swapped { (0.0, x) } else { (x, 0.0) };
+                    let short = intersection(&[&[xy(sign), xy(sign * miss)]]);
+                    let repaired = through(&short).unwrap();
+                    let [far, near] = ends(&repaired)[0];
+                    let (x, y) = xy(sign);
+                    assert!((far - p(x, y, 0.0)).length() < tol);
+                    assert!(near.length() < 1e-12, "{near:?}");
+                }
+            }
+        }
         // a turn whose halves run on along no other curve is kept whole
         let alone = intersection(&[&[(-1.0, 0.0), (0.0, 0.0), (0.0, 1.0)]]);
         assert!(through(&alone).is_none());
