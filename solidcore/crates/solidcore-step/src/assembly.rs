@@ -1563,6 +1563,10 @@ impl<'t> Assembly<'t> {
     /// [`Self::finish`] with the faces as the reader gave them. The file faces a refusal names
     /// are added to `reading`'s `named`, and the one a loop of no area refuses to its `empty`.
     fn finish_as_given(mut self, item: u64, name: String, shells: Vec<Vec<(u32, bool)>>, kind: Kind, reading: &mut Reading) -> R<Solid> {
+        eprintln!("DIAG assembly item #{item} tolerance {} kind {kind:?}", self.tol);
+        for face in &self.faces {
+            eprintln!("DIAG input face #{} surface {:?} outer {:?} loops {:?}", face.origin, face.surface, face.outer, face.loops);
+        }
         let mut notes = Vec::new();
         let mut shells = shells;
         let before_shells = shells.clone();
@@ -1614,6 +1618,10 @@ impl<'t> Assembly<'t> {
         // A face on a sphere or torus that is the rest of it round a patch its loop bounds gets
         // the surface's seams, its loop a hole in it.
         let outsides = self.complete_outsides(&shells)?;
+        eprintln!("DIAG item #{item} completed outside faces {outsides}");
+        for face in &self.faces {
+            eprintln!("DIAG completed face #{} surface {:?} outer {:?} loops {:?}", face.origin, face.surface, face.outer, face.loops);
+        }
         reading.completed.clone_from(&self.completed_either_way);
         reading.inside_out.clear();
         if outsides > 0 {
@@ -1789,6 +1797,7 @@ impl<'t> Assembly<'t> {
                     domains.push(domain);
                 }
                 Err(m) => {
+                    eprintln!("DIAG face pcurves failed index {fi}: {m}");
                     failed += 1;
                     let origin = self.faces.get(fi).map_or(0, |f| f.origin);
                     if failed_faces.len() < MAX_NAMED_FAILURES {
@@ -2849,6 +2858,7 @@ impl<'t> Assembly<'t> {
             None => (None, None, None),
         };
         let mut surface = form.clone().unwrap_or_else(|| label.clone());
+        eprintln!("DIAG face #{} label {label:?} extent {extent:?} form domain {box_on_form:?}", face.origin);
         // A face that winds round its axis more than a turn is on a form that does not close:
         // no analytic surface has it (SMLib's cylinder is one turn), so it is a spline face.
         let wound = extent.is_some_and(crate::kernel::form::winds);
@@ -2916,6 +2926,7 @@ impl<'t> Assembly<'t> {
 
         // Without a kernel, a use with neither is refused below with why.
         let missing = exact.iter().flatten().any(Option::is_none);
+        eprintln!("DIAG face index {fi} missing exact pcurves {missing} wound {wound}");
         // Closed forms taken on the uncut form, and the producer's pcurves, are given as they
         // are: made again on the form, they would have none.
         // A maker that does not take every such use is as none.
@@ -2943,7 +2954,12 @@ impl<'t> Assembly<'t> {
                             .ok_or_else(|| unsupported("a face on an unbounded surface without closed-form pcurves"))?,
                     },
                 };
-                Some(trims.trims(&self.trim_face(&label, form.as_ref(), domain, &edge_loops, exact)?)?)
+                let made = trims.trims(&self.trim_face(&label, form.as_ref(), domain, &edge_loops, exact)?);
+                eprintln!(
+                    "DIAG face index {fi} kernel trims result {:?}",
+                    made.as_ref().map(|loops| loops.iter().map(Vec::len).collect::<Vec<_>>())
+                );
+                Some(made?)
             }
             _ => None,
         };

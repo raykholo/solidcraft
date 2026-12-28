@@ -68,6 +68,80 @@ fn rel(a: f64, b: f64) -> f64 {
     (a - b).abs() / b.abs().max(1e-9)
 }
 
+/// Diagnostic reproduction of #43425, using the command's cone section and cutter coordinates.
+/// The bores miss the axis, so both sphere poles and the cone tip survive. All equatorial
+/// extrema survive too: the ball is 81.994 mm on each axis; the cone is 48.132 by 48.132 by 59.233 mm.
+/// Volumes are logged against the report; roundtrip volume checks preserve the source rather
+/// than treating the report's measured values as independent analytic expectations.
+#[test]
+fn holes_beside_poles_step_import_diagnostic() {
+    let mut failed = Vec::new();
+    for (name, is_ball, expected, reported) in [
+        ("ball", true, Vec3::new(81.994, 81.994, 81.994), 252_744.177),
+        ("cone", false, Vec3::new(48.132, 48.132, 59.233), 33_318.879),
+    ] {
+        eprintln!("DIAG case {name} begin");
+        let (mut body, holes) = if is_ball {
+            (
+                sphere(Vec3::ZERO, 40.997).unwrap_or_else(|e| panic!("{name} sphere: {e:?}")),
+                vec![
+                    (Vec3::new(-10.486_513_090_531_433, 3.720_247_033_499_846_5, -122.991), 11.126, 245.982),
+                    (Vec3::new(4.798_695_824_796_868_5, 0.103_586_383_998_323_11, -122.991), 4.7993, 245.982),
+                ],
+            )
+        } else {
+            let section = [Vec2::ZERO, Vec2::new(24.066, 0.0), Vec2::new(0.0, 59.233)];
+            let plane = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+            let region = Region2 { outer: Loop2::polygon(&section), holes: Vec::new() };
+            let mut bodies = revolve(&plane, &[region], Vec2::ZERO, Vec2::Y, std::f64::consts::TAU)
+                .unwrap_or_else(|e| panic!("{name} revolve: {e:?}"));
+            assert_eq!(bodies.len(), 1, "{name} source cone");
+            (
+                bodies.pop().unwrap_or_else(|| panic!("{name} missing cone")),
+                vec![(Vec3::new(4.174_554_972_487_97, 0.105_255_132_585_656_6, -177.699), 4.1748, 355.398)],
+            )
+        };
+        for (index, (base, radius, height)) in holes.into_iter().enumerate() {
+            let tool = cylinder(base, Vec3::Z, radius, height).unwrap_or_else(|e| panic!("{name} tool {index}: {e:?}"));
+            body = boolean(&body, &tool, BoolOp::Cut)
+                .unwrap_or_else(|e| panic!("{name} cut {index}: {e:?}"))
+                .unwrap_or_else(|| panic!("{name} cut {index} emptied the body"));
+        }
+        let before = measure(&body).unwrap_or_else(|e| panic!("{name} source measure: {e:?}"));
+        let source_size = before.bbox.max - before.bbox.min;
+        eprintln!("DIAG case {name} source volume {} report {reported} size {source_size:?}", before.volume);
+        assert!(source_size.dist(expected) < 1e-4, "{name} source size {source_size:?} expected {expected:?}");
+        let text = step_export(&[&body], name).unwrap_or_else(|e| panic!("{name} export: {e:?}"));
+        let imported = match step_import_with_workers(&text, 1) {
+            Ok(imported) => imported,
+            Err(error) => {
+                eprintln!("DIAG case {name} import error {error:?}");
+                failed.push(format!("{name}: {error:?}"));
+                continue;
+            }
+        };
+        eprintln!("DIAG case {name} warnings {:?}", imported.warnings);
+        let [read] = imported.bodies.as_slice() else {
+            failed.push(format!("{name}: {} imported bodies", imported.bodies.len()));
+            continue;
+        };
+        let after = match measure(&read.body) {
+            Ok(after) => after,
+            Err(error) => {
+                eprintln!("DIAG case {name} imported measure error {error:?}");
+                failed.push(format!("{name}: imported measure {error:?}"));
+                continue;
+            }
+        };
+        let size = after.bbox.max - after.bbox.min;
+        eprintln!("DIAG case {name} closed {} volume {} size {size:?}", read.closed, after.volume);
+        if !read.closed || size.dist(expected) >= 1e-4 || rel(after.volume, before.volume) >= 1e-6 {
+            failed.push(format!("{name}: closed {}, volume {}, size {size:?}", read.closed, after.volume));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
 /// A single spherical face bounded by one meridian edge used in both directions.
 /// `end_angle` is measured from the north pole toward the seam; PI is the south pole.
 fn seam_sphere_step(center: Vec3, radius: f64, axis: Vec3, reference: Vec3, azimuth: f64, reverse_edge: bool, end_angle: f64) -> String {

@@ -960,6 +960,7 @@ impl Assembly<'_> {
             for (li, l) in face.loops.iter().enumerate() {
                 let Bound::Edges(es) = l else { continue };
                 let mut w = self.winding(&eval, es, periods, &poles)?;
+                eprintln!("DIAG seam face #{} loop {li} winding {w:?} through pole {}", face.origin, found.as_ref().is_some_and(|ax| self.through_pole(es, ax)));
                 // A spline closed in both directions has two possible seam curves. The rims of
                 // the band tell us which parameter wraps. Both rims must wrap the same way.
                 if dom.iter().all(Option::is_some)
@@ -2971,9 +2972,11 @@ impl Assembly<'_> {
         let Some(ax) = axis(&BSurface::Sphere { frame: frame.clone(), radius }) else { return Ok(false) };
         let about = Perpendicular::new(&ax);
         let own = !apart || self.seams_are_own(&rings, &seams, &ax)?;
+        let beside = if own { self.beside_a_pole(&rings, &about)? } else { None };
+        eprintln!("DIAG sphere index {fi} rings {} seams {seams:?} apart {apart} own {own} beside {beside:?}", rings.len());
         // An unresolved hull cannot certify the written axis safe. Seating still has to
         // prove the same face from its rims and seams before it changes anything.
-        if own && !self.beside_a_pole(&rings, &about)?.unwrap_or(true) {
+        if own && !beside.unwrap_or(true) {
             return Ok(false);
         }
         let patches = rings.iter().map(|r| self.loop_samples(r)).collect::<R<Vec<_>>>()?;
@@ -3227,6 +3230,10 @@ impl Assembly<'_> {
             // About it, the loop runs once round the way u falls: else the patch is not one this
             // turn makes a cap of. One other loop at most runs round the lower pole.
             let Some(sweeps) = sweeps(self, &ax) else { continue };
+            eprintln!(
+                "DIAG sphere index {fi} proposed seat {li} sweeps {:?}",
+                sweeps.iter().map(|s| (s.turns, s.area, s.error)).collect::<Vec<_>>()
+            );
             let (own, others): (Vec<_>, Vec<_>) =
                 sweeps.iter().map(|s| s.turns).enumerate().filter(|(_, turns)| *turns != 0).partition(|(k, _)| *k == li);
             let opposite = match (own.as_slice(), others.as_slice()) {
@@ -3251,6 +3258,7 @@ impl Assembly<'_> {
             return Ok(false);
         }
         let Some((seam, frame)) = self.sphere_seam_clear_of(loops, frame, ax.z, radius, &[])? else { return Ok(false) };
+        eprintln!("DIAG sphere index {fi} seated with whole-sphere seam");
         let Some(face) = self.faces.get_mut(fi) else { return Ok(false) };
         face.loops.splice(0..0, seam);
         face.outer = Some(0);
