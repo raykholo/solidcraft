@@ -60,3 +60,20 @@ fn a_ducts_quick_shell_preview_leaves_the_answer_to_the_full_one() {
         }
     });
 }
+
+/// The issue's block of #40687: a round whose middle radius ends 0.000009 mm past the hollow's end.
+#[test]
+fn check_40687_closed_shell_beside_a_peak() {
+    for (mid, wall) in [(0.0870006, 1.305), (0.0870006, 1.304), (0.0870006, 1.306), (0.09, 1.35), (0.0870006, 1.3050091), (0.0870012, 1.305)] {
+        let mut s = Session::new();
+        run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 24, "width": 15, "height": 18}));
+        run(
+            &mut s,
+            "solid.fillet",
+            json!({"edges": [[0, 7.5, 18]], "radius": 1.5, "type": "variable", "radius2": 1.5, "start": [0, 0, 18], "mid": [[mid, 1.52]]}),
+        );
+        let made = s.execute("solid.shell", &json!({"faces": [], "thickness": wall}));
+        let v = s.execute("inspect.measure", &json!({})).map(|m| m["volume_mm3"].clone());
+        eprintln!("DIAG mid={mid} wall={wall} ok={} error={:?} volume={v:?}", made.is_ok(), made.err().map(|e| e.to_string()));
+    }
+}
