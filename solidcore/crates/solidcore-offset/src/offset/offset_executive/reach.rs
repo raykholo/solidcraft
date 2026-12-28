@@ -512,7 +512,13 @@ pub(super) fn carried_on_by_margin(
         return Ok(base.clone());
     }
     if round.local {
-        if let Some(wall) = ConeForm::read(k, base)? {
+        let wall = ConeForm::read(k, base)?;
+        eprintln!(
+            "DIAG cone_extension spline={} wall={wall:?} margin={margin} runs={}",
+            matches!(base.kind(), SurfaceKind::BSpline(_)),
+            runs.len()
+        );
+        if let Some(wall) = wall {
             return extended_as(k, base, Some(&wall), margin, runs);
         }
     }

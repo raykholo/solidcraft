@@ -404,6 +404,114 @@ fn moves_one_after_the_other_stay_on_the_round_wall() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// The reported D-shaped bar (#41816), including its outward draft: at height `z`,
+/// `r = 9 + z tan(3°)` and the flat stands at `c = 4.5 + z tan(3°) + d / cos(3°)`.
+/// Its section has area `r² (π/2 + asin(c/r)) + c sqrt(r² - c²)`. With `a = r - c`
+/// constant, an antiderivative with respect to `r` is
+/// `F(r) = r³ (π/2 + asin(1 - a/r))/3 + sqrt(2ar - a²) (3r² - 7ar + 2a²)/9`.
+/// Thus the volume is `(F(9 + 6 tan(3°)) - F(9)) / tan(3°)`, without quadrature.
+/// Check every intermediate move, with the extrusion along Z and along X, including
+/// the one-move and inward controls that the report says already work.
+#[test]
+fn a_drafted_d_bars_flat_moves_in_steps_with_the_closed_form_volume() {
+    let angle = PI / 60.0;
+    let (slope, lean) = (det::tan(angle), det::cos(angle));
+    let volume = |distance: f64| {
+        let a = 4.5 - distance / lean;
+        let primitive = |r: f64| {
+            let sector = r * r * r * (PI / 2.0 + det::asin(1.0 - a / r)) / 3.0;
+            let s = (2.0 * a * r - a * a).sqrt();
+            sector + s * (3.0 * r * r - 7.0 * a * r + 2.0 * a * a) / 9.0
+        };
+        (primitive(9.0 + 6.0 * slope) - primitive(9.0)) / slope
+    };
+    // Check the report's rounded answer independently of either offset construction.
+    assert!((volume(3.0) - 1_519.701).abs() < 0.0005);
+    let cases: [(&str, &[f64]); 6] = [
+        ("one outward move", &[3.0]),
+        ("two equal outward moves", &[1.5, 1.5]),
+        ("three outward moves", &[1.0, 1.0, 1.0]),
+        ("unequal outward moves", &[0.5, 2.0]),
+        ("shorter outward control", &[2.0]),
+        ("inward control", &[-2.0, -2.0]),
+    ];
+    for turned in [false, true] {
+        // A cyclic permutation preserves handedness and puts the profile on YZ.
+        let place = |[x, y, z]: [f64; 3]| {
+            if turned {
+                [z, x, y]
+            } else {
+                [x, y, z]
+            }
+        };
+        for (what, steps) in cases {
+            let case = format!("{what}, turned={turned}");
+            let half = 7.794_228_634_059_948;
+            let outline = [
+                Curve::Line {
+                    start: place([half, 4.5, 0.0]),
+                    end: place([-half, 4.5, 0.0]),
+                },
+                Curve::Arc {
+                    center: [0.0; 3],
+                    axis: place([0.0, 0.0, 1.0]),
+                    reference: place([1.0, 0.0, 0.0]),
+                    radius: 9.0,
+                    start: 5.0 * PI / 6.0,
+                    end: 13.0 * PI / 6.0,
+                },
+            ];
+            // The command's positive taper grows the profile; ops' draft is positive inward.
+            let bar = extrude(
+                &outline,
+                place([0.0, 0.0, 1.0]),
+                6.0,
+                -angle,
+                DraftCorner::default(),
+                true,
+            )
+            .unwrap_or_else(|e| panic!("{case}: extrude: {e:?}"));
+            // As with the neighbouring swept parts, start from the recorded extrusion.
+            // Keep each move's actual result for the next move, in the same session.
+            let record = bar
+                .to_record()
+                .unwrap_or_else(|e| panic!("{case}: write record: {e:?}"))
+                .0;
+            let bar = Body::from_record(&record, true)
+                .unwrap_or_else(|e| panic!("{case}: read record: {e:?}"))
+                .0;
+            let mut distance = 0.0;
+            for step in steps {
+                let order = bar
+                    .to_record()
+                    .unwrap_or_else(|e| panic!("{case} at {distance}: order: {e:?}"))
+                    .1;
+                let pick = place([0.0, 4.5 + 3.0 * slope + distance / lean, 3.0]);
+                let face = bar
+                    .face_at(&order, pick, 1e-3)
+                    .unwrap_or_else(|e| panic!("{case} at {distance}: pick: {e:?}"))
+                    .unwrap_or_else(|| panic!("{case} at {distance}: no flat at {pick:?}"));
+                offset_faces(&bar, &order, &[face], *step)
+                    .unwrap_or_else(|e| panic!("{case} at {distance} by {step}: move: {e:?}"));
+                distance += step;
+                let got = bar
+                    .volume(1e-10)
+                    .unwrap_or_else(|e| panic!("{case} at {distance}: volume: {e:?}"));
+                let want = volume(distance);
+                eprintln!("DIAG d_bar {case} distance={distance} got={got} want={want}");
+                assert!(
+                    (got - want).abs() < 1e-6,
+                    "{case} at {distance}: {got}, closed form {want}"
+                );
+                let report = bar
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{case} at {distance}: check: {e:?}"));
+                assert!(report.is_valid(), "{case} at {distance}: {}", report.text);
+            }
+        }
+    }
+}
+
 /// The integral of `height(t)` over a circle of radius `r` whose middle is `off` from a wall, `t`
 /// the distance from the wall: over the circle's chord there, summed over its half angle.
 #[allow(clippy::disallowed_methods)] // the volumes by hand, not the kernel's
