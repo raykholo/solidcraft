@@ -1,0 +1,1 @@
+offset: tangent neighbours trim the actual spatial edge against their offset surface trace, so drafted rounded chamfers share one inner corner (#40666)
