@@ -1,0 +1,1 @@
+blend: an already-mated edge is imprinted into another coincident face only after isolated operands prove the contact copies can be joined; otherwise the ordinary coincidence path is preserved (#39221)

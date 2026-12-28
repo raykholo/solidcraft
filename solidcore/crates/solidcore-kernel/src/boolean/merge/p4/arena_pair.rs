@@ -21,7 +21,7 @@ use super::notification_keys::NotificationKeys;
 use crate::boolean::topology_intersector::p1 as ti;
 use crate::boolean::topology_intersector::p1::IntersectorBrep;
 use crate::boolean::topology_intersector::p2::IntersectorBrepP2;
-use crate::boolean::topology_intersector::p3::IntersectorBrepP3;
+use crate::boolean::topology_intersector::p3::{CurveOnSurfaces, IntersectorBrepP3};
 use crate::curve::curve::Curve as SmCurve;
 use crate::error::boolean::BooleanFailure;
 use crate::error::geom::GeomFailure;
@@ -2596,6 +2596,84 @@ impl MergeIntervalBrep<H> for ArenaPair<'_> {
 /// The B-rep walks of `MergeCoincidentSurfaces` (`boolean.topology_intersector_p3`):
 /// each hook runs the unit's function on the operand the handle names.
 impl IntersectorBrepP3<H> for ArenaPair<'_> {
+    fn contact_imprint_is_joinable(
+        &self,
+        k: &mut Kernel,
+        intersector: &ti::TopologyIntersector<H>,
+        input: &CurveOnSurfaces<H>,
+    ) -> crate::Result<bool> {
+        // No live topology or notification callback may see a failed proof. Trial
+        // copies preserve arena slots (and exact surface definitions), so the same
+        // input handles and mate maps name the same geometry in this isolated pair.
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT preflight: {input:?}");
+        let prove = || -> crate::Result<bool> {
+            let mut primary = self
+                .brep(brep_h(0))
+                .ok_or_else(|| invalid("missing primary B-rep"))?
+                .clone_for_trial_keeping_definitions()?;
+            let mut other = self
+                .brep(brep_h(1))
+                .ok_or_else(|| invalid("missing other B-rep"))?
+                .clone_for_trial_keeping_definitions()?;
+            let mut curves = self
+                .curves
+                .iter()
+                .map(SmCurve::clone_for_evaluation)
+                .collect::<crate::Result<Vec<_>>>()?;
+            let mut extra = self
+                .extra
+                .iter()
+                .map(SmCurve::clone_for_evaluation)
+                .collect::<crate::Result<Vec<_>>>()?;
+            let mut records = self.records.clone();
+            let mut attributes = self.attributes.clone();
+            let mut primary_context = self.primary_context.metadata_copy();
+            let mut other_context = self.other_context.as_deref().map(Context::metadata_copy);
+            let cache_kernels = self.cache_kernels.each_ref().map(|k| k.metadata_view(&k.context));
+            let mut isolated = Self::new(
+                &mut primary,
+                Some(&mut other),
+                &mut curves,
+                &mut extra,
+                &mut records,
+                &mut attributes,
+                cache_kernels,
+                &mut primary_context,
+                other_context.as_mut(),
+                self.keys,
+            );
+            let mut intersector = intersector.clone();
+            let mut query = k.metadata_view(&k.context);
+            let merged = intersector.merge_curve_on_surfaces(&mut query, &mut isolated, input)?;
+            if let Some(error) = isolated.take_identity_failure() {
+                return Err(error);
+            }
+            // A successful ordinary edge deletion is not a proof that an extra
+            // contact can be joined. Require evidence from GlueEdgesGeneral itself.
+            Ok(!merged.contact_copies.is_empty())
+        };
+        match prove() {
+            Ok(joinable) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                eprintln!("CONTACT preflight finished: joinable={joinable}");
+                Ok(joinable)
+            }
+            Err(error)
+                if std::iter::successors(Some(&error), |e| e.cause())
+                    .any(|e| e.is_cancelled() || matches!(e, SolidError::OutOfFuel { .. })) =>
+            {
+                Err(error)
+            }
+            Err(error) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                eprintln!("CONTACT preflight refused: {error}");
+                let _ = error;
+                Ok(false)
+            }
+        }
+    }
+
     fn surface_face(&self, surface: H) -> crate::Result<Option<H>> {
         TopologyObjects::surface_face(self, surface)
     }

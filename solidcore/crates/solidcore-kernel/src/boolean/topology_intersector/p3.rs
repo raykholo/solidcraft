@@ -73,8 +73,10 @@
 //!   upstream's plain `Relate` and its repair. An unambiguous endpoint pairing must fit
 //!   the stored intersection tolerances; existing vertex mates survive coalescing, and
 //!   deleted children leave both the search and the later classification bookkeeping.
-//! - A mated edge is still imprinted into a coincident face that its mate does not
-//!   bound. Coincident copies with shared ends and disjoint faces are glued using
+//! - Before imprinting a mated edge into a coincident face its mate does not
+//!   bound, an isolated copy must prove that the imprint can join its contact copies.
+//!   Without that proof the edge is skipped, preserving the ordinary coincidence path.
+//!   Coincident copies with shared ends and disjoint faces are glued using
 //!   a whole-curve bound, retaining the existing mate and every incident face. New
 //!   face uses are joined to that mate before rebuilding edge relationships; a larger
 //!   provisional zone is reduced only after bounding the moved faces at the old zone.
@@ -135,6 +137,28 @@ pub const MAX_COINCIDENT_SURFACE_PASSES: usize = 1 << 16;
 /// context `MergeClassifications` imprints the classifications through
 /// ([`MergeIntervalBrep`]).
 pub trait IntersectorBrepP3<O>: IntersectorBrepP2<O> + MergeIntervalBrep<O> {
+    /// Prove a proposed mated-edge imprint on isolated copies of both operands and
+    /// the intersector. Success requires the merge to finish and to join contact
+    /// copies through the whole-curve proof in `glue_contact_copy`. The live operands,
+    /// notifications, records and attributes must remain untouched.
+    /// Adapters without isolated copies keep the ordinary skip of mated edges.
+    ///
+    /// # Errors
+    ///
+    /// Cancellation or an exhausted work budget; an unavailable proof returns false.
+    fn contact_imprint_is_joinable(
+        &self,
+        k: &mut Kernel,
+        intersector: &TopologyIntersector<O>,
+        input: &CurveOnSurfaces<O>,
+    ) -> Result<bool>
+    where
+        O: ClassObject + SolutionObject + Ord,
+    {
+        let _ = (k, intersector, input);
+        Ok(false)
+    }
+
     /// `SmSurface::GetFace` (`surface::surface::p1`, `Surface::face`): the face that
     /// owns a surface, `None` for none.
     ///
@@ -362,33 +386,51 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
     let faces = brep.edge_faces(keep)?;
     let other_faces = brep.edge_faces(delete)?;
     if !brep.edge_is_manifold(keep)? || !brep.edge_is_manifold(delete)? {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: manifold");
         return Ok(false);
     }
     let ([first, last], [other_first, other_last]) = (faces.as_slice(), other_faces.as_slice())
     else {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: two-distinct-face-lists");
         return Ok(false);
     };
     if first == last || other_first == other_last || other_faces.iter().any(|f| faces.contains(f)) {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: repeated-or-shared-face");
         return Ok(false);
     }
     // Leave the old successful deletion of redundant same-surface edges alone.
     if faces_share_surface(brep, keep)? || faces_share_surface(brep, delete)? {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: same-surface");
         return Ok(false);
     }
     let Some(start) = brep.edge_start_vertex(keep)? else {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: keep-start-missing");
         return Ok(false);
     };
     let Some(end) = brep.edge_other_vertex(keep, Some(start))? else {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: keep-end-missing");
         return Ok(false);
     };
     let Some(other_start) = brep.edge_start_vertex(delete)? else {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: copy-start-missing");
         return Ok(false);
     };
     let Some(other_end) = brep.edge_other_vertex(delete, Some(other_start))? else {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: copy-end-missing");
         return Ok(false);
     };
     // A closed curve's shared vertex alone does not fix its orientation.
     if start == end {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: closed-keep");
         return Ok(false);
     }
     let orientation = if start == other_start && end == other_end {
@@ -396,6 +438,8 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
     } else if start == other_end && end == other_start {
         OrientType::Opposite
     } else {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: endpoint-identity");
         return Ok(false);
     };
     let (a, ia) = edge_curve_interval(brep, keep)?;
@@ -403,17 +447,23 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
     let tolerance = tol_of(brep, delete)?;
     let kept_tolerance = tol_of(brep, keep)?;
     if !tolerance.is_finite() || !kept_tolerance.is_finite() {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: nonfinite-zone");
         return Ok(false);
     }
     if !crate::boolean::api_brep::coincidence_bound(a, &ia, b, &ib)
         .is_some_and(|d| d <= tolerance && d <= kept_tolerance)
     {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: whole-curve-bound");
         return Ok(false);
     }
     let body = brep
         .edge_brep_handle(keep)?
         .ok_or(dangling("edge without B-rep"))?;
     if brep.edge_brep_handle(delete)? != Some(body) {
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("CONTACT no: different-bodies");
         return Ok(false);
     }
     // GlueEdgesGeneral takes the larger zone. Do not infer a required geometric
@@ -421,6 +471,8 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
     // curve, then reduce only that copy's zone before transferring its uses.
     if tolerance > kept_tolerance {
         if !contact_faces_fit(k, &*brep, keep, &other_faces, kept_tolerance)? {
+            #[cfg(not(target_arch = "wasm32"))]
+            eprintln!("CONTACT no: moved-face-bound");
             return Ok(false);
         }
         brep.set_topology_tolerance(k, delete, kept_tolerance, false, false)?;
@@ -436,6 +488,8 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
         Some(delete),
         None,
     )?;
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("CONTACT yes: glued");
     Ok(true)
 }
 
@@ -487,6 +541,8 @@ pub struct CurveClassesMerge<O> {
     pub deleted_edges: Option<Vec<O>>,
     /// `*paDeletedVertices`: `None` when upstream leaves the list untouched.
     pub deleted_vertices: Option<Vec<O>>,
+    /// Contact copies actually joined by the whole-curve proof, as (kept, deleted).
+    pub(crate) contact_copies: Vec<(O, O)>,
 }
 
 impl<O> CurveClassesMerge<O> {
@@ -496,6 +552,7 @@ impl<O> CurveClassesMerge<O> {
             topology_was_deleted: false,
             deleted_edges: None,
             deleted_vertices: None,
+            contact_copies: Vec::new(),
         }
     }
 }
@@ -540,6 +597,8 @@ pub struct CurveOnSurfacesMerge<O> {
     pub deleted_vertices: Option<Vec<O>>,
     /// The handles of the temporary curves stored for the call (upstream deletes them).
     pub deleted_curves: Vec<O>,
+    /// Contact copies actually joined across the completed classification merges.
+    pub(crate) contact_copies: Vec<(O, O)>,
 }
 
 /// Status and initialized/partial outputs of an actual linked merge attempt.
@@ -558,12 +617,14 @@ impl<O> CurveOnSurfacesMerge<O> {
             deleted_edges: None,
             deleted_vertices: None,
             deleted_curves: Vec::new(),
+            contact_copies: Vec::new(),
         }
     }
 
     /// Takes the outputs of one `MergeCurveClasses` call: its flag replaces the last,
     /// its lists replace the last only when it wrote them.
     fn take(&mut self, m: CurveClassesMerge<O>) {
+        self.contact_copies.extend(m.contact_copies);
         self.deleted_topology = m.topology_was_deleted;
         if m.deleted_edges.is_some() {
             self.deleted_edges = m.deleted_edges;
@@ -882,6 +943,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 (&mut *crv_class1, &mut *crv_class2),
                 (&mut new_edges, &mut new_edges_other),
                 &mut squeezed,
+                out,
             )?;
 
             // Rebuild stale mate relationships for new edges (a split edge is reused as one
@@ -1132,6 +1194,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         (first, second): (&mut CurveClassification<O>, &mut CurveClassification<O>),
         (new_edges, new_other): (&mut Vec<O>, &mut Vec<O>),
         squeezed: &mut SqueezeVertices<O>,
+        out: &mut CurveClassesMerge<O>,
     ) -> Result<()> {
         for i in 0..first.size() {
             let a = first.at(i)?.mid;
@@ -1152,6 +1215,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             if !glue_contact_copy(k, brep, keep, delete)? {
                 continue;
             }
+            out.contact_copies.push((keep, delete));
             let class = if primary { &mut *first } else { &mut *second };
             for j in 0..class.size() {
                 let mid = &mut class.at_mut(j)?.mid;
@@ -1440,6 +1504,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         };
         if let Some((keep, delete)) = copies {
             if glue_contact_copy(k, brep, keep, delete)? {
+                out.contact_copies.push((keep, delete));
                 squeezed.deleted_edges.push(delete);
                 out.topology_was_deleted = true;
                 return Ok(());
@@ -2203,8 +2268,9 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             brep.face_edges(this_face_of(b_face, o_face).ok_or(dangling("no face"))?)?;
         let num_edges = edges.len();
         for ii in 0..num_edges {
-            // A mate on another face does not imprint this target face. In particular,
-            // a cavity's tip can belong to its walls but lie inside an unsplit face.
+            // A mate on another face does not imprint this target face. The extra
+            // imprint is allowed only after proving on copies that its contact edges
+            // can be joined; otherwise retain the ordinary skip of mated edges.
             let edge = *edges.get(ii).ok_or(dangling("edge index past the list"))?;
             let mate = match side {
                 Side::Brep => self.other_mate(Some(edge)),
@@ -2291,6 +2357,9 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     ti,
                     classifications: None,
                 };
+                if mate.is_some() && !brep.contact_imprint_is_joinable(k, self, &input)? {
+                    continue;
+                }
                 let m = self.merge_curve_on_surfaces(k, brep, &input)?;
                 deleted_curves.extend(m.deleted_curves);
                 topology_changed = m.deleted_topology;
@@ -2389,6 +2458,9 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         ti,
                         classifications: None,
                     };
+                    if mate.is_some() && !brep.contact_imprint_is_joinable(k, self, &input)? {
+                        continue;
+                    }
                     let m = self.merge_curve_on_surfaces(k, brep, &input)?;
                     deleted_curves.extend(m.deleted_curves);
                     topology_changed = m.deleted_topology;
