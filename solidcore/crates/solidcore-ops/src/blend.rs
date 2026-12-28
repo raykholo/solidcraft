@@ -14461,6 +14461,7 @@ fn leaving_what_stands(
     if !keep_all && loose <= out.solid_count()? {
         return Ok(None);
     }
+    eprintln!("DIAG standing loose={loose} keep_all={keep_all}");
     let mut found = Vec::new();
     let mut leaning = Vec::new();
     for f in p.band_faces() {
@@ -14494,6 +14495,10 @@ fn leaving_what_stands(
         } else {
             Vec::new()
         };
+        eprintln!(
+            "DIAG standing frame={:?} footprints={} leans={leans} columns={}",
+            f.frame, footprints.len(), columns.len()
+        );
         if !footprints.is_empty() {
             leaning.push(columns);
             found.push((f, footprints));
@@ -14510,12 +14515,14 @@ fn leaving_what_stands(
             // (with `keep_all` too, nothing the leaning columns leave may come loose: the caller
             // refuses such a result, where the square ones can still give one)
             Ok(Some(made)) if holds(&made)? && (!keep_all || made.solid_count()? <= most) => {
+                eprintln!("DIAG standing leaning accepted volume={}", made.volume(1e-12)?);
                 return Ok(Some(made))
             }
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
             Ok(_) | Err(_) => {}
         }
     }
+    eprintln!("DIAG standing square continuation");
     let Some(made) = less_what_stands(out, pieces, p, &found, &[])? else {
         return Ok(None);
     };
@@ -14570,6 +14577,7 @@ fn less_what_stands(
 ) -> Result<Option<Body>> {
     let mut kept = Vec::new();
     let mut slanted = Vec::new();
+    let mut result = out.copy()?;
     for (i, (f, footprints)) in found.iter().enumerate() {
         // the layer first, so no side of what stands is left for its column's sides to meet
         kept.push(layer_past(p, f, f.across)?);
@@ -14583,13 +14591,29 @@ fn less_what_stands(
         }
         for c in columns {
             if footprints.iter().any(|x| c.stands_on(x)) {
+                // A starting cap can cut the footprint. Carry its missing corner down to
+                // the support plane too: keeping only the old material leaves a notch there.
+                if let Some(levels) = c.fill {
+                    let below = crate::prism::extrude_in_frame(&c.frame, &c.region, levels)?;
+                    if let Some(gap) = crate::boolean::boolean(
+                        below,
+                        layer_past(p, f, f.across)?,
+                        crate::BooleanOp::Intersect,
+                    )? {
+                        let Some(filled) =
+                            crate::boolean::boolean(result, gap, crate::BooleanOp::Union)?
+                        else {
+                            return Ok(None);
+                        };
+                        result = filled;
+                    }
+                }
                 let column = crate::prism::extrude_in_frame(&c.frame, &c.region, c.levels)?;
                 slanted.push((f, column));
             }
         }
     }
     // the pieces the cut took, whole: what is kept can cover the inside point, or part one
-    let mut result = out.copy()?;
     for piece in pieces {
         let mut taken = Some(piece.copy()?);
         for k in &kept {
