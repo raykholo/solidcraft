@@ -953,14 +953,41 @@ fn trim_ends_within(k: &Kernel, b: &Brep, v: VertexId, width: f64) -> Result<boo
     Ok(true)
 }
 
+/// The stretch each edge covers: its end vertices and its curve's used interval.
+pub(crate) type EdgeStretches = BTreeMap<EdgeId, ([VertexId; 2], Extent1d)>;
+
+fn edge_stretch(e: &crate::topology::Edge) -> ([VertexId; 2], Extent1d) {
+    (e.vertices, e.interval)
+}
+
+/// The stretches of all edges of a body.
+pub(crate) fn edge_stretches(b: &Brep) -> Result<EdgeStretches> {
+    b.edge_list()
+        .iter()
+        .map(|&e| Ok((e, edge_stretch(b.edge(e)?))))
+        .collect()
+}
+
 /// Re-enclose result boundaries whose old width exceeds the result's limit.
 /// A split can discard the stretch that needed the parent's width on either operand;
 /// the surviving primary edge is not in the merge's list of copied edges.
 /// Build missing trims before proving the widths the result will keep.
-pub(crate) fn tighten_boolean_edge_tolerances(k: &mut Kernel, b: &mut Brep) -> Result<()> {
+///
+/// `before` holds the primary operand's edges as the operation found them. One that still
+/// runs between the same vertices over the same interval kept its whole stretch: it keeps
+/// its width too, and a small cut costs nothing at the wide edges it does not touch.
+pub(crate) fn tighten_boolean_edge_tolerances(
+    k: &mut Kernel,
+    b: &mut Brep,
+    before: &EdgeStretches,
+    copied: &BTreeSet<EdgeId>,
+) -> Result<()> {
     let limit = LARGE_SMALL_SIZE_RATIO * b.tolerance();
     for e in b.edge_list().to_vec() {
         k.check_cancelled(OP)?;
+        if !copied.contains(&e) && before.get(&e) == Some(&edge_stretch(b.edge(e)?)) {
+            continue;
+        }
         if !b
             .edges()
             .get(e)
@@ -2609,7 +2636,12 @@ mod tests {
                         .unwrap_or_else(|| panic!("gap {gap}: no edge curve"))
                         .transform(&k, &shift, None)?;
                 }
-                tighten_boolean_edge_tolerances(&mut k, &mut b)?;
+                // An edge the operation left as it was keeps its width, whatever it needs.
+                let before = edge_stretches(&b)?;
+                tighten_boolean_edge_tolerances(&mut k, &mut b, &before, &BTreeSet::new())?;
+                assert_eq!(b.edge(e)?.tolerance, 0.1, "gap {gap}: an untouched edge");
+                let none = EdgeStretches::new();
+                tighten_boolean_edge_tolerances(&mut k, &mut b, &none, &BTreeSet::new())?;
                 let width = b.edge(e)?.tolerance;
                 if gap == 0.0 {
                     assert!(width < 0.01, "gap {gap}: width {width}");
