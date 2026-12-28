@@ -1,0 +1,5 @@
+solidcore-ops blend_sphere_seam_corner
+solidcore-ops pole
+solidcore-blend chain_seams
+solidcore-ops sphere_seam
+solidcraft-engine pole
