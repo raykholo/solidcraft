@@ -4792,7 +4792,7 @@ mod tests {
                     (raised, crossing)
                 };
                 let geo = RimGeo {
-                    brep: brep.clone(),
+                    brep: brep.clone_for_trial().unwrap(),
                     edge: rim,
                     vertex,
                     curve: line(start.to_array(), end.to_array()),
