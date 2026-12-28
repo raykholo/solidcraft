@@ -1289,6 +1289,8 @@ enum Containment {
 /// classification's tolerance from `outer`'s boundary
 /// ([`crate::query::distance_bound::face_distance_lower_bound`] over `outer`'s faces) and
 /// classified outside `outer`. An unclassified shell leaves containment undecided.
+/// An outside or undecided point must not hide a later inside witness: callers also
+/// use this search before proving that the boundaries are disjoint.
 fn point_in(
     k: &Kernel,
     inner: &mut Brep,
@@ -1310,9 +1312,10 @@ fn point_in(
         return Ok(Containment::Undecided);
     }
     let mut classifier = BrepClassifier::of_brep(outer);
+    let mut all_outside = true;
     for face_indices in shells.into_values() {
         let mut shell_outside = false;
-        'shell: for idx in face_indices {
+        for idx in face_indices {
             let Some(fp) = p_inner.faces.get(idx) else {
                 return Ok(Containment::Undecided);
             };
@@ -1336,18 +1339,19 @@ fn point_in(
                 match classified_material(classifier.brep(), class)? {
                     Some(false) => {
                         shell_outside = true;
-                        break 'shell;
                     }
                     Some(true) => return Ok(Containment::Inside(p)),
-                    None => return Ok(Containment::Undecided),
+                    None => {}
                 }
             }
         }
-        if !shell_outside {
-            return Ok(Containment::Undecided);
-        }
+        all_outside &= shell_outside;
     }
-    Ok(Containment::Outside)
+    Ok(if all_outside {
+        Containment::Outside
+    } else {
+        Containment::Undecided
+    })
 }
 
 /// Whether a point of this classification is in the material of `b`; `None` on its boundary and
@@ -4404,6 +4408,39 @@ mod tests {
             meets(&k, &mut a, &mut b, 0.00346).unwrap().verdict,
             Verdict::No
         );
+    }
+
+    /// The inner box spans x = 9..12, y,z = 2..8 against the outer cube [0,10]^3.
+    /// Its x=12 cap is outside, but its x=9 cap is strictly inside. Put the outside
+    /// cap first: stopping at that witness loses the positive overlap of 1*6*6 = 36.
+    /// A neighbour at x=12..15 has no inside witness and keeps its outside answer.
+    #[test]
+    fn an_outside_shell_witness_does_not_hide_a_later_inside_witness() {
+        let mut k = Kernel::default();
+        let outer = create_box(&mut k, Point3::ZERO, 10.0, 10.0, 10.0).unwrap();
+        let mut inner = create_box(&mut k, Point3::new(9.0, 2.0, 2.0), 3.0, 6.0, 6.0).unwrap();
+        let mut prepared = Prepared::about(&k, &inner).unwrap();
+        let centre = |face: &FacePieces| {
+            let (_, uv) = face.pieces.first().unwrap().centre();
+            face.surface
+                .evaluate_point(&k, Point2::new(uv[0], uv[1]))
+                .unwrap()
+        };
+        prepared
+            .faces
+            .sort_by(|left, right| centre(right).x.total_cmp(&centre(left).x));
+        assert!(centre(prepared.faces.first().unwrap()).x > 10.0);
+        assert!(matches!(
+            point_in(&k, &mut inner, &prepared, &outer, Projection::AtTrim).unwrap(),
+            Containment::Inside(p) if p.x < 10.0
+        ));
+
+        let mut clear = create_box(&mut k, Point3::new(12.0, 2.0, 2.0), 3.0, 6.0, 6.0).unwrap();
+        let prepared = Prepared::about(&k, &clear).unwrap();
+        assert!(matches!(
+            point_in(&k, &mut clear, &prepared, &outer, Projection::AtTrim).unwrap(),
+            Containment::Outside
+        ));
     }
 
     #[test]

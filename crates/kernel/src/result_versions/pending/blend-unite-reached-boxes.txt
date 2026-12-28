@@ -1,0 +1,1 @@
+blend: fillets and inside chamfers unite reached flat and protruding pieces instead of counting their common material twice (#42713)

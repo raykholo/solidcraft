@@ -11620,6 +11620,7 @@ fn done(
     // An inside blend adds material. Regions that were separate before it may now overlap:
     // they must be united before the result contract, which checks closure, not their union.
     // Open corners are sheets and keep their native hole indices, so they do not enter here.
+    eprintln!("DIAG blend done solid={} material_marks={}", expect.solid(), crate::boolean::has_material_contacts(b));
     if expect.solid() && crate::boolean::has_material_contacts(b) {
         tag_pass_faces(b, k.blend_face_log.as_ref(), UNITED_FACE_ID)?;
         let changed: Vec<_> = b

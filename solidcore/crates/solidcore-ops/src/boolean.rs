@@ -2114,7 +2114,8 @@ fn material_region_copy(
 }
 
 /// Each region needed for a contact query is copied once, not once per pair. The query is
-/// read-only except for the kernel's cached trims. A failed/undecided query proves no contact.
+/// read-only except for the kernel's cached trims. An undecided query proves neither
+/// contact nor separation; the result finalizer must send it to the exact union.
 fn material_contact(
     k: &mut Kernel,
     b: &mut Brep,
@@ -2124,30 +2125,29 @@ fn material_contact(
 ) -> KernelResult<solidcore::geom::certified::Verdict> {
     use solidcore::geom::certified::Verdict;
     let (i, j) = pair;
-    let read: KernelResult<_> = (|| {
-        for index in [i, j] {
-            if let std::collections::btree_map::Entry::Vacant(slot) = cache.entry(index) {
-                let region = regions.get(index).ok_or_else(|| {
-                    SolidError::invalid_input("blend::material_contact", "missing material region")
-                })?;
-                slot.insert(material_region_copy(k, b, region)?);
-            }
+    for index in [i, j] {
+        if let std::collections::btree_map::Entry::Vacant(slot) = cache.entry(index) {
+            let region = regions.get(index).ok_or_else(|| {
+                SolidError::invalid_input("blend::material_contact", "missing material region")
+            })?;
+            slot.insert(material_region_copy(k, b, region)?);
         }
-        let Some(mut a) = cache.remove(&i) else {
-            return Ok(Verdict::Undecided);
-        };
-        let contact = match cache.get_mut(&j) {
-            Some(other) => {
-                let tol = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
-                solidcore::query::contact::meets(k, &mut a, other, tol).map(|c| c.verdict)
-            }
-            None => Ok(Verdict::Undecided),
-        };
-        cache.insert(i, a);
-        contact
-    })();
-    match read {
+    }
+    let mut a = cache.remove(&i).ok_or_else(|| {
+        SolidError::invalid_input("blend::material_contact", "missing copied material region")
+    })?;
+    let contact = match cache.get_mut(&j) {
+        Some(other) => {
+            let tol = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
+            solidcore::query::contact::meets(k, &mut a, other, tol).map(|c| c.verdict)
+        }
+        None => Ok(Verdict::Undecided),
+    };
+    cache.insert(i, a);
+    eprintln!("DIAG raw contact pair={pair:?}: {contact:?}");
+    match contact {
         Err(e) if e.is_cancelled() => Err(e),
+        // A failed optional query is no separation proof. The copies are ready for Join.
         Err(_) => Ok(Verdict::Undecided),
         verdict => verdict,
     }
@@ -2188,8 +2188,10 @@ pub(crate) fn remember_material_contacts_at(
     let regions = match material_regions(k, b) {
         Ok(regions) => regions,
         Err(e) if e.is_cancelled() => return Err(e),
-        // A failed selection/provenance read is no reason to refuse a blend that builds.
-        Err(_) => return Ok(()),
+        Err(e) => {
+            eprintln!("DIAG input partition failed: {e:?}");
+            return Ok(());
+        }
     };
     let selected: BTreeSet<_> = selected.iter().copied().collect();
     let mut pairs = BTreeSet::new();
@@ -2208,10 +2210,18 @@ pub(crate) fn remember_material_contacts_at(
     let mut cache = BTreeMap::new();
     let mut apart = BTreeSet::new();
     for pair in pairs {
-        if material_contact(k, b, &regions, &mut cache, pair)? == Verdict::No {
-            apart.insert(pair);
+        let contact = material_contact(k, b, &regions, &mut cache, pair);
+        eprintln!("DIAG input pair={pair:?}: {contact:?}");
+        match contact {
+            Ok(Verdict::No) => {
+                apart.insert(pair);
+            }
+            Err(e) if e.is_cancelled() => return Err(e),
+            // An unproved input relationship is not permission to change it later.
+            Ok(_) | Err(_) => {}
         }
     }
+    eprintln!("DIAG input pieces={} selected={selected:?} proved_apart={apart:?}", regions.len());
     let input = Arc::new(MaterialInput {
         bounds: regions.iter().map(|r| r.bounds).collect(),
         apart,
@@ -2283,11 +2293,13 @@ pub(crate) fn forget_material_contacts(b: &mut Brep) -> KernelResult<()> {
 
 /// Unite only material regions newly reached by faces this blend made. First select candidate
 /// pairs on the body itself using certified boundary boxes; no candidate means no copy/union.
-/// Exact contact must then prove a new meeting before a union (and any refusal) is allowed.
+/// Only an exact separation proof may skip a candidate that was apart in the input.
+/// An undecided contact goes through Join's exact union, which also handles containment
+/// and crossings missed by the contact query's bounded witness search.
 /// The other regions keep their topology and attributes, outside the union.
 ///
 /// # Errors
-/// Cancellation; the union's errors for regions proved newly meeting; those of reinserting it.
+/// Cancellation; the candidate contact queries' and unions' errors; those of reinserting it.
 pub(crate) fn unite_material_regions(
     k: &mut Kernel,
     b: &mut Brep,
@@ -2302,9 +2314,20 @@ pub(crate) fn unite_material_regions(
     let regions = match blended_material_pieces(k, b) {
         Ok(regions) => regions,
         Err(e) if e.is_cancelled() => return Err(e),
-        // No exact contact has been established, so this cannot introduce a new refusal.
-        Err(_) => return Ok(false),
+        Err(e) => {
+            eprintln!("DIAG result partition failed: {e:?}");
+            return Ok(false);
+        }
     };
+    for (index, piece) in regions.iter().enumerate() {
+        let origins: BTreeSet<_> = piece.faces.iter().flat_map(|&face| {
+            b.entity_attributes(EntityRef::Face(face)).into_iter().filter_map(|(_, attr)| {
+                attr.application_value::<MaterialOrigin>().map(|origin| origin.index)
+            })
+        }).collect();
+        eprintln!("DIAG result piece={index} origins={origins:?} faces={:?} bounds={:?}", piece.faces, piece.bounds);
+    }
+    eprintln!("DIAG result changed={changed:?}");
     let changed: BTreeSet<_> = changed.iter().copied().collect();
     let mut candidates = BTreeSet::new();
     // Only changed regions seed the search. With one fillet this compares n boxes, rather
@@ -2315,10 +2338,12 @@ pub(crate) fn unite_material_regions(
         .filter(|(_, r)| r.faces.iter().any(|f| changed.contains(f)))
     {
         for (j, other) in regions.iter().enumerate() {
-            if i != j
-                && boxes_meet(a.bounds.as_ref(), other.bounds.as_ref())
-                && materials_were_apart(b, a, other)
-            {
+            let boxes = boxes_meet(a.bounds.as_ref(), other.bounds.as_ref());
+            let apart = materials_were_apart(b, a, other);
+            if i != j && boxes {
+                eprintln!("DIAG result pair=({i},{j}) boxes_meet=true input_proved_apart={apart}");
+            }
+            if i != j && boxes && apart {
                 candidates.insert((i.min(j), i.max(j)));
             }
         }
@@ -2327,11 +2352,14 @@ pub(crate) fn unite_material_regions(
     let mut links: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for pair in candidates {
         k.check_cancelled("blend::unite_material_regions")?;
-        if material_contact(k, b, &regions, &mut cache, pair)? == Verdict::Yes {
+        let contact = material_contact(k, b, &regions, &mut cache, pair)?;
+        eprintln!("DIAG result pair={pair:?}: {contact:?}");
+        if contact != Verdict::No {
             links.entry(pair.0).or_default().push(pair.1);
             links.entry(pair.1).or_default().push(pair.0);
         }
     }
+    eprintln!("DIAG result union_links={links:?}");
     if links.is_empty() {
         return Ok(false);
     }
@@ -2353,12 +2381,17 @@ pub(crate) fn unite_material_regions(
             let part = cache.remove(&index).ok_or_else(|| {
                 SolidError::invalid_input(
                     "blend::unite_material_regions",
-                    "a proved contact has no material region",
+                    "a union candidate has no material region",
                 )
             })?;
             united = Some(match united {
                 None => part,
-                Some(previous) => union_step(k, previous, part, &booleans)?,
+                Some(previous) => {
+                    eprintln!("DIAG exact union taking piece={index}");
+                    union_step(k, previous, part, &booleans).inspect_err(|error| {
+                        eprintln!("DIAG exact union failed: {error:?}");
+                    })?
+                }
             });
             todo.extend(links.get(&index).into_iter().flatten().copied());
         }
