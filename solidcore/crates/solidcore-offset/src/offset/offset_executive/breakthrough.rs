@@ -39,6 +39,23 @@ use super::p2::OffsetNotifications;
 const OP_DETECT: &str = "offset::offset_executive::breakthrough::detect_breakthrough";
 const OP_WINDING: &str = "offset::offset_executive::breakthrough::material_regions_by_winding";
 
+// Keep the expensive diagnostic confined to its one test, without global state.
+#[cfg(test)]
+fn probe_enabled() -> bool {
+    std::thread::current()
+        .name()
+        .is_some_and(|name| name.ends_with("p42379_probe_blind_hole_floor"))
+}
+
+#[cfg(test)]
+macro_rules! probe_trace {
+    ($($args:tt)*) => {
+        if probe_enabled() {
+            eprintln!($($args)*);
+        }
+    };
+}
+
 /// Whether any moved face in `exec.offset_brep()` transversally crosses the interior of a
 /// non-edge-adjacent face of the offset.
 ///
@@ -66,6 +83,8 @@ fn detect_breakthrough(
     original: &Brep,
     built: &mut Brep,
 ) -> Result<bool> {
+    #[cfg(test)]
+    probe_trace!("P42379 detect moved={:?}", exec.moved_faces);
     let mut orig_of: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
     let mut moved_offset: BTreeSet<FaceId> = BTreeSet::new();
     for orig_fu in exec.faceuse_to_faces.all_firsts() {
@@ -81,6 +100,8 @@ fn detect_breakthrough(
         }
     }
     if moved_offset.is_empty() {
+        #[cfg(test)]
+        probe_trace!("P42379 detect no mapped moved faces; orig_of={orig_of:?}");
         return Ok(false);
     }
 
@@ -111,6 +132,8 @@ fn detect_breakthrough(
 
     let all_built = bp1::faces(built, None)?;
     let tol = original.tolerance().max(built.tolerance());
+    #[cfg(test)]
+    probe_trace!("P42379 mapped={moved_offset:?} orig_of={orig_of:?} boxes={bboxes:?} tol={tol}");
     for &m in &moved_offset {
         kernel.check_cancelled(OP_DETECT)?;
         let Some(&bm) = bboxes.get(&m) else { continue };
@@ -129,12 +152,22 @@ fn detect_breakthrough(
                     .get(&om)
                     .is_some_and(|nbrs| orig_us.iter().any(|ou| nbrs.contains(ou)))
             });
+            #[cfg(test)]
+            probe_trace!("P42379 pair m={m:?} u={u:?} neighbour={is_neighbour}");
             if is_neighbour {
                 continue;
             }
             let Some(s2) = built.face(u)?.surface.as_ref() else {
                 continue;
             };
+            #[cfg(test)]
+            probe_trace!(
+                "P42379 gates m={m:?} u={u:?} kinds=({},{}) transversal={} other_meets_moved_box={}",
+                probe_kind(&s1),
+                probe_kind(s2),
+                surfaces_can_cross_transversally(&s1, s2, tol),
+                surface_can_meet_box(s2, &bm, tol)
+            );
             // Cheap O(1) analytic checks reject non-crossing faces before building `u`'s bbox
             // or running any surface-surface intersection.
             if !surfaces_can_cross_transversally(&s1, s2, tol)
@@ -151,6 +184,12 @@ fn detect_breakthrough(
                 bboxes.insert(u, bx);
                 bx
             };
+            #[cfg(test)]
+            probe_trace!(
+                "P42379 boxes m={m:?} u={u:?} moved={bm:?} other={bu:?} overlap={} moved_meets_other_box={}",
+                boxes_overlap(&bm, &bu, tol),
+                surface_can_meet_box(&s1, &bu, tol)
+            );
             if !boxes_overlap(&bm, &bu, tol) || !surface_can_meet_box(&s1, &bu, tol) {
                 continue;
             }
@@ -167,12 +206,98 @@ fn detect_breakthrough(
                 tol,
                 &CROSSING_AT,
             )?;
+            // Diagnosis only: repeat on a private copy, so the extra query cannot alter
+            // the live construction's caches or its decision. A dense positive witness
+            // disproves a four-sample negative; a dense negative is not a proof of absence.
+            #[cfg(test)]
+            {
+                probe_trace!("P42379 decision m={m:?} u={u:?} four={crossing:?}");
+                if crossing != Some(true) && probe_enabled() {
+                    match built.clone_standing_for_self() {
+                        Ok(mut diagnostic) => {
+                            probe_axial_witness(kernel, &mut diagnostic, m, &s1, u, &s2_owned);
+                            let at: Vec<_> = (0..1024_u16)
+                                .map(|i| (f64::from(i) + 0.5) / 1024.0)
+                                .collect();
+                            let dense = faces_cross_transversally_inside(
+                                kernel,
+                                &mut diagnostic,
+                                m,
+                                &s1,
+                                &bm,
+                                u,
+                                &s2_owned,
+                                &bu,
+                                tol,
+                                &at,
+                            );
+                            probe_trace!("P42379 diagnostic m={m:?} u={u:?} dense={dense:?}");
+                        }
+                        Err(e) => probe_trace!("P42379 diagnostic copy failed: {e:?}"),
+                    }
+                }
+            }
             if crossing == Some(true) {
                 return Ok(true);
             }
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+fn probe_kind(surface: &Surface) -> &'static str {
+    match surface.kind() {
+        SurfaceKind::Plane(_) => "plane",
+        SurfaceKind::Cone(c) if c.cylinder => "cylinder",
+        SurfaceKind::Cone(_) => "cone",
+        _ => "other",
+    }
+}
+
+// A point on the analytic cone/plane meeting in this probe's axial examples,
+// independent of SSI's curve span or sampling phase. Its two trim classifications
+// distinguish a missed short arc from an arc already excluded by the rebuilt wall.
+#[cfg(test)]
+fn probe_axial_witness(
+    kernel: &Kernel,
+    built: &mut Brep,
+    m: FaceId,
+    s1: &Surface,
+    u: FaceId,
+    s2: &Surface,
+) {
+    let (cone, plane) = match (s1.kind(), s2.kind()) {
+        (SurfaceKind::Cone(c), SurfaceKind::Plane(p))
+        | (SurfaceKind::Plane(p), SurfaceKind::Cone(c)) => (c, p),
+        _ => return,
+    };
+    let frame = cone.rev.position;
+    if frame.origin().x.abs() > 1e-8
+        || frame.origin().y.abs() > 1e-8
+        || frame.z_axis().cross(Vec3::Z).length() > 1e-8
+        || plane.position().z_axis().cross(Vec3::Z).length() > 1e-8
+    {
+        return;
+    }
+    let z = plane.position().origin().z;
+    let h = (Point3::new(0.0, 0.0, z) - frame.origin()).dot(frame.z_axis());
+    let p = Point3::new(-cone.radius(h), 0.0, z);
+    for (f, s) in [(m, s1), (u, s2)] {
+        let result = (|| -> Result<_> {
+            let domain = built.face(f)?.uv_domain;
+            let Some(uv) = curve_uv(kernel, None, s, &domain, 0.0, p)? else {
+                return Ok(None);
+            };
+            let residual = s.evaluate_point(kernel, uv)?.distance(p);
+            Ok(Some((
+                uv,
+                residual,
+                face_classify_uv(kernel, built, f, uv)?,
+            )))
+        })();
+        probe_trace!("P42379 axial-witness m={m:?} u={u:?} face={f:?} p={p:?} result={result:?}");
+    }
 }
 
 fn valid_box(a: &Extent3d) -> Option<(Point3, Point3)> {
@@ -430,7 +555,7 @@ fn faces_cross_transversally_inside(
         }
     }
     let angle_tol = 20.0 * PI / 180.0;
-    let Some(ssi) = ignored(s1.global_surface_intersect(
+    let intersection = s1.global_surface_intersect(
         kernel,
         &dom1,
         s2,
@@ -438,13 +563,24 @@ fn faces_cross_transversally_inside(
         [false, false],
         Some(tol),
         Some(angle_tol),
-    ))?
-    else {
+    );
+    #[cfg(test)]
+    if at == CROSSING_AT.as_slice() {
+        probe_trace!(
+            "P42379 ssi m={m:?} u={u:?} domains=({dom1:?},{dom2:?}) curves={:?}",
+            intersection.as_ref().map(|ssi| ssi.curves_3d.len())
+        );
+    }
+    let Some(ssi) = ignored(intersection)? else {
         return Ok(None);
     };
 
     for (idx, curve) in ssi.curves_3d.iter().enumerate() {
         let ivl = curve.natural_interval();
+        #[cfg(test)]
+        if at == CROSSING_AT.as_slice() {
+            probe_trace!("P42379 curve m={m:?} u={u:?} idx={idx} interval={ivl:?}");
+        }
         let mut prev = None;
         let mut approx_len = 0.0;
         let mut pts_ok = true;
@@ -460,6 +596,10 @@ fn faces_cross_transversally_inside(
             prev = Some(p);
         }
         if !pts_ok || !approx_len.is_finite() || approx_len <= 2.0 * tol {
+            #[cfg(test)]
+            if at == CROSSING_AT.as_slice() {
+                probe_trace!("P42379 curve skipped pts_ok={pts_ok} approx_len={approx_len}");
+            }
             continue;
         }
         let uv_c1 = ssi.surface1_uv_curves.get(idx).and_then(Option::as_ref);
@@ -467,28 +607,64 @@ fn faces_cross_transversally_inside(
         for &frac in at {
             let t = ivl.evaluate(frac);
             let Some(p3) = ignored(curve.evaluate_point(kernel, t))? else {
+                #[cfg(test)]
+                if at == CROSSING_AT.as_slice() {
+                    probe_trace!("P42379 sample skipped frac={frac}: curve evaluation failed");
+                }
                 continue;
             };
             let Some(uv1) = curve_uv(kernel, uv_c1, s1, &dom1, t, p3)? else {
+                #[cfg(test)]
+                if at == CROSSING_AT.as_slice() {
+                    probe_trace!("P42379 sample skipped frac={frac} p={p3:?}: first UV missing");
+                }
                 continue;
             };
             let Some(uv2) = curve_uv(kernel, uv_c2, s2, &dom2, t, p3)? else {
+                #[cfg(test)]
+                if at == CROSSING_AT.as_slice() {
+                    probe_trace!("P42379 sample skipped frac={frac} p={p3:?}: second UV missing");
+                }
                 continue;
             };
             let (Some(n1), Some(n2)) = (
                 ignored(s1.evaluate_normal(kernel, uv1, Side::Left, Side::Left))?,
                 ignored(s2.evaluate_normal(kernel, uv2, Side::Left, Side::Left))?,
             ) else {
+                #[cfg(test)]
+                if at == CROSSING_AT.as_slice() {
+                    probe_trace!("P42379 sample skipped frac={frac} p={p3:?}: normal missing");
+                }
                 continue;
             };
             if n1.cross(n2).length() <= 1.0e-3 {
+                #[cfg(test)]
+                if at == CROSSING_AT.as_slice() {
+                    probe_trace!(
+                        "P42379 sample skipped frac={frac} p={p3:?}: sine={}",
+                        n1.cross(n2).length()
+                    );
+                }
                 continue;
             }
             let c1 = ignored(face_classify_uv(kernel, built, m, uv1))?;
+            #[cfg(test)]
+            if at == CROSSING_AT.as_slice() {
+                probe_trace!(
+                    "P42379 sample m={m:?} u={u:?} idx={idx} frac={frac} p={p3:?} uv1={uv1:?} uv2={uv2:?} sine={} c1={c1:?}",
+                    n1.cross(n2).length()
+                );
+            }
             if c1 != Some(PointClassType::Face) {
                 continue;
             }
             let c2 = ignored(face_classify_uv(kernel, built, u, uv2))?;
+            #[cfg(test)]
+            if at == CROSSING_AT.as_slice() || c2 == Some(PointClassType::Face) {
+                probe_trace!(
+                    "P42379 classified m={m:?} u={u:?} frac={frac} p={p3:?} c1={c1:?} c2={c2:?}"
+                );
+            }
             if c2 == Some(PointClassType::Face) {
                 return Ok(Some(true));
             }
@@ -1567,10 +1743,208 @@ fn region_windings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boolean::api_brep::boolean_difference;
     use crate::geom::attribute::{AttributeStore, ObjectKey};
     use crate::geom::object::ObjectRef;
+    use crate::kernel::UpstreamFixes;
+    use crate::mass::integrator::properties::{brep_volume_default, face_area};
     use crate::math::Point3;
-    use crate::primitive::api_primitives::create_box;
+    use crate::offset::offset_faces::OffsetFacesExecutive;
+    use crate::primitive::api_primitives::{create_box, create_cone, create_cylinder};
+
+    #[derive(Clone, Copy, Debug)]
+    enum ProbePick {
+        Wall,
+        Hole,
+        Both,
+        Floor,
+    }
+
+    // Independent cross-section oracle, not a B-rep or a model decision. At each z the
+    // remaining area is pi R(z)^2 less the overlap of discs of radii R(z) and r whose
+    // centres are d=17 apart. Above the floor, the overlap is the sum of two circular
+    // sectors less their triangles; below it there is no hole. Integrate the overlap
+    // from floor to 20, and subtract from the frustum pi*20*(b^2+b*t+t^2)/3.
+    // The partial-overlap expression is continuous with the full-disc/zero branches.
+    fn probe_volume([base, top]: [f64; 2], r: f64, floor: f64) -> f64 {
+        let overlap = |z: f64| {
+            let radius = base + (top - base) * z / 20.0;
+            let d = 17.0;
+            if radius >= d + r {
+                PI * r * r
+            } else if d >= radius + r {
+                0.0
+            } else if r >= d + radius {
+                PI * radius * radius
+            } else {
+                let a = (d * d + r * r - radius * radius) / (2.0 * d * r);
+                let b = (d * d + radius * radius - r * r) / (2.0 * d * radius);
+                let product =
+                    (-d + r + radius) * (d + r - radius) * (d - r + radius) * (d + r + radius);
+                r * r * a.clamp(-1.0, 1.0).acos() + radius * radius * b.clamp(-1.0, 1.0).acos()
+                    - product.max(0.0).sqrt() / 2.0
+            }
+        };
+        // Simpson quadrature of this closed form is only the diagnostic's numerical
+        // oracle; the production path remains unaltered. The five reference
+        // values below independently check the quadrature to their quoted 0.0001 mm^3.
+        let steps = 8192_u16;
+        let h = (20.0 - floor) / f64::from(steps);
+        let mut sum = overlap(floor) + overlap(20.0);
+        for i in 1..steps {
+            let weight = if i % 2 == 0 { 2.0 } else { 4.0 };
+            sum += weight * overlap(floor + f64::from(i) * h);
+        }
+        PI * 20.0 * (base * base + base * top + top * top) / 3.0 - h * sum / 3.0
+    }
+
+    fn probe_move(
+        name: &str,
+        radii: [f64; 2],
+        hole_radius: f64,
+        pick: ProbePick,
+        distance: f64,
+        reference: Option<f64>,
+    ) -> Option<(f64, f64)> {
+        let mut k = Kernel {
+            fixes: UpstreamFixes::all(),
+            ..Kernel::default()
+        };
+        let [base, top] = radii;
+        let cone = if base == top {
+            create_cylinder(&mut k, Point3::ZERO, base, 20.0).unwrap()
+        } else {
+            create_cone(&mut k, Point3::ZERO, base, top, 20.0).unwrap()
+        };
+        let hole =
+            create_cylinder(&mut k, Point3::new(-17.0, 0.0, 6.0), hole_radius, 30.0).unwrap();
+        let mut b = boolean_difference(&mut k, cone, hole).unwrap();
+        let mut selected = Vec::new();
+        for f in bp1::faces(&b, None).unwrap() {
+            let s = b.face(f).unwrap().surface.as_ref().unwrap();
+            let (wall, hole, floor) = match s.kind() {
+                SurfaceKind::Cone(c) => {
+                    let x = c.rev.position.origin().x;
+                    (x.abs() < 1e-8, c.cylinder && (x + 17.0).abs() < 1e-8, false)
+                }
+                SurfaceKind::Plane(p) => {
+                    (false, false, (p.position().origin().z - 6.0).abs() < 1e-8)
+                }
+                _ => (false, false, false),
+            };
+            let take = match pick {
+                ProbePick::Wall => wall,
+                ProbePick::Hole => hole,
+                ProbePick::Both => wall || hole,
+                ProbePick::Floor => floor,
+            };
+            probe_trace!("P42379 input name={name} face={f:?} kind={} wall={wall} hole={hole} floor={floor} selected={take}", probe_kind(s));
+            if take {
+                selected.push(f);
+            }
+        }
+        assert!(!selected.is_empty(), "P42379 {name}: no selected face");
+        let shift = distance * (1.0 + ((base - top) / 20.0).powi(2)).sqrt();
+        let (final_radii, final_hole, floor) = match pick {
+            ProbePick::Wall => ([base + shift, top + shift], hole_radius, 6.0),
+            ProbePick::Hole => (radii, hole_radius - distance, 6.0),
+            ProbePick::Both => ([base + shift, top + shift], hole_radius - distance, 6.0),
+            ProbePick::Floor => (radii, hole_radius, 6.0 + distance),
+        };
+        let oracle = probe_volume(final_radii, final_hole, floor);
+        probe_trace!("P42379 begin name={name} pick={pick:?} distance={distance} selected={selected:?} oracle={oracle:.10} reference={reference:?}");
+        if let Some(reference) = reference {
+            assert!(
+                (oracle - reference).abs() < 0.0001,
+                "{oracle} vs {reference}"
+            );
+        }
+        let mut exec = OffsetFacesExecutive::new();
+        let result = exec.offset_faces(&mut k, &mut b, &selected, distance);
+        probe_trace!("P42379 end name={name} result={result:?}");
+        if result.is_err() {
+            return None;
+        }
+        let actual = brep_volume_default(&k, &mut b, 1e-8).unwrap();
+        probe_trace!(
+            "P42379 volume name={name} actual={actual:.10} oracle={oracle:.10} excess={:.10}",
+            actual - oracle
+        );
+        for f in bp1::faces(&b, None).unwrap() {
+            let kind = probe_kind(b.face(f).unwrap().surface.as_ref().unwrap());
+            let area = face_area(&k, &mut b, f, 1e-8);
+            let bounds = face_bounding_box(&k, &mut b, f, false);
+            probe_trace!(
+                "P42379 output name={name} face={f:?} kind={kind} area={area:?} bounds={bounds:?}"
+            );
+        }
+        // This is a probe, not a passing regression claim for the defective moves.
+        // Keep their residuals visible without asserting that a wrong solid is right.
+        Some((actual, oracle))
+    }
+
+    /// P42379: normal cone offsets change R(z)=24-0.4z by d*sqrt(1.16).
+    /// The floor first opens at d=-0.1/sqrt(1.16)=-0.092847669... . Thus -0.05
+    /// is a closed-floor control and -0.3/-0.5/-1 must open it. The sector integral
+    /// above gives 24065.5657, 23560.1760, 22323.8671 mm^3; with both walls moved
+    /// the hole radius grows by -d, giving 23444.5884 and 22101.4833 mm^3.
+    #[test]
+    fn p42379_probe_blind_hole_floor() {
+        let small = probe_move("small", [24.0, 16.0], 4.5, ProbePick::Wall, -0.05, None);
+        for (distance, reference) in [
+            (-0.3, 24_065.5657),
+            (-0.5, 23_560.1760),
+            (-1.0, 22_323.8671),
+        ] {
+            let _ = probe_move(
+                "cone",
+                [24.0, 16.0],
+                4.5,
+                ProbePick::Wall,
+                distance,
+                Some(reference),
+            );
+        }
+        for (distance, reference) in [(-0.5, 23_444.5884), (-1.0, 22_101.4833)] {
+            let _ = probe_move(
+                "both",
+                [24.0, 16.0],
+                4.5,
+                ProbePick::Both,
+                distance,
+                Some(reference),
+            );
+        }
+        let _ = probe_move("hole", [24.0, 16.0], 4.5, ProbePick::Hole, -1.0, None);
+        let _ = probe_move(
+            "floor-down",
+            [24.0, 16.0],
+            4.5,
+            ProbePick::Floor,
+            -1.0,
+            None,
+        );
+        let _ = probe_move("cylinder", [21.6; 2], 4.5, ProbePick::Wall, -0.3, None);
+        let _ = probe_move(
+            "already-open-hole",
+            [24.0, 16.0],
+            6.0,
+            ProbePick::Hole,
+            -1.0,
+            Some(24_128.5716),
+        );
+        let delta = 1.16_f64.sqrt();
+        let _ = probe_move(
+            "outward-closes-floor",
+            [24.0 - delta, 16.0 - delta],
+            4.5,
+            ProbePick::Wall,
+            1.0,
+            None,
+        );
+        let (actual, oracle) = small.expect("the small move must keep building");
+        assert!((actual - oracle).abs() < 0.0001, "{actual} vs {oracle}");
+    }
 
     fn test_key(entity: EntityRef) -> ObjectRef {
         let key = match entity {
