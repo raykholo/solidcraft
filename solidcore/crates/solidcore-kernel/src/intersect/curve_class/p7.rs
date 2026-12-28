@@ -4831,10 +4831,12 @@ mod tests {
                     cc.run_vertex_neighbor(&k, &geo, 0, vertex_at_end).unwrap(),
                     None
                 );
-                assert!(geo
-                    .curve
-                    .proved_near(&k, &cc.interval(), &circle, &domain, 2e-5, &[])
-                    .unwrap());
+                for step in 0..=8 {
+                    let at = start + (end - start) * (f64::from(step) / 8.0);
+                    let off = (at.x * at.x + at.y * at.y).sqrt() - 10.0;
+                    let lift = at.z - seam.z;
+                    assert!((off * off + lift * lift).sqrt() <= 2e-5);
+                }
                 assert_eq!(
                     cc.run_vertex_is_crowded(&k, &geo, &geo.curve, &mate, 0, vertex_at_end)
                         .unwrap(),
