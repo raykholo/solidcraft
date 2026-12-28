@@ -48117,10 +48117,9 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
 /// 75264-(5600/3)(4-pi). The 12 mm collar contributes
 /// 57600-1200(4-pi), hence 132864-(9200/3)(4-pi) in total.
 /// This pins the literal input; tangent-matched runs can change its interior.
-/// The blended volume is checked only for positive material removal, not against
-/// an unproved closed form. Both orientations must build, retaining every pick.
-#[test]
-fn a_rounded_loft_rim_builds_together_after_its_contacts_are_split() {
+/// The planar slice oracle below applies to both constructions; no whole blended
+/// volume is inferred from this input integral.
+fn rounded_loft_rim_inputs() -> (Body, Body) {
     use solidcore_ops::boolean::{boolean, BooleanOp};
     use solidcore_ops::sweep::loft;
 
@@ -48242,7 +48241,6 @@ fn a_rounded_loft_rim_builds_together_after_its_contacts_are_split() {
     )
     .unwrap();
     let input = boolean(lofted, collar, BooleanOp::Union).unwrap().unwrap();
-    let before = input.volume(1e-9).unwrap();
     assert!(input.check(CheckLevel::All).unwrap().is_valid());
     // Hand-derived overall size: x -40..40, y -30..30, z -12..32.
     // These cap edges pin every extremum, also after the tangent-joint matching.
@@ -48257,6 +48255,13 @@ fn a_rounded_loft_rim_builds_together_after_its_contacts_are_split() {
         let _ = edge_at(&input, p);
     }
 
+    (raw, input)
+}
+
+#[test]
+fn a_rounded_loft_rim_builds_together_after_its_contacts_are_split() {
+    let (_, input) = rounded_loft_rim_inputs();
+    let before = input.volume(1e-9).unwrap();
     for hand in [1.0, -1.0] {
         let body = input.copy().unwrap();
         if hand < 0.0 {
@@ -48293,7 +48298,7 @@ fn a_rounded_loft_rim_builds_together_after_its_contacts_are_split() {
                 Corners::Filled,
                 options,
             )
-            .unwrap();
+            .unwrap_or_else(|e| panic!("rounded loft rim, hand {hand}, radius {size}: {e:?}"));
             let report = b.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{}", report.text);
             assert!(made.dropped.iter().all(|d| !d));
@@ -48302,4 +48307,85 @@ fn a_rounded_loft_rim_builds_together_after_its_contacts_are_split() {
         }
     }
     tunnel_rim_rounds(13.0, 0.0, true, &[0.1, 0.2, 0.3]);
+}
+
+/// In the central north-wall slice x=-1..1, y=20..31, z=-2..2 the sharp volume is
+/// 2[4*10 - (18/32)*2^2/2] = 77.75 mm^3: below z=0 the wall is y=30,
+/// above it y=30-18z/32. The outward-normal turn is delta=atan(18/32).
+/// A radius-r fillet removes, per unit x, the tangent triangle minus the circular
+/// segment: r^2[tan(delta/2)-delta/2]. Both contacts lie inside this slice for
+/// r<=1, and its x range is clear of the corner patches. Thus its finished volume
+/// is 77.75-2r^2[tan(delta/2)-delta/2], for both literal and matched lofts.
+/// A cyclic turn (x,y,z)->(z,x,y) has determinant 1 and preserves that volume.
+/// Radius 0.15 is the measured working neighbor; it must retain the same section law.
+fn check_rounded_loft_rim_slice(turned: bool) {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    let (literal, matched) = rounded_loft_rim_inputs();
+    for input in [literal, matched] {
+        for radius in [1.0, 0.15] {
+            let b = input.copy().unwrap();
+            if turned {
+                b.transform(&[
+                    [0.0, 0.0, 1.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ])
+                .unwrap();
+            }
+            let pick = if turned {
+                [0.0, 0.0, 30.0]
+            } else {
+                [0.0, 30.0, 0.0]
+            };
+            let chain = tangent_chain(&b, None, &[edge_at(&b, pick)], &[], 2.0_f64.to_radians())
+                .unwrap()
+                .members;
+            assert_eq!(chain.len(), 8);
+            let made = blend_with(
+                &b,
+                Blend::Round,
+                &chain,
+                &[radius],
+                &[],
+                Corners::Filled,
+                BlendOptions {
+                    turn: Turn::Auto,
+                    edge_overflow: EdgeOverflow::KeepEdges,
+                    ..BlendOptions::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("turned {turned}, radius {radius}: {e:?}"));
+            assert!(made.dropped.iter().all(|d| !d));
+            assert!(b.check(CheckLevel::All).unwrap().is_valid());
+            if turned {
+                b.transform(&[
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ])
+                .unwrap();
+            }
+            let clip = make_box([-1.0, 20.0, -2.0], 2.0, 11.0, 4.0).unwrap();
+            let slice = boolean(b, clip, BooleanOp::Intersect).unwrap().unwrap();
+            assert!(slice.check(CheckLevel::All).unwrap().is_valid());
+            let half = 0.5 * (18.0_f64 / 32.0).atan();
+            let want = 77.75 - 2.0 * radius * radius * (half.tan() - half);
+            let got = slice.volume(1e-9).unwrap();
+            assert!((got - want).abs() < 1e-6, "slice {got}, want {want}");
+        }
+    }
+}
+
+/// See [`check_rounded_loft_rim_slice`] for the independently derived finished volume.
+#[test]
+fn a_rounded_loft_rim_keeps_the_exact_planar_section_volume() {
+    check_rounded_loft_rim_slice(false);
+}
+
+/// The same volume after a rigid turn, including the previously working small radius.
+#[test]
+fn a_turned_rounded_loft_rim_keeps_the_exact_planar_section_volume() {
+    check_rounded_loft_rim_slice(true);
 }

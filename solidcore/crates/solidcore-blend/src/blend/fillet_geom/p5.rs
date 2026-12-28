@@ -3971,6 +3971,13 @@ impl FilletBrep {
                 // (not upstream, solidcraft#25137) the corners at the rail's two ends cut it
                 // back past each other: the end lies before the start along the rail, where
                 // upstream's interval would be negative. Named, with how far they pass.
+                if v0_processed && v1_processed && param2 <= param1 {
+                    eprintln!("DIAG collapsed-piece geom={g:?} rail={ii} ends={v0:?},{v1:?} points={pnt0:?},{pnt1:?} trim={param1:?},{param2:?} classes={:?},{:?} curve={:?},{:?}",
+                        self.fillet_vertex(v0)?.point_class_object(),
+                        self.fillet_vertex(v1)?.point_class_object(),
+                        rail_curve.evaluate_point(k, trim_ivl.min()),
+                        rail_curve.evaluate_point(k, trim_ivl.max()));
+                }
                 if v0_processed && v1_processed && param2 < param1 {
                     let mut passed = Extent1d::default();
                     passed.set_min_max(param2, param1)?;
