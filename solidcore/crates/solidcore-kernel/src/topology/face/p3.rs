@@ -3757,6 +3757,7 @@ pub fn face_intersect_breps_cached(
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
             )?;
+            eprintln!("DIAG raw-ssi {f:?}/{other:?}: {r:?}");
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
@@ -4106,6 +4107,7 @@ pub fn face_intersect_breps_cached(
             )?;
         }
 
+        eprintln!("DIAG classified {f:?}/{other:?} curve={ii} type={curve_type:?} first={cc1:?} second={cc2:?}");
         let extract = ExtractOptions {
             uv_curves1: true,
             uv_curves2: true,
@@ -4137,6 +4139,7 @@ pub fn face_intersect_breps_cached(
             }
             ex?
         };
+        eprintln!("DIAG extracted {f:?}/{other:?} curve={ii}: {:?}", ex.curves_3d);
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
         let found = !ex.curves_3d.is_empty();

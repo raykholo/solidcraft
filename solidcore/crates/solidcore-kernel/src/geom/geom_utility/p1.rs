@@ -1103,6 +1103,7 @@ pub fn circle_coplanar_circle_intersect_in_contact(
 
     // when centers are coincident
     if cc_dist < tolerance {
+        eprintln!("DIAG near-concentric centres={circle1_center:?}/{circle2_center:?} radii={circle1_radius:.17}/{circle2_radius:.17} distance={cc_dist:e} tolerance={tolerance:e} contact={contact_tolerance:e}");
         return Ok(if (circle1_radius - circle2_radius).abs() < tolerance {
             CircleCircle::Coincident
         } else {

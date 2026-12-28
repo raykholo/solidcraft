@@ -6434,6 +6434,23 @@ fn tilted_tube_and_ball(deg: f64) -> (f64, f64) {
 /// `4/3 (a - |s| c)`, about `1.8e-5 mm^3`. Reflection in y preserves volume.
 /// At zero tilt the overlap is the spherical cap `2 pi/3 - pi d + pi d^3/3`;
 /// that already correct neighbour stays in the same regression test (#42040).
+///
+/// Topology depends on `d`, not just the tilt. Write `v = y/c` and `q = x + s v`.
+/// The far rim is `(L-s v, c v, u)`, `u^2+v^2=1`; its sphere residual is
+/// `d^2 + 2 d s v`. At `d=0` the whole rim lies on the sphere. Outside the wall,
+/// the ball satisfies `|x-L| < |s v|`: the lobe with `s v < 0` lies strictly in
+/// `q<L`, while the other lobe lies in `q>L` and belongs to the cap-side hemisphere.
+/// The former's closure meets that hemisphere along the rim semicircle `s v <= 0`,
+/// not merely at its two endpoints. There are two solid interiors touching along an
+/// arc, a valid Boolean result under the same contract as
+/// `subtract_extrusions_with_a_shared_tangent_edge`.
+///
+/// For the issue's positive `d`, the rim at `s v = -|s|` instead has residual
+/// `d (d-2|s|) < 0`: it lies strictly inside the ball. The cap-side piece and the
+/// lobe then have an open connection around the rim. The cap/rim/sphere crossings
+/// are transverse at `v=-d/(2s)`, `u=+/-sqrt(1-v^2)`, so the result is one manifold
+/// solid. Do not replace that assertion by the touching-solids contract. The extra
+/// centred rows check the actual edge contact without moving the displaced inputs.
 #[test]
 #[allow(clippy::disallowed_methods)] // the test's derived answer, not ops geometry
 fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
@@ -6441,14 +6458,18 @@ fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
 
     all_fixes();
     let length = 9.864_f64;
-    let ball_x = 9.864_020_692_262_25_f64;
-    let delta = ball_x - length;
+    let displaced_ball_x = 9.864_020_692_262_25_f64;
+    let tilt = 0.027_278_120_431_990_3_f64;
+    let cosine = 0.999_627_882_837_257_6_f64;
     let mut wrong = Vec::new();
-    for (s, c) in [
-        (0.027_278_120_431_990_3_f64, 0.999_627_882_837_257_6),
-        (-0.027_278_120_431_990_3, 0.999_627_882_837_257_6),
-        (0.0, 1.0),
+    for (s, c, ball_x) in [
+        (tilt, cosine, displaced_ball_x),
+        (-tilt, cosine, displaced_ball_x),
+        (0.0, 1.0, displaced_ball_x),
+        (tilt, cosine, length),
+        (-tilt, cosine, length),
     ] {
+        let delta = ball_x - length;
         let tube = || {
             let profile = [Curve::Arc {
                 center: [0.0; 3],
@@ -6504,17 +6525,48 @@ fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
                                 && line.contains(") [owner SmBSplineCurve] [edge ")
                                 && line.ends_with(']')
                         });
+                    let manifold = body.is_manifold_solid().unwrap();
+                    let solids = body.solid_count().unwrap();
+                    if !manifold {
+                        eprintln!("DIAG topology s={s} d={delta} {op:?} ball_first={ball_first} solids={solids}");
+                        let b = body.kernel();
+                        for &e in b.edge_list() {
+                            eprintln!("DIAG final-edge {e:?} {:?} faces={:?}",
+                                b.edge(e).unwrap(), solidcore::topology::edge::faces(&b, e, None).unwrap());
+                        }
+                        for &f in b.face_list() {
+                            eprintln!("DIAG final-face {f:?} {:?}", b.face(f).unwrap());
+                        }
+                        for &v in b.vertex_list() {
+                            eprintln!("DIAG final-vertex {v:?} {:?}", b.vertex(v).unwrap());
+                        }
+                        for r in solidcore::topology::brep::p1::regions(&b, None).unwrap() {
+                            eprintln!("DIAG final-region {r:?} {:?}", b.region(r).unwrap());
+                        }
+                    }
+                    let touching =
+                        delta == 0.0 && s != 0.0 && op == BooleanOp::Subtract && ball_first;
+                    let want_solids = if touching { 2 } else { 1 };
+                    let topology_ok = if touching {
+                        solidcore::query::api_queries::brep_is_closed_touching_solids(&body.kernel())
+                            .unwrap()
+                    } else {
+                        manifold
+                    };
                     if !only_cusp_warning
-                        || !body.is_manifold_solid().unwrap()
+                        || !topology_ok
+                        || solids != want_solids
                         || (got - want).abs() > 1e-7
                     {
                         wrong.push(format!(
-                            "s={s} {op:?} ball_first={ball_first}: {got} vs {want}, {report:?}"
+                            "s={s} d={delta} {op:?} ball_first={ball_first}: \
+                             {got} vs {want}, manifold={manifold}, \
+                             solids={solids} vs {want_solids}, topology_ok={topology_ok}, {report:?}"
                         ));
                     }
                 }
                 other => wrong.push(format!(
-                    "s={s} {op:?} ball_first={ball_first}: {:?}",
+                    "s={s} d={delta} {op:?} ball_first={ball_first}: {:?}",
                     other.map(|body| body.is_some())
                 )),
             }
