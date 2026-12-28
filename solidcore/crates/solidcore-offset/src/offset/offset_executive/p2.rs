@@ -3237,11 +3237,16 @@ impl OffsetExecutive {
             // (not upstream, #32412) a local operation's moved face that breaks out through the
             // interior of a non-neighbour face without crossing any loop edge is merged so the
             // penetrated wall opens cleanly and material regions are selected by winding number.
+            // A retry after local crossing cuts refused already requests the general
+            // merge. It needs the same oriented material selection as a breakthrough:
+            // keeping every finite region would fill cavities or inverted overlap lenses.
             let breakthrough = self.operation() == OffsetOperation::LocalOperation
-                && !self.merge_results()
                 && notifications.merge_identities.is_some()
                 && brep_is_manifold_solid(original)?
-                && super::breakthrough::moved_breaks_through_non_neighbour(self, kernel, original)?;
+                && (self.merge_results()
+                    || super::breakthrough::moved_breaks_through_non_neighbour(
+                        self, kernel, original,
+                    )?);
             if breakthrough {
                 super::breakthrough::mark_void_side_orientations(self, original, notifications)?;
                 self.set_merge_results(true);

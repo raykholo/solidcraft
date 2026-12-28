@@ -1,0 +1,1 @@
+offset: inward planar moves whose local crossing-wall cuts refuse can merge the same supports with checked material winding and a swept-volume bound (#41147)
