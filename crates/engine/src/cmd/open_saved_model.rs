@@ -4159,9 +4159,11 @@ mod tests {
             }
         }
         let mut legacy = best.unwrap().1;
-        let query = solidcraft_kernel::query::Query::of(&legacy);
-        let uv = query.face_uv(0, mid_near, f64::INFINITY).unwrap();
-        let normal = query.face_normal(0, uv).unwrap();
+        let normal = {
+            let query = solidcraft_kernel::query::Query::of(&legacy);
+            let uv = query.face_uv(0, mid_near, f64::INFINITY).unwrap();
+            query.face_normal(0, uv).unwrap()
+        };
         if normal.dot(Vec3::new(mid_near.x, mid_near.y, 0.0)) < 0.0 {
             legacy = solidcraft_kernel::reverse_faces(&legacy, &[mid_near]).unwrap();
         }
@@ -4219,9 +4221,9 @@ mod tests {
             for f in saved.records["features"].as_array_mut().unwrap() {
                 f.as_object_mut().unwrap().remove("results");
             }
-            let bytes = solidcraft_io::design::write_design_container_with_cache(
+            let bytes = solidcraft_io::write_design_container_with_cache(
                 &old.doc,
-                solidcraft_io::design::DesignCompression::Fast,
+                solidcraft_io::DesignCompression::Fast,
                 None,
                 Some(&saved),
             )
