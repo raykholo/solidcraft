@@ -556,11 +556,10 @@ fn closed_walks(n: usize, edges: &[Edge], alive: &[bool], corners: Option<&[Vec2
             walk.push(h);
             let straight = by_chord.get(to).copied().unwrap_or(false);
             let way = |h: usize| if straight { from_node(h) } else { course(h) };
-            let back = (-way(h).unwrap_or(seg).end_tangent()).angle();
             let twin = h ^ 1;
-            let kt = way(twin).map(|ts| curvature(&ts)).unwrap_or(0.0);
+            let back = way(twin).unwrap_or_else(|| seg.reversed());
             let leaving = outgoing.get(to).map(Vec::as_slice).unwrap_or(&[]).iter().filter(|&&o| o != twin).filter_map(|&o| way(o).map(|os| (os, o)));
-            let Some(next) = first_turn(back, kt, chord(&seg), leaving) else {
+            let Some(next) = first_turn(back, chord(&seg), leaving) else {
                 ok = false;
                 break;
             };
@@ -1703,34 +1702,61 @@ fn curvature(s: &Seg2) -> f64 {
 }
 
 /// The piece a loop takes at a corner: of the pieces `leaving` it (each with its tag), the first
-/// clockwise turn from the way back, `back` (the angle of the arriving piece's end tangent run
-/// back), the arriving piece bending `kt` run back and `reach` long. Directions are compared a
-/// short way along each piece (curvature decides between equal tangents, e.g. a line tangent to
-/// an arc, or an arc leaving back along the arriving line). Tangents that [`leave_same_way`] are
-/// equal: a solved tangency leaves them that far apart either way, and the turn the round-off
-/// picked lost every region at a corner where two arcs leave along one line. Of equal turns the
-/// first in `leaving` is taken.
-fn first_turn<T: Copy>(back: f64, kt: f64, reach: f64, leaving: impl IntoIterator<Item = (Seg2, T)>) -> Option<T> {
-    // (clockwise turn from the way back, curvature, chord, tag)
-    let mut turns: Vec<(f64, f64, f64, T)> = Vec::new();
+/// clockwise turn from the arriving piece run back, `back`, the arriving piece `reach` long.
+/// Directions are compared a short way along each piece (curvature decides between equal
+/// tangents, e.g. a line tangent to an arc, or an arc leaving back along the arriving line).
+/// Tangents that [`leave_same_way`] are equal unless their free-form directions at a shared
+/// endpoint differ by more than their relative bend over the shorter piece can cross back.
+/// A solved tangency leaves them slightly apart either way: curvature must still order those
+/// pieces when their bend crosses them back. Of equal turns the first in `leaving` is taken.
+fn first_turn<T: Copy>(back: Seg2, reach: f64, leaving: impl IntoIterator<Item = (Seg2, T)>) -> Option<T> {
+    let kt = curvature(&back);
+    let back_angle = back.start_tangent().angle();
+    let departure_order = |a: &Seg2, b: &Seg2, dk: f64, shorter: f64| {
+        let delta = (a.start_tangent().angle() - b.start_tangent().angle()).abs();
+        let angle = delta.min(TAU - delta);
+        let bend = dk.abs() * shorter * 0.5;
+        // With no relative bend the determinant can also resolve an angle rounded to zero.
+        // Otherwise a held tangency's angular residue must not overrule its curvature.
+        if bend < angle || bend == 0.0 {
+            cad_geom::sketch::seg_departure_cross(a, b).filter(|sign| *sign != 0)
+        } else {
+            None
+        }
+    };
+    // (clockwise turn from the way back, curvature, chord, departure, tag)
+    let mut turns: Vec<(f64, f64, f64, Seg2, T)> = Vec::new();
     for (os, o) in leaving {
         let (k, length) = (curvature(&os), chord(&os));
-        let mut raw = (back - os.start_tangent().angle()).rem_euclid(TAU);
+        let mut raw = (back_angle - os.start_tangent().angle()).rem_euclid(TAU);
+        let departure = departure_order(&back, &os, kt - k, reach.min(length));
+        // An angle rounded to zero still lies on the side certified by the determinant.
+        if raw == 0.0 && departure == Some(1) {
+            raw = TAU;
+        }
         // Leaving along the way back: just clockwise of it when it bends away to the right of
-        // it, a whole turn round otherwise.
-        if leave_same_way(raw.min(TAU - raw), kt - k, reach.min(length)) {
+        // it, a whole turn round otherwise. Two free-form curves sharing their actual endpoint
+        // can have a real angle smaller than the tangency allowance (natural spline ends have
+        // zero curvature): preserve it only when their relative bend cannot cross them back.
+        if departure.is_none() && leave_same_way(raw.min(TAU - raw), kt - k, reach.min(length)) {
             raw = if kt - k > 1e-12 { 0.0 } else { TAU };
         }
-        turns.push((raw, k, length, o));
+        turns.push((raw, k, length, os, o));
     }
     // Of the first turns, the one bending most to the left comes first; between equal bends (two
     // lines) the tangents decide.
-    let first = turns.iter().copied().min_by(|a, b| a.0.total_cmp(&b.0));
+    let first = turns.iter().copied().min_by(|a, b| {
+        a.0.total_cmp(&b.0).then_with(|| departure_order(&a.3, &b.3, a.1 - b.1, a.2.min(b.2)).unwrap_or(0).cmp(&0))
+    });
     turns
         .into_iter()
-        .filter(|t| first.is_some_and(|f| leave_same_way(t.0 - f.0, t.1 - f.1, t.2.min(f.2))))
+        .filter(|t| {
+            first.is_some_and(|f| {
+                departure_order(&t.3, &f.3, t.1 - f.1, t.2.min(f.2)).is_none() && leave_same_way(t.0 - f.0, t.1 - f.1, t.2.min(f.2))
+            })
+        })
         .min_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)))
-        .map(|t| t.3)
+        .map(|t| t.4)
 }
 
 /// Whether the pieces leaving one corner are all straight, no two of them the same way.
@@ -5333,7 +5359,7 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
             nearby.retain(|&(_, dist)| dist <= next_tol);
             nearby.sort_by_key(|&(k, _)| k);
             let leaving = nearby.iter().filter_map(|&(k, _)| rest.get(k).map(|s| (*s, k)));
-            match first_turn((-seg.end_tangent()).angle(), curvature(&seg.reversed()), chord(&seg), leaving) {
+            match first_turn(seg.reversed(), chord(&seg), leaving) {
                 Some(k) => cur = k,
                 None => break,
             }
@@ -5638,6 +5664,152 @@ mod tests {
     fn rectangle(sk: &mut Sketch, x0: f64, y0: f64, x1: f64, y1: f64) {
         for (p, q) in [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))] {
             sk.add_line(Vec2::new(p.0, p.1), Vec2::new(q.0, q.1), None, None, None).unwrap();
+        }
+    }
+
+    /// A real clockwise departure below the tangency allowance is still the first turn. Both
+    /// cubics have zero curvature, like the natural spline ends in #39699.
+    #[test]
+    fn a_small_angle_between_freeform_departures_is_not_a_full_turn() {
+        let ray = |y: f64| Seg2::Cubic {
+            p0: Vec2::ZERO,
+            p1: Vec2::new(1.0, y),
+            p2: Vec2::new(2.0, 2.0 * y),
+            p3: Vec2::new(3.0, 3.0 * y),
+        };
+        let up = Seg2::Line { a: Vec2::ZERO, b: Vec2::new(0.0, 1.0) };
+        for turn in [false, true] {
+            let place = |s: Seg2| if turn { s.map_controls(|p| Vec2::new(-p.y, p.x)) } else { s };
+            let found = first_turn(place(ray(1e-7)), 3.0, [(place(up), 0), (place(ray(0.0)), 1)]);
+            assert_eq!(found, Some(1), "quarter turn: {turn}");
+        }
+        // This bend crosses back within the piece: a small angular residue must still let
+        // curvature decide between the two departures, even away from the back ray.
+        let bent = Seg2::Cubic {
+            p0: Vec2::ZERO,
+            p1: Vec2::new(1.0, 0.0),
+            p2: Vec2::new(2.0, 1.0),
+            p3: Vec2::new(3.0, 1.0),
+        };
+        let back = Seg2::Line { a: Vec2::ZERO, b: Vec2::new(0.0, -1.0) };
+        assert_eq!(first_turn(back, 1.0, [(bent, 0), (ray(1e-7), 1)]), Some(0));
+        // Here the relative bend contributes at most 1e-8 radians over the shorter chord,
+        // less than the 1e-7 departure angle, so it cannot take over the first clockwise turn.
+        let slight = Seg2::Cubic {
+            p0: Vec2::ZERO,
+            p1: Vec2::new(1.0, 0.0),
+            p2: Vec2::new(2.0, 1e-8),
+            p3: Vec2::new(3.0, 1e-8),
+        };
+        assert_eq!(first_turn(back, 1.0, [(slight, 0), (ray(1e-7), 1)]), Some(1));
+        // Exactly tangent free-form curves still turn by their bend.
+        let right = Seg2::Cubic {
+            p0: Vec2::ZERO,
+            p1: Vec2::new(1.0, 0.0),
+            p2: Vec2::new(2.0, -1.0),
+            p3: Vec2::new(3.0, -1.0),
+        };
+        assert_eq!(first_turn(ray(0.0), 3.0, [(bent, 0), (right, 1)]), Some(1));
+    }
+
+    /// A held tangency can leave 1e-7 radians on the wrong side. For these cubics C'(0) is
+    /// (3, 3a), C''(0) is (0, 6b), so curvature has the sign of b and magnitude about 2/3.
+    /// Their relative bend over the shorter chord exceeds one radian, far above that residue.
+    /// Curvature must order them as it did before distinct spline departures were preserved.
+    #[test]
+    fn held_freeform_tangencies_still_turn_by_curvature() {
+        let cubic = |a: f64, b: f64| Seg2::Cubic {
+            p0: Vec2::ZERO,
+            p1: Vec2::new(1.0, a),
+            p2: Vec2::new(2.0, 2.0 * a + b),
+            p3: Vec2::new(3.0, 3.0 * a + b),
+        };
+        for turn in [false, true] {
+            for mirror in [false, true] {
+                let place = |s: Seg2| {
+                    s.map_controls(|p| {
+                        let p = if mirror { Vec2::new(p.x, -p.y) } else { p };
+                        if turn { Vec2::new(-p.y, p.x) } else { p }
+                    })
+                };
+                // The two departures are 1e-7 apart, each on the wrong side of the back ray.
+                let left = place(cubic(-5e-8, 1.0));
+                let right = place(cubic(5e-8, -1.0));
+                let back = place(cubic(0.0, 0.0));
+                let below = place(Seg2::Line { a: Vec2::ZERO, b: Vec2::new(0.0, -1.0) });
+                for swapped in [false, true] {
+                    let leaving = if swapped { [(right, 1), (left, 0)] } else { [(left, 0), (right, 1)] };
+                    // At the back ray, the piece bending to the right makes the first turn.
+                    assert_eq!(
+                        first_turn(back, 3.0, leaving),
+                        Some(if mirror { 0 } else { 1 }),
+                        "back: turn={turn} mirror={mirror} swapped={swapped}"
+                    );
+                    // Away from the back ray, both turns are grouped and the left bend wins.
+                    assert_eq!(
+                        first_turn(below, 1.0, leaving),
+                        Some(if mirror { 1 } else { 0 }),
+                        "group: turn={turn} mirror={mirror} swapped={swapped}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Near the negative x axis both distinct straight departures round to the same angle.
+    /// Equal bends cannot cross back, so the exact determinant still resolves both ties.
+    #[test]
+    fn freeform_departure_order_survives_an_angle_rounded_to_zero() {
+        let ray = |y: f64| Seg2::Cubic {
+            p0: Vec2::ZERO,
+            p1: Vec2::new(-1.0, y),
+            p2: Vec2::new(-2.0, 2.0 * y),
+            p3: Vec2::new(-3.0, 3.0 * y),
+        };
+        let back = ray(0.0);
+        // Dyadic slopes keep the finite-difference curvature exactly zero too.
+        let tiny = f64::EPSILON * 0.125;
+        let cw = ray(tiny);
+        let ccw = ray(-tiny);
+        assert_eq!(back.start_tangent().angle(), cw.start_tangent().angle());
+        assert_eq!(first_turn(back, 3.0, [(ccw, 0), (cw, 1)]), Some(1));
+        let down = Seg2::Line { a: Vec2::ZERO, b: Vec2::new(0.0, -1.0) };
+        for leaving in [[(ray(2.0 * tiny), 0), (cw, 1)], [(cw, 1), (ray(2.0 * tiny), 0)]] {
+            assert_eq!(first_turn(down, 1.0, leaving), Some(1));
+        }
+    }
+
+    /// #39699 B: the splines lie inside the rectangle, so all regions merge into its boundary.
+    /// Area = 1034.9 × 1021.374 = 1,057,019.9526 mm²; neither internal spline is a wall.
+    #[test]
+    fn all_regions_of_a_rectangle_cut_by_nearly_equal_fit_splines_merge_into_its_boundary() {
+        for (case, mirror, copies) in [("B", false, 2), ("mirrored B", true, 2), ("single spline", false, 1)] {
+            let mut sk = Sketch::new();
+            let at = |x: f64, y: f64| Vec2::new(if mirror { -x } else { x }, y);
+            for (a, b) in [
+                ((1034.9, 1021.374), (0.0, 1021.374)),
+                ((1034.9, 0.0), (1034.9, 1021.374)),
+                ((0.0, 0.0), (1034.9, 0.0)),
+                ((0.0, 1021.374), (0.0, 0.0)),
+            ] {
+                sk.add_line(at(a.0, a.1), at(b.0, b.1), None, None, None).unwrap_or_else(|e| panic!("{case}: line: {e:?}"));
+            }
+            for mid in [(875.501059082538, 830.8064811235901), (875.5009735653724, 830.8065754492712)].into_iter().take(copies) {
+                let pts = [(0.0, 280.46536869327673), mid, (1034.9, 835.423596264116)]
+                    .into_iter()
+                    .map(|(x, y)| sk.add_point(at(x, y), None).unwrap_or_else(|e| panic!("{case}: fit point: {e:?}")))
+                    .collect();
+                sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None)
+                    .unwrap_or_else(|e| panic!("{case}: spline: {e:?}"));
+            }
+            let found = find_profiles_checked(&sk);
+            assert!(!found.incomplete, "{case}: search incomplete");
+            let regions: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
+            let merged = merge_regions(&regions);
+            assert_eq!(merged.len(), 1, "{case}: {merged:?}");
+            assert!(merged[0].holes.is_empty(), "{case}: {merged:?}");
+            assert_eq!(merged[0].outer.segs.len(), 4, "{case}: {merged:?}");
+            assert!((merged[0].area() - 1_057_019.952_6).abs() < 1e-6, "{case}: {merged:?}");
         }
     }
 
@@ -6521,7 +6693,7 @@ mod tests {
                 corner = Some(end);
                 let next_tol = (best_next_dist + MERGE_TOL).min(tol);
                 let leaving = (0..rest.len()).filter(|&k| !used[k] && rest[k].start().dist(end) <= next_tol).map(|k| (rest[k], k));
-                match first_turn((-seg.end_tangent()).angle(), curvature(&seg.reversed()), chord(&seg), leaving) {
+                match first_turn(seg.reversed(), chord(&seg), leaving) {
                     Some(k) => cur = k,
                     None => break,
                 }
