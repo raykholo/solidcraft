@@ -70,6 +70,7 @@ fn a_shell_that_is_no_solid_is_refused() {
     let open = planar_faces_at(&k, &part, 2, 27.5);
     assert_eq!(open.len(), 1, "the top face");
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -2.0,
             extend_convex_edges: true,

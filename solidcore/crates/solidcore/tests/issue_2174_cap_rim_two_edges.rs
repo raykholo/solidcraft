@@ -147,6 +147,7 @@ fn solidcraft_cap(k: &mut Kernel) -> Brep {
 /// edges, merged results), as the issue calls it.
 fn thicken(k: &mut Kernel, sheet: &Brep, distance: f64) -> solidcore::Result<Brep> {
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance,
             extend_convex_edges: true,

@@ -148,6 +148,7 @@ fn shell_box_inner_faces_carry_their_sources() {
             &mut k,
             &b,
             ShellOptions {
+                rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
                 offset: options(-1.0, merge),
                 create_offset_solid: false,
                 merge_sheet_side_walls: false,

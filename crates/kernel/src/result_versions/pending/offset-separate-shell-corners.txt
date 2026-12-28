@@ -1,0 +1,1 @@
+offset: a closed shell keeps the separate walls beside a variable round's corner, including mirrored parts (#40687)

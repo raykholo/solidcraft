@@ -64,6 +64,7 @@ fn shelled_box(k: &mut Kernel) -> Brep {
     }
     stitch_and_orient(k, &mut part, &StitchAndOrientOptions::default()).unwrap();
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -WALL,
             extend_convex_edges: true,

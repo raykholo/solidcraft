@@ -49435,3 +49435,149 @@ fn a_round_rolls_onto_the_top_edge_of_a_leaning_or_peaked_low_wall() {
         );
     }
 }
+
+/// A peak in a variable round just beyond the hollow's end wall must survive its merge.
+/// This exercises the ordinary ops entry, rather than accepting either a hollow or a refusal.
+///
+/// Hand derivation (mm and mm³): put q = H-z, a = L*at and
+/// R(y) = r + (p-r)y/a before a, p + (r-p)(y-a)/(L-a) after it.
+/// A quarter-circle corner removes k R² per section, k = 1-pi/4, and
+/// integral R² dy over a linear span of length h is h*(R0²+R0*R1+R1²)/3.
+/// Thus Vwall = X*L*H - k*integral[0,L]R²
+///             - (X-2w)*(L-2w)*(H-2w) + k*integral[w,L-w](R-w)².
+/// For the issue, the cavity box is 21.39*12.39*15.39 = 4078.690119,
+/// the outer corner removes about 7.340, and the inner removes about 0.113:
+/// 6480 - 7.340 - 4078.690119 + 0.113 = 2394.083 to 0.001 mm³.
+///
+/// The rolling envelope differs from those circles: in each span its section obeys
+/// x²+q²-2b²xq-2R(x+q)+R²=0, b=dR/dy. On the corner, xq<=R²/4,
+/// so the section lies in the quarter annulus between radii R and R*sqrt(1+b²/2).
+/// Its area error is at most pi*b²*R²/8. The crease crosses y=a only within
+/// delta=2*p*(abs(b1)+abs(b2)); using the other linear law there adds at most
+/// 4*p*(abs(b1)+abs(b2))*delta² to the integral. Summed over outer and inner spans,
+/// these bounds are below 0.001 mm³ for every row here. The 0.002 allowance also
+/// covers numerical mass integration; it cannot hide the missing 4078 mm³ cavity.
+/// Mirroring, turning, permuting axes and reversing the radius law preserve volume.
+#[test]
+fn a_closed_shell_resolves_a_round_corner_beside_its_end_wall() {
+    use solidcore_ops::offset::shell;
+
+    all_fixes();
+    let cases: [([f64; 3], f64, f64, u8); 12] = [
+        ([24.0, 15.0, 18.0], 0.0870006, 1.305, 0),
+        ([24.0, 15.0, 18.0], 0.0870006, 1.304, 0),
+        ([24.0, 15.0, 18.0], 0.0870006, 1.306, 0),
+        ([24.0, 15.0, 18.0], 0.0870012, 1.305, 0),
+        ([24.0, 15.0, 18.0], 0.0870012, 1.304, 0),
+        ([24.0, 15.0, 18.0], 0.0870012, 1.306, 0),
+        ([24.0, 15.0, 18.0], 0.0870006, 1.305, 1),
+        ([24.0, 15.0, 18.0], 0.0870006, 1.305, 2),
+        ([24.0, 15.0, 18.0], 0.0870006, 1.305, 3),
+        ([24.0, 15.0, 18.0], 1.0 - 0.0870006, 1.305, 0),
+        ([27.0, 15.0, 21.0], 0.0870006, 1.305, 0),
+        ([22.0, 15.0, 17.0], 0.0870006, 1.305, 0),
+    ];
+    let mut failures = Vec::new();
+    for (size, at, wall, placement) in cases {
+        let case = format!("{size:?}, at={at}, wall={wall}, placement={placement}");
+        let b = make_box([0.0; 3], size).unwrap();
+        let e = edge_at(&b, [0.0, size[1] / 2.0, size[2]]);
+        let start = vertex_at(&b, [0.0, 0.0, size[2]]);
+        fillet_variable(&b, e, start, 1, &[0.0, 0.0, at, 1.0, 1.0], &[1.5, 1.52, 1.5])
+            .unwrap();
+        let motion = match placement {
+            1 => Some([
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]),
+            2 => Some([
+                [0.6, 0.8, 0.0, 0.0],
+                [-0.48, 0.36, 0.8, 0.0],
+                [0.64, -0.48, 0.6, 0.0],
+                [3.0, -5.0, 7.0, 1.0],
+            ]),
+            3 => Some([
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]),
+            _ => None,
+        };
+        if let Some(motion) = motion {
+            b.transform(&motion).unwrap();
+        }
+        let want = round_peak_wall_volume(size, at, wall);
+        if let Err(error) = shell(&b, &b.own_order(), &[], -wall) {
+            failures.push(format!("{case}: {error}"));
+            continue;
+        }
+        let report = b.check(CheckLevel::All).unwrap();
+        let got = volume(&b);
+        if !got.is_finite()
+            || !report.is_valid()
+            || !b.is_manifold_solid().unwrap()
+            || b.solid_count().unwrap() != 1
+            || (got - want).abs() > 0.002
+        {
+            failures.push(format!("{case}: {got}, want {want}, {report}"));
+        }
+        // At the reported wall both round pieces bound the cavity: eight outside faces,
+        // eight inside. Losing the tiny piece barely moves volume, but must fail this check.
+        if wall == 1.305 && (at - 0.0870006).abs() < f64::EPSILON {
+            let faces = b.counts().unwrap()[0];
+            if faces != 16 {
+                failures.push(format!("{case}: {faces} faces, want all 16 walls"));
+            }
+        }
+    }
+    // A wall known to build before this repair stays on the first route, bit for bit.
+    let b = make_box([0.0; 3], [24.0, 15.0, 18.0]).unwrap();
+    let e = edge_at(&b, [0.0, 7.5, 18.0]);
+    let start = vertex_at(&b, [0.0, 0.0, 18.0]);
+    fillet_variable(&b, e, start, 1, &[0.0, 0.0, 0.0870006, 1.0, 1.0], &[1.5, 1.52, 1.5])
+        .unwrap();
+    let direct = b.copy().unwrap();
+    solidcore_ops::offset::shell_with_walls(
+        &direct,
+        &direct.own_order(),
+        &[],
+        -0.6525,
+        solidcore_ops::Contract::Proved,
+        solidcore_ops::offset::ShellRules::Usual,
+    )
+    .unwrap();
+    shell(&b, &b.own_order(), &[], -0.6525).unwrap();
+    assert_eq!(volume(&b).to_bits(), volume(&direct).to_bits());
+    assert!(
+        (volume(&b) - round_peak_wall_volume([24.0, 15.0, 18.0], 0.0870006, 0.6525)).abs() < 0.002
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The independent section integral derived above; no result from a kernel run is an oracle.
+fn round_peak_wall_volume([x, long, high]: [f64; 3], at: f64, wall: f64) -> f64 {
+    let a = long * at;
+    let integral = |lo: f64, hi: f64, inset: f64| {
+        [(0.0, a, 1.5, 1.52), (a, long, 1.52, 1.5)]
+            .into_iter()
+            .map(|(start, end, r0, r1)| {
+                let left = lo.max(start);
+                let right = hi.min(end);
+                if right <= left {
+                    return 0.0;
+                }
+                let slope = (r1 - r0) / (end - start);
+                let p = r0 + slope * (left - start) - inset;
+                let q = r0 + slope * (right - start) - inset;
+                (right - left) * (p * p + p * q + q * q) / 3.0
+            })
+            .sum::<f64>()
+    };
+    let corner = 1.0 - PI / 4.0;
+    x * long * high - corner * integral(0.0, long, 0.0)
+        - (x - 2.0 * wall) * (long - 2.0 * wall) * (high - 2.0 * wall)
+        + corner * integral(wall, long - wall, wall)
+}

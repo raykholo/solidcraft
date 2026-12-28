@@ -429,7 +429,7 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
     // thinner walls a refusal tries, or the tries would multiply. After another refusal the hair is
     // not what is wrong, and the try took up to 11 s for nothing. A fast run leaves it to the
     // certified run too.
-    let attempt = |t: f64, further: bool| {
+    let ordinary = |t: f64, further: bool| {
         let left = solidcore_ops::offset::shells_leaving_a_closing_hair();
         let mut first = by(t, ShellRules::Usual);
         let pole = first.as_ref().err().is_some_and(|refusal| crate::validation::left_a_pole(&refusal.0));
@@ -454,6 +454,29 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
         }
         let code = first.as_ref().err().and_then(|refusal| crate::failure::code_for(&refusal.0));
         solidcore_ops::session::settling_by(first, || by(t, ShellRules::TouchingWalls), stands).map_err(|refusal| {
+            let (error, failure) = *refusal;
+            Box::new((crate::failure::remember(error, code), failure))
+        })
+    };
+    // Every route main already uses runs first, including touching walls. A successfully
+    // built body therefore keeps exactly its original construction. Only the requested wall
+    // gets the certified corner try; hint walls do not start more complete constructions.
+    let attempt = |t: f64, further: bool| {
+        let first = ordinary(t, further);
+        eprintln!("CORNER adapter wall={t:.17e} further={further} ordinary_error={:?}", first.as_ref().err());
+        if !further || stands(&first) || !opened.is_empty() {
+            return first;
+        }
+        if crate::rigor::rigor() == crate::rigor::Rigor::Fast {
+            crate::rigor::worded_by_rigor();
+            return first;
+        }
+        let code = first.as_ref().err().and_then(|refusal| crate::failure::code_for(&refusal.0));
+        solidcore_ops::session::settling_by(first, || {
+            let second = once(t, ShellRules::ResolvedCorners);
+            eprintln!("CORNER adapter wall={t:.17e} resolved_error={:?}", second.as_ref().err());
+            second
+        }, stands).map_err(|refusal| {
             let (error, failure) = *refusal;
             Box::new((crate::failure::remember(error, code), failure))
         })

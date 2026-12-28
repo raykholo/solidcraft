@@ -42,6 +42,7 @@ fn thickened(curves: &[Curve], along: Vec3) -> (usize, usize) {
             .unwrap();
     }
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: 2.0,
             extend_convex_edges: true,

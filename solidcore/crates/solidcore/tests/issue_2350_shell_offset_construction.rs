@@ -87,6 +87,7 @@ fn thicken(k: &mut Kernel, mut sheet: Brep, distance: f64) -> solidcore::Result<
         k,
         sheet,
         ShellOptions {
+            rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
             offset: OffsetOptions {
                 distance,
                 extend_convex_edges: true,

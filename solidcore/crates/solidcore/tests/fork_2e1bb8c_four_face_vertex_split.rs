@@ -369,6 +369,7 @@ fn shell(
     let open = planar_faces_at(&k, &part, 2, top);
     assert_eq!(open.len(), 1);
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -t,
             extend_convex_edges: true,

@@ -659,7 +659,12 @@ fn an_offset_face_is_written_within_the_tolerance_its_record_states() {
         super::run("shell_brep", |k| {
             use solidcore::offset::offset_executive::p2::{OffsetOptions, ShellOptions};
             let offset = OffsetOptions { distance: -0.2, extend_convex_edges: true, merge_results: true };
-            let options = ShellOptions { offset, create_offset_solid: true, merge_sheet_side_walls: true };
+            let options = ShellOptions {
+                rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
+                offset,
+                create_offset_solid: true,
+                merge_sheet_side_walls: true,
+            };
             solidcore::offset::thin_features::shell_brep(k, &fin.kernel(), options, &[])
         })
         .unwrap(),

@@ -167,7 +167,7 @@ pub(super) fn build(k: &mut Kernel, source: &Brep, distance: f64) -> Result<Opti
 
 #[cfg(test)]
 mod tests {
-    use super::super::p2::{shell_brep_simple, OffsetOptions, ShellOptions};
+    use super::super::p2::{shell_brep_simple, OffsetOptions, ShellOptions, ShellRules};
     use super::*;
     use crate::nurbs::{
         b_spline_surface::BSplineSurface,
@@ -225,6 +225,7 @@ mod tests {
             &mut k,
             &sheet,
             ShellOptions {
+                rules: ShellRules::Usual,
                 offset: OffsetOptions {
                     distance: 1.0,
                     extend_convex_edges: true,

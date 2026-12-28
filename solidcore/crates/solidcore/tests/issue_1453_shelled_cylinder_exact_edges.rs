@@ -379,6 +379,7 @@ fn a_closed_shell_whose_hole_offset_crosses_the_seam_builds() {
     let mut part = boolean_difference(&mut k, drum, drill).unwrap();
     part.refresh_cached_topology();
     let options = ShellOptions {
+        rules: solidcore::offset::offset_executive::p2::ShellRules::Usual,
         offset: OffsetOptions {
             distance: -2.0,
             extend_convex_edges: true,
