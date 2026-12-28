@@ -2554,6 +2554,16 @@ impl FilletCorner {
             None => None,
         };
 
+        // P42647: compare the actual end construction in both orders, including successful
+        // ends whose session records disappear in the merge. Test builds only.
+        #[cfg(test)]
+        eprintln!(
+            "P42647 end vertex={vertex:?} at={:?} mixed={mixed} total={total} end_face={end_face:?} tangent={tangent_side:?} seam_side={seam_side:?} same={same:?} turned_back={:?} split_end={split_end} split_made={} sides={sides:?}",
+            target.vertex(vertex).map(|v| v.point),
+            turned_back.map(|t| t.is_some()),
+            seam.is_some()
+        );
+
         // Not upstream: the End past a tangent seam into an end face that meets the wall
         // beyond the seam at the vertex (`square_end_past_seam`) ends on the plane through the
         // vertex and the rail ends. Only a chamfer (a linear section) between planes E and W:

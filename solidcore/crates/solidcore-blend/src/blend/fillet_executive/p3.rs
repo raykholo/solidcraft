@@ -3695,6 +3695,17 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                     end_fit = false;
                 }
             }
+            #[cfg(test)]
+            eprintln!(
+                "P42647 overflow solver_index={index} rails_fit={} rolls_over={} into_material={} wraps={} left_across={:?} return_across={:?} end_fit={end_fit} global_merge={}",
+                judged.fit,
+                judged.rolls_over,
+                judged.into_material,
+                judged.wraps_past_both_ends,
+                judged.left_across,
+                judged.return_across,
+                self.options.global_merge
+            );
             if judged.fit && end_fit && !continued {
                 continue;
             }
@@ -4308,6 +4319,8 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         while let Some(corner) = self.corners.get(c).copied() {
             c += 1;
             if let Some((bound, edge)) = access.creation_end_short_of_its_face(k, corner, self)? {
+                #[cfg(test)]
+                eprintln!("P42647 short_end corner_index={c} bound={bound:.9}");
                 if least.is_none_or(|(l, _)| bound < l) {
                     least = Some((bound, edge));
                 }

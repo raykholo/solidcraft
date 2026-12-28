@@ -13830,6 +13830,7 @@ mod rails_fit_seam_tests {
     use crate::primitive::api_primitives::create_sphere;
     use crate::query::api_queries::edge_closest_point;
     use crate::sweep::api_brep::create_linear_sweep;
+    use crate::topology::{edge, vertex};
     use std::f64::consts::PI;
 
     /// SolidCraft's fixes: every `UpstreamFixes` field on.
@@ -13841,6 +13842,268 @@ mod rails_fit_seam_tests {
         }
         k.fixes = f;
         k
+    }
+
+    /// Test-only investigation of #42647. Keep the actual refusal, rather than changing a
+    /// fit test before a logged run identifies it. No trace is compiled into the library.
+    fn p42647_prepare(
+        k: &mut Kernel,
+        s: &mut FilletSession<'_>,
+        edges: &[EdgeId],
+        size: f64,
+        chamfer: bool,
+    ) {
+        if chamfer {
+            use crate::surface::procedural_blend::chamfer::ChamferSize;
+            s.prepare_chamfers(k, edges, &[ChamferSize::Distances([size; 2])])
+                .unwrap();
+            s.create_corners(k, None).unwrap();
+            for id in s.fillet_corners().unwrap() {
+                s.set_corner_bevel(id, true).unwrap();
+            }
+        } else {
+            s.prepare_constant_radius_edges(k, edges, size, 1, 1, 1.0)
+                .unwrap();
+        }
+    }
+
+    fn p42647_edge(k: &Kernel, b: &Brep, p: Point3) -> EdgeId {
+        let (distance, e) = b
+            .edge_list()
+            .iter()
+            .map(|&e| (edge_closest_point(k, b, e, p).unwrap().closest.distance, e))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap();
+        assert!(distance < 1e-6, "P42647 pick {p:?}: {distance}");
+        e
+    }
+
+    fn p42647_volume(k: &Kernel, b: &mut Brep) -> f64 {
+        use crate::geom::attribute::{AttributeStore, ObjectKey};
+        use crate::mass::integrator::properties::{brep_volume, PropertyAttributes};
+        brep_volume(
+            k,
+            b,
+            1e-9,
+            &PropertyAttributes {
+                store: &AttributeStore::default(),
+                key_of: &|_: EntityRef| ObjectKey(0),
+            },
+        )
+        .unwrap()
+    }
+
+    /// The public example made afresh, with no reporter files. The funnel walls have slope
+    /// 8/32; the pocket control ends at z=5 and has its four floor edges chamfered 2.
+    fn p42647_body(k: &mut Kernel, part: &str) -> Brep {
+        use crate::primitive::api_primitives::create_box;
+        use crate::sweep::api_brep::create_taper_extrude;
+        let funnel = part == "funnel";
+        let pocket = part == "pocket";
+        let height = if funnel { 48.0 } else { 20.0 };
+        let block = create_box(k, Point3::new(-30.0, -30.0, 0.0), 60.0, 60.0, height).unwrap();
+        let floor = if pocket { 5.0 } else { 0.0 };
+        let cut = create_box(
+            k,
+            Point3::new(-12.0, -12.0, floor),
+            24.0,
+            24.0,
+            height - floor,
+        )
+        .unwrap();
+        let mut b = boolean_difference(k, block, cut).unwrap();
+        if funnel {
+            let points = [
+                Point3::new(-12.0, -12.0, 16.0),
+                Point3::new(12.0, -12.0, 16.0),
+                Point3::new(12.0, 12.0, 16.0),
+                Point3::new(-12.0, 12.0, 16.0),
+            ];
+            let curves: Vec<_> = points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(&a, &b)| Curve::from(create_line_segment(a, b).unwrap()))
+                .collect();
+            let refs: Vec<_> = curves.iter().map(Some).collect();
+            let cut = create_taper_extrude(k, &refs, 32.0, -det::atan(0.25).to_degrees(), 3, false)
+                .unwrap();
+            // Check the fixture itself: the taper must open to +/-20 at z=48.
+            p42647_edge(k, &cut, Point3::new(16.0, 16.0, 32.0));
+            return boolean_difference(k, b, cut).unwrap();
+        }
+        let z = if pocket { floor } else { height };
+        let picks = [
+            Point3::new(12.0, 0.0, z),
+            Point3::new(-12.0, 0.0, z),
+            Point3::new(0.0, 12.0, z),
+            Point3::new(0.0, -12.0, z),
+        ];
+        let edges: Vec<_> = picks.iter().map(|&p| p42647_edge(k, &b, p)).collect();
+        let mut s = FilletSession::new(k, &mut b).unwrap();
+        p42647_prepare(k, &mut s, &edges, if pocket { 2.0 } else { 5.0 }, true);
+        s.do_filleting(k, None).unwrap();
+        drop(s);
+        b
+    }
+
+    /// Read the failed session, after recording its original result. Reclassifications here
+    /// are diagnostic only: they cannot turn that failure into a success or retry the blend.
+    fn p42647_failed_end(k: &mut Kernel, s: &mut FilletSession<'_>) {
+        use crate::blend::blend_corner::end::end_face_runs_on_past_a_side_edge;
+        for (i, c) in s.objects.corners.iter().enumerate() {
+            let at = c.vertex.map(|v| vertex::point(s.objects.target, v));
+            eprintln!(
+                "P42647 corner={i} at={at:?} blend={:?} end_face={:?} seam_cap={:?} cap={} edges={:?} foot_ends={:?}",
+                c.blend,
+                c.end_face,
+                c.seam_cap,
+                c.end_cap.is_some(),
+                c.edges,
+                c.foot_ends
+            );
+            let runs_on = end_face_runs_on_past_a_side_edge(k, s.objects.target, c);
+            eprintln!("P42647 corner={i} end_face_runs_on={runs_on:?}");
+            for &v in &c.vertices {
+                if let Ok(fv) = s.objects.pseudo.fillet_vertex(v) {
+                    eprintln!(
+                        "P42647 corner={i} rail_vertex={v:?} point={:?} status={:?} class={:?} object={:?}",
+                        s.objects.pseudo.vertex_point(v),
+                        fv.status(),
+                        fv.point_class(),
+                        fv.point_class_object()
+                    );
+                }
+            }
+        }
+        for c in s.executive.corners.clone() {
+            let short = s.objects.creation_end_short_of_its_face(k, c, &s.executive);
+            eprintln!("P42647 corner={c:?} short_of_face={short:?}");
+        }
+        for solver in s.executive.solvers.clone() {
+            let judged = s.objects.geometry_rails_fit_judged(k, solver, &s.executive);
+            eprintln!("P42647 solver={solver:?} rails_fit={judged:?}");
+            if let Ok(judged) = judged {
+                for e in judged
+                    .left_across
+                    .iter()
+                    .chain(&judged.return_across)
+                    .flatten()
+                {
+                    eprintln!(
+                        "P42647 crossed={e:?} faces={:?} ends={:?}",
+                        edge::faces(s.objects.target, *e, None),
+                        edge::start_end_vertices(s.objects.target, *e).map(|(a, b)| {
+                            [a, b].map(|v| v.map(|v| vertex::point(s.objects.target, v)))
+                        })
+                    );
+                }
+            }
+            let end_fit = s.objects.geometry_end_sections_fit(k, solver, &s.executive);
+            eprintln!("P42647 solver={solver:?} end_sections_fit={end_fit:?}");
+        }
+    }
+
+    /// P42647 is a probe, not a passing regression assertion. A logged run must identify
+    /// the refusing stage before the fit/end construction is changed. Round volume oracles:
+    /// the square-wall spandrel is (1-pi/4) r^2 per unit length; integrate each half of both
+    /// rounds up to BOTH wall planes and their mutual intersection. For the hole this is
+    /// 12.7214 + 1.9767 = 14.698086 mm^3 at r=2; for the funnel (wall slope 1/4),
+    /// 28.8140 + 59.1539 = 87.967879 mm^3 at r=3. These are hand-derived targets from
+    /// the public example, not values measured by this probe. The unequal-size and pocket
+    /// controls log both orders so the eventual fix can be checked for unchanged results.
+    #[test]
+    fn p42647_inside_corner_blend_probe() {
+        for (part, chamfer, sizes, want) in [
+            ("hole", false, [2.0, 2.0], Some(14.698_086)),
+            ("funnel", false, [3.0, 3.0], Some(87.967_879)),
+            ("hole", true, [2.0, 2.0], None),
+            ("funnel", true, [3.0, 3.0], None),
+            ("hole", false, [2.0, 1.0], None),
+            ("hole", true, [1.0, 2.0], None),
+            ("pocket", false, [2.0, 2.0], None),
+        ] {
+            for upright_first in [false, true] {
+                eprintln!(
+                    "P42647 begin part={part} chamfer={chamfer} upright_first={upright_first} slope_upright_sizes={sizes:?}"
+                );
+                let mut k = solidcraft_kernel();
+                let mut b = p42647_body(&mut k, part);
+                let before = p42647_volume(&k, &mut b);
+                // Fixture volumes, integrated square sections: the rim removes
+                // integral_0^5 ((24+2t)^2-24^2) dt; the funnel removes a square
+                // frustum 32 high plus the 24-square outlet 16 high; the pocket's
+                // floor chamfer adds integral_0^2 (24^2-(24-2t)^2) dt.
+                let base = match part {
+                    "funnel" => {
+                        60.0 * 60.0 * 48.0
+                            - 24.0 * 24.0 * 16.0
+                            - 32.0 * (24.0 * 24.0 + 24.0 * 40.0 + 40.0 * 40.0) / 3.0
+                    }
+                    "pocket" => {
+                        60.0 * 60.0 * 20.0 - 24.0 * 24.0 * 15.0 + 96.0 * 2.0 * 2.0 / 2.0
+                            - 4.0 * 2.0 * 2.0 * 2.0 / 3.0
+                    }
+                    _ => {
+                        60.0 * 60.0 * 20.0
+                            - 24.0 * 24.0 * 20.0
+                            - 96.0 * 5.0 * 5.0 / 2.0
+                            - 4.0 * 5.0 * 5.0 * 5.0 / 3.0
+                    }
+                };
+                assert!(
+                    (before - base).abs() < 1e-6,
+                    "P42647 {part}: {before} vs {base}"
+                );
+                let slope = match part {
+                    "funnel" => Point3::new(16.0, 16.0, 32.0),
+                    "pocket" => Point3::new(11.0, 11.0, 6.0),
+                    _ => Point3::new(14.5, 14.5, 17.5),
+                };
+                let upright = Point3::new(12.0, 12.0, 10.0);
+                let picks = if upright_first {
+                    [upright, slope]
+                } else {
+                    [slope, upright]
+                };
+                let sizes = if upright_first {
+                    [sizes[1], sizes[0]]
+                } else {
+                    sizes
+                };
+                eprintln!(
+                    "P42647 case part={part} chamfer={chamfer} upright_first={upright_first} sizes={sizes:?} before={before:.9} target_added={want:?}"
+                );
+                for (step, (pick, size)) in picks.into_iter().zip(sizes).enumerate() {
+                    let e = p42647_edge(&k, &b, pick);
+                    let mut s = FilletSession::new(&mut k, &mut b).unwrap();
+                    p42647_prepare(&mut k, &mut s, &[e], size, chamfer);
+                    // Match ops: create and bevel the chamfer's corners once, then fillet.
+                    let result = if chamfer {
+                        s.do_filleting(&mut k, None)
+                    } else {
+                        s.do_fillet(&mut k)
+                    };
+                    eprintln!(
+                        "P42647 step={step} pick={pick:?} result={result:?} error={:?} fit={:?} global_merge={}",
+                        s.error_info(),
+                        s.fit_size(),
+                        s.executive.options.global_merge
+                    );
+                    if result.is_err() {
+                        p42647_failed_end(&mut k, &mut s);
+                        // Keep going with the other cases, never the next feature of a
+                        // failed case. A passing probe means only that it collected evidence.
+                        break;
+                    }
+                    drop(s);
+                    let volume = p42647_volume(&k, &mut b);
+                    eprintln!(
+                        "P42647 step={step} volume={volume:.9} added={:.9}",
+                        volume - before
+                    );
+                }
+            }
+        }
     }
 
     fn line(a: (f64, f64), b: (f64, f64)) -> Curve {
