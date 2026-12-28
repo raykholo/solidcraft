@@ -4219,9 +4219,13 @@ mod tests {
             for f in saved.records["features"].as_array_mut().unwrap() {
                 f.as_object_mut().unwrap().remove("results");
             }
-            let bytes =
-                solidcraft_io::design::write_design_container_with_cache(&old.doc, solidcraft_io::design::DesignCompression::Fast, None, Some(&saved))
-                    .unwrap();
+            let bytes = solidcraft_io::design::write_design_container_with_cache(
+                &old.doc,
+                solidcraft_io::design::DesignCompression::Fast,
+                None,
+                Some(&saved),
+            )
+            .unwrap();
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("wall.sc");
             std::fs::write(&path, earlier_match_build(&bytes)).unwrap();
