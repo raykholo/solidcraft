@@ -2622,6 +2622,28 @@ impl FilletBrep {
             return Ok(());
         }
 
+        {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(),
+                "DIAG unmatched edge={e:?} kind={:?} original_face={:?} corner={:?} multiple={find_multiple_edges} from={from:?} to={to:?} hull={:?}",
+                record.edge_type, record.orig_face, record.corner, curve_3d.piece_hull_points(&ivl));
+            for &pe in edges {
+                let candidate = fillet_brep.edge(pe)?;
+                if let Some(curve) = candidate.curve.as_ref() {
+                    let span = candidate.interval;
+                    let _ = writeln!(std::io::stderr(),
+                        "DIAG candidate edge={pe:?} zone={:.17e} ends={:?} middle={:?}",
+                        candidate.tolerance,
+                        [curve.evaluate_point(k, span.min())?, curve.evaluate_point(k, span.max())?],
+                        curve.evaluate_point(k, span.evaluate(0.5))?);
+                }
+            }
+            for &v in fillet_brep.vertex_list() {
+                let vertex = fillet_brep.vertex(v)?;
+                let _ = writeln!(std::io::stderr(),
+                    "DIAG stitch_vertex vertex={v:?} point={:?} zone={:.17e}", vertex.point, vertex.tolerance);
+            }
+        }
         Err(SolidError::blend(
             OP_FIND_EDGE,
             BlendFailure::FilletEdgeMatchesNoBrepEdge {

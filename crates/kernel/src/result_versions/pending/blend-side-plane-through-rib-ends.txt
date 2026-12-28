@@ -1,0 +1,1 @@
+blend: continue side planes through mitre rib ends, retain caps longer than their local edge zones, close off-side ribs on their rail/side crossings with both pcurves, and preserve cap edges whose ends a stitch survivor cannot cover; retain genuine tangent crossings through rail squeezing and unfinished corners (#42229)

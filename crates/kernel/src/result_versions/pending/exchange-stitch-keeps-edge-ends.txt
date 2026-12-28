@@ -1,0 +1,1 @@
+exchange: stitching retains a short edge when its curve ends lie outside the chosen surviving vertex's existing tolerance, instead of losing that boundary according to projection order

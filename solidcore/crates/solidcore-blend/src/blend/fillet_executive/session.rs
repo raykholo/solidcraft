@@ -7382,6 +7382,20 @@ impl SessionObjects<'_> {
             stitch.ignore_problems = true;
             stitch.squeeze_small_edges = true;
             stitch.making_manifold_solid = true;
+            {
+                use std::io::Write as _;
+                for &edge in body.edge_list() {
+                    let rec = body.edge(edge)?;
+                    if let Some(curve) = rec.curve.as_ref() {
+                        let interval = rec.interval;
+                        let _ = writeln!(std::io::stderr(),
+                            "DIAG before_stitch edge={edge:?} zone={:.17e} ends={:?} vertices={:?}",
+                            rec.tolerance,
+                            [curve.evaluate_point(k, interval.min())?, curve.evaluate_point(k, interval.max())?],
+                            [crate::topology::edge::start_vertex(body, edge)?, crate::topology::edge::end_vertex(body, edge)?]);
+                    }
+                }
+            }
             let res = if preserve_solid_end_caps {
                 // Every face built into the solid-fillet intermediate B-rep
                 // (fillet faces, corner patches, and concave end-caps) is
@@ -7969,14 +7983,22 @@ impl FaceConstructionAccess<FilletObject> for SessionObjects<'_> {
             let Some(corner) = self.corners.get(id.0 as usize) else {
                 continue;
             };
-            if !corner.bevel_gap_patch {
+            let side_caps = corner.bevel
+                && !corner.bevel_gap_patch
+                && corner.kind == FilletCornerKind::NByTwo
+                && !corner.surface_faces.is_empty();
+            if !corner.bevel_gap_patch && !side_caps {
                 continue;
             }
             for &edge in &corner.edges {
                 let Ok(fe) = self.pseudo.fillet_edge(edge) else {
                     continue;
                 };
-                if fe.fillet_edge_type() != crate::blend::fillet_geom::p1::FilletEdgeType::OnEdge {
+                let kind = fe.fillet_edge_type();
+                if kind != crate::blend::fillet_geom::p1::FilletEdgeType::OnEdge
+                    && !(side_caps
+                        && kind == crate::blend::fillet_geom::p1::FilletEdgeType::RailExtension)
+                {
                     continue;
                 }
                 let edge_rec = self.pseudo.brep().edge(edge)?;
