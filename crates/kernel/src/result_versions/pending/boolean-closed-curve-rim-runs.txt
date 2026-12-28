@@ -1,0 +1,1 @@
+boolean: keep proved near-edge runs through closed intersection curves' seams, and check crowding across the seam (#39478)
