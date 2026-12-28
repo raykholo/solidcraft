@@ -2706,34 +2706,34 @@ impl PlanarSweep {
         }
         let p = old.position().origin();
         let q = new.position().origin();
-        let n = [normal.x, normal.y, normal.z].map(Ivl::point);
+        let n = [normal.x, normal.y, normal.z].map(Ivl::from);
         let delta = [
-            Ivl::point(q.x) - Ivl::point(p.x),
-            Ivl::point(q.y) - Ivl::point(p.y),
-            Ivl::point(q.z) - Ivl::point(p.z),
+            Ivl::from(q.x) - Ivl::from(p.x),
+            Ivl::from(q.y) - Ivl::from(p.y),
+            Ivl::from(q.z) - Ivl::from(p.z),
         ];
         let gap = dot(n, delta);
         let Some(fu) = face_ops::outer_faceuse(b, *f)? else {
             return Ok(None);
         };
         let same = b.faceuse(fu)?.orientation == OrientType::Same;
-        let inward = if same { -gap } else { gap };
+        let inward = if same { Ivl::from(0.0) - gap } else { gap };
         if !(inward.is_finite() && inward.lo > 0.0) {
             return Ok(None);
         }
         let bbox = calculate_bounding_box(k, &mut *b, BoundingBoxOptions::default())?;
         let (lo, hi) = (bbox.min(), bbox.max());
-        let x = Ivl::point(hi.x) - Ivl::point(lo.x);
-        let y = Ivl::point(hi.y) - Ivl::point(lo.y);
-        let z = Ivl::point(hi.z) - Ivl::point(lo.z);
-        let area = Ivl::point(normal.x.abs()) * y * z
-            + Ivl::point(normal.y.abs()) * x * z
-            + Ivl::point(normal.z.abs()) * x * y;
-        let limit = (inward * area).div(dot(n, n));
+        let x = Ivl::from(hi.x) - Ivl::from(lo.x);
+        let y = Ivl::from(hi.y) - Ivl::from(lo.y);
+        let z = Ivl::from(hi.z) - Ivl::from(lo.z);
+        let area = Ivl::from(normal.x.abs()) * y * z
+            + Ivl::from(normal.y.abs()) * x * z
+            + Ivl::from(normal.z.abs()) * x * y;
+        let limit = inward * area / dot(n, n);
         // A requested integration width, not an acceptance allowance: the box
         // projection numerator times the input tolerance. Both enclosures must
         // fit strictly inside the volume limits regardless of the width reached.
-        let width = (area * Ivl::point(b.tolerance())).hi;
+        let width = (area * Ivl::from(b.tolerance())).hi;
         if !(limit.is_finite() && limit.lo > 0.0 && width.is_finite() && width > 0.0) {
             return Ok(None);
         }
