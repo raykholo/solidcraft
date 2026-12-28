@@ -6267,7 +6267,7 @@ mod tests {
         // The report's 40 x 40 x 12 plate, R4 bore at (38,20), and its reflection.
         // At x=40 the missing interval is 20 +/- sqrt(4^2 - 2^2), so each
         // survivor is 20 - 2*sqrt(3) mm long. The saved middle lies on neither.
-        let half_gap = 2.0 * 3.0_f64.det_sqrt();
+        let half_gap = 2.0 * 3.0_f64.sqrt();
         for (side, hole_x, role) in [(40.0, 38.0, "+x"), (0.0, 2.0, "-x")] {
             let mut doc = Document::default();
             let plate = doc
