@@ -1,0 +1,1 @@
+boolean: in a refused subtraction's second construction, classify split points on their defining sources when a whole-body query chose unrelated topology on the same shell (#39486)

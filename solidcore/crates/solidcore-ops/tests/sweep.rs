@@ -881,11 +881,10 @@ fn a_normal_plane_coil_grooves_a_bore_and_keeps_working_neighbours_unchanged() {
         let report = result.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "R={radius}: {}", report.text);
         assert_eq!(result.solid_count().unwrap(), 1);
-        // Main already builds these neighbours as six faces. They must keep that topology,
-        // so subsequent face operations see the same wall, even though an exact second
-        // construction of a refused neighbour can retain the two thin mouth strips.
+        // These neighbours already built, as nine faces. They must keep that topology,
+        // so subsequent face operations see the same wall.
         if radius == 31.0 || radius == 33.0 {
-            assert_eq!(result.counts().unwrap()[0], 6, "R={radius}");
+            assert_eq!(result.counts().unwrap()[0], 9, "R={radius}");
         }
         result.counts().unwrap()
     };

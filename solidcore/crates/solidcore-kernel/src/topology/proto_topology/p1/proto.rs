@@ -5853,6 +5853,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     ) -> Result<Option<O>> {
         let vds = &self.pv(Some(pv))?.vertex_defs;
         if vds.is_empty() {
+            eprintln!("DIAG IMPRINT39486 empty ed={ed:?} pv={pv:?} which={which} start={at_start} at={:?} tol={:e} clear_try={}",
+                self.pv(Some(pv))?.position(), self.pv(Some(pv))?.tolerance(k), k.clears_cylinder_boundaries());
             return Ok(None);
         }
 
@@ -5907,6 +5909,48 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 {
                     best = dist;
                     ret_val = Some(vtx);
+                }
+            }
+        }
+        if ret_val.is_none() {
+            let entity = |o: Option<O>| {
+                o.and_then(|o| geometry.topology_entity(o).map(|(_, e)| e))
+            };
+            let requested = self.pv(Some(pv))?;
+            eprintln!("DIAG IMPRINT39486 missing ed={ed:?} pv={pv:?} which={which} start={at_start} end={ed_pos:?} pv_at={:?} pv_tol={:e} ed_tol={:e} sources={:?}/{:?} clear_try={}",
+                requested.position(), requested.tolerance(k), d.tolerance(k),
+                entity(brep_topo_ed), entity(other_topo_ed), k.clears_cylinder_boundaries());
+            for &near in self.proto_vertices() {
+                let proto = self.pv(Some(near))?;
+                let distance = proto.position().distance(ed_pos);
+                // Diagnostic search radius only; it makes no modelling decision.
+                if near != pv && distance > self.capture_distance.max(requested.tolerance(k)) {
+                    continue;
+                }
+                eprintln!("DIAG IMPRINT39486 pv={near:?} at={:?} distance={distance:e} tol={:e}",
+                    proto.position(), proto.tolerance(k));
+                for &vd in proto.vertex_definitions() {
+                    let v = self.vd(vd)?;
+                    let final_vertex = v.final_vertex(which);
+                    let at = final_vertex.and_then(|vertex| geometry.vertex_point(vertex).ok());
+                    let connected = are_connected(geometry, brep_topo_ed, final_vertex);
+                    let across = are_connected(geometry, other_topo_ed, v.final_vertex(3 - which));
+                    eprintln!("DIAG IMPRINT39486 vd={vd:?} at={:?} distance={:e} tol={:e} gap={:e} sources={:?}/{:?} final={:?} final_at={at:?} final_distance={:?} final_tol={:?} connected={connected:?} across={across:?}",
+                        v.position(), v.position().distance(ed_pos), v.tolerance(k), v.gap(),
+                        entity(v.src_topo(which)), entity(v.src_topo(3 - which)), entity(final_vertex),
+                        at.map(|at| at.distance(ed_pos)),
+                        final_vertex.and_then(|vertex| geometry.topology_zone_tol_3d(vertex)));
+                    for &pe in proto.proto_edges() {
+                        let edge = self.pe(Some(pe))?;
+                        for &touching in edge.edge_definitions() {
+                            let touch = self.ed(touching)?;
+                            let on = are_connected(geometry, touch.src_topo(which), final_vertex);
+                            let on_other = are_connected(geometry, touch.src_topo(3 - which), v.final_vertex(3 - which));
+                            eprintln!("DIAG IMPRINT39486 vd={vd:?} touching={touching:?} pe={pe:?} ends={:?}/{:?} sources={:?}/{:?} tol={:e} connected={on:?} across={on_other:?}",
+                                edge.start_proto_vertex(), edge.end_proto_vertex(),
+                                entity(touch.src_topo(which)), entity(touch.src_topo(3 - which)), touch.tolerance(k));
+                        }
+                    }
                 }
             }
         }

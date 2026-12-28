@@ -1199,7 +1199,12 @@ impl ProtoBrep<H> for ArenaPair<'_> {
         use crate::topology::proto_topology::p1::proto::are_connected;
         // Reclassify on the source when the whole B-rep's classification landed on another
         // shell (#34101), or across a back-to-back slit on the same shell (#33496).
-        // Otherwise the whole B-rep's classification is upstream's and stays.
+        // In a refused cut's second construction, the source also wins over an unrelated
+        // object on the same shell. The clear-cylinder proof can retain a narrow mouth
+        // strip: a whole-body query can then pick its neighbour instead of the face the
+        // split curve belongs to. Shell membership does not prove incidence to that face.
+        // The source query below must still find a connected object at the original
+        // tolerance; this changes neither geometry nor the first construction.
         let Some(found) = found else {
             return Ok(None);
         };
@@ -1211,10 +1216,12 @@ impl ProtoBrep<H> for ArenaPair<'_> {
                 || topo_shells.is_empty()
                 || topo_shells.iter().any(|s| found_shells.contains(s));
             is_same_shell = same_shell;
-            if same_shell {
-                if are_connected(self, Some(topo), Some(found))? {
-                    return Ok(None);
-                }
+            eprintln!("DIAG SOURCE39486 source={topo:?} found={found:?} point={point:?} tol={tolerance:e} same_shell={same_shell} connected={:?} clear_try={}",
+                are_connected(self, Some(topo), Some(found)), k.clears_cylinder_boundaries());
+            if same_shell && are_connected(self, Some(topo), Some(found))? {
+                return Ok(None);
+            }
+            if same_shell && !k.clears_cylinder_boundaries() {
                 let b = self.brep_r(found)?;
                 let topo_faces = match topo.kind {
                     K_FACE => vec![fid(topo)],
@@ -1280,6 +1287,8 @@ impl ProtoBrep<H> for ArenaPair<'_> {
                 PointClassType::Face => allow_face_interior && topo.kind == K_FACE,
                 _ => false,
             };
+            eprintln!("DIAG SOURCE39486 local source={topo:?} face={face:?} class={:?} found={:?} on={on} connected={:?}",
+                pc.point_class(), pc.object(), are_connected(&*self, Some(topo), pc.object()));
             if on && are_connected(&*self, Some(topo), pc.object())? {
                 return Ok(Some(pc));
             }
@@ -2872,6 +2881,126 @@ pub(super) fn deleted_edge(h: H) -> crate::Result<EdgeId> {
 mod tests {
     use super::*;
     use std::error::Error as _;
+
+    /// A split curve belongs to its defining face even when a whole-body query named an
+    /// unrelated corner across a thin strip of the same shell. The two corners are farther
+    /// apart than the 1e-5 + 1e-5 contact: taking the named corner cannot end an edge in the
+    /// source face. Reclassifying the point on that face finds its own corner exactly.
+    /// Exercise both operand handles, a turned strip, and the reflected end of each strip.
+    /// Without source reclassification in the second construction its answer is `None`.
+    #[test]
+    fn a_split_on_a_thin_strip_keeps_its_source_in_the_second_construction() {
+        use crate::primitive::api_primitives::create_box;
+        use crate::topology::proto_topology::p1::proto::are_connected;
+
+        for (dimensions, tip) in [
+            ([2.0, 3.0, 3e-5], Point3::new(0.0, 0.0, 3e-5)),
+            ([3e-5, 3.0, 2.0], Point3::new(3e-5, 0.0, 0.0)),
+        ] {
+            for reflected in [false, true] {
+                for operand in [0, 1] {
+                    let mut k = Kernel::default();
+                    let [x, y, z] = dimensions;
+                    let mut primary = create_box(&mut k, Point3::ZERO, x, y, z).unwrap();
+                    let mut other = primary.clone();
+                    let (point, wrong_point) = if reflected {
+                        (Point3::ZERO, tip)
+                    } else {
+                        (tip, Point3::ZERO)
+                    };
+                    let at = |point: Point3| {
+                        primary
+                            .vertex_list()
+                            .iter()
+                            .copied()
+                            .find(|&v| primary.vertex(v).unwrap().point.distance(point) < 1e-12)
+                            .unwrap()
+                    };
+                    let vertex = at(point);
+                    let wrong_vertex = at(wrong_point);
+                    let wrong_faces = vx::faces(&primary, wrong_vertex).unwrap();
+                    let face = vx::faces(&primary, vertex)
+                        .unwrap()
+                        .into_iter()
+                        .find(|f| !wrong_faces.contains(f))
+                        .unwrap();
+                    let source = hd(operand, K_FACE, face.index());
+                    let wrong = hd(operand, K_VERTEX, wrong_vertex.index());
+                    let wanted = hd(operand, K_VERTEX, vertex.index());
+                    let mut curves = Vec::new();
+                    let mut extra = Vec::new();
+                    let mut records = Default::default();
+                    let mut attributes = AttributeStore::default();
+                    let mut context = Context::default();
+                    let mut pair = ArenaPair::new(
+                        &mut primary,
+                        Some(&mut other),
+                        &mut curves,
+                        &mut extra,
+                        &mut records,
+                        &mut attributes,
+                        [Kernel::default(), Kernel::default()],
+                        &mut context,
+                        None,
+                        NotificationKeys::Namespace(0),
+                    );
+                    assert!(!are_connected(&pair, Some(source), Some(wrong)).unwrap());
+                    assert_eq!(
+                        pair.topo_shells(source).unwrap(),
+                        pair.topo_shells(wrong).unwrap()
+                    );
+                    assert!(pair
+                        .source_point_3d_classify(
+                            &k,
+                            source,
+                            Some(wrong),
+                            None,
+                            PointClassType::Face,
+                            point,
+                            1e-5,
+                        )
+                        .unwrap()
+                        .is_none());
+                    k.with_clear_cylinder_boundaries(|k| {
+                        let on_source = pair
+                            .source_point_3d_classify(
+                                k,
+                                source,
+                                Some(wrong),
+                                None,
+                                PointClassType::Face,
+                                point,
+                                1e-5,
+                            )
+                            .unwrap()
+                            .unwrap();
+                        assert_eq!(on_source.object(), Some(wanted));
+                        assert!(are_connected(&pair, Some(source), on_source.object()).unwrap());
+                        assert!(
+                            on_source
+                                .find_obj_point_3d(k, &pair)
+                                .unwrap()
+                                .distance(point)
+                                < 1e-12
+                        );
+                        // A point away from the source does not acquire an attachment.
+                        assert!(pair
+                            .source_point_3d_classify(
+                                k,
+                                source,
+                                Some(wrong),
+                                None,
+                                PointClassType::Face,
+                                Point3::new(5.0, 6.0, 7.0),
+                                1e-5,
+                            )
+                            .unwrap()
+                            .is_none());
+                    });
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_bounded_update_refusal_keeps_the_geometry_cause() {

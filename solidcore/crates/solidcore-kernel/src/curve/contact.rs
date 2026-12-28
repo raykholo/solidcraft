@@ -62,7 +62,9 @@ pub(crate) fn spline_outside_surface(
         .max(placement.origin().max_dimension())
         + radius.abs();
     let reach = coincidence_reach_3d(k, zone.max(owner), surface_zone, size);
-    crate::surface::implicit::curve_clears_cylinder(k, spline, placement, *radius, reach)
+    let clear = crate::surface::implicit::curve_clears_cylinder(k, spline, placement, *radius, reach);
+    eprintln!("DIAG clear {clear:?} radius={radius} reach={reach:e} zone={zone:e} owner={owner:e} surface={surface_zone:e} deg={}", spline.nurb.as_ref().map_or(0, |n| n.degree()));
+    clear
 }
 
 /// Native geometry whose separation can be certified without a sampled approximation.
