@@ -47897,14 +47897,18 @@ fn a_chamfer_fill_chooses_its_floor_independently_of_the_bores_seam() {
             map([0.0, 0.0, 1.0]),
         ];
         if turn || mirror {
+            // Body::transform takes the images of the basis vectors as rows.
+            // Keep the body in the same frame as the mapped picks and normals.
             body.transform(&[
-                [x[0], y[0], z[0], 0.0],
-                [x[1], y[1], z[1], 0.0],
-                [x[2], y[2], z[2], 0.0],
+                [x[0], x[1], x[2], 0.0],
+                [y[0], y[1], y[2], 0.0],
+                [z[0], z[1], z[2], 0.0],
                 [0.0, 0.0, 0.0, 1.0],
             ])
             .unwrap();
         }
+        // At y=0, x²+(y-5)²=25 meets the foot only at x=0. Pick the
+        // midpoints of [-10, 0] and [0, 10], then map them with the body.
         let picks: Vec<_> = if one {
             vec![[-5.0, 0.0, 8.0]]
         } else {
