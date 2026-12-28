@@ -306,6 +306,7 @@ fn contact_in_face(
         &mut class,
         Point3dClassifyOptions::default(),
     )?;
+    eprintln!("DIAG contact face={face:?} point={point:?} strict={strictly_inside} zone={zone} class={:?}", class.point_class());
     Ok(if strictly_inside {
         class.point_class() == PointClassType::Face
     } else {
@@ -465,59 +466,66 @@ pub fn detect_bridge_for_solver<'s>(
     bridge_solver: &FilletSolver,
     incident: &dyn Fn(VertexId) -> Vec<(FilletSolverId, bool, &'s FilletSolver)>,
 ) -> Result<Option<TightCornerBridge>> {
+    macro_rules! decline {
+        () => {{
+            eprintln!("DIAG bridge={bridge_solver_id:?} declined {}:{}", file!(), line!());
+            return Ok(None);
+        }};
+    }
     let Some((big_r, [d0, d1], chord)) = constant_equal_offset(bridge_solver)? else {
-        return Ok(None);
+        decline!();
     };
     let tol = bridge_solver
         .approx_tol_3d
         .max(target.tolerance())
         .max(1e-6);
     let (Some(eu0), Some(eu1)) = (bridge_solver.edgeuse(0)?, bridge_solver.edgeuse(1)?) else {
-        return Ok(None);
+        decline!();
     };
     let Some(e_m) = eu1::edge(target, eu0)? else {
-        return Ok(None);
+        decline!();
     };
     let (Some(v_start), Some(v_end)) = edge::start_end_vertices(target, e_m)? else {
-        return Ok(None);
+        decline!();
     };
     if v_start == v_end {
-        return Ok(None);
+        decline!();
     }
     let (Some(f0), Some(f1)) = (eu1::face(target, eu0)?, eu1::face(target, eu1)?) else {
-        return Ok(None);
+        decline!();
     };
     if f0 == f1 {
-        return Ok(None);
+        decline!();
     }
     let Some(curve_m) = edge::curve(target, e_m)? else {
-        return Ok(None);
+        decline!();
     };
     let ivl_m = edge::interval(target, e_m)?;
     let mid_pt = curve_m.evaluate_point(k, ivl_m.evaluate(0.5))?;
     let (Some(srf0), Some(srf1)) = (bridge_solver.surface(0)?, bridge_solver.surface(1)?) else {
-        return Ok(None);
+        decline!();
     };
     let (Some(q0), Some(q1)) = (
         classify_base_quadric(k, srf0.surface.base_surface(), mid_pt, tol)?,
         classify_base_quadric(k, srf1.surface.base_surface(), mid_pt, tol)?,
     ) else {
-        return Ok(None);
+        decline!();
     };
 
     let (base_is_rail0, q_base, d_base, f_base, q_cyl, d_cyl, f_cyl) = match (q0.kind, q1.kind) {
         (QuadricKind::Plane, QuadricKind::Cylinder) => (true, q0, d0, f0, q1, d1, f1),
         (QuadricKind::Cylinder, QuadricKind::Plane) => (false, q1, d1, f1, q0, d0, f0),
-        _ => return Ok(None),
+        _ => decline!(),
     };
 
+    eprintln!("DIAG bridge={bridge_solver_id:?} R={big_r} offsets={d0},{d1} mid={mid_pt:?} base={q_base:?} cylinder={q_cyl:?}");
     // Strictly tighter than R: equal-radius r == R stays on #2403 ClosedPointBall.
     let r = q_cyl.radius;
     if !(r > EFF_ZERO && r < big_r - tol) {
-        return Ok(None);
+        decline!();
     }
     let Some(convexity) = edge_convexity_readonly(k, target, e_m)? else {
-        return Ok(None);
+        decline!();
     };
 
     // Ball-side normals align with each solver surface's offset sign (into air on concave
@@ -526,7 +534,7 @@ pub fn detect_bridge_for_solver<'s>(
     let cyl_axis = q_cyl.dir.unitize()?;
     let axis_dot_base = cyl_axis.dot(base_normal_hint);
     if axis_dot_base.abs() <= EFF_ZERO || (chord && axis_dot_base.abs() < 1.0 - ORTHO_TOL) {
-        return Ok(None);
+        decline!();
     }
     let axis_origin_hint = q_cyl.point
         - cyl_axis * ((q_cyl.point - q_base.point).dot(base_normal_hint) / axis_dot_base);
@@ -537,7 +545,7 @@ pub fn detect_bridge_for_solver<'s>(
     let radial_in =
         (axis_origin_hint - mid_pt) - cyl_axis * (axis_origin_hint - mid_pt).dot(cyl_axis);
     if (radial_in.length() - r).abs() > 10.0 * tol || radial_in.dot(n_cyl_ball) <= 0.0 {
-        return Ok(None);
+        decline!();
     }
 
     // Inspect both flanking corners at v_start (side 0) and v_end (side 1).
@@ -555,71 +563,72 @@ pub fn detect_bridge_for_solver<'s>(
             .into_iter()
             .filter(|(sid, _, _)| *sid != bridge_solver_id);
         let Some((flank_id, is_const_circ, flank_solver)) = others.next() else {
-            return Ok(None);
+            decline!();
         };
         if others.next().is_some() || !is_const_circ {
-            return Ok(None);
+            decline!();
         }
         let Some((flank_r, [fd0, fd1], flank_chord)) = constant_equal_offset(flank_solver)? else {
-            return Ok(None);
+            decline!();
         };
         // a round's corner between rounds, a chamfer's between chamfers
         if (flank_r - big_r).abs() > tol || flank_chord != chord {
-            return Ok(None);
+            decline!();
         }
         let (Some(feu0), Some(feu1)) = (flank_solver.edgeuse(0)?, flank_solver.edgeuse(1)?) else {
-            return Ok(None);
+            decline!();
         };
         let Some(e_i) = eu1::edge(target, feu0)? else {
-            return Ok(None);
+            decline!();
         };
         if e_i == e_m || edge_convexity_readonly(k, target, e_i)? != Some(convexity) {
-            return Ok(None);
+            decline!();
         }
         let Some(flank_len) = straight_edge_length(k, target, e_i, 10.0 * tol)? else {
-            return Ok(None);
+            decline!();
         };
         let (Some(ff0), Some(ff1)) = (eu1::face(target, feu0)?, eu1::face(target, feu1)?) else {
-            return Ok(None);
+            decline!();
         };
         let (flank_base_is_rail0, f_wall, wall_rail, d_wall) = if ff0 == f_base {
             (true, ff1, 1_usize, fd1)
         } else if ff1 == f_base {
             (false, ff0, 0_usize, fd0)
         } else {
-            return Ok(None);
+            decline!();
         };
         if f_wall == f_base || f_wall == f_cyl {
-            return Ok(None);
+            decline!();
         }
         let Some(seam_e) = find_single_seam_edge(target, v_i, f_wall, f_cyl)? else {
-            return Ok(None);
+            decline!();
         };
         let Some(seam_len) = straight_edge_length(k, target, seam_e, 10.0 * tol)? else {
-            return Ok(None);
+            decline!();
         };
         let Some(wall_srf) = flank_solver.surface(wall_rail)? else {
-            return Ok(None);
+            decline!();
         };
         let v_pt = vertex::point(target, v_i)?;
         let Some(q_wall) = classify_base_quadric(k, wall_srf.surface.base_surface(), v_pt, tol)?
         else {
-            return Ok(None);
+            decline!();
         };
         if q_wall.kind != QuadricKind::Plane {
-            return Ok(None);
+            decline!();
         }
         let n_wall = (q_wall.dir * d_wall.signum()).unitize()?;
+        eprintln!("DIAG bridge={bridge_solver_id:?} side={side} vertex={v_pt:?} wall={n_wall:?} flank_length={flank_len} seam_length={seam_len}");
         if n_wall.dot(cyl_axis).abs() > ORTHO_TOL
             || (chord && n_wall.dot(base_normal_hint).abs() > ORTHO_TOL)
         {
-            return Ok(None);
+            decline!();
         }
         // Wall plane must meet the cylinder tangentially at v_i.
         let expected_v = axis_origin_hint - n_wall * r
             + cyl_axis * (r * n_wall.dot(base_normal_hint) / axis_dot_base);
         if expected_v.distance(v_pt) > 10.0 * tol {
-            return Ok(None);
+            decline!();
         }
         if let Some(slot) = flank_solvers_opt.get_mut(side) {
             *slot = Some(flank_id);
@@ -659,7 +668,7 @@ pub fn detect_bridge_for_solver<'s>(
         seam_edges_opt,
     )
     else {
-        return Ok(None);
+        decline!();
     };
 
     // Derive the exact corner geometry directly from the four actual target face surfaces.
@@ -669,7 +678,7 @@ pub fn detect_bridge_for_solver<'s>(
         face2::surface(target, wf0)?,
         face2::surface(target, wf1)?,
     ) else {
-        return Ok(None);
+        decline!();
     };
     let (spec, _v_sharp, p_apex) = match TightCornerSpec::derive_from_supports(
         k,
@@ -683,20 +692,24 @@ pub fn detect_bridge_for_solver<'s>(
     ) {
         Ok(derived) => derived,
         Err(e) if e.is_unported_or_cancelled() => return Err(e),
-        Err(_) => return Ok(None),
+        Err(error) => {
+            eprintln!("DIAG bridge={bridge_solver_id:?} support certificate failed: {error:?}");
+            decline!()
+        }
     };
 
     // Arc must lie on the minor corner side (V_0 side of O_r, never a reflex > 180 deg arc).
     let bisector = spec.bisector()?;
     if (mid_pt - spec.axis_origin).dot(bisector) >= 0.0 {
-        return Ok(None);
+        decline!();
     }
 
     // Room proof 1: both flanking straight edges leave v_start / v_end outward along walls
     // W1, W2 and have strictly more length than the base apex overhang `(R - r) tan(theta_0 / 2)`.
     let setback = spec.base_setback_from_tangent()?;
+    eprintln!("DIAG bridge={bridge_solver_id:?} spec={spec:?} apex={p_apex:?} setback={setback} flank_lengths={flank_lengths:?}");
     if !(setback.is_finite() && setback >= 0.0) {
-        return Ok(None);
+        decline!();
     }
     // (#12127) a chamfer's flanks end on the seam to `P`, which stands `setback` past their
     // end sections on the base. `setback > 0` is an open bound (at 0 the corner is the arc's
@@ -705,7 +718,7 @@ pub fn detect_bridge_for_solver<'s>(
     // chamfer is the arc's own, refused naming `r`, the largest size up to the one asked
     // that builds
     if chord && setback <= 1000.0 * edge::tolerance(target, e_m)? {
-        return Ok(None);
+        decline!();
     }
     let [t0, t1] = spec.flanking_wall_tangents()?;
     for (((e_i, len_i), v_i), t_i) in [(fe0, flank_lengths[0]), (fe1, flank_lengths[1])]
@@ -714,13 +727,13 @@ pub fn detect_bridge_for_solver<'s>(
         .zip([t0, t1])
     {
         if setback >= len_i - tol {
-            return Ok(None);
+            decline!();
         }
         let Some(dir) = edge_tangent_leaving(k, target, e_i, v_i)? else {
-            return Ok(None);
+            decline!();
         };
         if dir.dot(t_i) < 1.0 - 1.0e-3 {
-            return Ok(None);
+            decline!();
         }
     }
 
@@ -735,30 +748,32 @@ pub fn detect_bridge_for_solver<'s>(
         .zip([u0, u1])
     {
         let v_pt = vertex::point(target, v_i)?;
+        eprintln!("DIAG bridge={bridge_solver_id:?} seam={se_i:?} contact={u_i:?} displacement={} length={s_len}", u_i.distance(v_pt));
         if u_i.distance(v_pt) >= s_len - tol {
-            return Ok(None);
+            decline!();
         }
         let Some(dir) = edge_tangent_leaving(k, target, se_i, v_i)? else {
-            return Ok(None);
+            decline!();
         };
         if dir.dot(seam_direction) < 1.0 - 1.0e-3 {
-            return Ok(None);
+            decline!();
         }
         if !contact_in_face(k, target, f_wall, u_i, false)? {
-            return Ok(None);
+            decline!();
         }
     }
 
     // Room proof 3: the floor apex `P` lies strictly inside the trimmed base face `f_base`,
     // and the top arc midpoint lies inside the trimmed corner cylinder `f_cyl`.
     if !contact_in_face(k, target, f_base, p_apex, true)? {
-        return Ok(None);
+        decline!();
     }
     let top_arc_mid = Surface::from(spec.patch()?).evaluate_point(k, Point2::new(0.5, 0.0))?;
     if !contact_in_face(k, target, f_cyl, top_arc_mid, false)? {
-        return Ok(None);
+        decline!();
     }
 
+    eprintln!("DIAG bridge={bridge_solver_id:?} accepted");
     Ok(Some(TightCornerBridge {
         spec,
         bridge_solver: bridge_solver_id,
@@ -803,6 +818,10 @@ pub fn classify_tight_corners<'s>(
             }
         }
     }
+    eprintln!("DIAG classify live={} corners={} joins={}", live_solvers.len(), corners.len(), join_corner_at.len());
+    for corner in &*corners {
+        eprintln!("DIAG corner vertex={:?} event={:?}", corner.filleted_vertex(), corner.blend.map(|blend| blend.event));
+    }
     if join_corner_at.is_empty() {
         return Ok(());
     }
@@ -833,6 +852,7 @@ pub fn classify_tight_corners<'s>(
             }
         }
     }
+    eprintln!("DIAG classify candidates={}", candidates.len());
     if candidates.is_empty() {
         return Ok(());
     }
@@ -843,7 +863,9 @@ pub fn classify_tight_corners<'s>(
 
     let mut found: Vec<TightCornerBridge> = Vec::new();
     for (sid, solver) in candidates {
-        if let Some(bridge) = detect_bridge_for_solver(k, target, sid, solver, &incident)? {
+        let detected = detect_bridge_for_solver(k, target, sid, solver, &incident);
+        eprintln!("DIAG detect bridge={sid:?} result={detected:?}");
+        if let Some(bridge) = detected? {
             found.push(bridge);
         }
     }
@@ -868,6 +890,7 @@ pub fn classify_tight_corners<'s>(
         .filter_map(|(fe, (sum, len, tol))| (sum >= len - tol).then_some(fe))
         .collect();
 
+    eprintln!("DIAG cross-bridge overcrowded={overcrowded:?}");
     for bridge in found {
         if bridge.flank_edges.iter().any(|fe| overcrowded.contains(fe)) {
             continue;

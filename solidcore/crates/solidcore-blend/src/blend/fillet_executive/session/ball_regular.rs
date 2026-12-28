@@ -666,6 +666,9 @@ pub fn judge_ball_at(k: &Kernel, solver: &mut SolverObject, pnt: &TsectPnt) -> R
             largest_curvature_toward_ball(jet)
         };
         let margin = 1.0 - offset * kk;
+        if margin < -focal {
+            eprintln!("DIAG shared fit contact={:?} centre={c:?} radius={offset} normal={:?} curvature={kk} margin={margin}", jet.s, jet.n);
+        }
         if margin < station.enclosed {
             station.enclosed = margin;
             if !ball {
