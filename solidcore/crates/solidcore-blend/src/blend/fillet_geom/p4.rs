@@ -21,6 +21,8 @@
 //! | `degenerate_side_at` (private)                    | none (solidcore #2403)                       |
 //!
 //! Deviations:
+//! - **Consumed spans (not upstream).** A geometry whose two constant UV rails share
+//!   one spine parameter is only a section: its boundary curves remain, without a face.
 //! - **Degenerate sides (solidcore #2403, #3637).** An end on a surface's collapsed
 //!   side (`degenerate_side_at`) takes the other end's free parameter. The global
 //!   solve can report one or two arbitrary names on that side. The trim follows
@@ -2419,6 +2421,11 @@ impl FilletBrep {
         env: &mut edge::NotifyEnv<'_>,
         surface_backend: FaceSurfaceBackend,
     ) -> Result<()> {
+        // A section has no area. Its end curves remain available to the adjacent
+        // corner faces and the edge map, but it contributes no fillet face.
+        if self.is_section(g)? {
+            return Ok(());
+        }
         // check state - must have a FilletSurface
         // A trace between crossed seams can continue around the other side
         // of the supports. Cap at the trimmed rail ends, never at

@@ -1855,6 +1855,7 @@ impl FilletSolver {
                 target,
                 fillets,
                 solver_id,
+                geom,
                 rail,
                 side_edge,
                 side_face,
