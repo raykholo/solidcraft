@@ -886,27 +886,49 @@ fn side_lines_through(
     // the ends of each line's edge
     let mut spans: Vec<[Point3; 2]> = Vec::new();
     for e in face::p4::edges(b, f, None, false, None)? {
+        let mut observed = crate::attempts::begin("blend.overflow.side_line");
+        if crate::attempts::enabled() {
+            observed.note("face", &format!("{f:?}"));
+            observed.note("edge", &format!("{e:?}"));
+            observed.note("point", &format!("{point:?}"));
+            observed.note("tolerance", &tol);
+            let ends =
+                ends_of(b, e).and_then(|(s, t)| Ok((vertex::point(b, s)?, vertex::point(b, t)?)));
+            observed.note("edge_ends", &format!("{ends:?}"));
+        }
         if blended.contains(&e) {
+            observed.none("selected edge");
             continue;
         }
         let Some(curve) = edge::curve(b, e)? else {
+            observed.none("no curve");
             continue;
         };
         // (its line is only run on past its end, so a narrow bend along the edge does not count)
         if !curve.may_be_linear(k, EFF_ZERO)? {
+            observed.none("not linear");
             continue;
         }
         let (sv, ev) = ends_of(b, e)?;
         let (a, bb) = (vertex::point(b, sv)?, vertex::point(b, ev)?);
         let dir = bb - a;
         let len = dir.length();
+        if crate::attempts::enabled() {
+            observed.note("ends", &format!("{a:?}, {bb:?}"));
+            observed.note("length", &len);
+        }
         if len <= tol {
+            observed.none("shorter than tolerance");
             continue;
         }
         let dir = dir / len;
         let to = point - a;
         let off = to - dir * to.dot(dir);
+        if crate::attempts::enabled() {
+            observed.note("off_line", &off.length());
+        }
         if off.length() > tol {
+            observed.none("off line");
             continue;
         }
         let foot = if point.distance(a) <= point.distance(bb) {
@@ -916,6 +938,7 @@ fn side_lines_through(
         };
         found.push((off.length(), e, foot));
         spans.push([a, bb]);
+        observed.built();
     }
     if found.len() > 1 {
         if let Some(sides) = sides_on_one_line(b, point, &found, &spans, tol)? {
@@ -1516,6 +1539,23 @@ pub fn extend(
         let curve = &rail.curve;
         let all = curve.natural_interval();
         let classes = classify_free_curve_on_face(k, target, f, curve, all, tol, true)?;
+        if crate::attempts::enabled() {
+            let mut observed = crate::attempts::begin("blend.overflow.rail_classes");
+            observed.note("face", &format!("{f:?}"));
+            observed.note("vertices", &format!("{:?}, {:?}", rail.start, rail.end));
+            observed.note(
+                "ends",
+                &format!("{:?}, {:?}", rail.start_point, rail.end_point),
+            );
+            observed.note("interval", &format!("{all:?}"));
+            observed.note("classes", &format!("{classes:?}"));
+            observed.note("wall", &format!("{:?}", ContinuedWall::of(k, target, f)));
+            observed.note("tolerance", &tol);
+            observed.note("fills_void", &fills_void);
+            observed.note("allow_curved", &allow_curved);
+            observed.note("end_wall", &end_wall);
+            observed.built();
+        }
         let n_classes = classes.len();
         for (ci, class) in classes.iter().enumerate() {
             if class.mid != PointClassType::Unknown {
@@ -1601,6 +1641,19 @@ pub fn extend(
             }
             let mid = curve.evaluate_point(k, run.evaluate(0.5))?;
             let (inside, _) = in_material(k, target, mid)?;
+            if crate::attempts::enabled() {
+                let mut observed = crate::attempts::begin("blend.overflow.off_run");
+                observed.note("face", &format!("{f:?}"));
+                observed.note("vertices", &format!("{:?}, {:?}", rail.start, rail.end));
+                observed.note("interval", &format!("{run:?}"));
+                observed.note("ends", &format!("{a:?}, {bb:?}"));
+                observed.note("midpoint", &format!("{mid:?}"));
+                observed.note("inside", &inside);
+                observed.note("fills_void", &fills_void);
+                observed.note("kept", &(inside != fills_void));
+                observed.note("run_index", &runs.len());
+                observed.built();
+            }
             if inside == fills_void {
                 continue;
             }
@@ -1817,6 +1870,15 @@ pub fn extend(
         let ends = [pick(&rf.ends, first_rev), pick(&rl.ends, !last_rev)];
         let verts = [pick(&rf.vertices, first_rev), pick(&rl.vertices, !last_rev)];
         let crosses = [pick(&rf.crosses, first_rev), pick(&rl.crosses, !last_rev)];
+        if crate::attempts::enabled() {
+            let mut observed = crate::attempts::begin("blend.overflow.chain");
+            observed.note("face", &format!("{f:?}"));
+            observed.note("runs", &format!("{chain:?}"));
+            observed.note("ends", &format!("{ends:?}"));
+            observed.note("vertices", &format!("{verts:?}"));
+            observed.note("crosses", &format!("{crosses:?}"));
+            observed.built();
+        }
         if verts[0].is_some() && verts[0] == verts[1] {
             return Ok(ExtendOutcome::Refused(
                 "Fillet Error: a blend's rail runs all round past a face's boundary into the material",

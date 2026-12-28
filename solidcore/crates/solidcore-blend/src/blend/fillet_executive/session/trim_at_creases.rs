@@ -4186,6 +4186,18 @@ impl FilletSession<'_> {
             let mut own: Vec<FaceId> = Vec::new();
             for s in edge::faces(&sheet, e, None)? {
                 let round = piece_round.get(&s).or_else(|| round_of.get(&s));
+                if solidcore_kernel::attempts::enabled() {
+                    let mut observed =
+                        solidcore_kernel::attempts::begin("blend.overflow.rail_owner");
+                    observed.note("rail", &format!("{e:?}"));
+                    observed.note("sheet_face", &format!("{s:?}"));
+                    observed.note("round", &format!("{round:?}"));
+                    observed.note(
+                        "selected_edge",
+                        &format!("{:?}", round.and_then(|&i| blended_edges.get(i))),
+                    );
+                    observed.built();
+                }
                 if let Some(&be) = round.and_then(|&i| blended_edges.get(i)) {
                     own.extend(edge::faces(self.objects.target, be, None)?);
                 }
@@ -4209,6 +4221,27 @@ impl FilletSession<'_> {
             on.retain(|&f| !only_near.contains(&(e, f)));
             if on.iter().any(|f| own.contains(f)) {
                 on.retain(|f| own.contains(f));
+            }
+            if solidcore_kernel::attempts::enabled() {
+                let mut observed =
+                    solidcore_kernel::attempts::begin("blend.overflow.rail_supports");
+                observed.note("rail", &format!("{e:?}"));
+                observed.note(
+                    "vertices",
+                    &format!(
+                        "{:?}, {:?}",
+                        edge::start_vertex(&sheet, e),
+                        edge::end_vertex(&sheet, e)
+                    ),
+                );
+                observed.note("supports", &format!("{own:?}"));
+                observed.note("on_faces", &format!("{on:?}"));
+                observed.note("only_near", &format!("{only_near:?}"));
+                observed.note("tolerance", &tol);
+                observed.note("on_tolerance", &on_tol);
+                observed.note("whole_surface", &reading.whole_surface);
+                observed.note("near_lines", &reading.near_lines);
+                observed.built();
             }
             // (a blend that ends there crosses the wall from one of its faces to the other: one
             // wider than the notch comes back to the face it left, and does not end on it)
