@@ -152,7 +152,7 @@
 //!   topology, offset and fillet intersector units, four calls replace a group, one
 //!   each.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::curve::curve::p2::Curve;
 use crate::curve::curve::p6::is_measurable_box;
@@ -182,6 +182,7 @@ use crate::nurbs::knots::Side;
 use crate::query::face::p2 as face_p2;
 use crate::surface::implicit::AnalyticSupport;
 use crate::surface::surface::p6::COINCIDENT_TANGENT_SINE;
+use crate::topology::VertexId;
 
 use super::p1::proto::{are_connected, can_imprint, find_position_from_pcs, topo_dimension};
 use super::p1::DeclaredContact;
@@ -2633,15 +2634,22 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     ) -> Result<Vec<ProtoVertexId>> {
         let mut dependencies = Vec::new();
         for which in [1, 2] {
-            let mut groups = Vec::new();
+            // Only a corner of two or more vertices can depend on another, or be one that
+            // is depended on. The rest are left out, so a B-rep without any costs one pass.
+            let mut corners: Vec<(ProtoVertexId, Vec<Vec<VertexId>>)> = Vec::new();
+            let mut corners_at: BTreeMap<VertexId, Vec<usize>> = BTreeMap::new();
             for &pv in self.proto_vertices() {
-                let mut snaps = Vec::new();
-                let mut owner = None;
-                for &vd in self
+                let definitions = self
                     .proto_vertex(pv)
                     .ok_or(dangling("proto vertex is deleted"))?
-                    .vertex_definitions()
-                {
+                    .vertex_definitions();
+                if definitions.len() < 2 {
+                    continue;
+                }
+                let mut snaps = Vec::new();
+                let mut owner = None;
+                let mut groups: Vec<Vec<VertexId>> = Vec::new();
+                for &vd in definitions {
                     let v = self
                         .vertex_def(vd)
                         .ok_or(dangling("vertex definition is deleted"))?
@@ -2678,16 +2686,24 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             }
                         }
                         vertices.sort_unstable();
-                        if !groups
-                            .iter()
-                            .any(|(other, members)| *other == pv && members == &vertices)
-                        {
-                            groups.push((pv, vertices));
+                        if !groups.contains(&vertices) {
+                            groups.push(vertices);
                         }
                     }
                 }
+                if groups.iter().any(|vertices| vertices.len() > 1) {
+                    if let Some(first) = groups.first() {
+                        for &v in first {
+                            corners_at.entry(v).or_default().push(corners.len());
+                        }
+                    }
+                    corners.push((pv, groups));
+                }
             }
-            for &(pv, ref vertices) in &groups {
+            for (pv, vertices) in corners
+                .iter()
+                .flat_map(|(pv, groups)| groups.iter().map(|vertices| (*pv, vertices)))
+            {
                 // The handles of this operand resolve into the same B-rep. Resolve it
                 // through a definition, rather than keeping references across any edits.
                 let Some(b) = self
@@ -2730,19 +2746,18 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                                 {
                                     continue;
                                 }
-                                let mut next = Vec::new();
-                                for (candidate, vs) in &groups {
-                                    if vs.contains(&va)
-                                        && vs.contains(&vc)
-                                        && !next.contains(candidate)
-                                        && groups.iter().all(|(other, members)| {
-                                            other != candidate
-                                                || (members.contains(&va) && members.contains(&vc))
-                                        })
-                                    {
-                                        next.push(*candidate);
-                                    }
-                                }
+                                // Both ends must be in every group of a corner, so in its
+                                // first one, which is the one it is found by.
+                                let next: Vec<ProtoVertexId> = corners_at
+                                    .get(&va)
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|&at| corners.get(at))
+                                    .filter(|(_, groups)| {
+                                        groups.iter().all(|vs| vs.contains(&va) && vs.contains(&vc))
+                                    })
+                                    .map(|&(candidate, _)| candidate)
+                                    .collect();
                                 dependencies.push((pv, next));
                             }
                         }
@@ -4480,8 +4495,8 @@ fn glue_chain<O: Copy>(
 fn boundaries_run_together(
     k: &Kernel,
     b: &crate::topology::Brep,
-    a: (crate::topology::EdgeId, crate::topology::VertexId),
-    c: (crate::topology::EdgeId, crate::topology::VertexId),
+    a: (crate::topology::EdgeId, VertexId),
+    c: (crate::topology::EdgeId, VertexId),
     reach: f64,
 ) -> Result<bool> {
     let attempt = || -> Result<bool> {
