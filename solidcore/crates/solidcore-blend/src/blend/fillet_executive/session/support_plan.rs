@@ -914,7 +914,7 @@ impl FilletSession<'_> {
         end: usize,
     ) -> Result<std::result::Result<EndPlan, NoPlan>> {
         // G1
-        let Some(inputs) = self.rollover_inputs(id)? else {
+        let Some(inputs) = self.rollover_inputs(k, id)? else {
             return Ok(Err(NoPlan::NotARound));
         };
         if inputs.not_circular {

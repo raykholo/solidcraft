@@ -256,6 +256,92 @@ fn a_chamfer_past_the_flat_rolls_onto_the_rim_s_round() {
     }
 }
 
+/// #43328: the XY outline below, extruded 15.68, has its inside edge at O = (0, 0).
+/// Its walls run towards (82.14, 0) and B = (7.970786, 8.853595), then C =
+/// (30.663656, 43.802451). Put u = B / |B|. The requested chamfer's section is the
+/// line A + t (Q - A), A = (a, 0), Q = b u. When b > |B| its far end is R on BC:
+/// t = cross(B - A, C - B) / cross(Q - A, C - B). The added section is O,A,R,B,
+/// area (cross(A,R) + cross(R,B)) / 2; multiplying by 15.68 gives 6434.074145665
+/// for a x b = 23.826 x 38.456, or 5513.015924736 with the distances swapped.
+/// Rolling onto BC within the raw 10-degree allowance instead gave 3918.806130938
+/// for either pair. The neighbouring 5 x 8 fits on OB and adds just the triangle
+/// O,A,Q: 15.68 * 5 * 8 * u.y / 2 = 233.063656866. Test both handednesses.
+#[test]
+fn a_two_distance_chamfer_past_a_short_side_keeps_its_plane_at_a_shallow_crease() {
+    use solidcore_ops::{chamfer_sides_facing, ChamferSecond, PointClass};
+
+    fixes();
+    let outline = [
+        [82.14, 0.0],
+        [0.0, 0.0],
+        [7.970786, 8.853595],
+        [30.663656, 43.802451],
+        [14.254601, 80.893671],
+        [-53.894121, 61.987123],
+        [-82.089774, -2.87204],
+        [-49.430212, -65.602087],
+        [19.87321, -79.699656],
+        [74.444122, -34.713864],
+    ];
+    for mirror in [1.0, -1.0] {
+        for (a, b, added, far) in [
+            (
+                23.826,
+                38.456,
+                6434.074145665,
+                [26.296364970504, 37.076469433985],
+            ),
+            (
+                38.456,
+                23.826,
+                5513.015924736,
+                [14.470706508064, 18.863998525326],
+            ),
+            (5.0, 8.0, 233.063656866, [5.352664056347, 5.945501450667]),
+        ] {
+            let case = format!("mirror {mirror}, {a} x {b}");
+            let mut points: Vec<_> = outline
+                .iter()
+                .map(|&[x, y]| Vec2::new(mirror * x, y))
+                .collect();
+            if mirror < 0.0 {
+                points.reverse();
+            }
+            let region = Region2 {
+                outer: Loop2::polygon(&points),
+                holes: Vec::new(),
+            };
+            let body = extrude_planar_regions(&Plane::XY, &[region], 0.0, 15.68)
+                .unwrap_or_else(|e| panic!("{case}: extrude: {e:?}"));
+            let before = body
+                .volume(1e-10)
+                .unwrap_or_else(|e| panic!("{case}: before: {e:?}"));
+            let edge = edge_at(&body, [0.0, 0.0, 7.84]);
+            chamfer_sides_facing(&body, &[edge], a, ChamferSecond::Distance(b), [0.0, 1.0, 0.0])
+                .unwrap_or_else(|e| panic!("{case}: chamfer: {e:?}"));
+            let report = body
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{case}: check: {e:?}"));
+            assert!(report.is_valid(), "{case}: {report}");
+            let after = body
+                .volume(1e-10)
+                .unwrap_or_else(|e| panic!("{case}: after: {e:?}"));
+            assert!(
+                (after - before - added).abs() < 1e-5,
+                "{case}: added {}, want {added}",
+                after - before
+            );
+            // Both rail points and the chord's middle must lie on the requested plane.
+            for [x, y] in [[a, 0.0], far, [(a + far[0]) / 2.0, far[1] / 2.0]] {
+                let class = body
+                    .classify_point([mirror * x, y, 7.84])
+                    .unwrap_or_else(|e| panic!("{case}: point ({x}, {y}): {e:?}"));
+                assert_eq!(class, PointClass::OnBoundary, "{case}: point ({x}, {y})");
+            }
+        }
+    }
+}
+
 /// The points of the rim's round (radius `r1`, centre (a, -r1)) from its start (a, 0) round to the
 /// ball's contact `f`, and the area under it, the flat, the wall and `curve` from `f` back to the
 /// wall: a polygon's, by the shoelace rule.

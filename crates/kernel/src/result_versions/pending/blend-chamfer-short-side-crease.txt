@@ -1,0 +1,1 @@
+blend: constant-offset chamfers only roll a whole rail onto another face when their offset sections agree within the body's existing intersection tolerance (#43328)

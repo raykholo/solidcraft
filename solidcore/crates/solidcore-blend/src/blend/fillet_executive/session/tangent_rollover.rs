@@ -248,7 +248,7 @@ impl FilletSession<'_> {
         // pieces along the round's edge (a seam cut in two) may be decided differently.
         let mut all_inputs: Vec<Option<Inputs>> = ids
             .iter()
-            .map(|&id| self.rollover_inputs(id))
+            .map(|&id| self.rollover_inputs(k, id))
             .collect::<Result<_>>()?;
         // each edge's tangency, asked by every round's apart test of the faces beside it: worked
         // out once for all the rounds (the body does not change in this loop), not once a round
@@ -435,6 +435,10 @@ impl FilletSession<'_> {
                 }
             }
 
+            eprintln!(
+                "DIAG whole-rail decision edge={:?} tangency={} rolls={rollovers:?}",
+                inputs.edge, inputs.tangency
+            );
             for (rail, rollover) in rollovers.into_iter().enumerate() {
                 if let Some(rollover) = rollover {
                     self.roll_rail_over(k, id, rail, rollover)?;
@@ -564,7 +568,7 @@ impl FilletSession<'_> {
     /// The edge, faces, offsets and tangency of solver `id` when it is a constant round of
     /// circular section, a curvature round's or a chamfer's linear one, with an edge use on each
     /// side, else `None`.
-    pub(super) fn rollover_inputs(&self, id: FilletSolverId) -> Result<Option<Inputs>> {
+    pub(super) fn rollover_inputs(&self, k: &Kernel, id: FilletSolverId) -> Result<Option<Inputs>> {
         let object = self.objects.solver(id)?;
         let base = object.base();
         // a chamfer is the linear section between the feet of the same point, a fixed offset
@@ -586,7 +590,6 @@ impl FilletSession<'_> {
         if !matches!(object, SolverObject::ConstantRadius(_)) || !rolls {
             return Ok(None);
         }
-        let tangency = base.tangency_tolerance;
         let uses = base.edgeuses;
         let mut offsets = [0.0; 2];
         for (offset, rail) in offsets.iter_mut().zip(0..2) {
@@ -597,6 +600,15 @@ impl FilletSession<'_> {
                 .offset_distance();
         }
         let target = &*self.objects.target;
+        // Replacing a support keeps its offset, not the chamfer's plane. A crease can be
+        // within the solver's angular allowance while its two offset sections stand far
+        // apart. Use the same section-gap test as rail crossings and crease trimming before
+        // a whole rail rolls over, too; otherwise a narrow face silently changes the size.
+        let tangency = if section == Some(FilletSurfaceGeneratorType::Linear) {
+            base.constant_offset_rollover_tolerance(k, target, offsets)
+        } else {
+            base.tangency_tolerance
+        };
         let [Some(u0), Some(u1)] = uses else {
             return Ok(None);
         };
@@ -617,6 +629,10 @@ impl FilletSession<'_> {
                 })
         };
         let faces = [face_of(u0)?, face_of(u1)?];
+        eprintln!(
+            "DIAG whole-rail inputs edge={edge:?} faces={faces:?} offsets={offsets:?} raw={} section={tangency}",
+            base.tangency_tolerance
+        );
         Ok(Some(Inputs {
             edge,
             faces,
@@ -640,7 +656,7 @@ impl FilletSession<'_> {
         let geoms = self.objects.solver(id)?.base().fillet_geoms();
         // a rail rolled onto an edge takes the support its trial carried, from the same inputs
         let (support, rollover, fan) = if rollover.onto_edge {
-            let inputs = self.rollover_inputs(id)?.ok_or_else(|| {
+            let inputs = self.rollover_inputs(k, id)?.ok_or_else(|| {
                 defect(
                     "a round rolled onto an edge has no roll-over inputs: its sections were \
                      solved from them",
