@@ -1199,6 +1199,10 @@ pub fn fix_boundary_curves_bounded(
     // 6. the total move of every span, against the traced polygon
     let Some(spent) = polygon_bound(k, bound, &traced, ctrl_poly, uv_domain, bound.budget)? else {
         // a measured refusal: the move does not fit what is left of the tolerance
+        eprintln!(
+            "DIAG boundary move refused budget={:e} domain={uv_domain:?} traced={traced:?} moved={ctrl_poly:?}",
+            bound.budget
+        );
         return Err(refuse(IntersectFailure::MoveNotProved {
             budget: bound.budget,
         }));

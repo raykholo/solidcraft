@@ -11951,6 +11951,127 @@ fn an_oloid_is_cut_through_its_flat_corners() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// The three recipes of #38128 and their reflections across XZ. Each split must retain
+/// both pieces and conserve area/volume; the ball cut must remove material. The sheet's
+/// size is independently given by integral |(B-A) x ((1-u)A' + uB')| du ds, with
+/// A = 30(cos(s+pi/3)-1/2, 0, sin(s+pi/3)), B = 30(cos(s)+1/2, sin(s), 0),
+/// 0 <= s <= 2pi/3, 0 <= u <= 1: 2745.06 mm² (as in the existing uncut-patch test).
+/// The sheet's exact box is [-45,45] x [0,30] x [0,30]: the two circle extremes
+/// give x, each arc passes its 90-degree point, and a ruling is a convex combination.
+/// The reflection has exactly the same sizes. A neighbouring x=0 split is the established
+/// symmetry case: (x,y,z) -> (-x,z,y) interchanges its two pieces, so each has half the area.
+#[cfg(feature = "solidcore")]
+#[test]
+fn ruled_corner_cuts_and_their_mirrors_keep_their_pieces() {
+    let recipes = [
+        ("sheet", r#"[
+{"command":"sketch.create","params":{"plane":{"origin":[-15.0,0,0],"x_dir":[1,0,0],"y_dir":[0,0,1]},"name":"C1"}},
+{"command":"sketch.arc.center_point","params":{"center":[0,0],"start":[14.999999999999996,25.98076211353316],"end":[-30.0,3.67394039744206e-15]}},
+{"command":"sketch.finish","params":{}},
+{"command":"sketch.create","params":{"plane":{"origin":[15.0,0,0],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"C2"}},
+{"command":"sketch.arc.center_point","params":{"center":[0,0],"start":[30.0,0.0],"end":[-14.999999999999993,25.98076211353316]}},
+{"command":"sketch.finish","params":{}},
+{"command":"surface.loft","params":{"sections":[{"sketch":"C1","curves":["a1"]},{"sketch":"C2","curves":["a1"]}],"body_name":"P"}},
+{"command":"solid.split_body","params":{"body":"P","plane":{"origin":[-3.552713678800501e-15,0,25.98076211353316],"x_dir":[0.0,-0.9358903995606733,0.3522912999353846],"y_dir":[-0.8863734026933477,0.16310067222263955,0.4332901588062429]}}}
+]"#),
+        ("solid", r#"[
+{"command":"sketch.create","params":{"plane":{"origin":[-9.429971751710266,0,0],"x_dir":[1,0,0],"y_dir":[0,0,1]},"name":"C1"}},
+{"command":"sketch.arc.center_point","params":{"center":[0,0],"start":[5.655778588019867,13.89288193872301],"end":[-15.0,1.83697019872103e-15]}},
+{"command":"sketch.finish","params":{}},
+{"command":"sketch.create","params":{"plane":{"origin":[9.429971751710266,0,0],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"C2"}},
+{"command":"sketch.arc.center_point","params":{"center":[0,0],"start":[20.922377621490103,0.0],"end":[-12.92813395545119,16.45020479404861]}},
+{"command":"sketch.finish","params":{}},
+{"command":"surface.loft","params":{"sections":[{"sketch":"C1","curves":["a1"]},{"sketch":"C2","curves":["a1"]}],"body_name":"P"}},
+{"command":"solid.mirror","params":{"bodies":["P"],"plane":"XZ","body_names":["Q"]}},
+{"command":"solid.mirror","params":{"bodies":["P","Q"],"plane":"XY","body_names":["R","S"]}},
+{"command":"surface.stitch","params":{"bodies":["P","Q","R","S"],"body_name":"P"}},
+{"command":"solid.split_body","params":{"body":"P","plane":{"origin":[-3.4981622037409235,16.45020479404861,0],"x_dir":[0.0,0.5952940297081631,-0.8035079453209014],"y_dir":[-0.8471754395399043,-0.42691442162123094,-0.31628760843918624]}}}
+]"#),
+        ("ball", r#"[
+{"command":"sketch.create","params":{"plane":{"origin":[-6.58145662105195,0,0],"x_dir":[1,0,0],"y_dir":[0,0,1]},"name":"C1"}},
+{"command":"sketch.arc.center_point","params":{"center":[0,0],"start":[19.325150411206067,20.68855236350914],"end":[-28.31038038093797,0]}},
+{"command":"sketch.finish","params":{}},
+{"command":"sketch.create","params":{"plane":{"origin":[6.58145662105195,0,0],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"C2"}},
+{"command":"sketch.arc.center_point","params":{"center":[0,0],"start":[28.31038038093797,0],"end":[-19.325150411206067,20.68855236350914]}},
+{"command":"sketch.finish","params":{}},
+{"command":"surface.loft","params":{"sections":[{"sketch":"C1","curves":["a1"]},{"sketch":"C2","curves":["a1"]}],"body_name":"B"}},
+{"command":"solid.mirror","params":{"bodies":["B"],"plane":"XZ","body_names":["Q"]}},
+{"command":"solid.mirror","params":{"bodies":["B","Q"],"plane":"XY","body_names":["R","S"]}},
+{"command":"surface.stitch","params":{"bodies":["B","Q","R","S"],"body_name":"B"}},
+{"command":"solid.sphere","params":{"center":[16.009516449550254,8.968014732973732,24.488285038804506],"radius":10.272723801269384,"operation":"new","body_name":"T"}},
+{"command":"solid.combine","params":{"operation":"cut","target":"B","tools":["T"]}}
+]"#),
+    ];
+    for (case, recipe) in recipes {
+        let mut baseline: Option<Vec<f64>> = None;
+        for mirror in [false, true] {
+            let commands: Vec<Value> = serde_json::from_str(recipe).unwrap_or_else(|e| panic!("{case}: {e}"));
+            let mut s = Session::default();
+            let size = |s: &Session| -> Vec<f64> {
+                s.model.state().bodies.iter().map(|b| {
+                    let m = solidcraft_kernel::measure(&b.body).unwrap_or_else(|e| panic!("{case}, mirror={mirror}: {e}"));
+                    if case == "sheet" { m.area } else { m.volume }
+                }).collect()
+            };
+            let mut whole = 0.0;
+            for mut command in commands {
+                let name = command["command"].as_str().unwrap_or_else(|| panic!("{case}: no command")).to_owned();
+                let params = &mut command["params"];
+                if mirror {
+                    if params["plane"].is_object() {
+                        for axis in ["origin", "x_dir", "y_dir"] {
+                            let y = params["plane"][axis][1].as_f64().unwrap_or_else(|| panic!("{case}: no {axis} y"));
+                            params["plane"][axis][1] = json!(-y);
+                        }
+                    }
+                    if name == "solid.sphere" {
+                        let y = params["center"][1].as_f64().unwrap_or_else(|| panic!("{case}: no sphere y"));
+                        params["center"][1] = json!(-y);
+                    }
+                }
+                if name == "solid.split_body" || name == "solid.sphere" {
+                    whole = size(&s).iter().sum();
+                    if case == "sheet" {
+                        let patch = s.model.state().body("P").unwrap_or_else(|| panic!("{case}: no patch"));
+                        let bounds = patch.body.exact_bounds().unwrap_or_else(|e| panic!("{case}, mirror={mirror}: {e}"));
+                        let lo = Vec3::new(-45.0, if mirror { -30.0 } else { 0.0 }, 0.0);
+                        let hi = Vec3::new(45.0, if mirror { 0.0 } else { 30.0 }, 30.0);
+                        assert!(bounds.min.dist(lo) < 1e-6 && bounds.max.dist(hi) < 1e-6, "{case}, mirror={mirror}: {bounds:?}");
+                    }
+                }
+                s.execute(&name, params).unwrap_or_else(|e| panic!("{case}, mirror={mirror}, {name}: {e}"));
+            }
+            let pieces = size(&s);
+            let mut ordered = pieces.clone();
+            ordered.sort_by(f64::total_cmp);
+            if let Some(before) = &baseline {
+                assert_eq!(ordered.len(), before.len(), "{case}: reflection changed piece count");
+                assert!(ordered.iter().zip(before).all(|(a, b)| (a - b).abs() < 1e-6 * whole), "{case}: {ordered:?} vs {before:?}");
+            } else {
+                baseline = Some(ordered);
+            }
+            if case == "ball" {
+                assert_eq!(pieces.len(), 1, "{case}, mirror={mirror}: {pieces:?}");
+                assert!(pieces[0] > 0.0 && pieces[0] < whole, "{case}, mirror={mirror}: {pieces:?} of {whole}");
+            } else {
+                assert_eq!(pieces.len(), 2, "{case}, mirror={mirror}: {pieces:?}");
+                assert!(pieces.iter().all(|p| *p > 0.0), "{case}, mirror={mirror}: {pieces:?}");
+                let sum: f64 = pieces.iter().sum();
+                assert!((sum - whole).abs() < 1e-6 * whole, "{case}, mirror={mirror}: {pieces:?} of {whole}");
+                if case == "sheet" {
+                    assert!((whole - 2745.06).abs() < 0.01, "{case}: {whole}");
+                    run(&mut s, "edit.undo", json!({}));
+                    s.execute("solid.split_body", &json!({"body": "P", "plane": {"origin": [0,0,0], "x_dir": [0,1,0], "y_dir": [0,0,1]}}))
+                        .unwrap_or_else(|e| panic!("{case}, mirror={mirror}, neighbouring split: {e}"));
+                    let halves = size(&s);
+                    assert_eq!(halves.len(), 2, "{case}, mirror={mirror}: {halves:?}");
+                    assert!(halves.iter().all(|p| (p - whole / 2.0).abs() < 1e-6 * whole), "{case}, mirror={mirror}: {halves:?}");
+                }
+            }
+        }
+    }
+}
+
 /// `oloid-patch-cut-misplaced-0.70.0.sc` was saved by SolidCraft 0.70.0: one patch of that oloid
 /// split by a slanted plane through its corner (0, 0, 25.98), into pieces of 599.697 and
 /// 2145.366 mm², cut in the wrong place without a message. The same plane 0.03 mm to either side
