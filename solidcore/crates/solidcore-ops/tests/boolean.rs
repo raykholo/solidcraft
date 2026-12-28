@@ -6519,49 +6519,39 @@ fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
             } else {
                 (tube(), ball())
             };
-            // Still open: with the ball's centre just past the end of the tilted tube, the two
-            // lobes meet in a neck these four do not build. A refusal is allowed here, a wrong
-            // volume is not.
-            let open = delta > 0.0
-                && ((s != 0.0 && op == BooleanOp::Subtract && ball_first)
-                    || (s < 0.0 && op == BooleanOp::Intersect));
+            eprintln!("PROBE row s={s:.17e} d={delta:.17e} op={op:?} ball_first={ball_first}");
             match boolean(a, b, op) {
-                Err(_) if open => {}
-                Ok(Some(body)) if open => {
-                    let got = body.volume(1e-10).unwrap();
-                    if (got - want).abs() > 1e-7 {
-                        wrong.push(format!(
-                            "s={s} {op:?} ball_first={ball_first}: {got} vs {want}"
-                        ));
-                    }
-                }
                 Ok(Some(body)) => {
                     let report = body.check(CheckLevel::All).unwrap();
                     let got = body.volume(1e-10).unwrap();
-                    // Tests 13 and 14 warn about small fitted curvature. At these
-                    // tangent nodes the exact wall/sphere branches are unit circles;
-                    // an ill-conditioned end jet can warn without changing the set.
-                    // Volume, region count and closure are checked independently.
-                    // Repeated control spans (#15), periodic jumps (#7), domain
-                    // violations (#70-72) and every other finding remain failures.
-                    let only_cusp_warning = report.failures == report.text.lines().count()
-                        && report.text.lines().all(|line| {
-                            [
-                                "SmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: ",
-                                "SmBSplineCurve::Test #14 Bad CurveCusp: 3D BSplineCurve Warning: ",
-                            ]
-                            .into_iter()
-                            .any(|prefix| {
-                                line.strip_prefix(prefix).is_some_and(|rest| {
-                                    rest.starts_with(concat!(
-                                        "Extremely small radius of curvature (often an almost kink ",
-                                        "point - sometimes what's desired) (offset="
-                                    )) && rest.contains(", tolerance=")
-                                        && rest.contains(") [owner SmBSplineCurve] [edge ")
-                                        && rest.ends_with(']')
-                                })
-                            })
-                        });
+                    eprintln!("PROBE result volume={got:.17e} expected={want:.17e} failures={}", report.failures);
+                    for line in report.text.lines() {
+                        eprintln!("PROBE finding {line}");
+                    }
+                    let b = body.kernel();
+                    for &id in b.edge_list() {
+                        let edge = b.edge(id).unwrap();
+                        eprintln!("PROBE stored edge={id:?} interval={:?} vertices={:?} uses={:?}", edge.interval, edge.vertices, edge.edgeuses);
+                        if let Some(solidcore::curve::curve::CurveKind::BSpline(c)) = edge.curve.as_ref().map(solidcore::curve::curve::Curve::kind) {
+                            if let Ok((points, _)) = c.control_polygon() {
+                                for (i, p) in points.iter().enumerate().take(4).chain(points.iter().enumerate().rev().take(4)) {
+                                    eprintln!("PROBE stored xyz edge={id:?} i={i} value={p:?}");
+                                }
+                            }
+                        }
+                        for &eu in &edge.edgeuses {
+                            let record = b.edgeuse(eu).unwrap();
+                            eprintln!("PROBE stored edge={id:?} eu={eu:?} owner={:?} orientation={:?}", record.owner, record.orientation);
+                            if let Some(solidcore::curve::curve::CurveKind::BSpline(c)) = record.uv_trim_curve.as_ref().map(solidcore::curve::curve::Curve::kind) {
+                                if let Ok((points, _)) = c.control_polygon() {
+                                    for (i, p) in points.iter().enumerate().take(4).chain(points.iter().enumerate().rev().take(4)) {
+                                        eprintln!("PROBE stored trim edge={id:?} eu={eu:?} i={i} value={p:?}");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    drop(b);
                     let manifold = body.is_manifold_solid().unwrap();
                     let solids = body.solid_count().unwrap();
                     let touching =
@@ -6575,7 +6565,7 @@ fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
                     } else {
                         manifold
                     };
-                    if !only_cusp_warning
+                    if report.failures != 0
                         || !topology_ok
                         || solids != want_solids
                         || !got.is_finite()
@@ -6587,6 +6577,10 @@ fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
                              solids={solids} vs {want_solids}, topology_ok={topology_ok}, {report:?}"
                         ));
                     }
+                }
+                Err(error) => {
+                    eprintln!("PROBE refusal {error:?}");
+                    wrong.push(format!("s={s} d={delta} {op:?} ball_first={ball_first}: {error:?}"));
                 }
                 other => wrong.push(format!(
                     "s={s} d={delta} {op:?} ball_first={ball_first}: {:?}",

@@ -3492,6 +3492,24 @@ pub enum FaceBreps<'a> {
     Two(&'a mut Brep, &'a mut Brep),
 }
 
+#[allow(clippy::print_stderr)]
+fn probe_curve(k: &Kernel, label: &str, curve: &Curve) {
+    let ivl = curve.natural_interval();
+    eprintln!("PROBE curve {label} interval={ivl:?}");
+    for t in [ivl.min(), ivl.mid(), ivl.max()] {
+        eprintln!("PROBE point {label} t={t:.17e} value={:?}", curve.evaluate_point(k, t));
+    }
+    if let CurveKind::BSpline(b) = curve.kind() {
+        eprintln!("PROBE spline {label} pole={:?}", b.has_internal_pole(k, crate::geom::tol::ZONE_TOL_3D / 10.0));
+        if let Ok((points, weights)) = b.control_polygon() {
+            eprintln!("PROBE controls {label} count={} weights={}", points.len(), weights.len());
+            for (i, p) in points.iter().enumerate().take(4).chain(points.iter().enumerate().rev().take(4)) {
+                eprintln!("PROBE control {label} i={i} value={p:?}");
+            }
+        }
+    }
+}
+
 /// [`face_intersect`] of face `this.1` of B-rep `this.0` and face `other.1` of B-rep
 /// `other.0` (upstream's faces reach their B-reps through their pointers). The
 /// classification objects of the other face are of side `true` when the B-reps
@@ -3757,6 +3775,14 @@ pub fn face_intersect_breps_cached(
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
             )?;
+            for (i, c) in r.curves_3d.iter().enumerate() {
+                probe_curve(k, &format!("raw pair={f:?}/{other:?} curve={i} xyz"), c);
+                for (chart, curves) in [("uv1", &r.surface1_uv_curves), ("uv2", &r.surface2_uv_curves)] {
+                    if let Some(Some(c)) = curves.get(i) {
+                        probe_curve(k, &format!("raw pair={f:?}/{other:?} curve={i} {chart}"), c);
+                    }
+                }
+            }
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
@@ -4137,6 +4163,11 @@ pub fn face_intersect_breps_cached(
             }
             ex?
         };
+        for (chart, curves) in [("xyz", &ex.curves_3d), ("uv1", &ex.uv_curves1), ("uv2", &ex.uv_curves2)] {
+            for (i, c) in curves.iter().enumerate() {
+                probe_curve(k, &format!("extracted pair={f:?}/{other:?} source={ii} piece={i} {chart}"), c);
+            }
+        }
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
         let found = !ex.curves_3d.is_empty();

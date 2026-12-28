@@ -1359,6 +1359,13 @@ fn find_sector(
         None,
     );
 
+    #[allow(clippy::print_stderr)]
+    match &found {
+        Ok(sector) => eprintln!("PROBE sector edge={edge:?} face={face:?} region={region:?} radial={:?}", sector.radial_edgeuse),
+        Err(error) => eprintln!("PROBE sector edge={edge:?} face={face:?} region={region:?} error={error:?}"),
+    }
+    #[allow(clippy::print_stderr)]
+    eprintln!("PROBE sector edge={edge:?} uses={:?}", brep.edge(edge)?.edgeuses);
     // Reset the temporary field changes
     let face_ref = (env.key_of)(EntityRef::Face(face));
     set_surface_owner(k, brep, env, face, Some(face_ref), surface_key, true)?;
