@@ -5954,6 +5954,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             }
         }
         let build_result: Result<()> = (|| {
+            eprintln!("DIAG phase initial corner vertices");
             if let Err(failed) = self.create_corner_vertices(k, access) {
                 return self.refuse_corner_past_its_fit(k, access, failed);
             }
@@ -5965,6 +5966,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             self.refuse_face_consuming_blends(k, access)?;
             self.refuse_overlapping_bands(k, access)?;
             self.ease_set_back_sections(k, access)?;
+            eprintln!("DIAG phase repeated corner vertices and edges");
             self.calculate_corner_edges(k, access)?;
             self.refuse_end_short_of_its_face(k, access)?;
             if let Err(failed) = self.trim_solver_rails(k, access) {

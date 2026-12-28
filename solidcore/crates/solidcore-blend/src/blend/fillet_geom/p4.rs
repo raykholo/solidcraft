@@ -284,6 +284,8 @@ pub(crate) fn rail_crossings_in(
     interval: &Extent1d,
     tol: f64,
 ) -> Result<Vec<(f64, Point3)>> {
+    eprintln!("DIAG rail crossings interval={interval:?} tolerance={tol:.17e} rail={:?} surface={:?}",
+        rail.kind(), surface.kind());
     let solutions = surface.global_curve_intersect(
         k,
         [
@@ -295,6 +297,18 @@ pub(crate) fn rail_crossings_in(
         interval,
         tol,
     )?;
+    eprintln!("DIAG rail crossing count={}", solutions.len());
+    for sol in solutions.as_slice() {
+        let on_rail = sol.start.param(0).and_then(|t| rail.evaluate_point(k, t));
+        let on_surface = sol.start.param(1).and_then(|u| {
+            sol.start.param(2).and_then(|v| surface.evaluate_point(k, Point2::new(u, v)))
+        });
+        let gap = match (&on_rail, &on_surface) {
+            (Ok(a), Ok(b)) => Some(a.distance(*b)),
+            _ => None,
+        };
+        eprintln!("DIAG rail crossing parameters={:?} rail={on_rail:?} surface={on_surface:?} residual_mm={gap:?}", sol.start);
+    }
     solutions
         .as_slice()
         .iter()
