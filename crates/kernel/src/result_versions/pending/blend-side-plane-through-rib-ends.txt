@@ -1,0 +1,1 @@
+blend: continue side planes through mitre rib ends and close their caps using local edge zones rather than the doubled endpoint search reach; retain genuine tangent crossings through rail squeezing and unfinished corners (#42229)

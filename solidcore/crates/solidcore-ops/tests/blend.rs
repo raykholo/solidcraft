@@ -10918,145 +10918,242 @@ fn tiny_notch_frame([x, y, z]: [f64; 3], turned: bool) -> [f64; 3] {
 
 /// The tiny notched block of SolidCraft #42229, reflected in x when `mirrored`.
 /// `end` is the notch's end on the front; `0.4 - corner` is the plane/cylinder seam.
-/// `turned` carries the complete fixture into [`tiny_notch_frame`].
-fn tiny_notched_block(corner: f64, end: f64, mirrored: bool, turned: bool) -> Body {
+/// `turned` carries the complete fixture into [`tiny_notch_frame`]; `scale` multiplies
+/// every coordinate, dimension, radius and pick by the same factor.
+fn tiny_notched_block(corner: f64, end: f64, mirrored: bool, turned: bool, scale: f64) -> Body {
     use solidcore_ops::boolean::{boolean, BooleanOp};
 
+    let at = |p: [f64; 3]| tiny_notch_frame(p.map(|v| v * scale), turned);
     let sx = if mirrored { -1.0 } else { 1.0 };
     let origin = [if mirrored { -0.4 } else { 0.0 }, 0.0, 0.0];
-    let b = make_box(
-        tiny_notch_frame(origin, turned),
-        tiny_notch_frame([0.4, 0.4, 1.2], turned),
-    )
-    .unwrap();
-    let upright = edge_at(&b, tiny_notch_frame([sx * 0.4, 0.0, 0.6], turned));
+    let b = make_box(at(origin), at([0.4, 0.4, 1.2])).unwrap();
+    let upright = edge_at(&b, at([sx * 0.4, 0.0, 0.6]));
     blend(
         &b,
         Blend::Round,
         &[upright],
-        &[corner],
+        &[corner * scale],
         &[],
         Corners::Filled,
     )
     .unwrap();
     let tool = make_box(
-        tiny_notch_frame([if mirrored { -end } else { -0.1 }, -0.1, 0.3], turned),
-        tiny_notch_frame([end + 0.1, 0.6, 0.6], turned),
+        at([if mirrored { -end } else { -0.1 }, -0.1, 0.3]),
+        at([end + 0.1, 0.6, 0.6]),
     )
     .unwrap();
     boolean(b, tool, BooleanOp::Subtract).unwrap().unwrap()
 }
 
-/// Hand oracle, independent of the kernel, for the mitred rim of the tiny notch.
-/// Write R for the old corner radius, L = 0.4 - R, r for the new radius, H = 0.6,
-/// k = 1 - pi/4, q = sqrt(R^2 - 2Rr), h = R - q and phi = atan(r/q).
-/// The upright round has centre (L + r, h), internally tangent to the old circle.
-/// Subtracting circular segments gives its removed area
-/// A = ((R^2 - r^2) phi - r q)/2 - pi r^2/4.
+/// Hand oracle for the mitred rim, independent of the kernel. Write R for the old
+/// corner radius, L = 0.4 - R, r for the new radius and H = 0.6. In the section
+/// normal to the upright, put the old circle's centre at (0,R), its seam at (0,0),
+/// and x = 0 on the notch wall. Internal tangency puts the upright round's centre
+/// at (r,h), where r^2 + (R-h)^2 = (R-r)^2. Thus q = sqrt(R^2-2Rr), h = R-q.
+/// Green's theorem on the old circle, the notch wall and the new circle gives
+/// A = ((R^2-r^2) atan(r/q) - r q)/2 - pi r^2/4 for the upright's removed area.
 ///
-/// At height y, put X = sqrt(2Ry - y^2), G = sqrt(r^2 - (y - h)^2),
-/// y0 = h - r and yt = R - Rq/(R - r). With x measured from L, the upright's
-/// removed intervals I(y) are [0, X] for y < y0, [0, r-G] and [r+G, X] for
-/// y0 <= y < yt, and [0, r-G] for yt <= y <= h.
-/// The horizontal round rolls onto the old cylinder as a torus: its depth is
-/// u(d) = r - sqrt(r^2 - (d-r)^2), d = R - sqrt(x^2 + (y-R)^2), for d < r,
-/// and zero otherwise. Thus the total removal, including both mitred corners, is
-/// D = H A + 2 L k r^2 + 2 integral(0..h, integral(I(y), u(d) dx) dy).
-/// Numerical quadrature of these analytic sections gives, in mm^3, 0.000625632,
-/// 0.000708458 and 0.0000549711 for the report's three rows (rounded here).
-/// These are not measured kernel results. The 1e-9 bound includes that rounding.
+/// At ordinate y let X = sqrt(2Ry-y^2), G = sqrt(r^2-(y-h)^2), y0 = h-r and
+/// yt = R-Rq/(R-r), the new circle's lowest point and its old-circle tangency.
+/// The total width w(y) of removed material beyond the wall is X below y0,
+/// X-2G from y0 to yt, and r-G from yt to h. The horizontal round is the cylinder
+/// on the front plane and the roof/floor plane. Its depth past either plane is
+/// u(y) = r-sqrt(y(2r-y)) for 0 <= y < r, zero above r. A mitre trims the two
+/// rounds at their intersection; it does not change either supporting cylinder.
+/// The upright cut extends H plus u(y) at each end. Together with the two flat
+/// strips of width L this gives
+/// D = H A + 2 L (1-pi/4) r^2 + 2 integral(0..r, w(y) u(y) dy).
 ///
-/// The control notch ends at 0.2, before the seam at 0.25; even its ball's centre
-/// x = 0.2 + r stays before the seam. All three rounds are cylinders there.
-/// Each strip removes k r^2 per unit length; each corner adds the overlap continued
-/// past the notch, integral(0..r, u(y)^2 dy) = r^3 (5/3 - pi/2). Consequently
-/// `D_control = (H + 2 * 0.2) k r^2 + 2 r^3 (5/3 - pi/2)`.
-/// Reflection, the rigid turn (x, y, z) -> (z, x, y), and reversal of the picks
-/// change neither integral. Without the side-crossing handoff, the seam rows
-/// assign both split ends to a horizontal rail. Its y = 0 rail cannot meet the
-/// upright round: h > r, so the whole upright cylinder has y >= h - r > 0.
-/// Both original and transformed fixtures therefore fail to build before the fix;
-/// the control in each fixture must keep the same closed-form volume.
-fn assert_tiny_notch_rim(mirrored: bool, turned: bool) {
+/// Substituting y = a+(b-a) sin^2(t) separately on [0,y0], [y0,yt], [yt,r]
+/// removes the square-root endpoint singularities. Two Gauss-Legendre rules are
+/// compared below, without consulting a body. The report's rows remove about
+/// 0.000622572523532, 0.000705453650982 and 0.0000549504312623 mm^3.
+/// The former oracle used the torus depth u(d), d = R-sqrt(x^2+(y-R)^2),
+/// instead of u(y). It omitted the subtraction
+/// E = 2 integral(0..h, integral(I(y), u(d)-u(y) dx) dy), where I(y) has width
+/// w(y). That subtracts about 3.0595e-6, 3.0044e-6 and 2.0694e-8 mm^3 from its
+/// removal. There is no horizontal sharp edge on the old cylinder beyond the
+/// notch wall to round: the traced roof boundary is sharp, not a tangent seam.
+fn tiny_notch_rim_removal(corner: f64, radius: f64) -> f64 {
+    let (big_r, r) = (corner, radius);
+    let q = (big_r * big_r - 2.0 * big_r * r).sqrt();
+    let h = big_r - q;
+    let area = ((big_r * big_r - r * r) * det::atan(r / q) - r * q) / 2.0 - PI * r * r / 4.0;
+    let y0 = h - r;
+    let yt = big_r - big_r * q / (big_r - r);
+    let parts = [(0.0, y0, 0), (y0, yt, 1), (yt, r, 2)];
+    let integral = |n, panels| {
+        parts
+            .iter()
+            .map(|&(a, b, branch)| {
+                let f = |t: f64| {
+                    let (sin, cos) = (det::sin(t), det::cos(t));
+                    let y = a + (b - a) * sin * sin;
+                    let x = (y * (2.0 * big_r - y)).max(0.0).sqrt();
+                    let g = (r * r - (y - h).powi(2)).max(0.0).sqrt();
+                    let width = match branch {
+                        0 => x,
+                        1 => x - 2.0 * g,
+                        _ => r - g,
+                    };
+                    let depth = r - (y * (2.0 * r - y)).max(0.0).sqrt();
+                    width * depth * 2.0 * (b - a) * sin * cos
+                };
+                gauss(&f, 0.0, PI / 2.0, n, panels)
+            })
+            .sum::<f64>()
+    };
+    let a = integral(20, 8);
+    let b = integral(30, 16);
+    assert!((a - b).abs() < 1e-14, "section quadrature: {a} vs {b}");
+    0.6 * area + 2.0 * (0.4 - big_r) * (1.0 - PI / 4.0) * r * r + a + b
+}
+
+/// The issue's part with the hand volumes in [`tiny_notch_rim_removal`], plus a
+/// control ending before the seam (including its ball centre). The control's
+/// three planar strips remove (H+2L) k r^2 and its two mitres add
+/// 2 integral(0..r, u(y)^2 dy) = 2 r^3 (5/3-pi/2), where k = 1-pi/4.
+/// Reflection, an axis turn and reversal of picks preserve both integrals; scale
+/// s multiplies volume and its original allowance by s^3. Each matrix fails
+/// without the cap fix: the small row's cap width is 1.31471e-5 at scale 1,
+/// between one and two of the face builder's zones. Omitting that cap leaves a
+/// trim leak. The first two seam rows already build with the hand volume and
+/// must stay unchanged, as must the control.
+fn assert_tiny_notch_rim(mirrored: bool, turned: bool, scale: f64) {
     rig_fixes();
     let r = 0.04237_f64;
     let k = 1.0 - PI / 4.0;
     let control = (0.6 + 2.0 * 0.2) * k * r * r + 2.0 * r.powi(3) * (5.0 / 3.0 - PI / 2.0);
+    let at = |p: [f64; 3]| tiny_notch_frame(p.map(|v| v * scale), turned);
+    let volume_scale = scale.powi(3);
+    let mut failures = Vec::new();
     // Keep the working neighbour in each regression: each test also contains the failing
     // seam case, so a test cannot pass merely because the control still builds.
     for (corner, end, radius, removed, turn) in [
         (0.15, 0.2, r, control, Turn::Mitre),
-        (0.15, 0.25, r, 0.000625632, Turn::Mitre),
-        (0.15, 0.25, r, 0.000625632, Turn::Auto),
-        (0.25, 0.15, 0.05154, 0.000708458, Turn::Auto),
-        (0.2, 0.2, 0.01529, 0.0000549711, Turn::Auto),
+        (0.15, 0.25, r, tiny_notch_rim_removal(0.15, r), Turn::Mitre),
+        (0.15, 0.25, r, tiny_notch_rim_removal(0.15, r), Turn::Auto),
+        (
+            0.25,
+            0.15,
+            0.05154,
+            tiny_notch_rim_removal(0.25, 0.05154),
+            Turn::Auto,
+        ),
+        (
+            0.2,
+            0.2,
+            0.01529,
+            tiny_notch_rim_removal(0.2, 0.01529),
+            Turn::Auto,
+        ),
     ] {
         let case = format!(
-            "corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored} turned={turned}"
+            "corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored} turned={turned} scale={scale}"
         );
-        let b = tiny_notched_block(corner, end, mirrored, turned);
+        eprintln!("DIAG begin {case}");
+        let b = tiny_notched_block(corner, end, mirrored, turned, scale);
         let check = b.check(CheckLevel::All).unwrap();
         assert!(check.is_valid(), "{case}: before the rim: {check}");
         // Box less the upright corner's (square minus quarter disc) strip, less the notch.
-        let before = 1.2 * (0.16 - k * corner * corner) - end * 0.4 * 0.6;
+        let before = (1.2 * (0.16 - k * corner * corner) - end * 0.4 * 0.6) * volume_scale;
         let got_before = b.volume(1e-8).unwrap();
         assert!(
-            (got_before - before).abs() < 1e-9,
+            (got_before - before).abs() < 1e-9 * volume_scale,
             "{case}: before the rim: {got_before} vs {before}"
         );
         let sx = if mirrored { -1.0 } else { 1.0 };
         let mut picks = [
-            edge_at(&b, tiny_notch_frame([sx * end * 0.5, 0.0, 0.3], turned)),
-            edge_at(&b, tiny_notch_frame([sx * end, 0.0, 0.6], turned)),
-            edge_at(&b, tiny_notch_frame([sx * end * 0.5, 0.0, 0.9], turned)),
+            edge_at(&b, at([sx * end * 0.5, 0.0, 0.3])),
+            edge_at(&b, at([sx * end, 0.0, 0.6])),
+            edge_at(&b, at([sx * end * 0.5, 0.0, 0.9])),
         ];
         if mirrored {
             picks.reverse();
         }
-        blend_with(
+        let result = blend_with(
             &b,
             Blend::Round,
             &picks,
-            &[radius],
+            &[radius * scale],
             &[],
             Corners::Filled,
             BlendOptions {
                 turn,
                 ..BlendOptions::default()
             },
-        )
-        .unwrap_or_else(|error| panic!("{case}: rim round: {error:?}"));
-        let check = b.check(CheckLevel::All).unwrap();
-        assert!(check.is_valid(), "{case}: after the rim: {check}");
-        let got = b.volume(1e-8).unwrap();
-        let want = before - removed;
-        assert!(
-            (got - want).abs() < 1e-9,
-            "{case}: after the rim: {got} vs {want}"
         );
+        eprintln!("DIAG result {case}: {result:?}");
+        if let Err(error) = result {
+            failures.push(format!("{case}: rim round: {error:?}"));
+            continue;
+        }
+        let check = b.check(CheckLevel::All).unwrap();
+        if !check.is_valid() {
+            failures.push(format!("{case}: after the rim: {check}"));
+        }
+        let got = match b.volume(1e-8) {
+            Ok(volume) => volume,
+            Err(error) => {
+                failures.push(format!("{case}: volume: {error:?}"));
+                continue;
+            }
+        };
+        let want = before - removed * volume_scale;
+        eprintln!("DIAG volume {case}: valid={} got={got:.17e} want={want:.17e}", check.is_valid());
+        if !got.is_finite() || (got - want).abs() >= 1e-9 * volume_scale {
+            failures.push(format!("{case}: after the rim: {got} vs {want}"));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A four-edge Turn must mitre its rounds, handing a rail that misses the side
-/// edge to the other round. Before that handoff the first seam row is refused.
+/// A four-edge `Turn` must mitre its rounds and carry each side plane to the
+/// partner round's rail end. Omitting its narrow side cap leaves a trim leak;
+/// the two larger rows must retain their already correct cylindrical mitres.
 #[test]
 fn a_tiny_notch_rim_keeps_its_radius_across_the_old_corners_seam() {
-    assert_tiny_notch_rim(false, false);
+    assert_tiny_notch_rim(false, false, 1.0);
 }
 
-/// The same regression reflected in x, with the pick order reversed: keeping an
-/// unmeasured side parameter instead of the real crossing refuses this fixture too.
+/// The same regression reflected in x, with the pick order reversed: the
+/// cap clearance must be independent of direction.
 #[test]
 fn a_mirrored_tiny_notch_rim_keeps_its_radius_with_reversed_picks() {
-    assert_tiny_notch_rim(true, false);
+    assert_tiny_notch_rim(true, false, 1.0);
 }
 
 /// The same part turned about (1, 1, 1): both the side edge and the missed rail
-/// change their world axes. The unchanged side-parameter comparison still hands
-/// the wrong rail to the intersection. Each matrix includes the working neighbour.
+/// change their world axes. The same narrow caps must still be retained.
+/// Each matrix includes the working neighbour.
 #[test]
 fn a_turned_tiny_notch_rim_keeps_its_radius_across_the_old_corners_seam() {
-    assert_tiny_notch_rim(false, true);
+    assert_tiny_notch_rim(false, true, 1.0);
+}
+
+/// The same hand-derived volumes at two uniformly larger sizes. Each matrix still
+/// includes the failing seam rows and the unchanged cylindrical neighbour. Both
+/// scales keep the same cylindrical mitres. Without the cap fix the small row
+/// is refused at scale 1.25 but builds at scale 2, whose width exceeds two zones.
+#[test]
+fn a_scaled_tiny_notch_rim_keeps_its_radius_across_the_old_corners_seam() {
+    let mut failed_scales = Vec::new();
+    for scale in [1.25, 2.0] {
+        let result = std::panic::catch_unwind(|| assert_tiny_notch_rim(false, false, scale));
+        if result.is_err() {
+            failed_scales.push(scale);
+        }
+    }
+    assert!(failed_scales.is_empty(), "failed scales: {failed_scales:?}");
+}
+
+/// The section derivation in [`assert_tiny_notch_rim`] also holds after reflection
+/// and the rigid turn together. Without the cap fix the small row is refused;
+/// the first two seam rows already match the cylindrical integral. The neighbour
+/// in the same matrix must stay unchanged.
+#[test]
+fn a_reflected_and_turned_tiny_notch_preserves_its_support_crossings() {
+    assert_tiny_notch_rim(true, true, 1.0);
 }
 
 /// The ledge of the kernel case `10876-fillet-ledge-convex-and-concave-edges-at-bore-r0-5`:
