@@ -1,0 +1,1 @@
+offset: bound grazing ends by their three-surface corner and keep branches that reach it ahead of unconstrained drops (#39208)

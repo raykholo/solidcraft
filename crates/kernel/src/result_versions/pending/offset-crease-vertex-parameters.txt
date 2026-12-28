@@ -1,0 +1,1 @@
+offset: preserve smooth-sector trims and locate ending-crease normal images at their incident UV endpoints (#39208)
