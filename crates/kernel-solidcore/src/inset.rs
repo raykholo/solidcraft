@@ -137,16 +137,25 @@ fn inset_unless_stopped(body: &Body, face: usize, distance: f64, keep: &[Vec3], 
     let inner = inner_edges(r);
     let planar = r.faces.iter().all(|f| matches!(f.surface, brep::Surface::Plane { .. }));
     let size = body.size().max(1e-9);
-    let chains = cut_lines(body, &inner, distance, tolerance)?;
-    keeps_inside(r, size, keep, distance, (!planar).then_some(body), &inner)?;
+    let lines = cut_lines(body, &inner, distance, tolerance);
+    eprintln!("DIAG inset cut lines: d={distance}, fit={tolerance}, result={:?}", lines.as_ref().map(Vec::len));
+    let chains = lines?;
+    let seeds = keeps_inside(r, size, keep, distance, (!planar).then_some(body), &inner);
+    eprintln!("DIAG inset keep check: d={distance}, result={seeds:?}");
+    seeds?;
     let cut_along = |chains: &[(usize, Vec<Curve>)]| -> Result<Body> {
-        let cut = crate::surface_trim::trim_faces_by_curves(NAME, body, chains, keep, refusal)?;
-        lies_the_distance_inside(r, body, cut.record(), distance, tolerance, &inner)?;
+        let trimmed = crate::surface_trim::trim_faces_by_curves(NAME, body, chains, keep, refusal);
+        eprintln!("DIAG inset trim: d={distance}, result={:?}", trimmed.as_ref().map(Body::face_count));
+        let cut = trimmed?;
+        let checked = lies_the_distance_inside(r, body, cut.record(), distance, tolerance, &inner);
+        eprintln!("DIAG inset boundary check: d={distance}, result={checked:?}");
+        checked?;
         Ok(cut)
     };
     let mut made = cut_along(&chains);
     let mut fit = tolerance;
     for _ in 0..CLOSER_FITS {
+        eprintln!("DIAG inset closer-fit decision: d={distance}, fit={fit}, result={:?}", made.as_ref().map(Body::face_count));
         if !made.as_ref().is_err_and(|e| misses(e, distance)) {
             break;
         }
@@ -552,21 +561,22 @@ fn misplaced(distance: f64) -> String {
 /// is narrower than twice the distance the offsets of facing edges cross and bound a piece of
 /// that band too, which the cut would keep. Measured in space, where on a plane the distance is
 /// the one along the face. On a sheet that is not all flat (`curved`, the sheet) the distance along
-/// it is never shorter, so a point at least `distance` away in space is clear; one up to a
-/// thousandth nearer (as far as the two differ where the surface turns about 0.15 rad along it) is
-/// measured along the face they are both on ([`along_face`]), and a nearer one is refused, as is
-/// one on another face than the edge. An edge that can't be measured fails the check
+/// it is never shorter, so a point at least `distance` away in space is clear; a nearer one is
+/// measured along the face they are both on ([`along_face`]). The straight distance gives no
+/// upper bound on the distance along a bent sheet, however near the edge lies in space.
+/// An edge that can't be measured fails the check
 /// ([`nearest_on_edge`]).
 pub(crate) fn keeps_inside(r: &brep::Brep, size: f64, keep: &[Vec3], distance: f64, curved: Option<&Body>, seams: &[usize]) -> Result<()> {
     let least = distance * (1.0 - 1e-9);
     for k in keep {
         for (i, e) in r.edges.iter().enumerate().filter(|(i, _)| !seams.contains(i)) {
             let (apart, nearest) = nearest_on_edge(e, *k, size)?;
+            eprintln!("DIAG inset seed edge: point={k:?}, edge={i}, chord={apart}, nearest={nearest:?}, d={distance}, curved={}", curved.is_some());
             if apart >= least {
                 continue;
             }
             let clear = match curved {
-                Some(sheet) if apart >= distance * (1.0 - 1e-3) => match shared_face(sheet, i, *k, size)? {
+                Some(sheet) => match shared_face(sheet, i, *k, size)? {
                     Some(face) => along_face(crate::surfaces::face_sheet(sheet, face)?.record(), e, *k, nearest, distance, size)?.0 >= least,
                     None => false,
                 },
@@ -593,10 +603,9 @@ fn shared_face(sheet: &Body, edge: usize, p: Vec3, size: f64) -> Result<Option<u
 
 /// How far the edge `e` lies from `p` along `sheet`, `size` across, `nearest` its point nearest `p`
 /// in space and how far that is. On a face they are both on, the straight distance on a plane; on a
-/// curved face the geodesic's and the gap it leaves to the edge ([`along_face`]), except that within
-/// half of `distance` in space it is the straight one (nearer only on a face folded tighter than any
-/// inset reaches). On two faces that share an edge, the shortest way across that ([`across`]). None where it can't be measured, and where they lie on faces further
-/// apart, which is not measured.
+/// curved face the geodesic's and the gap it leaves to the edge ([`along_face`]). On two faces
+/// that share an edge, the shortest way across that ([`across`]). None where it can't be measured,
+/// and where they lie on faces further apart, which is not measured.
 fn along_sheet(sheet: &Body, e: &brep::Edge, p: Vec3, (apart, nearest): (f64, Vec3), distance: f64, size: f64) -> Result<Option<f64>> {
     let faces = &sheet.record().faces;
     let of = |p: Vec3| -> Result<Vec<usize>> { Ok(sheet.faces_within(p, size * 1e-5 + 1e-6)?.into_iter().map(|(f, _)| f).collect()) };
@@ -607,7 +616,7 @@ fn along_sheet(sheet: &Body, e: &brep::Edge, p: Vec3, (apart, nearest): (f64, Ve
         made => Ok(made.ok()),
     };
     if let Some(&f) = from.iter().find(|f| to.contains(f)) {
-        if flat(f) || apart < 0.5 * distance {
+        if flat(f) {
             return Ok(Some(apart));
         }
         let along = crate::surfaces::face_sheet(sheet, f)

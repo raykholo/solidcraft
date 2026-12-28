@@ -16,6 +16,39 @@ fn area(b: &Body) -> f64 {
     crate::measure(b).unwrap().area
 }
 
+/// Diagnostic neighbor of the reported tall cone: its missing top radius is explicitly
+/// chosen as half the bottom radius. This is not a reproduction of an unspecified top.
+/// Unrolled it is an annular sector. The inset circles have radii T/s+d and R/s-d,
+/// where s=(R-T)/L, L²=H²+(R-T)², and the half-angle is gamma=theta*s/2.
+/// Its area is F(R/s-d)-F(T/s+d), with
+/// F(r)=r²*(gamma-asin(d/r))-d*sqrt(r²-d²), by integrating the wedge between
+/// the two lines displaced inward by d (the constant d²*cot(gamma) cancels).
+#[test]
+fn a_representative_tall_partial_cone_reports_its_inset_decisions() {
+    let (r, top, h, d) = (43.686_f64, 21.843_f64, 207.42_f64, 1.10906_f64);
+    let theta = 5.0 * PI / 6.0;
+    let profile = Seg2::Line { a: Vec2::new(r, 0.0), b: Vec2::new(top, h) };
+    let body = revolve_sheet(&Plane::XY, &[vec![profile]], Vec2::ZERO, Vec2::Y, -0.5 * theta, theta)
+        .unwrap_or_else(|e| panic!("representative tall cone construction: {e}"));
+    let slant = (h * h + (r - top) * (r - top)).sqrt();
+    let original = theta * (r + top) * slant / 2.0;
+    assert!((area(&body) - original).abs() < 1e-5 * original, "representative tall cone original area");
+    let sine = (r - top) / slant;
+    let gamma = 0.5 * theta * sine;
+    let inner = top / sine + d;
+    let outer = r / sine - d;
+    assert!(inner * gamma.det_sin() > d, "representative tall cone inset reaches both circles");
+    let sector = |rho: f64| rho * rho * (gamma - (d / rho).det_asin()) - d * (rho * rho - d * d).sqrt();
+    let want = sector(outer) - sector(inner);
+    let keep = Vec3::new(0.5 * (r + top), 0.5 * h, 0.0);
+    let fit = 0.01;
+    let result = inset_face(&body, 0, d, &[keep], fit);
+    eprintln!("DIAG representative tall cone: expected_area={want}, result={:?}", result.as_ref().map(area));
+    let inset = result.unwrap_or_else(|e| panic!("representative tall cone inset: {e}"));
+    let perimeter = theta * (r + top) + 2.0 * slant;
+    assert!((area(&inset) - want).abs() <= fit * perimeter, "representative tall cone: {} vs {want}", area(&inset));
+}
+
 fn sheet(outer: &[(f64, f64)], holes: Vec<Loop2>) -> Body {
     let pts: Vec<Vec2> = outer.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
     patch_region(&Plane::XY, &Region2 { outer: Loop2::polygon(&pts), holes }).unwrap()
@@ -74,6 +107,29 @@ fn a_quarter_cylinder_insets_along_its_surface() {
     assert!((b.min.z - 2.0).abs() < 1e-5 && (b.max.z - 18.0).abs() < 1e-5, "{b:?}");
     // The kept edges at the ends lie 0.2 rad round from +x and from +y.
     assert!((b.max.x - 10.0 * 0.2f64.det_cos()).abs() < 1e-4 && (b.max.y - 10.0 * 0.2f64.det_cos()).abs() < 1e-4, "{b:?}");
+}
+
+/// The reported radius-3, 270-degree wall unrolls to [0, 9π/2] × [0, 30]. Its
+/// centre is 9π/4 = 7.06858... from either ruling, although the chord is only
+/// 6 sin(3π/8) = 5.54327... . Inset d keeps [d, 9π/2-d] × [d, 30-d], of area
+/// (9π/2-2d)(30-2d). The reflected wall has the same development. Inset 2 is a
+/// neighbouring case whose keep point was already accepted; 7.08 exceeds the half-width.
+#[test]
+fn a_tightly_curved_wall_measures_the_keep_point_along_the_surface() {
+    for side in [1.0, -1.0] {
+        let turn = side * 1.5 * PI;
+        let arc = Seg2::Arc { center: Vec2::ZERO, radius: 3.0, start: 0.0, sweep: turn };
+        let wall = extrude_sheet(&Plane::XY, &[vec![arc]], 0.0, 30.0).unwrap_or_else(|e| panic!("wall {side}: {e}"));
+        let keep = Vec3::new(3.0 * (0.5 * turn).det_cos(), 3.0 * (0.5 * turn).det_sin(), 15.0);
+        for d in [2.0, 6.36] {
+            let cut = inset_face(&wall, 0, d, &[keep], TOL).unwrap_or_else(|e| panic!("wall {side}, inset {d}: {e}"));
+            let want = (4.5 * PI - 2.0 * d) * (30.0 - 2.0 * d);
+            assert!((area(&cut) - want).abs() < 1e-3, "wall {side}, inset {d}: {} vs {want}", area(&cut));
+            let bounds = cut.exact_bounds().unwrap_or_else(|e| panic!("wall {side}, inset {d}, bounds: {e}"));
+            assert!((bounds.min.z - d).abs() < TOL && (bounds.max.z - (30.0 - d)).abs() < TOL, "wall {side}, inset {d}: {bounds:?}");
+        }
+        assert!(inset_face(&wall, 0, 7.08, &[keep], TOL).is_err(), "wall {side}: an inset wider than half the wall");
+    }
 }
 
 /// A 40 × 20 rectangle with corners rounded r 4 (every corner smooth: each line runs tangent into
@@ -341,6 +397,40 @@ fn an_l_on_a_cylinder_insets_round_its_re_entrant_corner_along_the_surface() {
     };
     assert!(cut.nearest_face(along(1.9)).is_some_and(|(d, _)| d > 0.05), "{:?}", cut.nearest_face(along(1.9)));
     assert!(cut.nearest_face(along(2.1)).is_some_and(|(d, _)| d < 1e-6));
+}
+
+/// The report's front notch is (-30, 0), (-26, 2), (-27, 0) on a radius-50
+/// quarter wall, height 38. Unroll by s = 50 asin(y/50): its tip is at
+/// c = -50 asin(26/50). For d = 13 or 14 only the tip's radius-d disc reaches
+/// the inset rectangle [a, -a] × [d, 38-d], a = -25π/2+d. With q = a-c and
+/// h = d-2 its overlap has area ∫[q, sqrt(d²-h²)] (sqrt(d²-t²)-h) dt.
+/// Subtract this from (25π-2d)(38-2d): about 623.218 and 499.676 mm².
+#[test]
+fn a_leaning_notch_keeps_the_part_of_its_corner_arc_on_the_cylinder() {
+    for side in [1.0, -1.0] {
+        let arc = Seg2::Arc { center: Vec2::ZERO, radius: 50.0, start: -PI / 4.0, sweep: PI / 2.0 };
+        let wall = extrude_sheet(&Plane::XY, &[vec![arc]], 0.0, 38.0).unwrap_or_else(|e| panic!("wall {side}: {e}"));
+        let front = Plane { origin: Vec3::new(50.0, 0.0, 0.0), x: Vec3::Y, y: Vec3::Z };
+        let mut corners = [(-40.0 * side, -5.0), (-26.0 * side, 2.0), (-29.5 * side, -5.0)];
+        if side < 0.0 {
+            corners.reverse();
+        }
+        let [a, b, c] = corners.map(|(x, y)| Vec2::new(x, y));
+        let tool = SplitTool::Curves { plane: front, curves: vec![vec![Seg2::Line { a, b }, Seg2::Line { a: b, b: c }]], along: None, one_curve: Vec::new() };
+        let keep = Vec3::new(50.0, 0.0, 19.0);
+        let notched = trim_keep(&wall, &tool, TrimKeep::Side(keep)).unwrap_or_else(|e| panic!("notch {side}: {e}"));
+        for d in [13.0, 14.0] {
+            let q = -12.5 * PI + d + 50.0 * (26.0 / 50.0f64).det_asin();
+            let h = d - 2.0;
+            let m = (d * d - h * h).sqrt();
+            let primitive = |t: f64| 0.5 * (t * (d * d - t * t).sqrt() + d * d * (t / d).det_asin()) - h * t;
+            let want = (25.0 * PI - 2.0 * d) * (38.0 - 2.0 * d) - (primitive(m) - primitive(q));
+            let cut = inset_face(&notched, 0, d, &[keep], TOL).unwrap_or_else(|e| panic!("notch {side}, inset {d}: {e}"));
+            // The fitted boundary is within TOL of the exact arc: its ~130 mm perimeter
+            // permits under 0.002 mm² of area error, including the projected trim's fit.
+            assert!((area(&cut) - want).abs() < 0.002, "notch {side}, inset {d}: {} vs {want}", area(&cut));
+        }
+    }
 }
 
 /// A sheet bent once: `legs` long either side of a round of radius 5 that turns `turn`, 20 high, with

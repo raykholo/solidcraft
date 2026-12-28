@@ -3456,6 +3456,13 @@ pub fn offset_on_surface_over(
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
         };
+        eprintln!(
+            "DIAG surface offset input: curve={:?}, surface={:?}, source_interval={:?}, domain={:?}, range={range:?}, d={distance}, fit={tolerance}",
+            std::mem::discriminant(curve),
+            std::mem::discriminant(surface.kind()),
+            made.interval,
+            face.uv_domain,
+        );
         let offset = match geodesic_offset(
             k,
             surface,
@@ -3468,8 +3475,12 @@ pub fn offset_on_surface_over(
         ) {
             Ok(o) => o,
             // an overrun reads as the kernel's refusal it always was
-            Err(e) => return Ok(Err(crate::error::status(e.into_solid_error()))),
+            Err(e) => {
+                eprintln!("DIAG surface offset shot refused: {e}");
+                return Ok(Err(crate::error::status(e.into_solid_error())));
+            }
         };
+        eprintln!("DIAG surface offset fit: stations={}, worst={}, fit={tolerance}", offset.stations, offset.worst);
         if offset.worst > tolerance {
             return Ok(Err(Error::OffsetPastTolerance {
                 tolerance,
@@ -3566,6 +3577,10 @@ pub fn offset_ends_on_surface_over(
 /// deviation is within `tolerance`), as a cubic spline on the angle turned from 0. On a plane the
 /// circle's arc. Refused when the measured deviation is still past `tolerance` at the kernel's
 /// most stations.
+///
+/// On a cylinder the arc is built on its continued exact support, including portions outside
+/// the face's box. A caller that needs only the portions on the face clips the returned arc
+/// against the original face boundary.
 ///
 /// # Errors
 /// [`Error::Argument`] for a radius or a tolerance not finite and positive, a coordinate past the
