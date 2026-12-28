@@ -1,0 +1,7 @@
+solidcore-ops plates_leaving
+solidcore-kernel spline_section
+solidcore-kernel plane_crossings
+solidcore-kernel topology_intersector
+solidcore-ops coincid
+solidcore-ops tangent_side
+solidcraft-engine graze
