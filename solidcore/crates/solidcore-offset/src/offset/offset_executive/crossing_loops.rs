@@ -2807,6 +2807,13 @@ impl OffsetExecutive {
             }
         }
 
+        // The merged local operation selects material by winding after all walls
+        // are cut. Its signed planar boundary must survive until then: deleting an
+        // inverted patch here leaves an open chain for the spatial arrangement.
+        let material_winding = self.operation() == OffsetOperation::LocalOperation
+            && self.merge_results()
+            && notifications.merge_identities.is_some();
+
         // Which stretches bound the face: of the outer loop, those outside every inner
         // loop; of an inner loop, those inside the outer loop and outside the other
         // inner ones. (not upstream) Of a face of one loop, those of the loops it closes
@@ -2896,9 +2903,12 @@ impl OffsetExecutive {
                 // Fork 1b016ca: the stretches round a region the loops wind round once the
                 // other way: a hole's stretch outside the outer loop and every other hole,
                 // and the outer loop's stretch inside one hole (the region of a hole that ran
-                // out past the moved outer loop).
+                // out past the moved outer loop). With material winding, two inner
+                // loops also bound a negative patch where their interiors overlap:
+                // the planar multiplicity there is 1 - 1 - 1 = -1.
                 stretch.floor = if own_loop != 0 {
-                    !in_outer && in_inner == 0
+                    (!in_outer && in_inner == 0)
+                        || (material_winding && in_outer && in_inner == 1)
                 } else {
                     in_inner == 1
                 };
@@ -2914,6 +2924,8 @@ impl OffsetExecutive {
         // Such a region is kept, as a reversed face, exactly when the cavity lies on its
         // other side (`floor_is_cavity`); otherwise it bounds nothing and is dropped as
         // before. Chain the floor stretches into loops.
+        eprintln!("PATCH face={f:?} signed={material_winding} discarded={} negative-stretches={}",
+            stretches.iter().filter(|s| !s.keep).count(), stretches.iter().filter(|s| s.floor).count());
         let mut next_floor: Vec<Option<usize>> = vec![None; stretches.len()];
         for ss in 0..stretches.len() {
             if !at(&stretches, ss)?.floor {
@@ -3215,6 +3227,7 @@ impl OffsetExecutive {
         // each a face on the surface turned over (the loop runs round the region the
         // other way).
         let mut walled: Vec<Vec<usize>> = Vec::new();
+        let mut reversed_faces = Vec::new();
         for chain in &floor_loops {
             let (input, curve_sources) = loops_input(kernel, b, &stretches, &uvs, &[chain])?;
             // (not in the fork, solidcore#3329) of an offset that opens faces (a shell), only a
@@ -3225,8 +3238,9 @@ impl OffsetExecutive {
             let opens = !self.shell_faces().is_empty();
             // (solidcraft#39735) nor is a region at the rail of an inside edge's round, which lies
             // within the wall of the face across it, though it can end at an opening
-            if self.parted_rail(original, b, &stretches, chain)?.is_some()
-                || opens && !self.under_an_opening(original, b, &stretches, chain)?
+            if !material_winding
+                && (self.parted_rail(original, b, &stretches, chain)?.is_some()
+                    || opens && !self.under_an_opening(original, b, &stretches, chain)?)
             {
                 // the region lies within a wall: the walls across it are carried on past it so
                 // the merge cuts them where they meet, unless they already pass through each
@@ -3251,7 +3265,9 @@ impl OffsetExecutive {
                 }
                 continue;
             }
-            if !self.floor_is_cavity(kernel, original, b, f, &stretches, chain)? {
+            if !material_winding
+                && !self.floor_is_cavity(kernel, original, b, f, &stretches, chain)?
+            {
                 continue;
             }
             let new_surface =
@@ -3295,13 +3311,17 @@ impl OffsetExecutive {
                     }
                 }
             }
-            new_faces.push(present(made.face, NO_NEW_FACE)?);
+            let made_face = present(made.face, NO_NEW_FACE)?;
+            new_faces.push(made_face);
+            reversed_faces.push(made_face);
             // its edges come from them
             for &ss in chain {
                 at_mut(&mut stretches, ss)?.keep = true;
             }
         }
 
+        eprintln!("PATCH face={f:?} rebuilt={} reversed={} carried-walls={}",
+            new_faces.len(), reversed_faces.len(), walled.len());
         for chain in &walled {
             self.extend_walls_across(kernel, original, b, f, &stretches, chain, notifications)?;
         }
@@ -3328,6 +3348,9 @@ impl OffsetExecutive {
                     None,
                 )
             })?;
+            if reversed_faces.contains(&new_face) {
+                super::breakthrough::reverse_void_side_orientation(new_face, notifications)?;
+            }
             for new_edge in face_edges(b, new_face)? {
                 // The builder reports the edge that owns each input curve slot;
                 // provenance is that slot's source, not a nearest midpoint.
@@ -5543,6 +5566,150 @@ mod tests {
             polished_or_found(Ok(Some((0.25 + 1e-6, 0.75 - 1e-6))), found),
             Ok((0.25 + 1e-6, 0.75 - 1e-6))
         );
+    }
+
+    fn overlapping_square_holes(
+        k: &mut Kernel,
+        notes: &mut OffsetNotifications<'_>,
+    ) -> (Brep, FaceId) {
+        use super::super::attributes;
+        use crate::geom::attribute::{ids, Attribute, Behavior};
+        use crate::geom::extent2d::Extent2d;
+        use crate::geom::vector2d::Vec2;
+        use crate::surface::plane::Plane;
+
+        let mut b = new_brep(k, 20.0, 1000.0).unwrap();
+        b.set_editing_enabled(true);
+        for entity in attributes::live_entities(&b) {
+            notes.records.insert(
+                attributes::result_key(entity).key,
+                topology::Topology::new(),
+            );
+        }
+        let domain = Extent2d::from_bounds(0.0, 0.0, 20.0, 16.0);
+        let plane = Plane::new(
+            Point3::ZERO,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec2::new(1.0, 1.0),
+            &domain,
+        );
+        let mut curves = Vec::new();
+        for corners in [
+            [(0.0, 0.0), (20.0, 0.0), (20.0, 16.0), (0.0, 16.0)],
+            [(4.0, 3.0), (4.0, 9.0), (10.0, 9.0), (10.0, 3.0)],
+            [(8.0, 6.0), (8.0, 12.0), (14.0, 12.0), (14.0, 6.0)],
+        ] {
+            for (a, z) in corners.into_iter().zip(corners.into_iter().cycle().skip(1)) {
+                curves.push(Some(Curve::from(
+                    BSplineCurve::create_line_segment(
+                        3,
+                        Point3::new(a.0, a.1, 0.0),
+                        Point3::new(z.0, z.1, 0.0),
+                    )
+                    .unwrap(),
+                )));
+            }
+        }
+        let mut stores = NotificationStores {
+            records: &mut *notes.records,
+            attributes: &mut *notes.attributes,
+            key_of: notes.result_key_of,
+        };
+        let made = NotifyState::from_kernel_stores(&mut stores)
+            .with_kernel_env(k, |k, env| {
+                make_face_with_curves(
+                    k,
+                    &mut b,
+                    None,
+                    FaceCurvesInput {
+                        loops: vec![4, 4, 4],
+                        curves_3d: Some(curves),
+                        orientations: vec![OrientType::Same; 12],
+                        ..Default::default()
+                    },
+                    Surface::from(plane),
+                    &domain,
+                    OrientType::Same,
+                    None,
+                    &|face| attributes::result_key(EntityRef::Face(face)),
+                    env,
+                )
+            })
+            .unwrap();
+        let f = made.face.unwrap();
+        let tag = notes
+            .attributes
+            .insert(Attribute::long(ids::OFFSET_VOID_ORIENT, 1, Behavior::Copy))
+            .unwrap();
+        notes
+            .attributes
+            .add_attribute(attributes::result_key(EntityRef::Face(f)).key, tag)
+            .unwrap();
+        (b, f)
+    }
+
+    /// The outer rectangle has area 320; each inner square has area 36 and
+    /// their overlap has area 2 * 3 = 6. The positive patch therefore has area
+    /// 320 - (36 + 36 - 6) = 254. Winding also needs the overlap with area -6,
+    /// giving the original signed area 248 = 320 - 36 - 36. Without signed
+    /// rebuilding the overlap is discarded and only the positive patch remains.
+    #[test]
+    fn merged_local_loops_keep_the_negative_overlap_and_its_material_direction() {
+        use super::super::attributes;
+        use crate::geom::attribute::{ids, AttributeStore};
+        use crate::mass::integrator::properties::face_area;
+        use crate::topology::BrepId;
+
+        let mut k = Kernel::default();
+        let mut records = topology::NotifyRecords::new();
+        let result_brep = attributes::result_key(EntityRef::Brep(BrepId::from_index(0)));
+        records.insert(result_brep.key, topology::Topology::new());
+        let mut store = AttributeStore::default();
+        let mut notes = OffsetNotifications {
+            records: &mut records,
+            attributes: &mut store,
+            original_key_of: &attributes::original_key,
+            result_key_of: &attributes::result_key,
+            original_curve_ref: &attributes::original_curve,
+            result_curve_ref: &attributes::result_curve,
+            boolean_source_lists: &attributes::source_lists,
+            result_brep,
+            merge_identities: Some(&attributes::SimpleIdentities),
+        };
+        let (mut b, f) = overlapping_square_holes(&mut k, &mut notes);
+        let mut exec = OffsetExecutive::new(OffsetOperation::LocalOperation, 0.0, b.tolerance());
+        exec.set_merge_results(true);
+        let faces = exec
+            .resolve_crossing_loops_of_face(
+                &mut k,
+                &mut Brep::new(),
+                &mut b,
+                f,
+                None,
+                &mut notes,
+            )
+            .unwrap();
+        assert_eq!(faces.len(), 2, "both signs of the planar boundary must survive");
+        let mut signed_area = 0.0;
+        for face in faces {
+            let key = attributes::result_key(EntityRef::Face(face)).key;
+            let handle = notes
+                .attributes
+                .find_attribute(key, ids::OFFSET_VOID_ORIENT)
+                .unwrap();
+            let direction = notes
+                .attributes
+                .get(handle)
+                .unwrap()
+                .long_value()
+                .unwrap();
+            let area = face_area(&k, &mut b, face, 1e-8).unwrap();
+            let expected = if direction > 0 { 254.0 } else { 6.0 };
+            assert!((area - expected).abs() < 1e-7, "{area}");
+            signed_area += if direction > 0 { area } else { -area };
+        }
+        assert!((signed_area - 248.0).abs() < 1e-7, "{signed_area}");
     }
 
     /// #22806, #27064: in a local operation, `resolve_crossing_loops` passes over a kept

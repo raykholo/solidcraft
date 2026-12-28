@@ -1,0 +1,1 @@
+offset: local moves keep signed overlap patches through material winding and match every collapsed edge with its own reciprocal source edge (#41147)
