@@ -3714,7 +3714,6 @@ impl FilletBrep {
         )
     }
 
-    #[allow(clippy::too_many_lines)] // one upstream routine
     fn trim_rail_curves_resolved<'s>(
         &mut self,
         k: &Kernel,
@@ -3722,9 +3721,52 @@ impl FilletBrep {
         resolve: &impl Fn(FilletSolverId, &'static str) -> Result<&'s FilletSolver>,
         target: &Brep,
     ) -> Result<()> {
+        let mut trace = (None, Vec::new());
+        let result = self.trim_rail_curves_unprobed(k, g, resolve, target, &mut trace);
+        if let Err(error) = &result {
+            if let Some(solver) = self.geom(g).ok().and_then(|fg| fg.fillet_solver())
+                .and_then(|sid| resolve(sid, OP_TRIM).ok()).filter(|s| s.seam_split)
+            {
+                let mut probe = k.rail_trim_probe.borrow_mut();
+                if !probe.reported && probe.origins.contains_key(&solver.edge) {
+                    probe.reported = true;
+                    eprintln!("DIAG first-rail-trim geom={g:?} side={:?} kind={:?} cause={error:?}", trace.0, self.geom(g).map(FilletGeom::fillet_geom_type));
+                    eprintln!("DIAG {:?}", probe.origins.get(&solver.edge));
+                    eprintln!("DIAG piece={:?} edgeuses={:?} rolled={:?} rolled-edges={:?} crossed={:?}", solver.edge, solver.edgeuses, solver.rolled_faces, solver.rolled_edges, solver.crossed_seams);
+                    for line in trace.1.iter().take(24) {
+                        eprintln!("DIAG {line}");
+                    }
+                    for ((piece, side), witness) in &probe.kept {
+                        if *piece == solver.edge {
+                            eprintln!("DIAG kept rail={side}: {witness}");
+                        }
+                    }
+                    let requests: Vec<_> = probe.crossings.iter()
+                        .filter(|((piece, _, _), _)| *piece == solver.edge)
+                        .flat_map(|(_, rows)| rows).collect();
+                    eprintln!("DIAG trace-lines={} requests={} (first 7 and last per crease; caps 24/32)", trace.1.len(), requests.len());
+                    for line in requests.iter().take(32)
+                    {
+                        eprintln!("DIAG {line}");
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_lines)] // one upstream routine
+    fn trim_rail_curves_unprobed<'s>(
+        &mut self,
+        k: &Kernel,
+        g: FilletGeomId,
+        resolve: &impl Fn(FilletSolverId, &'static str) -> Result<&'s FilletSolver>,
+        target: &Brep,
+        trace: &mut (Option<usize>, Vec<String>),
+    ) -> Result<()> {
         // handle CliffRollover separately
         if self.geom(g)?.fillet_geom_type() == FilletGeomType::CliffRollover {
-            self.trim_cliff_rails_resolved(k, g, resolve, target)?;
+            self.trim_cliff_rails_probed(k, g, resolve, target, trace)?;
             return Ok(());
         }
 
@@ -3755,6 +3797,9 @@ impl FilletBrep {
 
         // for both rail curves
         for ii in 0..2 {
+            trace.0 = Some(ii);
+            trace.1.clear();
+            trace.1.push(format!("rail={:?}", self.geom(g)?.rail(ii)));
             let rail = self
                 .geom(g)?
                 .rail(ii)
@@ -3785,6 +3830,8 @@ impl FilletBrep {
                 pnt1 = self.vertex_point(v1)?;
             }
 
+            trace.1.push(format!("ends={v0:?},{v1:?} processed={v0_processed},{v1_processed} trim-points={pnt0:?},{pnt1:?}"));
+            trace.1.push(format!("end-classes={:?},{:?}", self.fillet_vertex(v0)?.point_class_object(), self.fillet_vertex(v1)?.point_class_object()));
             // get rail->Curve
             let rail_curve = match edge::curve(self.brep(), rail)? {
                 Some(c) if is_b_spline(c) => c.clone(),
@@ -3793,6 +3840,7 @@ impl FilletBrep {
 
             // init Trim interval = 3DCurve->NaturalInterval
             let mut trim_ivl = rail_curve.natural_interval();
+            trace.1.push(format!("interval={trim_ivl:?} curve-ends={:?},{:?}", rail_curve.evaluate_point(k, trim_ivl.min()), rail_curve.evaluate_point(k, trim_ivl.max())));
 
             // Pick a point out in the middle.
             let param = trim_ivl.evaluate(0.34567);
@@ -3842,7 +3890,7 @@ impl FilletBrep {
                     let mut dropping_tol = app_tol;
                     let mut scale = 10.0;
                     while scale < 100.0 {
-                        match rail_curve.drop_point(
+                        let dropped = rail_curve.drop_point(
                             k,
                             &trim_ivl,
                             pnt0,
@@ -3850,7 +3898,9 @@ impl FilletBrep {
                             dropping_tol,
                             None,
                             SolverOperation::Minimize,
-                        ) {
+                        );
+                        trace.1.push(format!("start-drop interval={trim_ivl:?} point={pnt0:?} tol={dropping_tol:?} returned={dropped:?}"));
+                        match dropped {
                             Ok(d) => {
                                 success = d.success;
                                 last_err = None;
@@ -3912,7 +3962,7 @@ impl FilletBrep {
                 if v1_processed {
                     // find 3DCurve points close to V1
                     let opts = rail_solve_options(&rail_curve);
-                    let sols = rail_curve.global_point_solve(
+                    let solved = rail_curve.global_point_solve(
                         k,
                         &trim_ivl,
                         SolverOperation::Minimize,
@@ -3920,7 +3970,15 @@ impl FilletBrep {
                         app_tol,
                         SolutionRequested::All,
                         &opts,
-                    )?;
+                    );
+                    let summary = solved.as_ref().map(|sols| {
+                        let values: Vec<_> = sols.as_slice().iter().take(8)
+                            .map(|s| (s.start.parameters.first().copied(), s.start.solution_value))
+                            .collect();
+                        (sols.len(), values)
+                    });
+                    trace.1.push(format!("end-solve interval={trim_ivl:?} point={pnt1:?} returned={summary:?}"));
+                    let sols = solved?;
                     let n = sols.len();
                     let first = sols
                         .get(0)
@@ -3971,6 +4029,7 @@ impl FilletBrep {
                 // (not upstream, solidcraft#25137) the corners at the rail's two ends cut it
                 // back past each other: the end lies before the start along the rail, where
                 // upstream's interval would be negative. Named, with how far they pass.
+                trace.1.push(format!("trim-parameters start={param1:?} end={param2:?}"));
                 if v0_processed && v1_processed && param2 < param1 {
                     let mut passed = Extent1d::default();
                     passed.set_min_max(param2, param1)?;
@@ -4181,6 +4240,18 @@ impl FilletBrep {
         resolve: &impl Fn(FilletSolverId, &'static str) -> Result<&'s FilletSolver>,
         target: &Brep,
     ) -> Result<()> {
+        self.trim_cliff_rails_probed(k, g, resolve, target, &mut (None, Vec::new()))
+    }
+
+    #[allow(clippy::too_many_lines)] // one upstream routine
+    fn trim_cliff_rails_probed<'s>(
+        &mut self,
+        k: &Kernel,
+        g: FilletGeomId,
+        resolve: &impl Fn(FilletSolverId, &'static str) -> Result<&'s FilletSolver>,
+        target: &Brep,
+        trace: &mut (Option<usize>, Vec<String>),
+    ) -> Result<()> {
         if self.geom(g)?.fillet_geom_type() != FilletGeomType::CliffRollover {
             return Err(defect(OP_CLIFF, NOT_A_CLIFF_ROLLOVER));
         }
@@ -4200,6 +4271,9 @@ impl FilletBrep {
         let fil_srf_domain = fillet_surface.natural_uv_domain_with_nurb(k)?;
 
         for rail_idx in 0..2 {
+            trace.0 = Some(rail_idx);
+            trace.1.clear();
+            trace.1.push(format!("cliff rail={:?}", self.geom(g)?.rail(rail_idx)));
             let main_rail = self
                 .geom(g)?
                 .rail(rail_idx)
@@ -4209,6 +4283,7 @@ impl FilletBrep {
                 .cloned()
                 .ok_or_else(|| broken_link(OP_CLIFF, RAIL_NO_CURVE))?;
             let orig_rail_ivl = orig_rail_curve.natural_interval();
+            trace.1.push(format!("cliff interval={orig_rail_ivl:?}"));
             let base_uv_trim_curve = self
                 .brep()
                 .edgeuse(rail_mate_eu)?
@@ -4247,6 +4322,8 @@ impl FilletBrep {
             }
 
             for rail in all_curves_this_rail {
+                trace.1.truncate(2);
+                trace.1.push(format!("cliff child-rail={rail:?}"));
                 let rail_type = self.fillet_edge(rail)?.fillet_edge_type();
                 let prim = primary_edgeuse(self.brep(), rail)?
                     .ok_or_else(|| broken_link(OP_CLIFF, FE_NO_PRIMARY_EU))?;
@@ -4265,6 +4342,8 @@ impl FilletBrep {
 
                 let start_pnt = self.vertex_point(start_v)?;
                 let end_pnt = self.vertex_point(end_v)?;
+                trace.1.truncate(2);
+                trace.1.push(format!("cliff rail={rail:?} kind={rail_type:?} trim-points={start_pnt:?},{end_pnt:?}"));
 
                 if rail_type == FilletEdgeType::CliffRail {
                     let side_fg = if Some(start_v) == Some(eu_vertex(self.brep(), prim, OP_CLIFF)?)
@@ -4293,7 +4372,7 @@ impl FilletBrep {
                     .ok_or_else(|| broken_link(OP_CLIFF, CLIFF_SIDE_NO_SURFACE))?;
 
                     let mut dir = end_pnt - start_pnt;
-                    let curves = srf_srf_intersection(
+                    let solved = srf_srf_intersection(
                         k,
                         self,
                         Some(start_v),
@@ -4306,7 +4385,9 @@ impl FilletBrep {
                         angle_tol,
                         false,
                         None,
-                    )?;
+                    );
+                    trace.1.push(format!("cliff SSI returned={:?}", solved.as_ref().map(|s| s.curve_3d.is_some())));
+                    let curves = solved?;
                     let curve = curves
                         .curve_3d
                         .ok_or_else(|| broken_link(OP_CLIFF, SSI_NO_CURVE))?;
@@ -4330,8 +4411,8 @@ impl FilletBrep {
 
                     if self.fillet_vertex(start_v)?.is_processed() {
                         // the parameter, or the drop's error (`None`: it found no point)
-                        let drop = |dist_tol: f64| -> Result<core::result::Result<f64, Option<SolidError>>> {
-                            match orig_rail_curve.drop_point(
+                        let mut drop = |dist_tol: f64| -> Result<core::result::Result<f64, Option<SolidError>>> {
+                            let dropped = orig_rail_curve.drop_point(
                                 k,
                                 &trim_ivl,
                                 start_pnt,
@@ -4339,7 +4420,9 @@ impl FilletBrep {
                                 dist_tol,
                                 None,
                                 SolverOperation::Minimize,
-                            ) {
+                            );
+                            trace.1.push(format!("cliff start-drop tol={dist_tol:?} returned={dropped:?}"));
+                            match dropped {
                                 Ok(d) if d.success => Ok(Ok(d.parameter)),
                                 Ok(_) => Ok(Err(None)),
                                 Err(e) if e.is_unported_or_cancelled() => Err(e),
@@ -4355,7 +4438,7 @@ impl FilletBrep {
 
                     if self.fillet_vertex(end_v)?.is_processed() {
                         let opts = rail_solve_options(&orig_rail_curve);
-                        let sols = orig_rail_curve.global_point_solve(
+                        let solved = orig_rail_curve.global_point_solve(
                             k,
                             &trim_ivl,
                             SolverOperation::Minimize,
@@ -4363,7 +4446,15 @@ impl FilletBrep {
                             tol,
                             SolutionRequested::All,
                             &opts,
-                        )?;
+                        );
+                        let summary = solved.as_ref().map(|sols| {
+                            let values: Vec<_> = sols.as_slice().iter().take(8)
+                                .map(|s| (s.start.parameters.first().copied(), s.start.solution_value))
+                                .collect();
+                            (sols.len(), values)
+                        });
+                        trace.1.push(format!("cliff end-solve returned={summary:?}"));
+                        let sols = solved?;
                         let first = sols
                             .get(0)
                             .ok_or_else(|| defect(OP_CLIFF, RAIL_END_NO_SOLUTION))?;
@@ -4379,6 +4470,7 @@ impl FilletBrep {
                         }
                     }
 
+                    trace.1.push(format!("cliff trim-parameters start={param1:?} end={param2:?}"));
                     if param1 > param2 {
                         // the rail's vertices run against its curve: no reversed trim
                         return Err(SolidError::blend(

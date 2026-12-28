@@ -2124,6 +2124,13 @@ fn pass_split_at_contact_crossings(
     }
     b.with_rollback(
         |b| {
+            let originals: Vec<_> = p.edges.iter().map(|&e| {
+                let points = edge::vertices(b, e, None).map(|vs| {
+                    vs.into_iter().map(|v| v.map(|v| b.vertex(v).map(|r| r.point)))
+                        .collect::<Vec<_>>()
+                });
+                format!("original={e:?} interval={:?} ends={points:?}", edge::interval(b, e))
+            }).collect();
             let Some(split) = split_edges(k, b, p.edges, radii)? else {
                 return Ok(None);
             };
@@ -2132,6 +2139,22 @@ fn pass_split_at_contact_crossings(
             // nothing: no pass again
             if pieces.iter().all(|each| each.len() < 2) {
                 return Ok(None);
+            }
+            {
+                let mut probe = k.rail_trim_probe.borrow_mut();
+                probe.origins.clear();
+                probe.crossings.clear();
+                probe.kept.clear();
+                if p.overflow.is_none() {
+                    for (each, original) in pieces.iter().zip(&originals) {
+                        for &piece in each {
+                            probe.origins.insert(piece, format!(
+                                "{original} piece={piece:?} interval={:?} vertices={:?}",
+                                edge::interval(b, piece), edge::start_end_vertices(b, piece),
+                            ));
+                        }
+                    }
+                }
             }
             let mut edges = Vec::new();
             let mut sizes = Vec::new();

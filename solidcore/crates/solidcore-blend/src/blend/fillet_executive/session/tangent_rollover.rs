@@ -1673,6 +1673,12 @@ fn rail_starts_at_a_joint(
             }
             let uv = ball.uv_pos(side_of(other_rail));
             if classify(k, target, other, uv, tolerance)? == PointClassType::Face {
+                if inputs.seam_split {
+                    k.rail_trim_probe.borrow_mut().kept.insert((inputs.edge, rail), format!(
+                        "kept-own-support crease={:?} use={side:?} guess={guess:?} crossing={t:?} uv={:?},{:?}",
+                        rollover.edge, ball.uv_pos(SrfIndex::First), ball.uv_pos(SrfIndex::Second),
+                    ));
+                }
                 return Ok(true);
             }
         }
