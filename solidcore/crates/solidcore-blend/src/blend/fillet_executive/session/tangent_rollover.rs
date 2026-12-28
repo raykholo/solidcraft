@@ -1934,7 +1934,7 @@ fn sides_wholly_off(
         return Ok(None);
     }
     // Face membership of the contact alone misses a closed opening: the band may cross its
-    // near rim and land back on the same face. In the planar prismatic case decide from the
+    // near rim and land back on the same face. In the planar straight-sided case decide from the
     // first boundary of the whole band, and keep only that rim's existing pipe candidate.
     let mut crossed_rims = [None, None];
     for (rail, (crossed, found)) in crossed_rims.iter_mut().zip(&mut candidates).enumerate() {

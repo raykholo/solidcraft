@@ -6793,6 +6793,143 @@ fn a_closed_slot_near_a_rib_keeps_small_rounds_and_short_roofs_correct() {
     }
 }
 
+/// A rib along z, x = 0, on the block's y = 0 face. The slot's near edge is
+/// x = w0 + (w1-w0) z/12, its far edge another 1.5 mm out; the strip leans 1.43 degrees.
+/// The slot spans z = -1..top, beyond both square rib ends (0 and 12).
+fn rib_beside_leaning_slot(w0: f64, w1: f64, top: f64) -> Body {
+    use solidcore::curve::curve::Curve as KCurve;
+    use solidcore::math::{Point3, Vec3};
+    use solidcore::primitive::api_curves::create_line_segment;
+    use solidcore::sweep::api_brep::create_linear_sweep;
+    let slope = (w1 - w0) / 12.0;
+    let at = |z: f64| w0 + slope * z;
+    let slot = common::built(|k| {
+        let points = [
+            Point3::new(at(-1.0), 1.0, -1.0),
+            Point3::new(at(-1.0) + 1.5, 1.0, -1.0),
+            Point3::new(at(top) + 1.5, 1.0, top),
+            Point3::new(at(top), 1.0, top),
+        ];
+        let mut curves = Vec::new();
+        let mut previous = points[3];
+        for point in points {
+            curves.push(KCurve::from(create_line_segment(previous, point)?));
+            previous = point;
+        }
+        let refs: Vec<_> = curves.iter().map(Some).collect();
+        create_linear_sweep(k, &refs, Vec3::new(0.0, -1.0, 0.0), 6.0, true)
+    });
+    let block = make_box([-18.0, -12.0, -2.0], [36.0, 12.0, 18.0]).unwrap();
+    let slotted = boolean(block, slot, BooleanOp::Subtract).unwrap().unwrap();
+    let rib = make_box([-4.0, -1.0, 0.0], [4.0, 9.0, 12.0]).unwrap();
+    boolean(slotted, rib, BooleanOp::Union).unwrap().unwrap()
+}
+
+/// Composite Simpson integration on [0,1], each panel evaluated at both ends and its middle.
+fn leaning_slot_integral(n: u32, f: impl Fn(f64) -> f64) -> f64 {
+    let h = 1.0 / f64::from(n);
+    (0..n)
+        .map(|i| {
+            let a = f64::from(i) * h;
+            h * (f(a) + 4.0 * f(a + 0.5 * h) + f(a + h)) / 6.0
+        })
+        .sum()
+}
+
+/// Hand-derived volume, with axial coordinate x, transverse y and height z (permuted in
+/// the body above). The wall is y=0, the strip z=0, the rim E(t)=(t,w0+k*t,0).
+/// A radius-r sphere tangent to the wall has centre C(X)=(X,r,c(X)). Its distance to the
+/// *line*, not the rim's point at X, gives c(X)^2=r^2-(r-w0-k*X)^2/(1+k^2).
+/// This factor matters: integrating parallel sections with just w(X) is not correct.
+///
+/// The envelope satisfies (P-C).C'=0. Put H=c-z. Then x=X+c'*H and
+/// H=sqrt((2*r*y-y^2)/(1+c'^2)), where c'=k*(r-w0-k*X)/((1+k^2)*c).
+/// For fixed x,y, solve that scalar monotone equation for X and take z=c-H.
+/// Integrate the resulting height over the strip, then along the full rib:
+/// V=integral(x=0..12) integral(y=0..w(x)) z(x,y) dy dx.
+/// Substitution y=w(x)*u^2 removes the square-root endpoint; dy=2*w(x)*u du.
+/// Simpson integrates this explicit envelope, independently of the kernel's surfaces.
+///
+/// Here 0.95<=w<=1.25, |k|<=0.025 and 2<=r<=3.5. In X in [x-r,x+r], c>1.6
+/// and |c''|=k^2*r^2/((1+k^2)*c^3)<0.002. Thus dx/dX=1+c''*H/(1+c'^2)>0.99;
+/// |c'*H|<r proves the bracket and uniqueness. No end-cap volume is added: the ends are
+/// the planes x=0,12. The slot's roof and floor extend beyond these sections.
+fn leaning_slot_fill(w0: f64, w1: f64, r: f64, panels: u32) -> f64 {
+    let k = (w1 - w0) / 12.0;
+    let q2 = 1.0 + k * k;
+    let height = |x: f64, y: f64| {
+        let centre = |s: f64| {
+            let d = r - w0 - k * s;
+            let c = (r * r - d * d / q2).sqrt();
+            let slope = k * d / (q2 * c);
+            let h = ((2.0 * r * y - y * y) / (1.0 + slope * slope)).sqrt();
+            (s + slope * h, c - h)
+        };
+        let (mut lo, mut hi) = (x - r, x + r);
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if centre(mid).0 < x {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        centre(0.5 * (lo + hi)).1
+    };
+    12.0 * leaning_slot_integral(panels, |t| {
+        let x = 12.0 * t;
+        let w = w0 + k * x;
+        leaning_slot_integral(panels, |u| 2.0 * w * u * height(x, w * u * u))
+    })
+}
+
+fn check_leaning_slot_round(w0: f64, w1: f64, r: f64, top: f64) {
+    let b = rib_beside_leaning_slot(w0, w1, top);
+    let before = b.volume(1e-10).unwrap();
+    // Block 36*12*18, slot removes 5*1.5*(top+1), rib adds 4*8*12.
+    let base = 36.0 * 12.0 * 18.0 - 5.0 * 1.5 * (top + 1.0) + 4.0 * 8.0 * 12.0;
+    assert!(
+        (before - base).abs() < 1e-6,
+        "unrounded {before}, expected {base}"
+    );
+    let e = edge_at(&b, [0.0, 0.0, 6.0]);
+    blend(&b, Blend::Round, &[e], &[r], &[], Corners::Filled).unwrap();
+    let report = b.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{w0} -> {w1}, R{r}, top {top}: {report}");
+    let fill = leaning_slot_fill(w0, w1, r, 128);
+    let finer = leaning_slot_fill(w0, w1, r, 256);
+    assert!(
+        (fill - finer).abs() < 1e-8,
+        "volume oracle convergence: {fill} vs {finer}"
+    );
+    let after = b.volume(1e-10).unwrap();
+    assert!(
+        (after - before - finer).abs() < 1e-6,
+        "{w0} -> {w1}, R{r}, top {top}: added {}, expected {finer}",
+        after - before
+    );
+}
+
+/// R3.5 passes the far rim (w+1.5<=2.75) at BOTH ends, so membership on the face
+/// beyond the closed opening must not hide the first crossed rim. The R2 neighbor has its
+/// flat contact inside the opening everywhere and rolls on the rim either way.
+#[test]
+fn a_rib_round_crossing_a_leaning_closed_slot_keeps_the_first_rim() {
+    fixes();
+    check_leaning_slot_round(1.25, 0.95, 3.5, 14.0);
+    check_leaning_slot_round(1.25, 0.95, 2.0, 14.0);
+}
+
+/// Reverse the taper without changing the volume: checking only the first end or accepting
+/// only one sign of the rim's axial direction cannot decide the band. The open-slot neighbor
+/// already builds and must keep the same envelope (its roof is at the block's end z=16).
+#[test]
+fn a_rib_round_crossing_a_leaning_slot_narrowing_the_other_way_keeps_the_first_rim() {
+    fixes();
+    check_leaning_slot_round(0.95, 1.25, 3.5, 14.0);
+    check_leaning_slot_round(0.95, 1.25, 3.5, 16.0);
+}
+
 fn rib_on_plate(h: f64) -> Body {
     let p = make_box([-10.0, -10.0, -2.0], [20.0, 20.0, 2.0]).unwrap();
     let w = make_box([-1.0, -10.0, 0.0], [2.0, 20.0, h]).unwrap();

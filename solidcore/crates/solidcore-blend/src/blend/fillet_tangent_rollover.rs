@@ -33,7 +33,7 @@
 //! | `section_seeds`, `SectionSeed` (crate) | none (solidcore-native) |
 //! | `planar_section`, `planar_section_of_stretch`, `PlanarSection` (crate) | none (solidcore-native) |
 //! | `planar_band_first_edge` (crate) | none (solidcore-native) |
-//! | `straight_stretch`, `section_along` (private) | none (solidcore-native) |
+//! | `straight_stretch`, `section_along`, `BandBoundary`, `first_band_boundary` (private) | none (solidcore-native) |
 //!
 //! Deviations: none of upstream's; there is no recursion.
 //!
@@ -243,9 +243,9 @@ impl PlanarSection {
 
 /// The first boundary crossed by a planar round's band, even when its contact lands back on
 /// the same face beyond an opening. Only a straight-sided band between square planar ends is
-/// decided here: its section is constant over the entire trimmed rail. Other ends keep the
-/// section probe's decision. The caller still checks that the boundary is a sharp convex rim
-/// and that its pipe carries the ball.
+/// decided here. A rim may lean, but must be crossed over the entire trimmed rail. Other ends
+/// and partial crossings keep the section probe's decision. The caller still checks that the
+/// boundary is a sharp convex rim and that its pipe carries the ball.
 ///
 /// # Errors
 /// Those of the topology queries, the planar section and the band containment proof.
@@ -319,31 +319,115 @@ pub(crate) fn planar_band_first_edge(
     let Some(reach) = profile.travel(contact, contact, tol) else {
         return Ok(None);
     };
-    let frame = FarEdgeSection {
-        filleted,
-        d: section.d,
-        ends: section.ends,
-        m: section.m,
-        x: section.x,
-        y: section.y,
-        tol,
-    };
-    let Some(rim) = nearest_far_edge(k, target, &frame, face, profile, contact)? else {
-        return Ok(None);
-    };
-    if !reach.is_finite() || reach <= rim.along + tol {
+    if !reach.is_finite() || reach <= tol {
         return Ok(None);
     }
-    // No other boundary may cut the strip from the joint to this rim. In particular a
-    // shorter opening in front of a full-span rim must not be skipped over.
-    let band = RolledBand {
-        far_edge: filleted,
-        far_point: (0.0, 0.0),
-        into: (contact.0 / reach, contact.1 / reach),
-        reach: rim.along,
-        margin: 0.0,
-    };
-    Ok(band_within_plane_face(k, target, &frame, face, &band)?.then_some(rim.edge))
+    let into = section.x * (contact.0 / reach) + section.y * (contact.1 / reach);
+    let [a, b] = section.ends.map(|p| (p - section.m).dot(section.d));
+    let span = [a.min(b), a.max(b)];
+    let mut boundaries = Vec::new();
+    for e in face_p4::edges(target, face, None, false, None)? {
+        if e == filleted {
+            continue;
+        }
+        let Some(curve) = edge::curve(target, e)? else {
+            return Ok(None);
+        };
+        let ivl = edge::interval(target, e)?;
+        let ends = [
+            curve.evaluate_point(k, ivl.min())?,
+            curve.evaluate_point(k, ivl.max())?,
+        ];
+        let ends = ends.map(|p| {
+            let v = p - section.m;
+            (v.dot(section.d), v.dot(into))
+        });
+        if ends.iter().any(|&(a, b)| !a.is_finite() || !b.is_finite()) {
+            return Ok(None);
+        }
+        boundaries.push(BandBoundary { edge: e, ends });
+    }
+    Ok(first_band_boundary(&boundaries, span, reach, tol))
+}
+
+/// A straight face boundary in the band's coordinates: along the rib and towards the contact.
+struct BandBoundary {
+    edge: EdgeId,
+    ends: [(f64, f64); 2],
+}
+
+impl BandBoundary {
+    /// The width at station `a` on this line, or `None` for an end edge square to the rib.
+    fn width_at(&self, a: f64, tol: f64) -> Option<f64> {
+        let [(a0, b0), (a1, b1)] = self.ends;
+        let da = a1 - a0;
+        if da.abs() <= tol {
+            return None;
+        }
+        let b = b0 + (b1 - b0) * ((a - a0) / da);
+        b.is_finite().then_some(b)
+    }
+
+    /// Whether this segment enters the strip between the rib and `rim`, between square ends.
+    /// Clip along the rib before testing the two linear half planes across it. This also
+    /// catches a short boundary entering and leaving the strip between the rib's ends.
+    fn cuts_strip(&self, rim: &Self, [lo, hi]: [f64; 2], tol: f64) -> bool {
+        let [(a0, b0), (a1, b1)] = self.ends;
+        if a0.max(a1) <= lo + tol || a0.min(a1) >= hi - tol {
+            return false;
+        }
+        let [(a, b), (c, d)] = if (a1 - a0).abs() <= tol {
+            [(a0, b0), (a1, b1)]
+        } else {
+            let (first, last) = if a0 < a1 { (a0, a1) } else { (a1, a0) };
+            let a = first.max(lo);
+            let c = last.min(hi);
+            let (Some(b), Some(d)) = (self.width_at(a, tol), self.width_at(c, tol)) else {
+                return true;
+            };
+            [(a, b), (c, d)]
+        };
+        let (Some(r0), Some(r1)) = (rim.width_at(a, tol), rim.width_at(c, tol)) else {
+            return true;
+        };
+        // Both ends beyond the same side of this convex trapezoid prove the whole segment
+        // clear. Equality at the rim is allowed, as it was for a parallel rim.
+        !((b <= -tol && d <= -tol) || (b >= r0 && d >= r1))
+    }
+}
+
+/// The first rim crossed at every station. Affine widths attain their extrema at the ends;
+/// testing both proves full crossing without assuming parallelism. The trapezoid up to that
+/// rim must contain no other boundary, including a segment spanning only part of the rib.
+/// If a rim enters or leaves the band, no whole-rail support is substituted for that case.
+fn first_band_boundary(
+    boundaries: &[BandBoundary],
+    [lo, hi]: [f64; 2],
+    reach: f64,
+    tol: f64,
+) -> Option<EdgeId> {
+    let mut nearest: Option<(&BandBoundary, f64)> = None;
+    for rim in boundaries {
+        let [(a0, _), (a1, _)] = rim.ends;
+        if a0.min(a1) > lo + tol || a0.max(a1) < hi - tol {
+            continue;
+        }
+        let (Some(w0), Some(w1)) = (rim.width_at(lo, tol), rim.width_at(hi, tol)) else {
+            continue;
+        };
+        if w0.min(w1) <= tol || w0.max(w1) + tol >= reach {
+            continue;
+        }
+        let middle = 0.5 * w0 + 0.5 * w1;
+        if nearest.is_none_or(|(_, width)| middle < width) {
+            nearest = Some((rim, middle));
+        }
+    }
+    let (rim, _) = nearest?;
+    boundaries
+        .iter()
+        .all(|other| other.edge == rim.edge || !other.cuts_strip(rim, [lo, hi], tol))
+        .then_some(rim.edge)
 }
 
 /// The section of the constant round of signed offsets `offsets` on `faces` across the middle
@@ -1713,7 +1797,10 @@ fn offset_folds(
 
 #[cfg(test)]
 mod tests {
-    use super::{prismatic_profile, seam_side_hint, section_seeds, Profile, SectionSeed};
+    use super::{
+        first_band_boundary, prismatic_profile, seam_side_hint, section_seeds, BandBoundary,
+        Profile, SectionSeed,
+    };
     use crate::blend::fillet_solver::p1::FilletSolver;
     use crate::curve::curve::Curve;
     use crate::kernel::Kernel;
@@ -1722,6 +1809,73 @@ mod tests {
     use crate::primitive::api_curves::{create_arc, create_ellipse, create_line_segment};
     use crate::sweep::api_brep::create_linear_sweep;
     use crate::topology::{edge, Brep, EdgeId, FaceId};
+
+    /// Affine widths at BOTH ends decide a whole-rail rollover. The flat contact may cross
+    /// the far slot edge midway (w=0.9..1.2, s=1.5, r=2.6); the near rim is still first.
+    /// A partial crossing of the near rim (r=1.05) must not become a whole-rail rollover.
+    #[test]
+    fn leaning_band_boundaries_are_decided_over_the_full_span() {
+        let tol = 1e-7;
+        for reverse in [false, true] {
+            let ends = if reverse {
+                [(0.0, 0.9), (12.0, 1.2)]
+            } else {
+                [(12.0, 0.9), (0.0, 1.2)]
+            };
+            let near = BandBoundary {
+                edge: EdgeId::from_index(0),
+                ends,
+            };
+            let far = BandBoundary {
+                edge: EdgeId::from_index(1),
+                ends: ends.map(|(a, b)| (a, b + 1.5)),
+            };
+            let boundaries = [far, near]; // topology order must not choose the far side
+            for reach in [2.6, 3.5] {
+                assert_eq!(
+                    first_band_boundary(&boundaries, [0.0, 12.0], reach, tol),
+                    Some(EdgeId::from_index(0))
+                );
+            }
+            for reach in [0.5, 1.05] {
+                assert_eq!(
+                    first_band_boundary(&boundaries, [0.0, 12.0], reach, tol),
+                    None
+                );
+            }
+        }
+    }
+
+    /// A shorter opening that enters the trapezoid strictly between the rib's ends must
+    /// not be skipped in favour of a farther full-span rim. Endpoints outside the axial span
+    /// are clipped before comparing widths: an edge whose remote end is nearer can be clear.
+    #[test]
+    fn a_leaning_rim_does_not_hide_a_short_boundary_inside_the_band() {
+        let rim = BandBoundary {
+            edge: EdgeId::from_index(0),
+            ends: [(0.0, 1.2), (12.0, 0.9)],
+        };
+        let short = BandBoundary {
+            edge: EdgeId::from_index(1),
+            ends: [(4.0, 1.4), (8.0, 0.7)],
+        };
+        assert_eq!(
+            first_band_boundary(&[rim, short], [0.0, 12.0], 3.5, 1e-7),
+            None
+        );
+        let rim = BandBoundary {
+            edge: EdgeId::from_index(0),
+            ends: [(0.0, 1.2), (12.0, 0.9)],
+        };
+        let outside = BandBoundary {
+            edge: EdgeId::from_index(1),
+            ends: [(-12.0, 0.0), (24.0, 6.0)],
+        };
+        assert_eq!(
+            first_band_boundary(&[rim, outside], [0.0, 12.0], 3.5, 1e-7),
+            Some(EdgeId::from_index(0))
+        );
+    }
 
     /// The R3 arc's extrusion is the same exact cylinder as a cylinder-kind support,
     /// although arc sweeps keep their extrusion kind by default. An ellipse's extrusion
