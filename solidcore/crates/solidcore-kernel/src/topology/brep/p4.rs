@@ -1261,6 +1261,11 @@ fn delete_manifold_edge(
         let d_fu = deref(loopuse::faceuse(b, d)?, OP)?;
         del_f = eu1::faceuse_face(b, d_fu)?;
     }
+    eprintln!(
+        "DIAG delete edge={e:?} face={face:?} radial={face_rad:?} \
+         merge={merge_face} single={eu_single}/{eu_rad_single} \
+         keep_surface={surface_to_keep:?} surviving={surv_f:?} deleted={del_f:?}"
+    );
 
     // notify the face and the radial face of the upcoming edit
     ignore_status(face_notify(k, b, env, face, NotifyOperation::PreEdit, body))?;
@@ -1534,6 +1539,7 @@ fn delete_manifold_edge(
             || faces_share_parameterization(k, b, del_f, surv_f, &del_dom)?
         {
             let uv_union = del_dom.union(&face2::uv_domain(b, surv_f)?);
+            eprintln!("DIAG domain surviving={surv_f:?} deleted={del_f:?} union={uv_union:?}");
             face2::set_uv_domain(b, surv_f, &uv_union)?;
         }
     }

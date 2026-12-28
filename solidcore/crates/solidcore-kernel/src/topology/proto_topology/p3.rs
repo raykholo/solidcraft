@@ -569,6 +569,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 v.find_obj_point_3d(k, geometry)
             };
             let apart = vertex_point(pc1)?.distance(vertex_point(pc2)?);
+            eprintln!("DIAG native-vertices gap={apart:.17e} reach={tol:.17e}");
             if apart.is_nan() || apart > tol {
                 self.apart_vertex_crossings += 1;
                 return Ok((None, false));
@@ -605,6 +606,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     .map(|conflict| !conflict)
             })?;
         let found = self.find_proto_vertex_holding(k, geometry, position, pc1, pc2, within)?;
+        eprintln!(
+            "DIAG event at={position:.17?} zone={point_tol:.17e} within={within:?} found={found:?} \
+             classes={:?}/{:?}",
+            pc1.point_class(),
+            pc2.point_class()
+        );
         // Not upstream: a point classified on a vertex is that vertex's point, whatever the
         // position found for the pair (the average of the two objects' points), so the proto
         // vertex also holds the ball of each vertex's own point: a later point on the vertex
@@ -2685,6 +2692,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 .map(|&v| Some(v))
                 .collect();
             let num_vds = vds.len();
+            eprintln!(
+                "DIAG glue pv={pv:?} definitions={num_vds} at={:?}",
+                self.proto_vertex(pv).map(|v| v.position())
+            );
             if num_vds < 2 {
                 continue;
             }
@@ -2740,6 +2751,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                         None => None,
                     };
                     snaps.push(entry);
+                    if let Some((v, p)) = entry {
+                        eprintln!(
+                            "DIAG snap pv={pv:?} side={which} slot={} at={p:.17?} zone={:?}",
+                            snaps.len(),
+                            brep.topology_tolerance(v)
+                        );
+                    }
                 }
                 if let Some((v0, p0)) = snaps.first().copied().flatten() {
                     if let Some(slot) = hop_depth.get_mut(side_idx).and_then(|row| row.get_mut(0)) {
@@ -2772,10 +2790,21 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             };
                             let pair_xs = xsect_tol(brep, vc, vn)?;
                             let round_slack = EFF_ZERO * (1.0 + pc.length().max(pn.length()));
+                            eprintln!(
+                                "DIAG hop pv={pv:?} side={which} from={cur} to={cand} \
+                                 gap={:.17e} xs={pair_xs:.17e} slack={round_slack:.17e} exact={:?}",
+                                pc.distance(pn),
+                                crate::geom::analytic_sign::sphere_side(pc, pn, pair_xs)
+                            );
                             if pc.distance(pn) <= pair_xs + round_slack {
                                 let span_from_0 = p0.distance(pn);
                                 let root_xs = xsect_tol(brep, v0, vn)?;
                                 let root_slack = EFF_ZERO * (1.0 + p0.length().max(pn.length()));
+                                eprintln!(
+                                    "DIAG root pv={pv:?} side={which} to={cand} \
+                                     span={span_from_0:.17e} xs={root_xs:.17e} \
+                                     slack={root_slack:.17e} depth={next_depth}"
+                                );
                                 if span_from_0 <= 2.0 * root_xs + root_slack {
                                     if let Some(slot) = hop_depth
                                         .get_mut(side_idx)
@@ -2858,10 +2887,18 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                         .and_then(|row| row.get(jj))
                         .copied()
                         .flatten();
+                    eprintln!(
+                        "DIAG gate pv={pv:?} side={which} to={jj} p1={p1:.17?} p2={p2:.17?} \
+                         gap={dist:.17e} xs={xs:.17e} slack={dist_slack:.17e} \
+                         chain={chained_span:?} old_direct={} now_direct={}",
+                        dist <= xs,
+                        dist <= xs + dist_slack
+                    );
                     if chained_span.is_none() && dist > xs + dist_slack {
                         continue;
                     }
                     let edges = brep.vertex_common_edges(v1, v2)?;
+                    eprintln!("DIAG admitted pv={pv:?} side={which} to={jj} edges={}", edges.len());
                     // Not upstream (#18274): the vertex that stays is
                     // the first definition's, unless only the other is the operand's own
                     // vertex at the end of a seam edge (a definition found it there,
@@ -2929,6 +2966,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                         };
                     if edges.is_empty() {
                         if v1 != v2 {
+                            eprintln!(
+                                "DIAG action pv={pv:?} side={which} to={jj} glue \
+                                 keep_second={keep_second}"
+                            );
                             brep.glue_vertices(k, self.which_brep(which), keep, gone, None)?;
                             merge_away(self, deleted_v)?;
                             if let Some(flag) = was_deleted
@@ -2960,6 +3001,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             .min(xs);
                             let squeeze_limit =
                                 (max2(xs, chained_span.unwrap_or(0.0)) + end_slack) * 1.05;
+                            eprintln!(
+                                "DIAG edge pv={pv:?} side={which} to={jj} len={len:.17e} \
+                                 ends={end_slack:.17e} limit={squeeze_limit:.17e} \
+                                 squeeze={} c0={c0:.17?} c1={c1:.17?}",
+                                len < squeeze_limit
+                            );
                             if len < squeeze_limit {
                                 if merged && brep.edge_other_vertex(edge, Some(keep))? != Some(keep)
                                 {
@@ -2989,6 +3036,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                                     }
                                 }
                                 let stat = if squeezed_vertex {
+                                    eprintln!("DIAG action pv={pv:?} side={which} squeeze");
                                     // deletes `gone`
                                     let r = brep.brep_squeeze_edge(
                                         k,
@@ -2999,8 +3047,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                                     merge_away(self, deleted_v)?;
                                     r
                                 } else if closed_pinch {
+                                    eprintln!("DIAG action pv={pv:?} side={which} collapse pinch");
                                     brep.collapse_closed_edge(k, self.which_brep(which), edge)
                                 } else {
+                                    eprintln!("DIAG action pv={pv:?} side={which} delete edge");
                                     // Can't call SqueezeEdge() on a closed loop edge; deleting it
                                     // removes no vertex unless an earlier edge already squeezed one.
                                     brep.delete_edge(k, self.which_brep(which), edge)
@@ -3059,6 +3109,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                                 }
                                 // coincident Vertices connected by a long Edge: Glue.
                                 if v1 != v2 {
+                                    eprintln!(
+                                        "DIAG action pv={pv:?} side={which} to={jj} long-edge glue"
+                                    );
                                     brep.glue_vertices(
                                         k,
                                         self.which_brep(which),
@@ -3117,6 +3170,11 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             let closed_by_glue =
                                 merged_on_side && !preexisting_on_side.contains(&edge);
                             let newly_imprinted = self.is_imprinted_edge(which, edge);
+                            eprintln!(
+                                "DIAG loop pv={pv:?} side={which} closed_by_glue={closed_by_glue} \
+                                 imprinted={newly_imprinted} preexisting={}",
+                                preexisting_on_side.contains(&edge)
+                            );
                             if !(closed_by_glue || newly_imprinted) {
                                 continue;
                             }
@@ -3144,6 +3202,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                                     + crate::nurbs::math::gamma(8) * (c.length() + keep_pt.length())
                                     <= reach
                             });
+                            eprintln!(
+                                "DIAG loop enclosure pv={pv:?} side={which} reach={reach:.17e} \
+                                 enclosed={enclosed} box={curve_box:?} pinch={closed_pinch}"
+                            );
                             if !enclosed {
                                 continue;
                             }

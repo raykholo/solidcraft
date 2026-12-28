@@ -61,6 +61,43 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// #39970: removed volume = 3.3976 * 10 * 3.3971 + 3 * 10 * 3.3976
+/// = 217.3478696 mm³, leaving 1782.6521304 mm³. Extruding the 12-gon at each end
+/// gives twelve rectangular faces plus two ends: 14 faces, with the thin web intact.
+#[test]
+fn slots_with_neighbouring_floors_keep_the_web_between_them() {
+    all_fixes();
+    let p = make_box([0.0, 0.0, 0.0], [20.0, 10.0, 10.0]).unwrap();
+    let q = make_box([5.0, -1.0, 6.6029], [3.3976, 12.0, 20.0]).unwrap();
+    let s = make_box([8.39762, -1.0, 6.6024], [3.0, 12.0, 20.0]).unwrap();
+    eprintln!("DIAG slots phase=join");
+    let tools = boolean(q, s, BooleanOp::Union)
+        .unwrap_or_else(|e| panic!("join tools: {e:?}"))
+        .unwrap_or_else(|| panic!("empty tools"));
+    let solids = tools.solid_count().unwrap();
+    eprintln!(
+        "DIAG slots joined solids={solids} counts={:?}",
+        tools.counts().unwrap()
+    );
+    let (record, _) = tools.to_record().unwrap();
+    eprintln!("DIAG slots tool zone={:.17e}", record.tolerance);
+    assert_eq!(solids, 2, "disjoint tools");
+    eprintln!("DIAG slots phase=cut");
+    let cut = boolean(p, tools, BooleanOp::Subtract)
+        .unwrap_or_else(|e| panic!("cut: {e:?}"))
+        .unwrap_or_else(|| panic!("empty cut"));
+    let got = cut.volume(1e-8).unwrap();
+    let counts = cut.counts().unwrap();
+    let report = cut.check(CheckLevel::All).unwrap();
+    eprintln!(
+        "DIAG slots result volume={got:.12} counts={counts:?} check={}",
+        report.text
+    );
+    assert!((got - 1782.6521304).abs() <= 1e-7, "volume {got:.12}");
+    assert_eq!(counts[0], 14, "faces, edges, vertices: {counts:?}");
+    assert!(report.is_valid(), "{}", report.text);
+}
+
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
 /// boxes made as the app makes them (tangency-labs/solidcraft#27209): each a rectangle extruded
 /// up, the pocket from z = 0.17 by 0.25 - 0.17 (a rounding under 0.08), and every tolerance
