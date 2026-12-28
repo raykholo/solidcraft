@@ -1,0 +1,1 @@
+offset: a shell that every earlier way refuses because a corner stays open is tried once more with its corners taken from the offset faces themselves (#39208)

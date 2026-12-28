@@ -28,6 +28,8 @@
 //! another tangent than its span's is given the span, and the pieces are joined again by
 //! these tangents.
 
+use std::io::Write as _;
+
 use super::{
     b_spline_part, contains, det, distance, join_through_tangent_points, max2, BSplineCurve,
     ClassObject, Curve, CurveKind, Extent1d, Extent2d, Kernel, NoObject, OffsetBrep,
@@ -64,9 +66,8 @@ impl OffsetGeometryCreation {
     /// the images `V + d n(V)` of its ends that both faces have within `tol`. None for an edge
     /// the faces are tangent along, where the offsets touch all along it; none in a local
     /// operation, whose faces move by their own distances, nor beside a face the shell keeps
-    /// unmoved. On the first attempt only a common image of all incident faces is a
-    /// contact. Pair-only contacts keep the existing touching-wall rules: a nearly
-    /// smooth pair does not justify replacing the ordinary first construction.
+    /// unmoved. Only the last whole-shell attempt considers a common image of
+    /// every incident face. The earlier touching-wall attempt keeps its pair images.
     ///
     /// # Errors
     ///
@@ -98,14 +99,13 @@ impl OffsetGeometryCreation {
             _ => None,
         };
         for vertex in [start, end].into_iter().flatten() {
-            if let Some(Some(VertexImages::Common(image))) =
-                as_found_unless_defect(self.vertex_images(k, brep, executive, vertex))?
-            {
-                contacts.push(image);
-                continue;
-            }
-            if !k.touching_wall_rules() {
-                continue;
+            if k.incident_corner_images() {
+                if let Some(Some(VertexImages::Common(image))) =
+                    as_found_unless_defect(self.vertex_images(k, brep, executive, vertex))?
+                {
+                    contacts.push(image);
+                    continue;
+                }
             }
             let on_a = self.offset_vertex_image(k, brep, a, vertex)?;
             let on_b = self.offset_vertex_image(k, brep, b, vertex)?;
@@ -166,7 +166,9 @@ pub(super) fn run_through_contacts(
             cut = true;
             // Moving an existing end onto the exact contact creates no unmatched branch.
             // Only a split into two halves must be paired by the join below.
-            let before = if halves.len() == 1 {
+            let before = if halves.len() == 1
+                && (!k.touching_wall_rules() || k.incident_corner_images())
+            {
                 Some(ends_at(k, &ssi, contacts, tol)?)
             } else {
                 None
@@ -195,6 +197,7 @@ pub(super) fn run_through_contacts(
     let [(s1, _), (s2, _)] = supports;
     join_through_tangent_points(k, &mut ssi, [s1, s2], tol, tangency_tol_radians)?;
     let left_over = ends_at(k, &ssi, contacts, tol)? > end_budget;
+    let _ = writeln!(std::io::stderr(), "SC39208 join contacts={contacts:?} budget={end_budget} ends={} curves={} left_over={left_over} incident={}", ends_at(k, &ssi, contacts, tol)?, ssi.curves_3d.len(), k.incident_corner_images());
     Ok((!left_over).then_some(ssi))
 }
 
@@ -291,17 +294,22 @@ fn halves_to(
             reach *= 0.5;
         }
         let Some((half, gap, direction)) = made else {
+            let ends = [whole.min(), whole.max()].map(|t| c3.evaluate_point(k, t));
+            let _ = writeln!(std::io::stderr(), "SC39208 no span contact={contact:?} branch={ends:?} miss={miss} chord={chord} clear={clear} incident={}", k.incident_corner_images());
             return Ok(None);
         };
         halves.push(half);
         onward.push(direction);
         worst = max2(worst, gap);
     }
-    let at_contact = miss <= crate::math::EFF_ZERO * (1.0 + contact.length());
+    // The earlier touching-wall attempt keeps its original tangent-only reading.
+    // Direct callers otherwise use the incident construction too.
+    let incident = !k.touching_wall_rules() || k.incident_corner_images();
+    let at_contact = !incident || miss <= crate::math::EFF_ZERO * (1.0 + contact.length());
     let straight = match *onward.as_slice() {
         [a, b] => at_contact && runs_on(a, b, sine),
         // it ends there
-        [a] => {
+        [a] if incident || miss <= tol => {
             let last = at > whole.mid();
             let end = if last { whole.max() } else { whole.min() };
             let tangent = c3.evaluate(k, end, 1, last, true)?;
