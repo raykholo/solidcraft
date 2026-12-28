@@ -1,1 +1,1 @@
-boolean: preserve branch and parameter tangents of shallow crossings at a seam contact (#39891)
+boolean: preserve shallow seam crossings, sample inside trimmed pieces and wait for a region decision before marking either operand's face set (#39891)

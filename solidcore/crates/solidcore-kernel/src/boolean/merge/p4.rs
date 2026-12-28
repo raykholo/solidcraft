@@ -72,6 +72,8 @@
 //! with merge data (no face of the other body was copied into them, as when a union fills a
 //! void exactly), takes the class a deleted face has on both sides ([`deleted_face_sides`]);
 //! upstream leaves it the flag it had, so the filled void stayed void.
+//! Not upstream: the remaining-face pass floods either operand only after a decision.
+//! An inconclusive first face must not mark away another face's region witness.
 
 use crate::math::det;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
@@ -3740,6 +3742,10 @@ fn on_boundary_pair_deleted(
     Ok(true)
 }
 
+fn seam_trace(args: core::fmt::Arguments<'_>) {
+    let _ = std::io::Write::write_fmt(&mut std::io::stderr(), args);
+}
+
 fn classify_remaining(
     kernels: &BooleanKernels<'_>,
     primary: &mut Brep,
@@ -3781,9 +3787,16 @@ fn classify_remaining(
                 pending.push(f);
             }
         }
+        seam_trace(format_args!(
+            "CLASS pending {operation:?} other={reverse} faces={pending:?}\n",
+        ));
         // Faces no edge point placed, which the operation keeps on either side.
         let mut unplaced = Vec::new();
         for &f in pending.iter() {
+            seam_trace(format_args!(
+                "CLASS seed {operation:?} other={reverse} face={f:?} marked={}\n",
+                source_marks.is_marked(source_k, Entity::Face(f), mark),
+            ));
             if source_marks.is_marked(source_k, Entity::Face(f), mark) {
                 continue;
             }
@@ -3799,7 +3812,10 @@ fn classify_remaining(
                 continue;
             }
             let mut collected = Vec::new();
-            if !reverse {
+            // Extracting the primary's connected sets needs no region decision.
+            // Otherwise neither operand may consume traversal marks until a face
+            // places the set: a boundary-only seed says nothing about its neighbours.
+            if !reverse && operation == BooleanOperation::ExtractSeparate {
                 traverser::collect_faces(
                     source_k,
                     source,
@@ -3810,10 +3826,8 @@ fn classify_remaining(
                     None,
                     None,
                 )?;
-                if operation == BooleanOperation::ExtractSeparate {
-                    faces.primary_sets.push(collected);
-                    continue;
-                }
+                faces.primary_sets.push(collected);
+                continue;
             }
             let edges = traverser::face_edges(source, f)?;
             // Not upstream (#18235): a strip of a wall that crosses a parallel wall of
@@ -3831,11 +3845,7 @@ fn classify_remaining(
                     .curve
                     .as_ref()
                     .ok_or_else(|| SolidError::boolean(OP, BooleanFailure::EdgeWithoutCurve))?;
-                let point = curve.evaluate_point(
-                    source_k,
-                    e.interval
-                        .evaluate(if reverse { 0.456789 } else { 0.45678 }),
-                )?;
+                let point = curve.evaluate_point(source_k, e.interval.evaluate(0.456789))?;
                 // Upstream ignores a failed `Point3DClassify` and tries the next edge.
                 // Not upstream (#6472): the boundary solve runs first, so a point on a
                 // vertex, edge or face of `opposite` classifies to that entity, not to a
@@ -3854,9 +3864,11 @@ fn classify_remaining(
                 let Some(classification) = located else {
                     continue;
                 };
-                // The other pass checks PC_REGION; the primary pass only casts
-                // GetObject(). These are caller decisions, not query behaviour.
-                if reverse && classification.point_class() != PointClassType::Region {
+                seam_trace(format_args!(
+                    "CLASS edge {operation:?} other={reverse} face={f:?} edge={edge_id:?} class={:?} object={:?}\n",
+                    classification.point_class(), classification.object(),
+                ));
+                if classification.point_class() != PointClassType::Region {
                     continue;
                 }
                 if let Some(EntityRef::Region(r)) = classification.object() {
@@ -3867,11 +3879,19 @@ fn classify_remaining(
             // Not upstream: a face whose every edge point lies on `opposite`'s boundary, and
             // which leaves its edges tangent to a face of `opposite` (`touches_tangentially`),
             // takes the region its inside lies in (`p1::face_inside_region`).
-            if region.is_none()
-                && touches_tangentially(source_k, opposite_k, &query, source, f, opposite)?
-            {
-                region = p1::face_inside_region(opposite_k, &query, opposite, source, f)?;
+            if region.is_none() {
+                let tangent =
+                    touches_tangentially(source_k, opposite_k, &query, source, f, opposite)?;
+                seam_trace(format_args!(
+                    "CLASS interior_gate {operation:?} other={reverse} face={f:?} tangent={tangent}\n",
+                ));
+                if tangent {
+                    region = p1::face_inside_region(opposite_k, &query, opposite, source, f)?;
+                }
             }
+            seam_trace(format_args!(
+                "CLASS region {operation:?} other={reverse} face={f:?} region={region:?}\n",
+            ));
             let Some(region) = region else {
                 // Not upstream: a face whose every edge point lies on `opposite`'s boundary
                 // and whose inside lies on a face of `opposite` within the tolerance, the two
@@ -3879,21 +3899,24 @@ fn classify_remaining(
                 if on_boundary_pair_deleted(
                     source_k, opposite_k, &query, source, f, opposite, operation,
                 )? {
+                    traverser::collect_faces(
+                        source_k,
+                        source,
+                        source_marks,
+                        Some(f),
+                        mark,
+                        &mut collected,
+                        None,
+                        None,
+                    )?;
                     if reverse {
-                        traverser::collect_faces(
-                            source_k,
-                            source,
-                            source_marks,
-                            Some(f),
-                            mark,
-                            &mut collected,
-                            None,
-                            None,
-                        )?;
                         faces.other_delete.extend(collected);
                     } else {
                         faces.delete.extend(collected);
                     }
+                    seam_trace(format_args!(
+                        "CLASS boundary_deleted {operation:?} other={reverse} face={f:?}\n",
+                    ));
                 } else if reverse
                     && [true, false]
                         .into_iter()
@@ -3903,21 +3926,23 @@ fn classify_remaining(
                 }
                 continue;
             };
-            if reverse {
-                traverser::collect_faces(
-                    source_k,
-                    source,
-                    source_marks,
-                    Some(f),
-                    mark,
-                    &mut collected,
-                    None,
-                    None,
-                )?;
-                if operation == BooleanOperation::ExtractSeparate {
-                    faces.other_sets.push(collected.clone());
-                }
+            traverser::collect_faces(
+                source_k,
+                source,
+                source_marks,
+                Some(f),
+                mark,
+                &mut collected,
+                None,
+                None,
+            )?;
+            if reverse && operation == BooleanOperation::ExtractSeparate {
+                faces.other_sets.push(collected.clone());
             }
+            seam_trace(format_args!(
+                "CLASS flood {operation:?} other={reverse} seed={f:?} region={region:?} void={} faces={collected:?}\n",
+                void(opposite, region)?,
+            ));
             if let Some(keep) = region_keep(operation, reverse, void(opposite, region)? != 0, None)
             {
                 match (reverse, keep) {
@@ -4673,6 +4698,9 @@ fn make_other_faces(
                 other_keep_void(operation),
             )?
         };
+        seam_trace(format_args!(
+            "CLASS copy {operation:?} other_face={f:?} destination={original:?}\n",
+        ));
         let original_void = if let Some(r) = original {
             void(primary, r)?
         } else {
@@ -4696,6 +4724,10 @@ fn make_other_faces(
         } else {
             MadeFaceuse::default()
         };
+        seam_trace(format_args!(
+            "CLASS copied {operation:?} other_face={f:?} old={:?} new={:?} faces={:?}\n",
+            made.old_region, made.new_region, made.faces,
+        ));
         if !preclassified.is_empty() && !all_opaque {
             copied_faces.extend(made.faces.iter().copied());
             let regions_after = bp::regions(primary, None)?.len();
@@ -5211,6 +5243,10 @@ fn editing_stages(
         proofs.first().map(|p| p.conflict)
     };
     resolve_tangent_patches(kernels, state, faces, marks);
+    seam_trace(format_args!(
+        "CLASS before {operation:?} primary_keep={:?} primary_delete={:?} other_keep={:?} other_delete={:?}\n",
+        faces.keep, faces.delete, faces.other_keep, faces.other_delete,
+    ));
     let candidates = classify_remaining(kernels, primary, other, state, operation, marks, faces)?;
     if ((solid_operands && manifold) || touching_operands)
         && !options.cookie_cutter
@@ -5221,6 +5257,10 @@ fn editing_stages(
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
     }
+    seam_trace(format_args!(
+        "CLASS selected {operation:?} primary_keep={:?} primary_delete={:?} other_keep={:?} other_delete={:?}\n",
+        faces.keep, faces.delete, faces.other_keep, faces.other_delete,
+    ));
     if operation == BooleanOperation::ImprintClassify || options.imprint_and_classify_faces {
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
@@ -5328,6 +5368,10 @@ fn editing_stages(
             attributes,
             intersector.object_key(false, MergeEntity::Region(r)),
         ) {
+            seam_trace(format_args!(
+                "CLASS label {operation:?} region={r:?} primary_solid={} other_solid={}\n",
+                data.has_any_solid(1), data.has_any_solid(2),
+            ));
             let solid = result_solid(operation, data, void(primary, r)? == 0);
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         } else if let (true, Some(solid)) = (joined.contains(&r), deleted_face_sides(operation)) {
@@ -5388,6 +5432,12 @@ fn editing_stages(
     put_outer_shells_first(kernels, primary, operation)?;
     for (r, flag) in preserved {
         primary.region_mut(r)?.set_is_void(flag);
+    }
+    for r in bp::regions(primary, None)? {
+        seam_trace(format_args!(
+            "CLASS nested {operation:?} region={r:?} void={} shells={:?}\n",
+            primary.region(r)?.is_void(), primary.region(r)?.shells,
+        ));
     }
     intersector.propagate_regions(kernels, primary, other, attributes, operation)?;
     // #2963: remove only an extraneous cone sheet in an otherwise solid result.
@@ -6141,6 +6191,129 @@ fn finish_boolean(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A unit cube is contained in a 2 x 3 x 3 box with one coincident face, listed
+    /// first on the cube. Its edges and interior lie on the box's boundary, so that
+    /// face supplies no region. Another face has an edge strictly inside the box.
+    /// With no common-edge marks the connected set must take that later witness:
+    /// intersect keeps the cube's six faces (volume 1^3), union deletes them in favour
+    /// of the box (volume 2*3*3). The old primary pass marked all six before finding
+    /// a region and produced neither list; the other pass found the later witness.
+    /// A reflection followed by a quarter turn preserves containment and volumes.
+    /// The strictly contained neighbour in [-1, 2]^3 already has a first-face witness.
+    #[test]
+    fn an_inconclusive_first_face_does_not_consume_its_sets_later_witness() {
+        let identity = Axis2Placement::IDENTITY.matrix();
+        let mirrored_turn = [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        for pose in [identity, mirrored_turn] {
+            for touching in [true, false] {
+                for reverse in [false, true] {
+                    for operation in [BooleanOperation::Intersection, BooleanOperation::Union] {
+                        remaining_face_witness(&pose, touching, reverse, operation);
+                    }
+                }
+            }
+        }
+    }
+
+    fn remaining_face_witness(
+        pose: &[[f64; 4]; 4],
+        touching: bool,
+        reverse: bool,
+        operation: BooleanOperation,
+    ) {
+        use crate::primitive::api_primitives::create_box;
+        use crate::topology::brep::mirror::transform_matrix;
+        let mut k = Kernel::default();
+        let mut inner = create_box(&mut k, Point3::ZERO, 1.0, 1.0, 1.0).unwrap();
+        let first = inner.face_list()[0];
+        let points = face_boundary_points(&k, &inner, first).unwrap();
+        let axis = [Vec3::X, Vec3::Y, Vec3::Z]
+            .into_iter()
+            .find(|&axis| points.iter().all(|p| p.dot(axis) == points[0].dot(axis)))
+            .unwrap();
+        let mut origin = Point3::new(-1.0, -1.0, -1.0);
+        let mut size = Vec3::new(3.0, 3.0, 3.0);
+        if touching {
+            if points[0].dot(axis) == 0.0 {
+                origin += axis;
+            }
+            size -= axis;
+        }
+        let mut outer = create_box(&mut k, origin, size.x, size.y, size.z).unwrap();
+        transform_matrix(&mut k, &mut inner, pose, false).unwrap();
+        transform_matrix(&mut k, &mut outer, pose, false).unwrap();
+        let expected: BTreeSet<_> = inner.face_list().iter().copied().collect();
+        let (mut primary, mut other) = if reverse {
+            (outer, inner)
+        } else {
+            (inner, outer)
+        };
+        let mut kernels = BooleanKernels {
+            primary: &mut k,
+            other: None,
+        };
+        let mut lock = kernels
+            .mark_action(|contexts| MarkLock::new_pair(contexts, 0, 0))
+            .unwrap();
+        kernels
+            .mark_action(|contexts| lock.new_mark(contexts))
+            .unwrap();
+        let marks = (lock.mark_type1(), lock.mark_type2());
+        let mut state = ManifoldState::default();
+        // Only the inner component is pending, as after an earlier classification stage.
+        if reverse {
+            for &f in primary.face_list() {
+                state
+                    .primary_marks
+                    .mark(kernels.primary, Entity::Face(f), marks.0);
+            }
+        } else {
+            for &f in other.face_list() {
+                state
+                    .other_marks
+                    .mark(kernels.other(), Entity::Face(f), marks.1);
+            }
+        }
+        let mut faces = Faces::default();
+        classify_remaining(
+            &kernels,
+            &mut primary,
+            &mut other,
+            &mut state,
+            operation,
+            marks,
+            &mut faces,
+        )
+        .unwrap();
+        kernels
+            .mark_action(|contexts| lock.release(contexts))
+            .unwrap();
+        let (keep, delete) = if reverse {
+            (faces.other_keep, faces.other_delete)
+        } else {
+            (faces.keep, faces.delete)
+        };
+        let (selected, empty) = if operation == BooleanOperation::Intersection {
+            (keep, delete)
+        } else {
+            (delete, keep)
+        };
+        assert!(
+            empty.is_empty(),
+            "{operation:?}, reverse={reverse}, touching={touching}"
+        );
+        assert_eq!(
+            selected.into_iter().collect::<BTreeSet<_>>(),
+            expected,
+            "{operation:?}, reverse={reverse}, touching={touching}"
+        );
+    }
 
     /// #40977: a check of a merge that reads both B-reps leaves them as it found them, with no
     /// surface cache, whether it wrote to one or not. The merge goes on with caches made anew: with
