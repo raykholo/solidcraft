@@ -22,12 +22,18 @@
 mod common;
 
 use common::{all_fixes, edge_at, kernel_copy, rel, volume};
-use solidcore::topology::edge;
+use solidcore::blend::chain_seams::{
+    sphere_seam_turns_off_corners, sphere_seam_turns_onto_pole_edges, turn_seams,
+};
+use solidcore::topology::{edge, vertex};
 use solidcore_ops::affine::rotation;
 use solidcore_ops::boolean::boolean;
+use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::{
-    blend, make_box, make_cylinder, make_sphere, Blend, Body, BooleanOp, CheckLevel, Corners,
+    blend, blend_with, make_box, make_cylinder, make_sphere, Blend, BlendOptions, Body, BooleanOp,
+    CheckLevel, Corners, Turn,
 };
+use solidcore_record::{Loop2, Plane, Region2, Vec2};
 
 /// The angle in degrees about +Z of the middle of `b`'s seam edge (both its sides on one face).
 fn seam_angle(b: &Body) -> f64 {
@@ -335,5 +341,190 @@ fn a_corner_on_the_spheres_pole_rounds_the_same_whichever_way_it_points() {
                 );
             }
         }
+    }
+}
+
+/// The reported six-sided post (solidcraft#39598), reflected in XZ when `mirror` is true,
+/// spun about Z, then tilted about X. Its bottom is inside the ball and its top is z = 30.
+/// Return the unrounded union and the two selected arcs' native indices.
+fn hexagonal_post(spin: f64, tilt: f64, mirror: bool) -> (Body, Vec<usize>) {
+    all_fixes();
+    let context = format!("spin {spin}, tilt {tilt}, mirror {mirror}");
+    let points = [
+        [0.0, 0.0],
+        [6.0468, 0.0],
+        [9.0701, 3.6281],
+        [7.2561, 7.8608],
+        [2.4187, 8.4655],
+        [-1.814, 4.2327],
+    ];
+    let mut points: Vec<_> = points
+        .iter()
+        .map(|&[x, y]| Vec2::new(x, if mirror { -y } else { y }))
+        .collect();
+    if mirror {
+        points.reverse();
+    }
+    let region = Region2 {
+        outer: Loop2::polygon(&points),
+        holes: Vec::new(),
+    };
+    let post = extrude_planar_regions(&Plane::XY, &[region], 0.0, 30.0)
+        .unwrap_or_else(|e| panic!("{context}: post: {e:?}"));
+    let spin = spin.to_radians();
+    let tilt = tilt.to_radians();
+    for (axis, angle) in [([0.0, 0.0, 1.0], spin), ([1.0, 0.0, 0.0], tilt)] {
+        let matrix = rotation([0.0; 3], axis, angle)
+            .unwrap_or_else(|e| panic!("{context}: rotation: {e:?}"));
+        post.transform(&matrix)
+            .unwrap_or_else(|e| panic!("{context}: transform: {e:?}"));
+    }
+    let sphere = make_sphere([0.0; 3], 20.0).unwrap_or_else(|e| panic!("{context}: sphere: {e:?}"));
+    let body = boolean(sphere, post, BooleanOp::Union)
+        .unwrap_or_else(|e| panic!("{context}: union: {e:?}"))
+        .unwrap_or_else(|| panic!("{context}: empty union"));
+    let picks = [
+        [3.32574, 0.0, 19.721_547_947_673_884],
+        [-0.9977, 2.327_985, 19.838_978_818_219_83],
+    ];
+    let edges = picks
+        .iter()
+        .map(|&[x, y, z]| {
+            let y = if mirror { -y } else { y };
+            let (x, y) = (
+                x * spin.cos() - y * spin.sin(),
+                x * spin.sin() + y * spin.cos(),
+            );
+            edge_at(
+                &body,
+                [
+                    x,
+                    y * tilt.cos() - z * tilt.sin(),
+                    y * tilt.sin() + z * tilt.cos(),
+                ],
+            )
+        })
+        .collect();
+    (body, edges)
+}
+
+/// A selected meridian at the pole is not turned away by the subsequent corner step.
+/// This checks the decision before any corner fitting or volume integration can hide it.
+#[test]
+fn a_seam_aligned_with_a_selected_pole_arc_stays_aligned() {
+    for spin in [0.0, 37.0, 270.0] {
+        for count in [1, 2] {
+            let (body, picked) = hexagonal_post(spin, 0.0, false);
+            let (mut k, mut brep) = kernel_copy(&body);
+            let selected: Vec<_> = picked
+                .iter()
+                .take(count)
+                .map(|&i| brep.edge_list()[i])
+                .collect();
+            let turns = sphere_seam_turns_onto_pole_edges(&k, &mut brep, &selected)
+                .unwrap_or_else(|e| panic!("spin {spin}, count {count}: pole turns: {e:?}"));
+            turn_seams(&mut k, &mut brep, turns)
+                .unwrap_or_else(|e| panic!("spin {spin}, count {count}: turn: {e:?}"));
+            let corners = sphere_seam_turns_off_corners(&k, &mut brep, &selected)
+                .unwrap_or_else(|e| panic!("spin {spin}, count {count}: corner turns: {e:?}"));
+            assert!(
+                corners.is_empty(),
+                "spin {spin}, count {count}: {corners:?}"
+            );
+        }
+    }
+}
+
+/// At the pole the wall rays are (1,0) and (-1.814,4.2327)/sqrt(21.20634529), so the
+/// corner angle is atan2(4.2327,-1.814), about 113.2 degrees. Each concave r=.7256 round
+/// has its spine on |m|=20+r and n.m=r: its wall rail's radius is
+/// sqrt((20+r)^2-r^2)=sqrt(429.024). Reflection across the corner bisector interchanges
+/// the two tori, so their mitre is in that plane; it adds no corner face. Six walls,
+/// one top, one sphere and two rounds give ten faces. Every rigid placement has exactly
+/// the same volume and area; the equator is a control, not a numeric volume oracle.
+#[test]
+fn a_non_square_pole_corner_has_the_same_rounds_in_every_orientation() {
+    for mirror in [false, true] {
+        let rounded = |spin, tilt| {
+            let (body, edges) = hexagonal_post(spin, tilt, mirror);
+            let context = format!("spin {spin}, tilt {tilt}, mirror {mirror}");
+            let made = blend_with(
+                &body,
+                Blend::Round,
+                &edges,
+                &[0.7256],
+                &[],
+                Corners::Filled,
+                BlendOptions {
+                    turn: Turn::Auto,
+                    ..BlendOptions::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{context}: round: {e:?}"));
+            assert_eq!(made.dropped, vec![false; 2], "{context}");
+            body.check_solid()
+                .unwrap_or_else(|e| panic!("{context}: solid: {e:?}"));
+            assert!(
+                body.check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{context}: check: {e:?}"))
+                    .is_valid(),
+                "{context}"
+            );
+            let faces = body
+                .counts()
+                .unwrap_or_else(|e| panic!("{context}: counts: {e:?}"))[0];
+            assert_eq!(
+                faces, 10,
+                "{context}: two mitred rounds, no extra corner patch"
+            );
+            let rail_radius = 429.024_f64.sqrt();
+            let tilt = tilt.to_radians();
+            let upright_end =
+                solidcore::Point3::new(0.0, -rail_radius * tilt.sin(), rail_radius * tilt.cos());
+            let (_, brep) = kernel_copy(&body);
+            assert!(
+                brep.vertex_list().iter().any(|&v| {
+                    vertex::point(&brep, v)
+                        .unwrap_or_else(|e| panic!("{context}: vertex: {e:?}"))
+                        .distance(upright_end)
+                        <= 1e-6
+                }),
+                "{context}: wall rails meet the upright at radius sqrt(429.024)"
+            );
+            (volume(&body), area(&body))
+        };
+        let (want_volume, want_area) = rounded(0.0, -90.0);
+        for spin in [0.0, 37.0, 53.7, 90.0, 180.0, -121.3, 270.0] {
+            let (v, a) = rounded(spin, 0.0);
+            assert!(
+                (v - want_volume).abs() <= 1e-4,
+                "mirror {mirror}, spin {spin}: volume {v} vs {want_volume}"
+            );
+            assert!(
+                (a - want_area).abs() <= 1e-4,
+                "mirror {mirror}, spin {spin}: area {a} vs {want_area}"
+            );
+        }
+    }
+}
+
+/// The neighbouring square-corner case already builds at cardinal angles. Its one-arc
+/// round must also build at the reported refused angles, with the same size off the pole.
+#[test]
+fn a_single_pole_arc_rounds_at_diagonal_and_cardinal_angles() {
+    let picks = [AT_CORNER[0]];
+    let equator = corner_rounded(-90.0, &picks, 4.0);
+    let (want_volume, want_area) = (volume(&equator), area(&equator));
+    for spin in [0.0, 37.0, 45.0, 90.0, 180.0, 270.0] {
+        let body = corner_rounded_about(spin, &picks, 4.0);
+        let (v, a) = (volume(&body), area(&body));
+        assert!(
+            (v - want_volume).abs() <= 1e-3,
+            "spin {spin}: volume {v} vs {want_volume}"
+        );
+        assert!(
+            (a - want_area).abs() <= 1e-3,
+            "spin {spin}: area {a} vs {want_area}"
+        );
     }
 }

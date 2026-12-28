@@ -1,0 +1,1 @@
+offset: keep a sphere's seam on a selected pole arc when rebuilding rounds beside moved faces (#39598)
