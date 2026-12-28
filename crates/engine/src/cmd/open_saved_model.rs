@@ -4204,7 +4204,7 @@ mod tests {
 
     /// Opening a closed Surface Match wall saved before its rims were paired keeps its saved
     /// spline as a base feature (#42190), also in another orientation. Rebuilding rightly gives
-    /// the cylinder R = 17.59, z in [0, 51.96], area 2πRH = 1827.2328π = 5742.67682 mm².
+    /// the cylinder R = 17.59, z in [0, 51.96], area 2πRH = 1827.9528π = 5742.67682 mm².
     /// The saved spline is twisted: that cylinder formula must not be used as its expected area.
     #[cfg(feature = "solidcore")]
     #[test]
@@ -4216,7 +4216,7 @@ mod tests {
             let saved_area = solidcraft_kernel::measure_mass(&saved_wall.body).unwrap().area;
             // The saved wall must be a twisted one, far from the cylinder a rebuild gives. That it
             // is kept is checked on the exact B-rep below.
-            assert!((saved_area - 1827.2328 * std::f64::consts::PI).abs() > 100.0, "twisted wall: {saved_area}");
+            assert!((saved_area - 1827.9528 * std::f64::consts::PI).abs() > 100.0, "twisted wall: {saved_area}");
             let mut saved = old.model.saved(&old.doc).unwrap();
             for f in saved.records["features"].as_array_mut().unwrap() {
                 f.as_object_mut().unwrap().remove("results");
@@ -4245,7 +4245,7 @@ mod tests {
             shown.execute("edit.undo", &json!({})).unwrap();
             let rebuilt = shown.model.state();
             let rebuilt_area = solidcraft_kernel::measure_mass(&rebuilt.body("W").unwrap().body).unwrap().area;
-            assert!((rebuilt_area - 1827.2328 * std::f64::consts::PI).abs() < 0.01, "rebuilt cylinder: {rebuilt_area}");
+            assert!((rebuilt_area - 1827.9528 * std::f64::consts::PI).abs() < 0.01, "rebuilt cylinder: {rebuilt_area}");
             shown.execute("edit.redo", &json!({})).unwrap();
             assert_eq!(difference(saved_wall, shown.model.state().body("W")), None);
             // Save the base and reopen cold: retention must not depend on an in-memory import.
