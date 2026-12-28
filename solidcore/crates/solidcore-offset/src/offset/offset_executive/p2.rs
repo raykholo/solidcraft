@@ -2727,8 +2727,9 @@ impl OffsetExecutive {
         // Not upstream (solidcraft#13704): the tangent edges of open faces whose wall's
         // offset, run straight on, crosses the open face are mated, not bridged
         self.record_open_face_crossings(kernel, original)?;
-        if solidcore_kernel::attempts::enabled()
-            && let Some(offset) = self.offset_brep()
+        if let Some(offset) = self
+            .offset_brep()
+            .filter(|_| solidcore_kernel::attempts::enabled())
         {
             use crate::nurbs::b_spline_surface::p1::SurfParamType;
             for &face in offset.face_list() {
@@ -3434,12 +3435,13 @@ impl OffsetExecutive {
                     self.unmated_edgeuses,
                 );
                 for &edge in result.edge_list() {
-                    let ends = crate::topology::edge::interval(&result, edge).and_then(|interval| {
-                        Ok(crate::topology::edge::curve(&result, edge)?.map(|curve| {
-                            [interval.min(), interval.max()]
-                                .map(|t| curve.evaluate_point(kernel, t))
-                        }))
-                    });
+                    let ends =
+                        crate::topology::edge::interval(&result, edge).and_then(|interval| {
+                            Ok(crate::topology::edge::curve(&result, edge)?.map(|curve| {
+                                [interval.min(), interval.max()]
+                                    .map(|t| curve.evaluate_point(kernel, t))
+                            }))
+                        });
                     eprintln!(
                         "offset extracted edge={edge:?} uses={:?} vertices={:?} ends={ends:?}",
                         crate::topology::edge::edgeuses(&result, edge, None, None),
