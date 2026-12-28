@@ -1482,9 +1482,19 @@ fn rail_edgeuse_intersect(
             change.revert(vrfs);
         }
     }
-    if matches!(result, Ok(Some(_)))
-        && !rail_section_belongs_to_edge(fb, k, g, solvers, target, tsect)?
-    {
+    eprintln!("DIAG rail g={g:?} rail={rail_index} side={side_eu:?} guess={guess} result={result:?}");
+    let owned = if matches!(&result, Ok(Some(_))) {
+        let owned = rail_section_belongs_to_edge(fb, k, g, solvers, target, tsect);
+        eprintln!(
+            "DIAG rail section g={g:?} owned={owned:?} feet={:?} size={:?}",
+            [rail_surface_point(fb, k, solvers, g, 0, tsect), rail_surface_point(fb, k, solvers, g, 1, tsect)],
+            solvers.solver(si)?.station_size()
+        );
+        owned?
+    } else {
+        true
+    };
+    if !owned {
         // The equations name both supports, not which of their edges is being chamfered.
         // Keep searching the side edge rather than ending this rail on the other root.
         return Ok(None);
@@ -1600,6 +1610,7 @@ fn section_belongs_to_support_edge(
             SolutionRequested::Single,
             &GlobalPointSolveOptions::<ObjectHandle>::default(),
         )?;
+        eprintln!("DIAG drop selected={selected:?} candidate={id:?} local={local_edge} count={}", nearest.len());
         let [foot] = nearest.as_slice() else {
             // Without a unique station there is no distance comparison to make.
             if local_edge {
@@ -1618,6 +1629,7 @@ fn section_belongs_to_support_edge(
         let best = if local_edge { &mut local } else { &mut remote };
         *best = Some(best.map_or(distance, |old| old.min(distance)));
     }
+    eprintln!("DIAG ownership selected={selected:?} meet={meet:?} local={local:?} remote={remote:?} tol={tol}");
     Ok(match (local, remote) {
         (Some(local), Some(remote)) => local <= remote + tol,
         _ => true,

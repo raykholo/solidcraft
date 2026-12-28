@@ -2825,6 +2825,10 @@ impl FilletSession<'_> {
             }
             first.push(r1);
             second.push(r2);
+            eprintln!(
+                "DIAG prepare edge={id:?} straight={straight:?} held={held:?} offsets={:?} one_offset={}",
+                [r1, r2], super::open_chains_one_offset()
+            );
             chamfers.push(Some(held.unwrap_or(chamfer)));
         }
         let offsets: Vec<[f64; 2]> = first.iter().zip(&second).map(|(&a, &b)| [a, b]).collect();

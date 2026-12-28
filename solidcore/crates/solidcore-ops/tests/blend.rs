@@ -44302,7 +44302,12 @@ fn a_chamfer_to_the_centre_named_along_a_face_not_of_its_edge_is_refused() {
 /// the removed area as `[R²(tQ-tE) - f(e-p) - integral(x dy-y dx, P..Q)]/2`.
 /// Integrating over z gives removals 5807.4737284, 0.3676961, 5498.7155091 mm³ in A, B,
 /// and the neighbour, hence the volumes in the table below. Reflection in x and a proper
-/// turn preserve these volumes. The relative bound 1e-8 allows integration and blend-net
+/// turn preserve these volumes: reflection sends `(x,y,z)` to `(-x,y,z)`, fixes the
+/// defining inequalities and sends each support to itself. It therefore preserves the
+/// flat/cylinder assignment of the distances, not just the unchamfered body. Exchanging
+/// the supports AND distances in the API is the same assignment; exchanging only the
+/// distances instead defines a different surface, obtained by swapping `dP` and `dC`
+/// in the formulas above. The relative bound 1e-8 allows integration and blend-net
 /// error; it is far below either wrong removal (22152.8534609 and 0.6412995 mm³).
 ///
 /// Both orientations are checked against that independent answer, rather than just against
@@ -44356,6 +44361,7 @@ fn check_two_distance_chamfers_on_leaning_flats(turned: bool, swapped: bool) {
     ] {
         let s = f64::sqrt(1.0 + lean * lean);
         for sign in [-1.0, 1.0] {
+            eprintln!("DIAG case={name} sign={sign} turned={turned} swapped={swapped} begin");
             let shaft = cylinder([0.0; 3], [0.0, 0.0, 1.0], radius, height);
             let cutter = cylinder(
                 [0.0, -c, 0.0],
@@ -44388,6 +44394,7 @@ fn check_two_distance_chamfers_on_leaning_flats(turned: bool, swapped: bool) {
                     .unwrap();
             }
             let got = body.volume(1e-10).unwrap();
+            eprintln!("DIAG case={name} sign={sign} turned={turned} swapped={swapped} volume={got} expected={expected}");
             if (got - expected).abs() >= 1e-8 * expected || !got.is_finite() {
                 volume_errors.push(format!(
                     "{name} side {sign}, turned={turned}, swapped={swapped}: {got}, expected {expected}"

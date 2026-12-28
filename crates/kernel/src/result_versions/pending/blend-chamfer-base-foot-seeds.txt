@@ -1,0 +1,1 @@
+blend: held chamfer rail-end guesses start on the base supports before computing their station offsets, so a rejected trial cannot supply the next guess's offsets (#42377)
