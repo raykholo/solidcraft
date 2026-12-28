@@ -2083,6 +2083,8 @@ impl<O: ClassObject> CurveClassification<O> {
         // ones (`geometry` is read only, so each handle names one curve throughout)
         let mut proofs = super::p7::SeamProofs::default();
 
+        eprintln!("DIAG cleanup begin pair={:?}/{:?} native={:?} classified={:?} source-zone={} count={}", self.face().and_then(|o| geometry.topology_entity(o)).map(|(_, e)| e), other.face().and_then(|o| geometry.topology_entity(o)).map(|(_, e)| e), self.curve().and_then(|o| geometry.curve(o)).map(Curve::natural_interval), self.interval(), self.src_zone_tol_3d(), self.size());
+
         // iterate until all intervals fail the AreCoincidentMaybe() test
         let mut done = false;
         while !done {
@@ -2181,6 +2183,7 @@ impl<O: ClassObject> CurveClassification<O> {
                 } // end check for degenerate intervals
 
                 if coin == Coincident::Yes {
+                    eprintln!("DIAG cleanup remove index={ii} interval={:?} end={end_of_cm:?} classes={:?}/{:?} partner={:?}/{:?}", self.at(ii)?.interval, self.at(ii)?.start.point_class(), self.at(ii)?.end.point_class(), other.at(ii)?.start.point_class(), other.at(ii)?.end.point_class());
                     // remove the interval (allow for deletion of end-intervals); the
                     // statuses are ignored
                     ignore_status(connect_intervals(self, ii, end_of_cm, true))?;
@@ -2192,6 +2195,10 @@ impl<O: ClassObject> CurveClassification<O> {
                 } // end AreCoincidentMaybe() check
             } // end iter every interval
         } // end iter until all intervals fail the AreCoincidentMaybe() test
+
+        for (index, (this, that)) in self.intervals().iter().zip(other.intervals()).enumerate() {
+            eprintln!("DIAG cleanup kept index={index} interval={:?} classes={:?}/{:?}/{:?} partner={:?}/{:?}/{:?}", this.interval, this.start.point_class(), this.mid.point_class(), this.end.point_class(), that.start.point_class(), that.mid.point_class(), that.end.point_class());
+        }
 
         Ok(())
     }

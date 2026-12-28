@@ -349,7 +349,15 @@ impl<O: ClassObject> CurveClassification<O> {
             let xsect_tol_3d = xsect_tol_3d_from_zones(k, zone_tol_3d, zone_tol_3d);
 
             let curve = self.curve_geometry(geometry)?;
-            if curve.is_closed(k, &self.interval(), xsect_tol_3d)? && index == 0 {
+            let closed = curve.is_closed(k, &self.interval(), xsect_tol_3d)?;
+            eprintln!(
+                "DIAG closure boundary={index} classified={:?} native={:?} tolerance={xsect_tol_3d} closed={closed} start={:?} end={:?} middle={:?}",
+                self.interval(), curve.natural_interval(),
+                curve.evaluate_point(k, self.interval().min()),
+                curve.evaluate_point(k, self.interval().max()),
+                curve.evaluate_point(k, self.interval().mid()),
+            );
+            if closed && index == 0 {
                 if size == 0 {
                     return Err(bad_boundary());
                 }
@@ -1318,6 +1326,7 @@ impl<O: ClassObject> CurveClassification<O> {
                         xsect_tol_3d,
                     )?
                 {
+                    eprintln!("DIAG protected=straight index={index} pass={ii} interval={:?}", tgt_ivl.interval);
                     continue;
                 }
                 // Not upstream (tangency-labs/solidcore#3339): an interval from a vertex that
@@ -1345,6 +1354,7 @@ impl<O: ClassObject> CurveClassification<O> {
                         (edge_curve, &edge_ivl),
                     )?
                 {
+                    eprintln!("DIAG protected=seam index={index} pass={ii} interval={:?}", tgt_ivl.interval);
                     continue;
                 }
                 let tgt_curve: Cow<'_, Curve> = if on_surface {
@@ -1385,6 +1395,7 @@ impl<O: ClassObject> CurveClassification<O> {
                     // conclude this target interval is mislabeled as coincident
                     position = end_beg;
                     rtn = true;
+                    eprintln!("DIAG case=1 index={index} pass={ii} remove={position:?} gap={tgt_beg_gap_3d} source-limit={this_zone_tol_3d} length={cm_len} edge-length={edge_len} total-length={total_cc_len}");
                 }
 
                 // case 2: Curve runs close to vertex and intersects an existing edge
@@ -1424,7 +1435,20 @@ impl<O: ClassObject> CurveClassification<O> {
                     && (cm_len < edge_len / 10.0
                         || cm_len < total_cc_len / 10.0
                         || cm_len < EFF_ZERO_SQRT)
-                    && (on_surface
+                    && ({
+                        eprintln!(
+                            "DIAG case2-candidate index={index} pass={ii} pair={:?}/{:?} interval={:?} native={:?} classified={:?} source-zone={} classes={:?}/{:?}/{:?} mate-mid={:?} on-surface={on_surface} length={cm_len} edge-length={edge_len} total-length={total_cc_len} tolerance={xsect_tol_3d}",
+                            tgt_class.face().and_then(|o| geometry.topology_entity(o)).map(|(_, e)| e),
+                            mate_owner.face().and_then(|o| geometry.topology_entity(o)).map(|(_, e)| e),
+                            tgt_ivl.interval,
+                            tgt_curve_3d.natural_interval(),
+                            tgt_class.interval(),
+                            tgt_class.src_zone_tol_3d(),
+                            tgt_ivl.start.point_class(), tgt_ivl.mid.point_class(), tgt_ivl.end.point_class(),
+                            mate_mid.point_class(),
+                        );
+                        on_surface
+                    }
                         || tgt_class
                             .run_vertex_neighbor(k, geometry, index, ii < 2)?
                             .is_none()
@@ -1452,6 +1476,7 @@ impl<O: ClassObject> CurveClassification<O> {
                     // remove the non-vertex end of the interval
                     position = end_end;
                     rtn = true;
+                    eprintln!("DIAG case=2 index={index} pass={ii} remove={position:?}");
                 }
 
                 // case 3: not yet an action (a place for a break upstream)
@@ -1468,10 +1493,12 @@ impl<O: ClassObject> CurveClassification<O> {
                         || (mm == PointClassType::Face && mb == PointClassType::Unknown);
 
                     if mate_mergeable {
+                        eprintln!("DIAG fixable index={index} pass={ii} remove={position:?}");
                         return Ok((CoincidentMaybe::Fixable, position));
                     }
                     // look for other fixable cases of coincident-maybe
                     rtn = false;
+                    eprintln!("DIAG mate-not-mergeable index={index} pass={ii}");
                 }
             }
         }
@@ -1496,9 +1523,11 @@ impl<O: ClassObject> CurveClassification<O> {
             index.checked_sub(1)
         };
         if next.is_some() {
+            eprintln!("DIAG neighbor index={index} at-max={at_max} interior={next:?}");
             return Ok(next);
         }
         let last = self.point_class_mate_interval(k, geometry, 0)?;
+        eprintln!("DIAG neighbor index={index} at-max={at_max} closed-last={last:?} native={:?} classified={:?} source-zone={}", self.curve_geometry(geometry)?.natural_interval(), self.interval(), self.src_zone_tol_3d());
         Ok(if at_max { last.map(|_| 0) } else { last })
     }
 
@@ -1537,6 +1566,7 @@ impl<O: ClassObject> CurveClassification<O> {
         let zone = self.src_zone_tol_3d();
         let speck_tol = xsect_tol_3d_from_zones(k, zone, zone);
         if curve_is_degenerate(k, Some(curve), &self.at(index)?.interval, speck_tol)? {
+            eprintln!("DIAG crowd index={index} at-max={at_max} speck=true tolerance={speck_tol}");
             return Ok(false);
         }
         let next = self.run_vertex_neighbor(k, geometry, index, at_max)?;
@@ -1557,6 +1587,7 @@ impl<O: ClassObject> CurveClassification<O> {
             }
             let start = curve.evaluate_point(k, piece.interval.min())?;
             let end = curve.evaluate_point(k, piece.interval.max())?;
+            eprintln!("DIAG crowd index={index} at-max={at_max} neighbor={i} interval={:?} start={start:?} end={end:?} distance={} radius={} crowded={}", piece.interval, start.distance(end), VD_TOL_FACTOR * summed, start.distance(end) <= VD_TOL_FACTOR * summed);
             if start.distance(end) <= VD_TOL_FACTOR * summed {
                 return Ok(true);
             }
@@ -4522,8 +4553,11 @@ impl<O: ClassObject> SeamProofs<O> {
         (curve, interval): (&Curve, &Extent1d),
         (edge, edge_interval): (&Curve, &Extent1d),
     ) -> Result<bool> {
-        let whole =
-            |of: &Extent1d| curve.proved_near(k, of, edge, edge_interval, run.tolerance, &[]);
+        let whole = |of: &Extent1d| {
+            let result = curve.proved_near(k, of, edge, edge_interval, run.tolerance, &[]);
+            eprintln!("DIAG proof interval={of:?} tolerance={} result={result:?}", run.tolerance);
+            result
+        };
         let Some(proofs) = proofs else {
             return whole(interval);
         };
@@ -4537,6 +4571,7 @@ impl<O: ClassObject> SeamProofs<O> {
                 *seen == run && gap.min() <= held.min() && held.max() <= gap.max()
             });
             if failed_inside {
+                eprintln!("DIAG proof interval={interval:?} tolerance={} cached-failure=true", run.tolerance);
                 return Ok(false);
             }
             if !whole(&gap)? {
@@ -4546,6 +4581,7 @@ impl<O: ClassObject> SeamProofs<O> {
             proofs.record(run, gap.min(), gap.max());
         }
         proofs.record(run, a, b);
+        eprintln!("DIAG proof interval={interval:?} tolerance={} held=true", run.tolerance);
         Ok(true)
     }
 
@@ -4651,24 +4687,48 @@ mod tests {
         cc
     }
 
+    /// The same angular cuts in an ellipse's native spline parameters. `Ellipse::new`
+    /// takes degrees, but `Curve` and `CurveClassification` take native parameters.
+    /// Initialize the source zone too: `CurveClassification::new` leaves its sentinel.
+    fn angular_classification(
+        k: &Kernel,
+        curve: &Curve,
+        degrees: &[f64],
+    ) -> CurveClassification<H> {
+        let CurveKind::Ellipse(ellipse) = curve.kind() else {
+            panic!("the angular fixture needs an ellipse");
+        };
+        let params: Vec<f64> = degrees
+            .iter()
+            .map(|&angle| ellipse.convert_t_from_step_to_nurbs(k, angle).unwrap())
+            .collect();
+        let mut cc = classification(k, &params);
+        cc.set_interval(&Extent1d::from_min_max(
+            *params.first().unwrap(),
+            *params.last().unwrap(),
+        ))
+        .unwrap();
+        cc.set_src_zone_tol_3d(1e-5);
+        cc
+    }
+
     #[test]
     fn a_closed_classification_has_a_neighbor_on_both_sides_of_its_seam() {
         let k = Kernel::default();
         let geo = Geo {
             curves: vec![meridian(&k, Point3::ZERO, 1.0, 1.0)],
         };
-        let mut cc = classification(&k, &[0.0, 90.0, 270.0, 360.0]);
-        cc.set_interval(&Extent1d::from_min_max(0.0, 360.0))
-            .unwrap();
+        let cc = angular_classification(&k, &geo.curves[0], &[0.0, 90.0, 270.0, 360.0]);
+        assert_eq!(cc.interval(), geo.curves[0].natural_interval());
+        assert!(geo.curves[0].is_closed(&k, &cc.interval(), 2e-5).unwrap());
+        assert_eq!(cc.point_class_mate_interval(&k, &geo, 0).unwrap(), Some(2));
         assert_eq!(cc.run_vertex_neighbor(&k, &geo, 0, false).unwrap(), Some(2));
         assert_eq!(cc.run_vertex_neighbor(&k, &geo, 2, true).unwrap(), Some(0));
         assert_eq!(cc.run_vertex_neighbor(&k, &geo, 1, false).unwrap(), Some(0));
         assert_eq!(cc.run_vertex_neighbor(&k, &geo, 1, true).unwrap(), Some(2));
 
         // A half-circle has real ends even though its underlying curve is closed.
-        let mut half = classification(&k, &[0.0, 90.0, 180.0]);
-        half.set_interval(&Extent1d::from_min_max(0.0, 180.0))
-            .unwrap();
+        let half = angular_classification(&k, &geo.curves[0], &[0.0, 90.0, 180.0]);
         assert_eq!(half.run_vertex_neighbor(&k, &geo, 0, false).unwrap(), None);
         assert_eq!(half.run_vertex_neighbor(&k, &geo, 1, true).unwrap(), None);
 
@@ -4696,18 +4756,14 @@ mod tests {
             ([0.0, 90.0, 359.9999, 360.0], 0, false),
             ([0.0, 0.0001, 270.0, 360.0], 2, true),
         ] {
-            let mut cc = classification(&k, &params);
-            cc.set_interval(&Extent1d::from_min_max(0.0, 360.0))
-                .unwrap();
+            let cc = angular_classification(&k, &geo.curves[0], &params);
             assert!(cc
                 .run_vertex_is_crowded(&k, &geo, &geo.curves[0], &cc, index, at_max)
                 .unwrap());
         }
-        let mut clear = classification(&k, &[0.0, 90.0, 270.0, 360.0]);
-        clear
-            .set_interval(&Extent1d::from_min_max(0.0, 360.0))
-            .unwrap();
-        for (index, at_max) in [(0, false), (2, true)] {
+        let clear = angular_classification(&k, &geo.curves[0], &[0.0, 90.0, 270.0, 360.0]);
+        // Keep the ordinary interior neighbors clear as well as the seam neighbors.
+        for (index, at_max) in [(0, false), (2, true), (1, false), (1, true)] {
             assert!(!clear
                 .run_vertex_is_crowded(&k, &geo, &geo.curves[0], &clear, index, at_max)
                 .unwrap());

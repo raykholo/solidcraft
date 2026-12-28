@@ -61,6 +61,77 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// The turned block of #39478 enters a curvature-rounded slab by 1e-7 mm.
+/// The slab removes `L R² (1 - pi/4)`, the equal-area G2 section's closed form.
+/// The overlap is between `A_flat d` and `B² d`, where
+/// `A_flat = B² - [B (b - (W - R)) + s B²/2] / c` and `d = H - h`.
+/// Hence the union lies in [270118.0786739276, 270118.0786768038] mm³,
+/// which rounds to the report's 270118.0787. Allow half the report's last
+/// decimal place on either side of this independently derived enclosure.
+#[test]
+fn a_slightly_turned_block_on_a_curvature_rounded_slab_joins() {
+    all_fixes();
+    let slab = make_box([0.0; 3], [131.85, 93.208, 18.615]).unwrap();
+    let (record, _) = slab.to_record().unwrap();
+    let edge = record
+        .edges
+        .iter()
+        .position(|edge| {
+            edge.vertices.iter().all(|&vertex| {
+                let point = record.vertices[vertex as usize].point;
+                (point[1] - 93.208).abs() < 1e-12 && (point[2] - 18.615).abs() < 1e-12
+            })
+        })
+        .unwrap();
+    blend(
+        &slab,
+        Blend::Curvature,
+        &[edge],
+        &[9.09],
+        &[],
+        Corners::Filled,
+    )
+    .unwrap();
+    let c = 0.999_975_366_470_449_2;
+    let s = 0.007_019_006_503_121_834_5;
+    let origin = [0.341_622_280_097_793_3, 84.706_260_962_134_56, 18.614_999_899_999_997];
+    let points = [[0.0, 0.0], [39.555, 0.0], [39.555, -39.555], [0.0, -39.555]]
+        .map(|[u, v]| {
+            [
+                origin[0] + c * u - s * v,
+                origin[1] + s * u + c * v,
+                origin[2],
+            ]
+        });
+    let profile: Vec<Curve> = [(0, 1), (1, 2), (2, 3), (3, 0)]
+        .map(|(start, end)| Curve::Line {
+            start: points[start],
+            end: points[end],
+        })
+        .into_iter()
+        .collect();
+    let block = extrude(
+        &profile,
+        [0.0, 0.0, 1.0],
+        27.9225,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap();
+    eprintln!("DIAG join begin expected=[270118.0786739276,270118.0786768038]");
+    let joined = boolean(block, slab, BooleanOp::Union).unwrap().unwrap();
+    assert_eq!(joined.solid_count().unwrap(), 1);
+    assert!(joined.is_manifold_solid().unwrap());
+    let checked = joined.check(CheckLevel::All).unwrap();
+    assert!(checked.is_valid(), "{}", checked.text);
+    let got = joined.volume(1e-11).unwrap();
+    assert!(
+        (270_118.078_673_927_6 - 5e-5..=270_118.078_676_803_8 + 5e-5).contains(&got),
+        "{got}: expected the paper enclosure at the report's volume precision"
+    );
+}
+
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
 /// boxes made as the app makes them (tangency-labs/solidcraft#27209): each a rectangle extruded
 /// up, the pocket from z = 0.17 by 0.25 - 0.17 (a rounding under 0.08), and every tolerance
@@ -24859,11 +24930,15 @@ fn a_box_whose_side_stops_a_hair_inside_a_bore_is_cut_and_joined() {
 /// integral is 25 pi b less the cap above H: with c = (H - b) / m and q = sqrt(25 - c²),
 /// that cap is 2 m q³ / 3 + (b - H) [25 pi / 2 - c q - 25 asin(c / 5)]. The two heights
 /// in the report therefore leave 205.41743 and 627.14218 mm³, to its five decimal places.
+/// This follows by integrating `2 (mx + b - H) sqrt(25 - x²)` from c to 5: the
+/// antiderivatives of `2x sqrt(25 - x²)` and `2 sqrt(25 - x²)` are respectively
+/// `-2 (25 - x²)^(3/2) / 3` and `x sqrt(25 - x²) + 25 asin(x / 5)`.
 /// Lowering the tool by 0.01 puts its crossing clear of the top rim and must still cut.
 #[test]
 #[allow(clippy::disallowed_methods)] // the test's closed form, not ops computing geometry
 fn slanted_cuts_grazing_an_extruded_circles_rim_keep_the_closed_crossing() {
     all_fixes();
+    let mut refused = Vec::new();
     for (height, low, high) in [
         (5.0, -6.922_721_558_607_983, 12.153_633_351_768_05),
         (10.0, -0.074_888_744_374_366_21, 16.044_933_305_892_787),
@@ -24931,18 +25006,29 @@ fn slanted_cuts_grazing_an_extruded_circles_rim_keep_the_closed_crossing() {
                     tool.transform(&half_turn).unwrap();
                 }
                 let case = format!("height {height}, lowered {lower}, turned {turned}");
-                let cut = boolean(part, tool, BooleanOp::Subtract)
-                    .unwrap_or_else(|e| panic!("{case}: {e}"))
-                    .unwrap_or_else(|| panic!("{case}: empty"));
+                eprintln!("DIAG cut begin {case} expected={want}");
+                let cut = match boolean(part, tool, BooleanOp::Subtract) {
+                    Ok(Some(cut)) => cut,
+                    Ok(None) => {
+                        refused.push(format!("{case}: empty"));
+                        continue;
+                    }
+                    Err(e) => {
+                        refused.push(format!("{case}: {e}"));
+                        continue;
+                    }
+                };
                 let check = cut.check(CheckLevel::All).unwrap();
                 assert!(check.is_valid(), "{case}: {}", check.text);
                 assert_eq!(cut.solid_count().unwrap(), 1, "{case}");
                 assert!(cut.is_manifold_solid().unwrap(), "{case}");
                 let got = volume(&cut);
+                eprintln!("DIAG cut built {case} volume={got} expected={want}");
                 assert!((got - want).abs() <= 1e-5, "{case}: {got} for {want}");
             }
         }
     }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
 
 /// #39478: a revolved cylinder of radius r = 1.0819 about (0, a), a = 1.0818875383399367,
