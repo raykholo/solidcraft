@@ -70,7 +70,7 @@ pub fn plane_section_regions(
     let curves = intersect_brep_with_plane(k, &mut scratch, origin, n)?;
     let mut work = READ_WORK;
     let mut runs: Vec<Vec<Seg2>> = Vec::new();
-    for curve in &curves {
+    for (index, curve) in curves.iter().enumerate() {
         let iv = curve.natural_interval();
         let ends = [
             curve.evaluate_point(k, iv.min())?,
@@ -82,8 +82,25 @@ pub fn plane_section_regions(
             forward: true,
             ends,
         };
-        let pieces = planar_pieces(k, &run, frame, tol, &mut work, true)
-            .ok_or_else(|| refused("a section curve not read exactly in the plane"))?;
+        let mut read = crate::attempts::begin("prism.section.read");
+        if crate::attempts::enabled() {
+            read.note("index", &index);
+            read.note("frame", &format_args!("{frame:?}"));
+            read.note("tolerance", &tol);
+            read.note("interval", &format_args!("{iv:?}"));
+            read.note("ends", &format_args!("{ends:?}"));
+            read.note("work_before", &work);
+        }
+        let pieces = planar_pieces(k, &run, frame, tol, &mut work, true);
+        if crate::attempts::enabled() {
+            read.note("work_after", &work);
+            if pieces.is_none() {
+                read.note("curve", &format_args!("{:?}", curve.kind()));
+            }
+        }
+        read.end_some(&pieces);
+        let pieces =
+            pieces.ok_or_else(|| refused("a section curve not read exactly in the plane"))?;
         if !pieces.is_empty() {
             runs.push(pieces);
         }

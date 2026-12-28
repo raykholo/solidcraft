@@ -8440,176 +8440,6 @@ mod tests {
         }
     }
 
-    /// P42239 is an observation-only probe, not a passing regression for the wrong 0.1° result.
-    /// Run this filter alone with solidcore-attempts and --nocapture --test-threads=1.
-    ///
-    /// Hand oracle: the uncut L has volume 100(64*22 + 4*6) = 143200. In the yz section the
-    /// R9 ball touches z=0 and the wall's top edge (0,6), so its centre is (-sqrt(72),9).
-    /// Added area A = integral_0^6 [sqrt(72)-sqrt(81-(z-9)^2)] dz = 13.7857539044879.
-    /// The blind R1 bore from t=-2 to -0.5 and the frustum from -0.5 to 0 remove
-    /// pi*1.5 + pi*0.5*(1+1.5+2.25)/3 = 55*pi/24. With t along the outward hole axis,
-    /// v across it in the yz plane, c=cos(a), s=sin(a), a point is
-    /// (50+x, -c*t+s*v, 2.5+s*t+c*v). The R1.5 mouth cylinder leaves the round at
-    /// t = H-sqrt(81-(v+E)^2), H=sqrt(72)*c+6.5*s, E=sqrt(72)*s-6.5*c.
-    /// Thus V = 143200+100*A-55*pi/24
-    ///          - integral_-1.5^1.5 2*sqrt(2.25-v^2)*(H-sqrt(81-(v+E)^2)) dv.
-    /// Substitution v=1.5*sin(u) removes the endpoint square roots for quadrature. This gives
-    /// 144554.695381 at 0°, 144554.730126 at 0.1°, 144554.866372 at 0.5° (mm³).
-    /// These values follow from the input surfaces, not a measured kernel result.
-    #[cfg(feature = "solidcore-attempts")]
-    #[test]
-    fn p42239_probe_low_wall_round_routes() {
-        struct Case {
-            name: &'static str,
-            axis: Vec3,
-            bore_base: Vec3,
-            sink_base: Vec3,
-            radial: Vec3,
-            countersink: bool,
-            expected: Option<f64>,
-        }
-        let upright = Case {
-            name: "up_0",
-            axis: Vec3::new(0.0, -1.0, 0.0),
-            bore_base: Vec3::new(50.0, 2.0, 2.5),
-            sink_base: Vec3::new(50.0, 0.5, 2.5),
-            radial: Vec3::X,
-            countersink: true,
-            expected: Some(144_554.695_381),
-        };
-        let leaning = Case {
-            name: "up_0.1",
-            axis: Vec3::new(0.0, -0.9999984769132877, 0.0017453283658983088),
-            bore_base: Vec3::new(50.0, 1.999996953827, 2.496509343268),
-            sink_base: Vec3::new(50.0, 0.499999238457, 2.499127335817),
-            expected: Some(144_554.730_126),
-            ..upright
-        };
-        let half_degree = Case {
-            name: "up_0.5",
-            axis: Vec3::new(0.0, -0.9999619230641713, 0.008726535498373935),
-            bore_base: Vec3::new(50.0, 1.9999238461283426, 2.4825469290032522),
-            sink_base: Vec3::new(50.0, 0.49998096153208565, 2.495636732250813),
-            expected: Some(144_554.866_372),
-            ..upright
-        };
-        let along = Case {
-            name: "along_0.1",
-            axis: Vec3::new(0.0017453283658983088, -0.9999984769132877, 0.0),
-            bore_base: Vec3::new(49.9965093432682, 1.9999969538265754, 2.5),
-            sink_base: Vec3::new(49.99912733581705, 0.49999923845664385, 2.5),
-            radial: Vec3::Z,
-            expected: None,
-            ..upright
-        };
-        let plain = Case { name: "plain_up_0.1", countersink: false, expected: None, ..leaning };
-        let region = |points: &[(f64, f64)]| Region2 {
-            outer: Loop2::polygon(&points.iter().map(|&(x, y)| Vec2::new(x, y)).collect::<Vec<_>>()),
-            holes: vec![],
-        };
-        let outline = region(&[(-60.0, -22.0), (4.0, -22.0), (4.0, 6.0), (0.0, 6.0), (0.0, 0.0), (-60.0, 0.0)]);
-        let part = crate::extrude(&Plane::YZ, &[outline], 0.0, 100.0).unwrap().pop().unwrap();
-        let cut = |body: &Body, case: &Case| {
-            let bore = crate::cylinder(case.bore_base, case.axis, 1.0, 40.0).unwrap();
-            let body = crate::boolean(body, &bore, crate::BoolOp::Cut).unwrap().unwrap();
-            if !case.countersink {
-                return body;
-            }
-            let half = Plane { origin: case.sink_base, x: case.radial, y: case.axis };
-            let profile = region(&[(0.0, 0.0), (1.0, 0.0), (1.5, 0.5), (0.0, 0.5)]);
-            let sink = crate::revolve(&half, &[profile], Vec2::ZERO, Vec2::Y, 2.0 * PI).unwrap().pop().unwrap();
-            let body = crate::boolean(&body, &sink, crate::BoolOp::Cut).unwrap().unwrap();
-            let mouth = crate::cylinder(Vec3::new(50.0, 0.0, 2.5), case.axis, 1.5, 40.0).unwrap();
-            crate::boolean(&body, &mouth, crate::BoolOp::Cut).unwrap().unwrap()
-        };
-        let pick = Vec3::new(3.0, 0.0, 0.0);
-        let emit = |case: &Case, stage: &str, result: Result<Option<Body>>| {
-            // Each record includes its enclosing route, outcome and refusal. Only this test
-            // prints; the kernel notes use the existing opt-in attempts recorder.
-            for line in attempts::take_jsonl().lines() {
-                println!("P42239 case={} stage={stage} route={line}", case.name);
-            }
-            match result {
-                Ok(Some(body)) => {
-                    let volume = crate::measure(&body).unwrap().volume;
-                    let expected = if stage == "bare_round" { Some(144_578.575_390) } else { case.expected };
-                    let matches_expected = expected.map(|want| (volume - want).abs() <= 0.002);
-                    println!(
-                        "P42239 case={} stage={stage} built volume={volume:.9} expected={expected:?} matches_expected={matches_expected:?}",
-                        case.name
-                    );
-                    let faces = Faces::of(&body).unwrap();
-                    for (i, face) in faces.rec.faces.iter().enumerate() {
-                        println!(
-                            "P42239 case={} stage={stage} face={i} kind={:?} plane_normal={:?} loops={:?}",
-                            case.name,
-                            std::mem::discriminant(&face.surface),
-                            faces.plane_normal(i),
-                            face.loops
-                        );
-                    }
-                    for (i, edge) in faces.rec.edges.iter().enumerate() {
-                        let ends = edge.vertices.map(|v| faces.rec.vertices.get(v as usize).map(|v| v.point));
-                        println!("P42239 case={} stage={stage} edge={i} ends={ends:?} uses={:?}", case.name, edge.uses);
-                    }
-                    Some(volume)
-                }
-                Ok(None) => {
-                    println!("P42239 case={} stage={stage} none", case.name);
-                    None
-                }
-                Err(error) => {
-                    println!("P42239 case={} stage={stage} refused={error:?}", case.name);
-                    None
-                }
-            }
-        };
-        assert!(attempts::enabled());
-        let _ = attempts::take_jsonl();
-        let rounded_first = fillet_removing(&part, &[pick], 9.0, FilletTurn::Mitre).unwrap().0;
-        emit(&upright, "bare_round", Ok(Some(rounded_first.clone())));
-        for case in [upright, leaning, half_degree, along, plain] {
-            let holed = cut(&part, &case);
-            let _ = attempts::take_jsonl();
-            let (picked, _) = crate::blend_smlib::picked_edges(&holed, &[pick]).unwrap();
-            let form = holed.ops_body().unwrap();
-            let (ops, order) = &*form;
-            let edge = *picked.first().unwrap();
-            let carried = solidcore_ops::carried_faces_ordered(ops, order, edge, 9.0).unwrap();
-            for c in &carried {
-                let r = solidcore_ops::raised_ordered(ops, order, c, edge);
-                println!("P42239 case={} carried={c:?}", case.name);
-                match r {
-                    Ok(r) => println!(
-                        "P42239 case={} short={} ledge={} unopened={} lids={} open={} open_aside={} covered={}",
-                        case.name,
-                        r.short,
-                        r.ledge,
-                        r.unopened,
-                        r.lids.len(),
-                        r.open.len(),
-                        r.open_aside.len(),
-                        r.covered.len()
-                    ),
-                    Err(e) => println!("P42239 case={} raised_error={e:?}", case.name),
-                }
-            }
-            let direct = crate::blend_smlib::fillet_removing(&holed, &[pick], 9.0, FilletTurn::Mitre).map(|(b, _)| Some(b));
-            emit(&case, "direct", direct);
-            let full = fillet_removing(&holed, &[pick], 9.0, FilletTurn::Mitre).map(|(b, _)| Some(b));
-            let full_volume = emit(&case, "full", full);
-            // Also try the existing hole-closing recipe even when the direct route succeeded.
-            // This is a diagnostic call, never an added production retry.
-            let one = |on: &Body| crate::blend_smlib::fillet(on, &[pick], 9.0, FilletTurn::Mitre);
-            let rebuild = |on: &Body| straight_over_mouths(on, one(on)?, &[pick], (Reaches::Round(9.0), Beside::Read), &one);
-            let forced = concave_rolling_round(&holed, pick, 9.0, rebuild);
-            emit(&case, "forced_hole_recipe", forced);
-            let reference = cut(&rounded_first, &case);
-            let reference_volume = emit(&case, "hole_after_round", Ok(Some(reference)));
-            println!("P42239 case={} full_matches_reference={:?}", case.name, full_volume.zip(reference_volume).map(|(a, b)| (a - b).abs() <= 0.002));
-        }
-    }
-
     /// solidcraft#39498: a wall lower than the round at its foot, with a countersunk hole in it that
     /// leans half a degree, so that part of its rim is the hole's and part the countersink's: no lid
     /// closes it, and the round is refused. A fillet that is refused is run more than once, and the
@@ -8802,5 +8632,84 @@ mod closing_group_tests {
         reads.set(0);
         assert_eq!(groups_of_runs(&edges, &ends, &closes), None);
         assert!(reads.get() >= n * (n - 1), "{} reads", reads.get());
+    }
+
+    #[cfg(feature = "solidcore-attempts")]
+    #[test]
+    fn p42239_section_reads() {
+        struct Case {
+            name: &'static str,
+            axis: Vec3,
+            bore_base: Vec3,
+            sink_base: Vec3,
+            radial: Vec3,
+            countersink: bool,
+        }
+        let upright = Case {
+            name: "up_0",
+            axis: Vec3::new(0.0, -1.0, 0.0),
+            bore_base: Vec3::new(50.0, 2.0, 2.5),
+            sink_base: Vec3::new(50.0, 0.5, 2.5),
+            radial: Vec3::X,
+            countersink: true,
+        };
+        let leaning = Case {
+            name: "up_0.1",
+            axis: Vec3::new(0.0, -0.9999984769132877, 0.0017453283658983088),
+            bore_base: Vec3::new(50.0, 1.999996953827, 2.496509343268),
+            sink_base: Vec3::new(50.0, 0.499999238457, 2.499127335817),
+            ..upright
+        };
+        let half_degree = Case {
+            name: "up_0.5",
+            axis: Vec3::new(0.0, -0.9999619230641713, 0.008726535498373935),
+            bore_base: Vec3::new(50.0, 1.9999238461283426, 2.4825469290032522),
+            sink_base: Vec3::new(50.0, 0.49998096153208565, 2.495636732250813),
+            ..upright
+        };
+        let along = Case {
+            name: "along_0.1",
+            axis: Vec3::new(0.0017453283658983088, -0.9999984769132877, 0.0),
+            bore_base: Vec3::new(49.9965093432682, 1.9999969538265754, 2.5),
+            sink_base: Vec3::new(49.99912733581705, 0.49999923845664385, 2.5),
+            radial: Vec3::Z,
+            ..upright
+        };
+        let region = |points: &[(f64, f64)]| Region2 {
+            outer: Loop2::polygon(&points.iter().map(|&(x, y)| Vec2::new(x, y)).collect::<Vec<_>>()),
+            holes: vec![],
+        };
+        let outline = region(&[(-60.0, -22.0), (4.0, -22.0), (4.0, 6.0), (0.0, 6.0), (0.0, 0.0), (-60.0, 0.0)]);
+        let part = crate::extrude(&Plane::YZ, &[outline], 0.0, 100.0).unwrap().pop().unwrap();
+        let cut = |body: &Body, case: &Case| {
+            let bore = crate::cylinder(case.bore_base, case.axis, 1.0, 40.0).unwrap();
+            let body = crate::boolean(body, &bore, crate::BoolOp::Cut).unwrap().unwrap();
+            if !case.countersink {
+                return body;
+            }
+            let half = Plane { origin: case.sink_base, x: case.radial, y: case.axis };
+            let profile = region(&[(0.0, 0.0), (1.0, 0.0), (1.5, 0.5), (0.0, 0.5)]);
+            let sink = crate::revolve(&half, &[profile], Vec2::ZERO, Vec2::Y, 2.0 * PI).unwrap().pop().unwrap();
+            let body = crate::boolean(&body, &sink, crate::BoolOp::Cut).unwrap().unwrap();
+            let mouth = crate::cylinder(Vec3::new(50.0, 0.0, 2.5), case.axis, 1.5, 40.0).unwrap();
+            crate::boolean(&body, &mouth, crate::BoolOp::Cut).unwrap().unwrap()
+        };
+        let pick = Vec3::new(3.0, 0.0, 0.0);
+        assert!(attempts::enabled());
+        for case in [upright, leaning, half_degree, along] {
+            let holed = cut(&part, &case);
+            let (picked, _) = crate::blend_smlib::picked_edges(&holed, &[pick]).unwrap();
+            let form = holed.ops_body().unwrap();
+            let (ops, order) = &*form;
+            let edge = *picked.first().unwrap();
+            for c in &solidcore_ops::carried_faces_ordered(ops, order, edge, 9.0).unwrap() {
+                let _ = attempts::take_jsonl();
+                let r = solidcore_ops::raised_ordered(ops, order, c, edge);
+                println!("P42239 case={} carried={c:?} read={:?}", case.name, r.as_ref().map(|r| (r.short, r.lids.len())));
+                for line in attempts::take_jsonl().lines().filter(|l| l.contains("prism.")) {
+                    println!("P42239 case={} {line}", case.name);
+                }
+            }
+        }
     }
 }

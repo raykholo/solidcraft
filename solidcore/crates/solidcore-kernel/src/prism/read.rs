@@ -506,12 +506,24 @@ fn read_pieces(
     let o = Vec3::new(frame.origin[0], frame.origin[1], frame.origin[2]);
     if let CurveKind::Line(_) = run.curve.kind() {
         let error = (a3.length() + b3.length() + o.length()) * f64::EPSILON * 256.0;
-        return (error < tol * 0.1
+        let found = (error < tol * 0.1
             && a.distance(b) > tol
             && (level - height(frame, b3)).abs() + error <= tol)
             .then_some(vec![Seg2::Line { a, b }]);
+        if found.is_none() && crate::attempts::enabled() {
+            let mut read = crate::attempts::begin("prism.read.line");
+            read.note("length", &a.distance(b));
+            read.note("level_difference", &(level - height(frame, b3)));
+            read.note("rounding", &error);
+            read.note("tolerance", &tol);
+            read.none("line not readable");
+        }
+        return found;
     }
-    let (spans, error) = controls(spans_of(run, work)?, frame, Some(level), tol)?;
+    let spans = crate::attempts::run_some("prism.read.spans", || spans_of(run, work))?;
+    let (spans, error) = crate::attempts::run_some("prism.read.controls", || {
+        controls(spans, frame, Some(level), tol)
+    })?;
     let first = point_of(*spans.first()?.first()?);
     let last = point_of(*spans.last()?.last()?);
     let joins = spans.iter().zip(spans.iter().skip(1)).all(|(p, q)| {
@@ -520,6 +532,15 @@ fn read_pieces(
             .is_some_and(|(x, y)| point_of(*x).distance(point_of(*y)) + 2.0 * error <= tol)
     });
     if !joins || first.distance(a) + error > tol || last.distance(b) + error > tol {
+        if crate::attempts::enabled() {
+            let mut read = crate::attempts::begin("prism.read.ends");
+            read.note("joins", &joins);
+            read.note("start_gap", &first.distance(a));
+            read.note("end_gap", &last.distance(b));
+            read.note("rounding", &error);
+            read.note("tolerance", &tol);
+            read.none("net ends not readable");
+        }
         return None;
     }
     let label = circle_label(run.curve).and_then(|(c, n, r)| {
@@ -567,11 +588,17 @@ fn read_pieces(
         return Some(found.unwrap_or_else(|| vec![Seg2::Line { a, b }]));
     }
     let free_bend = (bend_tol - 2.0 * error).max(0.0);
-    proved(work)
-        .or_else(|| free_form(&spans, a, b, tol, free_bend))
+    crate::attempts::run_some("prism.read.arc", || proved(work))
+        .or_else(|| {
+            crate::attempts::run_some("prism.read.free_form", || {
+                free_form(&spans, a, b, tol, free_bend)
+            })
+        })
         .or_else(|| {
             if each_span {
-                span_by_span(&spans, a, b, tol, free_bend)
+                crate::attempts::run_some("prism.read.each_span", || {
+                    span_by_span(&spans, a, b, tol, free_bend)
+                })
             } else {
                 None
             }
