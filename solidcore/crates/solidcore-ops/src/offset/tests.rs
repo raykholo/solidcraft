@@ -5174,6 +5174,53 @@ fn a_box_with_a_rounded_top_edge_open_at_its_top_keeps_its_bridged_rim() {
     assert!(rel(volume(&b), want) < 1e-9, "{} {want}", volume(&b));
 }
 
+/// The pocket in solidcraft#43354. Its section is 50*35 - (4-pi)*7.5^2,
+/// 25 high. With closed surfaces offset by d and the front (or back) wall kept,
+/// the void's section is (50-2d)(35-2d) - (4-pi)(7.5-d)^2 + 35d:
+/// a rounded rectangle plus the 35*d strip between the opening and the rounds' rails.
+/// Its height stays 25, since both the floor and top move by d.
+#[test]
+fn a_pocket_wall_between_rounds_keeps_the_rounds_axes_in_a_surface_offset() {
+    all_fixes();
+    for opening in [20.0, 55.0] {
+        for d in [5.0, -5.0] {
+            let what = format!("opening y={opening}, offset {d}");
+            let block = make_box([0.0; 3], [100.0, 75.0, 40.0])
+                .unwrap_or_else(|e| panic!("{what}: block: {e}"));
+            let pocket = make_box([25.0, 20.0, 15.0], [50.0, 35.0, 30.0])
+                .unwrap_or_else(|e| panic!("{what}: pocket: {e}"));
+            let b = crate::boolean::boolean(block, pocket, crate::BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("{what}: cut: {e}"))
+                .unwrap_or_else(|| panic!("{what}: empty cut"));
+            let edges = [
+                [25.0, 20.0, 27.5],
+                [75.0, 20.0, 27.5],
+                [25.0, 55.0, 27.5],
+                [75.0, 55.0, 27.5],
+            ]
+            .map(|p| edge_at(&b, p));
+            blend(&b, Blend::Round, &edges, &[7.5; 4], &[], Corners::Filled)
+                .unwrap_or_else(|e| panic!("{what}: rounds: {e}"));
+            let o = order(&b);
+            let open = face(&b, &o, |bx| {
+                (bx.min().y - opening).abs() < 1e-9 && (bx.max().y - opening).abs() < 1e-9
+            });
+            let closed: Vec<_> = (0..o.faces.len()).filter(|&f| f != open).collect();
+            super::offset_face_surfaces(&b, &o, &closed, d, Contract::Proved)
+                .unwrap_or_else(|e| panic!("{what}: offset: {e}"));
+            let r = 7.5 - d;
+            let void = (50.0 - 2.0 * d) * (35.0 - 2.0 * d) - (4.0 - PI) * r * r + 35.0 * d;
+            let want = (100.0 + 2.0 * d) * (75.0 + 2.0 * d) * (40.0 + 2.0 * d) - 25.0 * void;
+            let got = b.volume(1e-8).unwrap_or_else(|e| panic!("{what}: volume: {e}"));
+            assert!(rel(got, want) < 1e-9, "{what}: {got}, want {want}");
+            let report = b
+                .check(crate::CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{what}: check: {e}"));
+            assert!(report.is_valid(), "{what}: {}", report.text);
+        }
+    }
+}
+
 /// The capsule with its bottom rim rounded r 2, shelled 1 inward and open at both its dome
 /// and its bottom (#13704): two open faces, each with a wall running smoothly into it. The
 /// side's offset reaches the dome (the cylinder r 4 meets the sphere 3 above the dome's

@@ -321,14 +321,13 @@ fn is_solid(s: &Session, points: &[[f64; 3]]) -> Vec<bool> {
     solid
 }
 
-/// #42230: the top of a block opened beside its rounded edge. The round keeps its wall, which was
-/// missing over more than half of it; where it still runs out thin toward the opening the Shell
-/// says so, and where it is whole it says nothing.
+/// #43354: a convex round beside the opened top keeps its full normal offset too. The
+/// round's radii are r+out and r-inn about the original axis, and the end wall joins
+/// their tangent rails. The old round-drag construction shifted that axis and thinned
+/// the wall near the opening; no such thin-wall warning is correct for these offsets.
 #[test]
-fn a_round_beside_an_opened_face_keeps_its_wall_or_says_where_it_is_thin() {
-    for (direction, radius, outer, thin) in
-        [("outside", 12.0, 2.0, true), ("both", 6.0, 1.0, true), ("outside", 4.0, 2.0, false), ("both", 1.2, 1.0, false)]
-    {
+fn a_round_beside_an_opened_face_keeps_its_full_normal_wall() {
+    for (direction, radius, outer) in [("outside", 12.0, 2.0), ("both", 6.0, 1.0), ("outside", 4.0, 2.0), ("both", 1.2, 1.0)] {
         let mut s = rounded_block(radius);
         run(&mut s, "solid.shell", json!({"faces": [[50, 40, 40]], "thickness": 2, "direction": direction}));
         let wall: Vec<_> = [0.0, 15.0, 30.0, 45.0]
@@ -338,22 +337,26 @@ fn a_round_beside_an_opened_face_keeps_its_wall_or_says_where_it_is_thin() {
             .collect();
         assert!(is_solid(&s, &wall).iter().all(|solid| *solid), "{direction}, radius {radius}");
         let said: Vec<_> = s.model.results.iter().filter_map(|r| r.warning.clone()).collect();
-        assert_eq!(said.iter().any(|w| w.contains("runs out thin toward the opening")), thin, "{direction}, radius {radius}: {said:?}");
+        assert!(!said.iter().any(|w| w.contains("runs out thin toward the opening")), "{direction}, radius {radius}: {said:?}");
     }
 }
 
-/// #42230: one wall of a pocket with rounded corners, opened outward. It moves along with the rounds,
-/// and pushed out of the way it took a strip of the floor's wall with it: refused, and the reason
-/// given is the smooth join. Tangent Chain opens all four walls and the rounds.
+/// #43354: the opening is kept while its two neighbouring rounds take their surface offsets.
+/// For the wall x=75 the pocket's width across the opening is 35, leaving a 20*d strip.
+/// At d=5 the outer void is (25*40 - (4-pi)*2.5^2 + 20*5)*25. Subtracting the
+/// original solid from the grown solid gives 182676.990816987 mm^3.
+/// Tangent Chain still opens all four walls and the rounds.
 #[test]
-fn a_pocket_wall_between_rounds_is_refused_for_the_smooth_join() {
-    let mut s = crate::session();
-    run(&mut s, "solid.box", json!({"length": 100, "width": 75, "height": 40}));
-    run(&mut s, "solid.box", json!({"corner": [25, 20, 15], "length": 50, "width": 35, "height": 30, "operation": "cut"}));
-    run(&mut s, "solid.fillet", json!({"edges": [[25, 20, 27.5], [75, 20, 27.5], [25, 55, 27.5], [75, 55, 27.5]], "radius": 7.5}));
+fn a_pocket_wall_between_rounds_stays_open_and_keeps_the_floor() {
+    let build = || rounded_pocket([100.0, 75.0, 40.0], [25.0, 20.0, 50.0, 35.0], 15.0, 7.5);
     let shell = |chain: bool| json!({"faces": [[75, 37, 27]], "thickness": 5, "direction": "outside", "tangent_chain": chain});
-    let error = s.execute("solid.shell", &shell(false)).unwrap_err().to_string();
-    assert!(error.contains("joins the face beside it smoothly"), "{error}");
+    let mut s = build();
+    run(&mut s, "solid.shell", shell(false));
+    let pi = std::f64::consts::PI;
+    let original = 300_000.0 - 25.0 * (1750.0 - (4.0 - pi) * 7.5 * 7.5);
+    let grown = 467_500.0 - 25.0 * (1100.0 - (4.0 - pi) * 2.5 * 2.5);
+    check(&s, grown - original);
+    let mut s = build();
     run(&mut s, "solid.shell", shell(true));
     // the floor's wall, up to the opened walls: a loose plate, as they are what held it
     let floor = [[27.0, 37.0, 17.0], [73.0, 37.0, 17.0], [50.0, 22.0, 17.0], [50.0, 37.0, 19.0]];
@@ -361,18 +364,81 @@ fn a_pocket_wall_between_rounds_is_refused_for_the_smooth_join() {
     assert!(is_solid(&s, &[[50.0, 37.0, 21.0], [73.0, 37.0, 30.0], [77.0, 37.0, 30.0]]).iter().all(|solid| !solid));
 }
 
-/// #42230: a round opened by itself moves along with the faces it joins smoothly, so the walls
-/// closed the opening: refused. With the top opened too, the front keeps its whole wall and
-/// nothing stands over the upper half of the round.
+fn rounded_pocket([l, w, h]: [f64; 3], [x, y, a, b]: [f64; 4], floor: f64, radius: f64) -> Session {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": l, "width": w, "height": h}));
+    run(
+        &mut s,
+        "solid.box",
+        json!({"corner": [x, y, floor], "length": a, "width": b, "height": h - floor + 1.0, "operation": "cut"}),
+    );
+    let z = (floor + h) / 2.0;
+    run(&mut s, "solid.fillet", json!({"edges": [[x, y, z], [x + a, y, z], [x, y + b, z], [x + a, y + b, z]], "radius": radius}));
+    s
+}
+
+/// #43354: A(d) = (a-2d)(b-2d) - (4-pi)(r-d)^2 + (a-2r)d is the void's
+/// section, including the strip to the unmoved opening. V(d) is the grown box minus
+/// (h-floor)*A(d). Outside is V(t)-V(0); Both is V(t/2)-V(-t/2).
+/// These give the report's 180801.99, 173350.37 and 72832.46 mm^3, independently
+/// of the construction. Opening the opposite wall is the reflected case.
 #[test]
-fn an_opened_round_is_open_or_refused() {
+fn outside_and_both_shells_end_flush_at_a_rounded_pockets_open_wall() {
+    let pi = std::f64::consts::PI;
+    let cases = [
+        ([100.0, 75.0, 40.0], [25.0, 20.0, 50.0, 35.0], 15.0, 7.5, 5.0, 180_801.99),
+        ([120.0, 90.0, 35.0], [30.0, 25.0, 60.0, 40.0], 12.0, 9.0, 4.0, 173_350.37),
+        ([80.0, 70.0, 30.0], [20.0, 20.0, 40.0, 30.0], 10.0, 6.0, 3.0, 72_832.46),
+    ];
+    for (size, pocket, floor, r, t, reported) in cases {
+        let [l, w, h] = size;
+        let [x, y, a, b] = pocket;
+        let holds = |d: f64| {
+            let radius = r - d;
+            let area = (a - 2.0 * d) * (b - 2.0 * d) - (4.0 - pi) * radius * radius + (a - 2.0 * r) * d;
+            (l + 2.0 * d) * (w + 2.0 * d) * (h + 2.0 * d) - (h - floor) * area
+        };
+        assert!((holds(t) - holds(0.0) - reported).abs() < 0.005, "{size:?}: report's number");
+        for opening in [y, y + b] {
+            for (direction, out, inn) in [("outside", t, 0.0), ("both", t / 2.0, t / 2.0)] {
+                let mut s = rounded_pocket(size, pocket, floor, r);
+                run(
+                    &mut s,
+                    "solid.shell",
+                    json!({"faces": [[x + a / 2.0, opening, (floor + h) / 2.0]], "thickness": t, "direction": direction}),
+                );
+                check(&s, holds(out) - holds(-inn));
+            }
+        }
+    }
+}
+
+/// The square-cornered neighbour already built correctly: the grown box is 110*85*50,
+/// with a 40*30*25 pocket kept open on y=20; the input is 100*75*40 - 50*35*25.
+#[test]
+fn an_outside_shell_at_a_square_pocket_wall_keeps_its_volume() {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 75, "height": 40}));
+    run(&mut s, "solid.box", json!({"corner": [25, 20, 15], "length": 50, "width": 35, "height": 30, "operation": "cut"}));
+    run(&mut s, "solid.shell", json!({"faces": [[50, 20, 27.5]], "thickness": 5, "direction": "outside"}));
+    check(&s, 181_250.0);
+}
+
+/// #43354: an opened round stays on its own surface instead of following the closed
+/// supports. In a section the grown box loses the (12+d)^2 corner square, with the
+/// unchanged quarter disc 36*pi put back; its length is 100+2d. The end walls are
+/// straight steps between the round's original rails and the moved planes.
+/// With the top opened too, the front still keeps its whole wall.
+#[test]
+fn an_opened_round_stays_open_between_the_offset_planes() {
     let round = off_round(12.0, 45.0, 0.0);
-    for direction in ["outside", "both"] {
+    let holds = |d: f64| {
+        (100.0 + 2.0 * d) * ((75.0 + 2.0 * d) * (40.0 + 2.0 * d) - (12.0 + d) * (12.0 + d) + 36.0 * std::f64::consts::PI)
+    };
+    for (direction, out, inn) in [("outside", 2.0, 0.0), ("both", 1.0, 1.0)] {
         let mut s = rounded_block(12.0);
-        let before = s.doc.to_json();
-        let error = s.execute("solid.shell", &json!({"faces": [round], "thickness": 2, "direction": direction})).unwrap_err().to_string();
-        assert!(error.contains("a wall would close the opening") && error.contains("Tangent Chain opens every face"), "{direction}: {error}");
-        assert_eq!(s.doc.to_json(), before, "a refused shell must preserve the design");
+        run(&mut s, "solid.shell", json!({"faces": [round], "thickness": 2, "direction": direction}));
+        check(&s, holds(out) - holds(-inn));
     }
     let mut s = rounded_block(12.0);
     run(&mut s, "solid.shell", json!({"faces": [[50, 40, 40], round], "thickness": 2, "direction": "outside"}));

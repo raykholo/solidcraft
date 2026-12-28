@@ -1,0 +1,1 @@
+offset: Outside and Both shells offset round surfaces on their own axes beside an opening, so walls end flush (#43354)

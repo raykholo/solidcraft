@@ -765,6 +765,41 @@ pub(crate) fn offset_faces_numbered(b: &Body, faces: &[usize], distance: f64) ->
     offset_picked(b, (&sb, order), PickedFaces { input, smlib }, &[], distance).map(Some)
 }
 
+/// Normal offsets of the surfaces picked at `at`, with selected rounds kept on their axes.
+///
+/// # Errors
+/// A missed pick, a collapsed surface, or a local operation that cannot meet the surfaces.
+pub(crate) fn offset_face_surfaces(b: &Body, at: &[Vec3], distance: f64) -> Result<(Body, Vec<usize>)> {
+    const NAME: &str = "offset face surfaces";
+    b.require_brep(NAME)?;
+    let (sb, order) = smlib_operand_ordered(b)?;
+    let picked = picked_faces(NAME, b, &sb, order.as_ref(), at, true)?;
+    offset_surfaces_picked(b, &sb, order, &picked.smlib, distance).map(|made| (made, picked.input))
+}
+
+/// [`offset_face_surfaces`] by the body's face numbers, or `None` where those are unknown.
+///
+/// # Errors
+/// An invalid face number, a collapsed surface, or the local operation's refusal.
+pub(crate) fn offset_face_surfaces_numbered(b: &Body, faces: &[usize], distance: f64) -> Result<Option<(Body, Vec<usize>)>> {
+    const NAME: &str = "offset face surfaces";
+    if faces.iter().any(|&f| f >= b.face_count()) {
+        return Err(KernelError::Invalid(format!("{NAME}: no selected face")));
+    }
+    let (sb, order) = smlib_operand_ordered(b)?;
+    let Some(numbers) = order.as_ref() else { return Ok(None) };
+    let input = crate::offset::with_same_surface(b, faces);
+    let picked = in_smlib_order(NAME, &input, numbers)?;
+    offset_surfaces_picked(b, &sb, order, &picked, distance).map(|made| Some((made, input)))
+}
+
+fn offset_surfaces_picked(b: &Body, sb: &Brep, order: Option<Order>, faces: &[usize], distance: f64) -> Result<Body> {
+    const NAME: &str = "offset face surfaces";
+    let tagged = sb.tagged(0).map_err(|e| failed(NAME, "tag", e))?;
+    let made = tagged.offset_face_surfaces(faces, distance).map_err(|e| refused(NAME, None, e))?;
+    finish_run(NAME, b, sb, order, made).map(|(made, _)| made)
+}
+
 /// The faces of `b` that look like a round resting on a sharp edge and that a move of the faces at
 /// `at` leaves behind (#42589): their moving takes the round's place away, and the kernel cannot
 /// make it again. `motion` is [`transform_face`]'s translation, origin, axis and angle, none for

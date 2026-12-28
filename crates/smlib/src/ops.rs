@@ -1043,6 +1043,14 @@ impl Brep {
         r
     }
 
+    /// Offsets the selected surfaces along their normals. Selected rounds keep their axes,
+    /// including beside an unselected support; the local operation closes the gap there.
+    pub fn offset_face_surfaces(&self, faces: &[usize], distance: f64) -> Result<Brep> {
+        let r = core::offset::offset_face_surfaces(self.core(), faces, distance).map(Brep::made_core);
+        trace::made("offset_face_surfaces", &[self], &r, || json!({"faces": traced_face_indices(faces), "distance": distance}));
+        r
+    }
+
     /// The faces, by index in this body's face order, that look like a round resting on a sharp
     /// edge and that a move of `faces` leaves behind; `motion` is [`Brep::transform_face`]'s
     /// translation, origin, axis and angle, none for [`Brep::offset_faces`]. With each the moved

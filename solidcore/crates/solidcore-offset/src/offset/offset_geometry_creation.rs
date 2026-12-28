@@ -11462,6 +11462,13 @@ impl OffsetGeometryCreation {
         // the first's than the reversed ones do.
         let ivl1 = rail1.natural_interval();
         let ivl2 = rail2.natural_interval();
+        eprintln!(
+            "DIAG local step rails {:?} {:?} / {:?} {:?}",
+            rail1.evaluate_point(ivl1.min()),
+            rail1.evaluate_point(ivl1.max()),
+            rail2.evaluate_point(ivl2.min()),
+            rail2.evaluate_point(ivl2.max()),
+        );
         let mut same = 0.0;
         let mut reversed = 0.0;
         for kk in 1..=3 {

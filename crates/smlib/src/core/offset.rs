@@ -197,6 +197,19 @@ pub(crate) fn offset_faces_by_index(body: &Body, faces: &[usize], distance: f64)
     Ok((w, rounds_kept))
 }
 
+/// The selected surfaces' normal offsets, without rebuilding selected rounds on their supports.
+pub(crate) fn offset_face_surfaces(body: &Body, faces: &[usize], distance: f64) -> Result<Body> {
+    if faces.len() > crate::MAX_POINTS || !distance_ok(distance) {
+        return Err(Error::Argument);
+    }
+    const CALL: &str = "offset_face_surfaces";
+    let (w, order) = ordered_copy(CALL, body)?;
+    ops_as(CALL, &[("brep", body)], offset_error, || {
+        solidcore_ops::offset::offset_face_surfaces(&w, &order, faces, distance, solidcore_ops::Contract::Closed)
+    })?;
+    Ok(w)
+}
+
 /// Retrim the face numbered `face` in the tagged operand, carrying that order through the copy.
 pub(crate) fn transform_face(body: &Body, face: usize, translate: [f64; 3], origin: [f64; 3], axis: [f64; 3], angle: f64) -> Result<(Body, bool)> {
     const CALL: &str = "smlib_transform_face";

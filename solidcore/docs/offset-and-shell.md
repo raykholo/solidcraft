@@ -1061,6 +1061,15 @@ in pieces, too small to put back, or one `IdentifyFillet` cannot read). So does 
 with both faces it rolls on, as an outside shell names every wall: the offsets of the two faces and of
 the round are tangent again, the round's on its own axis at the radius `r ± d`.
 
+A shell's walls use `solidcore-ops::offset::offset_face_surfaces` instead: each selected
+surface takes its normal offset through `ordinary_face_offset`, and the local operation
+meets those surfaces without taking rounds off and rolling them again. In particular, a
+concave round of radius r beside an opening takes radius r − d on its original axis even
+though only one support moves. At the tangent line a step wall closes the gap to the
+unmoved opening. Rolling that round again at r + d against the opening instead shifts
+its axis and leaves metal over the opening (#43354). The ordinary Offset Face command
+keeps its round-drag construction above.
+
 ![Left: a section across a convex edge with the sharp corner C. A round of radius r about its axis is tangent to the top and the side; the round of radius r − d, for a move d out of the body, about an axis nearer C along the bisector is tangent to both too; the offset by d about the old axis, dashed, crosses the top and the side. The middles M and M' of the two rounds lie on the bisector, M' nearer C, moved out of the body. Right: one end of the round seen from above. The edge where the picked round meets the round beside it, a mitre before, is redrawn after the radius changes, the top's edge moves out towards the side, and between the heights where the two rounds leave their sides the side under the picked round meets the round beside it.](offset-and-shell/round-radius.svg)
 
 *Figure 5. Look at the axis: the round of radius r − d is tangent to the top and the side only
