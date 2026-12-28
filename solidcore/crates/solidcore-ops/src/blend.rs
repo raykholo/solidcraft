@@ -1725,9 +1725,8 @@ fn pass(
     p: Pass<'_>,
     stopped: &mut Stopped,
 ) -> solidcore::Result<std::result::Result<Made, Refused>> {
-    if k.blend_face_log.is_some()
-        || b.regions().iter().filter(|(_, r)| r.is_void() == 0).count() < 2
-    {
+    eprintln!("DIAG pass material_input={} solid_regions={} log={}", crate::boolean::has_material_contacts(b), b.regions().iter().filter(|(_, r)| r.is_void() == 0).count(), k.blend_face_log.is_some());
+    if k.blend_face_log.is_some() || !crate::boolean::has_material_contacts(b) {
         return as_this_try_asks(k, |k| pass_as_asked(k, b, p, stopped));
     }
     // Sided chamfers and variable rounds also call this pass without with_made_faces.
@@ -11616,7 +11615,8 @@ fn done(
     // An inside blend adds material. Regions that were separate before it may now overlap:
     // they must be united before the result contract, which checks closure, not their union.
     // Open corners are sheets and keep their native hole indices, so they do not enter here.
-    if expect.solid() && b.regions().iter().filter(|(_, r)| r.is_void() == 0).count() > 1 {
+    eprintln!("DIAG done material_input={} solid_regions={} solid_expect={}", crate::boolean::has_material_contacts(b), b.regions().iter().filter(|(_, r)| r.is_void() == 0).count(), expect.solid());
+    if expect.solid() && crate::boolean::has_material_contacts(b) {
         tag_pass_faces(b, k.blend_face_log.as_ref(), UNITED_FACE_ID)?;
         let changed: Vec<_> = b
             .face_list()
@@ -11645,6 +11645,13 @@ fn done(
             let made = take_pass_faces(b, UNITED_FACE_ID)?;
             if let Some(log) = k.blend_face_log.as_mut() {
                 log.sessions = vec![made];
+            }
+        }
+    }
+    for &f in b.face_list() {
+        if let [Some(a), Some(c)] = solidcore::topology::face::p2::face_side_regions(b, f)? {
+            if b.region(a)?.is_void() == b.region(c)?.is_void() {
+                eprintln!("DIAG final invalid face={f:?} regions={a:?},{c:?} void={}", b.region(a)?.is_void());
             }
         }
     }

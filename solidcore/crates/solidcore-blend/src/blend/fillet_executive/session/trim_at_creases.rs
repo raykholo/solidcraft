@@ -4069,6 +4069,7 @@ impl FilletSession<'_> {
                 face::p2::set_uv_domain(&mut sheet, p, &domain)?;
                 let inner = face::p2::calculate_an_internal_point(k, &mut sheet, p)?;
                 let (mut inside, mut on_boundary) = in_material(k, self.objects.target, inner)?;
+                eprintln!("DIAG crease piece={p:?} inner={inner:?} domain={domain:?} inside={inside} on_boundary={on_boundary} crossed={crossed}");
                 if on_boundary {
                     // #19696: a probe next to the piece's own edges is no evidence
                     let clearance =
@@ -4086,6 +4087,7 @@ impl FilletSession<'_> {
                     }
                 }
                 if on_boundary {
+                    eprintln!("DIAG crease still on boundary after clear-of-edges classification: piece={p:?} inner={inner:?}");
                     if let Some(&i) = round_of.get(&s) {
                         if let (Some(&edge_id), Some(curve)) =
                             (blended_edges.get(i), blended_curves.get(i))

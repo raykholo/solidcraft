@@ -64,9 +64,13 @@ fn wall_with_loose_ball(side: f64, off: [f64; 2], radius: f64) -> (Body, [f64; 3
         .unwrap_or_else(|| panic!("{label}: empty wall join"));
     let center = [16.0, side * (8.0 + off[0]), 8.0 + off[1]];
     let ball = make_sphere(center, radius).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+    let (ball_record, _) = ball.to_record().unwrap();
+    eprintln!("DIAG loose-ball primitive {label}: {:?}", ball_record.faces.iter().map(|f| f.parameters()).collect::<Vec<_>>());
     let body = boolean(body, ball, BooleanOp::Union)
         .unwrap_or_else(|e| panic!("{label}: {e:?}"))
         .unwrap_or_else(|| panic!("{label}: empty ball join"));
+    let (joined_record, _) = body.to_record().unwrap();
+    eprintln!("DIAG loose-ball joined {label}: {:?}", joined_record.faces.iter().map(|f| f.parameters()).collect::<Vec<_>>());
     (body, [3.0, side * 8.0, 8.0])
 }
 

@@ -30,7 +30,9 @@
 //! or not decided is no answer. If the bracket still straddles `tol` after the first
 //! [`FIRST_CONTACT_PAIRS`], a radial gap between the entire bodies, solids or open surfaces,
 //! can prove separation (a pin in a through bore). Where it does not, the bracket is refined up to [`MAX_CONTACT_PAIRS`];
-//! still straddling there, the answer is [`Verdict::Undecided`] with the bracket.
+//! A boundary point strictly inside the other's material also proves `Yes` while the
+//! bracket straddles `tol`; an outside point alone proves nothing then. Still straddling
+//! at the work limit without an inside witness, the answer is [`Verdict::Undecided`].
 //!
 //! Deviations: none (no upstream counterpart). No recursion: the pairs wait on a heap.
 
@@ -60,6 +62,7 @@ use crate::query::api_queries::{
 };
 use crate::query::brep::{BrepClassifier, BrepQuery};
 use crate::query::distance_bound::{plane_distance_lower_bound, BezierPatches, Piece};
+use crate::query::face::p1::probe;
 use crate::query::planar_disjoint::planar_interiors_disjoint;
 use crate::surface::implicit::AnalyticSupport;
 use crate::surface::plane::Plane;
@@ -1403,12 +1406,31 @@ pub fn meets_prepared(
         None,
         &stop,
     )?;
+    eprintln!("DIAG boundary-first lower={} upper={} done={}", first.0, first.1, first.3);
     let (lower, upper, witness, done) = if first.3 {
         first
     } else if let Some(gap) = usable_radial_gap(radial_clearance(k, a, pa, b, &pb, tol), first.1)? {
         return Ok(Contact {
             verdict: Verdict::No,
             lower: first.0.max(gap),
+            upper: first.1,
+            witness: first.2,
+        });
+    } else if matches!(
+        probe(point_in(k, b, &pb, a, Projection::AtTrim))?,
+        Some(Containment::Inside(_))
+    ) || matches!(
+        probe(point_in(k, a, pa, b, Projection::AtTrim))?,
+        Some(Containment::Inside(_))
+    ) {
+        eprintln!("DIAG contact accepted an inside witness before distance refinement");
+        // A point on one boundary strictly inside the other's material proves meeting
+        // even while the boundary-distance bracket straddles tol. In particular a whole
+        // swallowed piece need never have a boundary within tol of the surrounding fill.
+        // Outside witnesses alone cannot prove separation until the boundaries are apart.
+        return Ok(Contact {
+            verdict: Verdict::Yes,
+            lower: first.0,
             upper: first.1,
             witness: first.2,
         });
