@@ -1,0 +1,6 @@
+solidcraft-engine drafted_corner
+solidcore-blend tight_corner
+solidcore-blend analytic_cylinder_seam
+solidcore-kernel tight
+solidcraft-engine fillet_connected_rounds
+solidcore-ops larger_than_the_tip
