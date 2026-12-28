@@ -1,0 +1,5 @@
+solidcore-ops tiny_notch
+solidcore-ops notch_rim
+solidcore-blend side_plane
+solidcore-blend fillet_corner
+solidcore-ops mitre
