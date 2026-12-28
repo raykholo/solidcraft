@@ -3423,6 +3423,50 @@ impl FilletBrep {
                         for &f in &collected_faces {
                             // check for faces that 'leaked out' of the closed loop
                             if Some(f) == adj_orig_face {
+                                if !bad_trim {
+                                    eprintln!("DIAG trim-leak geom={g:?} side={ii} split={} rail={main_rail:?} intermediate={fb_edge:?} target={brep_edge:?}", fs.seam_split);
+                                    if fs.seam_split {
+                                        for (which, piece) in self.geoms().iter().enumerate() {
+                                            for side in 0..2 {
+                                                let Some(rail) = piece.rail(side) else { continue; };
+                                                let dump = || -> Result<()> {
+                                                    let fillets = self.brep();
+                                                    let (start, end) = edge::start_end_vertices(fillets, rail)?;
+                                                    let curve = edge::curve(fillets, rail)?;
+                                                    eprintln!("DIAG split-rail geom={which} side={side} rail={rail:?} solver={:?} record={:?}",
+                                                        piece.fillet_solver(), self.fillet_edge(rail));
+                                                    for (label, v, at_start) in [("start", start, true), ("end", end, false)] {
+                                                        let curve_point = curve.map(|c| {
+                                                            let ivl = c.natural_interval();
+                                                            c.evaluate_point(k, if at_start { ivl.min() } else { ivl.max() })
+                                                        });
+                                                        eprintln!("DIAG split-endpoint geom={which} side={side} end={label} vertex={v:?} point={:?} curve={curve_point:?}",
+                                                            v.map(|v| crate::topology::vertex::point(fillets, v)));
+                                                    }
+                                                    let rec = self.fillet_edge(rail)?;
+                                                    for part in [rec.fillet_brep_edge1, rec.fillet_brep_edge2].into_iter().flatten() {
+                                                        let mate = (env.brep_mate)(part);
+                                                        eprintln!("DIAG split-mate intermediate={part:?} target={mate:?}");
+                                                        for (body, b, e) in [("intermediate", &*fillet_brep, Some(part)), ("target", &*target, mate)] {
+                                                            let Some(e) = e else { continue; };
+                                                            let (a, z) = edge::start_end_vertices(b, e)?;
+                                                            let ivl = edge::interval(b, e)?;
+                                                            eprintln!("DIAG inserted-rail body={body} edge={e:?} faces={:?}", edge::faces(b, e, None));
+                                                            for (end, v, t) in [("start", a, ivl.min()), ("end", z, ivl.max())] {
+                                                                eprintln!("DIAG inserted-end body={body} edge={e:?} end={end} vertex={v:?} point={:?}",
+                                                                    v.map(|v| crate::topology::vertex::point(b, v)));
+                                                                eprintln!("DIAG inserted-curve body={body} edge={e:?} end={end} point={:?}",
+                                                                    edge::curve(b, e)?.map(|c| c.evaluate_point(k, t)));
+                                                            }
+                                                        }
+                                                    }
+                                                    Ok(())
+                                                };
+                                                eprintln!("DIAG split-dump {:?}", dump());
+                                            }
+                                        }
+                                    }
+                                }
                                 bad_trim = true;
                             }
 

@@ -1,0 +1,1 @@
+blend: roll contact-split pieces on their own support interval and share exact handoffs on the effective supports' edge instead of the old side edge

@@ -875,6 +875,10 @@ fn session_refusal_in(
     names: Names<'_>,
 ) -> std::result::Result<SessionRefusal, SolidError> {
     let info = s.error_info();
+    eprintln!("DIAG session-error raw={e:?}");
+    eprintln!("DIAG session-note code={} reason={:?} site={:?}",
+        info.code, info.no_room_reason(), s.error_site());
+    eprintln!("DIAG session-comment {}", info.comment);
     if let SolidError::BlendRefused {
         refusal: BlendRefusal::SetbackTooShort { vertex, least, why },
         ..
@@ -2157,7 +2161,10 @@ fn pass_split_at_contact_crossings(
             // the creases the pieces roll over, their contacts lying past them, taken as tangent
             // by the roll-over for this pass alone (`Kernel::rolled_creases`)
             let before = std::mem::replace(&mut k.rolled_creases, split.rolled_creases);
+            eprintln!("DIAG split-begin overflow={} edges={edges:?}", p.overflow.is_some());
             let made = pass(k, b, again, &mut stopped);
+            eprintln!("DIAG split-end overflow={} outcome={:?}",
+                p.overflow.is_some(), made.as_ref().map(|r| r.as_ref().map(|_| ())));
             k.rolled_creases = before;
             Ok(Some(made?))
         },

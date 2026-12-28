@@ -833,6 +833,8 @@ fn rolls_anywhere(fb: &FilletBrep, solvers: &RailSolvers<'_>, g: FilletGeomId) -
 /// offsets' surfaces, gives parameters on both. `None` where `start` is a ball of `g`'s offsets
 /// already (each offset's point at its parameters the same, within `tol`), where `other` has no
 /// such ball at `v`, or where its centre is not on both of `g`'s offsets: nothing is changed.
+/// At a processed contact-split Join the other blend has already solved the shared ball;
+/// use it even if `start` names another ball on this blend's offsets.
 ///
 /// # Errors
 /// Those of the lookups, evaluations and drops.
@@ -858,7 +860,9 @@ fn seed_from_joined_ball(
         let [a, b] = points;
         Ok((a.distance(b) <= tol).then(|| a + (b - a) * 0.5))
     };
-    if centre_of(g, start)?.is_some() {
+    let shared_contact = solvers.solver(RailSolvers::geom_solver(fb, g)?)?.seam_split
+        && fb.fillet_vertex(v)?.is_processed();
+    if !shared_contact && centre_of(g, start)?.is_some() {
         return Ok(None);
     }
     let Some(vu) = fb.vu_at_rail_end(v, Some(other), None, None)? else {
@@ -968,7 +972,9 @@ fn joined_end_tolerance(approx_tol_3d: f64, side_edge_tol: f64) -> f64 {
 /// ([`seed_from_joined_ball`], [`joined_ball_on_side_edge`]), both within the tolerance the
 /// ordinary search accepts its end at (the solver's approximation tolerance and the side
 /// edge's), `tsect` becomes that ball and the side edge's parameter there is returned. `None`
-/// otherwise: `tsect` is left as it is and the search runs as before.
+/// otherwise: `tsect` is left as it is and the search runs as before. A processed Join of
+/// contact-split pieces uses the same construction: the first piece solves the crossing,
+/// and the second obtains that ball in its own supports' parameters.
 ///
 /// # Errors
 /// Those of the lookups, evaluations, drops and the point solve.
@@ -989,12 +995,17 @@ fn joined_rollover_end(
         return Ok(None);
     };
     let other = if a == g { b } else { a };
-    if other == g || fb.geom(g)?.fillet_geom_type() != super::p1::FilletGeomType::TangentRollover {
+    if other == g {
         return Ok(None);
     }
     // the tolerance the ordinary search accepts its rail end at
     // (`FilletSolver::rail_edgeuse_intersect`): the solver's and the side edge's
     let fs = solvers.solver(RailSolvers::geom_solver(fb, g)?)?;
+    if fb.geom(g)?.fillet_geom_type() != super::p1::FilletGeomType::TangentRollover
+        && !(fs.seam_split && fb.fillet_vertex(v)?.is_processed())
+    {
+        return Ok(None);
+    }
     let Some(side_edge) = eu1::edge(target, side_eu)? else {
         return Ok(None);
     };
@@ -5310,6 +5321,13 @@ impl FilletBrep {
                         }
                     }
                 }
+            }
+            if two_distinct && found {
+                eprintln!("DIAG join-contact vertex={v:?} joined={joined:?} first={first_end:?}");
+                eprintln!("DIAG join-first vertex={v:?} point={:?}",
+                    crate::topology::vertex::point(self.brep(), v));
+                eprintln!("DIAG join-second vertex={v:?} geom={g2:?} rail={other_rail_index} use={curr_eu2:?} param={edgeuse_parameter2} point={:?}",
+                    rail_surface_point(self, k, solvers, g2, other_rail_index, &tsect2));
             }
             self.fillet_vertexuse_mut(vu2)?.set_tsect_pnt(&tsect2);
 
