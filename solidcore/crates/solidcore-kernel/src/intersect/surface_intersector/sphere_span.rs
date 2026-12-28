@@ -283,6 +283,7 @@ struct SweepNet {
     across: usize,
     lo: f64,
     hi: f64,
+    sweep_range: (f64, f64),
     o: Iv3,
     ex: Iv3,
     ey: Iv3,
@@ -308,12 +309,21 @@ impl SweepNet {
         let Some((lo, hi)) = range else {
             return Some(Err(()));
         };
+        let sweep_range = if along == 0 {
+            knot_range(&nurbs.u, nurbs.p, nurbs.nu)
+        } else {
+            knot_range(&nurbs.v, nurbs.q, nurbs.nv)
+        };
+        let Some(sweep_range) = sweep_range else {
+            return Some(Err(()));
+        };
         let frame = revolution.position();
         Some(Ok(Self {
             along,
             across,
             lo,
             hi,
+            sweep_range,
             o: iv3(frame.origin()),
             ex: iv3(frame.x_axis()),
             ey: iv3(frame.y_axis()),
@@ -343,6 +353,29 @@ impl SweepNet {
         } else {
             SpanSweep::TurnsBack
         }
+    }
+
+    /// A point enclosure wholly outside the longitude chart proves that the
+    /// polynomial leaves it. Contained controls prove it does not; inconclusive
+    /// enclosures leave the old path alone. No valid contained trim is refitted
+    /// merely because one of its controls lies outside the chart.
+    fn leaves_chart(&self, controls: [Vec3; 4]) -> bool {
+        let along = |p: Vec3| if self.along == 0 { p.x } else { p.y };
+        let (low, high) = self.sweep_range;
+        let [first, _, _, last] = controls.map(along);
+        if !(low <= first && first <= high && low <= last && last <= high)
+            || controls.iter().all(|&p| low <= along(p) && along(p) <= high)
+        {
+            return false;
+        }
+        let controls = controls.map(iv3);
+        [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]
+            .into_iter()
+            .any(|t| {
+                blossom(&controls, &[t, t, t])
+                    .and_then(|point| point.get(self.along).copied())
+                    .is_some_and(|point| point.hi < low || point.lo > high)
+            })
     }
 
     /// The sign of the 3D span `h`'s longitude rate when it is certified strictly one sign
@@ -457,7 +490,7 @@ pub enum SweepRefusal {
 /// with a certificate (a joint where the trace's own points run back keeps that turn; see
 /// below), and returns how many spans it refitted with the largest certified distance of
 /// a changed span's image from its 3D span (both 0 on any other surface, or when no span
-/// turns back).
+/// turns back or leaves the sphere's longitude chart).
 ///
 /// `uv` and `xyz` are the control points of the UV curve and the 3D curve, chains of
 /// cubic Bezier spans joined end to end (span `j` is `[3j, 3j + 3]`), as the trace flushes
@@ -489,6 +522,14 @@ pub enum SweepRefusal {
 /// a joint would refuse traces whose every point and span is within tolerance (the
 /// thickened pole caps of #1502, the trace into a pole of WR-550). A joint no span needed
 /// refitting is not checked: its spans were each accepted as they are.
+///
+/// Independently of the longitude-rate proof, a trim must stay in the natural chart.
+/// Near a pole the 3D rate can be unresolved while a UV handle crosses several periods;
+/// the clamped image certificate cannot detect that chart error. At each joint both
+/// sweep handles get the same factor, bounded by the span's sweep change as above.
+/// Its sweep then stays between its endpoints, so the convex hull property keeps the
+/// span in the chart without a turn back towards the seam. Only handles change, and
+/// every changed span still needs the image certificate.
 ///
 /// The fit polls `kernel`'s cancellation once per pass and once per certified span: the passes
 /// are at most `spans + 1` scans of every span, and a certificate costs up to 511 piece
@@ -560,6 +601,41 @@ pub fn fit_monotone_sweep(
             }
         }
     };
+    let limit = |o: f64, delta: f64| {
+        let room = HANDLE_SHARE * delta.abs();
+        if o == 0.0 {
+            1.0
+        } else if o * delta > 0.0 && o.abs() > room {
+            room / o.abs()
+        } else if o * delta > 0.0 {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    // A free longitude rate is not permission to interpolate through another chart.
+    // Bound the handles even where the monotone-rate test cannot decide (a meridian
+    // has rate zero). Leave already contained handles bit for bit unchanged.
+    for j in 0..spans {
+        kernel.check_cancelled(OP_FIT)?;
+        let Some(q @ [o0, _, _, o3]) = span(&original, j) else {
+            return Ok(Err(SweepRefusal::Shape));
+        };
+        if !net.leaves_chart(q) {
+            continue;
+        }
+        let delta = sweep_of(o3) - sweep_of(o0);
+        let (_, out) = offset(j);
+        let (into, _) = offset(j + 1);
+        for (joint, leg) in [(j, out), (j + 1, into)] {
+            if let Some(factor) = lambda.get_mut(joint) {
+                *factor = factor.min(limit(leg, delta));
+            }
+        }
+    }
+    if lambda.iter().any(|&factor| factor < 1.0) {
+        apply(uv, &lambda);
+    }
     for _ in 0..=spans {
         kernel.check_cancelled(OP_FIT)?;
         let mut changed = false;
@@ -578,24 +654,12 @@ pub fn fit_monotone_sweep(
                 return Ok(Err(SweepRefusal::Shape));
             };
             let delta = sweep_of(o3) - sweep_of(o0);
-            let room = HANDLE_SHARE * delta.abs();
-            // the largest factor leaving a handle offset `o` of the sign of Δ, within room
-            let limit = |o: f64| {
-                if o == 0.0 {
-                    1.0
-                } else if o * delta > 0.0 && o.abs() > room {
-                    room / o.abs()
-                } else if o * delta > 0.0 {
-                    1.0
-                } else {
-                    0.0
-                }
-            };
+            // The largest factor keeping the handle's sign and length within the chord.
             let (_, out) = offset(j);
             let (into, _) = offset(j + 1);
             for (k, o) in [(j, out), (j + 1, into)] {
                 if let Some(l) = lambda.get_mut(k) {
-                    *l = l.min(limit(o));
+                    *l = l.min(limit(o, delta));
                 }
             }
             if let Some(f) = fitted.get_mut(j) {
@@ -647,9 +711,7 @@ pub fn fit_monotone_sweep(
         if sweep(q, h) == SpanSweep::TurnsBack {
             return Ok(Err(SweepRefusal::TurnsBack));
         }
-        if fitted.get(j) == Some(&true) {
-            fit.refitted += 1;
-        }
+        fit.refitted += 1;
     }
     Ok(Ok(fit))
 }
@@ -1688,6 +1750,84 @@ mod tests {
         }
         let (l, r) = (uv[3] - uv[2], uv[4] - uv[3]);
         assert!((l.x * r.y - l.y * r.x).abs() <= 1e-15, "G1 at the joint");
+    }
+
+    /// A meridian has zero longitude rate, so the strict rate certificate is free.
+    /// That does not allow a trim to leave its chart: for controls
+    /// `[1, -1.2, 0.75, 0.75]`, `u(3/8) < 0`. Near a pole clamping the
+    /// image hides that excursion. The chart constraint bounds the handles and
+    /// certifies the changed image without moving either endpoint or the 3D curve.
+    /// The turned sphere, both seam sides, reversed parameter and swapped UV axes
+    /// exercise the same identity. The contained meridian is the unchanged neighbour.
+    /// Without the fix the free-rate rows keep their period jump and refit no spans.
+    #[test]
+    fn a_free_longitude_rate_does_not_allow_a_trim_to_leave_its_chart() {
+        let k = &Kernel::default();
+        for swapped in [false, true] {
+            let mut surface = ball(k);
+            if swapped {
+                surface.swap_uv(k).unwrap();
+            }
+            let uv_point = |u, v| {
+                if swapped {
+                    Point2::new(v, u)
+                } else {
+                    Point2::new(u, v)
+                }
+            };
+            for (seam, longitude, outside) in [(1.0, 0.75, -1.2), (0.0, 0.25, 2.2)] {
+                for reversed in [false, true] {
+                    let (mut uv, mut xyz) = chain(
+                        k,
+                        &surface,
+                        &[uv_point(longitude, 1e-8), uv_point(longitude, 2e-8)],
+                    );
+                    let original = uv.clone();
+                    assert_eq!(
+                        fit_monotone_sweep(k, &surface, &mut uv, &xyz, 1e-5).unwrap(),
+                        Ok(SweepFit::default())
+                    );
+                    assert_eq!(uv, original);
+                    if swapped {
+                        uv[0].y = seam;
+                        uv[1].y = outside;
+                    } else {
+                        uv[0].x = seam;
+                        uv[1].x = outside;
+                    }
+                    if reversed {
+                        uv.reverse();
+                        xyz.reverse();
+                    }
+                    let before = uv.clone();
+                    let h = [xyz[0], xyz[1], xyz[2], xyz[3]];
+                    let q = [uv[0], uv[1], uv[2], uv[3]];
+                    assert_eq!(sphere_bezier_sweep(&surface, q, h), SpanSweep::Free);
+                    let fit = fit_monotone_sweep(k, &surface, &mut uv, &xyz, 1e-5)
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(fit.refitted, 1);
+                    assert!(fit.bound <= 1e-5);
+                    assert_eq!([uv[0], uv[3]], [before[0], before[3]]);
+                    assert!(uv.iter().all(|p| {
+                        let u = if swapped { p.y } else { p.x };
+                        (0.0..=1.0).contains(&u)
+                    }));
+                    assert!(uv.windows(2).all(|pair| {
+                        let jump = if swapped {
+                            pair[1].y - pair[0].y
+                        } else {
+                            pair[1].x - pair[0].x
+                        };
+                        jump.abs() < 0.9
+                    }));
+                    assert!(matches!(
+                        sphere_bezier_image(&surface, [uv[0], uv[1], uv[2], uv[3]], h, 1e-5),
+                        SpanImage::Certified(_)
+                    ));
+                }
+            }
+        }
     }
 
     /// #17110: a chain next to a pole whose points run back in u at the middle joint while

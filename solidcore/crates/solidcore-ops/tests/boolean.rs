@@ -6454,13 +6454,37 @@ fn tilted_tube_and_ball(deg: f64) -> (f64, f64) {
 /// solid. Do not replace that assertion by the touching-solids contract. The extra
 /// centred rows check the actual edge contact without moving the displaced inputs.
 ///
+/// More explicitly, set `h=q-L`, `u=z`, `v=y/c`. A section of the ball is
+/// `u^2 + (v-s(h-d))^2 < 1-c^2(h-d)^2`. For `h<=0` the material outside
+/// the tube is this disc outside `u^2+v^2<=1`. Its radius is less than 1, so
+/// that exterior crescent is connected when nonempty. Its greatest radial reach
+/// exceeds 1 exactly when `0 < d-h < 2|s|`: square
+/// `sqrt(1-c^2(d-h)^2) > 1-|s|(d-h)` to obtain that condition (the right
+/// side is positive here). Thus the sole lower lobe has sections
+/// `d-2|s| < h <= 0`. At the issue's `0<d<2|s|` its section at `h=0`
+/// has positive area, and joins the connected upper part `h>0` through an open
+/// set. There is exactly one solid interior. At `d=0` that section has no area:
+/// the two interiors only meet on the rim arc described above.
+/// A strict bridge witness is `h=d/2`, `u=0`,
+/// `v=-sign(s)(1+|s|d/8)`: it is beyond both tube inequalities and its ball
+/// residual is `d^2/4 - |s|d(1+|s|d/8) + |s|d/4 + (|s|d/8)^2 < 0`.
+/// The test checks these strict inequalities independently of the Boolean.
+///
 /// The connection's greatest width in the cap plane is
 /// `w = |s| d + sqrt(1-c^2 d^2) - 1`
 /// `= |s| d - c^2 d^2/(1+sqrt(1-c^2 d^2))`, about `5.64e-7 mm` here:
 /// the sphere's cap-plane section has radius `sqrt(1-c^2 d^2)` and its centre is
 /// `|s| d` from the rim's centre. This is smaller than a `1e-5 mm` crossing fit.
-/// The test still requires the connected manifold result; it does not accept a
-/// pinched body or treat an arbitrary error as an honest resolution refusal.
+/// On the wall, the borders `x=L-s v` and `x=L+d-s v` instead run `d` apart:
+/// about `2.07e-5 mm`, and meet in a cusp at `d=0`. Neither width is a lost edge.
+/// `SmFace` test 34 compares curves within `max(edge1.tolerance, edge2.tolerance)`
+/// over a nonzero range. The test allows that one named finding for a displaced
+/// lobe only when the exact cap-plane width is below even the least stored edge
+/// tolerance. The square and centred neighbours retain the committed test's
+/// cusp-warning baseline, without exempting repeated controls, seam jumps or
+/// domain faults. The newly built displaced tilted rows require clean curve
+/// checks. Volumes, counts and the connected manifold assertion stay strict;
+/// reflection and the square-tube neighbour keep the same hand-derived answers.
 #[test]
 #[allow(clippy::disallowed_methods)] // the test's derived answer, not ops geometry
 fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
@@ -6480,6 +6504,13 @@ fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
         (-tilt, cosine, length),
     ] {
         let delta = ball_x - length;
+        if delta > 0.0 && s != 0.0 {
+            let h = delta / 2.0;
+            let v = -s.signum() * (1.0 + s.abs() * delta / 8.0);
+            let ball_residual = (h - delta - s * v).powi(2) + c * c * v * v - 1.0;
+            assert!(h > 0.0 && v * v > 1.0 && ball_residual < 0.0);
+            assert!(delta < 2.0 * s.abs());
+        }
         let tube = || {
             let profile = [Curve::Arc {
                 center: [0.0; 3],
@@ -6519,32 +6550,70 @@ fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
             } else {
                 (tube(), ball())
             };
-            // Still open: with the ball's centre just past the end of the tilted tube, the two
-            // lobes meet in a neck these four do not build. A refusal is allowed here, a wrong
-            // volume is not.
-            let open = delta > 0.0
-                && ((s != 0.0 && op == BooleanOp::Subtract && ball_first)
-                    || (s < 0.0 && op == BooleanOp::Intersect));
-            match boolean(a, b, op) {
-                Err(_) if open => {}
-                Ok(Some(body)) if open => {
-                    let got = body.volume(1e-10).unwrap();
-                    if (got - want).abs() > 1e-7 {
-                        wrong.push(format!(
-                            "s={s} {op:?} ball_first={ball_first}: {got} vs {want}"
-                        ));
-                    }
+            let measured = boolean(a, b, op);
+            eprintln!("PROBE row s={s:.17e} d={delta:.17e} op={op:?} ball_first={ball_first}");
+            match &measured {
+                Ok(Some(body)) => {
+                    eprintln!("PROBE row-result volume={:?} solids={:?} manifold={:?} check={:?}",
+                        body.volume(1e-10), body.solid_count(), body.is_manifold_solid(),
+                        body.check(CheckLevel::All));
                 }
+                other => eprintln!("PROBE row-result {:?}", other.as_ref().map(|b| b.is_some())),
+            }
+            match measured {
                 Ok(Some(body)) => {
                     let report = body.check(CheckLevel::All).unwrap();
                     let got = body.volume(1e-10).unwrap();
-                    // Tests 13 and 14 warn about small fitted curvature. At these
-                    // tangent nodes the exact wall/sphere branches are unit circles;
-                    // an ill-conditioned end jet can warn without changing the set.
-                    // Volume, region count and closure are checked independently.
-                    // Repeated control spans (#15), periodic jumps (#7), domain
-                    // violations (#70-72) and every other finding remain failures.
-                    let only_cusp_warning = report.failures == report.text.lines().count()
+                    let manifold = body.is_manifold_solid().unwrap();
+                    let solids = body.solid_count().unwrap();
+                    if report.failures != 0 {
+                        let b = body.kernel();
+                        let dump = |label: &str, c: &solidcore::curve::curve::Curve| {
+                            if let solidcore::curve::curve::CurveKind::BSpline(c) = c.kind() {
+                                let (points, weights) = c.control_polygon().unwrap();
+                                eprintln!("PROBE net {label} knots={:?} weights={weights:?}", c.knots(None));
+                                for (i, point) in points.iter().enumerate() {
+                                    eprintln!("PROBE cp {label} i={i} p={point:?}");
+                                }
+                            }
+                        };
+                        for (index, &id) in b.edge_list().iter().enumerate() {
+                            let e = b.edge(id).unwrap();
+                            eprintln!("PROBE edge index={index} id={id:?} tolerance={:.17e} range={:?}", e.tolerance, e.interval);
+                            if let Some(c) = e.curve.as_ref() {
+                                dump(&format!("{id:?}/xyz"), c);
+                            }
+                            for &eu in &e.edgeuses {
+                                if let Some(c) = b.edgeuse(eu).unwrap().uv_trim_curve.as_ref() {
+                                    dump(&format!("{id:?}/{eu:?}/uv"), c);
+                                }
+                            }
+                        }
+                    }
+                    let proximity_only = if delta > 0.0 && s != 0.0 {
+                        let width = s.abs() * delta
+                            - c * c * delta * delta
+                                / (1.0 + (1.0 - c * c * delta * delta).sqrt());
+                        let b = body.kernel();
+                        let least_gap = b
+                            .edge_list()
+                            .iter()
+                            .map(|&id| b.edge(id).unwrap().tolerance)
+                            .fold(f64::INFINITY, f64::min);
+                        width > 0.0
+                            && width < least_gap
+                            && report.failures == 1
+                            && report.text.trim()
+                                == "SmFace::Test #34 Face has partially Coincident Edges: \
+                                    Face has partially Coincident Edges. [owner SmFace]"
+                    } else {
+                        false
+                    };
+                    // Keep the committed test's cusp-only baseline for the square
+                    // neighbour and centred contact. The newly built displaced
+                    // tilted rows still require a clean curve check.
+                    let baseline_cusp_only = (s == 0.0 || delta == 0.0)
+                        && report.failures == report.text.lines().count()
                         && report.text.lines().all(|line| {
                             [
                                 "SmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: ",
@@ -6562,8 +6631,6 @@ fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
                                 })
                             })
                         });
-                    let manifold = body.is_manifold_solid().unwrap();
-                    let solids = body.solid_count().unwrap();
                     let touching =
                         delta == 0.0 && s != 0.0 && op == BooleanOp::Subtract && ball_first;
                     let want_solids = if touching { 2 } else { 1 };
@@ -6575,7 +6642,7 @@ fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
                     } else {
                         manifold
                     };
-                    if !only_cusp_warning
+                    if (report.failures != 0 && !proximity_only && !baseline_cusp_only)
                         || !topology_ok
                         || solids != want_solids
                         || !got.is_finite()

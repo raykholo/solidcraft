@@ -2702,6 +2702,13 @@ impl<O: ClassObject> CurveClassification<O> {
             let curve = cc_curve(self, geometry, OP_EDGE_INTERVAL)?;
             let straight = matches!(curve.kind(), CurveKind::Line(_))
                 && matches!(target.kind(), CurveKind::Line(_));
+            // Two resolved circle crossings bound distinct arcs, however thin
+            // the lens between them. Do not merge its two sides into one edge.
+            if !straight
+                && crate::curve::ellipse::circle_supports_cross(k, curve, target, xsect_tol_3d)?
+            {
+                continue;
+            }
             let on_edge = if straight {
                 let edge_ivl = edge_interval(geometry, edge)?;
                 straight_run_on_line(k, curve, &ivl.interval, target, &edge_ivl, xsect_tol_3d)?
@@ -5189,6 +5196,63 @@ mod tests {
             ivl.interval = Extent1d::from_min_max(w[0], w[1]);
         }
         (geo, cc)
+    }
+
+    /// Two unit circles with centres `e` apart cross at `x=e/2`,
+    /// `y=+/-sqrt(1-e^2/4)`. Their entire Hausdorff gap is at most `e`,
+    /// below the fit band; their half-circle arcs still bound a lens and must
+    /// not classify as one edge. The old interval test certified only the gap
+    /// and marked the middle Edge. Concentric circles are the unchanged neighbour.
+    /// Reflected and turned planes, swapped operands and unlabelled rational
+    /// curves use the same proof, rather than analytic labels or a world axis.
+    #[test]
+    fn crossing_circle_arcs_inside_the_fit_band_remain_distinct_edges() {
+        use crate::curve::ellipse::{Ellipse, EllipseOptions};
+
+        let k = Kernel::default();
+        for (x, y) in [(Vec3::X, Vec3::Y), (-Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z)] {
+            for gap in [0.0, 1.0 / 1_048_576.0] {
+                let circle = |centre| {
+                    let e = Ellipse::new_circle(
+                        &k,
+                        centre,
+                        x,
+                        y,
+                        Extent1d::from_raw(0.0, 360.0),
+                        1.0,
+                        &EllipseOptions::default(),
+                    )
+                    .unwrap();
+                    Curve::from(e.base().copy())
+                };
+                let a = circle(Point3::ZERO);
+                let b = circle(x * gap);
+                for (source, target) in [(&a, &b), (&b, &a)] {
+                    let (k, mut geo, mut cc, edge) = along_top_edge_by(source.copy(&k).unwrap());
+                    let EntityRef::Edge(id) = geo.entities[edge.0] else {
+                        unreachable!("edge handle");
+                    };
+                    let target_interval = target.natural_interval();
+                    geo.brep.edge_mut(id).unwrap().curve = Some(target.copy(&k).unwrap());
+                    geo.brep.edge_mut(id).unwrap().interval = target_interval;
+                    let ivl = cc.at_mut(0).unwrap();
+                    let interval = source.natural_interval();
+                    ivl.interval = Extent1d::from_min_max(interval.min(), interval.mid());
+                    for end in [&mut ivl.start, &mut ivl.end] {
+                        end.set_class_object(PointClassType::Edge, Some(edge));
+                    }
+                    cc.classify_edge_interval(&k, &geo, 0).unwrap();
+                    assert_eq!(
+                        cc.at(0).unwrap().mid.point_class(),
+                        if gap == 0.0 {
+                            PointClassType::Edge
+                        } else {
+                            PointClassType::Unknown
+                        }
+                    );
+                }
+            }
+        }
     }
 
     /// A closed unit rim also contains short arcs: at angular half-width `h`,

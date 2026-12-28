@@ -1753,6 +1753,13 @@ pub(crate) fn add_span_with_policy(
         }
     };
 
+    if start.beside_pole || end.beside_pole
+        || start.on_pole == Some(true) || end.on_pole == Some(true)
+    {
+        #[allow(clippy::print_stderr)]
+        eprintln!("PROBE drop-write range={:?} start={:?} end={:?} emitted={:?}",
+            (start.t, end.t), start.uv_pd, end.uv_pd, [p1, p2, p3, p4]);
+    }
     // when span is zero length or discontinuous with the growing curve arrays,
     // output current controlPoint and knot lists as a curve.
     if let (Some(&last_knot), Some(&last_pt)) = (knots.last(), ctrl_poly.last()) {
