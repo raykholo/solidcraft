@@ -61,6 +61,125 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// #39970: the two disjoint removed volumes are 3.3976 * 10 * 3.3971 = 115.4198696
+/// and 3 * 10 * 3.3976 = 101.928 mm³. The 2000 mm³ block therefore keeps
+/// 1782.6521304 mm³ and fourteen faces (twelve sides of the section and two ends).
+/// Compare primitive boxes, extruded rectangles, and trusted record round trips without
+/// changing tolerances. The engine tests exercise the actual command and adapter path.
+fn check_neighbouring_floor_slots_path(case: &str, extruded: bool, roundtrip: bool) {
+    all_fixes();
+    eprintln!("DIAG ops case={case}");
+    let made = |origin: [f64; 3], size: [f64; 3]| {
+        let body = if extruded {
+            let [x, y, z] = origin;
+            let [dx, dy, dz] = size;
+            let profile = [
+                Curve::Line {
+                    start: [x, y, z],
+                    end: [x + dx, y, z],
+                },
+                Curve::Line {
+                    start: [x + dx, y, z],
+                    end: [x + dx, y + dy, z],
+                },
+                Curve::Line {
+                    start: [x + dx, y + dy, z],
+                    end: [x, y + dy, z],
+                },
+                Curve::Line {
+                    start: [x, y + dy, z],
+                    end: [x, y, z],
+                },
+            ];
+            extrude(
+                &profile,
+                [0.0, 0.0, 1.0],
+                dz,
+                0.0,
+                DraftCorner::Curvature,
+                true,
+            )
+            .unwrap()
+        } else {
+            make_box(origin, size).unwrap()
+        };
+        if roundtrip {
+            let (record, _) = body.to_record().unwrap();
+            eprintln!("DIAG ops case={case} box_record={record:.17?}");
+            Body::from_record(&record, true).unwrap().0
+        } else {
+            body
+        }
+    };
+    let p = made([0.0, 0.0, 0.0], [20.0, 10.0, 10.0]);
+    let q = made([5.0, -1.0, 6.6029], [3.3976, 12.0, 20.0]);
+    let s = made([8.39762, -1.0, 6.6024], [3.0, 12.0, 20.0]);
+    eprintln!("DIAG ops case={case} phase=join");
+    let tools = boolean(q, s, BooleanOp::Union).unwrap().unwrap();
+    let solids = tools.solid_count().unwrap();
+    eprintln!(
+        "DIAG ops case={case} joined_solids={solids} counts={:?}",
+        tools.counts().unwrap()
+    );
+    assert_eq!(solids, 2, "{case}: disjoint tools");
+    // Keep the original passing probe's tool export, including the trims it builds.
+    let (record, _) = tools.to_record().unwrap();
+    eprintln!("DIAG ops case={case} tool_record={record:.17?}");
+    let tools = if roundtrip {
+        Body::from_record(&record, true).unwrap().0
+    } else {
+        tools
+    };
+    eprintln!("DIAG ops case={case} phase=cut");
+    let cut = boolean(p, tools, BooleanOp::Subtract).unwrap().unwrap();
+    let raw_volume = cut.volume(1e-8).unwrap();
+    let raw_counts = cut.counts().unwrap();
+    let raw_check = cut.check(CheckLevel::All).unwrap();
+    eprintln!(
+        "DIAG ops case={case} raw_volume={raw_volume:.12} \
+         raw_counts={raw_counts:?} raw_check={raw_check:?}"
+    );
+    // Export a disposable copy: building trims must not edit the raw control result.
+    let (record, _) = cut.copy().unwrap().to_record().unwrap();
+    eprintln!("DIAG ops case={case} result_record={record:.17?}");
+    let decoded = Body::from_record(&record, true).unwrap().0;
+    let decoded_volume = decoded.volume(1e-8).unwrap();
+    let decoded_counts = decoded.counts().unwrap();
+    let decoded_check = decoded.check(CheckLevel::All).unwrap();
+    eprintln!(
+        "DIAG ops case={case} decoded_volume={decoded_volume:.12} \
+         decoded_counts={decoded_counts:?} decoded_check={decoded_check:?}"
+    );
+    for (stage, got, counts, check) in [
+        ("raw", raw_volume, raw_counts, raw_check),
+        ("decoded", decoded_volume, decoded_counts, decoded_check),
+    ] {
+        assert!((got - 1782.6521304).abs() <= 1e-7, "{case} {stage}: volume {got:.12}");
+        assert_eq!(counts[0], 14, "{case} {stage}: counts {counts:?}");
+        assert!(check.is_valid(), "{case} {stage}: {}", check.text);
+    }
+}
+
+#[test]
+fn slots_with_neighbouring_floors_primitive_control() {
+    check_neighbouring_floor_slots_path("primitive", false, false);
+}
+
+#[test]
+fn slots_with_neighbouring_floors_primitive_records() {
+    check_neighbouring_floor_slots_path("primitive records", false, true);
+}
+
+#[test]
+fn slots_with_neighbouring_floors_extruded_control() {
+    check_neighbouring_floor_slots_path("extruded", true, false);
+}
+
+#[test]
+fn slots_with_neighbouring_floors_extruded_records() {
+    check_neighbouring_floor_slots_path("extruded records", true, true);
+}
+
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
 /// boxes made as the app makes them (tangency-labs/solidcraft#27209): each a rectangle extruded
 /// up, the pocket from z = 0.17 by 0.25 - 0.17 (a rounding under 0.08), and every tolerance

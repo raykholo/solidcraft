@@ -14,6 +14,7 @@
 //! the result valid and facing out, refuses a result it cannot prove, and keeps the proof on
 //! the result for the next proved operation that takes it (#14830).
 
+use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use solidcore::boolean::apart::{union_if_apart, Apart};
@@ -96,6 +97,7 @@ impl crate::session::Answer for Done {
 /// an edge or at a vertex allowed; under [`Contract::Proved`] the result keeps the proof its
 /// solid test made, for the next operation that takes it as an operand.
 fn finished(k: &mut Kernel, r: Brep, expect: Expect, contract: Contract) -> KernelResult<Done> {
+    diagnostic_boolean_body(k, "ops-result", "result", &r);
     Ok(match finish_under(k, r, expect.touching(), contract)? {
         Ok((b, outward)) => Done::Body(Box::new(b), outward),
         Err(Error::Empty) => Done::Empty,
@@ -371,7 +373,19 @@ const fn material_at(location: PointLocation) -> Option<bool> {
 
 fn result(d: Done, empty: Result<Option<Body>>) -> Result<Option<Body>> {
     match d {
-        Done::Body(b, outward) => Ok(Some(Body::held(*b, outward))),
+        Done::Body(b, outward) => {
+            let body = Body::held(*b, outward);
+            // The decoded record's check policy, applied to a disposable raw copy instead.
+            let strict_check = body.copy().and_then(|copy| {
+                copy.lock().set_trusted_record();
+                copy.check_scoped_taken(crate::CheckLevel::All, crate::check::ValidityScope::Body)
+            });
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "DIAG ops raw_with_import_check_policy={strict_check:?}"
+            );
+            Ok(Some(body))
+        }
         Done::Empty => empty,
         Done::Refused(e) => Err(e),
     }
@@ -416,6 +430,12 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
             read_balls(&mut ca, balls)?;
             read_balls(&mut cb, balls)?;
         }
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "DIAG boolean phase=before-tolerances op={op:?}"
+        );
+        diagnostic_boolean_body(k, "before-tolerances", "a", &ca);
+        diagnostic_boolean_body(k, "before-tolerances", "b", &cb);
         sized_tolerances(k, &mut ca, &mut cb)?;
         let without_planes = matched_tolerances_or_without_planes(k, &mut ca, &mut cb)?;
         let mut done = matched_pair(k, ca, cb, op, expect, contract);
@@ -555,6 +575,45 @@ fn has_every_piece(
     Ok(true)
 }
 
+/// Read-only diagnostics: exporting an operand here would build trims and change tolerances.
+fn diagnostic_boolean_body(k: &Kernel, stage: &str, side: &str, body: &Brep) {
+    let zone = brep_zone_tol_3d(k, body, SmallTopoType::NormalSize);
+    let mut out = std::io::stderr().lock();
+    let _ = writeln!(
+        out,
+        "DIAG body stage={stage} side={side} zone={zone:.17e} \
+         tolerance={:.17e} validate_only={}",
+        body.tolerance(),
+        body.validate_only()
+    );
+    for (id, vertex) in body.vertices().iter() {
+        let _ = writeln!(
+            out,
+            "DIAG vertex stage={stage} side={side} id={id:?} point={:.17?} zone={:.17e}",
+            vertex.point, vertex.tolerance
+        );
+    }
+    for (id, edge) in body.edges().iter() {
+        let ends = edge::start_end_vertices(body, id);
+        let _ = writeln!(
+            out,
+            "DIAG edge stage={stage} side={side} id={id:?} ends={ends:?} \
+             zone={:.17e} interval={:.17?} curve={:.17?} uses={:?}",
+            edge.tolerance, edge.interval, edge.curve, edge.edgeuses
+        );
+        for &use_id in &edge.edgeuses {
+            let use_data = body.edgeuse(use_id);
+            let _ = writeln!(
+                out,
+                "DIAG edgeuse stage={stage} side={side} id={use_id:?} data={use_data:.17?}"
+            );
+        }
+    }
+    for (id, face) in body.faces().iter() {
+        let _ = writeln!(out, "DIAG face stage={stage} side={side} id={id:?} data={face:.17?}");
+    }
+}
+
 /// `a` op `b` of operands whose tolerances are matched, with [`boolean_with`]'s checks of the
 /// result.
 fn matched_pair(
@@ -577,11 +636,17 @@ fn matched_pair(
     } else {
         Held::default()
     };
+    let _ = writeln!(std::io::stderr().lock(), "DIAG boolean phase=kernel op={op:?}");
+    diagnostic_boolean_body(k, "kernel", "a", &a);
+    diagnostic_boolean_body(k, "kernel", "b", &b);
     let res = if op == BooleanOp::Union {
         sm::boolean_union_constrained(k, a, b).map(|body| (body, None))
     } else {
         sm::boolean_with_empty_crossing_diagnostic(k, a, b, operation(op))
     };
+    if let Ok((body, _)) = &res {
+        diagnostic_boolean_body(k, "kernel-result", "result", body);
+    }
     let done = finish_or_refute_empty(
         k,
         res,
@@ -878,6 +943,8 @@ fn union_pair_held(
     matched_tolerances(k, &mut a, &mut b)?;
     let held = Held::of(k, &[&a, &b], expect)?;
     let coarser = CoarserTolerance::of([&a, &b]);
+    diagnostic_boolean_body(k, "union-recovery", "a", &a);
+    diagnostic_boolean_body(k, "union-recovery", "b", &b);
     let done = sm::boolean_union(k, a, b).and_then(|mut r| {
         after_boolean(k, &mut r, coarser)?;
         finished(k, r, expect, contract)
@@ -898,6 +965,8 @@ fn union_pair_constrained(
     matched_tolerances(k, &mut a, &mut b)?;
     let held = Held::of(k, &[&a, &b], expect)?;
     let coarser = CoarserTolerance::of([&a, &b]);
+    diagnostic_boolean_body(k, "union-constrained", "a", &a);
+    diagnostic_boolean_body(k, "union-constrained", "b", &b);
     let done = sm::boolean_union_constrained(k, a, b).and_then(|mut r| {
         after_boolean(k, &mut r, coarser)?;
         finished(k, r, expect, contract)
@@ -1124,8 +1193,10 @@ fn finish_or_refute_empty(
         Err(e) => return Err(e),
     };
     after_boolean(k, &mut r, coarser)?;
+    diagnostic_boolean_body(k, "after-boolean", "result", &r);
     match finish_under_or_keep(k, r, expect.touching(), contract)? {
         Ok((b, outward)) => {
+            diagnostic_boolean_body(k, "ops-result", "result", &b);
             if let Some(at) = witnesses.tool_missed(k, &b, primary_orig_slots) {
                 return Ok(Done::Refused(Error::ToolMissed { at }));
             }

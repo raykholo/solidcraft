@@ -87,6 +87,74 @@ fn volume(s: &Session, body: &str) -> f64 {
     s.model.state().body(body).map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).unwrap_or(0.0)
 }
 
+/// #39970: P has volume 20 * 10 * 10 = 2000 mm³. The disjoint slots remove
+/// 3.3976 * 10 * (10 - 6.6029) + 3 * 10 * (10 - 6.6024)
+/// = 115.4198696 + 101.928 = 217.3478696 mm³, leaving 1782.6521304 mm³.
+/// The cross section is a twelve-sided polygon: twelve side faces and two ends give 14 faces.
+/// These are the report's five commands, including its primitive and default validation paths.
+fn neighbouring_floor_slots_script() -> Value {
+    json!({"commands": [
+        {"command": "solid.box", "params": {"corner": [0, 0, 0], "length": 20, "width": 10, "height": 10, "operation": "new", "body_name": "P"}},
+        {"command": "solid.box", "params": {"corner": [5, -1, 6.6029], "length": 3.3976, "width": 12, "height": 20, "operation": "new", "body_name": "Q"}},
+        {"command": "solid.box", "params": {"corner": [8.39762, -1, 6.6024], "length": 3, "width": 12, "height": 20, "operation": "new", "body_name": "S"}},
+        {"command": "solid.combine", "params": {"operation": "join", "target": "Q", "tools": ["S"]}},
+        {"command": "solid.combine", "params": {"operation": "cut", "target": "P", "tools": ["Q"]}}
+    ]})
+}
+
+fn check_neighbouring_floor_slots_commands(case: &str, script: &Value) {
+    eprintln!("DIAG engine case={case} script={script}");
+    let mut s = crate::session();
+    if let Err(error) = s.run_script(script) {
+        panic!("{case}: {error}");
+    }
+    let errors: Vec<_> = s.model.results.iter().filter_map(|result| result.error.as_ref()).collect();
+    assert!(errors.is_empty(), "{case}: {errors:?}");
+    let state = s.model.state();
+    assert_eq!(state.bodies.len(), 1, "{case}: consumed tools");
+    let body = &state.body("P").unwrap().body;
+    let got = solidcraft_kernel::measure(body).unwrap().volume;
+    let counts = (body.face_count(), body.edge_count(), body.vertex_count());
+    let validity = body.validity();
+    eprintln!("DIAG engine case={case} volume={got:.12} counts={counts:?} validity={validity:?}");
+    assert!((got - 1782.6521304).abs() <= 1e-7, "{case}: volume {got:.12}");
+    assert_eq!(counts.0, 14, "{case}: faces, edges, vertices {counts:?}");
+    assert!(validity.is_empty(), "{case}: {validity:?}");
+}
+
+#[test]
+fn slots_with_neighbouring_floors_reported_commands() {
+    check_neighbouring_floor_slots_commands("reported", &neighbouring_floor_slots_script());
+}
+
+/// Reflection in x = 0 preserves the two removed volumes and the fourteen faces.
+#[test]
+fn slots_with_neighbouring_floors_reflected_commands() {
+    let mut script = neighbouring_floor_slots_script();
+    script["commands"][0]["params"]["corner"] = json!([-20, 0, 0]);
+    script["commands"][1]["params"]["corner"] = json!([-8.3976, -1, 6.6029]);
+    script["commands"][2]["params"]["corner"] = json!([-11.39762, -1, 6.6024]);
+    check_neighbouring_floor_slots_commands("reflected", &script);
+}
+
+/// Q union S = S union Q; keep the joined body under S and use it for the same cut.
+#[test]
+fn slots_with_neighbouring_floors_swapped_join_commands() {
+    let mut script = neighbouring_floor_slots_script();
+    script["commands"][3]["params"]["target"] = json!("S");
+    script["commands"][3]["params"]["tools"] = json!(["Q"]);
+    script["commands"][4]["params"]["tools"] = json!(["S"]);
+    check_neighbouring_floor_slots_commands("swapped join", &script);
+}
+
+/// Widening the web to 0.0001 mm moves S without changing either slot's removed volume.
+#[test]
+fn slots_with_neighbouring_floors_wider_gap_commands() {
+    let mut script = neighbouring_floor_slots_script();
+    script["commands"][2]["params"]["corner"] = json!([8.3977, -1, 6.6024]);
+    check_neighbouring_floor_slots_commands("wider gap", &script);
+}
+
 /// #29879: a right triangle 15 wide and 20 high, its upright side `gap` from an axis, revolved
 /// a full turn, which leaves a hole of radius `gap` down the middle. By Pappus its volume is the
 /// triangle's area, 150, times the path of its centroid, `gap + 5` from the axis:

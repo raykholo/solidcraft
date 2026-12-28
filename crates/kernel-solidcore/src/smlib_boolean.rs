@@ -568,7 +568,15 @@ mod smlib {
             };
             (r, None)
         };
+        // Check disposable copies: checking and exporting can edit trims or tolerances.
+        let raw_check = r.try_clone().and_then(|copy| copy.check_owned(solidcraft_smlib::CheckLevel::All));
+        solidcraft_geom::note!("DIAG adapter op={op:?} raw_before_export={raw_check:?}");
         let (body, or) = body_from_smlib_ordered(&r)?;
+        let exported_check = r.try_clone().and_then(|copy| copy.check_owned(solidcraft_smlib::CheckLevel::All));
+        let decoded_check =
+            solidcraft_smlib::Brep::from_record(body.record(), true).and_then(|copy| copy.check_owned(solidcraft_smlib::CheckLevel::All));
+        solidcraft_geom::note!("DIAG adapter op={op:?} raw_after_export={exported_check:?} decoded={decoded_check:?}");
+        solidcraft_geom::note!("DIAG adapter op={op:?} record={:.17?}", body.record());
         let history = match (oa, ob, or) {
             (Some(oa), Some(ob), Some(or)) => r.history().map_err(|e| failed("history", e))?.history(&[oa, ob], &or).map(Some).unwrap_or_else(|e| {
                 log::debug!(target: "smlib", "boolean history: {e}");
