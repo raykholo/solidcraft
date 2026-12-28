@@ -27,6 +27,10 @@
 //! | [`FilletBrep::update_geom_split_face`]            | `SmFilletGeom::UpdateSplitFace`                  |
 //!
 //! Deviations:
+//! - **Consumed affine rails (not upstream).** Two processed ends at the same point
+//!   on an injective affine rail leave only a section, not the original continued rail.
+//!   The rail and both UV curves become constant; classification and face construction
+//!   recognize the section from its constant primary UV rails at the same spine parameter.
 //! - **Both ends of a bevel split (not upstream).** When both side-edge rail
 //!   crossings separate, the fillet/fillet edge has two unprocessed ends. Each end
 //!   is the crossing of its remaining rail with the opposite fillet surface; the
@@ -3987,6 +3991,16 @@ impl FilletBrep {
                 // existing knots)
                 self.trim_rail_and_uv_curves(k, rail, prim, mate, &mut trim_ivl, iso_v)?;
             } else {
+                // Distinct corners can consume an open linear rail down to one point.
+                // Its original curve is neither closed nor self-intersecting: leaving it
+                // here would classify the discarded continuation as a live rail.
+                if v0_processed
+                    && v1_processed
+                    && pnt0 == pnt1
+                    && self.collapse_linear_rail(k, rail, (prim, mate), pnt0, iso_v)?
+                {
+                    continue;
+                }
                 // Rail could be either closed, degenerate or self-intersected
                 // No further processing if closed or degenerate
                 if rail_curve.is_closed(k, &trim_ivl, app_tol)?
@@ -4024,6 +4038,120 @@ impl FilletBrep {
             }
         }
         Ok(())
+    }
+
+    /// An open affine rail whose processed ends are the same point has no kept span.
+    /// The degree and control count prove injectivity; equal ends alone cannot distinguish
+    /// this event from a closed rail. No length tolerance decides the collapse.
+    fn collapse_linear_rail(
+        &mut self,
+        k: &Kernel,
+        rail: EdgeId,
+        uses: (EdgeuseId, EdgeuseId),
+        point: Point3,
+        iso_v: f64,
+    ) -> Result<bool> {
+        let (prim, mate) = uses;
+        let Some(curve) = edge::curve(self.brep(), rail)? else {
+            return Ok(false);
+        };
+        let line = match curve.kind() {
+            CurveKind::BSpline(line) => line,
+            CurveKind::Line(line) => line.base(),
+            _ => return Ok(false),
+        };
+        if line.degree()? != 1 || line.number_control_points()? != 2 || line.is_rational()? {
+            return Ok(false);
+        }
+        let (points, _) = line.control_polygon()?;
+        let [a, b] = points.as_slice() else {
+            return Ok(false);
+        };
+        let direction = *b - *a;
+        let length_squared = direction.length_squared();
+        let from_start = point - *a;
+        if !length_squared.is_finite()
+            || length_squared <= 0.0
+            || from_start.cross(direction) != Vec3::ZERO
+        {
+            return Ok(false);
+        }
+        let fraction = from_start.dot(direction) / length_squared;
+        if !(0.0..=1.0).contains(&fraction) {
+            return Ok(false);
+        }
+        let t = curve.natural_interval().evaluate(fraction);
+        let on_fillet = Point3::new(t, iso_v, 0.0);
+        let on_face = eu1::uv_trim_curve(self.brep(), mate)?
+            .0
+            .map(|uv| uv.evaluate_point(k, t))
+            .transpose()?;
+        let point_curve = Curve::from(BSplineCurve::create_degenerate_curve(3, point)?);
+        let interval = point_curve.natural_interval();
+        super::p1::set_rail_curve(self.brep_mut(), rail, point_curve)?;
+        self.brep_mut().edge_mut(rail)?.interval = interval;
+        self.set_uv(
+            prim,
+            Some(Curve::from(BSplineCurve::create_degenerate_curve(
+                2, on_fillet,
+            )?)),
+        )?;
+        self.set_uv(
+            mate,
+            on_face
+                .map(|uv| BSplineCurve::create_degenerate_curve(2, uv).map(Curve::from))
+                .transpose()?,
+        )?;
+        for eu in [prim, mate] {
+            let vu = self
+                .brep()
+                .edgeuse(eu)?
+                .vertexuse
+                .ok_or_else(|| broken_link(OP_TRIM, EU_NO_VERTEXUSE))?;
+            self.fillet_vertexuse_mut(vu)?
+                .set_uv_point(Point2::new(t, iso_v));
+        }
+        Ok(true)
+    }
+
+    /// Whether both rails are constant at the same spine parameter on the fillet surface.
+    /// Two point rails in space are insufficient: for example, a sphere's two poles can
+    /// bound a positive-area face. Constant UV rails at one `u` bound only a section.
+    ///
+    /// # Errors
+    /// Those of the retained rail topology and control polygons.
+    pub(crate) fn is_section(&self, g: FilletGeomId) -> Result<bool> {
+        let mut spine_parameter = None;
+        for rail in self.geom(g)?.rails {
+            let Some(rail) = rail else {
+                return Ok(false);
+            };
+            let Some(prim) = primary_edgeuse(self.brep(), rail)? else {
+                return Ok(false);
+            };
+            let Some(uv) = eu1::uv_trim_curve(self.brep(), prim)?.0 else {
+                return Ok(false);
+            };
+            let CurveKind::BSpline(uv) = uv.kind() else {
+                return Ok(false);
+            };
+            let (points, _) = uv.control_polygon()?;
+            let Some(point) = points.first() else {
+                return Ok(false);
+            };
+            if !point.x.is_finite()
+                || !point.y.is_finite()
+                || !point.z.is_finite()
+                || points.iter().any(|p| p != point)
+            {
+                return Ok(false);
+            }
+            if spine_parameter.is_some_and(|u| u != point.x) {
+                return Ok(false);
+            }
+            spine_parameter = Some(point.x);
+        }
+        Ok(true)
     }
 
     /// Not upstream (WR-664): the UV trim curves of geometry `g` on its fillet surface that
@@ -5245,6 +5373,99 @@ mod tests {
         let mut ivl = Extent1d::default();
         ivl.set_min_max(lo, hi).unwrap();
         ivl
+    }
+
+    /// Trimming an affine rail whose processed endpoints coincide must discard its
+    /// continuation, rather than search that continuation for a closed loop. The planar
+    /// fixture isolates the rail trim from the corner constructor and rollover classifier.
+    #[test]
+    fn coincident_processed_ends_collapse_only_the_kept_linear_span() {
+        use crate::curve::line::Line;
+
+        let k = kernel();
+        let solver = FilletSolver::new(1e-6, 1e-3, 1e-3);
+        // The first and last cases collapse; the middle one keeps 0.001 mm.
+        // Thus this test fails before the fix and pins the positive neighbor too.
+        for height in [0.0_f64, 0.001, 0.0] {
+            let mut fb = FilletBrep::new();
+            let mut geom = FilletGeom::new(
+                &k,
+                Some((FilletSolverId(0), &solver)),
+                FilletGeomType::Default,
+            )
+            .unwrap();
+            geom.set_fillet_surface(Some(Surface::from(Plane::new(
+                Point3::new(10.0, 10.0, 0.0),
+                Vec3::Z,
+                Vec3::X,
+                Vec2::new(1.0, 1.0),
+                &Extent2d::from_bounds(-2.0, 0.0, 6.0, 3.0),
+            ))));
+            for (index, x) in [10.0, 13.0].into_iter().enumerate() {
+                let vertices = [
+                    Point3::new(x, 10.0, 1.0),
+                    Point3::new(x, 10.0, 1.0 + height),
+                ]
+                .map(|point| {
+                    let v = fb.brep_mut().add_vertex(point).unwrap();
+                    let mut fv = FilletVertex::new(&k, None);
+                    fv.set_status(FilStatus::Processed);
+                    fb.insert_fillet_vertex(v, fv);
+                    v
+                });
+                let rail = fb
+                    .make_fillet_edge(Some(vertices[0]), Some(vertices[1]), None)
+                    .unwrap();
+                let mut curve = Line::create_line_segment(
+                    3,
+                    Point3::new(x, 10.0, -2.0),
+                    Point3::new(x, 10.0, 6.0),
+                    None,
+                )
+                .unwrap();
+                curve.edit_parameterization(&interval(-2.0, 6.0)).unwrap();
+                super::super::p1::set_rail_curve(fb.brep_mut(), rail, Curve::from(curve)).unwrap();
+                let prim = primary_edgeuse(fb.brep(), rail).unwrap().unwrap();
+                let mate = eu1::mate(fb.brep(), prim).unwrap().unwrap();
+                fb.set_uv(mate, Some(iso_v_line(&interval(-2.0, 6.0), 0.0).unwrap()))
+                    .unwrap();
+                geom.set_rail(index, Some(rail));
+            }
+            let g = fb.add_geom(geom);
+            fb.trim_rail_curves(&k, g, std::slice::from_ref(&solver), &Brep::new())
+                .unwrap();
+            assert_eq!(fb.is_section(g).unwrap(), height == 0.0);
+            for rail in fb.geom(g).unwrap().rails.into_iter().flatten() {
+                let curve = edge::curve(fb.brep(), rail).unwrap().unwrap();
+                assert_eq!(curve.is_degenerate(&k, 0.0, None).unwrap(), height == 0.0);
+                let ends = curve.ends(&k).unwrap();
+                assert!((ends.end.z - ends.start.z - height).abs() < 1e-12);
+                let prim = primary_edgeuse(fb.brep(), rail).unwrap().unwrap();
+                let uv = eu1::uv_trim_curve(fb.brep(), prim).unwrap().0.unwrap();
+                let start_uv = uv.evaluate_point(&k, uv.natural_interval().min()).unwrap();
+                let end_uv = uv.evaluate_point(&k, uv.natural_interval().max()).unwrap();
+                assert!((start_uv.x - 1.0).abs() < 1e-12);
+                assert!((end_uv.x - 1.0 - height).abs() < 1e-12);
+            }
+            if height == 0.0 {
+                let rail = fb.geom(g).unwrap().rail(0).unwrap();
+                let prim = primary_edgeuse(fb.brep(), rail).unwrap().unwrap();
+                // Point rails with a nonconstant UV run can bound a surface (the poles
+                // of a spherical lune). A section test must use UV, not 3D endpoints.
+                fb.set_uv(prim, Some(iso_v_line(&interval(0.0, 1.0), 0.0).unwrap()))
+                    .unwrap();
+                assert!(!fb.is_section(g).unwrap());
+                // Nor do constant UV rails at different u values bound one section.
+                fb.set_uv(
+                    prim,
+                    Some(Curve::from(
+                        BSplineCurve::create_degenerate_curve(2, Point3::ZERO).unwrap(),
+                    )),
+                )
+                .unwrap();
+                assert!(!fb.is_section(g).unwrap());
+            }
+        }
     }
 
     /// solidcraft#10850 item 3: a rail's UV line `v = 0.25` on the fillet surface, made on

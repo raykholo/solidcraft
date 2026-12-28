@@ -1,0 +1,1 @@
+blend: cliff rollover clips the rail's own cross section rather than the neighboring round's section at a shared corner vertex (#42385)

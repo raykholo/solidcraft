@@ -97,6 +97,9 @@
 //!   rail/rail system on their exact continuations. It is solved without patch-domain
 //!   bounds: a corner's rails can meet farther past a short edge than half its span.
 //!   The later rail classification and trimming still use the faces' boundaries.
+//! - **Cliff corner sections.** A rail's section is selected from its own geometry's
+//!   side uses. At a shared corner vertex the neighboring round has another section;
+//!   vertex-use order does not decide which round is cut by the cliff side.
 
 use crate::blend::fillet_custom_solver::OffsetSurface;
 use crate::blend::fillet_exact::class::curves_cross;
@@ -3589,23 +3592,12 @@ impl FilletSolver {
         // At a corner: move the corner vertex to the cross section / side surface
         // intersection and trim the cross section to run from there.
         if let Some(corner_v) = adj_corner_vert {
-            let corner_edges = vertex::edges(pseudo.brep(), corner_v, None)?;
-
-            // the last CROSS_SECTION and SPLIT_FACE fillet edges of the list
-            let mut split_edge: Option<EdgeId> = None;
-            let mut cross_section: Option<EdgeId> = None;
-            for fe in &corner_edges {
-                match pseudo.fillet_edge(*fe)?.fillet_edge_type() {
-                    FilletEdgeType::CrossSection => cross_section = Some(*fe),
-                    FilletEdgeType::SplitFace => split_edge = Some(*fe),
-                    _ => {}
-                }
-            }
+            let (cross_section, split_edge) = cliff_corner_edges(pseudo, rail_on_cliff, corner_v)?;
             let cross_section = cross_section.ok_or_else(|| {
                 SolidError::blend_null_defect(
                     OP_C,
-                    "the corner vertex has no cross-section fillet edge, though the \
-                         corner's cross section is built at its vertex before the roll-over",
+                    "the rail's geometry has no cross-section fillet edge at its corner, though \
+                         the corner's cross section is built before the roll-over",
                 )
             })?;
 
@@ -3985,6 +3977,46 @@ fn edge_zone_kernel(k: &Kernel, tol: f64) -> Kernel {
     tk.seed = k.seed;
     tk.cancel.clone_from(&k.cancel);
     tk
+}
+
+/// The section of the round that owns `rail`, and the split-face edge at `corner`.
+/// A shared corner vertex also has the next round's section: that section is not a
+/// boundary of this rail's face. Read the retained side uses, including sections made
+/// by `CreateEndCurve` whose use has no geometry back pointer.
+fn cliff_corner_edges(
+    pseudo: &FilletBrep,
+    rail: EdgeId,
+    corner: VertexId,
+) -> Result<(Option<EdgeId>, Option<EdgeId>)> {
+    let primary = eu::primary_edgeuse(pseudo.brep(), rail)?
+        .ok_or_else(|| invalid("rail without edge use"))?;
+    let geom = pseudo
+        .fillet_edgeuse(primary)?
+        .fillet_geom()
+        .ok_or_else(|| {
+            SolidError::blend_null_defect(
+                OP,
+                "the cliff rail has no geometry, though its uses are assigned to the round \
+             before classification",
+            )
+        })?;
+    let mut section = None;
+    let mut split = None;
+    for edge in vertex::edges(pseudo.brep(), corner, None)? {
+        match pseudo.fillet_edge(edge)?.fillet_edge_type() {
+            FilletEdgeType::CrossSection => {
+                for &side in &pseudo.geom(geom)?.side_eus {
+                    if eu::edge(pseudo.brep(), side)? == Some(edge) {
+                        section = Some(edge);
+                        break;
+                    }
+                }
+            }
+            FilletEdgeType::SplitFace => split = Some(edge),
+            _ => {}
+        }
+    }
+    Ok((section, split))
 }
 
 /// The first 'support' edge (`SM_FE_ON_EXTEND_EDGE` or `SM_FE_SPLIT_FACE`) at fillet
@@ -4981,6 +5013,159 @@ mod tests {
         );
         let r = run(&k, &pseudo, rail, &cc, &mut RolloverSideEdge::default());
         assert_eq!(r.unwrap_err().upstream_status(), Some(1001));
+    }
+
+    /// The owned section C=(0,0,1)..D=(0,1,-1) meets z=0 at (0,1/2,0),
+    /// leaving its parameter interval [1/2,1]. A neighboring section C..W either
+    /// misses z=0 (W.z=1), or meets it only at W (W.z=0), leaving zero length if
+    /// it is selected instead. Neither section belongs to the other round.
+    fn clip_cliff_section_with_neighbor(neighbor_height: f64, turned: bool, neighbor_first: bool) {
+        use crate::topology::Face;
+
+        let k = Kernel::default();
+        let map = |p: Point3| {
+            if turned {
+                Point3::new(p.z, -p.x, p.y)
+            } else {
+                p
+            }
+        };
+        let mut solver = FilletSolver::new(1e-6, 0.1, 0.01);
+        solver.executive = Some(FilletExecutiveRef);
+        let mut pseudo = FilletBrep::new();
+        let mut new_vertex = |point| {
+            let v = pseudo.brep_mut().add_vertex(map(point)).unwrap();
+            let mut record = FilletVertex::new(&k, None);
+            record.set_status(FilStatus::Processed);
+            pseudo.insert_fillet_vertex(v, record);
+            v
+        };
+        let corner = new_vertex(Point3::new(0.0, 0.0, 1.0));
+        let end = new_vertex(Point3::new(0.0, 1.0, -1.0));
+        let neighbor_end = new_vertex(Point3::new(1.0, 0.0, neighbor_height));
+        let rail_end = new_vertex(Point3::new(2.0, 0.0, 1.0));
+        pseudo
+            .fillet_vertex_mut(corner)
+            .unwrap()
+            .set_fillet_corner(Some(FilletCornerId(0)));
+        let geom = pseudo.add_geom(
+            FilletGeom::new(
+                &k,
+                Some((FilletSolverId(0), &solver)),
+                FilletGeomType::Default,
+            )
+            .unwrap(),
+        );
+        let other_geom = pseudo.add_geom(
+            FilletGeom::new(
+                &k,
+                Some((FilletSolverId(0), &solver)),
+                FilletGeomType::Default,
+            )
+            .unwrap(),
+        );
+        let rail = pseudo
+            .make_fillet_edge(Some(corner), Some(rail_end), None)
+            .unwrap();
+        let rail_use = eu::primary_edgeuse(pseudo.brep(), rail).unwrap().unwrap();
+        pseudo
+            .set_edgeuse_fillet_geom(rail_use, Some(geom))
+            .unwrap();
+        pseudo.geom_mut(geom).unwrap().set_rail(0, Some(rail));
+        let mut section = None;
+        let ends = if neighbor_first {
+            [(neighbor_end, other_geom), (end, geom)]
+        } else {
+            [(end, geom), (neighbor_end, other_geom)]
+        };
+        for (v, owner) in ends {
+            let edge = pseudo
+                .make_fillet_edge(Some(corner), Some(v), None)
+                .unwrap();
+            pseudo
+                .fillet_edge_mut(edge)
+                .unwrap()
+                .set_fillet_edge_type(FilletEdgeType::CrossSection);
+            let curve = BSplineCurve::create_line_segment(
+                3,
+                pseudo.vertex_point(corner).unwrap(),
+                pseudo.vertex_point(v).unwrap(),
+            )
+            .unwrap();
+            set_edge_curve(pseudo.brep_mut(), edge, Some(Curve::from(curve))).unwrap();
+            let primary = eu::primary_edgeuse(pseudo.brep(), edge).unwrap().unwrap();
+            pseudo
+                .set_edgeuse_fillet_geom(primary, Some(owner))
+                .unwrap();
+            pseudo
+                .geom_mut(owner)
+                .unwrap()
+                .add_side_fillet_edgeuse(primary);
+            if owner == geom {
+                section = Some(edge);
+            }
+        }
+        let mut target = Brep::new();
+        let shell = target.add_shell().unwrap();
+        let side = target
+            .add_face_record(Face {
+                surface: Some(Surface::from(Plane::from_normal(
+                    map(Point3::ZERO),
+                    map(Vec3::Z),
+                ))),
+                ..Face::new(shell)
+            })
+            .unwrap();
+        // Trimming does not read the side edge; the side face supplies its exact plane.
+        solver
+            .create_cliff_roll_over_side_fg(
+                &k,
+                &target,
+                &mut pseudo,
+                FilletSolverId(0),
+                rail,
+                EdgeId::from_index(0),
+                side,
+                true,
+                0.0,
+            )
+            .unwrap();
+        assert!(
+            pseudo
+                .vertex_point(corner)
+                .unwrap()
+                .distance(map(Point3::new(0.0, 0.5, 0.0)))
+                < 1e-12
+        );
+        let curve = edge::curve(pseudo.brep(), section.unwrap())
+            .unwrap()
+            .unwrap();
+        assert!((curve.natural_interval().min() - 0.5).abs() < 1e-12);
+        assert!((curve.natural_interval().max() - 1.0).abs() < 1e-12);
+        let length = curve.length(&k, &curve.natural_interval(), 1e-9).unwrap();
+        assert!((length - 5.0_f64.sqrt() / 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_cliff_uses_its_own_section_when_the_neighbor_misses_the_side() {
+        // The neighbor already works when the right section happens to be last.
+        clip_cliff_section_with_neighbor(1.0, false, true);
+        // Without the ownership fix this selects C..W and reports a missed side.
+        clip_cliff_section_with_neighbor(1.0, false, false);
+    }
+
+    #[test]
+    fn a_cliff_does_not_trim_the_neighbor_section_to_its_far_endpoint() {
+        // Without the ownership fix the unrelated C..W is trimmed to [1,1].
+        clip_cliff_section_with_neighbor(0.0, false, false);
+    }
+
+    #[test]
+    fn cliff_section_ownership_survives_a_turn_and_reflection() {
+        for neighbor_height in [1.0, 0.0] {
+            clip_cliff_section_with_neighbor(neighbor_height, true, true);
+            clip_cliff_section_with_neighbor(neighbor_height, true, false);
+        }
     }
 
     #[test]
