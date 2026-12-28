@@ -4267,6 +4267,85 @@ fn a_ball_bounded_by_its_seam_and_a_point_it_touches_at() {
     }
 }
 
+/// A radius-5 ball closed by discs at x = 4 and, for two openings, y = -4. Its separate seam
+/// runs through -x from (0, 0, -5) to (0, 0, 5), clear of both openings. The sphere's written
+/// axis is independent of that seam. `turned` cycles the coordinates, a proper rotation.
+fn ball_with_separate_seam(axis: V, turned: bool, openings: usize) -> p21::Exchange {
+    use std::f64::consts::PI;
+    let turn = |[x, y, z]: V| if turned { [z, x, y] } else { [x, y, z] };
+    let mut w = W::default();
+    let south = w.vertex(turn([0.0, 0.0, -5.0]));
+    let north = w.vertex(turn([0.0, 0.0, 5.0]));
+    let meridian = w.circle([0.0; 3], turn([0.0, 1.0, 0.0]), turn([-1.0, 0.0, 0.0]), 5.0);
+    let seam = w.add(format!("EDGE_CURVE('',#{south},#{north},#{meridian},.T.)"));
+    let out = w.oe(seam, true);
+    let back = w.oe(seam, false);
+    let mut bounds = vec![w.bound(&[out, back], true, true)];
+    let mut faces = Vec::new();
+    // The closest point to the written pole is between two of the sixteen parameter parts,
+    // not at a part boundary. The physical circles remain exactly x=4 and y=-4, radius 3.
+    let (s, c) = det::sin_cos(PI / 16.0);
+    for (d, x) in [([1.0, 0.0, 0.0], [0.0, c, s]), ([0.0, -1.0, 0.0], [c, 0.0, s])].into_iter().take(openings) {
+        let centre = d.map(|v| 4.0 * v);
+        let at = std::array::from_fn(|i| centre[i] + 3.0 * x[i]);
+        let v = w.vertex(turn(at));
+        let circle = w.circle(turn(centre), turn(d), turn(x), 3.0);
+        let edge = w.add(format!("EDGE_CURVE('',#{v},#{v},#{circle},.T.)"));
+        let sphere_use = w.oe(edge, false);
+        bounds.push(w.bound(&[sphere_use], false, true));
+        let disc_use = w.oe(edge, true);
+        let disc_bound = w.bound(&[disc_use], true, true);
+        let plane = w.plane(turn(centre), turn(d), turn(x));
+        faces.push(w.face(&[disc_bound], plane, true));
+    }
+    let reference = if axis[2].abs() < 0.5 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let placement = w.axis([0.0; 3], turn(axis), turn(reference));
+    let sphere = w.add(format!("SPHERICAL_SURFACE('',#{placement},5.)"));
+    faces.push(w.face(&bounds, sphere, true));
+    let shell = closed_shell(&mut w, &faces);
+    let solid = w.add(format!("MANIFOLD_SOLID_BREP('ball',#{shell})"));
+    w.file_with_uncertainty(&[solid], 1e-9)
+}
+
+/// #40551: the written pole is δ from the rim point (4,3,0), inside and outside the opening;
+/// its axis has no relation to the separate seam's poles. Each disc removes a cap of height 1:
+/// Vcap = π h² (3R-h)/3 = 14π/3. Thus one opening leaves 162π mm³, two leave 472π/3 mm³.
+/// The caps do not overlap: x≥4 and y≤-4 would give x²+y²≥32>25. Their areas replace 10π
+/// of sphere by 9π of disc each, so the total area is (100-openings)π mm².
+#[test]
+fn a_ball_with_a_separate_seam_and_a_written_pole_beside_a_rim_imports_whole() {
+    use std::f64::consts::PI;
+    let rim_angle = det::atan2(3.0, 4.0);
+    // Zero is the existing pole-crossing case; the far axis (+z) is the working neighbour.
+    for turned in [false, true] {
+        for openings in [1, 2] {
+            let near = [-0.1, -0.03, -1e-3, -1e-5, -1e-7, 0.0, 1e-7, 1e-5, 1e-3, 0.03, 0.1].into_iter().map(|delta| {
+                let (s, c) = det::sin_cos(rim_angle + delta);
+                (format!("delta {delta}"), [c, s, 0.0])
+            });
+            for (placement, axis) in near.chain(std::iter::once(("far axis".into(), [0.0, 0.0, 1.0]))) {
+                let case = format!("rotation {turned}, openings {openings}, {placement}");
+                let ex = ball_with_separate_seam(axis, turned, openings);
+                let read = read_solids_with(&ex, &KernelTrims);
+                assert!(read.failures.is_empty(), "{case}: {:?}", read.failures);
+                let [solid] = read.solids.as_slice() else { panic!("{case}: {} solids", read.solids.len()) };
+                assert!(!solid.sheet, "{case}: {:?}", solid.notes);
+                assert_eq!(solid.brep.faces.len(), openings + 1, "{case}: {:?}", solid.notes);
+                solidcore_ops::record_check::validate(&solid.brep).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                solidcore_ops::record_check::agreement(&solid.brep).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let (body, _) = solidcore_ops::body::Body::from_record(&solid.brep, false).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let check = body.check(solidcore_ops::check::CheckLevel::All).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                assert!(check.is_valid(), "{case}: {check}");
+                let mass = body.mass_properties(1e-9).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let expected = (500.0 - 14.0 * openings as f64) * PI / 3.0;
+                assert!((mass.volume - expected).abs() < 1e-6 * expected, "{case}: volume {} vs {expected}", mass.volume);
+                let area = (100.0 - openings as f64) * PI;
+                assert!((mass.area - area).abs() < 1e-6 * area, "{case}: area {} vs {area}", mass.area);
+            }
+        }
+    }
+}
+
 /// A disk bounded by a closed quadratic B-spline written unclamped (uniform knots from −2 to 6,
 /// its first two points repeated at the end, as cadmpeg's N04 recipes and periodic writers do):
 /// the curve is clamped to its domain [0, 4] exactly, so its pcurve on the plane is the closed
