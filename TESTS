@@ -1,0 +1,8 @@
+solidcore-ops tilted_tube
+solidcore-ops concentric
+solidcore-kernel node_ends
+solidcore-kernel surface_intersector
+solidcore-kernel nearly_concentric
+solidcore-kernel ellipse
+solidcore-kernel surface_drop
+solidcore-kernel curve_class
