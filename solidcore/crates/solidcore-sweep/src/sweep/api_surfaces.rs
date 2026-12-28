@@ -214,7 +214,8 @@ pub fn create_skin_primitive(
 /// ([`crate::sweep::loft_sections::match_loft_section_runs`]). With `SectionMatch::All` every
 /// closed profile keeps its start and winding as given, full circles included, whatever
 /// `align_circle_seams` says. With `SectionMatch::Turns` one keeps them where its plane turns
-/// from the one before without facing back, unless either of the two is a full circle.
+/// from the one before without facing back, unless both are full circles. A circle beside
+/// another outline keeps the directions it was matched at.
 /// Everything else, and every profile with `SectionMatch::Unmatched`, has its start aligned with
 /// the profile planes superposed by their least rotation, as closed-section matching does; there
 /// a full circle keeps its drawn start when `align_circle_seams` is false.

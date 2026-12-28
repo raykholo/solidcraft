@@ -11,6 +11,49 @@ fn square(half: f64) -> Loop2 {
     Loop2::polygon(&[Vec2::new(-half, -half), Vec2::new(half, -half), Vec2::new(half, half), Vec2::new(-half, half)])
 }
 
+/// The report's four-point outline with explicit standard ellipse handles. Automatic
+/// matching chooses its own circle breaks, so print its volume beside the cardinal
+/// correspondence's hand result, rather than asserting their parametrizations equal.
+#[test]
+fn smooth_outline_to_circle_diagnoses_the_app_pairing() {
+    use cad_geom::det::DetMath;
+    use solidcore_record::Seg2;
+    let k = 4.0 * (std::f64::consts::SQRT_2 - 1.0) / 3.0;
+    let v = Vec2::new;
+    let controls = [
+        [v(25.0, 0.0), v(25.0, 15.0*k), v(25.0*k, 15.0), v(0.0, 15.0)],
+        [v(0.0, 15.0), v(-25.0*k, 15.0), v(-25.0, 15.0*k), v(-25.0, 0.0)],
+        [v(-25.0, 0.0), v(-25.0, -20.0*k), v(-25.0*k, -20.0), v(0.0, -20.0)],
+        [v(0.0, -20.0), v(25.0*k, -20.0), v(25.0, -20.0*k), v(25.0, 0.0)],
+    ];
+    let outline = Loop2 {
+        segs: controls.into_iter().map(|[p0,p1,p2,p3]| Seg2::Cubic { p0,p1,p2,p3 }).collect(),
+    };
+    for degrees in [50.0, 90.0, -90.0] {
+        let angle = degrees * PI / 180.0;
+        let (s,c) = (angle.det_sin(), angle.det_cos());
+        let upper = Plane {
+            origin: Vec3::new(100.0*(1.0-c), 0.0, 100.0*s),
+            x: Vec3::new(c, 0.0, -s),
+            y: Vec3::Y,
+        };
+        for reversed in [false,true] {
+            let row = format!("app angle={degrees} reversed={reversed}");
+            let mut sections = [
+                (Plane::XY, Region2 { outer: outline.clone(), holes: vec![] }),
+                (upper, Region2 { outer: Loop2::circle(Vec2::ZERO,20.0), holes: vec![] }),
+            ];
+            if reversed { sections.reverse(); }
+            let body = crate::loft_regions_shaped(&sections, &[false;5], &crate::LoftShape::default())
+                .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            assert!(body.validity().is_empty(), "{row}: {:?}", body.validity());
+            let volume = measure(&body).unwrap_or_else(|e| panic!("{row}: {e:?}")).volume;
+            eprintln!("DIAG {row} volume={volume} cardinal={} quarter_low={} quarter_high={}",
+                132221.5194916267*s.abs(), 86887.7577679728*s.abs(), 88543.4893635698*s.abs());
+        }
+    }
+}
+
 fn check(body: &Body, volume: f64, tol: f64) {
     assert!(body.validity().is_empty(), "{:?}", body.validity());
     assert_eq!(body.shell_count(), 1);

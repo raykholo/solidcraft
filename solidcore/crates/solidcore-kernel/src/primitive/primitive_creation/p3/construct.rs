@@ -450,6 +450,7 @@ fn align_section_loop(
         let first = rest.next();
         segments = rest.chain(first).collect();
     }
+    eprintln!("DIAG alignment shift={best_shift} score={best_score} planes={} reverse={reverse}", planes.is_some());
     if edges.len() == segments.len() {
         let mut rest = std::mem::take(edges).into_iter();
         let head: Vec<_> = rest.by_ref().take(best_shift).collect();
@@ -1262,14 +1263,43 @@ impl PrimitiveCreation {
             let mut current_circles = Vec::new();
             for (j, (mut composite, mut edges)) in composites.into_iter().enumerate() {
                 let circle = loop_circle_centre(&composite);
-                let round =
-                    circle.is_some() || previous_circles.get(j).is_some_and(Option::is_some);
+                // A circle beside an outline inherits that outline's matched directions.
+                // Only two full circles have no outline correspondence to preserve.
+                let circles =
+                    circle.is_some() && previous_circles.get(j).is_some_and(Option::is_some);
                 // Matched sections are wound and started as the match pairs them: kept.
                 let kept = match starts.matched {
                     SectionMatch::Unmatched => false,
-                    SectionMatch::Turns => alignment_planes.is_some() && !reverse && !round,
+                    SectionMatch::Turns => alignment_planes.is_some() && !reverse && !circles,
                     SectionMatch::All => true,
                 };
+                let was_kept = match starts.matched {
+                    SectionMatch::Unmatched => false,
+                    SectionMatch::Turns => alignment_planes.is_some() && !reverse
+                        && circle.is_none() && !previous_circles.get(j).is_some_and(Option::is_some),
+                    SectionMatch::All => true,
+                };
+                let spline = composite.segments().iter().any(|s| {
+                    matches!(s.curve.kind(), crate::curve::curve::CurveKind::BSpline(_))
+                });
+                eprintln!(
+                    "DIAG section={i} loop={j} matched={:?} align={align} reverse={reverse} planes={} circle={} before_circle={} segments={} spline={spline} kept={kept} was_kept={was_kept}",
+                    starts.matched, alignment_planes.is_some(), circle.is_some(),
+                    previous_circles.get(j).is_some_and(Option::is_some), composite.num_segments()
+                );
+                if align && kept && !was_kept {
+                    if let Some(previous) = previous_loops.get(j) {
+                        let from = composite.clone().make_composite_nurb()
+                            .and_then(|c| c.evaluate_point(c.natural_interval().min()));
+                        let mut old = composite.clone();
+                        let mut old_edges = edges.clone();
+                        let result = align_section_loop(a.kernel(brep)?, &mut old, &mut old_edges,
+                            previous, reverse, alignment_planes);
+                        let to = old.make_composite_nurb()
+                            .and_then(|c| c.evaluate_point(c.natural_interval().min()));
+                        eprintln!("DIAG old alignment section={i} loop={j} from={from:?} to={to:?} result={result:?}");
+                    }
+                }
                 if align && !kept {
                     if let Some(previous) = previous_loops.get(j) {
                         align_section_loop(
