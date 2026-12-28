@@ -1228,12 +1228,14 @@ impl FilletSolver {
         store_parts(ops.solver(), pseudo, fillet_geom, parts)
     }
 
-    /// Sweep the section of a two-offset blend along its exact line spine between planes.
+    /// Sweep the section of a two-offset blend along its exact line spine.
     /// A chord sweeps a plane and keeps its certified chord definition. A tangent conic
     /// sweeps an exact rational surface by translation.
     ///
     /// The sweep extends along the spine as the trace requires, with u along the spine
-    /// and v across the section. Returns false where a support is curved.
+    /// and v across the section. A chord also sweeps a plane beside cylindrical supports
+    /// invariant along that spine; it needs no ill-conditioned procedural station solve.
+    /// Other curved supports and a conic beside a curved support return false.
     ///
     /// # Errors
     ///
@@ -1249,15 +1251,39 @@ impl FilletSolver {
         tsects: &[TsectPnt],
         fillet_geom: Option<FilletGeomId>,
     ) -> Result<bool> {
-        // the chord's exact class is a line spine between planes; a plane beside a
-        // cylinder (also a line spine) keeps its traced chord and its definition
+        use crate::surface::implicit::AnalyticSupport;
+        use crate::surface::surface::SurfaceKind;
+
+        let conic = fsg_type(ops.solver())? == FilletSurfaceGeneratorType::Conic;
+        let mut planes = true;
+        let mut exact_supports = true;
         for rail in 0..2 {
-            if !matches!(
-                Self::chord_support(ops, rail)?.kind(),
-                crate::surface::surface::SurfaceKind::Plane(_)
-            ) {
-                return Ok(false);
+            let support = Self::chord_support(ops, rail)?;
+            if !matches!(support.kind(), SurfaceKind::Plane(_)) {
+                if conic {
+                    return Ok(false);
+                }
+                planes = false;
+                // The spine classifier can also recognise an approximate quadric.
+                // Only a cylinder whose net proves its label gains an exact chord.
+                let kind = AnalyticSupport::of(support);
+                let cylinder = matches!(kind, Some(AnalyticSupport::Cylinder { .. }));
+                exact_supports &= cylinder && AnalyticSupport::label_stands(k, support)?;
             }
+        }
+        eprintln!(
+            "DIAG line chord: planes={planes} exact_supports={exact_supports} conic={conic} class={blend:?}"
+        );
+        if !planes
+            && (!exact_supports
+                || crate::blend::fillet_exact::chord_implicit(blend).is_none()
+                || !blend.inputs.is_some_and(|inputs| {
+                    ops.solver()
+                        .chamfer
+                        .is_some_and(|c| c.holds(inputs.offsets.map(f64::abs)))
+                }))
+        {
+            return Ok(false);
         }
         let (t_first, t_last) = first_last(tsects)?;
         let start_uv0 = t_first.uv_pos(SrfIndex::First);
@@ -1319,7 +1345,7 @@ impl FilletSolver {
         }
 
         // u runs along the spine and v from the first rail to the second.
-        let surface = if fsg_type(ops.solver())? == FilletSurfaceGeneratorType::Conic {
+        let surface = if conic {
             let start = Self::tangent_conic(center0, start_pnt0, start_pnt1)?;
             let mut end = start.clone();
             let mut translation = Axis2Placement::default();
@@ -1341,8 +1367,13 @@ impl FilletSolver {
                 [start_pnt0, start_pnt1],
                 [center0, center1],
                 b.tolerance(),
+                blend,
             )?;
             chord.recertify(k, &plane)?;
+            eprintln!(
+                "DIAG exact chord certified: starts={:?} ends={:?} centres={:?}",
+                [start_pnt0, start_pnt1], [end_pnt0, end_pnt1], [center0, center1]
+            );
             plane.set_exact_round(Some(chord));
             plane
         };
@@ -1426,7 +1457,7 @@ impl FilletSolver {
     }
 
     /// The definition [`FilletSolver::calc_line_spine_two_offset_geom`]'s plane keeps: the
-    /// chord between its two planar supports (`ExactRound::chord`), read at `feet` (the
+    /// chord between its two supports (`ExactRound::chord`), read at `feet` (the
     /// rails' first ends) and the centre `centres[0]` on the offsets' line, with the
     /// centre's signed offsets along the faces' normals; its sizes are those the solver
     /// was made for where they give those offsets, else the offsets' own at the wedge
@@ -1435,7 +1466,7 @@ impl FilletSolver {
     ///
     /// # Errors
     ///
-    /// `InvalidInput` for a support that is not a plane or sizes that fold;
+    /// `InvalidInput` for missing class inputs or sizes, or sizes that fold;
     /// those of the evaluations and the definition.
     fn line_spine_chord(
         ops: &dyn FilletSolverOps,
@@ -1443,6 +1474,7 @@ impl FilletSolver {
         feet: [Point3; 2],
         centres: [Point3; 2],
         tol: f64,
+        blend: &ExactBlend,
     ) -> Result<crate::surface::procedural_blend::exact::ExactRound> {
         use crate::blend::fillet_exact::ClassInputs;
         use crate::nurbs::knots::Side;
@@ -1451,6 +1483,22 @@ impl FilletSolver {
         use crate::surface::surface::SurfaceKind;
         let [c0, c1] = centres;
         let supports = [Self::chord_support(ops, 0)?, Self::chord_support(ops, 1)?];
+        if !supports.iter().all(|s| matches!(s.kind(), SurfaceKind::Plane(_))) {
+            // Normals are constant along these rulings, so the classification's UVs
+            // give the same normals at the extended ends too. Keep its signed offsets;
+            // deriving them again from nearly tangent normals loses their precision.
+            let mut inputs = blend
+                .inputs
+                .ok_or_else(|| invalid("a line chord needs its class inputs"))?;
+            inputs.centre = c0;
+            let chamfer = ops
+                .solver()
+                .chamfer
+                .ok_or_else(|| invalid("a curved support's line chord needs its sizes"))?;
+            let mut leader = BSplineCurve::create_line_segment(3, c0, c1)?;
+            leader.set_out_of_bounds_enabled(true);
+            return ExactRound::chord(k, supports, chamfer, Some(&leader), inputs);
+        }
         let mut uv = [Point2::new(0.0, 0.0); 2];
         let mut signed = [0.0; 2];
         let mut inward = [Vec3::ZERO; 2];

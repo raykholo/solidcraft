@@ -2721,6 +2721,9 @@ impl FilletSession<'_> {
                         // face all the same, at another size than the one asked.
                         match chamfer_section::offsets(wedge, bends, size)? {
                             chamfer_section::Section::Fits(along_first) => {
+                                eprintln!(
+                                    "DIAG section offsets: edge={id:?} wedge={wedge} bends={bends:?} size={size:?} offsets={along_first:?}"
+                                );
                                 section_feet =
                                     chamfer_section::contact_coordinates(wedge, bends, size);
                                 if on_second {

@@ -3127,9 +3127,15 @@ fn solve_station_body(
             converged = true;
         }
         last = Some((res, step));
+        if it == 0 || it >= 48 {
+            eprintln!(
+                "DIAG station: s={s} it={it} seed={seed:?} x={x:?} offsets={r:?} sides={side:?} residual={res} step={step}"
+            );
+        }
         it += 1;
     }
     if !converged {
+        eprintln!("DIAG station failed: s={s} seed={seed:?} final={x:?} last={last:?}");
         return Err(SolidError::blend(
             OP,
             BlendFailure::StationDidNotConverge {

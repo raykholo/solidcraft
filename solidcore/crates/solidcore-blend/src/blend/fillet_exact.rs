@@ -2118,9 +2118,10 @@ fn ball_on_face_along_arc(
 /// rebuilt through refined points (`SmFilletGeom::ReCalcFilletGeom`). Returns whether it
 /// was built (`false`: the round is traced).
 ///
-/// A line spine is the cylinder about it (a chamfer on one, or one whose trace ends at one
-/// centre, is traced); a circle the section turned about the common axis; a point the
-/// ball's piece between two contact circles (not rebuilt on a recalc), or with one face's
+/// A line spine is the cylinder about it, or a chamfer's plane where both supports are
+/// invariant along it (one whose trace ends at one centre is traced); a circle is the
+/// section turned about the common axis; a point is the ball's piece between two contact
+/// circles (not rebuilt on a recalc), or with one face's
 /// offset collapsed and the other's not, the ball's triangle (solidcore #2403, rebuilt).
 ///
 /// A geometry built here is marked [`FilletGeom::exact_class`](crate::blend::fillet_geom::p1::FilletGeom::exact_class)
@@ -2610,6 +2611,35 @@ fn exact_fillet_geom_of_class(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_chord_requires_exactly_parallel_cylinder_axes() {
+        // Radius-5 cylinders at x=0 and x=8, offset inward by 1, touch on x=4,z=0.
+        // Their feet are x=5 and x=3, so the chord's plane is z=0.
+        let cylinder = |x| BlendQuadric {
+            kind: QuadricKind::Cylinder,
+            point: Point3::new(x, 0.0, 0.0),
+            dir: Vec3::Y,
+            radius: 5.0,
+            ..BlendQuadric::default()
+        };
+        let inputs = ClassInputs {
+            uv: [Point2::new(0.0, 0.0); 2],
+            offsets: [-1.0; 2],
+            centre: Point3::new(4.0, 5.0, 0.0),
+            tol: 1e-6,
+            ball_on_collapsed: false,
+            radii_can_change: false,
+        };
+        let mut blend = classify_faces([cylinder(0.0), cylinder(8.0)], &inputs);
+        assert!(chord_implicit(&blend).is_some());
+        blend.faces[0].dir = -Vec3::Y;
+        assert!(chord_implicit(&blend).is_some());
+        // Squaring this cross product underflows to zero. The expansion test still
+        // sees a nonzero tilt and leaves the existing traced construction in charge.
+        blend.faces[0].dir = Vec3::new(1e-200, 1.0, 0.0);
+        assert!(chord_implicit(&blend).is_none());
+    }
 
     /// A cylinder R 10, 20 high, its top rim rounded 2 (a round of the circle class): the
     /// round's net, without its definition, and the definition.

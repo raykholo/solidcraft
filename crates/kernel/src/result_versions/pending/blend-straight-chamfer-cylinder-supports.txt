@@ -1,0 +1,1 @@
+blend: straight-spine chamfers beside cylindrical faces keep an exact plane instead of re-solving nearly singular offsets (#43031)
