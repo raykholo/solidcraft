@@ -7049,6 +7049,34 @@ fn a_two_sided_taper_drafts_each_side_by_its_own_taper() {
     }
 }
 
+/// The issue's cubic has area 60 and perimeter 30. Its growing half has volume
+/// 750 + 10(2 + pi/2)/3 = 761.902654; integrating the shrinking parallel, trimmed
+/// at s^4 = 1 + 4d/15 (s = 1 - 2t, d the signed offset), gives 461.963 mm^3.
+/// Their sum rounds to 1223.87. Swapping the tapers reflects the body in XY.
+#[test]
+fn opposite_tapers_on_a_spline_keep_the_volume_when_turned_over() {
+    let angle = 5.710_593_137_499_643;
+    let mut volumes = Vec::new();
+    for (first, second) in [(angle, -angle), (-angle, angle), (angle, -angle + 0.000_001)] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane":"XY"}));
+        run(&mut s, "sketch.spline.control_knots", json!({
+            "points":[[0,0],[0,10],[10,10],[10,0]], "degree":3,
+            "knots":[0,0,0,0,1,1,1,1]
+        }));
+        run(&mut s, "sketch.line", json!({"points":[[0,0],[10,0]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance":10,"distance2":10,"taper":first,"taper2":second}));
+        let body = &s.model.state().bodies[0].body;
+        let volume = solidcraft_kernel::measure(body).unwrap_or_else(|e| panic!("tapers {first}/{second}: {e:?}")).volume;
+        eprintln!("DIAG measured tapers={first}/{second} volume={volume:.12}");
+        assert!((volume - 1223.87).abs() < 0.006, "tapers {first}/{second}: {volume}");
+        volumes.push(volume);
+    }
+    assert!((volumes[0] - volumes[1]).abs() < 0.002, "turned over: {volumes:?}");
+    assert!((volumes[0] - volumes[2]).abs() < 0.002, "near opposite: {volumes:?}");
+}
+
 /// A two-sided drafted cut inside a block (#22419) takes out exactly the two frusta: the block,
 /// 50 x 40 x 40 from (-10, -10, -20), less frustum_12(tan 6) + frustum_5(tan -3) over the
 /// 30 x 20 profile, which stays inside it (it grows at most 12 tan 6 = 1.3 mm).
