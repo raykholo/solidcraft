@@ -1,0 +1,1 @@
+offset: closed variable rounds and requested strips retain their checked radius-fit joints; refused variable-round skins cut unused per-end continuation without changing successful builds (#42139)

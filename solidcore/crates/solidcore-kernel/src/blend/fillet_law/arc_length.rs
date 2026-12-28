@@ -463,8 +463,9 @@ impl FilletLaw {
     /// The law read at the edge parameter `t` is this law's at `u(t)`, the parameter that
     /// runs with the arc length ([`ArcLengthMap`]). As a function of the share `T` of the
     /// interval (from the law's start) it is a piecewise quintic: on each piece between the
-    /// map's nodes and the preimages of the radius law's knots, the Hermite quintic of its
-    /// value and first two derivatives at the piece's ends (each from inside the piece),
+    /// map's nodes (also the preimages of the radius law's knots on an open edge built
+    /// whole), the Hermite quintic of its value and first two derivatives at the piece's
+    /// ends (each from inside the piece),
     /// a piece halved until it is within `1e-12` of the radius of the law at three points
     /// inside it (`None`, the law
     /// left on the edge's parameter, where a piece is not after [`MAX_HALVINGS`]). The pieces join
@@ -533,15 +534,23 @@ impl FilletLaw {
         cuts.sort_by(f64::total_cmp);
         cuts.dedup_by(|x, y| (*x - *y).abs() <= 1.0e-13);
         // A smooth input law can be only C1: its second derivative jumps at a knot.
-        // Fit each side separately rather than halving across that jump until the fit
-        // gives up. Keep the exact law knot for its one-sided endpoint evaluations:
+        // On an open edge built whole, fit each side separately rather than halving across
+        // that jump until the fit gives up. A closed rim or a requested strip build retains
+        // its adaptive pieces: their joints also place the round's checked strips, not
+        // just its radius approximation.
+        // Moving those joints can leave a law-corner piece without a face after trimming.
+        // Keep the exact law knot for its one-sided endpoint evaluations:
         // mapping its preimage back can round to the other side of the knot.
         let mut boundaries: Vec<_> = cuts.into_iter().map(|at| (at, None)).collect();
         if let FilletLawKind::BSpline { law_curve, .. } = &self.kind {
             let (knots, _) = law_curve.knots(None)?;
             let natural = law_curve.natural_interval();
             for knot in knots {
-                if knot <= natural.min() || knot >= natural.max() {
+                if closed
+                    || self.divides_at_rounding
+                    || knot <= natural.min()
+                    || knot >= natural.max()
+                {
                     continue;
                 }
                 let share = (knot - self.edge_map.min()) / self.edge_map.length();

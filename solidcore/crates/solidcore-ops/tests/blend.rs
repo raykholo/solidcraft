@@ -21714,6 +21714,8 @@ fn a_variable_round_whose_split_at_a_slight_law_corner_fails_is_built_as_before(
 /// c r = (10 - 3 pi) / (12 - 3 pi) r inside the wall, so it sweeps (1 - pi/4) r^2 (R - c r) an
 /// angle. That circle is square to the rim where the ball's is tilted by the law's slope, which
 /// takes less than 3e-4 mm3 more here.
+/// The last four rims also build after the exact quarter turn `(x, y, z) -> (x, -z, y)`:
+/// its determinant is 1, so the volume derivation and required splits are unchanged.
 #[test]
 fn a_smooth_variable_round_of_a_cylinder_rim_is_whole_only_where_its_pieces_leave_its_edges() {
     use std::f64::consts::PI;
@@ -21732,16 +21734,31 @@ fn a_smooth_variable_round_of_a_cylinder_rim_is_whole_only_where_its_pieces_leav
         (20.68, 12.31, 0.5, (0.27, 0.563), true),
     ];
     let mut failures = Vec::new();
-    for (radius, height, r0, (at, r1), is_split) in cases {
-        let case = format!("cylinder {radius} x {height}, {r0} to {r1} at {at}");
+    let placed = cases.into_iter().flat_map(|case| {
+        [(case, false)]
+            .into_iter()
+            .chain(case.4.then_some((case, true)))
+    });
+    for ((radius, height, r0, (at, r1), is_split), turned) in placed {
+        let case = format!("cylinder {radius} x {height}, {r0} to {r1} at {at}, turned={turned}");
         // two cubics meeting at the middle point with no slope, that of the line between the
         // rim's two ends, and leaving the ends along the line to the middle point
         let third = (r1 - r0) / 3.0;
         let radii = [r0, r0 + third, r1, r1, r1, r0 + third, r0];
         let knots = [0.0, 0.0, 0.0, 0.0, at, at, at, 1.0, 1.0, 1.0, 1.0];
         let b = make_cylinder([0.0; 3], radius, height).unwrap();
-        let rim = edge_at(&b, [0.0, radius, height]);
-        let start = vertex_at(&b, [radius, 0.0, height]);
+        if turned {
+            b.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, -1.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+        }
+        let place = |[x, y, z]: [f64; 3]| if turned { [x, -z, y] } else { [x, y, z] };
+        let rim = edge_at(&b, place([0.0, radius, height]));
+        let start = vertex_at(&b, place([radius, 0.0, height]));
         if let Err(e) = fillet_variable(&b, rim, start, 3, &knots, &radii) {
             failures.push(format!("{case}: {e:?}"));
             continue;
@@ -47895,6 +47912,99 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A straight extrusion of `z = 30 - x^2/100`, `0 <= x <= 20`, through 80 mm.
+/// Its quadratic Bezier controls are `(0,30), (10,30), (20,26)`. The shear
+/// `(x,y,z) -> (x,y-x/2,z)` gives the end plane `y = -x/2` and has determinant 1.
+/// The volume before rounding is therefore `80 * (30*20 - 20^3/300) = 137600/3`.
+/// The smooth radius `r(t) = 4 - 2(1-t)^3` rises from 2 to 4 along the straight
+/// edge at `x=0, z=30`. Continued backwards it reaches zero at
+/// `s = 80(1-cbrt(2))`, about -20.8 mm, far past the slanted end's rail crossing.
+/// The per-end construction must discard that unused continuation before skinning.
+///
+/// A retained ball has `r < 5`. For `t <= 1` its positive radius is at most 4.
+/// For `t = 1+d > 1`, the trace's search interval has `d <= 2.5`, and its centre
+/// has `y = 80+80d`. To meet the prism (`y <= 80`) it needs `80d <= r = 4+2d^3`.
+/// Since `d^3 <= 6.25d`, this implies `d <= 4/67.5` and hence `r < 5`.
+/// The centre is `r` from the wall, so its roof contact has `0 <= x <= 2r < 10`
+/// and is at least 26 high. Two points of the ball differ in height by less than
+/// 10. Thus the whole prism below `z=16` remains, giving
+/// `16*20*80 <= V_round < 137600/3`. This is an enclosure,
+/// independent of the computed fillet volume. The unsheared extrusion is the
+/// already-working neighbor; reflection preserves all these bounds.
+#[test]
+fn a_smooth_round_of_an_extruded_wall_runs_only_far_enough_past_a_slanted_end() {
+    all_fixes();
+    let profile = [
+        Curve::Nurbs {
+            degree: 2,
+            points: vec![
+                [0.0, 0.0, 30.0, 1.0],
+                [10.0, 0.0, 30.0, 1.0],
+                [20.0, 0.0, 26.0, 1.0],
+            ],
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        },
+        Curve::Line {
+            start: [20.0, 0.0, 26.0],
+            end: [20.0, 0.0, 0.0],
+        },
+        Curve::Line {
+            start: [20.0, 0.0, 0.0],
+            end: [0.0, 0.0, 0.0],
+        },
+        Curve::Line {
+            start: [0.0, 0.0, 0.0],
+            end: [0.0, 0.0, 30.0],
+        },
+    ];
+    let input = extrude(
+        &profile,
+        [0.0, 1.0, 0.0],
+        80.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let mut mirrored = Vec::new();
+    for (slanted, mirror) in [(false, false), (true, false), (true, true)] {
+        let body = input.copy().unwrap();
+        let sign = if mirror { -1.0 } else { 1.0 };
+        let shear = if slanted { -0.5 * sign } else { 0.0 };
+        body.transform(&[
+            [1.0, shear, 0.0, 0.0],
+            [0.0, sign, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+        .unwrap();
+        let before = volume(&body);
+        assert!((before - 137_600.0 / 3.0).abs() < 1e-6);
+        let edge = edge_at(&body, [0.0, 40.0 * sign, 30.0]);
+        fillet_variable_from(
+            &body,
+            edge,
+            [0.0, 0.0, 30.0],
+            3,
+            &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            &[2.0, 4.0, 4.0, 4.0],
+        )
+        .unwrap();
+        let report = body.check(CheckLevel::All).unwrap();
+        assert!(
+            report.is_valid(),
+            "slanted={slanted} mirror={mirror}: {}",
+            report.text
+        );
+        let after = volume(&body);
+        assert!((25_600.0..before).contains(&after), "{after} of {before}");
+        if slanted {
+            mirrored.push(after);
+        }
+    }
+    assert!((mirrored[0] - mirrored[1]).abs() < 1e-6 * mirrored[0]);
+}
+
 /// A slab whose roof and one side are natural splines (#42139). The prism is
 /// `g(y) <= x <= 100, -80 <= y <= 80, -60 <= z <= f(y)`; without the cut `g = 0`.
 /// On a cubic span write `Y(q) = sum y_j q^j`, `Z(q) = sum z_i q^i`. Its uncut
@@ -48076,97 +48186,112 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
             if i + 2 == points.len() { 4 } else { 3 },
         ));
     }
-    let mut reflected_volumes = Vec::new();
-    let mut failures = Vec::new();
-    for (cut, mirror) in [(false, false), (true, false), (true, true)] {
-        all_fixes();
-        let roof_spans = fit_beziers(&vecs(&roof), false).unwrap();
-        for span in &roof_spans {
-            assert!(span.iter().all(|p| (-11.0..=1.0).contains(&p.y)));
-        }
-        // Continue each end by two spans: at 16 mm spacing this covers [-98, 98].
-        // The endpoint derivatives give the Bezier hull of that same polynomial.
-        for (span, a, b, target) in [
-            (roof_spans[0], -2.0, 0.0, -98.0),
-            (*roof_spans.last().unwrap(), 1.0, 3.0, 98.0),
-        ] {
-            let y = power(span.map(|p| p.x));
-            let z = power(span.map(|p| p.y));
-            assert!(value(y, a) <= target && value(y, b) >= target);
-            let dz = |q: f64| (3.0 * z[3] * q + 2.0 * z[2]) * q + z[1];
-            let ends = [
-                value(z, a),
-                value(z, a) + (b - a) * dz(a) / 3.0,
-                value(z, b) - (b - a) * dz(b) / 3.0,
-                value(z, b),
-            ];
-            assert!(ends.into_iter().all(|z| z > -24.0));
-        }
-        let sign = if mirror { -1.0 } else { 1.0 };
-        let roof_place = |p: Point2| [0.0, sign * p.x, p.y];
-        let profile =
-            |points: &[[f64; 2]], closure: [[f64; 2]; 4], place: &dyn Fn(Point2) -> [f64; 3]| {
-                let mut curves: Vec<Curve> = fit_splines(&vecs(points), false, 16_384)
-                    .unwrap()
-                    .into_iter()
-                    .map(|s| Curve::Nurbs {
-                        degree: s.degree,
-                        points: s
-                            .points
-                            .into_iter()
-                            .map(|p| {
-                                let [x, y, z] = place(p);
-                                [x, y, z, 1.0]
-                            })
-                            .collect(),
-                        knots: s.knots,
-                    })
-                    .collect();
-                for pair in closure.windows(2) {
-                    curves.push(Curve::Line {
-                        start: place(Point2::new(pair[0][0], pair[0][1])),
-                        end: place(Point2::new(pair[1][0], pair[1][1])),
-                    });
-                }
-                curves
-            };
-        let roof_profile = profile(
-            &roof,
-            [
-                [80.0, -6.74],
-                [80.0, -60.0],
-                [-80.0, -60.0],
-                [-80.0, -10.67],
-            ],
-            &roof_place,
+    all_fixes();
+    let roof_spans = fit_beziers(&vecs(&roof), false).unwrap();
+    for span in &roof_spans {
+        assert!(span.iter().all(|p| (-11.0..=1.0).contains(&p.y)));
+    }
+    // Continue each end by two spans: at 16 mm spacing this covers [-98, 98].
+    // The endpoint derivatives give the Bezier hull of that same polynomial.
+    for (span, a, b, target) in [
+        (roof_spans[0], -2.0, 0.0, -98.0),
+        (*roof_spans.last().unwrap(), 1.0, 3.0, 98.0),
+    ] {
+        let y = power(span.map(|p| p.x));
+        let z = power(span.map(|p| p.y));
+        assert!(value(y, a) <= target && value(y, b) >= target);
+        let dz = |q: f64| (3.0 * z[3] * q + 2.0 * z[2]) * q + z[1];
+        let ends = [
+            value(z, a),
+            value(z, a) + (b - a) * dz(a) / 3.0,
+            value(z, b) - (b - a) * dz(b) / 3.0,
+            value(z, b),
+        ];
+        assert!(ends.into_iter().all(|z| z > -24.0));
+    }
+    let roof_place = |p: Point2| [0.0, p.x, p.y];
+    let profile =
+        |points: &[[f64; 2]], closure: [[f64; 2]; 4], place: &dyn Fn(Point2) -> [f64; 3]| {
+            let mut curves: Vec<Curve> = fit_splines(&vecs(points), false, 16_384)
+                .unwrap()
+                .into_iter()
+                .map(|s| Curve::Nurbs {
+                    degree: s.degree,
+                    points: s
+                        .points
+                        .into_iter()
+                        .map(|p| {
+                            let [x, y, z] = place(p);
+                            [x, y, z, 1.0]
+                        })
+                        .collect(),
+                    knots: s.knots,
+                })
+                .collect();
+            for pair in closure.windows(2) {
+                curves.push(Curve::Line {
+                    start: place(Point2::new(pair[0][0], pair[0][1])),
+                    end: place(Point2::new(pair[1][0], pair[1][1])),
+                });
+            }
+            curves
+        };
+    let roof_profile = profile(
+        &roof,
+        [
+            [80.0, -6.74],
+            [80.0, -60.0],
+            [-80.0, -60.0],
+            [-80.0, -10.67],
+        ],
+        &roof_place,
+    );
+    let uncut_body = extrude(
+        &roof_profile,
+        [1.0, 0.0, 0.0],
+        100.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    assert!((volume(&uncut_body) - uncut).abs() < 1e-6);
+    let cut_body = {
+        let plan_profile = profile(
+            &plan,
+            [[50.0, 90.0], [-10.0, 90.0], [-10.0, -90.0], [20.0, -90.0]],
+            &|p| [p.x, p.y, -100.0],
         );
-        let mut body = extrude(
-            &roof_profile,
-            [1.0, 0.0, 0.0],
-            100.0,
+        let tool = extrude(
+            &plan_profile,
+            [0.0, 0.0, 1.0],
+            200.0,
             0.0,
             DraftCorner::default(),
             true,
         )
         .unwrap();
-        assert!((volume(&body) - uncut).abs() < 1e-6);
-        if cut {
-            let plan_profile = profile(
-                &plan,
-                [[50.0, 90.0], [-10.0, 90.0], [-10.0, -90.0], [20.0, -90.0]],
-                &|p| [p.x, sign * p.y, -100.0],
-            );
-            let tool = extrude(
-                &plan_profile,
-                [0.0, 0.0, 1.0],
-                200.0,
-                0.0,
-                DraftCorner::default(),
-                true,
-            )
+        boolean(uncut_body.copy().unwrap(), tool, BooleanOp::Subtract)
+            .unwrap()
+            .unwrap()
+    };
+    let mut reflected_volumes = Vec::new();
+    let mut failures = Vec::new();
+    for (cut, mirror) in [(false, false), (true, false), (true, true)] {
+        eprintln!("SPLINE_WALL case: points={} cut={cut} mirror={mirror}", roof.len());
+        let body = if cut { &cut_body } else { &uncut_body }
+            .copy()
             .unwrap();
-            body = boolean(body, tool, BooleanOp::Subtract).unwrap().unwrap();
+        if mirror {
+            body.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, -1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
         }
+        let sign = if mirror { -1.0 } else { 1.0 };
         let a = if cut { area } else { 16_000.0 };
         let before = volume(&body);
         assert!((49.0 * a..=61.0 * a).contains(&before));
@@ -48174,19 +48299,19 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
         // The pick is displaced from the exact edge: select the nearest edge,
         // just as the command does, rather than requiring the test helper's 1e-6 distance.
         let (k, brep) = kernel_copy(&body);
-        let (index, &eid) = brep
+        let (index, eid) = brep
             .edge_list()
             .iter()
             .enumerate()
-            .min_by(|(_, a), (_, b)| {
-                let gap = |e| {
-                    edge_closest_point(&k, &brep, e, Vec3::new(pick[0], pick[1], pick[2]))
-                        .unwrap()
-                        .closest
-                        .distance
-                };
-                gap(**a).total_cmp(&gap(**b))
+            .map(|(index, &e)| {
+                let gap = edge_closest_point(&k, &brep, e, Vec3::new(pick[0], pick[1], pick[2]))
+                    .unwrap()
+                    .closest
+                    .distance;
+                (index, e, gap)
             })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(index, e, _)| (index, e))
             .unwrap();
         let law = FilletLaw::of_radii(3, &knots, &radii, false).unwrap();
         let ivl = brep.edge(eid).unwrap().interval;
@@ -48228,6 +48353,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
             &radii,
         );
         if let Err(error) = made {
+            eprintln!("SPLINE_WALL refused: cut={cut} mirror={mirror}: {error:?}");
             failures.push(format!(
                 "{} points, cut={cut}, mirror={mirror}: {error:?}",
                 roof.len()
@@ -48243,6 +48369,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
             ));
         }
         let after = volume(&body);
+        eprintln!("SPLINE_WALL made: cut={cut} mirror={mirror} before={before} after={after} valid={}", report.is_valid());
         if !(18.0 * a..before).contains(&after) {
             failures.push(format!(
                 "{} points, cut={cut}, mirror={mirror}: volume {after} of {before}",

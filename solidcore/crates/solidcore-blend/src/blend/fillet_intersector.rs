@@ -1118,7 +1118,13 @@ fn within_reach<S: FilletSolverOps>(solver: &S, k: &Kernel, pnts: Vec<TsectPnt>)
                 return None;
             }
             over |= lo.x <= uv.x && uv.x <= hi.x && lo.y <= uv.y && uv.y <= hi.y;
-            *slot = base.evaluate_point(k, uv).ok()?;
+            *slot = match base.evaluate_point(k, uv) {
+                Ok(p) => p,
+                Err(error) => {
+                    eprintln!("RUN_ON unmeasured: rail={rail} uv={uv:?} own={own:?}: {error:?}");
+                    return None;
+                }
+            };
         }
         Some((at, over))
     };
@@ -1135,6 +1141,7 @@ fn within_reach<S: FilletSolverOps>(solver: &S, k: &Kernel, pnts: Vec<TsectPnt>)
     let past = |i: usize| seen.get(i).map_or(0.0, |([a, b], _)| 0.5 * a.distance(*b));
     let t = |i: usize| pnts.get(i).map_or(0.0, |p| p.curve_parameter);
     let (lo, hi) = (t(first) - past(first), t(last) + past(last));
+    eprintln!("RUN_ON reach: first={first} last={last} lo={lo} hi={hi} first_contacts={:?} last_contacts={:?}", seen.get(first), seen.get(last));
     let from = pnts
         .iter()
         .rposition(|p| p.curve_parameter <= lo)
@@ -1147,6 +1154,38 @@ fn within_reach<S: FilletSolverOps>(solver: &S, k: &Kernel, pnts: Vec<TsectPnt>)
         .take(to.saturating_add(1))
         .skip(from)
         .collect()
+}
+
+/// A shorter run-on for an edge-based per-end round, available only after its
+/// original skin was refused. The law's source does not decide which stations the
+/// end faces need: a supplied law can pinch far beyond both supports just as a
+/// measured law can. Corner solvers have no edge law and keep their continuation.
+fn unused_run_on<S: FilletSolverOps>(
+    solver: &mut S,
+    k: &Kernel,
+    pnts: &[TsectPnt],
+) -> Result<Option<Vec<TsectPnt>>> {
+    if !solver.has_variable_radius_law() {
+        return Ok(None);
+    }
+    let Some(first) = pnts.first() else {
+        return Ok(None);
+    };
+    if solver.law_radius_at(first)?.is_none() {
+        eprintln!("RUN_ON candidate: no edge law");
+        return Ok(None);
+    }
+    let ends = |points: &[TsectPnt]| {
+        (points.len(), points.first().map(|p| (p.curve_parameter, p.user_doubles)), points.last().map(|p| (p.curve_parameter, p.user_doubles)))
+    };
+    let before = ends(pnts);
+    let kept = within_reach(solver, k, pnts.to_vec());
+    eprintln!("RUN_ON candidate: before={before:?} after={:?}", ends(&kept));
+    if kept.len() == pnts.len() {
+        return Ok(None);
+    }
+    let kept = uncrowded(kept);
+    Ok((kept.len() >= 2).then_some(kept))
 }
 
 /// The share of a trace's length within which [`uncrowded`] keeps one station at each end.
@@ -2455,6 +2494,10 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             pnts = uncrowded(within_reach(solver, k, pnts));
         }
 
+        // Keep the original construction first, including successful per-end rounds.
+        // Only a skin refused at its existing cap may discard unused continuation.
+        let mut run_on_stations = solver.has_variable_radius_law().then(|| pnts.clone());
+
         // 4. Build array of knots
         for p in &pnts {
             knots.push(p.curve_parameter);
@@ -2471,7 +2514,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         //     equalised again and everything is built again, at most `SKIN_ROUNDS` times
         //     and only while every round after the first measures every span.
         let skin_held = Self::holds_skin(solver)?;
-        let station_cap = pnts.len().saturating_mul(SKIN_STATION_FACTOR);
+        let mut station_cap = pnts.len().saturating_mul(SKIN_STATION_FACTOR);
         let (deviations, curve_types) = (out.deviations.len(), out.curve_types.len());
         let mut round = 0;
         // (#15482) each span's middle section, kept across the rounds
@@ -2540,15 +2583,28 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             // bring it down: a variable round's skin can stall for a round and then come
             // within the tolerance.
             let unmeasured_again = round > 0 && !worst.is_finite();
-            if round == SKIN_ROUNDS
+            let more = if round == SKIN_ROUNDS
                 || unmeasured_again
                 || measured.saturating_add(splits.len()) > station_cap
             {
-                return Err(past_cap());
-            }
-            let Some((more, more_knots)) =
+                None
+            } else {
                 self.add_skin_stations(solver, k, pnts, knots, splits, station_cap)?
-            else {
+            };
+            let Some((more, more_knots)) = more else {
+                if let Some(original) = run_on_stations.take() {
+                    if let Some(kept) = unused_run_on(solver, k, &original)? {
+                        eprintln!("RUN_ON retry: failed_round={round} stations={measured} worst={worst} kept={}", kept.len());
+                        pnts = kept;
+                        knots = pnts.iter().map(|p| p.curve_parameter).collect();
+                        self.equalise_spans(solver, k, &mut pnts, &mut knots)?;
+                        station_cap = pnts.len().saturating_mul(SKIN_STATION_FACTOR);
+                        round = 0;
+                        mid_sections = MidSections::new();
+                        proved = SpanProofs::new();
+                        continue;
+                    }
+                }
                 return Err(past_cap());
             };
             pnts = more;
@@ -3895,6 +3951,93 @@ mod tests {
         assert_eq!(kept(&[0.0, 5.0, 10.0]), [0.0, 5.0, 10.0]);
         assert_eq!(kept(&[0.0, 0.01, 10.0]), [0.0, 0.01, 10.0]);
         assert!(kept(&[]).is_empty());
+    }
+
+    /// Planar supports meeting on the x axis, with the slanted end `x = -y/2`.
+    /// Their exact ball feet are `(s,r,0)` and `(s,0,r)`, with
+    /// `r = 4 - 2(1-s/80)^3`. The first foot over either support is at s=0 in this
+    /// station list. The half-contact-distance margin is `r/sqrt(2)`, so the
+    /// bracketing stations kept by the run-on cut are s=-2 and s=84. In particular
+    /// s=-18 (radius 0.32346875) must not be skinned. Mirroring and swapping the
+    /// supports preserve this geometric enclosure. Without the repaired gate the
+    /// caller has no shortened run-on at its skin refusal and keeps the whole list.
+    #[test]
+    fn a_supplied_smooth_law_keeps_the_slanted_end_but_not_its_distant_run_on() {
+        use crate::blend::fillet_law::{FilletLaw, RunOn};
+        use crate::blend::fillet_solver::p4::IntersectorSolver;
+        use crate::blend::fillet_standard_solver::p1::VariableRadiusFs;
+
+        let k = Kernel::default();
+        for (mirror, swapped) in [(false, false), (true, false), (true, true)] {
+            let sign = if mirror { -1.0 } else { 1.0 };
+            let a = bilinear([
+                [0.0, 0.0, 0.0],
+                [80.0, 0.0, 0.0],
+                [-10.0, 20.0 * sign, 0.0],
+                [70.0, 20.0 * sign, 0.0],
+            ]);
+            let b = bilinear([
+                [0.0, 0.0, 0.0],
+                [80.0, 0.0, 0.0],
+                [0.0, 0.0, 20.0],
+                [80.0, 0.0, 20.0],
+            ]);
+            let (a, b) = if swapped { (b, a) } else { (a, b) };
+            let mut pseudo = FilletBrep::new();
+            let mut vr = VariableRadiusFs::from_surfaces(
+                &k,
+                &mut pseudo,
+                crate::blend::fillet_geom::p1::FilletSolverId(0),
+                1e-6,
+                1e-3,
+                1e-6,
+                [
+                    (a.clone(), SurfaceId::Free(0)),
+                    (b.clone(), SurfaceId::Free(1)),
+                ],
+                [1.0, -1.0],
+                Curve::from(
+                    BSplineCurve::create_line_segment(3, Point3::ZERO, Point3::X).unwrap(),
+                ),
+                FilletLaw::of_radii(
+                    3,
+                    &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                    &[2.0, 4.0, 4.0, 4.0],
+                    false,
+                )
+                .unwrap()
+                .with_run_on(RunOn::PerEnd),
+                false,
+            )
+            .unwrap();
+            // The adapter reads only the presence of this handle, not its topology.
+            vr.curve_based.solver.edgeuses = [Some(crate::topology::EdgeuseId(0)), None];
+            let mut adapter = IntersectorSolver::new(&mut vr, [&a, &b]).unwrap();
+            let pnts: Vec<_> = [
+                -18.0_f64, -12.0, -4.0, -2.0, -1.0, 0.0, 40.0, 80.0, 82.0, 84.0, 90.0,
+            ]
+            .into_iter()
+            .map(|s| {
+                let r = 4.0 - 2.0 * (1.0 - s / 80.0).powi(3);
+                let top = [(s + 0.5 * r) / 80.0, r / 20.0];
+                let wall = [s / 80.0, r / 20.0];
+                let (u, v) = if swapped { (wall, top) } else { (top, wall) };
+                pnt(u, v, [1.0, 0.0, 0.0], s)
+            })
+            .collect();
+            let kept = unused_run_on(&mut adapter, &k, &pnts).unwrap().unwrap();
+            assert_eq!(kept.first().unwrap().curve_parameter, -2.0);
+            assert_eq!(kept.last().unwrap().curve_parameter, 84.0);
+            // Neighbors: a successful held round is never shortened, and a corner
+            // without an edge law has no input-face end to cut this way.
+            vr.law.run_on = RunOn::Held;
+            let mut adapter = IntersectorSolver::new(&mut vr, [&a, &b]).unwrap();
+            assert!(unused_run_on(&mut adapter, &k, &pnts).unwrap().is_none());
+            vr.law.run_on = RunOn::PerEnd;
+            vr.curve_based.solver.edgeuses = [None, None];
+            let mut adapter = IntersectorSolver::new(&mut vr, [&a, &b]).unwrap();
+            assert!(unused_run_on(&mut adapter, &k, &pnts).unwrap().is_none());
+        }
     }
 
     /// A caller's solver built by `from_parts` has no surface generator: asking it for
