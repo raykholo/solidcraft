@@ -2527,6 +2527,7 @@ fn classify_edge_faces(
                         state.against.unproved.push(set);
                     }
                 }
+                eprintln!("DIAG flood reverse={reverse} seed={source_face:?} set={collected:?} keep={keep} region={r:?}");
                 match (reverse, keep) {
                     (false, true) => faces.keep.extend(collected),
                     (false, false) => faces.delete.extend(collected),
@@ -5122,6 +5123,7 @@ fn editing_stages(
             manifold,
             attributes,
         )?;
+        eprintln!("DIAG common closed={} pairs={:?}/{:?}", state.intersection_loop_closed, state.edges, state.other_edges);
         if operation == BooleanOperation::Imprint || options.imprinting {
             return Ok(true);
         }

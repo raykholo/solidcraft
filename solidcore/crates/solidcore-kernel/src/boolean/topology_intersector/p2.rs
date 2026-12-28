@@ -67,7 +67,9 @@
 //!   result.
 //! - **Not upstream (WR-528).** `CloseIntersectionLoop` relates the target edge to the
 //!   sole other edge between the mated vertices only when its midpoint drops within the
-//!   edges' tolerance (the fork's tangency-labs/smlib@e881cdb).
+//!   edges' tolerance (the fork's tangency-labs/smlib@e881cdb), and its other points at
+//!   eighths of its length too (tangency-labs/solidcraft#40553): a curved side that only
+//!   starts along a straight cut is not that cut.
 //! - **Deleted curves.** `IntersectTopology` and `IntersectInsertRelate` return the
 //!   curve handles deleted (by `SplitIntersectingProtoEdges`, the resolution, the
 //!   imprint and the manager's destructor), as [`p1`](super::p1) does.
@@ -1092,7 +1094,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
     /// the intersection loop at a B-rep vertex mated to an other-B-rep vertex. For each
     /// unmated edge of the vertex whose far vertex is mated, those whose far vertex ends the
     /// loop too first (not upstream, #16935; see the module's Deviations): when the two mated
-    /// vertices of the other B-rep share exactly one edge and the edge's midpoint drops
+    /// vertices of the other B-rep share exactly one edge and the edge's midpoint and its other eighths drop
     /// onto it (within twice the larger mated-vertex distance), the two edges are
     /// related; else, when the edge's curve is coincident with the other B-rep
     /// (`BrepCurveSolve` gives a range of values), it is intersected, inserted and
@@ -1183,9 +1185,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     .distance(brep.vertex_point(o_vertex2)?);
                 let max_dist = max2(dist1, dist2);
 
-                // midPoint of this m_pBrep target edge
-                let mid_pnt = brep.edge_normalized_evaluate(k, be, 0.5)?;
-
                 // drop midPoint to sole other m_pOther Brep edge connected to mated vertex
                 let ivl = brep
                     .edge_interval(o_edge)
@@ -1193,16 +1192,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 let curve = brep
                     .edge_curve(o_edge)
                     .ok_or(invalid(OP_CLOSE_LOOP, "edge handle is unknown"))?;
-                let dropped = curve_of(&*brep, curve)?.drop_point(
-                    k,
-                    &ivl,
-                    mid_pnt,
-                    None,
-                    max_dist * 2.0,
-                    None,
-                    SolverOperation::Minimize,
-                )?;
-
                 // Not upstream (WR-528, fork e881cdb): the closest point must lie within
                 // the edges' tolerance (the closest-point drop always succeeds): two
                 // different edges between the same pair of vertices, such as a circle's
@@ -1213,10 +1202,29 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         .ok_or(invalid(OP_CLOSE_LOOP, "topology handle is unknown"))
                 };
                 let on_tol = max2(max_dist * 2.0, max2(tol(be)?, tol(o_edge)?));
-                let within = dropped.distance <= on_tol;
+                // the midpoint of this m_pBrep target edge, and (not upstream, #40553) its
+                // points at the other eighths: one point can lie on a short stretch the two
+                // edges share, where a curve leaves a line it touches
+                let mut within = true;
+                for share in [0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875] {
+                    let point = brep.edge_normalized_evaluate(k, be, share)?;
+                    let dropped = curve_of(&*brep, curve)?.drop_point(
+                        k,
+                        &ivl,
+                        point,
+                        None,
+                        max_dist * 2.0,
+                        None,
+                        SolverOperation::Minimize,
+                    )?;
+                    if !(dropped.success && dropped.distance <= on_tol) {
+                        within = false;
+                        break;
+                    }
+                }
 
-                // when point dropped to curve within tolerance
-                if dropped.success && within {
+                // when the points dropped to the curve within tolerance
+                if within {
                     // add the edge pair to the list of mated object
                     // thus filling a potential intersection loop gap
                     // (status unchecked upstream; passed on here, WR-658)

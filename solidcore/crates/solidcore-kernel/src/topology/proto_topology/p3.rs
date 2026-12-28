@@ -3578,6 +3578,17 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         (topo1, topo2): (Option<O>, Option<O>),
         deleted_curves: &mut Vec<O>,
     ) -> Result<()> {
+        eprintln!("DIAG overlap_group kinds={:?}/{:?} count={}", topo1.map(|o| o.class_kind()), topo2.map(|o| o.class_kind()), group.len());
+        for &pe in group {
+            for &ed in self.proto_edge(pe).ok_or(dangling("proto edge is deleted"))?.edge_definitions() {
+                let d = self.edge_def(ed).ok_or(dangling("edge definition is deleted"))?;
+                let interval = d.xsect_interval();
+                let curve = curve_of(&*geometry, d.xsect_curve_3d())?;
+                let points = [interval.min(), interval.mid(), interval.max()]
+                    .map(|t| curve.evaluate_point(k, t));
+                eprintln!("DIAG overlap_definition kinds={:?}/{:?} interval={interval:?} points={points:?}", d.src_topo_type(1), d.src_topo_type(2));
+            }
+        }
         let replace_pfs = self.take_out_proto_edges(group, deleted_curves)?;
         let replace_coin_pe = !replace_pfs.is_empty();
 
@@ -3743,6 +3754,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 shared_tol,
             )?;
 
+            eprintln!("DIAG replacement_support interval={ivl:?} tolerance={shared_tol}");
+            for sol in shared.as_slice() {
+                eprintln!("DIAG replacement_solution kind={:?} start={:?} end={:?}", sol.solution_type, sol.start.parameters, sol.end.parameters);
+            }
             // Pick a SrcFace object for the SrcEdge object
             let faces = geometry.edge_faces(edge)?;
             let first = *faces.first().ok_or(dangling("edge has no faces"))?;
@@ -3780,6 +3795,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             }
         }
 
+        eprintln!("DIAG replacement_classes count={}", cc1s.len());
         // For each curve classification, create the new PEs
         for (cc1, cc2) in cc1s.iter_mut().zip(cc2s.iter_mut()) {
             for kk in 0..cc1.size() {

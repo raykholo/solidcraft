@@ -3119,39 +3119,13 @@ impl Surface {
                 distance_tolerance,
             )?;
 
-            // A curve that lies in a plane over some knot spans and leaves it over
-            // others (#19912): those spans become ranges, and the general solve looks for
-            // crossings over the rest.
-            let split = if dist_to_surface <= distance_tolerance {
-                None
-            } else {
-                self.spans_in_plane(k, handles, curve, interval, distance_tolerance)?
-            };
-
-            // A curve with no span in the plane only touches it at places. It is taken for on
-            // the plane all along, as upstream does, and where it is farthest from it is noted,
-            // so that a boolean that lost a wave there is done again with the touches alone
-            // (`crate::kernel::AddedCrossings::with_touches`).
-            let split = match (split, self.kind()) {
-                (Some((ranges, _)), SurfaceKind::Plane(plane))
-                    if ranges.is_empty() && !k.contact_readings().crossings().takes_touches() =>
-                {
-                    if let Some(nurb) = b_spline_part(curve).and_then(BSplineCurve::gw_nurb) {
-                        let (origin, normal, _) = plane.is_planar();
-                        let dips = super::plane_crossings::dips_between(
-                            k,
-                            curve,
-                            nurb,
-                            interval,
-                            (origin, normal),
-                            distance_tolerance,
-                        )?;
-                        k.contact_readings().crossings().note_withheld(&dips);
-                    }
-                    None
-                }
-                (split, _) => split,
-            };
+            // A dropped curve's reported residual does not certify every point
+            // of its source interval. For a plane, use the entire control hull
+            // of each span, even when all the drop's readings are close (#40553).
+            let split = self.spans_in_plane(k, handles, curve, interval, distance_tolerance)?;
+            if let Some((ranges, gaps)) = &split {
+                eprintln!("DIAG support interval={interval:?} dropped={dist_to_surface} tolerance={distance_tolerance} ranges={} gaps={gaps:?}", ranges.len());
+            }
 
             // Otherwise: a range solution per dropped curve
             let Some((ranges, span_gaps)) = split else {
@@ -3596,6 +3570,7 @@ impl Surface {
                         plane.project_point_to_uv_domain(curve.evaluate_point(k, t)?),
                     ))
                 };
+                eprintln!("DIAG support_range lo={lo} hi={hi} bound={dist} tolerance={distance_tolerance}");
                 ranges.push(range_solution(handles, [end(lo)?, end(hi)?], dist)?);
                 last_was_gap = false;
             } else {
