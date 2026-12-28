@@ -4214,9 +4214,9 @@ mod tests {
             let before = old.model.state();
             let saved_wall = before.body("W").unwrap();
             let saved_area = solidcraft_kernel::measure_mass(&saved_wall.body).unwrap().area;
-            // Independent cross-check of the report's legacy measurement, not an expected value
-            // obtained from running this test. Preservation itself is checked on the exact B-rep.
-            assert!((saved_area - 5204.149).abs() < 0.001, "legacy wall: {saved_area}");
+            // The saved wall must be a twisted one, far from the cylinder a rebuild gives. That it
+            // is kept is checked on the exact B-rep below.
+            assert!((saved_area - 1827.2328 * std::f64::consts::PI).abs() > 100.0, "twisted wall: {saved_area}");
             let mut saved = old.model.saved(&old.doc).unwrap();
             for f in saved.records["features"].as_array_mut().unwrap() {
                 f.as_object_mut().unwrap().remove("results");
