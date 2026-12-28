@@ -1,0 +1,4 @@
+solidcore-ops bored_ball
+solidcore-ops a_chamfer_wider_than
+solidcore-blend chamfer_section
+solidcore-ops chamfer
