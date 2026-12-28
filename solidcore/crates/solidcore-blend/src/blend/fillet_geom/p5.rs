@@ -2198,6 +2198,8 @@ impl FilletBrep {
         target: &mut Brep,
         error_info: Option<&mut ErrorInfo<ExecutiveErrorObject>>,
     ) -> Result<()> {
+        use std::io::Write as _;
+
         // get filletEdge->vertices
         let (start_fv, end_fv) = self.edge_ends(e, OP_SIDE)?;
 
@@ -2328,6 +2330,41 @@ impl FilletBrep {
                         Some(ExecutiveErrorObject::TempEndPlane(e)),
                     )
                 };
+            let _ = writeln!(
+                std::io::stderr(),
+                "DIAG side edge={e:?} geom={g1:?} corner={corner:?} side={surface2_id:?} \
+                 ends={:?} points={:?} tangent={:?} tol={approx_tol:.17e} angle={:.17e}",
+                [start_fv, end_fv],
+                [start_pnt, end_pnt],
+                [self.fillet_vertex(start_fv)?.is_tangent_end(),
+                 self.fillet_vertex(end_fv)?.is_tangent_end()],
+                fs1.ang_tol_rad,
+            );
+            // Read-only diagnostic drops on the definitions, never a changed solve input.
+            {
+                let _exact = crate::surface::procedural_blend::NetScope::exact(k);
+                for (label, face) in [("fillet", Some(&fillet_surface1)), ("side", surface.as_ref())] {
+                    if let Some(face) = face {
+                        let domain = face.natural_uv_domain_with_nurb(k);
+                        let _ = writeln!(std::io::stderr(),
+                            "DIAG side edge={e:?} {label} kind={} domain={domain:?}", face.type_string());
+                        if matches!(face.kind(), SurfaceKind::Plane(_) | SurfaceKind::Cone(_)) {
+                            let _ = writeln!(std::io::stderr(),
+                                "DIAG side edge={e:?} {label} analytic={:?}", face.kind());
+                        }
+                        if let Ok(domain) = domain {
+                            for point in [start_pnt, end_pnt] {
+                                let drop = face.drop_point::<crate::surface::surface::p4::NoObject>(
+                                    k, point, &domain,
+                                    &crate::surface::surface::p5::DropPointOptions::default(),
+                                ).map(|d| (d.success, d.result_uv, d.gap));
+                                let _ = writeln!(std::io::stderr(),
+                                    "DIAG side edge={e:?} {label} point={point:?} drop(success,uv,gap)={drop:?}");
+                            }
+                        }
+                    }
+                }
+            }
             // do Surface/surface xSect
             let ang_tol = fs1.ang_tol_rad;
             let mut dir = end_pnt - start_pnt;
@@ -2465,6 +2502,8 @@ impl FilletBrep {
                     };
                     Ok((order, other_end, stop, standoff_tol, continued_seam))
                 })();
+                let _ = writeln!(std::io::stderr(),
+                    "DIAG side edge={e:?} tangent inputs={rib_inputs:?} bevel_split={bevel_split}");
                 let rib_inputs = match rib_inputs {
                     Err(err) if !bevel_split => return Err(err),
                     inputs => inputs,
@@ -2541,6 +2580,9 @@ impl FilletBrep {
                     [approx_tol, ang_tol],
                 )
             };
+            let _ = writeln!(std::io::stderr(),
+                "DIAG side edge={e:?} first result={:?} split_turn_rib={split_turn_rib}",
+                intersection.as_ref().map(|c| c.curve_3d.is_some()));
             // Not upstream (#14073): where the split Turn's rib from a tangent seam is
             // refused, or its inputs, for any reason but a cancel or an unported call, the
             // side cut is the fillet's intersection with the side face, as before the Turn's
@@ -2564,6 +2606,21 @@ impl FilletBrep {
             } else {
                 intersection
             };
+            let _ = writeln!(std::io::stderr(),
+                "DIAG side edge={e:?} final result={:?}",
+                intersection.as_ref().map(|c| c.curve_3d.is_some()));
+            if let Ok(curves) = &intersection {
+                if let Some(curve) = &curves.curve_3d {
+                    let interval = curve.natural_interval();
+                    for parameter in [interval.min(), interval.max()] {
+                        let at = curve.evaluate_point(k, parameter).map(|point| (
+                            point, point.distance(start_pnt), point.distance(end_pnt),
+                        ));
+                        let _ = writeln!(std::io::stderr(),
+                            "DIAG side edge={e:?} curve_end={at:?} interval={interval:?}");
+                    }
+                }
+            }
             match intersection {
                 Err(err) if err.is_unported_or_cancelled() => return Err(err),
                 Ok(c) if c.curve_3d.is_some() => new_curves = Some(c),

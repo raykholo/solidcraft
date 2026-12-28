@@ -2692,8 +2692,14 @@ pub fn srf_srf_intersection_with_context(
     opts: SrfSrfOptions,
     context: Option<SrfSrfContext<'_>>,
 ) -> Result<SrfSrfCurves> {
+    use std::io::Write as _;
+    let requested_tol = approx_tol;
     // SmApproxTol3d dApproxTol: the double converts at the call
     let approx_tol = approx_tol3d(k, approx_tol);
+    let _ = writeln!(std::io::stderr(),
+        "DIAG ssi begin start={start:?} end={end:?} kinds={:?} \
+         requested_tol={requested_tol:.17e} tol={approx_tol:.17e} angle={angle_tol:.17e}",
+        [surf1.type_string(), surf2.type_string()]);
     // the intersection is to `approx_tol`: a blend by its definition whose net's bound is
     // within it evaluates as its net (#2510)
     let _scope = NetScope::within(k, approx_tol);
@@ -2802,6 +2808,9 @@ pub fn srf_srf_intersection_with_context(
         );
     }
 
+    let _ = writeln!(std::io::stderr(),
+        "DIAG ssi analytic start={start:?} end={end:?} candidates={} domains={:?}",
+        curves_3d.len(), [domain1, domain2]);
     // The fork's sm_SurfacePlaneCurve: a surface and a plane between two given points that lie
     // on both, where they cross: the plane goes on as itself past the face it was made for, so
     // its domain does not end the curve. A flat surface meets the plane in a line, which the
@@ -2888,7 +2897,7 @@ pub fn srf_srf_intersection_with_context(
             // own failures still mean "no curve" and the search goes on below.
             let mut fallback_dir = *dir;
             let start_dir = *dir;
-            let r = ignore_status(two_pnts_intersection(
+            let two_points = two_pnts_intersection(
                 k,
                 start_pnt,
                 end,
@@ -2901,8 +2910,11 @@ pub fn srf_srf_intersection_with_context(
                 surf1,
                 surf2,
                 ssi_tol,
-            ))?
-            .flatten();
+            );
+            let _ = writeln!(std::io::stderr(),
+                "DIAG ssi two_points start={start:?} end={end:?} result={:?}",
+                two_points.as_ref().map(|p| p.as_ref().map(|p| p.curve_3d.is_some())));
+            let r = ignore_status(two_points)?.flatten();
             if let Some(pi) = r {
                 if plane_curve_fallback {
                     *dir = fallback_dir;
@@ -2932,6 +2944,11 @@ pub fn srf_srf_intersection_with_context(
                     let trim_ivl = curve_3d.natural_interval();
                     let p1 = curve_3d.evaluate_point(k, trim_ivl.min())?;
                     let p2 = curve_3d.evaluate_point(k, trim_ivl.max())?;
+                    let _ = writeln!(std::io::stderr(),
+                        "DIAG ssi traced ends={:?} distances={:?} tol={approx_tol:.17e} \
+                         acceptance={:.17e}",
+                        [p1, p2], [p1.distance(start_pnt), p2.distance(end_pnt)],
+                        100.0 * approx_tol);
                     let at_start = p1.distance(start_pnt) < 100.0 * approx_tol;
                     let near_end = p2.distance(end_pnt) < 100.0 * approx_tol;
                     // Not upstream (solidcraft#27122): a trace that stopped on the seam of a
@@ -3067,6 +3084,9 @@ pub fn srf_srf_intersection_with_context(
             )?,
             _ => xs,
         };
+        let _ = writeln!(std::io::stderr(),
+            "DIAG ssi global start={start:?} end={end:?} candidates={} types={:?}",
+            xs.curves_3d.len(), xs.curve_types);
         curves_3d.extend(xs.curves_3d);
         surface1_uv_curves.extend(xs.surface1_uv_curves);
         surface2_uv_curves.extend(xs.surface2_uv_curves);
@@ -3091,6 +3111,17 @@ pub fn srf_srf_intersection_with_context(
         let mut reverse_curves = false;
         let mut success = true;
 
+        for parameter in [trim_ivl.min(), trim_ivl.max()] {
+            let at = new_3d_curve.evaluate_point(k, parameter).map(|point| (
+                point,
+                start.map(|p| point.distance(p)),
+                end.map(|p| point.distance(p)),
+            ));
+            let _ = writeln!(std::io::stderr(),
+                "DIAG ssi candidate={crv_index} kind={} interval={trim_ivl:?} \
+                 parameter={parameter:.17e} (point,to_start,to_end)={at:?} tol={approx_tol:.17e}",
+                new_3d_curve.type_string());
+        }
         // drop StartPoint to curve within dApproxTol
         if let Some(start_pnt) = start {
             let d = new_3d_curve.drop_point(
@@ -3102,6 +3133,9 @@ pub fn srf_srf_intersection_with_context(
                 None,
                 SolverOperation::Intersect,
             )?;
+            let _ = writeln!(std::io::stderr(),
+                "DIAG ssi candidate={crv_index} start_drop success={} parameter={:.17e} distance={:.17e}",
+                d.success, d.parameter, d.distance);
             success = d.success;
             param1 = d.parameter;
         }
@@ -3118,6 +3152,9 @@ pub fn srf_srf_intersection_with_context(
                     None,
                     SolverOperation::Intersect,
                 )?;
+                let _ = writeln!(std::io::stderr(),
+                    "DIAG ssi candidate={crv_index} end_drop success={} parameter={:.17e} distance={:.17e}",
+                    d.success, d.parameter, d.distance);
                 success = d.success;
                 param2 = d.parameter;
             }
@@ -3238,6 +3275,10 @@ pub fn srf_srf_intersection_with_context(
         });
     }
 
+    let _ = writeln!(std::io::stderr(),
+        "DIAG ssi choice start={start:?} end={end:?} candidates={} \
+         best_dist={best_dist} best_len={best_len} max_len={max_len:.17e} tol={approx_tol:.17e}",
+        candidates.len());
     // error: didn't find a curve within tol of endPoints
     if best_dist == NO_CURVE && best_len == NO_CURVE {
         // Not upstream (#21416, #36541): one curve the intersectors cut at a closed surface's

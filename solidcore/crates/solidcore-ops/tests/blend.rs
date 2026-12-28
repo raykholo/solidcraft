@@ -10919,29 +10919,30 @@ fn tiny_notch_frame([x, y, z]: [f64; 3], turned: bool) -> [f64; 3] {
 /// The tiny notched block of SolidCraft #42229, reflected in x when `mirrored`.
 /// `end` is the notch's end on the front; `0.4 - corner` is the plane/cylinder seam.
 /// `turned` carries the complete fixture into [`tiny_notch_frame`].
-fn tiny_notched_block(corner: f64, end: f64, mirrored: bool, turned: bool) -> Body {
+fn tiny_notched_block(corner: f64, end: f64, mirrored: bool, turned: bool, scale: f64) -> Body {
     use solidcore_ops::boolean::{boolean, BooleanOp};
 
+    let at = |p: [f64; 3]| tiny_notch_frame(p.map(|v| v * scale), turned);
     let sx = if mirrored { -1.0 } else { 1.0 };
     let origin = [if mirrored { -0.4 } else { 0.0 }, 0.0, 0.0];
     let b = make_box(
-        tiny_notch_frame(origin, turned),
-        tiny_notch_frame([0.4, 0.4, 1.2], turned),
+        at(origin),
+        at([0.4, 0.4, 1.2]),
     )
     .unwrap();
-    let upright = edge_at(&b, tiny_notch_frame([sx * 0.4, 0.0, 0.6], turned));
+    let upright = edge_at(&b, at([sx * 0.4, 0.0, 0.6]));
     blend(
         &b,
         Blend::Round,
         &[upright],
-        &[corner],
+        &[corner * scale],
         &[],
         Corners::Filled,
     )
     .unwrap();
     let tool = make_box(
-        tiny_notch_frame([if mirrored { -end } else { -0.1 }, -0.1, 0.3], turned),
-        tiny_notch_frame([end + 0.1, 0.6, 0.6], turned),
+        at([if mirrored { -end } else { -0.1 }, -0.1, 0.3]),
+        at([end + 0.1, 0.6, 0.6]),
     )
     .unwrap();
     boolean(b, tool, BooleanOp::Subtract).unwrap().unwrap()
@@ -10978,10 +10979,19 @@ fn tiny_notched_block(corner: f64, end: f64, mirrored: bool, turned: bool) -> Bo
 /// Both original and transformed fixtures therefore fail to build before the fix;
 /// the control in each fixture must keep the same closed-form volume.
 fn assert_tiny_notch_rim(mirrored: bool, turned: bool) {
+    assert_tiny_notch_rim_at_scale(mirrored, turned, 1.0);
+}
+
+// Diagnostic only: a uniform scale multiplies every analytic volume by scale^3.
+// Scale comparisons are measurements, never a rule for accepting a production part.
+fn assert_tiny_notch_rim_at_scale(mirrored: bool, turned: bool, scale: f64) {
     rig_fixes();
     let r = 0.04237_f64;
     let k = 1.0 - PI / 4.0;
     let control = (0.6 + 2.0 * 0.2) * k * r * r + 2.0 * r.powi(3) * (5.0 / 3.0 - PI / 2.0);
+    let at = |p: [f64; 3]| tiny_notch_frame(p.map(|v| v * scale), turned);
+    let volume_scale = scale.powi(3);
+    let mut failures = Vec::new();
     // Keep the working neighbour in each regression: each test also contains the failing
     // seam case, so a test cannot pass merely because the control still builds.
     for (corner, end, radius, removed, turn) in [
@@ -10992,49 +11002,64 @@ fn assert_tiny_notch_rim(mirrored: bool, turned: bool) {
         (0.2, 0.2, 0.01529, 0.0000549711, Turn::Auto),
     ] {
         let case = format!(
-            "corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored} turned={turned}"
+            "corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored} turned={turned} scale={scale}"
         );
-        let b = tiny_notched_block(corner, end, mirrored, turned);
+        eprintln!("DIAG case begin {case}");
+        let b = tiny_notched_block(corner, end, mirrored, turned, scale);
         let check = b.check(CheckLevel::All).unwrap();
         assert!(check.is_valid(), "{case}: before the rim: {check}");
         // Box less the upright corner's (square minus quarter disc) strip, less the notch.
-        let before = 1.2 * (0.16 - k * corner * corner) - end * 0.4 * 0.6;
+        let before = (1.2 * (0.16 - k * corner * corner) - end * 0.4 * 0.6) * volume_scale;
         let got_before = b.volume(1e-8).unwrap();
         assert!(
-            (got_before - before).abs() < 1e-9,
+            (got_before - before).abs() < 1e-9 * volume_scale,
             "{case}: before the rim: {got_before} vs {before}"
         );
         let sx = if mirrored { -1.0 } else { 1.0 };
         let mut picks = [
-            edge_at(&b, tiny_notch_frame([sx * end * 0.5, 0.0, 0.3], turned)),
-            edge_at(&b, tiny_notch_frame([sx * end, 0.0, 0.6], turned)),
-            edge_at(&b, tiny_notch_frame([sx * end * 0.5, 0.0, 0.9], turned)),
+            edge_at(&b, at([sx * end * 0.5, 0.0, 0.3])),
+            edge_at(&b, at([sx * end, 0.0, 0.6])),
+            edge_at(&b, at([sx * end * 0.5, 0.0, 0.9])),
         ];
         if mirrored {
             picks.reverse();
         }
-        blend_with(
+        let result = blend_with(
             &b,
             Blend::Round,
             &picks,
-            &[radius],
+            &[radius * scale],
             &[],
             Corners::Filled,
             BlendOptions {
                 turn,
                 ..BlendOptions::default()
             },
-        )
-        .unwrap_or_else(|error| panic!("{case}: rim round: {error:?}"));
-        let check = b.check(CheckLevel::All).unwrap();
-        assert!(check.is_valid(), "{case}: after the rim: {check}");
-        let got = b.volume(1e-8).unwrap();
-        let want = before - removed;
-        assert!(
-            (got - want).abs() < 1e-9,
-            "{case}: after the rim: {got} vs {want}"
         );
+        eprintln!("DIAG case result {case}: {result:?}");
+        if let Err(error) = result {
+            failures.push(format!("{case}: rim round: {error:?}"));
+            continue;
+        }
+        let check = b.check(CheckLevel::All).unwrap();
+        if !check.is_valid() {
+            failures.push(format!("{case}: after the rim: {check}"));
+        }
+        let got = match b.volume(1e-8) {
+            Ok(volume) => volume,
+            Err(error) => {
+                failures.push(format!("{case}: volume: {error:?}"));
+                continue;
+            }
+        };
+        let want = before - removed * volume_scale;
+        eprintln!("DIAG case volume {case}: valid={} got={got:.17e} want={want:.17e}",
+            check.is_valid());
+        if !got.is_finite() || (got - want).abs() >= 1e-9 * volume_scale {
+            failures.push(format!("{case}: after the rim: {got} vs {want}"));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A four-edge Turn must mitre its rounds, handing a rail that misses the side
@@ -11057,6 +11082,20 @@ fn a_mirrored_tiny_notch_rim_keeps_its_radius_with_reversed_picks() {
 #[test]
 fn a_turned_tiny_notch_rim_keeps_its_radius_across_the_old_corners_seam() {
     assert_tiny_notch_rim(false, true);
+}
+
+// Diagnostic comparison: one filter covers the original three placements and these
+// larger copies. Failures at one size do not prevent the next size from being measured.
+#[test]
+fn a_scaled_tiny_notch_rim_compares_side_ribs() {
+    let mut failures = Vec::new();
+    for scale in [1.25, 2.0] {
+        let result = std::panic::catch_unwind(|| assert_tiny_notch_rim_at_scale(false, false, scale));
+        if result.is_err() {
+            failures.push(scale);
+        }
+    }
+    assert!(failures.is_empty(), "failed scales: {failures:?}");
 }
 
 /// The ledge of the kernel case `10876-fillet-ledge-convex-and-concave-edges-at-bore-r0-5`:
