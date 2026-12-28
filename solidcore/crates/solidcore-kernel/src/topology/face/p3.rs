@@ -3761,6 +3761,7 @@ pub fn face_intersect_breps_cached(
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
             curve_types = r.curve_types;
+            eprintln!("DIAG face SSI {f:?}/{other:?} kinds={curve_types:?}");
             curve_own_edges.clear();
             curve_edge_tols.clear();
 
@@ -3907,6 +3908,7 @@ pub fn face_intersect_breps_cached(
         }
         step?;
     }
+    eprintln!("DIAG face before classification {f:?}/{other:?} kinds={curve_types:?}");
     for (ii, curve) in curves_3d.iter().enumerate() {
         let curve_type = curve_types
             .get(ii)

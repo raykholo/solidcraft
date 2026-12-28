@@ -10,13 +10,13 @@
 //! intersection is those iso curves, clipped to the cylinder face's heights; on the wall each is a
 //! straight line of its parameters.
 //!
-//! The cases taken: a screw sweep (live, or its label) longer than a half-turn piece with no radial
+//! The cases taken: a screw sweep (live, or its label) with no radial
 //! law (a law moves the profile off its radius as it turns), a cylinder whose axis is the
 //! screw's within a thousandth of `tolerance` over the wall's reach, whose face and surface go
 //! round the whole turn, and a profile that either crosses the radius inside its spans, each
 //! crossing simple and at an angle (straight spans in closed form, curved ones isolated in
 //! Bernstein form, [`curve_crossings`]), or stays strictly away from it (certified on the net's
-//! own control grid, not on the label's profile). Where that fails, and on a shorter wall, a
+//! own control grid, not on the label's profile). Where that fails, a
 //! profile that only touches the radius ([`touch`]): the contact is the one iso curve at its
 //! farthest or nearest point, a tangent curve. Anything else is `None`, and the general
 //! intersection runs as before.
@@ -59,11 +59,6 @@ const BISECTIONS: usize = 128;
 /// How far, relative to the radius, a span may be from the conditions of an exact arc
 /// ([`on_cylinder`]): rounding of the net's construction and of extracting the iso curve.
 const ARC_SLACK: f64 = 1e-11;
-
-/// The most a wall laid out in half-turn pieces turns (`Walls::Pieces`: half a turn, the last
-/// piece up to an eighth longer), radians, with room for rounding: a wall turning further is a
-/// joined one, cut in closed form.
-const PIECE_TURN: f64 = 0.5625 * std::f64::consts::TAU + 1e-9;
 
 /// The most crossings taken; a profile that crosses the radius more often goes the general way.
 const MAX_ROOTS: usize = 8;
@@ -279,6 +274,11 @@ pub(crate) fn intersect(
         cubic_rail_bound,
     } = options;
     let (sweep, net) = wall;
+    eprintln!(
+        "DIAG screw-cylinder entry stations={:?}..{:?} tolerance={tolerance} domains={domain:?}/{other_domain:?}",
+        sweep.stations().first(),
+        sweep.stations().last()
+    );
     let Motion::Screw(m) = sweep.motion() else {
         return Ok(None);
     };
@@ -286,17 +286,13 @@ pub(crate) fn intersect(
         return Ok(None);
     }
     let normal = !sweep.is_label() && sweep.normal_offset_source().is_some();
-    // A wall of at most a half turn and an eighth is a piece of a thread built in half-turn
-    // faces (`Walls::Pieces`, each piece at most 202.5 degrees), the construction designs saved
-    // before continuous flanks still name their faces by: it keeps the general intersection, so
-    // those faces come out in the order the names were saved for. A longer wall is a joined one.
-    let (Some(&first), Some(&last)) = (sweep.stations().first(), sweep.stations().last()) else {
-        return Ok(None);
-    };
+    // Rotation preserves the profile's radius for every angular interval. Short walls need
+    // the same isolated crossings as long ones: tracing a shallow overlap can miss both
+    // helices and leave a whole operand on the wrong side. Face ordering is not a geometric
+    // condition for using this section.
     // (A wall that only touches the cylinder is taken at any length: the general intersection
     // makes hundreds of short curves of it, #36481. Only by `ContactReading::Exact`: a boolean may
     // build from the general intersection's curves and not from the exact one.)
-    let piece = !normal && !(last - first > PIECE_TURN);
     let natural = net.natural_uv_domain();
     if !(natural.contains_point(domain.min(), 0.0) && natural.contains_point(domain.max(), 0.0)) {
         return Ok(None);
@@ -305,6 +301,7 @@ pub(crate) fn intersect(
     let canonical = cylinder.canonical();
     let (c_origin, c_axis) = (canonical.origin.origin(), canonical.origin.z_axis());
     let radius = canonical.radius;
+    eprintln!("DIAG screw-cylinder cylinder radius={radius}");
     let (k_axis, o) = (m.axis(), m.origin());
     let reach = radius + (o - c_origin).length();
     let off = (o - c_origin) - c_axis * (o - c_origin).dot(c_axis);
@@ -344,15 +341,14 @@ pub(crate) fn intersect(
     };
     let w_lo = to_w(p_ivl.min()).min(to_w(p_ivl.max()));
     let w_hi = to_w(p_ivl.min()).max(to_w(p_ivl.max()));
-    let ws = if piece {
-        None
-    } else if normal {
+    let ws = if normal {
         monotone_crossing(profile, o, k_axis, radius, w_lo, w_hi)?
     } else if profile.canonical()?.degree == 1 {
         line_crossings(profile, o, k_axis, radius, w_lo, w_hi, tolerance)?
     } else {
         curve_crossings(profile, o, k_axis, radius, w_lo, w_hi, tolerance)?
     };
+    eprintln!("DIAG screw-cylinder radial roots={ws:?} profile={w_lo}..{w_hi} normal={normal}");
     let (ws, touches) = match ws {
         Some(ws) => (ws, false),
         None if normal || !k.contact_readings().takes_exact() => return Ok(None),
@@ -613,8 +609,13 @@ pub(crate) fn intersect(
     }
     // Nothing within the faces: the general intersection decides.
     if result.curves_3d.is_empty() {
+        eprintln!("DIAG screw-cylinder no rails survived clipping");
         return Ok(None);
     }
+    eprintln!(
+        "DIAG screw-cylinder rails={} kinds={:?} deviations={:?}",
+        result.curves_3d.len(), result.curve_types, result.deviations
+    );
     Ok(Some(result))
 }
 

@@ -1,0 +1,1 @@
+boolean: short screw-swept walls meet coaxial cylinders at their isolated profile crossings instead of traced contacts (#38320)
