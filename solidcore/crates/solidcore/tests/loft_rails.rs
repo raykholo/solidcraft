@@ -92,6 +92,17 @@ fn level_square(h: f64, z: f64, mirror: f64) -> Vec<Curve> {
         .collect()
 }
 
+/// Put f=z/400 and h=100-40f. The moving guide's wire parameter is 1.14-1.76f
+/// (modulo 4); it leaves the back edge at 7/88 and the right edge at 57/88.
+/// Subtracting the other guided point and dividing by h gives (X,Y), successively
+/// (1.72+3.52f,1.48-.38f), (2,1.76-3.90f), (4.28-3.52f,-.52-.38f).
+/// The actual rail chord is r=(172-126.4f,148-202f). A turned similarity has area
+/// 4h² |r|²/(h²(X²+Y²)), hence V=1600 integral |r|²/(X²+Y²) df on those three
+/// intervals. For N/D quadratic over quadratic, polynomial division gives q=N2/D2,
+/// a=(N1-qD1)/(2D2), b=N0-qD0-aD1 and a primitive
+/// qf+a ln D+2b/sqrt(4D2D0-D1²) atan((2D2f+D1)/sqrt(4D2D0-D1²)).
+/// Reflection preserves the determinant and this integral. Without contact stations
+/// and separate skins this part reaches the wire cap before meeting its rail tolerance.
 #[test]
 fn level_guides_beside_a_kept_side_use_one_bounded_construction() {
     for mirror in [1.0, -1.0] {
@@ -165,6 +176,8 @@ fn level_guides_beside_a_kept_side_use_one_bounded_construction() {
     }
 }
 
+/// Fixed wire parameters leave every station unchanged: its area is 4(100-40f)²,
+/// so the volume is 400 integral_0^1 4(100-40f)² df = 31,360,000/3 mm³.
 #[test]
 fn neighbouring_straight_guides_keep_the_square_frustum() {
     let mut k = Kernel::default();
@@ -202,6 +215,79 @@ fn neighbouring_straight_guides_keep_the_square_frustum() {
     // No station moves: 400 * integral_0^1 4(100-40f)^2 df = 31,360,000/3 mm³.
     let want = 31_360_000.0 / 3.0;
     assert!((got - want).abs() < 1e-6 * want, "{got} vs {want}");
+}
+
+/// Rotate the reported part by (x,y,z)->(-y,x,z) and exchange the rails. Its area
+/// and volume are the same determinant integral derived above; swapping the chord's
+/// sign changes neither squared length. The neighbour instead has constant guide
+/// parameters and volume 31,360,000/3. This test fails without the contact split on
+/// its turned part before reaching the neighbour, which must still have four walls.
+#[test]
+fn guide_contact_skins_survive_turning_and_swapping_without_changing_the_neighbour() {
+    let target = [[172.0, -126.4], [148.0, -202.0]];
+    let pieces = [
+        ([0.0, 7.0 / 88.0], [[1.72, 3.52], [1.48, -0.38]]),
+        ([7.0 / 88.0, 57.0 / 88.0], [[2.0, 0.0], [1.76, -3.90]]),
+        ([57.0 / 88.0, 1.0], [[4.28, -3.52], [-0.52, -0.38]]),
+    ];
+    let integral: f64 = pieces
+        .into_iter()
+        .map(|(span, source)| 1600.0 * chord_ratio_integral(span, source, target))
+        .sum();
+    for neighbour in [false, true] {
+        let mut k = Kernel::default();
+        let p = |x: f64, y: f64, z: f64| Point3::new(-y, x, z);
+        let square = |h: f64, z: f64| {
+            let corners = [p(h, -h, z), p(h, h, z), p(-h, h, z), p(-h, -h, z)];
+            corners
+                .iter()
+                .zip(corners.iter().cycle().skip(1))
+                .map(|(&a, &b)| line(a, b))
+                .collect::<Vec<_>>()
+        };
+        let (lower, upper) = (square(100.0, 0.0), square(60.0, 400.0));
+        let sections = [
+            RailSection {
+                origin: Point3::ZERO,
+                normal: Vec3::Z,
+                curves: lower.iter().collect(),
+            },
+            RailSection {
+                origin: p(0.0, 0.0, 400.0),
+                normal: Vec3::Z,
+                curves: upper.iter().collect(),
+            },
+        ];
+        let moving_end = if neighbour {
+            p(43.2, 60.0, 400.0)
+        } else {
+            p(-14.4, -60.0, 400.0)
+        };
+        let kept_end = if neighbour {
+            p(-60.0, -28.8, 400.0)
+        } else {
+            p(-60.0, -6.0, 400.0)
+        };
+        let moving = line(p(72.0, 100.0, 0.0), moving_end);
+        let kept = line(p(-100.0, -48.0, 0.0), kept_end);
+        let opts = RailLoftOptions {
+            closed: true,
+            cap: true,
+            ..RailLoftOptions::new(1e-4)
+        };
+        let mut made = loft_rails(&mut k, &sections, &[&kept, &moving], &opts).unwrap();
+        assert!(made.bounds.iter().all(|b| *b <= 1e-4), "{:?}", made.bounds);
+        assert_eq!(made.skin.side_faces.len(), if neighbour { 4 } else { 12 });
+        assert_eq!(made.skin.start_faces.len(), 1);
+        assert_eq!(made.skin.end_faces.len(), 1);
+        let got = brep_volume_default(&k, &mut made.skin.brep, 1e-9).unwrap();
+        let want = if neighbour { 31_360_000.0 / 3.0 } else { integral };
+        let relative = if neighbour { 1e-6 } else { 0.01 };
+        assert!(
+            (got - want).abs() < relative * want,
+            "neighbour {neighbour}: {got} vs {want}"
+        );
+    }
 }
 
 #[test]
@@ -1896,5 +1982,101 @@ fn a_rail_with_no_nurbs_form_is_refused_as_a_rail_not_a_section_curve() {
         }
         Err(e) => panic!("{e:?}"),
         Ok(_) => panic!("a rail with no NURBS form built"),
+    }
+}
+
+/// Seeded analytic diagnostic of the contact-split construction; deliberately unapplied.
+#[test]
+fn seeded_kept_side_level_guides_diagnostic() {
+    use solidcore::blend::fillet_section::interval::Ivl;
+
+    // Exact candidates for min |(100-40f)(c+df)|: endpoints, a zero of the
+    // affine factor, and the quadratic's stationary point. All evaluated outward.
+    fn minimum(span: [f64; 2], [c, d]: [f64; 2]) -> Ivl {
+        let [lo, hi] = span;
+        let value = |f: Ivl| {
+            ((Ivl::from(100.0) - Ivl::from(40.0) * f)
+                * (Ivl::from(c) + Ivl::from(d) * f)).square().sqrt()
+        };
+        let ends = [value(Ivl::from(lo)), value(Ivl::from(hi))];
+        let mut lower = ends.iter().map(|v| v.lo).fold(f64::INFINITY, f64::min);
+        let mut upper = ends.iter().map(|v| v.hi).fold(f64::INFINITY, f64::min);
+        if d != 0.0 {
+            let root = Ivl::from(-c) / Ivl::from(d);
+            if root.hi >= lo && root.lo <= hi {
+                lower = 0.0;
+                if root.lo >= lo && root.hi <= hi {
+                    upper = 0.0;
+                }
+            }
+            let f = (Ivl::from(100.0) * Ivl::from(d) - Ivl::from(40.0) * Ivl::from(c))
+                / (Ivl::from(80.0) * Ivl::from(d));
+            if f.hi >= lo && f.lo <= hi {
+                let at = value(f);
+                lower = lower.min(at.lo);
+                if f.lo >= lo && f.hi <= hi {
+                    upper = upper.min(at.hi);
+                }
+            }
+        }
+        Ivl::new(lower.max(0.0), upper)
+    }
+
+    let mut seed = 0x4290_7abc_91ef_263d_u64;
+    let mut next = || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        #[allow(clippy::cast_precision_loss)] // 53 random bits exactly representable
+        let value = (seed >> 11) as f64 / 9_007_199_254_740_992.0;
+        value
+    };
+    for row in 0..900 {
+        // Back to front through the RIGHT side (v > u selects the shorter lift),
+        // with the other rail on the left. Rails keep their circular order.
+        let u = 0.05 + 0.8 * next();
+        let v = u + (0.95 - u) * (0.1 + 0.8 * next());
+        let (w0, w1) = (0.05 + 0.9 * next(), 0.05 + 0.9 * next());
+        let delta = -2.0 + v - u;
+        let (c0, c1) = (-u / delta, -(1.0 + u) / delta);
+        let pieces = [
+            ([0.0, c0], [[2.0 - 2.0 * u, -2.0 * delta], [2.0 * w0, 2.0 * (w1 - w0)]]),
+            ([c0, c1], [[2.0, 0.0], [2.0 * (u + w0), 2.0 * (delta + w1 - w0)]]),
+            ([c1, 1.0], [[4.0 + 2.0 * u, 2.0 * delta], [-2.0 + 2.0 * w0, 2.0 * (w1 - w0)]]),
+        ];
+        let target = [
+            [200.0 * (1.0 - u), 120.0 * v - 200.0 * (1.0 - u)],
+            [200.0 * w0, 120.0 * (w1 - 1.0) - 200.0 * w0],
+        ];
+        let integral: f64 = pieces.iter().map(|(span, source)| {
+            1600.0 * chord_ratio_integral(*span, *source, target)
+        }).sum();
+        let mut along = Ivl::from(f64::INFINITY);
+        let mut across = Ivl::from(f64::INFINITY);
+        for (span, [x, y]) in pieces {
+            let a = minimum(span, y);
+            // The kept plane is x-z/10=-100; its unit normal is (1,0,-.1)/sqrt(1.01).
+            let b = minimum(span, x) / Ivl::from(1.01).sqrt();
+            along = Ivl::new(along.lo.min(a.lo), along.hi.min(a.hi));
+            across = Ivl::new(across.lo.min(b.lo), across.hi.min(b.hi));
+        }
+        let mut k = Kernel::default();
+        let (lower, upper) = (level_square(100.0, 0.0, 1.0), level_square(60.0, 400.0, 1.0));
+        let sections = [
+            RailSection { origin: Point3::ZERO, normal: Vec3::Z, curves: lower.iter().collect() },
+            RailSection { origin: Point3::new(0.0, 0.0, 400.0), normal: Vec3::Z, curves: upper.iter().collect() },
+        ];
+        let moving = line(
+            Point3::new(100.0 * (1.0 - 2.0 * u), 100.0, 0.0),
+            Point3::new(60.0 * (2.0 * v - 1.0), -60.0, 400.0),
+        );
+        let kept = line(
+            Point3::new(-100.0, 100.0 * (1.0 - 2.0 * w0), 0.0),
+            Point3::new(-60.0, 60.0 * (1.0 - 2.0 * w1), 400.0),
+        );
+        let opts = RailLoftOptions { closed: true, cap: true, ..RailLoftOptions::new(1e-4) };
+        let volume = loft_rails(&mut k, &sections, &[&moving, &kept], &opts).and_then(|mut made| {
+            brep_volume_default(&k, &mut made.skin.brep, 1e-9)
+        });
+        eprintln!("DIAG row={row} u={u} v={v} w0={w0} w1={w1} volume={volume:?} turned_integral={integral} min_guided_along={along:?} min_guided_across={across:?}");
     }
 }

@@ -266,6 +266,25 @@ pub(crate) fn railed(
     fit: RailFit,
     homogeneous_spacing: bool,
 ) -> Result<Vec<Vec<CurveN<4>>>> {
+    railed_with_contacts(sections, closed, reversed, rails, fit, homogeneous_spacing).map(|rows| rows.curves)
+}
+
+/// Placed station rows and the interior rows where a bounded turn changes guide contact.
+pub(crate) struct RailedRows {
+    pub curves: Vec<Vec<CurveN<4>>>,
+    pub contacts: Vec<usize>,
+}
+
+/// [`railed`] with the contact rows the skin must split at. The shared kernel computes
+/// those events only for the whole-height bounded turn; other constructions keep their rows.
+pub(crate) fn railed_with_contacts(
+    sections: &[Section],
+    closed: bool,
+    reversed: bool,
+    rails: &[Vec<Vec3>],
+    fit: RailFit,
+    homogeneous_spacing: bool,
+) -> Result<RailedRows> {
     railed_ending(sections, closed, reversed, rails, fit, false, homogeneous_spacing).map(|(rows, _)| rows)
 }
 
@@ -307,8 +326,8 @@ pub(crate) fn railed_sections_to_point(sections: &[Section], apex: Vec3, rails: 
     all.push(tip);
     // No loft to a point through several sections is older than the spacing its stations take.
     let (mut rows, along) = railed_ending(&all, true, false, rails, fit, true, false)?;
-    rows.pop();
-    Ok((rows, along))
+    rows.curves.pop();
+    Ok((rows.curves, along))
 }
 
 /// [`railed`]; `to_point` says that the last section is a point (every control point the same):
@@ -323,9 +342,9 @@ fn railed_ending(
     fit: RailFit,
     to_point: bool,
     homogeneous_spacing: bool,
-) -> Result<ToPoint> {
+) -> Result<(RailedRows, Vec<f64>)> {
     if rails.is_empty() {
-        return Ok((sections.iter().map(|s| s.curves.clone()).collect(), Vec::new()));
+        return Ok((RailedRows { curves: sections.iter().map(|s| s.curves.clone()).collect(), contacts: Vec::new() }, Vec::new()));
     }
     // Three or more rails between sections are solidcore's loft (`smlib_sweeps::railed_skin`);
     // to a point they warp the stations made here (#20985).
@@ -488,6 +507,7 @@ fn railed_ending(
     let per = (MAX_WIRES.saturating_sub(count) / spans).clamp(1, MAX_PER_SPAN);
     let mut out = Vec::with_capacity(count + spans * per);
     let mut out_along = Vec::with_capacity(count + spans * per);
+    let mut out_contacts = Vec::new();
     for i in 0..spans {
         out.push(sections.get(i).map(|s| s.curves.clone()).ok_or_else(|| fail("sections"))?);
         let (Some(&v0), Some(&v1), Some(&n0), Some(&n1)) = (along.get(i), along.get(i + 1), normals.get(i), normals.get(i + 1)) else {
@@ -548,7 +568,8 @@ fn railed_ending(
         }
         // The kept map must use one construction throughout the height. Its kernel
         // decision covers whole polynomial pieces, including gaps between stations.
-        if count == 2 && !planes.is_empty() {
+        let mut contacts = Vec::new();
+        if count == 2 && !to_point && !planes.is_empty() {
             if let [(a0, a1), (b0, b1)] = ends.as_slice() {
                 let rows: Vec<Vec<_>> = sections.iter().map(|s| s.curves.iter().map(loft_curve).collect()).collect();
                 let turns = solidcore_ops::sweep::railed::loft_kept_direction_lost(&rows, [[a0.g, a1.g], [b0.g, b1.g]], closed, &planes)
@@ -559,6 +580,8 @@ fn railed_ending(
                     })?;
                 if turns {
                     planes.clear();
+                    contacts = solidcore_ops::sweep::railed::guide_contact_stations(&[[a0.g, a1.g], [b0.g, b1.g]], n, closed)
+                        .map_err(|e| fail(&e.to_string()))?;
                 }
             }
         }
@@ -578,10 +601,19 @@ fn railed_ending(
             track.push(a1.on);
         }
         let mut cursors = start;
-        let stations = spaced(&tracks, per, 0.5 * tol, at)
-            .into_iter()
-            .map(|s| -> Result<(f64, Guided)> {
-                let f = at(s);
+        let mut fractions: Vec<f64> = spaced(&tracks, per, 0.5 * tol, at).into_iter().map(at).collect();
+        if !contacts.is_empty() {
+            fractions.extend(contacts.iter().copied());
+            fractions.sort_by(f64::total_cmp);
+            fractions.dedup();
+        }
+        for (j, f) in fractions.iter().enumerate() {
+            if contacts.contains(f) {
+                out_contacts.push(out.len() + j);
+            }
+        }
+        let stations = fractions.into_iter()
+            .map(|f| -> Result<(f64, Guided)> {
                 Ok((v0 + f * (v1 - v0), guided(f, &mut cursors)?))
             })
             .collect::<Result<Vec<(f64, Guided)>>>()?;
@@ -609,7 +641,7 @@ fn railed_ending(
     }
     out.push(sections.last().map(|s| s.curves.clone()).ok_or_else(|| fail("sections"))?);
     out_along.push(along.last().copied().ok_or_else(|| fail("sections"))?);
-    Ok((out, out_along))
+    Ok((RailedRows { curves: out, contacts: out_contacts }, out_along))
 }
 
 /// The stations of the span between the sections `ends` (their normals `normals`), as `turned`
