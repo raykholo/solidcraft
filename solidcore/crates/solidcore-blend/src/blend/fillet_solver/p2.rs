@@ -100,6 +100,9 @@
 //! - **Cliff corner sections.** A rail's section is selected from its own geometry's
 //!   side uses. At a shared corner vertex the neighboring round has another section;
 //!   vertex-use order does not decide which round is cut by the cliff side.
+//!   An empty surface intersection list does not exclude a contact at the section's
+//!   incident endpoint. That endpoint is checked on the side surface within the
+//!   corner vertex's existing tolerance; a reported intersection is kept unchanged.
 
 use crate::blend::fillet_custom_solver::OffsetSurface;
 use crate::blend::fillet_exact::class::curves_cross;
@@ -131,7 +134,7 @@ use crate::geom::extent2d::Extent2d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::geom::local_solve_nd::{BoundaryHandler, EvalNFunctions, LocalSolveNd};
 use crate::geom::matrix::Matrix;
-use crate::geom::solution_array::{ObjectKind, SolutionObject};
+use crate::geom::solution_array::{ObjectKind, SolutionArray, SolutionObject};
 use crate::geom::tol::ANG_TOL_RAD;
 use crate::geom::vector2d::Point2;
 use crate::intersect::curve_class::p1::CurveClassification;
@@ -3621,18 +3624,26 @@ impl FilletSolver {
             let side = side_surface
                 .as_ref()
                 .ok_or_else(|| invalid("no side surface"))?;
+            let side_domain = side.natural_uv_domain_with_nurb(k)?;
             let solutions = side.global_curve_intersect(
                 k,
                 [CliffHandle::Curve, CliffHandle::Surface],
-                &side.natural_uv_domain_with_nurb(k)?,
+                &side_domain,
                 &cs_curve,
                 &trim_ivl,
                 self.approx_tol_3d,
             )?;
-            let first = solutions.get(0).ok_or_else(|| {
+            let param1 = cliff_section_parameter(
+                k,
+                side,
+                &cs_curve,
+                vertex::point(pseudo.brep(), corner_v)?,
+                vertex::tolerance(pseudo.brep(), corner_v)?,
+                &solutions,
+            )?
+            .ok_or_else(|| {
                 SolidError::blend_solver(OP_C, SolverFailure::CrossSectionMissesSideSurface)
             })?;
-            let param1 = first.start.param(0)?;
             let corner_pnt = cs_curve.evaluate_point(k, param1)?;
 
             // Update the corner vertex to the cross section / side face point
@@ -4011,6 +4022,56 @@ fn cliff_corner_edges(
         }
     }
     Ok((section, split))
+}
+
+/// Complete the cliff's section/surface intersection with its incident endpoint
+/// contact. Interior solves and coincident-range drops can return no crossing at
+/// the closed interval's ends. Only the endpoint at this corner may keep the
+/// section: choosing the other end could trim it to zero length. Both incidence
+/// and the evaluated surface gap must fit the vertex's existing tolerance. An exact
+/// vertex has tolerance zero, so the coordinates' own rounding is always allowed.
+/// Reported intersections retain their parameter and ordering, so sections that
+/// already built take exactly the same trimming path.
+fn cliff_section_parameter(
+    k: &Kernel,
+    side: &Surface,
+    section: &Curve,
+    corner: Point3,
+    vertex_tol: f64,
+    solutions: &SolutionArray<CliffHandle>,
+) -> Result<Option<f64>> {
+    if let Some(first) = solutions.get(0) {
+        return Ok(Some(first.start.param(0)?));
+    }
+
+    let interval = section.natural_interval();
+    let domain = side.natural_uv_domain_with_nurb(k)?;
+    for t in [interval.min(), interval.max()] {
+        let point = section.evaluate_point(k, t)?;
+        let rounding = 64.0 * f64::EPSILON * (point.length() + corner.length());
+        let reach = vertex_tol.max(rounding);
+        if point.distance(corner) <= reach {
+            let contacts = side.global_point_solve(
+                k,
+                Some(CliffHandle::Surface),
+                &domain,
+                SolverOperation::Intersect,
+                point,
+                reach,
+                None,
+                SolutionRequested::All,
+            )?;
+            for contact in contacts.as_slice() {
+                let uv = Point2::new(contact.start.param(0)?, contact.start.param(1)?);
+                if domain.contains_point(uv, 0.0)
+                    && side.evaluate_point(k, uv)?.distance(point) <= reach
+                {
+                    return Ok(Some(t));
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The first 'support' edge (`SM_FE_ON_EXTEND_EDGE` or `SM_FE_SPLIT_FACE`) at fillet
@@ -5002,6 +5063,118 @@ mod tests {
         Unsplit,
         Split,
         SidePatch,
+    }
+
+    /// A radius-three quarter circle in z=1 has endpoints (10,13,1), (13,10,1)
+    /// and length 3*pi/2. An empty crossing list must still retain the endpoint
+    /// incident to the corner, even when it is the interval's maximum. The other
+    /// endpoint is also on the plane, but choosing it would consume the section.
+    fn cliff_endpoint_contact(turned: bool) {
+        use crate::geom::solution_array::Solution;
+
+        let k = Kernel::default();
+        let tol = k.tolerances.zone_tol_3d;
+        let map = |p: Point3| {
+            if turned {
+                Point3::new(p.z, -p.x, p.y)
+            } else {
+                p
+            }
+        };
+        let start = map(Point3::new(10.0, 13.0, 1.0));
+        let end = map(Point3::new(13.0, 10.0, 1.0));
+        let normal = map(Vec3::Z);
+        let side = Surface::from(Plane::from_normal(map(Point3::new(0.0, 0.0, 1.0)), normal));
+        for (from, to) in [(start, end), (end, start)] {
+            let curve = Curve::from(
+                BSplineCurve::create_arc_from_points(
+                    map(Point3::new(13.0, 13.0, 1.0)),
+                    from,
+                    to,
+                    NurbCircleParam::Quadratic,
+                )
+                .unwrap(),
+            );
+            let interval = curve.natural_interval();
+            for (corner, expected) in [(from, interval.min()), (to, interval.max())] {
+                for gap in [0.0, 0.5 * tol] {
+                    let parameter = cliff_section_parameter(
+                        &k,
+                        &side,
+                        &curve,
+                        corner + gap * normal,
+                        tol,
+                        &SolutionArray::new(),
+                    )
+                    .unwrap()
+                    .unwrap();
+                    assert_eq!(parameter, expected);
+                    assert!(
+                        curve
+                            .evaluate_point(&k, parameter)
+                            .unwrap()
+                            .distance(corner)
+                            < 1e-12
+                    );
+                }
+            }
+            // An exact corner has tolerance zero; its coordinates still carry rounding.
+            for gap in [0.0, 8e-16] {
+                let parameter = cliff_section_parameter(
+                    &k,
+                    &side,
+                    &curve,
+                    from + gap * normal,
+                    0.0,
+                    &SolutionArray::new(),
+                );
+                assert_eq!(parameter.unwrap(), Some(interval.min()));
+            }
+            // An endpoint beyond the corner's tolerance is not incident. Being
+            // incident alone is insufficient when the side surface is elsewhere.
+            assert_eq!(
+                cliff_section_parameter(
+                    &k,
+                    &side,
+                    &curve,
+                    from + 2.0 * tol * normal,
+                    tol,
+                    &SolutionArray::new(),
+                )
+                .unwrap(),
+                None
+            );
+            let away = Surface::from(Plane::from_normal(map(Point3::new(0.0, 0.0, 2.0)), normal));
+            assert_eq!(
+                cliff_section_parameter(&k, &away, &curve, from, tol, &SolutionArray::new())
+                    .unwrap(),
+                None
+            );
+            // An existing intersection keeps its exact parameter, even when the
+            // incident endpoint is also a contact. No working trim is reordered.
+            let mut reported = SolutionArray::new();
+            let mut hit = Solution::new();
+            *hit.start.param_mut(0).unwrap() = interval.evaluate(0.25);
+            reported.add(&hit);
+            assert_eq!(
+                cliff_section_parameter(&k, &side, &curve, to, tol, &reported).unwrap(),
+                Some(interval.evaluate(0.25))
+            );
+        }
+    }
+
+    /// Without endpoint completion an empty list refuses both orientations of
+    /// the exact quarter circle, though each corner already lies on the side.
+    #[test]
+    fn a_cliff_keeps_endpoint_contacts_without_crossings() {
+        cliff_endpoint_contact(false);
+    }
+
+    /// The map (x,y,z)->(z,-x,y) reflects and turns the same contact. Incidence
+    /// must still select the right interval end, with no assumption about Z.
+    #[test]
+    fn cliff_endpoint_contacts_survive_a_turn_and_reflection() {
+        cliff_endpoint_contact(true);
     }
 
     fn clip_cliff_section(

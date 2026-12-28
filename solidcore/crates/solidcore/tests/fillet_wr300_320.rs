@@ -917,9 +917,15 @@ fn recess_corner_volume(radius: f64) -> f64 {
 /// the section belonging to its rail, without retaining an upright face of zero height.
 /// The cavity integral in `recess_corner_volume` gives 3241 + 90*pi + 27*pi^2/4 mm^3.
 /// Both pick orders must keep that volume when a split rail's round is on its mate.
+/// Pair each exact-depth call with R2.999, whose positive upright span already builds.
 #[test]
 fn recess_corner_round_reaches_the_floor_exactly() {
     for reverse in [false, true] {
+        let neighbor = recess_corner_round(2.999, RecessPlacement::Original, reverse);
+        assert!(
+            (neighbor - recess_corner_volume(2.999)).abs() < 1e-4,
+            "{neighbor}"
+        );
         let actual = recess_corner_round(3.0, RecessPlacement::Original, reverse);
         assert!(
             (actual - recess_corner_volume(3.0)).abs() < 1e-4,
@@ -930,9 +936,15 @@ fn recess_corner_round_reaches_the_floor_exactly() {
 
 /// The same zero-height event after reflection, with the edge order reversed.
 /// Handedness and pick order must not change which round owns a cliff's section.
+/// R2.999 beside each R3 call pins the same hand integral before endpoint contact.
 #[test]
 fn mirrored_recess_corner_round_reaches_the_floor_exactly() {
     for reverse in [true, false] {
+        let neighbor = recess_corner_round(2.999, RecessPlacement::Mirrored, reverse);
+        assert!(
+            (neighbor - recess_corner_volume(2.999)).abs() < 1e-4,
+            "{neighbor}"
+        );
         let actual = recess_corner_round(3.0, RecessPlacement::Mirrored, reverse);
         assert!(
             (actual - recess_corner_volume(3.0)).abs() < 1e-4,
@@ -957,4 +969,9 @@ fn a_positive_recess_corner_span_survives_beside_the_collapsed_span() {
     );
     assert!((after - expected).abs() < 1e-4, "{after}");
     assert!((after - before).abs() < 1e-6, "{before}, {after}");
+    let at_floor = recess_corner_round(3.0, RecessPlacement::Turned, false);
+    assert!(
+        (at_floor - recess_corner_volume(3.0)).abs() < 1e-4,
+        "{at_floor}"
+    );
 }

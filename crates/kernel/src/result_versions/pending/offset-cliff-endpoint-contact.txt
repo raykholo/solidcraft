@@ -1,0 +1,1 @@
+offset: cliff sections retain an incident endpoint on the side surface when the intersection list omits endpoint contacts; exact-depth recess corner rounds reach this boundary instead of being refused as missing the side (#42385)
