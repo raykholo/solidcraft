@@ -1029,6 +1029,12 @@ impl SurfaceIntersector<'_> {
             .map(|&id| self.point(id).cloned())
             .collect::<Result<Vec<_>>>()?;
 
+        // Several one-sided jets can end at the same station, on different
+        // images of a seam. Align all of them to the next distinct station before
+        // comparing them or constructing spans. An immediate neighbour can itself
+        // be that same endpoint and supplies neither a chart nor an inward step.
+        self.align_trace_ends(k, &mut pnts)?;
+
         // The arriving and departing searches can return the same node. It ends no
         // span: emitting it twice makes a zero-parameter Bezier span, including a row
         // of repeated control points. Keep C0 corners (two different one-sided jets).
@@ -1048,20 +1054,6 @@ impl SurfaceIntersector<'_> {
             }
             same
         });
-
-        // A seam endpoint has two equal images on a periodic surface. Use the image
-        // beside this trace, before constructing its Hermite controls; interpolating
-        // from the opposite image draws a trim across a whole period instead.
-        if let Some(near) = pnts.get(1).cloned() {
-            if let Some(end) = pnts.first_mut() {
-                self.align_trace_end(k, end, &near)?;
-            }
-        }
-        if let Some(near) = pnts.len().checked_sub(2).and_then(|i| pnts.get(i)).cloned() {
-            if let Some(end) = pnts.last_mut() {
-                self.align_trace_end(k, end, &near)?;
-            }
-        }
 
         let lone_start_on_found_curve = self.lone_start_on_found_curve.take();
 
@@ -1175,6 +1167,7 @@ impl SurfaceIntersector<'_> {
                 // further apart than the tolerance
                 // (not the second point of a corner, #18488, which ends no span)
                 if !fin.corner
+                    && !same_station(curr, fin)
                     && t_delta_final / t_delta < 0.1
                     && self.span_keeps_accuracy(k, prev, fin)?
                 {
@@ -1288,6 +1281,32 @@ impl SurfaceIntersector<'_> {
             curve_type = TsectCurveType::NearTangent;
         }
         out.curve_types.push(curve_type);
+        Ok(())
+    }
+
+    /// Align every jet at either endpoint with the first distinct parameter in
+    /// the trace. Duplicate endpoint jets do not define a span or a chart.
+    fn align_trace_ends(&self, k: &Kernel, points: &mut [TsectPnt]) -> Result<()> {
+        for start in [true, false] {
+            let Some(end) = (if start { points.first() } else { points.last() }).cloned() else {
+                continue;
+            };
+            let distinct = |p: &&TsectPnt| p.curve_parameter != end.curve_parameter;
+            let near = if start {
+                points.iter().find(distinct)
+            } else {
+                points.iter().rev().find(distinct)
+            }
+            .cloned();
+            let Some(near) = near else {
+                continue;
+            };
+            for point in points.iter_mut().filter(|p| {
+                p.curve_parameter == end.curve_parameter && p.crv_pos() == end.crv_pos()
+            }) {
+                self.align_trace_end(k, point, &near)?;
+            }
+        }
         Ok(())
     }
 
@@ -1644,10 +1663,12 @@ pub(super) fn seam_end_coordinate(
     closed: bool,
 ) -> f64 {
     if closed && low < high && near > low && near < high {
-        if value == low && inward < 0.0 && high - near < near - low {
+        // A stationary endpoint has no first-order inward direction. Its
+        // distinct neighbour still identifies the seam image of this span.
+        if value == low && inward <= 0.0 && high - near < near - low {
             return high;
         }
-        if value == high && inward > 0.0 && near - low < high - near {
+        if value == high && inward >= 0.0 && near - low < high - near {
             return low;
         }
     }
@@ -3111,6 +3132,147 @@ mod tests {
                         panic!("a traced trim must be a B-spline");
                     };
                     assert!(trim.assert_no_periodic_jump(true, false, &domain).unwrap());
+                }
+            }
+        }
+    }
+
+    /// A repeated seam endpoint is one station, even when its two jets use
+    /// opposite seam images. The interior station, rather than the other end jet,
+    /// determines the chart. A stationary jet gives zero first-order direction
+    /// but the seam identity still holds. Otherwise flushing emits a span of zero
+    /// parameter length with four identical 3D controls and a UV jump of one period.
+    /// At the final station it must also bypass the short-span merge: that would
+    /// replace the arriving jet by the stationary one and ask for its undefined turn.
+    /// Both seam sides, reversed tracing, swapped surface order and swapped UV
+    /// coordinates obey the same identity. Already matching seam images are the
+    /// neighbour; every wrong-image row fails without aligning the entire end run.
+    #[test]
+    fn repeated_seam_end_jets_share_the_chart_of_the_distinct_station() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::surface::sphere::Sphere;
+
+        let k = &Kernel::default();
+        for swapped_uv in [false, true] {
+            let mut ball =
+                Surface::from(Sphere::create_canonical(k, &Axis2Placement::IDENTITY, 1.0).unwrap());
+            if swapped_uv {
+                ball.swap_uv(k).unwrap();
+            }
+            let plane = Surface::from(Plane::new(
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::Y,
+                Vec2::new(1.0, 1.0),
+                &Extent2d::from_bounds(-2.0, -2.0, 2.0, 2.0),
+            ));
+            let (domain, along_v) = periodic_chart(k, &ball).unwrap().unwrap();
+            let plane_domain = plane.natural_uv_domain_with_nurb(k).unwrap();
+            let (low, high) = if along_v {
+                (domain.min().y, domain.max().y)
+            } else {
+                (domain.min().x, domain.max().x)
+            };
+            for ball_first in [false, true] {
+                let (surfaces, domains, index) = if ball_first {
+                    ([&ball, &plane], [domain, plane_domain], 0)
+                } else {
+                    ([&plane, &ball], [plane_domain, domain], 1)
+                };
+                for (from, to, direction) in [(low, high, -1.0), (high, low, 1.0)] {
+                    for reverse in [false, true] {
+                        for (wrong_image, stationary) in
+                            [(false, false), (true, false), (true, true)]
+                        {
+                            let sign = if reverse { -1.0 } else { 1.0 };
+                            let station = |longitude: f64, parameter: f64| {
+                                let mut uv = domain.evaluate(0.5, 0.5);
+                                let mut rate = Vec2::ZERO;
+                                if along_v {
+                                    uv.y = longitude;
+                                    rate.y = sign * direction;
+                                } else {
+                                    uv.x = longitude;
+                                    rate.x = sign * direction;
+                                }
+                                let (point, du, dv) =
+                                    ball.evaluate_1st_derivatives(k, uv, true, true).unwrap();
+                                let tangent = du * rate.x + dv * rate.y;
+                                let ball_jet = [uv, rate];
+                                let plane_jet = [
+                                    Point2::new(point.x, point.y),
+                                    Vec2::new(tangent.x, tangent.y),
+                                ];
+                                let mut p = TsectPnt::new();
+                                p.point_type = IntersectionPointType::Crossing;
+                                p.tangent_plane_angle_rad = PI / 2.0;
+                                p.curve_parameter = parameter;
+                                p.curve_pv = [point, tangent];
+                                p.uv_curve_pv = if ball_first {
+                                    [ball_jet, plane_jet]
+                                } else {
+                                    [plane_jet, ball_jet]
+                                };
+                                p
+                            };
+                            let end = station(to, 0.0);
+                            let mut duplicate = end.clone();
+                            if stationary {
+                                duplicate.curve_pv[1] = Vec3::ZERO;
+                                for jet in &mut duplicate.uv_curve_pv {
+                                    jet[1] = Vec2::ZERO;
+                                }
+                            }
+                            if wrong_image {
+                                if along_v {
+                                    duplicate.uv_curve_pv[index][0].y = from;
+                                } else {
+                                    duplicate.uv_curve_pv[index][0].x = from;
+                                }
+                            }
+                            let near = station(to + direction * 0.01, sign * 0.01);
+                            let points = if reverse {
+                                [near, end, duplicate]
+                            } else {
+                                [duplicate, end, near]
+                            };
+                            let mut si = SurfaceIntersector::new(
+                                k,
+                                surfaces[0],
+                                &domains[0],
+                                surfaces[1],
+                                &domains[1],
+                                false,
+                            )
+                            .unwrap();
+                            for point in points {
+                                let id = si.alloc_point(point);
+                                si.add_point_to_curve(id).unwrap();
+                            }
+                            let mut out = TsectCurves::default();
+                            si.flush_curve(k, &mut out).unwrap();
+                            assert_eq!(out.curves_3d.len(), 1);
+                            for curve in
+                                out.curves_3d.iter().chain(out.uv_curves.iter().flatten())
+                            {
+                                let (knots, _) = curve.knots(k, None).unwrap();
+                                assert_eq!(knots.len(), 2);
+                                let crate::curve::curve::CurveKind::BSpline(curve) = curve.kind()
+                                else {
+                                    panic!("a traced curve must be a B-spline");
+                                };
+                                assert!(!curve.has_internal_pole(k, 1e-6).unwrap());
+                            }
+                            let crate::curve::curve::CurveKind::BSpline(trim) =
+                                out.uv_curves[index][0].kind()
+                            else {
+                                panic!("a traced trim must be a B-spline");
+                            };
+                            assert!(trim
+                                .assert_no_periodic_jump(!along_v, along_v, &domain)
+                                .unwrap());
+                        }
+                    }
                 }
             }
         }

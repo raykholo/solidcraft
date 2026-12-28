@@ -249,7 +249,9 @@ fn curve_of(dim: u64, knots: &[f64], points: &[Point3]) -> Result<Curve> {
 /// The point and first derivative of `c` at `t`, taken from the side of `t` away from the end
 /// that `start` names (the span kept).
 fn point_and_tangent(k: &Kernel, c: &Curve, t: f64, start: bool) -> Result<(Point3, Vec3)> {
-    let d = c.evaluate(k, t, 1, !start, false)?;
+    // `from_left` names the span search: true starts a span at the knot,
+    // false ends one there. Read the kept span, not the crawl being replaced.
+    let d = c.evaluate(k, t, 1, start, false)?;
     match d.as_slice() {
         [p, v, ..] => Ok((*p, *v)),
         _ => Err(crate::error::SolidError::invalid_input(
@@ -1768,6 +1770,56 @@ mod tests {
         }
         let (p, d) = (Point3::new(7.0, 7.0, 0.0), Vec3::new(1.0, 0.0, 0.0));
         assert!(two.with_station(2, 3.5, p, d).is_none());
+    }
+
+    /// Two straight cubic spans meet at t=1, with speeds 1 and 2:
+    /// `3 (P3-P2) / h = 1`, `3 (P4-P3) / h = 2`, with h=1.
+    /// Rebuilding the start must retain speed 2 at the join; rebuilding the end
+    /// must retain speed 1. Reading the discarded side instead creates a derivative
+    /// jump. Reflection and turning preserve these identities; speed 1 on both
+    /// sides is the already smooth neighbour. Without the fix the speed-2 rows
+    /// read the other derivative and the rebuilt span fails the join assertion.
+    #[test]
+    fn a_rebuilt_end_keeps_the_derivative_of_the_retained_span() {
+        let k = &Kernel::default();
+        for axis in [Vec3::X, -Vec3::X, Vec3::Y] {
+            for speed in [1.0, 2.0] {
+                let points = [
+                    0.0,
+                    1.0 / 3.0,
+                    2.0 / 3.0,
+                    1.0,
+                    1.0 + speed / 3.0,
+                    1.0 + 2.0 * speed / 3.0,
+                    1.0 + speed,
+                ]
+                .map(|x| axis * x);
+                let curve = curve_of(3, &[0.0, 1.0, 2.0], &points).unwrap();
+                let parts = pieces(&curve).unwrap().unwrap();
+                for start in [false, true] {
+                    let (at, along) = point_and_tangent(k, &curve, 1.0, start).unwrap();
+                    let expected = axis * if start { speed } else { 1.0 };
+                    assert!(at.distance(axis) < 1e-14);
+                    assert!(along.distance(expected) < 1e-14);
+                    let rebuilt = with_end_span(
+                        &parts,
+                        1,
+                        start,
+                        along,
+                        parts.end(start).unwrap(),
+                        None,
+                        parts.end_knot(start).unwrap(),
+                        None,
+                    )
+                    .unwrap();
+                    let rebuilt = curve_of(3, &rebuilt.knots, &rebuilt.points).unwrap();
+                    for side in [false, true] {
+                        let jet = rebuilt.evaluate(k, 1.0, 1, side, false).unwrap();
+                        assert!(jet[1].distance(expected) < 1e-14);
+                    }
+                }
+            }
+        }
     }
 
     /// #39948 review: two curves from one point are one branch traced twice where they lie in one
