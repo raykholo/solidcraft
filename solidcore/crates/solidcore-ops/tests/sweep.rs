@@ -844,6 +844,7 @@ fn a_normal_plane_coil_grooves_a_bore_and_keeps_working_neighbours_unchanged() {
     common::all_fixes();
     let (a, b, height, h) = (1.3, 1.5, 8.0, 4.0 / TAU);
     let run = |radius: f64, c: f64, s: f64, mirror: f64| {
+        eprintln!("COIL39486 context=kernel_test radius={radius} c={c} s={s} mirror={mirror}");
         let section = [[0.0, -b], [a, 0.0], [0.0, b], [-0.5, b], [-0.5, -b]];
         let points: Vec<_> = section
             .iter()

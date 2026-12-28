@@ -7775,6 +7775,7 @@ fn a_coil_joined_on_a_flat_face_stands_on_its_centre() {
 /// Subtract that from π(outside²-r²)H. The tolerance bound is wall tolerance times an
 /// upper bound on the tool's area: perimeter times the longest corner helix, plus two caps.
 fn normal_plane_groove_in_app(shape: [f64; 7], frame: [f64; 3]) -> (Session, f64) {
+    eprintln!("COIL39486 context=solid.coil shape={shape:?} frame={frame:?}");
     let [radius, outside, height, pitch, a, b, inset] = shape;
     let [c, s, hand] = frame;
     let mut session = Session::default();

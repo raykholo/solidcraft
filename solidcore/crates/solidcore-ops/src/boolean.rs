@@ -389,6 +389,7 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
                 cb.clone_for_trial_keeping_definitions()?,
             ))
         });
+        eprintln!("COIL39486 construction=entry readings={:?}", k.contact_readings());
         let mut done = prepared_pair(k, ca, cb, op, expect, contract);
         // A successful first answer is returned verbatim, including its face and edge lists.
         // Both failure sites in curve classification use the same second reading.
@@ -400,6 +401,7 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
         if refused {
             if let Some(Ok((ca, cb))) = untouched {
                 let attempt = solidcore::attempts::begin("ops.boolean.clear_cylinder_boundaries");
+                eprintln!("COIL39486 construction=clear_cylinder_boundaries");
                 let again = k.with_clear_cylinder_boundaries(|k| {
                     prepared_pair(k, ca, cb, op, expect, contract)
                 });
@@ -443,6 +445,38 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
     result(d, Ok(None))
 }
 
+/// Temporary input trace shared by the command and direct sweep tests.
+fn coil_boundary_inputs(k: &Kernel, stage: &str, a: &Brep, b: &Brep) -> KernelResult<()> {
+    eprintln!("COIL39486 boolean stage={stage} contacts={:?} tolerances={:?} fixes={:?}",
+        k.contact_readings().reading(), k.tolerances, k.fixes);
+    for (name, body) in [("stock", a), ("tool", b)] {
+        eprintln!("COIL39486 body={name} own_tol={} effective_zone={}",
+            body.tolerance(), brep_zone_tol_3d(k, body, SmallTopoType::NormalSize));
+        for &f in body.face_list() {
+            if let Some(surface) = body.face(f)?.surface.as_ref() {
+                eprintln!("COIL39486 body={name} face={f:?} kind={:?} native={:?} zone={}",
+                    std::mem::discriminant(surface.kind()),
+                    solidcore::surface::implicit::AnalyticSupport::of(surface),
+                    solidcore::topology::face::p2::tolerance(body, f)?);
+            }
+        }
+        for &e in body.edge_list() {
+            let edge = body.edge(e)?;
+            if let Some(curve) = edge.curve.as_ref() {
+                let count = match curve.kind() {
+                    solidcore::curve::curve::CurveKind::BSpline(spline) =>
+                        Some(spline.control_points()?.len()),
+                    _ => None,
+                };
+                eprintln!("COIL39486 body={name} edge={e:?} kind={} controls={count:?} zone={} owner={:?} trim={:?} natural={:?} ends={:?}",
+                    curve.kind().name(), edge.tolerance, curve.owner_zone_tol_3d(),
+                    edge.interval, curve.natural_interval(), curve.ends(k)?);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// One whole cut, with the original tolerance preparation and result checks. Each attempt
 /// starts from its own operands; none sees edits made by the other construction.
 fn prepared_pair(
@@ -453,8 +487,10 @@ fn prepared_pair(
     expect: Expect,
     contract: Contract,
 ) -> KernelResult<Done> {
+    coil_boundary_inputs(k, "before_matching", &ca, &cb)?;
     sized_tolerances(k, &mut ca, &mut cb)?;
     let without_planes = matched_tolerances_or_without_planes(k, &mut ca, &mut cb)?;
+    coil_boundary_inputs(k, "after_matching", &ca, &cb)?;
     let mut done = matched_pair(k, ca, cb, op, expect, contract);
     // (#37439) The planes' gap tightened both bodies and that boolean is refused, or its body
     // is not sound: once more without it. Only a sound body with every piece is taken. Not

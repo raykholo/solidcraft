@@ -3676,7 +3676,9 @@ impl AnalyticSupport {
             let cylinder = Self::derive(k, SupportKind::Cylinder, &form)?;
             Ok(lies_on(&form, &cylinder.implicit())?.then_some(cylinder))
         };
-        match proved() {
+        let recovered = proved();
+        eprintln!("COIL39486 support usual={usual:?} recovered={recovered:?}");
+        match recovered {
             Ok(cylinder) => Ok(cylinder.or(usual)),
             Err(e) if e.is_unported_or_cancelled() => Err(e),
             Err(_) => Ok(usual),

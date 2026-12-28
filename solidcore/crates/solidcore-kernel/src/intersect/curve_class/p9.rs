@@ -1079,6 +1079,9 @@ impl<O: ClassObject> CurveClassification<O> {
         }
         // Certified native supports can separate ordinary material contacts.
         let ordinary = !options.has_big_gaps && !self.doing_fillets();
+        eprintln!("COIL39486 edge={:?} source={} target={} source_zone={source_zone} edge_zone={edge_zone} contact={tolerance} foreign={:?} seam={:?} ordinary={ordinary} clear_try={}",
+            geometry.topology_entity(edge.edge).map(|(_, e)| e), working.kind().name(), target.kind().name(),
+            self.native_foreign_support(), edge.seam, k.clears_cylinder_boundaries());
         // An SSI curve is on both defining surfaces. A boundary proved clear of the
         // other surface cannot carry it, even when both curves are native splines.
         // The ellipse-pair proof below does not cover a screw sweep's helical edges.

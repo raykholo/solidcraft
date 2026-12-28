@@ -36,6 +36,7 @@ pub(crate) fn spline_outside_surface(
     surface_zone: f64,
 ) -> Result<bool> {
     if !k.clears_cylinder_boundaries() {
+        eprintln!("COIL39486 edge_reading=usual kind={}", curve.kind().name());
         return Ok(false);
     }
     let (CurveKind::BSpline(spline), AnalyticSupport::Cylinder { placement, radius }) =
@@ -62,7 +63,10 @@ pub(crate) fn spline_outside_surface(
         .max(placement.origin().max_dimension())
         + radius.abs();
     let reach = coincidence_reach_3d(k, zone.max(owner), surface_zone, size);
-    crate::surface::implicit::curve_clears_cylinder(k, spline, placement, *radius, reach)
+    let clear = crate::surface::implicit::curve_clears_cylinder(k, spline, placement, *radius, reach)?;
+    eprintln!("COIL39486 edge_reading={} controls={} zone={zone} owner={owner} surface_zone={surface_zone} reach={reach} support={support:?}",
+        if clear { "proved_clear" } else { "contact" }, spline.control_points()?.len());
+    Ok(clear)
 }
 
 /// Native geometry whose separation can be certified without a sampled approximation.

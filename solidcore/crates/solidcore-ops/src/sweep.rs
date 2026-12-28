@@ -4297,6 +4297,15 @@ fn screw_swept(
     turns: f64,
     options: &ScrewSweepOptions<'_>,
 ) -> Result<(Body, Vec<(FaceId, usize)>)> {
+    eprintln!("COIL39486 sweep origin={origin:?} axis={axis:?} pitch={pitch} turns={turns} options={options:?} profile={profile:?}");
+    for (index, curve) in profile.iter().enumerate() {
+        let (kind, controls) = match curve {
+            Curve::Line { .. } => ("line", Some(2)),
+            Curve::Arc { .. } => ("arc", None),
+            Curve::Nurbs { points, .. } => ("NURBS", Some(points.len())),
+        };
+        eprintln!("COIL39486 profile_index={index} kind={kind} controls={controls:?}");
+    }
     let ScrewSweepOptions {
         law,
         tolerance,
