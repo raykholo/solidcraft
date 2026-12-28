@@ -234,6 +234,10 @@ pub(super) fn with_taken_edges(
     left: LeftWithout,
     options: BlendOptions,
 ) -> Result<Option<Vec<usize>>> {
+    eprintln!(
+        "DIAG taken start edges={:?} together={:?}",
+        left.edges, left.together
+    );
     let (mut out, seen) = body.copy_counted()?;
     mark_made(&out, made)?;
     let input = Body::new(left.input);
@@ -247,6 +251,7 @@ pub(super) fn with_taken_edges(
         ..options
     };
     let alone_at = |edge: usize, size: f64| -> Result<(Body, Blended)> {
+        eprintln!("DIAG taken alone edge={edge} size={size}");
         let alone = input.copy()?;
         let blended = crate::attempts::run("ops.blend.taken_edge_alone", || {
             blend_impl_in(
@@ -263,6 +268,10 @@ pub(super) fn with_taken_edges(
                 SplitEnds::No,
             )
         })?;
+        eprintln!(
+            "DIAG taken alone built edge={edge} dropped={:?}",
+            blended.dropped
+        );
         Ok((alone, blended))
     };
     if !left.together.is_empty() {
@@ -272,17 +281,20 @@ pub(super) fn with_taken_edges(
         }
         let (whole, made) = (input.volume(VOLUME_ACCURACY)?, out.volume(VOLUME_ACCURACY)?);
         if takes_more_than_each(whole, made, &alone) {
+            eprintln!("DIAG taken excessive_removal whole={whole} made={made} alone={alone:?}");
             return Ok(None);
         }
     }
     for (_, edge, size) in left.edges {
         let (alone, blended) = alone_at(edge, size)?;
         mark_made(&alone, &blended.made)?;
+        eprintln!("DIAG taken intersect edge={edge}");
         out = match intersected(out, alone)? {
             Some(both) => both,
             None => return Ok(None),
         };
     }
+    eprintln!("DIAG taken intersections_complete");
     let Some(made) = finished(&out, expect, options.contract)? else {
         return Ok(None);
     };
@@ -324,9 +336,15 @@ fn mark_made(body: &Body, made: &[usize]) -> Result<()> {
 
 /// The intersection of two blended copies of one part; `None` where nothing is left.
 fn intersected(a: Body, b: Body) -> Result<Option<Body>> {
-    crate::attempts::run_opt("ops.blend.taken_whole_intersect", || {
+    let result = crate::attempts::run_opt("ops.blend.taken_whole_intersect", || {
         crate::boolean::boolean(a, b, BooleanOp::Intersect)
-    })
+    });
+    match &result {
+        Ok(Some(_)) => eprintln!("DIAG intersect body"),
+        Ok(None) => eprintln!("DIAG intersect empty"),
+        Err(e) => eprintln!("DIAG intersect error={e:?}"),
+    }
+    result
 }
 
 /// `body` finished as a blend's result, `expect` of it: the faces marked by [`mark_made`], by index in
@@ -337,6 +355,7 @@ fn finished(body: &Body, expect: Expect, contract: Contract) -> Result<Option<Ve
             done(k, b, expect, contract)
         })?;
         if let Err(e) = finished {
+            eprintln!("DIAG finished error={e:?}");
             return Ok(Err(e));
         }
         let mut made = Vec::new();
@@ -355,8 +374,10 @@ fn finished(body: &Body, expect: Expect, contract: Contract) -> Result<Option<Ve
             }
         }
         if made.is_empty() {
+            eprintln!("DIAG finished no_blend_faces");
             return Ok(Ok(None));
         }
+        eprintln!("DIAG finished faces={}", made.len());
         Ok(Ok(Some(made)))
     })?
 }

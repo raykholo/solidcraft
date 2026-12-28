@@ -3566,6 +3566,7 @@ fn overflow_first(
         untagged_under(&mut fresh, PASS_PICKED_ID)?;
         return Ok(Ok(fresh));
     }
+    eprintln!("DIAG overflow sizes={sizes:?} first={goes_first:?} rest={rest:?}");
     // the picks a round of a lead edge runs on into, and the input for them all in one pass where
     // it takes one of them whole. Failing to tell is none, a cancel aside
     let run_on = match rounds_run_into(k, &mut fresh, &again, sizes, &goes_first) {
@@ -3606,6 +3607,7 @@ fn overflow_first(
                 left = true;
             }
         }
+        eprintln!("DIAG overflow pick={i} surviving_tag={left}");
         if !left {
             let taken = if run_on.contains(&i) {
                 whole.take()
@@ -3721,9 +3723,17 @@ fn own_blend_missing(
             edges: std::slice::from_ref(&own),
             ..alone
         };
-        let Ok(built) = pass_or_refuse(k, &mut copy, one)? else {
-            return Ok(None);
+        let built = match pass_or_refuse(k, &mut copy, one)? {
+            Ok(built) => built,
+            Err(e) => {
+                eprintln!("DIAG own pick={place} size={size} refused={e:?}");
+                return Ok(None);
+            }
         };
+        eprintln!(
+            "DIAG own pick={place} size={size} faces={}",
+            built.faces.len()
+        );
         let mut points = Vec::new();
         for f in built.faces {
             for at in OWN_BLEND_SAMPLES {
@@ -3740,17 +3750,31 @@ fn own_blend_missing(
     let (concave, points) = match built {
         Ok(Some(built)) => built,
         Err(e) if e.is_cancelled() => return Err(e),
-        Ok(None) | Err(_) => return Ok(false),
+        Ok(None) => {
+            eprintln!("DIAG own pick={place} no_classification");
+            return Ok(false);
+        }
+        Err(e) => {
+            eprintln!("DIAG own pick={place} classification_error={e:?}");
+            return Ok(false);
+        }
     };
     let near = on_the_boundary(size);
     let points: Vec<([f64; 3], f64)> = points.into_iter().map(|p| (p, near)).collect();
     let placed = crate::measure::locate_points_with_tolerances(k, made, &points);
-    Ok(placed.into_iter().any(|at| {
+    let errors = placed.iter().filter(|at| at.is_err()).count();
+    eprintln!(
+        "DIAG own pick={place} samples={} errors={errors} concave={concave}",
+        placed.len()
+    );
+    let missing = placed.into_iter().any(|at| {
         matches!(
             at,
             Ok(crate::measure::Located::InRegion { material: Some(material), .. }) if material != concave
         )
-    }))
+    });
+    eprintln!("DIAG own pick={place} missing={missing}");
+    Ok(missing)
 }
 
 /// The picks `all` (edges of `b`, sizes, turns) in one pass on `whole` (the untouched input, a
@@ -10441,6 +10465,10 @@ fn blend_session(
         let made = ran??;
         // (not upstream, #33887) an asked edge a larger blend took off whole, its own blend
         // missing: both built. Where that fails, the blend without it stands, and says so
+        eprintln!(
+            "DIAG blend_session missing={}",
+            trim.left_without.borrow().is_some()
+        );
         match trim.left_without.take() {
             Some(left) if setbacks.is_empty() && corners == Corners::Filled => {
                 or_without_them(body, kind, options, made, left)
@@ -10557,10 +10585,12 @@ fn or_without_them(
 ) -> Result<Blended> {
     let (note, failed) = (crate::session::note(), crate::session::failed_so_far());
     let places: Vec<usize> = left.edges.iter().map(|&(place, ..)| place).collect();
+    eprintln!("DIAG restore places={places:?}");
     match crate::attempts::run_opt("ops.blend.with_taken_edges", || {
         taken_whole::with_taken_edges(body, kind, &made.made, left, options)
     }) {
         Ok(Some(faces)) => {
+            eprintln!("DIAG restore success faces={}", faces.len());
             made.made = faces;
             for place in places {
                 if let Some(flag) = made.dropped.get_mut(place) {
@@ -10571,7 +10601,13 @@ fn or_without_them(
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
             return Err(e);
         }
-        Ok(None) | Err(_) => {
+        Ok(None) => {
+            eprintln!("DIAG restore none: keeping partial blend");
+            crate::session::note_back(note);
+            crate::session::failure_back(failed);
+        }
+        Err(e) => {
+            eprintln!("DIAG restore error={e:?}: keeping partial blend");
             crate::session::note_back(note);
             crate::session::failure_back(failed);
         }
@@ -11236,6 +11272,12 @@ fn blend_on_body_inner(
         tried.note("roll_overs", &stopped.roll_overs.len());
         tried.note("overflow", &stopped.overflow.is_some());
     }
+    eprintln!(
+        "DIAG first_pass sizes={each:?} ok={} overflow={} rollovers={}",
+        matches!(&made, Ok(Ok(_))),
+        stopped.overflow.is_some(),
+        stopped.roll_overs.len()
+    );
     tried.end_nested(&made);
     let mut made = made?;
     // the body as it was before the pass and the faces logged before it, for the split pass
@@ -11413,6 +11455,10 @@ fn blend_on_body_inner(
                 } else {
                     None
                 };
+                eprintln!(
+                    "DIAG first_picks={first_picks:?} input_copy={}",
+                    input.is_some()
+                );
                 *b = made;
                 spread_dropped(&first_picks, &places, &mut dropped);
                 let made = done(k, b, expect, contract)?;
@@ -11474,6 +11520,7 @@ fn blend_on_body_inner(
                             together: kept,
                         }));
                     }
+                    eprintln!("DIAG missing_rounds restoration_planned={convex}");
                 }
                 made
             }

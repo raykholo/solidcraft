@@ -41116,6 +41116,85 @@ fn an_edge_a_larger_overflowing_round_takes_off_whole_has_its_own_round_too() {
     }
 }
 
+/// Three top rounds on a block L x W x H. At height t above H-r their section is
+/// (L-2r+2a)(W-r+a), a = sqrt(r^2-t^2), ending at T = r for r <= W, else
+/// T = sqrt(2rW-W^2). Integrating this section plus LW(H-r) gives the oracle below.
+/// For the reported 32.1 x 5.3 x 28.4 block at R5.3265 this is 4600.684988 mm^3;
+/// the long round alone leaves 4636.248024. Losing the short picks is not losing their bands.
+#[test]
+fn three_top_rounds_just_above_the_block_width() {
+    fn expected([l, w, h]: [f64; 3], r: f64) -> f64 {
+        let (t, a) = if r <= w {
+            (r, 0.0)
+        } else {
+            ((2.0 * r * w - w * w).sqrt(), r - w)
+        };
+        l * w * (h - r)
+            + ((l - 2.0 * r) * (w - r) + 2.0 * r * r) * t
+            - 2.0 * t * t * t / 3.0
+            + (l + 2.0 * w - 4.0 * r) * (t * a + r * r * (t / r).asin()) / 2.0
+    }
+
+    all_fixes();
+    let mut right = true;
+    for (row, dims, r, cyclic) in [
+        ("reported", [32.1, 5.3, 28.4], 5.3265, false),
+        ("cyclic", [32.1, 5.3, 28.4], 5.3265, true),
+        ("smaller", [32.1, 5.3, 28.4], 5.247, false),
+        ("larger", [32.1, 5.3, 28.4], 5.459, false),
+        (
+            "large block",
+            [365.8866, 110.8625, 236.6949],
+            110.973_362_5,
+            false,
+        ),
+    ] {
+        let orient = |[x, y, z]: [f64; 3]| if cyclic { [z, x, y] } else { [x, y, z] };
+        let [l, w, h] = dims;
+        let b = make_box([0.0; 3], orient(dims))
+            .unwrap_or_else(|e| panic!("row {row}: box: {e:?}"));
+        let edges = [[0.0, w / 2.0, h], [l, w / 2.0, h], [l / 2.0, w, h]]
+            .map(|p| edge_at(&b, orient(p)));
+        eprintln!("DIAG row={row} dims={dims:?} r={r} begin");
+        let result = blend_with(
+            &b,
+            Blend::Round,
+            &edges,
+            &[r],
+            &[],
+            Corners::Filled,
+            BlendOptions {
+                turn: Turn::Auto,
+                ..BlendOptions::default()
+            },
+        );
+        let made = match result {
+            Ok(made) => made,
+            Err(e) => {
+                eprintln!("DIAG row={row} error={e:?}");
+                right = false;
+                continue;
+            }
+        };
+        let got = b
+            .volume(1e-10)
+            .unwrap_or_else(|e| panic!("row {row}: volume: {e:?}"));
+        let want = expected(dims, r);
+        let report = b
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("row {row}: check: {e:?}"));
+        eprintln!(
+            "DIAG row={row} got={got:.9} want={want:.9} dropped={:?} faces={} valid={} {}",
+            made.dropped,
+            made.made.len(),
+            report.is_valid(),
+            report.text
+        );
+        right &= made.dropped == [false; 3] && rel(got, want) < 1e-7 && report.is_valid();
+    }
+    assert!(right, "three-round result differs; see DIAG rows");
+}
+
 /// Three rounds on a 12.74 x 8.64 x 5.8 block: R7 and R3.37 on the two long bottom edges, 8.64 apart, so
 /// they run through each other, and R2.7 on the front left upright, which the R7 takes off whole. The
 /// two together already come out wrong (tangency-labs/solidcraft#40783: 454.63, where the block less all three rounds' regions
