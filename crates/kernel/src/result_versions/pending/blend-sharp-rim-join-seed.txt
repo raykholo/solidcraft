@@ -1,1 +1,0 @@
-blend: joins on sharp rims seed their ball section on the rim pipe instead of its collapsed support, while contacts on the original face still prevent a full rollover

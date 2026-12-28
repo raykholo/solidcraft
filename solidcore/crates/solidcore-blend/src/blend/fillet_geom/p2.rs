@@ -5806,20 +5806,6 @@ impl FilletBrep {
                     &BinormalOptions::default(),
                 )?;
                 let bin = b.binormal * distance;
-                // A sharp rim's base is its pipe offset inward by the ball's radius:
-                // it collapses to the edge and has no unique foot in the fan direction.
-                // Seed on the noncollapsed pipe, as the section tracer does, rather than
-                // dropping onto that singular base as if it were the face beyond the rim.
-                if let Some(rolled) = fs.rolled_edges.get(ii).copied().flatten() {
-                    *slot = crate::blend::fillet_standard_solver::p2::edge_support_guess(
-                        k,
-                        &base,
-                        Some(rolled.fan),
-                        b.point + bin,
-                    )?
-                    .ok_or_else(|| defect(OP, FOOT_NO_DROP))?;
-                    continue;
-                }
                 // Not the fork's (solidcore-native, [`crate::blend::fillet_tangent_rollover`]): a
                 // rail rolled over a smooth far edge of its face rolls on the face beyond, whose
                 // surface the edge use's parameters are not on. Its foot is the vertex stepped

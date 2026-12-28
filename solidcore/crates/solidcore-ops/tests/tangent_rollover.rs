@@ -5571,7 +5571,7 @@ fn a_low_round_boss_rolls_on_its_rim_turned_ninety_degrees() {
 /// Reflecting x and swapping the Boolean operands preserve the issue's section and
 /// volume: `48000+100 pi+boss_rim_fill(10,1,r)`, whose integral is derived above.
 /// Include the working neighbor r=h=1 in each ordering before r>h exercises the sharp
-/// support. Without the Join seed fix, the rim cases fail with `CornerNotBuilt`;
+/// support. Without the rim's fan boundary, the rim cases fail with `CornerNotBuilt`;
 /// the neighbor must retain its old volume and valid topology in the same test.
 #[test]
 fn a_low_round_boss_rim_round_keeps_its_neighbor_in_either_support_order_and_mirror() {
@@ -5610,8 +5610,8 @@ fn a_low_round_boss_rim_round_keeps_its_neighbor_in_either_support_order_and_mir
 /// A revolved disc has the same radial section as a boss joined onto a plate. The
 /// revolve splits its circular foot into open edges; it is not a single closed-edge fixture.
 /// The disc's base volume is 20^2*20*pi and its boss contributes 10^2*pi; add the
-/// skirt integral derived in `boss_rim_fill`. The corner seed must use the rim's pipe
-/// rather than drop onto the collapsed edge support, for both ways of making the boss.
+/// skirt integral derived in `boss_rim_fill`. Pick away from the revolve's seam,
+/// whose smooth edge also passes through (10,0,20) and is not the foot circle.
 #[test]
 fn a_low_round_boss_on_a_revolved_disc_rolls_on_its_rim() {
     use solidcore_ops::sweep::{revolve, Curve};
@@ -5634,7 +5634,7 @@ fn a_low_round_boss_on_a_revolved_disc_rolls_on_its_rim() {
             .collect();
         let body = revolve(&profile, [0.0; 3], [0.0, 0.0, 1.0], 2.0 * PI, true).unwrap();
         let expected = 8100.0 * PI + boss_rim_fill(10.0, 1.0, radius);
-        assert_boss_rim_round(&body, [10.0, 0.0, 20.0], radius, expected);
+        assert_boss_rim_round(&body, [0.0, 10.0, 20.0], radius, expected);
     }
 }
 
