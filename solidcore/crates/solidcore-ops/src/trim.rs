@@ -2342,3 +2342,383 @@ fn recognize_ring_groove<'a>(
     }
     Ok(Some(feature))
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+    use std::f64::consts::PI;
+
+    use solidcore::math::Point2;
+    use solidcore::query::api_queries::surface_closest_point;
+    use solidcore::query::brep::BrepFaceServices;
+    use solidcore::surface::surface::Surface;
+    use solidcore::topology::brep_cache::CacheObject;
+    use solidcore::topology::face::p2 as face2;
+    use solidcore::topology::face::p3::{face_intersect_breps, FaceBreps, FaceIntersectOptions};
+
+    use super::*;
+    use crate::split::{split_faces, Tool};
+    use crate::sweep::{extrude, planar_faces, DraftCorner};
+
+    fn p42735_flat(width: f64, height: f64) -> Body {
+        let corners = [
+            [-width / 2.0, 0.0, 0.0],
+            [width / 2.0, 0.0, 0.0],
+            [width / 2.0, height, 0.0],
+            [-width / 2.0, height, 0.0],
+        ];
+        let lines: Vec<_> = (0..4)
+            .map(|i| Curve::Line {
+                start: corners[i],
+                end: corners[(i + 1) % 4],
+            })
+            .collect();
+        planar_faces(&lines).unwrap()
+    }
+
+    fn p42735_extrude(curve: Curve, height: f64) -> Body {
+        extrude(
+            &[curve],
+            [0.0, 1.0, 0.0],
+            height,
+            0.0,
+            DraftCorner::Tangent,
+            false,
+        )
+        .unwrap()
+    }
+
+    fn p42735_pipe(radius: f64, height: f64, gap: f64, whole: bool) -> Body {
+        // In the XZ section the lower ruling is z = gap, x = 0. The full circle's
+        // seam is at x = radius, away from that ruling. The strip contains both sides
+        // of the ruling and has no seam. This is the issue's sketch extruded along +Y.
+        p42735_extrude(
+            Curve::Arc {
+                center: [0.0, 0.0, radius + gap],
+                axis: [0.0, -1.0, 0.0],
+                reference: [1.0, 0.0, 0.0],
+                radius,
+                start: if whole { 0.0 } else { -PI },
+                end: if whole { 2.0 * PI } else { 0.0 },
+            },
+            height,
+        )
+    }
+
+    fn p42735_wall(mixed: bool) -> Body {
+        // Cubic Bernstein ordinates, derived by expanding x(t)^3, or x(t)^2(x(t)-2).
+        // First: x(t)=4t-2, z coefficients [-8, 8, -8, 8], an odd-order crossing at 0.
+        // Second: x(t)=6t-2, z coefficients [-16, 24, -32, 32], a touch at 0 and a
+        // crossing at 2. Both have a horizontal tangent at the touch/inflection ruling.
+        let (xs, zs) = if mixed {
+            ([-2.0, 0.0, 2.0, 4.0], [-16.0, 24.0, -32.0, 32.0])
+        } else {
+            ([-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0], [-8.0, 8.0, -8.0, 8.0])
+        };
+        p42735_extrude(
+            Curve::Nurbs {
+                degree: 3,
+                points: xs
+                    .into_iter()
+                    .zip(zs)
+                    .map(|(x, z)| [x, 0.0, z, 1.0])
+                    .collect(),
+                knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            },
+            10.0,
+        )
+    }
+
+    fn p42735_curves(k: &Kernel, label: &str, stage: &str, curves: &[KCurve]) {
+        for (i, curve) in curves.iter().enumerate() {
+            let interval = curve.natural_interval();
+            let points = [0.25, 0.5, 0.75]
+                .map(|s| curve.evaluate_point(k, interval.min() + s * interval.length()));
+            println!("P42735 {label} {stage} curve={i} points={points:?}");
+        }
+    }
+
+    // Measured signs, not a proposed classifier: the offsets are deliberately logged at
+    // two scales and three stations, with their actual points. No decision is made from
+    // these samples. In particular, they do not certify a whole curve as non-crossing.
+    fn p42735_sides(
+        k: &Kernel,
+        label: &str,
+        surface: &Surface,
+        domain: &solidcore::geom::extent2d::Extent2d,
+        tool: &Surface,
+        curves: &[KCurve],
+    ) -> solidcore::Result<()> {
+        for (i, curve) in curves.iter().enumerate() {
+            let interval = curve.natural_interval();
+            for station in [0.25, 0.5, 0.75] {
+                let at = interval.min() + station * interval.length();
+                let d = curve.evaluate(k, at, 1, false, false)?;
+                let foot = surface_closest_point(k, surface, d[0])?;
+                let uv = foot.uvs[0];
+                let (_, du, dv) = surface.evaluate_1st_derivatives(k, uv, false, false)?;
+                let (e, f, g) = (du.dot(du), du.dot(dv), dv.dot(dv));
+                let det = e * g - f * f;
+                if !(det > 0.0) || !(d[1].length() > 0.0) {
+                    println!("P42735 {label} sides curve={i} station={station} singular");
+                    continue;
+                }
+                let along_u = (g * du.dot(d[1]) - f * dv.dot(d[1])) / det;
+                let along_v = (e * dv.dot(d[1]) - f * du.dot(d[1])) / det;
+                let across = Point2::new(-along_v, along_u);
+                let scale = domain.size().x.min(domain.size().y) / across.length();
+                for fraction in [1.0 / 64.0, 1.0 / 256.0] {
+                    for side in [-1.0, 1.0] {
+                        let sample_uv = uv + across * (side * scale * fraction);
+                        let (lo, hi) = (domain.min(), domain.max());
+                        if sample_uv.x < lo.x
+                            || sample_uv.x > hi.x
+                            || sample_uv.y < lo.y
+                            || sample_uv.y > hi.y
+                        {
+                            println!(
+                                "P42735 {label} sides curve={i} station={station} \
+                                 fraction={fraction} side={side} outside_domain uv={sample_uv:?}",
+                            );
+                            continue;
+                        }
+                        let point = surface.evaluate_point(k, sample_uv)?;
+                        let closest = surface_closest_point(k, tool, point)?;
+                        let (_, tool_du, tool_dv) =
+                            tool.evaluate_1st_derivatives(k, closest.uvs[0], false, false)?;
+                        let normal = tool_du.cross(tool_dv).unitize()?;
+                        let signed = (point - closest.closest.point).dot(normal);
+                        println!(
+                            "P42735 {label} sides curve={i} station={station} fraction={fraction} \
+                             side={side} uv={sample_uv:?} point={point:?} signed={signed:e}",
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn p42735_ssi(k: &Kernel, label: &str, a: &mut Brep, t: &mut Brep) {
+        for f in a.face_list().to_vec() {
+            for g in t.face_list().to_vec() {
+                let surface = face2::surface(a, f)
+                    .unwrap()
+                    .unwrap()
+                    .clone_for_evaluation()
+                    .unwrap();
+                let other = face2::surface(t, g)
+                    .unwrap()
+                    .unwrap()
+                    .clone_for_evaluation()
+                    .unwrap();
+                let domain = face2::uv_domain(a, f).unwrap();
+                let tool_domain = face2::uv_domain(t, g).unwrap();
+                let tolerance = a.tolerance();
+                println!(
+                    "P42735 {label} surfaces={:?}/{:?} kinds={}/{} domains={domain:?}/{tool_domain:?}",
+                    f,
+                    g,
+                    surface.type_string(),
+                    other.type_string(),
+                );
+                // The same handles as Split Face's general path: only the target has
+                // face services. FaceIntersect below supplies BOTH faces' services;
+                // log both, since an owning face's tolerance can change SSI's answer.
+                let mut services = BrepFaceServices::new(&mut *a);
+                let raw = surface.global_surface_intersect_with_context(
+                    k,
+                    [Some(CacheObject::Surface(f)), None],
+                    &mut services,
+                    &domain,
+                    &other,
+                    &tool_domain,
+                    [true, true],
+                    Some(tolerance / 4.0),
+                    None,
+                );
+                match raw {
+                    Ok(found) => {
+                        println!(
+                            "P42735 {label} raw_ssi types={:?} deviations={:?}",
+                            found.curve_types, found.deviations,
+                        );
+                        p42735_curves(k, label, "raw_ssi", &found.curves_3d);
+                        let sides =
+                            p42735_sides(k, label, &surface, &domain, &other, &found.curves_3d);
+                        println!("P42735 {label} sides status={sides:?}");
+                    }
+                    Err(error) => println!("P42735 {label} raw_ssi error={error:?}"),
+                }
+                let options = FaceIntersectOptions {
+                    want_points: true,
+                    want_this_classes: true,
+                    want_other_classes: true,
+                    ..FaceIntersectOptions::default()
+                };
+                match face_intersect_breps(
+                    k,
+                    FaceBreps::Two(&mut *a, &mut *t),
+                    f,
+                    g,
+                    tolerance / 4.0,
+                    20.0,
+                    &options,
+                ) {
+                    Ok(found) => {
+                        println!(
+                            "P42735 {label} face_ssi points={:?} classes={}/{}",
+                            found.points_3d,
+                            found.this_classes.as_ref().map_or(0, Vec::len),
+                            found.other_classes.as_ref().map_or(0, Vec::len),
+                        );
+                        p42735_curves(k, label, "face_ssi", &found.curves_3d);
+                    }
+                    Err(error) => println!("P42735 {label} face_ssi error={error:?}"),
+                }
+            }
+        }
+    }
+
+    fn p42735_imprint(label: &str, body: &Body, tool: &Body) {
+        let result = run_on("P42735 imprint", &[("brep", body), ("sheet", tool)], |k| {
+            let mut a = brep_copy(k, &body.lock())?;
+            let mut t = brep_copy(k, &tool.lock())?;
+            matched_tolerances(k, &mut a, &mut t)?;
+            // Queries use separate copies: the actual imprint starts with fresh caches.
+            let mut query_a = brep_copy(k, &a)?;
+            let mut query_t = brep_copy(k, &t)?;
+            p42735_ssi(k, label, &mut query_a, &mut query_t);
+            history::tag_edges(&mut a).unwrap();
+            let intersection = boolean_with_curves(k, a, t, BooleanOperation::Imprint)?;
+            let cut = intersection.outcome.result;
+            let made = history::untagged_edges(&cut);
+            println!(
+                "P42735 {label} imprint common={:?} untagged={made:?} faces={:?}",
+                intersection.intersection_edges,
+                cut.face_list(),
+            );
+            // Face/edge incidence distinguishes a real partition from a slit or a
+            // periodic face opened along one ruling and still joined across its seam.
+            for &face in cut.face_list() {
+                println!(
+                    "P42735 {label} imprint face={face:?} edges={:?}",
+                    face_p4::edges(&cut, face, None, false, None),
+                );
+            }
+            for &id in &made {
+                let e = cut.edge(id)?;
+                if let Some(curve) = &e.curve {
+                    let at = curve.evaluate_point(k, e.interval.mid())?;
+                    println!("P42735 {label} imprint edge={id:?} midpoint={at:?}");
+                }
+            }
+            Ok(())
+        });
+        println!("P42735 {label} imprint status={result:?}");
+    }
+
+    fn p42735_summary(label: &str, operation: &str, result: Result<Body>) {
+        match result {
+            Ok(body) => println!(
+                "P42735 {label} {operation} counts={:?} area={:?} valid={:?}",
+                body.counts(),
+                body.area(1e-8),
+                body.check(CheckLevel::All).map(|c| c.is_valid()),
+            ),
+            Err(error) => println!("P42735 {label} {operation} error={error:?}"),
+        }
+    }
+
+    fn p42735_direction(label: &str, body: &Body, tool: &Body, keep: [f64; 3]) {
+        let before = body.to_record().unwrap().0;
+        let before_tool = tool.to_record().unwrap().0;
+        p42735_imprint(label, body, tool);
+        match sheet_regions("P42735 regions", body, tool, false, Cutter::Sheets) {
+            Ok(regions) => println!(
+                "P42735 {label} regions={:?} doubtful={} tolerance={}",
+                regions.region, regions.doubtful, regions.tolerance,
+            ),
+            Err(error) => println!("P42735 {label} regions error={error:?}"),
+        }
+        p42735_summary(label, "trim", trim_sheet(body, tool, &[keep]));
+        let tools: Vec<_> = before_tool
+            .faces
+            .iter()
+            .map(|face| Tool {
+                surface: face.surface.clone(),
+                domain: face.domain,
+            })
+            .collect();
+        let order = body.own_order();
+        let faces: Vec<_> = (0..order.faces.len()).collect();
+        match split_faces(body, &order, &faces, &tools) {
+            Ok(Some((cut, made))) => {
+                println!("P42735 {label} split_faces made={made:?}");
+                p42735_summary(label, "split_faces", Ok(cut));
+            }
+            Ok(None) => println!("P42735 {label} split_faces none"),
+            Err(error) => println!("P42735 {label} split_faces error={error:?}"),
+        }
+        assert_eq!(body.to_record().unwrap().0, before, "target unchanged");
+        assert_eq!(tool.to_record().unwrap().0, before_tool, "tool unchanged");
+    }
+
+    // Diagnostic, NOT a passing regression for the requested result. Every operation's
+    // result is printed, including refusals, so one logged run can choose the fix's layer
+    // without first filtering all Tangent curves (which would lose the cubic crossing).
+    #[test]
+    fn p42735_surface_contact_probe() {
+        crate::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
+            .unwrap();
+        for (width, height, radius, whole) in [(40.0, 30.0, 8.0, true), (8.0, 10.0, 5.0, false)] {
+            for gap in [0.0, 0.5, -0.5] {
+                let flat = p42735_flat(width, height);
+                let pipe = p42735_pipe(radius, height, gap, whole);
+                let label = format!("w={width} h={height} r={radius} whole={whole} gap={gap}");
+                assert!((flat.area(1e-8).unwrap() - width * height).abs() < 1e-6);
+                // For gap=0 the cylinder field on z=0 is x^2 (same sign either side).
+                // At +0.5 it is x^2+r+0.25 > 0: no intersection. At -0.5 it is
+                // x^2-r+0.25: two crossings at +/-sqrt(r-0.25). The right outer
+                // region's area is (width/2-sqrt(r-0.25))*height, by a rectangle.
+                println!(
+                    "P42735 {label} expected_flat_area={} expected_trim={:?}",
+                    width * height,
+                    (gap < 0.0).then(|| (width / 2.0 - (radius - 0.25).sqrt()) * height),
+                );
+                p42735_direction(
+                    &format!("{label} flat_by_pipe"),
+                    &flat,
+                    &pipe,
+                    [width * 0.375, height / 2.0, 0.0],
+                );
+                p42735_direction(
+                    &format!("{label} pipe_by_flat"),
+                    &pipe,
+                    &flat,
+                    [radius, height / 2.0, radius + gap],
+                );
+            }
+        }
+        for mixed in [false, true] {
+            let flat = p42735_flat(8.0, 10.0);
+            let wall = p42735_wall(mixed);
+            // z=x^3 changes sign at 0 despite parallel normals: x<0 keeps 4*10=40.
+            // z=x^2(x-2) has the same sign at +/-1 but opposite signs at 1 and 3:
+            // only x=2 cuts, so the region containing x=-1 has area 6*10=60.
+            let label = if mixed { "mixed" } else { "inflection" };
+            println!(
+                "P42735 {label} expected_flat_trim={} expected_split_faces=2",
+                if mixed { 60.0 } else { 40.0 },
+            );
+            p42735_direction(label, &flat, &wall, [-1.0, 5.0, 0.0]);
+            p42735_direction(
+                &format!("{label} reversed"),
+                &wall,
+                &flat,
+                [-1.0, 5.0, if mixed { -3.0 } else { -1.0 }],
+            );
+        }
+    }
+}
