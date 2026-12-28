@@ -10972,14 +10972,17 @@ fn assert_tiny_notch_rim(mirrored: bool) {
         (0.25, 0.15, 0.05154, 0.000708458, Turn::Auto),
         (0.2, 0.2, 0.01529, 0.0000549711, Turn::Auto),
     ] {
+        let case =
+            format!("corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored}");
         let b = tiny_notched_block(corner, end, mirrored);
-        assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        let check = b.check(CheckLevel::All).unwrap();
+        assert!(check.is_valid(), "{case}: before the rim: {check}");
         // Box less the upright corner's (square minus quarter disc) strip, less the notch.
         let before = 1.2 * (0.16 - k * corner * corner) - end * 0.4 * 0.6;
         let got_before = b.volume(1e-8).unwrap();
         assert!(
             (got_before - before).abs() < 1e-9,
-            "{got_before} vs {before}"
+            "{case}: before the rim: {got_before} vs {before}"
         );
         let sx = if mirrored { -1.0 } else { 1.0 };
         let mut picks = [
@@ -11002,17 +11005,14 @@ fn assert_tiny_notch_rim(mirrored: bool) {
                 ..BlendOptions::default()
             },
         )
-        .unwrap();
+        .unwrap_or_else(|error| panic!("{case}: rim round: {error:?}"));
         let check = b.check(CheckLevel::All).unwrap();
-        assert!(
-            check.is_valid(),
-            "{corner} {end} {radius} mirror {mirrored}: {check}"
-        );
+        assert!(check.is_valid(), "{case}: after the rim: {check}");
         let got = b.volume(1e-8).unwrap();
         let want = before - removed;
         assert!(
             (got - want).abs() < 1e-9,
-            "{corner} {end} {radius} mirror {mirrored}: {got} vs {want}"
+            "{case}: after the rim: {got} vs {want}"
         );
     }
 }
