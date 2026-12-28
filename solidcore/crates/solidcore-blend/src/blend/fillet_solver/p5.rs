@@ -357,6 +357,7 @@ impl FilletSolver {
     ) -> Result<()> {
         let geoms = solver.solver().fillet_geoms();
         for id in geoms {
+            eprintln!("CHOICE classify geom={id:?} section={}", fillets.is_section(id)?);
             // The two end sections met: there is no rail span to roll over.
             if fillets.is_section(id)? {
                 continue;
@@ -395,6 +396,11 @@ impl FilletSolver {
                 fillets.with_rail_classification(rail, |pseudo, cc| {
                     context.classify(k, target, pseudo, face, cc)
                 })?;
+                if let Some(cc) = fillets.fillet_edge(rail)?.curve_class() {
+                    for (index, interval) in cc.intervals().iter().enumerate() {
+                        eprintln!("CHOICE class geom={id:?} rail={rail:?} face={face:?} index={index} range={:?} classes=({:?},{:?},{:?})", interval.interval, interval.start.point_class(), interval.mid.point_class(), interval.end.point_class());
+                    }
+                }
                 join_intervals_on_face(fillets, rail)?;
                 finish_classification(
                     solver,

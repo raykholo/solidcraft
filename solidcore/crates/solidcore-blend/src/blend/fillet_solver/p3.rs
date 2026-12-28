@@ -1746,6 +1746,10 @@ impl FilletSolver {
                 edge::curve(target, side_edge)?.ok_or_else(|| invalid("edge without a curve"))?;
             let ivl = edge::interval(target, side_edge)?;
             if let Some((t, dist)) = drop_param(k, side_curve, &ivl, rail_start_pnt, false)? {
+                for face in edge::faces(target, side_edge, None)?.into_iter().filter(|f| *f != orig_face) {
+                    let plane = face_surface(target, face)?.plane_first_partials(k, Point2::new(0.0, 0.0))?;
+                    eprintln!("CHOICE full_candidate geom={geom:?} rail={rail:?} side_edge={side_edge:?} side_face={face:?} side_plane={plane:?} corner_vertex={start_v:?} corner_point={rail_start_pnt:?} criterion=nearest_edge dist={dist:e} previous_min={min_dist:e}");
+                }
                 if dist < min_dist {
                     min_dist = dist;
                     start_eu = Some(e_use);
@@ -1850,6 +1854,7 @@ impl FilletSolver {
                      by its solver",
                 )
             })?;
+            eprintln!("CHOICE full_cliff geom={geom:?} rail={rail:?} side_edge={side_edge:?} side_face={side_face:?} criterion=whole_rail_unknown_walk_outer_loop step={j}");
             let _new_side_fg: Option<FilletGeomId> = self.create_cliff_roll_over_side_fg(
                 k,
                 target,

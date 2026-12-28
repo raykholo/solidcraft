@@ -915,6 +915,7 @@ fn recess_corner_volume(radius: f64) -> f64 {
 
 /// The three rounds meet the floor exactly. A cliff at their shared corner must use
 /// the section belonging to its rail, without retaining an upright face of zero height.
+/// The consumed upright rail must not select a cliff side on its discarded continuation.
 /// The cavity integral in `recess_corner_volume` gives 3241 + 90*pi + 27*pi^2/4 mm^3.
 /// Both pick orders must keep that volume when a split rail's round is on its mate.
 /// Pair each exact-depth call with R2.999, whose positive upright span already builds.
@@ -936,7 +937,7 @@ fn recess_corner_round_reaches_the_floor_exactly() {
 
 /// The same zero-height event after reflection, with the edge order reversed.
 /// Handedness and pick order must not change which round owns a cliff's section.
-/// R2.999 beside each R3 call pins the same hand integral before endpoint contact.
+/// R2.999 beside each R3 call pins the same hand integral before the span vanishes.
 #[test]
 fn mirrored_recess_corner_round_reaches_the_floor_exactly() {
     for reverse in [true, false] {
@@ -974,4 +975,21 @@ fn a_positive_recess_corner_span_survives_beside_the_collapsed_span() {
         (at_floor - recess_corner_volume(3.0)).abs() < 1e-4,
         "{at_floor}"
     );
+}
+
+/// Run paired radii even when one case refuses, keeping candidate logs together.
+#[test]
+fn diagnose_recess_corner_choices() {
+    for placement in [RecessPlacement::Original, RecessPlacement::Mirrored, RecessPlacement::Turned] {
+        for reverse in [false, true] {
+            for radius in [2.999_f64, 3.0] {
+                eprintln!("CHOICE CASE radius={radius} placement={placement:?} reverse={reverse}");
+                let result = std::panic::catch_unwind(|| recess_corner_round(radius, placement, reverse));
+                match result {
+                    Ok(actual) => eprintln!("CHOICE volume={actual} expected={} difference={:e}", recess_corner_volume(radius), actual - recess_corner_volume(radius)),
+                    Err(_) => eprintln!("CHOICE CASE refused; see panic above"),
+                }
+            }
+        }
+    }
 }

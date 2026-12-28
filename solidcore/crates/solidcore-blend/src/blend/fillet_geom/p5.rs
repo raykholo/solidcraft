@@ -27,8 +27,8 @@
 //! | [`FilletBrep::update_geom_split_face`]            | `SmFilletGeom::UpdateSplitFace`                  |
 //!
 //! Deviations:
-//! - **Consumed affine rails (not upstream).** Two processed ends at the same point
-//!   on an injective affine rail leave only a section, not the original continued rail.
+//! - **Consumed injective rails (not upstream).** Two processed ends at the same point
+//!   on a certified injective rail leave only a section, not the original continued rail.
 //!   The rail and both UV curves become constant; classification and face construction
 //!   recognize the section from its constant primary UV rails at the same spine parameter.
 //! - **Both ends of a bevel split (not upstream).** When both side-edge rail
@@ -3795,6 +3795,7 @@ impl FilletBrep {
                 _ => return Err(broken_link(OP_TRIM, RAIL_NOT_B_SPLINE)),
             };
 
+            eprintln!("CHOICE trim geom={g:?} rail={rail:?} processed=({v0_processed},{v1_processed}) ends=({pnt0:?},{pnt1:?}) curve={:?} ivl={:?}", rail_curve.type_string(), rail_curve.natural_interval());
             // init Trim interval = 3DCurve->NaturalInterval
             let mut trim_ivl = rail_curve.natural_interval();
 
@@ -3991,13 +3992,13 @@ impl FilletBrep {
                 // existing knots)
                 self.trim_rail_and_uv_curves(k, rail, prim, mate, &mut trim_ivl, iso_v)?;
             } else {
-                // Distinct corners can consume an open linear rail down to one point.
+                // Distinct corners can consume an injective rail down to one point.
                 // Its original curve is neither closed nor self-intersecting: leaving it
                 // here would classify the discarded continuation as a live rail.
                 if v0_processed
                     && v1_processed
                     && pnt0 == pnt1
-                    && self.collapse_linear_rail(k, rail, (prim, mate), pnt0, iso_v)?
+                    && self.collapse_injective_rail(k, rail, (prim, mate), pnt0, iso_v, app_tol)?
                 {
                     continue;
                 }
@@ -4040,47 +4041,98 @@ impl FilletBrep {
         Ok(())
     }
 
-    /// An open affine rail whose processed ends are the same point has no kept span.
-    /// The degree and control count prove injectivity; equal ends alone cannot distinguish
-    /// this event from a closed rail. No length tolerance decides the collapse.
-    fn collapse_linear_rail(
+    /// Processed ends at the same point consume an injective rail to one section.
+    /// Strictly ordered control coordinates certify injectivity for a nonrational
+    /// B-spline of positive degree: that coordinate's derivative is a positive
+    /// combination of strictly signed adjacent control differences on every span.
+    /// Equal ends alone do not distinguish this event from a closed rail.
+    fn collapse_injective_rail(
         &mut self,
         k: &Kernel,
         rail: EdgeId,
         uses: (EdgeuseId, EdgeuseId),
         point: Point3,
         iso_v: f64,
+        tolerance: f64,
     ) -> Result<bool> {
         let (prim, mate) = uses;
         let Some(curve) = edge::curve(self.brep(), rail)? else {
             return Ok(false);
         };
-        let line = match curve.kind() {
-            CurveKind::BSpline(line) => line,
+        let spline = match curve.kind() {
+            CurveKind::BSpline(spline) => spline,
             CurveKind::Line(line) => line.base(),
             _ => return Ok(false),
         };
-        if line.degree()? != 1 || line.number_control_points()? != 2 || line.is_rational()? {
+        if spline.degree()? == 0 || spline.is_rational()? {
             return Ok(false);
         }
-        let (points, _) = line.control_polygon()?;
-        let [a, b] = points.as_slice() else {
+        let (points, _) = spline.control_polygon()?;
+        eprintln!("CHOICE collapse rail={rail:?} degree={} rational={} point={point:?} controls={points:?}", spline.degree()?, spline.is_rational()?);
+        let (Some(a), Some(b)) = (points.first(), points.last()) else {
             return Ok(false);
         };
-        let direction = *b - *a;
-        let length_squared = direction.length_squared();
-        let from_start = point - *a;
-        if !length_squared.is_finite()
-            || length_squared <= 0.0
-            || from_start.cross(direction) != Vec3::ZERO
-        {
-            return Ok(false);
-        }
-        let fraction = from_start.dot(direction) / length_squared;
-        if !(0.0..=1.0).contains(&fraction) {
-            return Ok(false);
-        }
-        let t = curve.natural_interval().evaluate(fraction);
+        let t = if spline.degree()? == 1 && points.len() == 2 {
+            // Preserve the exact affine parameter and incidence test for existing lines.
+            let direction = *b - *a;
+            let length_squared = direction.length_squared();
+            let from_start = point - *a;
+            if !length_squared.is_finite()
+                || length_squared <= 0.0
+                || from_start.cross(direction) != Vec3::ZERO
+            {
+                return Ok(false);
+            }
+            let fraction = from_start.dot(direction) / length_squared;
+            if !(0.0..=1.0).contains(&fraction) {
+                return Ok(false);
+            }
+            curve.natural_interval().evaluate(fraction)
+        } else {
+            if points.len() < 2
+                || points
+                    .iter()
+                    .any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite())
+            {
+                return Ok(false);
+            }
+            let coordinates: [fn(&Point3) -> f64; 3] = [|p| p.x, |p| p.y, |p| p.z];
+            let injective = coordinates.into_iter().any(|coordinate| {
+                let increasing = coordinate(a) < coordinate(b);
+                points.iter().zip(points.iter().skip(1)).all(|(p, q)| {
+                    if increasing {
+                        coordinate(p) < coordinate(q)
+                    } else {
+                        coordinate(p) > coordinate(q)
+                    }
+                })
+            });
+            eprintln!("CHOICE collapse rail={rail:?} injective={injective}");
+            if !injective {
+                return Ok(false);
+            }
+            // This is the same end projection used for a positive kept span, with
+            // the same solver tolerance. The control proof excludes a second preimage.
+            let dropped = curve.drop_point(
+                k,
+                &curve.natural_interval(),
+                point,
+                None,
+                tolerance,
+                None,
+                SolverOperation::Minimize,
+            )?;
+            if !dropped.success || !dropped.parameter.is_finite() {
+                return Ok(false);
+            }
+            let gap = curve.evaluate_point(k, dropped.parameter)?.distance(point);
+            eprintln!("CHOICE collapse rail={rail:?} foot={dropped:?} gap={gap:e} tolerance={tolerance:e}");
+            if !gap.is_finite() || !tolerance.is_finite() || gap > tolerance {
+                return Ok(false);
+            }
+            dropped.parameter
+        };
+        eprintln!("CHOICE collapse rail={rail:?} kept_u={t} iso_v={iso_v}");
         let on_fillet = Point3::new(t, iso_v, 0.0);
         let on_face = eu1::uv_trim_curve(self.brep(), mate)?
             .0
@@ -5380,7 +5432,39 @@ mod tests {
     /// fixture isolates the rail trim from the corner constructor and rollover classifier.
     #[test]
     fn coincident_processed_ends_collapse_only_the_kept_linear_span() {
+        consumed_rail_fixture(false, false);
+    }
+
+    /// The same line z=u is represented as a nonuniform cubic with eight controls.
+    /// C(u,v)=(10+v,10,u), so ends at u=1 bound zero area; ends at 1 and 1.001
+    /// bound a strip of area 3*0.001. Its discarded continuation must never choose
+    /// a cliff side. The old degree-one guard leaves both cubic rails untrimmed.
+    #[test]
+    fn coincident_cubic_rail_ends_do_not_choose_a_cliff_on_the_continuation() {
+        consumed_rail_fixture(true, false);
+        closed_cubic_rails_keep_their_span(false);
+    }
+
+    /// (x,y,z)->(-z,x,y) turns and reflects the fixture without changing its kept
+    /// area. The degree-one guard also misses this cubic. The positive span and
+    /// the UV controls distinguishing a section from a face stay in both placements.
+    #[test]
+    fn consumed_cubic_rails_survive_a_turn_and_reflection() {
+        consumed_rail_fixture(true, true);
+        closed_cubic_rails_keep_their_span(true);
+    }
+
+    fn consumed_rail_fixture(cubic: bool, turned: bool) {
         use crate::curve::line::Line;
+        use crate::nurbs::math::{CPoint, NOW};
+
+        let map = |p: Point3| {
+            if turned {
+                Point3::new(-p.z, p.x, p.y)
+            } else {
+                p
+            }
+        };
 
         let k = kernel();
         let solver = FilletSolver::new(1e-6, 1e-3, 1e-3);
@@ -5395,9 +5479,9 @@ mod tests {
             )
             .unwrap();
             geom.set_fillet_surface(Some(Surface::from(Plane::new(
-                Point3::new(10.0, 10.0, 0.0),
-                Vec3::Z,
-                Vec3::X,
+                map(Point3::new(10.0, 10.0, 0.0)),
+                map(Vec3::Z),
+                map(Vec3::X),
                 Vec2::new(1.0, 1.0),
                 &Extent2d::from_bounds(-2.0, 0.0, 6.0, 3.0),
             ))));
@@ -5407,7 +5491,7 @@ mod tests {
                     Point3::new(x, 10.0, 1.0 + height),
                 ]
                 .map(|point| {
-                    let v = fb.brep_mut().add_vertex(point).unwrap();
+                    let v = fb.brep_mut().add_vertex(map(point)).unwrap();
                     let mut fv = FilletVertex::new(&k, None);
                     fv.set_status(FilStatus::Processed);
                     fb.insert_fillet_vertex(v, fv);
@@ -5416,15 +5500,32 @@ mod tests {
                 let rail = fb
                     .make_fillet_edge(Some(vertices[0]), Some(vertices[1]), None)
                     .unwrap();
-                let mut curve = Line::create_line_segment(
-                    3,
-                    Point3::new(x, 10.0, -2.0),
-                    Point3::new(x, 10.0, 6.0),
-                    None,
-                )
-                .unwrap();
-                curve.edit_parameterization(&interval(-2.0, 6.0)).unwrap();
-                super::super::p1::set_rail_curve(fb.brep_mut(), rail, Curve::from(curve)).unwrap();
+                let curve = if cubic {
+                    // Greville ordinates reproduce z=u exactly on this nonuniform
+                    // cubic knot vector: eight controls, five polynomial spans.
+                    let knots = [
+                        -2.0_f64, -2.0, -2.0, -2.0, 0.0, 1.0, 2.0, 4.0, 6.0, 6.0, 6.0, 6.0,
+                    ];
+                    let points: Vec<_> = (0..8)
+                        .map(|i| {
+                            let z = knots.iter().skip(i + 1).take(3).sum::<f64>() / 3.0;
+                            let p = map(Point3::new(x, 10.0, z));
+                            CPoint::new(p.x, p.y, p.z, NOW)
+                        })
+                        .collect();
+                    Curve::from(BSplineCurve::from_data(3, 7, 11, 3, &points, &knots).unwrap())
+                } else {
+                    let mut curve = Line::create_line_segment(
+                        3,
+                        map(Point3::new(x, 10.0, -2.0)),
+                        map(Point3::new(x, 10.0, 6.0)),
+                        None,
+                    )
+                    .unwrap();
+                    curve.edit_parameterization(&interval(-2.0, 6.0)).unwrap();
+                    Curve::from(curve)
+                };
+                super::super::p1::set_rail_curve(fb.brep_mut(), rail, curve).unwrap();
                 let prim = primary_edgeuse(fb.brep(), rail).unwrap().unwrap();
                 let mate = eu1::mate(fb.brep(), prim).unwrap().unwrap();
                 fb.set_uv(mate, Some(iso_v_line(&interval(-2.0, 6.0), 0.0).unwrap()))
@@ -5439,7 +5540,8 @@ mod tests {
                 let curve = edge::curve(fb.brep(), rail).unwrap().unwrap();
                 assert_eq!(curve.is_degenerate(&k, 0.0, None).unwrap(), height == 0.0);
                 let ends = curve.ends(&k).unwrap();
-                assert!((ends.end.z - ends.start.z - height).abs() < 1e-12);
+                let along = if turned { -Vec3::X } else { Vec3::Z };
+                assert!(((ends.end - ends.start).dot(along) - height).abs() < 1e-12);
                 let prim = primary_edgeuse(fb.brep(), rail).unwrap().unwrap();
                 let uv = eu1::uv_trim_curve(fb.brep(), prim).unwrap().0.unwrap();
                 let start_uv = uv.evaluate_point(&k, uv.natural_interval().min()).unwrap();
@@ -5465,6 +5567,83 @@ mod tests {
                 .unwrap();
                 assert!(!fb.is_section(g).unwrap());
             }
+        }
+    }
+
+    /// A cubic loop extruded three units has two closed rails but positive area.
+    /// Its controls are not monotone: equal processed ends must keep the full loop.
+    fn closed_cubic_rails_keep_their_span(turned: bool) {
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::math::{CPoint, NOW};
+
+        let map = |p: Point3| {
+            if turned {
+                Point3::new(-p.z, p.x, p.y)
+            } else {
+                p
+            }
+        };
+        let control = |x: f64, y: f64, z: f64| {
+            let p = map(Point3::new(x, y, z));
+            CPoint::new(p.x, p.y, p.z, NOW)
+        };
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let ordinates = [(10.0, 1.0), (11.0, 3.0), (9.0, 3.0), (10.0, 1.0)];
+        let net = ordinates
+            .iter()
+            .map(|&(y, z)| vec![control(10.0, y, z), control(13.0, y, z)])
+            .collect();
+        let surface = BSplineSurface::from_nurb(
+            crate::nurbs::srf_basic::Surface::new(
+                net,
+                3,
+                1,
+                knots.clone(),
+                vec![0.0, 0.0, 1.0, 1.0],
+            )
+            .unwrap(),
+            false,
+        );
+        let k = kernel();
+        let solver = FilletSolver::new(1e-6, 1e-3, 1e-3);
+        let mut fb = FilletBrep::new();
+        let mut geom = FilletGeom::new(
+            &k,
+            Some((FilletSolverId(0), &solver)),
+            FilletGeomType::Default,
+        )
+        .unwrap();
+        geom.set_fillet_surface(Some(Surface::from(surface)));
+        for (index, x) in [10.0, 13.0].into_iter().enumerate() {
+            let vertices = [0, 1].map(|_| {
+                let v = fb
+                    .brep_mut()
+                    .add_vertex(map(Point3::new(x, 10.0, 1.0)))
+                    .unwrap();
+                let mut record = FilletVertex::new(&k, None);
+                record.set_status(FilStatus::Processed);
+                fb.insert_fillet_vertex(v, record);
+                v
+            });
+            let rail = fb
+                .make_fillet_edge(Some(vertices[0]), Some(vertices[1]), None)
+                .unwrap();
+            let points: Vec<_> = ordinates.iter().map(|&(y, z)| control(x, y, z)).collect();
+            let curve = BSplineCurve::from_data(3, 3, 7, 3, &points, &knots).unwrap();
+            super::super::p1::set_rail_curve(fb.brep_mut(), rail, Curve::from(curve)).unwrap();
+            geom.set_rail(index, Some(rail));
+        }
+        let g = fb.add_geom(geom);
+        fb.trim_rail_curves(&k, g, std::slice::from_ref(&solver), &Brep::new())
+            .unwrap();
+        assert!(!fb.is_section(g).unwrap());
+        for rail in fb.geom(g).unwrap().rails.into_iter().flatten() {
+            let curve = edge::curve(fb.brep(), rail).unwrap().unwrap();
+            assert!(curve
+                .is_closed(&k, &curve.natural_interval(), 0.0)
+                .unwrap());
+            assert!(!curve.is_degenerate(&k, 0.0, None).unwrap());
+            assert_eq!(curve.natural_interval(), interval(0.0, 1.0));
         }
     }
 

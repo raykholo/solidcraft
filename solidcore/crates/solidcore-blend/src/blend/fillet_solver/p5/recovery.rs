@@ -175,6 +175,7 @@ pub(super) trait RecoveryOps {
         *corner_edgeuse = io.rollover_corner_eu;
         *corner_vertex = io.rollover_corner_v;
         r?;
+        eprintln!("CHOICE side_walk rail={rail:?} index={} side_edge={:?} trim={} tangent={} opposite={} corner_vertex={:?}", io.curr_index, io.side_edge, io.trim_side_faces, io.is_tangential_side_edge, io.opposite_normals, io.rollover_corner_v);
         Ok(SideHit {
             edge: io.side_edge,
             tangent: io.is_tangential_side_edge,
@@ -1250,6 +1251,7 @@ impl Recovery<'_> {
             self.fillets.fillet_edge(r1)?.curve_class().ok_or_else(|| {
                 SolidError::blend_solver(OP, Solver::RailNotClassified { which: 1 })
             })?;
+        eprintln!("CHOICE dispatch geom={id:?} rail0={r0:?} count0={n0} rail1={r1:?} count1={} first_classes=({:?},{:?})", cc1.size(), cc0.at(0)?.mid.point_class(), cc1.at(0)?.mid.point_class());
         if n0 == 1 && cc1.size() == 1 {
             let unknown0 = cc0.at(0)?.mid.point_class() == PointClassType::Unknown;
             let unknown1 = cc1.at(0)?.mid.point_class() == PointClassType::Unknown;
@@ -1488,6 +1490,7 @@ impl Recovery<'_> {
                             .geom_mut(current_geom)?
                             .set_offset_surface(which, Some(offset))?;
                     } else if !hit.tangent || hit.trim {
+                        eprintln!("CHOICE cliff_test geom={current_geom:?} rail={:?} side_edge={side:?} side_face={face:?} criterion=unknown_mid_and_sharp_or_trim tangent={} trim={}", rail.edge, hit.tangent, hit.trim);
                         geom_type = FilletGeomType::CliffRollover;
                     } else {
                         geom_type = FilletGeomType::TangentRollover;
