@@ -1298,6 +1298,7 @@ fn skin_boundary_fit(
     }
 
     // Get knot vector for interpolation.
+    eprintln!("DIAG loft homogeneous={} parameters={tl:?}", opt.homogeneous_spacing);
     let (d_start, d_end) = (
         matches!(dfl, Ends::Left | Ends::Both),
         matches!(dfl, Ends::Right | Ends::Both),

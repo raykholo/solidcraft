@@ -678,6 +678,102 @@ fn a_loft_the_new_spacing_can_make_keeps_it() {
     assert!((volume - 16204.823683348312).abs() < 1e-6 * volume, "{volume}");
 }
 
+/// The volume of the homogeneous cubic through four circles. Each circle has nine quadratic
+/// control points at its bounding square's corners and side middles, the seam repeated. Its
+/// weights cancel from each column's normalized chord lengths. Interpolate radius R and height
+/// Z: the wall is (X + R cos θ, Y + R sin θ, Z), so its volume is π ∫ R² Z' dt. The Bernstein
+/// product rule integrates this degree-eight polynomial exactly, independently of the body.
+fn four_circle_volume(sections: &[(f64, [f64; 2], f64); 4]) -> f64 {
+    let mut a = 0.0;
+    let mut b = 0.0;
+    for [x, y] in [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [-1.0, 1.0], [-1.0, 0.0], [-1.0, -1.0], [0.0, -1.0], [1.0, -1.0], [1.0, 0.0]] {
+        let steps: Vec<f64> = sections
+            .windows(2)
+            .map(|s| {
+                let dr = s[1].2 - s[0].2;
+                (s[1].1[0] - s[0].1[0] + dr * x).det_hypot(s[1].1[1] - s[0].1[1] + dr * y).det_hypot(s[1].0 - s[0].0)
+            })
+            .collect();
+        let length: f64 = steps.iter().sum();
+        a += steps[0] / length / 9.0;
+        b += (steps[0] + steps[1]) / length / 9.0;
+    }
+    // Newton divided differences, then powers converted to cubic Bernstein coefficients.
+    let cubic = |v: [f64; 4]| {
+        let s0 = (v[1] - v[0]) / a;
+        let s1 = (v[2] - v[1]) / (b - a);
+        let s2 = (v[3] - v[2]) / (1.0 - b);
+        let q0 = (s1 - s0) / b;
+        let q1 = (s2 - s1) / (1.0 - a);
+        let c = q1 - q0;
+        let p1 = s0 - a * q0 + a * b * c;
+        let p2 = q0 - (a + b) * c;
+        [v[0], v[0] + p1 / 3.0, v[0] + (2.0 * p1 + p2) / 3.0, v[3]]
+    };
+    let r = cubic(sections.map(|(_, _, r)| r));
+    let z = cubic(sections.map(|(z, _, _)| z));
+    assert!(r.iter().all(|r| *r > 0.0), "the radius stays positive: {r:?}");
+    assert!(z.windows(2).all(|z| z[1] > z[0]), "the height rises throughout: {z:?}");
+    let choose3 = [1.0, 3.0, 3.0, 1.0];
+    let choose2 = [1.0, 2.0, 1.0];
+    let choose8 = [1.0, 8.0, 28.0, 56.0, 70.0, 56.0, 28.0, 8.0, 1.0];
+    let mut integral = 0.0;
+    for (i, ri) in r.iter().enumerate() {
+        for (j, rj) in r.iter().enumerate() {
+            for (k, dz) in z.windows(2).enumerate() {
+                integral += ri * rj * (dz[1] - dz[0]) * choose3[i] * choose3[j] * choose2[k] / choose8[i + j + k];
+            }
+        }
+    }
+    std::f64::consts::PI * integral / 3.0
+}
+
+/// The four circles supplied in #38407, also turned 90° about X. Their homogeneous cubic has
+/// positive radius and strictly rising height (checked above), so it bounds a solid. Check the
+/// report's rounded 361.684 mm³ against the independent integral, then the command's volume
+/// against that integral. The neighbour uses the same planes with radius 2 throughout:
+/// its exact volume is π·2²·5.93 = 23.72π mm³.
+#[test]
+fn the_reported_four_circle_loft_builds_in_both_orientations() {
+    let sections = [(0.0, [36.11, -4.08], 6.65), (3.41, [42.07, -0.85], 3.75), (5.48, [32.26, -2.95], 2.6), (5.93, [22.52, 3.6], 1.59)];
+    let expected = four_circle_volume(&sections);
+    assert!((expected - 361.684).abs() < 0.0005, "the report rounded to three decimals: {expected}");
+    let cylinder = sections.map(|(z, _, _)| (z, [0.0, 0.0], 2.0));
+    for (body, circles, turned, want) in [
+        ("Reported", sections, false, expected),
+        ("Turned", sections, true, expected),
+        ("Cylinder", cylinder, false, 23.72 * std::f64::consts::PI),
+    ] {
+        let mut s = crate::session();
+        let execute = |s: &mut Session, cmd: &str, params: Value| s.execute(cmd, &params).unwrap_or_else(|e| panic!("{body}: {cmd}: {e}"));
+        let mut picked = vec![];
+        for (i, (z, center, radius)) in circles.into_iter().enumerate() {
+            let name = format!("s{i}");
+            let plane = if turned {
+                json!({"origin": [0, -z, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]})
+            } else {
+                json!({"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]})
+            };
+            execute(&mut s, "sketch.create", json!({"name": name, "plane": plane}));
+            execute(&mut s, "sketch.circle.center", json!({"center": center, "radius": radius}));
+            execute(&mut s, "sketch.finish", json!({}));
+            picked.push(json!({"sketch": name}));
+        }
+        execute(&mut s, "solid.loft", json!({"sections": picked, "body_name": body}));
+        let measured = execute(&mut s, "inspect.measure", json!({"bodies": [body]}));
+        let m = &measured["bodies"][0];
+        assert_eq!(m["closed"], true, "{body}: {measured}");
+        let got = m["volume_mm3"].as_f64().unwrap_or_else(|| panic!("{body}: no volume: {measured}"));
+        assert!((got - want).abs() < 1e-6, "{body}: {got} vs integral {want}");
+        let state = s.world_state().unwrap_or_else(|e| panic!("{body}: {e}"));
+        assert_eq!(state.bodies.len(), 1, "{body}: one body");
+        let made = state.body(body).unwrap_or_else(|| panic!("{body}: missing body"));
+        assert_eq!(made.body.face_count(), 3, "{body}: one wall and two caps");
+        let check = solidcraft_kernel::validity(&made.body);
+        assert!(check.ok(), "{body}: {check:?}");
+    }
+}
+
 /// Makes every loft of a saved design one of before `measured_spacing`.
 fn old_spacing(design: &mut Value) {
     match design {

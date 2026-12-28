@@ -3356,9 +3356,16 @@ mod imp {
             made => Ok(Some(made.map_err(KernelError::from))),
         };
         let natural = match unless_wall_folds(false)? {
-            Some(Ok(b)) if unless_stopped(sound(&b))? => return Ok(b),
+            Some(Ok(b)) if unless_stopped(sound(&b))? => {
+                eprintln!("DIAG loft chose measured spacing");
+                return Ok(b);
+            }
             natural => natural,
         };
+        eprintln!("DIAG loft measured fold_refusal={}", natural.is_none());
+        if let Some(Err(e)) = &natural {
+            eprintln!("DIAG loft measured construction error: {e}");
+        }
         // The older spacing's, unless the first was given with its wall through itself: that one is
         // made again before the spacing is changed.
         let given = || match build(false, LoftWalls::AsTheyAre) {
@@ -3367,9 +3374,13 @@ mod imp {
             Err(_) => Ok(false),
         };
         let other = match unless_wall_folds(true)? {
-            Some(Ok(b)) if !(natural.is_none() && given()?) && unless_stopped(surely(&b))? => return Ok(b),
+            Some(Ok(b)) if !(natural.is_none() && given()?) && unless_stopped(surely(&b))? => {
+                eprintln!("DIAG loft chose homogeneous spacing");
+                return Ok(b);
+            }
             other => other,
         };
+        eprintln!("DIAG loft neither spacing accepted; entering existing remake selection");
         // Neither will do as it is: a wall that runs through itself is made again.
         let (natural_made, other_made) = (std::cell::Cell::new(natural), std::cell::Cell::new(other));
         let again = |homogeneous| {
