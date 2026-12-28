@@ -1,0 +1,1 @@
+blend: continue side planes through mitre rib ends, retain caps longer than their local edge zones, and close off-side ribs on their rail/side crossings with both pcurves; retain genuine tangent crossings through rail squeezing and unfinished corners (#42229)
