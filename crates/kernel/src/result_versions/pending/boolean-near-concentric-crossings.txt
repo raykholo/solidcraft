@@ -1,0 +1,1 @@
+boolean: preserve the two proved crossings of near-concentric circles and build trace splines without repeated stations or opposite-chart seam endpoints (#42040)

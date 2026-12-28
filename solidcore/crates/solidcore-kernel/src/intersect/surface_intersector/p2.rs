@@ -20,6 +20,9 @@
 //!   `rDeviations`) are the fields of one [`TsectCurves`] (`DoBoundaryPlaneTest` has
 //!   no UV curves and leaves them alone). `SmBoundaryPlaneTestResult` (declared in
 //!   `SmSurfaceCache.h`, no functions) is defined here.
+//!   Identical consecutive trace stations are emitted once, without a zero-parameter
+//!   span; C0 corners keep their two one-sided jets. An endpoint exactly on a full-turn
+//!   sphere's seam takes the chart its inward jet enters before Hermite controls are built.
 //! - **Points.** `ComputePointValues` and `ClassifyBoundaryStartPointIntersection`
 //!   take the point (and the optional previous point) by reference, as upstream,
 //!   instead of an arena [`TsectId`](super::p1::TsectId). The previous point is only read
@@ -1020,10 +1023,52 @@ impl SurfaceIntersector<'_> {
     pub fn flush_curve(&mut self, k: &Kernel, out: &mut TsectCurves) -> Result<()> {
         // take (and clear) the curve points
         let ids = core::mem::take(&mut self.curve_points);
-        let pnts = ids
+        let mut pnts = ids
             .iter()
             .map(|&id| self.point(id).cloned())
             .collect::<Result<Vec<_>>>()?;
+
+        // The arriving and departing searches can return the same node. It ends no
+        // span: emitting it twice makes a zero-parameter Bezier span, including a row
+        // of repeated control points. Keep C0 corners (two different one-sided jets).
+        let before_count = pnts.len();
+        pnts.dedup_by(|next, prev| {
+            let same = !next.corner
+                && !prev.corner
+                && next.curve_parameter == prev.curve_parameter
+                && next.point_type == prev.point_type
+                && next.uv_param_type == prev.uv_param_type
+                && next.curve_pv == prev.curve_pv
+                && next.uv_curve_pv == prev.uv_curve_pv;
+            if same {
+                prev.deviation = prev.deviation.max(next.deviation);
+                prev.tangent_plane_angle_rad =
+                    prev.tangent_plane_angle_rad.max(next.tangent_plane_angle_rad);
+            }
+            same
+        });
+        if before_count != pnts.len() {
+            eprintln!("PROBE duplicate stations before={before_count} after={}", pnts.len());
+        }
+
+        // A seam endpoint has two equal images on a periodic surface. Use the image
+        // beside this trace, before constructing its Hermite controls; interpolating
+        // from the opposite image draws a trim across a whole period instead.
+        if let Some(near) = pnts.get(1).cloned() {
+            if let Some(end) = pnts.first_mut() {
+                self.align_trace_end(end, &near);
+            }
+        }
+        if let Some(near) = pnts
+            .len()
+            .checked_sub(2)
+            .and_then(|i| pnts.get(i))
+            .cloned()
+        {
+            if let Some(end) = pnts.last_mut() {
+                self.align_trace_end(end, &near);
+            }
+        }
 
         let lone_start_on_found_curve = self.lone_start_on_found_curve.take();
 
@@ -1243,6 +1288,51 @@ impl SurfaceIntersector<'_> {
         }
         out.curve_types.push(curve_type);
         Ok(())
+    }
+
+    /// Choose only between the two *exact* seam images of an endpoint on a sphere
+    /// with a full longitude turn. A merely tolerance-closed spline has no such
+    /// identity. Interior parameters and genuine interior seam crossings stay.
+    fn align_trace_end(&self, end: &mut TsectPnt, near: &TsectPnt) {
+        for (i, s) in [SrfIndex::First, SrfIndex::Second].into_iter().enumerate() {
+            let surface = self.surface(s);
+            let SurfaceKind::Sphere(sphere) = surface.kind() else {
+                continue;
+            };
+            if sphere.base().step_uv_domain().u_interval().length() != 360.0
+                || surface.procedural_definition().is_some()
+            {
+                continue;
+            }
+            let Some(domain) = self.uv_domains.get(i) else {
+                continue;
+            };
+            let inward = end.uv_deriv(s) * (near.curve_parameter - end.curve_parameter);
+            let near = near.uv_pos(s);
+            let Some(uv) = end.uv_curve_pv.get_mut(i).and_then(|jet| jet.first_mut()) else {
+                continue;
+            };
+            let before = *uv;
+            uv.x = seam_end_coordinate(
+                uv.x,
+                near.x,
+                inward.x,
+                domain.min().x,
+                domain.max().x,
+                self.closed_u.get(i).copied().unwrap_or(false),
+            );
+            uv.y = seam_end_coordinate(
+                uv.y,
+                near.y,
+                inward.y,
+                domain.min().y,
+                domain.max().y,
+                self.closed_v.get(i).copied().unwrap_or(false),
+            );
+            if before != *uv {
+                eprintln!("PROBE chart surface={s:?} before={before:?} after={uv:?} near={near:?} inward={inward:?}");
+            }
+        }
     }
 
     /// Not upstream: the points of `pnts` with each run of two or more points that lie within
@@ -1503,6 +1593,27 @@ fn span_is_internal_pole(a: &TsectPnt, b: &TsectPnt, pole_tol: f64) -> bool {
     let p2 = p1 + a.crv_deriv() * (scale / 3.0);
     let p3 = p4 - b.crv_deriv() * (scale / 3.0);
     p1.closer_than(pole_tol, p2) && p1.closer_than(pole_tol, p3) && p1.closer_than(pole_tol, p4)
+}
+
+/// The seam image next to `near`, without moving an interior coordinate or using
+/// a proximity tolerance. This changes no surface point or periodic derivative.
+fn seam_end_coordinate(
+    value: f64,
+    near: f64,
+    inward: f64,
+    low: f64,
+    high: f64,
+    closed: bool,
+) -> f64 {
+    if closed && low < high && near > low && near < high {
+        if value == low && inward < 0.0 && high - near < near - low {
+            return high;
+        }
+        if value == high && inward > 0.0 && near - low < high - near {
+            return low;
+        }
+    }
+    value
 }
 
 impl SurfaceIntersector<'_> {
@@ -2815,6 +2926,120 @@ mod tests {
         let (knots, mults) = out.curves_3d[0].knots(k, None).unwrap();
         assert_eq!(knots, vec![0.0, 0.5, 1.0]);
         assert_eq!(mults, vec![4, 3, 4]);
+    }
+
+    /// Two searches meeting at exactly one station must not emit that station twice.
+    /// The duplicate ends a zero-parameter span with four equal control points; its
+    /// zero jet cannot pass the tangent test used to collapse a *short* span. Removing
+    /// the duplicate preserves every nonzero span and both ends. Without the fix the
+    /// canonical curve is refused or retains an internal pole. The ordinary trace
+    /// beside it keeps its three knots, including the stationary middle jet.
+    #[test]
+    fn a_repeated_station_does_not_make_an_internal_pole() {
+        let k = &Kernel::default();
+        let (a, b) = two_planes();
+        let d = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+        for ts in [&[0.0, 0.5, 0.5, 1.0][..], &[0.0, 0.5, 1.0][..]] {
+            let mut si = SurfaceIntersector::new(k, &a, &d, &b, &d, false).unwrap();
+            trace_along_x(k, &mut si, ts, false);
+            let ids = si.curve_points().to_vec();
+            for id in ids {
+                let p = si.point_mut(id).unwrap();
+                if p.curve_parameter == 0.5 {
+                    p.curve_pv[1] = Vec3::ZERO;
+                    for jet in &mut p.uv_curve_pv {
+                        jet[1] = Vec2::ZERO;
+                    }
+                }
+            }
+            let mut out = TsectCurves::default();
+            si.flush_curve(k, &mut out).unwrap();
+            assert_eq!(out.curves_3d.len(), 1);
+            let (knots, _) = out.curves_3d[0].knots(k, None).unwrap();
+            assert_eq!(knots, vec![0.0, 0.5, 1.0]);
+            for curve in out.curves_3d.iter().chain(out.uv_curves.iter().flatten()) {
+                let crate::curve::curve::CurveKind::BSpline(curve) = curve.kind() else {
+                    panic!("a traced curve must be a B-spline");
+                };
+                assert!(!curve.has_internal_pole(k, 1e-6).unwrap());
+            }
+        }
+    }
+
+    /// At a sphere's periodic seam the two endpoints evaluate to the same point.
+    /// The inward jet selects the chart on which this trace lies, also after reversing
+    /// its parameter. Before alignment, a Hermite trim from the opposite seam image
+    /// traverses almost a whole period. Interior points and inward jets already on
+    /// their chart must stay unchanged.
+    #[test]
+    fn a_periodic_trace_end_uses_its_inward_chart() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::surface::sphere::Sphere;
+
+        let k = &Kernel::default();
+        let ball =
+            Surface::from(Sphere::create_canonical(k, &Axis2Placement::IDENTITY, 1.0).unwrap());
+        let plane = Surface::from(Plane::new(
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::Y,
+            Vec2::new(1.0, 1.0),
+            &Extent2d::from_bounds(-2.0, -2.0, 2.0, 2.0),
+        ));
+        let domain = ball.natural_uv_domain_with_nurb(k).unwrap();
+        let plane_domain = plane.natural_uv_domain_with_nurb(k).unwrap();
+        let low = domain.min().x;
+        let high = domain.max().x;
+        let v = domain.evaluate(0.5, 0.5).y;
+        for (from, to, derivative) in [(low, high, -1.0), (high, low, 1.0)] {
+            for reverse in [false, true] {
+                let sign = if reverse { -1.0 } else { 1.0 };
+                for wrong_image in [false, true] {
+                    let mut si = SurfaceIntersector::new(
+                        k, &ball, &domain, &plane, &plane_domain, false,
+                    )
+                    .unwrap();
+                    let station = |u: f64, parameter: f64| {
+                        let uv = Point2::new(u, v);
+                        let (point, du, _) =
+                            ball.evaluate_1st_derivatives(k, uv, true, true).unwrap();
+                        let tangent = du * (sign * derivative);
+                        let mut p = TsectPnt::new();
+                        p.point_type = IntersectionPointType::Crossing;
+                        p.tangent_plane_angle_rad = PI / 2.0;
+                        p.curve_parameter = parameter;
+                        p.curve_pv = [point, tangent];
+                        p.uv_curve_pv = [
+                            [uv, Vec2::new(sign * derivative, 0.0)],
+                            [
+                                Point2::new(point.x, point.y),
+                                Vec2::new(tangent.x, tangent.y),
+                            ],
+                        ];
+                        p
+                    };
+                    let mut end = station(to, 0.0);
+                    if wrong_image {
+                        end.uv_curve_pv[0][0].x = from;
+                    }
+                    let near = station(to + 1e-3 * derivative, sign * 1e-3);
+                    let points = if reverse { [near, end] } else { [end, near] };
+                    for point in points {
+                        let id = si.alloc_point(point);
+                        si.add_point_to_curve(id).unwrap();
+                    }
+                    let mut out = TsectCurves::default();
+                    si.flush_curve(k, &mut out).unwrap();
+                    assert_eq!(out.curves_3d.len(), 1);
+                    let trim = &out.uv_curves[0][0];
+                    assert_eq!(trim.evaluate_point(k, 0.0).unwrap().x, to);
+                    let crate::curve::curve::CurveKind::BSpline(trim) = trim.kind() else {
+                        panic!("a traced trim must be a B-spline");
+                    };
+                    assert!(trim.assert_no_periodic_jump(true, false, &domain).unwrap());
+                }
+            }
+        }
     }
 
     /// #30534: a crossing trace whose final spans shrink below `SmBSplineCurve::Test #15`'s
