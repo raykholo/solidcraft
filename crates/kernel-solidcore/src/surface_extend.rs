@@ -3605,6 +3605,43 @@ mod tests {
         assert_eq!(past_seams(&square(), &corner).unwrap(), corner.to_vec());
     }
 
+    /// The issue's radius-10 tube, extruded to z = 37 and cut to z = 22 - slope*x.
+    /// Its area is `integral_0^2pi 10*(22 - 10*slope*cos(t)) dt = 440*pi`.
+    /// Up to z = h = 22 + 10*abs(slope) + 3 the full cylinder has area 20*pi*h.
+    /// Before and after, volume is zero: this one-face sheet has no caps and encloses no
+    /// material. The area's increase is 20*pi*(h-22), independently of the cut's handedness.
+    /// The slopes 1 and -1 mirror the steep cut; 0.6 is the neighbouring case that already
+    /// reaches the target before its geodesic offset folds (15 < 10/0.6 mm).
+    #[test]
+    fn a_closed_slanted_tube_rim_extends_to_a_plane() {
+        for slope in [1.0_f64, -1.0, 0.6] {
+            let circle = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 10.0, start: 0.0, sweep: 2.0 * PI }];
+            let tube = crate::extrude_sheet(&Plane::XY, &[circle], 0.0, 37.0).unwrap();
+            let slant = SplitTool::Plane(Plane::from_normal(Vec3::new(0.0, 0.0, 22.0), Vec3::new(slope, 0.0, 1.0)).unwrap());
+            let cut = crate::trim(&tube, &slant, Vec3::new(5.403_023_059, 8.414_709_848, 0.22)).unwrap();
+            assert_eq!(cut.face_count(), 1);
+            let source = cut.ops_body().unwrap();
+            let before = source.0.area(1e-8).unwrap();
+            assert!(rel(before, 440.0 * PI) < 1e-7, "{slope}: {before}");
+            assert!(source.0.volume(1e-8).unwrap().abs() < 1e-8, "{slope}: sheet volume");
+            let h = 22.0 + 10.0 * slope.abs() + 3.0;
+            let target = SplitTool::Plane(Plane::from_normal(Vec3::new(0.0, 0.0, h), Vec3::Z).unwrap());
+            let x = -4.161_468_365;
+            let at = [Vec3::new(x, 9.092_974_268, 22.0 - slope * x)];
+            let out = extend_surface(&cut, &at, &with(ExtendMode::Natural, ExtendLimit::UpTo(&target), true))
+                .unwrap_or_else(|e| panic!("slope {slope}: {e}"));
+            assert_eq!(out.face_count(), 1);
+            let form = out.ops_body().unwrap();
+            let got = form.0.area(1e-8).unwrap();
+            let want = 20.0 * PI * h;
+            assert!(rel(got, want) < 1e-7, "{slope}: {got} vs {want}");
+            assert!(form.0.volume(1e-8).unwrap().abs() < 1e-8, "{slope}: extended sheet volume");
+            let (lo, hi) = form.0.bounds().unwrap();
+            assert!(lo.iter().zip([-10.0, -10.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-6), "{slope}: {lo:?}");
+            assert!(hi.iter().zip([10.0, 10.0, h]).all(|(a, b)| (a - b).abs() < 1e-6), "{slope}: {hi:?}");
+        }
+    }
+
     /// The kernel's refusal of `distance` as too far for `why`, naming no length.
     fn too_far_for(why: ExtendRefusal, distance: f64) -> Refusal {
         Refusal::TooFar { at: Some(Vec3::new(0.0, 0.0, 0.0)), distance, why, largest: None }
