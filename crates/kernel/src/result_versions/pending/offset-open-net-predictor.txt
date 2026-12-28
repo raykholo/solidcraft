@@ -1,0 +1,1 @@
+offset: local plane moves beside open spline walls use a moving-root enclosure for their extension reach (#42864)

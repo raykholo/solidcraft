@@ -1168,6 +1168,9 @@ impl OffsetExecutive {
         };
         let ivl = curve.natural_interval();
         let gap_end = curve.evaluate_point(if at_curve_start { ivl.min() } else { ivl.max() })?;
+        eprintln!("BOUND gap face={f:?} edge={e:?} use={u:?} vertex={v:?}");
+        eprintln!("BOUND gap start={at_start} tol={tol} from={vertex_point:?}");
+        eprintln!("BOUND gap to={gap_end:?}");
 
         // A vertex that moved along the edge into it (a step down): the edge is trimmed to
         // it.
@@ -1308,6 +1311,7 @@ impl OffsetExecutive {
                 tol,
                 notifications,
             );
+            eprintln!("BOUND section face={f:?} present={:?}", made.as_ref().map(Option::is_some));
             match made {
                 // a section that cannot be made is no reason against a segment proved on this
                 // face: the result is judged with it. A defect is, and is passed on.
@@ -1375,7 +1379,13 @@ impl OffsetExecutive {
                 }
             }
         };
-        curve.join_with(kernel, !at_curve_start, &mut segment, true, Some(tol))?;
+        let segment_range = segment.natural_interval();
+        eprintln!("BOUND join face={f:?} curved={}", bridge.is_some());
+        eprintln!("BOUND join segment start={:?}", segment.evaluate_point(segment_range.min()));
+        eprintln!("BOUND join segment end={:?}", segment.evaluate_point(segment_range.max()));
+        let join_result = curve.join_with(kernel, !at_curve_start, &mut segment, true, Some(tol));
+        eprintln!("BOUND join face={f:?} result={join_result:?}");
+        join_result?;
 
         // Where they join: the parameter of the gap end on the joined curve.
         let joined = curve.natural_interval();
@@ -1392,14 +1402,19 @@ impl OffsetExecutive {
             })?
             .0;
         // a bridge that is no straight segment meets the edge at a kink: its knot
+        eprintln!("BOUND joint face={f:?} nearest={joint:?}");
         let joint = if bridge.is_some() {
-            kink_at(&curve, joint, gap_end, tol)?
+            let kink = kink_at(&curve, joint, gap_end, tol);
+            eprintln!("BOUND kink face={f:?} result={kink:?}");
+            kink?
         } else {
             joint
         };
 
         // The edge takes the joined curve and is split at the joint.
-        set_edge_curve(kernel, b, e, curve, notifications)?;
+        let set = set_edge_curve(kernel, b, e, curve, notifications);
+        eprintln!("BOUND set curve face={f:?} result={set:?}");
+        set?;
         edge::set_interval(b, e, &joined)?;
         let mut stores = NotificationStores {
             records: &mut *notifications.records,
@@ -1407,14 +1422,16 @@ impl OffsetExecutive {
             key_of: notifications.result_key_of,
         };
         let mut state = NotifyState::from_kernel_stores(&mut stores);
-        let output = make_vertex_split_edge_with_state(
+        let split = make_vertex_split_edge_with_state(
             kernel,
             b,
             e,
             joint,
             &mut state,
             notifications.result_curve_ref,
-        )?;
+        );
+        eprintln!("BOUND split face={f:?} result={:?}", split.as_ref().map(|s| s.split));
+        let output = split?;
         if !output.split {
             // the joint lies within an end vertex's tolerance along the edge, which only
             // the gap's length (more than `tol`) was checked against: two checks of the

@@ -236,8 +236,6 @@ pub(super) struct Net {
     /// edge (a thread's flank winds many turns: its stations are thousands, and on every
     /// piece of every edge they were enclosed again).
     stations: std::sync::OnceLock<Vec<((f64, f64), Vec3)>>,
-    /// Whether this is the net of a round that stays ([`Net::of_kept_round`]).
-    kept_round: bool,
 }
 
 /// The homogeneous lines `H + s (H_u + μ H)` the executive continues the rows by past a u
@@ -341,16 +339,7 @@ impl Net {
         let SurfaceKind::ProceduralBlend(round) = surface.kind() else {
             return Ok(None);
         };
-        let net = Self::of_bare(k, &Surface::from(round.net.clone()), tolerance, true)?;
-        Ok(net.map(|net| Self {
-            kept_round: true,
-            ..net
-        }))
-    }
-
-    /// Whether this is the net of a round that stays ([`Net::of_kept_round`]).
-    pub(super) fn is_kept_round(&self) -> bool {
-        self.kept_round
+        Self::of_bare(k, &Surface::from(round.net.clone()), tolerance, true)
     }
 
     /// [`Net::of`] for a surface that is no offset surface. A swept wall's definition
@@ -458,7 +447,6 @@ impl Net {
             offset: None,
             nurb,
             stations: std::sync::OnceLock::new(),
-            kept_round: false,
         }))
     }
 
@@ -2492,7 +2480,10 @@ fn solve_line_root(
         Some(g) => g,
         None => match first(net)? {
             Some(g) => g,
-            None => return Ok(None),
+            None => {
+                eprintln!("BOUND seed absent x0={mx0:?} u={mu:?}");
+                return Ok(None);
+            }
         },
     };
     let mut root = newton(start, &at, &inverse_of_columns3)?;
@@ -2529,13 +2520,17 @@ fn solve_line_root(
         }
     }
     let Some(root) = root else {
+        eprintln!("BOUND Newton absent start={start:?} carried={carried:?}");
+        eprintln!("BOUND Newton line x0={mx0:?} u={mu:?}");
         return Ok(None);
     };
     guess.set(Some(root));
     let Some((_, j)) = at(root)? else {
+        eprintln!("BOUND root undefined root={root:?}");
         return Ok(None);
     };
     let Some(c) = inverse_of_columns3(&j) else {
+        eprintln!("BOUND root singular root={root:?}");
         return Ok(None);
     };
     Ok(Some((root, c)))
@@ -2578,9 +2573,14 @@ pub(super) fn line_meets(
             .map(|jet| [jet.su, jet.sv, minus_u]))
     };
     let Some([a, b, tau]) = krawczyk(root, c, &value, &jacobian)? else {
+        eprintln!("BOUND direct absent root={root:?}");
         return Ok(None);
     };
-    Ok(net.jet_as_built(a, b, mx0)?.map(|_| tau))
+    let built = net.jet_as_built(a, b, mx0)?;
+    if built.is_none() {
+        eprintln!("BOUND direct outside built a={a:?} b={b:?}");
+    }
+    Ok(built.map(|_| tau))
 }
 
 /// [`line_meets`] over a parameter piece `[t0, t1]` using a first-order linear predictor
@@ -2602,7 +2602,17 @@ pub(super) fn line_meets_piece(
         return Ok(None);
     };
     let [a_m, b_m, tau_m] = root;
+    let diagnose = piece.dt.mag() < 1e-8;
+    if diagnose {
+        eprintln!("BOUND predictor dt={:?} root={root:?}", piece.dt);
+        eprintln!("BOUND predictor range={:?} closed={:?}", net.range, net.closed);
+        eprintln!("BOUND predictor extends={:?} continues={:?}", net.extends, net.continues);
+        eprintln!("BOUND predictor x0={mx0:?} u={mu:?}");
+    }
     let Some(j_mid) = net.jet_near(Ivl::from(a_m), Ivl::from(b_m), mx0)? else {
+        if diagnose {
+            eprintln!("BOUND predictor midpoint jet absent");
+        }
         return Ok(None);
     };
     // Value of F_0(root) = G(a_m, b_m) - x0(tm) - tau_m u(tm), shared between the
@@ -2656,17 +2666,57 @@ pub(super) fn line_meets_piece(
         plain
     };
     let minus_u = scale(piece.u_over, Ivl::from(-1.0));
+    if diagnose {
+        eprintln!("BOUND predictor slope={slope:?}");
+        eprintln!("BOUND predictor a={a_lin:?} b={b_lin:?}");
+        for (i, residual) in f0.iter().enumerate() {
+            eprintln!("BOUND predictor residual {i}={residual:?}");
+        }
+        let (residual, columns) = (
+            middle(g0),
+            [middle(j_mid.su), middle(j_mid.sv), -mu],
+        );
+        eprintln!("BOUND predictor point residual={residual:?}");
+        for (i, column) in columns.iter().enumerate() {
+            eprintln!("BOUND predictor midpoint column {i}={column:?}");
+        }
+    }
     let value = |_: [Ivl; 3]| -> Result<Option<[Ivl; 3]>> { Ok(Some(f0)) };
     let jacobian = |z: [Ivl; 3]| -> Result<Option<[[Ivl; 3]; 3]>> {
         let [za, zb, _] = z;
-        Ok(net
-            .jet_near(a_lin + za, b_lin + zb, mx0)?
-            .map(|jet| [jet.su, jet.sv, minus_u]))
+        let (a, b) = (a_lin + za, b_lin + zb);
+        let jet = net.jet_near(a, b, mx0)?;
+        if diagnose {
+            for (i, interval) in z.iter().enumerate() {
+                eprintln!("BOUND predictor trial {i}={interval:?}");
+            }
+            eprintln!("BOUND predictor trial a={a:?} b={b:?} jet={}", jet.is_some());
+            if let Some(jet) = jet {
+                for (i, column) in [jet.su, jet.sv, minus_u].iter().enumerate() {
+                    for (j, interval) in column.iter().enumerate() {
+                        eprintln!("BOUND predictor trial J({i},{j})={interval:?}");
+                    }
+                }
+            } else {
+                eprintln!("BOUND predictor u parts={:?}", net.parts(0, a.lo, a.hi));
+                eprintln!("BOUND predictor v parts={:?}", net.parts(1, b.lo, b.hi));
+            }
+        }
+        Ok(jet.map(|jet| [jet.su, jet.sv, minus_u]))
     };
     let Some([za, zb, ztau]) = krawczyk([0.0; 3], c, &value, &jacobian)? else {
+        if diagnose {
+            eprintln!("BOUND predictor Krawczyk absent");
+        }
         return Ok(None);
     };
+    if diagnose {
+        eprintln!("BOUND predictor certified tau={:?}", tau_lin + ztau);
+    }
     if has_continued && net.jet_as_built(a_lin + za, b_lin + zb, mx0)?.is_none() {
+        if diagnose {
+            eprintln!("BOUND predictor outside built a={:?} b={:?}", a_lin + za, b_lin + zb);
+        }
         return Ok(None);
     }
     let tau_piece = tau_lin + ztau;

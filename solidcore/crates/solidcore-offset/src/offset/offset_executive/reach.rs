@@ -4167,10 +4167,9 @@ fn cylinder_section(
 /// The certified upper bound of the reach over a piece where a plane `(o, ν)` and a bare
 /// net meet in the edge's normal sections ([`local_extension_reach`]): the plane's trace
 /// `x0(s) + τ u(s)` there meets the net (or its extension) at a `τ` proved for every section
-/// of the piece (by linear-predictor Krawczyk [`net::line_meets_piece`] on closed nets and
-/// on a round that stays, and [`net::line_meets`] on open nets), `√(|x0 − p|² + τ²)` from the
-/// edge point; the same at the middle is the value that steers the halving. `guess` carries
-/// Newton's last root from piece to piece.
+/// of the piece (by linear-predictor Krawczyk [`net::line_meets_piece`]),
+/// `√(|x0 − p|² + τ²)` from the edge point; the same at the middle is the value that steers
+/// the halving. `guess` carries Newton's last root from piece to piece.
 fn plane_net_piece(
     over: (Dv, Dv),
     mid: (Dv, Dv),
@@ -4183,6 +4182,15 @@ fn plane_net_piece(
         plane_trace(over.0, over.1, plane.point, plane.raw),
         plane_trace(mid.0, mid.1, plane.point, plane.raw),
     ) else {
+        if dt.mag() < 1e-8 {
+            eprintln!("BOUND trace missing dt={dt:?} plane={plane:?}");
+            for (i, value) in [over.0.x, over.0.y, over.0.z].iter().enumerate() {
+                eprintln!("BOUND trace point {i}={value:?}");
+            }
+            for (i, value) in [over.1.x, over.1.y, over.1.z].iter().enumerate() {
+                eprintln!("BOUND trace tangent {i}={value:?}");
+            }
+        }
         return PieceBound::Unknown;
     };
     let centred = |a: Dv, m: Dv| {
@@ -4216,7 +4224,11 @@ fn plane_net_piece(
             mid_du: deriv_numbers(mline.u),
             dt,
         };
-        let Ok(Some((tau, tau_mid))) = net::line_meets_piece(net, &piece, guess) else {
+        let certificate = net::line_meets_piece(net, &piece, guess);
+        if dt.mag() < 1e-8 {
+            eprintln!("BOUND predictor result={certificate:?}");
+        }
+        let Ok(Some((tau, tau_mid))) = certificate else {
             return None;
         };
         let upper = reach(mean_value(line.foot2, mline.foot2, dt), tau, u_over);
@@ -4226,11 +4238,13 @@ fn plane_net_piece(
         };
         Some((upper, lower))
     };
-    // (solidcraft#39536) a round that stays too: along its arc the other enclosure narrows only
-    // as fast as the pieces, and runs out of them
-    let predicted = (net.is_closed() || net.is_kept_round())
-        .then(predicted)
-        .flatten();
+    // The predictor removes first-order motion on open nets too. In particular, along
+    // an extrusion's ruling the meeting moves with the edge even though its distance
+    // from it is constant. An axis-aligned family box loses that dependence; subdividing
+    // its O(h) wrapping down to the tolerance can exhaust the edge's piece budget.
+    // Closure changes the extension at a seam, not this Krawczyk proof. The same jet and
+    // as-built checks enclose the open net's ruled extensions.
+    let predicted = predicted();
     let (upper, lower) = if let Some(found) = predicted {
         found
     } else if net.is_closed() {
@@ -4238,7 +4252,11 @@ fn plane_net_piece(
     } else {
         let at_middle = (numbers(mline.x0), numbers(mline.u));
         let piece = (centred(line.x0, mline.x0), centred(line.u, mline.u));
-        let Ok(Some(tau)) = net::line_meets(net, piece, at_middle, guess) else {
+        let certificate = net::line_meets(net, piece, at_middle, guess);
+        if dt.mag() < 1e-8 {
+            eprintln!("BOUND direct result={certificate:?}");
+        }
+        let Ok(Some(tau)) = certificate else {
             return PieceBound::Unknown;
         };
         let upper = reach(mean_value(line.foot2, mline.foot2, dt), tau, piece.1);
@@ -5138,6 +5156,7 @@ fn interval_maximum(
                 let tm =
                     halves(t0, t1, depth).filter(|_| seen + undecided.len() + 2 <= MAX_INTERVALS);
                 let Some(tm) = tm else {
+                    eprintln!("BOUND budget t=({t0:?},{t1:?}) depth={depth} seen={seen}");
                     return Ok(None);
                 };
                 undecided.push((t0, tm, depth + 1));
@@ -6418,7 +6437,14 @@ pub fn local_extension_reach_across(
                 (&Exact::Plane(plane), Exact::Net(n)) | (Exact::Net(n), &Exact::Plane(plane)) => {
                     let guess = std::cell::Cell::new(None);
                     let piece = |over: (Dv, Dv), mid: (Dv, Dv), dt: Ivl| {
-                        Ok(plane_net_piece(over, mid, dt, plane, n, &guess))
+                        if dt.mag() < 1e-8 {
+                            eprintln!("BOUND pair edge={e:?} own={own_face:?} other={other_face:?} dt={dt:?}");
+                        }
+                        let found = plane_net_piece(over, mid, dt, plane, n, &guess);
+                        if dt.mag() < 1e-8 {
+                            eprintln!("BOUND pair result={found:?} carry={:?}", guess.get());
+                        }
+                        Ok(found)
                     };
                     let pair =
                         EdgeQuantity::Meeting(own_face.min(other_face), own_face.max(other_face));
@@ -9350,6 +9376,115 @@ mod tests {
             assert!(bounds(&b, found.reach, 1.0), "{f:?}: {found:?}");
             assert!(bounds(&b, found.shift, 0.1), "{f:?}: {found:?}");
             assert!(found.apart.is_empty(), "{f:?}: {found:?}");
+        }
+    }
+
+    /// S(u,v) = (u,u²,v), 0 <= u <= 1, -1000 <= v <= 1000. Moving the
+    /// plane y = 1/4 to y = 9/25 meets each normal section of the old ruling
+    /// at (3/5,9/25,v), so the reach is sqrt((1/10)² + (11/100)²), independent
+    /// of v. A 3-4-5 turn mixes x and z: the axis-aligned family box loses their
+    /// shared v and cannot certify even this one piece without the predictor.
+    /// Reflection and exchanged surface parameters preserve the same distance.
+    #[test]
+    #[allow(clippy::too_many_lines)] // One construction, including both parameter orders and handedness.
+    fn an_open_nets_ruling_has_constant_reach_after_turning_and_swapping() {
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::srf_basic::Surface as Patch;
+
+        let k = Kernel::default();
+        for reflected in [false, true] {
+            let placed = |p: Vec3| {
+                let x = 0.6 * p.x + 0.8 * p.z;
+                Vec3::new(
+                    if reflected { -x } else { x },
+                    p.y,
+                    -0.8 * p.x + 0.6 * p.z,
+                )
+            };
+            for swapped in [false, true] {
+                let controls = [(0.0, 0.0), (0.5, 0.0), (1.0, 1.0)];
+                let cp = |x, y, z| {
+                    let p = placed(Vec3::new(x, y, z));
+                    CPoint::new(p.x, p.y, p.z, NOW)
+                };
+                let quadratic = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+                let linear = vec![-1000.0, -1000.0, 1000.0, 1000.0];
+                let patch = if swapped {
+                    Patch::new(
+                        [-1000.0, 1000.0]
+                            .into_iter()
+                            .map(|z| controls.iter().map(|&(x, y)| cp(x, y, z)).collect())
+                            .collect(),
+                        1,
+                        2,
+                        linear,
+                        quadratic,
+                    )
+                } else {
+                    Patch::new(
+                        controls
+                            .into_iter()
+                            .map(|(x, y)| vec![cp(x, y, -1000.0), cp(x, y, 1000.0)])
+                            .collect(),
+                        2,
+                        1,
+                        quadratic,
+                        linear,
+                    )
+                }
+                .unwrap();
+                let surface = Surface::from(BSplineSurface::from_gw_nurb(&patch));
+                let net = net::Net::of(&k, &surface, 1e-5).unwrap().unwrap();
+                assert!(!net.is_closed());
+                let p = placed(Vec3::new(0.5, 0.25, 0.0));
+                let rate = placed(Vec3::new(0.0, 0.0, 1000.0));
+                let dt = Ivl::new(-1.0, 1.0);
+                let over = Dv {
+                    x: Di {
+                        v: Ivl::from(p.x) + dt * Ivl::from(rate.x),
+                        d: Ivl::from(rate.x),
+                    },
+                    y: Di {
+                        v: Ivl::from(p.y),
+                        d: Ivl::from(0.0),
+                    },
+                    z: Di {
+                        v: Ivl::from(p.z) + dt * Ivl::from(rate.z),
+                        d: Ivl::from(rate.z),
+                    },
+                };
+                let mid = Dv {
+                    x: Di {
+                        v: Ivl::from(p.x),
+                        d: Ivl::from(rate.x),
+                    },
+                    y: over.y,
+                    z: Di {
+                        v: Ivl::from(p.z),
+                        d: Ivl::from(rate.z),
+                    },
+                };
+                let tangent = Dv::constant(rate);
+                let plane = Tangent {
+                    point: placed(Vec3::new(0.0, 0.36, 0.0)),
+                    normal: Vec3::Y,
+                    raw: Vec3::Y,
+                };
+                let bound = plane_net_piece(
+                    (over, tangent),
+                    (mid, tangent),
+                    dt,
+                    plane,
+                    &net,
+                    &std::cell::Cell::new(None),
+                );
+                let PieceBound::Value { upper, lower, .. } = bound else {
+                    panic!("reflected {reflected}, swapped {swapped}: {bound:?}");
+                };
+                let expected = sqrt(0.1_f64 * 0.1 + 0.11_f64 * 0.11);
+                assert!(upper >= expected && upper < expected + 1e-7, "{bound:?}");
+                assert!((lower - expected).abs() < 1e-7, "{bound:?}");
+            }
         }
     }
 
