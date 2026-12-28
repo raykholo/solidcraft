@@ -256,12 +256,15 @@ async fn mesh_file(slot: usize, create: bool) -> Result<FileSystemFileHandle, St
         JsFuture::from(root().await?.get_directory_handle_with_options("display-cache", &opts)).await.map_err(err)?.dyn_into().map_err(err)?;
     file_handle(&dir, &slot.to_string(), create).await
 }
-pub(crate) async fn load_mesh(slot: usize) -> Result<Vec<u8>, String> {
+// Leave bytes in the browser: the mesh loader copies only its polled entry into
+// wasm, so parallel cache completions cannot multiply a frame's copying work.
+pub(crate) async fn load_mesh(slot: usize) -> Result<Uint8Array, String> {
     let file: web_sys::File = JsFuture::from(mesh_file(slot, false).await?.get_file()).await.map_err(err)?.dyn_into().map_err(err)?;
     if file.size() > MESH_FILE_LIMIT as f64 {
         return Err("mesh cache entry too large".into());
     }
-    blob_bytes(&file).await
+    let buffer = JsFuture::from(file.array_buffer()).await.map_err(err)?;
+    Ok(Uint8Array::new(&buffer))
 }
 pub(crate) async fn store_mesh(slot: usize, data: &[u8]) -> Result<(), String> {
     if data.len() > MESH_FILE_LIMIT {
