@@ -301,12 +301,12 @@ fn chamfer_bore(b: &Body, a: f64, down: f64, turn: bool) -> Body {
 
     let made = b.copy().unwrap();
     let at = if turn {
-        [0.0, -8.0, 10.0]
+        [0.0, 8.0, -10.0]
     } else {
         [0.0, 10.0, 8.0]
     };
     let up = if turn {
-        [0.0, -1.0, 0.0]
+        [0.0, 1.0, 0.0]
     } else {
         [0.0, 0.0, 1.0]
     };
