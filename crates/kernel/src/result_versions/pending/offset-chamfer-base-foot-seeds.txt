@@ -1,0 +1,1 @@
+offset: held chamfers seed on base supports and compare exact support branches across face splits; unequal setbacks reject a constant-offset retry when measured wedges require different offsets (#42377)
