@@ -616,6 +616,10 @@ impl Reader<'_> {
     fn edge_on_all_along(&self, f: usize, edges: &[Edge]) -> Option<bool> {
         for edge in edges.iter().filter(|e| e.kind.walls().contains(&f)) {
             for (_, p) in self.q.edge_points(edge.e, self.sag)? {
+                #[allow(clippy::print_stderr)]
+                {
+                    eprintln!("P42686 lean wall={f} edge={} p={p:?} h={:e}", edge.e, self.lean(f, p)?);
+                }
                 if self.lean(f, p)?.abs() > PLAIN {
                     return Some(false);
                 }
@@ -1045,6 +1049,10 @@ pub(crate) fn shadow(
         // A wall that carries on an older cut's holds both cuts' edges, a rounding apart: its
         // leaning there changes sign over nothing, which is no fold.
         for f in at_outline {
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!("P42686 wall={f} of {walls:?} surface={:?}", face_surface(now, f));
+            }
             if r.edge_on_all_along(f, &edges).ok_or_else(unread)? {
                 r.square.insert(f);
             }
