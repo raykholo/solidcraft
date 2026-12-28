@@ -1,0 +1,7 @@
+solidcore-ops offset_stepped_corner
+solidcore-ops fold
+solidcore-ops inside_wall
+solidcore-ops corner_edge
+solidcore-ops wall_moves
+solidcore-offset fan
+solidcore-offset corner
