@@ -395,7 +395,8 @@ impl OffsetExecutive {
         let approx_tol = self.approximation_tol_3d();
         let mut segments: Vec<GapSegment> = Vec::new();
         // (WR-657) the corners whose offset planes no longer meet in one point
-        self.split_corner_vertices(kernel, original, b, approx_tol, notifications)?;
+        let corner_bridges =
+            self.split_corner_vertices(kernel, original, b, approx_tol, notifications)?;
         // (fork ccbf77a) each edge that closed to a point: its offset face, and the original
         // edge and the original face across it
         let mut closed_edges: Vec<(FaceId, Option<(EdgeId, FaceId)>)> = Vec::new();
@@ -406,6 +407,7 @@ impl OffsetExecutive {
             original,
             b,
             approx_tol,
+            &corner_bridges,
             notifications,
             &mut closed_edges,
             &mut segments,
@@ -669,6 +671,7 @@ impl OffsetExecutive {
         original: &Brep,
         b: &mut Brep,
         approx_tol: f64,
+        corner_bridges: &CornerBridges,
         notifications: &mut OffsetNotifications<'_>,
         closed_edges: &mut Vec<(FaceId, Option<(EdgeId, FaceId)>)>,
         segments: &mut Vec<GapSegment>,
@@ -789,6 +792,35 @@ impl OffsetExecutive {
                                 closed_edges,
                             )?
                         } else if start.distance(sv) <= tol && end.distance(sv) > tol {
+                            self.close_loop_gap(
+                                kernel,
+                                original,
+                                b,
+                                f,
+                                Gap {
+                                    u: this,
+                                    at_start: false,
+                                    other: next,
+                                    v,
+                                    vertex_point: sv,
+                                    tol,
+                                    original_vertex: vertex,
+                                    pinched,
+                                },
+                                notifications,
+                                closed_edges,
+                            )?
+                        } else if corner_bridges.get(&(f, v)).is_some_and(|bridge| {
+                            bridge.end.distance(end) <= tol
+                                && bridge.start.distance(start) <= tol
+                                && bridge.anchor.distance(sv) <= tol
+                                && end.distance(sv) > tol
+                                && start.distance(sv) > tol
+                        }) {
+                            // The certified fan closes through a third point. Join the
+                            // incoming edge to that anchor first; the next pass closes
+                            // the outgoing edge to the same point. Both faces sharing
+                            // either new segment use the same all-plane construction.
                             self.close_loop_gap(
                                 kernel,
                                 original,
@@ -3214,6 +3246,36 @@ pub(super) fn planar_corner_end(
     else {
         return Ok(None);
     };
+    let Some(&target) = fan.ends.get(&edge) else {
+        return Ok(None);
+    };
+    // The ordinary trim already considers the third face immediately across
+    // each end of this edge's two face loops. Preserve that construction when
+    // one of those planes supplies this endpoint (including mixed four-face
+    // corners). Only a support hidden behind those neighbors needs an early
+    // all-plane cut. Gap planning later coordinates every incident face.
+    for f in edge::faces(original, edge, None)? {
+        for &adjacent in fan.ends.keys().filter(|&&e| e != edge) {
+            let pair = edge::faces(original, adjacent, None)?;
+            if !pair.contains(&f) {
+                continue;
+            }
+            for g in pair.into_iter().filter(|&g| g != f) {
+                let Some(&sheet) = sheets.get(&g) else {
+                    return Ok(None);
+                };
+                let Some(SurfaceKind::Plane(plane)) =
+                    offset.face(sheet)?.surface.as_ref().map(Surface::kind)
+                else {
+                    return Ok(None);
+                };
+                let (at, n, _) = plane.is_planar();
+                if n.dot(target - at).abs() <= tol {
+                    return Ok(None);
+                }
+            }
+        }
+    }
     // Gap planning leaves a corner alone if one of its edges would vanish. Do
     // the same before trimming, using both ends' plans, not the old edge length.
     // The caller has mapped this vertex's sheets; an incomplete far fan leaves
@@ -3235,7 +3297,7 @@ pub(super) fn planar_corner_end(
             return Ok(None);
         }
     }
-    Ok(fan.ends.get(&edge).copied())
+    Ok(Some(target))
 }
 
 /// (#1126) An edge of the original whose offset ends cross (see
@@ -4749,6 +4811,17 @@ fn along_an_edge(k: &Kernel, b: &Brep, p: Point3, q: Point3, tol: f64) -> Result
     Ok(None)
 }
 
+/// A face gap whose two ends close through a third arrangement vertex. These
+/// segments were certified together by the planar fan, before any edge moved.
+#[derive(Clone, Copy)]
+struct CornerBridge {
+    end: Point3,
+    start: Point3,
+    anchor: Point3,
+}
+
+type CornerBridges = BTreeMap<(FaceId, VertexId), CornerBridge>;
+
 /// One corner's planned edits (see [`OffsetExecutive::split_corner_vertices`]): the
 /// offset edges' ends it moves (edge, its start or end, the new point) and the offset
 /// vertices it moves.
@@ -4757,6 +4830,7 @@ struct CornerEdits {
     ends: Vec<(EdgeId, bool, Point3)>,
     curved_ends: Vec<(EdgeId, bool, Point3, FaceId, FaceId)>,
     vertices: Vec<(VertexId, Point3)>,
+    bridges: CornerBridges,
     /// One of its edges cannot be moved to its split target: the corner is left as it is.
     unusable: bool,
 }
@@ -4803,7 +4877,7 @@ impl OffsetExecutive {
         b: &mut Brep,
         approx_tol: f64,
         notifications: &mut OffsetNotifications<'_>,
-    ) -> Result<()> {
+    ) -> Result<CornerBridges> {
         // the offset face of each original face
         let mut sheet_of: BTreeMap<FaceId, FaceId> = BTreeMap::new();
         for f in bp1::faces(b, None)? {
@@ -4892,7 +4966,7 @@ impl OffsetExecutive {
             }
         }
         if corners.is_empty() {
-            return Ok(());
+            return Ok(CornerBridges::new());
         }
         let mut plans: BTreeMap<VertexId, CornerEdits> = BTreeMap::new();
         let mut ends_of: BTreeMap<EdgeId, (Point3, Point3)> = BTreeMap::new();
@@ -4993,6 +5067,19 @@ impl OffsetExecutive {
                         }
                     };
                     plan.vertices.push((v, anchor));
+                    if matches!(split, CornerSplit::Planar(_))
+                        && anchor.distance(t_this) > tol
+                        && anchor.distance(t_next) > tol
+                    {
+                        plan.bridges.insert(
+                            (f, v),
+                            CornerBridge {
+                                end: t_this,
+                                start: t_next,
+                                anchor,
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -5028,6 +5115,7 @@ impl OffsetExecutive {
         };
         let mut moved: BTreeSet<EdgeId> = BTreeSet::new();
         let mut moved_curved: BTreeSet<(EdgeId, bool)> = BTreeSet::new();
+        let mut bridges = CornerBridges::new();
         for plan in plans.values() {
             for &(e, ..) in &plan.ends {
                 if !moved.insert(e) {
@@ -5076,12 +5164,13 @@ impl OffsetExecutive {
                     &|vu| key_of(EntityRef::Vertexuse(vu)),
                 )?;
             }
+            bridges.extend(plan.bridges.iter().map(|(&key, &bridge)| (key, bridge)));
         }
         // (#31521) the arcs closed to a point
         arcs.retain(|(_, ends)| ends.iter().all(|v| plans.contains_key(v)));
         let arcs: BTreeSet<EdgeId> = arcs.into_iter().map(|(arc, _)| arc).collect();
         if arcs.is_empty() {
-            return Ok(());
+            return Ok(bridges);
         }
         for f in bp1::faces(b, None)? {
             for e in face4::edges(b, f, None, false, None)? {
@@ -5117,7 +5206,7 @@ impl OffsetExecutive {
                     .with_kernel_env(kernel, |kernel, env| squeeze_edge(kernel, b, env, e, v))?;
             }
         }
-        Ok(())
+        Ok(bridges)
     }
 
     /// The caller's topology identified by the executive's provenance. A lookup that
@@ -5975,6 +6064,7 @@ mod tests {
                 &original,
                 b,
                 1.0e-6,
+                &CornerBridges::new(),
                 &mut notifications,
                 &mut closed,
                 &mut segments,

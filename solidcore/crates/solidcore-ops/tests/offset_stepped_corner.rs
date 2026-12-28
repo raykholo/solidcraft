@@ -269,3 +269,29 @@ fn a_turned_fold_and_the_other_inside_wall_keep_the_corner_rise() {
         is_right(&b, was - 12_000.0 - k * 125.0 / 6.0);
     }
 }
+
+/// Exercise the working square fold first, so a diagonal refusal cannot hide a
+/// regression in that neighbor. A quarter turn preserves both volume integrals:
+/// the square fold has `V0 = 40*9600 + 0.25*120*50^2/2 = 421500`, and the strip
+/// loses `40*60*d`. For the diagonal, `k = 0.25/sqrt(2)` and
+/// `V0 = 40*9600 + k*(110^2/2)*(110/3)`; the strip also loses
+/// `integral(0..d, integral(-t..0, k*(t+y) dy) dt) = k*d^3/6`.
+/// The first fan implementation refuses the diagonal: both fold ends stand away
+/// from the third closing corner, which requires two boundary segments.
+#[test]
+fn a_turned_wall_keeps_the_square_fold_neighbor_and_the_diagonal_rise() {
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    let k = 0.25 * c;
+    for (x, y, was, extra) in [
+        (0.0, 1.0, 421_500.0, 0.0),
+        (c, c, 384_000.0 + k * 6050.0 * 110.0 / 3.0, k / 6.0),
+    ] {
+        let input = folded_l(x, y, true);
+        is_right(&input, was);
+        for d in [2.0_f64, 7.0] {
+            let b = input.copy().unwrap();
+            move_folded_wall(&b, [30.0, 20.0, 8.0], d);
+            is_right(&b, was - 2400.0 * d - extra * d.powi(3));
+        }
+    }
+}
