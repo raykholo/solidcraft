@@ -10907,15 +10907,29 @@ fn rig_fixes() {
     solidcore_ops::session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
 }
 
+/// A rigid turn that carries (x, y, z) to (z, x, y), preserving handedness.
+fn tiny_notch_frame([x, y, z]: [f64; 3], turned: bool) -> [f64; 3] {
+    if turned {
+        [z, x, y]
+    } else {
+        [x, y, z]
+    }
+}
+
 /// The tiny notched block of SolidCraft #42229, reflected in x when `mirrored`.
 /// `end` is the notch's end on the front; `0.4 - corner` is the plane/cylinder seam.
-fn tiny_notched_block(corner: f64, end: f64, mirrored: bool) -> Body {
+/// `turned` carries the complete fixture into [`tiny_notch_frame`].
+fn tiny_notched_block(corner: f64, end: f64, mirrored: bool, turned: bool) -> Body {
     use solidcore_ops::boolean::{boolean, BooleanOp};
 
     let sx = if mirrored { -1.0 } else { 1.0 };
     let origin = [if mirrored { -0.4 } else { 0.0 }, 0.0, 0.0];
-    let b = make_box(origin, [0.4, 0.4, 1.2]).unwrap();
-    let upright = edge_at(&b, [sx * 0.4, 0.0, 0.6]);
+    let b = make_box(
+        tiny_notch_frame(origin, turned),
+        tiny_notch_frame([0.4, 0.4, 1.2], turned),
+    )
+    .unwrap();
+    let upright = edge_at(&b, tiny_notch_frame([sx * 0.4, 0.0, 0.6], turned));
     blend(
         &b,
         Blend::Round,
@@ -10926,8 +10940,8 @@ fn tiny_notched_block(corner: f64, end: f64, mirrored: bool) -> Body {
     )
     .unwrap();
     let tool = make_box(
-        [if mirrored { -end } else { -0.1 }, -0.1, 0.3],
-        [end + 0.1, 0.6, 0.6],
+        tiny_notch_frame([if mirrored { -end } else { -0.1 }, -0.1, 0.3], turned),
+        tiny_notch_frame([end + 0.1, 0.6, 0.6], turned),
     )
     .unwrap();
     boolean(b, tool, BooleanOp::Subtract).unwrap().unwrap()
@@ -10957,8 +10971,13 @@ fn tiny_notched_block(corner: f64, end: f64, mirrored: bool) -> Body {
 /// Each strip removes k r^2 per unit length; each corner adds the overlap continued
 /// past the notch, integral(0..r, u(y)^2 dy) = r^3 (5/3 - pi/2). Consequently
 /// `D_control = (H + 2 * 0.2) k r^2 + 2 r^3 (5/3 - pi/2)`.
-/// Reflection and reversal of the picks change neither integral.
-fn assert_tiny_notch_rim(mirrored: bool) {
+/// Reflection, the rigid turn (x, y, z) -> (z, x, y), and reversal of the picks
+/// change neither integral. Without the side-crossing handoff, the seam rows
+/// assign both split ends to a horizontal rail. Its y = 0 rail cannot meet the
+/// upright round: h > r, so the whole upright cylinder has y >= h - r > 0.
+/// Both original and transformed fixtures therefore fail to build before the fix;
+/// the control in each fixture must keep the same closed-form volume.
+fn assert_tiny_notch_rim(mirrored: bool, turned: bool) {
     rig_fixes();
     let r = 0.04237_f64;
     let k = 1.0 - PI / 4.0;
@@ -10972,9 +10991,10 @@ fn assert_tiny_notch_rim(mirrored: bool) {
         (0.25, 0.15, 0.05154, 0.000708458, Turn::Auto),
         (0.2, 0.2, 0.01529, 0.0000549711, Turn::Auto),
     ] {
-        let case =
-            format!("corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored}");
-        let b = tiny_notched_block(corner, end, mirrored);
+        let case = format!(
+            "corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored} turned={turned}"
+        );
+        let b = tiny_notched_block(corner, end, mirrored, turned);
         let check = b.check(CheckLevel::All).unwrap();
         assert!(check.is_valid(), "{case}: before the rim: {check}");
         // Box less the upright corner's (square minus quarter disc) strip, less the notch.
@@ -10986,9 +11006,9 @@ fn assert_tiny_notch_rim(mirrored: bool) {
         );
         let sx = if mirrored { -1.0 } else { 1.0 };
         let mut picks = [
-            edge_at(&b, [sx * end * 0.5, 0.0, 0.3]),
-            edge_at(&b, [sx * end, 0.0, 0.6]),
-            edge_at(&b, [sx * end * 0.5, 0.0, 0.9]),
+            edge_at(&b, tiny_notch_frame([sx * end * 0.5, 0.0, 0.3], turned)),
+            edge_at(&b, tiny_notch_frame([sx * end, 0.0, 0.6], turned)),
+            edge_at(&b, tiny_notch_frame([sx * end * 0.5, 0.0, 0.9], turned)),
         ];
         if mirrored {
             picks.reverse();
@@ -11017,18 +11037,26 @@ fn assert_tiny_notch_rim(mirrored: bool) {
     }
 }
 
-/// A four-edge Turn must mitre its rounds, not fill a triangle between their sections.
-/// Without that change the report's first row removes 4.782e-6 mm^3 too little.
+/// A four-edge Turn must mitre its rounds, handing a rail that misses the side
+/// edge to the other round. Before that handoff the first seam row is refused.
 #[test]
 fn a_tiny_notch_rim_keeps_its_radius_across_the_old_corners_seam() {
-    assert_tiny_notch_rim(false);
+    assert_tiny_notch_rim(false, false);
 }
 
-/// The same regression reflected in x, with the pick order reversed: the old topology
-/// still selects the interpolated corner rather than the rounds' intersection.
+/// The same regression reflected in x, with the pick order reversed: keeping an
+/// unmeasured side parameter instead of the real crossing refuses this fixture too.
 #[test]
 fn a_mirrored_tiny_notch_rim_keeps_its_radius_with_reversed_picks() {
-    assert_tiny_notch_rim(true);
+    assert_tiny_notch_rim(true, false);
+}
+
+/// The same part turned about (1, 1, 1): both the side edge and the missed rail
+/// change their world axes. The unchanged side-parameter comparison still hands
+/// the wrong rail to the intersection. Each matrix includes the working neighbour.
+#[test]
+fn a_turned_tiny_notch_rim_keeps_its_radius_across_the_old_corners_seam() {
+    assert_tiny_notch_rim(false, true);
 }
 
 /// The ledge of the kernel case `10876-fillet-ledge-convex-and-concave-edges-at-bore-r0-5`:

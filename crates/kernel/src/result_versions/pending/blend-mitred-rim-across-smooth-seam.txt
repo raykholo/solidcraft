@@ -1,1 +1,1 @@
-blend: a mitred round at a concave face corner across a smooth seam uses the rounds' intersection instead of an interpolated corner patch (#42229)
+blend: a mitred round across a smooth seam keeps the rail with a measured side-edge crossing and ends the other on the partner round instead of filling a corner patch (#42229)
