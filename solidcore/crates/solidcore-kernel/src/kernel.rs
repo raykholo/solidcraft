@@ -42,6 +42,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::error::SolidError;
 use crate::geom::context::Context;
 
+/// Temporary, opt-in diagnostics for the one-run cone/ball investigation.
+pub mod p42721;
+
 /// Geometric tolerances in model units (upstream defaults from `SmMath.h`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tolerances {
@@ -412,6 +415,7 @@ pub struct ContactReadings {
     /// other's surface all over ([`Self::along_all_over`]).
     all_over: bool,
     grazes: Grazes,
+    probe_42721: Option<Arc<p42721::Probe>>,
 }
 
 /// Whether an edge's two crossings of a face it grazes share a vertex wherever one vertex can hold
@@ -750,6 +754,21 @@ impl ContactReadings {
     #[must_use]
     pub const fn kept_short(&self) -> &KeptShort {
         &self.kept_short
+    }
+
+    /// Carry the one-run diagnostic record through all readings of this operation.
+    #[must_use]
+    pub fn with_probe_42721(self, probe: Option<Arc<p42721::Probe>>) -> Self {
+        Self {
+            probe_42721: probe,
+            ..self
+        }
+    }
+
+    /// The optional diagnostic record; it never participates in geometric decisions.
+    #[must_use]
+    pub fn probe_42721(&self) -> Option<Arc<p42721::Probe>> {
+        self.probe_42721.clone()
     }
 
     /// How points near poles are read.

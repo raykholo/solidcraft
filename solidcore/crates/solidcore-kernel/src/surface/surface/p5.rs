@@ -408,6 +408,19 @@ impl Surface {
             }
         }
 
+        if let Some(log) = k.contact_readings().probe_42721() {
+            if let Ok(dom) = self.natural_uv_domain_with_nurb(k) {
+                let speeds = [su.length() * dom.x_length(), sv.length() * dom.y_length()];
+                let [speed_u, speed_v] = speeds;
+                if direction != SurfParamType::Neither
+                    || speed_u < speed_v * ratio_limit * 10.0
+                    || speed_v < speed_u * ratio_limit * 10.0
+                {
+                    log.emit(false, format_args!("singularity surface-kind={} uv={} Su2={mag_sq_su:.17e} Sv2={mag_sq_sv:.17e} scaled-speeds={} absolute-gate={:.17e} ratio-limit={ratio_limit:.17e} tol={d3d_tol:.17e} pt-test-only={pt_test_only} derivative-u={singular_u} derivative-v={singular_v} final-direction={direction:?}",
+                        self.type_string(), crate::kernel::p42721::uv(uv), crate::kernel::p42721::Floats(speeds), EFF_ZERO_SQRT));
+                }
+            }
+        }
         Ok(Singularity {
             singular: direction != SurfParamType::Neither,
             direction,

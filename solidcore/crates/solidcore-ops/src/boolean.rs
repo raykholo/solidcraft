@@ -568,6 +568,7 @@ fn matched_pair(
     expect: Expect,
     contract: Contract,
 ) -> KernelResult<Done> {
+    crate::session::probe_42721_attempt(k);
     let primary_orig_slots = a
         .faces()
         .ids()

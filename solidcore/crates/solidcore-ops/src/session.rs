@@ -357,7 +357,8 @@ fn reading_contacts<R>(readings: ContactReadings, f: impl FnOnce() -> R) -> R {
     let own = CONTACTS.with(|c| c.borrow().clone());
     let readings = readings
         .with_poles(own.poles().clone())
-        .with_kept_short(own.kept_short().clone());
+        .with_kept_short(own.kept_short().clone())
+        .with_probe_42721(own.probe_42721());
     with_readings(readings, f)
 }
 
@@ -366,6 +367,33 @@ fn reading_contacts<R>(readings: ContactReadings, f: impl FnOnce() -> R) -> R {
 fn reading_poles<R>(poles: PoleReadings, f: impl FnOnce() -> R) -> R {
     let readings = CONTACTS.with(|c| c.borrow().clone());
     with_readings(readings.with_poles(poles), f)
+}
+
+/// Run the temporary cone/ball probe with a case-local log and an initial pole reading.
+/// Restores all session readings on return, including on a panic.
+pub fn probe_42721<R>(
+    case: &'static str,
+    reading: PoleReading,
+    f: impl FnOnce(&solidcore::kernel::p42721::Probe) -> R,
+) -> R {
+    let own = CONTACTS.with(|c| c.borrow().clone());
+    let probe = std::sync::Arc::new(solidcore::kernel::p42721::Probe::new(case));
+    with_readings(
+        own.with_probe_42721(Some(probe.clone()))
+            .with_poles(PoleReadings::by(reading)),
+        || f(&probe),
+    )
+}
+
+/// A new pairwise boolean attempt, including retries inside one API call.
+pub(crate) fn probe_42721_attempt(k: &Kernel) {
+    if let Some(log) = k.contact_readings().probe_42721() {
+        log.begin_attempt();
+        let balls = ball_reading();
+        log.emit(true, format_args!("attempt-start reading={:?} contact={:?} latitude-from-axis={} poles-in={} trying-again={} shared-grazes={}",
+            k.contact_readings().poles().reading(), k.contact_readings().reading(),
+            balls.from_axis, balls.poles_in, TRYING_AGAIN.with(Cell::get), grazes().are_shared()));
+    }
 }
 
 /// Runs `f` with this thread's calls on `readings`, putting back the thread's own after it, also
@@ -764,18 +792,40 @@ pub fn settling_crossings<T>(mut attempt: impl FnMut() -> Result<T>) -> Result<T
 /// and in one every such point is taken as on the pole from the start.
 pub fn settling_poles<T>(mut attempt: impl FnMut() -> T, stands: impl Fn(&T) -> bool) -> T {
     let on_pole = || PoleReadings::by(PoleReading::ByDerivatives);
+    let log = CONTACTS.with(|c| c.borrow().probe_42721());
     if TRYING_AGAIN.with(Cell::get) {
-        return reading_poles(on_pole(), attempt);
+        if let Some(log) = &log {
+            log.emit(true, format_args!("attempt reading=ByDerivatives trying-again=true retry-selected=from-start"));
+        }
+        let result = reading_poles(on_pole(), attempt);
+        if let Some(log) = &log {
+            log.emit(true, format_args!("attempt return=ByDerivatives stands=not-evaluated"));
+        }
+        return result;
     }
     let poles = PoleReadings::default();
     let first = reading_poles(poles.clone(), &mut attempt);
     // (not inside the second try of [`settling_grazes`]: one second try starts no other)
-    if poles.beside() == 0 || grazes().are_shared() || stands(&first) {
+    // Preserve the original short circuit: never call stands when it was skipped.
+    let skipped = poles.beside() == 0 || grazes().are_shared();
+    let stood = if skipped { None } else { Some(stands(&first)) };
+    if let Some(log) = &log {
+        log.emit(true, format_args!("attempt reading=ByDistance beside={} stands={stood:?} trying-again=false shared-grazes={} retry-selected={}",
+            poles.beside(), grazes().are_shared(), !skipped && stood == Some(false)));
+    }
+    if skipped || stood == Some(true) {
         return first;
     }
     drop(first);
     let _ = (take_failure_detail(), take_failure_code());
-    trying_again(|| reading_poles(on_pole(), attempt))
+    trying_again(|| {
+        let retry = on_pole();
+        let result = reading_poles(retry.clone(), attempt);
+        if let Some(log) = &log {
+            log.emit(true, format_args!("attempt return=ByDerivatives beside={} stands=not-evaluated retry-selected=completed", retry.beside()));
+        }
+        result
+    })
 }
 
 /// How this thread's booleans read the spheres of their operands ([`settling_latitudes`]).

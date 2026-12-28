@@ -1262,6 +1262,14 @@ fn create_uv_trim_curve_fitted(
     curve.set_owner_zone_tol_3d(Some(fit_tol));
     let mut edge_domain = edge_rec.interval;
     let uv_trim_at_start = uv_trim_curve(b, eu)?.0.is_some();
+    let beside_before_probe = k.contact_readings().poles().beside();
+    let mut probe_source = "new-drop";
+    let mut probe_reversed = false;
+    if let Some(log) = k.contact_readings().probe_42721() {
+        log.emit(false, format_args!("trim begin edge={e:?} use={eu:?} face={f:?} surface-kind={} reading={:?} interval={} fit-tol={fit_tol:.17e} attached={uv_trim_at_start} beside-before={beside_before_probe}",
+            face_surface.type_string(), k.contact_readings().poles().reading(),
+            crate::kernel::p42721::Floats([edge_domain.min(), edge_domain.max()])));
+    }
     let surface_handle = handle(ObjectKind::Surface, f.index());
     let curve_handle = handle(ObjectKind::Curve, e.index());
 
@@ -1366,6 +1374,10 @@ fn create_uv_trim_curve_fitted(
                     surface_handle,
                     curve_handle,
                 );
+                if let Some(log) = k.contact_readings().probe_42721() {
+                    log.emit(false, format_args!("trim return edge={e:?} use={eu:?} face={f:?} source=CrvOnSurf trim-count=1"));
+                    crate::kernel::p42721::trim(k, &copy, "CrvOnSurf");
+                }
                 return Ok(CreatedUvTrimCurve {
                     curve: copy,
                     max_dist_to_surf: 0.0,
@@ -1420,6 +1432,11 @@ fn create_uv_trim_curve_fitted(
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(key);
             if let Some(hit) = hit {
+                probe_source = "memo";
+                if let Some(log) = k.contact_readings().probe_42721() {
+                    log.emit(false, format_args!("trim memo-hit edge={e:?} use={eu:?} face={f:?} trim-count=1"));
+                    crate::kernel::p42721::trim(k, &hit.curve, "memo");
+                }
                 return Ok(hit);
             }
         }
@@ -1437,6 +1454,9 @@ fn create_uv_trim_curve_fitted(
         // extending just a bit across the surface boundary; DropCurve() returns
         // nothing in that case.
         for ii in 0..4_u32 {
+            if let Some(log) = k.contact_readings().probe_42721() {
+                log.emit(false, format_args!("trim fit-start edge={e:?} use={eu:?} face={f:?} fit-iteration={ii}"));
+            }
             // drop curve to surface
             let mut drop_curve_called = false;
             if !have_curves {
@@ -1456,6 +1476,10 @@ fn create_uv_trim_curve_fitted(
                 }
 
                 // drop curve to surface
+                probe_reversed = false;
+                if let Some(log) = k.contact_readings().probe_42721() {
+                    log.emit(false, format_args!("trim drop edge={e:?} use={eu:?} face={f:?} fit-iteration={ii} fit-tol={zone_tol:.17e} reversed=false"));
+                }
                 let mut l_ok;
                 if ii == 0 || ii == 2 {
                     drop_curve_called = true;
@@ -1519,6 +1543,9 @@ fn create_uv_trim_curve_fitted(
                     rev_curve.trim(k, &mut edge_domain, TrimMode::Notify)?;
                     let new_ivl = rev_curve.reverse_parameterization(k, &edge_domain)?;
 
+                    if let Some(log) = k.contact_readings().probe_42721() {
+                        log.emit(false, format_args!("trim reverse-drop edge={e:?} use={eu:?} face={f:?} reversed=true fit-tol={zone_tol:.17e} interval={}", crate::kernel::p42721::Floats([new_ivl.min(), new_ivl.max()])));
+                    }
                     // drop reverse curve to surface (DropCurve's default keep-all TRUE)
                     let r = status(surface_drop_curve(
                         k,
@@ -1539,6 +1566,7 @@ fn create_uv_trim_curve_fitted(
 
                     // when reverse curve dropping works
                     if l_ok && !uv_curves.is_empty() {
+                        probe_reversed = true;
                         // reverse array of sUVCurves
                         let mut cur_ivl = new_ivl;
                         for c in &mut uv_curves {
@@ -1910,6 +1938,15 @@ fn create_uv_trim_curve_fitted(
     }
     // the face's tolerance may have changed while the surface had no owner
     b.sync_face_surface_tolerance(f)?;
+    if let Some(log) = k.contact_readings().probe_42721() {
+        log.emit(false, format_args!("trim return edge={e:?} use={eu:?} face={f:?} reading={:?} source={probe_source} reversed={probe_reversed} use-orientation={:?} path={:?} fit-tol={fit_tol:.17e} beside-before={beside_before_probe} beside-after={} trim-count={}",
+            k.contact_readings().poles().reading(), orientation(b, eu).ok(), fail.create_path_type,
+            k.contact_readings().poles().beside(), usize::from(result.is_ok())));
+        match &result {
+            Ok(out) => crate::kernel::p42721::trim(k, &out.curve, probe_source),
+            Err(e) => log.emit(false, format_args!("trim error edge={e:?} use={eu:?} face={f:?} error={e}")),
+        }
+    }
     result
 }
 
@@ -2628,6 +2665,12 @@ pub fn get_or_create_uv_trim_curve(
 ) -> Result<UvTrimCurveFetch> {
     // low work - UVTrimCurve already exists
     if let Some(out) = existing_uv_trim_curve(b, eu, want_dist)? {
+        if let Some(log) = k.contact_readings().probe_42721() {
+            log.emit(false, format_args!("trim attached use={eu:?} edge={:?} face-use={:?} reading={:?}", edge(b, eu).ok().flatten(), faceuse(b, eu).ok().flatten(), k.contact_readings().poles().reading()));
+            if let Ok((Some(c), _)) = uv_trim_curve(b, eu) {
+                crate::kernel::p42721::trim(k, c, "attached");
+            }
+        }
         return Ok(out);
     }
 

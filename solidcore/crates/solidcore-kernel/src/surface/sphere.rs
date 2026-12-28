@@ -1368,6 +1368,15 @@ impl Sphere {
         let projected = point_project_to_plane(sph_origin, plane_origin, plane_normal);
         let dist_to_plane = sph_origin.distance(projected);
 
+        if let Some(log) = k.contact_readings().probe_42721() {
+            use crate::kernel::p42721::xyz;
+            let gap = self.radius - dist_to_plane;
+            log.emit(false, format_args!("contact surface-kind=Sphere/Plane R={:.17e} d={:.17e} gap={:.17e} tol={:.17e} radius-squared={:.17e} touching={} outside={} foot={} normal={} plane-origin={} sphere-centre={}",
+                self.radius, dist_to_plane, gap, tol, gap * (self.radius + dist_to_plane),
+                gap <= 0.0 || gap * (self.radius + dist_to_plane) <= tol * tol,
+                dist_to_plane > self.radius + tol, xyz(projected), xyz(plane_normal), xyz(plane_origin), xyz(sph_origin)));
+        }
+
         // skip planes that don't intersect sphere
         if dist_to_plane > self.radius + tol {
             return Ok((false, out));

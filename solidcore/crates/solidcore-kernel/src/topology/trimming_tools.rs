@@ -3063,6 +3063,25 @@ pub fn check_loop(
                     xsect,
                 )?;
             }
+            if end_start_dist > xsect
+                || (((large_u && !singular_u) || (large_v && !singular_v)) && !bounded)
+            {
+                if let Some(log) = k.contact_readings().probe_42721().filter(|p| p.first_loop()) {
+                    use crate::kernel::p42721::{domain, endpoint, uv, xyz, Floats};
+                    let face = eu1::faceuse(b, cur).ok().flatten()
+                        .and_then(|fu| eu1::faceuse_face(b, fu).ok().flatten());
+                    let vertex = |eu| eu1::vertexuse(b, eu).ok().flatten()
+                        .and_then(|vu| crate::topology::vertexuse::vertex(b, vu).ok().flatten());
+                    log.emit(true, format_args!("loop surface-kind={} face={face:?} loop={l:?} prev-use={prev:?} cur-use={cur:?} edge-ids={:?}/{:?} vertex-ids={:?}/{:?} previous-end={} current-start={} endpoint-weights={} natural-domain={} gap-start={} gap-end={} period={} previous-3d={} current-3d={} 3d-gap={:.17e} junction-tol={:.17e} tol-3d={:.17e} singular-directions={sing1:?}/{sing2:?} large-u={large_u} large-v={large_v} bounded={bounded}",
+                        surface.type_string(), eu1::edge(b, prev).ok().flatten(), eu1::edge(b, cur).ok().flatten(),
+                        eu1::mate(b, prev).ok().flatten().and_then(vertex), vertex(cur), uv(previous_end), uv(current_start),
+                        Floats([previous_uv.end_weight.unwrap_or(f64::NAN), current_uv.start_weight.unwrap_or(f64::NAN)]),
+                        domain(&dom), uv(gap_start), uv(gap_end), Floats([dom.x_length(), dom.y_length()]),
+                        xyz(previous_end_3d), xyz(current_start_3d), end_start_dist, xsect, tol_3d));
+                    endpoint(k, surface, "previous-end", previous_end, previous_end_3d);
+                    endpoint(k, surface, "current-start", current_start, current_start_3d);
+                }
+            }
             report(
                 &mut alist,
                 lp,

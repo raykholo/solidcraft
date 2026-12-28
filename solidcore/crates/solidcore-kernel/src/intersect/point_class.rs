@@ -1985,6 +1985,16 @@ impl<O: ClassObject> PointClassification<O> {
                 point.scaled_zero(),
             )
         };
+        if self.src_on_seam {
+            if let Some(log) = k.contact_readings().probe_42721() {
+                use crate::kernel::p42721::xyz;
+                log.emit(false, format_args!("merge-seam vertex={vertex_id:?} source={} target={} source-tol={:.17e} target-tol={v_tol:.17e} gap={:.17e} on-pole={on_pole} goes-to-seam={} existing-vertex={} one-point={} resulting-position={} resulting-tol={:.17e}",
+                    xyz(src_point), xyz(point), self.src_zone_tol_3d(), point.distance(src_point),
+                    goes_to_seam(k, v_tol, self.src_zone_tol_3d(), point.distance(src_point)),
+                    matches!(target, EntityRef::Vertex(_)), is_one_point_on_seam(point, src_point),
+                    xyz(merged.position), merged.zone_tol_3d));
+            }
+        }
         vertex::set_exact(b, vertex_id, merged.exact)?;
         if !on_pole {
             set_point(b, env, merged.position)?;

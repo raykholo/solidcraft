@@ -203,11 +203,32 @@ impl DropOffset {
         found: (bool, SurfParamType),
         poles: Option<(u32, &[Point3; 4])>,
         tol: f64,
+        source: &str,
     ) -> Result<bool> {
         let on_pole = match self.reading {
             PoleReading::ByDerivatives => found.0,
             PoleReading::ByDistance => only_at_a_pole(k, surface, uv, found, poles, tol)?,
         };
+        if found.0 {
+            if let Some(log) = k.contact_readings().probe_42721() {
+                log.emit(false, format_args!("pole caller={source} reading={:?} uv={} found={} direction={:?} tol={:.17e} accepted={on_pole}",
+                    self.reading, crate::kernel::p42721::uv(uv), found.0, found.1, tol));
+                // ByDerivatives bypasses only_at_a_pole: still measure the same physical point.
+                if self.reading == PoleReading::ByDerivatives {
+                    if let (Ok(point), Ok(s)) = (surface.evaluate_point(k, uv), surface.get_singularities(k, true, false)) {
+                        if let Some(points) = s.pole_points {
+                            for (side, pole) in [1_u32, 2, 4, 8].into_iter().zip(points) {
+                                if s.singular & side != 0 {
+                                    log.emit(false, format_args!("pole caller={source} reading=ByDerivatives point={} pole-side={side} pole={} distance={:.17e} tol={tol:.17e} fixed-zone={:.17e} owner-zone={:.17e} reach=not-used accepted={on_pole}",
+                                        crate::kernel::p42721::xyz(point), crate::kernel::p42721::xyz(pole), point.distance(pole), ZONE_TOL_3D,
+                                        zone_tol_3d(k, surface).unwrap_or(f64::NAN)));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         self.beside_pole |= found.0 && !on_pole;
         Ok(on_pole)
     }
@@ -468,7 +489,12 @@ fn only_at_a_pole(
         .filter(|(side, _)| sides & side != 0)
         .fold(0.0, |m, (_, pole)| max2(m, pole.max_dimension()));
     let reach = max2(tol, 2.0 * ZONE_TOL_3D) + EFF_ZERO * (1.0 + far);
-    start_at_a_pole(k, surface, uv, sides, points, reach)
+    if let Some(log) = k.contact_readings().probe_42721() {
+        let owner = zone_tol_3d(k, surface).unwrap_or(f64::NAN);
+        log.emit(false, format_args!("pole-distance-gate uv={} found-direction={direction:?} sides={sides} tol={:.17e} fixed-zone={:.17e} owner-zone={owner:.17e} reach={reach:.17e}",
+            crate::kernel::p42721::uv(uv), tol, ZONE_TOL_3D));
+    }
+    start_at_a_pole(k, surface, uv, sides, points, reach, "only_at_a_pole")
 }
 
 /// `crSurface.IsOnSeam(uv, &dTol3d)` (virtual: the plane override, never on a seam;
@@ -608,9 +634,21 @@ fn keep_seam_side(
     let closed =
         ignored(surface.is_closed(k, &natural, singular_dir, None, true))?.is_some_and(|(c, _)| c);
     if !closed {
+        if let Some(log) = k.contact_readings().probe_42721() {
+            use crate::kernel::p42721::{domain, uv};
+            log.emit(false, format_args!("seam closed=false reference={} candidate={} final={} natural={} trimmed={} mapped-tols=not-computed",
+                uv(reference), uv(found), uv(found), domain(&natural), domain(uv_domain)));
+        }
         return Ok(found);
     }
     let (tol_u, tol_v) = seam_uv_tols(k, surface, &natural, approx_tol_3d)?;
+    let trace = |final_uv: Point2| {
+        if let Some(log) = k.contact_readings().probe_42721() {
+            use crate::kernel::p42721::{domain, uv, Floats};
+            log.emit(false, format_args!("seam reference={} candidate={} final={} direction={singular_dir:?} natural={} trimmed={} mapped-tols={}",
+                uv(reference), uv(found), uv(final_uv), domain(&natural), domain(uv_domain), Floats([tol_u, tol_v])));
+        }
+    };
     let tol = if singular_u { tol_u } else { tol_v };
     let near = |s: f64, end: f64| (s - end).abs() <= tol;
     let (at, other) = if near(s_found, lo) && !near(s_found, hi) {
@@ -618,6 +656,7 @@ fn keep_seam_side(
     } else if near(s_found, hi) && !near(s_found, lo) {
         (hi, lo)
     } else {
+        trace(found);
         return Ok(found);
     };
     let drop = free(uv_domain);
@@ -628,13 +667,16 @@ fn keep_seam_side(
         false
     };
     if !to_other {
+        trace(found);
         return Ok(found);
     }
-    Ok(if singular_u {
+    let final_uv = if singular_u {
         Point2::new(other, found.y)
     } else {
         Point2::new(found.x, other)
-    })
+    };
+    trace(final_uv);
+    Ok(final_uv)
 }
 
 /// How dropping one curve point to the surface ended ([`DropPt::set_properties`],
@@ -762,7 +804,7 @@ impl DropPt {
             let uv = self.uv_pd[0];
             let found = is_singularity(k, surface, uv, approx_tol_3d)?;
             singular_direction = found.1;
-            let on_pole = offset.on_pole(k, surface, uv, found, None, approx_tol_3d)?;
+            let on_pole = offset.on_pole(k, surface, uv, found, None, approx_tol_3d, "set_properties")?;
             self.beside_pole = found.0 && !on_pole;
             on_pole
         };
@@ -1277,7 +1319,7 @@ impl DropPt {
             let poles = pole_points
                 .and_then(|p| <&[Point3; 4]>::try_from(p).ok())
                 .map(|p| (singularities, p));
-            if offset.on_pole(k, surface, end.uv_pd[0], found, poles, approx_tol_3d)? {
+            if offset.on_pole(k, surface, end.uv_pd[0], found, poles, approx_tol_3d, "get_next_point")? {
                 let found = find_degen_param(
                     k,
                     surface,

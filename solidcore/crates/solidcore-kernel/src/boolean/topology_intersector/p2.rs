@@ -3748,11 +3748,20 @@ fn split_edges_at_vertices<O: ClassObject + SolutionObject + Ord>(
                 // there, was tied to the pole, and the cut's loop beside it was left open (#29854).
                 // An operation refused so is done again with the split (`passed_beside`).
                 let strictly = dropped.distance + rounding < tol;
+                let probe_beside_before = k.contact_readings().poles().beside();
                 let within = strictly
                     || (!k.contact_readings().is_strict()
                         && dropped.distance - rounding <= tol
                         && on_a_face_of(k, &*brep, e, point, tol, rounding)?
                         && !passed_beside(k, &*brep, v)?);
+                if !strictly && dropped.distance - rounding <= tol {
+                    if let Some(log) = k.contact_readings().probe_42721() {
+                        log.emit(false, format_args!("split-borderline vertex-point={} pole={:?} distance={:.17e} rounding={rounding:.17e} tolerance={tol:.17e} strictly={strictly} within={within} reading={:?} passed-beside={} beside-before={probe_beside_before} beside-after={}",
+                            crate::kernel::p42721::xyz(point), is_pole(&*brep, v).ok(), dropped.distance,
+                            k.contact_readings().poles().reading(), k.contact_readings().poles().beside() > probe_beside_before,
+                            k.contact_readings().poles().beside()));
+                    }
+                }
                 if dropped.success
                     && !exact
                     && within
@@ -3817,6 +3826,9 @@ fn passed_beside<O: ClassObject + SolutionObject + Ord>(
 ) -> Result<bool> {
     let poles = k.contact_readings().poles();
     let beside = poles.reading() == PoleReading::ByDistance && is_pole(brep, v)?;
+    if let Some(log) = k.contact_readings().probe_42721() {
+        log.emit(false, format_args!("passed-beside reading={:?} result={beside} pole-tested={}", poles.reading(), poles.reading() == PoleReading::ByDistance));
+    }
     if beside {
         poles.note_beside();
     }

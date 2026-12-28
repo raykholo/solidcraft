@@ -1464,16 +1464,27 @@ pub(super) fn start_at_a_pole(
     singularities: u32,
     poles: &[Point3; 4],
     tol_3d: f64,
+    source: &str,
 ) -> Result<bool> {
     let Some(point) = ignored(surface.evaluate_point(k, uv))? else {
+        if let Some(log) = k.contact_readings().probe_42721() {
+            log.emit(false, format_args!("pole caller={source} uv={} point=unavailable reach={tol_3d:.17e} accepted=true", crate::kernel::p42721::uv(uv)));
+        }
         return Ok(true);
     };
-    Ok(within_a_pole(
-        point,
-        u64::from(singularities),
-        poles,
-        tol_3d,
-    ))
+    let accepted = within_a_pole(point, u64::from(singularities), poles, tol_3d);
+    if let Some(log) = k.contact_readings().probe_42721() {
+        use crate::kernel::p42721::{uv as show_uv, xyz};
+        let nearest = [1_u32, 2, 4, 8].into_iter().zip(poles)
+            .filter(|(side, _)| singularities & side != 0)
+            .min_by(|(_, a), (_, b)| point.distance(**a).total_cmp(&point.distance(**b)));
+        if let Some((side, pole)) = nearest {
+            log.emit(false, format_args!("pole caller={source} surface-kind={} uv={} point={} sides={singularities} nearest-side={side} nearest-pole={} distance={:.17e} reach={tol_3d:.17e} fixed-zone={:.17e} owner-zone={:.17e} accepted={accepted}",
+                surface.type_string(), show_uv(uv), xyz(point), xyz(*pole), point.distance(*pole), ZONE_TOL_3D,
+                crate::surface::surface::p1::zone_tol_3d(k, surface).unwrap_or(f64::NAN)));
+        }
+    }
+    Ok(accepted)
 }
 
 /// Not upstream (#26782): where `start`'s drop point is on an end of a direction
@@ -2302,7 +2313,19 @@ impl Surface {
         options: TraceOptions,
     ) -> Result<DropCurveOut> {
         let reading = k.contact_readings().poles().reading();
-        let (out, beside_pole) = self.drop_curve_traced(
+        let before = k.contact_readings().poles().beside();
+        let trace = |out: &DropCurveOut, choice: &str| {
+            if let Some(log) = k.contact_readings().probe_42721() {
+                let returned_reading = if choice == "local-ByDerivatives" { PoleReading::ByDerivatives } else { reading };
+                log.emit(false, format_args!("trim drop-return surface-kind={} initial-reading={reading:?} reading={returned_reading:?} interval={} fit-tol={approx_tol_3d:.17e} trace-choice={choice} beside-before={before} beside-after={} trim-count={}",
+                    self.type_string(), crate::kernel::p42721::Floats([interval.min(), interval.max()]),
+                    k.contact_readings().poles().beside(), out.uv_curves.len()));
+                for c in &out.uv_curves {
+                    crate::kernel::p42721::trim(k, &Curve::from(c.clone()), choice);
+                }
+            }
+        };
+        let first_drop = self.drop_curve_traced(
             k,
             uv_domain,
             curve,
@@ -2323,11 +2346,18 @@ impl Surface {
             }),
             options,
             reading,
-        )?;
+        );
+        if let Err(e) = &first_drop {
+            if let Some(log) = k.contact_readings().probe_42721() {
+                log.emit(false, format_args!("trim drop-return trace-choice=first-reading error={e}"));
+            }
+        }
+        let (out, beside_pole) = first_drop?;
         if beside_pole {
             k.contact_readings().poles().note_beside();
         }
         if !beside_pole || trims_pass(k, self, &out.uv_curves)? {
+            trace(&out, "first-reading");
             return Ok(out);
         }
         // its own record: the caller's keeps the drop that is returned
@@ -2354,6 +2384,7 @@ impl Surface {
         );
         if let Ok((at_pole, _)) = &at_pole {
             if !trims_pass(k, self, &at_pole.uv_curves)? {
+                trace(&out, "derivative-trim-refused-keep-first");
                 return Ok(out);
             }
         }
@@ -2361,6 +2392,12 @@ impl Surface {
             // the B-rep is the caller's
             fail.brep = r.fail.brep;
             *r.fail = fail;
+        }
+        match &at_pole {
+            Ok((out, _)) => trace(out, "local-ByDerivatives"),
+            Err(e) => if let Some(log) = k.contact_readings().probe_42721() {
+                log.emit(false, format_args!("trim drop-return trace-choice=local-ByDerivatives error={e}"));
+            },
         }
         Ok(at_pole?.0)
     }
@@ -2418,6 +2455,9 @@ impl Surface {
             Err(e) => !e.is_drop_work_limit(),
         };
         if stands {
+            if let Some(log) = k.contact_readings().probe_42721() {
+                log.emit(false, format_args!("trace-choice=as-before reading={reading:?}"));
+            }
             return as_before;
         }
         let first_record = record.as_mut().map(|r| core::mem::take(&mut *r.fail));
@@ -2441,6 +2481,9 @@ impl Surface {
                 a.uv_curves.len() == b.uv_curves.len() && bends(b) == (0, 0)
             }
         };
+        if let Some(log) = k.contact_readings().probe_42721() {
+            log.emit(false, format_args!("trace-choice={} reading={reading:?}", if better { "proved" } else { "as-before" }));
+        }
         if better {
             return proved;
         }
@@ -2776,6 +2819,10 @@ impl Surface {
                 false,
             )?;
             singular_direction = s.direction;
+            if let Some(log) = k.contact_readings().probe_42721() {
+                log.emit(false, format_args!("pole caller=initial-start reading={reading:?} uv={} found={} found-direction={:?} sides={singularities} tol={approx_tol_3d:.17e} reach={:.17e}",
+                    crate::kernel::p42721::uv(start.uv_pd[0]), s.singular, s.direction, max2(approx_tol_3d, ZONE_TOL_3D)));
+            }
             s.singular
                 && (s.direction == SurfParamType::Neither
                     || start_at_a_pole(
@@ -2785,6 +2832,7 @@ impl Surface {
                         singularities,
                         &pole_points,
                         max2(approx_tol_3d, ZONE_TOL_3D),
+                        "initial-start",
                     )?)
         };
 

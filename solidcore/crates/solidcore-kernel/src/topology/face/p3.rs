@@ -3757,6 +3757,13 @@ pub fn face_intersect_breps_cached(
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
             )?;
+            if let Some(log) = k.contact_readings().probe_42721() {
+                log.emit(false, format_args!("face-dispatch face={f:?} other={other:?} kinds={}/{} count={}", surface.type_string(), other_surface.type_string(), r.curves_3d.len()));
+                for (i, kind) in r.curve_types.iter().enumerate() {
+                    log.emit(false, format_args!("face-output face={f:?} other={other:?} curve={i} type={kind:?} uv1={} uv2={}",
+                        r.surface1_uv_curves.get(i).is_some_and(Option::is_some), r.surface2_uv_curves.get(i).is_some_and(Option::is_some)));
+                }
+            }
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
@@ -3799,6 +3806,15 @@ pub fn face_intersect_breps_cached(
                             })?,
                             _ => CapVerdict::Unsupported,
                         };
+                        if let Some(log) = k.contact_readings().probe_42721() {
+                            let name = match &verdict {
+                                CapVerdict::Collapse(_) => "Collapse",
+                                CapVerdict::KeepCrossing => "KeepCrossing",
+                                CapVerdict::Undecided => "Undecided",
+                                CapVerdict::Unsupported => "Unsupported",
+                            };
+                            log.emit(false, format_args!("cap face={f:?} other={other:?} curve={ii} verdict={name}"));
+                        }
                         match verdict {
                             CapVerdict::Collapse(centre) => {
                                 k.work_counters.add_cap_enclosure_collapsed();
@@ -3928,6 +3944,9 @@ pub fn face_intersect_breps_cached(
                     PointClassType::Face | PointClassType::Edge | PointClassType::Vertex
                 )
             };
+            if let Some(log) = k.contact_readings().probe_42721() {
+                log.emit(false, format_args!("isolated-touch face={f:?} other={other:?} curve={ii} point={} classes={pct1:?}/{pct2:?} kept={}", crate::kernel::p42721::xyz(point), on(pct1) && on(pct2)));
+            }
             if on(pct1) && on(pct2) {
                 points.push(point);
             }

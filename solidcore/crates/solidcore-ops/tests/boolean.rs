@@ -17237,6 +17237,135 @@ fn issue_31839_sphere_nearly_tangent_to_cone_base_circle_step_nurb() {
     );
 }
 
+/// One-run diagnostic probe for #42721. Refusals are collected, never an early assertion.
+/// Sector volume: 2*pi*rho^3*(1 - 4/5)/3; subtract pi*e^2*(3*rho-e)/3
+/// only for e > 0, the spherical cap below the cone base.
+#[test]
+#[allow(clippy::disallowed_methods, clippy::panic, clippy::print_stderr)]
+fn p42721_cone_ball_one_logged_run() {
+    use solidcore::kernel::PoleReading;
+
+    all_fixes();
+    // Rows are the images of x, y and z: a proper rigid rotation, determinant +1.
+    let far_turned = [
+        [1.0 / 3.0, 2.0 / 3.0, -2.0 / 3.0, 0.0],
+        [2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0, 0.0],
+        [2.0 / 3.0, -2.0 / 3.0, -1.0 / 3.0, 0.0],
+        [100_000.0, -200_000.0, 50_000.0, 1.0],
+    ];
+    let cases = [
+        ("s1-origin", 1.0, 0.0, false, false, false, false),
+        ("s100-origin", 100.0, 0.0, false, false, false, false),
+        ("s500-origin", 500.0, 0.0, false, false, false, false),
+        ("s1000-origin", 1000.0, 0.0, false, false, false, false),
+        ("s1000-moved-turned", 1000.0, 0.0, true, false, false, false),
+        ("s1000-smaller", 1000.0, -0.001, false, false, false, false),
+        ("s1000-larger", 1000.0, 0.001, false, false, false, false),
+        ("s1000-ByDerivatives", 1000.0, 0.0, false, true, false, false),
+        ("s1000-ball-turned", 1000.0, 0.0, false, false, true, false),
+        // The app revolves the section about -Z and passes its record to the next feature.
+        ("s1000-app-origin", 1000.0, 0.0, false, false, false, true),
+        ("s1000-app-ByDerivatives", 1000.0, 0.0, false, true, false, true),
+        ("s1000-app-ball-turned", 1000.0, 0.0, false, false, true, true),
+    ];
+    let mut failures = Vec::new();
+    let mut measured = Vec::new();
+    for (name, scale, e, moved, derivatives, ball_turned, app_cone) in cases {
+        eprintln!("P42721 case={name} start");
+        let h = 40.0 * scale;
+        let rho = h + e;
+        let want = 2.0 * PI * rho * rho * rho * (1.0 - 4.0 / 5.0) / 3.0
+            - if e > 0.0 { PI * e * e * (3.0 * rho - e) / 3.0 } else { 0.0 };
+        let reading = if derivatives { PoleReading::ByDerivatives } else { PoleReading::ByDistance };
+        session::probe_42721(name, reading, |log| {
+            // Recreate operands for each retry, so no previously trimmed operand is reused.
+            let once = || -> solidcore_ops::Result<Option<Body>> {
+                let cone = if app_cone {
+                    let at = [0.0; 3];
+                    let rim = [30.0 * scale, 0.0, 0.0];
+                    let apex = [0.0, 0.0, h];
+                    let line = |start, end| Curve::Line { start, end };
+                    let section = [line(at, rim), line(rim, apex), line(apex, at)];
+                    let turned = revolve(&section, at, [0.0, 0.0, -1.0], TAU, true)?;
+                    let (record, _) = turned.to_record()?;
+                    Body::from_record(&record, true)?.0
+                } else {
+                    make_cone([0.0; 3], 30.0 * scale, 0.0, h)?
+                };
+                let ball = make_sphere([0.0, 0.0, h], rho)?;
+                if ball_turned {
+                    let turn = solidcore_ops::affine::rotation([0.0, 0.0, h], [1.0, 2.0, 2.0], 0.7)?;
+                    ball.transform(&turn)?;
+                }
+                if moved {
+                    cone.transform(&far_turned)?;
+                    ball.transform(&far_turned)?;
+                }
+                let result = boolean(cone, ball, BooleanOp::Intersect);
+                match &result {
+                    Ok(Some(_)) => log.emit(true, format_args!("boolean-return verdict=body")),
+                    Ok(None) => log.emit(true, format_args!("boolean-return verdict=empty")),
+                    Err(error) => log.emit(true, format_args!("boolean-return verdict=error {error}")),
+                }
+                result
+            };
+            let stands = |r: &solidcore_ops::Result<Option<Body>>| match r {
+                Ok(Some(body)) => body.check_solid().is_ok(),
+                _ => false,
+            };
+            // Exercise the existing pole/contact/latitude retries too. For the forced
+            // reading, bypass settling_poles, which normally starts at ByDistance.
+            let attempt = || session::settling_splits(
+                || session::settling_short_lines(once, stands), stands, stands);
+            let poles = || if derivatives { attempt() } else { session::settling_poles(attempt, stands) };
+            let result = session::settling_latitudes(poles, stands);
+            match result {
+                Ok(Some(body)) => {
+                    // Every check is recorded; a failed check must not skip the next case.
+                    match body.check(CheckLevel::All) {
+                        Ok(report) if report.is_valid() => {}
+                        Ok(report) => failures.push(format!("{name}: invalid: {}", report.text)),
+                        Err(error) => failures.push(format!("{name}: check error: {error}")),
+                    }
+                    match body.solid_count() {
+                        Ok(1) => {}
+                        Ok(n) => failures.push(format!("{name}: expected one solid, got {n}")),
+                        Err(error) => failures.push(format!("{name}: count error: {error}")),
+                    }
+                    if let Err(error) = body.check_solid() {
+                        failures.push(format!("{name}: closed/outward check: {error}"));
+                    }
+                    match body.volume(1e-7) {
+                        Ok(volume) => {
+                            eprintln!("P42721 case={name} verdict={volume:.17e} expected={want:.17e}");
+                            measured.push((name, volume, want));
+                        }
+                        Err(error) => {
+                            eprintln!("P42721 case={name} verdict=volume-error {}", error.to_string().replace('\n', " | "));
+                            failures.push(format!("{name}: volume error: {error}"));
+                        }
+                    }
+                }
+                Ok(None) => {
+                    eprintln!("P42721 case={name} verdict=error-empty");
+                    failures.push(format!("{name}: empty intersection"));
+                }
+                Err(error) => {
+                    eprintln!("P42721 case={name} verdict=error {}", error.to_string().replace('\n', " | "));
+                    failures.push(format!("{name}: {error}"));
+                }
+            }
+        });
+    }
+    // Only now grade the hand-derived volumes and all refusals/validity findings.
+    for (name, got, want) in measured {
+        if !got.is_finite() || (got - want).abs() > want * 1e-9 {
+            failures.push(format!("{name}: volume={got:.17e}, by hand={want:.17e}"));
+        }
+    }
+    assert!(failures.is_empty(), "P42721 failures after all cases:\n{}", failures.join("\n"));
+}
+
 /// #29915: a cone of base radius 30 and height 40 intersected with a ball about its apex that
 /// reaches `e` past the base. For `e` of exactly 0.00002, the sum of the two edges' tolerances,
 /// the ball's lowest point is that far from the base, and the side of the base the ball is on was
