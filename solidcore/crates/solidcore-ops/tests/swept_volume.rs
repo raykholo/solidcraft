@@ -970,6 +970,41 @@ fn a_ball_carried_round_a_quarter_arc() {
     );
 }
 
+/// Issue 38137's pipe: a unit ball carried along the radius-10 helix rising 15 in
+/// three turns. Its normal tube has length `L = sqrt((60 pi)^2 + 15^2)`; adding
+/// the end hemispheres gives `V = pi L + 4 pi / 3`. Curvature radius exceeds 10
+/// and turns are 5 apart, so the unit tube is embedded. Reversing the hand mirrors
+/// the part in y = 0 and keeps this volume. This is a reproduction, not a timing gate.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_helical_pipe_with_ball_ends_has_its_tube_volume_in_both_hands() {
+    let identity = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let length = det::sqrt((60.0 * PI) * (60.0 * PI) + 225.0);
+    let expected = PI * length + 4.0 * PI / 3.0;
+    for right_handed in [true, false] {
+        let build = || -> solidcore_ops::Result<f64> {
+            let path = solidcore_ops::curve::helix(&identity, 15.0, 10.0, 10.0, 3.0, right_handed)?;
+            let ball = make_sphere([10.0, 0.0, 0.0], 1.0)?;
+            let pipe = swept_volume_along_curve(&ball, &[path])?;
+            pipe.volume(1e-8)
+        };
+        let volume = build()
+            .unwrap_or_else(|e| panic!("helical pipe, right_handed={right_handed}: {e}"));
+        // The path and wall are fitted. A radial band of 5e-5 about the unit
+        // tube changes pi r^2 L by less than 1.01e-4 of its volume; use 2e-4
+        // to include the caps and integration. No existing expectation is changed.
+        assert!(
+            (volume - expected).abs() <= 2e-4 * expected,
+            "helical pipe, right_handed={right_handed}: volume {volume}, ideal {expected}"
+        );
+    }
+}
+
 /// The cubic Bézier groove of brep-bench swept/ball-along-spline-groove.
 fn spline_groove_path() -> Curve {
     Curve::Nurbs {

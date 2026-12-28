@@ -1462,6 +1462,7 @@ pub(crate) fn flush_curve_with_policy(
         return Ok(());
     }
 
+    eprintln!("DIAG flush controls={} knots={} bounded={} preserve={}", ctrl_poly.len(), knots.len(), matches!(policy, BoundaryPolicy::Bounded(..)), matches!(policy, BoundaryPolicy::Preserve));
     // postprocess the curve (not upstream: bounded moves where the surface allows it)
     let fixed = match policy {
         BoundaryPolicy::Bounded(k, b) => {
@@ -1476,6 +1477,7 @@ pub(crate) fn flush_curve_with_policy(
             false
         }
     };
+    eprintln!("DIAG flush accepted fixed={fixed}");
     if fixed {
         *fix_bc_change = true;
     }
