@@ -19328,12 +19328,14 @@ fn join(state: &mut ModelState, tools: Vec<Traced>, target_idx: &[usize]) -> Res
                     pending_hit => pending_hit,
                 };
             }
+            eprintln!("DIAG join target={name} apart={apart} hit={hit:?}");
             match hit {
                 Some(true) => met.push(name.clone()),
                 None => undecided.push(name.clone()),
                 Some(false) => {}
             }
         }
+        eprintln!("DIAG join live={live:?} met={met:?} undecided={undecided:?}");
         let Some(keep) = met.first().or(undecided.first()).or(live.first()).cloned() else {
             return Ok(Joined { names: joined, all_apart: false });
         };

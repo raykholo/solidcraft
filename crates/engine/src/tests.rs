@@ -18052,6 +18052,59 @@ fn extrude_join_keeps_a_ring_clear_of_the_pin_separate() {
     assert!(rel(v("Cap"), PI * (36.0 * 1.5 + 16.0 * 3.0)) < 1e-6);
 }
 
+/// Automatic Join targets for the annular extrusion reported in #35885, its mirror, and
+/// a neighbouring ring that really overlaps the tool and must merge into the box.
+#[test]
+fn extrude_join_selects_only_targets_reached_by_an_annulus() {
+    // A = [44,54] x [-5,5] x [0,10]; tool = r 40..45, z 0..10.
+    // The area of A's XY rectangle inside a disk of radius r (45 or 46) is
+    // C(r) = integral[-5,5] (sqrt(r*r-y*y) - 44) dy
+    //      = 5*sqrt(r*r-25) + r*r*asin(5/r) - 440.
+    let overlap = |r: f64| 5.0 * (r * r - 25.0).sqrt() + r * r * (5.0 / r).det_asin() - 440.0;
+    let separate_a = 1000.0 + 4250.0 * PI - 10.0 * overlap(45.0); // 14261.0452599 mm^3
+    let separate_b = 1220.0 * PI; // (62^2 - 60^2) * 5 = 3832.7430374 mm^3
+    // B at r 44..46 instead overlaps the tool at r 44..45, z 0..5. Their union is
+    // r 40..46 for z 0..5 and r 40..45 for z 5..10, with the box added to both.
+    // The two annular slices have volume 5*pi*((46^2-40^2)+(45^2-40^2)) = 4705*pi.
+    let bridged_a = 1000.0 + 4705.0 * PI - 5.0 * (overlap(46.0) + overlap(45.0));
+    for (case, box_x, ring_inner, expected_a, expected_b) in [
+        ("reported", 44.0, 60.0, separate_a, Some(separate_b)),
+        ("mirrored", -54.0, 60.0, separate_a, Some(separate_b)),
+        ("bridging", 44.0, 44.0, bridged_a, None),
+    ] {
+        let mut s = Session::default();
+        let command = |s: &mut Session, id: &str, params: Value| s.execute(id, &params).unwrap_or_else(|e| panic!("{case}: {id} {params}: {e}"));
+        command(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [box_x, -5, 0], "body_name": "A"}));
+        command(&mut s, "sketch.create", json!({"plane": "XY", "name": "Q"}));
+        for radius in [ring_inner, ring_inner + 2.0] {
+            command(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": radius}));
+        }
+        command(&mut s, "sketch.finish", json!({}));
+        command(
+            &mut s,
+            "solid.extrude",
+            json!({"sketch": "Q", "distance": 5, "operation": "new_body", "body_name": "B", "profiles": [{"point": [0, ring_inner + 1.0]}]}),
+        );
+        command(&mut s, "sketch.create", json!({"plane": "XY", "name": "R"}));
+        for radius in [40, 45] {
+            command(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": radius}));
+        }
+        command(&mut s, "sketch.finish", json!({}));
+        // Deliberately omit targets, as in the report: both A and B are candidates.
+        command(&mut s, "solid.extrude", json!({"sketch": "R", "distance": 10, "operation": "join", "profiles": [{"point": [0, 42.5]}]}));
+
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{case}: {:?}", s.model.results);
+        let names: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
+        let expected_names = if expected_b.is_some() { vec!["A", "B"] } else { vec!["A"] };
+        assert_eq!(names, expected_names, "{case}");
+        for (name, expected) in std::iter::once(("A", expected_a)).chain(expected_b.map(|v| ("B", v))) {
+            let measured = command(&mut s, "inspect.measure", json!({"bodies": [name]}));
+            let actual = measured["total"]["volume_mm3"].as_f64().unwrap_or_else(|| panic!("{case}: {name}: {measured}"));
+            assert!(rel(actual, expected) < 1e-6, "{case}: {name}: {actual} vs {expected}");
+        }
+    }
+}
+
 /// A join with explicit `targets` merges into those bodies only; a touched non-target stays (#259).
 #[test]
 fn join_with_targets_leaves_other_touched_bodies_alone() {
