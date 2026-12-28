@@ -1947,8 +1947,11 @@ pub fn remove_faces(body: &Body, faces: &[usize]) -> Result<Body> {
 
 /// [`remove_faces`] without the body's split lines: for a step inside another operation whose
 /// body carries lines that operation does not keep (a Surface Trim's split, whose new edges are
-/// its cut, not lines split on purpose).
+/// its cut, not lines split on purpose). Each surviving face keeps its construction or import
+/// source, through the history's mapping into the result's canonical face order.
 pub(crate) fn faces_taken_away(body: &Body, faces: &[usize]) -> Result<Body> {
+    use crate::history::BodyHistory as _;
+
     body.require_brep("Delete Face")?;
     crate::checks::remove_faces(faces)?;
     // Solidcore's operation, on its own form of the body.
@@ -1957,7 +1960,9 @@ pub(crate) fn faces_taken_away(body: &Body, faces: &[usize]) -> Result<Body> {
     if left.is_empty() {
         return Err(invalid("that would delete every face of the body: to remove the body, select the body itself (not its faces) and delete it"));
     }
-    taken(body, r, &left)
+    let kept = taken(body, r, &left)?;
+    let sources = body.face_sources().and_then(|_| kept.history()).map(|h| std::sync::Arc::new(h.face_sources(&[body])));
+    Ok(kept.with_face_sources(sources))
 }
 
 /// `h`, a history over one record whose faces and edges came from the parts `c` numbers, carried

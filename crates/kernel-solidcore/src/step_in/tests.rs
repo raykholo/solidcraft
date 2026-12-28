@@ -3403,6 +3403,74 @@ fn a_blend_that_fails_beside_a_loose_imported_edge_names_that_edge() {
     assert!((measure(&rounded).unwrap().volume - want).abs() < 600.0 * 2e-4, "{want}");
 }
 
+/// Delete Face with Heal off keeps the imported faces at a bowed edge (#42020). The nominal
+/// block is 20 × 30 × 10 mm (6000 mm³); control points lifted 0.000267 mm bow by 3/4 of that,
+/// 0.00020025 mm, above z = 10. Removing z = 0 leaves five faces and no enclosed solid volume.
+#[test]
+fn delete_face_keeps_the_imported_edge_in_a_failed_fillets_reason() {
+    use crate::history::{Change, FaceOrigin};
+
+    for (case, off, sign) in [("reported", 0.00020025, 1.0), ("larger bow", 0.0003, 1.0), ("half turn", 0.00020025, -1.0)] {
+        let imported = accepted_part(&block_with_an_edge_bowed_off_its_top(off));
+        // A half turn about Z, preserving handedness and the edge's two supports.
+        let part = if sign < 0.0 {
+            crate::transform_matrix(&imported, [[sign, 0., 0., 0.], [0., sign, 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]])
+                .unwrap_or_else(|e| panic!("{case}: transform: {e}"))
+        } else {
+            imported
+        };
+        let bottom = part.face_at(Vec3::new(sign * 10.0, sign * 15.0, 0.0), 1e-6).unwrap_or_else(|| panic!("{case}: no bottom face"));
+        let open = crate::remove_faces(&part, &[bottom]).unwrap_or_else(|e| panic!("{case}: Delete Face: {e}"));
+        assert!(open.is_surface(), "{case}");
+        assert_eq!(open.face_count(), 5, "{case}");
+        assert_eq!(open.tolerance(), part.tolerance(), "{case}");
+        let history = open.history().unwrap_or_else(|| panic!("{case}: no face history"));
+        let original_sources = part.face_sources().unwrap_or_else(|| panic!("{case}: no imported face sources"));
+        let sources = open.face_sources().unwrap_or_else(|| panic!("{case}: Delete Face lost the sources"));
+        assert_eq!(sources.len(), 5, "{case}");
+        for (face, provenance) in history.faces.iter().enumerate() {
+            let [FaceOrigin::Face { operand: 0, face: original }] = provenance.origins.as_slice() else {
+                panic!("{case}: face {face} has no unique original")
+            };
+            assert_eq!(provenance.change, Change::Kept, "{case}: face {face}");
+            assert_ne!(*original, bottom, "{case}: face {face}");
+            assert!(matches!(sources[face], Some(crate::FaceSource::Imported { .. })), "{case}: face {face}");
+            assert_eq!(sources[face], original_sources[*original], "{case}: face {face}");
+        }
+        let pick = [Vec3::new(sign * 10.0, 0.0, 10.0)];
+        // A half turn may leave a signed zero in the displayed coordinates.
+        let said = fillet(&open, &pick, 1.0).expect_err(case).to_string().replace("-0.000", "0.000");
+        let start = format!("the edge at ({:.3}, 0.000, 10.000) meets its faces only to within ", sign * 10.0);
+        assert_eq!(said.matches(start.as_str()).count(), 1, "{case}: {said}");
+        assert!(said.contains("in a part accurate to 0.000001 mm"), "{case}: {said}");
+        assert!(said.contains("rebuild the faces at that edge in the program that made the file"), "{case}: {said}");
+
+        // The same geometry without known sources stays unattributed, including after deletion.
+        let unknown = part.with_face_sources(None);
+        let unknown = crate::remove_faces(&unknown, &[bottom]).unwrap_or_else(|e| panic!("{case}: unattributed Delete Face: {e}"));
+        assert!(unknown.face_sources().is_none(), "{case}");
+        assert_eq!(unknown.record(), open.record(), "{case}: sources must not change the geometry");
+        let said = fillet(&unknown, &pick, 1.0).expect_err(case).to_string();
+        assert!(!said.contains("meets its faces only to within"), "{case}: {said}");
+    }
+}
+
+/// The same block with an exact top edge still rounds after its bottom is removed. Its five
+/// faces have area 600 + 2 × 200 + 2 × 300 = 1600 mm². A radius-1 round of the 20 mm edge
+/// replaces two 20 × 1 strips by a quarter cylinder, and takes 1 - π/4 from each end face:
+/// 1600 - 40 + 10π - 2(1 - π/4) = 1558 + 10.5π mm².
+#[test]
+fn delete_face_keeps_an_exact_imported_edge_blendable() {
+    let part = accepted_part(&block_with_an_edge_bowed_off_its_top(0.0));
+    let bottom = part.face_at(Vec3::new(10.0, 15.0, 0.0), 1e-6).unwrap();
+    let open = crate::remove_faces(&part, &[bottom]).unwrap();
+    assert!((measure(&open).unwrap().area - 1600.0).abs() < 1e-6);
+    let rounded = fillet(&open, &[Vec3::new(10.0, 0.0, 10.0)], 1.0).unwrap();
+    assert!(rounded.is_surface());
+    let want = 1558.0 + 10.5 * std::f64::consts::PI;
+    assert!((measure(&rounded).unwrap().area - want).abs() < 1e-6, "{want}");
+}
+
 /// #39712: the fillet of an edge 300 times the file's accuracy off its face is built, and the
 /// check of the feature's result refuses it for the edges' tolerances: that refusal names the edge
 /// too, whether the check runs at the feature's end or with the step. The part is as an import first

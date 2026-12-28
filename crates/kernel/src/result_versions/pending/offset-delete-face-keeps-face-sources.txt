@@ -1,0 +1,1 @@
+offset: Delete Face without healing keeps the construction and import sources of surviving faces (#42020)
