@@ -550,9 +550,12 @@ fn lofts_with_straight_edges_of_uneven_pace_mesh_finely() {
 /// share a point. The old trim could stop on different grazing roots instead.
 ///
 /// Independent volume checks use straight portions of the completed shell, avoiding
-/// an unproved integral of the reparameterised loft. A block slice of length B - 2
-/// has volume `(B - 2) * (W*H - (W - 2t)*(H - 2t))`; a cylinder slice of length P - 2
-/// has volume `(P - 2) * pi * (r*r - (r - t)*(r - t))`. Both cuts stand 1 mm from the
+/// an unproved integral of the reparameterised loft. Subtracting the cavity rectangle
+/// `(W - 2t)` by `(H - 2t)` from the outer `W` by `H` rectangle gives the constant
+/// material section there. Integrating that area over a block slice of length B - 2
+/// gives volume `(B - 2) * (W*H - (W - 2t)*(H - 2t))`; a cylinder slice of length P - 2
+/// similarly integrates the annulus area, `pi r^2 - pi (r - t)^2`, to give volume
+/// `(P - 2) * pi * (r*r - (r - t)*(r - t))`. Both cuts stand 1 mm from the
 /// joins and end caps, beyond these walls. These are material volumes, not cavity
 /// volumes or values measured from an earlier release. The reported 1371.31059 is
 /// deliberately not a whole-duct oracle.
@@ -569,10 +572,13 @@ fn a_rectangle_to_equal_width_circle_duct_shells_closed() {
 
 /// The same failing duct turned cyclically, (x,y,z) -> (y,z,x). All dimensions and
 /// the two closed-form slice volumes above are invariant under this proper rotation.
-/// It also exchanges the long and short world-coordinate directions.
+/// It also exchanges the long and short world-coordinate directions. The larger wall
+/// already builds; the smaller one exercises the remaining corner failure beside it.
 #[test]
 fn a_turned_equal_width_circle_duct_uses_the_same_inner_corners() {
-    equal_width_duct_volumes([13.996, 43.349, 29.575, 52.211, 9.318, 21.6745], 0.125, true);
+    for wall in [0.125, 0.03125] {
+        equal_width_duct_volumes([13.996, 43.349, 29.575, 52.211, 9.318, 21.6745], wall, true);
+    }
 }
 
 fn equal_width_duct_volumes([block, width, height, loft, pipe, a]: [f64; 6], wall: f64, turned: bool) {

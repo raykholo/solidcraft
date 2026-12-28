@@ -32,7 +32,7 @@ use super::{
     b_spline_part, contains, det, distance, join_through_tangent_points, max2, BSplineCurve,
     ClassObject, Curve, CurveKind, Extent1d, Extent2d, Kernel, NoObject, OffsetBrep,
     OffsetExecutive, OffsetGeometryCreation, Point3, Result, SolutionObject, SolverOperation,
-    Surface, SurfaceIntersection, Vec3, OP_MATE, PI,
+    Surface, SurfaceIntersection, Vec3, VertexImages, OP_MATE, PI,
 };
 use crate::nurbs::b_spline_curve::{BSplineCurveForm, CanonicalData, KnotType};
 use crate::query::curve_surface_gap::curve_surface_gap_bound_within;
@@ -64,7 +64,9 @@ impl OffsetGeometryCreation {
     /// the images `V + d n(V)` of its ends that both faces have within `tol`. None for an edge
     /// the faces are tangent along, where the offsets touch all along it; none in a local
     /// operation, whose faces move by their own distances, nor beside a face the shell keeps
-    /// unmoved.
+    /// unmoved. On the first attempt only a common image of all incident faces is a
+    /// contact. Pair-only contacts keep the existing touching-wall rules: a nearly
+    /// smooth pair does not justify replacing the ordinary first construction.
     ///
     /// # Errors
     ///
@@ -96,8 +98,13 @@ impl OffsetGeometryCreation {
             _ => None,
         };
         for vertex in [start, end].into_iter().flatten() {
-            if let Some(image) = self.smooth_vertex_image(k, brep, executive, vertex)? {
+            if let Some(Some(VertexImages::Common(image))) =
+                as_found_unless_defect(self.vertex_images(k, brep, executive, vertex))?
+            {
                 contacts.push(image);
+                continue;
+            }
+            if !k.touching_wall_rules() {
                 continue;
             }
             let on_a = self.offset_vertex_image(k, brep, a, vertex)?;

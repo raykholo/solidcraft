@@ -1,0 +1,1 @@
+offset: only common incident normal images replace corner cuts; nearly smooth rounds keep their per-face trims (#39208)
