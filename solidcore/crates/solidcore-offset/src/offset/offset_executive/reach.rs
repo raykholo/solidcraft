@@ -6239,6 +6239,7 @@ pub fn local_extension_reach_across(
                             };
                             if let Some(Exact::Plane(old)) = old {
                                 if let Some(largest) = past_extent(old, plane, q, tolerance) {
+                                    eprintln!("POCKET PastSide quadric edge={e:?} face={face:?} side={side:?} largest={largest:?} covered={}", bounds.covers_edge(e));
                                     return Err(Failure::new(
                                         LOCAL_OP,
                                         OffsetFailure::PastSide {
@@ -6290,6 +6291,7 @@ pub fn local_extension_reach_across(
                         };
                         if let Some(Exact::Plane(old)) = old {
                             if let Some(largest) = past_extent(old, plane, torus, tolerance) {
+                                eprintln!("POCKET PastSide torus edge={e:?} face={face:?} side={side:?} largest={largest:?} covered={}", bounds.covers_edge(e));
                                 return Err(Failure::new(
                                     LOCAL_OP,
                                     OffsetFailure::PastSide {
@@ -7204,6 +7206,7 @@ fn corner_sections_part(
     } else {
         second
     };
+    eprintln!("POCKET PastSide corner face={face:?} side={side:?} largest={largest:?}");
     let why = OffsetFailure::PastSide {
         face,
         side,

@@ -8575,6 +8575,7 @@ fn a_blind_rim_notch_closes_after_reflection_in_x_y_or_z() {
         [1.0, -1.0, 1.0, 0.0],
         [1.0, 1.0, -1.0, 50.0],
     ] {
+        eprintln!("POCKET variant reflection={:?}", [x, y, z, dz]);
         let b = block_with_blind_rim_notch(9.5, [1.0, 0.0]);
         b.transform(&[
             [x, 0.0, 0.0, 0.0],
@@ -8606,6 +8607,7 @@ fn a_blind_rim_notch_closes_with_its_seam_in_each_quarter() {
         ([0.0, -1.0], 3, 2),
     ] {
         for lower in [false, true] {
+            eprintln!("POCKET variant reference={reference:?} lower={lower}");
             let b = block_with_blind_rim_notch(9.5, reference);
             let o = order(&b);
             let floor = o.faces[through(&b, &o, [0.0, 9.0, 40.0])];
@@ -8640,6 +8642,77 @@ fn a_blind_rim_notch_closes_with_its_seam_in_each_quarter() {
             }
             moved_to(&b, &[[0.0, 10.0, 25.0]], 2.0, want, [8, 15, 10]);
         }
+    }
+}
+
+/// A round body's top and the notch floor both touch only the moved side and
+/// notch walls. Their outward normals distinguish them even with identical
+/// adjacency. Moving the side from radius 10 to 12 leaves a complete blind
+/// bore of radius 1.2 and depth 10: V = pi * (12^2 * 50 - 1.2^2 * 10).
+/// The three cylinder faces gain a wall and floor; its three edges gain two
+/// circles and a seam; its two vertices gain the seam ends: [5, 6, 4].
+/// The neighboring block at y = 10 already closes a one-face notch. Its
+/// volume stays 20 * 22 * 50 - pi * 1.2^2 * 10, with [8, 15, 10].
+/// Without the end-role correction the round body's two floor candidates
+/// cause recognition to decline before the move, so this test fails there.
+#[test]
+fn a_round_rim_notch_and_its_block_neighbor_close_to_their_whole_pockets() {
+    all_fixes();
+    for y in [9.5, 10.0] {
+        let b = crate::boolean::boolean(
+            make_cylinder([0.0; 3], 10.0, 50.0).unwrap(),
+            make_cylinder([0.0, y, 40.0], 1.2, 10.0).unwrap(),
+            crate::BooleanOp::Subtract,
+        )
+        .unwrap()
+        .unwrap();
+        let want = PI * (144.0 * 50.0 - 1.44 * 10.0);
+        moved_to(&b, &[[10.0, 0.0, 25.0]], 2.0, want, [5, 6, 4]);
+    }
+    let neighbor = block_with_blind_rim_notch(10.0, [1.0, 0.0]);
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.44 * 10.0;
+    moved_to(&neighbor, &[[0.0, 10.0, 25.0]], 2.0, want, [8, 15, 10]);
+}
+
+/// Reflecting z about 25 exchanges the spatial order of the ends. Turning
+/// (x,y,z) into (z,x,y) exchanges the cylinder axis with a radial direction.
+/// Both preserve the volume pi * (12^2 * 50 - 1.2^2 * 10) and [5, 6, 4]
+/// derived in [`a_round_rim_notch_and_its_block_neighbor_close_to_their_whole_pockets`].
+/// Both ends still meet only the moved side and wall chain, so the old
+/// adjacency-only choice declines either transformed pocket as well.
+#[test]
+fn a_round_rim_notch_closes_after_reflection_or_exchange_of_axes() {
+    all_fixes();
+    for (motion, picked) in [
+        (
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 0.0, 50.0, 1.0],
+            ],
+            [10.0, 0.0, 25.0],
+        ),
+        (
+            [
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [25.0, 10.0, 0.0],
+        ),
+    ] {
+        let b = crate::boolean::boolean(
+            make_cylinder([0.0; 3], 10.0, 50.0).unwrap(),
+            make_cylinder([0.0, 9.5, 40.0], 1.2, 10.0).unwrap(),
+            crate::BooleanOp::Subtract,
+        )
+        .unwrap()
+        .unwrap();
+        b.transform(&motion).unwrap();
+        let want = PI * (144.0 * 50.0 - 1.44 * 10.0);
+        moved_to(&b, &[picked], 2.0, want, [5, 6, 4]);
     }
 }
 
@@ -15581,6 +15654,7 @@ mod drafts {
             ("block", block, [8, 15, 10]),
             ("frustum", frustum, [5, 6, 4]),
         ] {
+            eprintln!("POCKET draft variant part={part}");
             let b = notched(match part {
                 "cylinder" => make_cylinder([0.0; 3], 10.0, 50.0).unwrap(),
                 "block" => make_box([-10.0, -10.0, 0.0], [20.0, 20.0, 50.0]).unwrap(),

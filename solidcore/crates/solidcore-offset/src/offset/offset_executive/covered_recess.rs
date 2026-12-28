@@ -329,10 +329,12 @@ fn section_chain_matches(
     (origin, axis, radius): (Point3, Vec3, f64),
     section: super::consumed::Plane,
 ) -> Result<bool> {
-    let (Some(arc_ends), Some(closing_ends)) = (
+    let chain_ends = (
         open_chain_ends(k, b, arcs)?,
         open_chain_ends(k, b, closing)?,
-    ) else {
+    );
+    eprintln!("POCKET section arcs={arcs:?} closing={closing:?} ends={chain_ends:?} cylinder={:?} plane={:?}", (origin, axis, radius), (section.origin, section.normal));
+    let (Some(arc_ends), Some(closing_ends)) = chain_ends else {
         return Ok(false);
     };
     let [start, end] = arc_ends;
@@ -357,7 +359,10 @@ fn section_chain_matches(
         let Some(form) = curve.bspline_part(k)? else {
             return Ok(false);
         };
-        if !curve_lies_on(&form, &wall)? || !curve_lies_on(&form, &plane)? {
+        let on_wall = curve_lies_on(&form, &wall)?;
+        let on_plane = if on_wall { Some(curve_lies_on(&form, &plane)?) } else { None };
+        eprintln!("POCKET section edge={e:?} on_wall={on_wall} on_plane={on_plane:?}");
+        if !on_wall || on_plane == Some(false) {
             return Ok(false);
         }
     }
@@ -640,7 +645,9 @@ impl OffsetExecutive {
                     if found.iter().any(|r: &CoveredRecess| r.walls.contains(&w)) {
                         continue;
                     }
-                    if let Some(recess) = self.covered_recess(k, original, f, w, &moves, tol)? {
+                    let recognized = self.covered_recess(k, original, f, w, &moves, tol);
+                    eprintln!("POCKET recognition f={f:?} w={w:?} result={recognized:?}");
+                    if let Some(recess) = recognized? {
                         found.push(recess);
                     }
                 }
@@ -662,9 +669,11 @@ impl OffsetExecutive {
     fn recess_wall_chain(&self, k: &Kernel, b: &Brep, w: FaceId) -> Result<Option<Vec<FaceId>>> {
         const MAX_WALL_FACES: usize = 256;
         let Some(surface) = face2::surface(b, w)? else {
+            eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         };
         let SurfaceKind::Cone(c) = surface.kind() else {
+            eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         };
         let frame = c.rev.position;
@@ -678,6 +687,7 @@ impl OffsetExecutive {
                 || self.shell_faces().contains(&g)
                 || loop_count(b, g)? != 1
             {
+                eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
                 return Ok(None);
             }
             let mut neighbours = Vec::new();
@@ -686,6 +696,7 @@ impl OffsetExecutive {
                     if across.is_empty() {
                         continue; // a one-face wall's own seam
                     }
+                    eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
                     return Ok(None);
                 };
                 let Some(other) = face2::surface(b, *h)? else {
@@ -705,10 +716,12 @@ impl OffsetExecutive {
                     continue;
                 }
                 let Some((at, normal)) = outward_normal(k, b, w)? else {
+                    eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
                     return Ok(None);
                 };
                 let side = normal.dot(at - origin - axis * (at - origin).dot(axis));
                 let Some((at, normal)) = outward_normal(k, b, *h)? else {
+                    eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
                     return Ok(None);
                 };
                 let radial = at - d.rev.position.origin();
@@ -716,19 +729,23 @@ impl OffsetExecutive {
                 if (side * normal.dot(radial)).partial_cmp(&0.0)
                     != Some(core::cmp::Ordering::Greater)
                 {
+                    eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
                     return Ok(None);
                 }
                 // Two plane identities prove the entire trim is one ruling,
                 // rather than recognising a straight edge from samples.
                 let Some(curve) = edge::create_trimmed_nurbs_curve(k, b, e)? else {
+                    eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
                     return Ok(None);
                 };
                 let Some(form) = curve.bspline_part(k)? else {
+                    eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
                     return Ok(None);
                 };
                 let at = curve.evaluate_point(k, curve.natural_interval().min())?;
                 for normal in [frame.x_axis(), frame.y_axis()] {
                     if !curve_lies_on(&form, &Implicit::Plane { origin: at, normal })? {
+                        eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
                         return Ok(None);
                     }
                 }
@@ -737,12 +754,14 @@ impl OffsetExecutive {
                 }
                 if !walls.contains(h) {
                     if walls.len() == MAX_WALL_FACES {
+                        eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
                         return Ok(None);
                     }
                     walls.push(*h);
                 }
             }
             if neighbours.len() > 2 {
+                eprintln!("POCKET reject wall-chain seed={w:?} at {}:{}", file!(), line!());
                 return Ok(None);
             }
         }
@@ -761,24 +780,30 @@ impl OffsetExecutive {
         tol: f64,
     ) -> Result<Option<CoveredRecess>> {
         if self.moved_faces.contains(&w) || self.shell_faces().contains(&w) {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         }
         let Some(surface) = face2::surface(original, w)? else {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         };
         let SurfaceKind::Cone(cylinder) = surface.kind() else {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         };
         if !cylinder.is_cylinder() || loop_count(original, w)? != 1 {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         }
         let frame = cylinder.rev.position;
         let (origin, axis) = (frame.origin(), frame.z_axis());
         let radius = cylinder.radius(0.0);
         if radius.partial_cmp(&tol) != Some(core::cmp::Ordering::Greater) {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         }
         let Some(walls) = self.recess_wall_chain(k, original, w)? else {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         };
         // The whole wall's exterior edges: F and the two kept end planes.
@@ -806,7 +831,9 @@ impl OffsetExecutive {
                 w_edges.push((e, across));
             }
         }
+        eprintln!("POCKET wall={w:?} walls={walls:?} others={others:?} cylinder={:?}", (origin, axis, radius));
         let [a, b] = others.as_slice() else {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         };
         let is_floor = |g| -> Result<bool> {
@@ -815,7 +842,6 @@ impl OffsetExecutive {
                     |(_, across)| matches!(across.as_slice(), [h] if *h == f || walls.contains(h)),
                 ))
         };
-        let floors = (is_floor(*a)?, is_floor(*b)?);
         // Two outward-facing ends bound a through bore, rather than a pocket.
         // Select the topology event before taking any reach; failure of its proof
         // leaves the original, typed refusal in place.
@@ -824,7 +850,8 @@ impl OffsetExecutive {
             super::consumed::plane(original, *b)?,
         ) {
             let (na, nb) = (pa.normal.dot(axis), pb.normal.dot(axis));
-            if floors == (false, false) && na * nb < 0.0 {
+            eprintln!("POCKET ends a={a:?} b={b:?} planes={:?} axis={axis:?} incidence={:?}", ((pa.origin, pa.normal), (pb.origin, pb.normal)), (is_floor(*a)?, is_floor(*b)?));
+            if na * nb < 0.0 {
                 let ha = (pa.origin - origin).dot(pa.normal) / na;
                 let hb = (pb.origin - origin).dot(pb.normal) / nb;
                 if na * (hb - ha) < 0.0 && nb * (ha - hb) < 0.0 {
@@ -841,40 +868,53 @@ impl OffsetExecutive {
         // each plane's height on the axis and its outward normal's component along it
         let height = |g: FaceId| -> Result<Option<(f64, f64)>> {
             if self.moved_faces.contains(&g) {
+                eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
                 return Ok(None);
             }
             let Some(p) = super::consumed::plane(original, g)? else {
+                eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
                 return Ok(None);
             };
             let along = p.normal.unitize()?.dot(axis);
             if (along.abs() - 1.0).abs() > 1e-9 {
+                eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
                 return Ok(None);
             }
             let h = (p.origin - origin).dot(p.normal) / axis.dot(p.normal);
             Ok(Some((h, along)))
         };
-        let (Some((ha, _)), Some((hb, _))) = (height(*a)?, height(*b)?) else {
+        let (Some((ha, na)), Some((hb, nb))) = (height(*a)?, height(*b)?) else {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         };
         if (ha - hb).abs() <= tol {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         }
-        // Identify the floor by incidence, not by the end planes' traversal.
-        // Only the floor is bounded entirely by F and the wall chain. This
-        // property is unchanged by reflection or by moving the cylinder seam.
-        let (top, floor, heights) = match floors {
+        // The floor faces into the recess towards the top; the top faces away
+        // from the floor. Adjacency alone cannot tell them apart: on a round
+        // body both ends meet only F and W. Reversing the axis negates both
+        // factors of each product; exchanging the ends exchanges the products.
+        eprintln!("POCKET roles heights={ha:?},{hb:?} normals={na:?},{nb:?} products={:?}", (na * (hb - ha), nb * (ha - hb)));
+        let (top, floor, heights) = match (na * (hb - ha) > 0.0, nb * (ha - hb) > 0.0) {
             (false, true) => (*a, *b, [ha, hb]),
             (true, false) => (*b, *a, [hb, ha]),
             _ => return Ok(None),
         };
+        if !is_floor(floor)? {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
+            return Ok(None);
+        }
         let (top_arcs, floor_arcs) = (edges_with(&w_edges, top), edges_with(&w_edges, floor));
         if top_arcs.is_empty() || floor_arcs.is_empty() {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         }
         let mut covered = edges_with(&w_edges, f);
         let floor_closing = edges_with(&edges_across(original, floor)?, f);
         covered.extend(floor_closing.iter().copied());
         if covered.is_empty() {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         }
         // Single edges already identify the two sections. For split sections,
@@ -884,6 +924,7 @@ impl OffsetExecutive {
         let end_plane = |g| {
             super::consumed::plane(original, g)?.ok_or_else(|| missing("recess end without plane"))
         };
+        eprintln!("POCKET selected top={top:?} floor={floor:?} arcs={top_arcs:?},{floor_arcs:?} covered={covered:?} floor_closing={floor_closing:?}");
         let planes = [end_plane(top)?, end_plane(floor)?];
         let [top_plane, floor_plane] = planes;
         if (top_arcs.len() > 1 || floor_arcs.len() > 1)
@@ -903,6 +944,7 @@ impl OffsetExecutive {
                 floor_plane,
             )?)
         {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         }
         let mut vertices: Vec<VertexId> = Vec::new();
@@ -924,6 +966,7 @@ impl OffsetExecutive {
             }
         }
         let [p0, p1] = pieces.as_slice() else {
+            eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
             return Ok(None);
         };
         // the band, and with it the floor's disc, on every moved face's material side
@@ -966,7 +1009,10 @@ impl OffsetExecutive {
             band_box(origin, axis, radius, heights, tol)
         };
         for (_, surface, at, out) in moves {
-            if !reach::beyond_surface(k, surface, *at, *out * -1.0, &band, tol)? {
+            let fits = reach::beyond_surface(k, surface, *at, *out * -1.0, &band, tol)?;
+            eprintln!("POCKET containment seed={w:?} fits={fits} exact={exact} extent={:?} at={at:?} out={out:?}", (band.min(), band.max()));
+            if !fits {
+                eprintln!("POCKET reject recognition seed={w:?} at {}:{}", file!(), line!());
                 return Ok(None);
             }
         }
