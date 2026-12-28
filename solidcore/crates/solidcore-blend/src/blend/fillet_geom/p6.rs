@@ -3283,6 +3283,13 @@ impl FilletBrep {
         let mut del_faces: Vec<FaceId> = Vec::new();
         let mut collected_faces: Vec<FaceId> = Vec::new();
         let pieces_wanted = !self.any_rail_mated(geom, env)?;
+        // A rail rolled onto a sharp far edge names the face beyond that edge as its own. With
+        // one side rolled the other rail's piece reaches the faces the round swallows; with both
+        // rolled neither rail names one, and the piece is the one across its edge.
+        let both_on_edges = fs.rolled_edges.iter().all(Option::is_some);
+        solidcore_kernel::attempts::p42565(format_args!(
+            "stage=trim geom={g:?} pieces_wanted={pieces_wanted} both_on_edges={both_on_edges}"
+        ));
 
         // For both Fillet sides (both rails):
         for ii in 0..2usize {
@@ -3326,6 +3333,7 @@ impl FilletBrep {
             for fb_edge in rail_edges {
                 // Get mated m_pTargetBrep->Edge for this m_pFilletBrep->Edge
                 let mut brep_edge = (env.brep_mate)(fb_edge);
+                solidcore_kernel::attempts::p42565(format_args!("stage=trim-rail side={ii} fillet_edge={} mate={brep_edge:?} own_curve={} orig_face={orig_face:?} split={splt_faces:?}", fb_edge.index(), fillet_brep.edge(fb_edge)?.curve.as_ref().is_some_and(|c| c.owner() == Some((env.fillet_edge_key)(fb_edge)))));
 
                 // when FilletBrep->Edge is not mated to an OrigBrep->Edge
                 if brep_edge.is_none() {
@@ -3459,7 +3467,10 @@ impl FilletBrep {
                 let mut pieces = Vec::new();
                 for (index, &eu) in edgeuses.iter().enumerate().step_by(2) {
                     let eu_face = eu1::face(target, eu)?;
-                    if !(eu_face == orig_face || eu_face.is_some_and(|f| splt_faces.contains(&f))) {
+                    if !(both_on_edges
+                        || eu_face == orig_face
+                        || eu_face.is_some_and(|f| splt_faces.contains(&f)))
+                    {
                         continue;
                     }
                     // Get OrigBrep->Edge->Binormal evaluation
@@ -3521,6 +3532,7 @@ impl FilletBrep {
                     };
                     Ok(other.and_then(|o| fillet_side_at_rail(mid_pnt, fillet_eval.tangent, o)))
                 })?;
+                solidcore_kernel::attempts::p42565(format_args!("stage=trim-pieces side={ii} edge={} faces={faces1:?} pieces={pieces:?} binormal={:?} chosen={inside:?}", brep_edge.index(), fillet_eval.binormal));
                 // (a loop, not a lookup, so the marking below keeps upstream's shape)
                 for (index, &eu) in edgeuses.iter().enumerate().step_by(2) {
                     // The inside piece (and all Faces connected to it) get marked for
@@ -3559,6 +3571,7 @@ impl FilletBrep {
                             None,
                         )?;
 
+                        solidcore_kernel::attempts::p42565(format_args!("stage=trim-collected side={ii} from={matched_orig_face:?} beyond={adj_orig_face:?} collected={collected_faces:?}"));
                         // for every sCollectedFaces, mark and add unique faces to
                         // sDelFaces list
                         for &f in &collected_faces {

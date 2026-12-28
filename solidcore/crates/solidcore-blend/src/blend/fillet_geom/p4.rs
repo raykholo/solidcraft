@@ -2972,6 +2972,7 @@ impl FilletBrep {
                     .curve
                     .as_ref()
                     .ok_or_else(|| edge_without_curve(OP_INSERT, rail))?;
+                solidcore_kernel::attempts::p42565(format_args!("stage=insert-rail geom={g:?} side={ii} rail={} face={face:?} managed={managed_edge:?} rolled_faces={:?} rolled_edges={:?}", rail.index(), solver.rolled_faces, solver.rolled_edges.map(|r| r.map(|r| r.edge))));
                 // Native evaluates degeneracy before the nullable face/edge checks.
                 if curve.is_degenerate(context.kernel(), EFF_ZERO, None)? {
                     continue;
@@ -2980,6 +2981,10 @@ impl FilletBrep {
                     continue;
                 };
                 if !context.has_attribute_edge(managed_edge)? {
+                    solidcore_kernel::attempts::p42565(format_args!(
+                        "stage=insert-rail-skipped rail={} no-attribute-edge",
+                        rail.index()
+                    ));
                     continue;
                 }
                 context.with_rail_base(target, solver_id, ii, |context, target| {
@@ -2998,6 +3003,7 @@ impl FilletBrep {
                                 managed_edge,
                                 &mut deleted_edges,
                             );
+                            solidcore_kernel::attempts::p42565(format_args!("stage=insert-rail-merged rail={} face={face:?} ok={} error={:?} deleted={deleted_edges:?}", rail.index(), merged.is_ok(), merged.as_ref().err().map(ToString::to_string)));
                             self.fillet_edge_mut(rail)?
                                 .clear_fillet_brep_edges(&deleted_edges);
                             context.update_topology(self, target, marker, face)?;
@@ -3033,6 +3039,10 @@ impl FilletBrep {
             })?;
             let face = self.fillet_edge(edge)?.original_face();
             let managed_edge = self.fillet_edge(edge)?.fillet_brep_edge();
+            solidcore_kernel::attempts::p42565(format_args!(
+                "stage=insert-side geom={g:?} edge={} face={face:?} managed={managed_edge:?}",
+                edge.index()
+            ));
             let Some(face) = face else {
                 continue;
             };
@@ -3063,6 +3073,13 @@ impl FilletBrep {
                     context.register_intersection(self, target, face, &fillet_surface)
                 },
             )?;
+        }
+        for e in crate::topology::brep::p1::edges(target, None)? {
+            solidcore_kernel::attempts::p42565(format_args!(
+                "stage=insert-after edge={} faces={:?}",
+                e.index(),
+                crate::topology::edge::faces(target, e, None)?
+            ));
         }
         let mut vertex = None;
         for ii in 0..2 {
