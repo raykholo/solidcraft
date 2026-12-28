@@ -1,0 +1,1 @@
+boolean: recover endpoint touches and isolated rulings after flat strips in a checked second construction, preserving the usual result unless an exact side witness refutes it

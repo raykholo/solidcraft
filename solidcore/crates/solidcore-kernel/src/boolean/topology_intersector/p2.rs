@@ -1170,58 +1170,65 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             // get all edges connected to edge's othervertex mated partner
             let o_common_edges = brep.vertex_common_edges(other_vertex, o_vertex2)?;
 
-            // When only one edge connects to the vertex
-            if let [o_edge] = o_common_edges[..] {
-                // We might be able to solve the problem right here.
+            // A midpoint cannot certify a whole shared curve. Keep the usual
+            // closure unchanged; only the touch retry uses the support solve
+            // below in both operand directions.
+            eprintln!("DIAG close_candidate direction=primary touches={}", k.contact_readings().crossings().takes_touches());
+            if !k.contact_readings().crossings().takes_touches() {
+                // When only one edge connects to the vertex
+                if let [o_edge] = o_common_edges[..] {
+                    // We might be able to solve the problem right here.
 
-                // distances between mated pairs of vertices
-                let dist1 = brep
-                    .vertex_point(brep_vertex)?
-                    .distance(brep.vertex_point(other_vertex)?);
-                let dist2 = brep
-                    .vertex_point(b_vertex2)?
-                    .distance(brep.vertex_point(o_vertex2)?);
-                let max_dist = max2(dist1, dist2);
+                    // distances between mated pairs of vertices
+                    let dist1 = brep
+                        .vertex_point(brep_vertex)?
+                        .distance(brep.vertex_point(other_vertex)?);
+                    let dist2 = brep
+                        .vertex_point(b_vertex2)?
+                        .distance(brep.vertex_point(o_vertex2)?);
+                    let max_dist = max2(dist1, dist2);
 
-                // midPoint of this m_pBrep target edge
-                let mid_pnt = brep.edge_normalized_evaluate(k, be, 0.5)?;
+                    // midPoint of this m_pBrep target edge
+                    let mid_pnt = brep.edge_normalized_evaluate(k, be, 0.5)?;
 
-                // drop midPoint to sole other m_pOther Brep edge connected to mated vertex
-                let ivl = brep
-                    .edge_interval(o_edge)
-                    .ok_or(invalid(OP_CLOSE_LOOP, "edge handle is unknown"))?;
-                let curve = brep
-                    .edge_curve(o_edge)
-                    .ok_or(invalid(OP_CLOSE_LOOP, "edge handle is unknown"))?;
-                let dropped = curve_of(&*brep, curve)?.drop_point(
-                    k,
-                    &ivl,
-                    mid_pnt,
-                    None,
-                    max_dist * 2.0,
-                    None,
-                    SolverOperation::Minimize,
-                )?;
+                    // drop midPoint to sole other m_pOther Brep edge connected to mated vertex
+                    let ivl = brep
+                        .edge_interval(o_edge)
+                        .ok_or(invalid(OP_CLOSE_LOOP, "edge handle is unknown"))?;
+                    let curve = brep
+                        .edge_curve(o_edge)
+                        .ok_or(invalid(OP_CLOSE_LOOP, "edge handle is unknown"))?;
+                    let dropped = curve_of(&*brep, curve)?.drop_point(
+                        k,
+                        &ivl,
+                        mid_pnt,
+                        None,
+                        max_dist * 2.0,
+                        None,
+                        SolverOperation::Minimize,
+                    )?;
 
-                // Not upstream (WR-528, fork e881cdb): the closest point must lie within
-                // the edges' tolerance (the closest-point drop always succeeds): two
-                // different edges between the same pair of vertices, such as a circle's
-                // long arc and another solid's arc that only shares its ends, were
-                // related as one
-                let tol = |e| {
-                    brep.topology_tolerance(e)
-                        .ok_or(invalid(OP_CLOSE_LOOP, "topology handle is unknown"))
-                };
-                let on_tol = max2(max_dist * 2.0, max2(tol(be)?, tol(o_edge)?));
-                let within = dropped.distance <= on_tol;
+                    // Not upstream (WR-528, fork e881cdb): the closest point must lie within
+                    // the edges' tolerance (the closest-point drop always succeeds): two
+                    // different edges between the same pair of vertices, such as a circle's
+                    // long arc and another solid's arc that only shares its ends, were
+                    // related as one
+                    let tol = |e| {
+                        brep.topology_tolerance(e)
+                            .ok_or(invalid(OP_CLOSE_LOOP, "topology handle is unknown"))
+                    };
+                    let on_tol = max2(max_dist * 2.0, max2(tol(be)?, tol(o_edge)?));
+                    let within = dropped.distance <= on_tol;
+                    eprintln!("DIAG close_midpoint distance={} tolerance={on_tol} success={}", dropped.distance, dropped.success);
 
-                // when point dropped to curve within tolerance
-                if dropped.success && within {
-                    // add the edge pair to the list of mated object
-                    // thus filling a potential intersection loop gap
-                    // (status unchecked upstream; passed on here, WR-658)
-                    self.relate(k, brep, Some(be), Some(o_edge))?;
-                    return Ok(true);
+                    // when point dropped to curve within tolerance
+                    if dropped.success && within {
+                        // add the edge pair to the list of mated object
+                        // thus filling a potential intersection loop gap
+                        // (status unchecked upstream; passed on here, WR-658)
+                        self.relate(k, brep, Some(be), Some(o_edge))?;
+                        return Ok(true);
+                    }
                 }
             }
 
