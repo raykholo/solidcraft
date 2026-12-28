@@ -1,0 +1,6 @@
+solidcore-ops tapered_flat
+solidcore-ops chamfer
+solidcore-blend two_offsets
+solidcore-blend chamfer
+engine chamfer
+solidcore chamfer
