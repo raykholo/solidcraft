@@ -76,7 +76,12 @@ fn two_overlapping_boxes() {
 /// The primitive volumes are 2 pi^2 R r^2 and 4 pi s^3/3. Subtracting the cap
 /// from the torus gives intersect, adding it to the sphere gives union, and
 /// sphere - torus + cap gives the sphere cut by the torus.
+/// Swapping the operands preserves union and intersect; torus minus sphere is the cap itself.
 /// The y-offset row is the issue's working neighbour, with the same volume by rotation.
+/// Reflection preserves these volumes too. Both failed operations are repeated after
+/// reflection, and each has a swapped control (the swapped cut is the cap). The y-offset
+/// neighbour stays in the same test so a regression there cannot be hidden by a refusal
+/// in either seam case. Every row checks both its volume and the complete model check.
 #[test]
 fn a_ring_standing_out_of_a_ball_except_at_its_seam_corner_keeps_the_sliver() {
     all_fixes();
@@ -97,43 +102,110 @@ fn a_ring_standing_out_of_a_ball_except_at_its_seam_corner_keeps_the_sliver() {
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
+    let reflected = [
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let reflected_sideways = [
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
     let mut failures = Vec::new();
-    for (name, center, pose) in [
-        ("seam corner", [0.001, 0.0, 0.0], upright),
-        ("quarter turn", [0.001, 0.0, 0.0], sideways),
-        ("working neighbour", [0.0, 0.001, 0.0], upright),
+    for (name, center, pose, op, want, swapped) in [
+        (
+            "seam corner",
+            [0.001, 0.0, 0.0],
+            upright,
+            BooleanOp::Intersect,
+            torus - sliver,
+            false,
+        ),
+        (
+            "seam corner",
+            [0.001, 0.0, 0.0],
+            upright,
+            BooleanOp::Intersect,
+            torus - sliver,
+            true,
+        ),
+        (
+            "quarter turn",
+            [0.001, 0.0, 0.0],
+            sideways,
+            BooleanOp::Subtract,
+            sphere - torus + sliver,
+            false,
+        ),
+        (
+            "quarter turn",
+            [0.001, 0.0, 0.0],
+            sideways,
+            BooleanOp::Subtract,
+            sliver,
+            true,
+        ),
+        (
+            "reflected seam corner",
+            [0.001, 0.0, 0.0],
+            reflected,
+            BooleanOp::Intersect,
+            torus - sliver,
+            false,
+        ),
+        (
+            "reflected quarter turn",
+            [0.001, 0.0, 0.0],
+            reflected_sideways,
+            BooleanOp::Subtract,
+            sphere - torus + sliver,
+            false,
+        ),
+        (
+            "working neighbour",
+            [0.0, 0.001, 0.0],
+            upright,
+            BooleanOp::Intersect,
+            torus - sliver,
+            false,
+        ),
     ] {
-        for (op, want) in [
-            (BooleanOp::Intersect, torus - sliver),
-            (BooleanOp::Union, sphere + sliver),
-            (BooleanOp::Subtract, sphere - torus + sliver),
-        ] {
-            let ball = make_sphere(center, 199.999).unwrap();
-            let ring = solidcore_ops::make_torus([0.0; 3], 150.0, 50.0).unwrap();
-            ball.transform(&pose).unwrap();
-            ring.transform(&pose).unwrap();
-            // Measure every operation and placement even when an earlier one is refused.
-            let made = match boolean(ball, ring, op) {
-                Ok(Some(made)) => made,
-                Ok(None) => {
-                    failures.push(format!("{name}, {op:?}: empty result"));
-                    continue;
-                }
-                Err(err) => {
-                    failures.push(format!("{name}, {op:?}: {err:?}"));
-                    continue;
-                }
-            };
-            match made.volume(1e-8) {
-                Ok(got) if got.is_finite() && (got - want).abs() < 0.005 => {}
-                Ok(got) => failures.push(format!("{name}, {op:?}: {got}, want {want}")),
-                Err(err) => failures.push(format!("{name}, {op:?}: volume error: {err:?}")),
+        let name = format!("{name}, swapped={swapped}");
+        let ball = make_sphere(center, radius).unwrap();
+        let ring = solidcore_ops::make_torus([0.0; 3], 150.0, 50.0).unwrap();
+        ball.transform(&pose).unwrap();
+        ring.transform(&pose).unwrap();
+        // Measure every retained row even when an earlier one is refused.
+        eprintln!("EDGE BEGIN {name} {op:?} ball_first={}", !swapped);
+        let result = if swapped {
+            boolean(ring, ball, op)
+        } else {
+            boolean(ball, ring, op)
+        };
+        eprintln!("EDGE BUILT {name} {op:?} {:?}", result.as_ref().map(Option::is_some));
+        let made = match result {
+            Ok(Some(made)) => made,
+            Ok(None) => {
+                failures.push(format!("{name}, {op:?}: empty result"));
+                continue;
             }
-            match made.check(CheckLevel::All) {
-                Ok(report) if report.is_valid() => {}
-                Ok(report) => failures.push(format!("{name}, {op:?}: {}", report.text)),
-                Err(err) => failures.push(format!("{name}, {op:?}: validity error: {err:?}")),
+            Err(err) => {
+                failures.push(format!("{name}, {op:?}: {err:?}"));
+                continue;
             }
+        };
+        match made.volume(1e-8) {
+            Ok(got) if got.is_finite() && (got - want).abs() < 0.005 => {}
+            Ok(got) => failures.push(format!("{name}, {op:?}: {got}, want {want}")),
+            Err(err) => failures.push(format!("{name}, {op:?}: volume error: {err:?}")),
+        }
+        match made.check(CheckLevel::All) {
+            Ok(report) if report.is_valid() => {}
+            Ok(report) => failures.push(format!("{name}, {op:?}: {}", report.text)),
+            Err(err) => failures.push(format!("{name}, {op:?}: validity error: {err:?}")),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

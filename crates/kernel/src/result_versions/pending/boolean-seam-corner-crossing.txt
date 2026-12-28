@@ -1,1 +1,1 @@
-boolean: preserve branch and parameter tangents of shallow crossings at a seam contact (#39891)
+boolean: preserve shallow seam crossings and classify near-tangent face sets from their trimmed interiors before marking them (#39891)
