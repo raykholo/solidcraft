@@ -335,9 +335,26 @@ fn chamfers_saved_too_large_by_0_73_0_that_are_refused_now_open_as_saved_and_say
 /// is `sqrt((11-4*sqrt(2))/3)`, between 1.33 and 1.34 mm. The warning truncates to 1.33.
 /// The unequal pair also builds with its inputs swapped and flip set. Without the fix
 /// these successful commands lack the warning.
+///
+/// Volume oracle: put `R=12`, `K=1+b`, `q=R*cos(t)-11`, `h=sqrt(K*K-q*q)`.
+/// The rolled feet are `B=(10*cos(t),10*sin(t),9-h)` and
+/// `U=(11+q/K,R*sin(t),9-h/K)`. On their chord `B+v*(U-B)` the xy Jacobian is
+/// `J0+v*J1`, where `L=11*(1-1/K)`, `A=R/K-10`,
+/// `J0=10*((L+A*cos(t))*cos(t)+2*sin(t)^2)`, `J1=2*(L*cos(t)+A)`.
+/// Integrating depth `H-v*Z`, `H=h-1`, `Z=h*(1-1/K)`, over v gives
+/// `H*J0+(H*J1-Z*J0)/2-Z*J1/3`. Add the round above z=8:
+/// `R*cos(t)*(x-(x*sqrt(1-x*x)+asin(x))/2)`, `x=q/K`.
+/// Integrate that sum from 0 to `t0=acos(11/R)`, add
+/// `(pi-t0)*2*b*(5+2/6)`, and double by symmetry. This gives the two cut volumes
+/// below, independently of the kernel; the ops test evaluates the same derived integral.
+/// Point classification is unavailable on this blend definition, so volume grades the body.
 #[test]
 fn a_bore_chamfer_beside_a_concave_round_says_how_narrow_it_is() {
-    for (first, second, flip, least) in [(2.0, 2.0, false, "1.33"), (2.0, 3.9, false, "1.2"), (3.9, 2.0, true, "1.2")] {
+    for (first, second, flip, least, cut) in [
+        (2.0, 2.0, false, "1.33", 129.245_575_093_001),
+        (2.0, 3.9, false, "1.2", 251.551_380_248_250),
+        (3.9, 2.0, true, "1.2", 251.551_380_248_250),
+    ] {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 8, "corner": [-30, -20, 0], "operation": "new", "body_name": "A"}));
         run(&mut s, "solid.box", json!({"length": 5, "width": 40, "height": 20, "corner": [12, -20, 0], "operation": "join"}));
@@ -350,16 +367,12 @@ fn a_bore_chamfer_beside_a_concave_round_says_how_narrow_it_is() {
         let result = s.model.results.iter().find(|r| r.name == "BoreChamfer").expect("the chamfer");
         assert!(result.error.is_none(), "{:?}", result.error);
         let warning = result.warning.as_deref().unwrap_or_default();
+        #[allow(clippy::print_stderr)]
+        eprintln!("DIAG engine_warning first={first} second={second} flip={flip} warning={warning:?}");
         assert!(warning.contains(&format!("the chamfer is {least} mm at its narrowest, 2 mm asked")), "{warning}");
-        let down: f64 = if flip { first } else { second };
-        let radius = 1.0 + down;
-        let h = (radius * radius - 1.0).sqrt();
-        let classes = run(
-            &mut s,
-            "inspect.classify_points",
-            json!({"body": "A", "points": [[10.5 + 0.5 / radius, 0, 9.0 - h * (1.0 + 1.0 / radius) / 2.0], [-11, 0, 8.0 - down / 2.0]]}),
-        );
-        assert_eq!(classes["results"][0]["class"], "on", "{classes}");
-        assert_eq!(classes["results"][1]["class"], "on", "{classes}");
+        let removed = before - volume(&mut s);
+        #[allow(clippy::print_stderr)]
+        eprintln!("DIAG engine_volume first={first} second={second} flip={flip} removed={removed} expected={cut}");
+        assert!((removed - cut).abs() < 1e-4, "{first}, {second}, {flip}: {removed} against {cut}");
     }
 }

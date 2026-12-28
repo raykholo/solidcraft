@@ -3234,7 +3234,10 @@ impl<'target> FilletSession<'target> {
         // it keeps the edges past a wall it is bigger than, before the corners trace it
         self.end_round_on_outline(k)?;
         // (not upstream) a round rolls over its faces' smooth far edges, the whole length
-        self.roll_over_tangent_edges(k)?;
+        let rollover = self.roll_over_tangent_edges(k);
+        #[allow(clippy::print_stderr)]
+        eprintln!("DIAG pretrace_result {rollover:?}");
+        rollover?;
         let SessionObjects {
             target,
             solvers,
@@ -4094,6 +4097,12 @@ impl<'target> FilletSession<'target> {
             .executive
             .create_fillet_brep(k, &mut self.objects, error_info);
         self.objects.band_cut_cache = None;
+        #[allow(clippy::print_stderr)]
+        eprintln!(
+            "DIAG brep_result result={res:?} code={} status={} reason={:?} comment={}",
+            self.executive.error.code, self.executive.error.status,
+            self.executive.error.no_room, self.executive.error.comment
+        );
         res?;
         self.note_rolled_chamfer_widths(k)
     }

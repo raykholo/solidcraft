@@ -209,7 +209,10 @@ impl FilletSession<'_> {
             let FilletObject::Solver(id) = *object else {
                 continue;
             };
-            match self.note_rolled_chamfer_width(k, id) {
+            let width = self.note_rolled_chamfer_width(k, id);
+            #[allow(clippy::print_stderr)]
+            eprintln!("DIAG width_end solver={id:?} result={width:?}");
+            match width {
                 Err(error) if error.is_cancelled() => return Err(error),
                 Ok(()) | Err(_) => {}
             }
@@ -222,6 +225,11 @@ impl FilletSession<'_> {
         let Some(chamfer) = base.chamfer else {
             return Ok(());
         };
+        #[allow(clippy::print_stderr)]
+        eprintln!(
+            "DIAG width_definition solver={id:?} on_curves={} generator={:?} rolled={:?} definition={chamfer:?}",
+            base.chamfer_on_curves, base.fsg, base.rolled_faces
+        );
         // Conics share the size preparation. A curved-section conversion stores equivalent
         // planar sizes, not the asked setbacks, so those cannot be compared here either.
         if base.chamfer_on_curves || base.fsg != Some(FilletSurfaceGenerator::Linear) {
@@ -257,11 +265,17 @@ impl FilletSession<'_> {
                     else {
                         continue;
                     };
-                    // Rails have already been trimmed at their ends. Their natural intervals
-                    // exclude run-ons used while solving corners, which are not in the result.
+                    // Measure the topological rail, not any extension of its backing curve.
+                    // This also applies to the extra rails split off during recovery.
+                    let rail_interval = edge::interval(self.objects.pseudo.brep(), rail)?;
+                    #[allow(clippy::print_stderr)]
+                    eprintln!(
+                        "DIAG width_rail geom={id:?} kind={:?} side={side} asked={asked} edge={edge_interval:?} rail={rail_interval:?} natural={:?}",
+                        geom.fillet_geom_type(), curve.natural_interval()
+                    );
                     let solutions = curve.global_curve_solve::<NoObject>(
                         k,
-                        &curve.natural_interval(),
+                        &rail_interval,
                         &edge_curve,
                         &edge_interval,
                         SolverOperation::Minimize,
@@ -269,6 +283,11 @@ impl FilletSession<'_> {
                         &CurveSolveOptions::default(),
                         SolutionRequested::Single,
                     )?;
+                    #[allow(clippy::print_stderr)]
+                    eprintln!(
+                        "DIAG width_values side={side} values={:?}",
+                        solutions.as_slice().iter().map(|s| s.start.solution_value).collect::<Vec<_>>()
+                    );
                     if let Some(solution) = solutions.get(0) {
                         let width = solution.start.solution_value;
                         if width.is_finite() && width >= 0.0 && width + base.approx_tol_3d < asked {

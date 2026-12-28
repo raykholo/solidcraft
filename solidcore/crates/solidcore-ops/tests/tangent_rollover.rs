@@ -343,11 +343,18 @@ fn assert_bore_rollover_noted(b: &Body, a: f64, down: f64, turn: bool) {
         [0.0, 0.0, 1.0]
     };
     let e = edge_at(b, at);
-    chamfer_sides_facing(b, &[e], a, ChamferSecond::Distance(down), up).unwrap();
+    #[allow(clippy::print_stderr)]
+    eprintln!("DIAG ops_begin top={a} down={down} turned={turn} before={before}");
+    let made = chamfer_sides_facing(b, &[e], a, ChamferSecond::Distance(down), up);
+    #[allow(clippy::print_stderr)]
+    eprintln!("DIAG ops_end top={a} down={down} turned={turn} result={made:?}");
+    made.unwrap_or_else(|err| panic!("asked top {a}, down {down}, turned {turn}: {err:?}"));
     let report = b.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{a}, {down}: {report}");
     let cut = before - b.volume(1e-9).unwrap();
     let expected = bore_rollover_removed_volume(a, down);
+    #[allow(clippy::print_stderr)]
+    eprintln!("DIAG ops_volume top={a} down={down} cut={cut} expected={expected}");
     assert!(
         (cut - expected).abs() < 1e-4,
         "{a}, {down}: cut {cut}, expected {expected}"
@@ -363,7 +370,8 @@ fn assert_bore_rollover_noted(b: &Body, a: f64, down: f64, turn: bool) {
 
 /// #41948: all four reported sizes keep their fixed-offset volume, derived in
 /// [`bore_rollover_removed_volume`], but must now report the smaller straight setback.
-/// Without the fix the geometry passes and the missing-warning assertion fails.
+/// A built rollover without the width measurement fails the warning assertion.
+/// A construction refusal must be resolved before that assertion can be reached.
 #[test]
 fn a_bore_chamfer_rolling_onto_a_concave_round_notes_its_width() {
     fixes();
@@ -373,7 +381,7 @@ fn a_bore_chamfer_rolling_onto_a_concave_round_notes_its_width() {
 }
 
 /// Reflection in x and a quarter turn about x preserve the volumes and widths derived in
-/// [`bore_rollover_removed_volume`]. Both must warn; neither warned before the fix.
+/// [`bore_rollover_removed_volume`]. Both must build and report the reduced width.
 #[test]
 fn a_bore_rollover_notes_the_same_width_mirrored_and_turned() {
     fixes();
@@ -399,28 +407,39 @@ fn a_bore_rollover_notes_the_same_width_mirrored_and_turned() {
     }
 }
 
-/// A warning belongs to the rolled result only. First require that warning (which fails
-/// without the fix), then chamfer the working 0.5 mm neighbor and require silence.
-/// Its top rail has radius 10.5<11, so it stays on the flat. Pappus gives a cut of
+/// A warning belongs to the rolled result only. Check the flat neighbors first, then require
+/// the rollover's warning (which fails without the fix), then check the neighbors again.
+/// Their top rails have radius at most 10.99<11, so they stay on the flat. Pappus gives a cut of
 /// `pi*a*b*(10+a/3)` for top a, down b: the triangle's area is a*b/2 and its centroid
 /// radius is 10+a/3. Swapping 0.5 and 0.75 checks the side order without any rollover.
+/// In particular the 0.99 control has 0.01 mm of flat left at its closest approach to
+/// the round, and its lower foot is at z=7.01, above the bore bottom at z=4.
+/// Its cut is `10.124433*pi`, leaving `21640 - 420.124433*pi` cubic mm.
 #[test]
 fn a_bore_chamfer_within_the_flat_keeps_its_volume_and_has_no_rollover_warning() {
     use solidcore_ops::blend::take_narrow_rim_chamfer;
     use solidcore_ops::{chamfer_sides_facing, ChamferSecond};
 
     fixes();
-    assert_bore_rollover_noted(&plate_with_a_rounded_rib_and_bore(), 2.0, 2.0, false);
-    for (a, down) in [(0.5, 0.5), (0.5, 0.75), (0.75, 0.5)] {
-        let b = plate_with_a_rounded_rib_and_bore();
-        let e = edge_at(&b, [0.0, 10.0, 8.0]);
-        chamfer_sides_facing(&b, &[e], a, ChamferSecond::Distance(down), [0.0, 0.0, 1.0]).unwrap();
-        let report = b.check(CheckLevel::All).unwrap();
-        assert!(report.is_valid(), "{report}");
-        let expected = 21640.0 - 410.0 * PI - bore_rollover_removed_volume(a, down);
-        let got = b.volume(1e-9).unwrap();
-        assert!((got - expected).abs() < 1e-5, "{got} against {expected}");
-        assert_eq!(take_narrow_rim_chamfer(), None);
+    let _ = take_narrow_rim_chamfer();
+    for after_rollover in [false, true] {
+        if after_rollover {
+            assert_bore_rollover_noted(&plate_with_a_rounded_rib_and_bore(), 2.0, 2.0, false);
+        }
+        for (a, down) in [(0.5, 0.5), (0.5, 0.75), (0.75, 0.5), (0.99, 0.99)] {
+            let b = plate_with_a_rounded_rib_and_bore();
+            let e = edge_at(&b, [0.0, 10.0, 8.0]);
+            #[allow(clippy::print_stderr)]
+            eprintln!("DIAG flat_begin top={a} down={down} after_rollover={after_rollover}");
+            chamfer_sides_facing(&b, &[e], a, ChamferSecond::Distance(down), [0.0, 0.0, 1.0])
+                .unwrap_or_else(|err| panic!("flat control top {a}, down {down}: {err:?}"));
+            let report = b.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "{report}");
+            let expected = 21640.0 - 410.0 * PI - bore_rollover_removed_volume(a, down);
+            let got = b.volume(1e-9).unwrap();
+            assert!((got - expected).abs() < 1e-5, "{got} against {expected}");
+            assert_eq!(take_narrow_rim_chamfer(), None);
+        }
     }
 }
 

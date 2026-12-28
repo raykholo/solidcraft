@@ -1488,6 +1488,11 @@ impl FilletSession<'_> {
             let station = chamfer
                 .zip(chamfer.and_then(ChamferDefinition::station_size))
                 .map(|(c, size)| size.scale(-det::cos(c.wedge)));
+            #[allow(clippy::print_stderr)]
+            eprintln!(
+                "DIAG offsets edge={id:?} stationwise={} first={r1:?} second={:?} definition={chamfer:?}",
+                station.is_some(), value(OP, second, index)?
+            );
             let angle = 20.0 * (crate::math::PI / 180.0);
             let solver = if let Some(scale) = &station {
                 // The constant-distance solver seeds a radius of chord / sqrt(2).
