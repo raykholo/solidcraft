@@ -1,0 +1,6 @@
+solidcore-ops tilted_tube
+solidcore-kernel side_arcs
+solidcore-kernel adv_surface_intersector
+solidcore-ops boolean
+solidcore-ops sweep
+solidcore-ops blend
