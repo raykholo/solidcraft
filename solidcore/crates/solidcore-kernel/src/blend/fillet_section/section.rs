@@ -2057,7 +2057,10 @@ impl GnSectionFsg {
                 Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => {
                     return Err(e)
                 }
-                Err(_) if feet_check => return Ok(None),
+                Err(error) if feet_check => {
+                    eprintln!("ROUND_STATION failed: s={s} seed={seed:?} radii={r:?} sides={side:?} solve_tol={solve_tol}: {error:?}");
+                    return Ok(None);
+                }
                 Err(e) => return Err(e),
             };
             for (f, &rf) in r.iter().enumerate() {
