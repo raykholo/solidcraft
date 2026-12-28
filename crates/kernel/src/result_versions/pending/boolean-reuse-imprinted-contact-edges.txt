@@ -1,1 +1,1 @@
-boolean: face imprints reuse a certified coincident contact edge without enlarging its zone, preserving the groove walls and bottom-face uses (#39221)
+boolean: only the contact-edge retry reuses a certified coincident contact edge without enlarging its zone, preserving groove walls and bottom-face uses; successful ordinary Booleans keep their result (#39221)

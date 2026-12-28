@@ -49,6 +49,35 @@ use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::topology_traverser::face_edges;
 use crate::topology::{edge, Brep, EdgeId, FaceId, VertexId};
 
+/// Whether two operands have touching face boxes on one certified analytic surface.
+/// This only selects retention for a possible whole-Boolean contact retry: a missing
+/// surface, an undecided comparison or a failed query leaves the ordinary operation alone.
+/// Boxes are computed once per face, and compared before any surface coincidence test.
+#[must_use]
+pub fn has_coincident_face_pair(k: &crate::Kernel, a: &Brep, b: &Brep) -> bool {
+    let boxes = |body: &Brep| {
+        body.faces()
+            .ids()
+            .filter_map(|f| {
+                crate::query::face::p1::calculate_bounding_box(k, body, f, false)
+                    .ok()
+                    .map(|bounds| (f, bounds))
+            })
+            .collect::<Vec<_>>()
+    };
+    let (a_boxes, b_boxes) = (boxes(a), boxes(b));
+    for (fa, a_box) in &a_boxes {
+        for (fb, b_box) in &b_boxes {
+            if !a_box.are_disjoint(b_box, 0.0)
+                && same_analytic_faces_coincide(k, a, *fa, b, *fb).unwrap_or(false)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Certified surface coincidence of two analytic faces (planes via [`same_surface`], quadrics via
 /// `same_analytic_surface`). Unlike [`crate::boolean::merge::p1::faces_coincide`], returns `false`
 /// when either surface is missing, their kinds differ, or the comparison is undecided.

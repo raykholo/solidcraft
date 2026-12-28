@@ -1,0 +1,1 @@
+boolean: keep the ordinary result beside a closed groove; retry refused or unsound solid booleans with mated-contact imprints only for touching coincident faces, keeping the first refusal unless the retry proves a sound body with every piece (#39221)

@@ -1,1 +1,1 @@
-boolean: coincident faces acquire contact edges even when their mates already bound other faces (#39221)
+boolean: run the ordinary Boolean first; only after refusal or failure of its existing result check with a contact edge encountered, retry the whole Boolean with mated-edge imprinting and accept only an answer passing the same check (#39221)

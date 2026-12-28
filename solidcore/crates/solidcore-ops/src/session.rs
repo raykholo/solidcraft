@@ -50,7 +50,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use solidcore::blend::fillet_section::definition::StationMemo;
 use solidcore::kernel::{
     AddedCrossings, CancelToken, ContactReading, ContactReadings, CornerEnds, Dip, GapClosing,
-    Grazes, HookTurns, KeptShort, Kernel, KernelOptions, NodeEnds, PoleReading, PoleReadings,
+    Grazes, HookTurns, KeptShort, Kernel, KernelOptions, MatedContacts, NodeEnds, PoleReading,
+    PoleReadings,
     UpstreamFixes,
 };
 pub use solidcore::surface::sphere::BallTurn;
@@ -358,7 +359,8 @@ fn reading_contacts<R>(readings: ContactReadings, f: impl FnOnce() -> R) -> R {
     let own = CONTACTS.with(|c| c.borrow().clone());
     let readings = readings
         .with_poles(own.poles().clone())
-        .with_kept_short(own.kept_short().clone());
+        .with_kept_short(own.kept_short().clone())
+        .with_mated_contacts(own.mated_contacts().clone());
     with_readings(readings, f)
 }
 
@@ -583,6 +585,45 @@ fn settled<T>(
     }
     let others = readings.others().map(by).collect();
     settling(first, others, attempt, stands)
+}
+
+/// Runs a whole operation by the ordinary Boolean path first. Only after that
+/// answer fails `stands`, and a mated contact edge was encountered, does it run
+/// again with contact transfers and imprints. The second answer must pass the
+/// same check; otherwise the first answer, words and failure code stand.
+///
+/// The caller retains its inputs before the consuming first attempt, reusing
+/// copies its result checks already need where possible. `stands` must accept
+/// stopped work so it is returned without retry.
+/// Nested calls inherit the attempt and do not start another contact retry.
+pub fn settling_mated_contacts<T>(mut attempt: impl FnMut() -> T, stands: impl Fn(&T) -> bool) -> T {
+    let own = CONTACTS.with(|c| c.borrow().clone());
+    if later_try() || own.mated_contacts().is_active() {
+        return attempt();
+    }
+    let contacts = MatedContacts::ordinary();
+    let first = with_readings(
+        own.clone().with_mated_contacts(contacts.clone()),
+        &mut attempt,
+    );
+    if !contacts.met() || stands(&first) {
+        return first;
+    }
+    let (words, code) = (take_failure_detail(), take_failure_code());
+    let second =
+        trying_again(|| with_readings(own.with_mated_contacts(contacts.retry()), &mut attempt));
+    if stands(&second) {
+        return second;
+    }
+    DETAIL.with(|d| d.replace(words));
+    CODE.with(|c| c.set(code));
+    first
+}
+
+/// The enclosing whole operation's contact-edge attempt, for a consuming Boolean
+/// already inside a kernel call when its selector starts.
+pub(crate) fn mated_contacts() -> MatedContacts {
+    CONTACTS.with(|c| c.borrow().mated_contacts().clone())
 }
 
 /// Runs `attempt` with this thread's readings, and once more where its answer does not stand
