@@ -1,0 +1,7 @@
+solidcraft-engine graze_side_saved
+solidcore-offset net
+solidcore-offset reach
+solidcore-ops offset
+solidcore-ops quintic
+solidcore-ops shell
+solidcraft-engine offset_face
