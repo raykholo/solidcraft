@@ -48111,3 +48111,195 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// A rounded rectangle has area 4AB - (4-pi)R^2. With t=z/32,
+/// A=40-28t, B=30-18t, R=10-5t, integration gives the loft volume
+/// 75264-(5600/3)(4-pi). The 12 mm collar contributes
+/// 57600-1200(4-pi), hence 132864-(9200/3)(4-pi) in total.
+/// This pins the literal input; tangent-matched runs can change its interior.
+/// The blended volume is checked only for positive material removal, not against
+/// an unproved closed form. Both orientations must build, retaining every pick.
+#[test]
+fn a_rounded_loft_rim_builds_together_after_its_contacts_are_split() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_ops::sweep::loft;
+
+    all_fixes();
+    let profile = |a: f64, b: f64, r: f64, z: f64| {
+        let at = |x, y| [x, y, z];
+        let line = |x0, y0, x1, y1| Curve::Line {
+            start: at(x0, y0),
+            end: at(x1, y1),
+        };
+        let arc = |x, y, start, end| Curve::Arc {
+            center: at(x, y),
+            axis: [0.0, 0.0, 1.0],
+            reference: [1.0, 0.0, 0.0],
+            radius: r,
+            start,
+            end,
+        };
+        vec![
+            line(-a + r, -b, a - r, -b),
+            arc(a - r, -b + r, -PI / 2.0, 0.0),
+            line(a, -b + r, a, b - r),
+            arc(a - r, b - r, 0.0, PI / 2.0),
+            line(a - r, b, -a + r, b),
+            arc(-a + r, b - r, PI / 2.0, PI),
+            line(-a, b - r, -a, -b + r),
+            arc(-a + r, -b + r, PI, 3.0 * PI / 2.0),
+        ]
+    };
+    let lower = profile(40.0, 30.0, 10.0, 0.0);
+    let upper = profile(12.0, 12.0, 5.0, 32.0);
+    let lofted = loft(&[lower.clone(), upper], 1, true).unwrap();
+    let collar = extrude(
+        &lower,
+        [0.0, 0.0, -1.0],
+        12.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let raw = boolean(lofted, collar, BooleanOp::Union).unwrap().unwrap();
+    let raw_want = 132_864.0 - (9_200.0 / 3.0) * (4.0 - PI);
+    assert!(rel(raw.volume(1e-9).unwrap(), raw_want) < 1e-8);
+    assert!(raw.check(CheckLevel::All).unwrap().is_valid());
+
+    // The command supplies drawn-curve runs. Reproduce its tangent-joint matching too;
+    // it can change the point correspondence between sections, hence the loft's volume.
+    use solidcore_ops::sweep::{loft_runs, LoftCurve, LoftRunSection};
+    let section = |a: f64, b: f64, r: f64, z: f64| {
+        let line = |x0, y0, x1, y1| LoftCurve {
+            degree: 1,
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            points: vec![[x0, y0, z, 1.0], [x1, y1, z, 1.0]],
+        };
+        let arc = |x0, y0, x1, y1, x2, y2| {
+            let w = 0.5_f64.sqrt();
+            LoftCurve {
+                degree: 2,
+                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                points: vec![
+                    [x0, y0, z, 1.0],
+                    [w * x1, w * y1, w * z, w],
+                    [x2, y2, z, 1.0],
+                ],
+            }
+        };
+        LoftRunSection {
+            pieces: vec![
+                line(-a + r, -b, a - r, -b),
+                arc(a - r, -b, a, -b, a, -b + r),
+                line(a, -b + r, a, b - r),
+                arc(a, b - r, a, b, a - r, b),
+                line(a - r, b, -a + r, b),
+                arc(-a + r, b, -a, b, -a, b - r),
+                line(-a, b - r, -a, -b + r),
+                arc(-a, -b + r, -a, -b, -a + r, -b),
+            ],
+            joins: vec![false; 8],
+        }
+    };
+    let runs = loft_runs(
+        &[
+            section(40.0, 30.0, 10.0, 0.0),
+            section(12.0, 12.0, 5.0, 32.0),
+        ],
+        true,
+        true,
+        true,
+    )
+    .unwrap();
+    let curves: Vec<Vec<Curve>> = runs
+        .into_iter()
+        .map(|runs| {
+            runs.into_iter()
+                .map(|run| {
+                    let c = run.curve;
+                    Curve::Nurbs {
+                        degree: c.degree,
+                        points: c
+                            .points
+                            .into_iter()
+                            .map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3], h[3]])
+                            .collect(),
+                        knots: c.knots,
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let lofted = loft(&curves, 1, true).unwrap();
+    let collar = extrude(
+        &lower,
+        [0.0, 0.0, -1.0],
+        12.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let input = boolean(lofted, collar, BooleanOp::Union).unwrap().unwrap();
+    let before = input.volume(1e-9).unwrap();
+    assert!(input.check(CheckLevel::All).unwrap().is_valid());
+    // Hand-derived overall size: x -40..40, y -30..30, z -12..32.
+    // These cap edges pin every extremum, also after the tangent-joint matching.
+    for p in [
+        [0.0, 30.0, -12.0],
+        [0.0, -30.0, -12.0],
+        [40.0, 0.0, -12.0],
+        [-40.0, 0.0, -12.0],
+        [0.0, 12.0, 32.0],
+        [12.0, 0.0, 32.0],
+    ] {
+        let _ = edge_at(&input, p);
+    }
+
+    for hand in [1.0, -1.0] {
+        let body = input.copy().unwrap();
+        if hand < 0.0 {
+            body.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+        }
+        assert!(rel(body.volume(1e-9).unwrap(), before) < 1e-8);
+        assert!(body.check(CheckLevel::All).unwrap().is_valid());
+        let seed = edge_at(&body, [0.0, 30.0, 0.0]);
+        let chain = tangent_chain(&body, None, &[seed], &[], 2.0_f64.to_radians())
+            .unwrap()
+            .members;
+        assert_eq!(chain.len(), 8);
+
+        // 0.15 is the reported working neighbour; 1 and 3 are the requested sizes.
+        for size in [0.15, 1.0, 3.0] {
+            let b = body.copy().unwrap();
+            let options = BlendOptions {
+                turn: Turn::Auto,
+                edge_overflow: EdgeOverflow::KeepEdges,
+                ..BlendOptions::default()
+            };
+            let made = blend_with(
+                &b,
+                Blend::Round,
+                &chain,
+                &[size],
+                &[],
+                Corners::Filled,
+                options,
+            )
+            .unwrap();
+            let report = b.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "{}", report.text);
+            assert!(made.dropped.iter().all(|d| !d));
+            let got = b.volume(1e-9).unwrap();
+            assert!(0.0 < got && got < before);
+        }
+    }
+    tunnel_rim_rounds(13.0, 0.0, true, &[0.1, 0.2, 0.3]);
+}

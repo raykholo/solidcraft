@@ -2074,6 +2074,22 @@ fn split_from_before(
             Ok(_) | Err(_) => {}
         }
     }
+    // The overflow-first route has already failed, including both split attempts above.
+    // Pieces at contact crossings must now be built together: stopping to classify their
+    // overflow again only returns work to the route that could not build them. Keep every
+    // earlier successful route, including the whole-junction split, ahead of this retry.
+    if p.overflow.is_some() {
+        let together = Pass {
+            overflow: None,
+            ..p.clone()
+        };
+        k.blend_face_log = log_before.cloned();
+        match pass_split_at_contact_crossings(k, b, &together, split_at_junction_crossings) {
+            Ok(Some(Ok(made))) => return Ok(Some(made)),
+            Err(e) if e.is_cancelled() => return Err(e),
+            Ok(_) | Err(_) => {}
+        }
+    }
     b.restore(failed);
     k.blend_face_log = log_failed;
     crate::session::note_back(note);
