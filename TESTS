@@ -1,0 +1,7 @@
+solidcraft-engine equal_width
+solidcraft-engine shell
+solidcore-offset offset
+solidcore-ops shell
+solidcore-ops thicken
+solidcore offset
+solidcraft-engine thicken
