@@ -1,0 +1,1 @@
+boolean: keep every accepted ordinary result; only a refused solid Boolean that met a mated contact edge retries with contact imprints and transfers, keeping the first refusal unless the retry proves a sound body with every piece (#39221)
