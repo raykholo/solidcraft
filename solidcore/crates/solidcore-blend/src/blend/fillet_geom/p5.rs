@@ -672,6 +672,17 @@ const OP_SPLIT: &str = "blend::fillet_geom::p5::FilletBrep::update_geom_split_fa
 
 // ---- helpers --------------------------------------------------------------------------
 
+// Diagnostic-only, ignores closed stderr pipes instead of panicking.
+macro_rules! probe {
+    ($($args:tt)*) => {{
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stderr().lock(),
+            format_args!("{}\n", format_args!($($args)*)),
+        );
+    }};
+}
+pub(crate) use probe;
+
 /// The global point solve options naming `curve` ([`CurveObjectHandle`]): the curve
 /// itself (upstream `this`, id `0`) and the analytic replacement its curve cache may make
 /// (id `1`). The replacement's handle carries the rail's own interval, which holds only
@@ -3823,6 +3834,7 @@ impl FilletBrep {
 
             // init Trim interval = 3DCurve->NaturalInterval
             let mut trim_ivl = rail_curve.natural_interval();
+            crate::blend::fillet_geom::p5::probe!("DIAG trim geometry={g:?} side={ii} rail={rail:?} interval={trim_ivl:?} processed=({v0_processed},{v1_processed}) vertices=({pnt0:?},{pnt1:?})");
 
             // Pick a point out in the middle.
             let param = trim_ivl.evaluate(0.34567);
@@ -3951,6 +3963,20 @@ impl FilletBrep {
                         SolutionRequested::All,
                         &opts,
                     )?;
+                    let mut old = sols.get(0).and_then(|s| {
+                        s.start.parameters.first().map(|&t| (t, s.start.solution_value))
+                    });
+                    for s in sols.as_slice().iter().skip(1) {
+                        if let (Some((_, best)), Some(&t)) = (old, s.start.parameters.first()) {
+                            if t > param1 && s.start.solution_value <= best {
+                                old = Some((t, s.start.solution_value));
+                            }
+                        }
+                    }
+                    for s in sols.as_slice() {
+                        crate::blend::fillet_geom::p5::probe!("DIAG trim_foot geometry={g:?} side={ii} kind={:?} start={:?} end={:?}",
+                            s.solution_type, s.start, s.end);
+                    }
                     param2 = rail_end_parameter(
                         sols.as_slice()
                             .iter()
@@ -3959,6 +3985,7 @@ impl FilletBrep {
                         app_tol,
                     )
                     .ok_or_else(|| defect(OP_TRIM, RAIL_END_NO_SOLUTION))?;
+                    crate::blend::fillet_geom::p5::probe!("DIAG trim_pick geometry={g:?} side={ii} start={param1:.17e} old={old:?} selected={param2:.17e} tolerance={app_tol:.17e}");
 
                     // fork 7d79866: no end span shorter than the zone tolerance
                     let mut from_start = Extent1d::default();
@@ -3977,6 +4004,7 @@ impl FilletBrep {
                         app_tol,
                     )?;
 
+                    crate::blend::fillet_geom::p5::probe!("DIAG trim_snap geometry={g:?} side={ii} solved={solved:.17e} snapped={param2:.17e}");
                     // set Vertexuse1->UVPoint on filletSurface
                     self.fillet_vertexuse_mut(vu1)?
                         .set_uv_point(Point2::new(param2, iso_v));

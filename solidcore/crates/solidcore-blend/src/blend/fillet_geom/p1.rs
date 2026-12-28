@@ -4108,6 +4108,7 @@ pub fn examine_n_fix_fillet_geoms_with_solvers(
             (start_uv, end_uv) = (uv2, uv1);
         }
         *matched_i = [start_uv, end_uv];
+        crate::blend::fillet_geom::p5::probe!("DIAG join_row geometry={geom:?} at_start={at_start} domain={domain:?} vertices=({start_pnt:?},{end_pnt:?}) row=({pnt1:?},{pnt2:?}) gaps=({start_dist:.17e},{end_dist:.17e}) tolerance={dist_tol:.17e}");
 
         if start_dist < dist_tol && end_dist < dist_tol {
             *adjust = false;

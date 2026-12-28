@@ -4789,6 +4789,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             }
             let noted_before = self.error.code;
             if let Err(stage) = caught(access.edges_calculate(k, corner, self))? {
+                crate::blend::fillet_geom::p5::probe!("DIAG corner_edges_failure cause={stage:?}");
                 return self.corner_edges_failure(access, corner, noted_before, stage);
             }
             index += 1;

@@ -5042,6 +5042,45 @@ impl CornerEdgeAccess<FilletObject> for SessionObjects<'_> {
         let corner = corners
             .get_mut(id.0 as usize)
             .ok_or_else(|| invalid("corner is not live"))?;
+        crate::blend::fillet_geom::p5::probe!(
+            "DIAG corner id={id:?} type={:?} closed_join={} closed_turn={} original={:?} at={:?} edges={:?}",
+            corner.corner_type(), corner.is_closed_join(), corner.is_closed_turn(),
+            corner.filleted_vertex(),
+            corner.filleted_vertex().map(|v| target.vertex(v).map(|r| r.point)),
+            corner.edges,
+        );
+        for &v in &corner.vertices {
+            crate::blend::fillet_geom::p5::probe!("DIAG vertex id={v:?} record={:?} point={:?}", pseudo.fillet_vertex(v), pseudo.vertex_point(v));
+            if let Ok(point) = pseudo.vertex_point(v) {
+                for (g, geom) in pseudo.geoms().iter().enumerate() {
+                    for rail in geom.rails.into_iter().flatten() {
+                        if let Ok(Some(curve)) = crate::topology::edge::curve(pseudo.brep(), rail) {
+                            let ivl = curve.natural_interval();
+                            let opts = crate::curve::curve::p1::GlobalPointSolveOptions {
+                                handle: Some(crate::blend::fillet_geom::p1::CurveObjectHandle { id: 0, ivl }),
+                                analytic_handle: Some(crate::blend::fillet_geom::p1::CurveObjectHandle { id: 1, ivl }),
+                                ..Default::default()
+                            };
+                            crate::blend::fillet_geom::p5::probe!("DIAG corner_rail geometry={g} rail={rail:?} kind={:?} interval={ivl:?} ends={:?}",
+                                geom.geom_type,
+                                [curve.evaluate_point(k, ivl.min()), curve.evaluate_point(k, ivl.max())]);
+                            match curve.global_point_solve(k, &ivl,
+                                crate::geom::global_solver::SolverOperation::Minimize,
+                                point, corner.approx_tol_3d,
+                                crate::geom::global_solver::SolutionRequested::All, &opts) {
+                                Ok(sols) => {
+                                    for s in sols.as_slice() {
+                                        crate::blend::fillet_geom::p5::probe!("DIAG corner_foot vertex={v:?} geometry={g} rail={rail:?} tolerance={:.17e} kind={:?} start={:?} end={:?}",
+                                            corner.approx_tol_3d, s.solution_type, s.start, s.end);
+                                    }
+                                }
+                                Err(e) => crate::blend::fillet_geom::p5::probe!("DIAG corner_foot vertex={v:?} geometry={g} rail={rail:?} error={e:?}"),
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Not the fork's: the Mitre turn that ends on its end face places Q, where its
         // crease meets that face, once both rounds are traced; its mitre and end ribs are
         // then built between placed ends by their own kinds. A corner whose crease does not
@@ -5399,6 +5438,8 @@ impl CornerEdgeAccess<FilletObject> for SessionObjects<'_> {
                         context.target,
                         Some(&mut note),
                     );
+                crate::blend::fillet_geom::p5::probe!("DIAG corner_edge corner={:?} edge={edge:?} record={:?} result={result:?}",
+                    context.corner, context.pseudo.fillet_edge(edge));
                 replay_corner_error(context.error, &note);
                 result
             },

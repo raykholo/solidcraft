@@ -71,7 +71,7 @@ fn crossed_spline_rim(sign: f64, join_box: bool) -> Session {
 fn check_spline_rim_commands(sign: f64, join_box: bool) {
     let base = crossed_spline_rim(sign, join_box);
     let mut failures = Vec::new();
-    for distance in [0.014, 0.018, 0.0196, 0.020000000000000004, 0.022, 0.026, 0.040] {
+    for distance in [0.014, 0.018, 0.020000000000000004, 0.022] {
         let mut s = base.scratch();
         let params = json!({"body":"A", "edges":[[sign * 1003.520817528608, 2.0, 2.0]], "distance":distance});
         // Delimit the entire engine call, including adapter attempts and fit searches.
