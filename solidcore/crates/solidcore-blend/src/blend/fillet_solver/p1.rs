@@ -743,7 +743,8 @@ pub struct FilletSolver {
     /// ([`crate::blend::chamfer_section::offsets`]), not the straight section's. A two-distance
     /// round's exact conic between faces that bend in the section is built only from those.
     pub chamfer_on_curves: bool,
-    /// The exact section's requested contacts, in support order: along each face's tangent
+    /// The exact section's requested contacts on the crossing opposite the edge's local one,
+    /// in support order: along each face's tangent
     /// into the face and square to it towards the other face. These identify the intended
     /// offset-intersection component even where it is farther from the picked edge.
     pub(crate) chamfer_section_feet: Option<[[f64; 2]; 2]>,

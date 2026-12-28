@@ -105,8 +105,9 @@
 //!   otherwise solves globally on the base, which finds a point on a closed surface's seam
 //!   once at each end of the period and refuses the two answers.
 //! - **Exact-section contacts.** A prepared chamfer or two-distance round keeps its
-//!   dimensioned feet as well as its offsets. Initial values on the original supports
-//!   start at those feet: edge-near guesses can select another offset crossing.
+//!   dimensioned feet when they select the crossing opposite the edge's local one.
+//!   Initial values on the original supports then start at those feet. The local crossing
+//!   keeps its existing initialization, including limiting tangent contacts.
 
 use crate::blend::edge_support::FanParameter;
 use crate::blend::fillet_custom_solver::{
@@ -527,7 +528,8 @@ impl ConstantRadiusOps for SurfaceSurfaceFs {
 /// of a solver of class `S`. Without `do_surf2_calcs` nothing is touched (`None`).
 /// Otherwise the point of `surface1` at the guess `rGuessT[surface1_index..+2]` is
 /// carried to the other rail. A prepared exact-section chamfer initializes both supports
-/// from its requested contacts; otherwise the other guess comes through its edge use's
+/// from its requested contacts when they select the other crossing; otherwise the other
+/// guess comes through its edge use's
 /// UV trim curve (when it lies on that rail's base surface; made when missing, solidcore's,
 /// #2826) or a global point
 /// solve on the base when there is none or that UV point is near a parametric
