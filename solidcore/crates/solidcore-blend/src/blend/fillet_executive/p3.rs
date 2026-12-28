@@ -3626,6 +3626,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
     ///
     /// # Errors
     /// The refusal as `SM_ERR`, noted in the error info; those of the checks.
+    #[allow(clippy::print_stderr)] // temporary diagnostic patch, never a shipped change
     fn choose_cliff_overflow(
         &mut self,
         k: &mut Kernel,
@@ -3658,6 +3659,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         while let Some(solver) = self.solvers.get(index).copied() {
             index += 1;
             let judged = access.geometry_rails_fit_judged(k, solver, self)?;
+            eprintln!("DIAG rails solver_index={index} judged={judged:?}");
             let continued = !judged.continued_cliffs.is_empty();
             self.passed_end_rim |= judged.end_rim_passed;
             if judged.concave_overflow_trim {
@@ -3684,6 +3686,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             } else {
                 (false, None)
             };
+            eprintln!(
+                "DIAG ends solver_index={index} fit={end_fit} has_partner={}",
+                end_partner.is_some()
+            );
             // Not the fork's (SolidCraft #27668): a chamfer whose rail, at an Nx1 end of
             // mixed convexity, runs off its face into the material before the end face
             // overflows that face as a run off it between the edge's ends does (neither
@@ -3715,6 +3721,9 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             if adds_material && !judged.fit {
                 end_fit = access.geometry_end_sections_fit(k, solver, self)?.0;
             }
+            eprintln!(
+                "DIAG decision solver_index={index} adds_material={adds_material} end_fit={end_fit}"
+            );
             let bounded_cliff = continued && judged.fit && end_fit;
             unbounded_overflow |= !(bounded_cliff
                 && (judged.across_cliff_join
@@ -3883,6 +3892,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 }
             }
             if let Some((reason, why)) = why {
+                eprintln!(
+                    "DIAG overflow reason={reason:?} why={why} edge_count={}",
+                    overflowing.len()
+                );
                 // the fork's 49f393d (WR-696): the largest radius at which the overflowing
                 // blends' rails stay on their faces (where a boundary of a face first meets a
                 // rail): open, so less the fit margin (NoteOpenFit)

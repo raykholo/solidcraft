@@ -11,6 +11,63 @@ fn run(s: &mut Session, command: &str, params: Value) -> Value {
     s.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e}"))
 }
 
+/// Diagnostic reproduction of #35915, including the tangent arcs that a four-sided reduction loses.
+/// The revolved support is a cylinder plus hemisphere: V = pi R^2 (H + 2 R / 3),
+/// R = 34.29, H = 50.800254. The final round must use the requested 4.7752 mm radius.
+#[test]
+fn twin_lobe_valley_round_reproduction() {
+    let mut s = Session::default();
+    let steps = [
+        ("sketch.create", json!({"plane":{"origin":[0,0,0],"x_dir":[1,0,0],"y_dir":[0,0,1]},"name":"DomeSketch"})),
+        ("sketch.line", json!({"points":[[0,0],[34.29,0],[34.29,50.800254]]})),
+        ("sketch.arc.center_point", json!({"center":[0,50.800254],"start":[34.29,50.800254],"end":[0,85.090254]})),
+        ("sketch.line", json!({"points":[[0,85.090254],[0,0]]})),
+        ("sketch.finish", json!({})),
+        ("solid.revolve", json!({"sketch":"DomeSketch","axis":"y","angle":"360 deg","operation":"new","body_name":"Body1"})),
+        ("sketch.create", json!({"plane":{"origin":[0,-69.85,0],"x_dir":[1,0,0],"y_dir":[0,0,1]},"name":"BossSketch"})),
+        ("sketch.arc.center_point", json!({"center":[0,75.438],"start":[9.18693745,78.39794667],"end":[-9.18693745,78.39794667]})),
+        ("sketch.line", json!({"points":[[-9.18693745,78.39794667],[-14.7474522,61.13949341]]})),
+        ("sketch.arc.center_point", json!({"center":[0,56.388],"start":[-14.7474522,61.13949341],"end":[-14.7474522,51.63650659]]})),
+        ("sketch.line", json!({"points":[[-14.7474522,51.63650659],[-9.18693745,34.37805333]]})),
+        ("sketch.arc.center_point", json!({"center":[0,37.338],"start":[-9.18693745,34.37805333],"end":[9.18693745,34.37805333]})),
+        ("sketch.line", json!({"points":[[9.18693745,34.37805333],[14.7474522,51.63650659]]})),
+        ("sketch.arc.center_point", json!({"center":[0,56.388],"start":[14.7474522,51.63650659],"end":[14.7474522,61.13949341]})),
+        ("sketch.line", json!({"points":[[14.7474522,61.13949341],[9.18693745,78.39794667]]})),
+        ("sketch.finish", json!({})),
+        (
+            "solid.extrude",
+            json!({"sketch":"BossSketch","distance":69.6,"direction":"negative","operation":"new","body_name":"Boss1","name":"BossExtrude"}),
+        ),
+        ("solid.pattern.circular", json!({"features":["BossExtrude"],"axis":"z","count":2,"angle":"45 deg"})),
+        ("solid.combine", json!({"target":"Body1","tools":["Boss1","Boss1 (2)"],"operation":"join"})),
+    ];
+    for (i, (command, params)) in steps.into_iter().enumerate() {
+        eprintln!("DIAG command step={} command={command}", i + 1);
+        s.execute(command, &params).unwrap_or_else(|e| panic!("step {} {command}: {e:?}", i + 1));
+        if i == 5 {
+            let measured = run(&mut s, "inspect.measure", json!({}));
+            let got = measured["total"]["volume_mm3"].as_f64().expect("step 6 dome volume");
+            let want = std::f64::consts::PI * 34.29 * 34.29 * (50.800254 + 2.0 * 34.29 / 3.0);
+            assert!((got - want).abs() < 1e-5, "step 6 dome volume {got}, expected {want}");
+        }
+    }
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "setup: {:?}", s.model.results);
+    {
+        let state = s.model.state();
+        let body = &state.body("Body1").expect("step 19 joined body").body;
+        assert!(body.validity().is_empty(), "step 19: {:?}", body.validity());
+        let chain = solidcraft_kernel::tangent_chain(body, &[Vec3::new(15.494, -37.406, 56.388)]).expect("step 19 valley chain");
+        eprintln!("DIAG selected_chain={chain:?}");
+    }
+    let result = s.execute("solid.fillet", &json!({"body":"Body1","edges":[[15.494,-37.406,56.388]],"radius":4.7752}));
+    eprintln!("DIAG command step=20 result={result:?}");
+    assert!(result.is_ok(), "R4.7752 valley round: {result:?}");
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "round: {:?}", s.model.results);
+    let state = s.model.state();
+    let body = &state.body("Body1").expect("step 20 rounded body").body;
+    assert!(body.validity().is_empty(), "step 20: {:?}", body.validity());
+}
+
 fn bottom_rounds() -> Session {
     let mut s = Session::default();
     run(&mut s, "parameters.change", json!({"name":"corner_radius", "expression":"2 mm"}));

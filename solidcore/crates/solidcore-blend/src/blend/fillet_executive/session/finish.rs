@@ -1124,6 +1124,7 @@ impl FilletSession<'_> {
     /// law's corners as [`Self::do_fillet`] does. It runs in [`Self::do_fillet`]'s
     /// [`NetScope`] too, so a session filleted step by step reads a round kept as its
     /// definition through its certified net as [`Self::do_fillet`] does.
+    #[allow(clippy::print_stderr)] // temporary diagnostic patch, never a shipped change
     pub fn do_filleting(
         &mut self,
         k: &mut Kernel,
@@ -1132,6 +1133,10 @@ impl FilletSession<'_> {
         let tolerance = self.net_tolerance(k);
         NetScope::within_mut(k, tolerance, |k| {
             let (status, split_and_logged) = self.filleting_split_and_logged(k, error_out);
+            eprintln!(
+                "DIAG session status={status:?} split={split_and_logged:?} info={:?}",
+                self.error_info()
+            );
             status.and(split_and_logged)
         })
     }

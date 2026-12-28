@@ -433,6 +433,7 @@ fn boundary_requires_cut_at(
 /// # Errors
 /// Those `SolidError::is_unported_or_cancelled` passes on (cancellation, unported callees,
 /// unavailable face trims, a spent certificate budget) only.
+#[allow(clippy::print_stderr)] // temporary diagnostic patch, never a shipped change
 fn leaves_across_tangent_edge_at(
     k: &Kernel,
     target: &mut Brep,
@@ -443,7 +444,9 @@ fn leaves_across_tangent_edge_at(
     at: VertexId,
     tangency_tol: f64,
 ) -> Result<bool> {
-    match tangent_leave_proven(k, target, intervals, curve, face, ball, at, tangency_tol) {
+    let proved = tangent_leave_proven(k, target, intervals, curve, face, ball, at, tangency_tol);
+    eprintln!("DIAG tangent_leave face={face:?} far={at:?} result={proved:?}");
+    match proved {
         Err(e) if e.is_unported_or_cancelled() => Err(e),
         Err(_) => Ok(false),
         ok => ok,
@@ -491,6 +494,7 @@ fn ball_over_face(
 ///
 /// # Errors
 /// Those of the topology queries, of the tangency test and of the surface evaluations.
+#[allow(clippy::print_stderr)] // temporary diagnostic patch, never a shipped change
 fn tangent_leave_proven(
     k: &Kernel,
     target: &mut Brep,
@@ -518,10 +522,14 @@ fn tangent_leave_proven(
             let EntityRef::Edge(e) = o.target_entity()? else {
                 continue;
             };
-            if !edge::vertices(target, e, None)?.contains(&Some(at)) {
+            let incident = edge::vertices(target, e, None)?.contains(&Some(at));
+            eprintln!("DIAG exit face={face:?} edge={e:?} far={at:?} incident={incident}");
+            if !incident {
                 continue;
             }
-            if !test_manifold_tangent_rollover(k, target, e, tangency_tol)?.0 {
+            let tangent = test_manifold_tangent_rollover(k, target, e, tangency_tol)?.0;
+            eprintln!("DIAG exit edge={e:?} tangent={tangent} tolerance={tangency_tol}");
+            if !tangent {
                 continue;
             }
             let folds = match ball {
@@ -530,6 +538,10 @@ fn tangent_leave_proven(
                 }
                 None => None,
             };
+            eprintln!(
+                "DIAG exit edge={e:?} has_ball={} folds={folds:?}",
+                ball.is_some()
+            );
             if folds == Some(false) {
                 return Ok(true);
             }
@@ -575,6 +587,7 @@ fn ball_folds_beyond(
 ///
 /// # Errors
 /// Those of the topology queries, the drops and the evaluations.
+#[allow(clippy::print_stderr)] // temporary diagnostic patch, never a shipped change
 fn fold_factors_beyond(
     k: &Kernel,
     target: &Brep,
@@ -611,6 +624,10 @@ fn fold_factors_beyond(
     let n_b = surface.evaluate_normal(k, on_b.result_uv, Side::Left, Side::Left)?;
     let g = surface.evaluate_geometric(k, on_b.result_uv, Side::Left, Side::Left)?;
     let d_b = if n_f.dot(n_b) < 0.0 { -d } else { d };
+    eprintln!(
+        "DIAG fold edge={e:?} from={face:?} to={beyond:?} x={x:?} d={d} beyond_d={d_b} curvatures={:?}",
+        [g.principle_curvature1, g.principle_curvature2]
+    );
     Ok(Some([
         1.0 - d_b * g.principle_curvature1,
         1.0 - d_b * g.principle_curvature2,
@@ -959,6 +976,7 @@ impl FilletSolver {
     /// tolerance; those of the classifications, the concavity and tangency tests, the
     /// intersection and the corner lookup.
     #[allow(clippy::too_many_lines)] // one fork routine
+    #[allow(clippy::print_stderr)] // temporary diagnostic patch, never a shipped change
     pub fn end_sections_fit_their_faces_with_ops(
         solver: &mut dyn FilletSolverOps,
         k: &Kernel,
@@ -1022,9 +1040,16 @@ impl FilletSolver {
                     None => false,
                 };
                 if !is_nx1 || vertex_edges.len() != 3 {
+                    eprintln!(
+                        "DIAG end_skipped edge={fil_edge:?} vertex={v:?} nx1={is_nx1} degree={}",
+                        vertex_edges.len()
+                    );
                     continue;
                 }
                 let v_point = vertex::point(target, v)?;
+                eprintln!(
+                    "DIAG end edge={fil_edge:?} vertex={v:?} point={v_point:?} concave={concave}"
+                );
                 // each rail's side edge at the vertex and the end face they share, settled for
                 // both rails before either rail's crossing is judged: the end is judged only
                 // where the corner takes the end face as it is (#30373)
@@ -1042,6 +1067,7 @@ impl FilletSolver {
                     continue;
                 };
                 let end_face = Some(shared_end);
+                eprintln!("DIAG end edge={fil_edge:?} sides={sides:?} face={shared_end:?}");
                 // where each rail crosses its side edge
                 let mut cross = [Point3::default(); 2];
                 let mut both = true;
@@ -1101,6 +1127,18 @@ impl FilletSolver {
                     classified?;
                     let intervals = intervals
                         .ok_or_else(|| SolidError::blend_null_defect(OP, LENT_CLASSIFICATION))?;
+                    eprintln!("DIAG rail edge={fil_edge:?} rail={rail:?} face={face:?} run={run:?}");
+                    for ivl in &intervals {
+                        eprintln!(
+                            "DIAG interval range={:?} classes={:?}/{:?}/{:?} from={:?} to={:?}",
+                            ivl.interval,
+                            ivl.start.point_class(),
+                            ivl.mid.point_class(),
+                            ivl.end.point_class(),
+                            ivl.start.object().map(FilletClassObject::target_entity),
+                            ivl.end.object().map(FilletClassObject::target_entity)
+                        );
+                    }
                     let mut nearest = BIG_DOUBLE;
                     for ivl in &intervals {
                         for (pc, t) in [
@@ -1126,6 +1164,7 @@ impl FilletSolver {
                         }
                     }
                     if nearest == BIG_DOUBLE {
+                        eprintln!("DIAG missing_side_crossing edge={fil_edge:?} rail={rail:?}");
                         // The rail crosses no side edge at the vertex because it runs
                         // past the side edge's far end P
                         // (where it meets the end face's plane, the end section's start,
@@ -1182,6 +1221,10 @@ impl FilletSolver {
                             // the ball over the rail's face: its surface and the solver's
                             // offset of it (#15767)
                             let ball_slot = ball_over_face(target, solver.solver(), face)?;
+                            eprintln!(
+                                "DIAG end_crossing rail={rail:?} crossing={crossing:?} offset={:?}",
+                                ball_slot.as_ref().map(|(_, d)| d)
+                            );
                             for &(_, far) in &run {
                                 // a curved end face's run end where another blend of this
                                 // session ends (a corner's vertex) is where the two blends'
@@ -1240,6 +1283,9 @@ impl FilletSolver {
                                         convex_off_face,
                                         tangency_tol,
                                     )? {
+                                        eprintln!(
+                                            "DIAG past_side_refusal edge={fil_edge:?} face={face:?} far={far:?} crossing={x:?}"
+                                        );
                                         fit = false;
                                         if past_corner.is_none()
                                             && end_normal.is_some()
@@ -1395,6 +1441,7 @@ impl FilletSolver {
                         }
                     }
                     if leaves {
+                        eprintln!("DIAG section_refusal edge={fil_edge:?} end_face={end_face:?}");
                         fit = false;
                     }
                 }
