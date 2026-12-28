@@ -2187,6 +2187,7 @@ fn fit_candidate(at: f64, blend: impl Fn(f64) -> Result<Body>) -> Result<Body> {
 /// For chamfers, whose search only words a refusal: a fillet reduced to fit keeps the body its
 /// search built ([`fillet_max_why`]), so that one is not built again another way.
 fn confirmed_fit(mut search: FitSearch, size: f64, build: impl Fn(f64) -> Result<Body>) -> Result<FitSearch> {
+    eprintln!("P78 confirm found={:?} tried={} refused={:?}", search.found.as_ref().map(|f| f.0), search.tried, search.smallest_refused.as_ref().map(|f| (f.0, f.1.to_string())));
     let Some((mut at, _)) = search.found.take() else { return Ok(search) };
     searched(build, |candidate, refusal| {
         for _ in 0..4 {
@@ -2414,7 +2415,9 @@ pub fn chamfer(body: &Body, edges: &[Vec3], distance: f64) -> Result<Body> {
     if edges.is_empty() || edges.len() > MAX_BLEND_EDGES {
         return Err(KernelError::Invalid(format!("select 1…{MAX_BLEND_EDGES} edges")));
     }
-    crate::blend_smlib::chamfer(body, edges, distance)
+    let out = crate::blend_smlib::chamfer(body, edges, distance);
+    eprintln!("P78   plain d={distance:?} n={} picks={edges:?} mode={:?} -> {}", edges.len(), (crate::validation::step(), crate::rigor::rigor(), crate::rigor::is_second_try(), solidcore_ops::session::tries_sizes()), match &out { Ok(b) => format!("ok faces={}", b.face_count()), Err(e) => format!("{e:?}") });
+    out
 }
 
 /// A tangent conic fillet with a setback on each adjacent face.
@@ -2724,7 +2727,9 @@ pub fn chamfer_carrying_face(body: &Body, edges: &[Vec3], distance: f64) -> Resu
     let mut op = attempts::begin("app.chamfer");
     op.note("picks", &edges.len());
     op.note("distance", &distance);
+    eprintln!("P78 command d={distance:?} n={} faces={} unchecked={} mode={:?}", edges.len(), body.face_count(), body.unchecked_faces().len(), (crate::validation::step(), crate::rigor::rigor(), crate::rigor::is_second_try(), solidcore_ops::session::tries_sizes()));
     let out = chamfer_carrying_face_tried(body, edges, distance);
+    eprintln!("P78 command d={distance:?} -> {}", match &out { Ok(b) => format!("ok faces={}", b.face_count()), Err(e) => format!("{e:?}") });
     op.end(&out);
     out
 }

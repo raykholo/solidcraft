@@ -3440,3 +3440,34 @@ fn a_leaning_lobed_rims_chamfer_refusal_only_names_a_distance_the_command_builds
     run(&mut s, "solid.chamfer", json!({"edges": edge, "distance": 0.346, "tangent_chain": false}));
     valid_volume(&mut s, "Body1");
 }
+
+#[test]
+fn p78_named_chamfer_size_builds_twice() {
+    use solidcraft_kernel::{Validation, rigor::Rigor};
+    let mut s = leaning_lobed_rim_for_fit();
+    let edge = [[26.8895, 33.7184, 29.3562]];
+    for certify in [true, false] {
+        s.doc_mut().certify_geometry = certify;
+        for distance in [0.346, 0.0017, 0.01, 0.00176] {
+            eprintln!("P78 === solid.chamfer d={distance} certify={certify}");
+            let out = solidcraft_kernel::rigor::following_designs(|| s.execute("solid.chamfer", &json!({"edges": edge, "distance": distance})));
+            eprintln!("P78 === says {:?}", out.as_ref().map(|_| ()).map_err(|e| e.to_string()));
+            if out.is_ok() {
+                run(&mut s, "edit.undo", json!({}));
+            }
+        }
+    }
+    let state = s.model.state();
+    let body = state.body("Body1").unwrap().body.clone();
+    let picks = solidcraft_kernel::tangent_chain(&body, &[cad_values::Vec3::new(26.8895, 33.7184, 29.3562)]).unwrap();
+    for distance in [0.0017, 0.00176] {
+        for rigor in [Rigor::Certified, Rigor::Fast] {
+            for mode in Validation::ALL {
+                eprintln!("P78 === direct d={distance} {rigor:?} {mode:?}");
+                let _ = solidcraft_kernel::with_rigor(rigor, || {
+                    solidcraft_kernel::validating(mode, || solidcraft_kernel::chamfer_carrying_face(&body, &picks, distance))
+                });
+            }
+        }
+    }
+}
