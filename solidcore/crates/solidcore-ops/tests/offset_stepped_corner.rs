@@ -295,3 +295,94 @@ fn a_turned_wall_keeps_the_square_fold_neighbor_and_the_diagonal_rise() {
         }
     }
 }
+
+/// The folded pocket above, optionally turned by `(x,y,z) -> (-y,x,z)`.
+/// Construction, including the containing block, uses the same turned frames.
+fn folded_pocket(turned: bool) -> Body {
+    let along = if turned {
+        Vec3::new(0.0, 1.0, 0.0)
+    } else {
+        Vec3::new(1.0, 0.0, 0.0)
+    };
+    let across = if turned {
+        Vec3::new(-1.0, 0.0, 0.0)
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    };
+    let base = Plane {
+        origin: Vec3::new(0.0, 0.0, 0.0),
+        x: along,
+        y: across,
+    };
+    let upright = Plane {
+        origin: Vec3::new(0.0, 0.0, 0.0),
+        x: along,
+        y: Vec3::new(0.0, 0.0, 1.0),
+    };
+    let plan = [
+        [0.0, 0.0],
+        [20.0, 0.0],
+        [40.0, -10.0],
+        [40.0, 30.0],
+        [0.0, 30.0],
+    ];
+    let side = [
+        [-5.0, -12.5],
+        [20.0, 0.0],
+        [45.0, -6.25],
+        [45.0, 40.0],
+        [-5.0, 40.0],
+    ];
+    let hollow = combine(
+        prism(&base, &plan, -60.0, 100.0),
+        prism(&upright, &side, -100.0, 100.0),
+        BooleanOp::Intersect,
+    );
+    let whole = prism(
+        &base,
+        &[[-10.0, -40.0], [50.0, -40.0], [50.0, 30.0], [-10.0, 30.0]],
+        -60.0,
+        100.0,
+    );
+    combine(whole, hollow, BooleanOp::Subtract)
+}
+
+/// The square-fold neighbor still loses exactly `2400*d`. For the pocket, put
+/// `t = x-20`. Its block has volume `60*70*160 = 672000`. The original cavity
+/// has volume `integral(-20..0, 30*(40-t/2) dt) = 27000` on the left and
+/// `integral(0..20, (30+t/2)*(40+t/4) dt) = 89500/3` on the right.
+/// Moving the wall to `y = -d` adds cavity volume `900*d` on the left and
+/// `integral(0..2d, (d-t/2)*(40+t/4) dt) = 40*d^2+d^3/6` on the right.
+/// The first-match fan instead retains the tetrahedron between the wall planes
+/// and the two floor planes: `integral(0..2d, (d-t/2)*3t/4 dt) = d^3/2`.
+/// Thus the pocket fails without the agreement proof; the working neighbor is
+/// checked first so that failure cannot hide a change to its volume.
+#[test]
+fn a_pocket_wall_keeps_its_fold_and_the_working_square_fold_neighbor() {
+    let d = 2.0_f64;
+    let neighbor = folded_l(0.0, 1.0, false);
+    move_folded_wall(&neighbor, [20.0, -30.0, 8.0], d);
+    is_right(&neighbor, 421_500.0 - 2400.0 * d);
+
+    let b = folded_pocket(false);
+    let was = 672_000.0 - 27_000.0 - 89_500.0 / 3.0;
+    is_right(&b, was);
+    move_folded_wall(&b, [10.0, 0.0, 20.0], d);
+    is_right(&b, was - 900.0 * d - 40.0 * d.powi(2) - d.powi(3) / 6.0);
+}
+
+/// A quarter turn preserves the pocket integral derived above, including the
+/// added cavity volume `900*d+40*d^2+d^3/6`. At `d = 3` the old first-match
+/// expression leaves an extra `d^3/2 = 13.5`, so a change tied to a world axis or
+/// just the original distance cannot pass. Both distances are separate copies.
+#[test]
+fn a_turned_pocket_wall_keeps_both_floor_planes() {
+    let input = folded_pocket(true);
+    let was = 672_000.0 - 27_000.0 - 89_500.0 / 3.0;
+    is_right(&input, was);
+    for d in [1.5_f64, 3.0] {
+        let b = input.copy().unwrap();
+        move_folded_wall(&b, [0.0, 10.0, 20.0], d);
+        is_right(&b, was - 900.0 * d - 40.0 * d.powi(2) - d.powi(3) / 6.0);
+    }
+}

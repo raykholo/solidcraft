@@ -1,0 +1,1 @@
+offset: a wall beside a folded pocket floor keeps the established corner when the planar fan has different translated boundaries (#42393)

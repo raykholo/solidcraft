@@ -2913,17 +2913,26 @@ fn fan_matches(
     Ok(true)
 }
 
-/// A segment closes a face gap only if it lies on the solid's boundary for its
-/// entire length. Split its parameter interval at every plane crossing; within
-/// each open interval the halfspace signs are constant.
+/// A segment closes a face gap only if it lies on its moved plane and on every
+/// certified solid's boundary for its entire length. Split its parameter interval
+/// at every plane crossing; within each open interval the halfspace signs are constant.
 fn fan_bridge(
-    solid: &FanSolid,
+    solids: &[FanSolid],
     planes: &[(Point3, Vec3)],
     face: usize,
     from: Point3,
     to: Point3,
     tol: f64,
 ) -> bool {
+    let Some(&(at, n)) = planes.get(face) else {
+        return false;
+    };
+    // Toggling a halfspace in the Boolean expression does not establish incidence.
+    // Both ends on this plane prove the whole straight segment lies on it.
+    let on_face = |p: Point3| n.dot(p - at).abs() <= tol;
+    if solids.is_empty() || !on_face(from) || !on_face(to) {
+        return false;
+    }
     if from.distance(to) <= tol {
         return true;
     }
@@ -2949,14 +2958,71 @@ fn fan_bridge(
             other != face
                 && n.dot(from - at).abs() <= tol
                 && n.dot(to - at).abs() <= tol
-                && (solid.edge(&sides, [face, other], true)
-                    || solid.edge(&sides, [face, other], false))
+                && solids.iter().all(|solid| {
+                    solid.edge(&sides, [face, other], true)
+                        || solid.edge(&sides, [face, other], false)
+                })
         });
         if !on_edge {
             return false;
         }
     }
     true
+}
+
+/// The last boundary transition along an old edge's leaving direction, agreed by
+/// every certified expression. Each expression chooses its own last transition
+/// first: an earlier shared transition must not hide a later disagreement.
+fn fan_edge_end(
+    solids: &[FanSolid],
+    planes: &[(Point3, Vec3)],
+    vertices: &[Point3],
+    pair: [usize; 2],
+    convex: bool,
+    leaving: Vec3,
+    tol: f64,
+) -> Option<Point3> {
+    let mut agreed: Option<Point3> = None;
+    for solid in solids {
+        let mut target: Option<Point3> = None;
+        for &p in vertices {
+            if !pair.iter().all(|&i| {
+                planes
+                    .get(i)
+                    .is_some_and(|&(at, n)| n.dot(p - at).abs() <= tol)
+            }) {
+                continue;
+            }
+            let sides = |direction: f64| -> Vec<bool> {
+                planes
+                    .iter()
+                    .map(|&(at, n)| {
+                        let height = n.dot(p - at);
+                        if height.abs() <= tol {
+                            n.dot(leaving) * direction < 0.0
+                        } else {
+                            height < 0.0
+                        }
+                    })
+                    .collect()
+            };
+            if solid.edge(&sides(1.0), pair, convex)
+                && !solid.edge(&sides(-1.0), pair, convex)
+                && target.is_none_or(|q| (p - q).dot(leaving) > 0.0)
+            {
+                target = Some(p);
+            }
+        }
+        let target = target?;
+        if agreed.is_some_and(|p| p.distance(target) > tol) {
+            return None;
+        }
+        // Keep the first expression's exact coordinates when the plans agree.
+        if agreed.is_none() {
+            agreed = Some(target);
+        }
+    }
+    agreed
 }
 
 /// Rebuild a planar fan from its oriented halfspaces. Certify its local Boolean
@@ -2967,6 +3033,11 @@ fn fan_bridge(
 /// direction. Each face then closes through an arrangement vertex connected to
 /// both ends by boundary segments. Thus a fold through an inside corner can open
 /// into three vertices; neither valence nor the relative sizes of turns decide it.
+/// All expressions certified on the original fan must agree on those transitions
+/// and closing segments after the planes move. Equality on the central arrangement
+/// alone does not prove equality after translation: an intersection of unions and
+/// a union of intersections can separate into different corners. An ambiguous fan
+/// leaves the existing edge trimming and gap construction untouched.
 #[allow(clippy::too_many_lines)]
 fn corner_split(
     kernel: &Kernel,
@@ -3120,9 +3191,9 @@ fn corner_split(
             expressions.push(solid);
         }
     }
-    let Some(solid) = expressions.first() else {
+    if expressions.is_empty() {
         return Ok(None);
-    };
+    }
     let mut vertices = Vec::new();
     for (i, &a) in planes.iter().enumerate() {
         for (j, &d) in planes.iter().enumerate().skip(i + 1) {
@@ -3154,36 +3225,9 @@ fn corner_split(
         } else {
             -along
         };
-        let mut target: Option<Point3> = None;
-        for &p in &vertices {
-            if !pair.iter().all(|&i| {
-                planes
-                    .get(i)
-                    .is_some_and(|&(at, n)| n.dot(p - at).abs() <= tol)
-            }) {
-                continue;
-            }
-            let sides = |direction: f64| -> Vec<bool> {
-                planes
-                    .iter()
-                    .map(|&(at, n)| {
-                        let height = n.dot(p - at);
-                        if height.abs() <= tol {
-                            n.dot(leaving) * direction < 0.0
-                        } else {
-                            height < 0.0
-                        }
-                    })
-                    .collect()
-            };
-            if solid.edge(&sides(1.0), pair, convex)
-                && !solid.edge(&sides(-1.0), pair, convex)
-                && target.is_none_or(|q| (p - q).dot(leaving) > 0.0)
-            {
-                target = Some(p);
-            }
-        }
-        let Some(target) = target else {
+        let Some(target) =
+            fan_edge_end(&expressions, &planes, &vertices, pair, convex, leaving, tol)
+        else {
             return Ok(None);
         };
         ends.insert(e, target);
@@ -3207,13 +3251,13 @@ fn corner_split(
         let Some(&(at, n)) = planes.get(support) else {
             return Ok(None);
         };
-        let anchor = if fan_bridge(solid, &planes, support, a, d, tol) {
+        let anchor = if fan_bridge(&expressions, &planes, support, a, d, tol) {
             a
         } else {
             let mut candidates = vertices.iter().copied().filter(|&p| {
                 n.dot(p - at).abs() <= tol
-                    && fan_bridge(solid, &planes, support, a, p, tol)
-                    && fan_bridge(solid, &planes, support, p, d, tol)
+                    && fan_bridge(&expressions, &planes, support, a, p, tol)
+                    && fan_bridge(&expressions, &planes, support, p, d, tol)
             });
             let (Some(anchor), None) = (candidates.next(), candidates.next()) else {
                 return Ok(None);
@@ -5762,6 +5806,106 @@ fn set_edge_curve(
 mod tests {
     use super::*;
     use crate::topology::{Edgeuse, EdgeuseOwner, Faceuse};
+
+    /// Toggling two halfspaces can look like an edge even off one of their planes.
+    /// Here `x = 1, y = 0` lies on the second plane only. Even a zero-length gap
+    /// must prove incidence on its requested face before it can be certified.
+    #[test]
+    fn a_fan_bridge_proves_incidence_on_its_own_moved_plane() {
+        let solids = [FanSolid {
+            groups: vec![vec![0], vec![1]],
+            both: true,
+        }];
+        let planes = [
+            (Point3::ZERO, Vec3::new(1.0, 0.0, 0.0)),
+            (Point3::ZERO, Vec3::new(0.0, 1.0, 0.0)),
+        ];
+        let from = Point3::new(1.0, 0.0, 0.0);
+        for to in [from, Point3::new(1.0, 0.0, 1.0)] {
+            assert!(!fan_bridge(&solids, &planes, 0, from, to, 1e-4));
+        }
+        assert!(fan_bridge(
+            &solids,
+            &planes,
+            0,
+            Point3::ZERO,
+            Point3::new(0.0, 0.0, 1.0),
+            1e-4,
+        ));
+    }
+
+    /// For `A: y < -d`, `B: y < -t/2`, `C: z < t/2`, `D: z < -t/4`,
+    /// `(A or C) and (B or D)` and `(A and B) or (C and D)` agree at `d = 0`.
+    /// At `d > 0` their closing edges differ: `K-Q` on `B,C` versus `H-J` on
+    /// `A,D`. The region between them is the tetrahedron `H,K,J,Q`, of volume
+    /// `integral(0..2d, (d-t/2)*3t/4 dt) = d^3/2`. A bridge on genuine moved
+    /// planes is insufficient unless every original expression certifies it.
+    /// Turns, mirrors, and expression order preserve this ambiguity.
+    #[test]
+    fn a_fan_bridge_requires_agreement_after_the_planes_move() {
+        for symmetry in 0..3 {
+            let transform = |p: Vec3| match symmetry {
+                0 => p,
+                1 => Vec3::new(-p.y, p.x, p.z),
+                _ => Vec3::new(-p.x, p.y, p.z),
+            };
+            let d = 1.5;
+            let planes = [
+                (Point3::new(0.0, -d, 0.0), Vec3::new(0.0, 1.0, 0.0)),
+                (Point3::ZERO, Vec3::new(0.5, 1.0, 0.0)),
+                (Point3::ZERO, Vec3::new(-0.5, 0.0, 1.0)),
+                (Point3::ZERO, Vec3::new(0.25, 0.0, 1.0)),
+            ]
+            .map(|(p, n)| (transform(p), transform(n.unitize().unwrap())));
+            let [h, k, j, q] = [
+                Point3::new(0.0, -d, 0.0),
+                Point3::ZERO,
+                Point3::new(2.0 * d, -d, -0.5 * d),
+                Point3::new(2.0 * d, -d, d),
+            ]
+            .map(transform);
+            let leaving = transform(Vec3::new(-1.0, 0.0, -0.5).unitize().unwrap());
+            for first_intersects in [true, false] {
+                let intersection = FanSolid {
+                    groups: vec![vec![0, 2], vec![1, 3]],
+                    both: true,
+                };
+                let union = FanSolid {
+                    groups: vec![vec![0, 1], vec![2, 3]],
+                    both: false,
+                };
+                let end = |solids: &[FanSolid]| {
+                    fan_edge_end(solids, &planes, &[h, k, j, q], [0, 2], false, leaving, 1e-4)
+                };
+                assert_eq!(end(std::slice::from_ref(&intersection)), Some(q));
+                assert_eq!(end(std::slice::from_ref(&union)), Some(h));
+                assert!(fan_bridge(
+                    std::slice::from_ref(&intersection),
+                    &planes,
+                    1,
+                    k,
+                    q,
+                    1e-4,
+                ));
+                assert!(fan_bridge(
+                    std::slice::from_ref(&union),
+                    &planes,
+                    0,
+                    h,
+                    j,
+                    1e-4,
+                ));
+                let solids = if first_intersects {
+                    [intersection, union]
+                } else {
+                    [union, intersection]
+                };
+                assert!(end(&solids).is_none());
+                assert!(!fan_bridge(&solids, &planes, 1, k, q, 1e-4));
+                assert!(!fan_bridge(&solids, &planes, 0, h, j, 1e-4));
+            }
+        }
+    }
 
     /// A gap segment's end that the split takes for an end of an edge is that vertex and is
     /// skipped, while one inside the same edge splits it. The split measures along the edge
