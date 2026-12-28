@@ -3659,9 +3659,10 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         tests::island_course::SPLITS.with(|n| n.set(n.get() + 1));
         Some(exact.get(&ci).and_then(|ex| ex.get(k)).and_then(|ex| exact_between(ex, seg.start(), seg.end(), tol)).unwrap_or(seg))
     };
-    // The walk asks for a half-edge's course when it takes it, at its twin, and at each corner
-    // it turns past it. It depends only on the edge, which no pass changes: worked out once.
-    let courses: Vec<std::cell::OnceCell<Option<Seg2>>> = vec![std::cell::OnceCell::new(); edges.len() * 2];
+    // Both half-edges use the same exact trim, in opposite directions. No pass changes the
+    // edge: work out its forward course once and reverse it for the twin, rather than trimming
+    // the same interval again when the walk reaches it from the other side.
+    let courses: Vec<std::cell::OnceCell<Option<Seg2>>> = vec![std::cell::OnceCell::new(); edges.len()];
     let course = |h: usize| -> Option<Seg2> {
         #[cfg(test)]
         {
@@ -3669,7 +3670,10 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
                 return course_of(h);
             }
         }
-        courses.get(h).and_then(|c| *c.get_or_init(|| course_of(h)))
+        courses
+            .get(h / 2)
+            .and_then(|c| *c.get_or_init(|| course_of(h & !1)))
+            .map(|seg| if h.is_multiple_of(2) { seg } else { seg.reversed() })
     };
     let corners = (turns == Turns::ByPieces).then_some(nodes.as_slice());
     // One edge where pieces overlap, then prune dangling edges.
@@ -4965,46 +4969,43 @@ fn started_at(s: Seg2, p: Vec2) -> Seg2 {
     }
 }
 
-/// Cancel exact opposite segment pairs in place, returning whether any pair was cancelled.
-/// Pass 1 matches exact opposite segments within `MERGE_TOL` first (including zero-width slits
-/// within a single loop, e.g. a ring cut by a radial seam, while leaving slivers wider than
-/// `MERGE_TOL` intact); Pass 2 catches tangent-touch splits between distinct loops up to `tol`
-/// on the same carrier (#12612).
-fn cancel_opposite_pairs(segs: &[Seg2], loop_ids: &[usize], alive: &mut [bool], tol: f64) -> bool {
+/// Cancel opposite segment pairs within `end_tol`, returning whether any pair was cancelled.
+/// At `MERGE_TOL` this includes zero-width slits within one loop (a ring's radial seam).
+/// A larger endpoint allowance only joins distinct loops, leaving a lone narrow loop intact.
+fn cancel_opposite_pairs(segs: &[Seg2], loop_ids: &[usize], alive: &mut [bool], end_tol: f64) -> bool {
     let mut shared = false;
-    for (end_tol, distinct_loops_only) in [(MERGE_TOL, false), (tol, true)] {
-        let mut end_grid = PointGrid::new(end_tol, segs.len());
-        for (j, seg) in segs.iter().enumerate() {
-            if alive.get(j).copied().unwrap_or(false) {
-                end_grid.insert(seg.end(), j);
-            }
+    let distinct_loops_only = end_tol > MERGE_TOL;
+    let mut end_grid = PointGrid::new(end_tol, segs.len());
+    for (j, seg) in segs.iter().enumerate() {
+        if alive.get(j).copied().unwrap_or(false) {
+            end_grid.insert(seg.end(), j);
         }
-        for (i, a) in segs.iter().enumerate() {
-            if !alive.get(i).copied().unwrap_or(false) {
-                continue;
+    }
+    for (i, a) in segs.iter().enumerate() {
+        if !alive.get(i).copied().unwrap_or(false) {
+            continue;
+        }
+        let mut best_j: Option<usize> = None;
+        end_grid.for_each_near(a.start(), |j| {
+            if j <= i || best_j.is_some_and(|best| j >= best) {
+                return;
             }
-            let mut best_j: Option<usize> = None;
-            end_grid.for_each_near(a.start(), |j| {
-                if j <= i || best_j.is_some_and(|best| j >= best) {
-                    return;
-                }
-                if alive.get(j).copied().unwrap_or(false)
-                    && (!distinct_loops_only || loop_ids.get(i) != loop_ids.get(j))
-                    && let Some(b) = segs.get(j)
-                    && same_seg(a, &b.reversed(), end_tol, MERGE_TOL)
-                {
-                    best_j = Some(j);
-                }
-            });
-            if let Some(j) = best_j {
-                if let Some(ai) = alive.get_mut(i) {
-                    *ai = false;
-                }
-                if let Some(aj) = alive.get_mut(j) {
-                    *aj = false;
-                }
-                shared = true;
+            if alive.get(j).copied().unwrap_or(false)
+                && (!distinct_loops_only || loop_ids.get(i) != loop_ids.get(j))
+                && let Some(b) = segs.get(j)
+                && same_seg(a, &b.reversed(), end_tol, MERGE_TOL)
+            {
+                best_j = Some(j);
             }
+        });
+        if let Some(j) = best_j {
+            if let Some(ai) = alive.get_mut(i) {
+                *ai = false;
+            }
+            if let Some(aj) = alive.get_mut(j) {
+                *aj = false;
+            }
+            shared = true;
         }
     }
     shared
@@ -5278,13 +5279,17 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
     if segs.len() > MAX_EDGES {
         return regions.to_vec();
     }
-    // Drop pairs that run against each other (shared boundaries and exact slits), splitting any
-    // partially overlapping opposite segments between distinct loops first when needed (#25609).
+    // Remove tight opposite copies first, so they do not use the partial-split budget. Before
+    // using the larger endpoint allowance, split shared stretches: a narrow region can use two
+    // parts of a spline where its neighbours each use the whole span. Cancelling whole spans
+    // at that allowance first can pair the neighbours and strand the narrow region's parts.
+    // The tight pass after splitting matches each part to its actual opposite copy first.
     let mut alive = vec![true; segs.len()];
-    let mut shared = cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol);
+    let mut shared = cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL);
     if split_partial_overlaps(&mut segs, &mut loop_ids, &mut alive, tol) {
-        shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol);
+        shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL);
     }
+    shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol);
     if !shared {
         return regions.to_vec();
     }
@@ -5779,13 +5784,25 @@ mod tests {
         }
     }
 
-    /// #39699 B: the splines lie inside the rectangle, so all regions merge into its boundary.
-    /// Area = 1034.9 × 1021.374 = 1,057,019.9526 mm²; neither internal spline is a wall.
+    /// #39699 B: the natural cubic controls lie inside the rectangle (the four inner controls
+    /// are enclosed by (267..271, 535..542), (535..541, 789..803), (927..929, 835..837),
+    /// (980..983, 835..837) for either spline). The convex-hull property keeps both curves
+    /// inside, so all regions tile it. Area = 1034.9 × 1021.374 = 1,057,019.9526 mm².
+    /// Reflection, a quarter turn and exchanging the splines preserve the union.
     #[test]
     fn all_regions_of_a_rectangle_cut_by_nearly_equal_fit_splines_merge_into_its_boundary() {
-        for (case, mirror, copies) in [("B", false, 2), ("mirrored B", true, 2), ("single spline", false, 1)] {
+        for (case, mirror, turn, swapped, copies) in [
+            ("B", false, false, false, 2),
+            ("mirrored B", true, false, false, 2),
+            ("turned B", false, true, false, 2),
+            ("swapped B", false, false, true, 2),
+            ("single spline", false, false, false, 1),
+        ] {
             let mut sk = Sketch::new();
-            let at = |x: f64, y: f64| Vec2::new(if mirror { -x } else { x }, y);
+            let at = |x: f64, y: f64| {
+                let x = if mirror { -x } else { x };
+                if turn { Vec2::new(-y, x) } else { Vec2::new(x, y) }
+            };
             for (a, b) in [
                 ((1034.9, 1021.374), (0.0, 1021.374)),
                 ((1034.9, 0.0), (1034.9, 1021.374)),
@@ -5794,7 +5811,9 @@ mod tests {
             ] {
                 sk.add_line(at(a.0, a.1), at(b.0, b.1), None, None, None).unwrap_or_else(|e| panic!("{case}: line: {e:?}"));
             }
-            for mid in [(875.501059082538, 830.8064811235901), (875.5009735653724, 830.8065754492712)].into_iter().take(copies) {
+            let mids = [(875.501059082538, 830.8064811235901), (875.5009735653724, 830.8065754492712)];
+            let mids = if swapped { [mids[1], mids[0]] } else { mids };
+            for mid in mids.into_iter().take(copies) {
                 let pts = [(0.0, 280.46536869327673), mid, (1034.9, 835.423596264116)]
                     .into_iter()
                     .map(|(x, y)| sk.add_point(at(x, y), None).unwrap_or_else(|e| panic!("{case}: fit point: {e:?}")))
@@ -6974,6 +6993,75 @@ mod tests {
                         && partial_overlap(*a, b.reversed(), ENDPOINT_JOIN_TOL, MERGE_TOL).is_none(),
                     "overlapping edges left in merged loop: {a:?} vs {b:?}"
                 );
+            }
+        }
+    }
+
+    /// Two cubic dividers tile [0,3] × [0,2] with three regions. Their x coordinate is 3t;
+    /// their y separation is 3e*t*(1-t), e=4e-5, so the middle area is
+    /// integral(9e*t*(1-t), 0..1) = 3e/2 = 6e-5 mm². The other two areas are 3 and
+    /// 3-6e-5 mm²; the union is exactly 6 mm² (6 mm³ extruded by 1 mm).
+    /// If the middle region alone splits its dividers, whole-span cancellation used to match
+    /// its two neighbours first and leave this middle region inside the rectangle. Already
+    /// aligned splits are the working neighbour. Placement and region order change no area.
+    #[test]
+    fn merging_a_partition_splits_shared_spline_spans_before_cancellation() {
+        let a = Seg2::Cubic { p0: Vec2::new(0.0, 1.0), p1: Vec2::new(1.0, 1.0), p2: Vec2::new(2.0, 1.0), p3: Vec2::new(3.0, 1.0) };
+        let b = Seg2::Cubic {
+            p0: Vec2::new(0.0, 1.0),
+            p1: Vec2::new(1.0, 1.0 + 4e-5),
+            p2: Vec2::new(2.0, 1.0 + 4e-5),
+            p3: Vec2::new(3.0, 1.0),
+        };
+        let (a0, a1) = a.split_at(0.5);
+        let (b0, b1) = b.split_at(0.5);
+        for aligned in [false, true] {
+            let mut bottom = vec![
+                Seg2::Line { a: Vec2::ZERO, b: Vec2::new(3.0, 0.0) },
+                Seg2::Line { a: Vec2::new(3.0, 0.0), b: a.end() },
+            ];
+            bottom.extend(if aligned { vec![a1.reversed(), a0.reversed()] } else { vec![a.reversed()] });
+            bottom.push(Seg2::Line { a: a.start(), b: Vec2::ZERO });
+            let mut top = if aligned { vec![b0, b1] } else { vec![b] };
+            top.extend([
+                Seg2::Line { a: b.end(), b: Vec2::new(3.0, 2.0) },
+                Seg2::Line { a: Vec2::new(3.0, 2.0), b: Vec2::new(0.0, 2.0) },
+                Seg2::Line { a: Vec2::new(0.0, 2.0), b: b.start() },
+            ]);
+            let regions = [
+                Region2 { outer: Loop2 { segs: bottom }, holes: Vec::new() },
+                Region2 { outer: Loop2 { segs: top }, holes: Vec::new() },
+                Region2 { outer: Loop2 { segs: vec![a0, a1, b1.reversed(), b0.reversed()] }, holes: Vec::new() },
+            ];
+            for (mirror, turn) in [(false, false), (true, false), (false, true), (true, true)] {
+                for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+                    let placed: Vec<Region2> = order
+                        .into_iter()
+                        .map(|i| Region2 {
+                            outer: Loop2 {
+                                segs: regions[i]
+                                    .outer
+                                    .segs
+                                    .iter()
+                                    .map(|s| {
+                                        s.map_controls(|p| {
+                                            let x = if mirror { -p.x } else { p.x };
+                                            if turn { Vec2::new(-p.y, x) } else { Vec2::new(x, p.y) }
+                                        })
+                                    })
+                                    .collect(),
+                            },
+                            holes: Vec::new(),
+                        })
+                        .collect();
+                    let merged = merge_regions(&placed);
+                    let context = format!("aligned={aligned}, mirror={mirror}, turn={turn}, order={order:?}: {merged:?}");
+                    assert_eq!(merged.len(), 1, "{context}");
+                    assert!(merged[0].holes.is_empty(), "{context}");
+                    assert_eq!(merged[0].outer.segs.len(), 4, "{context}");
+                    assert!(merged[0].outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. })), "{context}");
+                    assert!((merged[0].area() - 6.0).abs() < 1e-12, "{context}");
+                }
             }
         }
     }
