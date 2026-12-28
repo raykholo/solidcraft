@@ -84,10 +84,10 @@
 //!   coincide and crossed at thousands of points within the tolerance. Solidcore-native, no
 //!   fork commit.
 //! - **A smooth vertex, at its image.** `trim_extended_edge` takes the vertex's image as an
-//!   end candidate, as for a lamina edge, at a vertex where every edge is a tangent sector
-//!   or a sheet's free edge
+//!   end candidate, as for a lamina edge, at a vertex where every face has the same
+//!   offset image, even if a crease ends there,
 //!   and every face moves by the one distance (no local operation, no face the shell keeps
-//!   unmoved: `smooth_vertex`): every face's offset passes through that one image, and a
+//!   unmoved: `smooth_vertex_image`): every face's offset passes through that one image, and a
 //!   neighbour's offset meets the curve there tangentially, so its crossing is only found
 //!   to about the square root of the residual along the curve. Solidcore-native, no fork
 //!   commit.
@@ -7364,9 +7364,8 @@ impl OffsetGeometryCreation {
             // touches its face's rim) their extensions, each wound round the circle many
             // times, coincide and cross within the tolerance at thousands of points, each
             // then weighed for moving to a curve end.
-            // Not upstream: the same end candidate at a smooth vertex, where every edge is a
-            // tangent sector (a round's rail meeting the tangent edge between its support
-            // and the next round: a drafted box's top round over its corner rounds), in an
+            // Not upstream: the same end candidate at a smooth vertex, including the end
+            // of a crease whose faces are tangent only at that vertex, in an
             // offset that moves every face there by the one distance. Every face there has
             // one tangent plane, so every face's offset passes through the vertex's one
             // image, and each offset edge's end is that image. A neighbour's
@@ -7376,19 +7375,29 @@ impl OffsetGeometryCreation {
             // their corner, which the validity check refuses as a cusp. A sheet's free edges
             // at the vertex change none of this (#23139: a cut of a lofted sheet that ends on
             // the sheet's border): they bound one face each and end at the image themselves.
-            let vertex_image = !tan_eus.is_empty()
-                && (brep.edge_is_lamina(base_edge)?
-                    || Self::runs_on_between_planes(
-                        brep,
-                        base_edge,
-                        base_edgeuse,
-                        other_base_edgeuse,
-                        &tan_eus,
-                    )?
-                    || self.smooth_vertex(k, brep, executive, base_vertex, tan_tol_deg)?);
+            let smooth_image = contact_branches::as_found_unless_defect(self.smooth_vertex_image(
+                k,
+                brep,
+                executive,
+                base_vertex,
+            ))?
+            .flatten();
+            let vertex_image = smooth_image.is_some()
+                || (!tan_eus.is_empty()
+                    && (brep.edge_is_lamina(base_edge)?
+                        || Self::runs_on_between_planes(
+                            brep,
+                            base_edge,
+                            base_edgeuse,
+                            other_base_edgeuse,
+                            &tan_eus,
+                        )?));
             if vertex_image {
                 let tol_3d = brep.brep_tolerance(base_edge)?;
-                let image = self.offset_vertex_image(k, brep, base_edgeuse, base_vertex)?;
+                let image = match smooth_image {
+                    Some(image) => image,
+                    None => self.offset_vertex_image(k, brep, base_edgeuse, base_vertex)?,
+                };
                 let on_curve = Self::point_solve(
                     k,
                     brep,
@@ -7639,7 +7648,9 @@ impl OffsetGeometryCreation {
 
             // Now handle intersecting faces if there are any
 
-            // for every sOffAdjEU - try letting trimPoint = OffAdjEu->ExtendedSurface/3DCurve intersection
+            // A common normal image fixes the corner directly. A grazing intersection
+            // with another incident face is not an alternative trim point there.
+            // Else try each adjacent offset surface's intersection with the curve.
             let mut last_face: Option<O> = None;
             // (WR-666) each adjacent face's candidates in `solutions`
             let mut face_solutions: Vec<(usize, usize)> = Vec::new();
@@ -7651,6 +7662,9 @@ impl OffsetGeometryCreation {
             // adjacent face's extended surface
             let mut stretches: Vec<Stretch<O>> = Vec::new();
             for &off_adj_eu in &off_adj_eus {
+                if smooth_image.is_some() {
+                    break;
+                }
                 let f = brep
                     .edgeuse_face(off_adj_eu)?
                     .ok_or(dangling("edge use without face"))?;
@@ -9127,49 +9141,46 @@ impl OffsetGeometryCreation {
         solve_corner(guess)?.map_or(Ok(None), project)
     }
 
-    /// Not upstream: whether `vertex` is smooth and every face at it moves by the one
-    /// distance to the one point: it has edges, it joins two faces or more
-    /// (a vertex of one face only, a sphere's pole or a seam's end, has no neighbour's offset
-    /// to graze), every use of each edge that is no sheet's free (lamina) edge is a tangent
-    /// sector within `tol_deg` (a free edge bounds one face, so a cut of a sheet that ends on
-    /// the sheet's border is smooth there too, #23139), the operation is no local operation (whose faces move by
-    /// their own distances, or not at all), no face at it is one the shell keeps unmoved,
-    /// and every face's own image of it, `V + d n(V)` with that face's normal
-    /// ([`Self::offset_vertex_image`]), lies within the body's tolerance at the vertex of
-    /// the first. Faces tangent only within `tol_deg` have images up to about `d` times
-    /// the angle apart, no one point for the offset edges to end at; only where the images
-    /// meet is that image the end of each offset edge at the vertex.
+    /// The common offset image of a smooth `vertex`, or `None` where its incident faces
+    /// do not move together. All carried face uses must give `V + d n(V)` within the
+    /// body's tolerance of the first image. Every call at this vertex returns that same
+    /// first image, rather than the current edge's independently evaluated image.
+    ///
+    /// Smoothness is local to the vertex: a crease can end where its faces become tangent.
+    /// Requiring tangency along its whole edge loses that common point and instead trims
+    /// the incident curves at ill-conditioned grazing cuts. A loft meeting a cylinder as
+    /// wide as its short side has exactly this contact. It keeps a point, not two corners
+    /// joined by a short edge. Sheet borders are allowed too (#23139).
+    ///
+    /// A local operation, an unmoved opening, or fewer than two carried faces has no such
+    /// common image and keeps the ordinary trim construction.
     ///
     /// # Errors
     ///
-    /// Those of the topology queries, the tangent sector test and the images.
-    fn smooth_vertex<O: ClassObject + SolutionObject>(
+    /// Those of the topology queries and the images.
+    fn smooth_vertex_image<O: ClassObject + SolutionObject>(
         &self,
         k: &Kernel,
-        brep: &mut impl OffsetBrep<O>,
+        brep: &impl OffsetBrep<O>,
         executive: &impl OffsetExecutive<O>,
         vertex: O,
-        tol_deg: f64,
-    ) -> Result<bool> {
+    ) -> Result<Option<Point3>> {
         if executive.is_local_operation() {
-            return Ok(false);
+            return Ok(None);
         }
         let edges = brep.vertex_edges(vertex)?;
         if edges.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
         let shell_faces = executive.shell_faces();
         let mut uses = Vec::new();
         for edge in edges {
-            // a sheet's free edge bounds one face and has no sector to be tangent; its own
-            // offset ends at the vertex's image as it is
-            let lamina = brep.edge_is_lamina(edge)?;
             for eu in brep.edge_edgeuses(edge)? {
                 let unmoved = brep
                     .edgeuse_face(eu)?
                     .is_some_and(|face| contains(&shell_faces, &face));
-                if unmoved || !(lamina || brep.edgeuse_is_tangent_sector(k, eu, tol_deg)?) {
-                    return Ok(false);
+                if unmoved {
+                    return Ok(None);
                 }
                 // the uses the offset carries (a face's other use, below it, has the image
                 // on the other side)
@@ -9189,7 +9200,7 @@ impl OffsetGeometryCreation {
             }
         }
         if faces.len() < 2 {
-            return Ok(false);
+            return Ok(None);
         }
         let tol = brep.brep_tolerance(vertex)?;
         let mut first: Option<Point3> = None;
@@ -9197,11 +9208,11 @@ impl OffsetGeometryCreation {
             let image = self.offset_vertex_image(k, brep, eu, vertex)?;
             match first {
                 None => first = Some(image),
-                Some(p) if p.distance(image) > tol => return Ok(false),
+                Some(p) if p.distance(image) > tol => return Ok(None),
                 Some(_) => {}
             }
         }
-        Ok(true)
+        Ok(first)
     }
 
     /// Not upstream (WR-736, #2611, #2769): the
@@ -10799,14 +10810,11 @@ impl OffsetGeometryCreation {
         // (not upstream, solidcore#3776) where the edge's two faces touch at an end of it, so do
         // their offsets, and their intersection's branches cross there: the marched curves,
         // which can turn from one branch onto the other, run through that point. Where a step of
-        // that fails, the intersection stays as it is. Only by the rules of a shell's second try.
-        let contacts = if k.touching_wall_rules() {
-            let ends = [edgeuse, other_edgeuse];
-            let found = self.contacts_at_ends(k, brep, &*executive, ends, tol);
-            contact_branches::as_found_unless_defect(found)?.unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        // that fails, the intersection stays as it is. The common normal image is a
+        // geometric constraint in every run, including the first shell attempt.
+        let ends = [edgeuse, other_edgeuse];
+        let found = self.contacts_at_ends(k, brep, &*executive, ends, tol);
+        let contacts = contact_branches::as_found_unless_defect(found)?.unwrap_or_default();
         if !contacts.is_empty() {
             let through = contact_branches::run_through_contacts(
                 k,
