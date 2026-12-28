@@ -1956,11 +1956,11 @@ fn union_step(
     Ok(r)
 }
 
-/// The input's region boxes and the box-overlapping pairs proved apart before the blend.
+/// The input's region boxes and contact verdicts, including unresolved relationships.
 #[derive(Debug)]
 struct MaterialInput {
     bounds: Vec<Option<solidcore::geom::extent3d::Extent3d>>,
-    apart: BTreeSet<(usize, usize)>,
+    contacts: BTreeMap<(usize, usize), solidcore::geom::certified::Verdict>,
 }
 
 /// A source material region, carried by its surviving faces through sessions and copies.
@@ -2114,7 +2114,8 @@ fn material_region_copy(
 }
 
 /// Each region needed for a contact query is copied once, not once per pair. The query is
-/// read-only except for the kernel's cached trims. A failed/undecided query proves no contact.
+/// read-only except for the kernel's cached trims. An undecided query proves neither
+/// contact nor separation; the result finalizer must send it to the exact union.
 fn material_contact(
     k: &mut Kernel,
     b: &mut Brep,
@@ -2124,30 +2125,28 @@ fn material_contact(
 ) -> KernelResult<solidcore::geom::certified::Verdict> {
     use solidcore::geom::certified::Verdict;
     let (i, j) = pair;
-    let read: KernelResult<_> = (|| {
-        for index in [i, j] {
-            if let std::collections::btree_map::Entry::Vacant(slot) = cache.entry(index) {
-                let region = regions.get(index).ok_or_else(|| {
-                    SolidError::invalid_input("blend::material_contact", "missing material region")
-                })?;
-                slot.insert(material_region_copy(k, b, region)?);
-            }
+    for index in [i, j] {
+        if let std::collections::btree_map::Entry::Vacant(slot) = cache.entry(index) {
+            let region = regions.get(index).ok_or_else(|| {
+                SolidError::invalid_input("blend::material_contact", "missing material region")
+            })?;
+            slot.insert(material_region_copy(k, b, region)?);
         }
-        let Some(mut a) = cache.remove(&i) else {
-            return Ok(Verdict::Undecided);
-        };
-        let contact = match cache.get_mut(&j) {
-            Some(other) => {
-                let tol = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
-                solidcore::query::contact::meets(k, &mut a, other, tol).map(|c| c.verdict)
-            }
-            None => Ok(Verdict::Undecided),
-        };
-        cache.insert(i, a);
-        contact
-    })();
-    match read {
+    }
+    let mut a = cache.remove(&i).ok_or_else(|| {
+        SolidError::invalid_input("blend::material_contact", "missing copied material region")
+    })?;
+    let contact = match cache.get_mut(&j) {
+        Some(other) => {
+            let tol = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
+            solidcore::query::contact::meets(k, &mut a, other, tol).map(|c| c.verdict)
+        }
+        None => Ok(Verdict::Undecided),
+    };
+    cache.insert(i, a);
+    match contact {
         Err(e) if e.is_cancelled() => Err(e),
+        // A failed optional query is no separation proof. The copies are ready for Join.
         Err(_) => Ok(Verdict::Undecided),
         verdict => verdict,
     }
@@ -2165,7 +2164,7 @@ pub(crate) fn remember_material_contacts(k: &mut Kernel, b: &mut Brep) -> Kernel
 
 /// Remember the input's contacts beside the selected faces, before geometry changes.
 /// Certified-disjoint regions need no copies or exact queries. Unselected box-overlapping
-/// pairs are unproved, so they cannot become new union requests later in the blend.
+/// pairs stay unresolved; only a proved input contact may suppress a later union request.
 /// Nested passes keep the outer input's marks.
 pub(crate) fn remember_material_contacts_at(
     k: &mut Kernel,
@@ -2206,15 +2205,19 @@ pub(crate) fn remember_material_contacts_at(
         }
     }
     let mut cache = BTreeMap::new();
-    let mut apart = BTreeSet::new();
+    let mut contacts = BTreeMap::new();
     for pair in pairs {
-        if material_contact(k, b, &regions, &mut cache, pair)? == Verdict::No {
-            apart.insert(pair);
-        }
+        let contact = match material_contact(k, b, &regions, &mut cache, pair) {
+            Ok(verdict) => verdict,
+            Err(e) if e.is_cancelled() => return Err(e),
+            Err(_) => Verdict::Undecided,
+        };
+        eprintln!("BLEND input pair={pair:?} contact={contact:?}");
+        contacts.insert(pair, contact);
     }
     let input = Arc::new(MaterialInput {
         bounds: regions.iter().map(|r| r.bounds).collect(),
-        apart,
+        contacts,
     });
     for (index, region) in regions.iter().enumerate() {
         for &face in &region.faces {
@@ -2234,9 +2237,23 @@ pub(crate) fn remember_material_contacts_at(
     Ok(())
 }
 
-/// Whether these result regions came from input regions proved apart. Missing provenance
-/// or a pre-existing/undecided contact preserves the input's decomposition.
-fn materials_were_apart(b: &Brep, a: &MaterialPiece, other: &MaterialPiece) -> bool {
+/// The input relationship that controls a result pair's treatment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MaterialRelationship {
+    /// All source pairs were proved separate.
+    Apart,
+    /// At least one source pair already met: preserve that input decomposition.
+    ExistingContact,
+    /// Missing provenance or an undecided input query is no separation certificate.
+    /// Check the result and let Join decide it, rather than silently keeping overlap.
+    UnresolvedInput,
+}
+
+/// Classify all source pairs. A known input contact takes precedence; otherwise any
+/// unresolved source pair keeps the relationship explicitly unresolved.
+fn material_relationship(b: &Brep, a: &MaterialPiece, other: &MaterialPiece) -> MaterialRelationship {
+    use solidcore::geom::certified::Verdict;
+
     let origins = |r: &MaterialPiece| {
         r.faces
             .iter()
@@ -2249,20 +2266,37 @@ fn materials_were_apart(b: &Brep, a: &MaterialPiece, other: &MaterialPiece) -> b
             .collect::<Vec<_>>()
     };
     let (ours, theirs) = (origins(a), origins(other));
-    !ours.is_empty()
-        && !theirs.is_empty()
-        && ours.iter().all(|a| {
-            theirs.iter().all(|b| {
-                let pair = (a.index.min(b.index), a.index.max(b.index));
-                a.index != b.index
-                    && Arc::ptr_eq(&a.input, &b.input)
-                    && (a.input.apart.contains(&pair)
-                        || !solidcore::boolean::apart::boxes_meet(
-                            a.input.bounds.get(a.index).and_then(Option::as_ref),
-                            a.input.bounds.get(b.index).and_then(Option::as_ref),
-                        ))
-            })
-        })
+    let mut relationship = if ours.is_empty() || theirs.is_empty() {
+        MaterialRelationship::UnresolvedInput
+    } else {
+        MaterialRelationship::Apart
+    };
+    for a in &ours {
+        for b in &theirs {
+            if !Arc::ptr_eq(&a.input, &b.input) {
+                relationship = MaterialRelationship::UnresolvedInput;
+                continue;
+            }
+            if a.index == b.index {
+                return MaterialRelationship::ExistingContact;
+            }
+            let pair = (a.index.min(b.index), a.index.max(b.index));
+            if !solidcore::boolean::apart::boxes_meet(
+                a.input.bounds.get(a.index).and_then(Option::as_ref),
+                a.input.bounds.get(b.index).and_then(Option::as_ref),
+            ) {
+                continue;
+            }
+            match a.input.contacts.get(&pair) {
+                Some(Verdict::Yes) => return MaterialRelationship::ExistingContact,
+                Some(Verdict::No) => {}
+                Some(Verdict::Undecided) | None => {
+                    relationship = MaterialRelationship::UnresolvedInput;
+                }
+            }
+        }
+    }
+    relationship
 }
 
 /// Remove the temporary input provenance before returning the blend to its caller.
@@ -2283,11 +2317,14 @@ pub(crate) fn forget_material_contacts(b: &mut Brep) -> KernelResult<()> {
 
 /// Unite only material regions newly reached by faces this blend made. First select candidate
 /// pairs on the body itself using certified boundary boxes; no candidate means no copy/union.
-/// Exact contact must then prove a new meeting before a union (and any refusal) is allowed.
+/// Known input contacts keep their decomposition; unresolved input relationships must
+/// be checked in the result. Only an exact result separation proof may skip a candidate.
+/// An undecided contact goes through Join's exact union, which also handles containment
+/// and crossings missed by the contact query's bounded witness search.
 /// The other regions keep their topology and attributes, outside the union.
 ///
 /// # Errors
-/// Cancellation; the union's errors for regions proved newly meeting; those of reinserting it.
+/// Cancellation; the candidate contact queries' and unions' errors; those of reinserting it.
 pub(crate) fn unite_material_regions(
     k: &mut Kernel,
     b: &mut Brep,
@@ -2315,11 +2352,16 @@ pub(crate) fn unite_material_regions(
         .filter(|(_, r)| r.faces.iter().any(|f| changed.contains(f)))
     {
         for (j, other) in regions.iter().enumerate() {
-            if i != j
-                && boxes_meet(a.bounds.as_ref(), other.bounds.as_ref())
-                && materials_were_apart(b, a, other)
-            {
-                candidates.insert((i.min(j), i.max(j)));
+            if i == j || !boxes_meet(a.bounds.as_ref(), other.bounds.as_ref()) {
+                continue;
+            }
+            let relationship = material_relationship(b, a, other);
+            eprintln!("BLEND result pair=({i},{j}) relationship={relationship:?}");
+            match relationship {
+                MaterialRelationship::ExistingContact => {}
+                MaterialRelationship::Apart | MaterialRelationship::UnresolvedInput => {
+                    candidates.insert((i.min(j), i.max(j)));
+                }
             }
         }
     }
@@ -2327,7 +2369,9 @@ pub(crate) fn unite_material_regions(
     let mut links: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for pair in candidates {
         k.check_cancelled("blend::unite_material_regions")?;
-        if material_contact(k, b, &regions, &mut cache, pair)? == Verdict::Yes {
+        let contact = material_contact(k, b, &regions, &mut cache, pair)?;
+        eprintln!("BLEND result pair={pair:?} contact={contact:?}");
+        if contact != Verdict::No {
             links.entry(pair.0).or_default().push(pair.1);
             links.entry(pair.1).or_default().push(pair.0);
         }
@@ -2353,12 +2397,15 @@ pub(crate) fn unite_material_regions(
             let part = cache.remove(&index).ok_or_else(|| {
                 SolidError::invalid_input(
                     "blend::unite_material_regions",
-                    "a proved contact has no material region",
+                    "a union candidate has no material region",
                 )
             })?;
             united = Some(match united {
                 None => part,
-                Some(previous) => union_step(k, previous, part, &booleans)?,
+                Some(previous) => {
+                    eprintln!("BLEND union piece={index}");
+                    union_step(k, previous, part, &booleans)?
+                }
             });
             todo.extend(links.get(&index).into_iter().flatten().copied());
         }

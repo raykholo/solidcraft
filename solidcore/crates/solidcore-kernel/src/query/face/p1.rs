@@ -1374,7 +1374,7 @@ pub(crate) fn proved_uv_box(
     b: &Brep,
     f: FaceId,
     scratch: &mut Option<Brep>,
-) -> Result<Option<crate::geom::extent2d::Extent2d>> {
+) -> Result<Option<Extent2d>> {
     let Some(Some(surface)) = probe(fp2::surface(b, f))? else {
         return Ok(None);
     };
@@ -1458,8 +1458,8 @@ fn trim_strips_outside(
     k: &Kernel,
     b: &Brep,
     f: FaceId,
-    stored: &crate::geom::extent2d::Extent2d,
-    inner: &crate::geom::extent2d::Extent2d,
+    stored: &Extent2d,
+    inner: &Extent2d,
 ) -> Result<bool> {
     let (s0, s1, i0, i1) = (stored.min(), stored.max(), inner.min(), inner.max());
     let mid_v = 0.5 * (s0.y + s1.y);
