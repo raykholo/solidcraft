@@ -48111,3 +48111,48 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Diagnostic reproduction of solidcraft#40687: the law's peak is at y = 15 *
+/// 0.0870006 = 1.305009, only 0.000009 past the closed cavity's end at y = 1.305.
+/// The present refusal is allowed here; a success must actually hollow the part.
+///
+/// Hand bounds, independent of the reported 2394.083 mm³: all of the round fits in
+/// the corner prism x < 1.6, 18 - z < 1.6. The outer volume is between
+/// 6480 - 15 * 1.6² = 6441.6 and 6480. The cavity's bounding box holds
+/// 21.39 * 12.39 * 15.39 = 4078.690119, less at most
+/// 12.39 * (1.6 - 1.305)² = 1.07823975 at that corner. Hence a correct wall's
+/// volume lies in [2362.909881, 2402.38812075], far from an unhollowed block.
+#[test]
+fn a_closed_shell_at_a_variable_rounds_peak_keeps_a_hollow_or_reports_failure() {
+    use solidcore_ops::offset::{shell_with_walls, ShellRules};
+    use solidcore_ops::Contract;
+
+    all_fixes();
+    let b = make_box([0.0; 3], [24.0, 15.0, 18.0]).unwrap();
+    let e = edge_at(&b, [0.0, 7.5, 18.0]);
+    let knots = [0.0, 0.0, 0.087_000_6, 1.0, 1.0];
+    fillet_variable_from(&b, e, [0.0, 0.0, 18.0], 1, &knots, &[1.5, 1.52, 1.5]).unwrap();
+    // As the application keeps the fillet, then asks for the shell: record face order,
+    // a closed contract, and the usual rules on the first attempt.
+    let (b, order) = Body::from_record(&b.to_record().unwrap().0, true).unwrap();
+    let report = b.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{}", report.text);
+    let outer = volume(&b);
+    assert!((6441.5..6480.1).contains(&outer), "outer: {outer}");
+    let made = shell_with_walls(&b, &order, &[], -1.305, Contract::Closed, ShellRules::Usual);
+    eprintln!("DIAG SHELL outer={outer:.12} result={made:?}");
+    match made {
+        Ok(_) => {
+            let report = b.check(CheckLevel::All).unwrap();
+            let got = volume(&b);
+            eprintln!("DIAG SHELL volume={got:.12} counts={:?}", b.counts());
+            assert!(report.is_valid(), "{}", report.text);
+            assert!(b.is_manifold_solid().unwrap());
+            assert!((2362.0..2403.0).contains(&got), "shell: {got}");
+        }
+        Err(error) => {
+            eprintln!("DIAG SHELL refusal={error}");
+            assert!((volume(&b) - outer).abs() < 1e-7);
+        }
+    }
+}

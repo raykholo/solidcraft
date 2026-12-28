@@ -1970,6 +1970,7 @@ impl OffsetExecutive {
         let Some(delete_faces) = self.excess_faces(kernel, original, result)? else {
             return Ok(());
         };
+        eprintln!("DIAG EXCESS delete={delete_faces:?}");
 
         // The faces about to be removed and their edgeuses, which RemoveFaces deletes
         let gone_faces: BTreeSet<FaceId> = delete_faces.iter().copied().collect();
@@ -3291,6 +3292,7 @@ impl OffsetExecutive {
                                             offset_face,
                                             radial_face,
                                         )?;
+                                        eprintln!("DIAG NO_SSI edge={edge_id:?} faces={offset_face:?}/{radial_face:?} smooth={smooth} unmated={unmated}");
                                     }
                                     if !smooth {
                                         continue;
@@ -3386,6 +3388,7 @@ impl OffsetExecutive {
             SolidError::invalid_input(OP, "a merging PiecewiseMerge needs notification stores")
         })?;
         let offset = present(self.offset_brep.take(), NO_OFFSET)?;
+        super::p2::diagnose_offset(kernel, "assembled", &offset)?;
         let (result, offset) = super::merge::merge_offset(
             kernel,
             offset,
