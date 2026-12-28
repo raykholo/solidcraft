@@ -1359,8 +1359,8 @@ impl Witnesses {
 /// its volume right to that skin. There the whole boundary is asked ([`Held::holds_all`]).
 #[derive(Default)]
 struct Held {
-    /// Each point ([`held_points`]), its 3D zone tolerance, and the operand it is of.
-    points: Vec<([f64; 3], f64, usize)>,
+    /// Each point ([`held_points`]) and the operand it is of.
+    points: Vec<(HeldPoint, usize)>,
     /// Copies of the operands, which the boolean consumes.
     operands: Vec<Brep>,
 }
@@ -1371,7 +1371,7 @@ impl Held {
         if expect.solid() {
             for (i, b) in operands.iter().enumerate() {
                 held.points
-                    .extend(held_points(k, b)?.into_iter().map(|(p, tol)| (p, tol, i)));
+                    .extend(held_points(k, b)?.into_iter().map(|p| (p, i)));
                 held.operands.push(brep_copy(k, b)?);
             }
         }
@@ -1443,11 +1443,10 @@ impl Held {
         let Done::Body(result, outward) = done else {
             return Ok(done);
         };
-        let points: Vec<([f64; 3], f64)> =
-            self.points.iter().map(|&(p, tol, _)| (p, tol)).collect();
+        let points: Vec<([f64; 3], f64)> = self.points.iter().map(|(p, _)| (p.at, p.tol)).collect();
         let located = locate_points_with_tolerances(k, &result, &points);
         let mut doubted = None;
-        for (&(at, tol, of), l) in self.points.iter().zip(located) {
+        for (&(HeldPoint { at, reach, .. }, of), l) in self.points.iter().zip(located) {
             let in_void = matches!(
                 l,
                 Ok(Located::InRegion {
@@ -1455,10 +1454,10 @@ impl Held {
                     ..
                 })
             );
-            if !in_void || self.on_another(k, at, tol, of) {
+            if !in_void || self.on_another(k, at, reach, of) {
                 continue;
             }
-            if !Self::in_doubt(k, &result, at, tol) {
+            if !Self::in_doubt(k, &result, at, reach) {
                 return Ok(Done::Refused(Error::UnionLostMaterial { at }));
             }
             doubted = doubted.or(Some(at));
@@ -1472,20 +1471,31 @@ impl Held {
     }
 }
 
-/// The points of `b`'s boundary that [`Held`] looks for, each with its zone tolerance: its
-/// vertices, and the middle of each closed edge. A cylinder has only its seam's two
-/// vertices, and where those lie on the other operand nothing else would tell that the cylinder
-/// was lost (#37969).
-fn held_points(k: &Kernel, b: &Brep) -> KernelResult<Vec<([f64; 3], f64)>> {
+/// A point of an operand's boundary that [`Held`] looks for in the result.
+#[derive(Clone, Copy)]
+struct HeldPoint {
+    at: [f64; 3],
+    /// Its 3D zone tolerance: the result's boundary within it holds the point.
+    tol: f64,
+    /// How far the operand's own edges end from it, where that is more ([`boundary_reach_of_vertex`]):
+    /// within a skin of it the result is asked as a whole ([`Held::holds_all`]).
+    reach: f64,
+}
+
+/// The points of `b`'s boundary that [`Held`] looks for: its vertices, and the middle of each
+/// closed edge. A cylinder has only its seam's two vertices, and where those lie on the other
+/// operand nothing else would tell that the cylinder was lost (#37969).
+fn held_points(k: &Kernel, b: &Brep) -> KernelResult<Vec<HeldPoint>> {
     let body_tol = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
-    let mut points = vertices(k, b)?;
-    for (point, &v) in points.iter_mut().zip(b.vertex_list()) {
-        match boundary_reach_of_vertex(k, b, v, body_tol) {
-            Ok(reach) => point.1 = point.1.max(reach),
+    let mut points = Vec::new();
+    for ((at, tol), &v) in vertices(k, b)?.into_iter().zip(b.vertex_list()) {
+        let reach = match boundary_reach_of_vertex(k, b, v, body_tol) {
+            Ok(reach) => tol.max(reach),
             Err(stop) if stop.is_cancelled() => return Err(stop),
             // an edge's end that does not evaluate says nothing about the point
-            Err(_) => {}
-        }
+            Err(_) => tol,
+        };
+        points.push(HeldPoint { at, tol, reach });
     }
     for &e in b.edge_list() {
         let rec = b.edge(e)?;
@@ -1500,7 +1510,12 @@ fn held_points(k: &Kernel, b: &Brep) -> KernelResult<Vec<([f64; 3], f64)>> {
         } else {
             body_tol
         };
-        points.push(([p.x, p.y, p.z], tol.max(body_tol)));
+        let tol = tol.max(body_tol);
+        points.push(HeldPoint {
+            at: [p.x, p.y, p.z],
+            tol,
+            reach: tol,
+        });
     }
     Ok(points)
 }
