@@ -1007,6 +1007,11 @@ impl<O: ClassObject> CurveClassification<O> {
                     edge.edge,
                     Some(tolerance),
                 )?;
+                eprintln!("DIAG cap_insert wrote={}", watched.wrote);
+                for i in 0..self.size() {
+                    let at = self.at(i)?;
+                    eprintln!("DIAG cap_after_insert interval={:?} classes={:?}/{:?}/{:?}", at.interval, at.start.point_class(), at.mid.point_class(), at.end.point_class());
+                }
                 if watched.wrote {
                     source_cache = None;
                     source_hull = OnceCell::new();
@@ -1226,6 +1231,12 @@ impl<O: ClassObject> CurveClassification<O> {
                 )
             };
             let found = find(tolerance)?;
+            let source_ivl = self.interval();
+            let ends = [source_ivl.min(), source_ivl.max()].map(|t| working.evaluate_point(k, t));
+            eprintln!("DIAG cap_cci source={source_ivl:?} target={:?} dim={}/{} source_ends={ends:?} tol={tolerance}", edge.interval, working.dim(), target.dim());
+            for sol in found.as_slice() {
+                eprintln!("DIAG cap_solution kind={:?} start={:?} end={:?}", sol.solution_type, sol.start, sol.end);
+            }
             for s in found.as_slice() {
                 let mut s = *s;
                 crossing_of_a_short_line(

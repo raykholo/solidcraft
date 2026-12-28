@@ -2401,6 +2401,7 @@ fn classify_face_interval_on<O: ClassObject>(
         }
     }
 
+    eprintln!("DIAG cap_votes interval={:?} ends={:?}/{:?} min={did_min}/{}/{} max={did_max}/{}/{} mid={:?}", ivl.interval, ivl.start.point_class(), ivl.end.point_class(), min.inside, min.possible_problem, max.inside, max.possible_problem, ivl.mid.point_class());
     // 5. check for endPoint-based classification conflicts
     if did_min && did_max && min.inside != max.inside {
         // Fix 1: use lone classification not marked as problematic

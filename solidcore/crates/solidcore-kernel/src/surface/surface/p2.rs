@@ -5048,8 +5048,13 @@ impl Surface {
             context,
             out,
         )?;
-        // A spline wall that runs along a plane meets it in rulings. A crossing of the two that
-        // was lost beside a touch is added, and everything found stays as it is.
+        // A fitted net cannot supply the complete section of its definition.
+        // Keep the definition's section on every construction.
+        if self.net_is_fitted() || other.net_is_fitted() {
+            return Ok(());
+        }
+        // A spline wall that runs along a plane meets it in rulings. Read the
+        // complete scalar section where there is no coincident strip.
         let added = match (self.kind(), other.kind()) {
             (SurfaceKind::BSpline(s), SurfaceKind::Plane(p)) => {
                 add_lost_crossings(k, s, uv_domain, p, other_uv_domain, approx_tol_3d, out)

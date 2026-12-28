@@ -1,0 +1,1 @@
+boolean: preserve isolated spline-plane contacts after flat spans on the first construction and partition planar spline-line cap cuts at every scalar crossing
