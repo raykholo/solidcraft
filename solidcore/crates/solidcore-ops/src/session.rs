@@ -817,12 +817,14 @@ pub fn settling_cylinder_boundaries<T, E: core::fmt::Debug>(
         return attempt();
     }
     let first = with_readings(own.holding_cylinder_boundaries(), &mut attempt);
+    eprintln!("DIAG first {:?}", first.as_ref().map(Option::is_some).map_err(|e| format!("{e:?}").chars().take(700).collect::<String>()));
     settling_by(
         first,
         || {
             let entry = solidcore::attempts::begin("ops.boolean.clear_cylinder_boundaries");
             let second = with_readings(own.clearing_cylinder_boundaries(), attempt);
             entry.end_opt(&second);
+            eprintln!("DIAG second {:?}", second.as_ref().map(Option::is_some).map_err(|e| format!("{e:?}").chars().take(1500).collect::<String>()));
             second
         },
         stands,

@@ -7822,13 +7822,37 @@ fn normal_plane_coil_grooves_build_through_the_command() {
     normal_plane_groove_in_app([35.0, 40.0, 8.0, 4.0, 1.3, 1.5, 0.5], [0.9998346186948721, 0.018186128210250202, 1.0]);
 }
 
-/// A first construction that already builds keeps its six faces, so its outer wall can
+#[test]
+fn normal_plane_coil_probe_each_radius() {
+    let h = 4.0 / std::f64::consts::TAU;
+    let mut parts = vec![];
+    for r in [28.0_f64, 29.0, 31.0, 32.0, 32.5, 33.0, 34.0, 35.0, 36.0] {
+        let y = r.det_hypot(h);
+        parts.push((r, r / y, h / y, 1.0));
+    }
+    parts.push((32.0, 0.9998021657862524, 0.01989043209985809, 1.0));
+    parts.push((32.0, 0.9998021657862524, 0.01989043209985809, -1.0));
+    parts.push((35.0, 0.9998346186948722, 0.018186128210250202, 1.0));
+    parts.push((35.0, 0.9998346186948721, 0.018186128210250202, 1.0));
+    for (r, c, s, hand) in parts {
+        eprintln!("DIAG part r={r} c={c} hand={hand}");
+        let made = std::panic::catch_unwind(|| {
+            let (session, got) = normal_plane_groove_in_app([r, r + 5.0, 8.0, 4.0, 1.3, 1.5, 0.5], [c, s, hand]);
+            let faces = session.model.state().body("Cap").unwrap().body.face_count();
+            (got, faces)
+        });
+        eprintln!("DIAG made r={r} c={c} hand={hand} {:?}", made.ok());
+    }
+}
+
+/// A first construction that already builds keeps its nine kernel faces (six as the app
+/// counts them, which joins the parts of one wall), so its outer wall can
 /// still move. Replay the reviewed part and an independently sized neighbour. Their groove
 /// volumes follow `normal_plane_groove_in_app`; moving only the outer wall by d adds exactly
 /// π((R+d)²-R²)H, since the groove lies entirely inside the old outer wall. The previous
 /// unconditional separation proof retained two extra mouth strips and refused the offset.
 #[test]
-fn normal_plane_coil_keeps_the_six_faces_and_the_outer_wall_can_be_offset() {
+fn normal_plane_coil_keeps_its_faces_and_the_outer_wall_can_be_offset() {
     let h = 3.6 / std::f64::consts::TAU;
     let hypotenuse = 28.0_f64.det_hypot(h);
     for (shape, frame) in [
@@ -7836,21 +7860,21 @@ fn normal_plane_coil_keeps_the_six_faces_and_the_outer_wall_can_be_offset() {
         ([28.0, 31.0, 7.2, 3.6, 1.0, 1.2, 0.37], [28.0 / hypotenuse, h / hypotenuse, 1.0]),
     ] {
         let (mut session, before) = normal_plane_groove_in_app(shape, frame);
-        assert_eq!(session.model.state().body("Cap").unwrap().body.face_count(), 6);
+        assert_eq!(session.model.state().body("Cap").unwrap().body.face_count(), 9);
         let [_, outside, height, ..] = shape;
         run(&mut session, "solid.offset_face", json!({"body": "Cap", "faces": [[0, -outside, 0.45 * height]], "distance": 0.5}));
-        assert_eq!(session.model.state().body("Cap").unwrap().body.face_count(), 6);
+        assert_eq!(session.model.state().body("Cap").unwrap().body.face_count(), 9);
         let gain = std::f64::consts::PI * ((outside + 0.5) * (outside + 0.5) - outside * outside) * height;
         let after = volume(&mut session);
         assert!((after - before - gain).abs() < 1e-6 * gain, "{after} - {before} vs {gain}");
     }
-    // These two issue neighbours already built on main. Keep its six faces, as well as its
+    // These two issue neighbours already built on main. Keep its nine faces, as well as its
     // hand-derived volume; they are controls alongside the failing offset cases above.
     let h = 4.0 / std::f64::consts::TAU;
     for radius in [31.0_f64, 33.0] {
         let hypotenuse = radius.det_hypot(h);
         let (session, _) = normal_plane_groove_in_app([radius, radius + 5.0, 8.0, 4.0, 1.3, 1.5, 0.5], [radius / hypotenuse, h / hypotenuse, 1.0]);
-        assert_eq!(session.model.state().body("Cap").unwrap().body.face_count(), 6);
+        assert_eq!(session.model.state().body("Cap").unwrap().body.face_count(), 9);
     }
 }
 
