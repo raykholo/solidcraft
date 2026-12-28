@@ -1,0 +1,3 @@
+solidcore-blend fill_past_rim
+solidcore-ops chamfer_fill
+solidcraft-engine chamfer_beside_round_faces
