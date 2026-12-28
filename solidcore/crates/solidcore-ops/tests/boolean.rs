@@ -5439,54 +5439,93 @@ fn a_notch_whose_tip_ends_inside_the_bottom_face_cuts_on_as_a_block_touching_its
 fn a_block_cuts_across_a_groove_closed_at_both_ends() {
     all_fixes();
     for vertical in [false, true] {
-        let at = |[x, y, z]: [f64; 3]| if vertical { [x, z, y] } else { [x, y, z] };
-        let sized = |corner, size| make_box(at(corner), at(size)).unwrap();
-        let corners = [[0.0, 1.0, 0.0], [2.0, 1.0, 5.0], [-2.0, 1.0, 5.0]];
-        let outline = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| Curve::Line {
-            start: at(corners[a]),
-            end: at(corners[b]),
-        });
-        let vee = extrude(
-            &outline,
-            at([0.0, 1.0, 0.0]),
-            4.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
-        let grooved = boolean(
-            sized([-5.0, 0.0, 0.0], [10.0, 6.0, 3.0]),
-            vee,
-            BooleanOp::Subtract,
-        )
-        .unwrap()
-        .unwrap();
-        let grade = |b: &Body, solids, want| {
-            let report = b.check(CheckLevel::All).unwrap();
-            assert!(report.is_valid(), "vertical {vertical}:\n{}", report.text);
-            assert_eq!(b.solid_count().unwrap(), solids, "vertical {vertical}");
-            assert!(near(volume(b), want), "{} vs {want}", volume(b));
-        };
-        grade(&grooved, 1, 165.6);
-        for tripped in [false, true] {
-            for bottom in [0.0, -1.0] {
-                let operand = if tripped {
-                    round_tripped(&grooved)
-                } else {
-                    grooved.copy().unwrap()
-                };
-                let cut = boolean(
-                    operand,
-                    sized([-5.0, 2.0, bottom], [10.0, 2.0, 3.0 - bottom]),
-                    BooleanOp::Subtract,
-                )
-                .unwrap()
-                .unwrap();
-                grade(&cut, 2, 112.8);
-                grade(&round_tripped(&cut), 2, 112.8);
+        for bottom in [0.0, -1.0] {
+            check_cut_across_closed_groove(vertical, false, bottom, false);
+        }
+    }
+}
+
+/// Reflection in y = 0 and exchanging y and z preserve the triangle's area,
+/// the one-mm end webs and both 56.4 mm³ pieces. The deeper slice is checked first:
+/// its overlap with the block is identical, so it must still leave 112.8 mm³.
+/// Reversing subtraction keeps just the V inside the slice: two mm of a
+/// 3.6 mm² triangle is 7.2 mm³. A slice starting one mm below the block also
+/// keeps its 10 * 2 * 1 = 20 mm³ base. The base and V meet only along the
+/// tip, so their interiors are separate: two solids touching along an edge.
+#[test]
+fn a_block_cuts_across_a_groove_closed_at_both_ends_when_reflected() {
+    all_fixes();
+    for vertical in [false, true] {
+        for bottom in [-1.0, 0.0] {
+            for swapped in [false, true] {
+                check_cut_across_closed_groove(vertical, true, bottom, swapped);
             }
         }
+    }
+}
+
+fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, swapped: bool) {
+    let at = |[x, y, z]: [f64; 3]| {
+        let y = if reflected { -y } else { y };
+        if vertical {
+            [x, z, y]
+        } else {
+            [x, y, z]
+        }
+    };
+    let sized = |[x, y, z]: [f64; 3], [dx, dy, dz]: [f64; 3]| {
+        let corner = at([x, if reflected { y + dy } else { y }, z]);
+        let size = if vertical { [dx, dz, dy] } else { [dx, dy, dz] };
+        make_box(corner, size).unwrap()
+    };
+    let corners = [[0.0, 1.0, 0.0], [2.0, 1.0, 5.0], [-2.0, 1.0, 5.0]];
+    let outline = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| Curve::Line {
+        start: at(corners[a]),
+        end: at(corners[b]),
+    });
+    let vee = extrude(
+        &outline,
+        at([0.0, 1.0, 0.0]),
+        4.0,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap();
+    let grooved = boolean(
+        sized([-5.0, 0.0, 0.0], [10.0, 6.0, 3.0]),
+        vee,
+        BooleanOp::Subtract,
+    )
+    .unwrap()
+    .unwrap();
+    let grade = |b: &Body, solids, want| {
+        let report = b.check(CheckLevel::All).unwrap();
+        let case =
+            format!("vertical={vertical} reflected={reflected} bottom={bottom} swapped={swapped}");
+        assert!(report.is_valid(), "{case}:\n{}", report.text);
+        assert_eq!(b.solid_count().unwrap(), solids, "{case}");
+        assert!(near(volume(b), want), "{case}: {} vs {want}", volume(b));
+    };
+    grade(&grooved, 1, 165.6);
+    for tripped in [false, true] {
+        let operand = if tripped {
+            round_tripped(&grooved)
+        } else {
+            grooved.copy().unwrap()
+        };
+        let slice = sized([-5.0, 2.0, bottom], [10.0, 2.0, 3.0 - bottom]);
+        let (primary, other, solids, want) = if swapped {
+            let solids = if bottom < 0.0 { 2 } else { 1 };
+            (slice, operand, solids, 7.2 - 20.0 * bottom)
+        } else {
+            (operand, slice, 2, 112.8)
+        };
+        let cut = boolean(primary, other, BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        grade(&cut, solids, want);
+        grade(&round_tripped(&cut), solids, want);
     }
 }
 
