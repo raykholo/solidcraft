@@ -65,6 +65,7 @@
 //! proved on it exactly: the face's copied UV loops keep their angles there, and its seam
 //! lifts to one edge, where it was refused as a seam opened.
 
+#[allow(unused_imports)]
 use crate::math::det;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -269,26 +270,35 @@ pub(crate) fn contract_offset_cone(
 ) -> Result<Option<()>> {
     use crate::surface::cone::Cone;
     k.check_cancelled(OP)?;
+    for &g in faces {
+        if let Some(sf) = face_ops::surface(b, g)? {
+            if let SurfaceKind::Cone(q) = sf.kind() {
+                eprintln!("P42379 pick {g:?} d={distance} cyl={} proc={} inside={} swap={} bot={} top={} dom={:?} u={} frame={:?} boss={:?} regions={}", q.cylinder, sf.procedural_definition().is_some(), q.inside_out(), q.rev.swap_uv(), q.bot_height(), q.top_height(), sf.natural_uv_domain_if_built(), q.rev.anal_uv_domain.u_interval().length(), q.rev.position, radial_boss(b, g, q), bp1::regions(b, None)?.len());
+            } else {
+                eprintln!("P42379 pick {g:?} d={distance} of another kind");
+            }
+        }
+    }
     if !(distance < -b.tolerance() && distance.is_finite() && p2::is_manifold_solid(b)?) {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     let mut wall = None;
     for &f in faces {
         let Some(s) = face_ops::surface(b, f)? else {
-            return Ok(None);
+            { eprintln!("P42379 none line {}", line!()); return Ok(None) };
         };
         if let SurfaceKind::Cone(c) = s.kind() {
             if !c.cylinder && wall.replace(f).is_some() {
-                return Ok(None);
+                { eprintln!("P42379 none line {}", line!()); return Ok(None) };
             }
         }
     }
-    let Some(f) = wall else { return Ok(None) };
+    let Some(f) = wall else { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     let Some(old) = face_ops::surface(b, f)? else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     let SurfaceKind::Cone(c) = old.kind() else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     let domain = old.natural_uv_domain_if_built();
     if old.procedural_definition().is_some()
@@ -301,26 +311,27 @@ pub(crate) fn contract_offset_cone(
         || radial_boss(b, f, c)? != Some(true)
         || bp1::regions(b, None)?.len() != 2
     {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     let Some(side) = complete_cylinder_boundary(k, b, f, domain)? else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
+    eprintln!("P42379 side cuts={:?} ends={:?} bot={} top={} domain={domain:?}", side.cuts, side.ends, c.bot_height(), c.top_height());
     let tol = b.tolerance();
     if side.cuts.is_empty() || !recesses_inside(k, b, f, c, &side, tol)? {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     // Use the cone's own normal offset, evaluated on the fixed end planes. Rebuilding
     // its bounded support there keeps the sweep's caps on those planes, not on the
     // axially shifted ends of S + d n. The semi-angle stays the defining angle.
     let Some(offset) = c.create_offset_surface(k, distance, tol)? else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     let shift =
         (c.rev.position.origin() - offset.rev.position.origin()).dot(c.rev.position.z_axis());
     let [bottom, top] = [0.0, c.top_height()].map(|h| offset.radius(h + shift));
     if [bottom, top].iter().any(|&r| !r.is_finite() || r <= tol) {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     let new = Surface::from(Cone::create_canonical_with_semi_angle(
         k,
@@ -332,19 +343,19 @@ pub(crate) fn contract_offset_cone(
         false,
     )?);
     let SurfaceKind::Cone(d) = new.kind() else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     let Some(slab) = coaxial_slab(c, d, tol)? else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     if slab.caps != [true, true] {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     let mut bores = Vec::new();
     for &g in faces.iter().filter(|&&g| g != f) {
         k.check_cancelled(OP)?;
         let Some(bore) = blind_bore_sweep(k, b, g, f, c, &side.ends, faces, distance)? else {
-            return Ok(None);
+            { eprintln!("P42379 none line {}", line!()); return Ok(None) };
         };
         bores.push(bore);
     }
@@ -402,10 +413,10 @@ fn blind_bore_sweep(
     distance: f64,
 ) -> Result<Option<CylinderRing>> {
     let Some(old) = face_ops::surface(b, f)? else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     let SurfaceKind::Cone(c) = old.kind() else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     let parallel = exact::cross(c.rev.position.z_axis(), cone.rev.position.z_axis())
         .is_some_and(|v| v.iter().all(|x| exact::is_zero(x)));
@@ -417,8 +428,9 @@ fn blind_bore_sweep(
         || c.rev.position.z_axis().dot(cone.rev.position.z_axis()) <= 0.0
         || radial_boss(b, f, c)? != Some(false)
     {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
+    eprintln!("P42379 bore {f:?} bot={} top={} frame={:?} cone frame={:?} cone top={}", c.bot_height(), c.top_height(), c.rev.position, cone.rev.position, cone.top_height());
     let mut floor = None;
     for e in face4::edges(b, f, None, false, None)? {
         for g in crate::topology::edge::faces(b, e, None)? {
@@ -426,32 +438,32 @@ fn blind_bore_sweep(
                 continue;
             }
             let Some(s) = face_ops::surface(b, g)? else {
-                return Ok(None);
+                { eprintln!("P42379 none line {}", line!()); return Ok(None) };
             };
             if selected.contains(&g) && AnalyticSupport::of(s) == AnalyticSupport::of(old) {
                 continue;
             }
             let Some(AnalyticSupport::Plane { placement, .. }) = AnalyticSupport::of(s) else {
-                return Ok(None);
+                { eprintln!("P42379 none line {}", line!()); return Ok(None) };
             };
             let centre = c.rev.position.origin() + c.bot_height() * c.rev.position.z_axis();
             if s.procedural_definition().is_some()
                 || !fixed_rim_plane(&placement, c, centre)
                 || floor.is_some_and(|had| had != g)
             {
-                return Ok(None);
+                { eprintln!("P42379 none line {}", line!()); return Ok(None) };
             }
             floor = Some(g);
         }
     }
-    let Some(floor) = floor else { return Ok(None) };
+    let Some(floor) = floor else { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     // A complete floor has one loop made solely of the selected bore's bottom iso
     // circle. This also rules out a second pocket or an island in the floor.
     let Some(fu) = face_ops::outer_faceuse(b, floor)? else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     if crate::topology::edgeuse::p1::faceuse_loopuses(b, fu, false, None)?.len() != 1 {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     for e in face4::edges(b, floor, None, false, None)? {
         for g in crate::topology::edge::faces(b, e, None)?
@@ -459,10 +471,10 @@ fn blind_bore_sweep(
             .filter(|&g| g != floor)
         {
             let Some(s) = face_ops::surface(b, g)? else {
-                return Ok(None);
+                { eprintln!("P42379 none line {}", line!()); return Ok(None) };
             };
             if !selected.contains(&g) || AnalyticSupport::of(s) != AnalyticSupport::of(old) {
-                return Ok(None);
+                { eprintln!("P42379 none line {}", line!()); return Ok(None) };
             }
         }
     }
@@ -470,11 +482,11 @@ fn blind_bore_sweep(
         + cone.top_height();
     let range = [c.bot_height(), hi];
     if !(hi > c.bot_height() && c.top_height() >= hi) {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     let tol = b.tolerance();
     let Some(new) = old.create_offset_surface(k, -distance, tol)? else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     let slab = CoaxialSlab {
         heights: range,
@@ -1241,7 +1253,7 @@ fn coaxial_slab(
         || zo.dot(zn) <= 0.0
         || xo.dot(xn) <= 0.0
     {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     let shift = (po.origin() - pn.origin()).dot(zn);
     let old_heights = [old.bot_height(), old.top_height()];
@@ -1258,13 +1270,13 @@ fn coaxial_slab(
     let tilt = zo.cross(zn).length();
     let twist = xo.cross(xn).length();
     if !(off + tilt * extent <= tol && twist * reach <= tol) {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     let mut caps = [false; 2];
     for ((cap, w), n) in caps.iter_mut().zip(was).zip(now) {
         let gap = n - w;
         if !(w > tol && n > tol && gap <= tol) {
-            return Ok(None);
+            { eprintln!("P42379 none line {}", line!()); return Ok(None) };
         }
         *cap = gap < -tol;
     }
@@ -1273,12 +1285,12 @@ fn coaxial_slab(
     let nu = a.number_control_points(SurfParamType::U);
     let nv = a.number_control_points(SurfParamType::V);
     let Some(last) = nv.checked_sub(1) else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     if z.number_control_points(SurfParamType::U) != nu
         || z.number_control_points(SurfParamType::V) != nv
     {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     for j in [0, last] {
         for i in 0..nu {
@@ -1286,7 +1298,7 @@ fn coaxial_slab(
             let (q, _) = z.control_point(ControlPointForm::EuclideanRational, i, j)?;
             let along = (q - p).dot(zo).abs();
             if along.partial_cmp(&tol) == Some(core::cmp::Ordering::Greater) || along.is_nan() {
-                return Ok(None);
+                { eprintln!("P42379 none line {}", line!()); return Ok(None) };
             }
         }
     }
@@ -1311,14 +1323,14 @@ fn complete_cylinder_boundary(
 ) -> Result<Option<SideBoundary>> {
     use crate::topology::edgeuse::p1 as eu;
     let Some(fu) = face_ops::outer_faceuse(b, f)? else {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     };
     if eu::faceuse_loopuses(b, fu, false, None)?.len() != 1 {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     let uses = eu::faceuse_edgeuses(b, fu, false, None)?;
     if uses.len() < 4 {
-        return Ok(None);
+        { eprintln!("P42379 none line {}", line!()); return Ok(None) };
     }
     let mut found = SideBoundary::default();
     let mut sides = BTreeSet::new();
@@ -1329,7 +1341,7 @@ fn complete_cylinder_boundary(
         let edge = eu::edge(b, u)?
             .ok_or_else(|| SolidError::topology(OP, TopologyFailure::RadialRimWithoutEdge))?;
         let Some(curve) = eu::uv_trim_curve(b, u)?.0 else {
-            return Ok(None);
+            { eprintln!("P42379 none line {}", line!()); return Ok(None) };
         };
         // Positive-weight control hulls prove the entire trim lies on a box side; a trim
         // that is not a straight UV line is a cut across the wall (#18252)
@@ -1368,7 +1380,7 @@ fn complete_cylinder_boundary(
         if let Some(rim) = side.checked_sub(2).and_then(|r| pieces.get_mut(r)) {
             rim.push(span);
         } else if !sides.insert(side) {
-            return Ok(None);
+            { eprintln!("P42379 none line {}", line!()); return Ok(None) };
         }
         if side >= 2 {
             for neighbor in crate::topology::edge::faces(b, edge, None)? {
@@ -1376,12 +1388,12 @@ fn complete_cylinder_boundary(
                     continue;
                 }
                 let Some(s) = face_ops::surface(b, neighbor)? else {
-                    return Ok(None);
+                    { eprintln!("P42379 none line {}", line!()); return Ok(None) };
                 };
                 if s.procedural_definition().is_some()
                     || !matches!(AnalyticSupport::of(s), Some(AnalyticSupport::Plane { .. }))
                 {
-                    return Ok(None);
+                    { eprintln!("P42379 none line {}", line!()); return Ok(None) };
                 }
                 if !found.ends.contains(&neighbor) {
                     found.ends.push(neighbor);
@@ -1476,7 +1488,7 @@ fn recesses_inside(
     while let Some(&g) = recess.get(next) {
         next += 1;
         if recess.len() > RECESS_FACES {
-            return Ok(false);
+            { eprintln!("P42379 none line {}", line!()); return Ok(false) };
         }
         for e in face4::edges(b, g, None, false, None)? {
             for h in crate::topology::edge::faces(b, e, None)? {
@@ -1485,14 +1497,14 @@ fn recesses_inside(
         }
     }
     if recess.is_empty() {
-        return Ok(false);
+        { eprintln!("P42379 none line {}", line!()); return Ok(false) };
     }
     let wall_edges = face4::edges(b, f, None, false, None)?;
     let wall_vertices = crate::query::face::p2::face_vertices(b, f, false, None)?;
     let wall = OldWall::of(old, tol);
     for &g in &recess {
         if !wall.holds_face(k, b, g, &wall_edges, &wall_vertices)? {
-            return Ok(false);
+            { eprintln!("P42379 none line {}", line!()); return Ok(false) };
         }
     }
     Ok(true)

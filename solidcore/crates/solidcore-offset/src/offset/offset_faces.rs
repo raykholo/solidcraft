@@ -4905,6 +4905,7 @@ impl OffsetFacesExecutive {
     /// `distance` in one local operation.
     fn move_by(&mut self, k: &mut Kernel, b: &mut Brep, distance: f64, tol: f64) -> Result<()> {
         let moved = marked_moved(b)?;
+        eprintln!("P42379 move_by {moved:?} d={distance}");
         if crate::topology::brep::local_operation::contract_offset_cone(k, b, &moved, distance)?
             .is_some()
         {
