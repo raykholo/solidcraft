@@ -58,6 +58,8 @@ pub trait CarryOnOps {
     type Body;
     /// The application's error.
     type Error;
+    /// Temporary diagnostic hook: print an opaque application error before discarding it.
+    fn p42802_error(&self, _site: &str, _error: &Self::Error) {}
     /// The solids `regions` in `plane` sweep from `from` to `to` along its normal.
     ///
     /// # Errors
@@ -523,7 +525,11 @@ pub fn blend_over_holes<O: CarryOnOps>(
         .map(|c| ops.raised(c).map(|r| (c, r)))
         .collect::<Result<Vec<_>, _>>()
         .map_err(failed("reading the holes in the flat faces"))?;
+    for (c, r) in &faces {
+        crate::attempts::p42802(format_args!("stage=raised face={} short={} ledge={} lids={} feet={} open={} open_aside={} aside_feet={} unopened={} lid_from={:.17e} lid_to={:.17e}", c.face, r.short, r.ledge, r.lids.len(), r.feet.len(), r.open.len(), r.open_aside.len(), r.aside_feet.len(), r.unopened, r.lid_depth[0], r.lid_depth[1]));
+    }
     if !faces.iter().any(|(_, r)| r.short) || faces.iter().all(|(_, r)| r.lids.is_empty()) {
+        crate::attempts::p42802(format_args!("stage=over-holes outcome=No exit=eligibility reason=no-short-face-or-no-lids"));
         return Ok(OverHoles::No);
     }
     let whole: Vec<CarriedFace> = faces
@@ -536,7 +542,10 @@ pub fn blend_over_holes<O: CarryOnOps>(
         // over a hole that leans, past what covers it in part: made with the hole open, the blend is
         // open over all of the hole
         Err(e) if faces.iter().any(|(_, r)| !r.aside_feet.is_empty()) => Err(e),
-        _ if whole.len() == faces.len() => Ok(OverHoles::No),
+        _ if whole.len() == faces.len() => {
+            crate::attempts::p42802(format_args!("stage=over-holes outcome=No exit=whole-faces reason=failed-or-refused-with-no-ledge"));
+            Ok(OverHoles::No)
+        },
         out => match carry_on(ops, body, &whole, size, PastTurn::SameSection, &blend) {
             Ok(Some(built)) => Ok(OverHoles::Built(built)),
             _ => out,
@@ -587,9 +596,14 @@ fn over_holes<O: CarryOnOps>(
         Err(e) if faces.iter().any(|(_, r)| !r.aside_feet.is_empty()) => {
             return Err(failed("blending the body with its holes closed")(e));
         }
-        Err(_) => return Ok(OverHoles::No),
+        Err(e) => {
+            ops.p42802_error("over-holes/closed-blend", &e);
+            crate::attempts::p42802(format_args!("stage=over-holes outcome=No exit=closed-blend reason=blend-failed"));
+            return Ok(OverHoles::No);
+        },
     };
     if faces.iter().any(|(_, r)| r.unopened) {
+        crate::attempts::p42802(format_args!("stage=over-holes outcome=Refused exit=unopened reason=hole-has-no-opening-column"));
         return Ok(OverHoles::Refused);
     }
     let what = "taking the material the blend adds without the holes";
@@ -754,10 +768,14 @@ fn opened<O: CarryOnOps>(
         .keeps_features(&joined)
         .map_err(failed("checking the holes in the bosses beside the edge"))?
     {
+        crate::attempts::p42802(format_args!("stage=over-holes outcome=No exit=keeps-features reason=hole-or-boss-lost"));
         return Ok(OverHoles::No);
     }
     let what = "measuring the result";
-    if ops.volume(&joined).map_err(failed(what))? > ops.volume(body).map_err(failed(what))? {
+    let after = ops.volume(&joined).map_err(failed(what))?;
+    let before = ops.volume(body).map_err(failed(what))?;
+    crate::attempts::p42802(format_args!("stage=over-holes-volume before={before:.17e} after={after:.17e} added={:.17e}", after - before));
+    if after > before {
         Ok(OverHoles::Built(Carried {
             body: joined,
             history: true,
@@ -834,7 +852,10 @@ pub fn carry_on<O: CarryOnOps>(
             .boolean(body, &slab, CarryOnBool::Union)
             .map_err(failed(what))?
             .ok_or_else(nothing(what))?;
-        let rounded = blend(&carried).map_err(|_| None)?;
+        let rounded = blend(&carried).map_err(|e| {
+            ops.p42802_error("carry-on/slab-blend", &e);
+            None
+        })?;
         let rolled_onto_other = ops
             .rolled_off_other_face(c, &carried, &rounded)
             .map_err(failed("checking the rolled face"))?;
@@ -970,7 +991,10 @@ pub fn carry_on<O: CarryOnOps>(
             return Err(None);
         }
         let what = "measuring the result";
-        if ops.volume(&joined).map_err(failed(what))? > ops.volume(body).map_err(failed(what))? {
+        let after = ops.volume(&joined).map_err(failed(what))?;
+        let before = ops.volume(body).map_err(failed(what))?;
+        crate::attempts::p42802(format_args!("stage=carry-on-volume face={} before={before:.17e} after={after:.17e} added={:.17e}", c.face, after - before));
+        if after > before {
             Ok(Carried {
                 body: joined,
                 history,
@@ -984,10 +1008,16 @@ pub fn carry_on<O: CarryOnOps>(
     };
     let mut first = None;
     for c in found {
+        crate::attempts::p42802(format_args!("stage=carry-on face={} outcome=start", c.face));
         match carry(c) {
-            Ok(b) => return Ok(Some(b)),
-            Err(None) => {}
+            Ok(b) => {
+                crate::attempts::p42802(format_args!("stage=carry-on face={} outcome=built exit=adds-material source=carry-on", c.face));
+                return Ok(Some(b));
+            },
+            Err(None) => crate::attempts::p42802(format_args!("stage=carry-on face={} outcome=skipped exit=not-applicable", c.face)),
             Err(Some(f)) => {
+                crate::attempts::p42802(format_args!("stage=carry-on face={} outcome=error exit={}", c.face, f.what));
+                if let StepCause::Failed(e) = &f.cause { ops.p42802_error(f.what, e); }
                 first.get_or_insert(f);
             }
         }

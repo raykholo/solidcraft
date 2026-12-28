@@ -553,12 +553,18 @@ fn rounds_overlap(body: &Body, edges: &[Vec3], radius: f64) -> bool {
 /// of a single edge or of a closed loop carried on past its flat face.
 fn fillet_carrying(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Result<(Body, Vec<Vec3>)> {
     let first = attempts::run("app.fillet.smlib", || crate::blend_smlib::fillet_removing(body, edges, radius, turn));
+    match &first {
+        Ok(_) => attempts::p42802(format_args!("stage=ordinary-result outcome=built")),
+        Err(e) => attempts::p42802(format_args!("stage=ordinary-result outcome=failed reason={e} cause={e:?}")),
+    }
     let one = |b: &Body| crate::blend_smlib::fillet(b, edges, radius, turn);
     let straight = |b: &Body, made: Body| straight_over_mouths(b, made, edges, (Reaches::Round(radius), Beside::Read), &one);
     match first {
         Ok((b, gone)) => {
             let b = attempts::run("app.fillet.closed_check", || closed(body, b))?;
-            Ok((straight(body, b)?, gone))
+            let made = straight(body, b)?;
+            attempts::p42802(format_args!("stage=final source=ordinary outcome=built"));
+            Ok((made, gone))
         }
         Err(e) if solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped()) => Err(e),
         // Just past the largest round that fits, SMLib fails it as an operation (its status 1001)
@@ -1027,13 +1033,21 @@ fn carried_on_round(
         let steps = CarryOn { body, faces: Some((&rec, e)), beside: bosses };
         match solidcore_ops::blend_over_holes(&steps, &Traced::asked(body), &found, body.size(), &blend) {
             Ok(solidcore_ops::OverHoles::Built(c)) => {
+                attempts::p42802(format_args!("stage=final source=over-holes outcome=Built exit=adapter"));
                 return Ok(Some(carried_over_body(c, body, e)));
             }
-            Ok(solidcore_ops::OverHoles::Refused) => return lost.take().map_or(Ok(None), |lost| Err(feature_lost(lost))),
-            Ok(solidcore_ops::OverHoles::No) => {}
-            Err(f) => return Err(carried_on_failure(failed_step(f))),
+            Ok(solidcore_ops::OverHoles::Refused) => {
+                attempts::p42802(format_args!("stage=over-holes outcome=Refused exit=adapter"));
+                return lost.take().map_or(Ok(None), |lost| Err(feature_lost(lost)));
+            },
+            Ok(solidcore_ops::OverHoles::No) => attempts::p42802(format_args!("stage=over-holes outcome=No exit=adapter next=carry-on")),
+            Err(f) => {
+                attempts::p42802(format_args!("stage=over-holes outcome=error exit={} cause={:?}", f.what, f.cause));
+                return Err(carried_on_failure(failed_step(f)));
+            },
         }
     }
+    attempts::p42802(format_args!("stage=carry-on-reached edge={e} faces={} reach={reach:.17e}", found.len()));
     carried_on_found(body, (&found, &rec, e), (reach, past_turn, beside), blend)
 }
 
@@ -1085,7 +1099,10 @@ fn carried_on_found(
         }
     }
     match carried {
-        Ok(Some(c)) if lost.get().is_none() => Ok(Some(carried_over_body(c, body, e))),
+        Ok(Some(c)) if lost.get().is_none() => {
+            attempts::p42802(format_args!("stage=final source=carry-on outcome=built edge={e}"));
+            Ok(Some(carried_over_body(c, body, e)))
+        },
         Ok(_) => match (refused.into_inner(), lost.take()) {
             (Some((e, code)), _) => Err(crate::failure::remember(e, code)),
             (None, Some(lost)) => Err(feature_lost(lost)),
@@ -1233,6 +1250,9 @@ fn feature_lost((kind, at): LostFeature) -> KernelError {
 }
 
 impl solidcore_ops::CarryOnOps for CarryOn<'_> {
+    fn p42802_error(&self, site: &str, error: &KernelError) {
+        attempts::p42802(format_args!("stage=recipe-error site={site} reason={error} cause={error:?}"));
+    }
     type Body = Traced;
     type Error = KernelError;
 
@@ -1369,6 +1389,10 @@ impl solidcore_ops::CarryOnOps for CarryOn<'_> {
         let (Some(beside), Some(before), Some(after)) = (&self.beside, self.body.ops_body(), joined.body.ops_body()) else { return Ok(true) };
         let lost = solidcore_ops::lost_beside(&before.0, &before.1, beside.edge, beside.reach, &after.0)
             .map_err(|err| crate::body::ops_failure("checking the holes in the bosses beside the edge", err))?;
+        match lost {
+            Some((kind, [x, y, z])) => attempts::p42802(format_args!("stage=keeps-features edge={} outcome=false lost={kind:?} x={x:.17e} y={y:.17e} z={z:.17e}", beside.edge)),
+            None => attempts::p42802_detail(format_args!("stage=keeps-features edge={} outcome=true", beside.edge)),
+        }
         if beside.lost.get().is_none() {
             beside.lost.set(lost);
         }
@@ -3992,6 +4016,108 @@ mod tests {
     use cad_geom::det::DetMath;
     use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
     use std::f64::consts::PI;
+
+    /// Temporary single-run diagnostic for #42802. The adapter's application path is
+    /// fillet_removing -> fillet_carrying, not the lower-level crate::fillet.
+    /// All verdicts precede the assertions, including refusals. Expected volumes come
+    /// from the rolled circle section less the tilted bore and the cover (CAUSE.md).
+    #[test]
+    #[allow(clippy::too_many_lines, clippy::float_cmp, clippy::excessive_precision)]
+    fn p42802_covered_slanted_mouth_one_logged_run() {
+        use crate::rigor::{Rigor, with_rigor};
+        // name, hole, cover (0 none, 1 block, 2 round boss), axial hole length,
+        // fillet radius, rigor, independently calculated added volume in mm^3.
+        let cases: [(&str, bool, u8, f64, f64, Rigor, f64); 7] = [
+            ("issue-certified", true, 1, 100.0, 12.5, Rigor::Certified, 2812.9211642745),
+            ("issue-fast", true, 1, 100.0, 12.5, Rigor::Fast, 2812.9211642745),
+            ("without-block", true, 0, 100.0, 12.5, Rigor::Certified, 2818.3651074934),
+            ("without-hole", false, 1, 100.0, 12.5, Rigor::Certified, 2838.4522951049),
+            ("block-short-hole", true, 1, 9.0, 12.5, Rigor::Certified, 2813.4287015683),
+            ("boss-radius-1.6", true, 2, 100.0, 12.5, Rigor::Certified, 2817.3513011166),
+            ("round-radius-9.5", true, 1, 100.0, 9.5, Rigor::Certified, 1900.8496224478),
+        ];
+        let mut verdicts = Vec::new();
+        for (name, hole, cover, length, radius, rigor, expected) in cases {
+            attempts::p42802_case(Some(name));
+            eprintln!("P42802 case={name} start");
+            let mut faces = 0;
+            let result = with_rigor(rigor, || -> Result<(f64, bool)> {
+                let floor = crate::box_solid(Vec3::new(0.0, -60.0, -22.0), Vec3::new(100.0, 12.0, 0.0))?;
+                let wall = crate::box_solid(Vec3::ZERO, Vec3::new(100.0, 12.0, 9.0))?;
+                let boolean = |a: &Body, b: &Body, op| {
+                    crate::boolean(a, b, op)?.ok_or_else(|| KernelError::Failed("P42802: empty boolean".into()))
+                };
+                let mut part = boolean(&floor, &wall, crate::BoolOp::Union)?;
+                let bore = if hole {
+                    let bore = crate::cylinder(Vec3::new(16.85, -2.9400000000000004, -1.0), Vec3::new(0.15, 0.2, 1.0), 1.2, length)?;
+                    part = boolean(&part, &bore, crate::BoolOp::Cut)?;
+                    Some(bore)
+                } else {
+                    None
+                };
+                if cover != 0 {
+                    let cover = if cover == 1 {
+                        crate::box_solid(Vec3::new(14.36, -4.9, -1.0), Vec3::new(14.36 + 5.28, -4.9 + 4.32, -1.0 + 1.3))?
+                    } else {
+                        crate::cylinder(Vec3::new(17.0, -2.74, -1.0), Vec3::Z, 1.6, 1.3)?
+                    };
+                    part = boolean(&part, &cover, crate::BoolOp::Union)?;
+                }
+                faces = part.face_count();
+                let before = crate::measure(&part)?.volume;
+                attempts::p42802(format_args!("stage=baseline volume={before:.17e} faces={faces} radius={radius:.17e} hole_length={length:.17e} certified={}", rigor == Rigor::Certified));
+                let (made, gone) = fillet_removing(&part, &[Vec3::new(3.0, 0.0, 0.0)], radius, FilletTurn::Mitre)?;
+                faces = made.face_count();
+                let after = crate::measure(&made)?.volume;
+                let added = after - before;
+                // At x=3, away from the features, pick between the rolled and flat arcs.
+                // For R12.5 this is the report's (3,-1,6.75); R9.5 has a smaller gap.
+                let a = (18.0 * radius - 81.0).sqrt();
+                let rolled_z = radius - (radius * radius - (a - 1.0).powi(2)).sqrt();
+                let flat_z = radius - (radius * radius - (radius - 1.0).powi(2)).sqrt();
+                let z = if radius == 12.5 { 6.75 } else { (rolled_z + flat_z) / 2.0 };
+                let low_z = if radius == 12.5 { 6.0 } else { rolled_z * 0.9 };
+                let witness = made.classify_point(Vec3::new(3.0, -1.0, z));
+                let low = made.classify_point(Vec3::new(3.0, -1.0, low_z));
+                eprintln!("P42802 case={name} stage=final-measure added={added:.17e} before={before:.17e} after={after:.17e} witness_z={z:.17e} witness={witness:?} low_z={low_z:.17e} low={low:?} faces={faces} gone={}", gone.len());
+                // A correctly reopened bore contains none of the *new* material. Comparing
+                // the final body directly with the bore would also count the original cover.
+                if let Some(bore) = &bore {
+                    let refilled = (|| -> Result<f64> {
+                        let addition = boolean(&made, &part, crate::BoolOp::Cut)?;
+                        match crate::boolean(&addition, bore, crate::BoolOp::Intersect)? {
+                            Some(filled) => Ok(crate::measure(&filled)?.volume),
+                            None => Ok(0.0),
+                        }
+                    })();
+                    match refilled {
+                        Ok(v) => eprintln!("P42802 case={name} stage=hole-refilled added_in_original_bore={v:.17e} expected={:.17e}", 0.0),
+                        Err(e) => eprintln!("P42802 case={name} stage=hole-refilled error={} cause={e:?}", e.to_string().replace('\n', "\\n").replace('\r', "\\r")),
+                    }
+                }
+                let witnesses_ok = matches!(witness, Ok(crate::PointClass::Outside)) && matches!(low, Ok(crate::PointClass::Inside));
+                Ok((added, witnesses_ok))
+            });
+            match &result {
+                Ok((added, _)) => eprintln!("P42802 case={name} verdict={added:.17e} faces={faces}"),
+                Err(e) => eprintln!("P42802 case={name} verdict=error reason={} cause={e:?} faces={faces}", e.to_string().replace('\n', "\\n").replace('\r', "\\r")),
+            }
+            verdicts.push((name, expected, result));
+            attempts::p42802_case(None);
+        }
+        // This is an intentionally failing diagnostic on the affected revision, not a fix.
+        // A 1e-3 mm^3 volume bound is the existing adapter fillet measure tolerance;
+        // the independent integrals agree to <1e-8 on successive 32k/64k partitions.
+        let mut wrong = Vec::new();
+        for (name, expected, result) in verdicts {
+            match result {
+                Ok((added, witnesses_ok)) if (added - expected).abs() < 1e-3 && witnesses_ok => {},
+                Ok((added, witnesses_ok)) => wrong.push(format!("{name}: added={added:.17e} expected={expected:.17e} witnesses_ok={witnesses_ok}")),
+                Err(e) => wrong.push(format!("{name}: {e}")),
+            }
+        }
+        assert!(wrong.is_empty(), "P42802 all cases completed: {}", wrong.join("; "));
+    }
 
     /// #39712: how loose an edge has to be before a blend's failure is put down to it. On the parts
     /// measured in a file accurate to 1e-6 mm every blend built at a gap of 3e-5 mm (an edge

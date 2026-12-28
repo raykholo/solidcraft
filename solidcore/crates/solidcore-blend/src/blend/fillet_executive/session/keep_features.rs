@@ -1470,6 +1470,10 @@ impl FilletSession<'_> {
                 crease_tol,
             )
         });
+        match &result {
+            Ok(changed) => solidcore_kernel::attempts::p42802(format_args!("stage=feature-keep-result outcome=built changed={changed}")),
+            Err(e) => solidcore_kernel::attempts::p42802(format_args!("stage=feature-keep-result outcome=failed reason={e} cause={e:?}")),
+        }
         // the sheet stays the session's unless it was sewn in; with no feature kept its
         // geometry is owned as built, for the merge
         if let Ok(false) = result {
@@ -1535,12 +1539,15 @@ impl FilletSession<'_> {
                 .any(|f| filling.contains(f) && reaches(reach, *f, support));
             for l in face::p2::loops(self.objects.target, support, false, None)? {
                 if loopuse::is_outer_loop(self.objects.target, l)? {
+                    solidcore_kernel::attempts::p42802_detail(format_args!("stage=feature-keep support={} loop={} outer=true boss=unread outcome=skipped reason=outer-loop", support.index(), l.index()));
                     continue;
                 }
                 let rim: Vec<EdgeId> = loopuse::loop_edges(self.objects.target, l)?
                     .into_iter()
                     .flatten()
                     .collect();
+                solidcore_kernel::attempts::p42802_detail(format_args!("stage=feature-keep support={} loop={} outer=false rim_edges={} in_fill={in_fill} outcome=reading", support.index(), l.index(), rim.len()));
+                for e in &rim { solidcore_kernel::attempts::p42802_detail(format_args!("stage=feature-rim support={} loop={} edge={}", support.index(), l.index(), e.index())); }
                 if rim.is_empty() || rim.iter().any(|e| blended_edges.contains(e)) {
                     continue;
                 }
@@ -1629,6 +1636,7 @@ impl FilletSession<'_> {
                 }
             }
             // a footprint whose rim is all of one kind: a boss's, or a cut's
+            solidcore_kernel::attempts::p42802_detail(format_args!("stage=feature-keep support={} ground={} outer=false boss={} concave={concave} rim_edges={} manifold={manifold} fills={fills} outcome={}", support.index(), ground.index(), concave != 0, rim.len(), if !manifold || (concave != 0 && concave != rim.len()) { "skipped-mixed-or-nonmanifold" } else { "classified" }));
             if !manifold || (concave != 0 && concave != rim.len()) {
                 continue;
             }
@@ -1842,6 +1850,7 @@ impl FilletSession<'_> {
         );
         let none = BTreeSet::new();
         for feature in &mut features {
+            solidcore_kernel::attempts::p42802_detail(format_args!("stage=feature-keep support={} ground={} outcome=continuing fills={} continued={} mouth={} walls={}", feature.support.index(), feature.ground.index(), feature.fills, feature.continued, feature.mouth, feature.walls.len()));
             // (with only tubes kept in the concave rounds, the others are judged against every
             // round, as the fork does)
             let filling = if keep_all || feature.fills {
