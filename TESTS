@@ -1,0 +1,6 @@
+solidcore-ops tangent_ball
+solidcore-ops tilted_tube
+solidcore-ops concentric
+solidcore-kernel node_ends
+solidcore-kernel surface_intersector
+solidcore-kernel nearly_concentric
