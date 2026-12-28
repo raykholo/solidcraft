@@ -229,6 +229,9 @@ pub fn validity_allowing_kinks(
     b: &mut crate::topology::Brep,
 ) -> crate::Result<KinkedValidity> {
     let c = validation::check_brep(k, b, validation::CheckLevel::Level0)?;
+    if !c.pointers.is_passed() || c.assert_valid != Some(true) {
+        eprintln!("DIAG validity reports={:?}", c.lines());
+    }
     // `AssertValid` does not run (`None`) where a pointer report failed
     if !c.pointers.is_passed() || c.assert_valid.is_none() {
         return Ok(KinkedValidity::PointersInvalid);

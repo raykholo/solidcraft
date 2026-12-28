@@ -1297,6 +1297,14 @@ fn laid_out_on(rim: &FillRim<'_>, face: Option<u32>, given: Option<&TSpline>) ->
             (SplineError::Invalid(_), Family::Pieces(_)) => declined(PIECES_TOO_CLOSE.into()),
             _ => cage_err(&e),
         })?;
+    eprintln!(
+        "DIAG layout family={:?} spans={} charts={} corners={:?} passed={:?}",
+        plan.layout.family,
+        plan.spans,
+        cage.chart_count(),
+        plan.layout.corners,
+        plan.layout.passed
+    );
     // 5. the ties
     let bisector_at = |pos: LoopPos| -> Result<Vec3> {
         if let (0.0, Some(&(_, b))) = (pos.at, folds.iter().find(|x| x.0 == pos.edge)) {
@@ -1499,6 +1507,7 @@ fn pass_one(cage: &TSpline, laid: &Laid, open: bool) -> Result<(TSpline, Vec<Rol
 
     cancelled()?;
     let start = fitted.start_solve(&roles).map_err(|e| cage_err(&e))?;
+    eprintln!("DIAG pass_one open={open} kinks={:?}", laid.kinks);
     if !open {
         return Ok((start, roles));
     }
@@ -1571,6 +1580,7 @@ fn without_folds(
     let opened = start
         .unfolded(roles, tolerance, rim, &crate::cancel::is_cancelled)
         .map_err(|e| cage_err(&e))?;
+    eprintln!("DIAG without_folds changed={}", opened.is_some());
     cancelled()?;
     Ok(opened.unwrap_or(start))
 }
@@ -1660,9 +1670,16 @@ fn start_pass_two(
             Err(Error::Cancelled) => Err(Error::Cancelled),
             Ok(sheet) => {
                 let whole = sheet.turned_over.is_none();
+                eprintln!(
+                    "DIAG pass_two finished whole={whole} turned_over={:?}",
+                    sheet.turned_over
+                );
                 Ok(((cage, roles, Some(sheet)), whole))
             }
-            Err(_) => Ok(((cage, roles, None), false)),
+            Err(e) => {
+                eprintln!("DIAG pass_two sheet_error={e:?}");
+                Ok(((cage, roles, None), false))
+            }
         }
     };
     let smooth = match pass_two_from(start, record, sides, None).and_then(finished) {

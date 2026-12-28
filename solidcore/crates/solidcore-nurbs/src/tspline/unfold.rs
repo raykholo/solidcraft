@@ -836,9 +836,12 @@ impl TSpline {
         self.weights_one()?;
         let unknowns = self.unknowns(roles)?;
         let Some(plane) = self.plane(tolerance)? else {
+            eprintln!("DIAG unfold no_plane tolerance={tolerance}");
             return Ok(None);
         };
-        if self.folded_in(&plane, rim)?.is_empty() || 2 * unknowns.free.len() > MAX_COORDINATES {
+        let folded = self.folded_in(&plane, rim)?;
+        eprintln!("DIAG unfold folded={folded:?} free={}", unknowns.free.len());
+        if folded.is_empty() || 2 * unknowns.free.len() > MAX_COORDINATES {
             return Ok(None);
         }
         let points = self.points();
@@ -896,10 +899,15 @@ impl TSpline {
                 cancelled,
             )?;
             // what one balance cannot open, the others have not either
-            let Some((sheet, x)) = made else { break };
+            let Some((sheet, x)) = made else {
+                eprintln!("DIAG unfold no_open_sheet steps_left={left}");
+                break;
+            };
             if !sheet.steps_back()? {
+                eprintln!("DIAG unfold open_sheet steps_left={left}");
                 return Ok(Some(sheet));
             }
+            eprintln!("DIAG unfold open_sheet_control_line_reverses steps_left={left}");
             (first, to) = (first.or(Some(sheet)), x);
         }
         Ok(first)
@@ -932,6 +940,7 @@ impl TSpline {
         for round in 0..ROUNDS {
             let all: Vec<&Patch> = patches.iter().flatten().collect();
             let Some(x) = opened(&all, smooth, to, &owners, left, cancelled) else {
+                eprintln!("DIAG unfold energy_failed round={round} steps_left={left}");
                 return Ok(None);
             };
             to = x;
@@ -947,6 +956,7 @@ impl TSpline {
             let [xs, ys, zs] = &solved;
             let sheet = self.placed(roles, &unknowns.index, [xs, ys, zs])?;
             let folds = sheet.folded_in(plane, net.rim)?;
+            eprintln!("DIAG unfold round={round} remaining_folds={folds:?}");
             if folds.is_empty() {
                 return Ok(Some((sheet, to)));
             }

@@ -2976,6 +2976,109 @@ fn marks_on_a_rim_are_loop_vertices_of_their_class() {
 /// A flat opening: its name, its outline, its island and its area.
 type Opening = (&'static str, Vec<Profile>, Option<Vec<Profile>>, f64);
 
+/// The reported pockets, with exact closed-form areas. Diagnostic only: all rows run before a
+/// refusal fails the test, so one run distinguishes layout, start, attachment and sewing failures.
+#[test]
+fn reported_pocket_fills_show_the_deciding_stage() {
+    crate::test_corpus::rig_fixes();
+    let mut failures = Vec::new();
+    let mut observe = |name: &str,
+                       body: Body,
+                       picked: Vec<usize>,
+                       options: (usize, usize),
+                       measures: (f64, f64)| {
+        let (order, spans) = options;
+        let (area, volume) = measures;
+        eprintln!("DIAG case={name} order={order} spans={spans} area={area} volume={volume}");
+        let record = body.to_record().unwrap_or_else(|e| panic!("{name}: {e:?}")).0;
+        let loops = rim_loops(&record, &picked).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        eprintln!("DIAG case={name} rim={:?} holes={:?}", loops.rim, loops.holes);
+        let opening = FillRim {
+            holes: loops.holes,
+            order,
+            spans,
+            ..rim(&body, &loops.rim)
+        };
+        match fill(&opening, true) {
+            Ok(made) => {
+                eprintln!("DIAG case={name} result=success");
+                let tolerance = body.tolerance().unwrap_or_else(|e| panic!("{name}: {e:?}"));
+                assert_covers(&made, tolerance, area);
+                assert_attaches(&made.filled);
+                assert_closes(&made, &body, &picked, volume);
+            }
+            Err(e) => {
+                eprintln!("DIAG case={name} result={e:?}");
+                failures.push(format!("{name}: {e:?}"));
+            }
+        }
+    };
+    // L area = 16(y + 8) + (x + 8)(8 - y); the lid restores 40*40*20 = 32000.
+    // The mirror reverses the walk as well as x so its winding remains anticlockwise.
+    for (name, x, y, mirror) in [
+        ("rounded L", -4.2, -3.2, false),
+        ("reported L", -4.195_845_151_800_507_5, -3.199_179_330_666_608, false),
+        ("mirrored L", -4.195_845_151_800_507_5, -3.199_179_330_666_608, true),
+        ("equal-arm L neighbour", 0.0, 0.0, false),
+    ] {
+        eprintln!("DIAG begin={name}");
+        let mut points = vec![
+            [-8.0, -8.0],
+            [8.0, -8.0],
+            [8.0, y],
+            [x, y],
+            [x, 8.0],
+            [-8.0, 8.0],
+        ];
+        if mirror {
+            points = points.iter().rev().map(|p| [-p[0], p[1]]).collect();
+        }
+        let block = make_box([-20.0, -20.0, 0.0], [40.0, 40.0, 20.0])
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let body = boolean(block, prism(&polygon_at(&points, 20.0), 10.0), BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"))
+            .unwrap_or_else(|| panic!("{name}: empty pocket"));
+        let record = body.to_record().unwrap_or_else(|e| panic!("{name}: {e:?}")).0;
+        let picked = edges_where(&record, |p| {
+            (p[2] - 20.0).abs() < 1e-9 && p[0].abs() < 19.0 && p[1].abs() < 19.0
+        });
+        observe(
+            name,
+            body,
+            picked,
+            (0, 4),
+            (16.0 * (y + 8.0) + (x + 8.0) * (8.0 - y), 32000.0),
+        );
+    }
+    // Four radius-3 posts in a radius-25 pocket leave (625 - 4*9)pi = 589pi.
+    // Each lid restores 60*60*20 = 72000. The last row is the existing G0 test's placement.
+    for (name, c, from, order) in [
+        ("reported four posts", 0.0, 0.0, 1),
+        ("reversed circle anchors", 0.0, PI, 1),
+        ("existing four-post neighbour", 30.0, 0.0, 0),
+    ] {
+        eprintln!("DIAG begin={name}");
+        let block = make_box([c - 30.0, c - 30.0, 0.0], [60.0, 60.0, 20.0])
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let tool = prism(&circle([c, c], 25.0, 25.0, from), 15.0);
+        let mut body = boolean(block, tool, BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"))
+            .unwrap_or_else(|| panic!("{name}: empty pocket"));
+        for (x, y) in [(c + 12.0, c), (c, c + 12.0), (c - 12.0, c), (c, c - 12.0)] {
+            let post = prism(&circle([x, y], 20.0, 3.0, from), 15.0);
+            body = boolean(body, post, BooleanOp::Union)
+                .unwrap_or_else(|e| panic!("{name}, post ({x}, {y}): {e:?}"))
+                .unwrap_or_else(|| panic!("{name}, post ({x}, {y}): empty union"));
+        }
+        let record = body.to_record().unwrap_or_else(|e| panic!("{name}: {e:?}")).0;
+        let picked = edges_where(&record, |p| {
+            (p[2] - 20.0).abs() < 1e-9 && (p[0] - c).abs() < 29.0 && (p[1] - c).abs() < 29.0
+        });
+        observe(name, body, picked, (order, 2), (589.0 * PI, 72000.0));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Flat openings whose smooth start folds, each with its area: two L's, the second with arms about
 /// eight times as long as wide, a round opening with a round island near its side, and a hexagon
 /// with one off its middle. Lines at z = 20, islands from there down.

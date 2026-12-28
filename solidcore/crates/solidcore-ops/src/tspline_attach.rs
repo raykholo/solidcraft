@@ -2615,9 +2615,13 @@ fn neighbours(
                 ));
             }
         }
-        let Some((_, n)) = best else {
+        let Some((angle, n)) = best else {
             return Err(Error::Argument);
         };
+        eprintln!(
+            "DIAG neighbour edge={edge_at} order={order} face={} angle={angle} free={free:?} into={:?}",
+            n.face, n.into
+        );
         let face = target.faces.get(n.face).ok_or(Error::Argument)?;
         let (f, range, with_side) = field_of(face, ew, &n, order, ([u0, u1], &lines), cancel)?;
         ew.field_range = range;

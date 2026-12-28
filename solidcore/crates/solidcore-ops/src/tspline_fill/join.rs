@@ -462,7 +462,13 @@ pub fn fill_on(rim: &FillRim<'_>, join: bool, cage: Option<&TSpline>) -> Result<
         None => sheet_of(&cut)?,
     };
     cancelled()?;
+    eprintln!(
+        "DIAG fill sheet_ready join={join} faces={} turned_over={:?}",
+        filled.sheet.faces.len(),
+        filled.sheet.turned_over
+    );
     let sheet = sheet_record(&filled.sheet.faces, tolerance)?;
+    eprintln!("DIAG fill sheet_record_ready");
     if !join {
         let (made, _) = Body::from_record(&sheet, true)?;
         let body = finished(&made, Expect::FACES)?;
@@ -565,6 +571,7 @@ fn joined(
     let (target, order) = base.to_record()?;
     let solid = read_body("tspline_fill", rim.body, |_, b| is_manifold_solid(b))?;
     let (prepared, _) = split_rim(base, &filled, &target, &order)?;
+    eprintln!("DIAG fill split_rim_ready solid={solid}");
     let prepared = marked.compose(prepared)?;
     sewn(rim, filled, sheet, tolerance, prepared, solid, false)
 }
@@ -733,12 +740,14 @@ fn sewn(
     let part = side_by_side([&srec, sheet])?;
     let (nf, ne) = (srec.faces.len(), srec.edges.len());
     let (both, both_order) = Body::from_record(&part.brep, true)?;
+    eprintln!("DIAG fill side_by_side_ready");
     let mut closed = false;
     let (sewn, sewing) = history::recorded_into(&both, &both_order, Made::Plain, || {
         let (b, c) = stitch(both.copy()?, tolerance).map_err(not_joined)?;
         closed = c;
         Ok(b)
     })?;
+    eprintln!("DIAG fill stitch_ready closed={closed}");
     cancelled()?;
     let face_source = |t: usize| part.faces.get(t).map(|&c| c as usize);
     let edge_source = |t: usize| part.edges.get(t).map(|&c| c as usize);
