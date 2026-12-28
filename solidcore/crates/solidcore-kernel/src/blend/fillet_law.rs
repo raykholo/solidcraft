@@ -110,14 +110,15 @@ impl ProofWork {
     }
 }
 
-/// Not upstream: whether a law let a jump of its slope by as rounding ([`slope_rounding`]), where
-/// the fork's limit would have divided the round. The laws of one fillet and their clones share
-/// it, so a refused fillet can tell whether that limit would build another round (#39682).
+/// Not upstream: whether a law omitted a joint, by its smooth-fit construction or as rounding
+/// ([`slope_rounding`]). The laws of one fillet and their clones share it, so a refused fillet
+/// can try the existing split construction (#39682). A smooth fit records the omitted joint
+/// even when evaluating its rounded controls cancels the slope difference.
 #[derive(Debug, Clone, Default)]
 pub struct RoundingLetBy(Arc<AtomicBool>);
 
 impl RoundingLetBy {
-    /// Whether some law sharing this let such a jump by.
+    /// Whether some law sharing this omitted such a joint.
     #[must_use]
     pub fn any(&self) -> bool {
         self.0.load(Ordering::Relaxed)
@@ -162,7 +163,7 @@ pub struct FilletLaw {
     /// vertex one face need not close on itself, even though the interior joins are smooth.
     /// The existing split construction and its edge checks decide which pieces can be kept.
     pub divides_at_rounding: bool,
-    /// Not upstream: what tells the fillet that a jump was let by as rounding.
+    /// Not upstream: what tells the fillet that a joint was omitted as smooth or rounding.
     pub rounding_let_by: RoundingLetBy,
     /// Not upstream: the law was fitted along its edge's arc length
     /// ([`FilletLaw::along_arc_length`]) to a law without corners, so its pieces join with one
@@ -383,6 +384,13 @@ impl FilletLaw {
             if !wanted(at) {
                 continue;
             }
+            // The defining law is smooth here. Record the omitted joint before skipping
+            // its slopes: reconstructing them can cancel the very rounding being omitted.
+            // A requested strip build still uses the original classifier below.
+            if self.joins_smoothly && !self.divides_at_rounding {
+                self.rounding_let_by.0.store(true, Ordering::Relaxed);
+                continue;
+            }
             // slopes in the lower and the upper interval at the knot
             let left = law_curve.evaluate(law_t, 1, false, false)?;
             let right = law_curve.evaluate(law_t, 1, true, false)?;
@@ -401,11 +409,7 @@ impl FilletLaw {
                 (d_left - d_right).abs(),
                 EFF_ZERO * (1.0 + d_left.abs() + d_right.abs()),
             );
-            // Continuity of a smooth fit on an open edge is known from its construction.
-            // Closed edges and requested strips retain their split and its edge checks.
-            // Still record a jump let by: the caller uses it if one face is refused.
-            // Returning early for the whole law would silently disable that existing path.
-            if jump <= limit + rounding || (self.joins_smoothly && !self.divides_at_rounding) {
+            if jump <= limit + rounding {
                 if jump > limit {
                     self.rounding_let_by.0.store(true, Ordering::Relaxed);
                 }

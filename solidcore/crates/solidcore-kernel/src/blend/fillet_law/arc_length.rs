@@ -463,9 +463,10 @@ impl FilletLaw {
     /// The law read at the edge parameter `t` is this law's at `u(t)`, the parameter that
     /// runs with the arc length ([`ArcLengthMap`]). As a function of the share `T` of the
     /// interval (from the law's start) it is a piecewise quintic: on each piece between the
-    /// map's nodes (the curve's knots among them), the Hermite quintic of its value and first
-    /// two derivatives at the piece's ends (each from inside the piece), a piece halved until it
-    /// is within `1e-12` of the radius of the law at three points inside it (`None`, the law
+    /// map's nodes and the preimages of the radius law's knots, the Hermite quintic of its
+    /// value and first two derivatives at the piece's ends (each from inside the piece),
+    /// a piece halved until it is within `1e-12` of the radius of the law at three points
+    /// inside it (`None`, the law
     /// left on the edge's parameter, where a piece is not after [`MAX_HALVINGS`]). The pieces join
     /// with the law's value and slope ([`FilletLaw::joins_smoothly`]); closed edges and
     /// requested strips still retain their split construction ([`FilletLaw::divides_at_rounding`]).
@@ -531,6 +532,43 @@ impl FilletLaw {
         cuts.retain(|x| x.is_finite() && (lo..=hi).contains(x));
         cuts.sort_by(f64::total_cmp);
         cuts.dedup_by(|x, y| (*x - *y).abs() <= 1.0e-13);
+        // A smooth input law can be only C1: its second derivative jumps at a knot.
+        // Fit each side separately rather than halving across that jump until the fit
+        // gives up. Keep the exact law knot for its one-sided endpoint evaluations:
+        // mapping its preimage back can round to the other side of the knot.
+        let mut boundaries: Vec<_> = cuts.into_iter().map(|at| (at, None)).collect();
+        if let FilletLawKind::BSpline { law_curve, .. } = &self.kind {
+            let (knots, _) = law_curve.knots(None)?;
+            let natural = law_curve.natural_interval();
+            for knot in knots {
+                if knot <= natural.min() || knot >= natural.max() {
+                    continue;
+                }
+                let share = (knot - self.edge_map.min()) / self.edge_map.length();
+                let at = share_of(map.inverse(t_of(share)));
+                if at.is_finite() && (lo..=hi).contains(&at) {
+                    boundaries.push((at, Some(knot)));
+                }
+            }
+        }
+        boundaries.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Keep the existing distinct-cut threshold, preferring the law's exact endpoint
+        // sample where its preimage rounds onto a map node. Do not create a tiny span
+        // between two representations of that same boundary.
+        boundaries.dedup_by(|next, kept| {
+            if (next.0 - kept.0).abs() > 1.0e-13 {
+                return false;
+            }
+            if next.1.is_some() {
+                *kept = *next;
+            }
+            true
+        });
+        let cuts: Vec<f64> = boundaries.iter().map(|&(at, _)| at).collect();
+        let law_knots: Vec<_> = boundaries
+            .into_iter()
+            .filter_map(|(at, knot)| knot.map(|knot| (at, knot)))
+            .collect();
         let mut law = self.clone();
         // the law's value and derivatives by T at the share T, from the left of T or its right
         let mut at = |share: f64, from_left: bool| -> Result<Node> {
@@ -538,7 +576,17 @@ impl FilletLaw {
             let t_side = if reverse { !from_left } else { from_left };
             let [u, du, ddu] = map.values_side(t, t_side);
             // (the law's flag, as the curve's, picks the span above a knot when set)
-            let [r, ru, ruu] = law.evaluate_side(u, interval, reverse, !from_left)?;
+            let knot = law_knots.iter().find(|(at, _)| *at == share);
+            let [r, ru, ruu] = match (&self.kind, knot) {
+                (FilletLawKind::BSpline { law_curve, .. }, Some(&(_, knot))) => super::law_values(
+                    law_curve,
+                    knot,
+                    length / self.edge_map.length(),
+                    reverse,
+                    !from_left,
+                )?,
+                _ => law.evaluate_side(u, interval, reverse, !from_left)?,
+            };
             let (rt, rtt) = (ru * du, ruu * du * du + ru * ddu);
             let slopes = Slopes {
                 ds: rt * sign * length,
@@ -1009,6 +1057,89 @@ mod tests {
         for t in [-0.7, -0.5, -0.1, 0.0, 0.2, 0.5, 0.77, 1.0, 1.5, 1.9] {
             let back = map.inverse(map.map(t));
             assert!((back - t).abs() < 1e-12, "{t}: {back}");
+        }
+    }
+
+    /// The C1 law is `2 + (s - a)^2` below `a = 0.37`, `2 + 2 (s - a)^2` above it:
+    /// zero slope at the join, but second derivatives 2 and 4. Degree elevation gives
+    /// the cubic controls below. Its knot's preimage must be a fit boundary; without
+    /// the fix the fit either gives up across the jump or has no boundary there.
+    /// For `C(t) = (t, t^2, 0)`, the arc length from 0 is
+    /// `S(t) = t sqrt(1 + 4 t^2)/2 + asinh(2 t)/4`, giving an independent radius oracle.
+    /// Reflection, reversal and a submap preserve both that length and continuity.
+    #[test]
+    fn a_smooth_laws_second_derivative_jump_is_a_fit_boundary_not_a_corner() {
+        let k = Kernel::default();
+        let a = 0.37_f64;
+        let radii = [
+            2.0 + a * a,
+            2.0 + a * a / 3.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0 + 2.0 * (1.0 - a) * (1.0 - a) / 3.0,
+            2.0 + 2.0 * (1.0 - a) * (1.0 - a),
+        ];
+        let knots = [0.0, 0.0, 0.0, 0.0, a, a, a, 1.0, 1.0, 1.0, 1.0];
+        let length = |t: f64| 0.5 * t * (1.0 + 4.0 * t * t).sqrt() + 0.25 * (2.0 * t).asinh();
+        let ivl = Extent1d::from_min_max(0.0, 1.0);
+        for sign in [-1.0, 1.0] {
+            let curve = Curve::from(
+                BSplineCurve::create_canonical(&CanonicalData {
+                    dim: 3,
+                    degree: 2,
+                    control_points: &[
+                        Point3::new(0.0, 0.0, 0.0),
+                        Point3::new(0.5 * sign, 0.0, 0.0),
+                        Point3::new(sign, 1.0, 0.0),
+                    ],
+                    form: BSplineCurveForm::Unspecified,
+                    knot_multiplicities: &[3, 3],
+                    knots: &[0.0, 1.0],
+                    knot_type: KnotType::Unspecified,
+                    weights: None,
+                    trim: None,
+                })
+                .unwrap(),
+            );
+            let map = ArcLengthMap::for_edge(&k, &curve, &ivl, 0.5)
+                .unwrap()
+                .unwrap();
+            for reverse in [false, true] {
+                for (lo, hi) in [(0.0, 1.0), (0.2, 0.8)] {
+                    let mut law = FilletLaw::of_radii(3, &knots, &radii, false).unwrap();
+                    law.edge_map = Extent1d::from_min_max(lo, hi);
+                    assert!(law.corner_parameters(&ivl, reverse).unwrap().is_empty());
+                    let mut fitted = law
+                        .along_arc_length(&k, &curve, &ivl, reverse, 0.5)
+                        .unwrap()
+                        .expect("a C1 law fits piece by piece");
+                    let share = (a - lo) / (hi - lo);
+                    let t = map.inverse(if reverse { 1.0 - share } else { share });
+                    let boundary = if reverse { 1.0 - t } else { t };
+                    let (knots, _) = fitted.law_curve().unwrap().knots(None).unwrap();
+                    assert!(knots.contains(&boundary));
+                    assert!(fitted.corner_parameters(&ivl, reverse).unwrap().is_empty());
+                    assert!(fitted.rounding_let_by.any());
+                    for i in 0..=40 {
+                        let t = f64::from(i) / 40.0;
+                        let s = length(t) / length(1.0);
+                        let s = lo + (hi - lo) * if reverse { 1.0 - s } else { s };
+                        let c = if s < a { 1.0 } else { 2.0 };
+                        let want = 2.0 + c * (s - a) * (s - a);
+                        let [got, _, _] = fitted.evaluate(t, &ivl, reverse).unwrap();
+                        assert!(
+                            (got - want).abs() < 1e-9,
+                            "{sign} {reverse} {lo} {t}: {got} vs {want}"
+                        );
+                    }
+                }
+                let neighbor = FilletLaw::linear(2.0, 3.0, None);
+                assert!(neighbor
+                    .along_arc_length(&k, &curve, &ivl, reverse, 0.5)
+                    .unwrap()
+                    .is_some());
+            }
         }
     }
 

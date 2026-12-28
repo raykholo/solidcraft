@@ -1,0 +1,1 @@
+offset: tools with smooth variable rounds preserve radius-law fit boundaries and can reach the existing strip build after a one-face refusal (#42139)

@@ -47895,18 +47895,17 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Natural roof and plan supports from the variable-round report. The prism is
+/// A slab whose roof and one side are natural splines (#42139). The prism is
 /// `g(y) <= x <= 100, -80 <= y <= 80, -60 <= z <= f(y)`; without the cut `g = 0`.
 /// On a cubic span write `Y(q) = sum y_j q^j`, `Z(q) = sum z_i q^i`. Its uncut
 /// volume is `100 sum (z_i + 60 delta_i0) j y_j / (i + j)` for `i = 0..3, j = 1..3`.
 /// This polynomial antiderivative supplies the expected uncut volume without measuring
-/// the extruded body. Retain just three report samples per support: the smallest
-/// natural splines that curve. For points `P0, P1, P2` with chord lengths `h0, h1`,
-/// the natural second derivatives are `0, M, 0`, where
-/// `M = 3 ((P2-P1)/h1 - (P1-P0)/h0) / (h0+h1)`. In local span parameter `q`, the
-/// two power coefficient vectors are
-/// `[P0, P1-P0-M h0^2/6, 0, M h0^2/6]` and
-/// `[P1, P2-P1-M h1^2/3, M h1^2/2, -M h1^2/6]`.
+/// the extruded body. The roof points lie on `z = -y^2 / 600` and `z = -y^2 / 950` (to 0.01), eleven of them.
+/// For chord lengths `h_i`, the natural second derivatives have `M_0 = M_n = 0` and
+/// `h_(i-1) M_(i-1) + 2 (h_(i-1)+h_i) M_i + h_i M_(i+1)` equal to
+/// `6 ((P_(i+1)-P_i)/h_i - (P_i-P_(i-1))/h_(i-1))`.
+/// Solving that tridiagonal system independently gives each span's local power vector
+/// `[P_i, P_(i+1)-P_i-h_i^2 (2 M_i+M_(i+1))/6, h_i^2 M_i/2, h_i^2 (M_(i+1)-M_i)/6]`.
 /// Substituting those in the integral above derives the expected volume directly
 /// from the input points, separately from the spline builder.
 ///
@@ -47929,10 +47928,6 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
 fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() {
     use solidcore::blend::fillet_law::{FilletLaw, FilletLawKind};
     use solidcore::curve::fit_projection::{fit_beziers, fit_splines};
-    use solidcore::geom::extent1d::Extent1d;
-    use solidcore::nurbs::b_spline_curve::{
-        BSplineCurve, BSplineCurveForm, CanonicalData, KnotType,
-    };
     use solidcore_ops::boolean::{boolean, BooleanOp};
 
     // Integral of a(q) b'(q), with cubic power coefficients, between the two limits.
@@ -47955,22 +47950,60 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
         ]
     };
     let value = |p: [f64; 4], q: f64| ((p[3] * q + p[2]) * q + p[1]) * q + p[0];
-    let roof: [[f64; 2]; 3] = [[-80.0, -10.8634], [0.0, 0.0], [80.0, -6.7011]];
-    let plan = [[20.0, -90.0], [25.0, -10.0], [50.0, 90.0]];
+    let roof: [[f64; 2]; 11] = [
+        [-80.0, -10.67],
+        [-64.0, -6.83],
+        [-48.0, -3.84],
+        [-32.0, -1.71],
+        [-16.0, -0.43],
+        [0.0, 0.0],
+        [16.0, -0.27],
+        [32.0, -1.08],
+        [48.0, -2.43],
+        [64.0, -4.31],
+        [80.0, -6.74],
+    ];
+    let plan = [
+        [20.0, -90.0],
+        [34.0, -50.0],
+        [25.0, -10.0],
+        [40.0, 30.0],
+        [58.0, 60.0],
+        [50.0, 90.0],
+    ];
     let chord = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
-    let (h0, h1) = (chord(roof[0], roof[1]), chord(roof[1], roof[2]));
+    let hs: Vec<f64> = roof.windows(2).map(|p| chord(p[0], p[1])).collect();
     let coefficients = |axis: usize| {
-        let [p0, p1, p2] = roof.map(|p| p[axis]);
-        let m = 3.0 * ((p2 - p1) / h1 - (p1 - p0) / h0) / (h0 + h1);
-        [
-            [p0, p1 - p0 - m * h0 * h0 / 6.0, 0.0, m * h0 * h0 / 6.0],
-            [
-                p1,
-                p2 - p1 - m * h1 * h1 / 3.0,
-                m * h1 * h1 / 2.0,
-                -m * h1 * h1 / 6.0,
-            ],
-        ]
+        let mut diagonal = [1.0; 11];
+        let mut rhs = [0.0; 11];
+        for i in 1..10 {
+            diagonal[i] = 2.0 * (hs[i - 1] + hs[i]);
+            rhs[i] = 6.0
+                * ((roof[i + 1][axis] - roof[i][axis]) / hs[i]
+                    - (roof[i][axis] - roof[i - 1][axis]) / hs[i - 1]);
+        }
+        for i in 2..10 {
+            let factor = hs[i - 1] / diagonal[i - 1];
+            diagonal[i] -= factor * hs[i - 1];
+            rhs[i] -= factor * rhs[i - 1];
+        }
+        let mut moments = [0.0; 11];
+        for i in (1..10).rev() {
+            moments[i] = (rhs[i] - hs[i] * moments[i + 1]) / diagonal[i];
+        }
+        hs.iter()
+            .enumerate()
+            .map(|(i, h)| {
+                let (p, q) = (roof[i][axis], roof[i + 1][axis]);
+                let (m, n) = (moments[i], moments[i + 1]);
+                [
+                    p,
+                    q - p - h * h * (2.0 * m + n) / 6.0,
+                    h * h * m / 2.0,
+                    h * h * (n - m) / 6.0,
+                ]
+            })
+            .collect::<Vec<_>>()
     };
     let uncut: f64 = coefficients(0)
         .into_iter()
@@ -48009,32 +48042,40 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
             area += integral(width, y, limit(-80.0), limit(80.0));
         }
     }
-    let knots = [
-        0.0, 0.0, 0.0, 0.0, 0.2, 0.2, 0.2, 0.35, 0.35, 0.35, 0.5, 0.5, 0.5, 0.65, 0.65, 0.65, 0.8,
-        0.8, 0.8, 1.0, 1.0, 1.0, 1.0,
+    let points: [(f64, f64); 7] = [
+        (0.0, 2.0),
+        (0.2, 3.0),
+        (0.35, 7.0),
+        (0.5, 8.0),
+        (0.65, 7.0),
+        (0.8, 3.0),
+        (1.0, 2.0),
     ];
-    // The six Hermite cubics of the report, derived from its seven radii and secant slopes.
-    let radii = [
-        2.0,
-        7.0 / 3.0,
-        43.0 / 21.0,
-        3.0,
-        26.0 / 7.0,
-        37.0 / 6.0,
-        7.0,
-        47.0 / 6.0,
-        8.0,
-        8.0,
-        8.0,
-        47.0 / 6.0,
-        7.0,
-        37.0 / 6.0,
-        26.0 / 7.0,
-        3.0,
-        43.0 / 21.0,
-        7.0 / 3.0,
-        2.0,
-    ];
+    // The app's RadiusSpline::through construction: Catmull-Rom slopes, then cubic
+    // Hermite controls. Preserve its arithmetic instead of rounding rational controls
+    // independently. FilletLaw::of_radii supplies the same Greville parameter coordinate
+    // that the command gives the solver.
+    let slopes: Vec<f64> = (0..points.len())
+        .map(|i| {
+            let (a, b) = (
+                points[i.saturating_sub(1)],
+                points[(i + 1).min(points.len() - 1)],
+            );
+            (b.1 - a.1) / (b.0 - a.0)
+        })
+        .collect();
+    let mut knots = vec![0.0; 4];
+    let mut radii = vec![points[0].1];
+    for (i, pair) in points.windows(2).enumerate() {
+        let (t0, r0) = pair[0];
+        let (t1, r1) = pair[1];
+        let h = t1 - t0;
+        radii.extend([r0 + slopes[i] * h / 3.0, r1 - slopes[i + 1] * h / 3.0, r1]);
+        knots.extend(std::iter::repeat_n(
+            t1,
+            if i + 2 == points.len() { 4 } else { 3 },
+        ));
+    }
     let mut reflected_volumes = Vec::new();
     let mut failures = Vec::new();
     for (cut, mirror) in [(false, false), (true, false), (true, true)] {
@@ -48043,11 +48084,11 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
         for span in &roof_spans {
             assert!(span.iter().all(|p| (-11.0..=1.0).contains(&p.y)));
         }
-        // Continue each end by a quarter-span: at 80 mm spacing this covers [-98, 98].
+        // Continue each end by two spans: at 16 mm spacing this covers [-98, 98].
         // The endpoint derivatives give the Bezier hull of that same polynomial.
         for (span, a, b, target) in [
-            (roof_spans[0], -0.25, 0.0, -98.0),
-            (*roof_spans.last().unwrap(), 1.0, 1.25, 98.0),
+            (roof_spans[0], -2.0, 0.0, -98.0),
+            (*roof_spans.last().unwrap(), 1.0, 3.0, 98.0),
         ] {
             let y = power(span.map(|p| p.x));
             let z = power(span.map(|p| p.y));
@@ -48092,10 +48133,10 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
         let roof_profile = profile(
             &roof,
             [
-                [80.0, -6.7011],
+                [80.0, -6.74],
                 [80.0, -60.0],
                 [-80.0, -60.0],
-                [-80.0, -10.8634],
+                [-80.0, -10.67],
             ],
             &roof_place,
         );
@@ -48130,7 +48171,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
         let before = volume(&body);
         assert!((49.0 * a..=61.0 * a).contains(&before));
         let pick = [if cut { 25.0 } else { 0.0 }, -10.0 * sign, -0.1667];
-        // The report's picks are displaced from the exact edge: select the nearest edge,
+        // The pick is displaced from the exact edge: select the nearest edge,
         // just as the command does, rather than requiring the test helper's 1e-6 distance.
         let (k, brep) = kernel_copy(&body);
         let (index, &eid) = brep
@@ -48147,20 +48188,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
                 gap(**a).total_cmp(&gap(**b))
             })
             .unwrap();
-        let cps: Vec<Vec3> = radii.iter().map(|&r| Vec3::new(r, 0.0, 0.0)).collect();
-        let law_curve = BSplineCurve::create_canonical(&CanonicalData {
-            dim: 3,
-            degree: 3,
-            control_points: &cps,
-            form: BSplineCurveForm::Unspecified,
-            knot_multiplicities: &[4, 3, 3, 3, 3, 3, 4],
-            knots: &[0.0, 0.2, 0.35, 0.5, 0.65, 0.8, 1.0],
-            knot_type: KnotType::Unspecified,
-            weights: None,
-            trim: None,
-        })
-        .unwrap();
-        let law = FilletLaw::bspline(law_curve, &Extent1d::from_min_max(0.0, 1.0));
+        let law = FilletLaw::of_radii(3, &knots, &radii, false).unwrap();
         let ivl = brep.edge(eid).unwrap().interval;
         let fitted = law
             .along_arc_length(
@@ -48194,7 +48222,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
         let made = fillet_variable_from(
             &body,
             index,
-            [if cut { 23.0 } else { 0.0 }, -80.0 * sign, -10.8634],
+            [if cut { 23.0 } else { 0.0 }, -80.0 * sign, -10.67],
             3,
             &knots,
             &radii,
