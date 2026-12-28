@@ -3428,6 +3428,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             }
             access.vertices_set_constant(corner, as_constant)?;
             if let Err(stage) = caught_but_refusal(access.vertices_calculate(k, corner, self))? {
+                let _ = std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!("PROBE corner-geometry index={index} cause={stage:?}\n"),
+                );
                 return self.corner_vertex_failure(
                     access,
                     corner,

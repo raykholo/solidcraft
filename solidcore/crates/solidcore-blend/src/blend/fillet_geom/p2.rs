@@ -5739,6 +5739,10 @@ impl FilletBrep {
             .filleted_vertex()
             .ok_or_else(|| missing_set_up(OP, FilletSetUp::CornerVertex))?;
         let seam_face = owner.seam_short_of_rails;
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stderr(),
+            format_args!("PROBE join-enter vertex={cp_vertex:?} faces=({first_face:?},{other_face:?})\n"),
+        );
 
         let geoms = self.vertex_fillet_geoms(v)?;
         if geoms.is_empty() {
@@ -5806,6 +5810,27 @@ impl FilletBrep {
                     &BinormalOptions::default(),
                 )?;
                 let bin = b.binormal * distance;
+                // A sharp rim's base is its pipe offset inward by the ball's radius:
+                // it collapses to the edge and has no unique foot in the fan direction.
+                // Seed on the noncollapsed pipe, as the section tracer does, rather than
+                // dropping onto that singular base as if it were the face beyond the rim.
+                if let Some(rolled) = fs.rolled_edges.get(ii).copied().flatten() {
+                    let guess = crate::blend::fillet_standard_solver::p2::edge_support_guess(
+                        k,
+                        &base,
+                        Some(rolled.fan),
+                        b.point + bin,
+                    );
+                    let _ = std::io::Write::write_fmt(
+                        &mut std::io::stderr(),
+                        format_args!(
+                            "PROBE join-sharp-seed geom={g:?} rail={ii} fan={:?} result={guess:?}\n",
+                            rolled.fan
+                        ),
+                    );
+                    *slot = guess?.ok_or_else(|| defect(OP, FOOT_NO_DROP))?;
+                    continue;
+                }
                 // Not the fork's (solidcore-native, [`crate::blend::fillet_tangent_rollover`]): a
                 // rail rolled over a smooth far edge of its face rolls on the face beyond, whose
                 // surface the edge use's parameters are not on. Its foot is the vertex stepped
@@ -5933,6 +5958,14 @@ impl FilletBrep {
                 uv1,
                 &tsect,
             )?;
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!(
+                    "PROBE join-solve geom={g:?} found={found} seeds={uvs:?} domains=({domain1:?},{domain2:?}) feet=({:?},{:?})\n",
+                    tsect.uv_pos(SrfIndex::First),
+                    tsect.uv_pos(SrfIndex::Second)
+                ),
+            );
             if !found {
                 if !check_cliff {
                     self.fillet_vertexuse_mut(vu)?.set_tsect_pnt(&tsect);

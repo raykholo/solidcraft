@@ -5539,8 +5539,8 @@ fn a_low_round_boss_joins_its_half_rim_rounds() {
     assert_boss_rim_round(&body, [40.0, 20.0, 20.0], 1.1, expected);
 }
 
-/// At 2 the original wall contact has v=2, outside [-0.5,1.5]; today no rollover is
-/// proposed. The rim ball instead has centre (10+sqrt(3),2) in the radial section.
+/// At 2 the original wall contact has v=2, outside [-0.5,1.5], so only the rim can carry
+/// the round. The ball's centre is (10+sqrt(3),2) in the radial section; `boss_rim_fill` integrates its skirt to get the expected volume.
 #[test]
 fn a_low_round_boss_rolls_on_its_rim_past_the_wall_search_box() {
     fixes();
@@ -5568,14 +5568,52 @@ fn a_low_round_boss_rolls_on_its_rim_turned_ninety_degrees() {
     }
 }
 
-/// A revolved profile retains one closed foot edge, rather than Boolean half edges.
-/// A sharp closed Join without an intervening edge keeps the old classification face,
-/// which the old section selection cannot match to its rolled face id. At 2 the bounded-wall
-/// decision can stop it earlier. The exact pre-fix outcome of this fixture is unmeasured.
-/// The disc's base volume is 20^2*20*pi, and its boss contributes 10^2*pi.
+/// Reflecting x and swapping the Boolean operands preserve the issue's section and
+/// volume: `48000+100 pi+boss_rim_fill(10,1,r)`, whose integral is derived above.
+/// Include the working neighbor r=h=1 in each ordering before r>h exercises the sharp
+/// support. Without the Join seed fix, the rim cases fail with `CornerNotBuilt`;
+/// the neighbor must retain its old volume and valid topology in the same test.
 #[test]
-fn a_low_round_boss_with_one_closed_foot_edge_rolls_on_its_rim() {
-    use solidcore::topology::edge;
+fn a_low_round_boss_rim_round_keeps_its_neighbor_in_either_support_order_and_mirror() {
+    fixes();
+    for swapped in [false, true] {
+        for mirrored in [false, true] {
+            for radius in [1.0_f64, 1.1_f64, 2.0_f64] {
+                let plate = make_box([0.0; 3], [60.0, 40.0, 20.0]).unwrap();
+                let boss = make_cylinder([30.0, 20.0, 20.0], 10.0, 1.0).unwrap();
+                let body = if swapped {
+                    boolean(boss, plate, BooleanOp::Union)
+                } else {
+                    boolean(plate, boss, BooleanOp::Union)
+                }
+                .unwrap()
+                .unwrap();
+                let at = if mirrored {
+                    body.transform(&[
+                        [-1.0, 0.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ])
+                    .unwrap();
+                    [-40.0, 20.0, 20.0]
+                } else {
+                    [40.0, 20.0, 20.0]
+                };
+                let expected = 48_000.0 + 100.0 * PI + boss_rim_fill(10.0, 1.0, radius);
+                assert_boss_rim_round(&body, at, radius, expected);
+            }
+        }
+    }
+}
+
+/// A revolved disc has the same radial section as a boss joined onto a plate. The
+/// revolve splits its circular foot into open edges; it is not a single closed-edge fixture.
+/// The disc's base volume is 20^2*20*pi and its boss contributes 10^2*pi; add the
+/// skirt integral derived in `boss_rim_fill`. The corner seed must use the rim's pipe
+/// rather than drop onto the collapsed edge support, for both ways of making the boss.
+#[test]
+fn a_low_round_boss_on_a_revolved_disc_rolls_on_its_rim() {
     use solidcore_ops::sweep::{revolve, Curve};
 
     fixes();
@@ -5595,9 +5633,6 @@ fn a_low_round_boss_with_one_closed_foot_edge_rolls_on_its_rim() {
             .map(|(&start, &end)| Curve::Line { start, end })
             .collect();
         let body = revolve(&profile, [0.0; 3], [0.0, 0.0, 1.0], 2.0 * PI, true).unwrap();
-        let pick = edge_at(&body, [10.0, 0.0, 20.0]);
-        let (_, brep) = common::kernel_copy(&body);
-        assert!(edge::is_closed(&brep, brep.edge_list()[pick]).unwrap());
         let expected = 8100.0 * PI + boss_rim_fill(10.0, 1.0, radius);
         assert_boss_rim_round(&body, [10.0, 0.0, 20.0], radius, expected);
     }

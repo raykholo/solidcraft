@@ -1687,7 +1687,8 @@ const JOINT_STEPS: u32 = 10;
 /// The sides eligible for a rollover trial. Smooth sides have their original contacts off
 /// the face at every section. Sharp sides are decided on the rim itself: `carried_rolled`
 /// solves the ball against its pipe and checks the exact normal fan, without requiring a
-/// contact on the old face's bounded continuation.
+/// contact on the old face's bounded continuation. An original contact found on the face
+/// still rules out a full rollover.
 struct Sides {
     /// The filleted edge's curve.
     curve: Curve,
@@ -1778,10 +1779,11 @@ fn sharp_far_edge(
 }
 
 /// [`rails_wholly_past`]'s first probe: each side's candidates, and whether its contact lies
-/// off its face at every section for a smooth rollover. A sharp rim is proposed independently
-/// of the old face's continuation: its ball must instead satisfy the rim's exact normal fan
-/// in [`carried_rolled`]. `None` where no side is eligible (or the edge has no curve). `alone`:
-/// the round is the blend's only one, or meets no other ([`FilletSession::round_apart`]).
+/// off its face at every section where an original ball is found. A missing original ball
+/// rules out smooth rollovers only: a sharp rim's ball is solved independently of that finite
+/// continuation and must satisfy its exact normal fan in [`carried_rolled`]. `None` where
+/// no side is eligible (or the edge has no curve). `alone`: the round is the blend's only
+/// one, or meets no other ([`FilletSession::round_apart`]).
 ///
 /// # Errors
 /// Those of the section solves, the classifications and the topology queries.
@@ -1968,99 +1970,119 @@ fn sides_wholly_off(
     let last = ts.len().saturating_sub(1);
     // A ball on a sharp rim is the other offset meeting the rim's pipe, with its centre
     // inside the faces' normal fan. That is the departure event for any radius or face height;
-    // a root on the old wall's continuation is neither needed nor a bound on that event.
-    // Keep the original-contact classification exclusively for smooth rollovers.
-    if over_smooth {
-        'original_sections: for (index, &t) in ts.iter().enumerate() {
-            k.check_cancelled(OP)?;
-            let on = &mut *target;
-            let boxed = read_past(solver, inputs, onto)?;
-            let mut past = boxed;
-            // a side of a round that meets no other (`alone`) that may roll over a smooth edge,
-            // on a plane, cone, sphere or torus: its contact is read on that surface past its box,
-            // exactly ([`extends_as_itself`]). A ball larger than a boss is high touches the
-            // boss's wall above the wall's end; held to the box, no section there is the ball
-            // and nothing is proposed. A round of a chain keeps the box (#26014, [`contact_at`])
-            if alone {
-                for (rail, (past, found)) in past.iter_mut().zip(&candidates).enumerate() {
-                    if found.iter().any(|r| !r.onto_edge) {
-                        if let Some(s) = solver.base().surface(rail)? {
-                            *past = *past || extends_as_itself(s.surface.base_surface());
-                        }
+    // no root on the old wall's finite continuation can rule out that event. But a contact
+    // found ON the original face still rules out a full rollover, sharp or smooth: a corner
+    // round whose rail only leaves the face near an end must keep its original supports.
+    'original_sections: for (index, &t) in ts.iter().enumerate() {
+        k.check_cancelled(OP)?;
+        let on: &mut Brep = if over_smooth {
+            &mut *target
+        } else {
+            copy_of(&mut copy, target)?
+        };
+        let boxed = read_past(solver, inputs, onto)?;
+        let mut past = boxed;
+        // a side of a round that meets no other (`alone`) that may roll over a smooth edge,
+        // on a plane, cone, sphere or torus: its contact is read on that surface past its box,
+        // exactly ([`extends_as_itself`]). A ball larger than a boss is high touches the
+        // boss's wall above the wall's end; held to the box, no section there is the ball
+        // and nothing is proposed. A round of a chain keeps the box (#26014, [`contact_at`])
+        if alone {
+            for (rail, (past, found)) in past.iter_mut().zip(&candidates).enumerate() {
+                if found.iter().any(|r| !r.onto_edge) {
+                    if let Some(s) = solver.base().surface(rail)? {
+                        *past = *past || extends_as_itself(s.surface.base_surface());
                     }
                 }
             }
-            // on the trace's domain, as in [`sections`]
-            let section = loop {
-                let found = ball_section_at(
-                    k,
-                    on,
-                    solver,
-                    &curve,
-                    t,
-                    previous.as_ref(),
-                    SeamDomain::Extended,
-                )?;
-                if let Some(found) = found {
-                    if is_ball_at(k, on, solver, &inputs.offsets, past, &curve, t, &found)? {
-                        past_a_wall = past_a_wall
-                            || (past != boxed
-                                && !is_ball_at(
-                                    k,
-                                    on,
-                                    solver,
-                                    &inputs.offsets,
-                                    boxed,
-                                    &curve,
-                                    t,
-                                    &found,
-                                )?);
-                        break found;
-                    }
-                }
-                if !may_reach {
-                    // No original-support root is evidence only about smooth rollovers. A sharp
-                    // rim's ball is solved on its pipe, not on this finite continuation.
-                    for (off_face, sharp) in wholly_off.iter_mut().zip(onto) {
-                        if !sharp {
-                            *off_face = false;
-                        }
-                    }
-                    break 'original_sections;
-                }
-                may_reach = false;
-                past_a_wall = true;
-                super::trace_reach::extend_trace_to_its_rails(k, on, solver)?;
-            };
-            for (rail, (off_face, &face)) in wholly_off.iter_mut().zip(&inputs.faces).enumerate() {
-                if *off_face && onto.get(rail) != Some(&true) {
-                    let cl = classify(k, target, face, section.uv_pos(side_of(rail)), tolerance)?;
-                    // an end's contact on the face's edge onto a face beyond: the edge split where
-                    // the contact crosses a tangent seam ([`crate::blend::contact_crossings`])
-                    let at_end = index == 0 || index == last;
-                    let on_far_edge = inputs.seam_split
-                        && !off(cl)
-                        && at_end
-                        && end_on_far_edge(
-                            k,
-                            target,
-                            solver,
-                            inputs,
-                            rail,
-                            candidates.get(rail).map_or(&[][..], Vec::as_slice),
-                            section.uv_pos(side_of(rail)),
-                        )?;
-                    *off_face = off(cl) || on_far_edge;
-                }
-            }
-            if wholly_off.iter().all(|&w| !w) {
-                return Ok(None);
-            }
-            if index == 0 {
-                first_section = Some(section.clone());
-            }
-            previous = Some(section);
         }
+        // on the trace's domain, as in [`sections`]
+        let section = loop {
+            let found = ball_section_at(
+                k,
+                on,
+                solver,
+                &curve,
+                t,
+                previous.as_ref(),
+                SeamDomain::Extended,
+            )?;
+            if let Some(found) = found {
+                if is_ball_at(k, on, solver, &inputs.offsets, past, &curve, t, &found)? {
+                    past_a_wall = past_a_wall
+                        || (past != boxed
+                            && !is_ball_at(
+                                k,
+                                on,
+                                solver,
+                                &inputs.offsets,
+                                boxed,
+                                &curve,
+                                t,
+                                &found,
+                            )?);
+                    break found;
+                }
+            }
+            if !may_reach {
+                // No original-support root is evidence only about smooth rollovers. A sharp
+                // rim's ball is solved on its pipe, not on this finite continuation.
+                for (off_face, sharp) in wholly_off.iter_mut().zip(onto) {
+                    if !sharp {
+                        *off_face = false;
+                    }
+                }
+                if wholly_off.iter().all(|&w| !w) {
+                    return Ok(None);
+                }
+                continue 'original_sections;
+            }
+            may_reach = false;
+            past_a_wall = true;
+            super::trace_reach::extend_trace_to_its_rails(k, on, solver)?;
+        };
+        for (rail, (off_face, &face)) in wholly_off.iter_mut().zip(&inputs.faces).enumerate() {
+            if *off_face {
+                let on: &mut Brep = if onto.get(rail) == Some(&true) {
+                    copy_of(&mut copy, target)?
+                } else {
+                    &mut *target
+                };
+                let cl = classify(k, on, face, section.uv_pos(side_of(rail)), tolerance)?;
+                if onto.get(rail) == Some(&true) && !off(cl) {
+                    let _ = std::io::Write::write_fmt(
+                        &mut std::io::stderr(),
+                        format_args!(
+                            "PROBE sharp-original-veto edge={:?} rail={rail} t={t} class={cl:?}\n",
+                            inputs.edge
+                        ),
+                    );
+                }
+                // an end's contact on the face's edge onto a face beyond: the edge split where
+                // the contact crosses a tangent seam ([`crate::blend::contact_crossings`])
+                let at_end = index == 0 || index == last;
+                let on_far_edge = inputs.seam_split
+                    && !off(cl)
+                    && at_end
+                    && end_on_far_edge(
+                        k,
+                        on,
+                        solver,
+                        inputs,
+                        rail,
+                        candidates.get(rail).map_or(&[][..], Vec::as_slice),
+                        section.uv_pos(side_of(rail)),
+                    )?;
+                *off_face = off(cl) || on_far_edge;
+            }
+        }
+        if wholly_off.iter().all(|&w| !w) {
+            return Ok(None);
+        }
+        if index == 0 {
+            first_section = Some(section.clone());
+        }
+        previous = Some(section);
     }
     clear_rails_entering_face_past_ends(
         k,
