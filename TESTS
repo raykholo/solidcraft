@@ -1,0 +1,7 @@
+solidcore-kernel nearly_concentric
+solidcore-kernel a_repeated_station
+solidcore-kernel a_periodic_trace_end
+solidcore-ops a_ball_at_a_tilted_tubes_end
+solidcore-ops tilted_tube
+solidcore-kernel surface_intersector
+solidcore-kernel geom_utility
