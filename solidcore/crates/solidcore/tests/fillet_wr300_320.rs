@@ -821,7 +821,7 @@ fn no_room_refusals_are_named() {
     );
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum RecessPlacement {
     Original,
     Mirrored,
@@ -887,7 +887,8 @@ fn recess_corner_round(radius: f64, placement: RecessPlacement, reverse: bool) -
     if reverse {
         edges.reverse();
     }
-    fillet_edges(&mut k, &mut body, &edges, radius, 1, 1, 1.0).unwrap();
+    fillet_edges(&mut k, &mut body, &edges, radius, 1, 1, 1.0)
+        .unwrap_or_else(|error| panic!("R{radius}, {placement:?}, reverse={reverse}: {error:?}"));
     assert!(is_manifold_solid(&body).unwrap());
     let checked = check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap();
     assert!(checked.lines().is_empty(), "{:?}", checked.lines());
@@ -912,8 +913,8 @@ fn recess_corner_volume(radius: f64) -> f64 {
         - pi / 4.0 * radius * radius * radius * (14.0 / 3.0 - pi)
 }
 
-/// The three rounds meet the floor exactly. Before the fix the coincident endpoints
-/// of the open upright rails bypass trimming, and rollover classifies their discarded span.
+/// The three rounds meet the floor exactly. A cliff at their shared corner must use
+/// the section belonging to its rail, without retaining an upright face of zero height.
 #[test]
 fn recess_corner_round_reaches_the_floor_exactly() {
     let actual = recess_corner_round(3.0, RecessPlacement::Original, false);
@@ -923,8 +924,8 @@ fn recess_corner_round_reaches_the_floor_exactly() {
     );
 }
 
-/// The same zero-height event after reflection, with the edge order reversed. It reaches
-/// the same untrimmed-rail branch without the fix; handedness must not decide a collapse.
+/// The same zero-height event after reflection, with the edge order reversed.
+/// Handedness and pick order must not change which round owns a cliff's section.
 #[test]
 fn mirrored_recess_corner_round_reaches_the_floor_exactly() {
     let actual = recess_corner_round(3.0, RecessPlacement::Mirrored, true);
@@ -934,9 +935,9 @@ fn mirrored_recess_corner_round_reaches_the_floor_exactly() {
     );
 }
 
-/// R2.999 already builds and retains a cylinder 0.001 mm high. Check it on both sides
-/// of the exact-depth case in a turned part with swapped edge order. The neighbor alone
-/// passes before the fix; this paired regression fails on its R3 operation without it.
+/// R2.999 retains a cylinder 0.001 mm high. Check the neighbor on both sides of the
+/// exact-depth case in a turned part with swapped edge order. All volumes come from
+/// the same horizontal-section integral, including the positive upright span.
 #[test]
 fn a_positive_recess_corner_span_survives_beside_the_collapsed_span() {
     let expected = recess_corner_volume(2.999);
