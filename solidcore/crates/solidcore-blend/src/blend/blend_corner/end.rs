@@ -4038,6 +4038,10 @@ pub fn calc_end_edge_geom(
     note_open_end: &mut dyn FnMut(EdgeuseId, VertexId, FaceId, bool) -> Result<()>,
 ) -> Result<EndEdges> {
     let end = corner.blend.map(|b| b.end).unwrap_or_default();
+    eprintln!(
+        "DIAG end vertex={:?} kind={end:?} edges={} vertices={} cliff={cliff_overflow}",
+        corner.vertex, corner.edges.len(), corner.vertices.len()
+    );
     if end == super::BlendEnd::AtSmooth {
         // a round never ends at a seam's vertex (#2864): where the edge it runs on into is
         // its own curve continued across one, the End is refused
@@ -4326,6 +4330,7 @@ pub fn calc_end_edge_geom(
             }
         }
     }
+    eprintln!("DIAG end misses={misses:?} miss_fv={miss_fv:?} on_end_faces={on_end_faces}");
     let Some(miss_fv) = miss_fv else {
         return Ok(EndEdges::Built);
     };
@@ -4374,6 +4379,7 @@ pub fn calc_end_edge_geom(
             &mut services,
         )?
         .is_some();
+    eprintln!("DIAG end side={side_edge:?} runs_on={runs_on} both_miss={both_miss}");
     if !runs_on
         && cliff_overflow
         && mixed_rib.is_none()

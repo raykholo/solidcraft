@@ -1602,6 +1602,7 @@ impl FilletSession<'_> {
                 && !session.executive.open_ends.iter().any(|end| end.section)
                 && !open_setback
             {
+                eprintln!("DIAG stage=keep_features_in_bands");
                 let kept = session.keep_features_in_bands(k);
                 if !matches!(kept, Ok(false)) {
                     session.objects.target.set_editing_enabled(editing);
@@ -1620,6 +1621,7 @@ impl FilletSession<'_> {
             // with the sheet's boundary)
             let sectioned = session.executive.open_ends.iter().any(|end| end.section);
             if open_setback || sectioned || session.executive.cliff_overflow {
+                eprintln!("DIAG stage=trim_at_creases");
                 // (not the fork's, tangency-labs/solidcraft#29652) an overflow's creases may
                 // cross its radius law's corners, so the exact round is built there first: the
                 // joined surface is off it there, and a corner the trim cut could not be built
@@ -1640,6 +1642,7 @@ impl FilletSession<'_> {
                 }
                 return result;
             }
+            eprintln!("DIAG stage=merge_fillet");
             let result = session.merge_fillet(k);
             session.objects.target.set_editing_enabled(editing);
             result?;

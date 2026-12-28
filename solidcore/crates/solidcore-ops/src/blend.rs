@@ -2435,6 +2435,7 @@ fn pass_on(
             ChamferCorner::Facet => solidcore::blend::blend_corner::BlendChamferCorner::Facet,
         });
         let prepared = prepare(k, &mut s, p.edges, p.section, p.laws);
+        eprintln!("DIAG prepare edges={:?} result={prepared:?}", p.edges);
         let prepared_ok = prepared.is_ok();
         // a set-back vertex is no Ball: its corner is the one the setback is set on
         if !p.section.chamfer() {
@@ -2454,6 +2455,7 @@ fn pass_on(
         let mut step = prepared
             .and_then(|()| s.create_corners(k, None))
             .map(|()| Ok(Vec::new()));
+        eprintln!("DIAG create_corners result={step:?}");
         if s.rolled_past_a_wall() {
             note_wall_roll();
         }
@@ -2493,6 +2495,11 @@ fn pass_on(
                     s.corner_patch_faces().map(|marked| Ok((set_back, marked)))
                 }
                 Err(e) => {
+                    let info = s.error_info();
+                    eprintln!(
+                        "DIAG do_filleting error={e:?} code={} status={} reason={:?} comment={}",
+                        info.code, info.status, info.no_room, info.comment
+                    );
                     if p.overflow.is_some()
                         && s.error_info().code == FilletErrorType::OverflowFirst as i32
                     {

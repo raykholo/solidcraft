@@ -48283,3 +48283,147 @@ fn an_inside_edge_rounds_past_a_leftover_vertex_on_the_next_edge() {
         );
     }
 }
+
+/// The two upright edges of a side-open R2 bore, with a 0.35 countersink below a plate.
+/// In the upper half of the section put O = (1.5, 0), C = (r, q),
+/// q = sqrt((2 + r)^2 - (1.5 - r)^2), a = 1.5 - 2 (1.5 - r) / (2 + r).
+/// The removed strip is h(x) <= y <= g(x), 0 <= x <= a, where
+/// h = sqrt(4 - (x - 1.5)^2), g = q - sqrt(r^2 - (x - r)^2).
+/// At r = 0.6 its area is 0.233513; its height below the cone is 3.65.
+/// In the cone each column has height min(4, 1.65 + sqrt((x - 1.5)^2 + y^2)).
+/// Integrating both strips gives 1.7913 removed and 985.5602 left with the plate,
+/// or 430.9580 without it. Without the cone the loss is eight strip areas,
+/// leaving 986.0951. These four-decimal values allow 0.0001 for rounding and mass error.
+/// The flat-side rail first reaches the plate at r = (2.35^2 - 2^2) / 7 = 0.2175;
+/// r = 0.05 therefore distinguishes an ordinary cone end from a multi-face end.
+#[test]
+fn upright_bore_rounds_through_a_countersink_below_a_plate() {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
+
+    fn part(plate: bool, sink: bool) -> solidcore_ops::Result<Body> {
+        let rectangle = |left: f64, z: f64| {
+            let corners = [[left, 0.0, z], [10.0, 0.0, z], [10.0, 12.0, z], [left, 12.0, z]];
+            let profile: Vec<_> = corners
+                .iter()
+                .zip(corners.iter().cycle().skip(1))
+                .map(|(&start, &end)| Curve::Line { start, end })
+                .collect();
+            extrude(&profile, [0.0, 0.0, 1.0], 4.0, 0.0, DraftCorner::default(), true)
+        };
+        let hole = |radius: f64, z: f64| {
+            let circle = Curve::Arc {
+                center: [1.5, 6.0, z],
+                axis: [0.0, 0.0, 1.0],
+                reference: [1.0, 0.0, 0.0],
+                radius,
+                start: 0.0,
+                end: 2.0 * PI,
+            };
+            extrude(&[circle], [0.0, 0.0, 1.0], 4.0, 0.0, DraftCorner::default(), true)
+        };
+        let mut b = rectangle(0.0, 0.0)?;
+        if plate {
+            b = boolean(b, rectangle(-3.0, 4.0)?, BooleanOp::Union)?.ok_or(Error::Empty)?;
+        }
+        b = boolean(b, hole(2.0, 0.0)?, BooleanOp::Subtract)?.ok_or(Error::Empty)?;
+        if plate {
+            b = boolean(b, hole(2.35, 4.0)?, BooleanOp::Subtract)?.ok_or(Error::Empty)?;
+        }
+        if sink {
+            let rim = nearest_edge(&b, [3.5, 6.0, 4.0]);
+            let rim = tangent_chain(&b, None, &[rim], &[], HALF_DEGREE)?.members;
+            blend(&b, Blend::Chamfer, &rim, &[0.35], &[], Corners::Filled)?;
+        }
+        Ok(b)
+    }
+
+    // Area of the part of a disk of radius s in x >= 0, and its antiderivative by s.
+    let area = |s: f64| s * s * (PI - (1.5 / s).acos()) + 1.5 * (s * s - 2.25).sqrt();
+    let primitive = |s: f64| {
+        let h = (s * s - 2.25).sqrt();
+        s * s * s * (PI - (1.5 / s).acos()) / 3.0 + s * h - 1.125 * (s + h).ln()
+    };
+    rig_fixes();
+    let mut failures = Vec::new();
+    for (name, plate, sink, turned, radius, want) in [
+        ("reported", true, true, false, 0.6, Some(985.5602)),
+        ("turned", true, true, true, 0.6, Some(985.5602)),
+        ("no sink", true, false, false, 0.6, Some(986.0951)),
+        ("no plate", false, true, false, 0.6, Some(430.9580)),
+        ("ends below plate", true, true, false, 0.05, None),
+    ] {
+        eprintln!("DIAG case={name} plate={plate} sink={sink} turned={turned} radius={radius}");
+        let b = match part(plate, sink) {
+            Ok(b) => b,
+            Err(e) => {
+                failures.push(format!("{name}: building the operand: {e:?}"));
+                continue;
+            }
+        };
+        if turned {
+            b.transform(&[
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, -1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [10.0, 12.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{name}: transform: {e:?}"));
+        }
+        let cone = if sink {
+            primitive(2.35) - primitive(2.0) - 0.35 * area(2.0)
+        } else {
+            0.0
+        };
+        let lid = if plate {
+            624.0 - 4.0 * PI * 2.35 * 2.35
+        } else {
+            0.0
+        };
+        let before = 480.0 - 4.0 * area(2.0) + lid - cone;
+        let got = b.volume(1e-8).unwrap_or_else(|e| panic!("{name}: operand volume: {e:?}"));
+        eprintln!("DIAG case={name} operand_volume={got} expected={before}");
+        if (got - before).abs() > 1e-4 {
+            failures.push(format!("{name}: operand volume {got}, want {before}"));
+            continue;
+        }
+        let on = |[x, y, z]: [f64; 3]| {
+            if turned {
+                [10.0 - x, 12.0 - y, z]
+            } else {
+                [x, y, z]
+            }
+        };
+        let h = 1.75_f64.sqrt();
+        let edges = [[0.0, 6.0 + h, 1.8], [0.0, 6.0 - h, 1.8]].map(|p| nearest_edge(&b, on(p)));
+        let edges = tangent_chain(&b, None, &edges, &[], HALF_DEGREE)
+            .unwrap_or_else(|e| panic!("{name}: tangent chain: {e:?}"))
+            .members;
+        eprintln!("DIAG case={name} picked={edges:?}");
+        let made = blend_with(
+            &b,
+            Blend::Round,
+            &edges,
+            &[radius],
+            &[],
+            Corners::Filled,
+            BlendOptions {
+                turn: Turn::Auto,
+                ..BlendOptions::default()
+            },
+        );
+        if let Err(e) = made {
+            failures.push(format!("{name}: fillet: {e:?}"));
+            continue;
+        }
+        let report = b.check(CheckLevel::All).unwrap_or_else(|e| panic!("{name}: check: {e:?}"));
+        let got = b.volume(1e-8).unwrap_or_else(|e| panic!("{name}: result volume: {e:?}"));
+        eprintln!(
+            "DIAG case={name} result_volume={got} expected={want:?} check={}",
+            report.text
+        );
+        if !report.is_valid() || want.is_some_and(|v| (got - v).abs() > 1e-4) {
+            failures.push(format!("{name}: volume {got}, want {want:?}; {}", report.text));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

@@ -3169,6 +3169,14 @@ impl FilletSolver {
             ls.solve_it(guess, tol)
         };
         let mut sol = solve(&mut *ops, &uv_trim, &guess_t)?;
+        eprintln!(
+            "DIAG rail_end side={side_edge:?} rail={rail_index} guess={guess_edge_parameter} found={} values={:?}",
+            sol.found, sol.x
+        );
+        eprintln!(
+            "DIAG rail_end domain={:?}..{:?} trim={}..{}",
+            domain.min, domain.max, uv_trim.natural_interval().min(), uv_trim.natural_interval().max()
+        );
         if !sol.found {
             return Ok(None);
         }
