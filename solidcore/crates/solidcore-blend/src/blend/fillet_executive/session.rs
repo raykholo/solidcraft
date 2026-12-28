@@ -1644,6 +1644,8 @@ fn end_passing_over_end_face(
         crate::blend::fillet_geom::p1::FilletErrorType::NoRoom,
         Some(&describe_end_passing_over_end_face(fit)),
     );
+    #[allow(clippy::print_stderr)]
+    { eprintln!("P42228 no_room session.rs:1647 {:?}", NoRoomReason::EndPassesOverEndFace); }
     executive.error.no_room = Some(NoRoomReason::EndPassesOverEndFace);
     let edge_object = edge.map(|e| FilletObject::Topology(FilletBody::Target, EntityRef::Edge(e)));
     executive.note_fit_radius(
@@ -1733,6 +1735,8 @@ fn end_missing_its_closed_end_face(
         crate::blend::fillet_geom::p1::FilletErrorType::NoRoom,
         Some("Fillet Error: the blend's contact line passes over the whole of the face the blend ends on, so no section of that face ends it (the blend is larger than the faces allow)"),
     );
+    #[allow(clippy::print_stderr)]
+    { eprintln!("P42228 no_room session.rs:1736 {:?}", NoRoomReason::EndPassesOverEndFace); }
     executive.error.no_room = Some(NoRoomReason::EndPassesOverEndFace);
     let mut failure = crate::error::Failure::new(
         error.operation(),
@@ -1794,6 +1798,8 @@ fn end_running_on_past_end_face(
         crate::blend::fillet_geom::p1::FilletErrorType::NoRoom,
         Some(END_RUNS_ON_PAST_END_FACE),
     );
+    #[allow(clippy::print_stderr)]
+    { eprintln!("P42228 no_room session.rs:1797 {:?}", NoRoomReason::RailLeavesFace); }
     executive.error.no_room = Some(NoRoomReason::RailLeavesFace);
     let mut failure = crate::error::Failure::new(
         error.operation(),
@@ -11826,6 +11832,8 @@ impl SessionObjects<'_> {
             crate::blend::fillet_geom::p1::FilletErrorType::NoRoom,
             Some(comment),
         );
+        #[allow(clippy::print_stderr)]
+        { eprintln!("P42228 no_room session.rs:11829 {:?}", reason); }
         executive.error.no_room = Some(reason);
         let edge_object =
             edge.map(|e| FilletObject::Topology(FilletBody::Target, EntityRef::Edge(e)));

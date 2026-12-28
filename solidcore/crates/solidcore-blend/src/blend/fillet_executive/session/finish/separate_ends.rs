@@ -33,6 +33,8 @@ impl FilletSession<'_> {
             SeparateEndPlan::Limited { size, edge } => {
                 let at = EntityRef::Edge(edge);
                 self.executive.error.code = FilletErrorType::NoRoom as i32;
+                #[allow(clippy::print_stderr)]
+                { eprintln!("P42228 no_room session/finish/separate_ends.rs:36 {:?}", NoRoomReason::RailLeavesFace); }
                 self.executive.error.no_room = Some(NoRoomReason::RailLeavesFace);
                 self.executive.note_fit_radius(
                     size,
