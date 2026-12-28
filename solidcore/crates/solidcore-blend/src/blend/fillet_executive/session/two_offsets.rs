@@ -2898,7 +2898,7 @@ mod tests {
         let cutter_frame = Axis2Placement::new(
             Point3::new(0.0, -4.8, 0.0),
             Vec3::X,
-            Vec3::new(0.0, 0.3, 1.0).normalized(),
+            Vec3::new(0.0, 0.3 / 1.09_f64.sqrt(), 1.0 / 1.09_f64.sqrt()),
         );
         let shaft = create_cylinder_on(&mut k, &shaft_frame, 5.0, 7.0).unwrap();
         let cutter = create_cylinder_on(&mut k, &cutter_frame, 50.0, 50.0).unwrap();
