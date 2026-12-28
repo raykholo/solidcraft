@@ -1658,6 +1658,56 @@ fn shared_ends(ends: Option<&[Vec<VertexId>]>, i: usize) -> Vec<VertexId> {
         .collect()
 }
 
+/// Whether a crossing ball still belongs to this piece at its degree-two joints. Such a
+/// joint continues the same two faces: it cuts the blend by a section, rather than by a
+/// side edge. A takeover past that section belongs to the next piece, not to this one.
+/// Joints where the faces change impose no section-plane bound: a short edge's genuine
+/// takeover may lie beyond its endpoint there.
+fn ball_before_joint_sections(
+    k: &Kernel,
+    target: &Brep,
+    edge: EdgeId,
+    crease: EdgeId,
+    joints: &[VertexId],
+    centre: Point3,
+) -> Result<bool> {
+    let crease_ends = edge::vertices(target, crease, None)?;
+    let faces = edge::faces(target, edge, None)?;
+    let ends = edge::vertices(target, edge, None)?;
+    let ivl = edge::interval(target, edge)?;
+    let Some(curve) = edge::evaluation_curve(target, edge)? else {
+        return Ok(false);
+    };
+    for (index, end) in ends.into_iter().enumerate() {
+        let Some(end) = end else {
+            continue;
+        };
+        if !joints.contains(&end) || crease_ends.contains(&Some(end)) {
+            continue;
+        }
+        let incident = crate::topology::vertex::edges(target, end, None)?;
+        let [a, b] = incident.as_slice() else {
+            continue;
+        };
+        let next = if *a == edge { *b } else { *a };
+        let next_faces = edge::faces(target, next, None)?;
+        if faces.len() != next_faces.len() || !faces.iter().all(|f| next_faces.contains(f)) {
+            continue;
+        }
+        let at_start = index == 0;
+        let t = if at_start { ivl.min() } else { ivl.max() };
+        let evaluated = curve.evaluate(k, t, 1, true, true)?;
+        let (Some(&origin), Some(&tangent)) = (evaluated.first(), evaluated.get(1)) else {
+            return Ok(false);
+        };
+        let inward = if at_start { tangent } else { -tangent };
+        if (centre - origin).dot(inward) <= 0.0 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Whether rail `rail` of `solver`'s round comes onto its own face at a joint of the blend
 /// (solidcraft#20018): across a smooth edge of `found` that ends at one of `joints`, at a ball
 /// that touches that edge between its ends and the round's other face inside it. The ball then
@@ -1732,7 +1782,23 @@ fn rail_starts_at_a_joint(
             }
             let uv = ball.uv_pos(side_of(other_rail));
             if classify(k, target, other, uv, tolerance)? == PointClassType::Face {
-                return Ok(true);
+                let centre = crate::blend::fillet_solver::p2::eval_offset(
+                    k,
+                    solver.base_mut(),
+                    rail,
+                    ball.uv_pos(side_of(rail)),
+                )?;
+                let belongs = ball_before_joint_sections(
+                    k,
+                    target,
+                    inputs.edge,
+                    rollover.edge,
+                    joints,
+                    centre,
+                )?;
+                if belongs {
+                    return Ok(true);
+                }
             }
         }
     }
@@ -3707,9 +3773,11 @@ fn is_shared_section(pseudo: &FilletBrep, vertex: VertexId) -> Result<bool> {
 }
 
 /// Whether the fillet vertex `vertex` in `pseudo` is an end of a Join's shared section
-/// classified on a face other than `face` that shares an edge with it: the section where an
-/// edge split at a tangent seam its ball's contact crosses ([`crate::blend::contact_crossings`])
-/// passes from one round to the next, the seam between the face it is classified on and `face`.
+/// touching `face`: either a contact constrained to an edge use bounding `face`, or a section
+/// end classified on a different face sharing an edge with it. A contact-split Join ends on
+/// the actual support seam (`RailXEdgeuse`), not the plane of the approximate split station.
+/// This establishes only incidence; the caller still checks the contact's distance to `face`
+/// and certifies the rail's departure and interior clearance.
 ///
 /// # Errors
 /// Those of the topology lookups.
@@ -3719,6 +3787,17 @@ fn seam_section_end(
     vertex: VertexId,
     face: FaceId,
 ) -> Result<bool> {
+    let fv = pseudo.fillet_vertex(vertex)?;
+    if fv.fillet_vertex_type() == FilletVertexType::RailXEdgeuse {
+        // An exact seam crossing is classified on the seam's edge use, not on a
+        // neighbouring face. Do not discard that stronger incidence information.
+        return match fv.point_class_object() {
+            Some(EntityRef::Edgeuse(_)) => {
+                rail_end_touches_face(target, pseudo, vertex, face, false)
+            }
+            _ => Ok(false),
+        };
+    }
     if !is_shared_section(pseudo, vertex)? {
         return Ok(false);
     }
@@ -4791,6 +4870,102 @@ fn clear_of_seam(
 mod tests {
     use super::*;
     use crate::surface::surface::SurfaceKind;
+
+    /// An exact contact handoff uses `RailXEdgeuse` on the seam, rather than `Mate`
+    /// on the face across it. Either radial use proves incidence with both faces of that
+    /// seam and with no unrelated face. The old face-classified section remains eligible;
+    /// changing the handoff's representation must not discard its stronger incidence.
+    #[test]
+    fn a_contact_split_end_on_the_seam_is_eligible_for_the_rail_certificate() -> Result<()> {
+        use crate::blend::fillet_geom::p1::FilletVertex;
+
+        let mut k = Kernel::default();
+        let target =
+            crate::primitive::api_primitives::create_box(&mut k, Point3::default(), 8.0, 6.0, 4.0)?;
+        let seam = target.edges().ids().next().unwrap();
+        let faces = edge::faces(&target, seam, None)?;
+        let unrelated = target.faces().ids().find(|f| !faces.contains(f)).unwrap();
+        let mut pseudo = FilletBrep::new();
+        let v = pseudo.brep_mut().add_vertex(Point3::default())?;
+        pseudo.insert_fillet_vertex(v, FilletVertex::new(&k, None));
+        for eu in edge::edgeuses(&target, seam, None, None)? {
+            let record = pseudo.fillet_vertex_mut(v)?;
+            record.set_fillet_vertex_type(FilletVertexType::RailXEdgeuse);
+            record.set_point_class(PointClassType::Edgeuse, Some(EntityRef::Edgeuse(eu)));
+            for &face in &faces {
+                assert!(seam_section_end(&target, &pseudo, v, face)?);
+            }
+            assert!(!seam_section_end(&target, &pseudo, v, unrelated)?);
+        }
+        // A face alone is insufficient for a crossing constrained to an edge use.
+        let record = pseudo.fillet_vertex_mut(v)?;
+        record.set_point_class(PointClassType::Face, Some(EntityRef::Face(faces[0])));
+        assert!(!seam_section_end(&target, &pseudo, v, faces[1])?);
+        for kind in [FilletVertexType::JoinSection, FilletVertexType::Mate] {
+            pseudo.fillet_vertex_mut(v)?.set_fillet_vertex_type(kind);
+            assert!(seam_section_end(&target, &pseudo, v, faces[1])?);
+            assert!(!seam_section_end(&target, &pseudo, v, faces[0])?);
+        }
+        Ok(())
+    }
+
+    /// Splitting a straight edge introduces a shared section plane. A ball beyond that
+    /// plane belongs to the next piece; a physical endpoint whose faces change imposes no
+    /// such bound. No metric tolerance is involved in this ownership decision.
+    #[test]
+    fn a_joint_takeover_beyond_a_split_belongs_to_the_next_piece() {
+        use crate::geom::object::ObjectRef;
+        use crate::topology::brep::p3::with_kernel_callbacks;
+        use crate::topology::vertex;
+
+        let mut k = Kernel::default();
+        let mut b =
+            crate::primitive::api_primitives::create_box(&mut k, Point3::default(), 8.0, 6.0, 4.0)
+                .unwrap();
+        let edge = b.edges().ids().next().unwrap();
+        let start = edge::start_vertex(&b, edge).unwrap().unwrap();
+        let crease = vertex::edges(&b, start, None)
+            .unwrap()
+            .into_iter()
+            .find(|&e| e != edge)
+            .unwrap();
+        let ivl = edge::interval(&b, edge).unwrap();
+        let curve = edge::evaluation_curve(&b, edge).unwrap().unwrap();
+        let inside = curve.evaluate_point(&k, ivl.evaluate(0.25)).unwrap();
+        let beyond = curve.evaluate_point(&k, ivl.evaluate(0.75)).unwrap();
+        let physical = edge::end_vertex(&b, edge).unwrap().unwrap();
+        let end_point = curve.evaluate_point(&k, ivl.max()).unwrap();
+        let start_point = curve.evaluate_point(&k, ivl.min()).unwrap();
+        let past_physical = end_point + (end_point - start_point);
+        assert!(
+            ball_before_joint_sections(&k, &b, edge, crease, &[physical], past_physical).unwrap()
+        );
+        b.set_editing_enabled(true);
+        let split = with_kernel_callbacks(&mut k, &mut b, |k, b, env| {
+            let key_of = env.key_of;
+            let curve_ref = |e: EdgeId, kind: i64| ObjectRef {
+                key: key_of(EntityRef::Edge(e)).key,
+                type_code: kind,
+            };
+            crate::topology::brep::p9::make_vertex_split_edge(
+                k,
+                b,
+                edge,
+                ivl.evaluate(0.5),
+                env,
+                &curve_ref,
+            )
+        })
+        .unwrap();
+        let pieces = split.edges.unwrap();
+        let piece = pieces
+            .into_iter()
+            .find(|&e| edge::start_vertex(&b, e).unwrap() == Some(start))
+            .unwrap();
+        let joint = edge::end_vertex(&b, piece).unwrap().unwrap();
+        assert!(ball_before_joint_sections(&k, &b, piece, crease, &[joint], inside).unwrap());
+        assert!(!ball_before_joint_sections(&k, &b, piece, crease, &[joint], beyond).unwrap());
+    }
 
     /// A cylinder's offset toward its axis folds past its radius, and away from it never: the
     /// bound proves the offset regular at 4.5 toward the axis of a radius 5 cylinder and away
