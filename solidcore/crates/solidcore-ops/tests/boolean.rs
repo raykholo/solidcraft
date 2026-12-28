@@ -24859,11 +24859,18 @@ fn a_box_whose_side_stops_a_hair_inside_a_bore_is_cut_and_joined() {
 /// integral is 25 pi b less the cap above H: with c = (H - b) / m and q = sqrt(25 - c²),
 /// that cap is 2 m q³ / 3 + (b - H) [25 pi / 2 - c q - 25 asin(c / 5)]. The two heights
 /// in the report therefore leave 205.41743 and 627.14218 mm³, to its five decimal places.
+/// This follows by integrating `2 (mx + b - H) sqrt(25 - x²)` from c to 5: the
+/// antiderivatives of `2x sqrt(25 - x²)` and `2 sqrt(25 - x²)` are respectively
+/// `-2 (25 - x²)^(3/2) / 3` and `x sqrt(25 - x²) + 25 asin(x / 5)`.
+/// The surface seam splits the crossing into open pieces; its two short ends must
+/// survive at the closed rim's vertex. A half turn preserves this integral and moves
+/// that vertex to the other side of the part.
 /// Lowering the tool by 0.01 puts its crossing clear of the top rim and must still cut.
 #[test]
 #[allow(clippy::disallowed_methods)] // the test's closed form, not ops computing geometry
 fn slanted_cuts_grazing_an_extruded_circles_rim_keep_the_closed_crossing() {
     all_fixes();
+    let mut refused = Vec::new();
     for (height, low, high) in [
         (5.0, -6.922_721_558_607_983, 12.153_633_351_768_05),
         (10.0, -0.074_888_744_374_366_21, 16.044_933_305_892_787),
@@ -24931,9 +24938,17 @@ fn slanted_cuts_grazing_an_extruded_circles_rim_keep_the_closed_crossing() {
                     tool.transform(&half_turn).unwrap();
                 }
                 let case = format!("height {height}, lowered {lower}, turned {turned}");
-                let cut = boolean(part, tool, BooleanOp::Subtract)
-                    .unwrap_or_else(|e| panic!("{case}: {e}"))
-                    .unwrap_or_else(|| panic!("{case}: empty"));
+                let cut = match boolean(part, tool, BooleanOp::Subtract) {
+                    Ok(Some(cut)) => cut,
+                    Ok(None) => {
+                        refused.push(format!("{case}: empty"));
+                        continue;
+                    }
+                    Err(e) => {
+                        refused.push(format!("{case}: {e}"));
+                        continue;
+                    }
+                };
                 let check = cut.check(CheckLevel::All).unwrap();
                 assert!(check.is_valid(), "{case}: {}", check.text);
                 assert_eq!(cut.solid_count().unwrap(), 1, "{case}");
@@ -24943,6 +24958,7 @@ fn slanted_cuts_grazing_an_extruded_circles_rim_keep_the_closed_crossing() {
             }
         }
     }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
 
 /// #39478: a revolved cylinder of radius r = 1.0819 about (0, a), a = 1.0818875383399367,
