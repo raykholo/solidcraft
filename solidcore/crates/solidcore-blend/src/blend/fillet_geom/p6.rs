@@ -3423,6 +3423,27 @@ impl FilletBrep {
                         for &f in &collected_faces {
                             // check for faces that 'leaked out' of the closed loop
                             if Some(f) == adj_orig_face {
+                                if !bad_trim {
+                                    eprintln!("DIAG trim-leak geom={g:?} side={ii} split={} rail={main_rail:?} intermediate={fb_edge:?} target={brep_edge:?} faces={faces2:?} seed={matched_orig_face:?} across={adj_orig_face:?}", fs.seam_split);
+                                    // Include the unsplit attempt's missing endpoint/face identities too.
+                                    for (index, piece) in self.geoms().iter().enumerate() {
+                                        for side in 0..2 {
+                                            let Some(e) = piece.rail(side) else { continue; };
+                                            let b = self.brep();
+                                            eprintln!("DIAG trim-rail geom={index} side={side} rail={e:?} record={:?}", self.fillet_edge(e));
+                                            for v in edge::vertices(b, e, None)?.into_iter().flatten() {
+                                                let fv = self.fillet_vertex(v)?;
+                                                eprintln!("DIAG trim-vertex rail={e:?} vertex={v:?} point={:?} type={:?} class={:?}",
+                                                    crate::topology::vertex::point(b, v), fv.fillet_vertex_type(), fv.point_class_object());
+                                            }
+                                            if let Some(c) = edge::curve(b, e)? {
+                                                let ivl = c.natural_interval();
+                                                eprintln!("DIAG trim-curve rail={e:?} start={:?} end={:?}",
+                                                    c.evaluate_point(k, ivl.min()), c.evaluate_point(k, ivl.max()));
+                                            }
+                                        }
+                                    }
+                                }
                                 bad_trim = true;
                             }
 

@@ -644,6 +644,12 @@ fn cusp_sides(
     Ok(out)
 }
 
+/// Shared supports and exact side edges at a change of support between split pieces.
+struct RolledSides {
+    faces: [Option<FaceId>; 2],
+    crossings: [Option<EdgeuseId>; 2],
+}
+
 /// Not the fork's (solidcore-native, [`crate::blend::fillet_tangent_rollover`]): on each side
 /// (`side`, `sm_JoinSides`'s faces), where two blends meet and the one (or two) edges between
 /// them are the smooth far edge(s) a rail rolls over onto the common face beyond, that face is
@@ -651,9 +657,10 @@ fn cusp_sides(
 /// itself (`ids.len() == 1`) with no edge between its ends on a side whose rail rolled onto a
 /// face beyond, that rolled face is returned so the section's end there is classified on it
 /// instead of the rolled-off face. Two pieces of an edge split at a tangent seam
-/// (`FilletSolver::seam_split`) with no edge between them on a side, one of them rolled there,
-/// whose faces there are one face or the two faces of an edge: the first blend's face there.
-/// `None` on every other side.
+/// (`FilletSolver::seam_split`), one of them rolled there, whose effective supports differ:
+/// their shared edge is the section's end constraint, replacing any edge between the original
+/// supports, even though it need not meet the split vertex. Equal supports keep a section
+/// through the vertex where no edge stands between them. `None` on every other side.
 ///
 /// # Errors
 /// A reviewed `Defect` (`SM_ERR_NULL_POINTER`) without a solver surface; those of the
@@ -664,12 +671,15 @@ fn rolled_sides(
     ids: &[Option<FilletSolverId>],
     side: &[[Option<FaceId>; 2]; 2],
     between: &mut [Vec<EdgeuseId>; 2],
-) -> Result<[Option<FaceId>; 2]> {
-    let mut out = [None, None];
+) -> Result<RolledSides> {
+    let mut out = RolledSides {
+        faces: [None, None],
+        crossings: [None, None],
+    };
     if ids.len() == 1 {
         let solver = live(solvers, ids.first().copied().flatten())?;
         if solver.rolled_faces.iter().any(Option::is_some) {
-            for ((slot, own), between) in out.iter_mut().zip(side).zip(between.iter()) {
+            for ((slot, own), between) in out.faces.iter_mut().zip(side).zip(between.iter()) {
                 if !between.is_empty() {
                     continue;
                 }
@@ -695,8 +705,14 @@ fn rolled_sides(
     for &id in ids {
         seam_split &= live(solvers, id)?.seam_split;
     }
-    for ((slot, own), between) in out.iter_mut().zip(side).zip(between.iter_mut()) {
-        if between.len() > 2 || (between.is_empty() && !seam_split) {
+    for (((slot, crossing), own), between) in out
+        .faces
+        .iter_mut()
+        .zip(&mut out.crossings)
+        .zip(side)
+        .zip(between.iter_mut())
+    {
+        if !seam_split && (between.len() > 2 || between.is_empty()) {
             continue;
         }
         let mut rolled = [None, None];
@@ -726,13 +742,27 @@ fn rolled_sides(
         if r0.is_none() && r1.is_none() {
             continue;
         }
-        // no edge between the blends on this side: the chain runs on through the vertex, an
-        // edge split where its ball's contact crosses a tangent seam
-        // ([`crate::blend::contact_crossings`]). The two blends roll on one face there, or on
-        // the two faces of that seam, which the section's end touches (the faces' normals one
-        // there): it ends on the first blend's face
+        // The split station brackets a support change; classification tolerance does not
+        // make it the exact crossing. End both rails on the support edge, not on two
+        // independently solved balls in the plane through that approximate station.
+        if seam_split && e0 != e1 {
+            let seams = shared_edgeuses(target, e0, e1)?;
+            if let &[eu] = seams.as_slice() {
+                // A rolled piece can meet another piece at an original junction too.
+                // Its old side edge bounds the old supports, not necessarily these ones.
+                // Keeping that edge would solve two unrelated contacts as one section.
+                between.clear();
+                between.push(eu);
+                *crossing = Some(eu);
+            } else if between.is_empty() && !seams.is_empty() {
+                // Several edges can separate periodic faces. Adjacency alone does not
+                // select a crossing; keep the existing section on the first support.
+                *slot = Some(e0);
+            }
+            continue;
+        }
         if between.is_empty() {
-            if e0 == e1 || faces_share_edge(target, e0, e1)? {
+            if e0 == e1 {
                 *slot = Some(e0);
             }
             continue;
@@ -776,17 +806,21 @@ fn rolled_sides(
     Ok(out)
 }
 
-/// Whether faces `a` and `b` share an edge.
+/// The shared edge uses on face `a` between faces `a` and `b`.
 ///
 /// # Errors
 /// Those of the topology queries.
-fn faces_share_edge(target: &Brep, a: FaceId, b: FaceId) -> Result<bool> {
+fn shared_edgeuses(target: &Brep, a: FaceId, b: FaceId) -> Result<Vec<EdgeuseId>> {
+    let mut out = Vec::new();
     for e in crate::topology::face::p4::edges(target, a, None, false, None)? {
-        if crate::topology::edge::faces(target, e, None)?.contains(&b) {
-            return Ok(true);
+        if !crate::topology::edge::faces(target, e, None)?.contains(&b) {
+            continue;
+        }
+        if let Some(eu) = crate::topology::edge::edgeuse_of_face(target, e, Some(a))? {
+            out.push(eu);
         }
     }
-    Ok(false)
+    Ok(out)
 }
 
 /// Not the fork's (tangency-labs/solidcraft#21940): on the closed blend's side whose one edge
@@ -1097,10 +1131,12 @@ impl FilletCorner {
         } else {
             join_sides(target, &solver_eus, &all_eus)?
         };
-        let rolled = rolled_sides(target, solvers, &solver_eu_solvers, &side, &mut between)?;
+        let RolledSides {
+            faces: rolled,
+            crossings: mut crossed,
+        } = rolled_sides(target, solvers, &solver_eu_solvers, &side, &mut between)?;
         // The original seam is now internal to the shared support.
         // The other rail meets the seam from the far end of this link.
-        let mut crossed = [None; 2];
         for (idx, id) in solver_eu_solvers.iter().enumerate() {
             let fs = live(solvers, *id)?;
             if let Some(seams) = fs.crossed_seams {
@@ -1448,6 +1484,134 @@ mod tests {
         assert!(p.distance(Point3::new(0.0, -1.0, 0.0)) < 1e-12, "{p:?}");
     }
     use crate::blend::fillet_standard_solver::p1::ConstantDistanceFs;
+
+    /// Rolling one support changes which edge ends the shared section even at an original
+    /// junction. A box gives three pairwise adjacent faces: rolling F onto H leaves the
+    /// section between H and G, not on the old F/G edge. Reverse the blends and swap the
+    /// rails; the selected edge must still bound the effective supports in their order.
+    #[test]
+    fn split_pieces_replace_the_side_edge_of_the_supports_they_left() -> Result<()> {
+        use crate::primitive::api_primitives::create_box;
+        use crate::topology::edge;
+
+        let mut k = Kernel::default();
+        let target = create_box(&mut k, crate::math::Point3::default(), 8.0, 6.0, 4.0)?;
+        let old = target.edges().ids().next().unwrap();
+        let first = edge::edgeuses(&target, old, None, None)?[0];
+        let second = eu1::radial(&target, first)?.unwrap();
+        let f = eu1::face(&target, first)?.unwrap();
+        let g = eu1::face(&target, second)?.unwrap();
+        let mut onto = None;
+        for e in crate::topology::face::p4::edges(&target, f, None, false, None)? {
+            for h in edge::faces(&target, e, None)? {
+                if h != f && h != g && !shared_edgeuses(&target, h, g)?.is_empty() {
+                    onto = Some(h);
+                    break;
+                }
+            }
+        }
+        let h = onto.unwrap();
+        let shared = shared_edgeuses(&target, h, g)?;
+        assert_eq!(shared.len(), 1);
+        let expected = eu1::edge(&target, shared[0])?;
+        let ids = [Some(FilletSolverId(0)), Some(FilletSolverId(1))];
+        for swapped in [false, true] {
+            for reversed in [false, true] {
+                let solver = |mut uses: [Option<EdgeuseId>; 2], rolled| {
+                    let mut rolls = [rolled, None];
+                    if swapped {
+                        let [a, b] = uses;
+                        uses = [b, a];
+                        rolls = [None, rolled];
+                    }
+                    let mut base = FilletSolver::new(1e-7, 1e-6, 1e-6);
+                    base.edgeuses = uses;
+                    base.rolled_faces = rolls;
+                    base.seam_split = true;
+                    Some(SolverObject::ConstantDistance(Box::new(ConstantDistanceFs {
+                        solver: base,
+                        distance: 1.0,
+                    })))
+                };
+                let left = solver([Some(first), Some(second)], Some(h));
+                let right = solver([Some(second), Some(first)], None);
+                let (solvers, mut side) = if reversed {
+                    ([right, left], [[Some(g), Some(f)], [Some(f), Some(g)]])
+                } else {
+                    ([left, right], [[Some(f), Some(g)], [Some(g), Some(f)]])
+                };
+                if swapped {
+                    let [a, b] = side;
+                    side = [b, a];
+                }
+                let rail = usize::from(swapped);
+                let mut between = [vec![first], vec![first]];
+                let out = rolled_sides(&target, &solvers, &ids, &side, &mut between)?;
+                let crossing = out.crossings[rail].unwrap();
+                assert_eq!(between[rail], [crossing]);
+                assert_eq!(eu1::edge(&target, crossing)?, expected);
+                assert_eq!(
+                    eu1::face(&target, crossing)?,
+                    Some(if reversed { g } else { h })
+                );
+                // The side with no rolled support retains its original constraint.
+                assert_eq!(between[usize::from(!swapped)], [first]);
+            }
+        }
+        Ok(())
+    }
+
+    /// A contact split introduces no topological edge between the two pieces, but their
+    /// effective supports can change. The handoff must then be constrained to the actual
+    /// support edge. Equal supports still use the section plane. Exercise both blend orders.
+    #[test]
+    fn split_pieces_end_on_the_edge_between_their_effective_supports() -> Result<()> {
+        use crate::primitive::api_primitives::create_box;
+        use crate::topology::edge;
+
+        let mut k = Kernel::default();
+        let target = create_box(&mut k, crate::math::Point3::default(), 8.0, 6.0, 4.0)?;
+        let blended = target.edges().ids().next().unwrap();
+        let uses = edge::edgeuses(&target, blended, None, None)?;
+        let first = uses[0];
+        let second = eu1::radial(&target, first)?.unwrap();
+        let f0 = eu1::face(&target, first)?.unwrap();
+        let f1 = eu1::face(&target, second)?.unwrap();
+        let seam = crate::topology::face::p4::edges(&target, f0, None, false, None)?
+            .into_iter()
+            .find(|&e| e != blended)
+            .unwrap();
+        let onto = edge::faces(&target, seam, None)?
+            .into_iter()
+            .find(|&f| f != f0)
+            .unwrap();
+        let solver = |rolled| {
+            let mut base = FilletSolver::new(1e-7, 1e-6, 1e-6);
+            base.edgeuses = [Some(first), Some(second)];
+            base.seam_split = true;
+            base.rolled_faces = [rolled, None];
+            Some(SolverObject::ConstantDistance(Box::new(ConstantDistanceFs {
+                solver: base,
+                distance: 1.0,
+            })))
+        };
+        let ids = [Some(FilletSolverId(0)), Some(FilletSolverId(1))];
+        let side = [[Some(f0); 2], [Some(f1); 2]];
+        for rolls in [[None, Some(onto)], [Some(onto), None], [Some(onto); 2]] {
+            let solvers = rolls.map(solver);
+            let mut between = [Vec::new(), Vec::new()];
+            rolled_sides(&target, &solvers, &ids, &side, &mut between)?;
+            if rolls[0] == rolls[1] {
+                assert!(between[0].is_empty());
+            } else {
+                assert_eq!(between[0].len(), 1);
+                assert_eq!(eu1::edge(&target, between[0][0])?, Some(seam));
+                assert_eq!(eu1::face(&target, between[0][0])?, rolls[0].or(Some(f0)));
+            }
+            assert!(between[1].is_empty());
+        }
+        Ok(())
+    }
 
     #[test]
     fn cliff_join_requires_equal_chord_lengths() -> Result<()> {
