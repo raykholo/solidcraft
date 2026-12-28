@@ -390,6 +390,15 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
             ))
         });
         let mut done = prepared_pair(k, ca, cb, op, expect, contract);
+        if op == BooleanOp::Subtract {
+            let outcome = match &done {
+                Ok(Done::Body(..)) => "body".to_owned(),
+                Ok(Done::Empty) => "empty".to_owned(),
+                Ok(Done::Refused(e)) => format!("refused {e:?}"),
+                Err(e) => format!("error {e:?}"),
+            };
+            eprintln!("DIAG CUT39486 contacts={:?} own={own_boundary_construction} {outcome}", k.contact_readings());
+        }
         // A successful first answer is returned verbatim, including its face and edge lists.
         // Both failure sites in curve classification use the same second reading.
         let refused = match &done {

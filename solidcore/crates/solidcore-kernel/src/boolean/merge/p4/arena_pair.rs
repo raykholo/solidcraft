@@ -2873,6 +2873,192 @@ mod tests {
     use super::*;
     use std::error::Error as _;
 
+    /// A face's intersection end lies on the top of a strip 3e-5 thick. Its attached
+    /// definition stands halfway across the strip, 1.5e-5 from the end; the operand's
+    /// final vertex is the bottom corner, 3e-5 from it. The recorded radii are 4e-5
+    /// for that vertex and 2e-5 for the definition.
+    /// That vertex has no use in the top face yet, but its ball contains the end.
+    /// The usual construction stays unchanged; the refused cut's second construction
+    /// can use this end without increasing either recorded tolerance.
+    /// The other operand's vertex is incident to the other source. Without the fix
+    /// the lookup returns `None`, solely because the first face use is absent.
+    /// Turning, reflecting, reversing the curve and exchanging operand handles must
+    /// preserve that answer. A smaller recorded ball must still exclude the end.
+    #[test]
+    fn an_attached_vertex_bounds_a_missing_face_end_with_its_recorded_tolerance() {
+        use crate::curve::line::Line;
+        use crate::primitive::api_primitives::create_box;
+        use crate::topology::proto_topology::p1::proto::{
+            are_connected, EdgeDefinition, ProtoTopologyManager, VertexDefinition,
+        };
+
+        for (dimensions, tip) in [
+            ([2.0, 3.0, 3e-5], Point3::new(0.0, 0.0, 3e-5)),
+            ([3e-5, 3.0, 2.0], Point3::new(3e-5, 0.0, 0.0)),
+        ] {
+            for reflected in [false, true] {
+                for operand in [0_i8, 1] {
+                    let which = i32::from(operand) + 1;
+                    let mut k = Kernel::default();
+                    let [x, y, z] = dimensions;
+                    let mut primary = create_box(&mut k, Point3::ZERO, x, y, z).unwrap();
+                    let mut other = primary.clone_for_trial().unwrap();
+                    let (end, opposite) = if reflected {
+                        (Point3::ZERO, tip)
+                    } else {
+                        (tip, Point3::ZERO)
+                    };
+                    let at = |point: Point3| {
+                        primary
+                            .vertex_list()
+                            .iter()
+                            .copied()
+                            .find(|&v| primary.vertex(v).unwrap().point.distance(point) < 1e-12)
+                            .unwrap()
+                    };
+                    let top = at(end);
+                    let bottom = at(opposite);
+                    let bottom_faces = vx::faces(&primary, bottom).unwrap();
+                    let face = vx::faces(&primary, top)
+                        .unwrap()
+                        .into_iter()
+                        .find(|f| !bottom_faces.contains(f))
+                        .unwrap();
+                    let source = hd(operand, K_FACE, face.index());
+                    let across = hd(1 - operand, K_FACE, face.index());
+                    let wanted = hd(operand, K_VERTEX, bottom.index());
+                    let own_top = hd(operand, K_VERTEX, top.index());
+                    let other_top = hd(1 - operand, K_VERTEX, top.index());
+                    let mut manager = ProtoTopologyManager::new(
+                        &k,
+                        (hd(0, K_BREP, 0), &primary),
+                        (hd(1, K_BREP, 0), &other),
+                        hd(-1, K_TI, 0),
+                        1e-5,
+                        1e-3,
+                        -1.0,
+                    )
+                    .unwrap();
+                    let mut curves = Vec::new();
+                    let mut extra = Vec::new();
+                    let mut records = Default::default();
+                    let mut attributes = AttributeStore::default();
+                    let mut context = Context::default();
+                    let mut pair = ArenaPair::new(
+                        &mut primary,
+                        Some(&mut other),
+                        &mut curves,
+                        &mut extra,
+                        &mut records,
+                        &mut attributes,
+                        [Kernel::default(), Kernel::default()],
+                        &mut context,
+                        None,
+                        NotificationKeys::Namespace(0),
+                    );
+                    assert!(!are_connected(&pair, Some(source), Some(wanted)).unwrap());
+                    let far = end + Vec3::new(0.0, 1.0, 0.0);
+                    for reverse in [false, true] {
+                        let (start, finish) = if reverse { (far, end) } else { (end, far) };
+                        let curve = SmCurve::from(
+                            Line::create_line_segment(3, start, finish, None).unwrap(),
+                        );
+                        let interval = curve.natural_interval();
+                        let curve = pair.insert_curve(curve).unwrap();
+                        let (source1, source2) = if which == 1 {
+                            (source, across)
+                        } else {
+                            (across, source)
+                        };
+                        let ed = manager
+                            .insert_edge_definition(EdgeDefinition::new(
+                                Some(curve),
+                                interval,
+                                source1,
+                                source2,
+                                5e-6,
+                                None,
+                                None,
+                                None,
+                            ))
+                            .unwrap();
+                        for (vertex_tol, definition_tol, has_other, accepts) in [
+                            (4e-5, 2e-5, true, true),
+                            (1e-5, 2e-5, true, false),
+                            (4e-5, 1e-5, true, false),
+                            (4e-5, 2e-5, false, false),
+                        ] {
+                            pair.brep_m(wanted)
+                                .unwrap()
+                                .vertex_mut(bottom)
+                                .unwrap()
+                                .tolerance = vertex_tol;
+                            let position = (end + opposite) * 0.5;
+                            let pv = manager.new_proto_vertex(position, 1e-5).unwrap();
+                            let pc = |v| {
+                                let mut pc = PointClassification::new(1e-5);
+                                pc.set_class_object(PointClassType::Vertex, Some(v));
+                                pc
+                            };
+                            let (v1, v2) = if which == 1 {
+                                (wanted, other_top)
+                            } else {
+                                (other_top, wanted)
+                            };
+                            let mut definition = VertexDefinition::new(
+                                &k,
+                                &pair,
+                                &pc(v1),
+                                &pc(v2),
+                                position,
+                                definition_tol,
+                                1e-6,
+                                Some(pv),
+                            )
+                            .unwrap();
+                            definition.set_final_vertex(which, Some(wanted));
+                            definition.set_final_vertex(3 - which, has_other.then_some(other_top));
+                            let vd = manager.insert_vertex_definition(definition).unwrap();
+                            manager.add_vertex_definition(pv, vd).unwrap();
+                            assert_eq!(
+                                manager
+                                    .proto_vertex_final_vertex(&k, &pair, pv, which, ed, !reverse)
+                                    .unwrap(),
+                                None
+                            );
+                            let found = k.with_clear_cylinder_boundaries(|k| {
+                                manager
+                                    .proto_vertex_final_vertex(k, &pair, pv, which, ed, !reverse)
+                                    .unwrap()
+                            });
+                            let expected = accepts.then_some(wanted);
+                            assert_eq!(found, expected);
+
+                            // A working neighbour's topological end stays first, even when
+                            // the missing-face fallback above would also be available.
+                            manager
+                                .vertex_def_mut(vd)
+                                .unwrap()
+                                .set_final_vertex(which, Some(own_top));
+                            assert_eq!(
+                                manager
+                                    .proto_vertex_final_vertex(&k, &pair, pv, which, ed, !reverse)
+                                    .unwrap(),
+                                Some(own_top)
+                            );
+                            let neighbour = k.with_clear_cylinder_boundaries(|k| {
+                                manager
+                                    .proto_vertex_final_vertex(k, &pair, pv, which, ed, !reverse)
+                                    .unwrap()
+                            });
+                            assert_eq!(neighbour, Some(own_top));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_bounded_update_refusal_keeps_the_geometry_cause() {
         let geom = SolidError::geom(

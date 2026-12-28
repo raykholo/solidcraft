@@ -810,6 +810,63 @@ pub fn are_connected<O: ClassObject>(
     Ok(false)
 }
 
+/// A missing face end carried by this definition's operand vertex. The curve end is
+/// already on the source face by the edge definition; both the definition's ball and the
+/// operand vertex's ball must contain it. Shell identity excludes another solid touching
+/// here. No projection, vertex move, new tolerance or search through nearby vertices.
+fn bounded_face_end<O: ClassObject>(
+    k: &Kernel,
+    geometry: &impl ClassGeometry<O>,
+    edge: &EdgeDefinition<O>,
+    definition: &VertexDefinition<O>,
+    which: i32,
+    end: Point3,
+) -> Result<Option<f64>> {
+    let (Some(source), Some(final_vertex)) = (edge.src_topo(which), definition.final_vertex(which))
+    else {
+        return Ok(None);
+    };
+    let (Some((b, EntityRef::Face(face))), Some((vb, EntityRef::Vertex(vtx)))) = (
+        geometry.topology_entity(source),
+        geometry.topology_entity(final_vertex),
+    ) else {
+        return Ok(None);
+    };
+    eprintln!("DIAG BOUND39486 which={which} source={face:?} vertex={vtx:?} same_operand={}", std::ptr::eq(b, vb));
+    if !std::ptr::eq(b, vb) {
+        return Ok(None);
+    }
+    let vertex = b.vertex(vtx)?;
+    let distance = vertex.point.distance(end);
+    let round = gamma(8) * (vertex.point.length() + end.length());
+    let placed = definition.position();
+    let placed_round = gamma(8) * (placed.length() + end.length());
+    let definition_tol = definition.tolerance(k);
+    eprintln!("DIAG BOUND39486 which={which} source={face:?} vertex={vtx:?} end={end:?} final_at={:?} final_tol={:e} distance={distance:e} round={round:e} definition_at={placed:?} definition_tol={definition_tol:e} definition_distance={:e} definition_round={placed_round:e}", vertex.point, vertex.tolerance, placed.distance(end));
+    if !(vertex.tolerance.is_finite()
+        && definition_tol.is_finite()
+        && distance + round <= vertex.tolerance
+        && placed.distance(end) + placed_round <= definition_tol)
+    {
+        return Ok(None);
+    }
+    let Some(faceuse) = b.face(face)?.faceuse else {
+        return Ok(None);
+    };
+    let Some(shell) = b.faceuse(faceuse)?.shell else {
+        return Ok(None);
+    };
+    for incident in vertex::faces(b, vtx)? {
+        if let Some(faceuse) = b.face(incident)?.faceuse {
+            eprintln!("DIAG BOUND39486 which={which} source={face:?} vertex={vtx:?} source_shell={shell:?} incident={incident:?} incident_shell={:?}", b.faceuse(faceuse)?.shell);
+            if b.faceuse(faceuse)?.shell == Some(shell) {
+                return Ok(Some(distance));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Whether `param` is strictly inside `domain` of `curve`, also in 3d
 /// (`sm_IsInterior`): inside the domain, and its point farther than `zone_tol_3d`
 /// from both end points.
@@ -5836,7 +5893,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// The B-rep `which` vertex at `pv` connected to the source of the edge
     /// definition `ed` and closest to its start (or end) (`GetFinalVertex`). Not upstream
     /// (#34101): among vertices that are the same point to rounding, the one whose
-    /// definition is also on the edge's other source.
+    /// definition is also on the edge's other source. In the second cylinder construction,
+    /// when no incident vertex exists, an attached definition may supply an end within its
+    /// recorded vertex bounds on the same shell, incident to the other source across.
     ///
     /// # Errors
     ///
@@ -5860,6 +5919,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let brep_topo_ed = d.src_topo(which);
         let other_topo_ed = d.src_topo(3 - which);
         let ed_pos = d.end_position(k, geometry, at_start)?;
+        let entity = |o: Option<O>| o.and_then(|o| geometry.topology_entity(o).map(|(_, e)| e));
+        eprintln!("DIAG END39486 query ed={ed:?} pv={pv:?} which={which} start={at_start} end={ed_pos:?} tol={:e} source={:?} other_source={:?} clear={}", d.tolerance(k), entity(brep_topo_ed), entity(other_topo_ed), k.clears_cylinder_boundaries());
 
         // (vertex, distance to the edge's end, whether the definition's vertex on the other
         // B-rep is connected to the edge's other source)
@@ -5910,6 +5971,41 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 }
             }
         }
+        if ret_val.is_some() || !k.clears_cylinder_boundaries() {
+            eprintln!("DIAG END39486 original ed={ed:?} pv={pv:?} which={which} final={:?} point={:?} tol={:?}", entity(ret_val), ret_val.map(|v| geometry.vertex_point(v)), ret_val.and_then(|v| geometry.topology_zone_tol_3d(v)));
+            return Ok(ret_val);
+        }
+
+        // An imprint can end in a face before the vertex has a use of that face (#39486).
+        // Keep the topological choice above first. Only an already attached definition,
+        // bounded by its own tolerance and the operand vertex's stored tolerance, can
+        // supply a missing end; the other operand must establish its source incidence.
+        let mut best = BIG_DOUBLE;
+        for &vd in vds {
+            let v = self.vd(vd)?;
+            let own = v.final_vertex(which);
+            let across = v.final_vertex(3 - which);
+            let faces = own.map(|vtx| geometry.vertex_use_faces(vtx).map(|faces| faces.into_iter().map(entity).collect::<Vec<_>>()));
+            eprintln!("DIAG END39486 attached ed={ed:?} pv={pv:?} vd={vd:?} which={which} definition_at={:?} definition_tol={:e} final={:?} final_at={:?} final_tol={:?} source={:?} source_connected={:?} across={:?} incident_faces={faces:?}", v.position(), v.tolerance(k), entity(own), own.map(|vtx| geometry.vertex_point(vtx)), own.and_then(|vtx| geometry.topology_zone_tol_3d(vtx)), entity(v.src_topo(which)), are_connected(geometry, v.src_topo(which), own), are_connected(geometry, other_topo_ed, across));
+            let (Some(vtx), Some(other)) = (v.final_vertex(which), v.final_vertex(3 - which))
+            else {
+                continue;
+            };
+            if !are_connected(geometry, other_topo_ed, Some(other))?
+                || !are_connected(geometry, v.src_topo(which), Some(vtx))?
+            {
+                continue;
+            }
+            let bounded = bounded_face_end(k, geometry, d, v, which, ed_pos)?;
+            eprintln!("DIAG END39486 bounds ed={ed:?} pv={pv:?} vd={vd:?} which={which} accepted={bounded:?}");
+            if let Some(dist) = bounded {
+                if dist < best {
+                    best = dist;
+                    ret_val = Some(vtx);
+                }
+            }
+        }
+        eprintln!("DIAG END39486 fallback ed={ed:?} pv={pv:?} which={which} final={:?}", entity(ret_val));
         Ok(ret_val)
     }
 
