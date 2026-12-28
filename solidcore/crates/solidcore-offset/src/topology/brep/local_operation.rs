@@ -1889,25 +1889,27 @@ pub(crate) fn local_operation_for_thread(
             },
         ));
     }
-    // (not upstream, solidcraft#23150) faces parted at a moved corner are joined first; where
-    // such a corner was found and the operation is refused, its body failing its check among
-    // the reasons, it is tried without the join, and that result or refusal is the one given.
-    // Every attempt leaves `b` as it came in where it fails.
-    let found = Cell::new(false);
+    // Preserve every result that builds without parting a corner. Only a refusal may
+    // use the corner join, and a failed join keeps the original refusal and its reason.
     let plain = surfaces.clone();
     let choices = Choices {
         rounded_seam_joined,
+        join_parted_corners: None,
+    };
+    let refused = match laddered(k, b, faces, plain, notifications, choices) {
+        Ok(done) => return Ok(done),
+        Err(e) if e.is_cancelled() => return Err(e),
+        Err(e) => e,
+    };
+    let found = Cell::new(false);
+    let choices = Choices {
         join_parted_corners: Some(&found),
+        ..choices
     };
     match laddered(k, b, faces, surfaces, notifications, choices) {
-        Err(e) if found.get() && !e.is_cancelled() => {
-            let choices = Choices {
-                join_parted_corners: None,
-                ..choices
-            };
-            laddered(k, b, faces, plain, notifications, choices)
-        }
-        r => r,
+        Ok(done) => Ok(done),
+        Err(e) if e.is_cancelled() => Err(e),
+        Err(_) => Err(refused),
     }
 }
 

@@ -4094,7 +4094,7 @@ impl OffsetExecutive {
     ) -> Result<()> {
         let mut corners: Vec<(FaceId, VertexId)> = Vec::new();
         for &f in &self.local_faces {
-            if !self.moved_faces.contains(&f) {
+            if !self.moved_faces.contains(&f) || self.crosses_kept_crease(kernel, original, f)? {
                 continue;
             }
             for v in crate::topology::face::p4::vertices(original, f, None, false, None)? {
@@ -4137,6 +4137,111 @@ impl OffsetExecutive {
             }
         }
         Ok(())
+    }
+
+    /// Whether continuing the moved face's old neighbours would cross a kept plane
+    /// at a four-face vertex. In the cycle `moved, a, c, b`, `c` touches `moved` only
+    /// at the vertex. Its crease with `a` or `b` must become a new edge of the moved
+    /// face if the new intersection of `a` and `b` lies across `c` from that old edge.
+    /// Joining a different corner does not construct that edge: leave this move to
+    /// the operation without the join. Ordinary three-face corners and the five-face
+    /// corner being joined do not have this event.
+    fn crosses_kept_crease(&self, kernel: &Kernel, original: &Brep, moved: FaceId) -> Result<bool> {
+        use crate::geom::expansion as exact;
+        use crate::surface::surface::SurfaceKind;
+
+        if !matches!(
+            face::surface(original, moved)?.map(crate::surface::surface::Surface::kind),
+            Some(SurfaceKind::Plane(_))
+        ) {
+            return Ok(false);
+        }
+        let Some(SurfaceKind::Plane(new)) = self
+            .local_faces
+            .iter()
+            .position(|&f| f == moved)
+            .and_then(|i| self.local_surfaces.get(i))
+            .map(crate::surface::surface::Surface::kind)
+        else {
+            return Ok(false);
+        };
+        let frame = new.position();
+        for v in crate::topology::face::p4::vertices(original, moved, None, false, None)? {
+            kernel.check_cancelled(OP_EXTENDED)?;
+            let incident = crate::topology::vertex::faces(original, v)?;
+            let [_, _, _, _] = incident.as_slice() else {
+                continue;
+            };
+            if incident
+                .iter()
+                .any(|&f| f != moved && self.moved_faces.contains(&f))
+            {
+                continue;
+            }
+            let point = crate::topology::vertex::point(original, v)?;
+            let mut sides = Vec::new();
+            let mut spokes = Vec::new();
+            for e in crate::topology::vertex::edges(original, v, None)? {
+                let faces = crate::topology::edge::faces(original, e, None)?;
+                let &[a, b] = faces.as_slice() else {
+                    continue;
+                };
+                if a != moved && b != moved {
+                    spokes.push([a, b]);
+                    continue;
+                }
+                let other = if a == moved { b } else { a };
+                let (start, end) = crate::topology::edge::start_end_vertices(original, e)?;
+                if let Some(far) = [start, end].into_iter().flatten().find(|&w| w != v) {
+                    sides.push((other, crate::topology::vertex::point(original, far)?));
+                }
+            }
+            let &[(a, pa), (b, pb)] = sides.as_slice() else {
+                continue;
+            };
+            let Some(&c) = incident.iter().find(|&&f| f != moved && f != a && f != b) else {
+                continue;
+            };
+            if ![a, b].iter().all(|&f| {
+                spokes
+                    .iter()
+                    .any(|pair| pair.contains(&f) && pair.contains(&c))
+            }) {
+                continue;
+            }
+            let mut normals = Vec::new();
+            for f in [a, b, c] {
+                if let Some(SurfaceKind::Plane(plane)) =
+                    face::surface(original, f)?.map(crate::surface::surface::Surface::kind)
+                {
+                    normals.push(plane.position().z_axis());
+                }
+            }
+            let &[na, nb, nc] = normals.as_slice() else {
+                continue;
+            };
+            // q = v + (na × nb) * h / den, where q is the new corner.
+            // Only signs are needed; no divided or rounded intersection is constructed.
+            let (Some(at_new), Some(at_vertex), Some(den), Some(across)) = (
+                exact::dot(frame.z_axis(), frame.origin()),
+                exact::dot(frame.z_axis(), point),
+                exact::det3(na, nb, frame.z_axis()),
+                exact::det3(na, nb, nc),
+            ) else {
+                continue;
+            };
+            let h = exact::sub(&at_new, &at_vertex);
+            let new_side = exact::sign(&h) * exact::sign(&den) * exact::sign(&across);
+            for far in [pa, pb] {
+                if let (Some(end), Some(start)) = (exact::dot(nc, far), exact::dot(nc, point)) {
+                    let old = exact::sub(&end, &start);
+                    if new_side * exact::sign(&old) < 0 {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// A reading made only to find the corners to join: `None` where it has no answer there
