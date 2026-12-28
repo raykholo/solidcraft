@@ -559,7 +559,15 @@ fn closed_walks(n: usize, edges: &[Edge], alive: &[bool], corners: Option<&[Vec2
             let twin = h ^ 1;
             let back = way(twin).unwrap_or_else(|| seg.reversed());
             let leaving = outgoing.get(to).map(Vec::as_slice).unwrap_or(&[]).iter().filter(|&&o| o != twin).filter_map(|&o| way(o).map(|os| (os, o)));
-            let Some(next) = first_turn(back, chord(&seg), leaving) else {
+            let candidates: Vec<_> = leaving.collect();
+            let chosen = first_turn(back, chord(&seg), candidates.iter().copied());
+            if candidates.len() > 1 {
+                solidcraft_geom::note!("DIAG39699 walk h={h} to={to} straight={straight} chosen={chosen:?} back={back:?}");
+                for (os, o) in &candidates {
+                    solidcraft_geom::note!("DIAG39699 departure h={h} to={to} o={o} seg={os:?}");
+                }
+            }
+            let Some(next) = chosen else {
                 ok = false;
                 break;
             };
@@ -2382,7 +2390,20 @@ enum Turns {
 /// that does, or leaves the same area without the crumbs between the two drawings. Regions found
 /// whole at first stay as they are.
 fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
+    let diagnose = |label: &str, island: &Island| {
+        solidcraft_geom::note!(
+            "DIAG39699 island label={label} loops={} whole={} loose={} incomplete={}",
+            island.loops.len(), island.whole, island.loose, island.incomplete
+        );
+        for (i, l) in island.loops.iter().enumerate() {
+            solidcraft_geom::note!("DIAG39699 loop label={label} i={i} comp={} area={:.17e} segs={}", l.comp, l.area, l.lp.segs.len());
+            for (j, seg) in l.lp.segs.iter().enumerate() {
+                solidcraft_geom::note!("DIAG39699 exact label={label} i={i} j={j} seg={seg:?} source={:?}", l.seg_sources.get(j));
+            }
+        }
+    };
     let all = island_loops(sk, curves, max_edges, Turns::ByCurves);
+    diagnose("curves", &all);
     let free_form = |ci: &&usize| {
         sk.curves.get(**ci).is_some_and(|c| !matches!(c.kind, CurveKind::Line { .. } | CurveKind::Arc { .. } | CurveKind::Circle { .. }))
     };
@@ -2399,20 +2420,42 @@ fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island 
     }
     let only_crumbs = straight && !settled && area(&all) <= strip(&all);
     let by_pieces = if all.whole || straight { None } else { Some(island_loops(sk, curves, max_edges, Turns::ByPieces)) };
-    let better = by_pieces.filter(|b| !b.incomplete && area(b) > area(&all) + strip(b));
+    let better = by_pieces.filter(|b| {
+        diagnose("pieces", b);
+        let take = !b.incomplete && area(b) > area(&all) + strip(b);
+        solidcraft_geom::note!("DIAG39699 choose-pieces take={take} all_area={:.17e} pieces_area={:.17e} strip={:.17e}", area(&all), area(b), strip(b));
+        take
+    });
     let all = better.unwrap_or(all);
-    let Some(mut drawings) = Drawings::new(sk, curves, only_crumbs) else { return all };
+    let Some(mut drawings) = Drawings::new(sk, curves, only_crumbs) else {
+        solidcraft_geom::note!("DIAG39699 no-drawings only_crumbs={only_crumbs}");
+        return all;
+    };
     let found = [LeaveOut::Crossing, LeaveOut::Any].into_iter().find_map(|leave_out| {
-        let one = island_loops(sk, &drawings.once(leave_out)?, max_edges, Turns::ByPieces);
+        let crossing = leave_out == LeaveOut::Crossing;
+        let Some(once) = drawings.once(leave_out) else {
+            solidcraft_geom::note!("DIAG39699 no-once crossing={crossing}");
+            return None;
+        };
+        let one = island_loops(sk, &once, max_edges, Turns::ByPieces);
+        diagnose(if crossing { "once-crossing" } else { "once-any" }, &one);
         let strip = strip(&one);
         let found_again = area(&one) > area(&all) + strip;
         let without_crumbs = leave_out == LeaveOut::Crossing && one.loops.len() < all.loops.len() && area(&one) >= area(&all) - strip;
         // A loop that goes from one drawing over to the other crosses itself: its body is a crumb.
         let whole_again =
             leave_out == LeaveOut::Crossing && one.whole && !all.whole && one.loops.len() <= all.loops.len() && area(&one) >= area(&all) - strip;
+        solidcraft_geom::note!(
+            "DIAG39699 choose-once crossing={crossing} found_again={found_again} without_crumbs={without_crumbs} whole_again={whole_again} all_area={:.17e} once_area={:.17e} strip={strip:.17e}",
+            area(&all), area(&one)
+        );
         (!one.incomplete && (found_again || without_crumbs || whole_again)).then_some(one)
     });
-    let Some(mut one) = found else { return all };
+    let Some(mut one) = found else {
+        diagnose("selected-all", &all);
+        return all;
+    };
+    diagnose("selected-once", &one);
     // A pick saved with the names of the second drawing's curves still finds its area.
     let id = |ci: usize| sk.curves.get(ci).map(|c| c.id.as_str());
     let used: std::collections::HashSet<&str> = one.loops.iter().flat_map(|l| &l.ids).map(String::as_str).collect();
@@ -5940,7 +5983,7 @@ mod tests {
         assert!(!found.incomplete);
         let regions: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
         let merged = merge_regions(&regions);
-        assert_eq!(merged.len(), 1, "{merged:?}");
+        assert_eq!(merged.len(), 1, "input={regions:?}; merged={merged:?}");
         assert!(merged[0].holes.is_empty(), "{merged:?}");
         assert_eq!(merged[0].outer.segs.len(), 8, "{merged:?}");
         assert!((merged[0].area() - 1_035_607.752_6).abs() < 1e-6, "{merged:?}");
@@ -5950,9 +5993,9 @@ mod tests {
     /// Removing the top notch removes (600-300)*(1021.374-950) = 21,412.2 mm²,
     /// so a 1 mm extrusion of all cells has volume 1,035,607.7526 mm³. Both splines
     /// stay below the notch: every cubic control is below y=837, by their hull bound.
-    /// The close whole dividers must not cancel each other before matching their exact
-    /// partial copies. That used to leave two regions. Reflection, a quarter turn and
-    /// reversed selection preserve the volume. The unrelated offset-corner union must
+    /// The search can return the whole outline plus a strip wholly inside it; that strip
+    /// adds no volume to the union. Reflection, a quarter turn and reversed selection
+    /// preserve the volume. The unrelated offset-corner union must
     /// retain every segment of its established result in the very same merge operation.
     #[test]
     fn a_notched_spline_partition_preserves_a_working_whole_edge_union() {
@@ -6003,7 +6046,11 @@ mod tests {
             }
             selected.extend(neighbour.iter().cloned());
             let merged = merge_regions(&selected);
-            assert_eq!(merged.len(), 2, "mirror={mirror}, turn={turn}, swapped={swapped}: {merged:?}");
+            assert_eq!(
+                merged.len(),
+                2,
+                "mirror={mirror}, turn={turn}, swapped={swapped}: input={selected:?}; merged={merged:?}"
+            );
             let (neighbour_result, partition): (Vec<Region2>, Vec<Region2>) = merged
                 .into_iter()
                 .partition(|r| r.outer.segs.iter().any(|s| s.start() == Vec2::new(2000.0, 0.0)));
@@ -6013,6 +6060,64 @@ mod tests {
             assert_eq!(partition[0].outer.segs.len(), 8, "{partition:?}");
             assert!(partition[0].outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. })));
             assert!((partition[0].area() - 1_035_607.752_6).abs() < 1e-6);
+        }
+    }
+
+    /// The issue's B outline with its top notch has volume
+    /// (1034.9*1021.374 - (600-300)*(1021.374-950))*1 = 1,035,607.7526 mm³.
+    /// Both splines lie below y=837 by their cubic control hulls; the notch starts at y=950.
+    /// Reversing their insertion order, reflecting and turning preserve that union. The old
+    /// convex-only containment left a covered strip as a second region, even when turned.
+    /// A remote pair sharing a whole vertical edge already merges into one 50 mm³ prism;
+    /// it must retain main's exact segments in the same call, so the total count is two.
+    #[test]
+    fn a_turned_notched_fit_spline_union_preserves_an_existing_partition() {
+        let neighbour = [
+            Region2 { outer: rect_loop(2000.0, 0.0, 2005.0, 5.0), holes: Vec::new() },
+            Region2 { outer: rect_loop(2005.0, 0.0, 2010.0, 5.0), holes: Vec::new() },
+        ];
+        let expected_neighbour = merge_regions_naive(&neighbour);
+        assert_eq!(expected_neighbour.len(), 1);
+        assert_eq!(expected_neighbour[0].area(), 50.0);
+        for (mirror, swapped) in [(false, false), (false, true), (true, false), (true, true)] {
+            let place = |x: f64, y: f64| Vec2::new(-y, if mirror { -x } else { x });
+            let mut sk = Sketch::new();
+            let corners = [
+                (0.0, 0.0),
+                (1034.9, 0.0),
+                (1034.9, 1021.374),
+                (600.0, 1021.374),
+                (600.0, 950.0),
+                (300.0, 950.0),
+                (300.0, 1021.374),
+                (0.0, 1021.374),
+            ];
+            for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+                sk.add_line(place(a.0, a.1), place(b.0, b.1), None, None, None).unwrap();
+            }
+            let mids = [(875.501059082538, 830.8064811235901), (875.5009735653724, 830.8065754492712)];
+            let mids = if swapped { [mids[1], mids[0]] } else { mids };
+            for mid in mids {
+                let pts = [(0.0, 280.46536869327673), mid, (1034.9, 835.423596264116)]
+                    .into_iter()
+                    .map(|(x, y)| sk.add_point(place(x, y), None).unwrap())
+                    .collect();
+                sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None).unwrap();
+            }
+            let found = find_profiles_checked(&sk);
+            assert!(!found.incomplete);
+            let mut selected: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
+            selected.extend(neighbour.iter().cloned());
+            let merged = merge_regions(&selected);
+            assert_eq!(merged.len(), 2, "mirror={mirror}, swapped={swapped}: {merged:?}");
+            let (remote, part): (Vec<Region2>, Vec<Region2>) =
+                merged.into_iter().partition(|r| r.outer.segs.iter().any(|s| s.start() == Vec2::new(2000.0, 0.0)));
+            assert_same_regions(&remote, &expected_neighbour);
+            assert_eq!(part.len(), 1);
+            assert!(part[0].holes.is_empty());
+            assert_eq!(part[0].outer.segs.len(), 8);
+            assert!(part[0].outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. })));
+            assert!((part[0].area() - 1_035_607.752_6).abs() < 1e-6);
         }
     }
 
