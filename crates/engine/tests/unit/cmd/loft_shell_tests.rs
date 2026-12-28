@@ -124,6 +124,92 @@ fn a_spiral_pipe_shells_where_its_end_cut_meets_a_corner() {
     assert!((got - 48019.1).abs() < 0.1, "{got} mm³");
 }
 
+/// Diagnostic reproduction of the report's literal coordinates, its reflection, a neighbour
+/// that built, and the two later spiral variants. Reported volumes are printed for comparison,
+/// not used as geometric expectations: an offset of the loft is not a loft of smaller circles.
+#[test]
+fn spiral_shell_report_deciding_branches() {
+    let literal = [
+        ([47.924324, 17.443027, 0.0], [0.939692621, 0.342020143, 0.0], 5.0),
+        ([26.3125, 45.574587, 0.0], [0.5, 0.866025404, 0.0], 6.625),
+        ([-9.420414, 53.425821, 0.0], [-0.173648178, 0.984807753, 0.0], 8.25),
+        ([-42.802733, 35.915758, 0.0], [-0.766044443, 0.64278761, 0.0], 9.875),
+        ([-57.5, 0.0, 0.0], [-1.0, 0.0, 0.0], 11.5),
+        ([-45.292378, -38.004817, 0.0], [-0.766044443, -0.64278761, 0.0], 13.125),
+        ([-10.549127, -59.827071, 0.0], [-0.173648178, -0.984807753, 0.0], 14.75),
+        ([31.1875, -54.018335, 0.0], [0.5, -0.866025404, 0.0], 16.375),
+        ([60.140328, -21.889289, 0.0], [0.939692621, -0.342020143, 0.0], 18.0),
+    ];
+    let rows = [
+        ("literal", 1.0, 2.0, 43_437.0),
+        ("literal", -1.0, 2.0, 43_437.0),
+        ("literal", 1.0, 2.5, 53_031.0),
+        ("larger-minimum", 1.0, 1.9, 48_019.063_823),
+        ("rising", 1.0, 1.2, 11_558.82),
+        ("rising", 1.0, 1.19, 11_470.23),
+    ];
+    let mut refused = Vec::new();
+    for (shape, mirror, wall, reported) in rows {
+        let case = format!("{shape} mirror={mirror} wall={wall}");
+        eprintln!("DIAG CASE {case} BEGIN");
+        let mut s = crate::session();
+        let command = |s: &mut Session, cmd: &str, params: Value| {
+            s.execute(cmd, &params).unwrap_or_else(|e| panic!("{case} {cmd}: {e}"))
+        };
+        let circles: Vec<_> = match shape {
+            "literal" => literal.to_vec(),
+            "larger-minimum" => (0..9)
+                .map(|i| {
+                    let angle = f64::from(20 + 40 * i).to_radians();
+                    let (x, y) = (angle.det_cos(), angle.det_sin());
+                    let r = 8.0 + 10.0 * f64::from(i) / 8.0;
+                    ([(46.0 + r) * x, (46.0 + r) * y, 0.0], [x, y, 0.0], r)
+                })
+                .collect(),
+            _ => (0..7)
+                .map(|i| {
+                    let fraction = f64::from(i) / 6.0;
+                    let angle = (20.0 + 233.88 * fraction).to_radians();
+                    let (x, y) = (angle.det_cos(), angle.det_sin());
+                    let r = 6.17 + 3.71 * fraction;
+                    ([(42.14 + r) * x, (42.14 + r) * y, 26.93 * fraction], [x, y, 0.0], r)
+                })
+                .collect(),
+        };
+        let mut sections = Vec::new();
+        let mut centres = Vec::new();
+        for (i, (mut centre, mut radial, radius)) in circles.into_iter().enumerate() {
+            centre[1] *= mirror;
+            radial[1] *= mirror;
+            centres.push(centre);
+            let name = format!("S{i}");
+            command(&mut s, "sketch.create", json!({"plane": {"origin": centre, "x_dir": radial, "y_dir": [0, 0, 1]}, "name": name}));
+            command(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": radius}));
+            command(&mut s, "sketch.finish", json!({}));
+            sections.push(json!({"sketch": name}));
+        }
+        command(&mut s, "solid.loft", json!({"sections": sections, "operation": "new", "name": "Loft", "body_name": "Pipe"}));
+        let ends = [
+            centres.first().unwrap_or_else(|| panic!("{case}: first end")),
+            centres.last().unwrap_or_else(|| panic!("{case}: last end")),
+        ];
+        match s.execute("solid.shell", &json!({"faces": ends, "thickness": wall, "name": "Shell"})) {
+            Ok(_) => {
+                let said = command(&mut s, "inspect.measure", json!({}));
+                let body = &said["bodies"][0];
+                let volume = body["volume_mm3"].as_f64().unwrap_or_else(|| panic!("{case}: {said}"));
+                eprintln!("DIAG CASE {case} BUILT volume={volume} reported={reported} body={body}");
+                assert!(body["closed"] == Value::Bool(true) && volume.is_finite() && volume > 0.0, "{case}: {said}");
+            }
+            Err(e) => {
+                eprintln!("DIAG CASE {case} REFUSED {e}");
+                refused.push(format!("{case}: {e}"));
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{refused:#?}");
+}
+
 /// #38812: a 60 degree slice of a low cone, radius 100 at the bottom and 20 at the top, 5 high,
 /// shelled inside with no opening. The inside of the cone wall is extended to its tip to meet the
 /// slice's flat sides, and that tip came out a few 1e-12 mm wide or not by the wall's last digits:

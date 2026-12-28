@@ -4043,6 +4043,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             // short curve outside it is dropped as upstream drops it, unmarked.
             let short = len < 2.0 * pe_tol;
             let inside = self.curve_inside_one_vertex(k, &*brep, start, int_curve, &eds)?;
+            eprintln!(
+                "DIAG self-loop length={len:e} tolerance={pe_tol:e} short={short} inside={} definitions={} interval=[{}, {}]",
+                inside.is_some(),
+                eds.len(),
+                pe_ivl.min(),
+                pe_ivl.max()
+            );
 
             if short || inside.is_some() {
                 if let Some((vd0, hull)) = inside {
@@ -4076,6 +4083,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     (vd0 != vd1).then_some((start, vd0, vd1))
                 };
                 let dist = pt0.distance(pt1);
+                eprintln!(
+                    "DIAG self-loop ends={:?} {:?} distance={dist:e} joins_two={}",
+                    pt0.to_array(),
+                    pt1.to_array(),
+                    joins_two.is_some()
+                );
                 if let Some((start, vd0, vd1)) = joins_two {
                     self.split_at_captured_vertex_definitions(
                         k,
@@ -4123,6 +4136,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                         }
                         None => false,
                     };
+                    eprintln!("DIAG self-loop add_definition={add_vtx_def} on_operand_vertex={on_vertex}");
                     if add_vtx_def && on_vertex {
                         let vd0 = vd0.ok_or(dangling("proto vertex has no vertex definition"))?;
                         let v0 = self.vd_ref(vd0)?;
@@ -4142,7 +4156,16 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             ];
                             let far_end = max2(centre.distance(ends[0]), centre.distance(ends[1]));
                             let reach = far_end + vd_tol + pe_tol;
-                            if !curve_piece_within(curve, &ivl, centre, reach) {
+                            let within = curve_piece_within(curve, &ivl, centre, reach);
+                            eprintln!(
+                                "DIAG self-loop definition centre={:?} ends={:?} {:?} interval=[{}, {}] vertex_tolerance={vd_tol:e} far_end={far_end:e} reach={reach:e} within={within}",
+                                centre.to_array(),
+                                ends[0].to_array(),
+                                ends[1].to_array(),
+                                ivl.min(),
+                                ivl.max()
+                            );
+                            if !within {
                                 if far_end <= vd_tol + pe_tol {
                                     rings.push(ed);
                                 } else {
@@ -4152,6 +4175,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             }
                         }
                         if let Some(reach) = left {
+                            eprintln!("DIAG self-loop REFUSE reach={reach:e}");
                             let refusal = SolidError::boolean(
                                 OP_RESOLVE_PE,
                                 BooleanFailure::SelfLoopLeavesReach { reach },
@@ -4164,6 +4188,11 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                         if rings.is_empty() {
                             self.pe_clear_edge_defs(pe)?;
                         }
+                        eprintln!(
+                            "DIAG self-loop keep_rings={} total_definitions={}",
+                            rings.len(),
+                            eds.len()
+                        );
                         for &ed in eds.iter().filter(|ed| !rings.contains(ed)) {
                             if !rings.is_empty() {
                                 self.pe_remove_edge_def(pe, ed)?;

@@ -1570,6 +1570,16 @@ impl SurfaceIntersector<'_> {
                 p.srf_pos(SrfIndex::First)
                     .distance(p.srf_pos(SrfIndex::Second))
             };
+            eprintln!(
+                "DIAG ring end={end} points={n} tolerance={tol:e} seed_gap={:e} other_gap={:e} closure_gap={:e} seed={:?} other={:?} seed_uvs={:?} {:?}",
+                gap(seed),
+                gap(other),
+                seed.crv_pos().distance(other.crv_pos()),
+                seed.crv_pos().to_array(),
+                other.crv_pos().to_array(),
+                seed.uv_pos(SrfIndex::First),
+                seed.uv_pos(SrfIndex::Second)
+            );
             if gap(seed) <= tol
                 || gap(other) > tol
                 || seed.crv_pos().distance(other.crv_pos()) <= tol
@@ -1587,8 +1597,16 @@ impl SurfaceIntersector<'_> {
                 ];
                 for (l_coord, _) in sides.into_iter().enumerate().filter(|(_, on)| *on) {
                     let Some((_, mut at)) = self.seed_on_surfaces(k, s, l_coord, seed)? else {
+                        eprintln!(
+                            "DIAG ring side={s:?} coordinate={l_coord} no_refined_seed"
+                        );
                         continue;
                     };
+                    eprintln!(
+                        "DIAG ring side={s:?} coordinate={l_coord} refined={:?} closure_gap={:e}",
+                        at.crv_pos().to_array(),
+                        at.crv_pos().distance(other.crv_pos())
+                    );
                     if ring.is_some() || at.crv_pos().distance(other.crv_pos()) > tol {
                         continue;
                     }
@@ -1604,12 +1622,14 @@ impl SurfaceIntersector<'_> {
                         Err(e) if e.is_unported_or_cancelled() => return Err(e),
                         keeps => keeps.unwrap_or(false),
                     };
+                    eprintln!("DIAG ring span_keeps_accuracy={keeps}");
                     if keeps {
                         ring = Some(at);
                     }
                 }
             }
             if let (Some(at), Some(slot)) = (ring, pnts.get_mut(end)) {
+                eprintln!("DIAG ring CLOSED end={end}");
                 *slot = at;
                 break;
             }
