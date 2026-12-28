@@ -799,7 +799,9 @@ pub fn shell(body: &Body, order: &Order, open: &[usize], thickness: f64) -> Resu
 /// by that check alone, so a caller under [`Contract::Closed`] asks for it itself. A
 /// refused shell of a body with a curved wall at a corner of four faces is made once more by the
 /// rules for such a wall ([`ShellRules::TouchingWalls`], solidcore#3776). Where those are refused
-/// too, the first refusal is the answer.
+/// too, the first refusal is the answer. A remaining [`OffsetRefusal::LoopGapOpen`]
+/// is tried last with [`ShellRules::IncidentImages`]; its refusal also leaves the
+/// first refusal unchanged.
 ///
 /// # Errors
 /// Those of [`shell`], the result's under `contract`; under [`Contract::Closed`] a closed
@@ -822,7 +824,18 @@ pub fn shell_with(
     if invalid && shells_leaving_a_closing_hair() != left {
         first = crate::session::settling_by(first, || by(ShellRules::ClosingHairs), stands);
     }
-    crate::session::settling_by(first, || by(ShellRules::TouchingWalls), stands)
+    first = crate::session::settling_by(first, || by(ShellRules::TouchingWalls), stands);
+    if matches!(
+        &first,
+        Err(Error::OffsetRefused {
+            why: OffsetRefusal::LoopGapOpen { .. },
+            ..
+        })
+    ) {
+        crate::session::settling_by(first, || by(ShellRules::IncidentImages), stands)
+    } else {
+        first
+    }
 }
 
 std::thread_local! {
@@ -852,6 +865,10 @@ pub enum ShellRules {
     /// [`Self::Usual`] refused, and only one that left such a hair
     /// ([`shells_leaving_a_closing_hair`]).
     ClosingHairs,
+    /// Corners located from the incident normal images and bounded by the exact
+    /// offsets. This is the last whole-shell attempt after a corner-gap refusal;
+    /// successful earlier constructions keep their results.
+    IncidentImages,
 }
 
 /// [`shell_with`] by one set of `rules`, with each place where a feature it left solid leaves the
@@ -923,7 +940,9 @@ pub fn shell_with_walls(
         let closed_inset = thickness < 0.0 && open.is_empty() && expect.solid();
         let regions = b.regions().iter().count();
         k.narrow_gaps.close(crate::session::gap_closing());
-        let made = if touching {
+        let made = if rules == ShellRules::IncidentImages {
+            k.with_incident_corner_images(|k| shell_brep_full_with_walls(k, b, thickness, &open))
+        } else if touching {
             k.with_touching_wall_rules(|k| shell_brep_full_with_walls(k, b, thickness, &open))
         } else {
             let (made, hair_left) = k.with_closing_hairs(rules == ShellRules::ClosingHairs, |k| {

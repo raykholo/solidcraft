@@ -445,7 +445,23 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
             });
         }
         let refused = matches!(&first, Err(refusal) if refusal.1.as_ref().is_some_and(rules_may_cure));
-        if !refused || stands(&first) || !tagged.curved_wall_at_four_face_corner().unwrap_or(false) {
+        if refused && !stands(&first) && tagged.curved_wall_at_four_face_corner().unwrap_or(false) {
+            if crate::rigor::rigor() == crate::rigor::Rigor::Fast {
+                crate::rigor::worded_by_rigor();
+                return first;
+            }
+            let code = first.as_ref().err().and_then(|refusal| crate::failure::code_for(&refusal.0));
+            first = solidcore_ops::session::settling_by(first, || by(t, ShellRules::TouchingWalls), stands).map_err(|refusal| {
+                let (error, failure) = *refusal;
+                Box::new((crate::failure::remember(error, code), failure))
+            });
+        }
+        // The source corner can be lost by a drop onto a bounded intersection
+        // branch. Locate it on the incident offsets only after all earlier ways
+        // have been refused with that typed gap. A second refusal keeps the first
+        // words, face indices and failure code, through the same settling wrapper.
+        let corner_gap = first.as_ref().err().is_some_and(|refusal| refusal.1.as_ref().is_some_and(|e| gap_left_open(e).is_some()));
+        if !corner_gap || stands(&first) {
             return first;
         }
         if crate::rigor::rigor() == crate::rigor::Rigor::Fast {
@@ -453,7 +469,7 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
             return first;
         }
         let code = first.as_ref().err().and_then(|refusal| crate::failure::code_for(&refusal.0));
-        solidcore_ops::session::settling_by(first, || by(t, ShellRules::TouchingWalls), stands).map_err(|refusal| {
+        solidcore_ops::session::settling_by(first, || by(t, ShellRules::IncidentImages), stands).map_err(|refusal| {
             let (error, failure) = *refusal;
             Box::new((crate::failure::remember(error, code), failure))
         })
