@@ -2055,8 +2055,12 @@ fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, 
         let (origin, normal) = (plane.origin, plane.normal());
         let distance = solidcore_ops::extend::distance_to_plane(&form.0, &form.1, *edge, origin.into(), normal.into())
             .map_err(|e| crate::body::ops_failure("the extension's plane crossing", e))?;
+        eprintln!("DIAG plane-event edge={edge} distance={distance:?} tolerance={} longest={longest}", body.tolerance());
         if let Some(distance) = distance.filter(|d| *d > body.tolerance() && *d <= longest) {
-            return continued(body, at, picked, distance, mode, false).map(|(out, ..)| out).map_err(KernelError::from);
+            let built = continued(body, at, picked, distance, mode, false);
+            if let Err(e) = &built { eprintln!("DIAG plane-event construction-error {e:?}"); }
+            eprintln!("DIAG plane-event built={}", built.is_ok());
+            return built.map(|(out, ..)| out).map_err(KernelError::from);
         }
     }
     let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_tool(tool), longest);
@@ -2064,6 +2068,7 @@ fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, 
     let mut missed = None;
     let mut reached = Vec::new();
     let attempt = |length: f64| -> Attempted<_> {
+        eprintln!("DIAG plane-search trial={length}");
         // built long to be cut back to the target: no distance to say anything about
         let (long, grown, free, _, _) = continued(body, at, picked, length, mode, false)?;
         let cut = match cut_back(body, &long, &grown, tool) {
@@ -4135,6 +4140,7 @@ mod tests {
                 let tool = SplitTool::Plane(Plane::from_normal(n * (20.0 * half.to_radians().det_cos()), n).unwrap());
                 let out = extend_surface(&sheet, &at, &with(ExtendMode::Natural, ExtendLimit::UpTo(&tool), true)).unwrap();
                 let want = 800.0 * first.to_radians();
+                eprintln!("DIAG plane-result sign={sign} first={first} second={second} area={} want={want} faces={} edges={}", area(&out), out.face_count(), edges(&out));
                 assert!((area(&out) - want).abs() < 1e-5, "{sign} {first}: {} vs {want}", area(&out));
                 assert_eq!((out.face_count(), edges(&out)), (1, 4), "no second piece past the plane");
                 let end = Vec3::new(20.0 * first.to_radians().det_cos(), sign * 20.0 * first.to_radians().det_sin(), 20.0);

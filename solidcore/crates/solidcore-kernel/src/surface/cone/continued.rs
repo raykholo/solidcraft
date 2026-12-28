@@ -58,6 +58,7 @@ impl Cone {
             ));
         }
         let c = self.canonical();
+        eprintln!("DIAG plane-geometry side={side:?} slope={} swap={} inside={} axis-dot={} radius={}", c.semi_angle_deg, c.swap_uv, c.inside_out, normal.dot(c.origin.z_axis()), c.radius);
         // These are identities, not near-cylinder or near-parallel classifications: otherwise
         // the crossing need not be a ruling and one distance cannot end the whole edge on it.
         if c.semi_angle_deg != 0.0
@@ -75,6 +76,7 @@ impl Cone {
         )?;
         let high = (rows.at - rows.sweep[1]).abs() <= (rows.at - rows.sweep[0]).abs();
         let open = (360.0 - (rows.sweep[1] - rows.sweep[0])).to_radians();
+        eprintln!("DIAG plane-rows sweep={:?} at={} high={high} open-deg={}", rows.sweep, rows.at, open.to_degrees());
         let n = normal / norm;
         let centre = c.origin.origin();
         let foot = centre + n * (origin - centre).dot(n);
@@ -83,6 +85,7 @@ impl Cone {
         // new modelling tolerance: two distinct crossings must stay distinct here.
         let hits =
             line_coplanar_circle_intersect(foot, along, centre, c.origin.z_axis(), c.radius, 0.0)?;
+        eprintln!("DIAG plane-hits count={}", hits.len());
         if hits.len() != 2 {
             return Ok(None);
         }
@@ -98,6 +101,7 @@ impl Cone {
             } else {
                 angle
             };
+            eprintln!("DIAG plane-hit angle-deg={} accepted={}", angle.to_degrees(), angle > 0.0 && angle < open);
             if angle > 0.0 && angle < open && first.is_none_or(|a| angle < a) {
                 first = Some(angle);
             }

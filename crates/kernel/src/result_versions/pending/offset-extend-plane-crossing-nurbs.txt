@@ -1,0 +1,1 @@
+offset: an exact cylindrical NURBS sheet extended to a parallel plane uses its first ruling crossing too, avoiding a tail beyond the second crossing on a closed trial (#41885)
