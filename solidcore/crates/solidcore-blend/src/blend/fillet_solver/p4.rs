@@ -5755,6 +5755,7 @@ impl crate::blend::fillet_intersector::FilletSolverOps for IntersectorSolver<'_>
         Ok(self.ops.solver().fillet_surface_generator().is_some())
     }
 
+    #[allow(clippy::print_stderr)] // Temporary diagnosis; this patch stays unapplied.
     fn create_fillet_surface(
         &mut self,
         k: &Kernel,
@@ -5825,7 +5826,7 @@ impl crate::blend::fillet_intersector::FilletSolverOps for IntersectorSolver<'_>
             ang_tol_rad: this_ang_tol_rad,
             law,
         };
-        let (surface, kept) = generator.create_surface_replacing_uv(
+        let built = generator.create_surface_replacing_uv(
             k,
             approx_tol_3d,
             solver_type,
@@ -5836,7 +5837,9 @@ impl crate::blend::fillet_intersector::FilletSolverOps for IntersectorSolver<'_>
             [&sur0, &sur1],
             [uv1, uv2],
             Some(&ball),
-        )?;
+        );
+        eprintln!("DIAG surface-result {:?}", built.as_ref().map(|_| ()));
+        let (surface, kept) = built?;
         // (the fork's `rFilletSolver.AddLawCornerPieces`, 7babe17, is `FlushCurve`'s, once
         // its stations are final: `keep_law_corner_pieces`)
         Ok((Some(surface), kept))

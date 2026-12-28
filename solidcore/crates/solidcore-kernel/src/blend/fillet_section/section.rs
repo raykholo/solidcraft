@@ -1749,7 +1749,7 @@ impl GnSectionFsg {
     /// for as the rails stand off the centre line. Order 1, the ball's exact circle
     /// ([`ArcSection::is_exact_circle`]), is the rational quadratic arc between the rails
     /// (cc08236).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::print_stderr)]
     fn build(
         &mut self,
         k: &Kernel,
@@ -2070,7 +2070,12 @@ impl GnSectionFsg {
                 Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => {
                     return Err(e)
                 }
-                Err(_) if feet_check => return Ok(None),
+                Err(e) if feet_check => {
+                    eprintln!(
+                        "DIAG station-refused s={s} seed={seed:?} r={r:?} side={side:?} tol={solve_tol} cause={e:?}"
+                    );
+                    return Ok(None);
+                }
                 Err(e) => return Err(e),
             };
             for (f, &rf) in r.iter().enumerate() {
@@ -2090,7 +2095,11 @@ impl GnSectionFsg {
                         s
                     };
                     let rail: &BSplineCurve = if f == 0 { rail1 } else { rail2 };
-                    if rail.evaluate_point(at)?.distance(rho) > tol {
+                    let gap = rail.evaluate_point(at)?.distance(rho);
+                    if gap > tol {
+                        eprintln!(
+                            "DIAG station-foot-off-rail s={s} rail={f} at={at} gap={gap} tol={tol}"
+                        );
                         return Ok(None);
                     }
                     continue;
@@ -2120,6 +2129,10 @@ impl GnSectionFsg {
             gn_law,
             law_round.is_some(),
             &mut pieces,
+        );
+        eprintln!(
+            "DIAG certificate pieces={pieces} {:?}",
+            certified.as_ref().map(|(_, bound, spans, _, _)| (*bound, *spans))
         );
         self.pieces = pieces;
         let (mut stations, bound, spans, [certifications, halvings], with_room) = certified?;

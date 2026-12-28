@@ -2398,7 +2398,11 @@ impl VariableRadiusFs {
     /// Those of the law evaluation; `SM_ERR` for a zero first derivative; those of the evaluations and
     /// unitizations; [`SolidError::InvalidInput`] for an out-of-range index or a
     /// missing surface or curve.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        clippy::print_stderr
+    )]
     pub fn load_jacobian(
         &mut self,
         k: &Kernel,
@@ -2535,6 +2539,14 @@ impl VariableRadiusFs {
             && at(f, minus(*num_equations, 1, OP)?, OP)?.abs() < scaled_tol
         {
             found = true;
+        }
+        if !found && diff1.max_dimension() < scaled_tol {
+            let raw = pv1.dot(diff2);
+            let speed = pv1.length();
+            eprintln!(
+                "DIAG trace-plane t={t} speed={speed} raw={raw} distance={} tol={scaled_tol}",
+                raw / speed
+            );
         }
         Ok(found)
     }
@@ -3965,7 +3977,7 @@ impl CircularCrossSectionFsg {
     /// # Errors
     ///
     /// Those of the corners, the sweep and revolve tests, the evaluations and `Build`.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::print_stderr)]
     pub fn definition_surface(
         &self,
         k: &Kernel,
@@ -3994,6 +4006,11 @@ impl CircularCrossSectionFsg {
         }
         let [rail1, rail2] = rails;
         let corners = round_corners(center_line, rail1, rail2, points, ball)?;
+        eprintln!(
+            "DIAG definition-enter points={} corners={} tol={approx_tol_3d}",
+            points.len(),
+            corners.len()
+        );
         if !corners.is_empty() {
             return Ok(None);
         }
@@ -4146,6 +4163,9 @@ impl CircularCrossSectionFsg {
                     let (t0, t1) = (t_of(a), t_of(b));
                     let whole = t1 > t0 && stays(t0, t1);
                     if !whole {
+                        eprintln!(
+                            "DIAG definition-law-not-positive t0={t0} t1={t1} tol={approx_tol_3d}"
+                        );
                         return Ok(None);
                     }
                     // Record when the law is identically one positive radius so that if
@@ -4263,6 +4283,10 @@ impl CircularCrossSectionFsg {
             let end2 = rail2.evaluate_point(t)?;
             meet |= end1.distance(end2) < approx_tol_3d;
         }
+        eprintln!(
+            "DIAG definition-gates sweep={sweep} revolve={revolve} meet={meet} piece={piece} law={}",
+            law_curves.is_some()
+        );
         if sweep || revolve {
             return Ok(None);
         }
@@ -4340,6 +4364,11 @@ impl CircularCrossSectionFsg {
             [&mut *uv_a, &mut *uv_b],
             radius,
             law_round.as_ref(),
+        );
+        eprintln!(
+            "DIAG definition-built pieces={} {:?}",
+            gn.pieces,
+            first.as_ref().map(|s| s.is_some())
         );
         if let Some(b) = shortly {
             b.law.count_proof_pieces(gn.pieces);

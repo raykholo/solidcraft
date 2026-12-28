@@ -3076,6 +3076,49 @@ mod tests {
         });
     }
 
+    /// Diagnose the reported S-shaped wall at 20, 100 and 1000 mm, on both possible
+    /// supporting sheets. With a flat support, the retained area is width times
+    /// (20 - y) times size squared: 360, 9000 and 900000 mm² for y = 2.
+    /// On the freeform support, projection of (x, y, 0) has the same section for
+    /// every x: its contact rail spans the same 20 * size in x.
+    #[test]
+    fn surface_fillet_hold_line_scale_diagnosis() {
+        let failures = std::cell::RefCell::new(Vec::new());
+        proved_and_as_the_app(|how| {
+            for (on, bow, y, size) in [
+                (Sheet::Extruded, 0.6, 2.0, 1.0),
+                (Sheet::Extruded, 0.6, 2.0, 5.0),
+                (Sheet::Extruded, 0.5, 2.0, 50.0),
+                (Sheet::Freeform, 0.6, 2.0, 1.0),
+                (Sheet::Freeform, 0.6, 2.0, 5.0),
+                (Sheet::Freeform, 0.5, 2.0, 1.0),
+                (Sheet::Freeform, 0.5, 2.0, 50.0),
+                (Sheet::Freeform, 0.6, 3.0, 1.0),
+            ] {
+                let row = format!("{how}, {on:?}, bow={bow}, y={y}, size={size}");
+                eprintln!("DIAG case-start {row}");
+                match held_to(on, bow, &[[-12.0, y], [12.0, y]], size) {
+                    Ok(mut s) => {
+                        eprintln!("DIAG case-built {row}");
+                        if on == Sheet::Extruded {
+                            let (area, n) = flats(&mut s, "A");
+                            assert_eq!(n, 1, "{row}");
+                            let want = 20.0 * (20.0 - y) * size * size;
+                            assert!((area - want).abs() < 0.01 * size * size, "{row}: {area} vs {want}");
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("DIAG case-refused {row}: {e}");
+                        failures.borrow_mut().push(format!("{row}: {e}"));
+                    }
+                }
+            }
+        });
+        // Keep all rows running before the assertion so one invocation diagnoses every size.
+        let failures = failures.into_inner();
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
     /// A hold line above a wall on the arc through (-10, 0), (0, 3) and (10, 0), 20 or 60 tall, on
     /// the sheet extruded from a line: the level line leaves 20 x (20 - y) of the sheet. The fast
     /// build of three of these is refused, and the round comes from the one with proofs.

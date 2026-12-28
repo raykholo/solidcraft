@@ -104,18 +104,25 @@ fn checked_chain(made: Body) -> Result<Body> {
 /// seam, at the seam's own parameter. It keeps the round within the first of [`HOLD_SHARES`] of the
 /// line's length whose law and round both come out: smooth where it can and straight between
 /// points where the line has corners.
+#[allow(clippy::print_stderr)] // Temporary diagnosis; this patch stays unapplied.
 pub fn fillet_hold_line(body: &Body, edges: &[Vec3], hold: &[Vec3], first: usize, at: Vec3) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "fillet_hold_line");
-    let points = hold_line_points(body, edges, hold, first, at)?;
+    let read = hold_line_points(body, edges, hold, first, at);
+    eprintln!("DIAG hold-read {:?}", read.as_ref().map(|p| (p.len(), p.first(), p.last())));
+    let points = read?;
     let start = hold.first().copied().unwrap_or(at);
     let length: f64 = hold.iter().zip(hold.iter().skip(1)).map(|(a, b)| a.dist(*b)).sum();
     let corner = has_corner(hold);
     let mut refused = None;
     // A law that keeps close to a corner turns too sharply for a round: only the loosest are tried.
     for share in HOLD_SHARES.into_iter().skip(if corner { 3 } else { 0 }) {
-        let Some(law) = RadiusSpline::following(&points, share * length)? else { continue };
+        let fitted = RadiusSpline::following(&points, share * length);
+        eprintln!("DIAG hold-fit share={share} length={length} {:?}", fitted.as_ref().map(|law| law.as_ref().map(|s| (s.degree, s.radii.len()))));
+        let Some(law) = fitted? else { continue };
         crate::checks::fillet_variable_chain(edges, start, &law)?;
-        match crate::blend_smlib::fillet_measured_chain(body, edges, start, &law).and_then(checked_chain) {
+        let attempt = crate::blend_smlib::fillet_measured_chain(body, edges, start, &law).and_then(checked_chain);
+        eprintln!("DIAG hold-build share={share} {:?}", attempt.as_ref().map(|_| ()));
+        match attempt {
             Ok(made) => return Ok(made),
             Err(KernelError::TooLarge(_)) if !corner => {
                 return Err(no_round("the round along it is larger than the surfaces beside the seam have room for: draw the line nearer the seam"));
