@@ -160,10 +160,11 @@ pub fn sphere_seam_turns_off_chain(
 /// adds the chain's pieces to the chain. A sphere takes no turn where three or more of the chain's
 /// edges meet on its axis (a pole, tangency-labs/solidcraft#36573): a seam ends there at every
 /// angle, so one that stopped short of it at another corner would be turned onto it, into the
-/// corner patch those rounds share. Nor is a seam turned off a selected meridian at a pole:
-/// that alignment keeps the seam out of the corner even with only one or two rounds
-/// ([`sphere_seam_turns_onto_pole_edges`]). The meridian is enclosed by the edge's entire
-/// positive-weight control polygon, excluding its points on the axis.
+/// corner patch those rounds share. Nor is a seam turned off a selected meridian where two
+/// distinct selected meridians of this face share the pole: that alignment keeps the seam out
+/// of their mitre ([`sphere_seam_turns_onto_pole_edges`]). Each meridian is enclosed by the
+/// edge's entire positive-weight control polygon, excluding its points on the axis. One arc
+/// alone still needs the turn off its other end's corner; it has an end face, not a mitre.
 /// Nor where that gap is under twice
 /// [`SEAM_CLEARANCE_DEG`], or another face lies on the turned sphere already. A seam through
 /// a vertex of two edges besides it (a round's edge split at the seam) is not a corner and
@@ -205,23 +206,21 @@ pub fn sphere_seam_turns_off_corners(
         let mut seam_at = None;
         let mut seam_at_corner = false;
         let mut patch_on_axis = false;
-        let mut pole_meridians = Vec::new();
+        let mut pole_edges = Vec::new();
         let mut windows: Vec<(f64, f64)> = Vec::new();
         for &e in &edges {
             let (start, end) = edge::start_end_vertices(b, e)?;
-            let mut selected_pole = false;
             for v in [start, end].into_iter().flatten() {
                 match angle_about(&position, vertex::point(b, v)?) {
                     Some(a) => windows.push((a, 0.0)),
                     // a vertex is listed once for each of the chain's edges that ends there
                     None => {
                         patch_on_axis |= chain_vertices.iter().filter(|&&c| c == v).count() >= 3;
-                        selected_pole |= chain.contains(&e);
+                        if chain.contains(&e) {
+                            pole_edges.push((v, e));
+                        }
                     }
                 }
-            }
-            if selected_pole {
-                pole_meridians.extend(edges_arc_off_axis(k, b, &position, &[e])?);
             }
             if chain.contains(&e)
                 || edge::faces(b, e, None)?.as_slice() != [f]
@@ -240,13 +239,31 @@ pub fn sphere_seam_turns_off_corners(
                     chain_vertices.contains(&v) && vertex::edges(b, v, None)?.len() >= 4;
             }
         }
+        if !seam_at_corner || patch_on_axis {
+            continue;
+        }
+        let mut pole_meridians = Vec::new();
+        for &(pole, edge) in &pole_edges {
+            if !pole_edges.iter().any(|&(v, e)| v == pole && e != edge) {
+                continue;
+            }
+            if let Some((angle, width)) = edges_arc_off_axis(k, b, &position, &[edge])? {
+                pole_meridians.push((pole, edge, angle, width));
+            }
+        }
         let within = k.tolerances.ang_tol_deg.to_radians();
-        let seam_on_pole_edge = seam_at.is_some_and(|at| {
-            pole_meridians.iter().any(|&(start, width)| {
-                width <= within && same_angle(start + 0.5 * width, at, within)
+        let seam_on_pole_mitre = seam_at.is_some_and(|at| {
+            pole_meridians.iter().any(|&(pole, edge, start, width)| {
+                width <= within
+                    && same_angle(start + 0.5 * width, at, within)
+                    && pole_meridians
+                        .iter()
+                        .any(|&(other_pole, other_edge, _, w)| {
+                            other_pole == pole && other_edge != edge && w <= within
+                        })
             })
         });
-        if !seam_at_corner || patch_on_axis || seam_on_pole_edge {
+        if seam_on_pole_mitre {
             continue;
         }
         let (Some(seam_at), Some((gap, width))) = (seam_at, widest_gap(&mut windows)) else {

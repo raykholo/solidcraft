@@ -344,21 +344,23 @@ fn a_corner_on_the_spheres_pole_rounds_the_same_whichever_way_it_points() {
     }
 }
 
-/// The reported six-sided post (solidcraft#39598), reflected in XZ when `mirror` is true,
-/// spun about Z, then tilted about X. Its bottom is inside the ball and its top is z = 30.
+/// The exact input polygon, counter-clockwise, with its corner on the sphere's axis.
+const HEXAGON: [[f64; 2]; 6] = [
+    [0.0, 0.0],
+    [6.4, 0.0],
+    [9.2, 3.2],
+    [7.6, 7.4],
+    [2.8, 8.6],
+    [-1.6, 4.6],
+];
+
+/// A six-sided post like the one of (solidcraft#39598), reflected in XZ when `mirror` is true,
+/// spun about Z, then tilted about X. Its bottom is inside the ball and its top is z = 27.
 /// Return the unrounded union and the two selected arcs' native indices.
 fn hexagonal_post(spin: f64, tilt: f64, mirror: bool) -> (Body, Vec<usize>) {
     all_fixes();
     let context = format!("spin {spin}, tilt {tilt}, mirror {mirror}");
-    let points = [
-        [0.0, 0.0],
-        [6.0468, 0.0],
-        [9.0701, 3.6281],
-        [7.2561, 7.8608],
-        [2.4187, 8.4655],
-        [-1.814, 4.2327],
-    ];
-    let mut points: Vec<_> = points
+    let mut points: Vec<_> = HEXAGON
         .iter()
         .map(|&[x, y]| Vec2::new(x, if mirror { -y } else { y }))
         .collect();
@@ -369,7 +371,7 @@ fn hexagonal_post(spin: f64, tilt: f64, mirror: bool) -> (Body, Vec<usize>) {
         outer: Loop2::polygon(&points),
         holes: Vec::new(),
     };
-    let post = extrude_planar_regions(&Plane::XY, &[region], 0.0, 30.0)
+    let post = extrude_planar_regions(&Plane::XY, &[region], 0.0, 27.0)
         .unwrap_or_else(|e| panic!("{context}: post: {e:?}"));
     let spin = spin.to_radians();
     let tilt = tilt.to_radians();
@@ -379,13 +381,13 @@ fn hexagonal_post(spin: f64, tilt: f64, mirror: bool) -> (Body, Vec<usize>) {
         post.transform(&matrix)
             .unwrap_or_else(|e| panic!("{context}: transform: {e:?}"));
     }
-    let sphere = make_sphere([0.0; 3], 20.0).unwrap_or_else(|e| panic!("{context}: sphere: {e:?}"));
+    let sphere = make_sphere([0.0; 3], 18.0).unwrap_or_else(|e| panic!("{context}: sphere: {e:?}"));
     let body = boolean(sphere, post, BooleanOp::Union)
         .unwrap_or_else(|e| panic!("{context}: union: {e:?}"))
         .unwrap_or_else(|| panic!("{context}: empty union"));
     let picks = [
-        [3.32574, 0.0, 19.721_547_947_673_884],
-        [-0.9977, 2.327_985, 19.838_978_818_219_83],
+        [3.2, 0.0, 313.76_f64.sqrt()],
+        [-0.8, 2.3, 318.07_f64.sqrt()],
     ];
     let edges = picks
         .iter()
@@ -408,13 +410,21 @@ fn hexagonal_post(spin: f64, tilt: f64, mirror: bool) -> (Body, Vec<usize>) {
     (body, edges)
 }
 
-/// A selected meridian at the pole is not turned away by the subsequent corner step.
-/// This checks the decision before any corner fitting or volume integration can hide it.
+/// Two selected meridians share a mitre and keep their aligned seam. One arc instead ends
+/// on the other wall and still needs the seam turned off its far corner. Count distinct
+/// selected edges at the same pole, irrespective of reflection or selection order.
 #[test]
-fn a_seam_aligned_with_a_selected_pole_arc_stays_aligned() {
-    for spin in [0.0, 37.0, 270.0] {
+fn only_a_shared_pole_mitre_keeps_its_aligned_seam() {
+    for (spin, mirror, swap) in [
+        (0.0, false, false),
+        (37.0, false, true),
+        (270.0, true, false),
+    ] {
         for count in [1, 2] {
-            let (body, picked) = hexagonal_post(spin, 0.0, false);
+            let (body, mut picked) = hexagonal_post(spin, 0.0, mirror);
+            if swap {
+                picked.reverse();
+            }
             let (mut k, mut brep) = kernel_copy(&body);
             let selected: Vec<_> = picked
                 .iter()
@@ -427,32 +437,119 @@ fn a_seam_aligned_with_a_selected_pole_arc_stays_aligned() {
                 .unwrap_or_else(|e| panic!("spin {spin}, count {count}: turn: {e:?}"));
             let corners = sphere_seam_turns_off_corners(&k, &mut brep, &selected)
                 .unwrap_or_else(|e| panic!("spin {spin}, count {count}: corner turns: {e:?}"));
-            assert!(
+            assert_eq!(
                 corners.is_empty(),
-                "spin {spin}, count {count}: {corners:?}"
+                count == 2,
+                "spin {spin}, mirror {mirror}, swap {swap}, count {count}: {corners:?}"
             );
         }
     }
 }
 
-/// At the pole the wall rays are (1,0) and (-1.814,4.2327)/sqrt(21.20634529), so the
-/// corner angle is atan2(4.2327,-1.814), about 113.2 degrees. Each concave r=.7256 round
-/// has its spine on |m|=20+r and n.m=r: its wall rail's radius is
-/// sqrt((20+r)^2-r^2)=sqrt(429.024). Reflection across the corner bisector interchanges
+/// Composite Simpson integration of the smooth one-dimensional paper integrals below,
+/// with 2048 subintervals. The round's substitution removes the square root at d = 0.
+fn paper_integral(f: impl Fn(f64) -> f64, lo: f64, hi: f64) -> f64 {
+    let pairs = 1024_u32;
+    let h = (hi - lo) / (2.0 * f64::from(pairs));
+    let odd: f64 = (1..=pairs)
+        .map(|i| f(lo + (2.0 * f64::from(i) - 1.0) * h))
+        .sum();
+    let even: f64 = (1..pairs).map(|i| f(lo + 2.0 * f64::from(i) * h)).sum();
+    (f(lo) + f(hi) + 4.0 * odd + 2.0 * even) * h / 3.0
+}
+
+/// Ball plus the post above its upper hemisphere: `4 pi R^3/3 + h area(P) - integral_P H`,
+/// where `H = sqrt(R^2-x^2-y^2)`. The planar divergence of `(x,y) f` is H for
+/// `f = (R^3-H^3)/(3(x^2+y^2)) = (R^2+RH+H^2)/(3(R+H))`. Thus each directed polygon
+/// edge p to q contributes `cross(p,q) integral_0^1 f(p+t(q-p)) dt` to the overlap.
+/// This is a boundary integral of the exact polygon, not a regular-hexagon approximation.
+fn paper_post_volume(points: &[[f64; 2]], height: f64, radius: f64) -> f64 {
+    let above: f64 = points
+        .iter()
+        .zip(points.iter().cycle().skip(1))
+        .map(|(&[x, y], &[u, v])| {
+            let overlap = paper_integral(
+                |t| {
+                    let x = x + t * (u - x);
+                    let y = y + t * (v - y);
+                    let h = (radius * radius - x * x - y * y).sqrt();
+                    (radius * radius + radius * h + h * h) / (3.0 * (radius + h))
+                },
+                0.0,
+                1.0,
+            );
+            (x * v - y * u) * (0.5 * height - overlap)
+        })
+        .sum();
+    4.0 * std::f64::consts::PI * radius.powi(3) / 3.0 + above
+}
+
+/// In the selected wall's coordinates, t runs along its ray from the pole and d outwards.
+/// The added height is `sqrt(B^2-t^2)-sqrt(C^2-t^2)`, with
+/// `A = sqrt(R^2+2Rr)`, `B = A-sqrt(2rd-d^2)`, `C = sqrt(R^2-d^2)` and
+/// `0 <= d <= Rr/(R+r)` (the sphere contact). The t primitive for radius Q is
+/// `(t sqrt(Q^2-t^2)+Q^2 asin(t/Q))/2`. At an end plane t is linear in d;
+/// at a two-round mitre it starts at `-d cot(theta/2)`. Integrate that primitive
+/// from `start*d` to `length+end*d`, then substitute `d=r(1-cos(beta))`,
+/// `0 <= beta <= acos(r/(R+r))`, to remove the square root at the wall rail.
+fn paper_round_volume(radius: f64, r: f64, start: f64, length: f64, end: f64) -> f64 {
+    let a = (radius * radius + 2.0 * radius * r).sqrt();
+    let primitive = |q: f64, t: f64| 0.5 * (t * (q * q - t * t).sqrt() + q * q * (t / q).asin());
+    paper_integral(
+        |beta| {
+            let d = r * (1.0 - beta.cos());
+            let b = a - r * beta.sin();
+            let c = (radius * radius - d * d).sqrt();
+            let lo = start * d;
+            let hi = length + end * d;
+            (primitive(b, hi) - primitive(b, lo) - primitive(c, hi) + primitive(c, lo))
+                * r
+                * beta.sin()
+        },
+        0.0,
+        (r / (radius + r)).acos(),
+    )
+}
+
+/// For this polygon, `u0=(1,0)`, `u5=(-a,b)/L`, `L=sqrt(a^2+b^2)` and
+/// `cot(theta/2)=b/(L+a)`. Both strips start on that mitre. Strip 0 ends on wall 1:
+/// `t=6.4-d*2.8/3.2`. Strip 5 ends on wall 4, with unnormalised outward
+/// normal `N=(-4.0,4.4)`, so `t=L-d*(N.n5)/(N.u5)`.
+/// These disjoint strips add to the unrounded union; their shared bisector has zero volume.
+fn paper_hexagonal_rounds_volume() -> f64 {
+    let (a, b) = (1.6_f64, 4.6_f64);
+    let length = a.hypot(b);
+    let start = -b / (length + a);
+    let end = -(4.0 * b - 4.4 * a) / (4.0 * a + 4.4 * b);
+    paper_post_volume(&HEXAGON, 27.0, 18.0)
+        + paper_round_volume(18.0, 1.0, start, 6.4, -2.8 / 3.2)
+        + paper_round_volume(18.0, 1.0, start, length, end)
+}
+
+/// At the pole the wall rays are (1,0) and (-1.6,4.6)/sqrt(23.72), so the
+/// corner angle is atan2(4.6,-1.6), about 109.2 degrees. Each concave r=1 round
+/// has its spine on |m|=18+r and n.m=r: its wall rail's radius is
+/// sqrt((18+r)^2-r^2)=sqrt(360). Reflection across the corner bisector interchanges
 /// the two tori, so their mitre is in that plane; it adds no corner face. Six walls,
 /// one top, one sphere and two rounds give ten faces. Every rigid placement has exactly
-/// the same volume and area; the equator is a control, not a numeric volume oracle.
+/// the same volume and area. The absolute volume follows from the polygon/hemisphere
+/// overlap and the two torus strips in [`paper_hexagonal_rounds_volume`]; the equator
+/// is an independent placement control, not a numeric volume oracle.
 #[test]
 fn a_non_square_pole_corner_has_the_same_rounds_in_every_orientation() {
+    let paper_volume = paper_hexagonal_rounds_volume();
     for mirror in [false, true] {
-        let rounded = |spin, tilt| {
-            let (body, edges) = hexagonal_post(spin, tilt, mirror);
-            let context = format!("spin {spin}, tilt {tilt}, mirror {mirror}");
+        let rounded = |spin, tilt, swap| {
+            let (body, mut edges) = hexagonal_post(spin, tilt, mirror);
+            if swap {
+                edges.reverse();
+            }
+            let context = format!("spin {spin}, tilt {tilt}, mirror {mirror}, swap {swap}");
             let made = blend_with(
                 &body,
                 Blend::Round,
                 &edges,
-                &[0.7256],
+                &[1.0],
                 &[],
                 Corners::Filled,
                 BlendOptions {
@@ -477,7 +574,7 @@ fn a_non_square_pole_corner_has_the_same_rounds_in_every_orientation() {
                 faces, 10,
                 "{context}: two mitred rounds, no extra corner patch"
             );
-            let rail_radius = 429.024_f64.sqrt();
+            let rail_radius = 360.0_f64.sqrt();
             let tilt = tilt.to_radians();
             let upright_end =
                 solidcore::Point3::new(0.0, -rail_radius * tilt.sin(), rail_radius * tilt.cos());
@@ -489,13 +586,18 @@ fn a_non_square_pole_corner_has_the_same_rounds_in_every_orientation() {
                         .distance(upright_end)
                         <= 1e-6
                 }),
-                "{context}: wall rails meet the upright at radius sqrt(429.024)"
+                "{context}: wall rails meet the upright at radius sqrt(360)"
             );
-            (volume(&body), area(&body))
+            let v = volume(&body);
+            assert!(
+                (v - paper_volume).abs() <= 1e-4,
+                "{context}: volume {v} vs paper integral {paper_volume}"
+            );
+            (v, area(&body))
         };
-        let (want_volume, want_area) = rounded(0.0, -90.0);
+        let (want_volume, want_area) = rounded(0.0, -90.0, false);
         for spin in [0.0, 37.0, 53.7, 90.0, 180.0, -121.3, 270.0] {
-            let (v, a) = rounded(spin, 0.0);
+            let (v, a) = rounded(spin, 0.0, false);
             assert!(
                 (v - want_volume).abs() <= 1e-4,
                 "mirror {mirror}, spin {spin}: volume {v} vs {want_volume}"
@@ -505,19 +607,32 @@ fn a_non_square_pole_corner_has_the_same_rounds_in_every_orientation() {
                 "mirror {mirror}, spin {spin}: area {a} vs {want_area}"
             );
         }
+        let (v, a) = rounded(37.0, 0.0, true);
+        assert!((v - want_volume).abs() <= 1e-4, "swapped volume {v}");
+        assert!((a - want_area).abs() <= 1e-4, "swapped area {a}");
     }
 }
 
 /// The neighbouring square-corner case already builds at cardinal angles. Its one-arc
-/// round must also build at the reported refused angles, with the same size off the pole.
+/// round must also build at the reported refused angles. Its volume is the r 50 ball
+/// plus the 20 x 20 x 75 post, minus the hemisphere overlap, plus one torus strip
+/// ([`paper_post_volume`], [`paper_round_volume`]). The two perpendicular end planes
+/// are x=0 and x=20, so the strip's t limits are 0 and 20 at every d: no mitre.
 #[test]
 fn a_single_pole_arc_rounds_at_diagonal_and_cardinal_angles() {
+    let square = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]];
+    let paper_volume =
+        paper_post_volume(&square, 75.0, 50.0) + paper_round_volume(50.0, 4.0, 0.0, 20.0, 0.0);
     let picks = [AT_CORNER[0]];
     let equator = corner_rounded(-90.0, &picks, 4.0);
     let (want_volume, want_area) = (volume(&equator), area(&equator));
     for spin in [0.0, 37.0, 45.0, 90.0, 180.0, 270.0] {
         let body = corner_rounded_about(spin, &picks, 4.0);
         let (v, a) = (volume(&body), area(&body));
+        assert!(
+            (v - paper_volume).abs() <= 1e-3,
+            "spin {spin}: volume {v} vs paper integral {paper_volume}"
+        );
         assert!(
             (v - want_volume).abs() <= 1e-3,
             "spin {spin}: volume {v} vs {want_volume}"
