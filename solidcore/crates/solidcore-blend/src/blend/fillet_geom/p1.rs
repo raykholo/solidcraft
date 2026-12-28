@@ -2622,6 +2622,18 @@ impl FilletBrep {
             return Ok(());
         }
 
+        {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(),
+                "DIAG unmatched edge={e:?} kind={:?} face={:?} from={from:?} to={to:?} zone={:.17e}",
+                record.fillet_edge_type(), record.original_face(), fillet_brep.tolerance());
+            for &candidate in edges {
+                let edge = fillet_brep.edge(candidate)?;
+                let _ = writeln!(std::io::stderr(),
+                    "DIAG match_candidate {candidate:?} vertices={:?} zone={:.17e} curve={:?}",
+                    edge.vertices, edge.tolerance, edge.curve.as_ref().map(|c| c.kind().name()));
+            }
+        }
         Err(SolidError::blend(
             OP_FIND_EDGE,
             BlendFailure::FilletEdgeMatchesNoBrepEdge {
