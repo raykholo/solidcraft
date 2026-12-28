@@ -3100,6 +3100,7 @@ impl Surface {
             point_test_off,
         )?;
 
+        eprintln!("DIAG csi coincidence={coincident} surface={} interval={interval:?}", self.type_string());
         // the parts of the curve the general solve looks at: all of it, unless parts
         // of it lie on the surface
         let mut gaps = vec![*interval];
@@ -3119,6 +3120,7 @@ impl Surface {
                 distance_tolerance,
             )?;
 
+            eprintln!("DIAG csi dropped_ranges={} distance={dist_to_surface} tol={distance_tolerance}", uv_curves.len());
             // A curve that lies in a plane over some knot spans and leaves it over
             // others (#19912): those spans become ranges, and the general solve looks
             // for crossings over the rest.
@@ -3256,6 +3258,7 @@ impl Surface {
         let mut added = false;
         for gap in &gaps {
             let gap_sols = solve_over(gap)?;
+            eprintln!("DIAG csi gap={gap:?} answers={}", gap_sols.len());
 
             // A point at a range's end parameter is that end, where the curve leaves
             // the surface. (A point elsewhere on the curve stays, even where the curve
