@@ -8304,6 +8304,7 @@ fn a_chamfer_wider_than_the_round_wall_beside_its_edge_is_refused_at_every_size(
     ] {
         let at = (wall.major, wall.height);
         for d in fit {
+            eprintln!("ROOM case ring={at:?} distances={d:?}/{d:?}");
             let (b, edge) = wall.on_a_plate();
             let before = volume(&b);
             blend(&b, Blend::Chamfer, &[edge], &[d], &[], Corners::Filled)
@@ -18078,6 +18079,7 @@ fn trimmed_bored_ball_chamfer_volume(on_ball: f64, down_bore: f64) -> f64 {
 fn a_large_bored_ball_rim_chamfer_uses_the_component_at_its_contact_distances() {
     all_fixes();
     for d in [4.0, 7.99, 12.0] {
+        eprintln!("ROOM case ball distances={d:?}/{d:?}");
         let body = trimmed_bored_ball_for_chamfer(false);
         assert!(rel(volume(&body), PI * 1960.0 / 3.0) < 1e-9);
         let rim = edge_at(&body, [0.0, 6.0, 8.0]);
@@ -18116,6 +18118,9 @@ fn a_large_bored_ball_chamfer_keeps_its_component_when_turned_mirrored_or_swappe
                 } else {
                     (on_ball, down_bore, 1.0)
                 };
+                eprintln!(
+                    "ROOM case moved ball on_ball={on_ball:?} down_bore={down_bore:?} swap={swap} map={map:?}"
+                );
                 chamfer_sides_facing(
                     &body,
                     &[rim],
@@ -18141,6 +18146,7 @@ fn a_large_bored_ball_chamfer_keeps_its_component_when_turned_mirrored_or_swappe
 fn a_large_bored_ball_rim_chamfer_keeps_its_component_above_a_bore_step() {
     all_fixes();
     for d in [4.0, 12.0] {
+        eprintln!("ROOM case stepped ball distances={d:?}/{d:?}");
         let body = trimmed_bored_ball_for_chamfer(true);
         let rim = edge_at(&body, [0.0, 6.0, 8.0]);
         blend(&body, Blend::Chamfer, &[rim], &[d], &[], Corners::Filled).unwrap();

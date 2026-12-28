@@ -666,6 +666,12 @@ pub fn judge_ball_at(k: &Kernel, solver: &mut SolverObject, pnt: &TsectPnt) -> R
             largest_curvature_toward_ball(jet)
         };
         let margin = 1.0 - offset * kk;
+        if ops.solver().chamfer.is_some() {
+            eprintln!(
+                "ROOM regular contacts={:?} centres={on:?} offset={offset:?} curvature={kk:?} margin={margin:?}",
+                [j0.s, j1.s]
+            );
+        }
         if margin < station.enclosed {
             station.enclosed = margin;
             if !ball {
@@ -1273,6 +1279,22 @@ fn regular_at(
             Some(seeds),
         )? {
             found = true;
+            if solver.base().chamfer.is_some() {
+                let at = edge_curve.evaluate_point(k, t)?;
+                for (rail, side) in [SrfIndex::First, SrfIndex::Second].into_iter().enumerate() {
+                    let slot = solver.base().surface(rail)?.ok_or_else(offset_surface_missing)?;
+                    let offset = &slot.surface.surface;
+                    let uv = offset.evaluated_uv(k, pnt.uv_pos(side))?;
+                    let base = offset.base_surface();
+                    let foot = offset.with_extended_base_surface(|ext| {
+                        ext.unwrap_or(base).evaluate_point(k, uv)
+                    })?;
+                    eprintln!(
+                        "ROOM solved rail={rail} edge={at:?} foot={foot:?} contact_distance={:?} trial_radius={radius:?}",
+                        foot.distance(at)
+                    );
+                }
+            }
             let judged = judge_ball_at(k, solver, &pnt);
             near.0 = Some(pnt);
             station = judged?;
