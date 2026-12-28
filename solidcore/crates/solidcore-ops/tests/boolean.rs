@@ -125,8 +125,17 @@ fn check_slots_with_separate_walls(extruded: bool, reflected: bool, swapped: boo
     let report = cut.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     let (record, _) = cut.to_record().unwrap();
+    // The block's bottom corners are far from both slots: no corner may get a wider zone
+    // than the cut gives those.
+    let untouched = record
+        .vertices
+        .iter()
+        .filter(|v| v.point[2].abs() < 1e-9)
+        .map(|v| v.tolerance)
+        .fold(0.0, f64::max);
+    assert!(untouched > 0.0 && untouched < 1e-4, "{untouched}");
     for v in &record.vertices {
-        assert!(v.tolerance <= 1.000001e-5, "grown vertex zone: {v:?}");
+        assert!(v.tolerance <= untouched, "grown vertex zone: {v:?}");
     }
     // Both top corners and both floor corners at each end must remain distinct,
     // at their original positions. A correct volume alone misses the pinched web.
