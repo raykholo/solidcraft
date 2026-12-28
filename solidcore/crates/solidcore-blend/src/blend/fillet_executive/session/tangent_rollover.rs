@@ -257,11 +257,12 @@ impl FilletSession<'_> {
                     else {
                         continue;
                     };
-                    // Rails have already been trimmed at their ends. Their natural intervals
-                    // exclude run-ons used while solving corners, which are not in the result.
+                    // Measure the topological rail, not any extension of its backing curve.
+                    // This also applies to the extra rails split off during recovery.
+                    let rail_interval = edge::interval(self.objects.pseudo.brep(), rail)?;
                     let solutions = curve.global_curve_solve::<NoObject>(
                         k,
-                        &curve.natural_interval(),
+                        &rail_interval,
                         &edge_curve,
                         &edge_interval,
                         SolverOperation::Minimize,
