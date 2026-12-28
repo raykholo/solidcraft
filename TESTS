@@ -1,0 +1,5 @@
+solidcore-ops groove
+solidcore-kernel topology_intersector
+solidcore-ops boolean
+solidcore boolean
+solidcraft-engine boolean
