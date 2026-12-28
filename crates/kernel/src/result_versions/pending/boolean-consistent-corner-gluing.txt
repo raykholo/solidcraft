@@ -1,1 +1,1 @@
-boolean: corner gluing preserves separate walls whose far ends stay distinct (#39970)
+boolean: a refused Boolean can build with inconsistent corners separate after the usual gluing and result checks; successful usual results stay unchanged (#39970)

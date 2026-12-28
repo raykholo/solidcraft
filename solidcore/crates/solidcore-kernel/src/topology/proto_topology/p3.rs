@@ -2789,7 +2789,14 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // statuses SMLib drops, passed on as the fork does (bcc6f01)
         let mut deleted_curves: Vec<O> = Vec::new();
         let pvs: Vec<ProtoVertexId> = self.proto_vertices().to_vec();
-        let separate = self.inconsistent_glue_corners(k, &*brep)?;
+        // Main's gluing always gets the first try. In particular, separate definitions of
+        // two nearby crossings can be the one corner that keeps the result connected.
+        // Do not even query continuations in that try: the query spends fuel and fills caches.
+        let separate = if k.contact_readings().glue_corners().separates() {
+            self.inconsistent_glue_corners(k, &*brep)?
+        } else {
+            Vec::new()
+        };
 
         // We need to check whether these are in any other ProtoVertices, ProtoEdges, or
         // ProtoFaces:
@@ -2846,9 +2853,16 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             if num_vds < 2 {
                 continue;
             }
-            // Keep this inconsistent corner's definitions and both operands intact:
-            // squeezing only one side would still identify the separate walls later.
+            k.contact_readings().glue_corners().note_group();
+            // Only after the whole first Boolean was refused, keep this inconsistent
+            // corner's definitions and both operands intact. Squeezing only one side
+            // would still identify the separate walls later.
             if separate.contains(&pv) {
+                k.contact_readings().glue_corners().note_separate();
+                let _ = std::io::Write::write_fmt(
+                    &mut std::io::stderr(),
+                    format_args!("DIAG corners retained pv={pv:?} definitions={vds:?}\n"),
+                );
                 continue;
             }
 

@@ -13,7 +13,7 @@ use std::io::Read as _;
 use serde_json::Value;
 use solidcore::topology::vertex::corner;
 use solidcore_ops::boolean::{
-    boolean, imprint, imprint_edges, union_all, union_all_with, union_copies,
+    boolean, boolean_with, imprint, imprint_edges, union_all, union_all_with, union_copies,
 };
 use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::sweep::{
@@ -120,7 +120,11 @@ fn check_slots_with_separate_walls(extruded: bool, reflected: bool, swapped: boo
     } else {
         (block, tools)
     };
-    let cut = boolean(block, tools, BooleanOp::Subtract).unwrap().unwrap();
+    // The first try must reach the existing solid proof before a later construction is
+    // selected. Closed alone deliberately permits a raw, unchecked pinched web here.
+    let cut = boolean_with(block, tools, BooleanOp::Subtract, Contract::Proved)
+        .unwrap()
+        .unwrap();
     assert_eq!(cut.counts().unwrap(), [14, 36, 24]);
     let got = cut.volume(1e-8).unwrap();
     assert!((got - 2118.0182).abs() <= 1e-7, "volume {got:.12}");
@@ -192,6 +196,145 @@ fn slots_with_separate_walls_reflected_and_swapped() {
 #[test]
 fn slots_with_separate_walls_wider_neighbour_stays_separate() {
     check_slots_with_separate_walls(true, false, false, 1.2e-4);
+}
+
+/// An oval bar from x = 2 to 30 in a 32 × 12 × 9 block, with a V groove across
+/// x = 12..18 whose bottom is z = 6.2. The ellipse has semiaxes a = 2.4, b = 1.9,
+/// turned 0.36 radians about the bar. Its vertical radius is
+/// r = sqrt((a sin(0.36))² + (b cos(0.36))²); its centre c puts its top 4e-6
+/// above the block. The two crossings at z = 9 are only
+/// 2ab/r * sqrt(1 - ((9-c)/r)²) apart. They belong to one connected intersection:
+/// below z = 6.2 a strip of the bar runs continuously under the entire groove.
+///
+/// Derivation: an affine disc's area below height z is
+/// A(z) = ab [pi/2 + asin(u) + u sqrt(1-u²)], u = (z-c)/r.
+/// An antiderivative is J(z) = ab r [pi u/2 + u asin(u) + sqrt(1-u²)
+/// - (1-u²)^(3/2)/3]. Outside the groove, 22 mm of bar keeps A(9).
+/// On each 3 mm slope, dz/dx has magnitude (9-6.2)/3, so the volume is
+/// 22 A(9) + 6/(9-6.2) [J(9)-J(6.2)] mm³. This is an elementary integral,
+/// independent of any Boolean output or numerical quadrature. In the neighbour the
+/// bar's top is 0.02 below the block: above the oval J is continued linearly.
+///
+/// Keeping the nearby crossings separate unconditionally can sever the intersection at
+/// a groove rim while preserving its volume. Both orders, a rigid turn and a reflection
+/// must keep one solid, before and after recording. The neighbour avoids the close
+/// crossings and must keep the same volume and connectivity too.
+#[test]
+#[allow(clippy::disallowed_methods)] // exact test construction and independent integral
+fn an_oval_bar_crossing_a_groove_rim_twice_keeps_one_piece() {
+    all_fixes();
+    let (a, b) = (2.4_f64, 1.9_f64);
+    let (sin, cos) = det::sin_cos(0.36_f64);
+    let r = ((a * sin).powi(2) + (b * cos).powi(2)).sqrt();
+    for past_top in [4e-6, -0.02] {
+        let centre = 9.0 - r + past_top;
+        // The affine image of a unit disc has constant area factor ab. Below and above
+        // its vertical extent use the exact constant/linear extensions of A and J.
+        let area_and_integral = |z: f64| {
+            let u = (z - centre) / r;
+            if u <= -1.0 {
+                (0.0, 0.0)
+            } else if u >= 1.0 {
+                (a * b * PI, a * b * r * PI * u)
+            } else {
+                let root = (1.0 - u * u).sqrt();
+                let angle = det::asin(u);
+                (
+                    a * b * (PI / 2.0 + angle + u * root),
+                    a * b * r * (PI * u / 2.0 + u * angle + root - root.powi(3) / 3.0),
+                )
+            }
+        };
+        let (area, upper) = area_and_integral(9.0);
+        let (_, lower) = area_and_integral(6.2);
+        let expected = 22.0 * area + 6.0 / (9.0 - 6.2) * (upper - lower);
+        for pose in [None, Some(false), Some(true)] {
+            for swapped in [false, true] {
+                let block = make_box([0.0, 0.0, 0.0], [32.0, 12.0, 9.0]).unwrap();
+                let section = [
+                    [12.0, -1.0, 9.0],
+                    [15.0, -1.0, 6.2],
+                    [18.0, -1.0, 9.0],
+                    [18.0, -1.0, 12.0],
+                    [12.0, -1.0, 12.0],
+                ];
+                let [p, q, r, s, t] = section;
+                let profile = [(p, q), (q, r), (r, s), (s, t), (t, p)]
+                    .map(|(start, end)| Curve::Line { start, end });
+                let groove = extrude(
+                    &profile,
+                    [0.0, 1.0, 0.0],
+                    14.0,
+                    0.0,
+                    DraftCorner::Curvature,
+                    true,
+                )
+                .unwrap();
+                let grooved = boolean(block, groove, BooleanOp::Subtract).unwrap().unwrap();
+                // Four exact rational quadrants of the ellipse, with Euclidean control
+                // points as Curve::Nurbs takes them, not a polygonal approximation.
+                let quadrants = [
+                    [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                    [[0.0, 1.0], [-1.0, 1.0], [-1.0, 0.0]],
+                    [[-1.0, 0.0], [-1.0, -1.0], [0.0, -1.0]],
+                    [[0.0, -1.0], [1.0, -1.0], [1.0, 0.0]],
+                ];
+                let oval = quadrants.map(|points| Curve::Nurbs {
+                    degree: 2,
+                    points: points
+                        .into_iter()
+                        .zip([1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0])
+                        .map(|([u, v], weight)| {
+                            [
+                                2.0,
+                                6.0 + a * u * cos - b * v * sin,
+                                centre + a * u * sin + b * v * cos,
+                                weight,
+                            ]
+                        })
+                        .collect(),
+                    knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                });
+                let bar = extrude(
+                    &oval,
+                    [1.0, 0.0, 0.0],
+                    28.0,
+                    0.0,
+                    DraftCorner::Curvature,
+                    true,
+                )
+                .unwrap();
+                if let Some(mirrored) = pose {
+                    let sign = if mirrored { -1.0 } else { 1.0 };
+                    // Orthogonal row-vector matrix, determinant ±1. Turn the whole part
+                    // out of its construction plane, then reflect its first local axis.
+                    let matrix = [
+                        [sign * 0.8, 0.0, sign * 0.6, 0.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [-0.6, 0.0, 0.8, 0.0],
+                        [3.0, -4.0, 7.0, 1.0],
+                    ];
+                    grooved.transform(&matrix).unwrap();
+                    bar.transform(&matrix).unwrap();
+                }
+                let (first, second) = if swapped { (bar, grooved) } else { (grooved, bar) };
+                let answer = boolean(first, second, BooleanOp::Intersect).unwrap().unwrap();
+                let label = format!("past_top={past_top} pose={pose:?} swapped={swapped}");
+                assert_eq!(answer.solid_count().unwrap(), 1, "{label}");
+                let got = volume(&answer);
+                assert!((got - expected).abs() < 1e-6, "{label}: {got} != {expected}");
+                let report = answer.check(CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "{label}: {}", report.text);
+                let (record, _) = answer.to_record().unwrap();
+                let decoded = Body::from_record(&record, true).unwrap().0;
+                assert_eq!(decoded.solid_count().unwrap(), 1, "decoded {label}");
+                let got = volume(&decoded);
+                assert!((got - expected).abs() < 1e-6, "decoded {label}: {got} != {expected}");
+                let report = decoded.check(CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "decoded {label}: {}", report.text);
+            }
+        }
+    }
 }
 
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two

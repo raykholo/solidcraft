@@ -31,7 +31,7 @@ use solidcore::geom::tol::{
     brep_zone_tol_3d, skin_reach_3d, well_off_tol3d, zone_tol3d, SmallTopoType,
 };
 use solidcore::heal::curve_cusps::heal_curve_cusps as kernel_heal_curve_cusps;
-use solidcore::kernel::Kernel;
+use solidcore::kernel::{GlueCorners, Kernel};
 use solidcore::mass::integrator::properties::brep_volume_default;
 use solidcore::math::Point3;
 use solidcore::primitive::primitive_creation::p1::Boolean2d;
@@ -80,6 +80,100 @@ pub enum BooleanOp {
     Subtract,
     /// What is in both.
     Intersect,
+}
+
+/// The complete Boolean, with main's corner identifications first. Only a refusal after
+/// meeting a group of definitions gets a later try, which examines that group's continuations
+/// before separating any corner. All first successes, empty answers and stops stand unchanged.
+/// A later answer must pass the same result checks and be recordable; absent an inconsistent
+/// corner or a usable answer the first refusal stands, as in [`other_order`].
+/// The snapshots do not build geometry caches or spend the first try's work budget.
+fn past_glue_corners(
+    k: &mut Kernel,
+    operands: Vec<Brep>,
+    mut run: impl FnMut(&mut Kernel, Vec<Brep>) -> KernelResult<Done>,
+) -> KernelResult<Done> {
+    if later_try() {
+        return past_leaning_walls(k, operands, run);
+    }
+    // These are trial snapshots, not brep_copy: no cache building, polls, tolerance
+    // preparation or new topology identities ahead of the first Boolean. A snapshot that
+    // cannot be taken must never refuse an otherwise successful first try.
+    let copies = operands
+        .iter()
+        .map(Brep::clone_for_trial_keeping_definitions)
+        .collect::<KernelResult<Vec<_>>>()
+        .ok();
+    let own = k.contact_readings().clone();
+    let corners = GlueCorners::default();
+    k.set_contact_readings(own.clone().with_glue_corners(corners.clone()));
+    let first = past_leaning_walls(k, operands, &mut run);
+    trace_glue_try("first", &first, &corners);
+    k.set_contact_readings(own.clone());
+    if !corners.had_group()
+        || matches!(&first, Ok(Done::Body(..) | Done::Empty))
+        || first.as_ref().is_err_and(sm::stopped)
+    {
+        return first;
+    }
+    let Some(copies) = copies else {
+        return first;
+    };
+    let failure = failed_so_far();
+    let corners = GlueCorners::separating();
+    k.set_contact_readings(own.clone().with_glue_corners(corners.clone()));
+    let second = trying_again(|| past_leaning_walls(k, copies, &mut run));
+    trace_glue_try("second", &second, &corners);
+    k.set_contact_readings(own);
+    match second {
+        // `run` includes the same result contract, operand witnesses and piece checks as
+        // the first try. A replay that found no inconsistent corner supplies no alternative.
+        Ok(Done::Body(r, outward)) if corners.kept_separate() => match handed_on(k, &r) {
+            Ok(true) => Ok(Done::Body(r, outward)),
+            Err(e) if sm::stopped(&e) => Err(e),
+            Ok(false) | Err(_) => {
+                failure_back(failure);
+                first
+            }
+        },
+        Ok(Done::Empty) if corners.kept_separate() => Ok(Done::Empty),
+        Err(e) if sm::stopped(&e) => Err(e),
+        Ok(_) | Err(_) => {
+            failure_back(failure);
+            first
+        }
+    }
+}
+
+fn trace_glue_try(label: &str, done: &KernelResult<Done>, corners: &GlueCorners) {
+    let mut stderr = std::io::stderr();
+    let _ = match done {
+        Ok(Done::Body(body, _)) => std::io::Write::write_fmt(
+            &mut stderr,
+            format_args!(
+                "DIAG corners {label} group={} separate={} body counts={:?} census={:?}\n",
+                corners.had_group(),
+                corners.kept_separate(),
+                counts(body),
+                solidcore::query::api_queries::brep_material_census(body),
+            ),
+        ),
+        Ok(Done::Empty) => std::io::Write::write_fmt(
+            &mut stderr,
+            format_args!("DIAG corners {label} group={} separate={} empty\n",
+                corners.had_group(), corners.kept_separate()),
+        ),
+        Ok(Done::Refused(error)) => std::io::Write::write_fmt(
+            &mut stderr,
+            format_args!("DIAG corners {label} group={} separate={} refused={error:?}\n",
+                corners.had_group(), corners.kept_separate()),
+        ),
+        Err(error) => std::io::Write::write_fmt(
+            &mut stderr,
+            format_args!("DIAG corners {label} group={} separate={} error={error:?}\n",
+                corners.had_group(), corners.kept_separate()),
+        ),
+    };
 }
 
 /// `run` on `operands`; where it is refused, by the kernel or by the result's own tests, and two
@@ -148,14 +242,14 @@ fn handed_on(k: &mut Kernel, body: &Brep) -> KernelResult<bool> {
     }
 }
 
-/// [`past_leaning_walls`] of two operands.
+/// [`past_glue_corners`] and [`past_leaning_walls`] of two operands.
 fn pair_past_leaning_walls(
     k: &mut Kernel,
     a: Brep,
     b: Brep,
     mut run: impl FnMut(&mut Kernel, Brep, Brep) -> KernelResult<Done>,
 ) -> KernelResult<Done> {
-    past_leaning_walls(k, vec![a, b], |k, both| {
+    past_glue_corners(k, vec![a, b], |k, both| {
         let [a, b] = <[Brep; 2]>::try_from(both).map_err(|_| {
             SolidError::port_invariant("SmApiBoolean", "a pair of operands is not two")
         })?;
@@ -1880,7 +1974,7 @@ pub fn union_all_with(bodies: Vec<Body>, contract: Contract) -> Result<Body> {
                 read_balls(b, balls)?;
             }
         }
-        let done = past_leaning_walls(k, breps, |k, breps| {
+        let done = past_glue_corners(k, breps, |k, breps| {
             let kept = Held::of(k, &breps.iter().collect::<Vec<_>>(), expect)?;
             let booleans = AtomicBool::new(false);
             let united = sm::union_all_breps_with(k, breps, |kernel, pairs| {
