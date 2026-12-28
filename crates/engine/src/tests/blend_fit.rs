@@ -4479,3 +4479,35 @@ fn a_sheet_chamfer_past_its_open_end_saved_by_0_73_0_is_said_and_refused_when_re
     assert_eq!(rebuilt.len(), 4, "{rebuilt:?}");
     assert!(rebuilt.iter().zip(want).all(|(g, w)| rel(*g, w) < 1e-6), "{rebuilt:?}, want {want:?}");
 }
+
+#[test]
+fn loft_sharp_offset_replay() {
+    for (name, text) in [
+        ("sharp", include_str!("loft-repro.json")),
+        ("plain", include_str!("loft-repro-exact.json")),
+        ("round", include_str!("loft-repro-round.json")),
+    ] {
+        eprintln!("LOFT begin {name}");
+        let script: serde_json::Value = serde_json::from_str(text).unwrap();
+        let mut s = Session::default();
+        for (i, c) in script["commands"].as_array().unwrap().iter().enumerate() {
+            let command = c["command"].as_str().unwrap();
+            eprintln!("LOFT {name} step {i} {command}");
+            match s.execute(command, &c["params"]) {
+                Ok(v) => eprintln!("LOFT {name} step {i} ok {}", v.to_string().chars().take(300).collect::<String>()),
+                Err(e) => {
+                    eprintln!("LOFT {name} step {i} REFUSED {e}");
+                    break;
+                }
+            }
+        }
+        for b in &s.model.state().bodies {
+            eprintln!(
+                "LOFT {name} body {} volume {:?} validity {:?}",
+                b.name,
+                solidcraft_kernel::measure(&b.body).map(|m| m.volume),
+                b.body.validity()
+            );
+        }
+    }
+}

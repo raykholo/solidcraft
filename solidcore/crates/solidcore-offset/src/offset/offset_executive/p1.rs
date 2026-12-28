@@ -1742,6 +1742,18 @@ impl OffsetExecutive {
                     // (a margin of zero: the base itself)
                     extension_of(kernel, base, margin, round)?
                 };
+                if solidcore_kernel::attempts::enabled() {
+                    for (stage, surface) in [("base", base), ("extended", &extension)] {
+                        let domain = surface.natural_uv_domain_with_nurb(kernel);
+                        let closed = domain.as_ref().map(|uv| {
+                            [SurfParamType::U, SurfParamType::V]
+                                .map(|dir| surface.is_closed(kernel, uv, dir, None, false))
+                        });
+                        eprintln!(
+                            "offset support={base_key} stage={stage} margin={margin} domain={domain:?} closed={closed:?}",
+                        );
+                    }
+                }
                 Ok(entry.insert(extension))
             }
         }

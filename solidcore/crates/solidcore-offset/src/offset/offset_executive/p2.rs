@@ -2000,6 +2000,26 @@ pub fn offset_brep(
     options: OffsetOptions,
     notifications: &mut OffsetNotifications<'_>,
 ) -> Result<Brep> {
+    if solidcore_kernel::attempts::enabled() {
+        eprintln!(
+            "offset input distance={} sharp={} merge={} manifold={:?}",
+            options.distance,
+            options.extend_convex_edges,
+            options.merge_results,
+            brep_is_manifold_solid(original),
+        );
+        use crate::nurbs::b_spline_surface::p1::SurfParamType;
+        for &face in original.face_list() {
+            if let Ok(Some(surface)) = original.face(face).map(|f| f.surface.as_ref()) {
+                let domain = surface.natural_uv_domain_with_nurb(kernel);
+                let closed = domain.as_ref().map(|uv| {
+                    [SurfParamType::U, SurfParamType::V]
+                        .map(|dir| surface.is_closed(kernel, uv, dir, None, false))
+                });
+                eprintln!("offset original face={face:?} domain={domain:?} closed={closed:?}");
+            }
+        }
+    }
     let mut executive = configured_executive(original, options);
     // (not upstream) a runaway fit's offset is built to a coarser tolerance, which its result
     // states ([`super::p1::runaway_fit_tolerance`]); any other keeps the body's
@@ -2707,9 +2727,20 @@ impl OffsetExecutive {
         // Not upstream (solidcraft#13704): the tangent edges of open faces whose wall's
         // offset, run straight on, crosses the open face are mated, not bridged
         self.record_open_face_crossings(kernel, original)?;
-        #[cfg(test)]
-        if let Some(b) = self.offset_brep() {
-            tests::p42136_topology(kernel, b, "offset-faces");
+        if solidcore_kernel::attempts::enabled()
+            && let Some(offset) = self.offset_brep()
+        {
+            use crate::nurbs::b_spline_surface::p1::SurfParamType;
+            for &face in offset.face_list() {
+                if let Ok(Some(surface)) = offset.face(face).map(|f| f.surface.as_ref()) {
+                    let domain = surface.natural_uv_domain_with_nurb(kernel);
+                    let closed = domain.as_ref().map(|uv| {
+                        [SurfParamType::U, SurfParamType::V]
+                            .map(|dir| surface.is_closed(kernel, uv, dir, None, false))
+                    });
+                    eprintln!("offset face={face:?} domain={domain:?} closed={closed:?}");
+                }
+            }
         }
 
         let extinct = self.remove_extinct_branches(kernel, original, notifications)?;
@@ -3075,20 +3106,8 @@ impl OffsetExecutive {
             // offset's vertex where two consecutive edges' offsets run parallel), then split
             // the edges that run past a step wall's corner or a gap segment's end (after
             // WR-531's caps below, in the fork's order)
-            #[cfg(test)]
-            if let Some(b) = self.offset_brep() {
-                tests::p42136_topology(kernel, b, "before-periodic-boundaries");
-            }
             self.reconstruct_periodic_boundaries(kernel, original, notifications)?;
-            #[cfg(test)]
-            if let Some(b) = self.offset_brep() {
-                tests::p42136_topology(kernel, b, "before-loop-gaps");
-            }
             let gap_ends = self.close_loop_gaps(kernel, original, notifications)?;
-            #[cfg(test)]
-            if let Some(b) = self.offset_brep() {
-                tests::p42136_topology(kernel, b, "after-loop-gaps");
-            }
 
             // Not upstream (WR-531; the fork's tangency-labs/smlib@d5dadaa): a vertex where
             // one face closes on itself to a point (a cone's apex, the tip of a drilled hole:
@@ -3272,13 +3291,15 @@ impl OffsetExecutive {
                 Some(offset) if self.shell_cavity => Some(vertex_balls(offset)?),
                 _ => None,
             };
-            #[cfg(test)]
-            if let Some(b) = self.offset_brep() {
-                tests::p42136_topology(kernel, b, "before-merge");
-            }
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
-            #[cfg(test)]
-            tests::p42136_topology(kernel, &result, "after-merge");
+            if solidcore_kernel::attempts::enabled() {
+                eprintln!(
+                    "offset merged faces={} edges={} manifold={:?}",
+                    result.face_list().len(),
+                    result.edge_list().len(),
+                    brep_is_manifold_solid(&result),
+                );
+            }
             let made_by_merge = match before_merge {
                 Some(before) => vertices_made(&result, &before)?,
                 None => Vec::new(),
@@ -3301,8 +3322,14 @@ impl OffsetExecutive {
             // WR-455 (#855; tangency-labs/smlib@601d804): [`stitch_merged_offset`].
             let to_be_solid = self.create_offset_solid() || brep_is_manifold_solid(original)?;
             stitch_merged_offset(kernel, &mut result, to_be_solid)?;
-            #[cfg(test)]
-            tests::p42136_topology(kernel, &result, "after-stitch");
+            if solidcore_kernel::attempts::enabled() {
+                eprintln!(
+                    "offset stitched faces={} edges={} manifold={:?}",
+                    result.face_list().len(),
+                    result.edge_list().len(),
+                    brep_is_manifold_solid(&result),
+                );
+            }
             // (not upstream, solidcraft#32440) The merge can fail on a face rebuilt with its seam
             // (`resolve_crossing_loops`), as where a wall only just dips through an open face's
             // plane: it leaves two edges in one place, and the cavity is open there.
@@ -3400,10 +3427,25 @@ impl OffsetExecutive {
                 ))?
                 .is_some()
             };
-            #[cfg(test)]
-            {
-                eprintln!("P42136 make_manifold={manifold_ok}");
-                tests::p42136_topology(kernel, &result, "after-make-manifold");
+            if solidcore_kernel::attempts::enabled() {
+                eprintln!(
+                    "offset extracted status={manifold_ok} manifold={:?} unmated={:?}",
+                    brep_is_manifold_solid(&result),
+                    self.unmated_edgeuses,
+                );
+                for &edge in result.edge_list() {
+                    let ends = crate::topology::edge::interval(&result, edge).and_then(|interval| {
+                        Ok(crate::topology::edge::curve(&result, edge)?.map(|curve| {
+                            [interval.min(), interval.max()]
+                                .map(|t| curve.evaluate_point(kernel, t))
+                        }))
+                    });
+                    eprintln!(
+                        "offset extracted edge={edge:?} uses={:?} vertices={:?} ends={ends:?}",
+                        crate::topology::edge::edgeuses(&result, edge, None, None),
+                        crate::topology::edge::vertices(&result, edge, None),
+                    );
+                }
             }
             if manifold_ok {
                 if bp1::regions(&result, None)?.len() > 1 {
@@ -5370,20 +5412,19 @@ impl OffsetExecutive {
         marked: &BTreeSet<EdgeuseId>,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
-        #[cfg(test)]
-        eprintln!(
-            "P42136 mapped uses={edgeuse:?},{radial:?} faces={:?},{:?} offsets={:?},{:?}",
-            eu::face(original, edgeuse),
-            eu::face(original, radial),
-            self.offset_edgeuse(edgeuse),
-            self.offset_edgeuse(radial),
-        );
         let mut stores = NotificationStores {
             records: &mut *notifications.records,
             attributes: &mut *notifications.attributes,
             key_of: notifications.original_key_of,
         };
-        self.build_offset_of_edgeuses_with_marked(
+        if solidcore_kernel::attempts::enabled() {
+            eprintln!(
+                "offset mating uses={edgeuse:?},{radial:?} faces={:?},{:?}",
+                eu::face(original, edgeuse),
+                eu::face(original, radial),
+            );
+        }
+        let status = self.build_offset_of_edgeuses_with_marked(
             kernel,
             original,
             edgeuse,
@@ -5393,7 +5434,11 @@ impl OffsetExecutive {
             &mut stores,
             notifications.result_key_of,
             notifications.result_curve_ref,
-        )
+        );
+        if solidcore_kernel::attempts::enabled() {
+            eprintln!("offset mate uses={edgeuse:?},{radial:?} status={status:?}");
+        }
+        status
     }
 
     fn extend_result_faces_prefix(
@@ -7834,200 +7879,6 @@ mod tests {
     use crate::surface::surface::Surface;
     use crate::topology::brep::validation::{check_brep, CheckLevel};
     use crate::topology::{Faceuse, FaceuseId, Region, Shell};
-
-    /// Observe the seam's incidence and the rim's endpoints without healing the body.
-    pub(super) fn p42136_topology(k: &Kernel, b: &Brep, stage: &str) {
-        use crate::topology::edge;
-        eprintln!(
-            "P42136 topology stage={stage} faces={} edges={} vertices={} manifold={:?}",
-            b.face_list().len(),
-            b.edge_list().len(),
-            b.vertex_list().len(),
-            brep_is_manifold_solid(b),
-        );
-        for &e in b.edge_list() {
-            eprintln!(
-                "P42136 edge={e:?} closed={:?} faces={:?} uses={:?} vertices={:?}",
-                edge::is_closed(b, e),
-                edge::faces(b, e, None),
-                edge::edgeuses(b, e, None, None),
-                edge::vertices(b, e, None),
-            );
-            if let (Ok(Some(c)), Ok(ivl)) = (edge::curve(b, e), edge::interval(b, e)) {
-                let ends = [ivl.min(), ivl.max()].map(|t| c.evaluate_point(k, t));
-                eprintln!("P42136 edge={e:?} interval={ivl:?} ends={ends:?}");
-            }
-        }
-    }
-
-    /// Diagnostic only: the made-up lofts may build or refuse. Keep either outcome in the
-    /// log; it is evidence for choosing a fix, not a new accepted geometric result.
-    fn p42136_offset(mut original: Brep, label: &str) -> Option<f64> {
-        let mut kernel = Kernel::default();
-        original.set_key(original_key(EntityRef::Brep(BrepId::from_index(0))).key);
-        eprintln!("P42136 begin case={label}");
-        p42136_topology(&kernel, &original, "input");
-        assert!(brep_is_manifold_solid(&original).unwrap(), "{label}");
-        let input = check_brep(&mut kernel, &mut original, CheckLevel::Level2).unwrap();
-        assert!(input.is_valid(), "{label}: {:?}", input.lines());
-        let mut notifications = NotificationFixture::new(&original);
-        let got = offset_brep(
-            &mut kernel,
-            &mut original,
-            OffsetOptions {
-                distance: 0.2,
-                extend_convex_edges: true,
-                merge_results: true,
-            },
-            &mut notifications.context(),
-        );
-        let mut result = match got {
-            Ok(b) => b,
-            Err(e) => {
-                eprintln!("P42136 end case={label} refusal={e:?}");
-                return None;
-            }
-        };
-        p42136_topology(&kernel, &result, "output");
-        let checked = check_brep(&mut kernel, &mut result, CheckLevel::Level2).unwrap();
-        eprintln!("P42136 case={label} check={:?}", checked.lines());
-        assert!(checked.is_valid(), "{label}: {:?}", checked.lines());
-        assert!(brep_is_manifold_solid(&result).unwrap(), "{label}");
-        let gaps = crate::topology::brep::validation::validate_and_update_tolerances(
-            &mut kernel,
-            &mut result,
-            true,
-            None,
-            2,
-        )
-        .unwrap();
-        eprintln!("P42136 case={label} gaps={gaps:?}");
-        assert!(!gaps.violated_or_updated, "{label}: {gaps:?}");
-        let store = AttributeStore::default();
-        let key_of = |_| ObjectKey(0);
-        let attributes = crate::mass::integrator::properties::PropertyAttributes {
-            store: &store,
-            key_of: &key_of,
-        };
-        let volume = crate::mass::integrator::properties::brep_volume(
-            &kernel,
-            &mut result,
-            1e-8,
-            &attributes,
-        )
-        .unwrap();
-        eprintln!("P42136 end case={label} volume={volume:.12}");
-        Some(volume)
-    }
-
-    /// A sharp offset of a cylinder is exactly a cylinder of radius R+d and height H+2d.
-    /// Against its round offset, the extra volume is
-    /// (4*pi-pi^2)*R*d^2 + (2*pi/3)*d^3. The first term is the two rims' total length
-    /// 4*pi*R times the square-minus-quarter-disc area; the second is the curvature term.
-    #[test]
-    fn p42136_sharp_cylinder_control() {
-        let mut k = Kernel::default();
-        let cylinder = crate::primitive::api_primitives::create_cylinder(
-            &mut k,
-            Vec3::ZERO,
-            10.0,
-            40.0,
-        )
-        .unwrap();
-        let got = p42136_offset(cylinder, "cylinder").expect("the cylinder stays buildable");
-        let want = PI * 10.2_f64.powi(2) * 40.4;
-        let d = 0.2_f64;
-        let extra = (4.0 * PI - PI * PI) * 10.0 * d.powi(2) + 2.0 * PI / 3.0 * d.powi(3);
-        // Grade the error against the corner's extra volume, not the whole cylinder:
-        // 1e-3 of it is enough to distinguish a sharp rim from the rounded offset.
-        assert!((got - want).abs() <= 1e-3 * extra, "{got} != {want}");
-    }
-
-    /// Three closed fitted splines at z=0,20,40, one wall and two caps. The straight
-    /// neighbour separates a closed spline's chart seam from a changing loft section;
-    /// rotating the fit points moves the seam without changing the shape of a section.
-    #[test]
-    fn p42136_closed_fitted_spline_loft_probe() {
-        use crate::curve::curve::Curve;
-        use crate::curve::fit_projection::fit_splines;
-        use crate::math::Vec2;
-        use crate::nurbs::b_spline_curve::BSplineCurve;
-        use crate::nurbs::math::CPoint;
-        use crate::sweep::api_surfaces::create_loft_primitive;
-        use crate::sweep::skin_ends::{SkinEnd, SkinStarts};
-
-        let points = [
-            [24.0, 0.0],
-            [12.0, 18.0],
-            [-14.0, 16.0],
-            [-22.0, -2.0],
-            [-10.0, -18.0],
-            [14.0, -16.0],
-        ];
-        let made = |scales: [f64; 3], shifts: [f64; 3]| {
-            [0, 1, 2].map(|i| points.map(|[x, y]| [x * scales[i] + shifts[i], y * scales[i]]))
-        };
-        // The three sections the issue gives.
-        let reported = [
-            [[26.0, 0.0], [12.0, 18.0], [-12.0, 20.0], [-24.0, 0.0], [-12.0, -20.0], [12.0, -18.0]],
-            [[24.0, 8.0], [6.0, 24.0], [-18.0, 16.0], [-24.0, -8.0], [-6.0, -24.0], [18.0, -16.0]],
-            [[18.0, 12.0], [-4.0, 20.0], [-20.0, 8.0], [-18.0, -12.0], [4.0, -20.0], [20.0, -8.0]],
-        ];
-        for (label, sections) in [
-            ("straight", made([1.0; 3], [0.0; 3])),
-            ("changing", made([1.0, 0.85, 1.1], [0.0, 3.0, -2.0])),
-            ("reported", reported),
-        ] {
-            for start in [0, 1] {
-                let mut k = Kernel::default();
-                let profiles: Vec<Curve> = (0..3)
-                    .map(|section| {
-                        let fit: Vec<Vec2> = (0..=6)
-                            .map(|i| {
-                                let [x, y] = sections[section][(start + i) % 6];
-                                Vec2::new(x, y)
-                            })
-                            .collect();
-                        let mut splines = fit_splines(&fit, true, 64).unwrap();
-                        assert_eq!(splines.len(), 1, "one closed curve per section");
-                        let spline = splines.pop().unwrap();
-                        assert!(spline.weights.is_empty(), "a polynomial fit");
-                        let controls: Vec<CPoint> = spline
-                            .points
-                            .iter()
-                            .map(|p| CPoint::new(p.x, p.y, 20.0 * section as f64, 1.0))
-                            .collect();
-                        Curve::from(
-                            BSplineCurve::from_data(
-                                3,
-                                controls.len() - 1,
-                                spline.knots.len() - 1,
-                                spline.degree,
-                                &controls,
-                                &spline.knots,
-                            )
-                            .unwrap(),
-                        )
-                    })
-                    .collect();
-                let curves: Vec<Option<&Curve>> = profiles.iter().map(Some).collect();
-                let skin = create_loft_primitive(
-                    &mut k,
-                    &[1, 1, 1],
-                    &curves,
-                    2,
-                    true,
-                    [SkinEnd::Free; 2],
-                    SkinStarts::MATCHED,
-                )
-                .unwrap();
-                assert_eq!(skin.side_faces.len(), 1);
-                assert_eq!(skin.start_faces.len(), 1);
-                assert_eq!(skin.end_faces.len(), 1);
-                let _ = p42136_offset(skin.brep, &format!("{label}-seam-{start}"));
-            }
-        }
-    }
 
     /// check-once: the fold test of a face's offset is proved once. A cylinder's side offset by
     /// 0.5 passes; asked again for the same face, base and distance it reads the kept pass

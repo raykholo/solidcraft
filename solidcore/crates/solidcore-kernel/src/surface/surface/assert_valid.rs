@@ -687,6 +687,12 @@ pub(crate) fn opposite_boundaries_coincide(
     // Okay if the surface is closed
     let domain = s.natural_uv_domain_with_nurb(k)?;
     let (closed, _) = s.is_closed(k, &domain, dir, None, false)?;
+    if crate::attempts::enabled() {
+        eprintln!(
+            "surface opposite-boundaries owner={} dir={dir:?} domain={domain:?} closed={closed}",
+            s.class_string(),
+        );
+    }
     if closed {
         return Ok(Some(false));
     }
@@ -698,7 +704,12 @@ pub(crate) fn opposite_boundaries_coincide(
     let (crv1, crv2) = match s.create_iso_boundaries(k, dir, a_tol) {
         Ok(Some(c)) => c,
         Err(e) if e.is_unported_or_cancelled() => return Err(e),
-        Err(_) => return Ok(None),
+        Err(e) => {
+            if crate::attempts::enabled() {
+                eprintln!("surface opposite-boundaries dir={dir:?} boundary-build={e:?}");
+            }
+            return Ok(None);
+        }
         _ => {
             return Err(invalid(
                 "no iso boundaries (upstream reads uninitialised curves)",
@@ -731,9 +742,23 @@ pub(crate) fn opposite_boundaries_coincide(
         ],
     ) {
         Ok(f) => f,
-        Err(e) if !e.is_unported_or_cancelled() => return Ok(None),
+        Err(e) if !e.is_unported_or_cancelled() => {
+            if crate::attempts::enabled() {
+                eprintln!("surface opposite-boundaries dir={dir:?} comparison={e:?}");
+            }
+            return Ok(None);
+        }
         Err(e) => return Err(e),
     };
+
+    if crate::attempts::enabled() {
+        let kinds: Vec<_> = found
+            .solutions
+            .iter()
+            .map(|sol| sol.solution_type)
+            .collect();
+        eprintln!("surface opposite-boundaries dir={dir:?} tolerance={x_tol} solutions={kinds:?}");
+    }
 
     // Range of Values implies G0 discontinuous non-seam closure of surface
     Ok(Some(found.solutions.iter().any(|sol| {

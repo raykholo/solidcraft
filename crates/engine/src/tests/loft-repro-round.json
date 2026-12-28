@@ -1,0 +1,195 @@
+{
+  "commands": [
+    {
+      "command": "sketch.create",
+      "params": {
+        "name": "S0",
+        "plane": "XY",
+        "offset": 0
+      }
+    },
+    {
+      "command": "sketch.spline.fit_point",
+      "params": {
+        "closed": true,
+        "points": [
+          [
+            26,
+            0
+          ],
+          [
+            12,
+            18
+          ],
+          [
+            -12,
+            20
+          ],
+          [
+            -24,
+            0
+          ],
+          [
+            -12,
+            -20
+          ],
+          [
+            12,
+            -18
+          ],
+          [
+            26,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "sketch.create",
+      "params": {
+        "name": "S1",
+        "plane": "XY",
+        "offset": 20
+      }
+    },
+    {
+      "command": "sketch.spline.fit_point",
+      "params": {
+        "closed": true,
+        "points": [
+          [
+            24,
+            8
+          ],
+          [
+            6,
+            24
+          ],
+          [
+            -18,
+            16
+          ],
+          [
+            -24,
+            -8
+          ],
+          [
+            -6,
+            -24
+          ],
+          [
+            18,
+            -16
+          ],
+          [
+            24,
+            8
+          ]
+        ]
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "sketch.create",
+      "params": {
+        "name": "S2",
+        "plane": "XY",
+        "offset": 40
+      }
+    },
+    {
+      "command": "sketch.spline.fit_point",
+      "params": {
+        "closed": true,
+        "points": [
+          [
+            18,
+            12
+          ],
+          [
+            -4,
+            20
+          ],
+          [
+            -20,
+            8
+          ],
+          [
+            -18,
+            -12
+          ],
+          [
+            4,
+            -20
+          ],
+          [
+            20,
+            -8
+          ],
+          [
+            18,
+            12
+          ]
+        ]
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "solid.loft",
+      "params": {
+        "body_name": "LoftTool",
+        "name": "LoftTool",
+        "sections": [
+          {
+            "sketch": "S0"
+          },
+          {
+            "sketch": "S1"
+          },
+          {
+            "sketch": "S2"
+          }
+        ]
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          0,
+          0,
+          0
+        ],
+        "body_name": "TargetBlock",
+        "diameter": 90,
+        "height": 34,
+        "name": "TargetBlock",
+        "operation": "new"
+      }
+    },
+    {
+      "command": "solid.combine",
+      "params": {
+        "keep_tools": true,
+        "name": "CutWithOffset",
+        "offset": "0.2 mm",
+        "operation": "cut",
+        "target": "TargetBlock",
+        "tools": [
+          "LoftTool"
+        ],
+        "offset_edges": "round"
+      }
+    }
+  ]
+}
