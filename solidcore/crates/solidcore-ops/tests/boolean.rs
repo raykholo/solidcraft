@@ -195,6 +195,7 @@ fn check_plates_leaving_a_box_top(turned: bool) {
                 continue;
             }
             let name = format!("{} turned={turned} swapped={swapped}", p.name);
+            eprintln!("DIAG begin {name}");
             let mut points = Vec::new();
             let mut last_x = 0.0;
             for &y in p.ordinates {
@@ -229,6 +230,73 @@ fn check_plates_leaving_a_box_top(turned: bool) {
                 .map(|(&start, &end)| Curve::Line { start, end })
                 .collect();
             let box_body = build(&sides, 4.0);
+            // These are witnesses of the analytically separated sign intervals,
+            // not a sampling grid or an oracle inferred from a boolean's output.
+            let samples: &[(&str, f64, i8)] = match p.name {
+                "318" => &[
+                    ("below-start", 1.0, -1),
+                    ("first-bulge", 4.0, 1),
+                    ("below-middle", 9.0, -1),
+                    ("last-bulge", 10.5, 1),
+                ],
+                "718" => &[("bulge", 1.0, 1), ("below-end", 4.0, -1)],
+                "836" => &[
+                    ("below-start", 1.0, -1),
+                    ("bulge", 4.0, 1),
+                    ("below-end", 7.0, -1),
+                ],
+                "1072" => &[
+                    ("flat-strip", 0.5, 0),
+                    ("negative-lobe", 2.0, -1),
+                    ("positive-lobe", 6.5, 1),
+                ],
+                _ => &[],
+            };
+            let mut cpts = Vec::new();
+            let mut x = 0.0;
+            for &y in p.ordinates {
+                cpts.push(solidcore::nurbs::math::CPoint::new(
+                    x, y, 0.0, solidcore::nurbs::math::NOW,
+                ));
+                x += 1.0;
+            }
+            let generator = solidcore::curve::curve::Curve::from(
+                solidcore::nurbs::b_spline_curve::BSplineCurve::from_nurb(
+                    solidcore::nurbs::crv_basic::Curve::new(
+                        cpts, p.degree, p.knots.to_vec(),
+                    ).unwrap(),
+                    3, false,
+                ),
+            );
+            let kernel = solidcore::kernel::Kernel::default();
+            let mut witnesses = Vec::new();
+            for &(piece, t, sign) in samples {
+                let q = generator.evaluate_point(&kernel, t).unwrap();
+                let hand_box = if sign < 0 { "Inside" } else if sign > 0 {
+                    "Outside"
+                } else { "OnBoundary" };
+                let hand_wall_result = if sign >= 0 { "OnBoundary" }
+                    else if p.operation == BooleanOp::Union { "Inside" }
+                    else { "Outside" };
+                let hand_gap_plate = if sign == 0 { "OnBoundary" }
+                    else if (sign > 0) == (p.opposite < 0.0) { "Inside" }
+                    else { "Outside" };
+                let hand_gap_result = if sign == 0 { "OnBoundary" }
+                    else if p.operation == BooleanOp::Union
+                        || (p.opposite < 0.0 && sign > 0) { "Inside" }
+                    else { "Outside" };
+                for (kind, y, hand_plate, hand_result) in [
+                    ("wall", q.y, "OnBoundary", hand_wall_result),
+                    ("gap", 0.5 * q.y, hand_gap_plate, hand_gap_result),
+                ] {
+                    let at = if turned { [1.0, q.x, y] } else { [q.x, y, 1.0] };
+                    eprintln!(
+                        "DIAG oracle {name} piece={piece}/{kind} t={t} sample={at:?} hand_plate={hand_plate} hand_box={hand_box} hand_result={hand_result} measured_plate={:?} measured_box={:?}",
+                        plate.classify_point(at), box_body.classify_point(at)
+                    );
+                    witnesses.push((piece, kind, at, hand_result));
+                }
+            }
             let result = if swapped {
                 boolean(box_body, plate, p.operation)
             } else {
@@ -236,19 +304,29 @@ fn check_plates_leaving_a_box_top(turned: bool) {
             };
             match result {
                 Ok(Some(result)) => {
+                    for (piece, kind, at, hand) in &witnesses {
+                        eprintln!(
+                            "DIAG oracle_result {name} piece={piece}/{kind} sample={at:?} verdict={:?} hand={hand}",
+                            result.classify_point(*at)
+                        );
+                    }
                     let got = result
                         .volume(1e-10)
                         .unwrap_or_else(|e| panic!("{name}: measure: {e:?}"));
                     let check = result
                         .check(CheckLevel::All)
                         .unwrap_or_else(|e| panic!("{name}: check: {e:?}"));
+                    eprintln!("DIAG end {name} volume={got:.12} expected={} check={check:?}", p.expected);
                     // Rounding the integrals to six decimals costs at most 0.5e-6 mm^3.
                     if !got.is_finite() || (got - p.expected).abs() > 1e-6 || !check.is_valid() {
                         wrong.push(format!("{name}: {got} vs {}, {check:?}", p.expected));
                     }
                 }
                 Ok(None) => wrong.push(format!("{name}: empty")),
-                Err(error) => wrong.push(format!("{name}: refused: {error:?}")),
+                Err(error) => {
+                    eprintln!("DIAG end {name} refused={error:?}");
+                    wrong.push(format!("{name}: refused: {error:?}"));
+                }
             }
         }
     }
@@ -257,6 +335,8 @@ fn check_plates_leaving_a_box_top(turned: bool) {
     let joined = boolean(plate, box_body, BooleanOp::Union)
         .unwrap_or_else(|e| panic!("flat neighbour: {e:?}"))
         .unwrap_or_else(|| panic!("flat neighbour: empty"));
+    let at = if turned { [1.0, 3.5, 0.0] } else { [3.5, 0.0, 1.0] };
+    eprintln!("DIAG oracle_result flat-neighbour turned={turned} sample={at:?} verdict={:?} hand=OnBoundary", joined.classify_point(at));
     let got = joined.volume(1e-10).unwrap();
     let check = joined.check(CheckLevel::All).unwrap();
     if !got.is_finite() || (got - 180.0).abs() > 1e-6 || !check.is_valid() {

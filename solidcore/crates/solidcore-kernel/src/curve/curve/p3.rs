@@ -2597,6 +2597,7 @@ impl<'t, O: SolutionObject + 't> CurvePropertyGs<'t, O> {
                                 if val2.abs() < self.base.tolerance_3d
                                     && val3.abs() < self.base.tolerance_3d
                                 {
+                                    eprintln!("DIAG plane_range three_points interval={ivl:?} points={pnt:?}/{pnt3:?}/{pnt2:?} gaps={val}/{val3}/{val2}");
                                     sol.solution_type = SolutionType::RangeOfValues;
                                     set_param(&mut sol.end, 0, param)?;
                                     sol.end.solution_value = val.abs();
@@ -2721,6 +2722,7 @@ impl<'t, O: SolutionObject + 't> CurvePropertyGs<'t, O> {
 
             // Check for a Range solution.
             if num_serendipities >= 3 {
+                eprintln!("DIAG property_range property={prop:?} interval={ivl:?} serendipities={num_serendipities}");
                 // Make a Range solution and we're done.
                 sol.solution_type = SolutionType::RangeOfValues;
                 set_param(&mut sol.start, 0, ivl.min())?;

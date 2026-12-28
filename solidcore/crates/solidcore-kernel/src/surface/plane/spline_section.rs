@@ -618,6 +618,7 @@ pub(crate) fn add_lost_crossings(
     found: &mut SurfaceIntersection,
 ) -> Result<()> {
     let readings = k.contact_readings();
+    eprintln!("DIAG recovery enabled={}", readings.adds_crossings());
     if !readings.adds_crossings() {
         return Ok(());
     }
@@ -656,6 +657,7 @@ pub(crate) fn add_lost_crossings(
         // In particular a flat strip's boundary can be the nearest line to a
         // missing crossing several millimetres away.
         let tolerance = approx_tol_3d.unwrap_or(k.tolerances.approx_tol_3d);
+        eprintln!("DIAG recovery matched kind={kind:?} nearest={nearest:?} tolerance={tolerance:?}");
         if let Some(own) = nearest
             .filter(|&(_, distance)| distance <= tolerance)
             .and_then(|(i, _)| lost.get_mut(i))
@@ -663,6 +665,7 @@ pub(crate) fn add_lost_crossings(
             *own = false;
         }
     }
+    eprintln!("DIAG recovery missing={lost:?} dips={}", dips.len());
     let count = found.curves_3d.len();
     found.surface1_uv_curves.resize(count, None);
     found.surface2_uv_curves.resize(count, None);
@@ -753,6 +756,7 @@ fn rulings(
     approx_tol_3d: Option<f64>,
 ) -> Result<Option<Rulings>> {
     let Some(net) = swept(spline) else {
+        eprintln!("DIAG recovery not_a_translated_profile");
         return Ok(None);
     };
     let (Some(&start), Some(&end), Some(first)) = (
@@ -819,12 +823,19 @@ fn rulings(
         Err(e) if e.is_cancelled() || matches!(e, SolidError::PreparationRequired { .. }) => {
             return Err(e);
         }
-        Err(_) => return Ok(None),
+        Err(error) => {
+            eprintln!("DIAG recovery profile_refused={error:?}");
+            return Ok(None);
+        }
     };
     let tangent = section.curve_types.contains(&TsectCurveType::Tangent);
     let patch = section
         .curve_types
         .contains(&TsectCurveType::RegionBoundary);
+    eprintln!(
+        "DIAG recovery section needs_more={} patch={patch} tangent={tangent} places={places:?} kinds={:?}",
+        section.needs_more_intersections, section.curve_types
+    );
     // Point rulings precede the coincident patch's boundary curves, which have
     // no single generator parameter. Keep the former for crossing recovery.
     if section.needs_more_intersections
@@ -850,7 +861,12 @@ fn rulings(
     }
     contacts.sort_by(f64::total_cmp);
     contacts.dedup();
-    let Some(crossed) = heights.crossings(k, profile.min(), profile.max(), &contacts)? else {
+    let decision = heights.crossings(k, profile.min(), profile.max(), &contacts)?;
+    eprintln!(
+        "DIAG recovery contacts={contacts:?} flat={:?} crossed={decision:?}",
+        heights.flat_spans(profile.min(), profile.max())
+    );
+    let Some(crossed) = decision else {
         return Ok(None);
     };
     let crossing: Vec<bool> = kept

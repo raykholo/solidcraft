@@ -3752,7 +3752,16 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 f2 = Some(first);
             }
 
+            eprintln!(
+                "DIAG overlap edge_on_first={} whole={ivl:?} tolerance={shared_tol:?} solutions={}",
+                e1.is_some(), shared.as_slice().len()
+            );
             for sol in shared.as_slice() {
+                eprintln!(
+                    "DIAG overlap solution kind={:?} span={:?}/{:?} gap={:?}/{:?}",
+                    sol.solution_type, sol.start.param(0)?, sol.end.param(0)?,
+                    sol.start.solution_value, sol.end.solution_value
+                );
                 if sol.solution_type != SolutionType::RangeOfValues {
                     continue;
                 }
@@ -3775,6 +3784,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 let _ = cc1.extract_geometry(k, &*geometry, &mut cc2, ExtractOptions::default())?;
                 geometry.set_point_class_parameters_mut(k, &mut cc1, false)?;
                 geometry.set_point_class_parameters_mut(k, &mut cc2, false)?;
+                for i in 0..cc1.size() {
+                    let (a, b) = (cc1.at(i)?, cc2.at(i)?);
+                    eprintln!(
+                        "DIAG overlap replacement span={:?} classes={:?}/{:?}",
+                        a.interval, a.mid.point_class(), b.mid.point_class()
+                    );
+                }
                 cc1s.push(cc1);
                 cc2s.push(cc2);
             }

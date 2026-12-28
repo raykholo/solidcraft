@@ -794,7 +794,12 @@ pub(crate) fn radial_sector_classify_stepped(
         OP_RADIAL,
         "the sector classification steps off the edge and so always classifies",
     ))?;
-    Ok((class, side_read(steps, class)))
+    let side = side_read(steps, class);
+    eprintln!(
+        "DIAG radial edge={edge:?} sector_use={sector_eu:?} classify_use={classify_eu:?} sample={:?} parameter={normalized_param} verdict={class:?} side={side:?}",
+        point.start_point
+    );
+    Ok((class, side))
 }
 
 /// [`radial_sector_classify_between`] where the binormals at the edge decide (not

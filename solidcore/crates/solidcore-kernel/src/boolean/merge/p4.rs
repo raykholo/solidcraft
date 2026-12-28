@@ -1928,6 +1928,43 @@ fn material_side(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<Option<(bool, Ve
 
 // One direction of the common-edge face classification. Coincidence is always
 // recorded primary-to-other, including when reached from an other edge use.
+// Diagnostic only: snapshot queries leave operand caches unchanged. A point is a
+// witness, not a certificate for the entire face. Edge intervals reveal a face
+// that was never split at a sign-changing contact.
+fn diag_pieces(k: &Kernel, b: &Brep, reverse: bool, stage: &str, faces: &Faces) {
+    let listed = bp::faces(b, None);
+    let Ok(listed) = listed else {
+        eprintln!("DIAG pieces stage={stage} reverse={reverse} refused={listed:?}");
+        return;
+    };
+    let (keep, delete) = if reverse {
+        (&faces.other_keep, &faces.other_delete)
+    } else {
+        (&faces.keep, &faces.delete)
+    };
+    for f in listed {
+        let point = face::calculate_an_internal_point_snapshot(k, b, f);
+        eprintln!(
+            "DIAG piece stage={stage} reverse={reverse} face={f:?} sample={point:?} keep={} delete={}",
+            keep.contains(&f), delete.contains(&f)
+        );
+        if let Ok(edges) = traverser::face_edges(b, f) {
+            for id in edges {
+                if let Ok(e) = b.edge(id) {
+                    if let Some(curve) = &e.curve {
+                        let points = [e.interval.min(), e.interval.mid(), e.interval.max()]
+                            .map(|t| curve.evaluate_point(k, t));
+                        eprintln!(
+                            "DIAG boundary stage={stage} reverse={reverse} face={f:?} edge={id:?} interval={:?} exact_points={points:?}",
+                            e.interval
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn classify_edge_faces(
     kernels: &mut BooleanKernels<'_>,
     primary: &mut Brep,
@@ -1991,6 +2028,9 @@ fn classify_edge_faces(
                 other,
             )?
         };
+        eprintln!(
+            "DIAG classify edge={edge_id:?} other_edge={other_edge:?} reverse={reverse} face={source_face:?} strip_region={strip:?} already_marked={source_marked}"
+        );
         if let Some(r) = strip {
             if source_marked {
                 continue;
@@ -2071,6 +2111,9 @@ fn classify_edge_faces(
                 None,
             ))?
         };
+        eprintln!(
+            "DIAG sector edge={edge_id:?} other_edge={other_edge:?} reverse={reverse} face={source_face:?} verdict={sector:?}"
+        );
         let Some(sector) = sector else {
             // A missing sector alone does not prove that a union or a closed cut
             // is invalid. Only an open difference needs this early cut refusal.
@@ -2527,6 +2570,9 @@ fn classify_edge_faces(
                         state.against.unproved.push(set);
                     }
                 }
+                eprintln!(
+                    "DIAG flood reverse={reverse} seed={source_face:?} set={collected:?} keep={keep} region={r:?}"
+                );
                 match (reverse, keep) {
                     (false, true) => faces.keep.extend(collected),
                     (false, false) => faces.delete.extend(collected),
@@ -3851,6 +3897,9 @@ fn classify_remaining(
                     crate::math::EFF_ZERO,
                     true,
                 ))?;
+                eprintln!(
+                    "DIAG remaining reverse={reverse} face={f:?} edge={edge_id:?} sample={point:?} verdict={located:?}"
+                );
                 let Some(classification) = located else {
                     continue;
                 };
@@ -5122,6 +5171,9 @@ fn editing_stages(
             manifold,
             attributes,
         )?;
+        diag_pieces(kernels.primary, primary, false, "imprinted", faces);
+        diag_pieces(kernels.other(), other, true, "imprinted", faces);
+        eprintln!("DIAG common closed={} pairs={:?}/{:?}", state.intersection_loop_closed, state.edges, state.other_edges);
         if operation == BooleanOperation::Imprint || options.imprinting {
             return Ok(true);
         }
@@ -5211,6 +5263,8 @@ fn editing_stages(
         proofs.first().map(|p| p.conflict)
     };
     resolve_tangent_patches(kernels, state, faces, marks);
+    diag_pieces(kernels.primary, primary, false, "sectors", faces);
+    diag_pieces(kernels.other(), other, true, "sectors", faces);
     let candidates = classify_remaining(kernels, primary, other, state, operation, marks, faces)?;
     if ((solid_operands && manifold) || touching_operands)
         && !options.cookie_cutter
@@ -5221,6 +5275,8 @@ fn editing_stages(
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
     }
+    diag_pieces(kernels.primary, primary, false, "selected", faces);
+    diag_pieces(kernels.other(), other, true, "selected", faces);
     if operation == BooleanOperation::ImprintClassify || options.imprint_and_classify_faces {
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
@@ -5951,6 +6007,7 @@ fn manifold_boolean_translated(
             Ok(())
         });
     if let Err(error) = intersect {
+        eprintln!("DIAG intersect_refused error={error:?}");
         a.set_editing_enabled(edit_a);
         b.set_editing_enabled(edit_b);
         return Err(rooted_in_left_out_edge(
@@ -5979,6 +6036,7 @@ fn manifold_boolean_translated(
         &mut faces,
         orig_slots,
     );
+    eprintln!("DIAG editing_stages verdict={result:?}");
     let left_out = intersector.take_dropped_definition();
     let result = result.map_err(|error| rooted_in_left_out_edge(error, left_out));
     if matches!(result, Ok(true)) {
