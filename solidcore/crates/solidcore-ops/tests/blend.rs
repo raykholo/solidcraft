@@ -48278,6 +48278,7 @@ fn a_rounded_loft_rim_builds_together_after_its_contacts_are_split() {
 
         // 0.15 is the reported working neighbour; 1 and 3 are the requested sizes.
         for size in [0.15, 1.0, 3.0] {
+            eprintln!("DIAG rim-call hand={hand} radius={size}");
             let b = body.copy().unwrap();
             let options = BlendOptions {
                 turn: Turn::Auto,
@@ -48293,7 +48294,7 @@ fn a_rounded_loft_rim_builds_together_after_its_contacts_are_split() {
                 Corners::Filled,
                 options,
             )
-            .unwrap();
+            .unwrap_or_else(|e| panic!("rounded loft rim, hand {hand}, radius {size}: {e:?}"));
             let report = b.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{}", report.text);
             assert!(made.dropped.iter().all(|d| !d));

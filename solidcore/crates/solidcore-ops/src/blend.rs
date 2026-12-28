@@ -2084,10 +2084,21 @@ fn split_from_before(
             ..p.clone()
         };
         k.blend_face_log = log_before.cloned();
+        if let Section::Round(sizes) = together.section {
+            eprintln!(
+                "DIAG together-split begin edges={:?} sizes={sizes:?}",
+                together.edges,
+            );
+        }
         match pass_split_at_contact_crossings(k, b, &together, split_at_junction_crossings) {
-            Ok(Some(Ok(made))) => return Ok(Some(made)),
+            Ok(Some(Ok(made))) => {
+                eprintln!("DIAG together-split built");
+                return Ok(Some(made));
+            }
             Err(e) if e.is_cancelled() => return Err(e),
-            Ok(_) | Err(_) => {}
+            Ok(Some(Err(e))) => eprintln!("DIAG together-split refused {e:?}"),
+            Ok(None) => eprintln!("DIAG together-split no split"),
+            Err(e) => eprintln!("DIAG together-split error {e:?}"),
         }
     }
     b.restore(failed);
@@ -2137,6 +2148,15 @@ fn pass_split_at_contact_crossings(
             let mut sizes = Vec::new();
             let mut turns = Vec::new();
             for ((each, &radius), &e) in pieces.iter().zip(radii).zip(p.edges) {
+                eprintln!("DIAG split original={e:?} radius={radius:?} pieces={each:?}");
+                for &piece in each {
+                    let (a, c) = edge::start_end_vertices(b, piece)?;
+                    let points = [a, c].map(|v| v.map(|v| b.vertex(v).map(|r| r.point)));
+                    eprintln!(
+                        "DIAG split-piece edge={piece:?} range={:?} ends={a:?},{c:?} points={points:?}",
+                        edge::interval(b, piece)?,
+                    );
+                }
                 let turn = p.edge_turns.iter().find(|(x, _)| *x == e).map(|&(_, t)| t);
                 for &piece in each {
                     edges.push(piece);

@@ -145,6 +145,150 @@ impl TrimOriginalSurfacesMarks for TrimMarks<'_> {
     }
 }
 
+/// Unapplied diagnostic: identities, incident partners and geometric ends, without welding.
+fn probe_trim_edge(
+    k: &Kernel,
+    body: &crate::topology::Brep,
+    edge: crate::topology::EdgeId,
+    layer: &str,
+    mate: &impl Fn(EntityRef) -> Option<FilletObject>,
+) -> Result<()> {
+    use crate::topology::{edge, vertex};
+
+    let record = body.edge(edge)?;
+    let (start, end) = edge::start_end_vertices(body, edge)?;
+    eprintln!(
+        "DIAG edge layer={layer} edge={edge:?} faces={:?} mate={:?} range={:?} tol={:?}",
+        edge::faces(body, edge, None)?,
+        mate(EntityRef::Edge(edge)),
+        record.interval,
+        record.tolerance,
+    );
+    for (end_index, v) in [start, end].into_iter().enumerate() {
+        let Some(v) = v else {
+            eprintln!("DIAG end layer={layer} edge={edge:?} end={end_index} vertex=None");
+            continue;
+        };
+        let point = body.vertex(v)?.point;
+        eprintln!(
+            "DIAG end layer={layer} edge={edge:?} end={end_index} vertex={v:?} point={point:?} tol={:?} mate={:?} partners={:?}",
+            body.vertex(v)?.tolerance,
+            mate(EntityRef::Vertex(v)),
+            vertex::edges(body, v, None)?,
+        );
+        if let Some(curve) = record.curve.as_ref() {
+            // Pseudo rails can have an unset edge interval. Print the curve's own ends too.
+            for (range, interval) in [
+                ("edge", record.interval),
+                ("curve", curve.natural_interval()),
+            ] {
+                let t = if end_index == 0 {
+                    interval.min()
+                } else {
+                    interval.max()
+                };
+                let p = curve.evaluate_point(k, t)?;
+                eprintln!(
+                    "DIAG curve-end layer={layer} edge={edge:?} end={end_index} range={range} t={t:?} point={p:?} vertex_gap={:?}",
+                    point.distance(p),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Unapplied diagnostic of the entire refused split session, including inserted descendants.
+fn probe_trim_rails(
+    k: &Kernel,
+    objects: &SessionObjects<'_>,
+    executive: &FilletExecutive<FilletObject>,
+) -> Result<()> {
+    use crate::topology::edge;
+
+    let pseudo = &objects.pseudo;
+    for (id, corner) in objects.corners.iter().enumerate() {
+        eprintln!(
+            "DIAG corner id={id} input_vertex={:?} input_point={:?} pseudo_vertices={:?} section_edges={:?}",
+            corner.filleted_vertex(),
+            corner.filleted_vertex().map(|v| objects.target.vertex(v).map(|r| r.point)),
+            corner.vertices,
+            corner.edges,
+        );
+    }
+    for (id, object) in objects.solvers.iter().enumerate() {
+        let Some(object) = object else {
+            continue;
+        };
+        let solver = object.base();
+        eprintln!(
+            "DIAG solver id={id} edgeuses={:?} rolled_faces={:?} rolled_edges={:?} crossed_seams={:?} seam_split={}",
+            solver.edgeuses,
+            solver.rolled_faces,
+            solver.rolled_edges,
+            solver.crossed_seams,
+            solver.seam_split,
+        );
+        for g in solver.fillet_geoms() {
+            let geom = pseudo.geom(g)?;
+            for side in 0..2 {
+                let others = if side == 0 {
+                    &geom.other_rails1
+                } else {
+                    &geom.other_rails2
+                };
+                for rail in geom.rail(side).into_iter().chain(others.iter().copied()) {
+                    let record = pseudo.fillet_edge(rail)?;
+                    eprintln!(
+                        "DIAG rail solver={id} geom={g:?} side={side} edge={rail:?} type={:?} original_face={:?} split_faces={:?} intermediate={:?}",
+                        record.fillet_edge_type(),
+                        record.original_face(),
+                        record.split_faces(),
+                        record.fillet_brep_edge1,
+                    );
+                    if let Err(e) = probe_trim_edge(k, pseudo.brep(), rail, "pseudo", &|_| None) {
+                        eprintln!("DIAG pseudo-edge-error edge={rail:?} error={e:?}");
+                    }
+                    let (a, b) = edge::start_end_vertices(pseudo.brep(), rail)?;
+                    for v in [a, b].into_iter().flatten() {
+                        // This includes the Join's corner and opposite-section mate. The
+                        // incident rails above, not this opposite-side mate, are its partners.
+                        eprintln!(
+                            "DIAG pseudo-vertex vertex={v:?} record={:?}",
+                            pseudo.fillet_vertex(v)?,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // Read every intermediate edge: an inserted rail can have been split, and its old
+    // fillet_brep_edge1 need no longer name all of its pieces.
+    if let Some(body) = objects.intermediate.as_ref() {
+        let mate = |entity| {
+            executive
+                .intersector
+                .brep_mate(Some(FilletObject::IntermediateTopology(entity)))
+        };
+        for e in p1::edges(body, None)? {
+            if let Err(error) = probe_trim_edge(k, body, e, "intermediate", &mate) {
+                eprintln!("DIAG intermediate-edge-error edge={e:?} error={error:?}");
+            }
+        }
+    }
+    let mate = |entity| {
+        executive
+            .intersector
+            .other_mate(Some(FilletObject::Topology(FilletBody::Target, entity)))
+    };
+    for e in p1::edges(objects.target, None)? {
+        if let Err(error) = probe_trim_edge(k, objects.target, e, "target", &mate) {
+            eprintln!("DIAG target-edge-error edge={e:?} error={error:?}");
+        }
+    }
+    Ok(())
+}
+
 struct TrimAccess<'a, 'target> {
     objects: &'a mut SessionObjects<'target>,
     locks: &'a [MarkLock],
@@ -246,6 +390,13 @@ impl OriginalSurfaceTrimAccess<FilletObject, FaceId> for TrimAccess<'_, '_> {
         // 'leaked' outside the fillet's boundaries are an error. The trim used to be
         // dropped then, and the fillet's faces merged into the body left whole.
         if leaked {
+            if executive.seam_split {
+                eprintln!("DIAG refused-contact-trim geom={geom:?} solver={id:?}");
+                if let Err(error) = probe_trim_rails(k, self.objects, executive) {
+                    eprintln!("DIAG rail-dump-error {error:?}");
+                }
+                eprintln!("DIAG refused-contact-trim end");
+            }
             executive.error.note_error(
                 FilletErrorType::BadMerge,
                 Some(

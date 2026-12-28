@@ -3402,6 +3402,7 @@ impl FilletBrep {
                             .ok_or_else(|| invalid(OP_TRIM, "no mark lock for the context"))?;
                         let orig_mark_type = lock.mark_type();
 
+                        let mut trim_walk_edges = Vec::new();
                         // collect all faces connected to pMatchedOrigFace without stepping
                         // over marked vertices and edges
                         collect_faces(
@@ -3414,7 +3415,7 @@ impl FilletBrep {
                             matched_orig_face,
                             orig_mark_type,
                             &mut collected_faces,
-                            None,
+                            fs.seam_split.then_some(&mut trim_walk_edges),
                             None,
                         )?;
 
@@ -3423,6 +3424,20 @@ impl FilletBrep {
                         for &f in &collected_faces {
                             // check for faces that 'leaked out' of the closed loop
                             if Some(f) == adj_orig_face {
+                                if fs.seam_split && !bad_trim {
+                                    eprintln!(
+                                        "DIAG leak geom={g:?} side={ii} intermediate_rail={fb_edge:?} target_rail={brep_edge:?} seed={matched_orig_face:?} retained={adj_orig_face:?} collected={collected_faces:?} crossed={trim_walk_edges:?}",
+                                    );
+                                    // These are precisely the formerly unmarked edges the
+                                    // actual face walk crossed, in discovery order.
+                                    for &e in &trim_walk_edges {
+                                        eprintln!(
+                                            "DIAG leak-step edge={e:?} faces={:?} ends={:?}",
+                                            edge::faces(target, e, None)?,
+                                            edge::start_end_vertices(target, e)?,
+                                        );
+                                    }
+                                }
                                 bad_trim = true;
                             }
 
