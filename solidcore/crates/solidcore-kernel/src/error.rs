@@ -982,6 +982,10 @@ impl Failure {
     /// `From` for [`SolidError`] would make `?` in closures ambiguous.)
     #[must_use]
     pub fn into_error(self) -> SolidError {
+        if self.status == SM_ERR {
+            eprintln!("DIAG error-created operation={} entity={:?} origin={:?} failure={self:#?}",
+                self.operation, self.entity, self.origin);
+        }
         SolidError::Failed(Box::new(self))
     }
 }
@@ -1399,6 +1403,22 @@ fn fmt_size(size: Option<f64>) -> String {
     size.map_or_else(String::new, |s| {
         format!("; the largest size that works is {s}")
     })
+}
+
+/// Observe a Boolean stage without changing its result or error chain.
+///
+/// # Errors
+/// Returns the supplied error unchanged.
+#[track_caller]
+pub(crate) fn probe_boolean<T>(stage: &str, result: Result<T>) -> Result<T> {
+    match &result {
+        Ok(_) => eprintln!("DIAG stage={stage} ok"),
+        Err(error) => eprintln!(
+            "DIAG stage={stage} caller={} status={:?} operation={} entity={:?} error={error:#?}",
+            core::panic::Location::caller(), error.sm_status(), error.operation(), error.entity()
+        ),
+    }
+    result
 }
 
 impl SolidError {

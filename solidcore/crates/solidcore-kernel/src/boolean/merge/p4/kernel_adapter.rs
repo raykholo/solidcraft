@@ -1363,6 +1363,7 @@ impl ManifoldIntersector for ManifoldKernelAdapter<'_> {
             )
         };
         let mut status = check(&self.merge.intersector, primary, other)?;
+        eprintln!("DIAG fix-coincidence primary={face:?} other={other_face:?} status={status:?}");
         // Not upstream (coincident_edges): edges of the two faces that join the same related vertices
         // within a certified tolerance of each other are one edge; related first, the imprint
         // below does not copy each onto the other face as a second edge between the two
@@ -1403,6 +1404,7 @@ impl ManifoldIntersector for ManifoldKernelAdapter<'_> {
                 status = check(&self.merge.intersector, primary, other)?;
             }
         }
+        eprintln!("DIAG fix-coincidence after-relate status={status:?}");
         let p1::FaceCoincidenceCheck::NeedsMerge { edge_counts } = status else {
             return Ok((vec![face], vec![other_face], false));
         };

@@ -5097,6 +5097,7 @@ fn editing_stages(
         && crate::query::api_queries::brep_is_closed_touching_solids(other)?;
     let primary_adjacent_solids = adjacent_solid_regions(primary, false, intersector)?;
     let other_adjacent_solids = adjacent_solid_regions(other, true, intersector)?;
+    eprintln!("DIAG editing operation={operation:?} manifold={manifold} solid={solid_operands} touching={touching_operands}");
     let marks = (lock.mark_type1(), lock.mark_type2());
     let mut settled = false;
     for _ in 0..10 {
@@ -5112,6 +5113,7 @@ fn editing_stages(
         faces.tangent_patches.clear();
         state.overruled = None;
         state.against = Against::default();
+        eprintln!("DIAG editing mark-common begins");
         mark_common(
             kernels,
             primary,
@@ -5150,7 +5152,9 @@ fn editing_stages(
             .copied()
             .zip(state.other_edges.iter().copied())
             .collect();
+        eprintln!("DIAG editing common-edges={edge_pairs:?}");
         for (e, oe) in edge_pairs {
+            eprintln!("DIAG editing classify primary={e:?} other={oe:?}");
             state.against = Against::default();
             if !classify_edge_faces(
                 kernels,
@@ -5211,6 +5215,7 @@ fn editing_stages(
         proofs.first().map(|p| p.conflict)
     };
     resolve_tangent_patches(kernels, state, faces, marks);
+    eprintln!("DIAG editing classify-remaining begins");
     let candidates = classify_remaining(kernels, primary, other, state, operation, marks, faces)?;
     if ((solid_operands && manifold) || touching_operands)
         && !options.cookie_cutter
@@ -5285,6 +5290,8 @@ fn editing_stages(
         ) {
             remate_edges_beside(kernels, primary, other, intersector, attributes, faces)?;
         }
+        eprintln!("DIAG editing copy-faces keep={:?} delete={:?} other-keep={:?} other-delete={:?}",
+            faces.keep, faces.delete, faces.other_keep, faces.other_delete);
         make_other_faces(
             kernels,
             primary,
@@ -5295,6 +5302,7 @@ fn editing_stages(
             faces,
         )?;
     }
+    eprintln!("DIAG editing copied-faces; update-infinite begins");
     let infinite_current = update_infinite(primary, intersector, attributes)?;
     if operation == BooleanOperation::Intersection {
         let (edges, _) = intersector.common_edges(primary, other)?;
@@ -5950,6 +5958,7 @@ fn manifold_boolean_translated(
                 .extend(intersector.mapped_vertices()?);
             Ok(())
         });
+    let intersect = crate::error::probe_boolean("intersect-insert-relate", intersect);
     if let Err(error) = intersect {
         a.set_editing_enabled(edit_a);
         b.set_editing_enabled(edit_b);
@@ -5979,6 +5988,7 @@ fn manifold_boolean_translated(
         &mut faces,
         orig_slots,
     );
+    let result = crate::error::probe_boolean("editing-stages", result);
     let left_out = intersector.take_dropped_definition();
     let result = result.map_err(|error| rooted_in_left_out_edge(error, left_out));
     if matches!(result, Ok(true)) {

@@ -329,6 +329,11 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
 ) -> Result<bool> {
     let faces = brep.edge_faces(keep)?;
     let other_faces = brep.edge_faces(delete)?;
+    eprintln!("DIAG contact-copy keep={:?} delete={:?} faces={:?}/{:?} manifold={:?}/{:?}",
+        brep.topology_entity(keep).map(|(_, e)| e), brep.topology_entity(delete).map(|(_, e)| e),
+        faces.iter().filter_map(|&f| brep.topology_entity(f).map(|(_, e)| e)).collect::<Vec<_>>(),
+        other_faces.iter().filter_map(|&f| brep.topology_entity(f).map(|(_, e)| e)).collect::<Vec<_>>(),
+        brep.edge_is_manifold(keep), brep.edge_is_manifold(delete));
     if !brep.edge_is_manifold(keep)? || !brep.edge_is_manifold(delete)? {
         return Ok(false);
     }
@@ -355,6 +360,10 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
     let Some(other_end) = brep.edge_other_vertex(delete, Some(other_start))? else {
         return Ok(false);
     };
+    eprintln!("DIAG contact-copy ends={:?}/{:?} vs {:?}/{:?} shared={} reversed={}",
+        brep.vertex_point(start), brep.vertex_point(end),
+        brep.vertex_point(other_start), brep.vertex_point(other_end),
+        start == other_start && end == other_end, start == other_end && end == other_start);
     // A closed curve's shared vertex alone does not fix its orientation.
     if start == end {
         return Ok(false);
@@ -370,6 +379,8 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
     let (b, ib) = edge_curve_interval(brep, delete)?;
     let tolerance = tol_of(brep, delete)?;
     let kept_tolerance = tol_of(brep, keep)?;
+    eprintln!("DIAG contact-copy bound={:?} tolerance={tolerance} kept={kept_tolerance}",
+        crate::boolean::api_brep::coincidence_bound(a, &ia, b, &ib));
     // GlueEdgesGeneral takes the larger existing zone. Preserve the mated edge's
     // zone as well as its identity; a copy requiring a larger one is not joined here.
     if !tolerance.is_finite() || !kept_tolerance.is_finite() || tolerance > kept_tolerance {
@@ -393,6 +404,7 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
         Some(delete),
         None,
     )?;
+    eprintln!("DIAG contact-copy glued");
     Ok(true)
 }
 
@@ -1502,7 +1514,12 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         pair: PairLink,
     ) -> CurveOnSurfacesAttempt<O> {
         let mut output = CurveOnSurfacesMerge::untouched();
-        let status = self.merge_curve_on_surfaces_into_using(k, brep, input, pair, &mut output);
+        eprintln!("DIAG merge-on-surfaces primary-edge={:?} other-edge={:?} curve={:?}",
+            input.brep_edge.and_then(|o| brep.topology_entity(o).map(|(_, e)| e)),
+            input.other_edge.and_then(|o| brep.topology_entity(o).map(|(_, e)| e)),
+            brep.curve(input.curve));
+        let status = crate::error::probe_boolean("merge-on-surfaces",
+            self.merge_curve_on_surfaces_into_using(k, brep, input, pair, &mut output));
         CurveOnSurfacesAttempt { output, status }
     }
 
@@ -2120,6 +2137,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     Side::Other => b_face,
                 }
                 .ok_or(dangling("no face"))?;
+                eprintln!("DIAG face-imprint side={side:?} source-edge={:?} mate={:?} target={:?} target-has-mate={}",
+                    brep.topology_entity(edge).map(|(_, e)| e),
+                    brep.topology_entity(mate).map(|(_, e)| e),
+                    brep.topology_entity(target).map(|(_, e)| e),
+                    brep.edge_faces(mate)?.contains(&target));
                 if brep.edge_faces(mate)?.contains(&target) {
                     continue;
                 }
@@ -2195,7 +2217,9 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     ti,
                     classifications: None,
                 };
+                eprintln!("DIAG face-imprint planar merge begins");
                 let m = self.merge_curve_on_surfaces(k, brep, &input)?;
+                eprintln!("DIAG face-imprint deleted-topology={}", m.deleted_topology);
                 deleted_curves.extend(m.deleted_curves);
                 topology_changed = m.deleted_topology;
 

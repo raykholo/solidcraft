@@ -1516,10 +1516,15 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         self.proto_topo_mgr = Some(mgr);
 
         // Intersect Topology; if that didn't work, quit before we mess up the Breps.
-        let mut deleted = self.intersect_topology(k, brep)?;
+        eprintln!("DIAG intersect-topology begins");
+        let mut deleted = crate::error::probe_boolean(
+            "intersect-topology", self.intersect_topology(k, brep),
+        )?;
 
         // Resolve Intersections; if that didn't work, quit before we mess up the Breps.
-        deleted.extend(self.resolve_intersections(k, brep)?);
+        deleted.extend(crate::error::probe_boolean(
+            "resolve-intersections", self.resolve_intersections(k, brep),
+        )?);
 
         // Imprint Intersections, now we'll modify the Breps. If that didn't work and a
         // failing imprint edited a Brep, the Breps are partly imprinted and no longer
@@ -1535,6 +1540,8 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         let outcome = self
             .imprint_intersections_reporting_edits(k, brep)
             .and_then(|o| {
+                eprintln!("DIAG imprint-summary failure-edited={} status={:#?} dropped={:#?}",
+                    o.failure_edited, o.status, o.dropped);
                 if o.failure_edited {
                     o.status.map(|()| o.deleted)
                 } else {
@@ -1565,7 +1572,9 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         }
 
         // Set relationship maps.
-        let status = self.set_relationships(k, brep);
+        let status = crate::error::probe_boolean(
+            "set-relationships", self.set_relationships(k, brep),
+        );
 
         // all done - clean up and exit
         let mut reads_freed = false;
@@ -1954,13 +1963,17 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     }
                     _ => tol,
                 };
-                let (are_coincident, _coincident_distance) =
+                let (are_coincident, coincident_distance) =
                     surface_coincidence_check(k, brep, surf1, surf2, coinc_tol, false)?;
 
+                eprintln!("DIAG face-pair primary={:?} other={:?} coincident={are_coincident} distance={coincident_distance} tolerance={coinc_tol}",
+                    brep.topology_entity(f1).map(|(_, e)| e),
+                    brep.topology_entity(f2).map(|(_, e)| e));
                 // Not upstream (#15718; replaces WR-614's removal after the fact): two planes
                 // whose crossing lies inside a coincident pair of their faces make no curve,
                 // no edge definition and no vertex definitions for it
                 if !are_coincident && crossing_inside_coincident_pair(k, brep, f1, f2)? {
+                    eprintln!("DIAG face-pair crossing suppressed");
                     continue;
                 }
 
@@ -1989,6 +2002,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     Some(are_coincident),
                 )?;
 
+                eprintln!("DIAG face-intersection curves={} classifications={}/{} points={int_pts:?}",
+                    fi.curves_3d.len(), fi.cc1.len(), fi.cc2.len());
+                for &curve in &fi.curves_3d {
+                    eprintln!("DIAG intersection-curve {:?}", brep.curve(curve));
+                }
                 // All of the curves created in FaceIntersect() are copied into new
                 // EdgeDefinition objects and deleted here (SmObjsDelete).
                 deleted.extend(fi.curves_3d.iter().copied());
@@ -2098,6 +2116,12 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 for ll in 0..num_ivls {
                     let mut ci1 = *cc1.at(ll)?;
                     let mut ci2 = *cc2.at(ll)?;
+                    for (side, ci) in [("primary", &ci1), ("other", &ci2)] {
+                        let entities = [ci.start, ci.mid, ci.end].map(|pc| (
+                            pc.point_class(), pc.object().and_then(|o| brep.topology_entity(o).map(|(_, e)| e)),
+                        ));
+                        eprintln!("DIAG interval side={side} pair={kk} interval={ll} range={:?} classes={entities:?}", ci.interval);
+                    }
                     // (status unchecked upstream). Not upstream (#18927): a failed step of
                     // making the interval's edge (any but the geometric quits, which make
                     // no edge) refuses the Boolean, which would otherwise build a body

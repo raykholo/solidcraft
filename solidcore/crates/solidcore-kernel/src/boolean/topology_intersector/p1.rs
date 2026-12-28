@@ -2193,6 +2193,12 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         brep_topo: Option<O>,
         other_topo: Option<O>,
     ) -> Result<()> {
+        eprintln!("DIAG relate primary={:?} other={:?} primary-place={:?} other-place={:?} old-other={:?} old-primary={:?}",
+            brep_topo.and_then(|o| brep.topology_entity(o).map(|(_, e)| e)),
+            other_topo.and_then(|o| brep.topology_entity(o).map(|(_, e)| e)),
+            Self::place(brep, brep_topo), Self::place(brep, other_topo),
+            self.other_mate(brep_topo).and_then(|o| brep.topology_entity(o).map(|(_, e)| e)),
+            self.brep_mate(other_topo).and_then(|o| brep.topology_entity(o).map(|(_, e)| e)));
         // check for conflicting existing mate relationships
         let oth = self.other_mate(brep_topo);
         let brp = self.brep_mate(other_topo);
@@ -2687,7 +2693,10 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             for vd in vds {
                 // (a vertex definition's first step is a B-rep merge)
                 imprinted.insert(vd);
-                if !record(mgr.imprint_vertex_definition(k, brep, vd), ret)? {
+                eprintln!("DIAG imprint vertex={vd:?}");
+                if !record(crate::error::probe_boolean(
+                    "imprint-vertex", mgr.imprint_vertex_definition(k, brep, vd),
+                ), ret)? {
                     *failure_edited = true;
                 }
             }
@@ -2726,7 +2735,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     Ok(false) => mgr.imprint_vertex_definition(k, brep, vd),
                     Err(e) => Err(e),
                 };
-                if !record(imprint, ret)? {
+                if !record(crate::error::probe_boolean("imprint-late-vertex", imprint), ret)? {
                     *failure_edited = true;
                 }
             }
@@ -2742,7 +2751,14 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 .get(jj)
             {
                 k.check_cancelled("boolean::topology_intersector::p1::imprint_intersections")?;
+                if let Some(definition) = mgr.edge_def(ed) {
+                    eprintln!("DIAG imprint proto-edge={pe:?} definition={ed:?} source-primary={:?} source-other={:?}",
+                        definition.src_topo(1).and_then(|o| brep.topology_entity(o).map(|(_, e)| e)),
+                        definition.src_topo(2).and_then(|o| brep.topology_entity(o).map(|(_, e)| e)));
+                }
                 let (result, edited) = mgr.imprint_edge_definition_reporting_edits(k, brep, ed);
+                eprintln!("DIAG imprint definition={ed:?} edited={edited}");
+                let result = crate::error::probe_boolean("imprint-edge", result);
                 let left_out = match &result {
                     Err(e) if !edited => Some(e.clone()),
                     _ => None,

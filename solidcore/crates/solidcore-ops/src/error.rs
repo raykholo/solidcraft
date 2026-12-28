@@ -2718,6 +2718,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// keeps the kernel's [`FailureCode`].
 #[must_use]
 pub fn status(e: SolidError) -> Error {
+    eprintln!("DIAG before-ops-conversion status={:?} operation={} entity={:?} error={e:#?}",
+        e.sm_status(), e.operation(), e.entity());
     let (kind, operation, class) = (e.kind(), e.operation(), e.class());
     crate::session::noted_as(kind.code(), operation, class, typed(e))
 }

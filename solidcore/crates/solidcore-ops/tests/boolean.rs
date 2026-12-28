@@ -5438,6 +5438,8 @@ fn a_notch_whose_tip_ends_inside_the_bottom_face_cuts_on_as_a_block_touching_its
 #[test]
 fn a_block_cuts_across_a_groove_closed_at_both_ends() {
     all_fixes();
+    eprintln!("DIAG probe-v2 begin");
+    let mut failures = Vec::new();
     for vertical in [false, true] {
         let at = |[x, y, z]: [f64; 3]| if vertical { [x, z, y] } else { [x, y, z] };
         let sized = |corner, size| make_box(at(corner), at(size)).unwrap();
@@ -5469,8 +5471,10 @@ fn a_block_cuts_across_a_groove_closed_at_both_ends() {
             assert!(near(volume(b), want), "{} vs {want}", volume(b));
         };
         grade(&grooved, 1, 165.6);
+        eprintln!("DIAG groove graded vertical={vertical}");
         for tripped in [false, true] {
             for bottom in [0.0, -1.0] {
+                eprintln!("DIAG case vertical={vertical} tripped={tripped} bottom={bottom}");
                 let operand = if tripped {
                     round_tripped(&grooved)
                 } else {
@@ -5480,14 +5484,27 @@ fn a_block_cuts_across_a_groove_closed_at_both_ends() {
                     operand,
                     sized([-5.0, 2.0, bottom], [10.0, 2.0, 3.0 - bottom]),
                     BooleanOp::Subtract,
-                )
-                .unwrap()
-                .unwrap();
+                );
+                let cut = match cut {
+                    Ok(Some(cut)) => cut,
+                    other => {
+                        let outcome = match other {
+                            Ok(_) => "empty".to_owned(),
+                            Err(error) => format!("{error:?}"),
+                        };
+                        failures.push(format!("vertical={vertical} tripped={tripped} bottom={bottom}: {outcome}"));
+                        eprintln!("DIAG case failed: {outcome}");
+                        continue;
+                    }
+                };
                 grade(&cut, 2, 112.8);
                 grade(&round_tripped(&cut), 2, 112.8);
+                eprintln!("DIAG case graded");
             }
         }
     }
+    eprintln!("DIAG probe-v2 end failures={failures:?}");
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// #38620: material joined to a notched block that touches itself along the notch's tip, where the

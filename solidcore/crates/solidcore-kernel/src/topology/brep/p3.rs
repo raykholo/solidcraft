@@ -5122,6 +5122,7 @@ pub fn remove_slit_loops_where_solids_touch(
                 continue;
             }
 
+            eprintln!("DIAG slit cleanup face={f:?} loop={l:?} uses={}", uses.len());
             // take the loop off its face, then its edge uses and vertex uses off their
             // edges and vertices
             let other_lu = lu1::other_loopuse(b, lu)?.ok_or_else(|| {
