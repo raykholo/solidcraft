@@ -1,0 +1,1 @@
+split: a contact line that already bounds other faces is imprinted into the face it lies on, and matching copies of it are joined (#39221)
