@@ -128,6 +128,41 @@ pub fn bezier(pts: &[Vec2]) -> Option<Seg2> {
     })
 }
 
+/// Parameters where the common run of two equally directed segments starts.
+/// A tight endpoint or projection onto the exact curve takes precedence over joining nearby
+/// ends at `end_tol`. Otherwise a short, real shared stretch can disappear when both ends
+/// are called the same corner. The caller must still check the overlap's direction, length
+/// and carrier; proximity at one end alone does not establish a shared run.
+///
+/// Interior parameters keep the overlap splitter's existing `1e-9` parameter margin.
+pub fn profile_overlap_start(
+    a: &Seg2,
+    b: &Seg2,
+    end_tol: f64,
+    carrier_tol: f64,
+) -> Option<(f64, f64)> {
+    let distance = a.start().dist(b.start());
+    let ta = a.closest_param(b.start());
+    let tb = b.closest_param(a.start());
+    let inside = |t: f64| t > 1e-9 && t < 1.0 - 1e-9;
+    let da = a.point_at(ta).dist(b.start());
+    let db = b.point_at(tb).dist(a.start());
+    // Resolve exact shared sub-runs before spending the endpoint allowance. Both directions
+    // matter: either segment can begin inside the other, also after a reflection or reversal.
+    for tol in [carrier_tol, end_tol] {
+        if distance <= tol {
+            return Some((0.0, 0.0));
+        }
+        if inside(ta) && da <= tol {
+            return Some((ta, 0.0));
+        }
+        if inside(tb) && db <= tol {
+            return Some((0.0, tb));
+        }
+    }
+    None
+}
+
 /// Largest conic weight [`Seg2Geom::check`] accepts.
 const MAX_WEIGHT: f64 = 1e12;
 
@@ -3143,6 +3178,66 @@ mod tests {
         assert!(
             (quarter.distance_to(v(-10.0, 0.0)) - 200f64.sqrt()).abs() < 1e-9,
             "on the circle past the arc, from its end"
+        );
+    }
+
+    /// x(t)=3t, y(t)=3t(1-t). At t=1e-5 the distance from the start is less
+    /// than 3*sqrt(2)*1e-5 < 1e-4, but the point belongs to the curve's interior.
+    /// Calling the starts one corner would hide that exact overlap from the splitter.
+    #[test]
+    fn overlap_start_prefers_an_exact_interior_point_to_a_nearby_end() {
+        let curve = Seg2::Cubic {
+            p0: Vec2::ZERO,
+            p1: Vec2::new(1.0, 1.0),
+            p2: Vec2::new(2.0, 1.0),
+            p3: Vec2::new(3.0, 0.0),
+        };
+        let t = 1e-5_f64;
+        let part = curve.part(t, 1.0 - t);
+        for mirror in [false, true] {
+            for turn in [false, true] {
+                let place = |s: Seg2| {
+                    s.map_controls(|p| {
+                        let x = if mirror { -p.x } else { p.x };
+                        if turn {
+                            Vec2::new(-p.y, x)
+                        } else {
+                            Vec2::new(x, p.y)
+                        }
+                    })
+                };
+                for reverse in [false, true] {
+                    let (a, b) = (place(curve), place(part));
+                    let (a, b) = if reverse {
+                        (a.reversed(), b.reversed())
+                    } else {
+                        (a, b)
+                    };
+                    for swap in [false, true] {
+                        let (a, b) = if swap { (b, a) } else { (a, b) };
+                        let (u, v) = profile_overlap_start(&a, &b, 1e-4, 1e-6).unwrap();
+                        let want = if swap { (0.0, t) } else { (t, 0.0) };
+                        assert!((u - want.0).abs() < 1e-12 && (v - want.1).abs() < 1e-12);
+                    }
+                }
+            }
+        }
+        // Equal ends and the existing allowance for ends off the carrier keep their decisions.
+        assert_eq!(
+            profile_overlap_start(&curve, &curve, 1e-4, 1e-6),
+            Some((0.0, 0.0))
+        );
+        let line = Seg2::Line {
+            a: Vec2::ZERO,
+            b: Vec2::new(3.0, 0.0),
+        };
+        let offset = Seg2::Line {
+            a: Vec2::new(0.0, 5e-5),
+            b: Vec2::new(3.0, 5e-5),
+        };
+        assert_eq!(
+            profile_overlap_start(&line, &offset, 1e-4, 1e-6),
+            Some((0.0, 0.0))
         );
     }
 

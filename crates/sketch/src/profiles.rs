@@ -3883,6 +3883,10 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         }
         break whole;
     };
+    solidcraft_geom::note!(
+        "DIAG island by_pieces={} whole={whole} loose={loose} incomplete={incomplete} loops={:?}",
+        turns == Turns::ByPieces, loops.iter().map(|l| (l.comp, l.area, &l.lp)).collect::<Vec<_>>()
+    );
     Island { loops, incomplete, whole, loose }
 }
 
@@ -4999,6 +5003,10 @@ fn cancel_opposite_pairs(segs: &[Seg2], loop_ids: &[usize], alive: &mut [bool], 
             }
         });
         if let Some(j) = best_j {
+            solidcraft_geom::note!(
+                "DIAG cancel end_tol={end_tol:e} i={i} j={j} loops={:?}/{:?} a={a:?} b={:?}",
+                loop_ids.get(i), loop_ids.get(j), segs.get(j)
+            );
             if let Some(ai) = alive.get_mut(i) {
                 *ai = false;
             }
@@ -5052,28 +5060,19 @@ fn partial_overlap(a: Seg2, b: Seg2, end_tol: f64, carrier_tol: f64) -> Option<(
         return None;
     }
     let br = b.reversed();
-    let ta0 = a.closest_param(br.start());
-    let tb0 = br.closest_param(a.start());
-    let (a_lo, b_lo, split_a_lo, split_b_lo) = if br.start().dist(a.start()) <= end_tol {
-        (0.0, 0.0, false, false)
-    } else if ta0 > 1e-9 && ta0 < 1.0 - 1e-9 && a.point_at(ta0).dist(br.start()) <= end_tol {
-        (ta0, 0.0, true, false)
-    } else if tb0 > 1e-9 && tb0 < 1.0 - 1e-9 && br.point_at(tb0).dist(a.start()) <= end_tol {
-        (0.0, tb0, false, true)
-    } else {
-        return None;
-    };
-    let ta1 = a.closest_param(br.end());
-    let tb1 = br.closest_param(a.end());
-    let (a_hi, b_hi, split_a_hi, split_b_hi) = if br.end().dist(a.end()) <= end_tol {
-        (1.0, 1.0, false, false)
-    } else if ta1 > 1e-9 && ta1 < 1.0 - 1e-9 && a.point_at(ta1).dist(br.end()) <= end_tol {
-        (ta1, 1.0, true, false)
-    } else if tb1 > 1e-9 && tb1 < 1.0 - 1e-9 && br.point_at(tb1).dist(a.end()) <= end_tol {
-        (1.0, tb1, false, true)
-    } else {
-        return None;
-    };
+    let (a_lo, b_lo) = cad_geom::profile::profile_overlap_start(&a, &br, end_tol, carrier_tol)?;
+    // Read the other end from the opposite direction, using the same tight-before-coarse rule.
+    let (a_back, b_back) = cad_geom::profile::profile_overlap_start(&a.reversed(), &br.reversed(), end_tol, carrier_tol)?;
+    let (a_hi, b_hi) = (1.0 - a_back, 1.0 - b_back);
+    let (split_a_lo, split_b_lo) = (a_lo > 0.0, b_lo > 0.0);
+    let (split_a_hi, split_b_hi) = (a_back > 0.0, b_back > 0.0);
+    if (a.start().dist(br.start()) <= end_tol && (split_a_lo || split_b_lo))
+        || (a.end().dist(br.end()) <= end_tol && (split_a_hi || split_b_hi))
+    {
+        solidcraft_geom::note!(
+            "DIAG tight-before-endpoint lo=({a_lo:e},{b_lo:e}) hi=({a_hi:e},{b_hi:e}) a={a:?} b={b:?}"
+        );
+    }
     if !(split_a_lo || split_a_hi || split_b_lo || split_b_hi) || a_hi <= a_lo + 1e-9 || b_hi <= b_lo + 1e-9 {
         return None;
     }
@@ -5083,11 +5082,13 @@ fn partial_overlap(a: Seg2, b: Seg2, end_tol: f64, carrier_tol: f64) -> Option<(
         return None;
     }
     if !same_seg(&sub_a, &sub_b, end_tol, carrier_tol) {
+        solidcraft_geom::note!("DIAG overlap parameter mismatch a={a:?} b={b:?} sub_a={sub_a:?} sub_b={sub_b:?}");
         return None;
     }
     // For free-form curves, verify the full interior stays within `carrier_tol` so parallel walls
     // or a gap between fixed sample parameters (> MERGE_TOL apart) never falsely split and cancel.
     if !matches!(a, Seg2::Line { .. } | Seg2::Arc { .. }) && !freeform_on_carrier(sub_a, sub_b, end_tol, carrier_tol) {
+        solidcraft_geom::note!("DIAG overlap carrier mismatch a={a:?} b={b:?} sub_a={sub_a:?} sub_b={sub_b:?}");
         return None;
     }
     let mut sa = Vec::new();
@@ -5098,17 +5099,12 @@ fn partial_overlap(a: Seg2, b: Seg2, end_tol: f64, carrier_tol: f64) -> Option<(
         sa.push(a_hi);
     }
     let mut sb = Vec::new();
+    // `b_lo` and `b_hi` belong to `br`: keep the chosen cuts, reversed back into `b`.
     if split_b_lo {
-        let t = b.closest_param(a.start());
-        if t > 1e-9 && t < 1.0 - 1e-9 {
-            sb.push(t);
-        }
+        sb.push(1.0 - b_lo);
     }
     if split_b_hi {
-        let t = b.closest_param(a.end());
-        if t > 1e-9 && t < 1.0 - 1e-9 {
-            sb.push(t);
-        }
+        sb.push(b_back);
     }
     (!sa.is_empty() || !sb.is_empty()).then_some((sa, sb))
 }
@@ -5174,6 +5170,7 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
             }
             let Some(&b) = segs.get(j) else { continue };
             if let Some((sa, sb)) = partial_overlap(a, b, tol, MERGE_TOL) {
+                solidcraft_geom::note!("DIAG split i={i} j={j} sa={sa:?} sb={sb:?} a={a:?} b={b:?}");
                 if !sa.is_empty() {
                     splits.entry(i).or_default().extend(sa);
                 }
@@ -5226,6 +5223,7 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
             continue;
         }
         if projected + cuts.len() - 2 > MAX_EDGES {
+            solidcraft_geom::note!("DIAG split budget projected={projected} cuts={}", cuts.len());
             return false;
         }
         projected += cuts.len() - 2;
@@ -5249,11 +5247,13 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
 /// Union of regions that touch along shared boundary segments (one extrude of several adjacent
 /// profiles makes one body). Disjoint regions stay separate.
 pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
+    solidcraft_geom::note!("DIAG merge input={regions:?}");
     // A region drawn again on top of another is one region (#5543): a circle drawn twice at one
     // place is two profiles, and extruded as two coincident tools a cut through a grid of holes
     // with four such circles retried with the tool nudged and took fifty times as long.
     let distinct = without_repeats(regions);
     let regions = distinct.as_slice();
+    solidcraft_geom::note!("DIAG distinct={regions:?}");
     // Curve ends this close are one corner of a profile, so two regions' copies of a boundary
     // whose corners are that close are one shared boundary: a tangent touch splits into two
     // corners a few hundredths of a micron apart, each region taking its own (#12612).
@@ -5286,10 +5286,14 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
     // The tight pass after splitting matches each part to its actual opposite copy first.
     let mut alive = vec![true; segs.len()];
     let mut shared = cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL);
-    if split_partial_overlaps(&mut segs, &mut loop_ids, &mut alive, tol) {
+    solidcraft_geom::note!("DIAG before split shared={shared} segs={segs:?} loops={loop_ids:?} alive={alive:?}");
+    let split = split_partial_overlaps(&mut segs, &mut loop_ids, &mut alive, tol);
+    solidcraft_geom::note!("DIAG after split split={split} segs={segs:?} loops={loop_ids:?} alive={alive:?}");
+    if split {
         shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL);
     }
     shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol);
+    solidcraft_geom::note!("DIAG cancelled shared={shared} alive={alive:?}");
     if !shared {
         return regions.to_vec();
     }
@@ -5428,6 +5432,7 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
         let inside = r.interior_point();
         width(r) > APART && !out.iter().any(|o| o.contains(inside))
     };
+    solidcraft_geom::note!("DIAG merged open={open} fallback={} out={out:?}", out.is_empty() || (open && regions.iter().any(lost)));
     if out.is_empty() || (open && regions.iter().any(lost)) { regions.to_vec() } else { out }
 }
 
@@ -5824,6 +5829,7 @@ mod tests {
             let found = find_profiles_checked(&sk);
             assert!(!found.incomplete, "{case}: search incomplete");
             let regions: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
+            solidcraft_geom::note!("DIAG case={case}");
             let merged = merge_regions(&regions);
             assert_eq!(merged.len(), 1, "{case}: {merged:?}");
             assert!(merged[0].holes.is_empty(), "{case}: {merged:?}");
@@ -7061,6 +7067,100 @@ mod tests {
                     assert_eq!(merged[0].outer.segs.len(), 4, "{context}");
                     assert!(merged[0].outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. })), "{context}");
                     assert!((merged[0].area() - 6.0).abs() < 1e-12, "{context}");
+                }
+            }
+        }
+    }
+
+    /// Two dividers have x=3t and y=1 and 1+3e*t*(1-t), e=4e-5 mm.
+    /// Their middle area is integral(9e*t*(1-t), 0..1)=3e/2=6e-5 mm².
+    /// Below and above are 3 and 3-6e-5 mm², so all three cells tile a 3×2 rectangle:
+    /// a 1 mm extrusion has volume (3 + 6e-5 + 3 - 6e-5)*1 = 6 mm³.
+    /// Splitting at t=1e-5 changes no area, but places the split within 1e-4 mm of the end.
+    /// Snapping those ends before projecting used to hide both partial shared runs; the two
+    /// neighbours cancelled each other at the coarse allowance and stranded the middle cell.
+    /// Midpoint subdivisions are the working neighbour. Reflection, a turn and permutations
+    /// change neither the volumes nor the common carriers.
+    #[test]
+    fn merging_a_partition_recognizes_shared_runs_cut_near_spline_ends() {
+        let a = Seg2::Cubic { p0: Vec2::new(0.0, 1.0), p1: Vec2::new(1.0, 1.0), p2: Vec2::new(2.0, 1.0), p3: Vec2::new(3.0, 1.0) };
+        let b = Seg2::Cubic {
+            p0: Vec2::new(0.0, 1.0),
+            p1: Vec2::new(1.0, 1.0 + 4e-5),
+            p2: Vec2::new(2.0, 1.0 + 4e-5),
+            p3: Vec2::new(3.0, 1.0),
+        };
+        for near_end in [true, false] {
+            let parts = |s: Seg2| {
+                if near_end {
+                    vec![exact_part(s, 0.0, 1e-5), exact_part(s, 1e-5, 1.0 - 1e-5), exact_part(s, 1.0 - 1e-5, 1.0)]
+                } else {
+                    let (left, right) = s.split_at(0.5);
+                    vec![left, right]
+                }
+            };
+            if near_end {
+                let overlap = partial_overlap(a, parts(a)[1].reversed(), ENDPOINT_JOIN_TOL, MERGE_TOL).expect("exact partial copy near both ends");
+                assert_eq!(overlap.0.len(), 2, "both ends split: {overlap:?}");
+                assert!(overlap.1.is_empty(), "the partial copy is already whole: {overlap:?}");
+            }
+            let mut middle = parts(a);
+            middle.extend(parts(b).into_iter().rev().map(|s| s.reversed()));
+            let regions = [
+                Region2 {
+                    outer: Loop2 {
+                        segs: vec![
+                            Seg2::Line { a: Vec2::ZERO, b: Vec2::new(3.0, 0.0) },
+                            Seg2::Line { a: Vec2::new(3.0, 0.0), b: a.end() },
+                            a.reversed(),
+                            Seg2::Line { a: a.start(), b: Vec2::ZERO },
+                        ],
+                    },
+                    holes: Vec::new(),
+                },
+                Region2 {
+                    outer: Loop2 {
+                        segs: vec![
+                            b,
+                            Seg2::Line { a: b.end(), b: Vec2::new(3.0, 2.0) },
+                            Seg2::Line { a: Vec2::new(3.0, 2.0), b: Vec2::new(0.0, 2.0) },
+                            Seg2::Line { a: Vec2::new(0.0, 2.0), b: b.start() },
+                        ],
+                    },
+                    holes: Vec::new(),
+                },
+                Region2 { outer: Loop2 { segs: middle }, holes: Vec::new() },
+            ];
+            for mirror in [false, true] {
+                for turn in [false, true] {
+                    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+                        let placed: Vec<Region2> = order
+                            .into_iter()
+                            .map(|i| Region2 {
+                                outer: Loop2 {
+                                    segs: regions[i]
+                                        .outer
+                                        .segs
+                                        .iter()
+                                        .map(|s| {
+                                            s.map_controls(|p| {
+                                                let x = if mirror { -p.x } else { p.x };
+                                                if turn { Vec2::new(-p.y, x) } else { Vec2::new(x, p.y) }
+                                            })
+                                        })
+                                        .collect(),
+                                },
+                                holes: Vec::new(),
+                            })
+                            .collect();
+                        let merged = merge_regions(&placed);
+                        let context = format!("near_end={near_end}, mirror={mirror}, turn={turn}, order={order:?}: {merged:?}");
+                        assert_eq!(merged.len(), 1, "{context}");
+                        assert!(merged[0].holes.is_empty(), "{context}");
+                        assert_eq!(merged[0].outer.segs.len(), 4, "{context}");
+                        assert!(merged[0].outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. })), "{context}");
+                        assert!((merged[0].area() - 6.0).abs() < 1e-12, "{context}");
+                    }
                 }
             }
         }
