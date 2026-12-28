@@ -10963,6 +10963,7 @@ fn assert_tiny_notch_rim(mirrored: bool) {
     let r = 0.04237_f64;
     let k = 1.0 - PI / 4.0;
     let control = (0.6 + 2.0 * 0.2) * k * r * r + 2.0 * r.powi(3) * (5.0 / 3.0 - PI / 2.0);
+    let mut failures = Vec::new();
     // Keep the working neighbour in each regression: each test also contains the failing
     // seam case, so a test cannot pass merely because the control still builds.
     for (corner, end, radius, removed, turn) in [
@@ -10972,8 +10973,10 @@ fn assert_tiny_notch_rim(mirrored: bool) {
         (0.25, 0.15, 0.05154, 0.000708458, Turn::Auto),
         (0.2, 0.2, 0.01529, 0.0000549711, Turn::Auto),
     ] {
-        let case =
-            format!("corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored}");
+        let case = format!(
+            "corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored}"
+        );
+        eprintln!("DIAG row begin {case}");
         let b = tiny_notched_block(corner, end, mirrored);
         let check = b.check(CheckLevel::All).unwrap();
         assert!(check.is_valid(), "{case}: before the rim: {check}");
@@ -10993,7 +10996,7 @@ fn assert_tiny_notch_rim(mirrored: bool) {
         if mirrored {
             picks.reverse();
         }
-        blend_with(
+        let made = blend_with(
             &b,
             Blend::Round,
             &picks,
@@ -11004,17 +11007,22 @@ fn assert_tiny_notch_rim(mirrored: bool) {
                 turn,
                 ..BlendOptions::default()
             },
-        )
-        .unwrap_or_else(|error| panic!("{case}: rim round: {error:?}"));
+        );
+        eprintln!("DIAG row result {case}: {made:?}");
+        if let Err(error) = made {
+            failures.push(format!("{case}: rim round: {error:?}"));
+            continue;
+        }
         let check = b.check(CheckLevel::All).unwrap();
         assert!(check.is_valid(), "{case}: after the rim: {check}");
         let got = b.volume(1e-8).unwrap();
         let want = before - removed;
-        assert!(
-            (got - want).abs() < 1e-9,
-            "{case}: after the rim: {got} vs {want}"
-        );
+        eprintln!("DIAG row volume {case}: before={got_before:.17e} got={got:.17e} want={want:.17e}");
+        if !got.is_finite() || (got - want).abs() >= 1e-9 {
+            failures.push(format!("{case}: after the rim: {got} vs {want}"));
+        }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// A four-edge Turn must mitre its rounds, not fill a triangle between their sections.

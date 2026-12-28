@@ -1377,6 +1377,7 @@ impl FilletBrep {
                 super::p4::rail_crossing_nearest(k, curve, opposite, *point, tol)?
                     .map(|(_, crossing)| crossing)
             };
+            eprintln!("DIAG rail-limited end v={v:?} own={own:?} rail={rail:?} face={face:?} from={point:?} split_turn={split_turn} found={found:?} tolerance={tol:.17e}");
             *point = found.ok_or_else(|| {
                 SolidError::blend(
                     OP_INT_FILLET,
@@ -1548,6 +1549,8 @@ impl FilletBrep {
             let mut dir = target.vertex(fv)?.point - other_pnt;
 
             // find the surface/surface intersection curve knowing only 1 end-point
+            eprintln!("DIAG fillet pair v={v:?} other={other_fv:?} at={other_pnt:?} direction={dir:?} tolerance={approx_tol:.17e} surfaces={:?}/{:?}",
+                surface1.kind(), surface2.kind());
             let result = srf_srf_intersection(
                 k,
                 self,
@@ -1562,6 +1565,7 @@ impl FilletBrep {
                 true,
                 None,
             );
+            eprintln!("DIAG fillet pair v={v:?} result={:?}", result.as_ref().map(|_| "curves"));
             let curves = match result {
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),
                 Ok(SrfSrfCurves {

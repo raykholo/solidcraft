@@ -319,7 +319,10 @@ struct RailUvEval<'a, 'k>(RailUvCurveIntersectEnfo<'a>, &'k Kernel);
 
 impl EvalNFunctions for RailUvEval<'_, '_> {
     fn evaluate(&mut self, x: &[f64], f: &mut [f64], j: Option<&mut Matrix>) -> Result<bool> {
-        self.0.evaluate(self.1, x, f, j)
+        let jacobian = j.is_some();
+        let result = self.0.evaluate(self.1, x, f, j);
+        eprintln!("DIAG RailUv evaluate jacobian={jacobian} x={x:?} residuals={f:?} result={result:?}");
+        result
     }
 }
 
@@ -327,7 +330,10 @@ struct RailRailEval<'a, 'k>(RailRailIntersectEnfo<'a>, &'k Kernel);
 
 impl EvalNFunctions for RailRailEval<'_, '_> {
     fn evaluate(&mut self, x: &[f64], f: &mut [f64], j: Option<&mut Matrix>) -> Result<bool> {
-        self.0.evaluate(self.1, x, f, j)
+        let jacobian = j.is_some();
+        let result = self.0.evaluate(self.1, x, f, j);
+        eprintln!("DIAG RailRail evaluate jacobian={jacobian} x={x:?} residuals={f:?} result={result:?}");
+        result
     }
 }
 
@@ -3168,7 +3174,9 @@ impl FilletSolver {
             ls.set_maximum_iterations(30);
             ls.solve_it(guess, tol)
         };
+        eprintln!("DIAG RailUv solve side={side_eu:?} rail={rail_index} guess={guess_t:?} bounds={intervals:?} tolerance={tol:.17e}");
         let mut sol = solve(&mut *ops, &uv_trim, &guess_t)?;
+        eprintln!("DIAG RailUv solution found={} x={:?}", sol.found, sol.x);
         if !sol.found {
             return Ok(None);
         }
@@ -3441,7 +3449,9 @@ impl FilletSolver {
             ls.set_maximum_iterations(30);
 
             // Solve it
+            eprintln!("DIAG RailRail solve rails={rail_index}/{other_rail_index} affine={affine} guess={guess_t:?} bounds={intervals:?} tolerance={tol:.17e}");
             let sol = ls.solve_it(&guess_t, tol)?;
+            eprintln!("DIAG RailRail solution found={} x={:?} termination={:?}", sol.found, sol.x, ls.termination_reason());
             if !sol.found {
                 return Ok(false);
             }

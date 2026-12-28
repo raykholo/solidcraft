@@ -1399,7 +1399,50 @@ fn live_corner_vert_geom(
     if vertex.is_processed() {
         return Ok(());
     }
-    match vertex.fillet_vertex_type() {
+    let before = vertex.clone();
+    let at = before.fillet_corner()
+        .and_then(|id| corners.get(id.0 as usize))
+        .and_then(FilletCorner::filleted_vertex)
+        .and_then(|v| target.vertex(v).ok())
+        .map(|v| v.point);
+    eprintln!("DIAG vertex begin fv={fv:?} at={at:?} before={before:?}");
+    if let Some(corner) = before.fillet_corner().and_then(|id| corners.get(id.0 as usize)) {
+        eprintln!("DIAG corner kind={:?} event={:?} ring={:?} picks={:?} vertices={:?} edges={:?}",
+            corner.kind, corner.blend, corner.all_eus, corner.solver_eus, corner.vertices, corner.edges);
+    }
+    if let Ok(uses) = crate::topology::vertex::vertexuses(pseudo.brep(), fv) {
+        for vu in uses {
+            eprintln!("DIAG vertex use {vu:?}: {:?}", pseudo.fillet_vertexuse(vu));
+        }
+    }
+    if let Ok(geoms) = pseudo.vertex_fillet_geoms(fv) {
+        for g in geoms {
+            if let Ok(geom) = pseudo.geom(g) {
+                eprintln!("DIAG vertex geom {g:?} solver={:?} surface={:?}",
+                    geom.fillet_solver(), geom.fillet_surface(None).map(|s| s.map(|s| s.kind())));
+                if let Some(solver) = geom.fillet_solver()
+                    .and_then(|id| solvers.get(id.0 as usize))
+                    .and_then(Option::as_ref)
+                {
+                    let base = solver.base();
+                    eprintln!("DIAG solver edgeuses={:?} tolerance={:.17e}", base.edgeuses, base.approx_tol_3d);
+                    for rail in 0..2 {
+                        if let Ok(Some(slot)) = base.surface(rail) {
+                            eprintln!("DIAG support rail={rail} offset={:.17e} surface={:?}",
+                                slot.surface.offset_distance(), slot.surface.base_surface().kind());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(EntityRef::Edgeuse(side)) = before.point_class_object() {
+        eprintln!("DIAG side {side:?}: {:?}", target.edgeuse(side));
+        if let Ok(Some(edge)) = crate::topology::edgeuse::p1::edge(target, side) {
+            eprintln!("DIAG side edge {edge:?}: {:?}", target.edge(edge));
+        }
+    }
+    let result = (|| match before.fillet_vertex_type() {
         FilletVertexType::OnVertex => pseudo.calc_vert_on_vert(fv, target),
         FilletVertexType::RailXEdgeuse => {
             let live = live_vertex_solvers(pseudo, solvers, fv)?;
@@ -1520,7 +1563,10 @@ fn live_corner_vert_geom(
         | FilletVertexType::Unknown
         // the fork's SM_FV_PRECOMPUTED (61547af): placed by its corner's own build
         | FilletVertexType::Precomputed => Ok(()),
-    }
+    })();
+    eprintln!("DIAG vertex end fv={fv:?} at={at:?} result={result:?} after={:?}",
+        pseudo.fillet_vertex(fv));
+    result
 }
 
 /// Not the fork's (SolidCraft #19454): the vertices, the edges or a face of the blend of
