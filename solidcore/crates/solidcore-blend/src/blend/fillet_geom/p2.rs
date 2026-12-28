@@ -71,9 +71,10 @@
 //!   [`crate::blend::blend_corner::end_face_mitre`]).
 //! - **A held chamfer's rail end belongs to its selected edge (#42377).** A converged
 //!   root on the same two supports can belong to their other edge. The supports' tangent
-//!   planes at the two feet meet at the edge the section chamfers; where that place is
-//!   further from the selected edge than the larger setback, the side-edge search continues.
-//!   Rolled supports keep their existing search.
+//!   planes at the two feet identify the nearer shared edge. Connected pieces are kept
+//!   together; only a strictly nearer disconnected component continues the search.
+//!   There is no setback-sized bound on the distance to a capped edge. Rolled supports keep
+//!   their existing search.
 //! - **Rails rolled over a smooth far edge, the whole length (#15767, solidcore-native).** A
 //!   solver's rail rolled before the trace onto the face beyond a smooth far edge of its face
 //!   (`FilletSolver::rolled_faces`, [`crate::blend::fillet_tangent_rollover`]) has its section's
@@ -1493,10 +1494,10 @@ fn rail_edgeuse_intersect(
 
 /// Whether a held chamfer's section belongs to its selected edge. The supports' tangent planes
 /// at the two feet meet, in the section's plane, at the edge the section chamfers
-/// ([`tangent_planes_meet`]): on the edge itself where the supports are flat, and off it only by
-/// their curvature over a setback where they are not. Two edges of the same two supports lie
-/// further apart than either setback, or the chamfer would use up the face between them. So a
-/// place further from the selected edge than the larger setback is another edge's.
+/// ([`tangent_planes_meet`]): on the edge itself where the supports are flat, and off it by
+/// their curvature where they are not. At a cap the meeting point can also lie beyond the
+/// edge's end, further from the bounded edge than either setback even for the correct root.
+/// Compare the shared edges instead of imposing an absolute distance bound.
 ///
 /// The feet, the normals and the edge are evaluated on their exact surfaces and curve. A plane
 /// meeting a cylinder twice must not supply the other edge's perfectly converged root. A rail
@@ -1512,7 +1513,7 @@ fn rail_section_belongs_to_edge(
     use crate::surface::procedural_blend::chamfer::StationSize;
 
     let fs = solvers.solver(RailSolvers::geom_solver(fb, g)?)?;
-    let Some(StationSize::Setbacks([first, second])) = fs.station_size() else {
+    let Some(StationSize::Setbacks(_)) = fs.station_size() else {
         return Ok(true);
     };
     if fs.rolled_faces.iter().any(Option::is_some) || fs.rolled_edges.iter().any(Option::is_some) {
@@ -1522,9 +1523,6 @@ fn rail_section_belongs_to_edge(
         return Ok(true);
     };
     let Some(id) = eu1::edge(target, eu)? else {
-        return Ok(true);
-    };
-    let Some(curve) = edge::curve(target, id)? else {
         return Ok(true);
     };
     let feet = [
@@ -1539,21 +1537,91 @@ fn rail_section_belongs_to_edge(
         return Ok(true);
     };
     let tol = fs.approx_tol_3d + edge::tolerance(target, id)?;
-    let nearest = curve.global_point_solve(
-        k,
-        &edge::interval(target, id)?,
-        SolverOperation::Minimize,
-        meet,
-        tol,
-        SolutionRequested::Single,
-        &GlobalPointSolveOptions::<ObjectHandle>::default(),
-    )?;
-    let [foot] = nearest.as_slice() else {
-        // Without a unique station there is no ownership conclusion to draw.
+    section_belongs_to_support_edge(k, target, id, meet, tol)
+}
+
+/// A section belongs to the selected component unless another component of the same two faces
+/// is strictly nearer, to the existing positional tolerance. Keep connected edges together:
+/// an end beyond a seam split must not be mistaken for another root. At a singular vertex,
+/// connectivity alone cannot distinguish roots, so it supplies no reason to reject one.
+/// Minima over both sets, with no winning index, preserve ties and do not depend on edge order.
+fn section_belongs_to_support_edge(
+    k: &Kernel,
+    target: &Brep,
+    selected: EdgeId,
+    meet: Point3,
+    tol: f64,
+) -> Result<bool> {
+    let faces = edge::faces(target, selected, None)?;
+    let [first, second] = faces.as_slice() else {
         return Ok(true);
     };
-    let at = curve.evaluate_point(k, foot.start.param(0)?)?;
-    Ok((meet - at).length() <= first.max(second) + tol)
+    let first_edges = crate::topology::face::edges(target, *first, None, false, None)?;
+    let second_edges = crate::topology::face::edges(target, *second, None, false, None)?;
+    let shared: Vec<EdgeId> = first_edges
+        .into_iter()
+        .filter(|id| second_edges.contains(id))
+        .collect();
+    if !shared.contains(&selected) {
+        return Ok(true);
+    }
+    let mut component = vec![selected];
+    let mut next = 0;
+    while let Some(&id) = component.get(next) {
+        next += 1;
+        let (start, end) = edge::start_end_vertices(target, id)?;
+        for v in [start, end].into_iter().flatten() {
+            for adjacent in vertex::edges(target, v, None)? {
+                if shared.contains(&adjacent) && !component.contains(&adjacent) {
+                    component.push(adjacent);
+                }
+            }
+        }
+    }
+    if shared.iter().all(|id| component.contains(id)) {
+        return Ok(true);
+    }
+    let mut local: Option<f64> = None;
+    let mut remote: Option<f64> = None;
+    for id in shared {
+        let local_edge = component.contains(&id);
+        let Some(curve) = edge::curve(target, id)? else {
+            if local_edge {
+                return Ok(true);
+            }
+            continue;
+        };
+        let nearest = curve.global_point_solve(
+            k,
+            &edge::interval(target, id)?,
+            SolverOperation::Minimize,
+            meet,
+            tol,
+            SolutionRequested::Single,
+            &GlobalPointSolveOptions::<ObjectHandle>::default(),
+        )?;
+        let [foot] = nearest.as_slice() else {
+            // Without a unique station there is no distance comparison to make.
+            if local_edge {
+                return Ok(true);
+            }
+            continue;
+        };
+        let at = curve.evaluate_point(k, foot.start.param(0)?)?;
+        let distance = meet.distance(at);
+        if !distance.is_finite() {
+            if local_edge {
+                return Ok(true);
+            }
+            continue;
+        }
+        let best = if local_edge { &mut local } else { &mut remote };
+        *best = Some(best.map_or(distance, |old| old.min(distance)));
+    }
+    Ok(match (local, remote) {
+        (Some(local), Some(remote)) => local <= remote + tol,
+        _ => true,
+    })
 }
 
 /// The unit normal of a rail's base surface at its contact, read as [`rail_surface_point`]

@@ -1,0 +1,1 @@
+blend: held chamfer endpoints compare the shared support edges instead of rejecting a correct contact beyond a cap by its setback distance (#42377)

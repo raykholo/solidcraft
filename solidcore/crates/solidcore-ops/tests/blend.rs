@@ -44307,6 +44307,14 @@ fn a_chamfer_to_the_centre_named_along_a_face_not_of_its_edge_is_refused() {
 ///
 /// Both orientations are checked against that independent answer, rather than just against
 /// each other: the neighbour must stay right, and two equally wrong results must not pass.
+/// In B the correct bottom flat contact is `P=(±0.7287736522,-4.8,0)`, and its cylinder
+/// contact is `Q=(±1.2054596696,-4.8525114,-0.5599085581)`. Put `a=abs(Q.x)/5`,
+/// `k=sqrt(1-a²)`, `h=sqrt((0.09+a²)/1.09)`. The tangent planes meet in the normal section
+/// at `M=P+0.45*(±a/h,-0.09*k/(1.09*h),-0.3*k/(1.09*h))`, approximately
+/// `(±1.0231,-4.8978,-0.3261)`. Its nearest point on its own capped edge is
+/// `(±1.4,-4.8,0)`, about 0.508 mm away; the opposite edge is about 2.447 mm away.
+/// Thus an absolute 0.45 mm ownership limit rejects even the correct root. Comparing
+/// the shared edges must retain that root on both sides, also after exchanging supports.
 fn check_two_distance_chamfers_on_leaning_flats(turned: bool, swapped: bool) {
     use solidcore_ops::boolean::{boolean, BooleanOp};
 
@@ -44331,6 +44339,7 @@ fn check_two_distance_chamfers_on_leaning_flats(turned: bool, swapped: bool) {
         )
         .unwrap()
     };
+    let mut volume_errors = Vec::new();
     for (name, radius, height, c, lean, flat, round, expected) in [
         ("A", 50.0_f64, 90.0, 38.5, 0.05, 15.0, 11.0, 642_296.511_565),
         ("B", 5.0, 7.0, 4.8, 0.3, 0.45, 0.3, 506.708_705_2),
@@ -44379,13 +44388,16 @@ fn check_two_distance_chamfers_on_leaning_flats(turned: bool, swapped: bool) {
                     .unwrap();
             }
             let got = body.volume(1e-10).unwrap();
-            assert!(
-                (got - expected).abs() < 1e-8 * expected,
-                "{name} side {sign}, turned={turned}, swapped={swapped}: {got}, expected {expected}"
-            );
+            if (got - expected).abs() >= 1e-8 * expected || !got.is_finite() {
+                volume_errors.push(format!(
+                    "{name} side {sign}, turned={turned}, swapped={swapped}: {got}, expected {expected}"
+                ));
+            }
             assert_eq!(body.check(CheckLevel::All).unwrap().failures, 0);
         }
     }
+    // Retain both sides and the working neighbour's evidence even when B's first side fails.
+    assert!(volume_errors.is_empty(), "{}", volume_errors.join("\n"));
 }
 
 /// A's positive and B's negative edge used to end on the opposite edge's flat contact,
