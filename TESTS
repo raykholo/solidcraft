@@ -1,0 +1,5 @@
+solidcore loft_rails
+solidcore-sweep side_planes
+solidcore-sweep loft_rails
+kernel-solidcore loft_rails
+engine loft
