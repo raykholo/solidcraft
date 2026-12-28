@@ -5551,9 +5551,10 @@ fn shared_stretches(own: &[Seg2], others: &[Vec<Seg2>]) -> Option<Vec<Seg2>> {
         return None;
     }
     let mut alive = vec![true; segs.len()];
-    cancel_opposite_pairs(&segs, &of, &mut alive, ENDPOINT_JOIN_TOL);
+    let same = |a: &Seg2, b: &Seg2| same_seg(a, b, ENDPOINT_JOIN_TOL, MERGE_TOL);
+    cancel_opposite_pairs(&segs, &of, &mut alive, ENDPOINT_JOIN_TOL, same);
     if split_partial_overlaps(&mut segs, &mut of, &mut alive, ENDPOINT_JOIN_TOL) {
-        cancel_opposite_pairs(&segs, &of, &mut alive, ENDPOINT_JOIN_TOL);
+        cancel_opposite_pairs(&segs, &of, &mut alive, ENDPOINT_JOIN_TOL, same);
     }
     Some(segs.iter().zip(of.iter().zip(&alive)).filter(|(_, (of, alive))| **of == 0 && !**alive).map(|(s, _)| *s).collect())
 }
