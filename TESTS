@@ -1,0 +1,7 @@
+solidcore-kernel spline_section
+solidcore-kernel proto_topology
+solidcore-ops plates_leaving
+solidcore-ops coincid
+solidcore-ops boolean
+solidcraft-kernel-solidcore boolean
+solidcraft-engine boolean_regression
