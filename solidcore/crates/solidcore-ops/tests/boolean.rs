@@ -6417,6 +6417,112 @@ fn tilted_tube_and_ball(deg: f64) -> (f64, f64) {
     (tube, tube + 4.0 * PI / 3.0 - overlap)
 }
 
+/// A unit circle normal to `(-c,-s,0)`, swept `L` along x, bounds the cylinder
+/// `z^2 + y^2/c^2 = 1`, of volume `L pi c`. A unit ball at its far cap meets the
+/// wall on two circles `(L +/- s sin t, c sin t, cos t)`.
+/// At tilt `a = asin(|s|)`, integration along x over the section disc gives overlap
+/// `I0 = c Int_0^2pi (1-|s sin t|^3)/(3(1-s^2 sin^2 t)) dt`
+/// `= 4/3 (pi/2 - a + |s| c)`. On a quarter turn put `q = |s| sin t` and use
+/// `(1-q^3)/(1-q^2) = q + 1/(1+q)`; the integrals are `|s|` and `(pi/2-a)/c`.
+///
+/// Moving the ball `d` along x reduces the overlap by `pi c d`, with remainder
+/// `0 <= E <= pi c (|s| d^2 + c^2 d^3/3) < 4e-11 mm^3`. Slice parallel to the
+/// cap: the sphere disc has radius `sqrt(1-c^2 h^2)`, displaced `|s| h`, so the
+/// shared area contains a concentric disc of radius `sqrt(1-c^2 h^2) - |s| h`.
+/// Integrate the area deficit from `h=0` to `h=d` to get the bound.
+/// The absolute `1e-7 mm^3` integration allowance resolves the missing lobe,
+/// `4/3 (a - |s| c)`, about `1.8e-5 mm^3`. Reflection in y preserves volume.
+/// At zero tilt the overlap is the spherical cap `2 pi/3 - pi d + pi d^3/3`;
+/// that already correct neighbour stays in the same regression test (#42040).
+#[test]
+#[allow(clippy::disallowed_methods)] // the test's derived answer, not ops geometry
+fn a_ball_at_a_tilted_tubes_end_keeps_the_thin_lobes() {
+    use solidcore_ops::sweep::{sweep_placed, SweepFrame, SweepRoute};
+
+    all_fixes();
+    let length = 9.864_f64;
+    let ball_x = 9.864_020_692_262_25_f64;
+    let delta = ball_x - length;
+    let mut wrong = Vec::new();
+    for (s, c) in [
+        (0.027_278_120_431_990_3_f64, 0.999_627_882_837_257_6),
+        (-0.027_278_120_431_990_3, 0.999_627_882_837_257_6),
+        (0.0, 1.0),
+    ] {
+        let tube = || {
+            let profile = [Curve::Arc {
+                center: [0.0; 3],
+                axis: [-c, -s, 0.0],
+                reference: [0.0, 0.0, 1.0],
+                radius: 1.0,
+                start: 0.0,
+                end: 2.0 * PI,
+            }];
+            let path = [Curve::Line {
+                start: [0.0; 3],
+                end: [length, 0.0, 0.0],
+            }];
+            let (body, _, route) = sweep_placed(&profile, &path, SweepFrame::Follow, true).unwrap();
+            assert!(matches!(route, SweepRoute::Line));
+            through_record(&body)
+        };
+        let ball = || through_record(&make_sphere([ball_x, 0.0, 0.0], 1.0).unwrap());
+        let tube_volume = length * PI * c;
+        let ball_volume = 4.0 * PI / 3.0;
+        let common = if s == 0.0 {
+            2.0 * PI / 3.0 - PI * delta + PI * delta * delta * delta / 3.0
+        } else {
+            4.0 / 3.0 * (PI / 2.0 - det::asin(s.abs()) + s.abs() * c) - PI * c * delta
+        };
+        assert!((tube().volume(1e-10).unwrap() - tube_volume).abs() < 1e-7);
+        for (op, ball_first, want) in [
+            (BooleanOp::Union, false, tube_volume + ball_volume - common),
+            (BooleanOp::Union, true, tube_volume + ball_volume - common),
+            (BooleanOp::Intersect, false, common),
+            (BooleanOp::Intersect, true, common),
+            (BooleanOp::Subtract, false, tube_volume - common),
+            (BooleanOp::Subtract, true, ball_volume - common),
+        ] {
+            let (a, b) = if ball_first {
+                (ball(), tube())
+            } else {
+                (tube(), ball())
+            };
+            match boolean(a, b, op) {
+                Ok(Some(body)) => {
+                    let report = body.check(CheckLevel::All).unwrap();
+                    let got = body.volume(1e-10).unwrap();
+                    // The square neighbour has correct volume with this curvature warning.
+                    // Reject every other report, including Bad Infinite Region.
+                    let only_cusp_warning = report.failures == report.text.lines().count()
+                        && report.text.lines().all(|line| {
+                            line.starts_with(concat!(
+                                "SmBSplineCurve::Test #13 Bad CurveCusp: 2D BSplineCurve Warning: ",
+                                "Extremely small radius of curvature (often an almost kink point ",
+                                "- sometimes what's desired) (offset="
+                            )) && line.contains(", tolerance=")
+                                && line.contains(") [owner SmBSplineCurve] [edge ")
+                                && line.ends_with(']')
+                        });
+                    if !only_cusp_warning
+                        || !body.is_manifold_solid().unwrap()
+                        || (got - want).abs() > 1e-7
+                    {
+                        wrong.push(format!(
+                            "s={s} {op:?} ball_first={ball_first}: {got} vs {want}, {report:?}"
+                        ));
+                    }
+                }
+                other => wrong.push(format!(
+                    "s={s} {op:?} ball_first={ball_first}: {:?}",
+                    other.map(|body| body.is_some())
+                )),
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// #35905: a ball joined onto the far end of a tube swept with its circle 0.75°, 1° or 1.5° off
 /// square to its path (the app's bodies, `data/issue_35905_tilted_tube_and_ball.bodies.json.gz`)
 /// came back as the ball alone, 4 pi / 3, with no error: the kernel missed where the tube's
