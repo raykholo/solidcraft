@@ -174,6 +174,13 @@ pub(super) trait RecoveryOps {
         *index = io.curr_index;
         *corner_edgeuse = io.rollover_corner_eu;
         *corner_vertex = io.rollover_corner_v;
+        {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(),
+                "DIAG side_result rail={rail:?} index={} edge={:?} tangent={} opposite={} trim={} result={r:?}",
+                io.curr_index, io.side_edge, io.is_tangential_side_edge,
+                io.opposite_normals, io.trim_side_faces);
+        }
         r?;
         Ok(SideHit {
             edge: io.side_edge,
