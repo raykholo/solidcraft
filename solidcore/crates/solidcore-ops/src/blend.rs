@@ -4686,9 +4686,10 @@ fn blend_impl_tried(
         return Ok(made);
     }
     if let (Ok(blended), Some(planned)) = (&made, &to_mitres) {
+        fill_to_mitre::diag_planned(given, body, &planned.fills, options.contract);
         let failed = crate::session::failed_so_far();
         let made = match crate::attempts::run_opt("ops.blend.fill_to_mitre", || {
-            fill_to_mitre::join(body, blended, &planned.fills, options)
+            fill_to_mitre::join(given, body, blended, &planned.fills, options)
         }) {
             Ok(Some(filled)) => filled,
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
@@ -4697,6 +4698,7 @@ fn blend_impl_tried(
             // Certify the whole piece in an opening, or a whole mouth inside its wall footprint.
             Ok(None) | Err(_) => {
                 crate::session::failure_back(failed);
+                eprintln!("DIAG caller branch=check_unfilled after unsuccessful join");
                 fill_to_mitre::check_unfilled(given, body, &planned.fills, options.contract)?;
                 blended.clone()
             }

@@ -137,61 +137,123 @@ fn plan_on_copy(
 /// The rounded `body` with each of `fills` it lacks joined on, and `blended` with its faces'
 /// indices on the result. `None`, `body` untouched, where a piece cannot be built, does not
 /// close against the walls and the flat the round ended on (an opening in one of them), or a
-/// join makes or loses a solid. Pieces already present are left alone by exact subtraction.
+/// join makes or loses a solid. Pieces already present are left alone by exact subtraction;
+/// differences certified as openings of `original` stay open without undoing other fills.
 ///
 /// # Errors
 /// The kernel's from the joins; the contract's refusals of `options`; [`Error::ChangedMeanwhile`]
 /// where another call changed `body` meanwhile.
 pub(super) fn join(
+    original: &Body,
     body: &Body,
     blended: &Blended,
     fills: &[FillToMitre],
     options: BlendOptions,
 ) -> Result<Option<Blended>> {
+    let mut stage = "entry";
+    let result = join_steps(original, body, blended, fills, options, &mut stage);
+    eprintln!(
+        "DIAG join return stage={stage} result={:?}",
+        result.as_ref().map(Option::is_some),
+    );
+    result
+}
+
+/// The actual join, with its last attempted step recorded.
+#[allow(clippy::too_many_lines)]
+fn join_steps(
+    original: &Body,
+    body: &Body,
+    blended: &Blended,
+    fills: &[FillToMitre],
+    options: BlendOptions,
+    stage: &mut &'static str,
+) -> Result<Option<Blended>> {
+    *stage = "copy rounded";
     let (mut out, seen) = body.copy_counted()?;
+    *stage = "initial solids";
     let solids = out.solid_count()?;
+    *stage = "blend expectation";
     let expect = with_body(CALL, &out, |k, b| {
         Ok(Ok::<_, Error>(
             blend_expect(k, b, options.contract)?.judged_by(options.judge),
         ))
     })??;
+    *stage = "tag rounded";
     tag_step_end_faces(&out, &blended.made)?;
-    for fill in fills {
+    for (index, fill) in fills.iter().enumerate() {
+        eprintln!(
+            "DIAG actual join piece={index} end={:?} inside={:?}",
+            fill.end, fill.inside,
+        );
+        *stage = "build piece";
         let Some(piece) = piece(fill, options.contract)? else {
             return Ok(None);
         };
         // The whole piece, not one interior witness, decides whether anything is missing.
-        if boolean_with(
+        *stage = "piece minus current out";
+        let Some(missing) = boolean_with(
             piece.copy()?,
             out.copy()?,
             BooleanOp::Subtract,
             options.contract,
         )?
-        .is_none()
-        {
+        else {
+            eprintln!("DIAG actual join piece={index} branch=already present");
             continue;
+        };
+        diag_shape("actual join difference", &missing);
+        // The other end alternative can already be present except for an opening.
+        // Filling that void would put the pocket back and can discard a needed fill
+        // joined earlier in this loop. Certify the omission before attempting the union.
+        let failed = crate::session::failed_so_far();
+        let note = crate::session::note();
+        *stage = "opening certificate";
+        match omitted_in_opening(original, &piece, &missing) {
+            Ok(true) => {
+                eprintln!("DIAG actual join piece={index} branch=certified omission");
+                continue;
+            }
+            Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
+                return Err(e);
+            }
+            // An unavailable certificate changes nothing about the ordinary join.
+            Ok(false) | Err(_) => {
+                crate::session::failure_back(failed);
+                crate::session::note_back(note);
+            }
         }
+        *stage = "faces of piece";
         let [round, hidden] = read_body(CALL, &piece, |k, b| {
             Ok(Ok::<_, Error>(kernel::faces_of(k, b, fill)?))
         })??;
+        *stage = "tag piece";
         tag_step_end_faces(&piece, &round)?;
+        *stage = "hide piece faces";
         hide(&piece, &hidden)?;
+        *stage = "union";
         let Some(joined) = boolean_with(out, piece, BooleanOp::Union, options.contract)? else {
             return Ok(None);
         };
         out = joined;
+        *stage = "surviving hidden faces";
         if any_hidden(&out)? {
             return Ok(None);
         }
     }
+    *stage = "final solid count";
     if out.solid_count()? != solids {
         return Ok(None);
     }
+    *stage = "final validity";
     with_body(CALL, &out, |k, b| done(k, b, expect, options.contract))??;
+    *stage = "take made faces";
     let made = take_step_end_faces(&out)?;
+    *stage = "install filled copy";
     if !body.take_from_unchanged(&out, seen) {
         return Err(Error::ChangedMeanwhile);
     }
+    *stage = "filled success";
     Ok(Some(Blended {
         made,
         ..blended.clone()
@@ -223,7 +285,9 @@ pub(super) fn check_unfilled(
     fills: &[FillToMitre],
     contract: Contract,
 ) -> Result<()> {
-    match unfilled_in_openings(original, rounded, fills, contract) {
+    let proof = unfilled_in_openings(original, rounded, fills, contract);
+    eprintln!("DIAG check_unfilled return={proof:?}");
+    match proof {
         Ok(true) => Ok(()),
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => Err(e),
         Ok(false) | Err(_) => Err(Error::Refused {
@@ -240,13 +304,13 @@ fn unfilled_in_openings(
     fills: &[FillToMitre],
     contract: Contract,
 ) -> Result<bool> {
-    let openings = read_body(CALL, original, |k, b| {
-        Ok(Ok::<_, Error>(kernel::openings(k, b)?))
-    })??;
-    for fill in fills {
+    for (index, fill) in fills.iter().enumerate() {
+        eprintln!("DIAG guard piece={index} stage=build piece");
         let Some(piece) = piece(fill, contract)? else {
+            eprintln!("DIAG guard piece={index} branch=empty piece refusal");
             return Ok(false);
         };
+        eprintln!("DIAG guard piece={index} stage=piece minus rounded");
         let Some(missing) = boolean_with(
             piece.copy()?,
             rounded.copy()?,
@@ -254,18 +318,34 @@ fn unfilled_in_openings(
             contract,
         )?
         else {
+            eprintln!("DIAG guard piece={index} branch=already present");
             continue;
         };
+        diag_shape("guard difference", &missing);
         // A pocket may cut a corner off a piece that is otherwise there: only what is
         // missing has to be the pocket's.
-        if read_body(CALL, &missing, |k, b| kernel::in_opening(k, b, &openings))?
-            || read_body(CALL, &piece, |k, b| kernel::covers_opening(k, b, &openings))?
-        {
+        eprintln!("DIAG guard piece={index} stage=opening certificate");
+        if omitted_in_opening(original, &piece, &missing)? {
+            eprintln!("DIAG guard piece={index} branch=certified omission");
             continue;
         }
+        eprintln!("DIAG guard piece={index} branch=uncertified difference refusal");
         return Ok(false);
     }
     Ok(true)
+}
+
+/// Whether the existing opening certificates permit leaving this difference unfilled.
+/// Construction and final validation ask the same question of the same whole piece.
+fn omitted_in_opening(original: &Body, piece: &Body, missing: &Body) -> Result<bool> {
+    eprintln!("DIAG actual certificates stage=read openings");
+    let openings = read_body(CALL, original, |k, b| {
+        Ok(Ok::<_, Error>(kernel::openings(k, b)?))
+    })??;
+    let contained = read_body(CALL, missing, |k, b| kernel::in_opening(k, b, &openings));
+    let covered = read_body(CALL, piece, |k, b| kernel::covers_opening(k, b, &openings));
+    eprintln!("DIAG actual certificates in_opening={contained:?} covers_opening={covered:?}");
+    Ok(contained? || covered?)
 }
 
 /// Marks the faces of `piece` at the places `hidden`, which its join must leave nothing of.
@@ -292,4 +372,73 @@ fn any_hidden(out: &Body) -> Result<bool> {
                 .any(|(_, a)| a.attribute_id() == HIDDEN_ID)
         }))
     })
+}
+
+/// Measurements only: neither a volume nor a box decides acceptance.
+fn diag_shape(label: &str, body: &Body) {
+    let failed = crate::session::failed_so_far();
+    let note = crate::session::note();
+    let volume = body.volume(1e-12);
+    let bounds = crate::session::measure_body(CALL, body, |k, b| {
+        solidcore::query::brep::calculate_bounding_box(
+            k,
+            &mut *b,
+            solidcore::query::brep::BoundingBoxOptions::default(),
+        )
+        .map(Some)
+    });
+    eprintln!("DIAG {label} volume={volume:?} bounds={bounds:?}");
+    crate::session::failure_back(failed);
+    crate::session::note_back(note);
+}
+
+/// Inspect every alternative against the unchanged rounded body, even if the join exits early.
+pub(super) fn diag_planned(
+    original: &Body,
+    rounded: &Body,
+    fills: &[FillToMitre],
+    contract: Contract,
+) {
+    let failed = crate::session::failed_so_far();
+    let note = crate::session::note();
+    diag_shape("rounded before fills", rounded);
+    let openings = read_body(CALL, original, |k, b| {
+        Ok(Ok::<_, Error>(kernel::openings(k, b)?))
+    })
+    .and_then(std::convert::identity);
+    eprintln!("DIAG openings={openings:?} planned={}", fills.len());
+    for (index, fill) in fills.iter().enumerate() {
+        eprintln!("DIAG planned piece={index} fill={fill:?}");
+        let inspected = (|| -> Result<()> {
+            let Some(piece) = piece(fill, contract)? else {
+                eprintln!("DIAG planned piece={index} branch=empty piece");
+                return Ok(());
+            };
+            diag_shape("planned piece", &piece);
+            let Some(missing) = boolean_with(
+                piece.copy()?,
+                rounded.copy()?,
+                BooleanOp::Subtract,
+                contract,
+            )?
+            else {
+                eprintln!("DIAG planned piece={index} branch=empty difference");
+                return Ok(());
+            };
+            diag_shape("planned piece minus rounded", &missing);
+            if let Ok(openings) = &openings {
+                let contained =
+                    read_body(CALL, &missing, |k, b| kernel::in_opening(k, b, openings));
+                let covered =
+                    read_body(CALL, &piece, |k, b| kernel::covers_opening(k, b, openings));
+                eprintln!(
+                    "DIAG planned piece={index} in_opening={contained:?} covers_opening={covered:?}",
+                );
+            }
+            Ok(())
+        })();
+        eprintln!("DIAG planned piece={index} inspection={inspected:?}");
+    }
+    crate::session::failure_back(failed);
+    crate::session::note_back(note);
 }
