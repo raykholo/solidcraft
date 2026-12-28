@@ -1,0 +1,1 @@
+offset: Chamfers retain the input beyond their rails, choose the removed strip from the selected edge, and compare retry contact distances after choosing their section offsets.

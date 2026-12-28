@@ -3531,23 +3531,53 @@ impl FilletBrep {
                     }
                     pieces.push((index, bin2));
                 }
+                // A chamfer removes the strip back to the selected edge. Prefer its
+                // incident piece when that edge still bounds one of these split faces.
+                // The opposite boundary of an analytic blend surface need not be a rail;
+                // its parameterization cannot decide which part of the input survives.
+                let seed = if fs.chamfer.is_some()
+                    && !fs.reverse_trim
+                    && fs.rolled_faces.iter().all(Option::is_none)
+                    && fs.rolled_edges.iter().all(Option::is_none)
+                {
+                    fs.edgeuse(ii)?
+                        .map(|eu| eu1::edge(target, eu))
+                        .transpose()?
+                        .flatten()
+                } else {
+                    None
+                };
+                let at_seed = match seed {
+                    Some(seed) => piece_at_selected_edge(target, seed, &edgeuses, &pieces)?,
+                    None => None,
+                };
+                std::eprintln!("SIDE seed={seed:?} at_seed={at_seed:?} pieces={pieces:?} mid={mid_pnt:?}");
                 // The fillet's side at the rail is the chord to the other rail, square to
                 // this one ([`fillet_side_at_rail`]); where the chord has no side, the
                 // fillet face's binormal as before ([`chosen_piece`]).
-                let inside = chosen_piece(&pieces, fillet_eval.binormal, || {
-                    // On an acute edge the chord may point into the retained face. Its
-                    // projection towards the piece to remove has the sign of the opposite
-                    // offset (see fillet_side_at_rail). The selected edge bounds that piece.
-                    if let Some(chamfer) = fs.chamfer {
-                        let [r0, r1] = chamfer.offsets()?;
-                        let opposite = if ii == 0 { r1 } else { r0 };
-                        if opposite <= 0.0 {
-                            let seed_use = fs.edgeuse(ii)?.ok_or_else(|| {
-                                invalid(OP_TRIM, "a chamfer rail has no selected edge use")
-                            })?;
-                            let seed = eu1::edge(target, seed_use)?.ok_or_else(|| {
-                                invalid(OP_TRIM, "the chamfer's selected edge use has no edge")
-                            })?;
+                let inside = if at_seed.is_some() {
+                    at_seed
+                } else {
+                    chosen_piece(&pieces, fillet_eval.binormal, || {
+                        // On an ordinary chamfer the selected edge bounds the removed
+                        // strip even when the opposite offset is positive. A rolled rail
+                        // keeps its previous rule, including signed acute-wedge offsets.
+                        let signed_seed = match fs.chamfer {
+                            Some(chamfer) => {
+                                let [r0, r1] = chamfer.offsets()?;
+                                let opposite = if ii == 0 { r1 } else { r0 };
+                                if opposite <= 0.0 {
+                                    fs.edgeuse(ii)?
+                                        .map(|eu| eu1::edge(target, eu))
+                                        .transpose()?
+                                        .flatten()
+                                } else {
+                                    None
+                                }
+                            }
+                            None => None,
+                        };
+                        if let Some(seed) = seed.or(signed_seed) {
                             let nearest = crate::query::api_queries::edge_closest_point(
                                 k, target, seed, mid_pnt,
                             )?;
@@ -3557,23 +3587,24 @@ impl FilletBrep {
                                 nearest.closest.point,
                             ));
                         }
-                    }
-                    let other = if let Some(p) = self.same_station_other_rail_point(
-                        k,
-                        fillet_brep,
-                        fb_face,
-                        geom,
-                        ii,
-                        mid_pnt,
-                        fillet_eval.uv,
-                        fillet_eval.tangent,
-                    )? {
-                        Some(p)
-                    } else {
-                        self.other_rail_point(k, geom, ii, mid_pnt)?
-                    };
-                    Ok(other.and_then(|o| fillet_side_at_rail(mid_pnt, fillet_eval.tangent, o)))
-                })?;
+                        let other = if let Some(p) = self.same_station_other_rail_point(
+                            k,
+                            fillet_brep,
+                            fb_face,
+                            geom,
+                            ii,
+                            mid_pnt,
+                            fillet_eval.uv,
+                            fillet_eval.tangent,
+                        )? {
+                            Some(p)
+                        } else {
+                            self.other_rail_point(k, geom, ii, mid_pnt)?
+                        };
+                        Ok(other.and_then(|o| fillet_side_at_rail(mid_pnt, fillet_eval.tangent, o)))
+                    })?
+                };
+                std::eprintln!("SIDE chosen={inside:?} rail={ii} selected={seed:?}");
                 // (a loop, not a lookup, so the marking below keeps upstream's shape)
                 for (index, &eu) in edgeuses.iter().enumerate().step_by(2) {
                     // The inside piece (and all Faces connected to it) get marked for
@@ -3985,6 +4016,31 @@ fn beyond_rolled_edge(solver: &FilletSolver, rail: usize, face: Option<FaceId>) 
         && face.is_some()
         && solver.rolled_edges.get(rail).is_some_and(Option::is_some)
         && solver.rolled_faces.get(rail).copied().flatten() == face
+}
+
+/// The unique split piece incident to the selected edge, if it still bounds a candidate.
+/// This is a topological side certificate, independent of the blend surface's coordinates.
+/// A rail that crosses the edge or rolls onto another face supplies no such certificate.
+fn piece_at_selected_edge(
+    target: &Brep,
+    selected: EdgeId,
+    edgeuses: &[EdgeuseId],
+    pieces: &[(usize, Vec3)],
+) -> Result<Option<usize>> {
+    let seed_faces = edge::faces(target, selected, None)?;
+    let mut found = None;
+    for &(index, _) in pieces {
+        let Some(&eu) = edgeuses.get(index) else {
+            continue;
+        };
+        if eu1::face(target, eu)?.is_some_and(|face| seed_faces.contains(&face)) {
+            if found.is_some() {
+                return Ok(None);
+            }
+            found = Some(index);
+        }
+    }
+    Ok(found)
 }
 
 /// The piece the trim deletes along a rail, of `pieces` ([`inside_piece`]): the one on

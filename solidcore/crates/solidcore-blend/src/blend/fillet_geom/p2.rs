@@ -1547,7 +1547,7 @@ fn own_rail_end(
     Ok(found)
 }
 
-/// Whether a held chamfer's section belongs to its selected edge. The supports' tangent planes
+/// Whether a chamfer's section belongs to its selected edge. The supports' tangent planes
 /// at the two feet meet, in the section's plane, at the edge the section chamfers
 /// ([`tangent_planes_meet`]): on the edge itself where the supports are flat, and off it by
 /// their curvature where they are not. At a cap the meeting point can also lie beyond the
@@ -1568,9 +1568,14 @@ fn rail_section_belongs_to_edge(
     use crate::surface::procedural_blend::chamfer::StationSize;
 
     let fs = solvers.solver(RailSolvers::geom_solver(fb, g)?)?;
-    let Some(StationSize::Setbacks(_)) = fs.station_size() else {
-        return Ok(true);
+    let measure_edge = match fs.station_size() {
+        Some(StationSize::Setbacks(_)) => true,
+        None => fs.chamfer.is_some(),
+        _ => false,
     };
+    if !measure_edge {
+        return Ok(true);
+    }
     if fs.rolled_faces.iter().any(Option::is_some) || fs.rolled_edges.iter().any(Option::is_some) {
         return Ok(true);
     }
@@ -1738,6 +1743,7 @@ fn section_belongs_to_edge_component(
         let best = if local_edge { &mut local } else { &mut remote };
         *best = Some(best.map_or(distance, |old| old.min(distance)));
     }
+    std::eprintln!("ROOT selected={selected:?} component={component:?} shared={shared:?} meet={meet:?} local={local:?} remote={remote:?} tol={tol}");
     Ok(match (local, remote) {
         (Some(local), Some(remote)) => local <= remote + tol,
         _ => true,

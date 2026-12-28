@@ -538,54 +538,171 @@ pub(crate) fn beside_a_cone(
     cone: &ConeAbout,
     distances: [f64; 2],
 ) -> Option<[f64; 2]> {
-    let [on_flat, on_cone] = distances;
-    if !distances.iter().all(|d| d.is_finite() && *d > 0.0) {
-        return None;
+    ConeSection {
+        at,
+        into_flat,
+        into_cone,
+        cone: *cone,
     }
-    // off each face towards the other, square to the face in the section
-    let off_flat = (into_cone - into_flat * into_cone.dot(into_flat))
-        .unitize()
-        .ok()?;
-    let off_cone = (into_flat - into_cone * into_flat.dot(into_cone))
-        .unitize()
-        .ok()?;
-    // the cone bends to its axis, away from its tangent `into_cone`
-    let bends_to_flat = cone.outward(at)?.dot(off_cone) < 0.0;
-    let to_axis = if bends_to_flat { off_cone } else { -off_cone };
-    let foot = |turn: f64| {
-        let (s, c) = det::sin_cos(turn);
-        at + (into_cone * c + to_axis * s) * on_cone
-    };
-    // the tangent is outside the cone; turned towards the axis, the distance's end meets it
-    let (mut outside, mut inside) = (0.0, 0.5 * crate::math::PI);
-    if !cone.holds(foot(inside)) {
-        return None;
+    .offsets(distances)
+}
+
+/// The exact normal section used to measure a cone/flat chamfer at its reference station.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConeSection {
+    pub(crate) at: Point3,
+    pub(crate) into_flat: Vec3,
+    pub(crate) into_cone: Vec3,
+    pub(crate) cone: ConeAbout,
+}
+
+impl ConeSection {
+    /// The flat's inward normal and the direction in the section towards the cone's axis.
+    fn frame(self) -> Option<(Vec3, Vec3, bool)> {
+        let Self {
+            at,
+            into_flat,
+            into_cone,
+            cone,
+        } = self;
+        let off_flat = (into_cone - into_flat * into_cone.dot(into_flat))
+            .unitize()
+            .ok()?;
+        let off_cone = (into_flat - into_cone * into_flat.dot(into_cone))
+            .unitize()
+            .ok()?;
+        let bends_to_flat = cone.outward(at)?.dot(off_cone) < 0.0;
+        Some((
+            off_flat,
+            if bends_to_flat { off_cone } else { -off_cone },
+            bends_to_flat,
+        ))
     }
-    for _ in 0..80 {
-        let middle = 0.5 * (outside + inside);
-        if cone.holds(foot(middle)) {
-            inside = middle;
-        } else {
-            outside = middle;
+
+    /// The cone's contact a straight distance `distance` from the edge in this section.
+    /// The second result is the cone's unit normal towards the other support there.
+    fn foot(self, distance: f64) -> Option<(Point3, Vec3)> {
+        if !(distance.is_finite() && distance > 0.0) {
+            return None;
         }
+        let (_, to_axis, bends_to_flat) = self.frame()?;
+        let foot = |turn: f64| {
+            let (s, c) = det::sin_cos(turn);
+            self.at + (self.into_cone * c + to_axis * s) * distance
+        };
+        let (mut outside, mut inside) = (0.0, 0.5 * crate::math::PI);
+        if !self.cone.holds(foot(inside)) {
+            return None;
+        }
+        for _ in 0..80 {
+            let middle = 0.5 * (outside + inside);
+            if self.cone.holds(foot(middle)) {
+                inside = middle;
+            } else {
+                outside = middle;
+            }
+        }
+        let foot = foot(inside);
+        let outward = self.cone.outward(foot)?;
+        Some((foot, if bends_to_flat { -outward } else { outward }))
     }
-    let foot = foot(inside);
-    let outward = cone.outward(foot)?;
-    let normal = if bends_to_flat { -outward } else { outward };
-    let reach = normal.dot(into_flat);
-    if reach.abs() <= 1e-12 {
-        return None;
+
+    /// Offsets of the requested contacts. This and [`Self::setbacks`] use the same cone
+    /// section, including the axial part of its three-dimensional normal.
+    fn offsets(self, distances: [f64; 2]) -> Option<[f64; 2]> {
+        let [on_flat, on_cone] = distances;
+        if !distances.iter().all(|d| d.is_finite() && *d > 0.0) {
+            return None;
+        }
+        let Self {
+            at,
+            into_flat,
+            cone,
+            ..
+        } = self;
+        let (off_flat, _, bends_to_flat) = self.frame()?;
+        let (foot, normal) = self.foot(on_cone)?;
+        let reach = normal.dot(into_flat);
+        if reach.abs() <= 1e-12 {
+            return None;
+        }
+        let off_the_cone = (on_flat - (foot - at).dot(into_flat)) / reach;
+        let off_the_flat = (foot - at + normal * off_the_cone).dot(off_flat);
+        // The cone's normal meets the axis this far from the foot, its centre of curvature.
+        let to_centre = cone.beside(foot).0.length() * (1.0 + cone.tan_angle * cone.tan_angle).sqrt();
+        let stands_off = off_the_flat.is_finite()
+            && off_the_cone.is_finite()
+            && off_the_flat > 0.0
+            && off_the_cone > 0.0
+            && (!bends_to_flat || off_the_cone < to_centre);
+        stands_off.then_some([off_the_flat, off_the_cone])
     }
-    let off_the_cone = (on_flat - (foot - at).dot(into_flat)) / reach;
-    let off_the_flat = (foot - at + normal * off_the_cone).dot(off_flat);
-    // the cone's normal meets the axis this far from the foot, its centre of curvature
-    let to_centre = cone.beside(foot).0.length() * (1.0 + cone.tan_angle * cone.tan_angle).sqrt();
-    let stands_off = off_the_flat.is_finite()
-        && off_the_cone.is_finite()
-        && off_the_flat > 0.0
-        && off_the_cone > 0.0
-        && (!bends_to_flat || off_the_cone < to_centre);
-    stands_off.then_some([off_the_flat, off_the_cone])
+
+    /// The actual contacts of fixed offsets `[off the flat, off the cone]` on this section.
+    /// `guess` seeds the cone's contact distance; it does not set the answer. Solve
+    /// `(Q(d) - E + r_cone N(Q(d))) . n_flat = r_flat`, then project that spine point onto
+    /// the flat. Unlike offsets evaluated at edge wedges, these are sizes at the contacts.
+    ///
+    /// `Q'` follows by differentiating the cone equation in the section plane. The normal's
+    /// derivative is that of its radial unit vector; its axial component is constant. The
+    /// solve is bounded to 80 steps, as the section's existing contact solve is.
+    pub(crate) fn setbacks(self, offsets: [f64; 2], guess: f64, tol: f64) -> Option<[f64; 2]> {
+        let [off_flat, off_cone] = offsets;
+        if !offsets.into_iter().all(|r| r.is_finite() && r > 0.0) {
+            return None;
+        }
+        let (flat_normal, _, bends_to_flat) = self.frame()?;
+        let mut distance = guess;
+        for _ in 0..80 {
+            let (foot, normal) = self.foot(distance)?;
+            let spine = foot - self.at + normal * off_cone;
+            let residual = spine.dot(flat_normal) - off_flat;
+            if residual == 0.0 {
+                break;
+            }
+            let radial = self.cone.beside(foot).0;
+            let rho = radial.length();
+            let outward = self.cone.outward(foot)?;
+            let ray = (foot - self.at) / distance;
+            let section_normal = self.into_flat.cross(flat_normal).unitize().ok()?;
+            let across = section_normal.cross(ray);
+            let denominator = outward.dot(across);
+            if !(rho > 0.0 && denominator.is_finite() && denominator != 0.0) {
+                return None;
+            }
+            let rate = ray - across * (outward.dot(ray) / denominator);
+            let radial_rate = rate - self.cone.axis * rate.dot(self.cone.axis);
+            let radial_unit = radial / rho;
+            let normal_rate = (radial_rate - radial_unit * radial_unit.dot(radial_rate))
+                / (rho * (1.0 + self.cone.tan_angle * self.cone.tan_angle).sqrt());
+            let normal_rate = if bends_to_flat {
+                -normal_rate
+            } else {
+                normal_rate
+            };
+            let slope = (rate + normal_rate * off_cone).dot(flat_normal);
+            let next = distance - residual / slope;
+            if !(next.is_finite() && next > 0.0) {
+                return None;
+            }
+            if next == distance {
+                break;
+            }
+            distance = next;
+        }
+        let (foot, normal) = self.foot(distance)?;
+        let spine = foot - self.at + normal * off_cone;
+        let flat_contact = spine - flat_normal * off_flat;
+        let flat_distance = flat_contact.dot(self.into_flat);
+        let residual = flat_contact.dot(flat_normal);
+        let to_centre = self.cone.beside(foot).0.length()
+            * (1.0 + self.cone.tan_angle * self.cone.tan_angle).sqrt();
+        (residual.abs() <= tol
+            && flat_distance.is_finite()
+            && flat_distance > 0.0
+            && (!bends_to_flat || off_cone < to_centre))
+        .then_some([flat_distance, foot.distance(self.at)])
+    }
 }
 
 /// The arc length along a face that bends by `kappa` to the point the straight distance `d`
@@ -661,6 +778,20 @@ pub(crate) fn foot_of_offsets(wedge: f64, kappa: [f64; 2], r: [f64; 2], on: usiz
     u.is_finite()
         .then(|| add(fixed, scale(slope, u)))
         .and_then(|p| if on == 0 { a } else { b }.arc_of(p))
+}
+
+/// Straight distances from the edge to both contacts of fixed offsets on an exact circular
+/// or straight section. [`foot_of_offsets`] returns arc lengths, so curved contacts need their
+/// chord lengths before they can be compared with requested distances.
+pub(crate) fn setbacks_of_offsets(
+    wedge: f64,
+    kappa: [f64; 2],
+    offsets: [f64; 2],
+) -> Option<[f64; 2]> {
+    let [a, b] = supports(wedge, kappa);
+    let pa = a.point(foot_of_offsets(wedge, kappa, offsets, 0)?);
+    let pb = b.point(foot_of_offsets(wedge, kappa, offsets, 1)?);
+    Some([dot(pa, pa).sqrt(), dot(pb, pb).sqrt()])
 }
 
 #[cfg(test)]
@@ -960,6 +1091,20 @@ mod tests {
         let r = (1.0 - x) / along;
         assert!(close(solid[1], r), "{solid:?} against {r}");
         assert!(close(solid[0], y - r * y / d), "{solid:?}");
+        let section = ConeSection {
+            at,
+            into_flat: inward,
+            into_cone: down,
+            cone: narrowing(),
+        };
+        // Inversion must measure its contacts rather than return its initial guess.
+        for guessed_distance in [0.8, 1.0, 1.2] {
+            let measured = section.setbacks(solid, guessed_distance, 0.5e-5).unwrap();
+            assert!(
+                close(measured[0], 1.0) && close(measured[1], 1.0),
+                "{measured:?}"
+            );
+        }
         let bore = beside_a_cone(at, -inward, down, &narrowing(), [1.0, 1.0]).unwrap();
         let r = (1.0 + x) / along;
         assert!(close(bore[1], r), "{bore:?} against {r}");
