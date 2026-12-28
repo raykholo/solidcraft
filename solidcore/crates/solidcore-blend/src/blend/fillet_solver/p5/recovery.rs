@@ -1432,6 +1432,7 @@ impl Recovery<'_> {
                     }
                     continue;
                 };
+                eprintln!("CONTACT side geom={current_geom:?} which={which} rail={:?} side={side:?} index={} count={} interval={:?}", rail.edge, rail.index, rail.count, cc.at(rail.index)?);
                 if cc.at(rail.index)?.mid.point_class() == PointClassType::Unknown {
                     let original_face = caller(
                         self.fillets.fillet_edge(rail.edge)?.original_face(),
@@ -1550,6 +1551,7 @@ impl Recovery<'_> {
             let mut guess = 0.0;
             if corner_eu.is_none() {
                 let [p0, p1] = params;
+                eprintln!("CONTACT rollover_end geom={current_geom:?} first={first} last={last} p0={p0:.17e} p1={p1:.17e} diff={:e} threshold=1e-3 same={} ordered={}", (p0-p1).abs(), (p0-p1).abs() < 1.0e-3, p0 < p1);
                 if (p0 - p1).abs() < 1.0e-3 {
                     guess = p0;
                     for r in &mut rails {

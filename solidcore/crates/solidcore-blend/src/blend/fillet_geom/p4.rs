@@ -2423,7 +2423,9 @@ impl FilletBrep {
     ) -> Result<()> {
         // A section has no area. Its end curves remain available to the adjacent
         // corner faces and the edge map, but it contributes no fillet face.
-        if self.is_section(g)? {
+        let section = self.is_section(g)?;
+        eprintln!("CONTACT stage=FACE geom={g:?} section={section}");
+        if section {
             return Ok(());
         }
         // check state - must have a FilletSurface

@@ -1,0 +1,1 @@
+blend: consumed injective rails use the body zone and vertex tolerances and share one section parameter, independent of placement and radius rounding (#42385)

@@ -976,3 +976,237 @@ fn a_positive_recess_corner_span_survives_beside_the_collapsed_span() {
         "{at_floor}"
     );
 }
+
+/// Area added by the upright round is r^2(cot(w/2)-(pi-w)/2):
+/// the two tangent triangles minus the sector of angle pi-w. Extrusion adds
+/// d times that area. Each straight rim removes a quarter-disk complement,
+/// A=(1-pi/4)r^2, along L1+L2-2r*cot(w/2). For the curved rim, put
+/// q=2r-sqrt(r^2-t^2), 0<=t<=r. Its removed strip has first moment
+/// int((q^2-r^2)/2)dt = r^3(11/6-pi/2). Pappus multiplies this by
+/// pi-w about the upright round's axis. Their sum is the volume change below.
+/// At w=pi/2, d=r=3, L1=L2=30 and initial volume 3700, it reduces to
+/// 3241+90*pi+27*pi^2/4, independently agreeing with `recess_corner_volume`.
+/// The formula uses the requested r even a hair above d: the missing slab's
+/// volume tends to zero with |r-d|, well below the existing 1e-4 mm^3 bound
+/// for the 1e-12 mm perturbation. No expected radius is snapped to d.
+fn wedge_round_volume_change(w: f64, d: f64, r: f64, lengths: [f64; 2]) -> f64 {
+    let pi = std::f64::consts::PI;
+    let cot = 1.0 / (0.5 * w).tan();
+    d * r * r * (cot - (pi - w) / 2.0)
+        - (1.0 - pi / 4.0) * r * r * (lengths[0] + lengths[1] - 2.0 * r * cot)
+        - (pi - w) * r * r * r * (11.0 / 6.0 - pi / 2.0)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RecessWedge {
+    turn: f64,
+    origin: [f64; 2],
+    lengths: [f64; 2],
+    back: f64,
+    depth: f64,
+    floor: f64,
+    mirrored: bool,
+}
+
+impl RecessWedge {
+    /// The plate is -B<=dot(u,p)<=L1, -B<=dot(v,p)<=L2, extruded H.
+    /// Its area is (L1+B)(L2+B)/sin(w). The void's four corners are 0,
+    /// L1*u, the intersection of the two far planes, L2*v, with area
+    /// (2*L1*L2-cos(w)(L1^2+L2^2))/(2*sin(w)) by the shoelace formula.
+    /// Far planes are perpendicular to each rim, so their lengths are L1,L2
+    /// and the quarter-circle strips have no extra oblique-end wedges.
+    fn check(self, angle: f64, delta: f64, reverse: bool, may_refuse: bool) {
+        use solidcore::curve::curve::Curve;
+        use solidcore::curve::line::Line;
+        use solidcore::sweep::api_brep::create_linear_sweep;
+        use solidcore::Vec3;
+
+        let mut k = kernel(|f| *f = UpstreamFixes::all());
+        let w = angle.to_radians();
+        let (sin, cos) = w.sin_cos();
+        let (s, c) = self.turn.to_radians().sin_cos();
+        let map = |p: Point3| {
+            let x = if self.mirrored { -p.x } else { p.x };
+            Point3::new(
+                self.origin[0] + c * x - s * p.y,
+                self.origin[1] + s * x + c * p.y,
+                p.z,
+            )
+        };
+        let [l1, l2] = self.lengths;
+        let b = self.back;
+        let h = self.floor + self.depth;
+        let polygon = |k: &mut Kernel, points: [Point3; 4], height: f64| {
+            let curves: Vec<_> = points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(&a, &b)| {
+                    Curve::from(Line::create_line_segment(3, map(a), map(b), None).unwrap())
+                })
+                .collect();
+            let refs: Vec<_> = curves.iter().map(Some).collect();
+            create_linear_sweep(k, &refs, Vec3::Z, height, true).unwrap()
+        };
+        let plate = polygon(
+            &mut k,
+            [(-b, -b), (l1, -b), (l1, l2), (-b, l2)]
+                .map(|(a, b)| Point3::new(a, (b - cos * a) / sin, 0.0)),
+            h,
+        );
+        let far = 4.0 * (l1 + l2 + b);
+        let u = Vec3::X;
+        let v = Vec3::new(cos, sin, 0.0);
+        let tool = polygon(
+            &mut k,
+            [Vec3::ZERO, far * u, far * (u + v), far * v].map(|mut p| {
+                p.z = self.floor;
+                p
+            }),
+            self.depth + 3.0,
+        );
+        let mut body = boolean_difference(&mut k, plate, tool).unwrap();
+        let plate_area = (l1 + b) * (l2 + b) / sin;
+        let void_area = (2.0 * l1 * l2 - cos * (l1 * l1 + l2 * l2)) / (2.0 * sin);
+        let before = plate_area * h - void_area * self.depth;
+        assert!((volume(&k, &mut body) - before).abs() < 1e-4);
+        let corner = Point3::new(0.0, 0.0, h);
+        let mut edges = [
+            edge_between(
+                &k,
+                &body,
+                map(corner).to_array(),
+                map(corner + l1 * u).to_array(),
+            ),
+            edge_between(
+                &k,
+                &body,
+                map(corner).to_array(),
+                map(corner + l2 * v).to_array(),
+            ),
+            edge_between(
+                &k,
+                &body,
+                map(corner).to_array(),
+                map(Point3::new(0.0, 0.0, self.floor)).to_array(),
+            ),
+        ];
+        if reverse {
+            edges.reverse();
+        }
+        let r = self.depth + delta;
+        let result = fillet_edges(&mut k, &mut body, &edges, r, 1, 1, 1.0);
+        if may_refuse && result.is_err() {
+            return;
+        }
+        result.unwrap_or_else(|error| {
+            panic!("{self:?}, w={angle}, r={r}, reverse={reverse}: {error:?}")
+        });
+        assert!(is_manifold_solid(&body).unwrap());
+        let checked = check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap();
+        assert!(checked.lines().is_empty(), "{:?}", checked.lines());
+        let expected = before + wedge_round_volume_change(w, self.depth, r, self.lengths);
+        let actual = volume(&k, &mut body);
+        assert!(
+            (actual - expected).abs() < 1e-4,
+            "{self:?}, w={angle}, r={r}: {actual} != {expected}"
+        );
+    }
+}
+
+/// Unapplied diagnostic: finish the table even when an individual construction refuses.
+#[test]
+fn diagnose_recess_corner_contacts() {
+    for case in recess_wedges() {
+        for angle in [60.0, 90.0, 120.0] {
+            for delta in [-1e-4, -1e-5, -1e-9, -1e-12, 0.0, 1e-12] {
+                for reverse in [false, true] {
+                    eprintln!("CONTACT case={case:?} angle={angle} delta={delta} reverse={reverse}");
+                    let result = std::panic::catch_unwind(|| case.check(angle, delta, reverse, false));
+                    eprintln!("CONTACT finished={}", result.is_ok());
+                }
+            }
+        }
+    }
+}
+
+fn recess_wedges() -> [RecessWedge; 3] {
+    [
+        RecessWedge {
+            turn: 0.0,
+            origin: [0.0, 0.0],
+            lengths: [20.0, 20.0],
+            back: 30.0,
+            depth: 3.0,
+            floor: 1.0,
+            mirrored: false,
+        },
+        RecessWedge {
+            turn: 30.0,
+            origin: [0.1, 0.2],
+            lengths: [15.3, 20.0],
+            back: 30.0,
+            depth: 3.0,
+            floor: 1.1,
+            mirrored: true,
+        },
+        RecessWedge {
+            turn: 90.0,
+            origin: [10.0, 10.0],
+            lengths: [25.0, 30.0],
+            back: 30.0,
+            depth: 5.0,
+            floor: 2.0,
+            mirrored: false,
+        },
+    ]
+}
+
+/// Default square placement is `FACE` in `RUN.txt`; near-depth radii are `ROLL`.
+/// Every row uses the hand integral above, with 60/90/120 degree void angles.
+/// Before the repair the endpoint equality gate retains the upright continuation,
+/// or the independently projected spine parameters spuriously create a face.
+#[test]
+fn recess_corner_sections_are_independent_of_placement_size_and_rounding() {
+    let mut default = recess_wedges()[0];
+    default.back = 12.0;
+    for delta in [0.0, -1e-12, 1e-12, -1e-9] {
+        default.check(90.0, delta, false, false);
+    }
+    for case in recess_wedges() {
+        for angle in [60.0, 90.0, 120.0] {
+            for delta in [0.0, -1e-12, 1e-12, -1e-9] {
+                case.check(angle, delta, false, false);
+            }
+        }
+    }
+}
+
+/// Reversing picks and exchanging the two rim lengths must keep the same integral.
+/// The shifted, reflected second row is refused in the reported near-depth family;
+/// old exact endpoint/incidence and independent spine parameters depend on rounding.
+#[test]
+fn turned_and_swapped_recess_corners_share_the_same_section() {
+    for mut case in recess_wedges() {
+        case.lengths.reverse();
+        for angle in [60.0, 90.0, 120.0] {
+            case.check(angle, -1e-12, true, false);
+            case.check(angle, 0.0, true, false);
+        }
+    }
+}
+
+/// R=d-1e-4 must keep its positive upright span (`RUN.txt`: right on both versions).
+/// At d-1e-5 (`EDGE11`) a refusal is permitted, but a returned solid must have the
+/// derived volume and valid topology. Pair these with the formerly refused d-1e-9
+/// so removing the repair fails this test too, without weakening either neighbor.
+#[test]
+fn a_resolved_recess_rail_stays_positive_beside_the_tolerance_boundary() {
+    for case in recess_wedges() {
+        for angle in [60.0, 90.0, 120.0] {
+            case.check(angle, -0.07 * case.depth, true, false);
+            case.check(angle, -1e-4, false, false);
+            case.check(angle, -1e-5, true, true);
+            case.check(angle, -1e-9, false, false);
+        }
+    }
+}

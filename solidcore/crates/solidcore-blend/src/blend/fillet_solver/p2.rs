@@ -3641,6 +3641,7 @@ impl FilletSolver {
                 &trim_ivl,
                 self.approx_tol_3d,
             )?;
+            eprintln!("CONTACT cliff geom={fillet_geom:?} rail={rail_on_cliff:?} side_edge={side_edge:?} side_face={side_face:?} section={cross_section:?} span={trim_ivl:?} endpoints={:?} side_domain={side_domain:?} tol={:e} solutions={}", cs_curve.ends(k), self.approx_tol_3d, solutions.len());
             let first = solutions.get(0).ok_or_else(|| {
                 SolidError::blend_solver(OP_C, SolverFailure::CrossSectionMissesSideSurface)
             })?;
@@ -3666,6 +3667,7 @@ impl FilletSolver {
             if dropped.success {
                 let param2 = dropped.parameter;
                 // order the desired cross section interval
+                eprintln!("CONTACT cliff_end section={cross_section:?} intersection_u={param1:.17e} other_u={param2:.17e} same={} after={}", param1 == param2, param1 > param2);
                 trim_ivl = if param1 > param2 {
                     Extent1d::from_min_max(param2, param1)
                 } else {

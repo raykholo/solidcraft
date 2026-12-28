@@ -27,8 +27,9 @@
 //! | [`FilletBrep::update_geom_split_face`]            | `SmFilletGeom::UpdateSplitFace`                  |
 //!
 //! Deviations:
-//! - **Consumed injective rails (not upstream).** Two processed ends at the same point
-//!   on a certified injective rail leave only a section, not the original continued rail.
+//! - **Consumed injective rails (not upstream).** Two processed ends within the body's
+//!   zone / vertex tolerances on a certified injective rail leave only a section, not
+//!   the original continued rail. Both rails retain one common spine parameter.
 //!   The rail and both UV curves become constant; classification and face construction
 //!   recognize the section from its constant primary UV rails at the same spine parameter.
 //! - **Both ends of a bevel split (not upstream).** When both side-edge rail
@@ -3805,6 +3806,9 @@ impl FilletBrep {
             crate::geom::tol::SmallTopoType::NormalSize,
         );
 
+        // A consumed pair has one section parameter. Independent projections of
+        // its two rails can differ by rounding, but must not create a sliver face.
+        let mut section_parameter = None;
         // for both rail curves
         for ii in 0..2 {
             let rail = self
@@ -3879,6 +3883,29 @@ impl FilletBrep {
 
             // Save UV curve in rail->PrimaryEdgeuse->UVTrimCurve
             self.set_uv(prim, Some(uv_curve))?;
+
+            // Topological coincidence uses the body's zone and the recorded vertex
+            // balls, not the fitting accuracy or exact equality of rounded coordinates.
+            let span_tol = zone_tol.max(
+                self.brep()
+                    .vertex(v0)?
+                    .tolerance
+                    .min(self.brep().vertex(v1)?.tolerance),
+            );
+            eprintln!("CONTACT trim geom={g:?} rail={rail:?} processed=({v0_processed},{v1_processed}) p0={pnt0:?} p1={pnt1:?} gap={:e} zone={zone_tol:e} vertex_tol=({:e},{:e}) span_tol={span_tol:e} app_tol={app_tol:e} exact={} common_u={section_parameter:?}", pnt0.distance(pnt1), self.brep().vertex(v0)?.tolerance, self.brep().vertex(v1)?.tolerance, pnt0 == pnt1);
+            if v0_processed && v1_processed && pnt0.distance(pnt1) <= span_tol {
+                if let Some(u) = self.collapse_injective_rail(
+                    k,
+                    rail,
+                    (prim, mate),
+                    [pnt0, pnt1],
+                    (iso_v, section_parameter),
+                    span_tol,
+                )? {
+                    section_parameter = Some(u);
+                    continue;
+                }
+            }
 
             // when the two trim points differ by more than tolerance
             let mut param1 = trim_ivl.min();
@@ -4028,6 +4055,7 @@ impl FilletBrep {
                 // (not upstream, solidcraft#25137) the corners at the rail's two ends cut it
                 // back past each other: the end lies before the start along the rail, where
                 // upstream's interval would be negative. Named, with how far they pass.
+                eprintln!("CONTACT ordered rail={rail:?} processed=({v0_processed},{v1_processed}) from={param1:.17e} to={param2:.17e} reversed={}", param2 < param1);
                 if v0_processed && v1_processed && param2 < param1 {
                     let mut passed = Extent1d::default();
                     passed.set_min_max(param2, param1)?;
@@ -4044,16 +4072,6 @@ impl FilletBrep {
                 // existing knots)
                 self.trim_rail_and_uv_curves(k, rail, prim, mate, &mut trim_ivl, iso_v)?;
             } else {
-                // Distinct corners can consume an injective rail down to one point.
-                // Its original curve is neither closed nor self-intersecting: leaving it
-                // here would classify the discarded continuation as a live rail.
-                if v0_processed
-                    && v1_processed
-                    && pnt0 == pnt1
-                    && self.collapse_injective_rail(k, rail, (prim, mate), pnt0, iso_v, app_tol)?
-                {
-                    continue;
-                }
                 // Rail could be either closed, degenerate or self-intersected
                 // No further processing if closed or degenerate
                 if rail_curve.is_closed(k, &trim_ivl, app_tol)?
@@ -4093,59 +4111,54 @@ impl FilletBrep {
         Ok(())
     }
 
-    /// Processed ends at the same point consume an injective rail to one section.
+    /// Processed ends within their recorded tolerance consume an injective rail.
+    /// Both rails use one spine parameter, checked on each original rail against
+    /// both end vertices. No radius or tolerance is changed.
     /// Strictly ordered control coordinates certify injectivity for a nonrational
     /// B-spline of positive degree: that coordinate's derivative is a positive
     /// combination of strictly signed adjacent control differences on every span.
     /// Equal ends alone do not distinguish this event from a closed rail.
+    #[allow(clippy::too_many_lines)] // injectivity, incidence and retained-path bounds
     fn collapse_injective_rail(
         &mut self,
         k: &Kernel,
         rail: EdgeId,
         uses: (EdgeuseId, EdgeuseId),
-        point: Point3,
-        iso_v: f64,
+        ends: [Point3; 2],
+        section: (f64, Option<f64>),
         tolerance: f64,
-    ) -> Result<bool> {
+    ) -> Result<Option<f64>> {
+        if !tolerance.is_finite() || tolerance < 0.0 {
+            return Ok(None);
+        }
         let (prim, mate) = uses;
+        let (iso_v, section_parameter) = section;
+        let [start, end] = ends;
+        let point = start + (end - start) * 0.5;
         let Some(curve) = edge::curve(self.brep(), rail)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let spline = match curve.kind() {
             CurveKind::BSpline(spline) => spline,
             CurveKind::Line(line) => line.base(),
-            _ => return Ok(false),
+            _ => return Ok(None),
         };
         if spline.degree()? == 0 || spline.is_rational()? {
-            return Ok(false);
+            return Ok(None);
         }
         let (points, _) = spline.control_polygon()?;
         let (Some(a), Some(b)) = (points.first(), points.last()) else {
-            return Ok(false);
+            return Ok(None);
         };
-        let t = if spline.degree()? == 1 && points.len() == 2 {
-            // Preserve the exact affine parameter and incidence test for existing lines.
-            let direction = *b - *a;
-            let length_squared = direction.length_squared();
-            let from_start = point - *a;
-            if !length_squared.is_finite()
-                || length_squared <= 0.0
-                || from_start.cross(direction) != Vec3::ZERO
-            {
-                return Ok(false);
-            }
-            let fraction = from_start.dot(direction) / length_squared;
-            if !(0.0..=1.0).contains(&fraction) {
-                return Ok(false);
-            }
-            curve.natural_interval().evaluate(fraction)
-        } else {
+        eprintln!("CONTACT certificate rail={rail:?} degree={} rational={} controls={points:?}", spline.degree()?, spline.is_rational()?);
+        let affine = spline.degree()? == 1 && points.len() == 2;
+        if !affine {
             if points.len() < 2
                 || points
                     .iter()
                     .any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite())
             {
-                return Ok(false);
+                return Ok(None);
             }
             let coordinates: [fn(&Point3) -> f64; 3] = [|p| p.x, |p| p.y, |p| p.z];
             let injective = coordinates.into_iter().any(|coordinate| {
@@ -4158,29 +4171,79 @@ impl FilletBrep {
                     }
                 })
             });
+            eprintln!("CONTACT injective rail={rail:?} verdict={injective}");
             if !injective {
-                return Ok(false);
+                return Ok(None);
             }
-            // This is the same end projection used for a positive kept span, with
-            // the same solver tolerance. The control proof excludes a second preimage.
-            let dropped = curve.drop_point(
-                k,
-                &curve.natural_interval(),
-                point,
-                None,
-                tolerance,
-                None,
-                SolverOperation::Minimize,
-            )?;
-            if !dropped.success || !dropped.parameter.is_finite() {
-                return Ok(false);
+        }
+        let project = |point: Point3| -> Result<Option<f64>> {
+            let t = if affine {
+                let direction = *b - *a;
+                let length_squared = direction.length_squared();
+                if !length_squared.is_finite() || length_squared <= 0.0 {
+                    return Ok(None);
+                }
+                let fraction = (point - *a).dot(direction) / length_squared;
+                eprintln!("CONTACT affine rail={rail:?} p={point:?} a={a:?} direction={direction:?} length_sq={length_squared:e} fraction={fraction:.17e} old_cross={:?}", (point - *a).cross(direction));
+                if !(0.0..=1.0).contains(&fraction) {
+                    return Ok(None);
+                }
+                curve.natural_interval().evaluate(fraction)
+            } else {
+                let dropped = curve.drop_point(
+                    k,
+                    &curve.natural_interval(),
+                    point,
+                    None,
+                    tolerance,
+                    None,
+                    SolverOperation::Minimize,
+                )?;
+                eprintln!("CONTACT projection rail={rail:?} p={point:?} result={dropped:?} tol={tolerance:e}");
+                if !dropped.success {
+                    return Ok(None);
+                }
+                dropped.parameter
+            };
+            if !t.is_finite() {
+                return Ok(None);
             }
-            let gap = curve.evaluate_point(k, dropped.parameter)?.distance(point);
-            if !gap.is_finite() || !tolerance.is_finite() || gap > tolerance {
-                return Ok(false);
-            }
-            dropped.parameter
+            let gap = curve.evaluate_point(k, t)?.distance(point);
+            eprintln!("CONTACT incidence rail={rail:?} p={point:?} u={t:.17e} gap={gap:e} tol={tolerance:e} accepts={}", gap <= tolerance);
+            Ok((gap <= tolerance).then_some(t))
         };
+        let (Some(from), Some(to), Some(middle)) = (project(start)?, project(end)?, project(point)?)
+        else {
+            return Ok(None);
+        };
+        // One parameter for the whole section, whichever rail is visited first.
+        // Incidence is a model-space distance, including for an affine rail.
+        let t = section_parameter.unwrap_or(middle);
+        if !curve.natural_interval().contains_value(t, 0.0) {
+            return Ok(None);
+        }
+        let point = curve.evaluate_point(k, t)?;
+        eprintln!("CONTACT common rail={rail:?} from={from:.17e} to={to:.17e} midpoint={middle:.17e} common={section_parameter:?} chosen={t:.17e} point={point:?} gaps=({:e},{:e}) tol={tolerance:e}", point.distance(start), point.distance(end));
+        if !ends.iter().all(|end| point.distance(*end) <= tolerance) {
+            return Ok(None);
+        }
+        // Near endpoints of an injective curve can still enclose a long bend.
+        // Bound the entire retained path, including the shared section parameter.
+        let lo = from.min(to).min(t);
+        let hi = from.max(to).max(t);
+        if lo < hi {
+            let span = Extent1d::from_min_max(lo, hi);
+            let length = curve.length_with_zone_tol(
+                k,
+                &span,
+                EFF_ZERO,
+                Some(held_curve_zone_tol_3d(k, self.brep(), Some(rail))?),
+            )?;
+            eprintln!("CONTACT kept_path rail={rail:?} lo={lo:.17e} hi={hi:.17e} length={length:e} tol={tolerance:e} accepts={}", length <= tolerance);
+            if !length.is_finite() || length > tolerance {
+                return Ok(None);
+            }
+        }
         let on_fillet = Point3::new(t, iso_v, 0.0);
         let on_face = eu1::uv_trim_curve(self.brep(), mate)?
             .0
@@ -4211,10 +4274,13 @@ impl FilletBrep {
             self.fillet_vertexuse_mut(vu)?
                 .set_uv_point(Point2::new(t, iso_v));
         }
-        Ok(true)
+        Ok(Some(t))
     }
 
     /// Whether both rails are constant at the same spine parameter on the fillet surface.
+    /// `trim_rail_curves_resolved` makes this a structural invariant: the consumed
+    /// pair shares one parameter after incidence/path checks in model tolerance,
+    /// rather than independently projecting two almost equal parameters here.
     /// Two point rails in space are insufficient: for example, a sphere's two poles can
     /// bound a positive-area face. Constant UV rails at one `u` bound only a section.
     ///
@@ -4239,6 +4305,7 @@ impl FilletBrep {
             let Some(point) = points.first() else {
                 return Ok(false);
             };
+            eprintln!("CONTACT constant_uv geom={g:?} rail={rail:?} controls={points:?} constant={}", points.iter().all(|p| p == point));
             if !point.x.is_finite()
                 || !point.y.is_finite()
                 || !point.z.is_finite()
@@ -4246,6 +4313,7 @@ impl FilletBrep {
             {
                 return Ok(false);
             }
+            eprintln!("CONTACT section geom={g:?} rail={rail:?} controls={points:?} constant={} previous_u={spine_parameter:?} this_u={:.17e} different={}", points.iter().all(|p| p == point), point.x, spine_parameter.is_some_and(|u| u != point.x));
             if spine_parameter.is_some_and(|u| u != point.x) {
                 return Ok(false);
             }
@@ -4820,6 +4888,7 @@ where
     let mut best = first.start.solution_value;
     for s in later {
         // Check only those beyond dParam1
+        eprintln!("CONTACT end_choice start={start:.17e} candidate={:.17e} value={:e} best={best:e}", s.start.parameters[0], s.start.solution_value);
         if s.start.parameters[0] > start && s.start.solution_value <= best {
             end = s.start.parameters[0];
             best = s.start.solution_value;
@@ -4954,11 +5023,13 @@ fn snap_rail_end(
     let own_end = if start { whole.min() } else { whole.max() };
     let end_pnt = rail.evaluate_point(k, own_end)?;
     let gap = rail.evaluate_point(k, param)?.distance(end_pnt);
+    eprintln!("CONTACT snap_end start={start} param={param:.17e} own_end={own_end:.17e} gap={gap:e} rounding={:e} zone={zone_tol:e} far_move={:?}", EFF_ZERO * (1.0 + end_pnt.max_dimension()), far_move(own_end));
     if gap <= EFF_ZERO * (1.0 + end_pnt.max_dimension()) && far_move(own_end)? > zone_tol {
         return Ok(own_end);
     }
     let knot = snap_rail_end_to_knot(k, rail, rail_tol, trim_ivl, zone_tol, start, param)?;
     // (written to refuse only a move past the tolerance: a NaN keeps the knot)
+    eprintln!("CONTACT snap_knot param={param:.17e} knot={knot:.17e} zone={zone_tol:e} far_move={:?}", far_move(knot));
     if knot != param && far_move(knot)? > zone_tol {
         let width = far_move(whole.min())?.max(far_move(whole.max())?);
         if width > 2.0 * app_tol {
@@ -5629,6 +5700,37 @@ mod tests {
     }
 
     fn consumed_rail_fixture(cubic: bool, turned: bool) {
+        consumed_rail_fixture_with_offsets(cubic, turned, &[0.0, 0.001, 0.0], 0.0, (2e-6, 0.0));
+    }
+
+    /// A strip C(u,v)=(10+v,10,u) has area 3 times its kept height.
+    /// Heights of either sign within the recorded zone leave one section; 0.001
+    /// keeps area 0.003. The second rail's projection is displaced by 1e-12,
+    /// so the old exact endpoint and spine-parameter tests both miss this event.
+    #[test]
+    fn consumed_rails_use_the_recorded_zone_and_one_section_parameter() {
+        for cubic in [false, true] {
+            for turned in [false, true] {
+                for tolerances in [(2e-6, 0.0), (2e-10, 2e-6)] {
+                    consumed_rail_fixture_with_offsets(
+                        cubic,
+                        turned,
+                        &[0.0, 1e-12, -1e-12, 1e-9, 0.001],
+                        1e-12,
+                        tolerances,
+                    );
+                }
+            }
+        }
+    }
+
+    fn consumed_rail_fixture_with_offsets(
+        cubic: bool,
+        turned: bool,
+        heights: &[f64],
+        shift: f64,
+        tolerances: (f64, f64),
+    ) {
         use crate::curve::line::Line;
         use crate::nurbs::math::{CPoint, NOW};
 
@@ -5642,9 +5744,11 @@ mod tests {
 
         let k = kernel();
         let solver = FilletSolver::new(1e-6, 1e-3, 1e-3);
-        // The first and last cases collapse; the middle one keeps 0.001 mm.
-        // Thus this test fails before the fix and pins the positive neighbor too.
-        for height in [0.0_f64, 0.001, 0.0] {
+        let mut target = Brep::new();
+        target.set_tolerance(tolerances.0);
+        for &height in heights {
+            let consumed = height.abs() <= target.tolerance().max(tolerances.1);
+            let kept_height = if consumed { 0.0 } else { height };
             let mut fb = FilletBrep::new();
             let mut geom = FilletGeom::new(
                 &k,
@@ -5660,12 +5764,14 @@ mod tests {
                 &Extent2d::from_bounds(-2.0, 0.0, 6.0, 3.0),
             ))));
             for (index, x) in [10.0, 13.0].into_iter().enumerate() {
+                let offset = if index == 0 { 0.0 } else { shift };
                 let vertices = [
-                    Point3::new(x, 10.0, 1.0),
-                    Point3::new(x, 10.0, 1.0 + height),
+                    Point3::new(x, 10.0, 1.0 + offset),
+                    Point3::new(x, 10.0, 1.0 + offset + height),
                 ]
                 .map(|point| {
                     let v = fb.brep_mut().add_vertex(map(point)).unwrap();
+                    fb.brep_mut().vertex_mut(v).unwrap().tolerance = tolerances.1;
                     let mut fv = FilletVertex::new(&k, None);
                     fv.set_status(FilStatus::Processed);
                     fb.insert_fillet_vertex(v, fv);
@@ -5707,23 +5813,30 @@ mod tests {
                 geom.set_rail(index, Some(rail));
             }
             let g = fb.add_geom(geom);
-            fb.trim_rail_curves(&k, g, std::slice::from_ref(&solver), &Brep::new())
+            fb.trim_rail_curves(&k, g, std::slice::from_ref(&solver), &target)
                 .unwrap();
-            assert_eq!(fb.is_section(g).unwrap(), height == 0.0);
-            for rail in fb.geom(g).unwrap().rails.into_iter().flatten() {
+            assert_eq!(fb.is_section(g).unwrap(), consumed);
+            for (index, rail) in fb.geom(g).unwrap().rails.into_iter().flatten().enumerate() {
                 let curve = edge::curve(fb.brep(), rail).unwrap().unwrap();
-                assert_eq!(curve.is_degenerate(&k, 0.0, None).unwrap(), height == 0.0);
+                assert_eq!(curve.is_degenerate(&k, 0.0, None).unwrap(), consumed);
                 let ends = curve.ends(&k).unwrap();
                 let along = if turned { -Vec3::X } else { Vec3::Z };
-                assert!(((ends.end - ends.start).dot(along) - height).abs() < 1e-12);
+                assert!(((ends.end - ends.start).dot(along) - kept_height).abs() < 1e-12);
                 let prim = primary_edgeuse(fb.brep(), rail).unwrap().unwrap();
                 let uv = eu1::uv_trim_curve(fb.brep(), prim).unwrap().0.unwrap();
                 let start_uv = uv.evaluate_point(&k, uv.natural_interval().min()).unwrap();
                 let end_uv = uv.evaluate_point(&k, uv.natural_interval().max()).unwrap();
-                assert!((start_uv.x - 1.0).abs() < 1e-12);
-                assert!((end_uv.x - 1.0 - height).abs() < 1e-12);
+                let offset = if consumed {
+                    0.5 * height
+                } else if index == 0 {
+                    0.0
+                } else {
+                    shift
+                };
+                assert!((start_uv.x - 1.0 - offset).abs() < 1e-12);
+                assert!((end_uv.x - 1.0 - offset - kept_height).abs() < 1e-12);
             }
-            if height == 0.0 {
+            if consumed {
                 let rail = fb.geom(g).unwrap().rail(0).unwrap();
                 let prim = primary_edgeuse(fb.brep(), rail).unwrap().unwrap();
                 // Point rails with a nonconstant UV run can bound a surface (the poles
