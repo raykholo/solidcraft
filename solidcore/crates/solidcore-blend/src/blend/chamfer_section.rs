@@ -15,9 +15,11 @@
 //! equations for two offsets, solved exactly.
 //!
 //! Sizes with no chamfer on that section (an angle's line that misses the other face, distances
-//! whose feet leave the wedge, a chord longer than the faces allow, offsets whose setbacks on the
-//! straight section fold at the wedge) are not an error: [`Section::NoChamfer`] says so, and
+//! whose feet leave the wedge, a chord longer than the faces allow) are not an error:
+//! [`Section::NoChamfer`] says so, and
 //! the caller measures the size on the straight section instead.
+//! Positive offsets whose equivalent setbacks lie behind the edge's tangent crossing are kept
+//! at the feet's tangent crossing instead: the offsets, and therefore the feet, do not change.
 //!
 //! A cone's section square to an edge is no circle, and it changes along the edge as the cone
 //! narrows. Beside a flat its two distances are measured on that section itself, at the one
@@ -47,8 +49,14 @@ fn invalid(why: &'static str) -> SolidError {
 /// What the exact section gives for a chamfer's sizes ([`offsets`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Section {
-    /// The offsets `r_1`, `r_2` of the chamfer, the first along support 1.
-    Fits([f64; 2]),
+    /// The offsets of the chamfer, and the reference wedge that holds them.
+    Fits {
+        /// The offsets `r_1`, `r_2`, the first along support 1.
+        offsets: [f64; 2],
+        /// The edge's wedge, or the feet's where the edge's cannot hold the offsets.
+        /// A knife edge has no reference wedge.
+        wedge: Option<f64>,
+    },
     /// No chamfer of these sizes on the section, and why.
     NoChamfer(&'static str),
 }
@@ -195,8 +203,8 @@ fn stand_off(
 }
 
 /// The offsets of the point that stands off `a` and `b` at the feet `fa`, `fb` (arc lengths),
-/// at a wedge whose sine and cosine are `sin_cos`.
-fn offsets_at(a: &Support, b: &Support, fa: f64, fb: f64, sin_cos: (f64, f64)) -> Section {
+/// at the edge's `wedge`, retaining a reference wedge that holds those offsets.
+fn offsets_at(a: &Support, b: &Support, fa: f64, fb: f64, wedge: f64) -> Section {
     let [ra, rb] = match stand_off(a, b, fa, fb) {
         Ok(r) => r,
         Err(why) => return Section::NoChamfer(why),
@@ -214,16 +222,31 @@ fn offsets_at(a: &Support, b: &Support, fa: f64, fb: f64, sin_cos: (f64, f64)) -
     }
     // The offsets are held as the setbacks on the straight section that give them
     // (`ChamferDefinition::of_offsets`): `(r_b + r_a cos w) / sin w` and `(r_a + r_b cos w) /
-    // sin w`. Past a right angle one of them can fall to 0 or below, and no chamfer of the
-    // edge's kind holds those offsets.
-    let (s, c) = sin_cos;
-    let held = [(rb + ra * c) / s, (ra + rb * c) / s];
-    if !held.iter().all(|d| d.is_finite() && *d > 0.0) {
-        return Section::NoChamfer(
-            "the chamfer's offsets put a setback on the straight section behind the edge",
-        );
+    // sin w`. On curved supports one can fall behind the edge's tangent crossing although
+    // the requested contacts and their offsets still fit. With positive offsets the feet's
+    // tangent crossing is another reference for the same offsets. Its setbacks must be
+    // positive too: their signs say whether the chord crosses that local wedge.
+    let holds = |(s, c): (f64, f64)| {
+        [(rb + ra * c) / s, (ra + rb * c) / s]
+            .iter()
+            .all(|d| d.is_finite() && *d > 0.0)
+    };
+    let reference = if holds(det::sin_cos(wedge)) {
+        wedge
+    } else {
+        let (ma, mb) = (a.inward(fa), b.inward(fb));
+        let sin_cos = (cross(ma, mb).abs(), -dot(ma, mb));
+        if !(ra > 0.0 && rb > 0.0 && holds(sin_cos)) {
+            return Section::NoChamfer(
+                "the chamfer's offsets put a setback on the straight section behind the edge",
+            );
+        }
+        det::atan2(sin_cos.0, sin_cos.1)
+    };
+    Section::Fits {
+        offsets: [ra, rb],
+        wedge: Some(reference),
     }
-    Section::Fits([ra, rb])
 }
 
 /// The arc length along `b` where the ray from `from` along the unit `dir` meets it first.
@@ -264,13 +287,34 @@ fn chord_at(a: &Support, b: &Support, d: f64) -> Option<f64> {
     Some(dot(v, v).sqrt())
 }
 
+/// The largest distance of a distance-and-angle chamfer on a circle bending towards a
+/// straight support, before its other foot returns to the edge. The circle's chord makes
+/// half its central angle with its tangent at the foot, so the limiting chord is
+/// `2 sin(angle) / kappa`. The angle must be smaller than both the wedge and a right angle:
+/// otherwise the line can become parallel to the other support before returning to the edge.
+/// `None` for other sections or sizes, whose limiting event is not this one.
+pub(crate) fn distance_limit(wedge: f64, kappa: [f64; 2], size: ChamferSize) -> Option<f64> {
+    let ChamferSize::DistanceAngle { angle, .. } = size else {
+        return None;
+    };
+    let [own, other] = kappa;
+    let returns = own.is_finite()
+        && own > STRAIGHT
+        && other == 0.0
+        && angle > 0.0
+        && angle < 0.5 * crate::math::PI
+        && angle < wedge
+        && angle + wedge < crate::math::PI;
+    returns.then(|| 2.0 * det::sin(angle) / own)
+}
+
 /// The offsets of a chamfer of `size` between supports of wedge `wedge` (radians, in
 /// `(0, pi)`) that bend towards the other face by `kappa` (1/length, per support), the first
 /// size along support 1.
 ///
 /// [`Section::NoChamfer`] where the sizes do not fit (an angle's line misses the other face, a
 /// chord longer than the faces allow) or fold (an offset of 0, a negative offset past its face's
-/// centre of curvature, a setback on the straight section not positive).
+/// centre of curvature, or setbacks not positive at either tangent crossing).
 ///
 /// # Errors
 ///
@@ -287,7 +331,7 @@ pub(crate) fn offsets(wedge: f64, kappa: [f64; 2], size: ChamferSize) -> Result<
     if !(fa.is_finite() && fb.is_finite() && fa > 0.0 && fb > 0.0) {
         return Err(invalid("the chamfer's setbacks are positive"));
     }
-    Ok(offsets_at(&a, &b, fa, fb, det::sin_cos(wedge)))
+    Ok(offsets_at(&a, &b, fa, fb, wedge))
 }
 
 /// The arc lengths along `a` and `b`, a wedge `wedge` apart, to the feet of a chamfer of `size`,
@@ -429,7 +473,7 @@ pub(crate) fn ends(wedge: f64, kappa: [f64; 2], size: ChamferSize) -> Option<[V;
 ///
 /// As [`offsets`].
 pub(crate) fn cut(wedge: f64, kappa: [f64; 2], size: ChamferSize) -> Result<Option<Cut>> {
-    let held = matches!(offsets(wedge, kappa, size)?, Section::Fits(_));
+    let held = matches!(offsets(wedge, kappa, size)?, Section::Fits { .. });
     let [a, b] = supports(wedge, kappa);
     let Ok((fa, fb)) = feet(&a, &b, wedge, size) else {
         return Ok(None);
@@ -498,7 +542,10 @@ pub(crate) fn knife(kappa: [f64; 2], distances: [f64; 2]) -> Result<Section> {
     };
     Ok(match stand_off(&a, &b, fa, fb) {
         Ok([ra, rb]) if ra.is_finite() && rb.is_finite() && ra > 0.0 && rb > 0.0 => {
-            Section::Fits([ra, rb])
+            Section::Fits {
+                offsets: [ra, rb],
+                wedge: None,
+            }
         }
         Ok(_) => Section::NoChamfer(
             "the knife edge's chamfer would stand off a face on its far side: its feet cross",
@@ -697,7 +744,7 @@ mod tests {
 
     fn fits(wedge: f64, kappa: [f64; 2], size: ChamferSize) -> [f64; 2] {
         match offsets(wedge, kappa, size).unwrap() {
-            Section::Fits(r) => r,
+            Section::Fits { offsets, .. } => offsets,
             Section::NoChamfer(why) => panic!("no chamfer: {why}"),
         }
     }
@@ -735,6 +782,76 @@ mod tests {
         let pa = add(a.point(0.3), scale(a.inward(0.3), ra));
         let pb = add(foot, scale(b.inward(on_sphere), rb));
         assert!(close(pa[0], pb[0]) && close(pa[1], pb[1]));
+    }
+
+    /// The r 2 pin ends on the r 3 ball at `(sqrt(5), 2)` relative to its centre.
+    /// A ball-side chord d turns its foot by `phi = 2 asin(d / 6)`. Its tangent crossing
+    /// with the cylinder has wedge `w - phi`; its normal offsets remain valid after their
+    /// equivalent setbacks at the original crossing put the cylinder's behind the edge.
+    #[test]
+    fn a_curved_sections_offsets_are_held_at_its_feet_when_the_edge_cannot_hold_them() {
+        use crate::surface::procedural_blend::chamfer::ChamferDefinition;
+
+        let wedge = crate::math::PI - det::acos(2.0 / 3.0);
+        for (distance, degrees) in [
+            (0.1, 5.0_f64),
+            (0.27, 5.0),
+            (0.3, 5.0),
+            (0.5, 5.0),
+            (1.0, 15.0),
+        ] {
+            let size = ChamferSize::DistanceAngle {
+                distance,
+                angle: degrees.to_radians(),
+            };
+            let section = offsets(wedge, [1.0 / 3.0, 0.0], size)
+                .unwrap_or_else(|e| panic!("{distance} at {degrees}: {e:?}"));
+            let Section::Fits {
+                offsets: r,
+                wedge: Some(reference),
+            } = section
+            else {
+                panic!("{distance} at {degrees}: {section:?}");
+            };
+            let definition = ChamferDefinition::of_offsets(r, reference)
+                .unwrap_or_else(|e| panic!("{distance} at {degrees}: {e:?}"));
+            assert!(definition.holds(r), "{distance} at {degrees}: {definition:?}");
+            if distance < 0.2 {
+                assert_eq!(reference, wedge, "the working neighbour keeps its reference");
+            } else if distance > 0.28 {
+                let local = wedge - 2.0 * det::asin(distance / 6.0);
+                assert!(close(reference, local), "{distance} at {degrees}: {reference}");
+            }
+            let [a, b] = supports(wedge, [1.0 / 3.0, 0.0]);
+            let (fa, fb) = feet(&a, &b, wedge, size)
+                .unwrap_or_else(|e| panic!("{distance} at {degrees}: {e}"));
+            let pa = add(a.point(fa), scale(a.inward(fa), r[0]));
+            let pb = add(b.point(fb), scale(b.inward(fb), r[1]));
+            assert!(close(pa[0], pb[0]) && close(pa[1], pb[1]), "{distance} at {degrees}");
+        }
+    }
+
+    /// A chord subtends twice its angle to the tangent. When that angle equals the
+    /// chamfer's, its line returns to the edge, so the other setback vanishes at
+    /// `2 R sin(angle)`: 0.5229344565 mm at 5 degrees and 1.5529142706 at 15 for R = 3.
+    #[test]
+    fn a_circle_to_line_angle_names_the_chord_where_its_other_foot_returns_to_the_edge() {
+        let wedge = crate::math::PI - det::acos(2.0 / 3.0);
+        for (degrees, expected) in [(5.0_f64, 0.522_934_456_5), (15.0, 1.552_914_270_6)] {
+            let size = ChamferSize::DistanceAngle {
+                distance: 2.0,
+                angle: degrees.to_radians(),
+            };
+            let got = distance_limit(wedge, [1.0 / 3.0, 0.0], size)
+                .unwrap_or_else(|| panic!("{degrees}: no distance limit"));
+            assert!((got - expected).abs() < 1e-10, "{degrees}: {got}");
+            let scaled = distance_limit(wedge, [1.0 / 6.0, 0.0], size)
+                .unwrap_or_else(|| panic!("{degrees}: no scaled distance limit"));
+            assert!(close(scaled, 2.0 * got), "{degrees}: {scaled}");
+            for other in [[0.0, 1.0 / 3.0], [-1.0 / 3.0, 0.0], [1.0 / 3.0, 0.1]] {
+                assert_eq!(distance_limit(wedge, other, size), None, "{degrees}, {other:?}");
+            }
+        }
     }
 
     /// A face that bends very little keeps its rise off the tangent: 10 along a bend of
@@ -819,7 +936,11 @@ mod tests {
     #[test]
     fn a_knife_edge_s_feet_are_the_asked_distances_along_its_faces() {
         let kappa = [0.0, -0.2];
-        let Section::Fits([ra, rb]) = knife(kappa, [3.0, 3.0]).unwrap() else {
+        let Section::Fits {
+            offsets: [ra, rb],
+            ..
+        } = knife(kappa, [3.0, 3.0]).unwrap()
+        else {
             panic!("no chamfer");
         };
         let root = 91.0_f64.sqrt();
@@ -835,7 +956,10 @@ mod tests {
         let chord = sub(pb, pa);
         assert!(close(dot(chord, chord), 18.0 - 1.8 * root));
         // the faces in the other order give the offsets in the other order
-        let Section::Fits(swapped) = knife([-0.2, 0.0], [3.0, 3.0]).unwrap() else {
+        let Section::Fits {
+            offsets: swapped, ..
+        } = knife([-0.2, 0.0], [3.0, 3.0]).unwrap()
+        else {
             panic!("no chamfer");
         };
         assert!(
@@ -843,7 +967,11 @@ mod tests {
             "{swapped:?}"
         );
         // unequal distances near enough: 3 down the wall, 3.1 round the groove
-        let Section::Fits([qa, qb]) = knife(kappa, [3.0, 3.1]).unwrap() else {
+        let Section::Fits {
+            offsets: [qa, qb],
+            ..
+        } = knife(kappa, [3.0, 3.1]).unwrap()
+        else {
             panic!("no chamfer");
         };
         assert!(qa > 0.0 && qb > 0.0, "{qa} {qb}");
@@ -952,7 +1080,7 @@ mod tests {
             let size = ChamferSize::Distances([3.0; 2]);
             assert!(matches!(
                 offsets(0.5 * crate::math::PI, bends, size),
-                Ok(Section::Fits(_))
+                Ok(Section::Fits { .. })
             ));
             assert_eq!(
                 contact_coordinates(0.5 * crate::math::PI, bends, size),

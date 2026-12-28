@@ -1,0 +1,1 @@
+blend: a shallow distance-and-angle chamfer on a curved face keeps its requested contacts instead of using the edge's straight section (#43089)
