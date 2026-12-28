@@ -3030,6 +3030,39 @@ impl FilletSolver {
         guess_edge_parameter: f64,
         tsect: &mut TsectPnt,
     ) -> Result<Option<f64>> {
+        let input = [tsect.uv_pos(SrfIndex::First), tsect.uv_pos(SrfIndex::Second)];
+        let result = Self::rail_edgeuse_intersect_unprobed(
+            ops, k, b, rail_index, side_eu, guess_edge_parameter, tsect,
+        );
+        if ops.solver().seam_split {
+            let mut probe = k.rail_trim_probe.borrow_mut();
+            if !probe.reported {
+                let request = format!(
+                    "crease geom={:?} rail={rail_index} use={side_eu:?} edge={:?} interval={:?} guess={guess_edge_parameter:?} input={input:?} returned={result:?} uv={:?},{:?}",
+                    ops.solver().fg_for_surfaces, eu::edge(b, side_eu),
+                    eu::edge(b, side_eu).and_then(|e| e.map(|e| edge::interval(b, e)).transpose()),
+                    tsect.uv_pos(SrfIndex::First), tsect.uv_pos(SrfIndex::Second),
+                );
+                let Some(piece_id) = ops.solver().edgeuses.iter().flatten().find_map(|eu| b.edgeuse(*eu).ok().and_then(|u| u.edge)) else { return result; }; let rows = probe.crossings.entry((piece_id, rail_index, side_eu)).or_default();
+                if rows.len() < 8 {
+                    rows.push(request);
+                } else if let Some(last) = rows.last_mut() {
+                    *last = request;
+                }
+            }
+        }
+        result
+    }
+
+    fn rail_edgeuse_intersect_unprobed(
+        ops: &mut dyn FilletSolverOps,
+        k: &Kernel,
+        b: &mut Brep,
+        rail_index: usize,
+        side_eu: EdgeuseId,
+        guess_edge_parameter: f64,
+        tsect: &mut TsectPnt,
+    ) -> Result<Option<f64>> {
         // check state - need both offset surfaces
         if ops.solver_surface(0)?.is_none() || ops.solver_surface(1)?.is_none() {
             return Err(fail(SolverFailure::OffsetSurfaceMissing));

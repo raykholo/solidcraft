@@ -3776,6 +3776,22 @@ pub struct MemoKeyText(
     #[allow(dead_code)] pub(crate) RefCell<Option<(Box<dyn core::any::Any + Send>, String)>>,
 );
 
+/// Unapplied diagnostic: bounded requests, printed only for the first refused split rail.
+#[derive(Debug, Default)]
+pub struct RailTrimProbe {
+    /// The unsplit input and the target piece, before construction.
+    pub origins: std::collections::BTreeMap<crate::topology::EdgeId, String>,
+    /// First requests and the final request for each piece, rail and crease use.
+    pub crossings: std::collections::BTreeMap<
+        (crate::topology::EdgeId, usize, crate::topology::EdgeuseId),
+        Vec<String>,
+    >,
+    /// A joint witness that kept a rail on its original support.
+    pub kept: std::collections::BTreeMap<(crate::topology::EdgeId, usize), String>,
+    /// The first failure has already been printed; no later retry prints another.
+    pub reported: bool,
+}
+
 /// Per-session kernel state passed to operations (upstream `SmContext`).
 ///
 /// A `Kernel` is `Send` (it can move between threads) and holds no global state, so
@@ -3940,6 +3956,8 @@ pub struct Kernel {
     /// tangent too, as the rails that end there do. Every other edge keeps its tolerance. Empty
     /// (the default) changes nothing.
     pub rolled_creases: Vec<(crate::topology::EdgeId, f64)>,
+    /// Unapplied diagnostic; never read by a geometric decision.
+    pub rail_trim_probe: RefCell<RailTrimProbe>,
     /// Not upstream; diagnostic, tests only: while `Some`, each Coons corner patch made
     /// tangent to its sides appends the record of its refinement (every candidate, its
     /// stations and side angles, and the one kept), for tests that replay the choice.
@@ -4158,6 +4176,7 @@ impl Kernel {
             blend_face_log: None,
             // (building cache trees rolls no round)
             rolled_creases: Vec::new(),
+            rail_trim_probe: RefCell::default(),
             // (building cache trees makes no corner patches)
             coons_tangency_log: RefCell::new(None),
             // (the caller's profiler: the copy's scopes record into its tree)
@@ -4306,6 +4325,7 @@ impl Kernel {
             zone_crossings: ZoneCrossings::default(),
             blend_face_log: None,
             rolled_creases: Vec::new(),
+            rail_trim_probe: RefCell::default(),
             coons_tangency_log: RefCell::new(None),
             #[cfg(feature = "profile")]
             profiler: crate::profile::Profiler::default(),
