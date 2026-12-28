@@ -5275,11 +5275,14 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         let mut worst_solver: Option<(O, bool)> = None;
         let mut index = 0;
         while let Some(solver) = self.solvers.get(index).copied() {
-            if access.creation_is_tight_corner_bridge(solver)? {
+            let bridge = access.creation_is_tight_corner_bridge(solver)?;
+            eprintln!("DIAG regularity solver_index={index} bridge={bridge}");
+            if bridge {
                 index += 1;
                 continue;
             }
             let (mut first, const_radius) = access.creation_ball_is_regular(k, solver)?;
+            eprintln!("DIAG regularity solver_index={index} constant={const_radius} station={first:?}");
             // (#16768) a collapsed offset whose ball zone is open at an end of the edge is the
             // collapsed-offset refusal's (#2401, `refuse_collapsed_offsets`), which names the
             // size that builds: left to it; one whose zone closes at both ends onto a single
@@ -5984,6 +5987,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             Ok(())
         })();
         if let Err(err) = build_result {
+            eprintln!("DIAG ORIGINAL build failure bridge={has_tight_corner} code={} comment={} error={err:?}", self.error.code, self.error.comment);
             if has_tight_corner
                 && !err.is_unported_or_cancelled()
                 && self.error.code != FilletErrorType::NoRoom as i32
@@ -5993,6 +5997,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 // to the rolling-ball irregularity refusal (today's `NoRoom` / `BallDoesNotFit`).
                 let saved = self.error.clone();
                 self.error = ErrorInfo::default();
+                eprintln!("DIAG disarm bridges before replacement curvature refusal");
                 access.creation_clear_tight_corner_bridges();
                 self.refuse_irregular_balls(k, access)?;
                 self.error = saved;

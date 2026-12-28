@@ -847,6 +847,7 @@ impl TightCornerSpec {
                 knot_sections.push(uv);
             }
         }
+        eprintln!("DIAG lift surface_kind={} domain={domain:?} knot_sections={knot_sections:?}", cylinder_surface.type_code());
         if knot_sections.is_empty() {
             return Self::cylinder_seam_uv_span(k, cylinder_surface, seam_3d, tol);
         }
@@ -894,6 +895,7 @@ impl TightCornerSpec {
         }
         breaks.sort_by(f64::total_cmp);
         breaks.dedup();
+        eprintln!("DIAG lift breaks={breaks:?}");
         if breaks.len() == 2 {
             return Self::cylinder_seam_uv_span(k, cylinder_surface, seam_3d, tol);
         }
@@ -925,6 +927,7 @@ impl TightCornerSpec {
             else {
                 return Ok(None);
             };
+            eprintln!("DIAG lift accepted span [{previous}, {end}]");
             pieces.push(lift);
             previous = end;
         }
@@ -1032,6 +1035,7 @@ impl TightCornerSpec {
                 let w_pt = try_uv.evaluate_point(try_uv.natural_interval().evaluate(s_at))?;
                 let on_round = cylinder_surface.evaluate_point(k, Point2::new(w_pt.x, w_pt.y))?;
                 if on_round.distance(want) > UV_LIFT_REL_TOL * size {
+                    eprintln!("DIAG lift mismatch across={across} parameter={s_at} gap={} bound={}", on_round.distance(want), UV_LIFT_REL_TOL * size);
                     holds = false;
                     break;
                 }
