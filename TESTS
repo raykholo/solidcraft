@@ -1,0 +1,6 @@
+solidcore-blend a_rail_
+solidcore-blend fillet
+solidcore-ops blend_chamfer_corner
+solidcore-ops closed_rim
+solidcore-ops spline_rim
+solidcraft-engine spline_rim_replays
