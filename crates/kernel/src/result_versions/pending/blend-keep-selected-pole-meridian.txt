@@ -1,0 +1,1 @@
+blend: keep a sphere's seam on a selected pole arc when rounding its corner (#39598)
