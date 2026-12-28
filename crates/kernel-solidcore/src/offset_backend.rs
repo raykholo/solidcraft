@@ -76,6 +76,15 @@ pub(crate) fn refused(op: &str, wall: Option<f64>, e: SmError) -> KernelError {
         // A face the operation cannot handle, named for what it is (a draft's face that is neither
         // a plane nor a cone or cylinder, #18541).
         SmError::Refused(solidcore_ops::Error::Unsupported(why)) => KernelError::Failed(format!("not supported yet: {op}: {why}")),
+        SmError::Refused(solidcore_ops::Error::OffsetRefused { why: solidcore_ops::OffsetRefusal::ConeTipUnclosed { at: [x, y, z] }, .. })
+        | SmError::RefusedWithDiagnostic {
+            refusal: solidcore_ops::Error::OffsetRefused { why: solidcore_ops::OffsetRefusal::ConeTipUnclosed { at: [x, y, z] }, .. },
+            ..
+        } => KernelError::Failed(format!(
+            "{op}: the wall cannot be closed at the conical corner on the sheet's rim at ({x:.4}, {y:.4}, {z:.4}) mm; \
+             the inward offset folds at every nonzero thickness. Use a one-sided thickness away from the cone axis, \
+             or use mitred corners for Ruled Surface"
+        )),
         // Name limits already certified by the kernel; otherwise offer only qualitative
         // advice. Keep other operations' translations and the source failure code.
         SmError::Refused(solidcore_ops::Error::OffsetRefused { why: solidcore_ops::OffsetRefusal::Collapses { radius, .. }, .. })

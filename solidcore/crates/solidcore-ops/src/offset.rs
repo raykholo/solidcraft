@@ -47,8 +47,8 @@ use solidcore::offset::offset_executive::closed_thicken::{
 };
 use solidcore::offset::offset_executive::p1::certified_offset_surface_with_joints;
 use solidcore::offset::offset_executive::p2::{
-    cone_tip_on_rim, inset_cutting_necks, local_operation_simple, offset_brep_simple,
-    offset_leaves_out_a_face, shell_brep_simple, OffsetOptions, ShellOptions,
+    cone_tip_on_rim, inset_cutting_necks, inward_cone_tip_on_rim, local_operation_simple,
+    offset_brep_simple, offset_leaves_out_a_face, shell_brep_simple, OffsetOptions, ShellOptions,
 };
 use solidcore::offset::offset_executive::past_axis::torus_grown_past_its_hole;
 use solidcore::offset::offset_executive::tube_pinch::offset_with_pinched_rims;
@@ -1901,8 +1901,9 @@ fn faces_move_refused(exec: &OffsetFacesExecutive) -> Option<Error> {
 ///
 /// # Errors
 /// [`Error::Argument`] for a thickness not finite, zero or past 1e6, or a body that is a
-/// manifold solid; [`Error::NotSolid`] for a symmetric wall on a sheet with a cone's tip on its
-/// rim, or that half the thickness back folds onto one; the kernel's refusals; those of [`finish_closed`].
+/// manifold solid; [`OffsetRefusal::ConeTipUnclosed`] for a wall that cannot close at a cone's
+/// tip on the sheet's rim; [`Error::NotSolid`] if half the thickness back folds a sheet cut
+/// short of a tip onto one; the kernel's refusals; those of [`finish_closed`].
 pub fn thicken(body: &Body, thickness: f64, symmetric: bool) -> Result<()> {
     thicken_sheet(body, thickness, symmetric, false, false)
 }
@@ -2107,10 +2108,38 @@ fn thicken_sheet(
             run(k, b)
         }
     })?;
-    if in_halves.get() {
-        return thicken_in_halves(body, thickness, by_joints, exact);
+    let made = if in_halves.get() {
+        thicken_in_halves(body, thickness, by_joints, exact)
+    } else {
+        made
+    };
+    if made != Err(Error::NotSolid) {
+        eprintln!("DIAG thicken: thickness={thickness:?}, symmetric={symmetric}, result={made:?}");
+        return made;
     }
-    made
+    // Diagnose only a wall already refused, after rollback restores the input sheet.
+    // A cone tip alone must never turn a successful construction into a refusal.
+    let tip = read_body("thicken_cone_tip", body, |k, b| {
+        for (index, &face) in b.face_list().iter().enumerate() {
+            k.check_cancelled("thicken_cone_tip")?;
+            let at = if symmetric {
+                cone_tip_on_rim(k, b, face)?.map(|(apex, _)| apex)
+            } else {
+                inward_cone_tip_on_rim(k, b, face, thickness)?
+            };
+            if let Some(at) = at {
+                eprintln!("DIAG thicken: NotSolid with inward rim tip; face={index}, apex={at:?}, thickness={thickness:?}, symmetric={symmetric}");
+                return Ok(Some(Error::OffsetRefused {
+                    face: Some(index),
+                    why: OffsetRefusal::ConeTipUnclosed {
+                        at: [at.x, at.y, at.z],
+                    },
+                }));
+            }
+        }
+        Ok(None)
+    })?;
+    Err(tip.unwrap_or(Error::NotSolid))
 }
 
 /// Where a symmetric thicken begins.

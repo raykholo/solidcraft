@@ -1187,6 +1187,7 @@ impl Error {
                 // the kernel's kind `Unsupported` (`OffsetWallsTouch`, `OffsetLoopsCross`,
                 // `OffsetEdgeVanishes` for three of them)
                 OffsetRefusal::LoopsCross { .. }
+                | OffsetRefusal::ConeTipUnclosed { .. }
                 | OffsetRefusal::SeamOpened
                 | OffsetRefusal::ExactCurveUncut
                 | OffsetRefusal::FacesApart
@@ -1370,6 +1371,13 @@ impl OpenLoop {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum OffsetRefusal {
+    /// A thicken has no closed result and has an inward-offset cone tip on its rim.
+    /// A symmetric wall necessarily includes that side of the tip. The construction
+    /// does not close the folded tip; a smaller nonzero thickness still reaches the axis.
+    ConeTipUnclosed {
+        /// The cone's apex in the input sheet, in model coordinates.
+        at: [f64; 3],
+    },
     /// The face's offset by `distance` is not proved regular, and no wall size would help:
     /// the face bends towards that side nowhere the kernel's sizing looked, so no radius of
     /// curvature limits the wall, and the proof ran out (not a wall thicker than the face
@@ -1724,6 +1732,11 @@ impl std::fmt::Display for OffsetRefusal {
                     "its offset by {distance} is neither proved regular nor proved to fold; no largest wall is certified"
                 )
             }
+            OffsetRefusal::ConeTipUnclosed { at: [x, y, z] } => write!(
+                f,
+                "the wall cannot be closed at the conical tip on the sheet's rim at ({x}, {y}, {z}); \
+                 its inward offset folds at every nonzero thickness"
+            ),
             OffsetRefusal::Collapses { distance, radius } => write!(
                 f,
                 "its offset by {} collapses (a radius of curvature {})",
@@ -4531,6 +4544,7 @@ mod remedy_tests {
                 },
                 SOME_SIZE,
             ),
+            (offset(OffsetRefusal::ConeTipUnclosed { at: p }), UNSUPPORTED),
             (offset(OffsetRefusal::NotCertified { distance: 1.0 }), None),
             (
                 offset(OffsetRefusal::Collapses {

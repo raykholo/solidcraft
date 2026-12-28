@@ -3756,6 +3756,7 @@ impl OffsetExecutive {
                     continue;
                 };
                 if (moved.apex(kernel)?.point - apex).dot(far - apex) >= 0.0 {
+                    eprintln!("DIAG cone rim: inward cap skipped; input apex={apex:?}, far={far:?}");
                     continue;
                 }
                 for e in crate::topology::face::p4::edges(offset, made, None, false, None)? {
@@ -5998,6 +5999,49 @@ pub fn cone_tip_on_rim(
         }
     }
     Ok(tip)
+}
+
+/// A cone tip on the sheet's rim whose offset by `distance` folds towards the axis.
+/// The same face use and signed distance as the extended offset select the moved cone;
+/// its apex moves towards the face's wide end exactly on the folding side. This is a
+/// diagnosis for a failed thicken, not a reason to refuse a wall that closed successfully.
+///
+/// # Errors
+///
+/// Those of [`cone_tip_on_rim`], face-use selection and the analytic cone offset;
+/// cancellation.
+pub fn inward_cone_tip_on_rim(
+    kernel: &mut Kernel,
+    brep: &Brep,
+    face: FaceId,
+    distance: f64,
+) -> Result<Option<crate::math::Point3>> {
+    use crate::surface::surface::SurfaceKind;
+    let Some((apex, far)) = cone_tip_on_rim(kernel, brep, face)? else {
+        return Ok(None);
+    };
+    kernel.check_cancelled(OP_OFFSET)?;
+    let options = OffsetOptions {
+        distance,
+        extend_convex_edges: true,
+        merge_results: true,
+    };
+    let executive = configured_executive(brep, options);
+    let faceuse = select_offset_faceuse(brep, face, true, executive.inset(), OP_OFFSET)?;
+    let signed = if eu::faceuse_orientation(brep, faceuse)? == OrientType::Opposite {
+        -executive.offset_distance()
+    } else {
+        executive.offset_distance()
+    };
+    let Some(SurfaceKind::Cone(cone)) =
+        face::surface(brep, face)?.map(crate::surface::surface::Surface::kind)
+    else {
+        return Ok(None);
+    };
+    let Some(moved) = cone.create_offset_surface(kernel, signed, brep.tolerance())? else {
+        return Ok(None);
+    };
+    Ok(((moved.apex(kernel)?.point - apex).dot(far - apex) > 0.0).then_some(apex))
 }
 
 /// (not upstream) [`api_offset_brep_full`] with notification identities of its own:

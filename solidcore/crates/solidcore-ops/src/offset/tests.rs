@@ -23874,6 +23874,109 @@ fn a_quarter_cone_on_a_ring_never_thickens_without_the_ring() {
     }
 }
 
+/// The conical corner of the issue's ruled strip: a quarter cone, slant 10, radius 5√3,
+/// height 5. The outward wall has volume (π/2) ∫[0,t] ∫[0,10] (√3 s/2 + u/2) ds du
+/// = 12.5√3 π t + 1.25π t². Inward, its regular offset ends at s = t/√3, on the
+/// new apex 2t/√3 along the axis. The unclosed wall must name that input tip without
+/// changing the sheet or advising a smaller wall. A rigid turn changes no such decision.
+#[test]
+fn a_conical_rim_tip_names_the_unclosed_wall_only_on_the_folding_side() {
+    use crate::sweep::{revolve, Curve};
+    all_fixes();
+    let cone = revolve(
+        &[Curve::Line {
+            start: [5.0 * 3.0_f64.sqrt(), 0.0, 5.0],
+            end: [0.0; 3],
+        }],
+        [0.0; 3],
+        [0.0, 0.0, 1.0],
+        PI / 2.0,
+        false,
+    )
+    .unwrap();
+    let poses = [
+        (
+            "at the ruled corner",
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [20.0, 20.0, 0.0, 1.0],
+            ],
+            [20.0, 20.0, 0.0],
+        ),
+        (
+            "turned onto X",
+            [
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [7.0, 11.0, 13.0, 1.0],
+            ],
+            [7.0, 11.0, 13.0],
+        ),
+    ];
+    for (name, matrix, apex) in poses {
+        let sheet = cone.copy().unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        sheet
+            .transform(&matrix)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        for (t, symmetric) in [
+            (-1.0, false),
+            (-0.1, false),
+            (-3.0, false),
+            (1.0, true),
+            (-1.0, true),
+        ] {
+            let b = sheet
+                .copy()
+                .unwrap_or_else(|e| panic!("{name} {t} {symmetric}: {e:?}"));
+            let before = b
+                .to_record()
+                .unwrap_or_else(|e| panic!("{name} {t} {symmetric}: {e:?}"))
+                .0;
+            let Err(e) = thicken(&b, t, symmetric) else {
+                panic!("{name} {t} {symmetric}: unexpectedly built");
+            };
+            assert_eq!(
+                e.remedy(),
+                Some(crate::error::Remedy::Unsupported),
+                "{name} {t} {symmetric}: {e:?}"
+            );
+            let Error::OffsetRefused {
+                face: Some(0),
+                why: crate::OffsetRefusal::ConeTipUnclosed { at },
+            } = e
+            else {
+                panic!("{name} {t} {symmetric}: {e:?}");
+            };
+            assert!(
+                at.iter().zip(apex).all(|(a, b)| (a - b).abs() < 1e-8),
+                "{name}: {at:?} for {apex:?}"
+            );
+            assert_eq!(
+                b.to_record()
+                    .unwrap_or_else(|e| panic!("{name} {t} {symmetric}: {e:?}"))
+                    .0,
+                before,
+                "{name} {t} {symmetric}"
+            );
+        }
+        for t in [0.1, 1.0, 3.0] {
+            let b = sheet.copy().unwrap_or_else(|e| panic!("{name} {t}: {e:?}"));
+            thicken(&b, t, false).unwrap_or_else(|e| panic!("{name} {t}: {e:?}"));
+            let expected = 12.5 * 3.0_f64.sqrt() * PI * t + 1.25 * PI * t * t;
+            let got = volume(&b);
+            assert!(rel(got, expected) < 1e-7, "{name} {t}: {got} for {expected}");
+            assert!(
+                b.is_manifold_solid()
+                    .unwrap_or_else(|e| panic!("{name} {t}: {e:?}")),
+                "{name} {t}"
+            );
+        }
+    }
+}
+
 /// #30902: a planar rectangle sheet built with `Line::from_points` edges (whose lazy NURB is
 /// unmaterialised) must thicken into a valid 10 x 20 x 2 closed manifold solid (400 mm³) on both
 /// one-sided (`+2`, `-2`) and symmetric (`2`) calls, matching `Line::create_line_segment`.

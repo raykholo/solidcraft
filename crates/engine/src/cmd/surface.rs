@@ -17977,15 +17977,17 @@ mod tests {
         // the other way the offset folds at the tip: still refused
         let mut s = cone("90 deg");
         let e = s.execute("surface.thicken", &json!({"bodies": ["Cone"], "thickness": -1, "body_name": "T"})).unwrap_err().to_string();
-        assert!(e.contains("not a closed solid"), "{e}");
+        assert!(e.contains("conical corner") && e.contains("one-sided thickness"), "{e}");
         // and so is half each way, where one half folds
         for (angle, thickness) in [("90 deg", 1.0), ("90 deg", -1.0), ("59.1244 deg", 1.5168)] {
             let mut s = cone(angle);
-            let e = s
-                .execute("surface.thicken", &json!({"bodies": ["Cone"], "thickness": thickness, "symmetric": true, "body_name": "T"}))
-                .unwrap_err()
-                .to_string();
-            assert!(e.contains("not a closed solid"), "{angle} {thickness}: {e}");
+            let Err(e) =
+                s.execute("surface.thicken", &json!({"bodies": ["Cone"], "thickness": thickness, "symmetric": true, "body_name": "T"}))
+            else {
+                panic!("cone {angle}, symmetric {thickness}: unexpectedly built");
+            };
+            let e = e.to_string();
+            assert!(e.contains("conical corner") && e.contains("mitred corners"), "{angle} {thickness}: {e}");
         }
         // A cone cut 0.05 short of the axis, 7 along the slant at 15 degrees to it: half of 1 back
         // reaches past the axis (0.5 cos 15 = 0.48), so that move folds the sheet onto a new tip.
@@ -18015,6 +18017,70 @@ mod tests {
         );
         run(&mut s, "surface.thicken", json!({"bodies": ["Strip"], "thickness": 1, "body_name": "T"}));
         close(volume(&s, "T"), 400.0 + 5.0 * PI * (5.0 * 3.0_f64.sqrt() / 2.0 + 0.25));
+    }
+
+    /// A 20 x 20 sheet's two adjacent ruled strips have area 400, plus a quarter cone of
+    /// slant 10, radius 5√3 and height 5. At outward offset u its radius grows by u/2, so
+    /// V(t) = 400t + (π/2) ∫[0,t] ∫[0,10] (√3 s/2 + u/2) ds du
+    ///      = 400t + 12.5√3 π t + 1.25π t².
+    /// The inward offset folds for s < t/√3 at every t > 0, including either symmetric sign.
+    /// These unsupported walls name the tip and a remedy; the positive walls still build.
+    /// A mitre has V(t) = (400 + 50√3)t + 5t²; a single flat strip has V(t) = 200t.
+    #[test]
+    fn thicken_a_round_ruled_strip_names_its_unclosed_corner_and_keeps_building_neighbours() {
+        use std::f64::consts::PI;
+        let strip = |side: f64, corners: &str, two_edges: bool, angle: f64| {
+            let mut s = Session::default();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20.0 * side, 20]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "surface.patch", json!({"sketch": "S", "body_name": "Sheet"}));
+            let mut edges = vec![json!([20.0 * side, 10, 0])];
+            if two_edges {
+                edges.push(json!([10.0 * side, 20, 0]));
+            }
+            run(
+                &mut s,
+                "surface.ruled",
+                json!({"body": "Sheet", "edges": edges, "distance": 10, "mode": "angle", "angle": angle,
+                    "corners": corners, "body_name": "Strip"}),
+            );
+            s
+        };
+        for side in [1.0, -1.0] {
+            for (thickness, symmetric) in [(-1.0, false), (-0.1, false), (-3.0, false), (1.0, true), (-1.0, true)] {
+                let mut s = strip(side, "round", true, 60.0);
+                let Err(e) = s.execute(
+                    "surface.thicken",
+                    &json!({"bodies": ["Strip"], "thickness": thickness, "symmetric": symmetric, "body_name": "T"}),
+                ) else {
+                    panic!("side {side}, thickness {thickness}, symmetric {symmetric}: unexpectedly built");
+                };
+                let e = e.to_string();
+                // The kernel may carry the apex's zero height as a negative rounding residue.
+                // The kernel test checks all three coordinates numerically.
+                let corner = format!("({:.4}, 20.0000,", side * 20.0);
+                assert!(e.contains("conical corner") && e.contains(&corner), "side {side}, {thickness}, {symmetric}: {e}");
+                assert!(e.contains("every nonzero thickness") && e.contains("one-sided thickness") && e.contains("mitred corners"), "{e}");
+            }
+            for thickness in [0.1, 1.0, 3.0] {
+                let mut s = strip(side, "round", true, 60.0);
+                run(&mut s, "surface.thicken", json!({"bodies": ["Strip"], "thickness": thickness, "body_name": "T"}));
+                let want = (400.0 + 12.5 * 3.0_f64.sqrt() * PI) * thickness + 1.25 * PI * thickness * thickness;
+                let got = volume(&s, "T");
+                assert!((got - want).abs() < 1e-2, "side {side}, thickness {thickness}: {got} for {want}");
+            }
+            for (corners, two_edges, angle, want) in [
+                ("mitre", true, 60.0, 405.0 + 50.0 * 3.0_f64.sqrt()),
+                ("round", false, 60.0, 200.0),
+                ("round", true, 90.0, 400.0 + 25.0 * PI),
+            ] {
+                let mut s = strip(side, corners, two_edges, angle);
+                run(&mut s, "surface.thicken", json!({"bodies": ["Strip"], "thickness": 1, "body_name": "T"}));
+                let got = volume(&s, "T");
+                assert!((got - want).abs() < 1e-2, "side {side}, {corners}, two edges {two_edges}, angle {angle}: {got} for {want}");
+            }
+        }
     }
 
     /// A Thicken that cuts or joins a solid in another component meets it where it is shown, as
