@@ -518,13 +518,14 @@ pub struct AddedCrossings {
 /// (tangency-labs/solidcraft#41551), each taking more of it than the one before.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Shallow {
-    /// As before: without its lost crossings where one of them is thin, and as on the plane all
-    /// along where it only touches it at places. Both are noted ([`AddedCrossings::withheld`]).
+    /// Without its lost crossings where one of them is thin. Those left out
+    /// are noted ([`AddedCrossings::withheld`]).
     #[default]
     Noted,
     /// With its thin crossings ([`AddedCrossings::with_thin`]).
     Crossings,
-    /// With those, and with its touches in place of the whole ([`AddedCrossings::with_touches`]).
+    /// With those, also requested by [`AddedCrossings::with_touches`]. Plane
+    /// ranges require a whole-span certificate for every reading.
     Touches,
 }
 
@@ -579,21 +580,14 @@ impl AddedCrossings {
         self.shallow != Shallow::Noted
     }
 
-    /// Such crossings are added, thin ones too, and a curve that only touches a plane at places, with
-    /// no whole span of it on the plane, is solved for those places. It is else taken for on the
-    /// plane all along, waves between two touches too ([`AddedCrossings::withheld`]).
+    /// Such crossings are added, thin ones too. Plane ranges always require a
+    /// whole-span certificate, independently of this contact reading.
     #[must_use]
     pub fn with_touches() -> Self {
         Self {
             shallow: Shallow::Touches,
             ..Self::default()
         }
-    }
-
-    /// Whether a curve that only touches a plane at places is solved for those
-    /// ([`AddedCrossings::with_touches`]).
-    pub(crate) fn takes_touches(&self) -> bool {
-        self.shallow == Shallow::Touches
     }
 
     /// Notes where a curve whose crossings were left out for a thin one among them, or that was

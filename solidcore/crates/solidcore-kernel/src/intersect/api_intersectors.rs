@@ -1671,8 +1671,8 @@ mod tests {
 
     /// A curve that lies in the plane over one span and leaves it in a low wave (#41551): over the
     /// part past that span it only touches the plane at both ends, with the wave 0.004 deep
-    /// between. A solve that takes the touches gives no range there; any other takes the wave for
-    /// on the plane, and notes how far it is from it.
+    /// between. Every solve must give no range there: the nonzero span hulls
+    /// exclude coincidence, independently of the contact-reading policy.
     #[test]
     fn a_low_wave_between_two_touches_is_no_range() {
         use crate::kernel::{AddedCrossings, ContactReadings};
@@ -1717,16 +1717,7 @@ mod tests {
                     sol.solution_type == SolutionType::RangeOfValues
                         && sol.end.parameters[0] - sol.start.parameters[0] > 0.2 * past.length()
                 });
-                let deepest = crossings
-                    .withheld()
-                    .iter()
-                    .map(|dip| dip.at[2])
-                    .fold(0.0, f64::min);
-                if crossings.takes_touches() {
-                    assert!(!long && crossings.withheld().is_empty(), "{tol}");
-                } else {
-                    assert!(long && deepest < -0.003, "{tol} {deepest}");
-                }
+                assert!(!long && crossings.withheld().is_empty(), "{tol}");
             }
         }
     }

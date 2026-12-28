@@ -1,0 +1,1 @@
+boolean: spline endpoint touches and flat strips keep isolated crossing rulings; plane coincidence requires a whole-span bound

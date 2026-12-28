@@ -10,10 +10,10 @@
 
 use std::f64::consts::PI;
 
-use super::p2::{ClipPurpose, PlaneOwner};
+use super::p2::ClipPurpose;
 use super::Plane;
 use crate::curve::curve::{Curve, CurveKind};
-use crate::error::{Result, SolidError};
+use crate::error::Result;
 use crate::geom::expansion as exact;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
@@ -25,8 +25,8 @@ use crate::nurbs::b_spline_surface::{BSplineSurface, IsoCurveOptions, SurfParamT
 use crate::nurbs::crv_basic::Curve as NurbCurve;
 use crate::nurbs::math::{CPoint, NOW, NOZ};
 use crate::nurbs::srf_basic::Direction;
-use crate::surface::surf_of_extrusion::{CurveOrientType, SurfOfExtrusion};
 use crate::surface::surface::p2::{SurfaceIntersection, TsectCurveType};
+use crate::surface::surface::plane_crossings::meetings;
 use crate::surface::surface::Surface;
 
 fn height(plane: &Plane, p: CPoint) -> Option<Vec<f64>> {
@@ -500,7 +500,18 @@ impl HeightProfile {
         end: f64,
         places: &[f64],
     ) -> Result<Option<Vec<f64>>> {
+        // A clamped endpoint can be a true touch too: only one side of it lies
+        // in the profile domain. Interior-only tests left every crossing after
+        // such a touch out of recovery (#40553).
         let mut touched = false;
+        for &t in places {
+            if t == start || t == end {
+                let read = self.height.evaluate(k, t, 1, false, false)?;
+                if self.gap(k, t)? <= self.noise && read.get(1).is_some_and(|d| d.x == 0.0) {
+                    touched = true;
+                }
+            }
+        }
         let mut crossed = Vec::new();
         let mut from = start;
         let mut before: Option<bool> = None;
@@ -629,6 +640,10 @@ pub(crate) fn add_lost_crossings(
     else {
         return Ok(());
     };
+    // The section can be complete while its imprint is not: a cap cut may have
+    // been mistaken for a shared boundary. Keep the existing result-side checks
+    // informed even when no ruling is added (#40553).
+    readings.crossings().note_withheld(&dips);
     // each ruling by a point of it and its unit direction
     let mut lines = Vec::new();
     for curve in &section.curves_3d {
@@ -663,6 +678,7 @@ pub(crate) fn add_lost_crossings(
             *own = false;
         }
     }
+    eprintln!("DIAG rulings missing={lost:?} dips={dips:?}");
     let count = found.curves_3d.len();
     found.surface1_uv_curves.resize(count, None);
     found.surface2_uv_curves.resize(count, None);
@@ -736,10 +752,11 @@ fn dips_between(
 }
 
 /// The plane section of a spline wall that is one profile moved along a straight line (an
-/// extrusion kept as its net, as a body read from a record holds it), solved on the profile
-/// as the surface of extrusion's own section is, and which of its rulings are crossings. `None`
+/// extrusion kept as its net, as a body read from a record holds it). Its contacts
+/// come from the shared scalar Bernstein solver; signs between them decide
+/// which rulings are crossings. `None`
 /// where that is not certain: the rows are not exact translates, the line does not run along the
-/// plane, the profile's section is refused, or it has neither a touch nor a flat strip.
+/// plane, the profile's contacts cannot be read, or it has neither a touch nor a flat strip.
 ///
 /// One contact gives one ruling ([`separate_places`]), and the rulings are given only where they
 /// are shown to be all of them, with a true touch or an exactly flat span among them
@@ -755,14 +772,15 @@ fn rulings(
     let Some(net) = swept(spline) else {
         return Ok(None);
     };
-    let (Some(&start), Some(&end), Some(first)) = (
-        net.profile_knots.first(),
-        net.profile_knots.last(),
-        net.profile.first(),
-    ) else {
+    let Some(normal_shift) = exact::dot(net.by, plane.position().z_axis()) else {
         return Ok(None);
     };
-    let origin = Point3::new(first.x, first.y, first.z);
+    if !exact::is_zero(&normal_shift) {
+        return Ok(None);
+    }
+    let (Some(&start), Some(&end)) = (net.profile_knots.first(), net.profile_knots.last()) else {
+        return Ok(None);
+    };
     let (profile, ruling) = if net.along_u {
         (domain.v_interval(), domain.u_interval())
     } else {
@@ -784,61 +802,21 @@ fn rulings(
         3,
         false,
     ));
-    let mut extrusion = SurfOfExtrusion::new(
-        k,
-        generator.clone(),
-        origin,
-        net.by,
-        Extent2d::from_bounds(start, 0.0, end, 1.0),
-        false,
-    )?;
-    // a profile swept within its own plane has no rulings to solve for
-    if matches!(
-        extrusion.orientation(),
-        CurveOrientType::Linear | CurveOrientType::Coplanar
-    ) {
+    // Read the same scalar Bernstein roots used by curve/plane intersections.
+    // A coincident strip is a range of profile parameters, not a reason to ask
+    // the extrusion patch builder for isolated rulings. In particular its
+    // departure certificate may decline at a high-order flat-strip endpoint.
+    let CurveKind::BSpline(height) = heights.height.kind() else {
         return Ok(None);
-    }
-    extrusion.make_nurb(k)?;
-    let this = Surface::from(extrusion.clone_exact());
-    let mut places = Vec::new();
-    let solved = extrusion.intersect_with_plane_on(
-        k,
-        &this,
-        &Extent2d::from_bounds(profile.min(), v0, profile.max(), v1),
-        plane,
-        PlaneOwner::NoFace,
-        plane_domain,
-        approx_tol_3d,
-        &mut places,
-    );
-    // this only adds to a section the general intersector has: refused, there is nothing to add
-    // (a side that lies on the plane to fourth order asks for the plane's face, which it has not)
-    let section = match solved {
-        Ok(section) => section,
-        Err(e) if e.is_cancelled() || matches!(e, SolidError::PreparationRequired { .. }) => {
-            return Err(e);
-        }
-        Err(_) => return Ok(None),
     };
-    let tangent = section.curve_types.contains(&TsectCurveType::Tangent);
-    let patch = section
-        .curve_types
-        .contains(&TsectCurveType::RegionBoundary);
-    // Point rulings precede the coincident patch's boundary curves, which have
-    // no single generator parameter. Keep the former for crossing recovery.
-    if section.needs_more_intersections
-        || (!patch && !tangent)
-        || places.len() > section.curves_3d.len()
-        || section
-            .curve_types
-            .iter()
-            .take(places.len())
-            .any(|kind| *kind == TsectCurveType::RegionBoundary)
-    {
+    let Some(nurb) = height.gw_nurb() else {
         return Ok(None);
-    }
-    let kept = separate_places(k, &heights, &places, &section.curve_types)?;
+    };
+    let Some(places) = meetings(nurb, &profile, Point3::ZERO, Point3::X) else {
+        return Ok(None);
+    };
+    let kinds = vec![TsectCurveType::Tangent; places.len()];
+    let kept = separate_places(k, &heights, &places, &kinds)?;
     let mut contacts: Vec<f64> = kept
         .iter()
         .filter_map(|&i| places.get(i))
@@ -850,45 +828,59 @@ fn rulings(
     }
     contacts.sort_by(f64::total_cmp);
     contacts.dedup();
-    let Some(crossed) = heights.crossings(k, profile.min(), profile.max(), &contacts)? else {
+    let decision = heights.crossings(k, profile.min(), profile.max(), &contacts)?;
+    eprintln!("DIAG scalar profile={profile:?} places={places:?} contacts={contacts:?} crossings={decision:?}");
+    let Some(crossed) = decision else {
         return Ok(None);
     };
-    let crossing: Vec<bool> = kept
-        .iter()
-        .filter_map(|&i| places.get(i))
-        .map(|t| crossed.contains(t))
-        .collect();
-    // from the profile to the middle of a crossing's ruling, which ends where the two faces do
-    let Some((ruling, &place)) = kept
-        .iter()
-        .filter_map(|&i| section.curves_3d.get(i).zip(places.get(i)))
-        .find(|(_, t)| crossed.contains(t))
-    else {
-        return Ok(None);
-    };
-    let whole = ruling.natural_interval();
-    let middle = ruling.evaluate_point(k, 0.5 * (whole.min() + whole.max()))?;
-    let along = middle - generator.evaluate_point(k, place)?;
     let mut ends = vec![profile.min()];
     ends.extend(contacts);
     ends.push(profile.max());
     let tolerance = approx_tol_3d.unwrap_or(EFF_ZERO_SQRT).max(EFF_ZERO_SQRT);
-    let dips = dips_between(k, &generator, (&heights, plane), &ends, along, tolerance)?;
-    let curves = section
-        .curves_3d
-        .into_iter()
-        .zip(section.curve_types)
-        .zip(section.deviations);
     let mut result = SurfaceIntersection::default();
-    for (i, ((curve, kind), deviation)) in curves.enumerate() {
-        if kept.contains(&i) {
+    let mut crossing = Vec::new();
+    let mut along = None;
+    for place in crossed {
+        let at = generator.evaluate_point(k, place)?;
+        let (from, to) = (at + v0 * net.by, at + v1 * net.by);
+        let line = Curve::from(BSplineCurve::from_nurb(
+            NurbCurve::new(
+                vec![
+                    CPoint::new(from.x, from.y, from.z, NOW),
+                    CPoint::new(to.x, to.y, to.z, NOW),
+                ],
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+            )?,
+            3,
+            false,
+        ));
+        let clip = plane.clip_curve(k, plane_domain, &line, tolerance, ClipPurpose::Section)?;
+        for curve in clip.curves {
+            if curve.is_degenerate(k, EFF_ZERO, None)? {
+                continue;
+            }
+            let Some(deviation) = plane.curve_deviation(&curve).filter(|&d| d <= tolerance) else {
+                return Ok(None);
+            };
+            if along.is_none() {
+                let middle = curve.evaluate_point(k, curve.natural_interval().mid())?;
+                along = Some(middle - at);
+            }
             result.curves_3d.push(curve);
-            result.curve_types.push(kind);
+            result.curve_types.push(TsectCurveType::Crossing);
             result.deviations.push(deviation);
             result.surface1_uv_curves.push(None);
             result.surface2_uv_curves.push(None);
+            crossing.push(true);
         }
     }
+    // Keep witnesses on the clipped stretch shared by the two surface domains,
+    // as in the original section construction, not halfway along an uncut sweep.
+    let Some(along) = along else {
+        return Ok(None);
+    };
+    let dips = dips_between(k, &generator, (&heights, plane), &ends, along, tolerance)?;
     Ok(Some(Rulings {
         section: result,
         crossing,
@@ -900,6 +892,98 @@ fn rulings(
 mod tests {
     use super::*;
     use crate::geom::vector3d::Vec3;
+
+    /// `h(t) = t^2 (t - 1/2)` has Bernstein controls
+    /// `[0, 0, -1/6, 1/2]`: a true endpoint touch at 0 and a crossing
+    /// at 1/2. Reversing the controls moves the touch to 1; negating them
+    /// exchanges the sides. None changes which interior contact crosses.
+    /// Before the fix every variant returned `None` (no interior touch).
+    #[test]
+    fn endpoint_touches_do_not_hide_the_interior_crossing() {
+        let side = [0.0, 0.0, -1.0 / 6.0, 0.5];
+        for (heights, contacts) in [
+            (side, [0.0, 0.5]),
+            ([0.5, -1.0 / 6.0, 0.0, 0.0], [0.5, 1.0]),
+        ] {
+            for sign in [-1.0, 1.0] {
+                let profile = over_the_plane(&heights.map(|h| sign * h));
+                assert_eq!(
+                    profile
+                        .crossings(&Kernel::default(), 0.0, 1.0, &contacts)
+                        .unwrap(),
+                    Some(vec![0.5])
+                );
+            }
+        }
+    }
+
+    /// The degree-five profile of #40553/1072 is flat on [0, 1]. Its
+    /// nonzero controls have one sign change; it is negative at 6 and
+    /// positive immediately before 7, so exactly one isolated interior
+    /// crossing lies in (6, 7). Sweeping along z gives one crossing ruling
+    /// from z = 0 to 2, independently of the coincident strip's boundary.
+    /// The old recovery returned `None` when the patch builder declined.
+    #[test]
+    fn a_flat_strip_keeps_the_isolated_ruling_after_it() {
+        let heights = [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -0.018_703_230_173_583_843,
+            0.0,
+            -0.000_212_949_870_364_377_02,
+            0.000_475_260_039_373_495_4,
+            0.0,
+            0.0,
+        ];
+        let rows = [0.0, 2.0]
+            .into_iter()
+            .map(|z| {
+                (0_u32..)
+                    .zip(heights)
+                    .map(|(i, y)| CPoint::new(f64::from(i), y, z, NOW))
+                    .collect()
+            })
+            .collect();
+        let surface = BSplineSurface::from_nurb(
+            crate::nurbs::srf_basic::Surface::new(
+                rows,
+                1,
+                5,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![
+                    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.0, 7.0, 7.0,
+                    7.0, 7.0,
+                ],
+            )
+            .unwrap(),
+            false,
+        );
+        let k = Kernel::default();
+        let plane = Plane::from_normal(Point3::ZERO, Vec3::Y);
+        let found = rulings(
+            &k,
+            &surface,
+            &Extent2d::from_bounds(0.0, 0.0, 1.0, 7.0),
+            &plane,
+            &Extent2d::from_bounds(-20.0, -20.0, 20.0, 20.0),
+            Some(1e-6),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.crossing, [true]);
+        assert_eq!(found.section.curves_3d.len(), 1);
+        let line = &found.section.curves_3d[0];
+        let interval = line.natural_interval();
+        let start = line.evaluate_point(&k, interval.min()).unwrap();
+        let end = line.evaluate_point(&k, interval.max()).unwrap();
+        assert!(start.y.abs() < 1e-12 && end.y.abs() < 1e-12);
+        assert!((start.z.min(end.z)).abs() < 1e-12);
+        assert!((start.z.max(end.z) - 2.0).abs() < 1e-12);
+    }
 
     /// The piecewise linear height is zero on [0, 1], falls to -1 at 2 and
     /// rises to 1 at 3. Its only isolated crossing is therefore at 2.5.

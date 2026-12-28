@@ -30,6 +30,81 @@ fn all_fixes() {
     session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
 }
 
+/// Signed area `integral Y(t) X'(t) dt`, independently from raw spline controls.
+/// Cox--de Boor gives `N(i,p)` and
+/// `N'(i,p) = p N(i,p-1)/(u(i+p)-u(i))
+///             - p N(i+1,p-1)/(u(i+p+1)-u(i+1))` (zero terms omitted).
+/// Thus `Y = sum a_i N(i,p)` and `X' = sum i N'(i,p)`.
+/// Their product has degree at most 9 for the cubics and quintics below.
+/// Five-point Gauss--Legendre integration on every knot span integrates it
+/// exactly in real arithmetic; its nodes and weights below follow from `P5`.
+/// This oracle reads no body, kernel curve, intersection or measured result.
+fn plate_signed_area(ordinates: &[f64], degree: usize, knots: &[f64]) -> f64 {
+    fn basis(knots: &[f64], i: usize, degree: usize, t: f64) -> f64 {
+        if degree == 0 {
+            return if knots[i] <= t && t < knots[i + 1] {
+                1.0
+            } else {
+                0.0
+            };
+        }
+        let left = knots[i + degree] - knots[i];
+        let right = knots[i + degree + 1] - knots[i + 1];
+        let a = if left > 0.0 {
+            (t - knots[i]) / left * basis(knots, i, degree - 1, t)
+        } else {
+            0.0
+        };
+        let b = if right > 0.0 {
+            (knots[i + degree + 1] - t) / right * basis(knots, i + 1, degree - 1, t)
+        } else {
+            0.0
+        };
+        a + b
+    }
+    let root = (10.0_f64 / 7.0).sqrt();
+    let inner = (5.0 - 2.0 * root).sqrt() / 3.0;
+    let outer = (5.0 + 2.0 * root).sqrt() / 3.0;
+    let wi = (322.0 + 13.0 * 70.0_f64.sqrt()) / 900.0;
+    let wo = (322.0 - 13.0 * 70.0_f64.sqrt()) / 900.0;
+    let readings = [
+        (-outer, wo),
+        (-inner, wi),
+        (0.0, 128.0 / 225.0),
+        (inner, wi),
+        (outer, wo),
+    ];
+    let mut area = 0.0;
+    for span in knots.windows(2) {
+        let (a, b) = (span[0], span[1]);
+        if a >= b {
+            continue;
+        }
+        for (node, weight) in readings {
+            let t = 0.5 * (a + b) + 0.5 * (b - a) * node;
+            let (mut y, mut dx) = (0.0, 0.0);
+            for (i, ordinate) in ordinates.iter().enumerate() {
+                y += ordinate * basis(knots, i, degree, t);
+                let left = knots[i + degree] - knots[i];
+                let right = knots[i + degree + 1] - knots[i + 1];
+                let first = if left > 0.0 {
+                    basis(knots, i, degree - 1, t) / left
+                } else {
+                    0.0
+                };
+                let second = if right > 0.0 {
+                    basis(knots, i + 1, degree - 1, t) / right
+                } else {
+                    0.0
+                };
+                dx += i as f64 * degree as f64 * (first - second);
+            }
+            area += 0.5 * (b - a) * weight * y * dx;
+        }
+    }
+    area
+}
+
 /// Profiles from #40553, integrated independently of the boolean's geometry.
 /// Let `C(t) = (X(t), Y(t)) = sum_i (i, a_i) N_i,p(t)` with unit weights.
 /// Every derivative control for `X` is positive, so `X' > 0`. On each knot span,
@@ -51,8 +126,13 @@ fn all_fixes() {
 /// Thus the joins are `300 + 2 A = 301.130453` and `180 + 2 A = 180.001212`,
 /// the lower plate's cut is `2 A = 1.507269`, and the upper plate's cut is
 /// `6 L - 2 A = 65.999527` cubic millimetres, rounded to six decimals.
+/// For reversed cuts, inclusion-exclusion gives
+/// `V(box - plate) = V(box) - V(plate) + V(plate - box)`.
+/// The whole plate has volume `6 L + 2 F(end)` below the plane and
+/// `6 L - 2 F(end)` above it; `plate_signed_area` evaluates that polynomial
+/// integral independently. The six-decimal rounding budget stays the same.
 /// The flat neighbour is entirely inside its box, so its union stays `180`.
-fn check_plates_leaving_a_box_top(turned: bool) {
+fn check_plates_leaving_a_box_top(turned: bool, mirrored: bool) {
     struct Part {
         name: &'static str,
         degree: usize,
@@ -162,6 +242,15 @@ fn check_plates_leaving_a_box_top(turned: bool) {
     ];
     all_fixes();
     let saved = |body: Body| {
+        if mirrored {
+            body.transform(&[
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+        }
         if turned {
             // Proper rotation (x, y, z) -> (z, x, y); rows act on row vectors.
             body.transform(&[
@@ -191,10 +280,8 @@ fn check_plates_leaving_a_box_top(turned: bool) {
     let mut wrong = Vec::new();
     for p in &parts {
         for swapped in [false, true] {
-            if swapped && p.operation != BooleanOp::Union {
-                continue;
-            }
-            let name = format!("{} turned={turned} swapped={swapped}", p.name);
+            let name = format!("{} turned={turned} mirrored={mirrored} swapped={swapped}", p.name);
+            eprintln!("DIAG begin {name}");
             let mut points = Vec::new();
             let mut last_x = 0.0;
             for &y in p.ordinates {
@@ -202,6 +289,18 @@ fn check_plates_leaving_a_box_top(turned: bool) {
                 last_x += 1.0;
             }
             last_x -= 1.0;
+            let expected = if swapped && p.operation == BooleanOp::Subtract {
+                let signed_area = plate_signed_area(p.ordinates, p.degree, p.knots);
+                let plate_volume = 6.0 * last_x
+                    + if p.opposite < 0.0 {
+                        2.0 * signed_area
+                    } else {
+                        -2.0 * signed_area
+                    };
+                20.0 * (last_x + 2.0) - plate_volume + p.expected
+            } else {
+                p.expected
+            };
             let last_y = p.ordinates.last().copied().unwrap();
             let mut curves = vec![Curve::Nurbs {
                 degree: p.degree,
@@ -229,11 +328,21 @@ fn check_plates_leaving_a_box_top(turned: bool) {
                 .map(|(&start, &end)| Curve::Line { start, end })
                 .collect();
             let box_body = build(&sides, 4.0);
+            if p.name == "836" {
+                // At t=4 the quintic basis gives this exact height; X(4)=6.
+                let h = (p.ordinates[4] + 26.0 * p.ordinates[5]
+                    + 66.0 * p.ordinates[6] + 26.0 * p.ordinates[7]
+                    + p.ordinates[8]) / 120.0;
+                let x = if mirrored { -6.0 } else { 6.0 };
+                let gap = if turned { [1.0, x, 0.5 * h] } else { [x, 0.5 * h, 1.0] };
+                eprintln!("DIAG input_gap {name} point={gap:?} hand_plate=Inside hand_box=Outside plate={:?} box={:?}", plate.classify_point(gap), box_body.classify_point(gap));
+            }
             let result = if swapped {
                 boolean(box_body, plate, p.operation)
             } else {
                 boolean(plate, box_body, p.operation)
             };
+            eprintln!("DIAG outcome {name} expected={expected} result={:?}", result.as_ref().map(|b| b.is_some()));
             match result {
                 Ok(Some(result)) => {
                     let got = result
@@ -242,9 +351,10 @@ fn check_plates_leaving_a_box_top(turned: bool) {
                     let check = result
                         .check(CheckLevel::All)
                         .unwrap_or_else(|e| panic!("{name}: check: {e:?}"));
+                    eprintln!("DIAG volume {name} got={got} expected={expected} check={check:?}");
                     // Rounding the integrals to six decimals costs at most 0.5e-6 mm^3.
-                    if !got.is_finite() || (got - p.expected).abs() > 1e-6 || !check.is_valid() {
-                        wrong.push(format!("{name}: {got} vs {}, {check:?}", p.expected));
+                    if !got.is_finite() || (got - expected).abs() > 1e-6 || !check.is_valid() {
+                        wrong.push(format!("{name}: {got} vs {expected}, {check:?}"));
                     }
                 }
                 Ok(None) => wrong.push(format!("{name}: empty")),
@@ -252,15 +362,22 @@ fn check_plates_leaving_a_box_top(turned: bool) {
             }
         }
     }
-    let plate = saved(make_box([0.0, -3.0, 0.0], [7.0, 3.0, 2.0]).unwrap());
-    let box_body = saved(make_box([-1.0, -5.0, -1.0], [9.0, 5.0, 4.0]).unwrap());
-    let joined = boolean(plate, box_body, BooleanOp::Union)
-        .unwrap_or_else(|e| panic!("flat neighbour: {e:?}"))
-        .unwrap_or_else(|| panic!("flat neighbour: empty"));
-    let got = joined.volume(1e-10).unwrap();
-    let check = joined.check(CheckLevel::All).unwrap();
-    if !got.is_finite() || (got - 180.0).abs() > 1e-6 || !check.is_valid() {
-        wrong.push(format!("flat neighbour: {got} vs 180, {check:?}"));
+    for swapped in [false, true] {
+        let plate = saved(make_box([0.0, -3.0, 0.0], [7.0, 3.0, 2.0]).unwrap());
+        let box_body = saved(make_box([-1.0, -5.0, -1.0], [9.0, 5.0, 4.0]).unwrap());
+        let result = if swapped {
+            boolean(box_body, plate, BooleanOp::Union)
+        } else {
+            boolean(plate, box_body, BooleanOp::Union)
+        };
+        let joined = result
+            .unwrap_or_else(|e| panic!("flat neighbour: {e:?}"))
+            .unwrap_or_else(|| panic!("flat neighbour: empty"));
+        let got = joined.volume(1e-10).unwrap();
+        let check = joined.check(CheckLevel::All).unwrap();
+        if !got.is_finite() || (got - 180.0).abs() > 1e-6 || !check.is_valid() {
+            wrong.push(format!("flat neighbour: {got} vs 180, {check:?}"));
+        }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -268,13 +385,24 @@ fn check_plates_leaving_a_box_top(turned: bool) {
 /// The three refused parts must build; 1072 must retain its positive lobe's boundary.
 #[test]
 fn plates_leaving_a_box_top_keep_their_volume() {
-    check_plates_leaving_a_box_top(false);
+    check_plates_leaving_a_box_top(false, false);
 }
 
 /// A proper rotation changes no volume or inside relation, including the flat neighbour.
 #[test]
 fn turned_plates_leaving_a_box_top_keep_their_volume() {
-    check_plates_leaving_a_box_top(true);
+    check_plates_leaving_a_box_top(true, false);
+}
+
+/// Reflection `(x, y, z) -> (-x, y, z)` preserves the hand integrals above:
+/// it reverses orientation, but preserves volume, containment and all gaps.
+/// The original trace loses a positive lobe even after a proper rotation;
+/// this also exercises reversed face orientation, both operand orders, and
+/// the already-correct flat neighbour. It fails on the unfixed issue rows.
+#[test]
+fn mirrored_plates_leaving_a_box_top_keep_their_volume() {
+    check_plates_leaving_a_box_top(false, true);
+    check_plates_leaving_a_box_top(true, true);
 }
 
 fn volume(b: &Body) -> f64 {
