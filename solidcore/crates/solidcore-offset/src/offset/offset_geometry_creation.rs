@@ -6742,13 +6742,26 @@ impl OffsetGeometryCreation {
                 analytic_handles: [None, None],
             },
         )?;
+        eprintln!(
+            "DIAG kept/end vertex={at:?} reach={reach:.17e} tol={tol:.17e} roots={}",
+            roots.len()
+        );
         let mut best: Option<(f64, f64)> = None;
         for root in roots.as_slice() {
+            eprintln!(
+                "DIAG kept/root type={:?} start={:?} end={:?}",
+                root.solution_type, root.start, root.end
+            );
             if root.solution_type != SolutionType::SingleValue {
                 continue;
             }
             let t = root.start.param(0)?;
             let gap = distance(own.evaluate_point(k, t)?, at);
+            let on_run = run.evaluate_point(k, root.start.param(1)?)?;
+            eprintln!(
+                "DIAG kept/root_gap t={t:.17e} to_source_vertex={gap:.17e} curve_gap={:.17e}",
+                distance(own.evaluate_point(k, t)?, on_run)
+            );
             if best.is_none_or(|(_, g)| gap < g) {
                 best = Some((t, gap));
             }
@@ -6760,7 +6773,11 @@ impl OffsetGeometryCreation {
         // arc's tangent run on) is no place for it
         let point = curve_of(brep, curve)?.evaluate_point(k, t)?;
         for f in brep.edge_faces(g)? {
-            if !Self::lies_on_face_surface(k, brep, f, point, tol)? {
+            let on_face = Self::lies_on_face_surface(k, brep, f, point, tol)?;
+            eprintln!(
+                "DIAG kept/support t={t:.17e} point={point:?} tol={tol:.17e} accepted={on_face}"
+            );
+            if !on_face {
                 return Ok(None);
             }
         }
