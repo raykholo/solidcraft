@@ -28046,3 +28046,300 @@ fn two_cylinders_side_by_side_shell_with_a_wall_past_half_their_overlap() {
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
+
+/// Diagnostic for #42589, not a result baseline: the affected moves print their answers rather
+/// than asserting that today's body is correct. Run with `--nocapture`; all records start P42589.
+/// The plain floor, distant slot and unrelated face are controls. No production path is changed.
+#[test]
+#[allow(clippy::too_many_lines)] // one logged experiment, including its controls
+fn p42589_edge_supported_foot_round_probe() {
+    use solidcore::blend::fillet_removal::FilletRemoval;
+    use solidcore::blend::identify_fillet::{identify_fillet_u_or_v, IdentifyFilletOptions};
+    use solidcore::nurbs::b_spline_surface::SurfParamType;
+    use solidcore::offset::offset_faces::{
+        outward_move, FollowedBlendMark, OffsetFacesExecutive, MARK_MOVED, TANGENCY_TOL_DEG,
+    };
+    use solidcore::surface::surface::SurfaceKind;
+    use solidcore::topology::{edge, face, Brep, FaceId};
+    use solidcore::{EntityRef, Vec3};
+
+    fn part(slot: Option<f64>) -> crate::Result<Body> {
+        let mut b = make_box([-40.0, -20.0, 0.0], [80.0, 20.0, 24.0])?;
+        if let Some(x) = slot {
+            let tool = make_box([x, -5.0, -1.0], [8.0, 6.0, 13.0])?;
+            b = crate::boolean::boolean(b, tool, crate::BooleanOp::Subtract)?
+                .ok_or(Error::NoEffect)?;
+        }
+        let rib = make_box([-3.0, -1.0, 0.0], [6.0, 9.0, 10.0])?;
+        b = crate::boolean::boolean(b, rib, crate::BooleanOp::Union)?.ok_or(Error::NoEffect)?;
+        let foot = edge_at(&b, [3.0, 0.0, 5.0]);
+        blend(&b, Blend::Round, &[foot], &[3.0], &[], Corners::Filled)?;
+        Ok(b)
+    }
+
+    // Ball radius r = 3, wall x = w, slot edge (e, 0), strip s = e - w < r.
+    // Centre (w + r, h), q = r - s, h = sqrt(r^2 - q^2): tangent to the wall,
+    // distance r from the edge. The added section is
+    // A(s) = integral_w^e [h - sqrt(r^2 - (x - w - r)^2)] dx
+    //      = (r - q/2) h - r^2/2 acos(q/r).
+    // It is extruded 10 mm along z. The sharp part is 80*20*24 - 8*5*12 + 6*8*10.
+    // Outward: w=3.5,e=5, sharp=38440, V=38440+10 A(1.5)=38451.3328.
+    // Inward:  w=2.5,e=5, sharp=38360, V=38360+10 A(2.5)=38378.1954.
+    // Slot away: w=3,e=5.5, sharp=38430 (slot 7.5 wide), V=38448.1954.
+    // On a plain floor, or with the slot at x=8 (strip 5), A=(1-pi/4)r^2 instead.
+    // Moving the unrelated x=-40 face out 0.5 adds 0.5*20*24=240 to any of these parts.
+    fn edge_section(strip: f64) -> f64 {
+        let q = 3.0 - strip;
+        (3.0 - q / 2.0) * det::sqrt(9.0 - q * q) - 4.5 * det::acos(q / 3.0)
+    }
+
+    // Inspect copies only: recognition can shrink a surface or make missing UV curves, and
+    // removal can fail after starting an edit. Neither must influence the public move below.
+    fn inspect(k: &mut Kernel, source: &Brep, picked: FaceId, by: f64) -> solidcore::Result<()> {
+        let tol = source.tolerance();
+        for &f in source.face_list() {
+            if source
+                .face(f)?
+                .surface
+                .as_ref()
+                .is_none_or(|s| matches!(s.kind(), SurfaceKind::Plane(_)))
+            {
+                continue;
+            }
+            let mut b = source.clone_standing_for_self_keeping_definitions()?;
+            eprintln!(
+                "P42589 candidate={f:?} box={:?}",
+                face_bounding_box(k, &b, f, true)
+            );
+            for e in face::p4::edges(&b, f, None, false, None)? {
+                let neighbours = edge::faces(&b, e, None)?;
+                let tangent = edge::is_tangent_edge(k, &mut b, e, TANGENCY_TOL_DEG, false)?;
+                eprintln!(
+                    "P42589 candidate={f:?} edge={e:?} neighbours={neighbours:?} picked_adjacent={} manifold={} tangent={tangent}",
+                    neighbours.contains(&picked),
+                    edge::is_manifold(&b, e)?
+                );
+            }
+            for require_tangent in [true, false] {
+                for dir in [SurfParamType::U, SurfParamType::V] {
+                    let options = IdentifyFilletOptions {
+                        tol_3d: tol,
+                        tangency_tol_deg: TANGENCY_TOL_DEG,
+                        require_tangent,
+                        require_manifold: true,
+                        want_min_max_radii: false,
+                    };
+                    let mut b = source.clone_standing_for_self_keeping_definitions()?;
+                    let id = identify_fillet_u_or_v(k, &mut b, f, dir, &options);
+                    eprintln!("P42589 candidate={f:?} dir={dir:?} tangent_required={require_tangent} whole={id:?}");
+                    // Same exact shrink used by the move's trimmed recognition; this also
+                    // separates a missing boundary iso from a missing tangent support.
+                    let naming = b.naming();
+                    let recorded = b.geometry_owner_keys().clone();
+                    let keys = |e: EntityRef| {
+                        solidcore::topology::owner_identity_of(naming, recorded.get(&e).copied(), e)
+                    };
+                    let shrink = face::p1::shrink_geometry_exactly(k, &mut b, f, &keys);
+                    eprintln!("P42589 candidate={f:?} shrink={shrink:?}");
+                    if shrink.is_ok() {
+                        let id = identify_fillet_u_or_v(k, &mut b, f, dir, &options);
+                        eprintln!("P42589 candidate={f:?} dir={dir:?} tangent_required={require_tangent} trimmed={id:?}");
+                    }
+                }
+            }
+            let mut b = source.clone_standing_for_self_keeping_definitions()?;
+            b.set_editing_enabled(true);
+            let mut removal = FilletRemoval::new(f, face::p2::tolerance(&b, f)?);
+            removal.set_exact_only(true);
+            let removed = removal.remove_face(k, &mut b);
+            eprintln!(
+                "P42589 candidate={f:?} exact_removal={removed:?} not_exact={} sharp={:?}",
+                removal.not_exact(),
+                removal.sharp_edge()
+            );
+        }
+
+        for inside_only in [false, true] {
+            let mut b = source.clone_standing_for_self_keeping_definitions()?;
+            b.set_editing_enabled(true);
+            let mut exec = if inside_only {
+                OffsetFacesExecutive::inside_corners()
+            } else {
+                OffsetFacesExecutive::new()
+            };
+            let collected = exec.collect(k, &mut b, &[picked], tol);
+            eprintln!(
+                "P42589 inside_only={inside_only} collected={collected:?} refusal={:?} reason={}",
+                exec.refusal(),
+                exec.reason()
+            );
+            // Exercise the existing removal and re-blend stages, with precisely the records
+            // collect returned. Do not invent a second support from a relaxed identification.
+            if let Ok(mut blends) = collected {
+                if blends.is_empty() {
+                    continue;
+                }
+                FollowedBlendMark::add(&mut b, Some(EntityRef::Face(picked)), MARK_MOVED)?;
+                let kept = exec.keep_and_mark(&mut b, &mut blends);
+                eprintln!("P42589 inside_only={inside_only} keep_and_mark={kept:?}");
+                if kept.is_err() {
+                    continue;
+                }
+                let off = exec.take_off(k, &mut b, &mut blends);
+                eprintln!(
+                    "P42589 inside_only={inside_only} take_off={off:?} refusal={:?} reason={}",
+                    exec.refusal(),
+                    exec.reason()
+                );
+                if off.is_err() {
+                    continue;
+                }
+                let moved = exec.move_faces(k, &mut b, by, tol);
+                eprintln!(
+                    "P42589 inside_only={inside_only} move_faces={moved:?} reason={}",
+                    exec.reason()
+                );
+                if moved.is_err() {
+                    continue;
+                }
+                let back = exec.reblend(k, &mut b, &blends);
+                eprintln!(
+                    "P42589 inside_only={inside_only} reblend={back:?} refusal={:?} reason={}",
+                    exec.refusal(),
+                    exec.reason()
+                );
+            }
+        }
+        // Includes the executive's retries, unlike the individual stages above: if a blend
+        // was collected but is now left behind, followed_blends and the reason expose that.
+        let mut b = source.clone_standing_for_self_keeping_definitions()?;
+        let mut exec = OffsetFacesExecutive::new();
+        let full = exec.offset_faces(k, &mut b, &[picked], by);
+        eprintln!(
+            "P42589 executive={full:?} followed={} refusal={:?} reason={}",
+            exec.followed_blends(),
+            exec.refusal(),
+            exec.reason()
+        );
+        Ok(())
+    }
+
+    all_fixes();
+    let expected = [
+        38_440.0 + 10.0 * edge_section(1.5),
+        38_360.0 + 10.0 * edge_section(2.5),
+        38_430.0 + 10.0 * edge_section(2.5),
+    ];
+    for (want, quoted) in expected
+        .into_iter()
+        .zip([38_451.3328, 38_378.1954, 38_448.1954])
+    {
+        assert!(
+            (want - quoted).abs() < 0.00005,
+            "P42589 closed form {want} != {quoted}"
+        );
+    }
+    let mut control_failures = Vec::new();
+    for (shape, slot) in [("edge", Some(5.0)), ("plain", None), ("distant", Some(8.0))] {
+        for (which, on, normal, distance) in [
+            (0, [3.0, 7.0, 5.0], [1.0, 0.0, 0.0], 0.5),
+            (1, [3.0, 7.0, 5.0], [1.0, 0.0, 0.0], -0.5),
+            (2, [5.0, -3.0, 5.0], [1.0, 0.0, 0.0], 0.5),
+            (3, [-40.0, -10.0, 12.0], [-1.0, 0.0, 0.0], 0.5),
+        ] {
+            // Plain-floor inward moves and their Transform Face fault have other owners.
+            if shape != "edge" && which != 0 {
+                continue;
+            }
+            for transform in [false, true] {
+                if shape != "edge" && transform {
+                    continue;
+                }
+                eprintln!("P42589 begin shape={shape} move={which} transform={transform}");
+                let b = match part(slot) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        eprintln!("P42589 setup_failed={e:?}");
+                        control_failures.push(format!("{shape}: setup {e:?}"));
+                        continue;
+                    }
+                };
+                let o = order(&b);
+                let f = through(&b, &o, on);
+                let before = volume(&b);
+                let input_oracle = match shape {
+                    "edge" => 38_400.0 + 10.0 * edge_section(2.0),
+                    "plain" => 38_880.0 + 90.0 * (1.0 - PI / 4.0),
+                    _ => 38_400.0 + 90.0 * (1.0 - PI / 4.0),
+                };
+                eprintln!("P42589 input_volume={before} input_expected={input_oracle}");
+                let want = if shape == "edge" && which < 3 {
+                    expected[which]
+                } else if which == 3 {
+                    before + 240.0
+                } else {
+                    let sharp = if slot.is_some() { 38_400.0 } else { 38_880.0 };
+                    sharp + 40.0 + 90.0 * (1.0 - PI / 4.0)
+                };
+                // Both public methods get freshly built copies of the same input. Inspect
+                // once per move; repeating the removals for the second method adds no evidence.
+                let diagnostic = if transform {
+                    Ok(())
+                } else {
+                    run("P42589", |k| {
+                        let source = b.lock().clone_standing_for_self_keeping_definitions()?;
+                        let outward = outward_move(
+                            k,
+                            &source,
+                            o.faces[f],
+                            Vec3::from_array(normal.map(|v| v * distance)),
+                        )?;
+                        eprintln!(
+                            "P42589 picked={:?} outward={outward} expected={want}",
+                            o.faces[f]
+                        );
+                        inspect(k, &source, o.faces[f], distance)
+                    })
+                };
+                eprintln!("P42589 inspection={diagnostic:?}");
+                let answer = if transform {
+                    transform_face(
+                        &b,
+                        &o,
+                        f,
+                        normal.map(|v| v * distance),
+                        [0.0; 3],
+                        [0.0, 0.0, 1.0],
+                        0.0,
+                    )
+                } else {
+                    offset_faces(&b, &o, &[f], distance).map(|()| true)
+                };
+                eprintln!(
+                    "P42589 public_answer={answer:?} failure={:?}",
+                    session::take_failure_detail()
+                );
+                let after = b.volume(1e-8);
+                let check = b.check(crate::CheckLevel::All);
+                eprintln!("P42589 after={after:?} expected={want} check={check:?}");
+                if diagnostic.is_err() {
+                    control_failures.push(format!(
+                        "{shape}/{which}/{transform}: inspection {diagnostic:?}"
+                    ));
+                }
+                if (shape != "edge" || which == 3)
+                    && (answer != Ok(true)
+                        || !after.is_ok_and(|got| (got - want).abs() < 1e-5)
+                        || !check.is_ok_and(|report| report.is_valid()))
+                {
+                    control_failures.push(format!("{shape}/{which}/{transform}: control failed"));
+                }
+            }
+        }
+    }
+    assert!(
+        control_failures.is_empty(),
+        "P42589 {}",
+        control_failures.join("\n")
+    );
+}
