@@ -1031,9 +1031,9 @@ pub fn first_self_crossing(k: &Kernel, b: &Brep, faces: &[FaceId]) -> Result<Opt
             Some(tol),
             Some(MIN_CROSSING_ANGLE_DEG.to_radians()),
         ) {
-            Ok(met) => met,
+            Ok(met) => { eprintln!("P33518 met curves={} types={:?} uv1={:?} uv2={:?} tol={tol}", met.curves_3d.len(), met.curve_types, met.surface1_uv_curves.iter().map(Option::is_some).collect::<Vec<_>>(), met.surface2_uv_curves.iter().map(Option::is_some).collect::<Vec<_>>()); met }
             Err(e) if e.is_cancelled() => return Err(e),
-            Err(_) => continue,
+            Err(e) => { eprintln!("P33518 intersection error {e:?}"); continue }
         };
         for (i, curve) in met.curves_3d.iter().enumerate() {
             if !matches!(
@@ -1061,7 +1061,7 @@ pub fn first_self_crossing(k: &Kernel, b: &Brep, faces: &[FaceId]) -> Result<Opt
                     }))
                 }
                 Err(e) if e.is_cancelled() => return Err(e),
-                Ok(None) | Err(_) => {}
+                other => eprintln!("P33518 curve {i} gives {other:?}"),
             }
         }
     }
@@ -1089,6 +1089,7 @@ fn self_crossing_on(
         let t = interval.evaluate(part);
         let [a, c] = uv_curves;
         let (a, c) = (a.evaluate_point(k, t)?, c.evaluate_point(k, t)?);
+        eprintln!("P33518 seed part={part} a={a:?} c={c:?}");
         let Some(root) = surface.local_surface_intersect(
             k,
             domain,
@@ -1100,8 +1101,10 @@ fn self_crossing_on(
             &LocalSurfaceIntersectOptions::default(),
         )?
         else {
+            eprintln!("P33518 no root");
             continue;
         };
+        eprintln!("P33518 root dev={} uv={:?} other={:?} class={:?} {:?}", root.deviation, root.uv, root.other_uv, face_classify_uv(k, b, f, root.uv), face_classify_uv(k, b, f, root.other_uv));
         if !(0.0..=tol).contains(&root.deviation)
             || !domain.contains_point(root.uv, 0.0)
             || !domain.contains_point(root.other_uv, 0.0)
@@ -1294,6 +1297,67 @@ mod tests {
             first_self_crossing(&k, &solid, solid.face_list()).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn p33518_ribbons() {
+        use crate::geom::extent2d::Extent2d;
+        use crate::geom::tol::USE_DEFAULT;
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::math::CPoint;
+        use crate::nurbs::srf_basic::Surface as NlSurface;
+        use crate::surface::surface::Surface;
+        use crate::topology::brep::p2::ArenaNotifyState;
+        use crate::topology::brep::p3::new_brep;
+        use crate::topology::brep::p8::{create_face_from_surface, FaceBuildEnv};
+        use crate::topology::brep_cache::{arena_identity, CacheObject};
+        use crate::topology::topology_traverser::Marks;
+        for (lo, hi, top) in [
+            (-2.0_f64, 2.0_f64, 2.0),
+            (-2.1, 1.9, 2.0),
+            (-1.7, 2.3, 2.0),
+            (-2.0, 2.0, 6.0),
+            (-3.0, 3.0, 2.0),
+            (-1.3, 1.3, 2.0),
+            (-1.31, 1.27, 2.0),
+        ] {
+            // the blossoms of t^3 - t and t^2 at (a, b, c)
+            let x = |a: f64, b: f64, c: f64| a * b * c - (a + b + c) / 3.0;
+            let y = |a: f64, b: f64, c: f64| (a * b + b * c + c * a) / 3.0;
+            let rows = [(lo, lo, lo), (lo, lo, hi), (lo, hi, hi), (hi, hi, hi)]
+                .into_iter()
+                .map(|(a, b, c)| {
+                    let (x, y) = (x(a, b, c), y(a, b, c));
+                    vec![CPoint::new(x, y, 0.0, 1.0), CPoint::new(x, y, top, 1.0)]
+                })
+                .collect();
+            let net = NlSurface::new(
+                rows,
+                3,
+                1,
+                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+            )
+            .unwrap();
+            let surface = Surface::from(BSplineSurface::from_nurb(net, false));
+            let mut k = Kernel::default();
+            let mut b = new_brep(&mut k, USE_DEFAULT, USE_DEFAULT).unwrap();
+            let mut state = ArenaNotifyState::new(&b);
+            let mut env = state.env(None);
+            let mut marks = Marks::default();
+            let keys = |f| arena_identity(CacheObject::Face(f));
+            let mut fenv = FaceBuildEnv {
+                env: &mut env,
+                marks: &mut marks,
+                this_face: &keys,
+            };
+            let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+            let face = create_face_from_surface(&mut k, &mut b, Some(surface), &domain, &mut fenv)
+                .unwrap();
+            eprintln!("P33518 == ribbon {lo}..{hi} top={top}");
+            let got = first_self_crossing(&k, &b, &[face]);
+            eprintln!("P33518 == {got:?}");
+        }
     }
 
     #[test]
