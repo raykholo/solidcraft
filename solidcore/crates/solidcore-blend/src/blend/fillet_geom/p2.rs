@@ -69,6 +69,11 @@
 //!   The same rails say whether two rounds next to each other round a vertex of four edges have
 //!   a crossing beside the vertex to mitre on (`rails_cross_beside_vertex`, read by
 //!   [`crate::blend::blend_corner::end_face_mitre`]).
+//! - **A held chamfer's rail end belongs to its selected edge (#42377).** A converged
+//!   root on the same two supports can belong to their other edge. The supports' tangent
+//!   planes at the two feet meet at the edge the section chamfers; where that place is
+//!   further from the selected edge than the larger setback, the side-edge search continues.
+//!   Rolled supports keep their existing search.
 //! - **Rails rolled over a smooth far edge, the whole length (#15767, solidcore-native).** A
 //!   solver's rail rolled before the trace onto the face beyond a smooth far edge of its face
 //!   (`FilletSolver::rolled_faces`, [`crate::blend::fillet_tangent_rollover`]) has its section's
@@ -1476,7 +1481,112 @@ fn rail_edgeuse_intersect(
             change.revert(vrfs);
         }
     }
+    if matches!(result, Ok(Some(_)))
+        && !rail_section_belongs_to_edge(fb, k, g, solvers, target, tsect)?
+    {
+        // The equations name both supports, not which of their edges is being chamfered.
+        // Keep searching the side edge rather than ending this rail on the other root.
+        return Ok(None);
+    }
     result
+}
+
+/// Whether a held chamfer's section belongs to its selected edge. The supports' tangent planes
+/// at the two feet meet, in the section's plane, at the edge the section chamfers
+/// ([`tangent_planes_meet`]): on the edge itself where the supports are flat, and off it only by
+/// their curvature over a setback where they are not. Two edges of the same two supports lie
+/// further apart than either setback, or the chamfer would use up the face between them. So a
+/// place further from the selected edge than the larger setback is another edge's.
+///
+/// The feet, the normals and the edge are evaluated on their exact surfaces and curve. A plane
+/// meeting a cylinder twice must not supply the other edge's perfectly converged root. A rail
+/// rolled onto another support is not measured from the selected edge and is left alone.
+fn rail_section_belongs_to_edge(
+    fb: &FilletBrep,
+    k: &Kernel,
+    g: FilletGeomId,
+    solvers: &RailSolvers<'_>,
+    target: &Brep,
+    tsect: &TsectPnt,
+) -> Result<bool> {
+    use crate::surface::procedural_blend::chamfer::StationSize;
+
+    let fs = solvers.solver(RailSolvers::geom_solver(fb, g)?)?;
+    let Some(StationSize::Setbacks([first, second])) = fs.station_size() else {
+        return Ok(true);
+    };
+    if fs.rolled_faces.iter().any(Option::is_some) || fs.rolled_edges.iter().any(Option::is_some) {
+        return Ok(true);
+    }
+    let Some(eu) = fs.edgeuse(0)? else {
+        return Ok(true);
+    };
+    let Some(id) = eu1::edge(target, eu)? else {
+        return Ok(true);
+    };
+    let Some(curve) = edge::curve(target, id)? else {
+        return Ok(true);
+    };
+    let feet = [
+        rail_surface_point(fb, k, solvers, g, 0, tsect)?,
+        rail_surface_point(fb, k, solvers, g, 1, tsect)?,
+    ];
+    let normals = [
+        rail_surface_normal(fb, k, solvers, g, 0, tsect)?,
+        rail_surface_normal(fb, k, solvers, g, 1, tsect)?,
+    ];
+    let Some(meet) = tangent_planes_meet(feet, normals) else {
+        return Ok(true);
+    };
+    let tol = fs.approx_tol_3d + edge::tolerance(target, id)?;
+    let nearest = curve.global_point_solve(
+        k,
+        &edge::interval(target, id)?,
+        SolverOperation::Minimize,
+        meet,
+        tol,
+        SolutionRequested::Single,
+        &GlobalPointSolveOptions::<ObjectHandle>::default(),
+    )?;
+    let [foot] = nearest.as_slice() else {
+        // Without a unique station there is no ownership conclusion to draw.
+        return Ok(true);
+    };
+    let at = curve.evaluate_point(k, foot.start.param(0)?)?;
+    Ok((meet - at).length() <= first.max(second) + tol)
+}
+
+/// The unit normal of a rail's base surface at its contact, read as [`rail_surface_point`]
+/// reads the contact.
+fn rail_surface_normal(
+    fb: &FilletBrep,
+    k: &Kernel,
+    solvers: &RailSolvers<'_>,
+    g: FilletGeomId,
+    rail_index: usize,
+    tsect: &TsectPnt,
+) -> Result<Vec3> {
+    let uv = tsect.uv_pos(srf(rail_index, OP_RAIL_EU)?);
+    solvers
+        .offset_surface(fb, g, rail_index)?
+        .ok_or_else(|| missing_set_up(OP_RAIL_EU, FilletSetUp::RailOffsetSurface))?
+        .base_surface()
+        .evaluate_normal_extending(k, uv, Side::Left, Side::Left)
+}
+
+/// Where the planes through `feet` square to the unit `normals` meet in the section's plane,
+/// the one through the feet along both normals; `None` where the planes are parallel to the
+/// angular tolerance. With `d` the normals' dot, the place is `a + q (n1 - d n0)` for
+/// `q = (b - a).n1 / (1 - d^2)`: that offset is square to `n0`, and brings the place onto the
+/// second plane.
+fn tangent_planes_meet([a, b]: [Point3; 2], [n0, n1]: [Vec3; 2]) -> Option<Point3> {
+    let d = n0.dot(n1);
+    let sin2 = 1.0 - d * d;
+    if sin2 <= ANG_TOL_RAD * ANG_TOL_RAD {
+        return None;
+    }
+    let q = (b - a).dot(n1) / sin2;
+    Some(a + (n1 - n0 * d) * q)
 }
 
 /// Side-edge metadata and initial curve-parameter guesses for `rail_edgeuse_intersect`
