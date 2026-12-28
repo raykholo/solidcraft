@@ -623,7 +623,7 @@ pub fn shell_remove_faceuse(brep: &mut Brep, shell: ShellId, faceuse: FaceuseId)
         return Err(SolidError::topology(OP, TopologyFailure::FaceUseNotInShell));
     }
     let members = &mut brep.shell_mut(shell)?.members;
-    match members {
+    let neighbours = match members {
         ShellMembers::Faceuses(list) => {
             let index = list.iter().position(|id| *id == faceuse).ok_or_else(|| {
                 Failure::new(
@@ -636,10 +636,23 @@ pub fn shell_remove_faceuse(brep: &mut Brep, shell: ShellId, faceuse: FaceuseId)
                 )
                 .into_error()
             })?;
+            eprintln!(
+                "DIAG shell_remove shell={shell:?} faceuse={faceuse:?} members={} index={index}",
+                list.len()
+            );
             list.remove(index);
+            let neighbours = (
+                list.get(index).or_else(|| list.first()).copied(),
+                index
+                    .checked_sub(1)
+                    .and_then(|previous| list.get(previous))
+                    .or_else(|| list.last())
+                    .copied(),
+            );
             if list.is_empty() {
                 *members = ShellMembers::Empty;
             }
+            neighbours
         }
         ShellMembers::Empty => {
             return Err(Failure::new(
@@ -653,11 +666,24 @@ pub fn shell_remove_faceuse(brep: &mut Brep, shell: ShellId, faceuse: FaceuseId)
             .into_error())
         }
         _ => return Err(invalid_members()),
-    }
+    };
     let record = brep.faceuse_mut(faceuse)?;
     record.shell = None;
     record.sibling_links = None;
-    refresh_faceuse_sibling_links(brep, shell)
+    // Uncached links are derived from the edited member list. Only the two
+    // neighbours can have stale cached links; the rest of the shell is unchanged.
+    // As with refresh_faceuse_sibling_links, other shell types have no face links.
+    if brep.shell(shell)?.is_faceuse_shell() {
+        if let (Some(next), Some(previous)) = neighbours {
+            if let Some((_, back)) = brep.faceuse(previous)?.sibling_links {
+                brep.faceuse_mut(previous)?.sibling_links = Some((Some(next), back));
+            }
+            if let Some((forward, _)) = brep.faceuse(next)?.sibling_links {
+                brep.faceuse_mut(next)?.sibling_links = Some((forward, Some(previous)));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `pShell->PostInsert(pFU)` (`SmOwningTopology::PostInsert`): appends the face use
@@ -1090,8 +1116,17 @@ pub fn faceuse_sibling_links(brep: &Brep, id: FaceuseId) -> Result<FaceuseSiblin
         return Err(invalid_members());
     };
     let mut previous = members.last().copied();
-    for (&member, &next) in members.iter().zip(members.iter().cycle().skip(1)) {
+    for (visited, (&member, &next)) in members
+        .iter()
+        .zip(members.iter().cycle().skip(1))
+        .enumerate()
+    {
         if member == id {
+            eprintln!(
+                "DIAG sibling_derived shell={owner:?} faceuse={id:?} members={} visited={}",
+                members.len(),
+                visited + 1
+            );
             return Ok((Some(next), previous));
         }
         previous = Some(member);
@@ -1101,6 +1136,7 @@ pub fn faceuse_sibling_links(brep: &Brep, id: FaceuseId) -> Result<FaceuseSiblin
 
 fn refresh_faceuse_sibling_links(brep: &mut Brep, owner: ShellId) -> Result<()> {
     let members = brep.shell(owner)?.get_faceuses()?;
+    eprintln!("DIAG shell_refresh shell={owner:?} members={}", members.len());
     let mut previous = members.last().copied();
     for (&member, &next) in members.iter().zip(members.iter().cycle().skip(1)) {
         // (a link that stays is not written, so an edit's undo log keeps no copy of its face
@@ -2929,6 +2965,66 @@ mod tests {
         shell_remove_faceuse(&mut brep, s, c).unwrap();
         assert_eq!(brep.shell(s).unwrap().members, ShellMembers::Empty);
         assert_eq!(shell_list_size(&brep, s).unwrap(), 0);
+    }
+
+    #[test]
+    fn removing_a_faceuse_updates_only_cached_neighbours() -> Result<()> {
+        // Removing the head, a middle member and the tail must give the same ring
+        // with lazy, cached or mixed links. Even on a 1200-face shell no unrelated
+        // lazy link needs materialising (the old refresh wrote all of them).
+        for size in [1, 2, 3, 45, 1200] {
+            for cache in [0, 1, 2] {
+                let case = format!("size {size}, cache {cache}");
+                let mut brep = Brep::new();
+                let shell = brep.add_shell_record(Shell {
+                    shell_type: ShellType::Faceuse,
+                    ..Shell::default()
+                })?;
+                let mut members = Vec::new();
+                for _ in 0..size {
+                    members.push(brep.add_faceuse_record(Faceuse {
+                        shell: Some(shell),
+                        ..Faceuse::default()
+                    })?);
+                }
+                brep.shell_mut(shell)?.members = ShellMembers::Faceuses(members.clone());
+                let mut cached = Vec::new();
+                for (i, &id) in members.iter().enumerate() {
+                    if cache == 1 || (cache == 2 && i & 1 == 0) {
+                        let links = faceuse_sibling_links(&brep, id)?;
+                        brep.faceuse_mut(id)?.sibling_links = Some(links);
+                        cached.push(id);
+                    }
+                }
+                for choice in 0..3 {
+                    if members.is_empty() {
+                        break;
+                    }
+                    let index = match choice {
+                        0 => 0,
+                        1 => members.len() / 2,
+                        _ => members.len() - 1,
+                    };
+                    let removed = members.remove(index);
+                    shell_remove_faceuse(&mut brep, shell, removed)?;
+                    assert_eq!(brep.faceuse(removed)?.shell, None, "{case}");
+                    assert_eq!(brep.faceuse(removed)?.sibling_links, None, "{case}");
+                    assert_eq!(brep.shell(shell)?.get_faceuses()?, members, "{case}");
+                    let mut previous = members.last().copied();
+                    for (&id, &next) in members.iter().zip(members.iter().cycle().skip(1)) {
+                        let expected = (Some(next), previous);
+                        assert_eq!(faceuse_sibling_links(&brep, id)?, expected, "{case}");
+                        assert_eq!(
+                            brep.faceuse(id)?.sibling_links,
+                            cached.contains(&id).then_some(expected),
+                            "{case}: only previously cached links are written"
+                        );
+                        previous = Some(id);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]
