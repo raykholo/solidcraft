@@ -27,6 +27,10 @@
 //! | [`FilletBrep::update_geom_split_face`]            | `SmFilletGeom::UpdateSplitFace`                  |
 //!
 //! Deviations:
+//! - **Side planes continued to the rib ends (not upstream).** An extended corner's
+//!   rib can end past the original face's parameter rectangle. Its plane is continued
+//!   as the same plane to both ends before intersection, without the original face's
+//!   trimmed cache. Ends already in the rectangle keep the original surface and cache.
 //! - **Both ends of a bevel split (not upstream).** When both side-edge rail
 //!   crossings separate, the fillet/fillet edge has two unprocessed ends. Each end
 //!   is the crossing of its remaining rail with the opposite fillet surface; the
@@ -1377,6 +1381,17 @@ impl FilletBrep {
                 super::p4::rail_crossing_nearest(k, curve, opposite, *point, tol)?
                     .map(|(_, crossing)| crossing)
             };
+            {
+                use std::io::Write as _;
+                let on_face = found.map(|q| {
+                    crate::query::face::p1::point_on_face(k, target, face, q, tol)
+                        .map(|p| p.is_some())
+                });
+                let _ = writeln!(std::io::stderr(),
+                    "DIAG pair end={v:?} rail={rail:?} own={own:?} face={face:?} \
+                     split_turn={split_turn} from={point:?} found={found:?} on_face={on_face:?} \
+                     opposite_kind={}", opposite.type_string());
+            }
             *point = found.ok_or_else(|| {
                 SolidError::blend(
                     OP_INT_FILLET,
@@ -2198,6 +2213,8 @@ impl FilletBrep {
         target: &mut Brep,
         error_info: Option<&mut ErrorInfo<ExecutiveErrorObject>>,
     ) -> Result<()> {
+        use std::io::Write as _;
+
         // get filletEdge->vertices
         let (start_fv, end_fv) = self.edge_ends(e, OP_SIDE)?;
 
@@ -2247,7 +2264,7 @@ impl FilletBrep {
             // the `NULL` on to `sm_SrfSrfIntersection`, whose `NER(pSurf2)` takes the
             // failure branch below
             let the_corner = corners.corner(corner)?;
-            let (surface, surface2_id): (Option<Surface>, Option<ExecutiveErrorObject>) =
+            let (mut surface, mut surface2_id): (Option<Surface>, Option<ExecutiveErrorObject>) =
                 if let Some(cap) = the_corner.end_cap.as_ref() {
                     // SolidCraft change (the fork's 41a39ec): an End at a smooth vertex is
                     // cut by its plane square to its edge there
@@ -2328,6 +2345,49 @@ impl FilletBrep {
                         Some(ExecutiveErrorObject::TempEndPlane(e)),
                     )
                 };
+            let continued = the_corner.is_extended_surface_patch()
+                && surface
+                    .as_mut()
+                    .is_some_and(|side| continue_side_plane(side, [start_pnt, end_pnt]));
+            if let (true, Some(ExecutiveErrorObject::TargetFaceSurface { face, .. })) =
+                (continued, surface2_id)
+            {
+                // The rib is on the continuation, not the original face's
+                // bounded patch: its cache must not cut the curve at the old edge.
+                surface2_id = Some(ExecutiveErrorObject::TargetFaceSurface {
+                    face,
+                    extended: true,
+                });
+            }
+            let _ = writeln!(std::io::stderr(),
+                "DIAG rib edge={e:?} geom={g1:?} corner={corner:?} side={surface2_id:?} \
+                 continued={continued} extended_patch={} ends={:?} points={:?} tol={approx_tol:.17e}",
+                the_corner.is_extended_surface_patch(), [start_fv, end_fv], [start_pnt, end_pnt]);
+            for rail in [0, 1] {
+                if let Some(slot) = fs1.surface(rail)? {
+                    let _ = writeln!(std::io::stderr(),
+                        "DIAG rib edge={e:?} support={rail} id={:?} kind={}",
+                        slot.surface.base_id, slot.surface.base_surface().type_string());
+                }
+            }
+            {
+                let _scope = crate::surface::procedural_blend::NetScope::exact(k);
+                for (label, face) in [("fillet", Some(&fillet_surface1)), ("side", surface.as_ref())] {
+                    if let Some(face) = face {
+                        let domain = face.natural_uv_domain_with_nurb(k)?;
+                        let _ = writeln!(std::io::stderr(),
+                            "DIAG rib edge={e:?} {label} kind={} domain={domain:?}", face.type_string());
+                        for point in [start_pnt, end_pnt] {
+                            let drop = face.drop_point::<crate::surface::surface::p4::NoObject>(
+                                k, point, &domain,
+                                &crate::surface::surface::p5::DropPointOptions::default(),
+                            ).map(|d| (d.success, d.result_uv, d.gap));
+                            let _ = writeln!(std::io::stderr(),
+                                "DIAG rib edge={e:?} {label} point={point:?} drop={drop:?}");
+                        }
+                    }
+                }
+            }
             // do Surface/surface xSect
             let ang_tol = fs1.ang_tol_rad;
             let mut dir = end_pnt - start_pnt;
@@ -2564,6 +2624,20 @@ impl FilletBrep {
             } else {
                 intersection
             };
+            let _ = writeln!(std::io::stderr(),
+                "DIAG rib edge={e:?} result={:?} split_turn_rib={split_turn_rib}",
+                intersection.as_ref().map(|c| c.curve_3d.is_some()));
+            if let Ok(curves) = &intersection {
+                if let Some(curve) = &curves.curve_3d {
+                    let interval = curve.natural_interval();
+                    for t in [interval.min(), interval.max()] {
+                        let end = curve.evaluate_point(k, t).map(|p| (
+                            p, p.distance(start_pnt), p.distance(end_pnt),
+                        ));
+                        let _ = writeln!(std::io::stderr(), "DIAG rib edge={e:?} end={end:?}");
+                    }
+                }
+            }
             match intersection {
                 Err(err) if err.is_unported_or_cancelled() => return Err(err),
                 Ok(c) if c.curve_3d.is_some() => new_curves = Some(c),
@@ -4539,6 +4613,31 @@ fn exact_surface(s: &Surface) -> Result<Surface> {
     s.clone_for_evaluation()
 }
 
+/// Continue an extended corner's side plane to the rib's endpoints. Projection onto
+/// the infinite plane gives the required parameter rectangle without moving either
+/// endpoint or the plane. This changes no curved support and takes no tolerance.
+/// Returns whether the surface is now a continuation rather than the original patch.
+pub(crate) fn continue_side_plane(surface: &mut Surface, ends: [Point3; 2]) -> bool {
+    let SurfaceKind::Plane(plane) = surface.kind() else {
+        return false;
+    };
+    let own = plane.step_uv_domain();
+    let mut through = own;
+    for point in ends {
+        through.add_point(plane.project_point_to_uv_domain(point));
+    }
+    if through == own {
+        return false;
+    }
+    if let SurfaceKind::Plane(plane) = surface.kind_mut() {
+        plane.update_analytical_domain(&through);
+    }
+    // A surface owner can also supply a face-bounded solve context. This copy is
+    // independent of that face; its pcurves still use the same placement and scales.
+    surface.set_owner(None);
+    true
+}
+
 /// `DropVectors(uv, TRUE, TRUE, 1, &direction, &uv_dir)`.
 fn drop_vector(k: &Kernel, surface: &Surface, uv: Point2, direction: Vec3) -> Result<Vec2> {
     let dropped = drop_vectors_at(k, surface, uv, Side::Left, Side::Left, &[direction])?;
@@ -5318,6 +5417,110 @@ mod tests {
         plane.set_owner(Some(owner));
         let copy = exact_surface(&plane).unwrap();
         assert_eq!(copy.owner(), Some(owner));
+    }
+
+    /// The rib is the circle x² + y² = 100 at z = 5, from (0, 10) to (-6, 8).
+    /// The original side plane has x >= 0, so it contains only the first point.
+    /// Continuing its domain must recover the arc, including its two pcurves, in
+    /// either surface order. The neighbour (0, 10) to (6, 8) needs no continuation.
+    /// Without the fix the first rib is clipped to its start, as in #42229.
+    fn assert_side_plane_continuation(turned: bool) {
+        use crate::blend::fillet_geom::p2::{srf_srf_intersection, SrfSrfOptions};
+        use crate::geom::assert_array::labels::FACE_TYPE;
+        use crate::geom::attribute::ObjectKey;
+        use crate::geom::object::ObjectRef;
+        use crate::surface::cone::Cone;
+
+        let k = kernel();
+        let at = |p: Point3| {
+            if turned {
+                Point3::new(p.z, p.x, p.y)
+            } else {
+                p
+            }
+        };
+        let frame = Axis2Placement::new(at(Point3::ZERO), at(Vec3::X), at(Vec3::Y));
+        let mut cylinder = Cone::create_canonical_cylinder(&k, &frame, 10.0).unwrap();
+        cylinder
+            .adjust_step_uv_domain(&k, &Extent2d::from_bounds(0.0, 0.0, 360.0, 40.0))
+            .unwrap();
+        let cylinder = Surface::from(cylinder);
+        let own = Extent2d::from_bounds(0.0, -30.0, 30.0, 30.0);
+        let mut side = Surface::from(Plane::new(
+            at(Point3::new(0.0, 0.0, 5.0)),
+            at(Vec3::X),
+            at(Vec3::Y),
+            Vec2::new(1.0, 1.0),
+            &own,
+        ));
+        let owner = ObjectRef {
+            type_code: FACE_TYPE,
+            key: ObjectKey(7),
+        };
+        side.set_owner(Some(owner));
+        for x in [-6.0, 6.0] {
+            let ends = [at(Point3::new(0.0, 10.0, 5.0)), at(Point3::new(x, 8.0, 5.0))];
+            let mut plane = exact_surface(&side).unwrap();
+            assert_eq!(continue_side_plane(&mut plane, ends), x < 0.0);
+            assert_eq!(plane.owner(), if x < 0.0 { None } else { Some(owner) });
+            assert_eq!(side.natural_uv_domain_with_nurb(&k).unwrap(), own);
+            if x > 0.0 {
+                assert_eq!(plane.natural_uv_domain_with_nurb(&k).unwrap(), own);
+            }
+            for swapped in [false, true] {
+                let surfaces = if swapped {
+                    [&plane, &cylinder]
+                } else {
+                    [&cylinder, &plane]
+                };
+                let mut dir = ends[1] - ends[0];
+                let curves = srf_srf_intersection(
+                    &k,
+                    Some(ends[0]),
+                    Some(ends[1]),
+                    Some(&mut dir),
+                    None,
+                    surfaces[0],
+                    surfaces[1],
+                    1e-8,
+                    0.2,
+                    SrfSrfOptions::default(),
+                )
+                .unwrap();
+                let curve = curves.curve_3d.unwrap();
+                let uv = [curves.uv_curve1.unwrap(), curves.uv_curve2.unwrap()];
+                let interval = curve.natural_interval();
+                for (t, end) in [(interval.min(), ends[0]), (interval.max(), ends[1])] {
+                    assert!(curve.evaluate_point(&k, t).unwrap().distance(end) < 1e-8);
+                }
+                for part in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    let t = interval.evaluate(part);
+                    let point = curve.evaluate_point(&k, t).unwrap();
+                    let p = if turned {
+                        Point3::new(point.y, point.z, point.x)
+                    } else {
+                        point
+                    };
+                    assert!((p.x * p.x + p.y * p.y - 100.0).abs() < 1e-7);
+                    assert!((p.z - 5.0).abs() < 1e-8);
+                    for (surface, uv) in surfaces.into_iter().zip(&uv) {
+                        let q = uv.evaluate_point(&k, t).unwrap();
+                        let q = surface.evaluate_point(&k, Point2::new(q.x, q.y)).unwrap();
+                        assert!(q.distance(point) < 1e-8);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_side_plane_continues_to_a_split_rib_end() {
+        assert_side_plane_continuation(false);
+    }
+
+    #[test]
+    fn a_turned_side_plane_continues_to_a_split_rib_end() {
+        assert_side_plane_continuation(true);
     }
 
     #[test]

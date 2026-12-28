@@ -181,12 +181,13 @@ pub enum ExecutiveErrorObject {
     FilletVertex(VertexId),
     /// The fillet surface of a [`FilletGeomId`] (`pFilletGeom->GetFilletSurface()`).
     FilletGeomSurface(FilletGeomId),
-    /// A target face's surface (`extended = false`) or registered extended surface
-    /// (`extended = true`, `m_vExtendedSurfacesMap`).
+    /// A target face's surface (`extended = false`) or its continuation
+    /// (`extended = true`: registered in `m_vExtendedSurfacesMap`, or a side plane
+    /// continued to the rib ends).
     TargetFaceSurface {
         /// Target face id.
         face: FaceId,
-        /// Whether the surface came from `extended_surfaces_map`.
+        /// Whether this is a continuation rather than the original face's patch.
         extended: bool,
     },
     /// The temporary planar end-face surface constructed by `CalcFilletIntSideFace`

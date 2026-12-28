@@ -51,6 +51,9 @@
 //! | `p3::FilletCorner::adjust_topology` (`_` arm), the executive's tangent step | `SmFilletCorner::AdjustTopology`, `SmFillet4x3Corner::AdjustTopology`, `SmFilletNxNCorner::AdjustTopology`, `SmFilletCorner::AdjustTangentCorner` (all `return SM_SUCCESS`) |
 //!
 //! Deviations:
+//! - **Continued side planes.** An End's planar patch uses the same exact plane
+//!   continuation as its ribs, covering the corner's solved vertices rather than
+//!   reloading a bounded plane that excludes them.
 //! - **Exact arcs.** `MakeConstantRadiusFillet`'s circular generator takes the exact
 //!   circle (`bApproximateArcs` FALSE), as the fork's tangency-labs/smlib@523bc25 does;
 //!   upstream takes approximated arcs (WR-708).
@@ -2695,7 +2698,7 @@ impl FilletCorner {
             let face = fe
                 .orig_face
                 .ok_or_else(|| no_original_face(OP_END_PATCH, curr_edge))?;
-            let surface = match self.extended_surface(env.exec, face) {
+            let mut surface = match self.extended_surface(env.exec, face) {
                 Some(s) => s.clone(),
                 None => env
                     .target
@@ -2704,6 +2707,14 @@ impl FilletCorner {
                     .clone()
                     .ok_or_else(|| SolidError::invalid_input(OP_END_PATCH, NULL_DEREF))?,
             };
+
+            self.continue_end_plane(&mut surface, env.pseudo)?;
+            {
+                use std::io::Write as _;
+                let _ = writeln!(std::io::stderr(),
+                    "DIAG patch face={face:?} vertices={:?} kind={} domain={:?}",
+                    self.vertices, surface.type_string(), surface.natural_uv_domain_with_nurb(env.k));
+            }
 
             // Add a copy of this surface to the FilletCorner->m_vSurfaces array
             // Copy pSurface, when possible as an analytic surface
@@ -2877,7 +2888,7 @@ impl FilletCorner {
             let face = fe
                 .orig_face
                 .ok_or_else(|| no_original_face(OP_END_PATCH, curr_edge))?;
-            let surface = match extended_surface(face) {
+            let mut surface = match extended_surface(face) {
                 Some(s) => s,
                 None => env
                     .target
@@ -2886,6 +2897,14 @@ impl FilletCorner {
                     .clone()
                     .ok_or_else(|| SolidError::invalid_input(OP_END_PATCH, NULL_DEREF))?,
             };
+
+            self.continue_end_plane(&mut surface, env.pseudo)?;
+            {
+                use std::io::Write as _;
+                let _ = writeln!(std::io::stderr(),
+                    "DIAG patch face={face:?} vertices={:?} kind={} domain={:?}",
+                    self.vertices, surface.type_string(), surface.natural_uv_domain_with_nurb(env.k));
+            }
 
             // Copy pSurface, when possible as an analytic surface
             let analytic = analytic_surface_of_face(env.target, face)?;
@@ -2923,6 +2942,20 @@ impl FilletCorner {
             break;
         } // end iter every filletEdge searching for one attached to face to extend
 
+        Ok(())
+    }
+
+    /// The patch uses the same plane continuation as its ribs, through the solved
+    /// vertices. Both the standalone and live-session builders reload their source
+    /// surface, so both must retain this continuation. Curved supports keep their
+    /// registered extension.
+    fn continue_end_plane(&self, surface: &mut Surface, pseudo: &FilletBrep) -> Result<()> {
+        if matches!(surface.kind(), SurfaceKind::Plane(_)) {
+            for &v in &self.vertices {
+                let point = pseudo.vertex_point(v)?;
+                crate::blend::fillet_geom::p5::continue_side_plane(surface, [point; 2]);
+            }
+        }
         Ok(())
     }
 

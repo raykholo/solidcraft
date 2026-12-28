@@ -1,0 +1,1 @@
+blend: an extended corner's side plane continues to both rib endpoints instead of clipping the intersection to the original face's parameter rectangle (#42229)

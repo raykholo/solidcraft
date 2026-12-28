@@ -2692,8 +2692,12 @@ pub fn srf_srf_intersection_with_context(
     opts: SrfSrfOptions,
     context: Option<SrfSrfContext<'_>>,
 ) -> Result<SrfSrfCurves> {
+    use std::io::Write as _;
     // SmApproxTol3d dApproxTol: the double converts at the call
     let approx_tol = approx_tol3d(k, approx_tol);
+    let _ = writeln!(std::io::stderr(),
+        "DIAG ssi begin ends={:?} kinds={:?} tol={approx_tol:.17e}",
+        [start, end], [surf1.type_string(), surf2.type_string()]);
     // the intersection is to `approx_tol`: a blend by its definition whose net's bound is
     // within it evaluates as its net (#2510)
     let _scope = NetScope::within(k, approx_tol);
@@ -3118,6 +3122,9 @@ pub fn srf_srf_intersection_with_context(
                     None,
                     SolverOperation::Intersect,
                 )?;
+                let _ = writeln!(std::io::stderr(),
+                    "DIAG ssi candidate={crv_index} end_drop={} distance={:.17e}",
+                    d.success, d.distance);
                 success = d.success;
                 param2 = d.parameter;
             }
