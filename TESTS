@@ -1,0 +1,7 @@
+solidcore-blend split_pieces_end_on
+solidcore-blend a_joint_takeover
+solidcore-ops rounded_loft_rim
+solidcore-blend tangent_rollover
+solidcore-blend fillet_corner
+solidcore-ops contact
+solidcore-ops seam_split
