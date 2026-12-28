@@ -2826,13 +2826,17 @@ fn chamfer_in_one_go(body: &Body, edges: &[Vec3], distance: f64) -> Result<Body>
     let counted = solidcore_ops::square_wall_refusals();
     let one = |b: &Body| chamfer(b, edges, distance);
     let straight = |b: &Body| straight_over_mouths(b, one(b)?, edges, (Reaches::Within(distance), Beside::Unread), &one);
-    match attempts::run("app.chamfer.smlib", || straight(body)) {
+    let initial = attempts::run("app.chamfer.smlib", || straight(body));
+    eprintln!("DIAG app_chamfer distance={distance:?} edges={edges:?} initial={:?}", initial.as_ref().map(|_| ()));
+    match initial {
         // Just past the largest that fits, SMLib fails the chamfer as an operation (its status
         // 1001) rather than sizing it as too large; the error kinds say no more than that.
         Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. })) => or_refused(e, || {
             if let [pick] = edges
                 && let Some(b) = attempts::run_opt("app.chamfer.concave_overflow_round", || {
-                    concave_overflow_round(body, *pick, distance, PastTurn::SameSection, Beside::Unread, straight)
+                    let made = concave_overflow_round(body, *pick, distance, PastTurn::SameSection, Beside::Unread, straight);
+                    eprintln!("DIAG app concave_overflow_round distance={distance:?} result={:?}", made.as_ref().map(|b| b.is_some()));
+                    made
                 })?
             {
                 return Ok(Some(b));
@@ -2840,7 +2844,9 @@ fn chamfer_in_one_go(body: &Body, edges: &[Vec3], distance: f64) -> Result<Body>
             // (#2695) a concave chamfer whose leg stands proud of the outside surface past the
             // walls' rims, clipped there
             if let Some(b) = attempts::run_opt("app.chamfer.filled_past_rim", || {
-                filled_past_rim(body, edges, distance, |carried| chamfer(carried, edges, distance))
+                let made = filled_past_rim(body, edges, distance, |carried| chamfer(carried, edges, distance));
+                eprintln!("DIAG app filled_past_rim distance={distance:?} result={:?}", made.as_ref().map(|b| b.is_some()));
+                made
             })? {
                 return Ok(Some(b));
             }
@@ -2849,7 +2855,11 @@ fn chamfer_in_one_go(body: &Body, edges: &[Vec3], distance: f64) -> Result<Body>
             if solidcore_ops::square_wall_refusals() == counted {
                 return Ok(None);
             }
-            attempts::run_opt("app.chamfer.into_square_walls", || last_try(crate::blend_smlib::chamfer_into_square_walls(body, edges, distance)))
+            attempts::run_opt("app.chamfer.into_square_walls", || {
+                let made = last_try(crate::blend_smlib::chamfer_into_square_walls(body, edges, distance));
+                eprintln!("DIAG app into_square_walls distance={distance:?} result={:?}", made.as_ref().map(|b| b.is_some()));
+                made
+            })
         }),
         plain => plain,
     }

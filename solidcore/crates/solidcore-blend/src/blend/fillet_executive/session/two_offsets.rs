@@ -35,7 +35,7 @@ use crate::intersect::point_class::{PointClassType, PointClassification};
 use crate::math::det;
 use crate::query::api_queries::edge_bounding_box;
 use crate::query::edge::calculate_tight_bounding_box;
-use crate::query::face::p1::{point_3d_classify, Point3dClassifyOptions};
+use crate::query::face::p1::{point_3d_classify_at, Point3dClassifyOptions};
 use crate::query::tangent_edge::{tangent_all_along, Tangency};
 use crate::surface::implicit::{AnalyticSupport, Implicit};
 use crate::surface::procedural_blend::chamfer::{ChamferDefinition, ChamferSize, StationSize};
@@ -198,7 +198,12 @@ fn section_bends(
             _ => p.k1 * c1 * c1 + p.k2 * c2 * c2,
         };
         *slot = -convex * p.normal.dot(toward);
+        eprintln!(
+            "DIAG bend use={u:?} point={:?} into={along:?} toward={toward:?} principal={p:?} bend={slot:?}",
+            e.point
+        );
     }
+    eprintln!("DIAG bends uses={u0:?},{u1:?} t={t:?} bends={bends:?}");
     Ok(Some(bends))
 }
 
@@ -295,7 +300,7 @@ fn face_holds(
     let point = e.point + into * x + toward * y;
     let zone = zone_tol3d(k, b.face(face)?.tolerance);
     let mut class = PointClassification::new(zone);
-    point_3d_classify(
+    let uv = point_3d_classify_at(
         k,
         b,
         face,
@@ -305,6 +310,9 @@ fn face_holds(
         &mut class,
         Point3dClassifyOptions::default(),
     )?;
+    eprintln!(
+        "DIAG face_holds face={face:?} own={own:?} t={t:?} bend={bend:?} arc={along:?} point={point:?} zone={zone:?} uv={uv:?} class={class:?}"
+    );
     Ok(matches!(
         class.point_class(),
         PointClassType::Face | PointClassType::Edge | PointClassType::Vertex
@@ -322,7 +330,9 @@ fn section_is_exact(
     u0: EdgeuseId,
     u1: EdgeuseId,
 ) -> Result<bool> {
-    let (Some(a), Some(b)) = (symmetry(target, u0)?, symmetry(target, u1)?) else {
+    let pair = (symmetry(target, u0)?, symmetry(target, u1)?);
+    eprintln!("DIAG symmetry edge={id:?} uses={u0:?},{u1:?} pair={pair:?}");
+    let (Some(a), Some(b)) = pair else {
         return Ok(false);
     };
     let interval = target.edge(id)?.interval;
@@ -340,7 +350,9 @@ fn section_is_exact(
         .length()
         .max((at - start).length())
         .max((end - at).length());
-    Ok(exact_section([a, b], at, span, tol))
+    let exact = exact_section([a, b], at, span, tol);
+    eprintln!("DIAG exact_section edge={id:?} at={at:?} span={span:?} tol={tol:?} exact={exact}");
+    Ok(exact)
 }
 
 /// The section across an edge whose faces are each exactly a circle or a line in it, the same all
@@ -1584,6 +1596,7 @@ impl FilletSession<'_> {
         use crate::blend::fillet_executive::NoRoomReason;
         use crate::error::blend::BlendFailure;
 
+        eprintln!("DIAG refuse larger_than_face edge={edge:?} face={face:?}");
         let object = |e| FilletObject::Topology(FilletBody::Target, e);
         let error = &mut self.executive.error;
         error.note_edge_error(
@@ -2093,6 +2106,7 @@ impl FilletSession<'_> {
         generator: FilletSurfaceGenerator,
     ) -> Result<Vec<[f64; 2]>> {
         let conic = generator == FilletSurfaceGenerator::Conic;
+        eprintln!("DIAG prepare_sized_offsets edges={edges:?} sizes={sizes:?} along={along:?} conic={conic}");
         check_lists(OP_ALONG, edges.len(), &[(sizes.len(), false)])?;
         if !(along.is_empty() || along.len() == edges.len()) {
             return Err(SolidError::blend(
@@ -2681,6 +2695,9 @@ impl FilletSession<'_> {
                 // read on the straight section at the measured wedge, as before.
                 let own_wedge = (own - wedge).abs() <= 1e-5;
                 let exact = own_wedge && section_is_exact(k, target, id, u0, u1)?;
+                eprintln!(
+                    "DIAG section edge={id:?} size={size:?} own={own:?} wedge={wedge:?} own_wedge={own_wedge} exact={exact} stationwise={stationwise} on_second={on_second}"
+                );
                 // Beside a cone, along a flat that is not square to its axis, the section is no
                 // circle and changes along the edge (#38176). Two distances kept as one pair of
                 // offsets are measured on the cone's own section at the edge's middle, where
@@ -2704,6 +2721,7 @@ impl FilletSession<'_> {
                 } else {
                     None
                 };
+                eprintln!("DIAG measured_bends edge={id:?} bends={bends:?}");
                 match bends {
                     Some(bends) if bends.iter().any(|x| x.abs() > chamfer_section::STRAIGHT) => {
                         let bends = if on_second {
@@ -2719,7 +2737,13 @@ impl FilletSession<'_> {
                         // where a face is in the way of the one asked
                         // (`chamfer_section::blocked_by`) and the one built would land on that
                         // face all the same, at another size than the one asked.
-                        match chamfer_section::offsets(wedge, bends, size)? {
+                        let section = chamfer_section::offsets(wedge, bends, size)?;
+                        let blocked = chamfer_section::blocked_by(wedge, bends, size);
+                        eprintln!(
+                            "DIAG section_offsets edge={id:?} wedge={wedge:?} bends={bends:?} size={size:?} section={section:?} blocked={blocked:?} straight={:?}",
+                            asked.offsets()
+                        );
+                        match section {
                             chamfer_section::Section::Fits(along_first) => {
                                 section_feet =
                                     chamfer_section::contact_coordinates(wedge, bends, size);
@@ -2755,6 +2779,7 @@ impl FilletSession<'_> {
                                             chamfer_section::foot_of_offsets(wedge, bends, r, on)?;
                                         Some((on, foot))
                                     });
+                                eprintln!("DIAG fallback_landing edge={id:?} landing={landing:?}");
                                 if let Some((on, along)) = landing {
                                     let uses = if (on == 1) == on_second {
                                         [u0, u1]
@@ -2763,9 +2788,11 @@ impl FilletSession<'_> {
                                     };
                                     let bend = value(OP_ALONG, &bends, on)?;
                                     let target: &mut crate::Brep = &mut *self.objects.target;
-                                    if let Some(face) =
-                                        face_reaches(k, target, uses, middle, bend, along)?
-                                    {
+                                    let reached = face_reaches(k, target, uses, middle, bend, along)?;
+                                    eprintln!(
+                                        "DIAG fallback_face edge={id:?} on={on} uses={uses:?} bend={bend:?} arc={along:?} reached={reached:?}"
+                                    );
+                                    if let Some(face) = reached {
                                         return Err(self.larger_than_face(id, face));
                                     }
                                 }

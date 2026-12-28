@@ -454,3 +454,46 @@ fn a_chamfer_past_a_round_face_saved_by_0_73_0_opens_as_saved_and_says_so() {
     assert!((volume(&mut opened) - 3520.507766).abs() < 1e-3, "as saved: {}", volume(&mut opened));
     assert!(said.contains("larger than the faces beside its edges allow"), "{said}");
 }
+
+/// Diagnostic reproduction of #43030; the two creases are mirror images.
+/// The union area is 20 pi - 16 acos(7/8) - 4 acos(-1/4) + 3 sqrt(15)/2.
+/// For a valid distance d, alpha = 2 asin(d/8), beta = 2 asin(d/4), and
+/// delta = acos(11/16). The added area is the triangle of the two feet and
+/// the crease, d^2 sin(delta - (alpha + beta)/2)/2, less both circle segments.
+/// A 2 mm chord penetrates the smaller rod by exactly 1/4 mm; it must refuse.
+#[test]
+fn overlapping_rods_chamfer_diagnostic() {
+    let root = 15f64.sqrt();
+    let base_volume = 10.0 * (20.0 * PI - 16.0 * (7.0f64 / 8.0).det_acos() - 4.0 * (-0.25f64).det_acos() + 1.5 * root);
+    let mut wrong = Vec::new();
+    // 0.5 is below the true tangent limit (~0.9214); 1 is already slightly folded.
+    // Run both mirrors before asserting so one run contains both diagnostic traces.
+    for z in [root / 2.0, -root / 2.0] {
+        for distance in [0.5f64, 2.0] {
+            let row = format!("z={z}, distance={distance}");
+            eprintln!("DIAG BEGIN {row}");
+            let mut s = Session::default();
+            s.execute("solid.cylinder", &json!({"base": [0, 0, 0], "axis": "Y", "radius": 4, "height": 10, "body_name": "Rods"}))
+                .unwrap_or_else(|e| panic!("{row}: first rod: {e:?}"));
+            s.execute("solid.cylinder", &json!({"base": [-3, 0, 0], "axis": "Y", "radius": 2, "height": 10, "operation": "join"}))
+                .unwrap_or_else(|e| panic!("{row}: joined rod: {e:?}"));
+            let before = volume(&mut s);
+            assert!((before - base_volume).abs() < 1e-4, "{row}: {before} against {base_volume}");
+            let result = s.execute("solid.chamfer", &json!({"edges": [[-3.5, 5, z]], "distance": distance}));
+            let after = volume(&mut s);
+            eprintln!("DIAG END {row}: result={result:?}, before={before}, after={after}, added={}", after - before);
+            if distance < 0.9 {
+                let alpha = 2.0 * (distance / 8.0).det_asin();
+                let beta = 2.0 * (distance / 4.0).det_asin();
+                let delta = (11.0f64 / 16.0).det_acos();
+                let want = 10.0 * (distance * distance * (delta - (alpha + beta) / 2.0).det_sin() / 2.0 - 8.0 * (alpha - alpha.det_sin()) - 2.0 * (beta - beta.det_sin()));
+                if result.is_err() || (after - before - want).abs() >= 1e-4 {
+                    wrong.push(format!("{row}: result={result:?}, added={}, expected={want}", after - before));
+                }
+            } else if result.is_ok() || (after - before).abs() >= 1e-9 {
+                wrong.push(format!("{row}: expected refusal without changing the part, result={result:?}, added={}", after - before));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
