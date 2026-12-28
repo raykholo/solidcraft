@@ -1778,6 +1778,60 @@ fn union_step(
     Ok(r)
 }
 
+/// Unite the material regions of a blend result, using the same pairwise union as
+/// [`union_all_with`]. A blend can add material into a formerly separate solid. Closure of
+/// each region alone does not resolve that overlap. Copies retain entity attributes and
+/// definitions; extracting a region keeps its cavity boundaries as well as its outer shell.
+/// `None` leaves the original body and its entity order intact when no solids join.
+///
+/// # Errors
+/// The extraction's and union's errors. A failed union must not leave overlapping solids as
+/// a successful blend.
+pub(crate) fn unite_material_regions(k: &mut Kernel, b: &Brep) -> KernelResult<Option<Brep>> {
+    use solidcore::topology::brep::p3::brep_copy_mapped;
+    use solidcore::topology::brep::p5::{make_manifold, set_alternating_void_flags};
+
+    let regions: Vec<_> = b
+        .regions()
+        .iter()
+        .filter(|(_, r)| r.is_void() == 0)
+        .map(|(id, _)| id)
+        .collect();
+    if regions.len() < 2 {
+        return Ok(None);
+    }
+    let mut parts = Vec::new();
+    for region in &regions {
+        k.check_cancelled("blend::unite_material_regions")?;
+        let (mut part, map) = brep_copy_mapped(k, b)?;
+        let Some(EntityRef::Region(kept)) = map.get_at(Some(EntityRef::Region(*region)))? else {
+            return Err(SolidError::invalid_input(
+                "blend::unite_material_regions",
+                "a copied solid has no material region",
+            ));
+        };
+        make_manifold(k, &mut part, Some(&[kept]), false)?;
+        set_alternating_void_flags(&mut part)?;
+        parts.push(part);
+    }
+    let booleans = AtomicBool::new(false);
+    let united = sm::union_all_breps_with(k, parts, |kernel, pairs| {
+        crate::session::run_parallel(kernel, pairs, |wk, (a, b)| union_step(wk, a, b, &booleans))
+    })?;
+    let Some(united) = united else {
+        return Err(SolidError::invalid_input(
+            "blend::unite_material_regions",
+            "uniting the blended pieces left no solid",
+        ));
+    };
+    let remaining = united
+        .regions()
+        .iter()
+        .filter(|(_, r)| r.is_void() == 0)
+        .count();
+    Ok((remaining < regions.len()).then_some(united))
+}
+
 /// `a` op `b` for sheets of planar faces on one plane (`SmApiBoolean2d`): `None` when either has
 /// no face (where the kernel succeeds without a result) or the result is empty.
 ///

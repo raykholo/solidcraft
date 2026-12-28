@@ -2884,6 +2884,11 @@ impl AttributeHandlers for FirstPassFace {}
 
 /// Attach [`FirstPassFace`] attributes for every face recorded in `log` that is live on `b`.
 fn tag_first_pass_faces(b: &mut Brep, log: Option<&BlendFaceLog>) -> solidcore::Result<()> {
+    tag_pass_faces(b, log, FIRST_PASS_FACE_ID)
+}
+
+/// [`tag_first_pass_faces`] under a caller's private mark, so nested passes keep their marks.
+fn tag_pass_faces(b: &mut Brep, log: Option<&BlendFaceLog>, id: u64) -> solidcore::Result<()> {
     let Some(log) = log else {
         return Ok(());
     };
@@ -2892,7 +2897,7 @@ fn tag_first_pass_faces(b: &mut Brep, log: Option<&BlendFaceLog>) -> solidcore::
         if tagged.insert(m.face) && b.face(m.face).is_ok() {
             b.add_attribute(
                 EntityRef::Face(m.face),
-                Attribute::application(FIRST_PASS_FACE_ID, Behavior::Copy, FirstPassFace(m.kind)),
+                Attribute::application(id, Behavior::Copy, FirstPassFace(m.kind)),
             )?;
         }
     }
@@ -2902,12 +2907,17 @@ fn tag_first_pass_faces(b: &mut Brep, log: Option<&BlendFaceLog>) -> solidcore::
 /// Remove every [`FirstPassFace`] attribute from `b` and return the surviving faces in `b`'s
 /// face order.
 fn take_first_pass_faces(b: &mut Brep) -> solidcore::Result<Vec<MadeBlendFace>> {
+    take_pass_faces(b, FIRST_PASS_FACE_ID)
+}
+
+/// [`take_first_pass_faces`] for the mark of [`tag_pass_faces`].
+fn take_pass_faces(b: &mut Brep, id: u64) -> solidcore::Result<Vec<MadeBlendFace>> {
     let mut found = Vec::new();
     let mut handles = Vec::new();
     for &face in b.face_list() {
         let mut kind = None;
         for (handle, attr) in b.entity_attributes(EntityRef::Face(face)) {
-            if attr.attribute_id() != FIRST_PASS_FACE_ID {
+            if attr.attribute_id() != id {
                 continue;
             }
             if let Some(FirstPassFace(k)) = attr.application_value::<FirstPassFace>() {
@@ -7888,18 +7898,11 @@ fn paired_riser(
                         return Ok(Err(Error::NoRoom));
                     }
                 }
-                Ok(
-                    finish_under(k, std::mem::take(b), expect, options.contract)?.map(
-                        |(made, _)| {
-                            *b = made;
-                            Blended {
-                                dropped: vec![false; edges.len()],
-                                holes: Vec::new(),
-                                made: Vec::new(),
-                            }
-                        },
-                    ),
-                )
+                Ok(done(k, b, expect, options.contract)?.map(|()| Blended {
+                    dropped: vec![false; edges.len()],
+                    holes: Vec::new(),
+                    made: Vec::new(),
+                }))
             })
         })
     })?
@@ -11558,6 +11561,35 @@ fn done(
     expect: Expect,
     contract: Contract,
 ) -> solidcore::Result<Result<()>> {
+    // An inside blend adds material. Regions that were separate before it may now overlap:
+    // they must be united before the result contract, which checks closure, not their union.
+    // Open corners are sheets and keep their native hole indices, so they do not enter here.
+    if expect.solid() && b.regions().iter().filter(|(_, r)| r.is_void() == 0).count() > 1 {
+        const UNITED_FACE_ID: u64 = ids::USER_1 - 13;
+        tag_pass_faces(b, k.blend_face_log.as_ref(), UNITED_FACE_ID)?;
+        let united = match crate::boolean::unite_material_regions(k, b) {
+            Ok(united) => united,
+            Err(e) if e.is_cancelled() => return Err(e),
+            Err(e) => {
+                return Ok(Err(crate::session::noted(
+                    &e,
+                    Error::Refused {
+                        operation: "blend",
+                        reason: "could not unite the pieces reached by the blend",
+                    },
+                )));
+            }
+        };
+        if let Some(mut united) = united {
+            let made = take_pass_faces(&mut united, UNITED_FACE_ID)?;
+            if let Some(log) = k.blend_face_log.as_mut() {
+                log.sessions = vec![made];
+            }
+            *b = united;
+        } else {
+            take_pass_faces(b, UNITED_FACE_ID)?;
+        }
+    }
     let made = std::mem::take(b);
     Ok(match finish_under(k, made, expect, contract)? {
         Ok((r, _)) => {
