@@ -371,7 +371,7 @@ fn null_lines(ca: f64, cb: f64, cc: f64) -> Option<[(f64, f64); 2]> {
 /// parameters. With `Q = A c² + 2 B c s + C s²` on an orthonormal basis `(a, b)` of the
 /// tangent plane, the lines are the real roots of that quadratic, which exist apart when
 /// `B² > A C`; each is taken in the numerically stable form.
-pub(super) fn branch_lines(
+pub(crate) fn branch_lines(
     k: &Kernel,
     tracer: &TangentTracer<'_>,
     x: &[f64; 4],

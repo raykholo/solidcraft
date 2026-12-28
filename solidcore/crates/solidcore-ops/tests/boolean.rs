@@ -63,6 +63,280 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// A torus R=150, r=50 in a sphere of radius 199.999, centre (0.001, 0, 0).
+/// Writing rho=150+50 cos(phi), its intersection satisfies
+/// (15000 - 0.1 cos(theta)) (1 - cos(phi)) = 0.4 (1 - cos(theta)).
+/// The upper and lower branches meet at (200, 0, 0), a corner of the torus's domain.
+///
+/// By hand, with e=0.001, the radial gap at height z is
+/// e (1-cos(theta)) - 3 z^2/400 to leading order. Integrating rho d(rho) dz d(theta)
+/// over that cap gives 256000/9 sqrt(2/3) e^(3/2) = 0.7344323975 mm^3.
+/// For |z| < 0.517 the exact radial gap is between D - 0.00750027 z^2 and
+/// (1 + 0.000005001) D - 0.00749998 z^2, D=e (1-cos(theta)), and the mean
+/// radius lies in [199.997, 200]. Integrating those parabolas bounds the error below
+/// 0.0001 mm^3; 0.005 resolves the missing sliver.
+/// The primitive volumes are 2 pi^2 R r^2 and 4 pi s^3/3. Subtracting the cap
+/// from the torus gives intersect, adding it to the sphere gives union, and
+/// sphere - torus + cap gives the sphere cut by the torus.
+/// Swapping the operands preserves union and intersect; torus minus sphere is the cap itself.
+/// The y-offset row is the issue's working neighbour, with the same volume by rotation.
+/// Reflection preserves these volumes too. Both failed operations are repeated after
+/// reflection, and each has a swapped control (the swapped cut is the cap). The y-offset
+/// neighbour stays in the same test so a regression there cannot be hidden by a refusal
+/// in either seam case. Every row checks both its volume and the complete model check.
+#[test]
+fn a_ring_standing_out_of_a_ball_except_at_its_seam_corner_keeps_the_sliver() {
+    all_fixes();
+    let radius = 199.999;
+    let sphere = 4.0 * PI / 3.0 * radius * radius * radius;
+    let torus = 2.0 * PI * PI * 150.0 * 50.0 * 50.0;
+    let sliver = 0.734_432_397_5;
+    let upright = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    // A rigid quarter turn about x puts the ring's axis along -y, keeping its seam corner.
+    let sideways = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let reflected = [
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let reflected_sideways = [
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut failures = Vec::new();
+    for (name, center, pose, op, want, swapped) in [
+        (
+            "seam corner",
+            [0.001, 0.0, 0.0],
+            upright,
+            BooleanOp::Intersect,
+            torus - sliver,
+            false,
+        ),
+        (
+            "seam corner",
+            [0.001, 0.0, 0.0],
+            upright,
+            BooleanOp::Intersect,
+            torus - sliver,
+            true,
+        ),
+        (
+            "quarter turn",
+            [0.001, 0.0, 0.0],
+            sideways,
+            BooleanOp::Subtract,
+            sphere - torus + sliver,
+            false,
+        ),
+        (
+            "quarter turn",
+            [0.001, 0.0, 0.0],
+            sideways,
+            BooleanOp::Subtract,
+            sliver,
+            true,
+        ),
+        (
+            "reflected seam corner",
+            [0.001, 0.0, 0.0],
+            reflected,
+            BooleanOp::Intersect,
+            torus - sliver,
+            false,
+        ),
+        (
+            "reflected quarter turn",
+            [0.001, 0.0, 0.0],
+            reflected_sideways,
+            BooleanOp::Subtract,
+            sphere - torus + sliver,
+            false,
+        ),
+        (
+            "working neighbour",
+            [0.0, 0.001, 0.0],
+            upright,
+            BooleanOp::Intersect,
+            torus - sliver,
+            false,
+        ),
+    ] {
+        let name = format!("{name}, swapped={swapped}");
+        let ball = make_sphere(center, radius).unwrap();
+        let ring = solidcore_ops::make_torus([0.0; 3], 150.0, 50.0).unwrap();
+        ball.transform(&pose).unwrap();
+        ring.transform(&pose).unwrap();
+        // Measure every retained row even when an earlier one is refused.
+        let result = if swapped {
+            boolean(ring, ball, op)
+        } else {
+            boolean(ball, ring, op)
+        };
+        let made = match result {
+            Ok(Some(made)) => made,
+            Ok(None) => {
+                failures.push(format!("{name}, {op:?}: empty result"));
+                continue;
+            }
+            Err(err) => {
+                failures.push(format!("{name}, {op:?}: {err:?}"));
+                continue;
+            }
+        };
+        match made.volume(1e-8) {
+            Ok(got) if got.is_finite() && (got - want).abs() < 0.005 => {}
+            Ok(got) => failures.push(format!("{name}, {op:?}: {got}, want {want}")),
+            Err(err) => failures.push(format!("{name}, {op:?}: volume error: {err:?}")),
+        }
+        match made.check(CheckLevel::All) {
+            Ok(report) if report.is_valid() => {}
+            Ok(report) => failures.push(format!("{name}, {op:?}: {}", report.text)),
+            Err(err) => failures.push(format!("{name}, {op:?}: validity error: {err:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A 40 x 30 rounded rectangle (R2), extruded 10, less its x-translate by `dx`.
+/// At each y in (0, 30) the outline is at least 36 wide, so the difference has
+/// section 30*dx. Each end either retains the flat closing strip (area 10*dx)
+/// or cuts the round dx short of its tangent end. The latter omits the integral
+/// of 2-sqrt(4-u^2), u in [0, dx], namely dx^3/12 + O(dx^5), from the section.
+/// Hence V=10*(30*dx-n*dx^3/12), with n the number of cut ends.
+/// The two straight walls give 2*26*10 and four quarter cylinders give 40*pi;
+/// add the two sections, subtract 10*dx per cut end and add 10*dx per exact end.
+/// The existing area test for these tolerant trims also accounts for their known
+/// dx^2 cap deficit (#16854), with its unchanged 0.05*dx^2+1e-7 bound.
+///
+/// This is a preservation regression: an interior membership witness must not
+/// skip the contact imprint that places the tangent ends. At dx=1e-4 the old
+/// interior-first change exceeds that area bound while giving the right volume.
+/// The dx=1e-3 neighbour already works. Reflection, a quarter turn and operand
+/// swap preserve the derivation; both end forms are counted from their strips.
+#[test]
+fn tangent_rounds_are_imprinted_before_interior_membership_decides_their_side() {
+    // Match the existing filleted-box regression's construction, without changing
+    // that test binary's process-wide fix set.
+    session::set_thread_fixes(["linear_sweep_arc_is_cylinder"]).unwrap();
+    let poses = [
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+    ];
+    for (pose_index, pose) in poses.iter().enumerate() {
+        for dx in [0.0001, 0.001] {
+            for swapped in [false, true] {
+                let a = make_box([0.0; 3], [40.0, 30.0, 10.0]).unwrap();
+                let edges: Vec<_> = [[0.0, 0.0], [40.0, 0.0], [0.0, 30.0], [40.0, 30.0]]
+                    .into_iter()
+                    .map(|[x, y]| common::edge_at(&a, [x, y, 5.0]))
+                    .collect();
+                blend(&a, Blend::Round, &edges, &[2.0], &[], Corners::Filled).unwrap();
+                let b = translated_rounded_rectangle(dx);
+                if pose_index != 0 {
+                    a.transform(pose).unwrap();
+                    b.transform(pose).unwrap();
+                }
+                let (a, b) = if swapped { (b, a) } else { (a, b) };
+                let made = boolean(a, b, BooleanOp::Subtract).unwrap().unwrap();
+                let report = made.check(CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "{pose_index}, {dx}, {swapped}: {report}");
+                assert_eq!(made.solid_count().unwrap(), 1);
+                let (record, order) = made.to_record().unwrap();
+                let strip = 10.0 * dx;
+                let exact = (0..record.faces.len())
+                    .filter(|&i| {
+                        (made.face_area(&order, i, 1e-10).unwrap() - strip).abs() < 1e-3 * strip
+                    })
+                    .count();
+                assert!(
+                    exact <= 2,
+                    "{pose_index}, {dx}, {swapped}: {exact} end strips"
+                );
+                let cut = 2.0 - exact as f64;
+                let section = 30.0 * dx - cut * dx * dx * dx / 12.0;
+                assert!(
+                    (volume(&made) - 10.0 * section).abs() < 1e-8,
+                    "{pose_index}, {dx}, {swapped}: volume"
+                );
+                let expected =
+                    2.0 * 26.0 * 10.0 + 40.0 * PI + 2.0 * section + (exact as f64 - cut) * strip
+                        - dx * dx;
+                let area = made.area(1e-8).unwrap();
+                assert!(
+                    (area - expected).abs() < 0.05 * dx * dx + 1e-7,
+                    "{pose_index}, {dx}, {swapped}: area {area}, expected {expected}"
+                );
+            }
+        }
+    }
+}
+
+fn translated_rounded_rectangle(dx: f64) -> Body {
+    use std::f64::consts::FRAC_PI_2;
+    let (x0, x1, y1, r) = (dx, 40.0 + dx, 30.0, 2.0);
+    let line = |start: [f64; 2], end: [f64; 2]| Curve::Line {
+        start: [start[0], start[1], 0.0],
+        end: [end[0], end[1], 0.0],
+    };
+    let arc = |center: [f64; 2], start: f64| Curve::Arc {
+        center: [center[0], center[1], 0.0],
+        axis: [0.0, 0.0, 1.0],
+        reference: [1.0, 0.0, 0.0],
+        radius: r,
+        start,
+        end: start + FRAC_PI_2,
+    };
+    let outline = [
+        line([x0 + r, 0.0], [x1 - r, 0.0]),
+        arc([x1 - r, r], -FRAC_PI_2),
+        line([x1, r], [x1, y1 - r]),
+        arc([x1 - r, y1 - r], 0.0),
+        line([x1 - r, y1], [x0 + r, y1]),
+        arc([x0 + r, y1 - r], FRAC_PI_2),
+        line([x0, y1 - r], [x0, r]),
+        arc([x0 + r, r], PI),
+    ];
+    extrude(
+        &outline,
+        [0.0, 0.0, 1.0],
+        10.0,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap()
+}
+
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
 /// boxes made as the app makes them (tangency-labs/solidcraft#27209): each a rectangle extruded
 /// up, the pocket from z = 0.17 by 0.25 - 0.17 (a rounding under 0.08), and every tolerance
