@@ -1,0 +1,1 @@
+blend: cliff rollover retains the processed round's section across rail splits instead of assuming the primary rail use names the round; exact-depth recess corner rounds no longer fail that ownership lookup (#42385)

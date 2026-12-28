@@ -915,24 +915,30 @@ fn recess_corner_volume(radius: f64) -> f64 {
 
 /// The three rounds meet the floor exactly. A cliff at their shared corner must use
 /// the section belonging to its rail, without retaining an upright face of zero height.
+/// The cavity integral in `recess_corner_volume` gives 3241 + 90*pi + 27*pi^2/4 mm^3.
+/// Both pick orders must keep that volume when a split rail's round is on its mate.
 #[test]
 fn recess_corner_round_reaches_the_floor_exactly() {
-    let actual = recess_corner_round(3.0, RecessPlacement::Original, false);
-    assert!(
-        (actual - recess_corner_volume(3.0)).abs() < 1e-4,
-        "{actual}"
-    );
+    for reverse in [false, true] {
+        let actual = recess_corner_round(3.0, RecessPlacement::Original, reverse);
+        assert!(
+            (actual - recess_corner_volume(3.0)).abs() < 1e-4,
+            "{actual}"
+        );
+    }
 }
 
 /// The same zero-height event after reflection, with the edge order reversed.
 /// Handedness and pick order must not change which round owns a cliff's section.
 #[test]
 fn mirrored_recess_corner_round_reaches_the_floor_exactly() {
-    let actual = recess_corner_round(3.0, RecessPlacement::Mirrored, true);
-    assert!(
-        (actual - recess_corner_volume(3.0)).abs() < 1e-4,
-        "{actual}"
-    );
+    for reverse in [true, false] {
+        let actual = recess_corner_round(3.0, RecessPlacement::Mirrored, reverse);
+        assert!(
+            (actual - recess_corner_volume(3.0)).abs() < 1e-4,
+            "{actual}"
+        );
+    }
 }
 
 /// R2.999 retains a cylinder 0.001 mm high. Check the neighbor on both sides of the

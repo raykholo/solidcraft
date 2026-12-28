@@ -3519,6 +3519,9 @@ impl FilletSolver {
     /// vertices and the fillet geometries; `solver_id` is `this` in the caller's solver
     /// table (`SmFilletGeom::GetFilletSolver`). The new geometry is added to `pseudo`
     /// and to this solver's geometries (as the [`FilletGeomId`] of the same index).
+    /// `fillet_geom` is the round being processed, retained by the caller across rail
+    /// splits. A split rail's primary use need not name that round: its mate can own
+    /// the round while the primary is reserved for the side patch.
     ///
     /// # Errors
     ///
@@ -3535,6 +3538,7 @@ impl FilletSolver {
         b: &Brep,
         pseudo: &mut FilletBrep,
         solver_id: FilletSolverId,
+        fillet_geom: FilletGeomId,
         rail_on_cliff: EdgeId,
         side_edge: EdgeId,
         side_face: FaceId,
@@ -3592,7 +3596,7 @@ impl FilletSolver {
         // At a corner: move the corner vertex to the cross section / side surface
         // intersection and trim the cross section to run from there.
         if let Some(corner_v) = adj_corner_vert {
-            let (cross_section, split_edge) = cliff_corner_edges(pseudo, rail_on_cliff, corner_v)?;
+            let (cross_section, split_edge) = cliff_corner_edges(pseudo, fillet_geom, corner_v)?;
             let cross_section = cross_section.ok_or_else(|| {
                 SolidError::blend_null_defect(
                     OP_C,
@@ -3979,27 +3983,17 @@ fn edge_zone_kernel(k: &Kernel, tol: f64) -> Kernel {
     tk
 }
 
-/// The section of the round that owns `rail`, and the split-face edge at `corner`.
+/// The section of the round being processed, and the split-face edge at `corner`.
 /// A shared corner vertex also has the next round's section: that section is not a
-/// boundary of this rail's face. Read the retained side uses, including sections made
-/// by `CreateEndCurve` whose use has no geometry back pointer.
+/// boundary of this round's face. The caller retains `geom` across rail splits;
+/// neither primary-use order nor a side patch's ownership identifies it. Read its
+/// retained side uses, including sections made by `CreateEndCurve` whose use has no
+/// geometry back pointer.
 fn cliff_corner_edges(
     pseudo: &FilletBrep,
-    rail: EdgeId,
+    geom: FilletGeomId,
     corner: VertexId,
 ) -> Result<(Option<EdgeId>, Option<EdgeId>)> {
-    let primary = eu::primary_edgeuse(pseudo.brep(), rail)?
-        .ok_or_else(|| invalid("rail without edge use"))?;
-    let geom = pseudo
-        .fillet_edgeuse(primary)?
-        .fillet_geom()
-        .ok_or_else(|| {
-            SolidError::blend_null_defect(
-                OP,
-                "the cliff rail has no geometry, though its uses are assigned to the round \
-             before classification",
-            )
-        })?;
     let mut section = None;
     let mut split = None;
     for edge in vertex::edges(pseudo.brep(), corner, None)? {
@@ -4995,9 +4989,32 @@ mod tests {
     /// misses z=0 (W.z=1), or meets it only at W (W.z=0), leaving zero length if
     /// it is selected instead. Neither section belongs to the other round.
     fn clip_cliff_section_with_neighbor(neighbor_height: f64, turned: bool, neighbor_first: bool) {
+        clip_cliff_section(
+            neighbor_height,
+            turned,
+            neighbor_first,
+            CliffRailTopology::Unsplit,
+        );
+    }
+
+    #[derive(Clone, Copy)]
+    enum CliffRailTopology {
+        Unsplit,
+        Split,
+        SidePatch,
+    }
+
+    fn clip_cliff_section(
+        neighbor_height: f64,
+        turned: bool,
+        neighbor_first: bool,
+        topology: CliffRailTopology,
+    ) {
+        use crate::blend::fillet_solver::p1::rails::{split_rail, RetainedRailOwnership};
+        use crate::geom::attribute::AttributeStore;
         use crate::topology::Face;
 
-        let k = Kernel::default();
+        let mut k = Kernel::default();
         let map = |p: Point3| {
             if turned {
                 Point3::new(p.z, -p.x, p.y)
@@ -5039,14 +5056,60 @@ mod tests {
             )
             .unwrap(),
         );
+        let [start, finish] = match topology {
+            CliffRailTopology::Unsplit => [corner, rail_end],
+            CliffRailTopology::Split | CliffRailTopology::SidePatch => [rail_end, corner],
+        };
         let rail = pseudo
-            .make_fillet_edge(Some(corner), Some(rail_end), None)
+            .make_fillet_edge(Some(start), Some(finish), None)
             .unwrap();
+        let rail_curve = BSplineCurve::create_line_segment(
+            3,
+            pseudo.vertex_point(start).unwrap(),
+            pseudo.vertex_point(finish).unwrap(),
+        )
+        .unwrap();
+        set_edge_curve(pseudo.brep_mut(), rail, Some(Curve::from(rail_curve))).unwrap();
         let rail_use = eu::primary_edgeuse(pseudo.brep(), rail).unwrap().unwrap();
         pseudo
             .set_edgeuse_fillet_geom(rail_use, Some(geom))
             .unwrap();
         pseudo.geom_mut(geom).unwrap().set_rail(0, Some(rail));
+        let rail = match topology {
+            CliffRailTopology::Unsplit => rail,
+            CliffRailTopology::Split | CliffRailTopology::SidePatch => {
+                let mut attributes = AttributeStore::default();
+                let (at, piece) = RetainedRailOwnership::with_context(
+                    &mut k,
+                    &mut pseudo,
+                    &mut attributes,
+                    |k, pseudo, ownership| split_rail(k, pseudo, ownership, geom, rail),
+                )
+                .unwrap();
+                set_vertex_point(pseudo.brep_mut(), at, map(Point3::new(1.0, 0.0, 1.0))).unwrap();
+                pseudo.geom_mut(geom).unwrap().other_rails1.push(piece);
+                let primary = eu::primary_edgeuse(pseudo.brep(), piece).unwrap().unwrap();
+                let mate = eu::mate(pseudo.brep(), primary).unwrap().unwrap();
+                // The real constructor leaves the primary for the side patch. Its curve
+                // is already installed, and the mate already names the round.
+                assert!(edge::curve(pseudo.brep(), piece).unwrap().is_some());
+                assert_eq!(pseudo.fillet_edgeuse(primary).unwrap().fillet_geom(), None);
+                assert_eq!(
+                    pseudo.fillet_edgeuse(mate).unwrap().fillet_geom(),
+                    Some(geom)
+                );
+                if matches!(topology, CliffRailTopology::SidePatch) {
+                    pseudo
+                        .geom_mut(other_geom)
+                        .unwrap()
+                        .set_fillet_geom_type(FilletGeomType::CliffSidePatch);
+                    pseudo
+                        .set_edgeuse_fillet_geom(primary, Some(other_geom))
+                        .unwrap();
+                }
+                piece
+            }
+        };
         let mut section = None;
         let ends = if neighbor_first {
             [(neighbor_end, other_geom), (end, geom)]
@@ -5098,6 +5161,7 @@ mod tests {
                 &target,
                 &mut pseudo,
                 FilletSolverId(0),
+                geom,
                 rail,
                 EdgeId::from_index(0),
                 side,
@@ -5143,6 +5207,38 @@ mod tests {
         }
     }
 
+    /// A real rail split leaves the round on the mate. The existing unsplit neighbor
+    /// and both section orders must still retain C..D on [1/2,1], length sqrt(5)/2.
+    /// The primary-only lookup refuses the split calls before doing the intersection.
+    #[test]
+    fn a_split_cliff_rail_keeps_the_section_of_its_round() {
+        for topology in [CliffRailTopology::Unsplit, CliffRailTopology::Split] {
+            for neighbor_first in [false, true] {
+                clip_cliff_section(1.0, false, neighbor_first, topology);
+            }
+        }
+    }
+
+    /// Turning and reflecting the same split changes no ownership or retained length.
+    /// Without the fix the missing primary owner is still mistaken for missing geometry.
+    #[test]
+    fn a_split_cliff_section_survives_a_turn_and_reflection() {
+        for neighbor_first in [false, true] {
+            clip_cliff_section(0.0, true, neighbor_first, CliffRailTopology::Split);
+        }
+    }
+
+    /// A side patch on the primary does not own the processed round's section. Reading
+    /// that primary selects C..W and either misses the side or trims it to zero length.
+    #[test]
+    fn a_cliff_side_patch_does_not_choose_the_rounds_section() {
+        for turned in [false, true] {
+            for neighbor_height in [0.0, 1.0] {
+                clip_cliff_section(neighbor_height, turned, false, CliffRailTopology::SidePatch);
+            }
+        }
+    }
+
     #[test]
     fn cliff_side_geometry_runs_until_its_unported_callees() {
         let k = Kernel::default();
@@ -5155,6 +5251,7 @@ mod tests {
             &target,
             &mut pseudo,
             FilletSolverId(0),
+            FilletGeomId(0),
             rail,
             EdgeId::from_index(0),
             FaceId::from_index(0),
@@ -5170,6 +5267,7 @@ mod tests {
             &target,
             &mut pseudo,
             FilletSolverId(0),
+            FilletGeomId(0),
             rail,
             EdgeId::from_index(0),
             FaceId::from_index(0),
@@ -5185,6 +5283,8 @@ mod tests {
 
         let k = Kernel::default();
         let (mut pseudo, rail) = pseudo_with_rail(&k, true, true, true);
+        let round = pseudo.add_geom(FilletGeom::new(&k, None, FilletGeomType::Default).unwrap());
+        pseudo.geom_mut(round).unwrap().set_rail(0, Some(rail));
         let fe1 = pseudo
             .brep()
             .edge(rail)
@@ -5251,6 +5351,7 @@ mod tests {
                 &target,
                 &mut pseudo,
                 FilletSolverId(3),
+                round,
                 rail,
                 side_edge,
                 side_face,

@@ -273,7 +273,7 @@ pub(super) trait RecoveryOps {
             SolidError::invalid_input(OP, "CreateCliffRollOverSideFG: no adjacent face")
         })?;
         c.solver.solver_mut().create_cliff_roll_over_side_fg(
-            c.k, c.target, c.fillets, solver_id, rail, side, side_face, trim, extension,
+            c.k, c.target, c.fillets, solver_id, geom, rail, side, side_face, trim, extension,
         )
     }
     fn corner_vertex(
