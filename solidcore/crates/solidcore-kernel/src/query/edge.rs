@@ -1699,6 +1699,13 @@ fn sector_classify(
         ang1 = vec_status(s1.binormal.angle_between(s2.binormal), OP_RADIAL)?;
         ang2 = vec_status(s1.binormal.angle_between(bin3), OP_RADIAL)?;
         ang3 = vec_status(s2.binormal.angle_between(bin3), OP_RADIAL)?;
+        eprintln!(
+            "DIAG sector edge={edge:?} sector={sector_eu:?} radial={eu_radial:?} \
+             classified={classify_eu:?} param={this_param:?}/{other_param:?} \
+             round={count} step={round_step:?} inside={inside} angles={ang1:?}/{ang2:?}/{ang3:?} \
+             points={:?}/{:?}/{:?} zero={zero_sector:?} held={held}",
+            s1.point, s2.point, s3.point
+        );
 
         // the side at the edge, where the binormals show one: faces closer than this are
         // parallel there, as for the zero sector above
@@ -1830,6 +1837,11 @@ fn sector_classify(
             // else when ang3 (RadialMateFaceuse/ClassifyFaceuse angle) is small and less
             // than ang2
             let on_radial = ang3 <= ang2 + EFF_ZERO && ang3 < 0.5 * PI / 180.0;
+            eprintln!(
+                "DIAG coincidence sector={sector_eu:?} classified={classify_eu:?} \
+                 done={done} on_sector={on_sector} on_radial={on_radial} \
+                 gap={diff2:?}/{diff3:?}"
+            );
             if on_sector
                 && (done
                     || !holds_coincidence(

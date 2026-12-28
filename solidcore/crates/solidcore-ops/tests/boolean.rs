@@ -30,6 +30,189 @@ fn all_fixes() {
     session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
 }
 
+/// Diagnostic reproduction of #40553; all coordinates are from its four command lists.
+/// Let C(t) = (X(t), Y(t)) be the unit-weight spline. Since X' > 0, put
+/// A+ = integral max(Y(t), 0) X'(t) dt. The box contains every part of each plate
+/// below Y = 0, over its entire extrusion Z = [0, 2]. Thus the joins have volume
+/// 20 (L + 2) + 2 A+, the lower plate's cut has 2 A+, and the upper plate's
+/// cut has 6 L - 2 A+. The report gives the rounded evaluations below;
+/// `.lane/WHY.md` derives the integration domains independently of the kernel.
+/// This unapplied probe accepts a named refusal for an issue row, but never a wrong
+/// successful volume. The flat neighbour must build. All rows run before the assertion.
+#[test]
+fn plates_leaving_a_box_top_diagnostic() {
+    struct Part {
+        name: &'static str,
+        degree: usize,
+        ordinates: &'static [f64],
+        knots: &'static [f64],
+        opposite: f64,
+        operation: BooleanOp,
+        expected: f64,
+    }
+    let parts = [
+        Part {
+            name: "318",
+            degree: 3,
+            ordinates: &[
+                0.0, 0.0, 0.0, -0.0007915225378389997, -0.0005248312416434496,
+                0.00045876426009175674, 0.0, 0.01147934181233648,
+                0.17860815980529568, 0.0, -0.0038717465912892607,
+                -0.0014410469806884626, 0.002974339262460113, 0.6030849771986889,
+            ],
+            knots: &[
+                0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0,
+                6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 11.0, 11.0, 11.0,
+            ],
+            opposite: -3.0,
+            operation: BooleanOp::Union,
+            expected: 301.130453,
+        },
+        Part {
+            name: "718",
+            degree: 3,
+            ordinates: &[
+                0.0, 0.0, 0.0, 0.00022494608905180172, 0.0005870418324132369,
+                0.0, -0.06939300344554211, 0.0,
+            ],
+            knots: &[0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0],
+            opposite: -3.0,
+            operation: BooleanOp::Union,
+            expected: 180.001212,
+        },
+        Part {
+            name: "836",
+            degree: 5,
+            ordinates: &[
+                0.0, 0.0, 0.0, 0.0, 0.0, -0.005052407045891801,
+                -0.0015629436168024505, 0.2662058788260236, 0.5728789087845434,
+                0.0, -0.22432914818424415, -0.0003084030157505048, 0.0,
+            ],
+            knots: &[
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0,
+                5.0, 6.0, 7.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0,
+            ],
+            opposite: -3.0,
+            operation: BooleanOp::Subtract,
+            expected: 1.507269,
+        },
+        Part {
+            name: "1072",
+            degree: 5,
+            ordinates: &[
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.018703230173583843,
+                0.0, -0.00021294987036437702, 0.0004752600393734954, 0.0, 0.0,
+            ],
+            knots: &[
+                0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0,
+                4.0, 5.0, 6.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0,
+            ],
+            opposite: 3.0,
+            operation: BooleanOp::Subtract,
+            expected: 65.999527,
+        },
+    ];
+    all_fixes();
+    let mut wrong = Vec::new();
+    for p in &parts {
+        for turned in [false, true] {
+            let name = format!("{} turned={turned}", p.name);
+            eprintln!("DIAG begin {name}");
+            let build = |curves: &[Curve], height: f64| {
+                let body = extrude(
+                    curves,
+                    [0.0, 0.0, 1.0],
+                    height,
+                    0.0,
+                    DraftCorner::default(),
+                    true,
+                )
+                .unwrap_or_else(|e| panic!("{name}: extrude: {e:?}"));
+                if turned {
+                    // Proper rotation (x, y, z) -> (z, x, y); rows act on row vectors.
+                    body.transform(&[
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ])
+                    .unwrap_or_else(|e| panic!("{name}: rotation: {e:?}"));
+                }
+                let (record, _) = body
+                    .to_record()
+                    .unwrap_or_else(|e| panic!("{name}: write record: {e:?}"));
+                Body::from_record(&record, true)
+                    .unwrap_or_else(|e| panic!("{name}: read record: {e:?}"))
+                    .0
+            };
+            let mut points = Vec::new();
+            let mut last_x = 0.0;
+            for &y in p.ordinates {
+                points.push([last_x, y, 0.0, 1.0]);
+                last_x += 1.0;
+            }
+            last_x -= 1.0;
+            let last_y = p.ordinates.last().copied().unwrap_or(0.0);
+            let mut curves = vec![Curve::Nurbs {
+                degree: p.degree,
+                points,
+                knots: p.knots.to_vec(),
+            }];
+            for (start, end) in [
+                ([last_x, last_y, 0.0], [last_x, p.opposite, 0.0]),
+                ([last_x, p.opposite, 0.0], [0.0, p.opposite, 0.0]),
+                ([0.0, p.opposite, 0.0], [0.0, 0.0, 0.0]),
+            ] {
+                curves.push(Curve::Line { start, end });
+            }
+            let plate = build(&curves, 2.0);
+            let corner = [
+                [-1.0, -5.0, -1.0],
+                [last_x + 1.0, -5.0, -1.0],
+                [last_x + 1.0, 0.0, -1.0],
+                [-1.0, 0.0, -1.0],
+            ];
+            let ends = corner.iter().skip(1).chain(corner.first());
+            let sides: Vec<_> = corner
+                .iter()
+                .zip(ends)
+                .map(|(&start, &end)| Curve::Line { start, end })
+                .collect();
+            let box_body = build(&sides, 4.0);
+            match boolean(plate, box_body, p.operation) {
+                Ok(Some(result)) => {
+                    let got = result
+                        .volume(1e-10)
+                        .unwrap_or_else(|e| panic!("{name}: measure: {e:?}"));
+                    let check = result
+                        .check(CheckLevel::All)
+                        .unwrap_or_else(|e| panic!("{name}: check: {e:?}"));
+                    eprintln!("DIAG end {name} volume={got:.12} check={check:?}");
+                    // The supplied six-decimal numbers round by at most 0.5e-6 mm^3.
+                    if (got - p.expected).abs() > 1e-6 || !check.is_valid() {
+                        wrong.push(format!("{name}: {got} vs {}, {check:?}", p.expected));
+                    }
+                }
+                Ok(None) => wrong.push(format!("{name}: empty")),
+                Err(error) => eprintln!("DIAG end {name} refused={error:?}"),
+            }
+        }
+    }
+    // Neighbour with an exactly flat side: the lower plate is entirely in the box.
+    let plate = make_box([0.0, -3.0, 0.0], [7.0, 3.0, 2.0]).unwrap();
+    let box_body = make_box([-1.0, -5.0, -1.0], [9.0, 5.0, 4.0]).unwrap();
+    eprintln!("DIAG begin flat neighbour");
+    let joined = boolean(plate, box_body, BooleanOp::Union)
+        .unwrap_or_else(|e| panic!("flat neighbour: {e:?}"))
+        .unwrap_or_else(|| panic!("flat neighbour: empty"));
+    let got = volume(&joined);
+    if (got - 180.0).abs() > 1e-6 {
+        wrong.push(format!("flat neighbour: {got} vs 180"));
+    }
+    eprintln!("DIAG end flat neighbour volume={got:.12}");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 fn volume(b: &Body) -> f64 {
     b.volume(1e-8).unwrap()
 }

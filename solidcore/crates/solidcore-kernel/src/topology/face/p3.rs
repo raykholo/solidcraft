@@ -3646,6 +3646,10 @@ pub fn face_intersect_breps_cached(
     };
 
     let mut have_curves = false;
+    eprintln!(
+        "DIAG face_pair {f:?}/{other:?} coincident={are_coincident} \
+         coincidence_distance={coinc_dist:?} tolerance={approx_tol_3d:?}"
+    );
     if are_coincident && coinc_dist < approx_tol_3d {
         have_curves = true;
         // (not upstream) an edge whose box lies apart from the other face's box lies inside
@@ -3761,6 +3765,16 @@ pub fn face_intersect_breps_cached(
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
             curve_types = r.curve_types;
+            for (i, curve) in curves_3d.iter().enumerate() {
+                let interval = curve.natural_interval();
+                eprintln!(
+                    "DIAG raw_ssi {f:?}/{other:?} curve={i} kind={:?} interval={interval:?} \
+                     ends={:?}/{:?}",
+                    curve_types.get(i),
+                    curve.evaluate_point(k, interval.min()),
+                    curve.evaluate_point(k, interval.max())
+                );
+            }
             curve_own_edges.clear();
             curve_edge_tols.clear();
 
@@ -3830,6 +3844,7 @@ pub fn face_intersect_breps_cached(
                     ii += 1;
                     continue;
                 };
+                eprintln!("DIAG cap_collapsed {f:?}/{other:?} curve={ii} centre={centre:?}");
                 if caps.iter().any(|c| c.distance(centre) <= approx_tol_3d) {
                     // another piece of a cap already made a point
                     remove_intersection_entry(
@@ -3886,6 +3901,7 @@ pub fn face_intersect_breps_cached(
                     }
                 }
                 if beside {
+                    eprintln!("DIAG beside_tangent {f:?}/{other:?} curve={ii}");
                     remove_intersection_entry(
                         &mut curves_3d,
                         &mut uv_curves1,
@@ -4168,6 +4184,7 @@ pub fn face_intersect_breps_cached(
         out.cc_this_uv_curves = Some(uv_curves1);
         out.cc_other_uv_curves = Some(uv_curves2);
     }
+    eprintln!("DIAG face_result {f:?}/{other:?} result={out:?}");
     Ok(out)
 }
 

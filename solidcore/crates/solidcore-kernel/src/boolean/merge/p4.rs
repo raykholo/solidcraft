@@ -193,6 +193,7 @@ impl Against {
                 self.unproved.push((of_other, kept, set));
                 continue;
             }
+            eprintln!("DIAG settle other={in_other} was_kept={kept} faces={set:?}");
             let (keep, delete) = if in_other {
                 (&mut faces.other_keep, &mut faces.other_delete)
             } else {
@@ -2513,6 +2514,11 @@ fn classify_edge_faces(
                     (edge_id, other_edge),
                     keep,
                 )? {
+                    eprintln!(
+                        "DIAG refuted pair={edge_id:?}/{other_edge:?} other={reverse} \
+                         was_kept={keep} faces={collected:?} proof={:?} proved={:?}",
+                        refuted.proof, state.against.proved
+                    );
                     if let Some(clear) = refuted.proof {
                         keep = !keep;
                         state.against.proved.push(reverse);
@@ -2527,6 +2533,10 @@ fn classify_edge_faces(
                         state.against.unproved.push(set);
                     }
                 }
+                eprintln!(
+                    "DIAG selected pair={edge_id:?}/{other_edge:?} other={reverse} \
+                     use={edgeuse:?} sector={found:?} keep={keep} faces={collected:?}"
+                );
                 match (reverse, keep) {
                     (false, true) => faces.keep.extend(collected),
                     (false, false) => faces.delete.extend(collected),
@@ -5135,6 +5145,10 @@ fn editing_stages(
             }
         }
         refresh_common(intersector, primary, other, state)?;
+        eprintln!(
+            "DIAG common_pairs primary={:?} other={:?}",
+            state.edges, state.other_edges
+        );
         if matches!(
             operation,
             BooleanOperation::Union | BooleanOperation::Difference | BooleanOperation::Intersection
@@ -5199,6 +5213,14 @@ fn editing_stages(
     // hair apart are drawn as one, the loop closes round one piece and the other goes with the
     // wrong side. There only a point clear of the other operand by [`LOST_PIECE_DEPTH`] counts.
     let closed = state.intersection_loop_closed;
+    eprintln!(
+        "DIAG classified closed={closed} settled={settled} overruled={:?}",
+        state.overruled
+    );
+    eprintln!(
+        "DIAG face_lists keep={:?} delete={:?} other_keep={:?} other_delete={:?}",
+        faces.keep, faces.delete, faces.other_keep, faces.other_delete
+    );
     let proofs = if settled {
         let clear = if closed { LOST_PIECE_DEPTH } else { 0.0 };
         open_loop_evidence(kernels, primary, other, state, operation, faces, clear)?
@@ -5957,6 +5979,31 @@ fn manifold_boolean_translated(
             error,
             intersector.take_dropped_definition(),
         ));
+    }
+    for (operand, body, kernel) in [
+        ("primary", &*a, &*kernels.primary),
+        ("other", &*b, kernels.other()),
+    ] {
+        for f in bp::faces(body, None)? {
+            let record = body.face(f)?;
+            eprintln!(
+                "DIAG imprinted {operand} face={f:?} domain={:?}",
+                record.uv_domain
+            );
+            for e in traverser::face_edges(body, f)? {
+                let rec = body.edge(e)?;
+                if let Some(curve) = rec.curve.as_ref() {
+                    eprintln!(
+                        "DIAG imprinted {operand} face={f:?} edge={e:?} interval={:?} \
+                         ends={:?}/{:?} tolerance={:?}",
+                        rec.interval,
+                        curve.evaluate_point(kernel, rec.interval.min()),
+                        curve.evaluate_point(kernel, rec.interval.max()),
+                        rec.tolerance
+                    );
+                }
+            }
+        }
     }
     let bind = kernels.mark_action(|contexts| lock.set_context_pair(contexts, 0, second));
     if let Err(error) = bind {
