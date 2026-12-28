@@ -4106,6 +4106,14 @@ pub fn face_intersect_breps_cached(
             )?;
         }
 
+        let points = [ivl.min(), ivl.mid(), ivl.max()].map(|t| curve.evaluate_point(k, t));
+        eprintln!("DIAG face_section face={f:?} other={other:?} curve={ii} kind={curve_type:?} touches={} points={points:?}", k.contact_readings().crossings().takes_touches());
+        for (side, class) in [(0, &cc1), (1, &cc2)] {
+            for j in 0..class.size() {
+                let at = class.at(j)?;
+                eprintln!("DIAG cap_class side={side} interval={:?} classes={:?}/{:?}/{:?}", at.interval, at.start.point_class(), at.mid.point_class(), at.end.point_class());
+            }
+        }
         let extract = ExtractOptions {
             uv_curves1: true,
             uv_curves2: true,
@@ -4137,6 +4145,7 @@ pub fn face_intersect_breps_cached(
             }
             ex?
         };
+        eprintln!("DIAG extracted face={f:?} other={other:?} curve={ii} count={}", ex.curves_3d.len());
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
         let found = !ex.curves_3d.is_empty();

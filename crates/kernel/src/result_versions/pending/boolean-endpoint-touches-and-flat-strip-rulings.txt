@@ -1,0 +1,1 @@
+boolean: recover complete scalar plane sections including endpoint contacts in a checked second construction, preserve sound usual results, and refuse a refuted body if its missing material cannot be recovered

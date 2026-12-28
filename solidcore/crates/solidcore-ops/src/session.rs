@@ -368,6 +368,18 @@ fn reading_poles<R>(poles: PoleReadings, f: impl FnOnce() -> R) -> R {
     with_readings(readings.with_poles(poles), f)
 }
 
+/// The second boolean construction: scalar contacts and whole-span plane sharing.
+/// The caller has already run the usual construction and proved its answer wrong,
+/// or received a refusal. All other contact readings and the outer scope survive.
+pub(crate) fn taking_plane_touches<R>(f: impl FnOnce() -> R) -> R {
+    let readings = CONTACTS.with(|c| {
+        c.borrow()
+            .clone()
+            .with_crossings(&AddedCrossings::with_touches())
+    });
+    reading_contacts(readings, f)
+}
+
 /// Runs `f` with this thread's calls on `readings`, putting back the thread's own after it, also
 /// when `f` panics.
 fn with_readings<R>(readings: ContactReadings, f: impl FnOnce() -> R) -> R {

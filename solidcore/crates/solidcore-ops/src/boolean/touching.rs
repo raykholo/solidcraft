@@ -36,7 +36,7 @@ use solidcore::topology::topology_traverser::Marks;
 use solidcore::topology::{EdgeId, FaceId, RegionId};
 use solidcore::{Brep, Result as KernelResult};
 
-use super::{boolean_as_one, finished, result, BooleanOp, Done};
+use super::{finished, result, BooleanOp, Done};
 use crate::body::{Body, Contract, Expect};
 use crate::check::CheckLevel;
 use crate::session::{read_body, read_locked, run};
@@ -370,12 +370,12 @@ fn steps(a: &Body, b: &Body, op: BooleanOp, contract: Contract) -> Result<Option
                 let mut rest = Some(one);
                 for tool in &theirs {
                     let Some(at) = rest else { break };
-                    rest = boolean_as_one(at, tool.copy()?, op, contract)?;
+                    rest = one_boolean(at, tool.copy()?, op, contract)?;
                 }
                 left.extend(rest);
             } else {
                 for other in &theirs {
-                    left.extend(boolean_as_one(one.copy()?, other.copy()?, op, contract)?);
+                    left.extend(one_boolean(one.copy()?, other.copy()?, op, contract)?);
                 }
             }
         }
@@ -403,6 +403,12 @@ fn steps(a: &Body, b: &Body, op: BooleanOp, contract: Contract) -> Result<Option
     Ok(same_volume(made.volume(MEASURED)?, apart).then_some(Taken(Some(made))))
 }
 
+/// One boolean of the single solids `a` and `b`. The touches it passes over are not kept: only
+/// the boolean of the whole bodies is tried again with them.
+fn one_boolean(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result<Option<Body>> {
+    super::boolean_as_one(a, b, op, contract, &std::cell::RefCell::new(Vec::new()))
+}
+
 /// How finely the volumes compared are measured, relative to each.
 const MEASURED: f64 = 1e-7;
 
@@ -423,7 +429,7 @@ fn volumes(bodies: &[Body]) -> Result<Vec<f64>> {
 fn united(ours: Vec<Body>, theirs: Vec<Body>, contract: Contract) -> Result<Option<Vec<Body>>> {
     let first = ours.len();
     let solids: Vec<Body> = ours.into_iter().chain(theirs).collect();
-    let union = |a: Body, b: &Body| boolean_as_one(a, b.copy()?, BooleanOp::Union, contract);
+    let union = |a: Body, b: &Body| one_boolean(a, b.copy()?, BooleanOp::Union, contract);
     let mut joins: Vec<(usize, usize)> = Vec::new();
     let alone = volumes(&solids)?;
     let mut held: f64 = alone.iter().sum();
@@ -436,7 +442,7 @@ fn united(ours: Vec<Body>, theirs: Vec<Body>, contract: Contract) -> Result<Opti
             // the larger: what they have in common tells the two apart
             let (common, all) = in_common(*of_a, *of_b, both.volume(MEASURED)?);
             if all {
-                let shared = boolean_as_one(a.copy()?, b.copy()?, BooleanOp::Intersect, contract)?;
+                let shared = one_boolean(a.copy()?, b.copy()?, BooleanOp::Intersect, contract)?;
                 let shared = volumes(shared.as_slice())?.iter().sum::<f64>();
                 if !same_volume(common, shared) {
                     return Ok(None);

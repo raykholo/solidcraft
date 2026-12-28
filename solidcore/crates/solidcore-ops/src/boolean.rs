@@ -29,7 +29,7 @@ use solidcore::error::Reason;
 use solidcore::geom::a_object::BooleanOperation;
 use solidcore::geom::tol::{brep_zone_tol_3d, skin_reach_3d, zone_tol3d, SmallTopoType};
 use solidcore::heal::curve_cusps::heal_curve_cusps as kernel_heal_curve_cusps;
-use solidcore::kernel::Kernel;
+use solidcore::kernel::{Dip, Kernel};
 use solidcore::math::Point3;
 use solidcore::primitive::primitive_creation::p1::Boolean2d;
 use solidcore::query::boundary_points::boundary_points;
@@ -393,13 +393,118 @@ pub fn boolean(a: Body, b: Body, op: BooleanOp) -> Result<Option<Body>> {
 /// # Errors
 /// As [`boolean`]; under [`Contract::Proved`], [`Error::NotSolidBecause`] too for a result of
 /// proved solids that is not proved valid and facing out.
+///
+/// The usual construction runs first. A refusal, or an exact side witness proving
+/// its result wrong, permits the touch construction once more. That result is
+/// taken only if proved solid and right at every observed wall and gap witness.
+/// A refuted first body is never returned, even if that construction fails.
 pub fn boolean_with(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result<Option<Body>> {
+    let dips = std::cell::RefCell::new(Vec::new());
+    if later_try() {
+        return boolean_once(a, b, op, contract, &dips);
+    }
+    // Preparing the witnesses must not refuse an operation the usual construction
+    // builds. Keep its diagnostics too, if the copies cannot be prepared.
+    let (note, failed) = (crate::session::note(), failed_so_far());
+    let held = a.copy().and_then(|ca| b.copy().map(|cb| (ca, cb)));
+    crate::session::note_back(note);
+    failure_back(failed);
+    let first = boolean_once(a, b, op, contract, &dips);
+    eprintln!("DIAG usual outcome={:?} dips={:?}", first.as_ref().map(|b| b.is_some()), dips.borrow());
+    let Ok((a, b)) = held else {
+        return first;
+    };
+    if matches!(
+        first,
+        Err(Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)
+    ) {
+        return first;
+    }
+    let points: Vec<[f64; 3]> = dips
+        .into_inner()
+        .iter()
+        .flat_map(|dip| [dip.at, dip.middle])
+        .collect();
+    if points.is_empty() {
+        return first;
+    }
+    let (note, failed) = (crate::session::note(), failed_so_far());
+    let first = if let Ok(body) = &first {
+        match refuting_point(&a, &b, op, body.as_ref(), &points, 0.0) {
+            Ok(Some(at)) => {
+                eprintln!("DIAG usual_refuted at={at:?}");
+                Err(Error::LoopLeftOpen(OpenLoop::PieceMisplaced { at }))
+            }
+            Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
+                return Err(e)
+            }
+            Ok(None) | Err(_) => {
+                crate::session::note_back(note);
+                failure_back(failed);
+                return first;
+            }
+        }
+    } else {
+        first
+    };
+    // As with the blend's trace-end retry and the shell rules: a refused second
+    // construction never replaces the first refusal. A sound first body is not
+    // changed at all; only an exact side witness can bring a successful one here.
+    let again = crate::session::taking_plane_touches(|| {
+        crate::session::trying_again(|| {
+            let (ca, cb) = (a.copy()?, b.copy()?);
+            let dips = std::cell::RefCell::new(Vec::new());
+            boolean_once(ca, cb, op, Contract::Proved, &dips)
+        })
+    });
+    eprintln!("DIAG touch_retry outcome={:?}", again.as_ref().map(|b| b.is_some()));
+    match again {
+        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => Err(e),
+        Ok(body) => match {
+            let checked = right_at_every_point(&a, &b, op, body.as_ref(), &points);
+            eprintln!("DIAG retry_check {checked:?}");
+            checked
+        } {
+            Ok(true) => Ok(body),
+            Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
+                Err(e)
+            }
+            Ok(false) | Err(_) => {
+                crate::session::note_back(note);
+                failure_back(failed);
+                first
+            }
+        },
+        Err(_) => {
+            crate::session::note_back(note);
+            failure_back(failed);
+            first
+        }
+    }
+}
+
+/// One complete boolean, with the usual splitting of touching solids, and the
+/// side witnesses observed during its intersection. Observing them changes no
+/// intersection, topology or class of the usual construction.
+fn boolean_once(
+    a: Body,
+    b: Body,
+    op: BooleanOp,
+    contract: Contract,
+    dips: &std::cell::RefCell<Vec<Dip>>,
+) -> Result<Option<Body>> {
     let taken = touching::few_at_a_time(&a, &b, op, contract)?;
-    touching::kept(taken, || boolean_as_one(a, b, op, contract))
+    touching::kept(taken, || boolean_as_one(a, b, op, contract, dips))
 }
 
 /// [`boolean_with`] of the two bodies as they are.
-fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result<Option<Body>> {
+fn boolean_as_one(
+    a: Body,
+    b: Body,
+    op: BooleanOp,
+    contract: Contract,
+    dips: &std::cell::RefCell<Vec<Dip>>,
+) -> Result<Option<Body>> {
     let both = [a, b];
     usable("SmApiBoolean", &both)?;
     // (#33616) the operation whose solids met but none of whose intersection could be
@@ -431,6 +536,8 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
                 }
             }
         }
+        dips.borrow_mut()
+            .extend(k.contact_readings().crossings().withheld());
         if let Err(e) = &done {
             if matches!(
                 e.boolean_failure(),
