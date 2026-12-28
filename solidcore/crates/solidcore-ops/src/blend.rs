@@ -1725,7 +1725,20 @@ fn pass(
     p: Pass<'_>,
     stopped: &mut Stopped,
 ) -> solidcore::Result<std::result::Result<Made, Refused>> {
-    as_this_try_asks(k, |k| pass_as_asked(k, b, p, stopped))
+    if k.blend_face_log.is_some()
+        || b.regions().iter().filter(|(_, r)| r.is_void() == 0).count() < 2
+    {
+        return as_this_try_asks(k, |k| pass_as_asked(k, b, p, stopped));
+    }
+    // Sided chamfers and variable rounds also call this pass without with_made_faces.
+    // Keep their changed-region seeds without making face reporting a prerequisite.
+    k.blend_face_log = Some(BlendFaceLog::default());
+    let ran = as_this_try_asks(k, |k| pass_as_asked(k, b, p, stopped));
+    let made = k.blend_face_log.take();
+    if matches!(&ran, Ok(Ok(_))) {
+        tag_pass_faces(b, made.as_ref(), UNITED_FACE_ID)?;
+    }
+    ran
 }
 
 /// [`pass`], with the kernel's traces set.
@@ -7883,6 +7896,7 @@ fn paired_riser(
                 let Some(picked) = asked_edges_on(b, order, edges) else {
                     return Ok(Err(Error::Argument));
                 };
+                remember_picked_material_contacts(k, b, &picked)?;
                 let expect = blend_expect(k, b, options.contract)?.judged_by(options.judge);
                 {
                     let mut session = FilletSession::new(k, b)?;
@@ -10189,6 +10203,9 @@ fn blend_session_on(
     crossing: &mut Vec<[usize; 2]>,
     trim: &ConcaveTrim,
 ) -> solidcore::Result<Result<Blended>> {
+    if let Some(picked) = asked_edges_on(b, order, edges) {
+        remember_picked_material_contacts(k, b, &picked)?;
+    }
     with_made_faces(k, b, |k, b| {
         blend_on_body(
             k, b, order, kind, edges, each, edge_turns, setbacks, corners, options, crossing, trim,
@@ -10290,6 +10307,7 @@ fn curved_rim_in_passes(
                 let Some(picked) = asked_edges_on(b, order, edges) else {
                     return Ok(Err(Error::Argument));
                 };
+                remember_picked_material_contacts(k, b, &picked)?;
                 let expect = blend_expect(k, b, options.contract)?.judged_by(options.judge);
                 let mut dropped = vec![false; edges.len()];
                 // as the single pass's session trims these rounds: several edges roll past
@@ -11505,6 +11523,34 @@ fn spread_dropped(picks: &[bool], places: &[usize], dropped: &mut [bool]) {
     }
 }
 
+/// Record the pre-blend contacts only beside regions containing the picked edges.
+fn remember_picked_material_contacts(
+    k: &mut Kernel,
+    b: &mut Brep,
+    picked: &[EdgeId],
+) -> solidcore::Result<()> {
+    if b.regions().iter().filter(|(_, r)| r.is_void() == 0).count() < 2 {
+        return Ok(());
+    }
+    let checked = EntryChecked::is(b);
+    let mut faces = HashSet::new();
+    for &edge in picked {
+        faces.extend(edge::faces(b, edge, None)?);
+    }
+    let selected: Vec<_> = b
+        .face_list()
+        .iter()
+        .filter(|&&f| faces.contains(&f))
+        .copied()
+        .collect();
+    crate::boolean::remember_material_contacts_at(k, b, &selected)?;
+    if checked {
+        // Only private attributes were added; the caller's geometric check still stands.
+        ENTRY_CHECKED.with(|e| *e.borrow_mut() = Some(b.write_stamps()));
+    }
+    Ok(())
+}
+
 /// What a blend's result must be, as its input `b` says, under `contract`
 /// ([`Expect::under`]), and valid at level 2 where `b` is ([`Expect::with_valid`]).
 ///
@@ -11515,9 +11561,12 @@ fn blend_expect(k: &mut Kernel, b: &mut Brep, contract: Contract) -> solidcore::
     let expect = Expect::under(k, b, Proof::default(), contract)?;
     // the entry body its caller checked ([`BlendOptions::input_checked`]), still as it came in
     if checked && EntryChecked::take(b) {
+        crate::boolean::remember_material_contacts(k, b)?;
         return Ok(expect.checked_valid());
     }
-    expect.with_valid(k, b)
+    let expect = expect.with_valid(k, b)?;
+    crate::boolean::remember_material_contacts(k, b)?;
+    Ok(expect)
 }
 
 thread_local! {
@@ -11554,6 +11603,9 @@ impl Drop for EntryChecked {
     }
 }
 
+/// Blend faces carried through the selective region union, also for passes without a public log.
+const UNITED_FACE_ID: u64 = ids::USER_1 - 13;
+
 /// The result contract on the body in place ([`finish_under`]).
 fn done(
     k: &mut Kernel,
@@ -11565,9 +11617,18 @@ fn done(
     // they must be united before the result contract, which checks closure, not their union.
     // Open corners are sheets and keep their native hole indices, so they do not enter here.
     if expect.solid() && b.regions().iter().filter(|(_, r)| r.is_void() == 0).count() > 1 {
-        const UNITED_FACE_ID: u64 = ids::USER_1 - 13;
         tag_pass_faces(b, k.blend_face_log.as_ref(), UNITED_FACE_ID)?;
-        let united = match crate::boolean::unite_material_regions(k, b) {
+        let changed: Vec<_> = b
+            .face_list()
+            .iter()
+            .copied()
+            .filter(|&face| {
+                b.entity_attributes(EntityRef::Face(face))
+                    .iter()
+                    .any(|(_, a)| a.attribute_id() == UNITED_FACE_ID)
+            })
+            .collect();
+        let united = match crate::boolean::unite_material_regions(k, b, &changed) {
             Ok(united) => united,
             Err(e) if e.is_cancelled() => return Err(e),
             Err(e) => {
@@ -11580,16 +11641,15 @@ fn done(
                 )));
             }
         };
-        if let Some(mut united) = united {
-            let made = take_pass_faces(&mut united, UNITED_FACE_ID)?;
+        if united {
+            let made = take_pass_faces(b, UNITED_FACE_ID)?;
             if let Some(log) = k.blend_face_log.as_mut() {
                 log.sessions = vec![made];
             }
-            *b = united;
-        } else {
-            take_pass_faces(b, UNITED_FACE_ID)?;
         }
     }
+    take_pass_faces(b, UNITED_FACE_ID)?;
+    crate::boolean::forget_material_contacts(b)?;
     let made = std::mem::take(b);
     Ok(match finish_under(k, made, expect, contract)? {
         Ok((r, _)) => {

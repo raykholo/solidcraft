@@ -40,9 +40,9 @@ use crate::error::Result;
 use crate::geom::extent3d::Extent3d;
 use crate::geom::tol::{brep_xsect_tol_3d, SmallTopoType};
 use crate::kernel::Kernel;
-use crate::query::face::p1::{probe, proved_face_box};
+use crate::query::face::p1::{probe, proved_face_box, proved_face_box_as_stored};
 use crate::topology::shell::ShellType;
-use crate::topology::{vertex, Brep, FaceId};
+use crate::topology::{vertex, Brep, FaceId, RegionId};
 
 const OP: &str = "boolean::apart";
 
@@ -252,6 +252,41 @@ fn shell_boxes(k: &Kernel, b: &Brep, shells: &[Vec<FaceId>]) -> Result<Option<Ve
         boxes.push(held);
     }
     Ok(Some(boxes))
+}
+
+/// Certified box of one material region, including every cavity shell. Uses the same
+/// face enclosures as [`certified_union_box`], without copying or preparing the body.
+/// `None` means separation cannot be proved, never that the region is empty.
+///
+/// # Errors
+/// A cancellation; invalid region or shell links.
+pub fn certified_region_box(k: &Kernel, b: &Brep, region: RegionId) -> Result<Option<Extent3d>> {
+    let mut held = Extent3d::new();
+    let mut any = false;
+    for id in b.region(region)?.get_shells(None, |_, _| Ok(false))? {
+        let shell = b.shell(id)?;
+        if !matches!(shell.shell_type, ShellType::Faceuse) {
+            return Ok(None);
+        }
+        let mut shell_box = Extent3d::new();
+        for fu in shell.get_faceuses()? {
+            k.check_cancelled(OP)?;
+            let Some(face) = b.faceuse(fu)?.face else {
+                return Ok(None);
+            };
+            let Some(bounds) = proved_face_box_as_stored(k, b, face)? else {
+                return Ok(None);
+            };
+            shell_box = shell_box.union(&bounds);
+        }
+        if shell_box.has_negative_volume() {
+            return Ok(None);
+        }
+        any = true;
+        held = held.union(&shell_box);
+    }
+    held.expand_absolute(brep_xsect_tol_3d(k, b, SmallTopoType::NormalSize));
+    Ok((any && !held.has_negative_volume()).then_some(held))
 }
 
 /// A box round each of `groups` (faces of `b`), for finding the groups that may touch, and
