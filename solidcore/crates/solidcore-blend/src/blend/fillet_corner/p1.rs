@@ -2330,6 +2330,14 @@ impl FilletCorner {
                 }
             }
             if let Err(cause) = calc {
+                eprintln!("CORNER failed edge={curr_edge:?} fillet={:?} cause={cause:?}", pseudo(context).fillet_edge(curr_edge)?);
+                if let Some(start) = crate::topology::edge::vertex(pseudo(context).brep(), curr_edge)? {
+                    let end = crate::topology::edge::other_vertex(pseudo(context).brep(), curr_edge, Some(start))?;
+                    eprintln!("CORNER start={:?} end={:?}", pseudo(context).brep().vertex(start)?.point, end);
+                    if let Some(end) = end {
+                        eprintln!("CORNER end_point={:?}", pseudo(context).brep().vertex(end)?.point);
+                    }
+                }
                 // CalcCornerEdgeGeom() failed
 
                 // Error out if m_bDoGlobalMerge is FALSE or the type of edge is not

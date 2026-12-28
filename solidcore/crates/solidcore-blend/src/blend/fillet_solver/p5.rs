@@ -358,7 +358,9 @@ impl FilletSolver {
         let geoms = solver.solver().fillet_geoms();
         for id in geoms {
             // The two end sections met: there is no rail span to roll over.
-            if fillets.is_section(id)? {
+            let section = fillets.is_section(id)?;
+            eprintln!("PAIR ROLL geom={id:?} section={section}");
+            if section {
                 continue;
             }
             for ii in 0..2 {
