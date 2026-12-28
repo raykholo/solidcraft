@@ -1550,7 +1550,15 @@ fn rails_wholly_past(
             } else {
                 &mut *target
             };
-            if carried(k, on, solver, inputs, &sides, trial, true)? {
+            let carries = carried(k, on, solver, inputs, &sides, trial, true);
+            if !inputs.chamfer && solidcore_kernel::attempts::enabled() {
+                let mut note = solidcore_kernel::attempts::begin("P42239.rollover_trial");
+                note.note("edge", &format_args!("{:?}", inputs.edge));
+                note.note("trial", &format_args!("{trial:?}"));
+                note.note("carries", &format_args!("{carries:?}"));
+                note.end(&carries);
+            }
+            if carries? {
                 *slot = Some(rollover);
                 break;
             }
@@ -1581,7 +1589,15 @@ fn rails_wholly_past(
                 } else {
                     &mut *target
                 };
-                if carried(k, on, solver, inputs, &sides, trial, true)? {
+                let carries = carried(k, on, solver, inputs, &sides, trial, true);
+                if !inputs.chamfer && solidcore_kernel::attempts::enabled() {
+                    let mut note = solidcore_kernel::attempts::begin("P42239.rollover_trial");
+                    note.note("edge", &format_args!("{:?}", inputs.edge));
+                    note.note("trial", &format_args!("{trial:?}"));
+                    note.note("carries", &format_args!("{carries:?}"));
+                    note.end(&carries);
+                }
+                if carries? {
                     if let Some(slot) = out.get_mut(rail) {
                         *slot = Some(rollover);
                     }
@@ -1978,6 +1994,15 @@ fn sides_wholly_off(
             found.retain(|r| !r.onto_edge);
         }
     }
+    if !inputs.chamfer && solidcore_kernel::attempts::enabled() {
+        let mut note = solidcore_kernel::attempts::begin("P42239.rollover_candidates");
+        note.note("edge", &format_args!("{:?}", inputs.edge));
+        note.note("faces", &format_args!("{:?}", inputs.faces));
+        note.note("onto_edge_only", &onto_edge_only);
+        note.note("tangency", &inputs.tangency);
+        note.note("candidates", &format_args!("{candidates:?}"));
+        note.built();
+    }
     if candidates.iter().all(Vec::is_empty) {
         return Ok(None);
     }
@@ -2092,6 +2117,17 @@ fn sides_wholly_off(
                         candidates.get(rail).map_or(&[][..], Vec::as_slice),
                         section.uv_pos(side_of(rail)),
                     )?;
+                if !inputs.chamfer && solidcore_kernel::attempts::enabled() {
+                    let mut note = solidcore_kernel::attempts::begin("P42239.rail_classification");
+                    note.note("station", &index);
+                    note.note("rail", &rail);
+                    note.note("face", &format_args!("{face:?}"));
+                    note.note("uv", &format_args!("{:?}", section.uv_pos(side_of(rail))));
+                    note.note("class", &format_args!("{cl:?}"));
+                    note.note("tolerance", &tolerance);
+                    note.note("on_far_edge", &on_far_edge);
+                    note.built();
+                }
                 *off_face = off(cl) || on_far_edge;
             }
         }
