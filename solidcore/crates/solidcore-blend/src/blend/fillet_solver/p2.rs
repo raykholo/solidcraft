@@ -3633,6 +3633,22 @@ impl FilletSolver {
                 &trim_ivl,
                 self.approx_tol_3d,
             )?;
+            eprintln!(
+                "DIAG cliff side={} domain={side_domain:?} corner={:?} tol={:e} section={:?} ivl={trim_ivl:?} from={:?} to={:?} found={}",
+                side.type_string(),
+                vertex::point(pseudo.brep(), corner_v)?,
+                vertex::tolerance(pseudo.brep(), corner_v)?,
+                cs_curve.type_string(),
+                cs_curve.evaluate_point(k, trim_ivl.min())?,
+                cs_curve.evaluate_point(k, trim_ivl.max())?,
+                solutions.as_slice().len()
+            );
+            for n in 0..=8 {
+                let t = trim_ivl.evaluate(f64::from(n) / 8.0);
+                let at = cs_curve.evaluate_point(k, t)?;
+                let d = side.drop_point::<crate::surface::surface::p4::NoObject>(k, at, &side_domain, &crate::surface::surface::p5::DropPointOptions::default())?;
+                eprintln!("DIAG walk t={t} at={at:?} ok={} uv={:?} dist={:e}", d.success, d.result_uv, d.gap);
+            }
             let param1 = cliff_section_parameter(
                 k,
                 side,
@@ -4050,6 +4066,7 @@ fn cliff_section_parameter(
         let point = section.evaluate_point(k, t)?;
         let rounding = 64.0 * f64::EPSILON * (point.length() + corner.length());
         let reach = vertex_tol.max(rounding);
+        eprintln!("DIAG end t={t} point={point:?} corner_gap={:e} reach={reach:e}", point.distance(corner));
         if point.distance(corner) <= reach {
             let contacts = side.global_point_solve(
                 k,
@@ -4061,8 +4078,10 @@ fn cliff_section_parameter(
                 None,
                 SolutionRequested::All,
             )?;
+            eprintln!("DIAG end t={t} contacts={}", contacts.as_slice().len());
             for contact in contacts.as_slice() {
                 let uv = Point2::new(contact.start.param(0)?, contact.start.param(1)?);
+                eprintln!("DIAG end t={t} uv={uv:?} inside={} gap={:e}", domain.contains_point(uv, 0.0), side.evaluate_point(k, uv)?.distance(point));
                 if domain.contains_point(uv, 0.0)
                     && side.evaluate_point(k, uv)?.distance(point) <= reach
                 {
