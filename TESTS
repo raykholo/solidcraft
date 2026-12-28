@@ -1,0 +1,5 @@
+solidcore-ops a_smooth_round_of_an_extruded_wall
+solidcore-ops smooth_variable
+solidcore-ops a_smooth_variable_round
+solidcore-blend fillet_solver
+solidcore-blend fillet_intersector
