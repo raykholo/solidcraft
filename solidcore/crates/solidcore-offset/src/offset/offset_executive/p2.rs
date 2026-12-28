@@ -2585,7 +2585,9 @@ impl OffsetExecutive {
             }
 
             // cpp:887–902: a failed merge drops its partial result.
+            eprintln!("EXEC merge-outer merged={}", self.merge_results());
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            eprintln!("EXEC merge=built");
             // cpp:965: the stitch status is only asserted.
             crate::error::ignore_status(stitch::stitch_into_solid(kernel, &mut result))?;
             // (not upstream, solidcraft#33641) a rounded inset keeps the regions that are
@@ -3080,7 +3082,9 @@ impl OffsetExecutive {
             let status = self.squeeze_untrimmed_ends(kernel, original, &mut offset, notifications);
             self.set_offset_brep(offset);
             status?;
+            eprintln!("EXEC gap merged={}", self.merge_results());
             let gap_ends = self.close_loop_gaps(kernel, original, notifications)?;
+            eprintln!("EXEC gap=closed");
 
             // Not upstream (WR-531; the fork's tangency-labs/smlib@d5dadaa): a vertex where
             // one face closes on itself to a point (a cone's apex, the tip of a drilled hole:
@@ -3178,7 +3182,18 @@ impl OffsetExecutive {
             // Not upstream (WR-345, tangency-labs/solidcore#854): an offset face whose loops
             // cross (an inner loop's offset grown past the outer loop's) is rebuilt from the
             // stretches of its loops that bound it, before the merge sees it.
+            // Carry material direction through the rebuild, including patches that
+            // turn over. Deriving it afterwards from the source face loses that turn.
+            let material_winding = self.operation() == OffsetOperation::LocalOperation
+                && self.merge_results()
+                && notifications.merge_identities.is_some()
+                && brep_is_manifold_solid(original)?;
+            if material_winding {
+                super::breakthrough::mark_void_side_orientations(self, original, notifications)?;
+            }
+            eprintln!("EXEC crossing merged={} signed={material_winding}", self.merge_results());
             self.resolve_crossing_loops(kernel, original, notifications)?;
+            eprintln!("EXEC crossing=rebuilt");
 
             // (not upstream) each kept edge is the original edge on both its faces
             self.restore_kept_edges(kernel, original, notifications)?;
@@ -3248,7 +3263,13 @@ impl OffsetExecutive {
                         self, kernel, original,
                     )?);
             if breakthrough {
-                super::breakthrough::mark_void_side_orientations(self, original, notifications)?;
+                if !material_winding {
+                    super::breakthrough::mark_void_side_orientations(
+                        self,
+                        original,
+                        notifications,
+                    )?;
+                }
                 self.set_merge_results(true);
             }
             // (not upstream) stitched, not merged, a local operation's faces keep their ids
@@ -3269,7 +3290,9 @@ impl OffsetExecutive {
                 Some(offset) if self.shell_cavity => Some(vertex_balls(offset)?),
                 _ => None,
             };
+            eprintln!("EXEC merge merged={} winding={breakthrough}", self.merge_results());
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            eprintln!("EXEC merge=built");
             let made_by_merge = match before_merge {
                 Some(before) => vertices_made(&result, &before)?,
                 None => Vec::new(),

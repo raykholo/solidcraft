@@ -421,6 +421,9 @@ impl OffsetExecutive {
             );
         }
         if let Err(failure) = closing {
+            let origin = failure.failure().map(|f| (f.origin().file(), f.origin().line()));
+            eprintln!("GAP pending origin={origin:?} kind={:?} closed-count={}",
+                failure.offset_failure().map(core::mem::discriminant), closed_edges.len());
             // A cancelled pass is a cancellation, never a refusal.
             if failure.is_cancelled() {
                 return Err(failure);
@@ -907,6 +910,7 @@ impl OffsetExecutive {
             let explained = gone.contains(&face)
                 || across.is_some_and(|(_, a)| gone_orig.contains(&a))
                 || self.closed_on_both_sides(original, b, closed_edges, face, across)?;
+            eprintln!("CLOSED face={face:?} across={across:?} gone={} explained={explained}", gone.contains(&face));
             if !explained {
                 return Err(self.edge_vanishes(original, face, None));
             }
@@ -981,7 +985,7 @@ impl OffsetExecutive {
     }
 
     /// (#1126) A closed edge must close on both sides across the same original edge.
-    /// Each face closes only that edge and both faces retain at least three edges.
+    /// Each closure has one reciprocal source edge and both faces retain at least three edges.
     ///
     /// # Errors
     ///
@@ -2372,12 +2376,11 @@ impl OffsetExecutive {
     }
 }
 
-/// (#1126) The offset face across from `face` that closed `face`'s closed edge with it:
-/// the one offset face whose original face is `across`, where it closed exactly one edge,
-/// on the same original `edge`, across onto `this_orig` (`face`'s original face), and
-/// `face` closed only this one. Two faces whose originals share two edges, each closing a
-/// different one, closed no edge between them. `original_of` maps an offset face to its
-/// original face.
+/// The offset face across `edge` that closed the same source edge back onto
+/// `this_orig`. Match each edge separately: a surviving face can lose several
+/// edges as a moved plane passes its corners. Every closure is checked by
+/// `closed_faces`, so accepting one pair cannot explain an unmatched other edge.
+/// Duplicate claims of the same source edge remain ambiguous.
 ///
 /// # Errors
 ///
@@ -2389,18 +2392,28 @@ fn closed_back_across(
     this_orig: FaceId,
     original_of: impl Fn(FaceId) -> Result<Option<FaceId>>,
 ) -> Result<Option<FaceId>> {
-    // the closed edges of the offset face across, and that face
-    let mut across_closed = Vec::new();
-    for &(other, other_across) in closed_edges {
-        if other != face && original_of(other)? == Some(across) {
-            across_closed.push((other, other_across));
+    eprintln!("PAIR face={face:?} edge={edge:?} across={across:?} closures={closed_edges:?}");
+    let own = closed_edges
+        .iter()
+        .filter(|&&(f, pair)| f == face && pair == Some((edge, across)))
+        .count();
+    if own != 1 {
+        return Ok(None);
+    }
+    let mut matched = None;
+    for &(other, pair) in closed_edges {
+        if other == face || pair != Some((edge, this_orig)) {
+            continue;
+        }
+        if original_of(other)? == Some(across) {
+            if matched.is_some() {
+                return Ok(None);
+            }
+            matched = Some(other);
         }
     }
-    let once = closed_edges.iter().filter(|&&(f, _)| f == face).count() == 1;
-    let [(other, Some((back_edge, back)))] = across_closed[..] else {
-        return Ok(None);
-    };
-    Ok((once && back_edge == edge && back == this_orig).then_some(other))
+    eprintln!("PAIRED face={face:?} edge={edge:?} across={across:?} matched={matched:?} closures={closed_edges:?}");
+    Ok(matched)
 }
 
 /// Whether offset face `f` closed to nothing: `IsDegenerate`, or (not upstream) a flat face that
@@ -5187,7 +5200,10 @@ impl OffsetExecutive {
     /// past the edge's other end ([`crate::error::offset::OffsetFailure::EdgeVanishes`]), naming `edge` of
     /// `original`, else the face of `original` that `f` comes from (error context only:
     /// a lookup that fails names nothing).
+    #[track_caller]
     fn edge_vanishes(&self, original: &Brep, f: FaceId, edge: Option<EdgeId>) -> SolidError {
+        eprintln!("VANISH site={} offset-face={f:?} source-edge={edge:?} merged={}",
+            core::panic::Location::caller(), self.merge_results());
         let face = if edge.is_none() {
             self.original_face(original, f)
         } else {
@@ -5974,6 +5990,57 @@ mod tests {
         let different = [(oa, Some((e1, fb))), (ob, Some((e2, fa)))];
         let got = closed_back_across(&different, oa, (e1, fb), fa, original_of).unwrap();
         assert_eq!(got, None, "two original edges, each closed from one side");
+    }
+
+    /// Two distinct edges shared by surviving faces can close in the same move.
+    /// Each must have its own reciprocal source-edge claim. The old per-face
+    /// singleton test rejected both valid pairs solely because there were two.
+    #[test]
+    fn several_closed_edges_are_matched_independently_on_each_surviving_face() {
+        let mut original = Brep::new();
+        let shell = original.add_shell().unwrap();
+        let fa = original.add_face(shell).unwrap();
+        let fb = original.add_face(shell).unwrap();
+        let v = original.add_vertex(Vec3::ZERO).unwrap();
+        let e1 = original.add_edge(v, v).unwrap();
+        let e2 = original.add_edge(v, v).unwrap();
+        let mut offset = Brep::new();
+        let shell = offset.add_shell().unwrap();
+        let oa = offset.add_face(shell).unwrap();
+        let ob = offset.add_face(shell).unwrap();
+        let original_of = |f| -> Result<Option<FaceId>> {
+            Ok([(oa, fa), (ob, fb)]
+                .into_iter()
+                .find_map(|(image, source)| (image == f).then_some(source)))
+        };
+        let pairs = [
+            (oa, Some((e1, fb))),
+            (ob, Some((e2, fa))),
+            (oa, Some((e2, fb))),
+            (ob, Some((e1, fa))),
+        ];
+        for edge in [e1, e2] {
+            assert_eq!(
+                closed_back_across(&pairs, oa, (edge, fb), fa, original_of).unwrap(),
+                Some(ob)
+            );
+            assert_eq!(
+                closed_back_across(&pairs, ob, (edge, fa), fb, original_of).unwrap(),
+                Some(oa)
+            );
+        }
+        let unmatched = [pairs[0], pairs[2], pairs[3]];
+        assert_eq!(
+            closed_back_across(&unmatched, oa, (e2, fb), fa, original_of).unwrap(),
+            None,
+            "the other edge's valid pair cannot explain this edge"
+        );
+        let duplicate = [pairs[0], pairs[1], pairs[2], pairs[3], pairs[3]];
+        assert_eq!(
+            closed_back_across(&duplicate, oa, (e1, fb), fa, original_of).unwrap(),
+            None,
+            "two back claims for one source edge are ambiguous"
+        );
     }
 
     /// The plane curve `(t, y(t), 0)` on `[0, 1]` as one Bézier curve of `y`'s degree, `y`
