@@ -26,19 +26,8 @@ use solidcore_ops::{
     Body, ChamferCorner, ChamferSecond, CheckLevel, Corners, Error, FitKind, Order,
 };
 
-/// The natural (not periodic) fit spline, bore and joined box of #40673. Reflection in
-/// x = 0 changes the orientation without changing the setbacks. The repeated fit point is
-/// intentional: replacing this with a periodic fit changes the seam's end conditions.
-fn spline_rim_with_crossing_box(sign: f64, join_box: bool) -> Body {
-    use solidcore::curve::curve::Curve as KernelCurve;
-    use solidcore::curve::fit_projection::fit_splines;
-    use solidcore::math::{Vec2, Vec3};
-    use solidcore::nurbs::b_spline_curve::BSplineCurve;
-    use solidcore::nurbs::crv_basic::Curve as NurbCurve;
-    use solidcore::nurbs::math::CPoint;
-    use solidcore::sweep::api_brep::create_linear_sweep;
-
-    let points = [
+fn spline_rim_points(sign: f64) -> [solidcore::math::Vec2; 9] {
+    [
         [1003.520817528608, 2.0],
         [1003.2132349946639, 3.2411233837264657],
         [1002.1, 3.6997073116406014],
@@ -49,49 +38,163 @@ fn spline_rim_with_crossing_box(sign: f64, join_box: bool) -> Body {
         [1003.2002651159793, 0.9179485479645175],
         [1003.520817528608, 2.0],
     ]
-    .map(|[x, y]| Vec2::new(sign * x, y));
-    built(|k| {
-        let curves = fit_splines(&points, false, 64)?
-            .into_iter()
-            .map(|s| {
-                let controls = s
-                    .points
-                    .iter()
-                    .map(|p| CPoint::new(p.x, p.y, 0.0, 1.0))
-                    .collect();
-                Ok(KernelCurve::from(BSplineCurve::from_nurb(
-                    NurbCurve::new(controls, s.degree, s.knots)?,
-                    3,
-                    false,
-                )))
-            })
-            .collect::<solidcore::Result<Vec<_>>>()?;
-        let refs: Vec<_> = curves.iter().map(Some).collect();
-        let a = create_linear_sweep(k, &refs, Vec3::Z, 2.0, true)?;
-        let bore = create_cylinder(
+    .map(|[x, y]| solidcore::math::Vec2::new(sign * x, y))
+}
+
+/// The natural (not periodic) fit spline, bore and joined box of #40673. Reflection in
+/// x = 0 changes the orientation without changing the setbacks. The repeated fit point is
+/// intentional: replacing this with a periodic fit changes the seam's end conditions.
+fn spline_rim_with_crossing_box(sign: f64, join_box: bool) -> Body {
+    use solidcore::curve::fit_projection::fit_beziers;
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::sweep::join_profile_pieces;
+    use solidcore_ops::BooleanOp;
+
+    let mut points = spline_rim_points(sign);
+    // The app orients the region counterclockwise before making its profile. It takes
+    // Sketch::exact_segs' Bezier spans through join_profile_pieces, NOT fit_splines'
+    // compact C2 representation. Keep the same joints, knot spacing and sweep entry.
+    if sign < 0.0 {
+        points.reverse();
+    }
+    let pieces: Vec<_> = fit_beziers(&points, false)
+        .unwrap()
+        .into_iter()
+        .map(|span| Curve::Nurbs {
+            degree: 3,
+            points: span.map(|p| [p.x, p.y, 0.0, 1.0]).to_vec(),
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        })
+        .collect();
+    let a = extrude(
+        &[join_profile_pieces(&pieces).unwrap()],
+        [0.0, 0.0, 1.0],
+        2.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let bore = built(|k| {
+        create_cylinder(
             k,
             Point3::new(sign * 1001.8167699578702, 1.9542664188005259, -0.1),
             0.3926525266420826,
             3.0,
-        )?;
-        let a = boolean_difference(k, a, bore)?;
-        if !join_box {
-            return Ok(a);
-        }
-        let x = if sign > 0.0 {
-            1001.3649261131717
-        } else {
-            -(1001.3649261131717 + 1.6224338973792816)
-        };
-        let across = create_box(
+        )
+    });
+    let a = boolean(a, bore, BooleanOp::Subtract).unwrap().unwrap();
+    if !join_box {
+        return a;
+    }
+    let x = if sign > 0.0 {
+        1001.3649261131717
+    } else {
+        -(1001.3649261131717 + 1.6224338973792816)
+    };
+    let across = built(|k| {
+        create_box(
             k,
             Point3::new(x, 2.905037764062965, 1.7605321713020685),
             1.6224338973792816,
             1.221074610818138,
             0.40842015239951607,
-        )?;
-        boolean_union(k, a, across)
-    })
+        )
+    });
+    boolean(a, across, BooleanOp::Union).unwrap().unwrap()
+}
+
+/// Independent volume enclosure, in mm^3. Green's theorem gives the spline footprint
+/// A = -sum integral(y dx). Each integrand is a quintic, integrated term by term below.
+/// The box overlap J is the same integral of (y-c) dx, from its right x crossing on
+/// span 1 to its left x crossing on span 2, with sign reversed (the arc runs leftward).
+/// The bore misses the box: cy+r < c. Inclusion-exclusion therefore gives
+/// V0 = 2(A-pi*r^2) + length*width*height - (2-bottom)*J.
+///
+/// At height 2-d+r, material removed by the chamfer is within r of the outer rim.
+/// The entire planar tube of a rectifiable curve of length L has area at most
+/// 2*L*r + pi*r^2; using the full tube also bounds its part inside the body, without
+/// assuming convexity. Integrating from 0 to d bounds the loss by L*d^2+pi*d^3/3.
+/// The sum of Bezier control-polygon lengths bounds L. The box can only reduce this
+/// loss because its bottom is below 2-d. This is a deliberately coarse volume enclosure,
+/// paired with the exact local setback assertions, not a measured output expectation.
+fn spline_rim_volume_bounds(join_box: bool, d: f64) -> (f64, f64) {
+    use solidcore::curve::fit_projection::fit_beziers;
+    let spans = fit_beziers(&spline_rim_points(1.0), false).unwrap();
+    let polynomial = |p: [f64; 4]| {
+        [
+            p[0],
+            3.0 * (p[1] - p[0]),
+            3.0 * (p[2] - 2.0 * p[1] + p[0]),
+            p[3] - 3.0 * p[2] + 3.0 * p[1] - p[0],
+        ]
+    };
+    // Work near the origin to avoid subtracting large Green integrals at x = 1000.
+    let coefficients: Vec<_> = spans
+        .iter()
+        .map(|span| {
+            (
+                polynomial(span.map(|p| p.x - 1002.1)),
+                polynomial(span.map(|p| p.y - 2.0)),
+            )
+        })
+        .collect();
+    let integral = |x: [f64; 4], y: [f64; 4], a: f64, b: f64| {
+        let mut sum = 0.0;
+        for (i, yi) in y.into_iter().enumerate() {
+            for (j, xj) in x.into_iter().enumerate().skip(1) {
+                let power = i32::try_from(i + j).unwrap();
+                sum += yi
+                    * xj
+                    * f64::from(u32::try_from(j).unwrap())
+                    * (b.powi(power) - a.powi(power))
+                    / f64::from(power);
+            }
+        }
+        sum
+    };
+    let area = -coefficients
+        .iter()
+        .map(|&(x, y)| integral(x, y, 0.0, 1.0))
+        .sum::<f64>();
+    let mut volume = 2.0 * (area - std::f64::consts::PI * 0.3926525266420826_f64.powi(2));
+    if join_box {
+        let crossing = |x: [f64; 4], at: f64| {
+            let (mut lo, mut hi) = (0.0, 1.0);
+            // Both upper spans decrease strictly in x. Bisect their cubic, not a mesh.
+            for _ in 0..60 {
+                let t = (lo + hi) * 0.5;
+                let value = ((x[3] * t + x[2]) * t + x[1]) * t + x[0];
+                if value > at {
+                    lo = t;
+                } else {
+                    hi = t;
+                }
+            }
+            (lo + hi) * 0.5
+        };
+        let (right_x, mut right_y) = coefficients[1];
+        let (left_x, mut left_y) = coefficients[2];
+        let a = 1001.3649261131717 - 1002.1;
+        let big_a = a + 1.6224338973792816;
+        right_y[0] -= 2.905037764062965 - 2.0;
+        left_y[0] -= 2.905037764062965 - 2.0;
+        let overlap = -integral(right_x, right_y, crossing(right_x, big_a), 1.0)
+            - integral(left_x, left_y, 0.0, crossing(left_x, a));
+        volume += 1.6224338973792816 * 1.221074610818138 * 0.40842015239951607
+            - (2.0 - 1.7605321713020685) * overlap;
+    }
+    let length_bound: f64 = spans
+        .iter()
+        .map(|p| {
+            p.iter()
+                .zip(p.iter().skip(1))
+                .map(|(a, b)| (b.x - a.x).hypot(b.y - a.y))
+                .sum::<f64>()
+        })
+        .sum();
+    let loss = length_bound * d * d + std::f64::consts::PI * d * d * d / 3.0;
+    (volume - loss, volume)
 }
 
 /// At an interior station Q on this vertical extrusion's top rim the supports meet square.
@@ -107,6 +210,12 @@ fn check_crossed_spline_rim_chamfer(sign: f64, join_box: bool, distance: f64) {
 
     all_fixes();
     let body = spline_rim_with_crossing_box(sign, join_box);
+    let (lower, upper) = spline_rim_volume_bounds(join_box, distance);
+    let before = body.volume(1e-10).unwrap();
+    assert!(
+        (before - upper).abs() < 1e-6,
+        "sign {sign}, box {join_box}, d {distance}: initial volume {before}, want {upper}"
+    );
     let (k, mut raw) = common::kernel_copy(&body);
     let seed = Point3::new(sign * 1003.520817528608, 2.0, 2.0);
     let mut nearest = (f64::INFINITY, None);
@@ -154,8 +263,17 @@ fn check_crossed_spline_rim_chamfer(sign: f64, join_box: bool, distance: f64) {
         &[],
         Corners::Filled,
     )
-    .unwrap();
-    assert!(body.check(CheckLevel::All).unwrap().is_valid());
+    .unwrap_or_else(|e| panic!("sign {sign}, box {join_box}, d {distance}: {e:?}"));
+    let checked = body.check(CheckLevel::All).unwrap();
+    assert!(
+        checked.is_valid(),
+        "sign {sign}, box {join_box}, d {distance}: {checked}"
+    );
+    let volume = body.volume(1e-10).unwrap();
+    assert!(
+        volume >= lower - 1e-6 && volume < upper,
+        "sign {sign}, box {join_box}, d {distance}: volume {volume}, enclosure [{lower}, {upper})"
+    );
     let (k, raw) = common::kernel_copy(&body);
     for want in [q - Vec3::Z * distance, q + inward * distance] {
         let gap = raw
