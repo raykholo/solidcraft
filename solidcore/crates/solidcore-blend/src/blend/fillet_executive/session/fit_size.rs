@@ -1771,8 +1771,12 @@ pub fn largest_size_on_its_faces(
         }
     }
     let Some((size, face, at, bound)) = found else {
+        eprintln!("ROOM face_bound none kind={kind:?} ratio={ratio:?} search_max={max:?}");
         return Ok(None);
     };
+    eprintln!(
+        "ROOM face_bound size={size:?} kind={kind:?} ratio={ratio:?} search_max={max:?} face={face:?} at={at:?} boundary={bound:?}"
+    );
     // not the fork's (#26589): whether the rail would roll over that edge (a smooth edge of
     // the face) rather than run off a cliff; an edge it cannot answer for (no radial mate, a
     // sheet's free edge) counts as not smooth, so the fit still returns its size as before

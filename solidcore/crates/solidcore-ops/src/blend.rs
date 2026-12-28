@@ -875,6 +875,10 @@ fn session_refusal_in(
     names: Names<'_>,
 ) -> std::result::Result<SessionRefusal, SolidError> {
     let info = s.error_info();
+    eprintln!(
+        "ROOM refused operation={:?} error={e:?} info={info:?} bound={:?} open_bound={:?}",
+        e.operation(), s.fit_size(), s.fit_open_limit()
+    );
     if let SolidError::BlendRefused {
         refusal: BlendRefusal::SetbackTooShort { vertex, least, why },
         ..

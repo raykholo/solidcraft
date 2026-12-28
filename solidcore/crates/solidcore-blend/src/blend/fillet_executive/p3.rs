@@ -3654,6 +3654,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         while let Some(solver) = self.solvers.get(index).copied() {
             index += 1;
             let judged = access.geometry_rails_fit_judged(k, solver, self)?;
+            eprintln!("ROOM rails={judged:?}");
             let continued = !judged.continued_cliffs.is_empty();
             self.passed_end_rim |= judged.end_rim_passed;
             if judged.concave_overflow_trim {
