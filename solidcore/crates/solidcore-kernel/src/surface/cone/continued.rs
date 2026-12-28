@@ -13,7 +13,7 @@ use crate::error::{Result, SolidError};
 use crate::geom::extent2d::Extent2d;
 use crate::geom::geom_utility::p1::line_coplanar_circle_intersect;
 use crate::kernel::Kernel;
-use crate::math::{det, Point3, Vec3};
+use crate::math::{det, Point3, Vec3, EFF_ZERO};
 use crate::nurbs::math::gamma;
 use crate::surface::cone::Cone;
 use crate::surface::continued::{at_most_a_turn, step_rows, widen};
@@ -58,11 +58,12 @@ impl Cone {
             ));
         }
         let c = self.canonical();
-        // These are identities, not near-cylinder or near-parallel classifications: otherwise
-        // the crossing need not be a ruling and one distance cannot end the whole edge on it.
+        // The plane is parallel up to rounding only (a mirrored or turned sheet's axis differs
+        // from the plane's by 1e-16): past that the crossing need not be a ruling, and one
+        // distance cannot end the whole edge on it.
         if c.semi_angle_deg != 0.0
             || side.is_u() == c.swap_uv
-            || normal.dot(c.origin.z_axis()) != 0.0
+            || normal.dot(c.origin.z_axis()).abs() > EFF_ZERO * norm
         {
             return Ok(None);
         }
@@ -295,7 +296,8 @@ mod tests {
                     let n = Vec3::new(det::cos(mid.to_radians()), det::sin(mid.to_radians()), 0.0);
                     let p =
                         c.canonical().origin.origin() + n * (20.0 * det::cos(half.to_radians()));
-                    for normal in [n, -n] {
+                    // the last: off the axis by a rounding error, as after a mirror
+                    for normal in [n, -n, n + Vec3::Z * 1.3e-16] {
                         let distance = c.distance_to_plane(&k(), &dom, side, p, normal);
                         let d = distance.unwrap().unwrap();
                         let want = 20.0 * (first - 90.0).to_radians();
