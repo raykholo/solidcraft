@@ -3809,6 +3809,10 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
             for &i in &again {
                 let (Some(w), Some(to)) = (traces.get(i), restored.get_mut(i)) else { continue };
                 let (segs, sources, without) = restore_exact(w, &exact, &straight_conic_segs, corners.map(|at| (&by_chords, at)));
+                solidcraft_geom::note!(
+                    "DIAG39699 restored by_pieces={} pass={pass} trace={i} nodes={:?} raw={:?} tags={:?} by_chords={by_chords:?} segs={segs:?} sources={sources:?} without={without:?}",
+                    turns == Turns::ByPieces, w.nodes, w.segs, w.ptags
+                );
                 *to = (segs, sources);
                 more.extend(without);
             }
@@ -3883,6 +3887,10 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         }
         break whole;
     };
+    solidcraft_geom::note!(
+        "DIAG39699 island by_pieces={} whole={whole} loose={loose} incomplete={incomplete} loops={:?}",
+        turns == Turns::ByPieces, loops.iter().map(|l| (l.comp, l.area, &l.lp, &l.seg_sources)).collect::<Vec<_>>()
+    );
     Island { loops, incomplete, whole, loose }
 }
 
@@ -5013,6 +5021,10 @@ fn cancel_opposite_pairs(
             }
         });
         if let Some(j) = best_j {
+            solidcraft_geom::note!(
+                "DIAG39699 cancel end_tol={end_tol:e} i={i} j={j} loop_i={:?} loop_j={:?} a={a:?} b={:?}",
+                loop_ids.get(i), loop_ids.get(j), segs.get(j)
+            );
             if let Some(ai) = alive.get_mut(i) {
                 *ai = false;
             }
@@ -5063,26 +5075,32 @@ fn partial_overlap(a: Seg2, b: Seg2, end_tol: f64, carrier_tol: f64) -> Option<(
         return None;
     }
     let br = b.reversed();
-    let (a_lo, b_lo) = cad_geom::profile::profile_overlap_start(&a, &br, end_tol, carrier_tol)?;
-    // Read the other end from the opposite direction, using the same tight-before-coarse rule.
-    let (a_back, b_back) = cad_geom::profile::profile_overlap_start(&a.reversed(), &br.reversed(), end_tol, carrier_tol)?;
+    let start = cad_geom::profile::profile_overlap_start(&a, &br, end_tol, carrier_tol);
+    let back = cad_geom::profile::profile_overlap_start(&a.reversed(), &br.reversed(), end_tol, carrier_tol);
+    solidcraft_geom::note!("DIAG39699 overlap start={start:?} back={back:?} a={a:?} b={b:?}");
+    let (a_lo, b_lo) = start?;
+    let (a_back, b_back) = back?;
     let (a_hi, b_hi) = (1.0 - a_back, 1.0 - b_back);
     let (split_a_lo, split_b_lo) = (a_lo > 0.0, b_lo > 0.0);
     let (split_a_hi, split_b_hi) = (a_back > 0.0, b_back > 0.0);
     if !(split_a_lo || split_a_hi || split_b_lo || split_b_hi) || a_hi <= a_lo + 1e-9 || b_hi <= b_lo + 1e-9 {
+        solidcraft_geom::note!("DIAG39699 overlap no cuts or empty span hi=({a_hi:e},{b_hi:e})");
         return None;
     }
     let sub_a = exact_part(a, a_lo, a_hi);
     let sub_b = exact_part(br, b_lo, b_hi);
     if sub_a.length() <= end_tol || sub_b.length() <= end_tol {
+        solidcraft_geom::note!("DIAG39699 overlap short sub_a={sub_a:?} sub_b={sub_b:?}");
         return None;
     }
     if !same_seg(&sub_a, &sub_b, end_tol, carrier_tol) {
+        solidcraft_geom::note!("DIAG39699 overlap boundary rejected sub_a={sub_a:?} sub_b={sub_b:?}");
         return None;
     }
     // For free-form curves, verify the full interior stays within `carrier_tol` so parallel walls
     // or a gap between fixed sample parameters (> MERGE_TOL apart) never falsely split and cancel.
     if !matches!(a, Seg2::Line { .. } | Seg2::Arc { .. }) && !freeform_on_carrier(sub_a, sub_b, end_tol, carrier_tol) {
+        solidcraft_geom::note!("DIAG39699 overlap carrier rejected sub_a={sub_a:?} sub_b={sub_b:?}");
         return None;
     }
     let mut sa = Vec::new();
@@ -5123,6 +5141,7 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
         }
     }
     if !multi_loop {
+        solidcraft_geom::note!("DIAG39699 split only one live loop");
         return false;
     }
     // Every partially overlapping pair has at least one endpoint of one segment inside the
@@ -5163,7 +5182,9 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
                 continue;
             }
             let Some(&b) = segs.get(j) else { continue };
+            solidcraft_geom::note!("DIAG39699 split candidate i={i} j={j} loop_i={lid} loop_j={other_lid}");
             if let Some((sa, sb)) = partial_overlap(a, b, tol, MERGE_TOL) {
+                solidcraft_geom::note!("DIAG39699 split accepted i={i} j={j} sa={sa:?} sb={sb:?}");
                 if !sa.is_empty() {
                     splits.entry(i).or_default().extend(sa);
                 }
@@ -5174,6 +5195,7 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
         }
     }
     if splits.is_empty() {
+        solidcraft_geom::note!("DIAG39699 split no accepted pairs");
         return false;
     }
 
@@ -5209,6 +5231,7 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
         } else if let Some(last) = cuts.last_mut() {
             *last = 1.0;
         }
+        solidcraft_geom::note!("DIAG39699 split committed cuts i={i} loop={lid} cuts={cuts:?} seg={seg:?}");
         if cuts.len() <= 2 {
             new_segs.push(seg);
             new_loops.push(lid);
@@ -5216,6 +5239,7 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
             continue;
         }
         if projected + cuts.len() - 2 > MAX_EDGES {
+            solidcraft_geom::note!("DIAG39699 split budget exceeded projected={projected} cuts={cuts:?}");
             return false;
         }
         projected += cuts.len() - 2;
@@ -5239,11 +5263,13 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
 /// Union of regions that touch along shared boundary segments (one extrude of several adjacent
 /// profiles makes one body). Disjoint regions stay separate.
 pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
+    solidcraft_geom::note!("DIAG39699 raw merge input={regions:?}");
     // A region drawn again on top of another is one region (#5543): a circle drawn twice at one
     // place is two profiles, and extruded as two coincident tools a cut through a grid of holes
     // with four such circles retried with the tool nudged and took fifty times as long.
     let distinct = without_repeats(regions);
     let regions = distinct.as_slice();
+    solidcraft_geom::note!("DIAG39699 distinct merge input={regions:?}");
     // Curve ends this close are one corner of a profile, so two regions' copies of a boundary
     // whose corners are that close are one shared boundary: a tangent touch splits into two
     // corners a few hundredths of a micron apart, each region taking its own (#12612).
@@ -5275,19 +5301,30 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
     let mut alive = vec![true; segs.len()];
     let tight = |a: &Seg2, b: &Seg2| same_seg(a, b, MERGE_TOL, MERGE_TOL);
     let ends = |a: &Seg2, b: &Seg2| same_seg(a, b, tol, MERGE_TOL);
+    solidcraft_geom::note!("DIAG39699 phase=tight-whole segs={segs:?} loop_ids={loop_ids:?}");
     let mut shared = cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL, tight);
+    solidcraft_geom::note!("DIAG39699 phase=corner-whole alive={alive:?}");
     shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol, ends);
-    if split_partial_overlaps(&mut segs, &mut loop_ids, &mut alive, tol) {
+    solidcraft_geom::note!("DIAG39699 phase=partial alive={alive:?}");
+    let split = split_partial_overlaps(&mut segs, &mut loop_ids, &mut alive, tol);
+    solidcraft_geom::note!("DIAG39699 split={split} segs={segs:?} loop_ids={loop_ids:?} alive={alive:?}");
+    if split {
+        solidcraft_geom::note!("DIAG39699 phase=tight-parts");
         shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL, tight);
+        solidcraft_geom::note!("DIAG39699 phase=corner-parts alive={alive:?}");
         shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol, ends);
     }
+    solidcraft_geom::note!("DIAG39699 phase=loose-cubics alive={alive:?}");
     // Two boundaries of one narrow area have found their own copies by now. A cubic still
     // left over has only a loosely drawn neighbour, which the wider allowance joins as ever.
     shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol, |a, b| {
         matches!((a, b), (Seg2::Cubic { .. }, Seg2::Cubic { .. })) && runs_alongside(a, b, tol)
     });
+    solidcraft_geom::note!("DIAG39699 after all cancellation shared={shared} alive={alive:?}");
     if !shared {
-        return cad_geom::profile::absorb_contained_regions(regions.to_vec());
+        let out = cad_geom::profile::absorb_contained_regions(regions.to_vec());
+        solidcraft_geom::note!("DIAG39699 no shared edges result={out:?}");
+        return out;
     }
     // Where the shared boundaries ended, the outline is left split in two: the lines on either
     // side are one edge again (else they make split faces and vertices that booleans trip on).
@@ -5424,10 +5461,14 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
         let inside = r.interior_point();
         width(r) > APART && !out.iter().any(|o| o.contains(inside))
     };
-    let out = if out.is_empty() || (open && regions.iter().any(lost)) { regions.to_vec() } else { out };
+    let fallback = out.is_empty() || (open && regions.iter().any(lost));
+    solidcraft_geom::note!("DIAG39699 assembled open={open} fallback={fallback} out={out:?}");
+    let out = if fallback { regions.to_vec() } else { out };
     // The established boundary union decides first. Only areas it leaves separate can be
     // absorbed, and only a certificate on their exact curves may prove containment.
-    cad_geom::profile::absorb_contained_regions(out)
+    let result = cad_geom::profile::absorb_contained_regions(out);
+    solidcraft_geom::note!("DIAG39699 merged result={result:?}");
+    result
 }
 
 /// How thin a region is a hairline sliver to [`with_slivers_between`] and
@@ -5928,19 +5969,40 @@ mod tests {
         for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
             sk.add_line(Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), None, None, None).unwrap();
         }
-        for mid in [(875.501059082538, 830.8064811235901), (875.5009735653724, 830.8065754492712)] {
+        for (copy, mid) in [(875.501059082538, 830.8064811235901), (875.5009735653724, 830.8065754492712)].into_iter().enumerate() {
             let pts = [(0.0, 280.46536869327673), mid, (1034.9, 835.423596264116)]
                 .into_iter()
                 .map(|(x, y)| sk.add_point(Vec2::new(x, y), None).unwrap())
                 .collect();
             sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None)
                 .unwrap();
+            if copy == 0 {
+                solidcraft_geom::note!("DIAG39699 case=single-spline-notched");
+                let single = find_profiles_checked(&sk);
+                let regions: Vec<Region2> = single.profiles.into_iter().map(|p| p.region).collect();
+                solidcraft_geom::note!("DIAG39699 single incomplete={} input={regions:?} result={:?}", single.incomplete, merge_regions(&regions));
+            }
         }
+        for (mirror, turn, swapped) in [(true, false, false), (false, true, false), (false, false, true)] {
+            solidcraft_geom::note!("DIAG39699 case=notched mirror={mirror} turn={turn} reversed_curves={swapped}");
+            let mut placed = sk.clone();
+            for point in &mut placed.points {
+                let x = if mirror { -point.pos.x } else { point.pos.x };
+                point.pos = if turn { Vec2::new(-point.pos.y, x) } else { Vec2::new(x, point.pos.y) };
+            }
+            if swapped {
+                placed.curves.reverse();
+            }
+            let found = find_profiles_checked(&placed);
+            let regions: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
+            solidcraft_geom::note!("DIAG39699 transformed incomplete={} input={regions:?} result={:?}", found.incomplete, merge_regions(&regions));
+        }
+        solidcraft_geom::note!("DIAG39699 case=notched-original");
         let found = find_profiles_checked(&sk);
         assert!(!found.incomplete);
         let regions: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
         let merged = merge_regions(&regions);
-        assert_eq!(merged.len(), 1, "{merged:?}");
+        assert_eq!(merged.len(), 1, "input={regions:?}; merged={merged:?}");
         assert!(merged[0].holes.is_empty(), "{merged:?}");
         assert_eq!(merged[0].outer.segs.len(), 8, "{merged:?}");
         assert!((merged[0].area() - 1_035_607.752_6).abs() < 1e-6, "{merged:?}");
@@ -6003,7 +6065,7 @@ mod tests {
             }
             selected.extend(neighbour.iter().cloned());
             let merged = merge_regions(&selected);
-            assert_eq!(merged.len(), 2, "mirror={mirror}, turn={turn}, swapped={swapped}: {merged:?}");
+            assert_eq!(merged.len(), 2, "mirror={mirror}, turn={turn}, swapped={swapped}: input={selected:?}; merged={merged:?}");
             let (neighbour_result, partition): (Vec<Region2>, Vec<Region2>) = merged
                 .into_iter()
                 .partition(|r| r.outer.segs.iter().any(|s| s.start() == Vec2::new(2000.0, 0.0)));
