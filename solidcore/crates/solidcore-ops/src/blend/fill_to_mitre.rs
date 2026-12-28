@@ -209,7 +209,11 @@ pub(super) fn join(
 /// A classification failure; a typed refusal when a needed foot beside retained support
 /// was not built at an opening across the cap's contact with its rail.
 pub(super) fn check_unfilled(original: &Body, rounded: &Body, fills: &[FillToMitre]) -> Result<()> {
+    eprintln!("DIAG unfilled fills={}", fills.len());
     for fill in fills {
+        for (n, p) in [("inside", fill.inside), ("support", fill.support_contact), ("cap", fill.cap_contact)] {
+            eprintln!("DIAG {n} {p:?} original {:?} rounded {:?}", original.classify_point([p.x, p.y, p.z])?, rounded.classify_point([p.x, p.y, p.z])?);
+        }
         let p = fill.inside;
         if rounded.classify_point([p.x, p.y, p.z])? != PointClass::Outside {
             continue;

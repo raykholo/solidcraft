@@ -4697,6 +4697,7 @@ fn blend_impl_tried(
             // An unfilled round may stand only when it has not lost a required foot at an
             // opening across the cap's contact with its rail.
             Ok(None) | Err(_) => {
+                eprintln!("DIAG unfilled because {failed:?}");
                 crate::session::failure_back(failed);
                 fill_to_mitre::check_unfilled(given, body, &planned.fills)?;
                 blended.clone()
