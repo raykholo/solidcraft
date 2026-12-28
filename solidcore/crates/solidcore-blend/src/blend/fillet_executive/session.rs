@@ -977,6 +977,7 @@ impl SessionObjects<'_> {
         let Err(error) = result else {
             return self.apply_end_plans(k, id, executive);
         };
+        eprintln!("[corner-probe raw solver] solver={id:?} {error:?}");
         // not upstream (#18506): a round whose trace found no point, refused where its ball
         // runs off a face it rolls on
         let Some(Some(solver)) = self.solvers.get_mut(id.0 as usize) else {
@@ -2667,6 +2668,7 @@ impl<'target> FilletSession<'target> {
         thumbweight: f64,
     ) -> Result<()> {
         crate::profile::profile_scope!(k, "blend::session::prepare");
+        eprintln!("[corner-probe prepare] edges={edges:?} radius={radius}");
         if edges.is_empty() {
             return Err(SolidError::blend(
                 OP,
@@ -2973,6 +2975,7 @@ impl<'target> FilletSession<'target> {
         continuity: u32,
         thumbweight: f64,
     ) -> Result<()> {
+        eprintln!("[corner-probe prepare] edges={edges:?} radii={radii:?}");
         if edges.is_empty() {
             return Err(SolidError::blend(
                 OP,
@@ -3882,6 +3885,14 @@ impl<'target> FilletSession<'target> {
         crate::blend::blend_corner::tight_corner::classify_tight_corners(
             k, target, &live, corners,
         )?;
+        for (id, _, solver) in &live {
+            eprintln!("[corner-probe live] solver={id:?} edgeuses={:?},{:?} vertices={:?},{:?}",
+                solver.edgeuse(0), solver.edgeuse(1), solver.vertex(target, 0), solver.vertex(target, 1));
+        }
+        for corner in corners.iter() {
+            eprintln!("[corner-probe corner] vertex={:?} bridge={:?}",
+                corner.filleted_vertex(), corner.tight_corner);
+        }
         self.plan_end_supports(k)
     }
 

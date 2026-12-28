@@ -5924,7 +5924,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         // Not upstream (WR-696; the fork's tangency-labs/smlib#79, 410dfe1 to a34b5e8 and
         // a3d6d81, which replaced its `BallFitsItsFaces`): the rolling ball's local regularity
         // along each blend's edge, refused naming the radius that works.
-        self.refuse_irregular_balls(k, access)?;
+        eprintln!("[corner-probe stage] initial ball regularity");
+        self.refuse_irregular_balls(k, access).inspect_err(|error| {
+            eprintln!("[corner-probe initial ball error] code={} comment={} error={error:?}", self.error.code, self.error.comment);
+        })?;
         // not the fork's (#2401): a ball as wide as a face, whose zone has no section at an
         // end of its edge
         self.refuse_collapsed_offsets(k, access)?;
@@ -5954,36 +5957,57 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             }
         }
         let build_result: Result<()> = (|| {
+            eprintln!("[corner-probe stage] create_corner_vertices tight={has_tight_corner}");
             if let Err(failed) = self.create_corner_vertices(k, access) {
+                eprintln!("[corner-probe raw create_corner_vertices] {failed:?}");
                 return self.refuse_corner_past_its_fit(k, access, failed);
             }
+            eprintln!("[corner-probe stage] adjust_corner_topology");
             self.adjust_corner_topology(k, access)?;
+            eprintln!("[corner-probe stage] calculate_solver_geometry");
             if let Err(failed) = self.calculate_solver_geometry(k, access) {
+                eprintln!("[corner-probe raw calculate_solver_geometry] {failed:?}");
                 return self.refuse_unseeded_round_past_its_faces(k, access, failed);
             }
+            eprintln!("[corner-probe stage] refuse_blends_larger_than_faces");
             self.refuse_blends_larger_than_faces(k, access)?;
+            eprintln!("[corner-probe stage] refuse_face_consuming_blends");
             self.refuse_face_consuming_blends(k, access)?;
+            eprintln!("[corner-probe stage] refuse_overlapping_bands");
             self.refuse_overlapping_bands(k, access)?;
+            eprintln!("[corner-probe stage] ease_set_back_sections");
             self.ease_set_back_sections(k, access)?;
+            eprintln!("[corner-probe stage] calculate_corner_edges");
             self.calculate_corner_edges(k, access)?;
+            eprintln!("[corner-probe stage] refuse_end_short_of_its_face");
             self.refuse_end_short_of_its_face(k, access)?;
+            eprintln!("[corner-probe stage] trim_solver_rails");
             if let Err(failed) = self.trim_solver_rails(k, access) {
+                eprintln!("[corner-probe raw trim_solver_rails] {failed:?}");
                 return self.refuse_corner_past_its_face(k, access, failed);
             }
+            eprintln!("[corner-probe stage] classify_solver_rails");
             if let Err(failed) = self.classify_solver_rails(k, access) {
+                eprintln!("[corner-probe raw classify_solver_rails] {failed:?}");
                 return match self.refuse_rollover_past_its_fit(k, access, failed) {
                     Err(failed) => self.refuse_end_run_not_built(k, access, failed),
                     refused => refused,
                 };
             }
+            eprintln!("[corner-probe stage] build_fillet_faces");
             let fillet = match self.build_fillet_faces(k, access) {
                 Ok(fillet) => fillet,
-                Err(failed) => return self.refuse_end_run_not_built(k, access, failed),
+                Err(failed) => {
+                    eprintln!("[corner-probe raw build_fillet_faces] {failed:?}");
+                    return self.refuse_end_run_not_built(k, access, failed);
+                }
             };
+            eprintln!("[corner-probe stage] stitch_fillet_faces");
             self.stitch_fillet_faces(k, access, fillet)?;
             Ok(())
         })();
         if let Err(err) = build_result {
+            eprintln!("[corner-probe first build error] tight={has_tight_corner} code={} comment={} error={err:?}", self.error.code, self.error.comment);
             if has_tight_corner
                 && !err.is_unported_or_cancelled()
                 && self.error.code != FilletErrorType::NoRoom as i32
@@ -5993,6 +6017,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 // to the rolling-ball irregularity refusal (today's `NoRoom` / `BallDoesNotFit`).
                 let saved = self.error.clone();
                 self.error = ErrorInfo::default();
+                eprintln!("[corner-probe disarm] replacing the preceding build error");
                 access.creation_clear_tight_corner_bridges();
                 self.refuse_irregular_balls(k, access)?;
                 self.error = saved;

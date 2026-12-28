@@ -458,6 +458,7 @@ mod imp {
         body.require_brep(what)?;
         sizes_ok(what, sizes)?;
         let picked = resolve(body, edges)?;
+        eprintln!("[corner-probe adapter] sizes={sizes:?} edges={:?} middles={:?}", picked.edges, picked.points);
         let sizes_of = |group: &[usize]| -> Vec<f64> { group.iter().filter_map(|&i| sizes.get(i).copied()).collect() };
         let closing = crate::blend::closing_groups(body, &picked.edges)?;
         let turns = in_turns(body, &picked, closing, |b, group, at| blend_dropping(b, what, kind, at, &sizes_of(group), square_walls))?;

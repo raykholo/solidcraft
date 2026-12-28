@@ -42214,6 +42214,7 @@ fn eval_feature_kind(
                     .all(|closed| *closed);
                 let beyond = if chain { Ok(Vec::new()) } else { chain_beyond_picks(&mb.body, picked_edges) };
                 let edges = if chain { kernel::tangent_chain(&mb.body, picked_edges)? } else { picked_edges.to_vec() };
+                eprintln!("[corner-probe command] r={r} chain={chain} picks={picked_edges:?} expanded={edges:?}");
                 let mut note = None;
                 let propagated = edges.len() > picked;
                 // This body's edges' own radii, found by their resolved points.
