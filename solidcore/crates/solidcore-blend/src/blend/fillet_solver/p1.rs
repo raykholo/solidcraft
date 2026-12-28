@@ -757,7 +757,7 @@ pub struct FilletSolver {
     pub station_weights: [f64; 2],
     /// Not upstream: how the first rail's offset point moves with each unknown of the last
     /// Jacobian loaded (its column and the rate) beyond the offset surface's own derivatives
-    /// at a fixed offset, where the solver holds a distance and an angle at every station: that
+    /// at a fixed offset, where a held chamfer's first weight varies with the wedge: that
     /// offset is the radius times a weight that turns with the wedge. `None` elsewhere.
     pub(crate) station_rates: Option<[(usize, Vec3); 5]>,
     /// The fork's `m_vLawCornerPieces` (7babe17; `AddLawCornerPieces`): the rounds this
@@ -916,6 +916,13 @@ impl FilletSolver {
             .get(1)
             .copied()
             .filter(|r| r.is_finite() && *r != 0.0)?;
+        // Zero marks an unstamped point above; the smallest positive value stamps an exact
+        // zero weight. Recover that zero rather than a tiny offset on the wrong side.
+        let other = if other == f64::MIN_POSITIVE {
+            0.0
+        } else {
+            other
+        };
         Some(if size.radius_support() == 0 {
             [1.0, other]
         } else {

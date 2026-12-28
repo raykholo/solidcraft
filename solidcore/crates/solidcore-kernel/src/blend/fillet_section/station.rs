@@ -1186,7 +1186,8 @@ fn offset_at<T: GnScalar>(w: &[V3<T>], deg: usize, a: usize, b: usize) -> V3<T> 
 ///
 /// Two setbacks `[d0, d1]` that differ (along faces 0 and 1, T-7073) give each face its own
 /// offset: `(d1 + q d0) / sqrt(1 - q^2)` on face 0 and `(d0 + q d1) / sqrt(1 - q^2)` on face 1
-/// (the chamfer's offsets at the wedge whose cosine is `-q`), each positive. Equal ones keep
+/// (the chamfer's signed offsets at the wedge whose cosine is `-q`). As for [`HeldAngle`],
+/// either offset may cross zero without the chord degenerating. Equal ones keep
 /// the one radius above, both faces' offset.
 fn equal_setback_radius<T: GnScalar>(
     normals: &[VSer<T>; 2],
@@ -1220,17 +1221,11 @@ fn equal_setback_radius<T: GnScalar>(
         let radius = one_plus.mul(&inv_sqrt, tr).scale(T::of(d0), tr);
         return Ok([radius.clone(), radius]);
     }
-    let along = |own: f64, other: f64| -> Result<Ser<T>> {
+    let along = |own: f64, other: f64| {
         let num = Ser::constant(T::of(other)).add(&q.scale(T::of(own), tr), tr);
-        if !num.at(0, 0).is_positive() {
-            return Err(SolidError::blend(
-                OP,
-                BlendFailure::SectionNotProved(SectionProof::RadiusPositive),
-            ));
-        }
-        Ok(num.mul(&inv_sqrt, tr))
+        num.mul(&inv_sqrt, tr)
     };
-    Ok([along(d0, d1)?, along(d1, d0)?])
+    Ok([along(d0, d1), along(d1, d0)])
 }
 
 /// The two offsets of a chamfer whose distance and angle hold at the current normals
@@ -2365,17 +2360,11 @@ pub(crate) fn gn_evaluate_point_ref<T: GnScalar>(
                 let offset = zero + radius * one;
                 [offset, offset]
             } else {
-                let along = |own: f64, other: f64| -> Result<T> {
+                let along = |own: f64, other: f64| {
                     let num = T::of(other) + q * T::of(own);
-                    if !num.is_positive() {
-                        return Err(SolidError::blend(
-                            OP,
-                            BlendFailure::SectionNotProved(SectionProof::RadiusPositive),
-                        ));
-                    }
-                    Ok(zero + (zero + num * inv_sq) * one)
+                    zero + (zero + num * inv_sq) * one
                 };
-                [along(d0, d1)?, along(d1, d0)?]
+                [along(d0, d1), along(d1, d0)]
             };
             Some(offsets)
         }
@@ -2511,17 +2500,11 @@ fn equal_setback_radius_dual<T: GnScalar>(
         let radius = one_plus.mul(inv_sqrt).scale(T::of(d0));
         return Ok([radius, radius]);
     }
-    let along = |own: f64, other: f64| -> Result<Dual<T>> {
+    let along = |own: f64, other: f64| {
         let num = Dual::new(T::of(other), T::of(0.0)).add(q.scale(T::of(own)));
-        if !num.c0.is_positive() {
-            return Err(SolidError::blend(
-                OP,
-                BlendFailure::SectionNotProved(SectionProof::RadiusPositive),
-            ));
-        }
-        Ok(num.mul(inv_sqrt))
+        num.mul(inv_sqrt)
     };
-    Ok([along(d0, d1)?, along(d1, d0)?])
+    Ok([along(d0, d1), along(d1, d0)])
 }
 
 /// [`held_angle_radius`] in [`Dual<T>`] (`Trunc(0, 1)`), bit for bit.
@@ -3690,6 +3673,89 @@ mod tests {
         let expected = d / root3;
         assert!((radius.at(0, 0) - expected).abs() < 1.0e-15);
         assert!((radius.at(1, 0) + 4.0 * expected / 3.0).abs() < 1.0e-15);
+    }
+
+    /// Two plane supports with inward normals Z and `(sqrt(1-p²),0,p)` share the
+    /// y axis. At their origins the station residual is `r0 Z-r1 n1`, with
+    /// `r0=(d1+p d0)/sqrt(1-p²)` and `r1=(d0+p d1)/sqrt(1-p²)`.
+    /// The series, point and dual/Jacobian evaluators must all accept a signed offset,
+    /// including a box across zero. Before the fix each had its own positive-numerator gate.
+    #[test]
+    fn signed_setback_sections_agree_in_series_point_dual_and_enclosures() {
+        let k = Kernel::default();
+        let tr = Trunc::new(0, 0).unwrap();
+        for p in [-0.8_f64, -0.5, -0.2] {
+            let h = (1.0 - p * p).sqrt();
+            let first = plane(Vec3::X, Vec3::Y);
+            let second = plane(Vec3::Y, Vec3::new(-p, 0.0, h));
+            let partials = [
+                surface_partials(&k, &first, Point2::new(0.0, 0.0), 2).unwrap(),
+                surface_partials(&k, &second, Point2::new(0.0, 0.0), 2).unwrap(),
+            ];
+            for d in [[1.0, 0.5], [0.5, 1.0]] {
+                let sys = GnSystem {
+                    p: [&partials[0], &partials[1]],
+                    leader: VSer::constant(V3 {
+                        x: 0.0,
+                        y: 0.0,
+                        z: 0.0,
+                    }),
+                    tangent: VSer::constant(V3 {
+                        x: 0.0,
+                        y: 1.0,
+                        z: 0.0,
+                    }),
+                    r: [1.0; 2],
+                    side: [1.0; 2],
+                    hold: true,
+                    law: None,
+                    rule: Some(StationRule::EqualSetback(d)),
+                };
+                let x = [0.0; 4];
+                let sx = x.map(Ser::constant);
+                let r0 = (d[1] + p * d[0]) / h;
+                let r1 = (d[0] + p * d[1]) / h;
+                let want = [-r1 * h, 0.0, r0 - r1 * p, 0.0];
+                let (series, _) = gn_evaluate(&sys, &sx, tr).unwrap();
+                let point = gn_evaluate_point_ref(
+                    sys.p, &x, &sys.leader, &sys.tangent, sys.r, sys.side, None, sys.rule,
+                )
+                .unwrap();
+                let (dual, jacobian) = gn_linearize_ref(
+                    sys.p, &x, &sys.leader, &sys.tangent, sys.r, sys.side, None, sys.rule,
+                )
+                .unwrap();
+                for i in 0..4 {
+                    assert!((series[i].at(0, 0) - want[i]).abs() < 1e-12);
+                    assert!((point[i] - want[i]).abs() < 1e-12);
+                    assert!((dual[i] - want[i]).abs() < 1e-12);
+                }
+                for j in 0..4 {
+                    let mut column = sx.clone();
+                    column[j].set(0, 1, 1.0);
+                    let (jet, _) = gn_evaluate(&sys, &column, Trunc::new(0, 1).unwrap()).unwrap();
+                    for i in 0..4 {
+                        assert!((jet[i].at(0, 1) - jacobian[i][j]).abs() < 1e-12);
+                    }
+                }
+            }
+        }
+        let normal = |x, y| {
+            VSer::constant(V3 {
+                x,
+                y,
+                z: Ivl::from(0.0),
+            })
+        };
+        let normals = [
+            normal(Ivl::from(1.0), Ivl::from(0.0)),
+            normal(Ivl::new(-0.51, -0.49), Ivl::new(0.85, 0.88)),
+        ];
+        let offsets = equal_setback_radius(&normals, [1.0; 2], [1.0, 0.5], tr).unwrap();
+        let crossing = offsets[0].at(0, 0);
+        assert!(crossing.lo < 0.0 && crossing.hi > 0.0);
+        let positive = offsets[1].at(0, 0);
+        assert!(positive.lo > 0.0);
     }
 
     /// The offsets of a held distance and angle as a series are the chamfer's own at the wedge

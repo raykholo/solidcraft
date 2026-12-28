@@ -1537,7 +1537,9 @@ impl ConstantDistanceFs {
             let c_r = w0 * n_f - w1 * n_g;
             // the first offset point `F + w0 R nF`, beyond its motion at a fixed offset
             self.solver.station_rates = unequal
-                .filter(|size| matches!(size, StationSize::Angle(_)))
+                .filter(|size| {
+                    size.radius_support() != 0 || matches!(size, StationSize::Angle(_))
+                })
                 .map(|_| {
                     let turned = |dp: f64| radius * dw0 * dp * n_f;
                     [
