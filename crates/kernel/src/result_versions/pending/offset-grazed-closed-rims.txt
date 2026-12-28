@@ -1,0 +1,1 @@
+offset: cuts inside this operation that just graze a closed rim are kept through the rim's own start point (#39478)
