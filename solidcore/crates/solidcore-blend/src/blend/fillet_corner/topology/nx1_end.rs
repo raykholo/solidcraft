@@ -23,9 +23,10 @@
 //! surface holds the other side edge or, where neither surface holds it and only one tangent
 //! plane at the vertex holds the other side edge's direction there, that plane's face (WR-783);
 //! otherwise, as upstream, the first side's, whatever its surface. An End at a convex crease
-//! runs on both end faces even beyond the original edge; a concave loop keeps its one-face
-//! end unless its crossing is within that edge. The round's crossing is seeded on the
-//! section's tangent cylinder. There is no recursion.
+//! runs on both end faces even beyond the original edge, provided every folded end of that
+//! edge can be split. Otherwise the edge keeps its original End decisions: a crossing within
+//! the edge may still split, but a concave loop under an overhang keeps its one-face end.
+//! The round's crossing is seeded on the section's tangent cylinder. There is no recursion.
 
 mod chord_end;
 mod foot;
@@ -1715,6 +1716,113 @@ fn split_rolled_cap(
     Ok([first, second])
 }
 
+/// A solved two-face End, before deciding whether both ends of the edge permit it.
+struct FoldCrossing {
+    seam: SeamEnd,
+    face: FaceId,
+    edge: EdgeId,
+    /// The original rule permits this crossing: convex, or within a concave edge's run.
+    within_run: bool,
+}
+
+/// An exterior crossing is selected only when the edge's other folded end also splits.
+/// An interior crossing keeps the original rule, including the two-chamfer construction.
+/// This is a decision before either cap is built, not a retry after a failed build.
+fn notch_split(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &mut SolverObject,
+    filleted: EdgeuseId,
+    vertex: VertexId,
+    sides: [EdgeuseId; 2],
+    tol: f64,
+) -> Result<Option<(SeamEnd, FaceId, EdgeId)>> {
+    let SolverObject::ConstantRadius(cr) = solver else {
+        return Ok(None);
+    };
+    // Optional section solves may extend their supports. Publish that state only when
+    // the whole-edge decision accepts this End.
+    let mut candidate_solver = SolverObject::ConstantRadius(cr.clone());
+    let Some(crossing) = notch_crossing(
+        k,
+        target,
+        &mut candidate_solver,
+        filleted,
+        vertex,
+        sides,
+        tol,
+    )?
+    else {
+        return Ok(None);
+    };
+    if !crossing.within_run {
+        let complete =
+            match other_fold_splits(k, target, &mut candidate_solver, filleted, vertex, tol) {
+                Err(error) if error.is_cancelled() => return Err(error),
+                // Optional evidence cannot introduce a refusal in the original construction.
+                Err(_) => false,
+                Ok(complete) => complete,
+            };
+        if !complete {
+            return Ok(None);
+        }
+    }
+    *solver = candidate_solver;
+    Ok(Some((crossing.seam, crossing.face, crossing.edge)))
+}
+
+/// A single end face needs no split. Distinct faces at the opposite end must have a
+/// crossing accepted by the same solver as this end, with sharp sides of opposite convexity
+/// to the blend. Reading the uses on the blend's two faces preserves the solver's side order.
+/// Failure to certify this optional expansion leaves the original End construction in charge.
+fn other_fold_splits(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &mut SolverObject,
+    filleted: EdgeuseId,
+    vertex: VertexId,
+    tol: f64,
+) -> Result<bool> {
+    let blended = edge_of(target, filleted)?;
+    let far = match edge::start_end_vertices(target, blended)? {
+        (Some(a), Some(b)) if a == vertex && b != vertex => b,
+        (Some(a), Some(b)) if b == vertex && a != vertex => a,
+        _ => return Ok(false),
+    };
+    let across = super::radial(target, filleted)?;
+    let (Some(a), Some(b)) = (
+        eu1::corner_mate_edgeuse(target, filleted, Some(far))?,
+        eu1::corner_mate_edgeuse(target, across, Some(far))?,
+    ) else {
+        return Ok(false);
+    };
+    let sides = [super::radial(target, a)?, super::radial(target, b)?];
+    let (Some(f0), Some(f1)) = (eu1::face(target, sides[0])?, eu1::face(target, sides[1])?) else {
+        return Ok(false);
+    };
+    if f0 == f1 {
+        return Ok(true);
+    }
+    if crate::topology::vertex::edges(target, far, None)?.len() <= 3 {
+        return Ok(false);
+    }
+    let angle = solver.base().tangency_tolerance.to_degrees();
+    for side in sides {
+        if super::same_convexity_edges(k, target, filleted, side, far)?
+            || super::check_tangential_edgeuse_at_vertex(k, target, side, far, angle)?
+        {
+            return Ok(false);
+        }
+    }
+    let SolverObject::ConstantRadius(cr) = solver else {
+        return Ok(false);
+    };
+    // A section solve may extend its offset supports even when it finds no crossing.
+    // Eligibility at the far end must not change this end's live solver.
+    let mut far_solver = SolverObject::ConstantRadius(cr.clone());
+    Ok(notch_crossing(k, target, &mut far_solver, filleted, far, sides, tol)?.is_some())
+}
+
 /// Not upstream (#34108): an End whose two side edges lie on two end faces F0 and F1 (the faces
 /// across them from the blend) that meet at the vertex along a third edge N, a straight notch
 /// edge leaving the vertex away from the blend: a step's wall that turns from a plane into a
@@ -1733,7 +1841,7 @@ fn split_rolled_cap(
 /// # Errors
 /// Those of the topology walks, the evaluations and the section solves.
 #[allow(clippy::too_many_lines)] // one solve: topology, then a two-unknown Newton step
-fn notch_split(
+fn notch_crossing(
     k: &Kernel,
     target: &mut Brep,
     solver: &mut SolverObject,
@@ -1741,7 +1849,7 @@ fn notch_split(
     vertex: VertexId,
     sides: [EdgeuseId; 2],
     tol: f64,
-) -> Result<Option<(SeamEnd, FaceId, EdgeId)>> {
+) -> Result<Option<FoldCrossing>> {
     let SolverObject::ConstantRadius(cr) = solver else {
         return Ok(None);
     };
@@ -1811,13 +1919,15 @@ fn notch_split(
     // direction along the blended edge. A concave notch is different: the next edge of an
     // overhang's concave loop must keep its one-face cap unless its continuation crosses
     // inside the blended edge's run (#3330, #41234, #41791).
-    let into = if concave && crate::blend::fillet_solver::p5::is_concave_edge(k, target, notch)? {
+    let interior_only =
+        concave && crate::blend::fillet_solver::p5::is_concave_edge(k, target, notch)?;
+    let into = if concave {
         // (of length 1: the crossing's station is measured along it below)
         let Some(into) = tangent_leaving(k, target, ef, vertex)?.and_then(|t| t.unitize().ok())
         else {
             return Ok(None);
         };
-        if out.dot(into) <= 0.0 {
+        if interior_only && out.dot(into) <= 0.0 {
             return Ok(None);
         }
         Some(into)
@@ -1988,23 +2098,30 @@ fn notch_split(
     if !(converged && u > tol && u < reach && on_section) {
         return Ok(None);
     }
-    if let Some(into) = into {
-        // the crossing's section stands inside the edge's run
+    let within_run = if let Some(into) = into {
+        // Keep the original rule available when another folded end cannot split.
         let station = curve.evaluate_point(k, t)?;
-        if (station - at).dot(into) <= tol || t <= interval.min() || t >= interval.max() {
-            return Ok(None);
-        }
+        out.dot(into) > 0.0
+            && (station - at).dot(into) > tol
+            && t > interval.min()
+            && t < interval.max()
+    } else {
+        true
+    };
+    if interior_only && !within_run {
+        return Ok(None);
     }
-    Ok(Some((
-        SeamEnd {
+    Ok(Some(FoldCrossing {
+        seam: SeamEnd {
             vertex,
             at,
             wall: f1,
             split,
         },
-        f0,
-        e0,
-    )))
+        face: f0,
+        edge: e0,
+        within_run,
+    }))
 }
 
 /// The live objects of the end of `SmFilletNx1Corner::MakeCornerTopology`.

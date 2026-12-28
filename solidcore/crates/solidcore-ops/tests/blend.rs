@@ -47896,12 +47896,14 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
 }
 
 /// Rigid frames for the folded roof: unchanged, mirrored in X, turned so the upright
-/// follows X, and X/Y exchanged. The last also exchanges the two boolean operands.
+/// follows X, X/Y exchanged, and top/bottom exchanged. Frame 3 also exchanges the
+/// two boolean operands in `inside_corner_under_fold`.
 fn folded_top_point([x, y, z]: [f64; 3], frame: u8) -> [f64; 3] {
     match frame {
         1 => [-x, y, z],
         2 => [z, x, y],
         3 => [y, x, z],
+        4 => [x, y, -z],
         _ => [x, y, z],
     }
 }
@@ -48061,4 +48063,213 @@ fn an_inside_corner_round_under_a_folded_top_ends_on_both_slopes() {
 #[test]
 fn an_inside_corner_chamfer_under_a_folded_top_ends_on_both_slopes() {
     check_inside_corner_under_fold(Blend::Chamfer, 50.0, [1000.0 / 12.0, 250.0], 5.0);
+}
+
+/// Intersect the plan prism with one transverse prism whose lower and upper profiles
+/// turn at `corner[0]`. `corner` holds that x coordinate and the lower/upper heights.
+/// The transverse profile encloses the plan with 1 mm to spare. In the first case the
+/// supplied tool's profiles cross outside x=-33, beyond the plan's x=-30 boundary.
+/// Trimming the tool to [-31,31] keeps the same planes and intersection, with a simple
+/// profile. The block spans z in [-300,300], and the tool spans y in [-200,200].
+fn inside_corner_between_folds(
+    plan: &[[f64; 2]],
+    corner: [f64; 3],
+    bottom: [f64; 2],
+    top: [f64; 2],
+    frame: u8,
+) -> Body {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    let prism = |points: &[[f64; 3]], direction: [f64; 3], length: f64| {
+        let mut points: Vec<_> = points.iter().map(|&p| folded_top_point(p, frame)).collect();
+        if matches!(frame, 1 | 3 | 4) {
+            points.reverse();
+        }
+        let profile: Vec<_> = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .take(points.len())
+            .map(|(&start, &end)| Curve::Line { start, end })
+            .collect();
+        extrude(
+            &profile,
+            folded_top_point(direction, frame),
+            length,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap()
+    };
+    let block: Vec<_> = plan.iter().map(|&[x, y]| [x, y, -300.0]).collect();
+    let block = prism(&block, [0.0, 0.0, 1.0], 600.0);
+    let [x, low, high] = corner;
+    let left = plan.iter().map(|p| p[0]).reduce(f64::min).unwrap() - 1.0;
+    let right = plan.iter().map(|p| p[0]).reduce(f64::max).unwrap() + 1.0;
+    let tool = prism(
+        &[
+            [left, 200.0, low + (left - x) * bottom[0]],
+            [x, 200.0, low],
+            [right, 200.0, low + (right - x) * bottom[1]],
+            [right, 200.0, high + (right - x) * top[1]],
+            [x, 200.0, high],
+            [left, 200.0, high + (left - x) * top[0]],
+        ],
+        [0.0, -1.0, 0.0],
+        400.0,
+    );
+    boolean(block, tool, BooleanOp::Intersect).unwrap().unwrap()
+}
+
+/// Integrate the height over the round's added plan area, with the corner at x=y=0.
+/// The incident rays are (-1,0) and (a,-b), a²+b²=1. Put t=b/(1+a), phi=atan2(b,a).
+/// The circle has centre (-rt,-r); subtract its sector from the two tangent triangles:
+/// `A=r²(t-phi/2)`. In u=x/r its upper arc has depth `1-sqrt(1-(u+t)²)`.
+/// On u>0 subtract the wall's depth `(b/a)u`. Thus the x moments are
+/// `Ml=r³ integral_[-t,0] u(1-sqrt(1-(u+t)²)) du` and
+/// `Mr=r³ integral_[0,ta] u(1-sqrt(1-(u+t)²)-(b/a)u) du`.
+/// With `F(v)=(v sqrt(1-v²)+asin(v))/2`, an antiderivative of the first integrand is
+/// `G(u)=u²/2+(1-(u+t)²)^(3/2)/3+t F(u+t)`. The wall subtracts `(b/a)(ta)³/3`.
+/// Finally `V=60A+(top_left-bottom_left)Ml+(top_right-bottom_right)Mr`.
+/// These are integrals of the specified profiles, independent of the kernel's output.
+fn round_between_folds_volume(radius: f64, ray: [f64; 2], bottom: [f64; 2], top: [f64; 2]) -> f64 {
+    let length = det::hypot(ray[0], ray[1]);
+    let (a, b) = (ray[0] / length, -ray[1] / length);
+    let t = b / (1.0 + a);
+    let phi = det::atan2(b, a);
+    let area = radius * radius * (t - phi / 2.0);
+    let primitive = |u: f64| {
+        let v = u + t;
+        let root = (1.0 - v * v).sqrt();
+        let f = (v * root + det::asin(v)) / 2.0;
+        u * u / 2.0 + root * root * root / 3.0 + t * f
+    };
+    let right = t * a;
+    let cube = radius * radius * radius;
+    let left_moment = cube * (primitive(0.0) - primitive(-t));
+    let right_moment =
+        cube * (primitive(right) - primitive(0.0) - (b / a) * right * right * right / 3.0);
+    60.0 * area + (top[0] - bottom[0]) * left_moment + (top[1] - bottom[1]) * right_moment
+}
+
+/// Every successful build must add the integral above, even when refusal is allowed.
+/// The five frames also exchange the ends, the walls and the edge's axis.
+fn check_round_between_folds(
+    plan: &[[f64; 2]],
+    corner: [f64; 3],
+    bottom: [f64; 2],
+    top: [f64; 2],
+    radius: f64,
+    must_build: bool,
+) {
+    let ray = [plan[2][0] - corner[0], plan[2][1]];
+    let added = round_between_folds_volume(radius, ray, bottom, top);
+    for frame in 0..5 {
+        let case = format!("r={radius}, bottom={bottom:?}, top={top:?}, frame={frame}");
+        let b = inside_corner_between_folds(plan, corner, bottom, top, frame);
+        assert!(b.check(CheckLevel::All).unwrap().is_valid(), "{case}");
+        let before = b.volume(1e-12).unwrap();
+        let e = edge_at(
+            &b,
+            folded_top_point([corner[0], 0.0, (corner[1] + corner[2]) / 2.0], frame),
+        );
+        match blend(&b, Blend::Round, &[e], &[radius], &[], Corners::Filled) {
+            Ok(_) => {
+                let report = b.check(CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "{case}: {}", report.text);
+                let got = b.volume(1e-12).unwrap() - before;
+                assert!(
+                    (got - added).abs() < 2e-5,
+                    "{case}: added {got}, want {added}"
+                );
+            }
+            Err(e) if !must_build => {
+                assert!(
+                    matches!(
+                        e,
+                        Error::BlendFailed { .. }
+                            | Error::NotSolidBecause(_)
+                            | Error::NoRoom
+                            | Error::TooLarge { .. }
+                    ),
+                    "{case}: unexpected failure {e:?}"
+                );
+                // A refusal must not leave the one-ended result behind.
+                assert!(b.check(CheckLevel::All).unwrap().is_valid(), "{case}");
+                assert!((b.volume(1e-12).unwrap() - before).abs() < 2e-5, "{case}");
+            }
+            Err(e) => panic!("{case}: {e:?}"),
+        }
+    }
+}
+
+/// Five two-ended folds, integrated by `round_between_folds_volume`:
+/// 65.8819434707, 58.4092416910, 25.9774369434, 58.4824255068, 25.9991210369 mm³ added.
+/// The first has two ridges (top slopes decrease; bottom slopes increase), so must build.
+/// Its full profile coordinates, rather than rounded slopes, set the oracle.
+/// In the next two the bottom is a notch, and in the last two the top is a notch.
+/// All fold lines are level: their continuation into the fill is square to the upright.
+/// The existing notch rule therefore declines those notch ends. Splitting only their
+/// opposite ridge can silently build the wrong volume. Those four must build exactly
+/// or be refused, as before. This group detects the missing whole-edge decision;
+/// the first row and the flat neighbor protect successful constructions within it.
+#[test]
+fn a_round_splits_every_folded_end_or_keeps_the_original_construction() {
+    rig_fixes();
+    check_round_between_folds(
+        &[
+            [-30.0, 0.0],
+            [0.0, 0.0],
+            [11.728675386786238, -27.612283021716884],
+            [30.0, 30.0],
+            [-30.0, 30.0],
+        ],
+        [0.0, 0.0, 60.0],
+        [-26.310723410558296 / 45.0, -0.5501104537685475 / 45.0],
+        [
+            (60.0 - 4.870534541050056) / 45.0,
+            (93.55252790609175 - 60.0) / 45.0,
+        ],
+        3.79423250728794,
+        true,
+    );
+    let plan = [
+        [0.0, 0.0],
+        [20.0, 0.0],
+        [40.0, -12.0],
+        [40.0, 30.0],
+        [0.0, 30.0],
+    ];
+    for (bottom, top) in [([1.0, 0.5], [0.5, -0.5]), ([0.0, 0.5], [0.5, 1.0])] {
+        for radius in [12.0, 8.0] {
+            check_round_between_folds(&plan, [20.0, 40.0, 100.0], bottom, top, radius, false);
+        }
+    }
+    // Already working neighbor: one plane at each end, no fold needing a split.
+    check_round_between_folds(&plan, [20.0, 40.0, 100.0], [0.0; 2], [0.0; 2], 12.0, true);
+}
+
+/// A level fold at BOTH ends, each a convex ridge, with slopes beyond 45 degrees at
+/// the top. On the same plan as the four mixed cases, set bottom slopes (-.8,.8), top
+/// (1.2,-1.2). The height over the fill is `60-2|x-20|`, hence `60A+2Ml-2Mr`,
+/// using the independent area and moments above. Unlike a flat cap, both ends change
+/// height across the fill. The original single-face End loses these moments, so this
+/// case fails without convex-crease recognition even though either fold line is level.
+#[test]
+fn a_round_between_level_folds_ends_on_both_slopes_at_top_and_bottom() {
+    rig_fixes();
+    check_round_between_folds(
+        &[
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [40.0, -12.0],
+            [40.0, 30.0],
+            [0.0, 30.0],
+        ],
+        [20.0, 40.0, 100.0],
+        [-0.8, 0.8],
+        [1.2, -1.2],
+        12.0,
+        true,
+    );
 }
