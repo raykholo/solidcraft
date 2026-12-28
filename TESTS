@@ -1,0 +1,7 @@
+solidcore-offset inner_loops
+solidcore-offset inward_plane
+solidcore-offset crossing_loops
+solidcore-offset local_operation
+solidcore-offset breakthrough
+solidcraft-engine offset_face
+solidcore-ops offset::
