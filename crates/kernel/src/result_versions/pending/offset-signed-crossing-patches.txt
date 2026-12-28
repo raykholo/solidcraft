@@ -1,0 +1,1 @@
+offset: local moves retain signed crossing patches, cut moved boundaries before their supports and recognise straight corners consumed by inward planes (#41147)

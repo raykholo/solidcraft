@@ -421,6 +421,7 @@ impl OffsetExecutive {
             );
         }
         if let Err(failure) = closing {
+            eprintln!("GAP brep={:?} pending={failure:?}", b.key());
             // A cancelled pass is a cancellation, never a refusal.
             if failure.is_cancelled() {
                 return Err(failure);
@@ -868,12 +869,14 @@ impl OffsetExecutive {
 
     /// The check of [`OffsetExecutive::remove_closed_faces`]: the offset faces that closed
     /// to nothing with `closed_edges` (`IsDegenerate`), in the order they closed, and the
-    /// same as a set; every closed edge must be one of theirs or lie across from one.
+    /// same as a set. A closure must lie on or across a disappearing face,
+    /// have a reciprocal closure, or be a straight support corner wholly consumed
+    /// by an incident face's inward planar move.
     ///
     /// # Errors
     ///
     /// [`crate::error::offset::OffsetFailure::EdgeVanishes`] for a closed edge of a face
-    /// that did not close to nothing and across from none that did; those of
+    /// with no disappearing face, reciprocal closure or planar sweep witness; those of
     /// `IsDegenerate` and the face queries.
     fn closed_faces(
         &self,
@@ -906,12 +909,123 @@ impl OffsetExecutive {
         for &(face, across) in closed_edges {
             let explained = gone.contains(&face)
                 || across.is_some_and(|(_, a)| gone_orig.contains(&a))
-                || self.closed_on_both_sides(original, b, closed_edges, face, across)?;
+                || self.closed_on_both_sides(original, b, closed_edges, face, across)?
+                || (closed_edges
+                    .iter()
+                    .filter(|&&claim| claim == (face, across))
+                    .count()
+                    == 1
+                    && self.closed_in_plane_sweep(kernel, original, b, face, across)?);
+            eprintln!("CLOSED brep={:?} face={face:?} source={:?} across={across:?} gone={gone:?} explained={explained} claims={closed_edges:?}",
+                b.key(), self.original_face(original, face));
             if !explained {
                 return Err(self.edge_vanishes(original, face, None));
             }
         }
         Ok((gone_list, gone))
+    }
+
+    /// A straight support corner incident to a moved planar face can be swept
+    /// out entirely while both supports survive. Its other offset use can bound
+    /// an inverted patch rather than close to a point, so reciprocal squeezing
+    /// is not a necessary condition. Establish the consumed source edge from
+    /// its full straight span and an inward parallel plane, before letting the
+    /// crossing resolver cut the surviving supports. The final body checks still
+    /// apply; this does not explain any other unpaired closure.
+    fn closed_in_plane_sweep(
+        &self,
+        kernel: &Kernel,
+        original: &Brep,
+        b: &Brep,
+        face: FaceId,
+        across: Option<(EdgeId, FaceId)>,
+    ) -> Result<bool> {
+        if self.operation() != OffsetOperation::LocalOperation
+            || !self.offset_face_keeps_surface(original, face)?
+        {
+            return Ok(false);
+        }
+        let Some((source_edge, across)) = across else {
+            return Ok(false);
+        };
+        if self.moved_faces.contains(&across)
+            || face4::edges(b, face, None, false, None)?.len() < 3
+        {
+            return Ok(false);
+        }
+        let Some(source) = self.original_face(original, face) else {
+            return Ok(false);
+        };
+        let adjacent = edge::faces(original, source_edge, None)?;
+        if adjacent.len() != 2 || !adjacent.contains(&source) || !adjacent.contains(&across) {
+            return Ok(false);
+        }
+        let Some(ends) = straight_ends(kernel, original, source_edge)? else {
+            return Ok(false);
+        };
+        let (Some(a), Some(z)) = edge::start_end_vertices(original, source_edge)? else {
+            return Ok(false);
+        };
+        let tol = original.tolerance().max(original.edge(source_edge)?.tolerance);
+        for moved in bp1::faces(b, None)? {
+            let sources = self.faceuse_to_faces.firsts(moved);
+            let [fu] = sources.as_slice() else {
+                continue;
+            };
+            let Some(input) = eu::faceuse_face(original, *fu)? else {
+                continue;
+            };
+            if !self.moved_faces.contains(&input) {
+                continue;
+            }
+            let vertices = face4::vertices(original, input, None, false, None)?;
+            if !vertices.contains(&a) && !vertices.contains(&z) {
+                continue;
+            }
+            let (Some(old), Some(new)) = (face2::surface(original, input)?, face2::surface(b, moved)?)
+            else {
+                continue;
+            };
+            let (SurfaceKind::Plane(old), SurfaceKind::Plane(new)) = (old.kind(), new.kind()) else {
+                continue;
+            };
+            let (Ok(mut normal), Ok(mut other)) =
+                (old.evaluate_normal().unitize(), new.evaluate_normal().unitize())
+            else {
+                continue;
+            };
+            // Parallel to rounding, independently of either plane's UV frame.
+            if normal.cross(other).length() > gamma(16) {
+                continue;
+            }
+            let Some(outside) = face2::outer_faceuse(original, input)? else {
+                continue;
+            };
+            if original.faceuse(outside)?.orientation != OrientType::Same {
+                normal = -normal;
+            }
+            if other.dot(normal) < 0.0 {
+                other = -other;
+            }
+            let origin = old.position().origin();
+            let target = new.position().origin();
+            let size = ends
+                .iter()
+                .fold(origin.max_dimension().max(target.max_dimension()), |size, p| {
+                    size.max(p.max_dimension())
+                });
+            // Clearance includes the straightness enclosure and dot-product
+            // rounding, not a growth of the model's tolerance. Both plane
+            // functionals attain their extrema at the segment's ends.
+            let clearance = tol + contact_reach(EFF_ZERO, size) + 6.0 * gamma(32) * size;
+            if ends.iter().all(|&p| {
+                (p - origin).dot(normal) <= tol && (p - target).dot(other) > clearance
+            }) {
+                eprintln!("SWEPT brep={:?} face={face:?} source-edge={source_edge:?} across={across:?} moved={moved:?} input={input:?} ends={ends:?} old-origin={origin:?} target-origin={target:?} normal={normal:?} target-normal={other:?} clearance={clearance}", b.key());
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// An inward shell can close edges on its rim in distinct pairs. Check every
@@ -981,7 +1095,7 @@ impl OffsetExecutive {
     }
 
     /// (#1126) A closed edge must close on both sides across the same original edge.
-    /// Each face closes only that edge and both faces retain at least three edges.
+    /// Each closure has one reciprocal source edge and both faces retain at least three edges.
     ///
     /// # Errors
     ///
@@ -2134,6 +2248,33 @@ impl OffsetExecutive {
                 &|vu| key_of(EntityRef::Vertexuse(vu)),
             )?;
         }
+        // SqueezeEdge removes every use of e. If it was already mated, that
+        // same edit closes it on the other face too; no later gap search can
+        // rediscover the deleted edge there. Capture those claims before editing.
+        eprintln!("SQUEEZE brep={:?} face={face:?} edge={e:?} source={across:?} incident={:?} point={vertex_point:?} far={far_point:?}",
+            b.key(), edge::faces(b, e, None)?);
+        let mut claims = vec![(face, across)];
+        let source_of = |f: FaceId| -> Result<Option<FaceId>> {
+            match self.faceuse_to_faces.firsts(f).as_slice() {
+                [fu] => eu::faceuse_face(original, *fu),
+                _ => Ok(None),
+            }
+        };
+        if let (Some((source_edge, across)), Some(source)) = (across, source_of(face)?) {
+            for other in edge::faces(b, e, None)? {
+                if other == face || source_of(other)? != Some(across) {
+                    continue;
+                }
+                for other_use in edge::edgeuses(b, e, None, None)? {
+                    if eu::face(b, other_use)? == Some(other)
+                        && self.original_edge(original, b, other_use)? == Some(source_edge)
+                    {
+                        claims.push((other, Some((source_edge, source))));
+                        break;
+                    }
+                }
+            }
+        }
         let mut stores = NotificationStores {
             records: &mut *notifications.records,
             attributes: &mut *notifications.attributes,
@@ -2141,7 +2282,8 @@ impl OffsetExecutive {
         };
         NotifyState::from_kernel_stores(&mut stores)
             .with_kernel_env(kernel, |kernel, env| squeeze_edge(kernel, b, env, e, at))?;
-        closed_edges.push((face, across));
+        eprintln!("SQUEEZE claims={claims:?}");
+        closed_edges.extend(claims);
         Ok(true)
     }
 
@@ -2372,12 +2514,11 @@ impl OffsetExecutive {
     }
 }
 
-/// (#1126) The offset face across from `face` that closed `face`'s closed edge with it:
-/// the one offset face whose original face is `across`, where it closed exactly one edge,
-/// on the same original `edge`, across onto `this_orig` (`face`'s original face), and
-/// `face` closed only this one. Two faces whose originals share two edges, each closing a
-/// different one, closed no edge between them. `original_of` maps an offset face to its
-/// original face.
+/// The offset face across `edge` that closed the same source edge back onto
+/// `this_orig`. Match each edge separately: a surviving face can lose several
+/// edges as a moved plane passes its corners. Every closure is checked by
+/// `closed_faces`, so accepting one pair cannot explain an unmatched other edge.
+/// Duplicate claims of the same source edge remain ambiguous.
 ///
 /// # Errors
 ///
@@ -2389,18 +2530,26 @@ fn closed_back_across(
     this_orig: FaceId,
     original_of: impl Fn(FaceId) -> Result<Option<FaceId>>,
 ) -> Result<Option<FaceId>> {
-    // the closed edges of the offset face across, and that face
-    let mut across_closed = Vec::new();
-    for &(other, other_across) in closed_edges {
-        if other != face && original_of(other)? == Some(across) {
-            across_closed.push((other, other_across));
+    let own = closed_edges
+        .iter()
+        .filter(|&&(f, pair)| f == face && pair == Some((edge, across)))
+        .count();
+    if own != 1 {
+        return Ok(None);
+    }
+    let mut matched = None;
+    for &(other, pair) in closed_edges {
+        if other == face || pair != Some((edge, this_orig)) {
+            continue;
+        }
+        if original_of(other)? == Some(across) {
+            if matched.is_some() {
+                return Ok(None);
+            }
+            matched = Some(other);
         }
     }
-    let once = closed_edges.iter().filter(|&&(f, _)| f == face).count() == 1;
-    let [(other, Some((back_edge, back)))] = across_closed[..] else {
-        return Ok(None);
-    };
-    Ok((once && back_edge == edge && back == this_orig).then_some(other))
+    Ok(matched)
 }
 
 /// Whether offset face `f` closed to nothing: `IsDegenerate`, or (not upstream) a flat face that
@@ -5974,6 +6123,235 @@ mod tests {
         let different = [(oa, Some((e1, fb))), (ob, Some((e2, fa)))];
         let got = closed_back_across(&different, oa, (e1, fb), fa, original_of).unwrap();
         assert_eq!(got, None, "two original edges, each closed from one side");
+    }
+
+    /// Squeezing one mated edge removes it from both incident quadrilaterals,
+    /// leaving two triangles. Both source-edge claims must be recorded by that
+    /// single edit: the second face cannot find the deleted edge in a later pass.
+    /// Recording only the visited face leaves one claim and makes `closed_faces`
+    /// refuse even though the same edge disappeared on both sides.
+    #[test]
+    fn squeezing_a_mated_edge_records_both_of_its_surviving_faces() {
+        use super::super::attributes;
+        use crate::geom::attribute::AttributeStore;
+        use crate::primitive::api_primitives::create_box;
+        use crate::topology::topology;
+        use crate::topology::BrepId;
+
+        let mut k = Kernel::default();
+        let original = create_box(&mut k, Point3::ZERO, 8.0, 7.0, 6.0).unwrap();
+        let mut b = original.clone_standing_for_self().unwrap();
+        b.set_editing_enabled(true);
+        let e = bp1::edges(&b, None).unwrap()[0];
+        let incident = edge::faces(&b, e, None).unwrap();
+        assert_eq!(incident.len(), 2);
+        let face = incident[0];
+        let u = edge::edgeuses(&b, e, None, None)
+            .unwrap()
+            .into_iter()
+            .find(|&u| eu::face(&b, u).unwrap() == Some(face))
+            .unwrap();
+        let at = edgeuse_vertex(&b, u).unwrap();
+        let far = edge::other_vertex(&b, e, Some(at)).unwrap().unwrap();
+        let point = b.vertex(at).unwrap().point;
+        b.vertex_mut(far).unwrap().point = point;
+        let mut exec = OffsetExecutive::new(OffsetOperation::LocalOperation, 0.0, b.tolerance());
+        for f in bp1::faces(&original, None).unwrap() {
+            exec.relate_faceuse(face2::upward_faceuse(&original, f).unwrap().unwrap(), f);
+        }
+        for source in edge::edgeuses(&original, e, None, None).unwrap() {
+            exec.relate_edgeuses(source, source);
+        }
+        let mut records = topology::NotifyRecords::new();
+        let result_brep = attributes::result_key(EntityRef::Brep(BrepId::from_index(0)));
+        records.insert(result_brep.key, topology::Topology::new());
+        for entity in attributes::live_entities(&b) {
+            records.insert(attributes::result_key(entity).key, topology::Topology::new());
+        }
+        let mut store = AttributeStore::default();
+        let mut notes = OffsetNotifications {
+            records: &mut records,
+            attributes: &mut store,
+            original_key_of: &attributes::original_key,
+            result_key_of: &attributes::result_key,
+            original_curve_ref: &attributes::original_curve,
+            result_curve_ref: &attributes::result_curve,
+            boolean_source_lists: &attributes::source_lists,
+            result_brep,
+            merge_identities: None,
+        };
+        let mut closed = Vec::new();
+        assert!(exec
+            .squeeze_closed_edge(
+                &mut k,
+                &original,
+                &mut b,
+                face,
+                u,
+                e,
+                true,
+                point,
+                None,
+                original.tolerance(),
+                &mut notes,
+                &mut closed,
+            )
+            .unwrap());
+        assert_eq!(closed.len(), 2);
+        for f in incident {
+            assert_eq!(face4::edges(&b, f, None, false, None).unwrap().len(), 3);
+            let across = closed
+                .iter()
+                .find_map(|&(g, across)| (g == f).then_some(across))
+                .unwrap();
+            assert!(exec
+                .closed_on_both_sides(&original, &b, &closed, f, across)
+                .unwrap());
+        }
+        assert!(exec.closed_faces(&k, &original, &mut b, &closed).is_ok());
+    }
+
+    /// The ducts have sections [8,14] x [3,9] and [4+z,10+z] x [6,12].
+    /// Their upper internal corner runs from z = 10 to the top at z = 12.
+    /// Moving the top to 8 consumes that entire segment, while both supporting
+    /// walls retain material below it. Moving only to 11 retains part of it.
+    /// The original block volume is 432*12 + 3*(16+18) = 5286: integrate the
+    /// overlap width 2+z on [0,4] and 10-z on [4,10]. This is a closure-check
+    /// snapshot, not a claim that its untrimmed faces are a finished result.
+    /// Without the sweep witness the single closure is refused in every case.
+    #[test]
+    fn a_consumed_support_corner_does_not_require_a_reciprocal_squeeze() {
+        use crate::boolean::api_brep::boolean_difference;
+        use crate::primitive::api_primitives::create_box;
+        use crate::topology::brep::mirror::transform_matrix;
+
+        let mut k = Kernel {
+            fixes: crate::kernel::UpstreamFixes::all(),
+            ..Kernel::default()
+        };
+        let base = create_box(&mut k, Point3::ZERO, 28.0, 18.0, 12.0).unwrap();
+        let a = create_box(&mut k, Point3::new(8.0, 3.0, -1.0), 6.0, 6.0, 14.0).unwrap();
+        let mut duct = create_box(&mut k, Point3::new(4.0, 6.0, -1.0), 6.0, 6.0, 14.0).unwrap();
+        transform_matrix(
+            &mut k,
+            &mut duct,
+            &[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [1.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            false,
+        )
+        .unwrap();
+        let cut = boolean_difference(&mut k, base, a).unwrap();
+        let mut original = boolean_difference(&mut k, cut, duct).unwrap();
+        original.refresh_cached_topology();
+        let top = bp1::faces(&original, None)
+            .unwrap()
+            .into_iter()
+            .find(|&f| {
+                matches!(face2::surface(&original, f).unwrap().unwrap().kind(),
+                    SurfaceKind::Plane(p) if p.evaluate_normal().z.abs() > 0.99
+                        && (p.position().origin().z - 12.0).abs() < 1e-9)
+            })
+            .unwrap();
+        let corner = bp1::edges(&original, None)
+            .unwrap()
+            .into_iter()
+            .find(|&e| {
+                straight_ends(&k, &original, e).unwrap().is_some_and(|ends| {
+                    ends.iter()
+                        .all(|p| (p.x - 14.0).abs() < 1e-9 && (p.y - 9.0).abs() < 1e-9)
+                        && (ends[0].z.min(ends[1].z) - 10.0).abs() < 1e-9
+                        && (ends[0].z.max(ends[1].z) - 12.0).abs() < 1e-9
+                })
+            })
+            .unwrap();
+        let incident = edge::faces(&original, corner, None).unwrap();
+        let [face, across] = incident.as_slice() else {
+            panic!("an internal support corner has two incident faces");
+        };
+        let faces = bp1::faces(&original, None).unwrap();
+        for (height, consumed) in [(8.0, true), (11.0, false), (13.0, false)] {
+            let mut b = original.clone_standing_for_self().unwrap();
+            let old = face2::surface(&original, top).unwrap().unwrap();
+            let fu = face2::outer_faceuse(&original, top).unwrap().unwrap();
+            let sign = if original.faceuse(fu).unwrap().orientation == OrientType::Same {
+                1.0
+            } else {
+                -1.0
+            };
+            let target = old
+                .create_offset_surface(&k, sign * (height - 12.0), b.tolerance())
+                .unwrap();
+            b.face_mut(top).unwrap().surface = target;
+            let mut exec = OffsetExecutive::new(OffsetOperation::LocalOperation, 0.0, b.tolerance());
+            exec.set_local_surfaces(&faces, Vec::new(), &[top]);
+            for &f in &faces {
+                exec.relate_faceuse(face2::upward_faceuse(&original, f).unwrap().unwrap(), f);
+            }
+            // Both ways of visiting the corner use the same geometric witness.
+            for (one, other) in [(*face, *across), (*across, *face)] {
+                let closed = [(one, Some((corner, other)))];
+                assert_eq!(
+                    exec.closed_faces(&k, &original, &mut b, &closed).is_ok(),
+                    consumed,
+                    "height={height}, visited={one:?}"
+                );
+            }
+        }
+    }
+
+    /// Two distinct edges shared by surviving faces can close in the same move.
+    /// Each must have its own reciprocal source-edge claim. The old per-face
+    /// singleton test rejected both valid pairs solely because there were two.
+    #[test]
+    fn several_closed_edges_are_matched_independently_on_each_surviving_face() {
+        let mut original = Brep::new();
+        let shell = original.add_shell().unwrap();
+        let fa = original.add_face(shell).unwrap();
+        let fb = original.add_face(shell).unwrap();
+        let v = original.add_vertex(Vec3::ZERO).unwrap();
+        let e1 = original.add_edge(v, v).unwrap();
+        let e2 = original.add_edge(v, v).unwrap();
+        let mut offset = Brep::new();
+        let shell = offset.add_shell().unwrap();
+        let oa = offset.add_face(shell).unwrap();
+        let ob = offset.add_face(shell).unwrap();
+        let original_of = |f| -> Result<Option<FaceId>> {
+            Ok([(oa, fa), (ob, fb)]
+                .into_iter()
+                .find_map(|(image, source)| (image == f).then_some(source)))
+        };
+        let pairs = [
+            (oa, Some((e1, fb))),
+            (ob, Some((e2, fa))),
+            (oa, Some((e2, fb))),
+            (ob, Some((e1, fa))),
+        ];
+        for edge in [e1, e2] {
+            assert_eq!(
+                closed_back_across(&pairs, oa, (edge, fb), fa, original_of).unwrap(),
+                Some(ob)
+            );
+            assert_eq!(
+                closed_back_across(&pairs, ob, (edge, fa), fb, original_of).unwrap(),
+                Some(oa)
+            );
+        }
+        let unmatched = [pairs[0], pairs[2], pairs[3]];
+        assert_eq!(
+            closed_back_across(&unmatched, oa, (e2, fb), fa, original_of).unwrap(),
+            None,
+            "the other edge's valid pair cannot explain this edge"
+        );
+        let duplicate = [pairs[0], pairs[1], pairs[2], pairs[3], pairs[3]];
+        assert_eq!(
+            closed_back_across(&duplicate, oa, (e1, fb), fa, original_of).unwrap(),
+            None,
+            "two back claims for one source edge are ambiguous"
+        );
     }
 
     /// The plane curve `(t, y(t), 0)` on `[0, 1]` as one Bézier curve of `y`'s degree, `y`

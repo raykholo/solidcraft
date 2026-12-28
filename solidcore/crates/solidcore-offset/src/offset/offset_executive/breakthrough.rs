@@ -637,6 +637,45 @@ pub(super) fn mark_void_side_orientations(
     Ok(())
 }
 
+/// A rebuilt patch whose loop runs backwards contributes the opposite material
+/// direction, even though its analytic surface and source face are unchanged.
+/// Untagged sheets (shells and callers without material winding) stay untagged.
+///
+/// # Errors
+/// Those of the attribute store; `BreakthroughWindingUnresolved` for a malformed tag.
+pub(super) fn reverse_void_side_orientation(
+    face: FaceId,
+    notifications: &mut OffsetNotifications<'_>,
+) -> Result<()> {
+    let key = (notifications.result_key_of)(EntityRef::Face(face)).key;
+    let Some(handle) = notifications
+        .attributes
+        .find_attribute(key, ids::OFFSET_VOID_ORIENT)
+    else {
+        return Ok(());
+    };
+    let Some(value) = notifications
+        .attributes
+        .get(handle)
+        .and_then(Attribute::long_value)
+    else {
+        return Err(SolidError::offset(
+            OP_WINDING,
+            OffsetFailure::BreakthroughWindingUnresolved { face: Some(face) },
+        ));
+    };
+    notifications
+        .attributes
+        .remove_attribute(key, handle, false)?;
+    let reversed = if value > 0 { -1 } else { 1 };
+    let handle = notifications.attributes.insert(Attribute::long(
+        ids::OFFSET_VOID_ORIENT,
+        reversed,
+        Behavior::Copy,
+    ))?;
+    notifications.attributes.add_attribute(key, handle)
+}
+
 /// Removes all temporary [`ids::OFFSET_VOID_ORIENT`] attributes from the live faces of `brep` in
 /// `notifications.attributes`.
 pub(super) fn clear_void_side_orientations(
