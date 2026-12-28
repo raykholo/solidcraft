@@ -240,7 +240,7 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
             return Err(e)
         }
         // a face that cannot be read as a torus is no round this takes off
-        Ok(None) | Err(_) => return Ok(false),
+        Ok(None) | Err(_) => { eprintln!("P42683 false line {}", line!()); return Ok(false) },
     };
     let Implicit::Torus {
         centre,
@@ -249,14 +249,14 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
         minor,
     } = read.implicit
     else {
-        return Ok(false);
+        { eprintln!("P42683 false line {}", line!()); return Ok(false) };
     };
     if read.past_axis {
-        return Ok(false);
+        { eprintln!("P42683 false line {}", line!()); return Ok(false) };
     }
     let tol = b.tolerance();
     if !(major > minor && minor > tol) {
-        return Ok(false);
+        { eprintln!("P42683 false line {}", line!()); return Ok(false) };
     }
     let mut about = Axis {
         origin: centre,
@@ -268,15 +268,15 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
         let sides = edge_faces(b, edge)?;
         if sides.as_slice() == [face] {
             if seam.replace(edge).is_some() {
-                return Ok(false);
+                { eprintln!("P42683 false line {}", line!()); return Ok(false) };
             }
             continue;
         }
         let Some(across) = sides.iter().copied().find(|&f| f != face) else {
-            return Ok(false);
+            { eprintln!("P42683 false line {}", line!()); return Ok(false) };
         };
         if sides.len() != 2 || !edge::is_closed(b, edge)? || !edge::is_manifold(b, edge)? {
-            return Ok(false);
+            { eprintln!("P42683 false line {}", line!()); return Ok(false) };
         }
         let Some(Implicit::Cone {
             origin,
@@ -285,17 +285,17 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
             tan_angle,
         }) = AnalyticSupport::of(face_surface(b, across)?).map(|s| s.implicit())
         else {
-            return Ok(false);
+            { eprintln!("P42683 false line {}", line!()); return Ok(false) };
         };
         let rel = origin - about.origin;
         if tan_angle != 0.0
             || !axis.is_parallel_to(about.dir, EFF_ZERO_DEG)
             || (rel - about.dir * rel.dot(about.dir)).length() > tol
         {
-            return Ok(false);
+            { eprintln!("P42683 false line {}", line!()); return Ok(false) };
         }
         let Some((middle, square, rim)) = circle_of(k, edge_curve(b, edge)?, tol)? else {
-            return Ok(false);
+            { eprintln!("P42683 false line {}", line!()); return Ok(false) };
         };
         let rel = middle - about.origin;
         let height = rel.dot(about.dir);
@@ -303,33 +303,33 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
             || square.cross(about.dir).length() * rim > tol
             || (rim - radius).abs() > tol
         {
-            return Ok(false);
+            { eprintln!("P42683 false line {}", line!()); return Ok(false) };
         }
         let p = [rim, height];
         rings.push((edge, across, p));
     }
     rings.sort_by(|a, z| a.2[0].total_cmp(&z.2[0]));
     let [(_, _, inner_at), (_, _, outer_at)] = rings.as_slice() else {
-        return Ok(false);
+        { eprintln!("P42683 false line {}", line!()); return Ok(false) };
     };
     if (inner_at[0] - (major - minor)).abs() > tol
         || inner_at[1].abs() > tol
         || outer_at[0] <= inner_at[0] + tol
         || outer_at[0] > major + tol
     {
-        return Ok(false);
+        { eprintln!("P42683 false line {}", line!()); return Ok(false) };
     }
     let mut rails = profile_rails(k, b, face, &about)?;
     rails.sort_by(|a, z| a.at[0].total_cmp(&z.at[0]));
     let [inner, outer] = rails.as_slice() else {
-        return Ok(false);
+        { eprintln!("P42683 false line {}", line!()); return Ok(false) };
     };
     if inner.piece.is_some()
         || outer.piece.is_some()
         || inner.into[1].abs() < 0.5
         || outer.into[1] * inner.into[1] >= 0.0
     {
-        return Ok(false);
+        { eprintln!("P42683 false line {}", line!()); return Ok(false) };
     }
     if inner.into[1] < 0.0 {
         about.dir = -about.dir;
@@ -338,15 +338,15 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
         }
     }
     let [(inner_edge, shaft, inner_at), (outer_edge, _, outer_at)] = rings.as_slice() else {
-        return Ok(false);
+        { eprintln!("P42683 false line {}", line!()); return Ok(false) };
     };
     if inner_at[1].abs() > tol || outer_at[1] >= -tol {
-        return Ok(false);
+        { eprintln!("P42683 false line {}", line!()); return Ok(false) };
     }
     if !edge::is_tangent_edge(k, b, *inner_edge, TANGENCY_TOL_DEG, false)?
         || edge::is_tangent_edge(k, b, *outer_edge, TANGENCY_TOL_DEG, false)?
     {
-        return Ok(false);
+        { eprintln!("P42683 false line {}", line!()); return Ok(false) };
     }
     let inner_vertex = edge_vertex(edge::start_vertex(b, *inner_edge)?, *inner_edge)?;
     let old_point = vertex::point(b, inner_vertex)?;
@@ -359,7 +359,7 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
     let normal = match b.faceuse(outside)?.orientation {
         OrientType::Same => about.dir,
         OrientType::Opposite => -about.dir,
-        _ => return Ok(false),
+        _ => { eprintln!("P42683 false line {}", line!()); return Ok(false) },
     };
     let centre = about.origin + shift;
     let extent = outer_at[0] + tol;
@@ -374,7 +374,7 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
     let (section, _) = cylinder_section_bounds(
         match support.kind() {
             SurfaceKind::Cone(c) => c,
-            _ => return Ok(false),
+            _ => { eprintln!("P42683 false line {}", line!()); return Ok(false) },
         },
         &plane,
         tol,
@@ -394,7 +394,7 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
             || edge_faces(b, edge)?.as_slice() != [*shaft]
             || !matches!(edge_curve(b, edge)?.kind(), CurveKind::Line(_))
         {
-            return Ok(false);
+            { eprintln!("P42683 false line {}", line!()); return Ok(false) };
         }
         let high = edge::start_vertex(b, edge)? != Some(inner_vertex);
         let curve = extend_line_seam(k, edge_curve(b, edge)?, high, shift.length(), tol)?;
@@ -421,8 +421,10 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
     let inner_edge = *inner_edge;
     let outer_edge = *outer_edge;
     let shaft = *shaft;
-    commit_ring_removal(k, b, |k, b| {
+    eprintln!("P42683 edit begins partial_seam={seam:?}");
+    let edited = commit_ring_removal(k, b, |k, b| {
         install_extended_surface(k, b, shaft, continued)?;
+        eprintln!("P42683 step 1");
         if let Some(side) = plan.side_edges[0] {
             let old = edge::interval(b, side)?;
             let span = if plan.side_at_high[0] {
@@ -444,8 +446,11 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
                 }
             }
         }
+        eprintln!("P42683 step 2");
         ignore_status(set_vertex_point(k, b, inner_vertex, new_point))?;
+        eprintln!("P42683 step 3");
         install_curve(k, b, inner_edge, Some(circle))?;
+        eprintln!("P42683 step 4");
         with_kernel_callbacks(k, b, |k, b, env| {
             let owner = (env.key_of)(EntityRef::Face(face));
             brep_p2::replace_surface(
@@ -459,6 +464,7 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
                 false,
             )
         })?;
+        eprintln!("P42683 step 5");
         if let Some(seam) = seam {
             with_kernel_callbacks(k, b, |k, b, env| {
                 crate::topology::brep::p4::delete_edge(
@@ -470,14 +476,28 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
                 )
             })?;
         }
+        eprintln!("P42683 step 6");
         for edge in [inner_edge, outer_edge] {
             let tolerance = edge::tolerance(b, edge)?;
             for eu in b.edge(edge)?.edgeuses.clone() {
-                get_or_create_uv_trim_curve(k, b, eu, false, false, true)?.status?;
+                let made = get_or_create_uv_trim_curve(k, b, eu, false, false, true)?;
+                eprintln!("P42683 edge={edge:?} use={eu:?} trim={:?} tolerance={tolerance} now={}", made.status, edge::tolerance(b, edge)?);
+                made.status?;
                 let owner = eu1::face(b, eu)?.ok_or_else(|| null("a shoulder rail has no face"))?;
                 let trim = eu1::uv_trim_curve(b, eu)?
                     .0
                     .ok_or_else(|| uv_trim_not_made(eu))?;
+                for bound in [tolerance.min(tol), tol, 2.0 * tol, 1e-5, 1e-4] {
+                    let lift = certified_lift(
+                        k,
+                        face_surface(b, owner)?,
+                        trim,
+                        edge_curve(b, edge)?,
+                        edge::interval(b, edge)?,
+                        bound,
+                    );
+                    eprintln!("P42683 lift owner={owner:?} bound={bound} ok={} err={:?}", lift.is_ok(), lift.err());
+                }
                 certified_lift(
                     k,
                     face_surface(b, owner)?,
@@ -491,9 +511,13 @@ pub fn remove_consumed_shoulder(k: &mut Kernel, b: &mut Brep, face: FaceId) -> R
                 return Err(stopped(RemovalStop::SharpEdgeOffItsFaces));
             }
         }
+        eprintln!("P42683 step 7");
         b.refresh_cached_topology();
+        eprintln!("P42683 step 8");
         Ok(())
-    })?;
+    });
+    eprintln!("P42683 edited={edited:?}");
+    edited?;
     Ok(true)
 }
 
