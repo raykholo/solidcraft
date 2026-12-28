@@ -14,7 +14,9 @@ use crate::nurbs::b_spline_curve::p1::{BSplineCurveForm, KnotType};
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface::p1::{BSplineSurfaceForm, CanonicalSurfaceData};
 use crate::nurbs::b_spline_surface::{BSplineSurface, SurfParamType};
+use crate::surface::extend::Continuity;
 use crate::surface::implicit::{lies_on, AnalyticSupport};
+use crate::surface::side::BoxSide;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::Surface;
 use core::f64::consts::FRAC_1_SQRT_2;
@@ -816,15 +818,18 @@ impl TightCornerSpec {
     /// preserving its parameter on both sides. Invert the stored rational form, whose
     /// parameters define these spans, rather than tracing through an analytic surface's
     /// polar converter at their common knot. Certify the lift on `cylinder_surface`
-    /// itself. Returns `Ok(None)` if `cylinder_surface`
+    /// itself. If the seam runs axially past an end section, extend the cylinder exactly,
+    /// keeping its existing parameters and trims. The caller must retain that surface.
+    /// Returns `Ok(None)` if `cylinder_surface`
     /// does not admit this exact lift within `1e-12 * size`.
     ///
     /// # Errors
     ///
-    /// Those of surface evaluation, curve drop, foot solving, and curve creation.
+    /// Those of surface evaluation, exact axial extension, curve drop, foot solving,
+    /// and curve creation.
     pub fn cylinder_seam_uv_curve(
         k: &Kernel,
-        cylinder_surface: &Surface,
+        cylinder_surface: &mut Surface,
         seam_3d: &Curve,
         tol: f64,
     ) -> Result<Option<BSplineCurve>> {
@@ -851,6 +856,17 @@ impl TightCornerSpec {
             }
         }
         let parameter_surface = Surface::from(form.into_owned());
+        // Only the original knots split angular pullbacks. Extending the linear
+        // ruling can add an axial knot, which is not a circle-span meridian.
+        Self::extend_cylinder_for_seam(k, cylinder_surface, seam_3d, tol)?;
+        let parameter_surface = if cylinder_surface.natural_uv_domain_with_nurb(k)? == domain {
+            parameter_surface
+        } else {
+            let Some(form) = as_b_spline(k, cylinder_surface)? else {
+                return Ok(None);
+            };
+            Surface::from(form.into_owned())
+        };
         if knot_sections.is_empty() {
             return Self::cylinder_seam_uv_span(
                 k,
@@ -952,6 +968,83 @@ impl TightCornerSpec {
         Ok(Some(BSplineCurve::create_by_joining(&mut pieces, None)?))
     }
 
+    /// A drafted seam can turn back past its wall end before reaching the base apex.
+    /// Its positive rational control hull bounds its axial reach. Only extend when the
+    /// exact curve's directional extrema leave the current box by more than the drop's
+    /// existing tolerance; an in-domain seam keeps its surface and lift bit for bit.
+    /// Extend to the hull, rather than a rounded extremum, so the new box encloses the
+    /// entire conic. Natural continuation along a cylinder's ruling is exact.
+    fn extend_cylinder_for_seam(
+        k: &Kernel,
+        cylinder: &mut Surface,
+        seam: &Curve,
+        tol: f64,
+    ) -> Result<()> {
+        if cylinder.evaluation_domain(k)?.is_none() {
+            return Ok(());
+        }
+        let Some(form) = as_b_spline(k, cylinder)? else {
+            return Ok(());
+        };
+        let domain = form.natural_uv_domain();
+        let (end, low_side, high_side) = if form.degree(SurfParamType::U) == 1 {
+            (
+                Point2::new(domain.max.x, domain.min.y),
+                BoxSide::UMin,
+                BoxSide::UMax,
+            )
+        } else if form.degree(SurfParamType::V) == 1 {
+            (
+                Point2::new(domain.min.x, domain.max.y),
+                BoxSide::VMin,
+                BoxSide::VMax,
+            )
+        } else {
+            return Ok(());
+        };
+        let start = form.evaluate_point(domain.min)?;
+        let finish = form.evaluate_point(end)?;
+        let Some((length, axis)) = (finish - start).length_and_unit() else {
+            return Ok(());
+        };
+        let Some(spline) = seam.b_spline_base() else {
+            return Ok(());
+        };
+        let canonical = spline.canonical()?;
+        if !canonical.weights.iter().all(|&w| w > 0.0) {
+            return Ok(());
+        }
+        let (mut low, mut high) = (0.0_f64, length);
+        for point in &canonical.control_points {
+            let along = (*point - start).dot(axis);
+            low = low.min(along);
+            high = high.max(along);
+        }
+        if low >= -tol && high <= length + tol {
+            return Ok(());
+        }
+        let [first, last] = seam.directional_ends(k, &seam.natural_interval(), axis)?;
+        eprintln!("[seam-probe axial] domain={domain:?} start={start:?} finish={finish:?} axis={axis:?} length={length} hull={low},{high} actual={},{}", (first - start).dot(axis), (last - start).dot(axis));
+        let mut sides = Vec::new();
+        let mut distance = 0.0_f64;
+        if (first - start).dot(axis) < -tol {
+            sides.push(low_side);
+            distance = distance.max(-low);
+        }
+        if (last - finish).dot(axis) > tol {
+            sides.push(high_side);
+            distance = distance.max(high - length);
+        }
+        if !sides.is_empty() {
+            // Do not continue a merely ruled surface as though it were a cylinder.
+            certified_cylinder(k, cylinder, tol)?;
+            *cylinder = cylinder
+                .extended_sides_keeping_parameters(k, &sides, Continuity::Natural, distance)?
+                .surface;
+        }
+        Ok(())
+    }
+
     /// The exact rational cubic pullback within one angular span of the cylinder.
     fn cylinder_seam_uv_span(
         k: &Kernel,
@@ -964,6 +1057,7 @@ impl TightCornerSpec {
         let domain = parameter_surface.natural_uv_domain_with_nurb(k)?;
         let dropped = parameter_surface
             .drop_curve::<NoObject>(k, &domain, seam_3d, &curve_ivl, tol, false, None, true)?;
+        eprintln!("[seam-probe span] interval={curve_ivl:?} domain={domain:?} curves={} error={}", dropped.uv_curves.len(), dropped.max_drop_to_surf);
         let ([drop], false) = (dropped.uv_curves.as_slice(), dropped.max_drop_to_surf > tol) else {
             return Ok(None);
         };
@@ -1054,6 +1148,7 @@ impl TightCornerSpec {
                 let w_pt = try_uv.evaluate_point(try_uv.natural_interval().evaluate(s_at))?;
                 let on_round = cylinder_surface.evaluate_point(k, Point2::new(w_pt.x, w_pt.y))?;
                 if on_round.distance(want) > UV_LIFT_REL_TOL * size {
+                    eprintln!("[seam-probe certificate] s={s_at} uv={w_pt:?} distance={} limit={}", on_round.distance(want), UV_LIFT_REL_TOL * size);
                     holds = false;
                     break;
                 }

@@ -1286,13 +1286,20 @@ pub fn build_bridge_join_edge(
             bridge.base_is_rail0,
             from_wall_to_floor,
         )?);
-        let flank_surface = pseudo
+        let mut flank_surface = pseudo
             .geom(flank_geom)?
             .fillet_surface(None)?
             .ok_or_else(|| {
                 SolidError::invalid_input(OP_BRIDGE, "flanking solver missing fillet surface")
             })?
             .clone();
+        let flank_domain = flank_surface.natural_uv_domain_with_nurb(k)?;
+        eprintln!("[seam-probe cylinder] side={side} geom={flank_geom:?} natural={flank_domain:?} step={:?}", flank_surface.step_uv_domain_with_nurb(k)?);
+        let seam_ivl = curve_3d.natural_interval();
+        for t in [seam_ivl.min(), seam_ivl.max()] {
+            let point = curve_3d.evaluate_point(k, t)?;
+            eprintln!("[seam-probe before] t={t} point={point:?} uv={:?}", drop_on_surface(k, &flank_surface, point)?);
+        }
         let uv_flank = if bridge.chord {
             TightCornerSpec::line_seam_uv_curve(k, &flank_surface, &curve_3d, bridge.tol)?
                 .ok_or_else(|| {
@@ -1302,7 +1309,7 @@ pub fn build_bridge_join_edge(
                     )
                 })?
         } else {
-            TightCornerSpec::cylinder_seam_uv_curve(k, &flank_surface, &curve_3d, bridge.tol)?
+            TightCornerSpec::cylinder_seam_uv_curve(k, &mut flank_surface, &curve_3d, bridge.tol)?
                 .ok_or_else(|| {
                     SolidError::invalid_input(
                         OP_BRIDGE,
@@ -1310,6 +1317,13 @@ pub fn build_bridge_join_edge(
                     )
                 })?
         };
+
+        eprintln!("[seam-probe after] domain={:?} uv_ends={:?},{:?}", flank_surface.natural_uv_domain_with_nurb(k)?, uv_flank.evaluate_point(seam_ivl.min())?, uv_flank.evaluate_point(seam_ivl.max())?);
+        if flank_surface.natural_uv_domain_with_nurb(k)? != flank_domain {
+            pseudo
+                .geom_mut(flank_geom)?
+                .set_fillet_surface(Some(flank_surface));
+        }
 
         set_edge_curve(pseudo.brep_mut(), section, Some(curve_3d))?;
         pseudo.set_edgeuse_uv_curve(eu_bridge, Some(uv_bridge), true, true)?;
@@ -1699,7 +1713,7 @@ mod tests {
 
         for from_wall_to_floor in [true, false] {
             let seam_3d = Curve::from(spec.seam_curve(0, from_wall_to_floor).unwrap());
-            let uv = TightCornerSpec::cylinder_seam_uv_curve(&k, &cyl, &seam_3d, 1e-6)
+            let uv = TightCornerSpec::cylinder_seam_uv_curve(&k, &mut cyl, &seam_3d, 1e-6)
                 .unwrap()
                 .expect("exact rational cubic UV lift should succeed on cylinder");
             for i in 0..=40 {
@@ -1769,7 +1783,7 @@ mod tests {
                 }
                 for forward in [false, true] {
                     let seam = Curve::from(spec.seam_curve(0, forward).unwrap());
-                    let uv = TightCornerSpec::cylinder_seam_uv_curve(&k, &cylinder, &seam, 1e-6)
+                    let uv = TightCornerSpec::cylinder_seam_uv_curve(&k, &mut cylinder, &seam, 1e-6)
                         .unwrap()
                         .expect("the conic lifts exactly across the cylinder's knots");
                     for j in 0..=64 {
@@ -1789,21 +1803,86 @@ mod tests {
         }
     }
 
-    /// The analytic cylinder must use the same UV lift as its stored rational form.
-    /// As in the command part, O=(30*t+5/c,30*t+5/c,30), and the ball centre is
-    /// C=(30*t+R*(1-s)/c,30*t+R*(1-s)/c,30-R), with s=sin(a), c=cos(a), t=tan(a).
-    /// Its flanking circle turns through acos(s)=90 degrees-a. Thus the -2 degree
-    /// seam crosses a knot of a two-span cylinder even though it is one conic.
-    /// This isolates the analytic conversion path rejected in the command part;
-    /// its pre-fix failure is to be checked alongside that command regression.
-    /// The 0 degree R6 and +2 degree R5.1 rows retain working
-    /// one-span neighbors. Swapping walls, UV axes and seam direction cannot change
-    /// S(uv(t))=C(t); reflecting or turning the part preserves that identity too.
-    fn check_analytic_cylinder_seam_lift(x_sign: f64, y_sign: f64) {
+    /// The app's wall/base rail order is `[wall, base]` at both joins. Its cylinder
+    /// starts (or ends, on the other flank) at `U + R*n`, rather than twenty millimetres
+    /// behind the seam. Match `cylinder_fillet_geom_parts_of`: choose the positive
+    /// sweep about the station direction, then put the ruling in U.
+    fn trimmed_flanking_cylinder(
+        k: &Kernel,
+        spec: TightCornerSpec,
+        side: usize,
+        axis_forward: bool,
+        swapped: bool,
+        degrees: f64,
+    ) -> Surface {
         use crate::geom::axis2_placement::Axis2Placement;
         use crate::nurbs::b_spline_curve::NurbCircleParam;
         use crate::nurbs::b_spline_surface::BSplineSurface;
         use crate::surface::cone::Cone;
+
+        let normal = spec.wall_normals[side];
+        let wall = spec.wall_rail_ends()[side];
+        let away = spec.flanking_wall_tangents().unwrap()[side];
+        let far = if away.x.abs() > 0.5 { 60.0 } else { 40.0 };
+        let length = far - wall.dot(away);
+        let centre = wall + normal * spec.round_radius;
+        let (start, axis) = if axis_forward {
+            (centre, away)
+        } else {
+            (centre + away * length, -away)
+        };
+        let (wall_radial, base_radial) = (-normal, -spec.base_normal);
+        let x_axis = if axis.dot(wall_radial.cross(base_radial)) > 0.0 {
+            wall_radial
+        } else {
+            base_radial
+        };
+        let y_axis = axis.cross(x_axis).unitize().unwrap();
+        let mut placement = Axis2Placement::default();
+        placement.set_canonical(start, x_axis, y_axis).unwrap();
+        let mut patch = BSplineSurface::create_cone_patch(
+            &placement,
+            spec.round_radius,
+            spec.round_radius,
+            0.0,
+            90.0 - degrees,
+            length,
+            NurbCircleParam::Quadratic,
+        )
+        .unwrap();
+        if swapped {
+            patch.swap_uv().unwrap();
+        }
+        let mut cone = Cone::new_bounded(
+            placement.origin(),
+            placement.x_axis(),
+            placement.y_axis(),
+            spec.round_radius,
+            spec.round_radius,
+            0.0,
+            90.0 - degrees,
+            length,
+            swapped,
+            false,
+            false,
+        );
+        cone.reparameterize(k, &patch.natural_uv_domain()).unwrap();
+        Surface::from(cone)
+    }
+
+    /// O=(30*t+5/c,30*t+5/c,30), C=(q,q,30-R), q=30*t+R*(1-s)/c.
+    /// Write the first seam's plane as x=Vx+A*(y-30*t)+B*(z-30), where
+    /// A=(q-Vx)/(q-30*t), B=t*(1-A). On its radius-R circle the minimum x is
+    /// q-R*B-R*sqrt(A*A+B*B), when that radial direction is within the arc.
+    /// At -2 degrees, R8 this is 4.2261628763, behind Ux=4.2384469445 by
+    /// 0.0122840682 mm. Endpoints alone fit the cylinder, but the interior does not.
+    /// Without axial continuation the bounded lift cannot represent that interior point.
+    /// Both test entry points below therefore fail without the domain correction.
+    /// The zero and positive drafts are in-domain neighbors: require their stored
+    /// surface data and evaluations to remain identical. Swap walls, UV axes,
+    /// axial direction and seam direction; reflect and turn the whole frame.
+    fn check_analytic_cylinder_seam_lift(x_sign: f64, y_sign: f64) {
+        use crate::blend::fillet_section::station::as_b_spline;
 
         let k = Kernel::default();
         let transform = |p: Point3| Point3::new(x_sign * p.x, y_sign * p.y, p.z);
@@ -1821,64 +1900,53 @@ mod tests {
                     radius,
                 )
                 .unwrap();
-                let centre = spec.base_apex().unwrap() + spec.base_normal * radius;
-                for (side, normal) in spec.wall_normals.into_iter().enumerate() {
-                    let x_axis = -normal;
-                    let radial_tangent = -spec.base_normal - x_axis * x_axis.dot(-spec.base_normal);
-                    let y_axis = radial_tangent.unitize().unwrap();
-                    let z_axis = x_axis.cross(y_axis);
-                    let mut placement = Axis2Placement::default();
-                    placement
-                        .set_canonical(centre - z_axis * 20.0, x_axis, y_axis)
-                        .unwrap();
-                    for swapped in [false, true] {
-                        let mut patch = BSplineSurface::create_cone_patch(
-                            &placement,
-                            radius,
-                            radius,
-                            0.0,
-                            90.0 - degrees,
-                            60.0,
-                            NurbCircleParam::Quadratic,
-                        )
-                        .unwrap();
-                        if swapped {
-                            patch.swap_uv().unwrap();
-                        }
-                        // The same analytic representation as class_cylinder, rather
-                        // than the raw NURBS fixture above. Reparameterize builds its net.
-                        let mut cone = Cone::new_bounded(
-                            placement.origin(),
-                            placement.x_axis(),
-                            placement.y_axis(),
-                            radius,
-                            radius,
-                            0.0,
-                            90.0 - degrees,
-                            60.0,
-                            swapped,
-                            false,
-                            false,
-                        );
-                        cone.reparameterize(&k, &patch.natural_uv_domain()).unwrap();
-                        let cyl = Surface::from(cone);
-                        for forward in [false, true] {
-                            let seam = Curve::from(spec.seam_curve(side, forward).unwrap());
-                            let uv = TightCornerSpec::cylinder_seam_uv_curve(&k, &cyl, &seam, 1e-6)
-                                .unwrap()
-                                .expect("the analytic cylinder has the exact piecewise UV lift");
-                            for j in 0..=64 {
-                                let t = f64::from(j) / 64.0;
-                                let parameter = uv.evaluate_point(t).unwrap();
-                                let actual = cyl
-                                    .evaluate_point(&k, Point2::new(parameter.x, parameter.y))
-                                    .unwrap();
-                                let expected = seam.evaluate_point(&k, t).unwrap();
-                                assert!(
-                                    actual.distance(expected) < 1e-11,
-                                    "draft {degrees}, signs {x_sign},{y_sign}, side {side}, \
-                                     swapped {swapped}, forward {forward}, t {t}"
+                for side in [0, 1] {
+                    for axis_forward in [false, true] {
+                        for swapped in [false, true] {
+                            for forward in [false, true] {
+                                let mut cyl = trimmed_flanking_cylinder(
+                                    &k, spec, side, axis_forward, swapped, degrees,
                                 );
+                                let original = cyl.clone();
+                                let before = cyl.natural_uv_domain_with_nurb(&k).unwrap();
+                                let seam = Curve::from(spec.seam_curve(side, forward).unwrap());
+                                let uv = TightCornerSpec::cylinder_seam_uv_curve(
+                                    &k, &mut cyl, &seam, 1e-6,
+                                )
+                                .unwrap()
+                                .expect("the seam lifts on the cylinder including its axial overhang");
+                                let after = cyl.natural_uv_domain_with_nurb(&k).unwrap();
+                                if degrees < 0.0 {
+                                    assert_ne!(before, after, "the outward seam needs axial room");
+                                } else {
+                                    assert_eq!(before, after);
+                                    assert_eq!(
+                                        as_b_spline(&k, &cyl).unwrap().unwrap().canonical().unwrap(),
+                                        as_b_spline(&k, &original)
+                                            .unwrap()
+                                            .unwrap()
+                                            .canonical()
+                                            .unwrap()
+                                    );
+                                }
+                                for j in 0..=64 {
+                                    let t = f64::from(j) / 64.0;
+                                    let parameter = uv.evaluate_point(t).unwrap();
+                                    let actual = cyl
+                                        .evaluate_point(&k, Point2::new(parameter.x, parameter.y))
+                                        .unwrap();
+                                    let expected = seam.evaluate_point(&k, t).unwrap();
+                                    assert!(actual.distance(expected) < 1e-11);
+                                    if degrees >= 0.0 {
+                                        let old = original
+                                            .evaluate_point(&k, Point2::new(parameter.x, parameter.y))
+                                            .unwrap();
+                                        assert_eq!(
+                                            actual.to_array().map(f64::to_bits),
+                                            old.to_array().map(f64::to_bits)
+                                        );
+                                    }
+                                }
                             }
                         }
                     }

@@ -1,0 +1,1 @@
+blend: extend the exact flanking cylinder on its existing parameters to contain a tight-corner seam's axial turn on outward-drafted walls, preserving in-domain seam lifts (#42253)

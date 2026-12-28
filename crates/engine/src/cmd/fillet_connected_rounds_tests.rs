@@ -3405,10 +3405,13 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
 /// h=8*(1-sin(-2 degrees)) is about 8.279 mm, below the 30 mm wall height;
 /// q+R is below 40 mm and the ball's bottom is z=14, clearing the other faces.
 /// Each orientation pairs the working straight neighbors with the drafted cases.
-/// The outward R8 row also requires the lift to invert the cylinder's rational
-/// form at its internal knot, before certifying it on the actual analytic surface.
-/// Without that correction the bridge is accepted, then disarmed when the lift
-/// returns no first span; the eventual R5 curvature refusal hides that failure.
+/// The outward R8 row also requires the cylinder to cover the seam's axial turn.
+/// With Vx=30t+5c, A=(q-Vx)/(q-30t), B=t*(1-A), the seam's plane is
+/// x=Vx+A*(y-30t)+B*(z-30). Its minimum x on the flanking circle is
+/// q-R*B-R*sqrt(A*A+B*B)=4.2261628763, behind Ux=4.2384469445.
+/// Without the domain extension the bridge is accepted, then disarmed when the
+/// lift clamps that interior excursion to its end section. Each orientation fails
+/// at the outward row; its six preceding working neighbors must stay unchanged.
 fn check_top_round_over_drafted_corner(x_sign: f64, y_sign: f64) {
     for (angle, radius, want) in [
         (0.0, 6.0, 71_097.920_096_021_3),
