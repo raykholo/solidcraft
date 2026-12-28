@@ -1,0 +1,1 @@
+offset: tools with closed variable rounds retain the adaptive radius-fit joints that place their checked pieces (#42139)

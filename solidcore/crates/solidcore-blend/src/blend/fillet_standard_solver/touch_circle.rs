@@ -127,6 +127,15 @@ pub fn round_corners(
     let Ok(law_corners) = law.law.corner_parameters(&law.interval, law.reverse) else {
         return Ok(corners);
     };
+    eprintln!(
+        "ROUND_CORNERS: smooth={smooth} strips={} whole={} angular={} law={} interval={:?} reverse={}",
+        law.law.divides_at_rounding,
+        smooth_laws_whole(),
+        corners.len(),
+        law_corners.len(),
+        law.interval,
+        law.reverse
+    );
     if law_corners.is_empty() {
         return Ok(corners);
     }

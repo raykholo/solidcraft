@@ -2057,7 +2057,10 @@ impl GnSectionFsg {
                 Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => {
                     return Err(e)
                 }
-                Err(_) if feet_check => return Ok(None),
+                Err(error) if feet_check => {
+                    eprintln!("ROUND_STATION failed: s={s} seed={seed:?} radii={r:?} sides={side:?} solve_tol={solve_tol}: {error:?}");
+                    return Ok(None);
+                }
                 Err(e) => return Err(e),
             };
             for (f, &rf) in r.iter().enumerate() {
@@ -2077,7 +2080,9 @@ impl GnSectionFsg {
                         s
                     };
                     let rail: &BSplineCurve = if f == 0 { rail1 } else { rail2 };
-                    if rail.evaluate_point(at)?.distance(rho) > tol {
+                    let gap = rail.evaluate_point(at)?.distance(rho);
+                    if gap > tol {
+                        eprintln!("ROUND_STATION rail gap: s={s} at={at} support={f} gap={gap} tol={tol} seed={seed:?}");
                         return Ok(None);
                     }
                     continue;
@@ -2092,6 +2097,7 @@ impl GnSectionFsg {
             stations.push(st);
         }
 
+        eprintln!("ROUND_STATIONS solved: count={} radii={r:?} sides={side:?} tol={tol}", stations.len());
         // the certificate
         let mut pieces = 0;
         let certified = self.certify(
@@ -3005,6 +3011,14 @@ impl GnSectionFsg {
                     all = false;
                 }
             }
+            let worst = bounds
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| a.total_cmp(b))
+                .map(|(j, bound)| {
+                    (stations.get(j).map(|s| s.s), stations.get(j + 1).map(|s| s.s), *bound)
+                });
+            eprintln!("ROUND_CERTIFY: round={rounds} stations={} halvings={halvings} budget={budget} unproved={unproved} target={target} worst={worst:?}", stations.len());
             if all {
                 break;
             }
