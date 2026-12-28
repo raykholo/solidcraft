@@ -4673,6 +4673,7 @@ fn make_other_faces(
                 other_keep_void(operation),
             )?
         };
+        seam_note(format_args!("PIECE copy {operation:?} face={f:?} original={original:?}\n"));
         let original_void = if let Some(r) = original {
             void(primary, r)?
         } else {
@@ -4696,6 +4697,10 @@ fn make_other_faces(
         } else {
             MadeFaceuse::default()
         };
+        seam_note(format_args!(
+            "PIECE copied {operation:?} face={f:?} old={:?} new={:?} made={:?}\n",
+            made.old_region, made.new_region, made.faces,
+        ));
         if !preclassified.is_empty() && !all_opaque {
             copied_faces.extend(made.faces.iter().copied());
             let regions_after = bp::regions(primary, None)?.len();
@@ -5072,6 +5077,74 @@ fn void_sided_cone(k: &mut Kernel, b: &mut Brep, f: FaceId) -> Result<bool> {
 }
 
 // true means imprint-only or imprint/classify: preserve normal topology and exit.
+/// Diagnostic output never changes the operation on a closed stderr pipe.
+pub(crate) fn seam_note(args: core::fmt::Arguments<'_>) {
+    let _ = std::io::Write::write_fmt(&mut std::io::stderr(), args);
+}
+
+fn seam_regions(b: &Brep, operation: BooleanOperation, stage: &str) -> Result<()> {
+    for r in bp::regions(b, None)? {
+        seam_note(format_args!(
+            "PIECE region {operation:?} {stage} {r:?} void={} shells={:?} infinite={}\n",
+            b.region(r)?.is_void(), b.region(r)?.shells, b.infinite_region() == Some(r),
+        ));
+    }
+    for &f in b.face_list() {
+        let sides = face::faceuses(b, f)?.0.map(|fu| region_pair(b, fu)).transpose();
+        seam_note(format_args!("PIECE result {operation:?} {stage} {f:?} sides={sides:?}\n"));
+    }
+    Ok(())
+}
+
+fn seam_pieces(
+    kernels: &BooleanKernels<'_>,
+    primary: &Brep,
+    other: &Brep,
+    operation: BooleanOperation,
+    faces: &Faces,
+) -> Result<()> {
+    for reverse in [false, true] {
+        let (source, opposite, source_k, opposite_k, keep, delete) = if reverse {
+            (other, primary, kernels.other(), &*kernels.primary, &faces.other_keep, &faces.other_delete)
+        } else {
+            (primary, other, &*kernels.primary, kernels.other(), &faces.keep, &faces.delete)
+        };
+        // All added solves run on copies. No lazy trim edit reaches either operand.
+        let mut copy = opposite.clone_sharing_surface_caches();
+        let query = BrepQuery::of_brep(&copy);
+        for &f in source.face_list() {
+            let selected = if keep.contains(&f) { "keep" } else if delete.contains(&f) {
+                "delete"
+            } else { "unlisted" };
+            let sample = face::calculate_an_internal_point_snapshot(source_k, source, f);
+            match sample {
+                Ok(point) => {
+                    let class = query.point_3d_classify(opposite_k, &mut copy, point, crate::math::EFF_ZERO, true)
+                        .map(|pc| (pc.point_class(), pc.object()));
+                    let side = match class.as_ref() {
+                        Ok((PointClassType::Region, Some(EntityRef::Region(r)))) => {
+                            match copy.region(*r) {
+                                Ok(region) => Some(region.is_void()),
+                                Err(_) => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    let distance = query.seam_distance(opposite_k, &mut copy, point);
+                    seam_note(format_args!(
+                        "PIECE selected {operation:?} other={reverse} face={f:?} selected={selected} sample={point:?} class={class:?} void={side:?} boundary_distance={distance:?} uv={:?}\n",
+                        source.face(f)?.uv_domain,
+                    ));
+                }
+                Err(err) => seam_note(format_args!(
+                    "PIECE selected {operation:?} other={reverse} face={f:?} selected={selected} sample_error={err:?}\n",
+                )),
+            }
+        }
+    }
+    Ok(())
+}
+
 fn editing_stages(
     kernels: &mut BooleanKernels<'_>,
     primary: &mut Brep,
@@ -5221,6 +5294,9 @@ fn editing_stages(
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
     }
+    if let Err(err) = seam_pieces(kernels, primary, other, operation, faces) {
+        seam_note(format_args!("PIECE snapshot_error {operation:?} {err:?}\n"));
+    }
     if operation == BooleanOperation::ImprintClassify || options.imprint_and_classify_faces {
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
@@ -5295,6 +5371,8 @@ fn editing_stages(
             faces,
         )?;
     }
+    let snapshot = seam_regions(primary, operation, "copied");
+    seam_note(format_args!("PIECE copied_snapshot {operation:?} {snapshot:?}\n"));
     let infinite_current = update_infinite(primary, intersector, attributes)?;
     if operation == BooleanOperation::Intersection {
         let (edges, _) = intersector.common_edges(primary, other)?;
@@ -5328,12 +5406,18 @@ fn editing_stages(
             attributes,
             intersector.object_key(false, MergeEntity::Region(r)),
         ) {
+            seam_note(format_args!(
+                "PIECE label {operation:?} region={r:?} primary_solid={} other_solid={}\n",
+                data.has_any_solid(1), data.has_any_solid(2),
+            ));
             let solid = result_solid(operation, data, void(primary, r)? == 0);
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         } else if let (true, Some(solid)) = (joined.contains(&r), deleted_face_sides(operation)) {
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         }
     }
+    let snapshot = seam_regions(primary, operation, "labelled");
+    seam_note(format_args!("PIECE labelled_snapshot {operation:?} {snapshot:?}\n"));
     if !infinite_current
         || void(
             primary,
@@ -5389,6 +5473,8 @@ fn editing_stages(
     for (r, flag) in preserved {
         primary.region_mut(r)?.set_is_void(flag);
     }
+    let snapshot = seam_regions(primary, operation, "nested");
+    seam_note(format_args!("PIECE nested_snapshot {operation:?} {snapshot:?}\n"));
     intersector.propagate_regions(kernels, primary, other, attributes, operation)?;
     // #2963: remove only an extraneous cone sheet in an otherwise solid result.
     // Region flags alone are provisional during extrusion and cannot prove this.

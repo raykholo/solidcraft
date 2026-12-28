@@ -1843,6 +1843,9 @@ fn solid_result_holds(
         }
     }
     if !material {
+        super::merge::p4::seam_note(format_args!(
+            "PIECE no_material {operation:?} faces={}\n", result.face_list().len(),
+        ));
         return Err(SolidError::boolean(
             OP_BOOLEAN,
             BooleanFailure::ResultBoundsNoMaterial,

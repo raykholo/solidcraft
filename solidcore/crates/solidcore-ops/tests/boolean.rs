@@ -76,6 +76,7 @@ fn two_overlapping_boxes() {
 /// The primitive volumes are 2 pi^2 R r^2 and 4 pi s^3/3. Subtracting the cap
 /// from the torus gives intersect, adding it to the sphere gives union, and
 /// sphere - torus + cap gives the sphere cut by the torus.
+/// Swapping the operands preserves union and intersect; torus minus sphere is the cap itself.
 /// The y-offset row is the issue's working neighbour, with the same volume by rotation.
 #[test]
 fn a_ring_standing_out_of_a_ball_except_at_its_seam_corner_keeps_the_sliver() {
@@ -103,17 +104,28 @@ fn a_ring_standing_out_of_a_ball_except_at_its_seam_corner_keeps_the_sliver() {
         ("quarter turn", [0.001, 0.0, 0.0], sideways),
         ("working neighbour", [0.0, 0.001, 0.0], upright),
     ] {
-        for (op, want) in [
-            (BooleanOp::Intersect, torus - sliver),
-            (BooleanOp::Union, sphere + sliver),
-            (BooleanOp::Subtract, sphere - torus + sliver),
+        for (op, want, swapped) in [
+            (BooleanOp::Intersect, torus - sliver, false),
+            (BooleanOp::Union, sphere + sliver, false),
+            (BooleanOp::Subtract, sphere - torus + sliver, false),
+            (BooleanOp::Intersect, torus - sliver, true),
+            (BooleanOp::Union, sphere + sliver, true),
+            (BooleanOp::Subtract, sliver, true),
         ] {
+            let name = format!("{name}, swapped={swapped}");
             let ball = make_sphere(center, 199.999).unwrap();
             let ring = solidcore_ops::make_torus([0.0; 3], 150.0, 50.0).unwrap();
             ball.transform(&pose).unwrap();
             ring.transform(&pose).unwrap();
             // Measure every operation and placement even when an earlier one is refused.
-            let made = match boolean(ball, ring, op) {
+            eprintln!("PIECE BEGIN {name} {op:?} want={want:.12}");
+            let result = if swapped {
+                boolean(ring, ball, op)
+            } else {
+                boolean(ball, ring, op)
+            };
+            eprintln!("PIECE BUILT {name} {op:?} {:?}", result.as_ref().map(Option::is_some));
+            let made = match result {
                 Ok(Some(made)) => made,
                 Ok(None) => {
                     failures.push(format!("{name}, {op:?}: empty result"));

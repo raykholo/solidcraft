@@ -1830,6 +1830,33 @@ impl<'a> BrepQuery<'a> {
         Ok(self.cache.get_or_init(|| cache))
     }
 
+    /// Diagnostic distance to the trimmed B-rep boundary, from the exact point solve.
+    pub(crate) fn seam_distance(
+        &self,
+        k: &Kernel,
+        b: &mut Brep,
+        point: Point3,
+    ) -> Result<Option<f64>> {
+        let identity = self.effective_identity();
+        let cache = self.cache(k, b)?;
+        let solutions = solve_mutable_brep_point_kept(
+            k,
+            b.into(),
+            &identity,
+            cache,
+            &self.face_caches,
+            point,
+            TopologySolveOptions {
+                operation: SolverOperation::Minimize,
+                requested: SolutionRequested::Single,
+                tolerance_3d: crate::geom::tol::ZONE_TOL_3D,
+                best_answer_so_far_sq: 1.0e40,
+                opt_vectors: &[],
+            },
+        )?;
+        Ok(solutions.get(0).map(|s| s.start.solution_value))
+    }
+
     /// Mutable ray solve used by region nesting after stitching. Keeps lazy trim
     /// preparation in the original solve order. A distance limit only clips the ray;
     /// inside it the query still returns the nearest geometric hit.

@@ -613,9 +613,10 @@ pub(crate) fn find_brep_region_of_other_face_with_void(
 /// balls that overlap by a little more than a face tolerance (1.2e-5 against 1e-5) meet in a
 /// lens whose caps lie within the tolerance of each other near their rim, the cap's one edge,
 /// but past it toward the middle: the middle lies in the other ball, which decides the side,
-/// as a point of an edge in a region does. The face is read at a 5 × 5 grid of its surface
-/// parameters across its UV domain, the samples inside its trims; every one that lies in a
-/// region of `target` must lie in the same one, and samples on its boundary say nothing.
+/// as a point of an edge in a region does. The face is read at midpoints of its trimmed
+/// interior UV-line intervals (`interior_line_samples`), not a grid over the stored domain:
+/// a thin piece can lie between every row of that grid. Every sample that lies in a region
+/// of `target` must lie in the same one, and samples on its boundary say nothing.
 /// `None` where no sample lies in a region, two lie in different ones, the face has no
 /// surface, or its surface is not a plane, cone or cylinder, sphere or torus.
 ///
@@ -644,56 +645,67 @@ pub(crate) fn face_inside_region(
     ) {
         return Ok(None);
     }
-    let uv_domain = source.face(f)?.uv_domain;
     let tau = source.face(f)?.tolerance;
     let mut scratch = source.clone_sharing_surface_caches();
+    // A face can retain its parent's UV domain after splitting. The shared sampler
+    // classifies whole UV lines against the trims, and uses the trim box when those
+    // lines miss the piece. Sampling the parent domain's grid cannot find such a strip.
+    let Some(points) = ignore_failure(crate::topology::face::p2::interior_line_samples(
+        k,
+        &mut scratch,
+        f,
+        0.5,
+    ))?
+    else {
+        return Ok(None);
+    };
     let mut found: Option<RegionId> = None;
-    for iu in 0..5u32 {
-        for iv in 0..5u32 {
-            let (fu, fv) = ((f64::from(iu) + 0.5) / 5.0, (f64::from(iv) + 0.5) / 5.0);
-            let Some(point) =
-                ignore_failure(surface.evaluate_point(k, uv_domain.evaluate(fu, fv)))?
-            else {
-                continue;
-            };
-            let mut pc = PointClassification::new(tau);
-            let on_face = ignore_failure(point_3d_classify_at(
-                k,
-                &mut scratch,
-                f,
-                point,
-                tau,
-                true,
-                &mut pc,
-                Point3dClassifyOptions::default(),
-            ))?
-            .flatten()
-            .is_some()
-                && pc.point_class() == PointClassType::Face;
-            if !on_face {
-                continue;
+    super::p4::seam_note(format_args!(
+        "PIECE inside face={f:?} samples={} uv={:?}\n", points.len(), source.face(f)?.uv_domain,
+    ));
+    for point in points {
+        let mut pc = PointClassification::new(tau);
+        let on_face = ignore_failure(point_3d_classify_at(
+            k,
+            &mut scratch,
+            f,
+            point,
+            tau,
+            true,
+            &mut pc,
+            Point3dClassifyOptions::default(),
+        ))?
+        .flatten()
+        .is_some()
+            && pc.point_class() == PointClassType::Face;
+        if !on_face {
+            continue;
+        }
+        let Some(located) = ignore_failure(classify_point_editing_disabled(
+            k,
+            query,
+            target,
+            point,
+            crate::math::EFF_ZERO,
+            true,
+        ))?
+        else {
+            continue;
+        };
+        super::p4::seam_note(format_args!(
+            "PIECE inside_sample face={f:?} point={point:?} class={:?} object={:?}\n",
+            located.point_class(), located.object(),
+        ));
+        if let (PointClassType::Region, Some(EntityRef::Region(r))) =
+            (located.point_class(), located.object())
+        {
+            if found.is_some_and(|known| known != r) {
+                return Ok(None);
             }
-            let Some(located) = ignore_failure(classify_point_editing_disabled(
-                k,
-                query,
-                target,
-                point,
-                crate::math::EFF_ZERO,
-                true,
-            ))?
-            else {
-                continue;
-            };
-            if let (PointClassType::Region, Some(EntityRef::Region(r))) =
-                (located.point_class(), located.object())
-            {
-                if found.is_some_and(|known| known != r) {
-                    return Ok(None);
-                }
-                found = Some(r);
-            }
+            found = Some(r);
         }
     }
+    super::p4::seam_note(format_args!("PIECE inside_result face={f:?} region={found:?}\n"));
     Ok(found)
 }
 
@@ -2154,6 +2166,72 @@ mod tests {
 
     use super::*;
     use crate::math::det;
+
+    /// A unit cube lies strictly inside [-1, 2]^3, so every point of each face is in
+    /// the containing cube's solid region. Its volume is 1^3; turning the construction
+    /// exchanges x and z and preserves both containment and volume. As after a split,
+    /// the face can retain a much larger UV domain: in units of each trim's width the
+    /// stored interval is [-103.5, 106.5]. The old grid samples -82.5, -40.5, 1.5,
+    /// 43.5 and 85.5, all outside [0, 1], and wrongly returns no region. Even the
+    /// sampler's initial line grid misses [0, 1], so its trim-box pass is required.
+    #[test]
+    fn a_face_between_the_parent_domains_grid_rows_still_has_a_region() {
+        for axis in [Vec3::Z, Vec3::X] {
+            thin_face_region(axis);
+        }
+    }
+
+    fn thin_face_region(axis: Vec3) {
+        use crate::geom::extent2d::Extent2d;
+        use crate::primitive::api_primitives::create_box;
+        let mut k = Kernel::default();
+        let mut source = create_box(&mut k, Point3::ZERO, 1.0, 1.0, 1.0).unwrap();
+        let mut target = create_box(&mut k, Point3::new(-1.0, -1.0, -1.0), 3.0, 3.0, 3.0).unwrap();
+        let f = *source
+            .face_list()
+            .iter()
+            .find(|&&f| {
+                crate::topology::face::p4::vertices(&source, f, None, false, None)
+                    .unwrap()
+                    .iter()
+                    .all(|&v| (source.vertex(v).unwrap().point.dot(axis) - 1.0).abs() < 1e-9)
+            })
+            .unwrap();
+        let own = crate::topology::face::p1::calculate_uv_domain_from_uv_trim_curves(
+            &k,
+            &mut source,
+            f,
+            true,
+            false,
+            false,
+        )
+        .unwrap()
+        .domain;
+        let wide = |lo: f64, hi: f64| {
+            let width = hi - lo;
+            (lo - 103.5 * width, lo + 106.5 * width)
+        };
+        let (u0, u1) = wide(own.u_min(), own.u_max());
+        let (v0, v1) = wide(own.v_min(), own.v_max());
+        let query = BrepQuery::of_brep(&target);
+        let solid = crate::topology::brep::p1::regions(&target, None)
+            .unwrap()
+            .into_iter()
+            .find(|&r| target.region(r).unwrap().is_void() == 0)
+            .unwrap();
+        // The working neighbour is read first with its own tight domain.
+        assert_eq!(
+            face_inside_region(&k, &query, &mut target, &source, f).unwrap(),
+            Some(solid),
+            "tight domain, {axis:?}"
+        );
+        source.face_mut(f).unwrap().uv_domain = Extent2d::from_bounds(u0, v0, u1, v1);
+        assert_eq!(
+            face_inside_region(&k, &query, &mut target, &source, f).unwrap(),
+            Some(solid),
+            "inherited domain, {axis:?}"
+        );
+    }
 
     /// A 1 x 2 x 3 box's origin corner (three faces, none parallel), moved `d` along x,
     /// with vertex tolerance `tolerance`.
