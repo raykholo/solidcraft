@@ -3596,7 +3596,21 @@ impl FilletSolver {
         // At a corner: move the corner vertex to the cross section / side surface
         // intersection and trim the cross section to run from there.
         if let Some(corner_v) = adj_corner_vert {
+            eprintln!(
+                "DIAG cliff geom={fillet_geom:?} rail={rail_on_cliff:?} corner={corner_v:?} side_face={side_face:?} trim={trim_side_faces} curve={:?}",
+                edge::curve(pseudo.brep(), rail_on_cliff)?.map(|c| (c.type_string(), c.natural_interval())),
+            );
+            for rail_use in edge::edgeuses(pseudo.brep(), rail_on_cliff, None, None)? {
+                eprintln!(
+                    "DIAG cliff use={rail_use:?} owner={:?}",
+                    pseudo.fillet_edgeuse(rail_use)?.fillet_geom(),
+                );
+            }
             let (cross_section, split_edge) = cliff_corner_edges(pseudo, fillet_geom, corner_v)?;
+            eprintln!(
+                "DIAG cliff selected={cross_section:?} split={split_edge:?} side_uses={:?}",
+                pseudo.geom(fillet_geom)?.side_eus,
+            );
             let cross_section = cross_section.ok_or_else(|| {
                 SolidError::blend_null_defect(
                     OP_C,
@@ -3629,6 +3643,10 @@ impl FilletSolver {
                 &trim_ivl,
                 self.approx_tol_3d,
             )?;
+            eprintln!(
+                "DIAG cliff section={cross_section:?} ends={:?} interval={trim_ivl:?} intersections={solutions:?}",
+                cs_curve.ends(k),
+            );
             let first = solutions.get(0).ok_or_else(|| {
                 SolidError::blend_solver(OP_C, SolverFailure::CrossSectionMissesSideSurface)
             })?;
@@ -3653,6 +3671,7 @@ impl FilletSolver {
             )?;
             if dropped.success {
                 let param2 = dropped.parameter;
+                eprintln!("DIAG cliff retained section={cross_section:?} span=({param1},{param2}) corner={corner_pnt:?}");
                 // order the desired cross section interval
                 trim_ivl = if param1 > param2 {
                     Extent1d::from_min_max(param2, param1)

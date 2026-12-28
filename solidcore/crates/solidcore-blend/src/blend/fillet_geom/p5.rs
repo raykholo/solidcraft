@@ -3795,6 +3795,10 @@ impl FilletBrep {
                 _ => return Err(broken_link(OP_TRIM, RAIL_NOT_B_SPLINE)),
             };
 
+            eprintln!(
+                "DIAG rail geom={g:?} rail={rail:?} processed=({v0_processed},{v1_processed}) points=({pnt0:?},{pnt1:?}) equal={} distance={} curve={} interval={:?}",
+                pnt0 == pnt1, pnt0.distance(pnt1), rail_curve.type_string(), rail_curve.natural_interval(),
+            );
             // init Trim interval = 3DCurve->NaturalInterval
             let mut trim_ivl = rail_curve.natural_interval();
 
@@ -4060,6 +4064,10 @@ impl FilletBrep {
             CurveKind::Line(line) => line.base(),
             _ => return Ok(false),
         };
+        eprintln!(
+            "DIAG affine rail={rail:?} degree={} controls={} rational={}",
+            line.degree()?, line.number_control_points()?, line.is_rational()?,
+        );
         if line.degree()? != 1 || line.number_control_points()? != 2 || line.is_rational()? {
             return Ok(false);
         }
@@ -4070,6 +4078,10 @@ impl FilletBrep {
         let direction = *b - *a;
         let length_squared = direction.length_squared();
         let from_start = point - *a;
+        eprintln!(
+            "DIAG affine rail={rail:?} controls=({a:?},{b:?}) length_squared={length_squared} cross={:?}",
+            from_start.cross(direction),
+        );
         if !length_squared.is_finite()
             || length_squared <= 0.0
             || from_start.cross(direction) != Vec3::ZERO
@@ -4077,10 +4089,12 @@ impl FilletBrep {
             return Ok(false);
         }
         let fraction = from_start.dot(direction) / length_squared;
+        eprintln!("DIAG affine rail={rail:?} fraction={fraction}");
         if !(0.0..=1.0).contains(&fraction) {
             return Ok(false);
         }
         let t = curve.natural_interval().evaluate(fraction);
+        eprintln!("DIAG collapse rail={rail:?} point={point:?} u={t} v={iso_v}");
         let on_fillet = Point3::new(t, iso_v, 0.0);
         let on_face = eu1::uv_trim_curve(self.brep(), mate)?
             .0

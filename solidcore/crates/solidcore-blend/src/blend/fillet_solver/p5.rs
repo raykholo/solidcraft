@@ -358,7 +358,17 @@ impl FilletSolver {
         let geoms = solver.solver().fillet_geoms();
         for id in geoms {
             // The two end sections met: there is no rail span to roll over.
-            if fillets.is_section(id)? {
+            let section = fillets.is_section(id)?;
+            eprintln!(
+                "DIAG classify geom={id:?} section={section} source={:?}",
+                solver.solver().edgeuse(0)?,
+            );
+            for rail in fillets.geom(id)?.rails.into_iter().flatten() {
+                let primary = eu::primary_edgeuse(fillets.brep(), rail)?;
+                let uv = primary.map(|u| fillets.brep().edgeuse(u).map(|r| &r.uv_trim_curve)).transpose()?;
+                eprintln!("DIAG classify rail={rail:?} primary_uv={uv:?}");
+            }
+            if section {
                 continue;
             }
             for ii in 0..2 {

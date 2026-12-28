@@ -958,3 +958,34 @@ fn a_positive_recess_corner_span_survives_beside_the_collapsed_span() {
     assert!((after - expected).abs() < 1e-4, "{after}");
     assert!((after - before).abs() < 1e-6, "{before}, {after}");
 }
+
+/// Run every placement, radius and pick order even when an earlier call fails.
+#[test]
+fn diagnose_recess_corner_sections() {
+    let mut failed = 0;
+    for placement in [
+        RecessPlacement::Original,
+        RecessPlacement::Mirrored,
+        RecessPlacement::Turned,
+    ] {
+        for radius in [2.999, 3.0] {
+            for reverse in [false, true] {
+                eprintln!("DIAG CASE R{radius} {placement:?} reverse={reverse}");
+                let result = std::panic::catch_unwind(|| {
+                    let actual = recess_corner_round(radius, placement, reverse);
+                    let expected = recess_corner_volume(radius);
+                    eprintln!(
+                        "DIAG CASE volume={actual} expected={expected} difference={}",
+                        actual - expected,
+                    );
+                    assert!((actual - expected).abs() < 1e-4);
+                });
+                if result.is_err() {
+                    failed += 1;
+                    eprintln!("DIAG CASE failed; see the labeled panic above");
+                }
+            }
+        }
+    }
+    assert_eq!(failed, 0);
+}
