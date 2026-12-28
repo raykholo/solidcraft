@@ -4425,16 +4425,41 @@ impl Kernel {
     }
 
     /// Runs the last whole-shell construction, locating corners on the exact
-    /// incident offsets. The caller must have exhausted the earlier attempts
-    /// with a corner-gap refusal; a refused result leaves that refusal intact.
-    pub fn with_incident_corner_images<T>(&mut self, f: impl FnOnce(&mut Kernel) -> T) -> T {
+    /// incident offsets, with an allowance of 8192 successful cancellation polls.
+    /// Returns `Ok(None)` when that allowance is spent: the caller keeps its
+    /// earlier refusal. The caller's cancellation and fuel remain authoritative;
+    /// this construction never resets either, and restores the held token and
+    /// corner rules on return. No earlier attempt uses this allowance.
+    ///
+    /// # Errors
+    /// Those of `f`, including real cancellation or the caller's spent fuel.
+    pub fn with_incident_corner_images<T>(
+        &mut self,
+        f: impl FnOnce(&mut Kernel) -> crate::Result<T>,
+    ) -> crate::Result<Option<T>> {
         let held = self
             .caches
             .touching_wall_rules
             .replace(ShellCorners::IncidentImages);
-        let r = f(self);
+        let fuel = CancelToken::with_fuel(8192);
+        let cancel = self.cancel.take();
+        self.cancel = Some(match &cancel {
+            Some(token) => token.either(&fuel),
+            None => fuel.clone(),
+        });
+        let result = f(self);
+        self.cancel = cancel;
         self.caches.touching_wall_rules.set(held);
-        r
+        let caller_spent = self
+            .cancel
+            .as_ref()
+            .is_some_and(|token| token.out_of_fuel().is_some());
+        match result {
+            Err(e) if e.is_out_of_fuel() && fuel.out_of_fuel().is_some() && !caller_spent => {
+                Ok(None)
+            }
+            other => other.map(Some),
+        }
     }
 
     /// Whether the last whole-shell corner construction is running.
@@ -4717,7 +4742,7 @@ mod tests {
         let mut k = Kernel::default();
         assert!(!k.touching_wall_rules());
         assert!(!k.incident_corner_images());
-        let refused: Result<(), ()> = k.with_touching_wall_rules(|k| {
+        let refused: crate::Result<Option<()>> = k.with_touching_wall_rules(|k| {
             assert!(k.touching_wall_rules());
             assert!(!k.incident_corner_images());
             let refused = k.with_incident_corner_images(|k| {
@@ -4726,7 +4751,7 @@ mod tests {
                 // Clearing the caches in the middle of an attempt changes no result.
                 k.caches.clear();
                 assert!(k.incident_corner_images());
-                Err(())
+                Err(SolidError::cancelled("test"))
             });
             assert!(k.touching_wall_rules());
             assert!(!k.incident_corner_images());
@@ -4734,6 +4759,42 @@ mod tests {
         });
         assert!(refused.is_err());
         assert!(!k.touching_wall_rules());
+        assert!(!k.incident_corner_images());
+    }
+
+    /// An optional construction spends only its own fixed allowance, restores the
+    /// ordinary rules, and cannot turn a real stop into a geometric refusal.
+    #[test]
+    fn incident_corner_work_is_bounded_and_restores_the_callers_token() {
+        let mut k = Kernel::default();
+        let stop = CancelToken::new();
+        k.set_cancel_token(stop.clone());
+        let result = k.with_incident_corner_images(|k| {
+            for _ in 0..8192 {
+                k.check_cancelled("incident test")?;
+            }
+            k.check_cancelled("incident test")
+        });
+        assert_eq!(result, Ok(None));
+        assert!(!k.incident_corner_images());
+        assert!(!k.touching_wall_rules());
+        assert!(k.check_cancelled("ordinary test").is_ok());
+        stop.cancel();
+        assert_eq!(
+            k.with_incident_corner_images(|k| k.check_cancelled("stopped test")),
+            Err(SolidError::cancelled("stopped test"))
+        );
+        let fuel = CancelToken::with_fuel(1);
+        k.set_cancel_token(fuel.clone());
+        let result = k.with_incident_corner_images(|k| {
+            k.check_cancelled("caller fuel")?;
+            k.check_cancelled("caller fuel")
+        });
+        assert!(matches!(
+            result,
+            Err(SolidError::OutOfFuel { limit: 1, .. })
+        ));
+        assert!(fuel.out_of_fuel().is_some());
         assert!(!k.incident_corner_images());
     }
 

@@ -1,0 +1,1 @@
+offset: keep the original shell construction and thinner-wall hints before one bounded incident-corner attempt (#39208)

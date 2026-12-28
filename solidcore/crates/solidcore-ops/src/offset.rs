@@ -800,8 +800,8 @@ pub fn shell(body: &Body, order: &Order, open: &[usize], thickness: f64) -> Resu
 /// refused shell of a body with a curved wall at a corner of four faces is made once more by the
 /// rules for such a wall ([`ShellRules::TouchingWalls`], solidcore#3776). Where those are refused
 /// too, the first refusal is the answer. A remaining [`OffsetRefusal::LoopGapOpen`]
-/// is tried last with [`ShellRules::IncidentImages`]; its refusal also leaves the
-/// first refusal unchanged.
+/// is tried once with [`ShellRules::IncidentImages`], within its work allowance;
+/// its refusal also leaves the first refusal unchanged.
 ///
 /// # Errors
 /// Those of [`shell`], the result's under `contract`; under [`Contract::Closed`] a closed
@@ -944,12 +944,13 @@ pub fn shell_with_walls(
             k.with_incident_corner_images(|k| shell_brep_full_with_walls(k, b, thickness, &open))
         } else if touching {
             k.with_touching_wall_rules(|k| shell_brep_full_with_walls(k, b, thickness, &open))
+                .map(Some)
         } else {
             let (made, hair_left) = k.with_closing_hairs(rules == ShellRules::ClosingHairs, |k| {
                 shell_brep_full_with_walls(k, b, thickness, &open)
             });
             left = hair_left;
-            made
+            made.map(Some)
         };
         if k.narrow_gaps.met() {
             crate::session::note_narrow_gaps();
@@ -957,12 +958,15 @@ pub fn shell_with_walls(
         k.narrow_gaps
             .close(solidcore::kernel::GapClosing::default());
         match made {
-            Ok(s) if closed_inset && s.made.regions().iter().count() <= regions => {
+            Ok(None) => Ok(Err(Error::Unsupported(
+                "the incident-corner construction spent its work allowance",
+            ))),
+            Ok(Some(s)) if closed_inset && s.made.regions().iter().count() <= regions => {
                 Ok(Err(Error::Internal(
                     "SmApiShellBrepFull: the closed shell came out with no cavity".into(),
                 )))
             }
-            Ok(mut s) => {
+            Ok(Some(mut s)) => {
                 short_ended_trims_healed(k, &mut s.made)?;
                 thick = s.walls;
                 // (solidcraft#38713) a hollow that meets a pocket along an edge still does

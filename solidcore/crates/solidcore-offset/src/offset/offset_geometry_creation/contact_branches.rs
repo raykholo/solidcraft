@@ -153,7 +153,13 @@ pub(super) fn run_through_contacts(
     let mut ssi = found.clone();
     let sine = det::sin(tangency_tol_radians.abs().min(PI / 2.0));
     let mut cut = false;
-    let mut end_budget = ends_at(k, found, contacts, tol)?;
+    // The original construction evaluates ends only after a cut and its join. In
+    // particular, no-cut work must not spend polls or warm evaluation caches here.
+    let mut end_budget = if k.incident_corner_images() {
+        Some(ends_at(k, found, contacts, tol)?)
+    } else {
+        None
+    };
     for &contact in contacts {
         for piece in 0..ssi.curves_3d.len() {
             k.check_cancelled(OP_MATE)?;
@@ -164,12 +170,11 @@ pub(super) fn run_through_contacts(
             cut = true;
             // Moving an existing end onto the exact contact creates no unmatched branch.
             // Only a split into two halves must be paired by the join below.
-            let before =
-                if halves.len() == 1 && (!k.touching_wall_rules() || k.incident_corner_images()) {
-                    Some(ends_at(k, &ssi, contacts, tol)?)
-                } else {
-                    None
-                };
+            let before = if halves.len() == 1 && k.incident_corner_images() {
+                Some(ends_at(k, &ssi, contacts, tol)?)
+            } else {
+                None
+            };
             let kind = ssi.curve_types.get(piece).copied();
             let deviation = max2(ssi.deviations.get(piece).copied().unwrap_or(0.0), moved);
             for (i, [c3, uv1, uv2]) in halves.into_iter().enumerate() {
@@ -184,7 +189,9 @@ pub(super) fn run_through_contacts(
             }
             if let Some(before) = before {
                 let after = ends_at(k, &ssi, contacts, tol)?;
-                end_budget = end_budget.saturating_add(after.saturating_sub(before));
+                if let Some(budget) = &mut end_budget {
+                    *budget = budget.saturating_add(after.saturating_sub(before));
+                }
             }
         }
     }
@@ -193,7 +200,10 @@ pub(super) fn run_through_contacts(
     }
     let [(s1, _), (s2, _)] = supports;
     join_through_tangent_points(k, &mut ssi, [s1, s2], tol, tangency_tol_radians)?;
-    let left_over = ends_at(k, &ssi, contacts, tol)? > end_budget;
+    let left_over = match end_budget {
+        Some(budget) => ends_at(k, &ssi, contacts, tol)? > budget,
+        None => ends_at(k, &ssi, contacts, tol)? > ends_at(k, found, contacts, tol)?,
+    };
     Ok((!left_over).then_some(ssi))
 }
 
@@ -297,8 +307,8 @@ fn halves_to(
         worst = max2(worst, gap);
     }
     // The earlier touching-wall attempt keeps its original tangent-only reading.
-    // Direct callers otherwise use the incident construction too.
-    let incident = !k.touching_wall_rules() || k.incident_corner_images();
+    // Other callers, including ordinary kernel work, keep it too.
+    let incident = k.incident_corner_images();
     let at_contact = !incident || miss <= crate::math::EFF_ZERO * (1.0 + contact.length());
     let straight = match *onward.as_slice() {
         [a, b] => at_contact && runs_on(a, b, sine),
@@ -605,7 +615,25 @@ mod tests {
                 for swapped in [false, true] {
                     let xy = |x| if swapped { (0.0, x) } else { (x, 0.0) };
                     let short = intersection(&[&[xy(sign), xy(sign * miss)]]);
-                    let repaired = through(&short).unwrap();
+                    assert!(
+                        through(&short).is_none(),
+                        "ordinary rules keep the original endpoint"
+                    );
+                    let mut incident = Kernel::default();
+                    let repaired = incident
+                        .with_incident_corner_images(|k| {
+                            run_through_contacts(
+                                k,
+                                &short,
+                                supports,
+                                &[Point3::ZERO],
+                                tol,
+                                tangency,
+                            )
+                        })
+                        .unwrap()
+                        .unwrap()
+                        .unwrap();
                     let [far, near] = ends(&repaired)[0];
                     let (x, y) = xy(sign);
                     assert!((far - p(x, y, 0.0)).length() < tol);

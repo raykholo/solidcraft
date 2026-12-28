@@ -584,7 +584,39 @@ fn a_turned_equal_width_circle_duct_uses_the_same_inner_corners() {
     }
 }
 
-fn equal_width_duct_volumes([block, width, height, loft, pipe, a]: [f64; 6], wall: f64, place: fn([f64; 3]) -> [f64; 3]) {
+/// Two ducts lost in the comparison: a closed wall and an inlet/outlet opening.
+/// The straight block section is `WH - (W - 2t)(H - 2t)` and the pipe section
+/// is `pi * (r^2 - (r - t)^2)`. Integrating those exact sections over the middle
+/// `B - 2` and `P - 2` mm gives the two material volumes checked by the helper.
+/// The 1 mm margins exceed these walls, so neither slice meets a cap or a join.
+/// Each measured recipe is followed by an independently chosen nearby duct;
+/// expectations come from those sections, never the comparison's whole volumes.
+/// The newly gained open duct and the last closed neighbour already build and
+/// must keep the same sections, including under the optional work allowance.
+#[test]
+fn previously_built_ducts_keep_their_closed_and_open_walls() {
+    equal_width_duct_shell_volumes([14.248, 30.51, 12.115, 40.947, 8.062, 15.255], 0.893, false, |p| p);
+    equal_width_duct_shell_volumes([14.25, 30.5, 12.125, 41.0, 8.0, 15.25], 0.875, false, |p| p);
+    equal_width_duct_shell_volumes([9.506, 20.614, 16.614, 47.552, 6.084, 10.307], 0.765, true, |p| p);
+    equal_width_duct_shell_volumes([9.5, 20.625, 16.625, 47.5, 6.0, 10.3125], 0.75, true, |p| p);
+    equal_width_duct_shell_volumes([11.493, 35.959, 14.899, 51.714, 4.685, 17.9795], 0.194, true, |p| p);
+    equal_width_duct_shell_volumes([10.761, 22.103, 12.007, 27.563, 5.116, 11.0515], 0.609, false, |p| p);
+}
+
+/// Reflection of the closed lost duct and a cyclic rotation of the open lost
+/// duct preserve the exact sections derived above, their lengths and volumes.
+/// They reverse the world end order and exchange the long and short axes.
+#[test]
+fn previously_built_duct_walls_survive_reflection_and_rotation() {
+    equal_width_duct_shell_volumes([14.248, 30.51, 12.115, 40.947, 8.062, 15.255], 0.893, false, |[x, y, z]| [-x, y, z]);
+    equal_width_duct_shell_volumes([9.506, 20.614, 16.614, 47.552, 6.084, 10.307], 0.765, true, |[x, y, z]| [y, z, x]);
+}
+
+fn equal_width_duct_volumes(dimensions: [f64; 6], wall: f64, place: fn([f64; 3]) -> [f64; 3]) {
+    equal_width_duct_shell_volumes(dimensions, wall, false, place);
+}
+
+fn equal_width_duct_shell_volumes([block, width, height, loft, pipe, a]: [f64; 6], wall: f64, open: bool, place: fn([f64; 3]) -> [f64; 3]) {
     let bounds = |low: [f64; 3], high: [f64; 3]| {
         let (low, high) = (place(low), place(high));
         let corner: [f64; 3] = std::array::from_fn(|i| low[i].min(high[i]));
@@ -608,9 +640,10 @@ fn equal_width_duct_volumes([block, width, height, loft, pipe, a]: [f64; 6], wal
     if pipe > 0.0 {
         run(&mut s, "solid.cylinder", json!({"base": place([loft, a, r]), "axis": place([1.0, 0.0, 0.0]), "radius": r, "height": pipe, "operation": "join", "targets": ["A"]}));
     }
-    run(&mut s, "solid.shell", json!({"thickness": wall, "faces": [], "body": "A"}));
+    let faces: Vec<[f64; 3]> = if open { vec![place([-block, a, r]), place([loft + pipe, a, r])] } else { Vec::new() };
+    run(&mut s, "solid.shell", json!({"thickness": wall, "faces": faces, "body": "A"}));
     let measured = run(&mut s, "inspect.measure", json!({}));
-    assert_eq!(measured["bodies"][0]["kernel"]["shells"], 2, "{measured}");
+    assert_eq!(measured["bodies"][0]["kernel"]["shells"], if open { 1 } else { 2 }, "{measured}");
     let classes = run(&mut s, "inspect.classify_points", json!({"body": "A", "points": [place([-0.5 * block, a, 0.5 * wall]), place([-0.5 * block, a, 2.0 * wall])]}));
     assert_eq!(classes["results"][0]["class"], "inside", "{classes}");
     assert_eq!(classes["results"][1]["class"], "outside", "{classes}");

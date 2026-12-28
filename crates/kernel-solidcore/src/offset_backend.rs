@@ -445,23 +445,7 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
             });
         }
         let refused = matches!(&first, Err(refusal) if refusal.1.as_ref().is_some_and(rules_may_cure));
-        if refused && !stands(&first) && tagged.curved_wall_at_four_face_corner().unwrap_or(false) {
-            if crate::rigor::rigor() == crate::rigor::Rigor::Fast {
-                crate::rigor::worded_by_rigor();
-                return first;
-            }
-            let code = first.as_ref().err().and_then(|refusal| crate::failure::code_for(&refusal.0));
-            first = solidcore_ops::session::settling_by(first, || by(t, ShellRules::TouchingWalls), stands).map_err(|refusal| {
-                let (error, failure) = *refusal;
-                Box::new((crate::failure::remember(error, code), failure))
-            });
-        }
-        // The source corner can be lost by a drop onto a bounded intersection
-        // branch. Locate it on the incident offsets only after all earlier ways
-        // have been refused with that typed gap. A second refusal keeps the first
-        // words, face indices and failure code, through the same settling wrapper.
-        let corner_gap = first.as_ref().err().is_some_and(|refusal| refusal.1.as_ref().is_some_and(|e| gap_left_open(e).is_some()));
-        if !corner_gap || stands(&first) {
+        if !refused || stands(&first) || !tagged.curved_wall_at_four_face_corner().unwrap_or(false) {
             return first;
         }
         if crate::rigor::rigor() == crate::rigor::Rigor::Fast {
@@ -469,7 +453,7 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
             return first;
         }
         let code = first.as_ref().err().and_then(|refusal| crate::failure::code_for(&refusal.0));
-        solidcore_ops::session::settling_by(first, || by(t, ShellRules::IncidentImages), stands).map_err(|refusal| {
+        solidcore_ops::session::settling_by(first, || by(t, ShellRules::TouchingWalls), stands).map_err(|refusal| {
             let (error, failure) = *refusal;
             Box::new((crate::failure::remember(error, code), failure))
         })
@@ -485,6 +469,7 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
             // refusal, the one shown, tries them itself. A fast run says its hint depends on its
             // rigor, left or tried, so the evaluation neither keeps nor settles that refusal
             // whatever its kind.
+            let corner_gap = failure.as_ref().is_some_and(|f| gap_left_open(f).is_some());
             let error = match failure {
                 // A fold the kernel bounds (the smallest radius the face curves at on the
                 // wall's side) is refused at once with that bound, as a fillet names the
@@ -513,7 +498,23 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
                 }
                 _ => first,
             };
-            return Err(crate::failure::remember(error, code));
+            // Exhaust the original construction, including its thinner-wall hints, before
+            // trying incident corners. Never multiply this extra construction through the
+            // node/gap retries or the hint probes. A refused extra attempt keeps the complete
+            // original refusal, including its tested hint and failure code.
+            let first = Err(Box::new((crate::failure::remember(error, code), None)));
+            let settled = if corner_gap && crate::rigor::rigor() != crate::rigor::Rigor::Fast {
+                solidcore_ops::session::settling_by(first, || once(thickness, ShellRules::IncidentImages), stands)
+            } else {
+                first
+            };
+            match settled {
+                Ok(done) => done,
+                Err(refusal) => {
+                    let (error, _) = *refusal;
+                    return Err(crate::failure::remember(error, code));
+                }
+            }
         }
     };
     let h = h.and_then(|h| with_offsets(&r, b, h, thickness));
