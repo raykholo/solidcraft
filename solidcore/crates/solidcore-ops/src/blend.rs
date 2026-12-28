@@ -15053,6 +15053,8 @@ fn chamfer_sides_impl_in(
 /// loft from a circle to a polygon, solidcraft#38005).
 /// There the chamfer keeps main's offset, its setback varying with the wedge, rather than being
 /// refused. A cancellation, a fuel limit or a body changed meanwhile ends it at once.
+/// For two unequal setbacks, the preparation refuses that retry where its exact wedge
+/// measurements require different offsets: one constant pair would change the requested sizes.
 ///
 /// Before that, `attempt` runs once more with the seams cleared ([`with_seams_cleared`]): a
 /// cylinder's seam is only its parameterisation, and one that splits the chain or lies under its

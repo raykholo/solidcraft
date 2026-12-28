@@ -454,3 +454,25 @@ fn a_chamfer_past_a_round_face_saved_by_0_73_0_opens_as_saved_and_says_so() {
     assert!((volume(&mut opened) - 3520.507766).abs() < 1e-3, "as saved: {}", volume(&mut opened));
     assert!(said.contains("larger than the faces beside its edges allow"), "{said}");
 }
+
+/// #42377: a chamfer with two distances between a shaft and a flat that leans, on either edge of the
+/// flat. One edge came out up to four times too large with no message. The volumes are worked out
+/// by hand: at each height a straight line joins the chamfer's two ends, each its distance from
+/// where the tangents of the two faces cross, and the area it cuts off is added up over the height.
+#[test]
+fn a_chamfer_on_either_edge_of_a_leaning_flat_has_the_two_sizes_asked() {
+    for (r, h, flat, lean, cut, pick, sizes, want) in [
+        (50.0, 90.0, -38.5, 0.05, 500.0, [34.437, -36.25, 45.0], [15.0, 11.0], 642_296.511_565),
+        (5.0, 7.0, -4.8, 0.3, 50.0, [3.307, -3.75, 3.5], [0.45, 0.3], 506.708_705_2),
+    ] {
+        for side in [1.0, -1.0] {
+            let mut s = Session::default();
+            run(&mut s, "solid.cylinder", json!({"base": [0, 0, 0], "axis": [0, 0, 1], "radius": r, "height": h, "operation": "new"}));
+            run(&mut s, "solid.cylinder", json!({"base": [0, flat, 0], "axis": [0, -1, lean], "radius": cut, "height": cut, "operation": "cut"}));
+            let edge = [side * pick[0], pick[1], pick[2]];
+            run(&mut s, "solid.chamfer", json!({"edges": [edge], "distance": sizes[0], "distance2": sizes[1]}));
+            let got = volume(&mut s);
+            assert!((got - want).abs() < 1e-6 * want, "radius {r}, side {side}: {got} against {want}");
+        }
+    }
+}
