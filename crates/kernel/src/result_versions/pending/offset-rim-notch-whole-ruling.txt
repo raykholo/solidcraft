@@ -1,0 +1,1 @@
+offset: recognize connected pieces of a covered rim notch's cylindrical wall independently of the direction of their internal seam trims after reflection

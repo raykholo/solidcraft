@@ -11,8 +11,8 @@
 //!
 //! **The event.** A moved face F, a kept plane G (the top) beside it, and a recess cut down
 //! through their edge: a wall W on a whole cylinder whose axis is square to G, and a kept
-//! plane P (the floor) parallel to G. W is one face or a chain of faces sharing axial
-//! rulings on that cylinder, with the same material side. Each wall face meets only F,
+//! plane P (the floor) parallel to G. W is one face or a chain of adjacent faces on
+//! that cylinder, with the same material side. Each wall face meets only F,
 //! G, P and its chain neighbours (or itself along its own seam). P meets only W and F,
 //! the latter where the recess reaches the moved side down to the floor (a notch
 //! through the rim of a block's, a cylinder's or a
@@ -52,12 +52,12 @@
 //! - G's offset rebuilt the same way, with W's edge with it a whole circle, an inner loop;
 //! - W's offsets replaced by one band on its whole cylinder, taking every wall face's
 //!   attributes and map entries: two circles and one closing seam, its UV curves given.
-//!   Shared rulings disappear; a one-face wall's own seam keeps its sources;
+//!   Shared seams disappear; a one-face wall's own seam keeps its sources;
 //! - P's offset rebuilt: the whole circle of its edge with W.
 //!
-//! After a wall chain is rebuilt, its shared rulings and rim arcs are no longer kept
+//! After a wall chain is rebuilt, its shared seams and rim arcs are no longer kept
 //! edges: restoring their original curves and vertices would undo the rebuild. The
-//! rulings are not covered by the move and never enter the reach's covered lists.
+//! shared seams are not covered by the move and never enter the reach's covered lists.
 //!
 //! **A through bore leaving a slanted face.** W may instead end on two outer
 //! planes, neither a pocket floor. The end beside F has one wall arc between
@@ -97,7 +97,7 @@ use crate::math::{Point2, Point3, Vec3};
 use crate::nurbs::b_spline_curve::{BSplineCurve, NurbCircleParam, ProjectionType};
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
-use crate::surface::implicit::{curve_follows_ruling, curve_lies_on, Implicit};
+use crate::surface::implicit::{curve_lies_on, Implicit};
 use crate::surface::surface::p2::SurfaceKind;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::Surface;
@@ -122,9 +122,9 @@ pub(crate) struct CoveredRecess {
     pub(super) covered: Vec<EdgeId>,
     /// Their ends: no image.
     pub(super) vertices: Vec<VertexId>,
-    /// Rulings between wall faces, with ends on the rims: removed by the rebuild,
-    /// not covered by the move. Their ends are not reach-covered vertices either.
-    rulings: Vec<EdgeId>,
+    /// Seams between wall faces: removed by the rebuild, not covered by the
+    /// move. Their ends are not reach-covered vertices either.
+    seams: Vec<EdgeId>,
     /// W's arc chain with G, possibly split at the cylinder's seam.
     pub(super) top_arcs: Vec<EdgeId>,
     /// W's arc chain with P, or the closed remote rim of a through bore.
@@ -656,9 +656,11 @@ impl OffsetExecutive {
         Ok(())
     }
 
-    /// The connected faces of W. Only an axial ruling on the same exact
-    /// cylinder and material side joins the chain. Each face is visited once,
-    /// with at most 256 faces, and must be kept and have one loop.
+    /// The connected faces of W, on the same cylinder and material side.
+    /// Internal seams partition the wall without changing its support. The
+    /// exterior boundary is checked by `covered_recess`, not by the direction
+    /// of a seam's trim. Each face is visited once, with at most 256 faces,
+    /// and must be kept and have one loop.
     fn recess_wall_chain(&self, k: &Kernel, b: &Brep, w: FaceId) -> Result<Option<Vec<FaceId>>> {
         const MAX_WALL_FACES: usize = 256;
         let Some(surface) = face2::surface(b, w)? else {
@@ -681,7 +683,7 @@ impl OffsetExecutive {
                 return Ok(None);
             }
             let mut neighbours = Vec::new();
-            for (e, across) in edges_across(b, g)? {
+            for (_, across) in edges_across(b, g)? {
                 let [h] = across.as_slice() else {
                     if across.is_empty() {
                         continue; // a one-face wall's own seam
@@ -718,19 +720,12 @@ impl OffsetExecutive {
                 {
                     return Ok(None);
                 }
-                // Prove the entire trim follows the stored cylinder's rulings.
-                // A frame re-read from the net can tilt by its construction's
-                // rounding; planes through one end with those rounded normals
-                // do not carry that error, especially after reflection.
-                let Some(curve) = edge::create_trimmed_nurbs_curve(k, b, e)? else {
-                    return Ok(None);
-                };
-                let Some(form) = curve.bspline_part(k)? else {
-                    return Ok(None);
-                };
-                if !curve_follows_ruling(k, &form, c)? {
-                    return Ok(None);
-                }
+                // This edge partitions one cylindrical wall; it is not part
+                // of the recess's exterior boundary. Its direction is immaterial
+                // to the union of the incident faces. In particular, comparing
+                // its trim with a separately rounded generator can reject the
+                // same wall after reflection. The exterior end sections and
+                // disappearing boundary are proved in covered_recess below.
                 if !neighbours.contains(h) {
                     neighbours.push(*h);
                 }
@@ -781,17 +776,17 @@ impl OffsetExecutive {
             return Ok(None);
         };
         // The whole wall's exterior edges: F and the two kept end planes.
-        // Shared rulings are internal to W and disappear in the rebuild.
+        // Shared seams are internal to W and disappear in the rebuild.
         let mut w_edges = Vec::new();
         let mut others = Vec::new();
-        let mut rulings = Vec::new();
+        let mut seams = Vec::new();
         for &wall in &walls {
             for (e, across) in edges_across(original, wall)? {
                 match across.as_slice() {
                     [] => {}
                     [g] if walls.contains(g) => {
-                        if !rulings.contains(&e) {
-                            rulings.push(e);
+                        if !seams.contains(&e) {
+                            seams.push(e);
                         }
                         continue;
                     }
@@ -879,16 +874,19 @@ impl OffsetExecutive {
         if covered.is_empty() {
             return Ok(None);
         }
-        // Single edges already identify the two sections. For split sections,
-        // prove that no branch, separate cycle or off-circle piece is hidden by
-        // replacing the chain with one whole circle. The floor closes against F;
-        // the top closes against the disappearing W/F and P/F boundary together.
+        // Single edges on a single wall already identify the two sections.
+        // For a wall chain or split sections, prove that no branch, separate
+        // cycle or off-circle piece is hidden by replacing the chain with one
+        // whole circle. This also certifies the exterior arcs on the root's
+        // cylinder, beyond the support relation used to gather neighbours.
+        // The floor closes against F; the top closes against the disappearing
+        // W/F and P/F boundary together.
         let end_plane = |g| {
             super::consumed::plane(original, g)?.ok_or_else(|| missing("recess end without plane"))
         };
         let planes = [end_plane(top)?, end_plane(floor)?];
         let [top_plane, floor_plane] = planes;
-        if (top_arcs.len() > 1 || floor_arcs.len() > 1)
+        if (walls.len() > 1 || top_arcs.len() > 1 || floor_arcs.len() > 1)
             && (!section_chain_matches(
                 k,
                 original,
@@ -979,7 +977,7 @@ impl OffsetExecutive {
             floor,
             covered,
             vertices,
-            rulings,
+            seams,
             top_arcs,
             floor_arcs,
             pieces: [*p0, *p1],
@@ -1209,7 +1207,7 @@ impl OffsetExecutive {
             floor,
             covered,
             vertices,
-            rulings: Vec::new(),
+            seams: Vec::new(),
             top_arcs,
             floor_arcs: vec![*floor_arc],
             pieces: [*p0, *p1],
@@ -1376,7 +1374,7 @@ impl OffsetExecutive {
             .ok_or_else(|| missing("recess without wall"))?;
         let mut top_old: Option<Slot> = None;
         let mut floor_old: Option<Slot> = None;
-        // A one-face wall's own seam keeps its sources. Shared rulings
+        // A one-face wall's own seam keeps its sources. Shared seams
         // between different wall faces disappear, rather than naming the new seam.
         let mut seam_up = Vec::new();
         let mut seam_down = Vec::new();
@@ -1504,11 +1502,11 @@ impl OffsetExecutive {
             notifications,
         )?;
         if r.walls.len() > 1 {
-            // Keep the original curves through mating, including the rulings
+            // Keep the original curves through mating, including the seams
             // between equal cylinder supports. Only after replacing the chain
             // are they gone. Its rim arcs still name the new circles, but must
             // not restore their old partial curves, UV trims or end vertices.
-            for &e in r.rulings.iter().chain(&r.top_arcs).chain(&r.floor_arcs) {
+            for &e in r.seams.iter().chain(&r.top_arcs).chain(&r.floor_arcs) {
                 self.unkeep_original_edge(original, e)?;
             }
         }
