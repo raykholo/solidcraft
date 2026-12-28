@@ -17424,6 +17424,119 @@ fn a_post_barely_proud_under_a_sloping_top_still_shells() {
     assert_eq!(b.counts().unwrap()[0], 17);
 }
 
+/// An original ribbed plate, extruded 48 along X. Its YZ section is a 32 x 12
+/// rectangle plus a 4 x 9 rib on the back. With `beveled`, the front top corner loses
+/// a right triangle of leg `a = (2 - sqrt(2)) t + 0.08 / sqrt(2)`, where t = 2.5.
+/// Offsetting both perpendicular sides and the bevel inward by t leaves the bevel
+/// leg `a - (2 - sqrt(2)) t`, hence an uncut edge of length 0.08 on each end face.
+/// The explicitly assigned edge tolerance is 0.02, so 0.02 < 0.08 < 10 * 0.02.
+#[allow(clippy::disallowed_methods)] // closed-form test construction, not ops geometry
+fn ribbed_plate_with_uncut_bevel(beveled: bool) -> (Body, f64, f64) {
+    use crate::sweep::{extrude, Curve, DraftCorner};
+
+    let root_two = 2.0_f64.sqrt();
+    let a = if beveled {
+        (2.0 - root_two) * 2.5 + 0.08 / root_two
+    } else {
+        0.0
+    };
+    let mut corners = vec![[0.0, 0.0, 0.0], [0.0, 32.0, 0.0]];
+    if beveled {
+        corners.push([0.0, 32.0, 12.0 - a]);
+        corners.push([0.0, 32.0 - a, 12.0]);
+    } else {
+        corners.push([0.0, 32.0, 12.0]);
+    }
+    corners.extend([[0.0, 4.0, 12.0], [0.0, 4.0, 21.0], [0.0, 0.0, 21.0]]);
+    let profile: Vec<Curve> = corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .map(|(&start, &end)| Curve::Line { start, end })
+        .collect();
+    let body = extrude(
+        &profile,
+        [1.0, 0.0, 0.0],
+        48.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let (mut record, _) = body.to_record().unwrap();
+    // Exact planes and lines, with the same deliberately wide tolerance on every copy.
+    record.tolerance = 0.02;
+    for edge in &mut record.edges {
+        edge.tolerance = 0.02;
+    }
+    for vertex in &mut record.vertices {
+        vertex.tolerance = 0.02;
+    }
+    let (body, _) = Body::from_record(&record, true).unwrap();
+    let before = 48.0 * (32.0 * 12.0 + 4.0 * 9.0 - 0.5 * a * a);
+    let leg = if beveled { 0.08 / root_two } else { 0.0 };
+    let cavity = (48.0 - 5.0) * ((32.0 - 5.0) * (12.0 - 2.5) - 0.5 * leg * leg);
+    (body, before, before - cavity)
+}
+
+/// Shell the plate open at the bottom by t = 2.5. Its rib is thinner than 2t:
+/// on each inset end face the horizontal ledge at z = 9.5 crosses the back at
+/// y = 2.5, and the inverted rib loop is discarded. The cavity is the inset base
+/// rectangle, less the inset bevel triangle, extruded over 48 - 2t:
+/// `V = 48 * (32 * 12 + 4 * 9 - a²/2) - 43 * (27 * 9.5 - leg²/2)`.
+/// No cavity reaches the rib, since 4 - 2t < 0.
+///
+/// The plain neighbour has no short bevel edge. Without the fix, the stretch gate
+/// refuses the beveled end loop's unrelated, uncut 0.08 edge against the cut allowance
+/// (at least 10 times the approximation tolerance, 0.1 here).
+/// Both the quarter turn (which swaps X and Y) and the mirror must build as well;
+/// all placements preserve the hand volumes and both short inset edges.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form test construction, not ops geometry
+fn crossing_offset_loops_keep_short_uncut_edges_in_every_placement() {
+    all_fixes();
+    let identity = crate::affine::translation([0.0; 3]).unwrap();
+    let turned = crate::affine::rotation([0.0; 3], [0.0, 0.0, 1.0], PI / 2.0).unwrap();
+    let mirrored = crate::affine::reflection([0.0; 3], [0.0, 1.0, 0.0]).unwrap();
+    for matrix in [identity, turned, mirrored] {
+        for beveled in [false, true] {
+            let (body, before, want) = ribbed_plate_with_uncut_bevel(beveled);
+            body.transform(&matrix).unwrap();
+            let check = body.check(crate::CheckLevel::All).unwrap();
+            assert!(check.is_valid(), "input: {check}");
+            assert!(rel(volume(&body), before) < 1e-9);
+            let o = order(&body);
+            let bottom = face(&body, &o, |bx| bx.max().z.abs() < 1e-9);
+            shell(&body, &o, &[bottom], -2.5)
+                .unwrap_or_else(|e| panic!("beveled {beveled}, map {matrix:?}: {e:?}"));
+            body.check_solid().unwrap();
+            let check = body.check(crate::CheckLevel::All).unwrap();
+            assert!(check.is_valid(), "beveled {beveled}: {check}");
+            let got = volume(&body);
+            assert!(rel(got, want) < 1e-9, "beveled {beveled}: {got} vs {want}");
+            if beveled {
+                let k = Kernel::default();
+                let brep = body.lock();
+                let short_edges = brep
+                    .edges()
+                    .iter()
+                    .filter(|(_, edge)| {
+                        let length = edge
+                            .curve
+                            .as_ref()
+                            .unwrap()
+                            .length(&k, &edge.interval, solidcore::geom::tol::USE_DEFAULT)
+                            .unwrap();
+                        (length - 0.08).abs() < 1e-8
+                            && edge.tolerance < length
+                            && length < 10.0 * edge.tolerance
+                    })
+                    .count();
+                assert_eq!(short_edges, 2, "both inset ends retain the short bevel");
+            }
+        }
+    }
+}
+
 /// solidcraft#31742: the 60 x 40 x 25 block with its upright edges rounded off by a ball about
 /// its centre, shelled inward open at its top. The ball's face at each upright edge is narrow
 /// half way up, and past a small wall the insets of the two sides meet there before the ball's
