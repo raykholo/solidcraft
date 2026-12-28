@@ -16029,10 +16029,11 @@ pub fn fillet_variable_from_section(
 /// The edges of `body` at native edge-list indices `edges`, one tangent chain, rounded in one
 /// pass with one radius law along the whole chain: the law of [`fillet_variable`] running from
 /// the chain's end nearest `start` (0) to its other end (1), each edge taking the part of it
-/// its interval in the joined-curve parameterization gives, scaled by endpoint-speed ratios
-/// so speed agrees at joints (the kernel's `FilletLaw::chain_of_radii`), so the
+/// its share of the chain's arc length gives (the kernel's `FilletLaw::chain_of_radii`), so the
 /// radius agrees where two edges meet and the rounds run on into each other as a constant
-/// round's do. One edge is [`fillet_variable_from`]'s round.
+/// round's do. A law with corners keeps the joined curve's parameter on every piece, as
+/// [`fillet_variable_from`] does for the continuations at its corners.
+/// One edge is [`fillet_variable_from`]'s round.
 ///
 /// # Errors
 /// [`Error::Argument`] for a law as [`fillet_variable`] refuses it, no edges, an index past
@@ -16179,7 +16180,7 @@ fn variable_chain_once(
                     }
                     curved.set(beside_a_curved_face(b, &ids)?);
                     let [x, y, z] = start;
-                    let Some(laws) = FilletLaw::chain_of_radii(
+                    let Some(laws) = FilletLaw::chain_of_radii_with(
                         k,
                         b,
                         &ids,
@@ -16187,6 +16188,7 @@ fn variable_chain_once(
                         degree,
                         knots,
                         radii,
+                        with,
                     )?
                     else {
                         return Ok(Err(Error::Unsupported(
@@ -16196,12 +16198,11 @@ fn variable_chain_once(
                     let laws = laws
                         .into_iter()
                         .map(|law| {
-                            Ok(with(law)?
-                                .with_run_on(run_on)
+                            law.with_run_on(run_on)
                                 .with_proof_work(work)
-                                .dividing_at_rounding(divides, let_by))
+                                .dividing_at_rounding(divides, let_by)
                         })
-                        .collect::<solidcore::Result<Vec<_>>>()?;
+                        .collect();
                     let expect = blend_expect(k, b, contract)?;
                     let (r0, r1) = (
                         radii.first().copied().unwrap_or(0.0),
@@ -16225,12 +16226,18 @@ fn variable_chain_once(
                         seam_split: false,
                     };
                     let met = smooth_law_knots_found();
-                    let made = match reach.run(k, |k| pass_or_refuse(k, b, p))? {
+                    let attempt = reach.run(k, |k| pass_or_refuse(k, b, p));
+                    eprintln!(
+                        "DIAG variable chain pass {:?}",
+                        attempt.as_ref().map(|r| r.as_ref().map(|_| ()))
+                    );
+                    let made = match attempt? {
                         Ok(made) => made,
                         Err(e) => return Ok(Err(e)),
                     };
                     // (the blend's own check first: what it refuses is tried again as any blend is)
                     if let Err(e) = done(k, b, expect, contract)? {
+                        eprintln!("DIAG variable chain finish {e:?}");
                         return Ok(Err(e));
                     }
                     if let Some(e) = smooth.refusal(k, b, &made.faces, met)? {

@@ -46137,6 +46137,192 @@ fn a_chamfer_to_the_centre_whose_cone_holds_other_material_is_refused() {
     assert_eq!(volume(&b), before, "refused, yet changed");
 }
 
+/// The issue's cylinder, including the app's circle seam, cut by its box. `side` mirrors the
+/// part in y = 0; moving the seam below the cut leaves an unsplit semicircular rim.
+fn half_disc_with_seam(seam: f64, side: f64) -> Body {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    let circle = Curve::Arc {
+        center: [0.0; 3],
+        axis: [0.0, 0.0, 1.0],
+        reference: [1.0, 0.0, 0.0],
+        radius: 50.0,
+        start: seam,
+        end: seam + 2.0 * PI,
+    };
+    let cylinder = extrude(
+        &[circle],
+        [0.0, 0.0, 1.0],
+        75.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap_or_else(|e| panic!("seam {seam}, side {side}, cylinder: {e:?}"));
+    let bottom = if side > 0.0 { -100.0 } else { 0.0 };
+    let cutter = make_box([-100.0, bottom, -1.0], [200.0, 100.0, 77.0])
+        .unwrap_or_else(|e| panic!("seam {seam}, side {side}, box: {e:?}"));
+    boolean(cylinder, cutter, BooleanOp::Subtract)
+        .unwrap_or_else(|e| panic!("seam {seam}, side {side}, cut: {e:?}"))
+        .unwrap_or_else(|| panic!("seam {seam}, side {side}, empty cut"))
+}
+
+/// #43016: the radius must have one slope by length across the cylinder seam, not just one
+/// value there. By hand, L = 50 pi, r(theta) = r0 + (r1 - r0) theta/pi, so the short edge's
+/// share is 0.6131/pi and dr/ds = (r1 - r0)/(50 pi) on BOTH sides of the seam. Joined NURBS
+/// parameter shares followed by per-edge arc-length reading do not have that property.
+/// The mirror checks the reversed path, and the constant law must remain constant.
+#[test]
+fn a_variable_chain_has_one_radius_slope_across_a_cylinder_seam() {
+    use solidcore::blend::fillet_law::FilletLaw;
+
+    all_fixes();
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    for (side, radii) in [
+        (1.0, [10.0, 7.5]),
+        (-1.0, [10.0, 7.5]),
+        (1.0, [10.0, 10.0]),
+    ] {
+        let row = format!("side {side}, radii {radii:?}");
+        let b = half_disc_with_seam(side * 0.6131, side);
+        let pick = edge_at(&b, [0.0, side * 50.0, 75.0]);
+        let chain = tangent_chain(&b, None, &[pick], &[], 2.0_f64.to_radians())
+            .unwrap_or_else(|e| panic!("{row}, chain: {e:?}"))
+            .members;
+        assert_eq!(chain.len(), 2, "{row}");
+        let (k, brep) = kernel_copy(&b);
+        let ids: Vec<_> = chain.iter().map(|&i| brep.edge_list()[i]).collect();
+        let laws = FilletLaw::chain_of_radii(
+            &k,
+            &brep,
+            &ids,
+            Vec3::new(50.0, 0.0, 75.0),
+            1,
+            &knots,
+            &radii,
+        )
+        .unwrap_or_else(|e| panic!("{row}, laws: {e:?}"))
+        .unwrap_or_else(|| panic!("{row}, no chain laws"));
+        for (&id, mut law) in ids.iter().zip(laws) {
+            let curve = edge::evaluation_curve(&brep, id)
+                .unwrap_or_else(|e| panic!("{row}, {id:?}, curve: {e:?}"))
+                .unwrap_or_else(|| panic!("{row}, {id:?}, no curve"));
+            let interval = edge::interval(&brep, id)
+                .unwrap_or_else(|e| panic!("{row}, {id:?}, interval: {e:?}"));
+            let length = curve
+                .length(&k, &interval, 1e-12)
+                .unwrap_or_else(|e| panic!("{row}, {id:?}, length: {e:?}"));
+            assert!(
+                (law.edge_map.length() - length / (50.0 * PI)).abs() < 1e-10,
+                "{row}"
+            );
+            if let Some(along) = law
+                .along_arc_length(&k, &curve, &interval, false, 0.5)
+                .unwrap_or_else(|e| panic!("{row}, {id:?}, arc law: {e:?}"))
+            {
+                law = along;
+            }
+            for t in [interval.min(), interval.max()] {
+                let jet = curve
+                    .evaluate(&k, t, 1, false, true)
+                    .unwrap_or_else(|e| panic!("{row}, {id:?}, at {t}: {e:?}"));
+                let [r, dr, _] = law
+                    .evaluate(t, &interval, false)
+                    .unwrap_or_else(|e| panic!("{row}, {id:?}, radius at {t}: {e:?}"));
+                let (p, d) = (jet[0], jet[1]);
+                let theta = det::atan2(p.y.abs(), p.x);
+                let want = radii[0] + (radii[1] - radii[0]) * theta / PI;
+                let slope = (radii[1] - radii[0]) / PI * side * (p.x * d.y - p.y * d.x) / 2500.0;
+                assert!(
+                    (r - want).abs() < 1e-8,
+                    "{row}, {id:?}, radius {r} vs {want}"
+                );
+                assert!(
+                    (dr - slope).abs() < 1e-8,
+                    "{row}, {id:?}, slope {dr} vs {slope}"
+                );
+            }
+        }
+    }
+}
+
+/// #43016: the whole half-disc rim, including its first 0.6131 radians, is rounded. The
+/// endpoint sizes follow by hand from the ball centres: at theta = 0 they are (50-r0, 0, 75)
+/// on the top and (50, 0, 75-r0) on the wall; at pi replace 50 with -50 and r0 with r1.
+/// These sizes catch a sharp first piece independently of the report's rounded volume.
+/// The constant neighbour has Pappus's closed form, and an unsplit rim must stay correct.
+#[test]
+fn a_variable_round_takes_the_whole_half_disc_rim_across_its_seam() {
+    use solidcore_ops::blend::fillet_variable_chain_from;
+
+    all_fixes();
+    let knots = [0.0, 0.0, 1.0, 1.0];
+    for (side, seam, radii) in [
+        (1.0, 0.6131, [10.0, 7.5]),
+        (-1.0, -0.6131, [10.0, 7.5]),
+        (1.0, -PI / 2.0, [10.0, 7.5]),
+        (1.0, 0.6131, [7.5, 10.0]),
+        (1.0, 0.6131, [10.0, 10.0]),
+    ] {
+        let row = format!("side {side}, seam {seam}, radii {radii:?}");
+        let b = half_disc_with_seam(seam, side);
+        let e = edge_at(&b, [0.0, side * 50.0, 75.0]);
+        let chain = tangent_chain(&b, None, &[e], &[], 2.0_f64.to_radians())
+            .unwrap_or_else(|e| panic!("{row}, chain: {e:?}"))
+            .members;
+        let rounded = b.copy().unwrap_or_else(|e| panic!("{row}, copy: {e:?}"));
+        fillet_variable_chain_from(&rounded, &chain, [50.0, 0.0, 75.0], 1, &knots, &radii)
+            .unwrap_or_else(|e| panic!("{row}, chain round: {e:?}"));
+        // The single-pick path also follows representation seams and must use the same law.
+        fillet_variable_from(&b, e, [50.0, 0.0, 75.0], 1, &knots, &radii)
+            .unwrap_or_else(|e| panic!("{row}, single pick: {e:?}"));
+        for part in [&b, &rounded] {
+            assert!(
+                part.check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{row}, check: {e:?}"))
+                    .is_valid(),
+                "{row}"
+            );
+            let record = part
+                .to_record()
+                .unwrap_or_else(|e| panic!("{row}, record: {e:?}"))
+                .0;
+            for point in [
+                [50.0 - radii[0], 0.0, 75.0],
+                [50.0, 0.0, 75.0 - radii[0]],
+                [-50.0 + radii[1], 0.0, 75.0],
+                [-50.0, 0.0, 75.0 - radii[1]],
+            ] {
+                assert!(
+                    record.vertices.iter().any(|v| {
+                        v.point
+                            .iter()
+                            .zip(point)
+                            .map(|(a, b)| (a - b).abs())
+                            .sum::<f64>()
+                            < 1e-9
+                    }),
+                    "{row}, missing rail endpoint {point:?}"
+                );
+            }
+            let want = if radii[0] == radii[1] {
+                let r = radii[0];
+                let removed = PI
+                    * (50.0 * (1.0 - PI / 4.0) * r * r
+                        - (5.0 / 6.0 - PI / 4.0) * r * r * r);
+                93_750.0 * PI - removed
+            } else {
+                // The report's independently integrated balls' envelope, rounded to 0.001 mm³.
+                // Its rounding contributes at most 0.0005 mm³ to this absolute bound.
+                292_029.073
+            };
+            let got = volume(part);
+            assert!((got - want).abs() < 0.001, "{row}, volume {got} vs {want}");
+        }
+    }
+}
+
 /// A variable round of the top rim of a half cylinder (radius 5 about the z axis, 6 high, its
 /// flat side the plane x = 0; brep-bench's `fillet/variable-radius-semicircular-rim`), its
 /// radius running linearly along the rim from 1 at (0, -5, 6) to 2 at (0, 5, 6) and the other
