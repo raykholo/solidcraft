@@ -73,8 +73,10 @@
 //!   upstream's plain `Relate` and its repair. An unambiguous endpoint pairing must fit
 //!   the stored intersection tolerances; existing vertex mates survive coalescing, and
 //!   deleted children leave both the search and the later classification bookkeeping.
-//! - A mated edge is still imprinted into a coincident face that its mate does not
-//!   bound. Coincident copies with shared ends and disjoint faces are glued using
+//! - The first Boolean skips mated edges and leaves contact copies to the ordinary
+//!   relationship repair. Only a refused whole operation may retry with contact-edge
+//!   reuse and mated-edge imprints, under the same result check.
+//!   Coincident copies with shared ends and disjoint faces are glued using
 //!   a whole-curve bound, retaining the existing mate and every incident face. New
 //!   face uses are joined to that mate before rebuilding edge relationships; a larger
 //!   provisional zone is reduced only after bounding the moved faces at the old zone.
@@ -361,6 +363,8 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
 ) -> Result<bool> {
     let faces = brep.edge_faces(keep)?;
     let other_faces = brep.edge_faces(delete)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("CONTACT glue face counts: keep={} copy={}", faces.len(), other_faces.len());
     if !brep.edge_is_manifold(keep)? || !brep.edge_is_manifold(delete)? {
         return Ok(false);
     }
@@ -868,39 +872,49 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         };
         let mut new_edges = merged.edges;
         let mut new_edges_other = merged_other.edges;
-        let mut squeezed = SqueezeVertices::default();
-
-        let mut squeezed_index = SqueezedIndex::default();
-        let status = (|| -> Result<()> {
-            // Inserting an interval into a face makes the face's new uses on a provisional
-            // edge. If the opposite interval already has a mate on this very stretch,
-            // finish the insertion on that edge before rebuilding relationships. Merely
-            // accepting the two handles as aliases would leave their face uses separate.
-            self.reuse_contact_edges(
+        // Only the retry joins provisional contact uses before rebuilding mates.
+        // The ordinary cleanup below keeps main's early-return behavior: a failed
+        // stale-map removal must not publish empty deletion lists to its caller.
+        let contact_deletions = if self.mated_contacts.imprints() {
+            let mut squeezed = SqueezeVertices::default();
+            if let Err(error) = self.reuse_contact_edges(
                 k,
                 brep,
                 (&mut *crv_class1, &mut *crv_class2),
                 (&mut new_edges, &mut new_edges_other),
                 &mut squeezed,
-            )?;
-
-            // Rebuild stale mate relationships for new edges (a split edge is reused as one
-            // of the new children edges; it may have an old mapping that is no longer
-            // valid). First remove any existing relationships from all new edges.
-            for ii in 0..new_edges.len() + new_edges_other.len() {
-                // look for a ThisEdge<->OtherEdge mapping for current target edge
-                let (new_e, other_new_e) =
-                    self.new_edge_pair(ii, &new_edges, &new_edges_other, true)?;
-
-                // when old pNewE<->pOtherNewE mapping exists remove it (status unchecked
-                // upstream; passed on here, WR-658)
-                if new_e.is_some() && other_new_e.is_some() {
-                    self.remove_relationship(new_e, other_new_e)?;
-                }
+            ) {
+                out.topology_was_deleted |=
+                    !squeezed.deleted_vertices.is_empty() || !squeezed.deleted_edges.is_empty();
+                out.deleted_edges = Some(squeezed.deleted_edges);
+                out.deleted_vertices = Some(squeezed.deleted_vertices);
+                return Err(error);
             }
+            Some(squeezed)
+        } else {
+            None
+        };
 
-            let referenced1 = crv_class1.referenced_objects();
-            let referenced2 = crv_class2.referenced_objects();
+        // Rebuild stale mate relationships for new edges (a split edge is reused as one
+        // of the new children edges; it may have an old mapping that is no longer
+        // valid). First remove any existing relationships from all new edges.
+        for ii in 0..new_edges.len() + new_edges_other.len() {
+            // look for a ThisEdge<->OtherEdge mapping for current target edge
+            let (new_e, other_new_e) =
+                self.new_edge_pair(ii, &new_edges, &new_edges_other, true)?;
+
+            // when old pNewE<->pOtherNewE mapping exists remove it (status unchecked
+            // upstream; passed on here, WR-658)
+            if new_e.is_some() && other_new_e.is_some() {
+                self.remove_relationship(new_e, other_new_e)?;
+            }
+        }
+
+        let mut squeezed = contact_deletions.unwrap_or_default();
+        let mut squeezed_index = SqueezedIndex::default();
+        let referenced1 = crv_class1.referenced_objects();
+        let referenced2 = crv_class2.referenced_objects();
+        let status = (|| -> Result<()> {
             // Now update Relationships on all new edges.
             for ii in 0..new_edges.len() + new_edges_other.len() {
                 // look for a ThisNewEdge<->OtherNewEdge mappings
@@ -1414,6 +1428,17 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         Ok(v)
     }
 
+    /// The old mate and the competing unmated edge in the same operand. A primary
+    /// edge is a key in the forward map; an other edge is a key in the reverse map.
+    /// Keep that distinction when the operands exchange roles in a relation repair.
+    fn competing_edge_pair(&self, e1: O, e2: O) -> Option<(O, O)> {
+        match (self.other_mate(Some(e1)), self.brep_mate(Some(e2))) {
+            (None, Some(keep)) => Some((keep, e1)),
+            (Some(keep), None) => Some((keep, e2)),
+            _ => None,
+        }
+    }
+
     /// The repair of a failed `Relate(pE1, pE2)` in `MergeCurveClasses`: when exactly
     /// one of the two edges is mated, an unneeded manifold edge between two faces of
     /// one surface (the unmated edge, else the mated edge's mate) is deleted, after
@@ -1430,24 +1455,38 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         squeezed: &mut SqueezeVertices<O>,
         out: &mut CurveClassesMerge<O>,
     ) -> Result<()> {
-        // A face may have lost an isolated contact loop during the previous Boolean's
-        // cleanup. Imprinting it again must join its edge to the already mated edge,
-        // retaining both sets of faces, rather than delete the new contact again.
-        let copies = match (self.other_mate(Some(e1)), self.brep_mate(Some(e2))) {
-            (None, Some(keep)) => Some((keep, e1)),
-            (Some(keep), None) => Some((keep, e2)),
-            _ => None,
-        };
-        if let Some((keep, delete)) = copies {
-            if glue_contact_copy(k, brep, keep, delete)? {
-                squeezed.deleted_edges.push(delete);
-                out.topology_was_deleted = true;
-                return Ok(());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            eprintln!(
+                "CONTACT repair: imprints={} primary_mated={} other_mated={}",
+                self.mated_contacts.imprints(),
+                self.other_mate(Some(e1)).is_some(), self.brep_mate(Some(e2)).is_some()
+            );
+            if let Some((keep, copy)) = self.competing_edge_pair(e1, e2) {
+                eprintln!(
+                    "CONTACT repair candidates: old_faces={:?} copy_faces={:?} old_manifold={:?} copy_manifold={:?} old_same_surface={:?} copy_same_surface={:?}",
+                    brep.edge_faces(keep).map(|f| f.len()),
+                    brep.edge_faces(copy).map(|f| f.len()),
+                    brep.edge_is_manifold(keep), brep.edge_is_manifold(copy),
+                    faces_share_surface(brep, keep), faces_share_surface(brep, copy)
+                );
+            }
+        }
+        // Only the retry looks for a contact copy. The ordinary attempt retains
+        // the original deletion tests; both directions inspect the actual old mate.
+        if self.mated_contacts.imprints() {
+            if let Some((keep, delete)) = self.competing_edge_pair(e1, e2) {
+                if glue_contact_copy(k, brep, keep, delete)? {
+                    squeezed.deleted_edges.push(delete);
+                    out.topology_was_deleted = true;
+                    return Ok(());
+                }
             }
         }
         // when pE2 has a mate but pE1 does not - try to fix things by removing unneeded
         // edges
         if self.brep_mate(Some(e2)).is_some() && self.other_mate(Some(e1)).is_none() {
+            self.mated_contacts.note();
             let brep_h = brep
                 .edge_brep_handle(e1)?
                 .ok_or(dangling("edge without B-rep"))?;
@@ -1465,7 +1504,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             // when there is still a problem
             if !fixed {
                 // when pE2 mate's is manifold and its faces share the same surface
-                let e1_other = self.brep_mate(Some(e2));
+                let e1_other = self.competing_edge_pair(e1, e2).map(|(keep, _)| keep);
                 if let Some(e1o) = e1_other {
                     if brep.edge_is_manifold(e1o)? && faces_share_surface(brep, e1o)? {
                         // remove the unneeded edge
@@ -1491,6 +1530,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         // when pE1 has a mate but pE2 does not - try to fix things by deleting unneeded
         // edges
         else if self.brep_mate(Some(e2)).is_none() && self.other_mate(Some(e1)).is_some() {
+            self.mated_contacts.note();
             let brep_h = brep
                 .edge_brep_handle(e2)?
                 .ok_or(dangling("edge without B-rep"))?;
@@ -1502,8 +1542,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 out.topology_was_deleted = true;
             }
             if !fixed {
-                // (upstream asks the B-rep mate of the B-rep edge pE1)
-                let e2_other = self.brep_mate(Some(e1));
+                let e2_other = self.competing_edge_pair(e1, e2).map(|(keep, _)| keep);
                 if let Some(e2o) = e2_other {
                     if brep.edge_is_manifold(e2o)? && faces_share_surface(brep, e2o)? {
                         fixed = true;
@@ -2203,14 +2242,20 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             brep.face_edges(this_face_of(b_face, o_face).ok_or(dangling("no face"))?)?;
         let num_edges = edges.len();
         for ii in 0..num_edges {
-            // A mate on another face does not imprint this target face. In particular,
-            // a cavity's tip can belong to its walls but lie inside an unsplit face.
+            // The ordinary attempt skips every mated edge. On a retry, a mate on
+            // another face does not imprint this target face: a cavity tip may
+            // bound its walls but lie inside an unsplit face.
             let edge = *edges.get(ii).ok_or(dangling("edge index past the list"))?;
             let mate = match side {
                 Side::Brep => self.other_mate(Some(edge)),
                 Side::Other => self.brep_mate(Some(edge)),
             };
             if let Some(mate) = mate {
+                // No extra topology query on the ordinary path: it skips every mate.
+                self.mated_contacts.note();
+                if !self.mated_contacts.imprints() {
+                    continue;
+                }
                 let target = match side {
                     Side::Brep => o_face,
                     Side::Other => b_face,
@@ -2502,6 +2547,48 @@ impl<O: Copy + Ord> SqueezedIndex<O> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both operands can have edge zero. Their handles still belong to different
+    /// arenas: asking the reverse map for a primary handle cannot find its mate.
+    /// A repair must inspect the old mate in the same operand as the unmated copy,
+    /// in either order, without disturbing any established relationship.
+    #[test]
+    fn an_edge_relation_repair_finds_the_old_mate_in_either_operand() {
+        use crate::geom::solution_array::ObjectKind;
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        struct Edge(u8, u8);
+
+        impl ClassObject for Edge {
+            fn class_kind(&self) -> ClassObjectKind {
+                ClassObjectKind::Edge
+            }
+        }
+
+        impl SolutionObject for Edge {
+            fn kind(&self) -> ObjectKind {
+                ObjectKind::Edge
+            }
+        }
+
+        let (primary, other) = (Edge(0, 0), Edge(1, 0));
+        let (new_primary, new_other) = (Edge(0, 1), Edge(1, 1));
+        let mut ti = TopologyIntersector::new(None, None, 1e-5, 0.1);
+        ti.seed_mates_for_test(&[(primary, other)]);
+        assert_eq!(
+            ti.competing_edge_pair(new_primary, other),
+            Some((primary, new_primary))
+        );
+        assert_eq!(
+            ti.competing_edge_pair(primary, new_other),
+            Some((other, new_other))
+        );
+        assert_eq!(ti.competing_edge_pair(primary, other), None);
+        assert_eq!(ti.competing_edge_pair(new_primary, new_other), None);
+        assert_eq!(ti.other_mate(Some(primary)), Some(other));
+        assert_eq!(ti.brep_mate(Some(other)), Some(primary));
+        assert_eq!(ti.brep_mate(Some(primary)), None);
+    }
 
     #[test]
     fn squeezed_index_resolves_multi_hop_chains_and_compresses_paths() {
