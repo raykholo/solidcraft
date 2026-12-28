@@ -48188,7 +48188,7 @@ fn check_round_between_folds(
                     matches!(
                         e,
                         Error::BlendFailed { .. }
-                            | Error::NotSolidBecause(_)
+                            | Error::NotSolidBecause { .. }
                             | Error::NoRoom
                             | Error::TooLarge { .. }
                     ),
