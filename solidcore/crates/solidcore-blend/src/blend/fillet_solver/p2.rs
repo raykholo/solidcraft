@@ -4724,11 +4724,43 @@ mod tests {
         assert_eq!(at(&line, -0.5), Point3::new(-0.5, 0.0, 0.0));
     }
 
+    /// A wire edge with both oriented uses and their endpoint vertex uses linked.
+    /// Endpoint queries read these links, not the builder's cached vertex pair.
+    fn edge_with_vertex_uses(b: &mut Brep, start: VertexId, end: VertexId) -> (EdgeId, EdgeuseId) {
+        let edge = b.add_edge(start, end).unwrap();
+        for (vertex, orientation) in [(start, OrientType::Same), (end, OrientType::Opposite)] {
+            let eu = b
+                .add_edgeuse_record(Edgeuse {
+                    edge: Some(edge),
+                    owner: crate::topology::EdgeuseOwner::Shell(None),
+                    orientation,
+                    ..Edgeuse::default()
+                })
+                .unwrap();
+            let vu = b
+                .add_vertexuse_record(Vertexuse {
+                    vertex: Some(vertex),
+                    owner: VertexuseOwner::Edgeuse(Some(eu)),
+                    ..Vertexuse::default()
+                })
+                .unwrap();
+            b.edgeuse_mut(eu).unwrap().vertexuse = Some(vu);
+            b.vertex_mut(vertex).unwrap().vertexuses.push(vu);
+            b.edge_mut(edge).unwrap().edgeuses.push(eu);
+        }
+        let eu = edge::primary_edgeuse(b, edge).unwrap().unwrap();
+        assert_eq!(
+            edge::start_end_vertices(b, edge).unwrap(),
+            (Some(start), Some(end))
+        );
+        (edge, eu)
+    }
+
     fn edgeuse_with_uv_trim() -> (Brep, EdgeuseId) {
         let mut b = Brep::new();
         let v0 = b.add_vertex(Point3::new(0.0, 0.0, 0.0)).unwrap();
         let v1 = b.add_vertex(Point3::new(1.0, 0.0, 0.0)).unwrap();
-        let edge = b.add_edge(v0, v1).unwrap();
+        let (edge, edgeuse) = edge_with_vertex_uses(&mut b, v0, v1);
         b.edge_mut(edge).unwrap().interval = Extent1d::from_min_max(0.0, 1.0);
         let uv = Curve::from(BSplineCurve::from_nurb(
             crate::nurbs::crv_basic::Curve::new(
@@ -4743,22 +4775,14 @@ mod tests {
             2,
             false,
         ));
-        let edgeuse = b
-            .add_edgeuse_record(Edgeuse {
-                edge: Some(edge),
-                orientation: OrientType::Same,
-                uv_trim_curve: Some(uv),
-                ..Edgeuse::default()
-            })
-            .unwrap();
-        b.edge_mut(edge).unwrap().edgeuses.push(edgeuse);
+        b.edgeuse_mut(edgeuse).unwrap().uv_trim_curve = Some(uv);
         (b, edgeuse)
     }
 
     /// A ball of radius 2 on z=0 touching a rim at z=1 has centre height 2
     /// and horizontal setback sqrt(2^2-(2-1)^2)=sqrt(3). Its rim contact is
     /// the shared vertex, whatever the old wall's UV trim. The fan parameter is
-    /// not the side-edge parameter (8 here). Before the fix the wall trim is
+    /// not the side-edge parameter (4 at the start, 8 at the end). Before the fix the wall trim is
     /// read on the pipe and the solve misses or fails the 3D contact check.
     #[test]
     fn a_rail_meets_a_rim_end_across_its_fan_and_returns_the_side_parameter() {
@@ -4769,7 +4793,16 @@ mod tests {
         use crate::geom::vector2d::Vec2;
 
         let k = Kernel::default();
-        for (circular, rail) in [(true, 0), (true, 1), (false, 0), (false, 1)] {
+        for (circular, rail, at_start) in [
+            (true, 0, false),
+            (true, 1, false),
+            (false, 0, false),
+            (false, 1, false),
+            (true, 0, true),
+            (true, 1, true),
+            (false, 0, true),
+            (false, 1, true),
+        ] {
             let (rim_curve, point, normal) = if circular {
                 let frame = Axis2Placement::new(Point3::new(0.0, 0.0, 1.0), Vec3::X, Vec3::Y);
                 (
@@ -4810,16 +4843,18 @@ mod tests {
             let (mut b, side_eu) = edgeuse_with_uv_trim();
             let side = eu::edge(&b, side_eu).unwrap().unwrap();
             let (start, end) = edge::start_end_vertices(&b, side).unwrap();
-            let end = end.unwrap();
-            b.vertex_mut(start.unwrap()).unwrap().point = point - Vec3::Z;
-            b.vertex_mut(end).unwrap().point = point;
+            let (start, end) = (start.unwrap(), end.unwrap());
+            let (from, to, common, expected_parameter) = if at_start {
+                (point, point - Vec3::Z, start, 4.0)
+            } else {
+                (point - Vec3::Z, point, end, 8.0)
+            };
+            b.vertex_mut(start).unwrap().point = from;
+            b.vertex_mut(end).unwrap().point = to;
             let side_ivl = Extent1d::from_min_max(4.0, 8.0);
             b.edge_mut(side).unwrap().interval = side_ivl;
-            b.edge_mut(side).unwrap().curve = Some(
-                line_segment(point - Vec3::Z, point, &side_ivl)
-                    .unwrap()
-                    .into(),
-            );
+            b.edge_mut(side).unwrap().curve =
+                Some(line_segment(from, to, &side_ivl).unwrap().into());
             b.edgeuse_mut(side_eu).unwrap().uv_trim_curve = Some(
                 line_segment(
                     Point3::new(0.25, 0.0, 0.0),
@@ -4830,11 +4865,11 @@ mod tests {
                 .into(),
             );
             let far = if circular {
-                end
+                common
             } else {
                 b.add_vertex(Point3::new(7.0, 0.0, 1.0)).unwrap()
             };
-            let rim = b.add_edge(end, far).unwrap();
+            let (rim, _) = edge_with_vertex_uses(&mut b, common, far);
             b.edge_mut(rim).unwrap().curve = Some(rim_curve);
             b.edge_mut(rim).unwrap().interval = rim_ivl;
             let plane = Surface::from(Plane::new(
@@ -4889,8 +4924,8 @@ mod tests {
                 &mut section,
             )
             .unwrap();
-            assert_eq!(result, Some(8.0));
-            assert_eq!(section.curve_parameter, 8.0);
+            assert_eq!(result, Some(expected_parameter));
+            assert_eq!(section.curve_parameter, expected_parameter);
             let uv = section.uv_pos(srf_of_rail(rail).unwrap());
             let surface = ops.surface(rail).unwrap();
             let contact = surface.base_surface().evaluate_point(&k, uv).unwrap();

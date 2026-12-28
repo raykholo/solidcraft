@@ -5508,8 +5508,12 @@ fn low_round_boss() -> Body {
 }
 
 fn assert_boss_rim_round(body: &Body, at: [f64; 3], radius: f64, expected: f64) {
-    let pick = edge_at(body, at);
-    blend(body, Blend::Round, &[pick], &[radius], &[], Corners::Filled).unwrap();
+    assert_boss_rim_round_at_edge(body, edge_at(body, at), radius, expected);
+}
+
+fn assert_boss_rim_round_at_edge(body: &Body, pick: usize, radius: f64, expected: f64) {
+    blend(body, Blend::Round, &[pick], &[radius], &[], Corners::Filled)
+        .unwrap_or_else(|err| panic!("foot r={radius}, edge={pick}: {err:?}"));
     let report = body.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "r={radius}: {report}");
     let actual = body.volume(1e-10).unwrap();
@@ -5601,7 +5605,10 @@ fn a_low_round_boss_rim_round_keeps_its_neighbor_in_either_support_order_and_mir
                     [40.0, 20.0, 20.0]
                 };
                 let expected = 48_000.0 + 100.0 * PI + boss_rim_fill(10.0, 1.0, radius);
-                assert_boss_rim_round(&body, at, radius, expected);
+                // The cylinder's straight seam also ends at this unchanged point.
+                // Select its circular foot independently of edge-list order.
+                let pick = common::ellipse_edge_at(&body, at);
+                assert_boss_rim_round_at_edge(&body, pick, radius, expected);
             }
         }
     }
