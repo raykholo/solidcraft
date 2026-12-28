@@ -1430,6 +1430,7 @@ impl FilletSession<'_> {
                 ang_tol,
                 on_tol,
                 crease_tol,
+                chamfers.iter().all(|&chamfer| !chamfer),
             )
         });
         // the sheet stays the session's unless it was sewn in; with no feature kept its
@@ -1458,6 +1459,7 @@ impl FilletSession<'_> {
         ang_tol: f64,
         on_tol: f64,
         crease_tol: f64,
+        note_round: bool,
     ) -> Result<bool> {
         // the sheet's extent, and the depth below a face to which a boss's walls are continued:
         // past the whole sheet
@@ -1732,6 +1734,21 @@ impl FilletSession<'_> {
             for &wall in &walls {
                 most = most.max(lean(k, self.objects.target, wall, normal)?);
             }
+            if note_round && solidcore_kernel::attempts::enabled() {
+                let mut note = solidcore_kernel::attempts::begin("P42239.feature_lean");
+                note.note("support", &format_args!("{support:?}"));
+                note.note("rim", &format_args!("{rim:?}"));
+                note.note("walls", &format_args!("{walls:?}"));
+                note.note("fills", &fills);
+                note.note("stands_on", &stands_on.is_some());
+                note.note("most", &most);
+                note.note("depth", &depth);
+                note.note("tolerance", &tol);
+                note.note("ang_tol", &ang_tol);
+                note.note("upright_by_length", &leans_within(most, depth, tol));
+                note.note("upright_by_angle", &(most <= ang_tol));
+                note.built();
+            }
             if stands_on.is_some() && !leans_within(most, depth, tol) {
                 // (a bore that leans to its mouth: which way it goes on from there is not told)
                 continue;
@@ -1956,6 +1973,15 @@ impl FilletSession<'_> {
             // ground under its footprint (the walls continued straight down meet the round) it
             // is refused; clear of the band it is refused only if the round crosses one of its
             // own walls, a crease piece lying in both faces.
+            if note_round && solidcore_kernel::attempts::enabled() {
+                let mut note = solidcore_kernel::attempts::begin("P42239.feature_trim");
+                note.note("support", &format_args!("{:?}", feature.support));
+                note.note("creases", &feature.creases.len());
+                note.note("tilted_walls", &feature.tilted_walls.len());
+                note.note("upright_by_angle", &feature.upright_by_angle);
+                note.note("fills", &feature.fills);
+                note.built();
+            }
             if !feature.tilted_walls.is_empty() && !feature.upright_by_angle {
                 let on_curved_face = feature.on_curved_face;
                 let refuse = |this: &mut Self| {
