@@ -971,7 +971,9 @@ pub(crate) fn wide_edge_tolerances(b: &Brep) -> Vec<f64> {
 ///
 /// Every other wide edge got its width from the operation itself, for instance where a
 /// side runs in a thin gap along a face. That width says that the gap was left out, and the
-/// check refuses the body by it, so it stays.
+/// check refuses the body by it, so it stays. Return those edges so the merge can carry
+/// their provenance through later Booleans. `assigned` are edges already carrying that
+/// provenance, including copies and split pieces: their widths stay too.
 ///
 /// Build missing trims before proving the widths the result will keep.
 pub(crate) fn tighten_boolean_edge_tolerances(
@@ -979,18 +981,23 @@ pub(crate) fn tighten_boolean_edge_tolerances(
     b: &mut Brep,
     copied: &BTreeSet<EdgeId>,
     brought: &[f64],
-) -> Result<()> {
+    assigned: &BTreeSet<EdgeId>,
+) -> Result<Vec<EdgeId>> {
     // The merge can take the body into its own scale and back.
     let same = |width: f64, parent: f64| (width - parent).abs() <= 1e-9 * parent;
     let limit = LARGE_SMALL_SIZE_RATIO * b.tolerance();
+    let mut newly_assigned = Vec::new();
     for e in b.edge_list().to_vec() {
         k.check_cancelled(OP)?;
-        if !b.edges().get(e).is_some_and(|edge| {
-            let width = edge.tolerance;
-            width.is_finite()
-                && width >= limit
-                && (copied.contains(&e) || brought.iter().any(|&parent| same(width, parent)))
-        }) {
+        let Some(width) = b.edges().get(e).map(|edge| edge.tolerance) else {
+            continue;
+        };
+        eprintln!("DIAG width edge={e:?} width={width:?} limit={limit:?} protected={} copied={} inherited={}", assigned.contains(&e), copied.contains(&e), brought.iter().any(|&parent| same(width, parent)));
+        if !width.is_finite() || width < limit || assigned.contains(&e) {
+            continue;
+        }
+        if !copied.contains(&e) && !brought.iter().any(|&parent| same(width, parent)) {
+            newly_assigned.push(e);
             continue;
         }
         // A failed tightening leaves the boundary as the merge produced it.
@@ -999,12 +1006,14 @@ pub(crate) fn tighten_boolean_edge_tolerances(
                 if !prepare_boundary_edge_trims(k, b, e)? {
                     return Ok(false);
                 }
-                Ok(tighten_wide_edges(k, b, [e])?.0 != 0)
+                let changed = tighten_wide_edges(k, b, [e])?.0 != 0;
+                eprintln!("DIAG tightened edge={e:?} changed={changed} width={:?}", b.edge(e)?.tolerance);
+                Ok(changed)
             },
             |r| matches!(r, Ok(true)),
         ))?;
     }
-    Ok(())
+    Ok(newly_assigned)
 }
 
 /// Give the edge and its ends the trims the tolerance proof will check.
@@ -2596,6 +2605,49 @@ mod tests {
     use crate::topology::brep::validation::{check_brep, CheckLevel};
 
     #[test]
+    fn a_boolean_assigned_width_is_not_imported_width_at_the_next_merge() {
+        let mut k = Kernel::default();
+        let mut b = crate::primitive::api_primitives::create_box(
+            &mut k,
+            Point3::ZERO,
+            10.0,
+            10.0,
+            10.0,
+        )
+        .unwrap();
+        let e = b.edge_list()[0];
+        edge::set_tolerance(&mut b, e, 0.02, false, true).unwrap();
+        let assigned = tighten_boolean_edge_tolerances(
+            &mut k,
+            &mut b,
+            &BTreeSet::new(),
+            &[],
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        assert_eq!(assigned, [e]);
+        let brought = wide_edge_tolerances(&b);
+        let assigned = assigned.into_iter().collect();
+        // Its width now also appears among the primary's inherited widths. A copied
+        // boundary must keep the provenance too, whichever operand it comes from.
+        for copied in [BTreeSet::new(), BTreeSet::from([e])] {
+            let new = tighten_boolean_edge_tolerances(
+                &mut k,
+                &mut b,
+                &copied,
+                &brought,
+                &assigned,
+            )
+            .unwrap_or_else(|err| panic!("copied {copied:?}: {err:?}"));
+            assert!(new.is_empty(), "copied {copied:?}");
+            let width = b.edge(e)
+                .unwrap_or_else(|err| panic!("copied {copied:?}, edge: {err:?}"))
+                .tolerance;
+            assert_eq!(width, 0.02, "copied {copied:?}");
+        }
+    }
+
+    #[test]
     fn boolean_width_pass_keeps_a_width_the_remaining_geometry_needs() {
         for gap in [0.0, 0.02] {
             let case = || -> Result<()> {
@@ -2635,7 +2687,13 @@ mod tests {
                         .transform(&k, &shift, None)?;
                 }
                 // A width the operation itself gave stays, whatever the edge needs.
-                tighten_boolean_edge_tolerances(&mut k, &mut b, &BTreeSet::new(), &[])?;
+                tighten_boolean_edge_tolerances(
+                    &mut k,
+                    &mut b,
+                    &BTreeSet::new(),
+                    &[],
+                    &BTreeSet::new(),
+                )?;
                 assert_eq!(
                     b.edge(e)?.tolerance,
                     0.1,
@@ -2643,7 +2701,13 @@ mod tests {
                 );
                 let brought = wide_edge_tolerances(&b);
                 assert_eq!(brought, [0.1], "gap {gap}");
-                tighten_boolean_edge_tolerances(&mut k, &mut b, &BTreeSet::new(), &brought)?;
+                tighten_boolean_edge_tolerances(
+                    &mut k,
+                    &mut b,
+                    &BTreeSet::new(),
+                    &brought,
+                    &BTreeSet::new(),
+                )?;
                 let width = b.edge(e)?.tolerance;
                 if gap == 0.0 {
                     assert!(width < 0.01, "gap {gap}: width {width}");

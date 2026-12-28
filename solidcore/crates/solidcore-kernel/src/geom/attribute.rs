@@ -210,6 +210,10 @@ pub mod ids {
     /// `PiecewiseMerge` with `Behavior::Copy` so split fragments carry it to winding-number
     /// region selection, and removed immediately after.
     pub const OFFSET_VOID_ORIENT: u64 = 144;
+    /// Not upstream: an edge whose wide tolerance a Boolean assigned, rather than inherited
+    /// from imported geometry. Copy, split and merge carry this provenance so another
+    /// Boolean cannot tighten away evidence of an unresolved boundary (#43394).
+    pub const BOOLEAN_ASSIGNED_WIDTH: u64 = 146;
     /// `SM_AI_METRIC_BASE`: first of the ids used by metric attributes (150-199).
     pub const METRIC_BASE: u64 = 150;
     /// `SM_AI_MASS_PROPERTIES`.

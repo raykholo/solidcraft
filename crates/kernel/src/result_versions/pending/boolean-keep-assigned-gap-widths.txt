@@ -1,0 +1,1 @@
+boolean: joins with several tools keep diagnostic widths from earlier joins instead of silently filling thin gaps (#43394)

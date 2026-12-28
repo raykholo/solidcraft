@@ -40,6 +40,142 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-7 * b.abs().max(1.0)
 }
 
+/// The issue's degree-four plate, its flush box, and the second tool on its top.
+/// `turned` rotates all coordinates 90 degrees about Z.
+fn shallow_gap_operands(crest: f64, turned: bool) -> [Body; 3] {
+    let case = format!("crest {crest}, turned {turned}");
+    let place = |[x, y, z]| if turned { [-y, x, z] } else { [x, y, z] };
+    let heights = [
+        -0.01, -0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, crest, -0.3, 0.0, 0.0,
+        0.0,
+    ];
+    let points = heights
+        .into_iter()
+        .zip(0..)
+        .map(|(y, x)| {
+            let [x, y, z] = place([f64::from(x), y, 0.0]);
+            [x, y, z, 1.0]
+        })
+        .collect();
+    let knots = vec![
+        0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0,
+        10.0, 10.0, 10.0, 10.0, 10.0,
+    ];
+    let mut profile = vec![Curve::Nurbs {
+        degree: 4,
+        points,
+        knots,
+    }];
+    for (start, end) in [
+        ([13.0, 0.0, 0.0], [13.0, 3.0, 0.0]),
+        ([13.0, 3.0, 0.0], [0.0, 3.0, 0.0]),
+        ([0.0, 3.0, 0.0], [0.0, -0.01, 0.0]),
+    ] {
+        profile.push(Curve::Line {
+            start: place(start),
+            end: place(end),
+        });
+    }
+    let plate = extrude(&profile, [0.0, 0.0, 1.0], 20.0, 0.0, DraftCorner::Curvature, true)
+        .unwrap_or_else(|e| panic!("{case}, plate: {e:?}"));
+    let (corner, size) = if turned {
+        ([0.0, -1.0, -1.0], [5.0, 15.0, 22.0])
+    } else {
+        ([-1.0, -5.0, -1.0], [15.0, 5.0, 22.0])
+    };
+    let block = make_box(corner, size).unwrap_or_else(|e| panic!("{case}, box: {e:?}"));
+    let second = make_box(
+        if turned { [-4.0, 2.0, 0.0] } else { [2.0, 2.0, 0.0] },
+        [2.0, 2.0, 20.0],
+    )
+    .unwrap_or_else(|e| panic!("{case}, second: {e:?}"));
+    [plate, block, second]
+}
+
+/// #43394: the positive part of the spline is on u in (5, 7+r), with
+/// 3 - 84r - 198r² - 156r³ + 148r⁴ = 0, r = 0.03307120259314...
+/// Integrating y dx gives A = 17/4000 + F(r)/800 = 0.00427118555... mm²,
+/// F(t) = t - 14t² - 22t³ - 935t⁴/72 + 86t⁵/9 - 11t⁶/18 - 26t⁷/63 + 37t⁸/108.
+/// The box, plate above y=0 and protruding part of Second contribute
+/// 1650 + 780 + 40 - 20A = 2469.914576289... mm³. A refusal is allowed; silently
+/// returning the filled envelope of 2470 mm³ is not.
+#[test]
+fn successive_tools_do_not_erase_a_shallow_gaps_diagnostic_width() {
+    all_fixes();
+    for turned in [false, true] {
+        for reverse in [false, true] {
+            let case = format!("turned {turned}, reverse {reverse}");
+            let [plate, block, second] = shallow_gap_operands(0.03, turned);
+            let operands = if reverse {
+                vec![plate, second, block]
+            } else {
+                vec![plate, block, second]
+            };
+            match union_all(operands) {
+                Ok(joined) => {
+                    let check = joined
+                        .check(CheckLevel::All)
+                        .unwrap_or_else(|e| panic!("{case}, check: {e:?}"));
+                    assert!(check.is_valid(), "{case}: {check}");
+                    let got = joined
+                        .volume(1e-9)
+                        .unwrap_or_else(|e| panic!("{case}, volume: {e:?}"));
+                    assert!((got - 2_469.914_576_289).abs() < 1e-5, "{case}: {got}");
+                }
+                Err(error) => assert!(
+                    matches!(
+                        &error,
+                        Error::Refused { .. } | Error::NotSolidBecause(_) | Error::NotSolid
+                    ),
+                    "{case}: unexpected error {error:?}"
+                ),
+            }
+        }
+    }
+}
+
+/// With no positive control, the spline is nowhere above y=0, so the union is
+/// exactly 1650 + 780 + 40 = 2470 mm³. A third tool covering x in [6,9], y in
+/// [-1,1] fills the whole positive gap and adds nothing outside the envelope;
+/// without Second that union is exactly 1650 + 780 = 2430 mm³. Neither may be refused
+/// merely because an intermediate pair carried a diagnostic width.
+#[test]
+fn neighbouring_joins_without_a_remaining_gap_still_build() {
+    all_fixes();
+    for turned in [false, true] {
+        let case = format!("turned {turned}");
+        let bodies = shallow_gap_operands(0.0, turned);
+        let joined =
+            union_all(Vec::from(bodies)).unwrap_or_else(|e| panic!("{case}, no rise: {e:?}"));
+        let check = joined
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{case}, no rise check: {e:?}"));
+        assert!(check.is_valid(), "{case}, no rise: {check}");
+        let got = joined
+            .volume(1e-9)
+            .unwrap_or_else(|e| panic!("{case}, no rise volume: {e:?}"));
+        assert!((got - 2470.0).abs() < 1e-5, "{case}, no rise: {got}");
+
+        let [plate, block, _] = shallow_gap_operands(0.03, turned);
+        let (corner, size) = if turned {
+            ([-1.0, 6.0, 0.0], [2.0, 3.0, 20.0])
+        } else {
+            ([6.0, -1.0, 0.0], [3.0, 2.0, 20.0])
+        };
+        let cover = make_box(corner, size).unwrap_or_else(|e| panic!("{case}, cover: {e:?}"));
+        let filled = union_all(vec![plate, block, cover])
+            .unwrap_or_else(|e| panic!("{case}, covered gap: {e:?}"));
+        let check = filled
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{case}, covered gap check: {e:?}"));
+        assert!(check.is_valid(), "{case}, covered gap: {check}");
+        let got = filled
+            .volume(1e-9)
+            .unwrap_or_else(|e| panic!("{case}, covered gap volume: {e:?}"));
+        assert!((got - 2430.0).abs() < 1e-5, "{case}, covered gap: {got}");
+    }
+}
+
 /// The body in a gzipped `.smb` file.
 fn smb_gz(gz: &[u8]) -> Body {
     let mut smb = Vec::new();
