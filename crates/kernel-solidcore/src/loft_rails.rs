@@ -458,7 +458,7 @@ fn railed_ending(
         let d = d.normalized().ok_or_else(|| KernelError::Invalid("two loft sections sit on top of each other".into()))?;
         Ok((middle_at(v)?, d))
     };
-    let planes = if many { Vec::new() } else { side_planes(sections, rails, size) };
+    let mut planes = if many { Vec::new() } else { side_planes(sections, rails, size) };
     // A section's number as given: the loft runs through them last given first when `reversed`.
     let count = sections.len();
     let given = |i: usize| if reversed { count - i } else { i + 1 };
@@ -543,6 +543,23 @@ fn railed_ending(
                         "the two guide rails pass each other round the sections between sections {one} and {other}: each has to end on its own side \
                          of the other, or cross it at one point"
                     )));
+                }
+            }
+        }
+        // The kept map must use one construction throughout the height. Its kernel
+        // decision covers whole polynomial pieces, including gaps between stations.
+        if count == 2 && !planes.is_empty() {
+            if let [(a0, a1), (b0, b1)] = ends.as_slice() {
+                let rows: Vec<Vec<_>> = sections.iter().map(|s| s.curves.iter().map(loft_curve).collect()).collect();
+                let turns = solidcore_ops::sweep::railed::loft_kept_direction_lost(&rows, [[a0.g, a1.g], [b0.g, b1.g]], closed, &planes)
+                    .map_err(|e| match e {
+                        solidcore_ops::Error::Cancelled | solidcore_ops::Error::OutOfFuel { .. } => KernelError::Stopped(format!("loft rails: {e}")),
+                        solidcore_ops::Error::Internal(m) => KernelError::Internal(format!("loft rails: {m}")),
+                        e => fail(&e.to_string()),
+                    })?;
+                eprintln!("DIAG command whole-height turns={turns}");
+                if turns {
+                    planes.clear();
                 }
             }
         }

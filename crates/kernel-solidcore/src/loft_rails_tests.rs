@@ -50,6 +50,34 @@ fn volume(b: &crate::Body) -> f64 {
     b.volume_at(1e-4).unwrap()
 }
 
+#[test]
+fn two_level_guides_beside_a_kept_side_do_not_enlarge_the_loft() {
+    for mirror in [1.0, -1.0] {
+        let outline = |h| {
+            Loop2::polygon(&[
+                Vec2::new(mirror * h, -h),
+                Vec2::new(mirror * h, h),
+                Vec2::new(-mirror * h, h),
+                Vec2::new(-mirror * h, -h),
+            ])
+        };
+        let sections = [(at(0.0), outline(100.0)), (at(400.0), outline(60.0))];
+        let rails = [
+            vec![Vec3::new(mirror * 72.0, 100.0, 0.0), Vec3::new(-mirror * 14.4, -60.0, 400.0)],
+            vec![Vec3::new(-mirror * 100.0, -48.0, 0.0), Vec3::new(-mirror * 60.0, -6.0, 400.0)],
+        ];
+        for fit in [RailFit::Scale, RailFit::Stretch] {
+            let body = loft_with_rails(&sections, &rails, fit).unwrap_or_else(|e| panic!("mirror {mirror}, {fit:?}: {e:?}"));
+            let got = measure(&body).unwrap_or_else(|e| panic!("mirror {mirror}, {fit:?}: measure: {e:?}")).volume;
+            // For scale, A(f)=4|r|²/(X²+Y²); the three rational pieces and
+            // their integral are derived in solidcore/tests/loft_rails.rs. Each area
+            // is <= 200², so V <= 200²*400. Stretch has determinant |r|/|a|,
+            // the geometric mean of the plain and scaled areas, also <= 200².
+            assert!(got > 0.0 && got < 16_000_000.0, "mirror {mirror}, {fit:?}: volume {got}");
+        }
+    }
+}
+
 /// How far `p` is from the nearest face's surface of the body.
 fn off(b: &crate::Body, p: Vec3) -> f64 {
     off_faces(b, p, |_| true)
