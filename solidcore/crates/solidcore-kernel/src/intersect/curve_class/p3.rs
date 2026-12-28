@@ -2728,6 +2728,8 @@ impl<O: ClassObject> CurveClassification<O> {
             };
 
             if on_edge {
+                let target = geometry.topology_entity(edge).map(|(_, entity)| entity);
+                eprintln!("PROBE edge-band range={:?} target={target:?} tol={xsect_tol_3d:.17e}", ivl.interval);
                 self.mark_edge_interval(index, edge, unclassified)?;
                 return Ok(None);
             }

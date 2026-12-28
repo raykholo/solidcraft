@@ -1,0 +1,1 @@
+boolean: preserve resolved near-concentric crossings and one-sided trace jets; construct seam trims in the natural analytic chart, including rebuilt node ends (#42040)

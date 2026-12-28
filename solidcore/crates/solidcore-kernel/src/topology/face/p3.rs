@@ -3757,6 +3757,13 @@ pub fn face_intersect_breps_cached(
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
             )?;
+            for (j, c) in r.curves_3d.iter().enumerate() {
+                let ivl = c.natural_interval();
+                eprintln!("PROBE raw pair={f:?}/{other:?} curve={j} interval={ivl:?}");
+                for t in [ivl.min(), ivl.mid(), ivl.max()] {
+                    eprintln!("PROBE raw curve={j} t={t:.17e} p={:?}", c.evaluate_point(k, t)?);
+                }
+            }
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
@@ -4106,6 +4113,13 @@ pub fn face_intersect_breps_cached(
             )?;
         }
 
+        for (side, cc) in [(0, &cc1), (1, &cc2)] {
+            for j in 0..cc.size() {
+                let r = cc.at(j)?;
+                eprintln!("PROBE class pair={f:?}/{other:?} source={ii} side={side} range={:?}", r.interval());
+                eprintln!("PROBE class range={j} types={:?}/{:?}/{:?} mid={:?}", r.start.point_class(), r.mid.point_class(), r.end.point_class(), r.mid.object());
+            }
+        }
         let extract = ExtractOptions {
             uv_curves1: true,
             uv_curves2: true,
@@ -4137,6 +4151,13 @@ pub fn face_intersect_breps_cached(
             }
             ex?
         };
+        for (j, c) in ex.curves_3d.iter().enumerate() {
+            let ivl = c.natural_interval();
+            eprintln!("PROBE extracted pair={f:?}/{other:?} source={ii} piece={j} interval={ivl:?}");
+            for t in [ivl.min(), ivl.mid(), ivl.max()] {
+                eprintln!("PROBE extracted piece={j} t={t:.17e} p={:?}", c.evaluate_point(k, t)?);
+            }
+        }
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
         let found = !ex.curves_3d.is_empty();

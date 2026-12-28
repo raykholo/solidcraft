@@ -1229,6 +1229,7 @@ fn connect_edge_loops(
                         SectorFound::Found(found) => input_eu = found,
                         // Note the problem and carry on.
                         missed => {
+                            eprintln!("PROBE no-sector edge={edge:?} face={face:?} loop={lu1:?} new_use={new_eu1:?}");
                             let note = Failure::new(OP, TopologyFailure::NoSectorForNewEdgeuse);
                             *return_stat = Err(match missed {
                                 SectorFound::Failed(e) => note.caused_by(e).into_error(),

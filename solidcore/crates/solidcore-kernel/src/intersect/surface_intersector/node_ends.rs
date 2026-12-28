@@ -355,6 +355,33 @@ fn branch_end(
     uv_station: Point3,
     same: f64,
 ) -> Result<(Point3, Option<usize>)> {
+    // Rebuilding a span from a station to a node must use the node's image on
+    // that station's chart. Interpolating to its opposite seam image traverses
+    // a full turn; testing only the 3D endpoint cannot distinguish the images.
+    eprintln!("PROBE node-chart before={uv_end:?} station={uv_station:?}");
+    let mut uv_end = uv_end;
+    if let Some((domain, along_v)) = super::p2::periodic_chart(k, srf)? {
+        if along_v {
+            uv_end.y = super::p2::seam_end_coordinate(
+                uv_end.y,
+                uv_station.y,
+                uv_end.y - uv_station.y,
+                domain.min().y,
+                domain.max().y,
+                true,
+            );
+        } else {
+            uv_end.x = super::p2::seam_end_coordinate(
+                uv_end.x,
+                uv_station.x,
+                uv_end.x - uv_station.x,
+                domain.min().x,
+                domain.max().x,
+                true,
+            );
+        }
+    }
+    eprintln!("PROBE node-chart after={uv_end:?}");
     let Some(at) = soft(srf.evaluate_point(k, Point2::new(uv_end.x, uv_end.y)))? else {
         return Ok((uv_end, None));
     };
@@ -1781,6 +1808,59 @@ mod tests {
         assert!(!one(2, 0.0), "square to each other");
         assert!(!one(3, 0.0), "through the point");
         assert!(!one(1, 1e-3), "not from one point");
+    }
+
+    /// A node's two seam images have the same 3D position but only the image
+    /// beside the incoming station belongs to its trim. At longitude 360 degrees
+    /// the cylinder and sphere equal their zero-degree points exactly by their
+    /// definitions. Interpolating from 359 degrees to zero takes almost a whole
+    /// turn; reflecting longitude or swapping UV changes which coordinate needs
+    /// that image, without changing the identity. The already correct image is
+    /// the neighbour. Without chart selection each wrong-image assertion fails.
+    #[test]
+    fn a_node_trim_uses_the_seam_image_beside_its_station() {
+        use crate::surface::sphere::Sphere;
+
+        let k = &Kernel::default();
+        let ball =
+            Surface::from(Sphere::create_canonical(k, &Axis2Placement::IDENTITY, 1.0).unwrap());
+        let wall = Surface::from(
+            Cone::create_canonical_cylinder(k, &Axis2Placement::IDENTITY, 1.0).unwrap(),
+        );
+        for surface in [ball, wall] {
+            for swapped in [false, true] {
+                let mut surface = surface.clone_for_evaluation().unwrap();
+                if swapped {
+                    surface.swap_uv(k).unwrap();
+                }
+                let (domain, along_v) = super::super::p2::periodic_chart(k, &surface)
+                    .unwrap()
+                    .unwrap();
+                let (low, high) = if along_v {
+                    (domain.min().y, domain.max().y)
+                } else {
+                    (domain.min().x, domain.max().x)
+                };
+                let point = |along: f64| {
+                    let mut uv = Vec3::from(domain.evaluate(0.5, 0.5));
+                    if along_v {
+                        uv.y = along;
+                    } else {
+                        uv.x = along;
+                    }
+                    uv
+                };
+                for (from, to) in [(low, high), (high, low)] {
+                    let station = point(to + (from - to) * 0.01);
+                    for image in [from, to] {
+                        let (end, flat) =
+                            branch_end(k, &surface, point(image), station, 1e-12).unwrap();
+                        assert_eq!(end, point(to));
+                        assert_eq!(flat, None, "a seam is not a pole");
+                    }
+                }
+            }
+        }
     }
 
     /// The parameters at `degrees` and height `z` of the cylinder about Z, 5 mm in radius, whose
