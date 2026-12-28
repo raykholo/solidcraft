@@ -33,6 +33,7 @@
 //! the choice of asking again are `MarkusReichart`'s on #2926). Analytic faces are left as
 //! they were.
 
+use super::covered_recess::pocket_probe;
 use crate::blend::fillet_section::certificate::{
     curve_derivs_over, curve_derivs_over_about, NurbsCurve,
 };
@@ -6010,8 +6011,14 @@ pub fn local_extension_reach_across(
     // the balls the near-parallel pairs' decisions hold in, checked against the face's
     // extension once its margin is known
     let mut horizons: Vec<Horizon> = Vec::new();
-    for lu in eu::faceuse_loopuses(b, faceuse, false, None)? {
-        for edgeuse in loopuse::edgeuses(b, lu, None, None)? {
+    for (loop_iteration, lu) in eu::faceuse_loopuses(b, faceuse, false, None)?
+        .into_iter()
+        .enumerate()
+    {
+        for (edge_iteration, edgeuse) in loopuse::edgeuses(b, lu, None, None)?
+            .into_iter()
+            .enumerate()
+        {
             let Some(e) = eu::edge(b, edgeuse)? else {
                 continue;
             };
@@ -6029,6 +6036,10 @@ pub fn local_extension_reach_across(
                     tangent_sine,
                     tolerance,
                 };
+                pocket_probe(format_args!(
+                    "POCKET corner call {}:{} face={own_face:?} loop={loop_iteration} edge={edge_iteration} at={at:?}\n",
+                    file!(), line!()
+                ));
                 corner(
                     k,
                     b,
@@ -6239,6 +6250,10 @@ pub fn local_extension_reach_across(
                             };
                             if let Some(Exact::Plane(old)) = old {
                                 if let Some(largest) = past_extent(old, plane, q, tolerance) {
+                                    pocket_probe(format_args!(
+                                        "POCKET PastSide quadric {}:{} face={face:?} side={side:?} loop={loop_iteration} edge={edge_iteration} use={edgeuse:?} largest={largest:.17e} old={old:?} new={plane:?} q={q:?}\n",
+                                        file!(), line!()
+                                    ));
                                     return Err(Failure::new(
                                         LOCAL_OP,
                                         OffsetFailure::PastSide {
@@ -6290,6 +6305,10 @@ pub fn local_extension_reach_across(
                         };
                         if let Some(Exact::Plane(old)) = old {
                             if let Some(largest) = past_extent(old, plane, torus, tolerance) {
+                                pocket_probe(format_args!(
+                                    "POCKET PastSide torus {}:{} face={face:?} side={side:?} loop={loop_iteration} edge={edge_iteration} use={edgeuse:?} largest={largest:.17e} old={old:?} new={plane:?} q={torus:?}\n",
+                                    file!(), line!()
+                                ));
                                 return Err(Failure::new(
                                     LOCAL_OP,
                                     OffsetFailure::PastSide {
@@ -7164,6 +7183,7 @@ fn corner_sections_part(
     three: [&Exact; 3],
     is_moved: &dyn Fn(Option<FaceId>) -> bool,
     tolerance: f64,
+    iteration: [usize; 2],
 ) -> Result<Option<SolidError>> {
     let mut plane = None;
     let mut walls = Vec::new();
@@ -7204,6 +7224,10 @@ fn corner_sections_part(
     } else {
         second
     };
+    pocket_probe(format_args!(
+        "POCKET PastSide sections {}:{} pair={iteration:?} face={face:?} side={side:?} largest={largest:.17e} old={old:?} new={new:?} a={a:?} c={c:?}\n",
+        file!(), line!()
+    ));
     let why = OffsetFailure::PastSide {
         face,
         side,
@@ -7372,7 +7396,7 @@ fn corner(
     // the largest meeting on each moved net, `None` until one is found
     let mut on_nets: Vec<Option<f64>> = vec![None; moved_nets.len()];
     for (i, (fc, c)) in others.iter().enumerate() {
-        for (fd, d) in others.iter().skip(i + 1) {
+        for (j, (fd, d)) in others.iter().enumerate().skip(i + 1) {
             let three = [&a, c, d];
             let planes: Vec<Tangent> = three
                 .iter()
@@ -7723,9 +7747,14 @@ fn corner(
                                                 three,
                                                 is_moved,
                                                 at.tolerance,
+                                                [i, j],
                                             )?,
                                         };
                                         if let Some(named) = named {
+                                            pocket_probe(format_args!(
+                                                "POCKET corner refusal caller {}:{} pair={i}/{j} at={at:?} error={named:?}\n",
+                                                file!(), line!()
+                                            ));
                                             return Err(named);
                                         }
                                         // (solidcraft#29697) or nowhere within a ball, as

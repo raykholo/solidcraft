@@ -107,6 +107,11 @@ use crate::topology::{Brep, EdgeId, FaceId, VertexId};
 
 const OP: &str = "offset::offset_executive::covered_recess";
 
+/// Temporary diagnostics: a closed stderr pipe must not panic in library code.
+pub(super) fn pocket_probe(args: std::fmt::Arguments<'_>) {
+    let _ = std::io::Write::write_fmt(&mut std::io::stderr().lock(), args);
+}
+
 /// A recess the move covers (see the module notes).
 #[derive(Debug, Clone)]
 pub(crate) struct CoveredRecess {
@@ -329,12 +334,17 @@ fn section_chain_matches(
     (origin, axis, radius): (Point3, Vec3, f64),
     section: super::consumed::Plane,
 ) -> Result<bool> {
-    let (Some(arc_ends), Some(closing_ends)) = (
-        open_chain_ends(k, b, arcs)?,
-        open_chain_ends(k, b, closing)?,
-    ) else {
+    let arc_ends = open_chain_ends(k, b, arcs)?;
+    let closing_ends = open_chain_ends(k, b, closing)?;
+    pocket_probe(format_args!(
+        "POCKET section begin arcs={arcs:?} closing={closing:?} ends={arc_ends:?}/{closing_ends:?}\n"
+    ));
+    let (Some(arc_ends), Some(closing_ends)) = (arc_ends, closing_ends) else {
         return Ok(false);
     };
+    pocket_probe(format_args!(
+        "POCKET section arcs={arcs:?} closing={closing:?} ends={arc_ends:?}/{closing_ends:?}\n"
+    ));
     let [start, end] = arc_ends;
     if closing_ends != arc_ends && closing_ends != [end, start] {
         return Ok(false);
@@ -357,7 +367,12 @@ fn section_chain_matches(
         let Some(form) = curve.bspline_part(k)? else {
             return Ok(false);
         };
-        if !curve_lies_on(&form, &wall)? || !curve_lies_on(&form, &plane)? {
+        let on_wall = curve_lies_on(&form, &wall)?;
+        let on_plane = curve_lies_on(&form, &plane)?;
+        pocket_probe(format_args!(
+            "POCKET section edge={e:?} on_wall={on_wall} on_plane={on_plane}\n"
+        ));
+        if !on_wall || !on_plane {
             return Ok(false);
         }
     }
@@ -640,12 +655,16 @@ impl OffsetExecutive {
                     if found.iter().any(|r: &CoveredRecess| r.walls.contains(&w)) {
                         continue;
                     }
-                    if let Some(recess) = self.covered_recess(k, original, f, w, &moves, tol)? {
+                    pocket_probe(format_args!("POCKET candidate moved={f:?} wall={w:?}\n"));
+                    let candidate = self.covered_recess(k, original, f, w, &moves, tol)?;
+                    pocket_probe(format_args!("POCKET candidate result={candidate:?}\n"));
+                    if let Some(recess) = candidate {
                         found.push(recess);
                     }
                 }
             }
         }
+        pocket_probe(format_args!("POCKET recognized={}\n", found.len()));
         for recess in &found {
             self.edge_bounds.cover(
                 recess.covered.iter().copied(),
@@ -669,10 +688,14 @@ impl OffsetExecutive {
         };
         let frame = c.rev.position;
         let (origin, axis) = (frame.origin(), frame.z_axis().unitize()?);
+        pocket_probe(format_args!(
+            "POCKET wall-chain root={w:?} origin={origin:?} axis={axis:?}\n"
+        ));
         let mut walls = vec![w];
         let mut next = 0;
         while let Some(&g) = walls.get(next) {
             k.check_cancelled(OP)?;
+            pocket_probe(format_args!("POCKET wall iteration={next} face={g:?}\n"));
             next += 1;
             if self.moved_faces.contains(&g)
                 || self.shell_faces().contains(&g)
@@ -695,6 +718,10 @@ impl OffsetExecutive {
                     continue;
                 };
                 let delta = d.rev.position.origin() - origin;
+                pocket_probe(format_args!(
+                    "POCKET wall relation from={g:?} to={h:?} edge={e:?} axis={:?} delta={delta:?} radii={}/{}\n",
+                    d.rev.position.z_axis(), c.radius(0.0), d.radius(0.0)
+                ));
                 if surface.procedural_definition().is_some()
                     || other.procedural_definition().is_some()
                     || !d.is_cylinder()
@@ -713,6 +740,10 @@ impl OffsetExecutive {
                 };
                 let radial = at - d.rev.position.origin();
                 let radial = radial - axis * radial.dot(axis);
+                pocket_probe(format_args!(
+                    "POCKET wall material from={g:?} to={h:?} side={side:.17e} other={:.17e}\n",
+                    normal.dot(radial)
+                ));
                 if (side * normal.dot(radial)).partial_cmp(&0.0)
                     != Some(core::cmp::Ordering::Greater)
                 {
@@ -728,7 +759,11 @@ impl OffsetExecutive {
                 let Some(form) = curve.bspline_part(k)? else {
                     return Ok(None);
                 };
-                if !curve_follows_ruling(k, &form, c)? {
+                let follows = curve_follows_ruling(k, &form, c)?;
+                pocket_probe(format_args!(
+                    "POCKET ruling edge={e:?} from={g:?} to={h:?} follows={follows}\n"
+                ));
+                if !follows {
                     return Ok(None);
                 }
                 if !neighbours.contains(h) {
@@ -805,6 +840,7 @@ impl OffsetExecutive {
                 w_edges.push((e, across));
             }
         }
+        pocket_probe(format_args!("POCKET walls={walls:?} ends={others:?}\n"));
         let [a, b] = others.as_slice() else {
             return Ok(None);
         };
@@ -822,6 +858,9 @@ impl OffsetExecutive {
             super::consumed::plane(original, *b)?,
         ) {
             let (na, nb) = (pa.normal.dot(axis), pb.normal.dot(axis));
+            pocket_probe(format_args!(
+                "POCKET end normals a={na:.17e} b={nb:.17e}\n"
+            ));
             if na * nb < 0.0 {
                 let ha = (pa.origin - origin).dot(pa.normal) / na;
                 let hb = (pb.origin - origin).dot(pb.normal) / nb;
@@ -845,6 +884,7 @@ impl OffsetExecutive {
                 return Ok(None);
             };
             let along = p.normal.unitize()?.dot(axis);
+            pocket_probe(format_args!("POCKET end height face={g:?} along={along:.17e}\n"));
             if (along.abs() - 1.0).abs() > 1e-9 {
                 return Ok(None);
             }
@@ -857,6 +897,9 @@ impl OffsetExecutive {
         if (ha - hb).abs() <= tol {
             return Ok(None);
         }
+        pocket_probe(format_args!(
+            "POCKET end heights ha={ha:.17e} hb={hb:.17e} na={na:.17e} nb={nb:.17e}\n"
+        ));
         // The floor faces into the recess towards the top; the top faces away
         // from the floor. Adjacency alone cannot tell them apart: on a round
         // body both ends meet only F and W. Reversing the axis negates both
@@ -866,13 +909,19 @@ impl OffsetExecutive {
             (true, false) => (*b, *a, [hb, ha]),
             _ => return Ok(None),
         };
-        if !is_floor(floor)? {
+        pocket_probe(format_args!("POCKET roles top={top:?} floor={floor:?}\n"));
+        let floor_matches = is_floor(floor)?;
+        pocket_probe(format_args!("POCKET floor incidence={floor_matches}\n"));
+        if !floor_matches {
             return Ok(None);
         }
         let (top_arcs, floor_arcs) = (edges_with(&w_edges, top), edges_with(&w_edges, floor));
         if top_arcs.is_empty() || floor_arcs.is_empty() {
             return Ok(None);
         }
+        pocket_probe(format_args!(
+            "POCKET top arcs={top_arcs:?} floor arcs={floor_arcs:?}\n"
+        ));
         let mut covered = edges_with(&w_edges, f);
         let floor_closing = edges_with(&edges_across(original, floor)?, f);
         covered.extend(floor_closing.iter().copied());
@@ -925,6 +974,7 @@ impl OffsetExecutive {
                 pieces.push(e);
             }
         }
+        pocket_probe(format_args!("POCKET pieces={pieces:?} vertices={vertices:?}\n"));
         let [p0, p1] = pieces.as_slice() else {
             return Ok(None);
         };
@@ -967,8 +1017,12 @@ impl OffsetExecutive {
         } else {
             band_box(origin, axis, radius, heights, tol)
         };
-        for (_, surface, at, out) in moves {
-            if !reach::beyond_surface(k, surface, *at, *out * -1.0, &band, tol)? {
+        for (moved, surface, at, out) in moves {
+            let inside = reach::beyond_surface(k, surface, *at, *out * -1.0, &band, tol)?;
+            pocket_probe(format_args!(
+                "POCKET band moved={moved:?} inside={inside} exact={exact} lo={low:?} hi={high:?}\n"
+            ));
+            if !inside {
                 return Ok(None);
             }
         }

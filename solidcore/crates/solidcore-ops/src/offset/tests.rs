@@ -8724,6 +8724,97 @@ fn a_lower_blind_rim_notch_closes_when_mirrored_or_its_axis_is_exchanged() {
     }
 }
 
+/// One diagnostic invocation must reach both notches even if the first move
+/// refuses. Each rigid motion preserves the hand-derived prism volume
+/// 20 * 22 * 50 minus the complete blind cylinder pi * 1.2^2 * 10.
+/// Completing the notch adds two faces, three edges and two vertices to the
+/// box: [8, 15, 10]. The y=10 neighbor uses the same oracle and already builds.
+/// Without a repair the measured lower case returns `PastSide`, so the final
+/// assertion fails after all cases have reported, rather than hiding the rest.
+#[test]
+fn blind_rim_notch_diagnostic_matrix() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.2 * 1.2 * 10.0;
+    let mut failures = Vec::new();
+    for y in [9.5, 10.0] {
+        for reference in [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]] {
+            for lower in [false, true] {
+                for motion in ["original", "queried", "mirror_x", "exchange_axes"] {
+                    let b = block_with_blind_rim_notch(y, reference);
+                    if lower {
+                        b.transform(&[
+                            [1.0, 0.0, 0.0, 0.0],
+                            [0.0, 1.0, 0.0, 0.0],
+                            [0.0, 0.0, -1.0, 0.0],
+                            [0.0, 0.0, 50.0, 1.0],
+                        ])
+                        .unwrap();
+                    }
+                    let picked = match motion {
+                        "mirror_x" => {
+                            b.transform(&[
+                                [-1.0, 0.0, 0.0, 0.0],
+                                [0.0, 1.0, 0.0, 0.0],
+                                [0.0, 0.0, 1.0, 0.0],
+                                [0.0, 0.0, 0.0, 1.0],
+                            ])
+                            .unwrap();
+                            [0.0, 10.0, 25.0]
+                        }
+                        "exchange_axes" => {
+                            b.transform(&[
+                                [0.0, 1.0, 0.0, 0.0],
+                                [0.0, 0.0, 1.0, 0.0],
+                                [1.0, 0.0, 0.0, 0.0],
+                                [0.0, 0.0, 0.0, 1.0],
+                            ])
+                            .unwrap();
+                            [25.0, 0.0, 10.0]
+                        }
+                        _ => [0.0, 10.0, 25.0],
+                    };
+                    let label =
+                        format!("y={y} frame={reference:?} lower={lower} motion={motion}");
+                    eprintln!("POCKET BEGIN {label}");
+                    if motion == "queried" {
+                        let _ = order(&b);
+                    }
+                    let o = order(&b);
+                    let face = through(&b, &o, picked);
+                    let result = offset_faces(&b, &o, &[face], 2.0);
+                    eprintln!("POCKET END {label}: {result:?}");
+                    if let Err(error) = result {
+                        failures.push(format!("{label}: {error:?}"));
+                        continue;
+                    }
+                    let got = volume(&b);
+                    let counts = b.counts().unwrap();
+                    let manifold = b.is_manifold_solid().unwrap();
+                    let solid = b.check_solid();
+                    let report = b.check(crate::CheckLevel::All).unwrap();
+                    eprintln!(
+                        "POCKET CHECK {label}: V={got} expected={want} counts={counts:?} manifold={manifold} solid={solid:?} {}",
+                        report.text
+                    );
+                    if !got.is_finite()
+                        || rel(got, want) >= 1e-9
+                        || counts != [8, 15, 10]
+                        || !manifold
+                        || solid.is_err()
+                        || report.failures != 0
+                    {
+                        failures.push(format!(
+                            "{label}: V={got} expected={want} counts={counts:?} manifold={manifold} solid={solid:?} {}",
+                            report.text
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A round body's top and the notch floor both touch only the moved side and
 /// notch walls. Their outward normals distinguish them even with identical
 /// adjacency. Moving the side from radius 10 to 12 leaves a complete blind
