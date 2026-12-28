@@ -53,6 +53,190 @@ fn face(b: &Body, order: &Order, pick: impl Fn(&Extent3d) -> bool) -> usize {
         .unwrap()
 }
 
+/// Diagnostic donor, not a claimed regression: an R8 pocket at z = 3 in a 16 x 16 x 8
+/// slab. The floor vertices are (2,2), (6,2), (14,10), (14,14), (10,14), (2,6),
+/// with a quarter circle centred at (6,10) between the second and third vertices.
+/// The chord polygon has area 80; the arc adds 16 pi - 32. A radius-1 hole leaves
+/// `A_floor = 48 + 15 pi`. Before the move, `V = 2048 - 5 (48 + 16 pi) - 3 pi
+/// = 1808 - 83 pi`; an inward move d removes `d (48 + 15 pi)`.
+///
+/// Unlike the first probe's exactly joined profile, the record's y = 2 wall alone is
+/// changed to `y = 2 + gap + theta (x - 6)`. Its stored edge curves and vertices stay.
+/// For nonzero gap, theta = 2e-8: over x in [2,6] the discrepancy is at most
+/// `abs(gap) + 8e-8` mm. The wall is vertical; all planes, its net and their parameters
+/// follow the same affine map, leaving intentional edge-to-surface gaps, not an
+/// inconsistent analytic label. The input tolerances are retained, never raised.
+/// The formulas above are the nominal volumes, not exact values for the tolerant donor.
+fn diagnostic_tolerant_basin(gap: f64, turn: bool) -> crate::Result<Body> {
+    use crate::sweep::{extrude, Curve, DraftCorner};
+    use solidcore_record::brep::Surface;
+
+    fn displace(surface: &mut Surface, gap: f64, theta: f64) {
+        let point = |p: &mut [f64; 3]| p[1] += gap + theta * (p[0] - 6.0);
+        match surface {
+            Surface::Plane {
+                origin,
+                u_axis,
+                v_axis,
+            } => {
+                point(origin);
+                u_axis[1] += theta * u_axis[0];
+                v_axis[1] += theta * v_axis[0];
+            }
+            Surface::PlaneThrough {
+                origin,
+                u_point,
+                v_point,
+            } => {
+                point(origin);
+                point(u_point);
+                point(v_point);
+            }
+            Surface::Spline { points, .. } => {
+                for p in points.iter_mut().flatten() {
+                    point(p);
+                }
+            }
+            Surface::RationalSpline { homogeneous, .. } => {
+                for p in homogeneous.iter_mut().flatten() {
+                    p[1] += gap * p[3] + theta * (p[0] - 6.0 * p[3]);
+                }
+            }
+            _ => panic!("the picked wall is not a plane or its net"),
+        }
+    }
+
+    let profile = [
+        Curve::Line {
+            start: [2.0, 2.0, 3.0],
+            end: [6.0, 2.0, 3.0],
+        },
+        Curve::Arc {
+            center: [6.0, 10.0, 3.0],
+            axis: [0.0, 0.0, 1.0],
+            reference: [0.0, -1.0, 0.0],
+            radius: 8.0,
+            start: 0.0,
+            end: PI / 2.0,
+        },
+        Curve::Line {
+            start: [14.0, 10.0, 3.0],
+            end: [14.0, 14.0, 3.0],
+        },
+        Curve::Line {
+            start: [14.0, 14.0, 3.0],
+            end: [10.0, 14.0, 3.0],
+        },
+        Curve::Line {
+            start: [10.0, 14.0, 3.0],
+            end: [2.0, 6.0, 3.0],
+        },
+        Curve::Line {
+            start: [2.0, 6.0, 3.0],
+            end: [2.0, 2.0, 3.0],
+        },
+    ];
+    let slab = make_box([0.0; 3], [16.0, 16.0, 8.0]).unwrap();
+    let pocket = extrude(
+        &profile,
+        [0.0, 0.0, 1.0],
+        6.0,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap();
+    let basin = crate::boolean::boolean(slab, pocket, crate::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    let bore = make_cylinder([8.0, 7.0, -1.0], 1.0, 10.0).unwrap();
+    let body = crate::boolean::boolean(basin, bore, crate::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    let o = order(&body);
+    let wall = face(&body, &o, |bx| {
+        (bx.min().y - 2.0).abs() < 1e-8 && (bx.max().y - 2.0).abs() < 1e-8
+    });
+    let (mut record, _) = body.to_record().unwrap();
+    let theta = if gap == 0.0 { 0.0 } else { 2e-8 };
+    assert!(gap.abs() + 4.0 * theta < record.tolerance);
+    let wall = &mut record.faces[wall];
+    displace(&mut wall.surface, gap, theta);
+    if let Some(net) = &mut wall.nurbs {
+        displace(net, gap, theta);
+    }
+    // Preserve the record's measured discrepancies for the diagnostic, rather than
+    // asking the importer to heal them into a clean control before the offset sees them.
+    let (body, _) = Body::from_record(&record, true)?;
+    if turn {
+        body.transform(&[
+            [0.0, 1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])?;
+    }
+    Ok(body)
+}
+
+/// Find whether an intentionally tolerant donor actually reproduces the distance threshold.
+/// Every refusal is printed and the next distance uses an untouched copy. Passing this
+/// diagnostic proves no fix: it must first produce a valid input with a small-distance
+/// success and larger-distance refusal on main before it can become a regression case.
+#[test]
+fn diagnostic_tolerant_floor_distance_sweep() {
+    all_fixes();
+    for (turn, gap) in [(false, 1e-6), (true, 1e-6), (false, -1e-6), (false, 0.0)] {
+        eprintln!("DIAG donor/start gap={gap:.17e} turn={turn}");
+        let base = match diagnostic_tolerant_basin(gap, turn) {
+            Ok(body) => body,
+            Err(error) => {
+                eprintln!("DIAG donor/import_refused {error}");
+                continue;
+            }
+        };
+        let check = base.check(crate::CheckLevel::All).unwrap();
+        eprintln!("DIAG donor/input_check {}", check.text);
+        if !check.is_valid() {
+            continue;
+        }
+        let nominal = 1808.0 - 83.0 * PI;
+        eprintln!(
+            "DIAG donor/before volume={:.17e} nominal={nominal:.17e} tolerance={:.17e}",
+            volume(&base),
+            base.tolerance().unwrap()
+        );
+        for distance in [0.1_f64, 0.39, 0.4, 0.5, 1.0] {
+            let body = base.copy().unwrap();
+            let o = order(&body);
+            let floor = face(&body, &o, |bx| {
+                (bx.min().z - 3.0).abs() < 1e-8 && (bx.max().z - 3.0).abs() < 1e-8
+            });
+            eprintln!("DIAG donor/move gap={gap:.17e} turn={turn} distance={distance:.17e}");
+            match offset_faces_with(&body, &o, &[floor], -distance, Contract::Closed) {
+                Ok(_) => {
+                    let nominal_after = nominal - distance * (48.0 + 15.0 * PI);
+                    let check = body.check(crate::CheckLevel::All).unwrap();
+                    eprintln!(
+                        "DIAG donor/built volume={:.17e} nominal={nominal_after:.17e} valid={} report={}",
+                        volume(&body),
+                        check.is_valid(),
+                        check.text
+                    );
+                    if gap == 0.0 {
+                        assert!(check.is_valid());
+                        assert!(rel(volume(&body), nominal_after) < 1e-8);
+                    }
+                }
+                Err(error) => {
+                    eprintln!("DIAG donor/refused {error}");
+                    assert_ne!(gap, 0.0, "the clean neighbour already builds");
+                }
+            }
+        }
+    }
+}
+
 /// solidcraft#34784: a box of 60 x 40 x 20 with a pocket of 30 x 20 x 10 and curvature rounds of
 /// size 2 on the three edges at one bottom corner of the pocket, set back 3 and filled, whose fill
 /// cannot be extended by 2. An outer wall is moved or drafted: no face at the corner moves, so the fill

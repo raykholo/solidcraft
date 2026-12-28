@@ -558,6 +558,10 @@ impl SharedRuns<'_> {
                 return if *joined == loops {
                     index_i64(i)
                 } else {
+                    eprintln!(
+                        "DIAG three/shared_end index={i} point={p:?} old={q:?} loops={loops:?} joined={joined:?} tol={}",
+                        self.inp.tol_3d
+                    );
                     Err(unresolved(LoopCrossing::ThreeAtOnePoint))
                 };
             }
@@ -849,6 +853,45 @@ fn touches_of_parting_walls(
     Ok((merged, touching))
 }
 
+/// Diagnostic only: compare the actual edge curves with both lifted UV trims, before
+/// shared-vertex filtering and again after contact polishing. These are point measurements,
+/// not certificates for an interval or a reason to change a tolerance.
+fn probe_contact(
+    kernel: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    inp: &CrossingInputs<'_>,
+    c: LoopContact,
+    stage: &str,
+) -> Result<()> {
+    let a = edge_curve(b, edge_of(b, *at(inp.edgeuses, c.a)?)?)?;
+    let z = edge_curve(b, edge_of(b, *at(inp.edgeuses, c.b)?)?)?;
+    let p = a.evaluate_point(kernel, c.t_a)?;
+    let q = z.evaluate_point(kernel, c.t_b)?;
+    let ua = at(inp.uvs, c.a)?.evaluate_point(kernel, c.t_a)?;
+    let uz = at(inp.uvs, c.b)?.evaluate_point(kernel, c.t_b)?;
+    let surface = present(b.face(f)?.surface.as_ref(), FACE_NO_SURFACE)?;
+    let lift_a = surface.evaluate_point(kernel, Point2::new(ua.x, ua.y))?;
+    let lift_z = surface.evaluate_point(kernel, Point2::new(uz.x, uz.y))?;
+    let da = curve_tangent(kernel, a, c.t_a, false)?;
+    let dz = curve_tangent(kernel, z, c.t_b, false)?;
+    eprintln!(
+        "DIAG residual/{stage} face={f:?} uses=({},{}) t=({:.17e},{:.17e}) edge_gap={:.17e} lift_gap={:.17e} correspondence=({:.17e},{:.17e}) cross={:.17e} lengths={:.17e} tol={:.17e} points=({p:?},{q:?})",
+        c.a,
+        c.b,
+        c.t_a,
+        c.t_b,
+        p.distance(q),
+        lift_a.distance(lift_z),
+        p.distance(lift_a),
+        q.distance(lift_z),
+        da.cross(dz).length(),
+        da.length() * dz.length(),
+        inp.tol_3d
+    );
+    Ok(())
+}
+
 /// The crossings of the loops of offset face `f` as fork a759622 finds them, cutting each
 /// edge use's `cuts` there and returning their nodes: every contact of edge uses of
 /// different loops is found first (in UV space, as `SmFace` test #38 finds them), loops
@@ -908,6 +951,21 @@ fn cut_at_crossings_refusing_touch(
                 Vec::new()
             };
             for solution in solutions.as_slice() {
+                if solution.solution_type == SolutionType::SingleValue {
+                    probe_contact(
+                        kernel,
+                        b,
+                        f,
+                        inp,
+                        LoopContact {
+                            a: aa,
+                            b: bb,
+                            t_a: solution.start.param(0)?,
+                            t_b: solution.start.param(1)?,
+                        },
+                        "raw",
+                    )?;
+                }
                 // a single touch at a shared vertex is the loop's own corner, found as a
                 // point or as a run no longer than the tolerance about it; a run along from
                 // it still goes on to the refusal below
@@ -921,6 +979,16 @@ fn cut_at_crossings_refusing_touch(
                         reach.push(curve.evaluate_point(kernel, 0.5 * (t0 + t1))?);
                         reach.push(curve.evaluate_point(kernel, t1)?);
                     }
+                    for v in &shared {
+                        let reach_max = reach
+                            .iter()
+                            .fold(0.0_f64, |far, p| far.max(p.distance(*v)));
+                        eprintln!(
+                            "DIAG shared/gate face={f:?} uses=({aa},{bb}) type={:?} vertex={v:?} reach={reach_max:.17e} tol={tol_3d:.17e} skip={}",
+                            solution.solution_type,
+                            reach.iter().all(|p| p.distance(*v) <= tol_3d)
+                        );
+                    }
                     if shared
                         .iter()
                         .any(|v| reach.iter().all(|p| p.distance(*v) <= tol_3d))
@@ -930,6 +998,14 @@ fn cut_at_crossings_refusing_touch(
                 }
                 if solution.solution_type != SolutionType::SingleValue {
                     let rail = *at(inp.rails, aa)? || *at(inp.rails, bb)?;
+                    eprintln!(
+                        "DIAG contact/range face={f:?} uses=({aa},{bb}) type={:?} start=({:.17e},{:.17e}) end=({:.17e},{:.17e}) rail={rail}",
+                        solution.solution_type,
+                        solution.start.param(0)?,
+                        solution.start.param(1)?,
+                        solution.end.param(0)?,
+                        solution.end.param(1)?
+                    );
                     if inp.only_clear_crossings && !rail {
                         return Ok(LoopCuts::default());
                     }
@@ -947,6 +1023,11 @@ fn cut_at_crossings_refusing_touch(
                     continue;
                 }
                 let (mut t_a, mut t_b) = (solution.start.param(0)?, solution.start.param(1)?);
+                eprintln!(
+                    "DIAG contact/raw face={f:?} uses=({aa},{bb}) loops=({},{}) t=({t_a:.17e},{t_b:.17e})",
+                    at(loop_of, aa)?,
+                    at(loop_of, bb)?
+                );
                 if inp.polish_contacts {
                     let eu_a = *at(edgeuses, aa)?;
                     let eu_b = *at(edgeuses, bb)?;
@@ -962,12 +1043,17 @@ fn cut_at_crossings_refusing_touch(
                     (t_a, t_b) =
                         polished_contact(kernel, b, edges, spans, [t_a, t_b], tol_3d, walls)?;
                 }
-                contacts.push(LoopContact {
+                let contact = LoopContact {
                     a: aa,
                     b: bb,
                     t_a,
                     t_b,
-                });
+                };
+                probe_contact(kernel, b, f, inp, contact, "used")?;
+                contacts.push(contact);
+                eprintln!(
+                    "DIAG contact/used face={f:?} uses=({aa},{bb}) t=({t_a:.17e},{t_b:.17e})"
+                );
             }
         }
     }
@@ -1062,6 +1148,10 @@ fn cut_at_crossings_refusing_touch(
         }
         at_mut(cuts, c.a)?.push((c.t_a, found.nodes));
         at_mut(cuts, c.b)?.push((c.t_b, found.nodes));
+        eprintln!(
+            "DIAG node face={f:?} node={} uses=({},{}) t=({:.17e},{:.17e}) points=({p_a:?},{p_b:?})",
+            found.nodes, c.a, c.b, c.t_a, c.t_b
+        );
         if let (true, Some(touch_nodes)) = (touch, touches.as_deref_mut()) {
             touch_nodes.push(found.nodes);
         }
@@ -1734,6 +1824,13 @@ fn loop_crosses_itself(
                 }
                 let (t_a, t_b) = (solution.start.param(0)?, solution.start.param(1)?);
                 let p = curve_a.evaluate_point(kernel, t_a)?;
+                let nearest_end = ends_a
+                    .iter()
+                    .chain(ends_b.iter())
+                    .fold(f64::INFINITY, |near, end| near.min(p.distance(*end)));
+                eprintln!(
+                    "DIAG self/end_gate edges=({e_a:?},{e_b:?}) t=({t_a:.17e},{t_b:.17e}) nearest={nearest_end:.17e} near={near:.17e} tol={tol:.17e} edge_tol=({tol_a:.17e},{tol_b:.17e})"
+                );
                 if ends_a
                     .iter()
                     .chain(ends_b.iter())
@@ -1749,6 +1846,10 @@ fn loop_crosses_itself(
                     continue;
                 };
                 let lengths = d_a.length() * d_b.length();
+                eprintln!(
+                    "DIAG self/angle_gate edges=({e_a:?},{e_b:?}) cross={:.17e} lengths={lengths:.17e} sine={sine:.17e}",
+                    d_a.cross(d_b).length()
+                );
                 if lengths > 0.0 && d_a.cross(d_b).length() > sine * lengths {
                     return Ok(true);
                 }
@@ -2269,6 +2370,30 @@ impl OffsetExecutive {
         // lose a part of the cavity.
         // The outer loop of several, taken alone, keeps to edges that bound it alone.
         let inverted_edge = !alone && self.inverted_faces.contains(&f);
+        eprintln!(
+            "DIAG face offset={f:?} source_uses={:?} loops={} one_loop={one_loop} alone={alone} inverted={inverted_edge} zone={zone_tol:.17e} uv_tol={uv_tol:.17e} original_tol={:.17e}",
+            self.faceuse_to_faces.firsts(f),
+            loops.len(),
+            original.tolerance()
+        );
+        for (ll, list) in loop_edgeuses.iter().enumerate() {
+            for &edgeuse in list {
+                kernel.check_cancelled(OP)?;
+                let e = edge_of(b, edgeuse)?;
+                let ivl = b.edge(e)?.interval;
+                let curve = edge_curve(b, e)?;
+                let start = edge::start_vertex(b, e)?;
+                let end = edge::end_vertex(b, e)?;
+                eprintln!(
+                    "DIAG edge face={f:?} loop={ll} use={edgeuse:?} edge={e:?} source_uses={:?} interval={ivl:?} vertices=({start:?},{end:?}) tol={:.17e} points=({:?},{:?},{:?})",
+                    self.edgeuse_to_edgeuses.firsts(edgeuse),
+                    b.edge(e)?.tolerance,
+                    curve.evaluate_point(kernel, ivl.min()),
+                    curve.evaluate_point(kernel, 0.5 * (ivl.min() + ivl.max())),
+                    curve.evaluate_point(kernel, ivl.max())
+                );
+            }
+        }
         let with_seam =
             one_loop && !alone && !inverted_edge && self.inset() && self.merge_results();
         // (solidcraft#39735) a face beside the round of a parted edge can come to nothing along
@@ -2279,6 +2404,14 @@ impl OffsetExecutive {
                 beside_round |= self.parted_edge_of(original, b, edgeuse)?.is_some();
             }
         }
+        eprintln!(
+            "DIAG face/entry face={f:?} operation={:?} merge={} one_loop={one_loop} inverted={inverted_edge} beside_round={beside_round} approximation={:.17e} original={:.17e} generated={:.17e}",
+            self.operation(),
+            self.merge_results(),
+            self.approximation_tol_3d(),
+            original.tolerance(),
+            b.tolerance()
+        );
         if one_loop && !inverted_edge {
             if self.merge_results() {
                 for list in &loop_edgeuses {
@@ -2328,6 +2461,7 @@ impl OffsetExecutive {
         }
         first_of_loop.push(edgeuses.len());
         tol_3d *= 10.0;
+        eprintln!("DIAG face/cut_tolerance face={f:?} tol={tol_3d:.17e}");
         let mut rails = Vec::new();
         for &edgeuse in &edgeuses {
             rails.push(self.parted_edge_of(original, b, edgeuse)?.is_some());
@@ -2556,6 +2690,7 @@ impl OffsetExecutive {
                 edge_cuts.reverse();
             }
             let edge_cuts = edge_cuts.clone();
+            eprintln!("DIAG cuts face={f:?} use_index={gg} edge={e:?} cuts={edge_cuts:?}");
             let loop_index = *at(&loop_of, gg)?;
             let first = *at(&first_of_loop, loop_index)?;
             let prev = if gg == first {
@@ -2586,8 +2721,16 @@ impl OffsetExecutive {
                     || !whole_rim
                         && stretch_too_short(from_node, to_node, from_pt.distance(to_pt), tol_3d)
                 {
+                    eprintln!(
+                        "DIAG three/stretch face={f:?} loop={loop_index} use_index={gg} edge={e:?} cut_index={cc} from={from_node} to={to_node} lo={lo:.17e} hi={hi:.17e} whole_rim={whole_rim} gap={:.17e} tol={tol_3d:.17e} points=({from_pt:?},{to_pt:?})",
+                        from_pt.distance(to_pt)
+                    );
                     return Err(unresolved(LoopCrossing::ThreeAtOnePoint));
                 }
+                eprintln!(
+                    "DIAG stretch/accepted face={f:?} edge={e:?} from={from_node} to={to_node} lo={lo:.17e} hi={hi:.17e} whole_rim={whole_rim} chord={:.17e} tol={tol_3d:.17e}",
+                    from_pt.distance(to_pt)
+                );
                 let mid = curve.evaluate_point(kernel, 0.5 * (lo + hi))?;
                 stretches.push(LoopStretch {
                     loop_index,
