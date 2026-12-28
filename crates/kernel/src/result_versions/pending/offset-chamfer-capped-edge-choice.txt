@@ -1,1 +1,1 @@
-offset: held chamfer endpoints compare the shared support edges instead of rejecting a correct contact beyond a cap by its setback distance (#42377)
+offset: an end of a chamfer held to its distances is refused where it belongs to another edge that the same two faces share, and the search goes on; two different distances along a changing angle are no longer built with one pair of offsets (#42377)
