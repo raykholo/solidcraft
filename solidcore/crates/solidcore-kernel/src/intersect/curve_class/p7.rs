@@ -4955,7 +4955,13 @@ mod tests {
                     brep: brep.clone_for_trial().unwrap(),
                     edge: rim,
                     vertex,
-                    curve: line(start.to_array(), end.to_array()),
+                    // `line` draws one unit long whatever its ends are
+                    curve: Curve::from(Line::bounded(
+                        start,
+                        end - start,
+                        &Extent1d::from_min_max(0.0, start.distance(end)),
+                        &BoundedLineOptions::default(),
+                    )),
                 };
                 // Keep the crowding control distinct from the degenerate-piece rule.
                 assert!(start.distance(end) > 2e-5);
