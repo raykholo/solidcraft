@@ -3851,7 +3851,8 @@ fn slot_half_angle() -> f64 {
 /// cylindrical contact is at `beta = asin((h+r)/(R+r))` from that centreline.
 /// Each band spans `beta-alpha`; first contact gives `beta = alpha + D/2`, hence
 /// `r_contact = (R sin(alpha + D/2) - h)/(1 - sin(alpha + D/2))`.
-/// Require a verified radius strictly below contact and less than 0.001 mm from it.
+/// Require a verified radius within 0.001 mm of contact and not past it: the bands may touch
+/// there, and 1e-9 mm covers the rounding of the two ways the limit is worked out.
 fn assert_slot_roots_overlap(err: &Error, first_deg: f64, second_deg: f64) {
     let h = SLOT_W / 2.0;
     let alpha = det::asin(h / HOLE_R);
@@ -3869,9 +3870,9 @@ fn assert_slot_roots_overlap(err: &Error, first_deg: f64, second_deg: f64) {
                 why: Some(RoomReason::BandsOverlap),
                 builds: true,
                 ..
-            } if *size < r_contact && r_contact - *size < 1e-3
+            } if *size < r_contact + 1e-9 && r_contact - *size < 1e-3
         ),
-        "slots {first_deg}, {second_deg}: {err:?}; expected a built radius less than \
+        "slots {first_deg}, {second_deg}: {err:?}; expected a built radius at most \
          0.001 mm below contact {r_contact}"
     );
 }
