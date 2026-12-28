@@ -15053,8 +15053,8 @@ fn chamfer_sides_impl_in(
 /// loft from a circle to a polygon, solidcraft#38005).
 /// There the chamfer keeps main's offset, its setback varying with the wedge, rather than being
 /// refused. A cancellation, a fuel limit or a body changed meanwhile ends it at once.
-/// For two unequal setbacks, the preparation refuses that retry where its exact wedge
-/// measurements require different offsets: one constant pair would change the requested sizes.
+/// For two unequal setbacks, preparation compares the retry's final contact distances with
+/// those requested, on the section where they are defined, before tracing that retry.
 ///
 /// Before that, `attempt` runs once more with the seams cleared ([`with_seams_cleared`]): a
 /// cylinder's seam is only its parameterisation, and one that splits the chain or lies under its
@@ -15063,17 +15063,20 @@ fn chamfer_sides_impl_in(
 /// the same proofs (solidcraft#41144). Where that is refused too,
 /// `round_the_rim`: where the chamfer's two ends run into each other, no blend that ends on them
 /// holds its size, and the chamfer goes on round ([`rim_round`], solidcraft#38749). Where that
-/// gives nothing or fails, `attempt` runs with each ball's trace ended at the edge's end
+/// gives nothing or fails, the established one-offset construction runs before any change to
+/// the initializer. Only after it too refuses, `attempt` runs with base-support guesses and
+/// each ball's trace ended at the edge's end
 /// (`with_traces_ending_at_the_edge`, solidcraft#41907): one that ran on past it into a cylinder's
 /// axis must not cost the chamfer its setback either, nor must an end found on the other edge the
-/// two faces meet along. Then so with the seams cleared, where one was met. Where neither happened
+/// two faces meet along. An inherited offset guess can likewise seed the wrong support branch.
+/// Then so with the seams cleared, where one was met. Where none of these happened
 /// in the runs before ([`watching_traces_past_the_edge`]) these are left out, as they would only be
 /// refused again. They are left out too for a size only tried to see what fits
 /// ([`with_estimated_sizes`]): two runs more for each size would make a refusal wait for its answer,
 /// and a size named is still one that builds. And they are left out where this is not `first_asked`:
 /// the same chamfer asked again after a refusal, to be cut off by an open run of walls
 /// ([`BlendOptions::square_wall_runs`]), at which they were refused before. Where they are refused,
-/// the rest goes as if none of these had run. [`with_rim_chamfers`] leaves out `round_the_rim` or
+/// the one-offset construction's refusal is returned. [`with_rim_chamfers`] leaves out `round_the_rim` or
 /// all the others.
 ///
 /// [`watching_traces_past_the_edge`]: solidcore::blend::fillet_executive::session::watching_traces_past_the_edge
@@ -15103,6 +15106,7 @@ fn held_or_one_offset<T>(
     }
     let ((first, seam_to_clear), mut past_the_edge) =
         watching_traces_past_the_edge(|| watching_seams_to_clear(&attempt));
+    std::eprintln!("ATTEMPT held ok={} error={:?} seam={seam_to_clear} retry_cause={past_the_edge}", first.is_ok(), first.as_ref().err());
     let refused = match first {
         Ok(built) => return Ok(built),
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
@@ -15141,8 +15145,28 @@ fn held_or_one_offset<T>(
             crate::session::code_back(code);
         }
     }
-    // (solidcraft#41907) the setback held, with each trace ended at the edge's end; then so with the
-    // seams cleared
+    // Keep every success of the established one-offset construction, including its corner
+    // topology, before changing held initialization. The preparation still certifies unequal
+    // setbacks against the final contacts; this cannot silently substitute other sizes.
+    let tried_offset = again();
+    std::eprintln!("ATTEMPT one_offset ok={} error={:?}", tried_offset.is_ok(), tried_offset.as_ref().err());
+    let one_offset = match tried_offset {
+        Ok(built) => return Ok(built),
+        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
+            return Err(e);
+        }
+        // Keep the held construction's fit diagnosis when both constructions refuse it.
+        Err(_) if matches!(refused, Error::TooLarge { .. } | Error::ChamferAngleTooLarge { .. }) => {
+            refused
+        }
+        Err(e) => e,
+    };
+    let retry_note = crate::session::note();
+    let retry_code = crate::session::code_now();
+    crate::session::note_back(note);
+    crate::session::code_back(code);
+    // (solidcraft#41907) After those refusals, hold the setback with base-support guesses
+    // and each trace ended at the edge's end; then so with the seams cleared.
     if past_the_edge && first_asked && !estimated_sizes() {
         let mut seams = seam_to_clear;
         for clear in [false, true] {
@@ -15163,6 +15187,7 @@ fn held_or_one_offset<T>(
                 })
             });
             seams |= seam;
+            std::eprintln!("ATTEMPT bases clear={clear} ok={} error={:?}", held.is_ok(), held.as_ref().err());
             match held {
                 Ok(built) => return Ok(built),
                 Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
@@ -15175,21 +15200,9 @@ fn held_or_one_offset<T>(
             }
         }
     }
-    match refused {
-        // a refusal as too large for its faces (the room checks of a chamfer held at every
-        // station: its band's room, its ends' side edges) stands only where main's one offset
-        // is refused too: a size main builds is never refused here. Then the held chamfer's
-        // refusal, naming its own fit, is the answer. So for an angle past the other face
-        // somewhere along a round
-        Error::TooLarge { .. } | Error::ChamferAngleTooLarge { .. } => match again() {
-            Ok(built) => Ok(built),
-            Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
-                Err(e)
-            }
-            Err(_) => Err(refused),
-        },
-        _ => again(),
-    }
+    crate::session::note_back(retry_note);
+    crate::session::code_back(retry_code);
+    Err(one_offset)
 }
 
 /// The kernel's size of a chamfer of `distance` along its first face and `second`.

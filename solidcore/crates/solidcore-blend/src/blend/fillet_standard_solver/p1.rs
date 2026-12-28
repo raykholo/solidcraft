@@ -115,8 +115,8 @@
 //!   the local solve made is handed back to the solver's offset. The `SmTemporaryChangeValue` on the
 //!   other base's `GetOutOfBoundsEnabled()` changes the solver's surface (and
 //!   `crSurface1` when it has the same base) in place and restores it on every exit.
-//!   Held chamfers seed the other foot on the base supports, before computing the
-//!   station's offsets; a previous Newton trial's offsets cannot choose that seed.
+//!   The bounded-trace retry of a held chamfer seeds the other foot on the base supports,
+//!   before computing the station's offsets. Earlier attempts keep their offset guesses.
 //! - **Arguments.** Out-params become return values; `SmContext` arguments are dropped.
 //!   `LoadJacobian` takes the base-surface identities of `rpSurface1` / `rpSurface2`
 //!   ([`JacobianSurfaces`]) and the in/out offsets `rlSurf1Offset`, `rlSurf2Offset` as
@@ -1602,9 +1602,10 @@ impl ConstantDistanceFs {
     /// `SmConstantDistanceFS::LoadInitialValues`. With `do_surf2_calcs`: the point of
     /// `surface1` at the guess `rGuessT[surface1_index..+2]` is carried to the other
     /// rail's offset surface (through the other edge use's UV trim curve when it has
-    /// one on that surface, else by a global point solve). Held chamfers first zero the
-    /// offsets on both supports and `surface1`, so their seed is independent of a preceding
-    /// trial's radius and weights. That surface's base domain
+    /// one on that surface, else by a global point solve). In the bounded-trace retry,
+    /// held chamfers first zero the offsets on both supports and `surface1`, so their seed
+    /// is independent of a preceding trial's radius and weights. Earlier attempts retain
+    /// their offset guesses, including a loft's established corner construction. The base domain
     /// extended by the extension factor becomes two new intervals at
     /// `rIntervals[len(rGuessT)..]`, two `false` periodicities and the new UV guess are
     /// appended, and `surface2_index` becomes the old guess count. Then always:
@@ -1639,12 +1640,23 @@ impl ConstantDistanceFs {
         let mut surface2_index = surface2_index;
         if do_surf2_calcs {
             if self.solver.station_size().is_some() {
-                // The current station's offsets are computed from its two feet below.
-                // Offsetting this guess first would instead use the preceding trial's
-                // radius and weights, including those of a rejected remote root.
-                initial_surface(&mut self.solver, &mut surface1)?.set_offset_distance(0.0);
-                self.solver.rail_mut(0)?.set_offset_distance(0.0);
-                self.solver.rail_mut(1)?.set_offset_distance(0.0);
+                use crate::blend::fillet_executive::session::{
+                    note_trace_past_the_edge, traces_end_at_the_edge,
+                };
+
+                std::eprintln!("INIT rail={rail_index} bases={} inherited={:?}", traces_end_at_the_edge(), [self.solver.rail(0)?.offset_distance(), self.solver.rail(1)?.offset_distance()]);
+                if traces_end_at_the_edge() {
+                    // After the established construction refuses, find the two base feet
+                    // before computing this station's offsets. A previous Newton trial's
+                    // radius and weights must not choose the retry's support branch.
+                    initial_surface(&mut self.solver, &mut surface1)?.set_offset_distance(0.0);
+                    self.solver.rail_mut(0)?.set_offset_distance(0.0);
+                    self.solver.rail_mut(1)?.set_offset_distance(0.0);
+                } else {
+                    // If this attempt refuses, the existing bounded-trace retry can also
+                    // repair a guess inherited from a different station or remote root.
+                    note_trace_past_the_edge();
+                }
             }
             // Now find the UV guess on the other Rail's surface
             let uv = uv_at(guess_t, surface1_index, OP)?;
@@ -5165,11 +5177,17 @@ mod tests {
 
     /// On z = 0 and y = 0, the base point (2, 3, 0) drops to UV (2, 0) on
     /// the other plane. Offsetting it by an inherited radius r instead gives
-    /// UV (2, r); reversing the supports gives (2, -r). A held chamfer must
-    /// initialize from the bases before its current radius is known.
-    /// Reflection and a quarter turn preserve the base UVs.
+    /// UV (2, r); reversing the supports gives (2, -r). The first held attempt keeps
+    /// these inherited guesses, so a working loft's corner construction stays first.
+    /// Only the bounded retry initializes from the bases, UV (2, 0). Fixed-offset
+    /// neighbours keep inherited guesses in both scopes. Reflection and a quarter turn
+    /// preserve this derivation. An unconditional reset fails the first-attempt assertion;
+    /// removing the reset entirely fails the bounded-retry assertion.
     #[test]
-    fn held_chamfer_initial_feet_do_not_inherit_a_previous_trial_s_offsets() {
+    fn held_chamfer_initial_feet_use_bases_only_after_the_established_attempts() {
+        use crate::blend::fillet_executive::session::{
+            watching_traces_past_the_edge, with_traces_ending_at_the_edge,
+        };
         use crate::surface::plane::Plane;
         use crate::surface::procedural_blend::chamfer::{ChamferDefinition, ChamferSize};
 
@@ -5191,7 +5209,12 @@ mod tests {
                 };
                 for rail in 0..2 {
                     for inherited in [0.25, 4.0] {
-                        for held in [false, true] {
+                        for (held, retry) in [
+                            (false, false),
+                            (false, true),
+                            (true, false),
+                            (true, true),
+                        ] {
                             let mut solver = FilletSolver::new(1e-7, 0.35, 0.175);
                             solver.chamfer = held.then_some(definition);
                             for (i, across) in [Vec3::Y, Vec3::Z].into_iter().enumerate() {
@@ -5222,21 +5245,31 @@ mod tests {
                             let mut intervals = ExtentNd::new(5);
                             let mut periodicities = vec![false; 2];
                             let mut guess = vec![2.0, 3.0];
-                            fs.load_initial_values(
-                                &k,
-                                None,
-                                true,
-                                rail,
-                                InitialSurface::Other(&mut first),
-                                0,
-                                0,
-                                &mut intervals,
-                                &mut periodicities,
-                                &mut guess,
-                            )
-                            .unwrap();
+                            let (loaded, needs_bases) = watching_traces_past_the_edge(|| {
+                                let mut load = || {
+                                    fs.load_initial_values(
+                                        &k,
+                                        None,
+                                        true,
+                                        rail,
+                                        InitialSurface::Other(&mut first),
+                                        0,
+                                        0,
+                                        &mut intervals,
+                                        &mut periodicities,
+                                        &mut guess,
+                                    )
+                                };
+                                if retry {
+                                    with_traces_ending_at_the_edge(load)
+                                } else {
+                                    load()
+                                }
+                            });
+                            loaded.unwrap();
+                            assert_eq!(needs_bases, held && !retry);
                             // The chord neighbour keeps its fixed-offset initialization.
-                            let expected_v = if held {
+                            let expected_v = if held && retry {
                                 0.0
                             } else {
                                 mirror * inherited * if rail == 0 { 1.0 } else { -1.0 }

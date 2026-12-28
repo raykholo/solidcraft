@@ -1,0 +1,1 @@
+offset: Chamfers rebuilt by Move or Offset Faces keep the established offset initialization and its successful corner topology before retrying refused held constructions from base-support guesses.

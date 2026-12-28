@@ -256,15 +256,19 @@ fn open_chains_one_offset() -> bool {
 /// extension can reach where the ball's centre comes onto a cylinder's axis: the trace has no one
 /// way on there, and whether it ends well is down to the last bits (tangency-labs/solidcraft#41907).
 /// A lone edge's rails then end on its own edge's ball, never on another edge's of the same two faces
-/// (`FilletBrep::calc_rail_int_edgeuse`).
+/// (`FilletBrep::calc_rail_int_edgeuse`). A held chamfer also starts its guesses on the base
+/// supports, independent of the preceding trial's offsets. The operations layer tries this
+/// only after the established held and one-offset constructions refuse.
 pub fn with_traces_ending_at_the_edge<T>(f: impl FnOnce() -> T) -> T {
     tracing_edges(EdgeTraces::EndAtTheEdge, f).0
 }
 
 /// `f`, and whether a trace of a blend it makes on this thread was led astray past the edge's end:
 /// it failed or could not go on while it ran on there, or a rail's end was found on the ball of
-/// another edge that the same two faces meet along. Nothing is built differently. Where neither
-/// happened, [`with_traces_ending_at_the_edge`] has nothing to mend. Within that nothing is noted.
+/// another edge that the same two faces meet along, or a held chamfer used inherited offset
+/// guesses that the bounded retry can replace with base-support guesses. Nothing is built
+/// differently. Without such a cause, [`with_traces_ending_at_the_edge`] has nothing to mend.
+/// Within that nothing is noted.
 pub fn watching_traces_past_the_edge<T>(f: impl FnOnce() -> T) -> (T, bool) {
     if traces_end_at_the_edge() {
         return (f(), false);

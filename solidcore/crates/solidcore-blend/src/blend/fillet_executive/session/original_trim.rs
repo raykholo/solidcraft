@@ -348,6 +348,7 @@ impl FilletSession<'_> {
     ) -> Result<()> {
         self.mark_multi_face_trim_edges(k, locks, serial)?;
         self.mark_foot_trim_edges(k, locks, serial)?;
+        let untouched = self.faces_outside_chamfer_cut(k, locks, serial)?;
         let mut selection = OriginalSurfaceSelection::default();
         let mut matched_faces = Vec::new();
         let mut kept_side = Vec::new();
@@ -379,6 +380,19 @@ impl FilletSession<'_> {
             .map(|face| FilletObject::Topology(FilletBody::Target, EntityRef::Face(face)))
             .collect();
         selected?;
+        std::eprintln!("CUT untouched={untouched:?} deleted={selected_deleted:?} matched={matched_faces:?} kept_side={kept_side:?}");
+        if untouched.iter().any(|face| selected_deleted.contains(face)) {
+            self.executive.error.note_error(
+                FilletErrorType::BadMerge,
+                Some(
+                    "Fillet Error: the chamfer would discard an untouched face on the retained side of its rails",
+                ),
+            );
+            return Err(SolidError::blend(
+                OP_TRIM_LEAK,
+                BlendFailure::TrimLoopDoesNotSeparate,
+            ));
+        }
         if self.leaks_past_sheet_rail(&matched_faces, &kept_side, &selected_deleted)? {
             self.executive.error.note_error(
                 FilletErrorType::BadMerge,
@@ -486,6 +500,84 @@ impl FilletSession<'_> {
             &output.kept,
             &mut output.deleted,
         )
+    }
+
+    /// The split input faces outside an ordinary convex chamfer's cut. The inserted rails and
+    /// end boundaries are barriers: the cut-off strip is the component containing the selected
+    /// edge, and every face outside it must survive. This also protects the far side of a curved
+    /// support whose original face has been split, without measuring either piece's volume.
+    ///
+    /// A rolled rail or several strips can introduce internal common edges that partition the
+    /// cut itself. Their component certificate needs those internal edges distinguished from
+    /// the outer boundary, so this check leaves them to the existing trim checks.
+    fn faces_outside_chamfer_cut(
+        &mut self,
+        k: &Kernel,
+        locks: &[MarkLock],
+        serial: u64,
+    ) -> Result<Vec<FaceId>> {
+        use crate::topology::edge;
+        use crate::topology::edgeuse::p1 as eu1;
+        use crate::topology::topology_traverser::{collect_faces, Marks};
+
+        let [FilletObject::Solver(id)] = self.executive.solvers.as_slice() else {
+            return Ok(Vec::new());
+        };
+        let base = self.objects.solver(*id)?.base();
+        if base.chamfer.is_none()
+            || base.reverse_trim
+            || base.fillet_geoms.len() != 1
+            || base.rolled_edges.iter().any(Option::is_some)
+            || base.rolled_faces.iter().any(Option::is_some)
+        {
+            return Ok(Vec::new());
+        }
+        let Some(seed_use) = base.edgeuse(0)? else {
+            return Ok(Vec::new());
+        };
+        let Some(seed) = eu1::edge(self.objects.target, seed_use)? else {
+            return Ok(Vec::new());
+        };
+        if edge_is_concave_readonly(k, self.objects.target, seed)? != Some(false) {
+            return Ok(Vec::new());
+        }
+        let mark = locks
+            .first()
+            .ok_or_else(|| invalid("no mark lock for the trim"))?
+            .mark_type();
+        let actual = TrimMarks {
+            records: &mut self.objects.notification_records,
+            fillet_serial: serial,
+            target_serial: self.objects.target_serial,
+        };
+        // Traverse with independent marks: selecting the certificate must not influence the
+        // actual trim's flood, nor read face marks written by that flood.
+        let mut marks = Marks::default();
+        for edge in p1::edges(self.objects.target, None)? {
+            k.check_cancelled(OP_TRIM_LEAK)?;
+            if actual.is_marked(k, TrimOriginalBody::Target, Entity::Edge(edge), mark) {
+                marks.mark(k, Entity::Edge(edge), mark);
+            }
+        }
+        let mut cut = Vec::new();
+        let mut component = Vec::new();
+        for face in edge::faces(self.objects.target, seed, None)? {
+            collect_faces(
+                k,
+                self.objects.target,
+                &mut marks,
+                Some(face),
+                mark,
+                &mut component,
+                None,
+                None,
+            )?;
+            cut.extend(component.iter().copied());
+        }
+        Ok(p1::faces(self.objects.target, None)?
+            .into_iter()
+            .filter(|face| !cut.contains(face))
+            .collect())
     }
 
     /// Whether a sheet-edge blend's flood deleted the kept side (`adj_orig_face`) of some rail

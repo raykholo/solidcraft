@@ -45834,6 +45834,284 @@ fn two_distance_chamfers_on_leaning_flats_keep_their_roots_when_turned_and_swapp
     check_two_distance_chamfers_on_leaning_flats(true, true);
 }
 
+/// Independent volume of a fixed-offset chamfer beside a cone's axial flat. The uncut
+/// shaft is `x²+y² <= R(z)²`, `0 <= z <= H`, `R(z)=R0+kz`. Cutting at `y=-c`
+/// removes the circular segment `R² acos(c/R) - c sqrt(R²-c²)` at each height. Thus the
+/// section left before chamfering has area `R² (pi/2 + asin(c/R)) + c sqrt(R²-c²)`.
+///
+/// The requested distances are measured at the input edge's middle parameter, as the cone
+/// construction specifies. At that point E, let I be the unit direction into the flat, T
+/// the edge tangent, N the cone's outward normal, and J = T cross N the direction into the
+/// cone. Its contact Q is `E + dC (J cos(phi) - N sin(phi))`, where substitution in the cone
+/// equation determines phi on the positive nappe. For `E=(e,-c,m)`, `R=R(m)`, these unit
+/// vectors are `T=(kR,0,e)/D`, `I=(-e,0,kR)/D`, `N=(e/R,-c/R,-k)/s`,
+/// `D=sqrt(e²+k²R²)`, `s=sqrt(1+k²)`. At Q the outward normal is
+/// `N(Q)=(Q.x/R(Q.z),Q.y/R(Q.z),-k)/s`. The flat foot is `P=S-rP*(0,1,0)`.
+/// Requiring `(P-E).I=dP` gives `rC=(dP-(Q-E).I)/(-N(Q).I)`, `S=Q-rC N(Q)` and
+/// `rP=S.y+c`. The cone distance is a chord in the normal section; the flat distance is
+/// the projection along I used by the cone construction. Neither is a distance in a
+/// horizontal slice. This uses the exact cone equation, not a circle of normal curvature.
+///
+/// Put `s=sqrt(1+k²)`, `L=rC/s`, `A=-c+rP`. At height z the ruled chamfer has, for `0<=u<=1`,
+/// `b=R(z)-rC*s+u*k²*L`, `x=sqrt(b²-A²)`, `g=1+u*L/b`,
+/// `X=x*g`, `Y=-c+u*rP+u*A*L/b`. This follows by intersecting the offset cone and offset
+/// flat for the spine, projecting to both supports and linearly joining those feet. The
+/// spine height is `z+u*k*L`, since the cone foot lies `k*L` below it. In particular,
+/// the spine radius at that height is b, its y coordinate A, and its x coordinate x;
+/// the cone foot's xy coordinates are `(1+L/b)` times the spine's. This derives X and Y
+/// without assuming a constant-width strip or a straight horizontal section.
+///
+/// Green's theorem gives the removed section area as
+/// `[c(e-xP) + R²(thetaQ-thetaE) - integral(X Y' - Y X',u=0..1)]/2`,
+/// `e=sqrt(R²-c²)`, `xP=sqrt((R-rC*s)²-A²)`, `thetaQ=asin(A/(R-L))`, `thetaE=asin(-c/R)`.
+/// The signs follow by walking E..P along `y=-c`, P..Q along the ruled section, and Q..E
+/// along the circle: that loop is clockwise. Its three Green integrals are
+/// `c(xP-e)`, the displayed integral, and `R²(thetaE-thetaQ)`. Here
+/// `b'=k²L`, `g'=L/b-u*L*b'/b²`, `X'=b*b'*g/x+x*g'`, `Y'=rP+A*g'`.
+/// Hence the exact volume is the tapered shaft's `pi*H*(R0²+R0*R1+R1²)/3`, less the
+/// flat's segment integral, less this height-dependent chamfer-strip integral.
+/// The code integrates the equivalent remaining section area with 512-step Simpson
+/// quadrature in z and u; the relative result tolerance stays 1e-8. No rounded decimal
+/// volume is an oracle. Reflection in x and a rigid turn preserve all these equations;
+/// exchanging supports together with their distances preserves the same physical cut.
+/// The oracle reads only the input edge's reference station; it never reads the constructed
+/// rails, chamfer surface or volume.
+fn cone_flat_chamfer_volume(
+    [base, top, height, c]: [f64; 4],
+    [flat, cone]: [f64; 2],
+    middle: f64,
+) -> f64 {
+    let k = (top - base) / height;
+    let s = (1.0 + k * k).sqrt();
+    let radius = base + k * middle;
+    let x = (radius * radius - c * c).sqrt();
+    let section = (x * x + k * k * radius * radius).sqrt();
+    let at = Vec3::new(x, -c, middle);
+    let into_flat = Vec3::new(-x, 0.0, k * radius) / section;
+    let tangent = Vec3::new(k * radius, 0.0, x) / section;
+    let normal = Vec3::new(x / radius, -c / radius, -k) / s;
+    let into_cone = tangent.cross(normal);
+    let contact = |phi: f64| at + (into_cone * phi.cos() - normal * phi.sin()) * cone;
+    let on_inside = |point: Vec3| {
+        let r = base + k * point.z;
+        point.x * point.x + point.y * point.y <= r * r
+    };
+    let (mut lo, mut hi) = (0.0_f64, 0.5 * PI);
+    assert!(on_inside(contact(hi)), "the distance must reach the cone");
+    for _ in 0..80 {
+        let mid = 0.5 * (lo + hi);
+        if on_inside(contact(mid)) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let q = contact(hi);
+    let rq = base + k * q.z;
+    let nq = Vec3::new(q.x / rq, q.y / rq, -k) / s;
+    let rc = (flat - (q - at).dot(into_flat)) / (-nq.dot(into_flat));
+    let rp = (q - nq * rc).y + c;
+    assert!(rc > 0.0 && rp > 0.0, "the contacts have positive offsets");
+    let a = -c + rp;
+    let l = rc / s;
+    simpson(0.0, height, 512, |z| {
+        let r = base + k * z;
+        let e = (r * r - c * c).sqrt();
+        let xp = ((r - rc * s).powi(2) - a * a).sqrt();
+        let line = simpson(0.0, 1.0, 512, |u| {
+            let db = k * k * l;
+            let b = r - rc * s + u * db;
+            let x = (b * b - a * a).sqrt();
+            let g = 1.0 + u * l / b;
+            let dg = l / b - u * l * db / (b * b);
+            let px = x * g;
+            let py = -c + u * rp + u * a * l / b;
+            let dx = b * db * g / x + x * dg;
+            let dy = rp + a * dg;
+            px * dy - py * dx
+        });
+        let removed =
+            0.5 * (c * (e - xp) + r * r * ((a / (r - l)).asin() - (-c / r).asin()) - line);
+        let original = r * r * (0.5 * PI + (c / r).asin()) + c * e;
+        original - removed
+    })
+}
+
+type ConeFlatCase = (&'static str, [f64; 4], [f64; 2]);
+
+/// The review's random parts, and two independently chosen neighbours. Distances are
+/// `[flat, cone]`: on a taper narrowing towards +z, the cone's outward normal faces +z
+/// more than the axial flat, so the command's first distance belongs to the cone.
+const CONE_FLAT_CASES: &[ConeFlatCase] = &[
+    (
+        "review 1",
+        [8.29, 5.223, 20.61, 4.282_614],
+        [0.99, 1.08],
+    ),
+    (
+        "review 2",
+        [13.83, 8.021, 37.96, 7.299_474],
+        [1.31, 1.31],
+    ),
+    (
+        "earlier chip 1",
+        [8.34, 5.171, 12.19, 4.602_012],
+        [0.7, 0.79],
+    ),
+    (
+        "earlier chip 2",
+        [9.84, 5.707, 35.41, 5.022_336],
+        [1.4, 1.4],
+    ),
+    ("unequal neighbour", [9.0, 6.0, 18.0, 0.0], [0.8, 1.0]),
+    ("equal neighbour", [9.0, 6.0, 18.0, 0.0], [0.8, 0.8]),
+    // Already built by `an_equal_chamfer_between_a_cone_and_a_flat_is_measured_on_the_cone`.
+    ("existing half cone", [12.0, 11.9, 30.0, 0.0], [1.0, 1.0]),
+];
+
+fn check_cone_flat_chamfers(cases: &[ConeFlatCase], turned: bool, right_may_refuse: bool) {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    let place = |[x, y, z]: [f64; 3]| if turned { [z, y, -x] } else { [x, y, z] };
+    let mut failures = Vec::new();
+    for &(name, shape @ [base, top, height, c], distances @ [flat, cone]) in cases {
+        for sign in [-1.0, 1.0] {
+            let shaft = make_cone([0.0; 3], base, top, height).unwrap();
+            let cutter = make_box(
+                [-3.0 * base, -3.0 * base, -height],
+                [6.0 * base, 3.0 * base - c, 3.0 * height],
+            )
+            .unwrap();
+            let body = boolean(shaft, cutter, BooleanOp::Subtract).unwrap().unwrap();
+            let radius = 0.5 * (base + top);
+            let pick = [sign * (radius * radius - c * c).sqrt(), -c, 0.5 * height];
+            let index = nearest_edge(&body, pick);
+            let (k, input) = kernel_copy(&body);
+            let id = input.edge_list()[index];
+            let curve = edge::evaluation_curve(&input, id).unwrap().unwrap();
+            let station = curve
+                .evaluate_point(&k, input.edge(id).unwrap().interval.evaluate(0.5))
+                .unwrap();
+            let expected = cone_flat_chamfer_volume(shape, distances, station.z);
+            // These input vertices are on the uncut side of the cone, outside either
+            // chamfer's footprint. Their points must remain on the boundary even if a
+            // seam is simplified. Exact classification detects the lost body in a chip.
+            let mut untouched: Vec<[f64; 3]> = input
+                .vertex_list()
+                .iter()
+                .filter_map(|&v| {
+                    let p = solidcore::topology::vertex::point(&input, v).unwrap();
+                    if p.y > 0.0 || (c > 0.0 && p.y == 0.0) {
+                        Some(place([p.x, p.y, p.z]))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if c == 0.0 {
+                // With the flat through the axis the seam can lie on the selected edge.
+                // The interiors of both cap faces still contain these untouched points.
+                untouched.extend([
+                    place([0.0, 0.5 * base, 0.0]),
+                    place([0.0, 0.5 * top, height]),
+                ]);
+            }
+            assert!(!untouched.is_empty(), "an untouched input point is required");
+            if turned {
+                body.transform(&turn_about(1, 90.0)).unwrap();
+            }
+            let index = nearest_edge(&body, place(pick));
+            let before = volume(&body);
+            let facing = place([0.0, -1.0, 0.0]);
+            let made = if turned {
+                // Exchange supports as well as carrying the whole part through a turn.
+                let [a, b] = edge_faces_along(&body, index, facing).unwrap();
+                let cone_face = if a.1 < b.1 { a.0 } else { b.0 };
+                chamfer_sides(
+                    &body,
+                    &[index],
+                    &[cone_face],
+                    cone,
+                    ChamferSecond::Distance(flat),
+                )
+            } else {
+                chamfer_sides_facing(&body, &[index], flat, ChamferSecond::Distance(cone), facing)
+            };
+            if let Err(error) = made {
+                if right_may_refuse
+                    && sign > 0.0
+                    && matches!(
+                        error,
+                        Error::Unsupported(_)
+                            | Error::Refused { .. }
+                            | Error::TooLarge { .. }
+                            | Error::NoRoom
+                    )
+                {
+                    assert_eq!(
+                        volume(&body).to_bits(),
+                        before.to_bits(),
+                        "{name}: refused yet changed"
+                    );
+                } else {
+                    failures.push(format!("{name} side {sign}, turned={turned}: {error:?}"));
+                }
+                continue;
+            }
+            let got = body.volume(1e-10).unwrap();
+            if !got.is_finite() || (got - expected).abs() >= 1e-8 * expected {
+                failures.push(format!(
+                    "{name} side {sign}, turned={turned}: {got}, derived {expected}"
+                ));
+            }
+            for p in untouched {
+                assert_eq!(
+                    body.classify_point(p).unwrap(),
+                    solidcore_ops::PointClass::OnBoundary,
+                    "{name} side {sign}, turned={turned}: lost untouched vertex {p:?}"
+                );
+            }
+            assert!(
+                body.check(CheckLevel::All).unwrap().is_valid(),
+                "{name} side {sign}, turned={turned}"
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The first four cases used to return only the chip on at least one edge, despite being
+/// closed solids. Both reflected edges must retain the independently integrated volume
+/// and the opposite side's untouched vertices. Equal and unequal neighbours keep their sizes.
+#[test]
+fn tapered_flat_chamfers_keep_the_body_and_requested_sizes() {
+    check_cone_flat_chamfers(CONE_FLAT_CASES, false, false);
+}
+
+/// Carry the same four failing parts and their neighbours through a proper quarter turn,
+/// exchanging the support order too. A coordinate sign or preferred support cannot select
+/// the body to retain. The same exact retention invariant applies after that turn.
+#[test]
+fn tapered_flat_chamfers_keep_the_body_when_turned_and_swapped() {
+    check_cone_flat_chamfers(CONE_FLAT_CASES, true, false);
+}
+
+/// The negative edge was refused merely because its wedge varies, although the cone's
+/// exact middle section supplies offsets of the requested sizes. The positive edge must
+/// either have those same sizes or refuse without changing the body; a six-percent excess
+/// cut is not a successful result. Reflection preserves the oracle's support assignment.
+#[test]
+fn a_tapered_flat_retry_compares_its_contacts_instead_of_its_wedge_variation() {
+    let cases = [(
+        "review 3",
+        [10.85, 7.703, 15.62, 6.702_045],
+        [1.15, 1.42],
+    )];
+    check_cone_flat_chamfers(&cases, false, true);
+    check_cone_flat_chamfers(&cases, true, true);
+}
+
 /// T-7073: the block of [`an_open_edge_whose_wedge_varies_keeps_its_chamfer_setback_everywhere`],
 /// its hole's axis through (0, `middle`, 0) (20: on the side face, the rim open; 0: inside the
 /// block, the rim one closed edge), its rim chamfered by `chamfer`, and the setbacks measured

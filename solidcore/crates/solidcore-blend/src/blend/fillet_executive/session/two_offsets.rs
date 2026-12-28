@@ -16,8 +16,8 @@
 //! ([`crate::blend::chamfer_section::knife`]); or, for designs saved before, the linear
 //! section on the ball of radius the distance (#2793,
 //! `FilletSession::set_chamfers_as_before`). No recursion.
-//! A one-offset retry of two unequal setbacks is refused where exact wedge measurements
-//! already require different offsets: a successful retry must not change the requested sizes.
+//! A one-offset retry of two unequal setbacks is compared with its final contacts: a varying
+//! wedge alone does not prove a change of size on the section the chamfer is measured on.
 
 use super::{FilletBody, FilletObject, FilletSession, FilletSurfaceGenerator};
 use crate::blend::blend_refusal::{chains_among, setback_below_resolution, BlendRefusal};
@@ -413,6 +413,29 @@ fn beside_a_cone(
     distances: [f64; 2],
     wedge: f64,
 ) -> Result<Option<[f64; 2]>> {
+    let Some((section, cone_first)) = cone_section(k, b, id, [u0, u1], wedge)? else {
+        return Ok(None);
+    };
+    let order = |[x, y]: [f64; 2]| if cone_first { [y, x] } else { [x, y] };
+    Ok(chamfer_section::beside_a_cone(
+        section.at,
+        section.into_flat,
+        section.into_cone,
+        &section.cone,
+        order(distances),
+    )
+    .map(order))
+}
+
+/// The cone/flat measurement section and whether the cone is the first support. Both offset
+/// preparation and the retry's contact measurement must use the same reference station.
+fn cone_section(
+    k: &Kernel,
+    b: &mut crate::Brep,
+    id: EdgeId,
+    [u0, u1]: [EdgeuseId; 2],
+    wedge: f64,
+) -> Result<Option<(chamfer_section::ConeSection, bool)>> {
     let mut on = [None; 2];
     for (slot, u) in on.iter_mut().zip([u0, u1]) {
         let Some(face) = eu1::face(b, u)? else {
@@ -447,8 +470,6 @@ fn beside_a_cone(
         radius,
         tan_angle,
     };
-    // the flat's first
-    let order = |[x, y]: [f64; 2]| if cone_first { [y, x] } else { [x, y] };
     let (flat, wall) = if cone_first { (u1, u0) } else { (u0, u1) };
     let middle = b.edge(id)?.interval.evaluate(0.5);
     if (wedge_at(k, b, u0, u1, middle)? - wedge).abs() > 1e-5 {
@@ -459,14 +480,58 @@ fn beside_a_cone(
     let into_cone = evaluate_binormal(k, b, wall, middle, false, &o)?
         .binormal
         .unitize()?;
-    let made = chamfer_section::beside_a_cone(
-        on_flat.point,
-        on_flat.binormal.unitize()?,
-        into_cone,
-        &cone,
-        order(distances),
-    );
-    Ok(made.map(order))
+    Ok(Some((
+        chamfer_section::ConeSection {
+            at: on_flat.point,
+            into_flat: on_flat.binormal.unitize()?,
+            into_cone,
+            cone,
+        },
+        cone_first,
+    )))
+}
+
+/// Whether the retry's final offsets put the contacts at the requested distances. A cone's
+/// distances are defined on its exact middle section, so its changing wedge alone is no reason
+/// to refuse it. Exact circles and lines likewise use their actual contacts. Other sections
+/// retain the tangent-plane measurements along the edge that selected stationwise holding.
+#[allow(clippy::too_many_arguments)]
+fn retry_keeps_sizes(
+    k: &Kernel,
+    b: &mut crate::Brep,
+    id: EdgeId,
+    uses: [EdgeuseId; 2],
+    asked: [f64; 2],
+    offsets: [f64; 2],
+    wedge: f64,
+) -> Result<bool> {
+    let tol = 0.5 * b.tolerance();
+    let agrees = |measured: [f64; 2]| {
+        measured
+            .into_iter()
+            .zip(asked)
+            .all(|(a, d)| a.is_finite() && (a - d).abs() <= tol)
+    };
+    if let Some((section, cone_first)) = cone_section(k, b, id, uses, wedge)? {
+        let order = |[x, y]: [f64; 2]| if cone_first { [y, x] } else { [x, y] };
+        let [_, cone_distance] = order(asked);
+        let measured = section.setbacks(order(offsets), cone_distance, tol).map(order);
+        std::eprintln!("RETRY edge={id:?} asked={asked:?} offsets={offsets:?} measured={measured:?} tol={tol}");
+        return Ok(measured.is_some_and(agrees));
+    }
+    let [u0, u1] = uses;
+    let middle = b.edge(id)?.interval.evaluate(0.5);
+    if section_is_exact(k, b, id, u0, u1)? {
+        if let Some(bends) = section_bends(k, b, u0, u1, middle)? {
+            let own = wedge_at(k, b, u0, u1, middle)?;
+            return Ok(chamfer_section::setbacks_of_offsets(own, bends, offsets)
+                .is_some_and(agrees));
+        }
+    }
+    let samples = wedge_samples(k, b, id, ChamferSize::Distances(asked), Some(wedge))?;
+    Ok(samples.into_iter().all(|w| {
+        ChamferDefinition::of_offsets(offsets, w).is_ok_and(|c| agrees(c.setbacks()))
+    }))
 }
 
 /// A face's surface by the motions that carry it onto itself, which decide whether its section
@@ -1992,7 +2057,7 @@ impl FilletSession<'_> {
     /// at the edge for a setback (a distance, or one computed from an angle or a chord at
     /// the wedge) below eight times the body's tolerance, along either face;
     /// [`SolidError::Unsupported`] for a one-offset retry of unequal setbacks whose
-    /// measured wedge variation requires different offsets.
+    /// measured contacts change the requested distances.
     pub fn prepare_chamfers(
         &mut self,
         k: &Kernel,
@@ -2227,6 +2292,7 @@ impl FilletSession<'_> {
         // a closed chain held station by station is main's and keeps main's checks
         let mut open_held: Vec<EdgeId> = Vec::new();
         let mut widest: Vec<Option<f64>> = vec![None; edges.len()];
+        let mut retry_sizes = vec![false; edges.len()];
         for index in 0..edges.len() {
             if knife.get(index).copied().unwrap_or(false) {
                 measured.push((0.0, false));
@@ -2482,26 +2548,25 @@ impl FilletSession<'_> {
                     && (high[0] - low[0] > tol || high[1] - low[1] > tol)
                 {
                     if super::open_chains_one_offset() {
-                        // The exact wedge measurements already require different offsets.
-                        // A retry with one pair would change the two sizes, even if it built
-                        // a topologically valid body. Preserve the requested construction.
-                        return Err(SolidError::Unsupported {
-                            operation: OP_ALONG,
-                            reason: "a constant-offset retry cannot preserve two different setbacks along this varying wedge",
-                        });
-                    }
-                    super::note_open_chain_stationwise();
-                    // a closed chain has no ends and keeps main's room checks
-                    for &other in on_chain.iter().filter(|_| !closed) {
-                        if let Some(&e) = edges.get(other) {
-                            open_held.push(e);
+                        // The retry has not yet chosen its curved-section offsets. Compare
+                        // their contacts below, after that choice, rather than its edge wedges.
+                        if let Some(slot) = retry_sizes.get_mut(index) {
+                            *slot = true;
                         }
+                    } else {
+                        super::note_open_chain_stationwise();
+                        // a closed chain has no ends and keeps main's room checks
+                        for &other in on_chain.iter().filter(|_| !closed) {
+                            if let Some(&e) = edges.get(other) {
+                                open_held.push(e);
+                            }
+                        }
+                        varying_chain = true;
+                        wedge = wedges
+                            .get(index)
+                            .copied()
+                            .ok_or_else(|| defect(OP_ALONG, ONE_PER_EDGE))?;
                     }
-                    varying_chain = true;
-                    wedge = wedges
-                        .get(index)
-                        .copied()
-                        .ok_or_else(|| defect(OP_ALONG, ONE_PER_EDGE))?;
                 }
             }
             // A closed rim the retry keeps on one offset, whichever of the two ways above would
@@ -2855,6 +2920,26 @@ impl FilletSession<'_> {
             };
             on_curves.push(on_curve);
             let [r1, r2] = chamfer.offsets().map_err(|_| size_invalid(id))?;
+            if retry_sizes.get(index).copied().unwrap_or(false) {
+                let uses = edge::blend_edgeuse(k, self.objects.target, id)?
+                    .ok_or_else(|| defect(OP_ALONG, "the blend edge use was checked above"))?;
+                let radial = eu1::radial(self.objects.target, uses)?
+                    .ok_or_else(|| defect(OP_ALONG, RADIAL_OF_BLENDABLE))?;
+                if !retry_keeps_sizes(
+                    k,
+                    self.objects.target,
+                    id,
+                    [uses, radial],
+                    straight.setbacks(),
+                    [r1, r2],
+                    straight.wedge,
+                )? {
+                    return Err(SolidError::Unsupported {
+                        operation: OP_ALONG,
+                        reason: "a constant-offset retry cannot preserve two different setbacks at its contacts",
+                    });
+                }
+            }
             // A negative offset (an acute wedge with unequal setbacks, #31223) puts the
             // offsets' meeting point past one face; the conic takes it (`tangent_conic`
             // turns that face's normal back inside the wedge). A zero one puts it on a rail,
@@ -2888,6 +2973,47 @@ impl FilletSession<'_> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// On `x²+y²=(12-z/6)²`, the flat `y=-5.5` meets both sides of the cone. Its
+    /// wedge varies because its normals' dot is proportional to `5.5/(12-z/6)`.
+    /// That does not change the measurement station: the cone's exact middle section supplies
+    /// the contacts `Q` and `P=Q+r_cone N(Q)`. The retry has the requested distances when
+    /// `|Q-E|=d_cone` and `(P-E).into_flat=d_flat`, with `P` the flat's offset from it.
+    /// The former wedge-only refusal rejects both unequal-distance cases before selecting
+    /// those section offsets. Equal distances are the unchanged neighbour.
+    #[test]
+    fn a_cone_retry_compares_its_contacts_instead_of_its_changing_edge_wedge() {
+        use crate::primitive::api_primitives::{create_box, create_cone};
+
+        let mut k = Kernel::default();
+        let cone = create_cone(&mut k, Point3::ZERO, 12.0, 8.0, 24.0).unwrap();
+        let cutter = create_box(&mut k, Point3::new(-30.0, -30.0, -1.0), 60.0, 24.5, 26.0)
+            .unwrap();
+        let mut body = crate::boolean::api_brep::boolean_difference(&mut k, cone, cutter).unwrap();
+        let edges: Vec<EdgeId> = body
+            .edge_list()
+            .iter()
+            .copied()
+            .filter(|&id| {
+                let curve = edge::curve(&body, id).unwrap().unwrap();
+                let interval = edge::interval(&body, id).unwrap();
+                let a = curve.evaluate_point(&k, interval.min()).unwrap();
+                let b = curve.evaluate_point(&k, interval.max()).unwrap();
+                let p = curve.evaluate_point(&k, interval.evaluate(0.5)).unwrap();
+                (a.z - b.z).abs() > 1.0 && (p.y + 5.5).abs() < 1e-7
+            })
+            .collect();
+        assert_eq!(edges.len(), 2);
+        for id in edges {
+            for distances in [[0.7, 0.5], [0.6, 0.6]] {
+                let mut session = FilletSession::new(&mut k, &mut body).unwrap();
+                super::super::with_open_chains_one_offset(|| {
+                    session.prepare_chamfers(&k, &[id], &[ChamferSize::Distances(distances)])
+                })
+                .unwrap();
+            }
+        }
+    }
 
     /// On B's shaft, `y=-4.8+0.3z` meets `x²+y²=25`. Its normal dot with the
     /// cylinder varies with z, so `[0.45,0.3]` requires varying station offsets.
