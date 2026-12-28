@@ -1,0 +1,5 @@
+solidcore-ops tapered_flat
+solidcore-ops circle_to_polygon_lofts_chamfer
+solidcore-blend two_offsets
+solidcraft-engine chamfer
+solidcore-ops chamfer
