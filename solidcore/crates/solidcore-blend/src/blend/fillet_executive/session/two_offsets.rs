@@ -1578,6 +1578,8 @@ impl FilletSession<'_> {
             FilletErrorType::NoRoom,
             Some("Fillet Error: the chamfer's line would run through a face beside its edge"),
         );
+        #[allow(clippy::print_stderr)]
+        { eprintln!("P42228 no_room session/two_offsets.rs:1581 {:?}", NoRoomReason::RailLeavesFace); }
         error.no_room = Some(NoRoomReason::RailLeavesFace);
         error.side_face = Some(object(EntityRef::Face(face)));
         SolidError::blend_at(

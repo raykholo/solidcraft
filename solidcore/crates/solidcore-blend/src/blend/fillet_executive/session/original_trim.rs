@@ -361,6 +361,8 @@ impl FilletSession<'_> {
             // Clear any earlier unrelated fit size before recording this refusal's own bound.
             self.executive.note_fit_radius(-1.0, None, FitKind::Radius);
             self.executive.error.code = FilletErrorType::NoRoom as i32;
+            #[allow(clippy::print_stderr)]
+            { eprintln!("P42228 no_room session/original_trim.rs:364 {:?}", crate::error::blend::NoRoomReason::CutsThePart); }
             self.executive.error.no_room = Some(crate::error::blend::NoRoomReason::CutsThePart);
             self.executive.error.no_room_without_site = true;
             match self.boss_fit_for_single_solver(k, &boss_faces)? {

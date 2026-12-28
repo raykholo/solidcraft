@@ -502,6 +502,16 @@ impl FilletSession<'_> {
             } else {
                 self.round_apart(k, i, ends.as_deref(), &all_inputs, &decided, &mut tangency)?
             };
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!(
+                    "P42228 round {i} of {} edge={:?} apart={} decided={:?}",
+                    ids.len(),
+                    inputs.edge,
+                    apart == Apart::Clear,
+                    decided.get(i)
+                );
+            }
             let closed = if lone || apart != Apart::No {
                 match own_decisions.get_mut(i).and_then(Option::take) {
                     Some(decision) => decision?,
@@ -628,6 +638,10 @@ impl FilletSession<'_> {
                 }
             }
 
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!("P42228 round {i} sharp={sharp} rolls={rollovers:?}");
+            }
             for (rail, rollover) in rollovers.into_iter().enumerate() {
                 if let Some(rollover) = rollover {
                     self.roll_rail_over(k, id, rail, rollover)?;

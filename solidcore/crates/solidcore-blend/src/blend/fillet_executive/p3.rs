@@ -4741,10 +4741,15 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
 
     /// `NoteError(NoRoom, comment)` (`NoRoom` is not an upstream code), then `SM_ERR`; the
     /// error info also names the refusal (`reason`, not upstream).
+    #[track_caller]
     pub(super) fn record_no_room(&mut self, reason: NoRoomReason, comment: &str) -> Result<()> {
+        #[allow(clippy::print_stderr)]
+        { eprintln!("P42228 record at {} : {comment}", core::panic::Location::caller()); }
         // The generic NoteError overload changes exactly these two members.
         self.error.code = FilletErrorType::NoRoom as i32;
         self.error.comment = comment.into();
+        #[allow(clippy::print_stderr)]
+        { eprintln!("P42228 no_room p3.rs:4748 {:?}", reason); }
         self.error.no_room = Some(reason);
         self.error.no_room_without_site = true;
         Err(failure())
@@ -5220,6 +5225,8 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 g(cut.radius)
             )
         };
+        #[allow(clippy::print_stderr)]
+        { eprintln!("P42228 no_room p3.rs:5223 {:?}", NoRoomReason::BreaksThrough); }
         self.error.no_room = Some(NoRoomReason::BreaksThrough);
         self.error.no_room_without_site = true;
         if cut.edge.is_some() {
@@ -5397,6 +5404,8 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         };
         self.error.code = FilletErrorType::NoRoom as i32;
         self.error.comment = why;
+        #[allow(clippy::print_stderr)]
+        { eprintln!("P42228 no_room p3.rs:5400 {:?}", reason); }
         self.error.no_room = Some(reason);
         self.error.no_room_without_site = true;
         // the largest radius that builds, for a constant ball: where h(r) reaches 0 (closed),
@@ -5701,6 +5710,8 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                     g(radius)
                 )
             };
+            #[allow(clippy::print_stderr)]
+            { eprintln!("P42228 no_room p3.rs:5704 {:?}", NoRoomReason::OffsetCollapses); }
             self.error.no_room = Some(NoRoomReason::OffsetCollapses);
             self.error.no_room_without_site = true;
             if let Some(p) = past {
@@ -5784,6 +5795,8 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 g(past.at.z),
                 g(past.radius)
             );
+            #[allow(clippy::print_stderr)]
+            { eprintln!("P42228 no_room p3.rs:5787 {:?}", NoRoomReason::EndRollsIntoSmoothEnd); }
             self.error.no_room = Some(NoRoomReason::EndRollsIntoSmoothEnd);
             self.error.no_room_without_site = true;
             self.note_past_end_fit(k, access, solver, past.radius)?;
@@ -5874,6 +5887,8 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 g(cut.radius)
             )
         };
+        #[allow(clippy::print_stderr)]
+        { eprintln!("P42228 no_room p3.rs:5877 {:?}", NoRoomReason::CutsThePart); }
         self.error.no_room = Some(NoRoomReason::CutsThePart);
         self.error.no_room_without_site = true;
         // the largest radius that keeps it whole: the bound is open (at it the part is joined at a

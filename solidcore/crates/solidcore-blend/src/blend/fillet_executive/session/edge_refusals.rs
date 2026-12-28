@@ -408,6 +408,8 @@ pub(super) fn untraced_round_leaves_its_face(
         FilletErrorType::NoRoom,
         Some(UNTRACED_LEAVES_FACE),
     );
+    #[allow(clippy::print_stderr)]
+    { eprintln!("P42228 no_room session/edge_refusals.rs:411 {:?}", NoRoomReason::RailLeavesFace); }
     executive.error.no_room = Some(NoRoomReason::RailLeavesFace);
     executive.error.side_face = Some(FilletObject::Topology(
         FilletBody::Target,
