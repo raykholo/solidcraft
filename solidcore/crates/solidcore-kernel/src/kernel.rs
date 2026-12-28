@@ -978,6 +978,13 @@ impl ContactReadings {
         self.cylinder_boundary != CylinderBoundaryReading::Contact
     }
 
+    /// Whether the enclosing cut is trying boundaries proved clear of a cylinder after
+    /// its usual constructions were refused. Contact alternatives retain this reading.
+    #[must_use]
+    pub fn cylinder_boundaries_are_cleared(&self) -> bool {
+        self.cylinder_boundary == CylinderBoundaryReading::Clear
+    }
+
     /// These contact readings with the boundary construction of the enclosing operation.
     /// Contact alternatives must preserve that ordering across calls and workers.
     #[must_use]
@@ -4536,7 +4543,7 @@ impl Kernel {
 
     /// Whether this is the second construction of a refused cut.
     pub(crate) fn clears_cylinder_boundaries(&self) -> bool {
-        self.caches.contacts.cylinder_boundary == CylinderBoundaryReading::Clear
+        self.caches.contacts.cylinder_boundaries_are_cleared()
     }
 
     /// Reads such contacts by `readings` from now on ([`Kernel::contact_readings`]).

@@ -1406,6 +1406,75 @@ fn cylinder_boundary_constructions_keep_the_first_success_or_the_first_refusal()
     }
 }
 
+/// A cut's second cylinder construction must reach the measured contact reading after an
+/// unnoted `Exact` refusal. Its usual construction keeps the old note-based ordering; every
+/// first success and cancellation stays first. Without the repair, the cleared construction
+/// stops at the unnoted refusal and never reaches the measured answer.
+#[test]
+fn a_refused_cylinder_construction_reaches_the_measured_reading_without_a_helix_note() {
+    for clear in [false, true] {
+        for succeeds in [
+            None,
+            Some(ContactReading::Exact),
+            Some(ContactReading::Measured),
+        ] {
+            let own = ContactReadings::default();
+            let readings = if clear {
+                own.clearing_cylinder_boundaries()
+            } else {
+                own.holding_cylinder_boundaries()
+            };
+            let mut seen = Vec::new();
+            let answer = with_readings(readings, || {
+                settling_contacts(
+                    || {
+                        let reading = CONTACTS.with(|c| c.borrow().reading());
+                        seen.push(reading);
+                        if succeeds == Some(reading) {
+                            Ok(Some(reading))
+                        } else {
+                            Err(Error::Empty)
+                        }
+                    },
+                    std::result::Result::is_ok,
+                )
+            });
+            let tries_measured = clear && succeeds != Some(ContactReading::Exact);
+            let expected = if tries_measured {
+                vec![ContactReading::Exact, ContactReading::Measured]
+            } else {
+                vec![ContactReading::Exact]
+            };
+            assert_eq!(seen, expected);
+            let success = succeeds.filter(|r| *r == ContactReading::Exact || tries_measured);
+            assert_eq!(answer, success.map_or(Err(Error::Empty), |r| Ok(Some(r))));
+            assert!(!CONTACTS.with(|c| c.borrow().cylinder_boundaries_are_held()));
+        }
+    }
+    for readings in [
+        ContactReadings::default(),
+        ContactReadings::default().clearing_cylinder_boundaries(),
+    ] {
+        let mut calls = 0_u8;
+        let answer: Result<Option<()>> = with_readings(readings, || {
+            settling_cylinder_boundaries(
+                || {
+                    settling_contacts(
+                        || {
+                            calls += 1;
+                            Err(Error::Cancelled)
+                        },
+                        |r| matches!(r, Ok(_) | Err(Error::Cancelled)),
+                    )
+                },
+                |r| matches!(r, Ok(_) | Err(Error::Cancelled)),
+            )
+        });
+        assert_eq!(answer, Err(Error::Cancelled));
+        assert_eq!(calls, 1);
+    }
+}
+
 /// #35484: work tried again because the body check refused it does not settle for the answer
 /// without the added crossings, which nothing holds against the dips here: its refusal stands.
 #[test]

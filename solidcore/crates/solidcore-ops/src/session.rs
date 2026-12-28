@@ -500,14 +500,24 @@ fn settled<T>(
     let by = |reading| ContactReadings::by(reading).with_crossings(crossings);
     let mut readings = by(ContactReading::Exact);
     let mut first = reading_contacts(readings.clone(), &mut *attempt);
-    if readings.gave_exact() {
-        if stands(&first) {
+    // The enclosing cut has exhausted its usual constructions. In its clear-boundary
+    // construction, do not let a missing exact-helix note rule out the measured reading.
+    // That note describes the intersection path, not whether the whole cut builds with
+    // the measured reading. Keep every successful Exact answer, and leave the first
+    // construction's note-based ordering unchanged (#39486).
+    let clearing = CONTACTS.with(|c| c.borrow().cylinder_boundaries_are_cleared());
+    eprintln!("DIAG READ39486 clearing={clearing} reading={:?} gave_exact={}", readings.reading(), readings.gave_exact());
+    if readings.gave_exact() || clearing {
+        let stood = stands(&first);
+        eprintln!("DIAG READ39486 clearing={clearing} exact_stands={stood}");
+        if stood {
             return (first, Some(true));
         }
         // (its failure's words and code are not the next answer's)
         let _ = (take_failure_detail(), take_failure_code());
         readings = by(ContactReading::default());
         first = reading_contacts(readings.clone(), &mut *attempt);
+        eprintln!("DIAG READ39486 clearing={clearing} measured_attempted=true");
     }
     let others = readings.others().map(by).collect();
     settling(first, others, attempt, stands)

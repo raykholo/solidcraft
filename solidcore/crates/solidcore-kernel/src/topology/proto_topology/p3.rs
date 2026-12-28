@@ -1108,8 +1108,18 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // connected to the definition's source, so no imprint finds its vertex there
         // (`NoFinalVertexAtEnd`) and both halves of the split curve were dropped
         // unreported. The point is classified on the source itself instead.
+        // In a refused subtraction's second construction this also covers an unrelated
+        // neighbour on the same shell beside a narrow mouth strip (#39486). The split's
+        // point belongs to its defining source, not to whichever shell object is nearest.
         let orig_pc1_class = pc1.point_class();
         let orig_pc2_class = pc2.point_class();
+        for (which, pc) in [(1, &pc1), (2, &pc2)] {
+            let source = self.edge_def(ed).and_then(|d| d.src_topo(which));
+            eprintln!("DIAG SPLIT39486 before ed={ed:?} pv={mid_pv:?} which={which} point={crv_pt:?} tol={tol_3d:e} source={:?} found={:?} class={:?} connected={:?} clear={}",
+                source.and_then(|o| geometry.topology_entity(o).map(|(_, e)| e)),
+                pc.object().and_then(|o| geometry.topology_entity(o).map(|(_, e)| e)),
+                pc.point_class(), are_connected(&*geometry, source, pc.object()), k.clears_cylinder_boundaries());
+        }
         for (which, pc) in [(1, &mut pc1), (2, &mut pc2)] {
             let src = self
                 .edge_def(ed)
@@ -1147,6 +1157,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             }
         }
 
+        for (which, pc) in [(1, &pc1), (2, &pc2)] {
+            let source = self.edge_def(ed).and_then(|d| d.src_topo(which));
+            eprintln!("DIAG SPLIT39486 after ed={ed:?} pv={mid_pv:?} which={which} found={:?} class={:?} connected={:?}",
+                pc.object().and_then(|o| geometry.topology_entity(o).map(|(_, e)| e)),
+                pc.point_class(), are_connected(&*geometry, source, pc.object()));
+        }
         let mid_pv = mid_pv.ok_or(dangling("mid proto vertex is null"))?;
         // The definition's failure (upstream reads it only as a null result) is passed
         // on as the fork does (bcc6f01).
