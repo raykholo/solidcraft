@@ -1,0 +1,1 @@
+offset: rebuilt crossing loops retain short uncut edges and give each rebuilt endpoint only its nearest source vertex (#41147)

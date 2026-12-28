@@ -2121,11 +2121,6 @@ fn face_vertices(b: &Brep, g: FaceId) -> Result<Vec<VertexId>> {
     Ok(vertices)
 }
 
-/// (not in the fork) Whether a stretch whose ends are `distance` apart is too short to
-/// build (`LoopCrossing::ThreeAtOnePoint`): its ends lie within `tol_3d`, unless it starts
-/// and ends at the same node, a vertex (`< 0`). That is a loop of one edge use that no
-/// crossing cuts, whole and as it was built, whose closed curve's two ends meet. A stretch
-/// that ends at a crossing, or runs between two vertices, is tested as before. A NaN
 /// (not in the fork, solidcore#3329) The parameters `[lo, hi]` of wall edge `wall` over the
 /// stretch from `from` through `mid` to `to` (its points on the face across): each end's
 /// closest parameter, taken at the other end of the edge's interval where it lies at one end
@@ -2175,8 +2170,17 @@ fn stretch_on_wall(
     Ok(best)
 }
 
-/// distance or tolerance is too short, the whole loop's included.
-fn stretch_too_short(from: i64, to: i64, distance: f64, tol_3d: f64) -> bool {
+/// Whether a stretch is too short to build. Between two original vertex nodes (`< 0`),
+/// `distance` is its chord (a length lower bound), or its curve length when needed,
+/// compared with the edge's own tolerance.
+/// With either end at a cut, it is the chord, compared with the cut tolerance. An uncut
+/// closed rim keeps its existing exemption; a `NaN` distance or tolerance is refused.
+fn stretch_too_short(from: i64, to: i64, distance: f64, edge_tol: f64, cut_tol: f64) -> bool {
+    let tol_3d = if from < 0 && to < 0 {
+        edge_tol
+    } else {
+        cut_tol
+    };
     let whole_loop = from < 0 && from == to;
     match distance.partial_cmp(&tol_3d) {
         None => true,
@@ -2767,9 +2771,19 @@ impl OffsetExecutive {
                     from_node = to_node;
                     continue;
                 }
+                let edge_tol = b.edge(e)?.tolerance;
+                let chord = from_pt.distance(to_pt);
+                // A cut allowance separates newly found contacts; it does not decide
+                // whether an existing, uncut edge has length. The chord already bounds
+                // that length below; only a curved edge with close ends needs integration.
+                let distance = if from_node < 0 && to_node < 0 && !whole_rim && chord <= edge_tol {
+                    curve.length(kernel, &ivl, USE_DEFAULT)?
+                } else {
+                    chord
+                };
                 if hi.partial_cmp(&lo) != Some(core::cmp::Ordering::Greater)
                     || !whole_rim
-                        && stretch_too_short(from_node, to_node, from_pt.distance(to_pt), tol_3d)
+                        && stretch_too_short(from_node, to_node, distance, edge_tol, tol_3d)
                 {
                     return Err(unresolved(LoopCrossing::ThreeAtOnePoint));
                 }
@@ -3333,12 +3347,19 @@ impl OffsetExecutive {
                 ];
                 let mut pairs = vec![(EntityRef::Edge(old_edge), EntityRef::Edge(new_edge))];
                 for &new_v in &new_vertices {
+                    let new_v = present(new_v, EDGE_NO_VERTEX)?;
+                    let mut nearest: Option<(VertexId, f64)> = None;
                     for &old_v in &old_vertices {
-                        let new_v = present(new_v, EDGE_NO_VERTEX)?;
                         let old_v = present(old_v, EDGE_NO_VERTEX)?;
-                        if b.vertex(new_v)?.point.distance(b.vertex(old_v)?.point) <= tol_3d {
-                            pairs.push((EntityRef::Vertex(old_v), EntityRef::Vertex(new_v)));
+                        let distance = b.vertex(new_v)?.point.distance(b.vertex(old_v)?.point);
+                        if distance <= tol_3d && nearest.is_none_or(|(_, gap)| distance < gap) {
+                            nearest = Some((old_v, distance));
                         }
+                    }
+                    // Both ends of a short uncut edge can be within the cut allowance.
+                    // Each new vertex inherits from its own end, not from both ends.
+                    if let Some((old_v, _)) = nearest {
+                        pairs.push((EntityRef::Vertex(old_v), EntityRef::Vertex(new_v)));
                     }
                 }
                 let mut stores = NotificationStores {
@@ -5351,20 +5372,77 @@ mod tests {
     fn only_an_uncut_loop_of_one_edge_passes_the_length_test() {
         let tol = 0.01;
         // a loop of one closed edge use, uncut: its ends meet
-        assert!(!stretch_too_short(-3, -3, 0.0, tol));
+        assert!(!stretch_too_short(-3, -3, 0.0, tol, tol));
         // a real defect still caught: ends at crossings, a crossing and a vertex, two
         // vertices of an open edge, all within the tolerance
-        assert!(stretch_too_short(0, 1, 0.005, tol));
-        assert!(stretch_too_short(-3, 2, 0.01, tol));
-        assert!(stretch_too_short(2, -3, 0.0, tol));
-        assert!(stretch_too_short(-2, -3, 0.005, tol));
-        assert!(stretch_too_short(0, 1, f64::NAN, tol));
+        assert!(stretch_too_short(0, 1, 0.005, tol, tol));
+        assert!(stretch_too_short(-3, 2, 0.01, tol, tol));
+        assert!(stretch_too_short(2, -3, 0.0, tol, tol));
+        assert!(stretch_too_short(-2, -3, 0.005, tol, tol));
+        assert!(stretch_too_short(0, 1, f64::NAN, tol, tol));
         // NaN is refused before the whole-loop exemption
-        assert!(stretch_too_short(-3, -3, f64::NAN, tol));
-        assert!(stretch_too_short(-3, -3, 0.0, f64::NAN));
+        assert!(stretch_too_short(-3, -3, f64::NAN, tol, tol));
+        assert!(stretch_too_short(-3, -3, 0.0, f64::NAN, f64::NAN));
         // long enough
-        assert!(!stretch_too_short(0, 1, 0.02, tol));
-        assert!(!stretch_too_short(-2, -3, 0.02, tol));
+        assert!(!stretch_too_short(0, 1, 0.02, tol, tol));
+        assert!(!stretch_too_short(-2, -3, 0.02, tol, tol));
+    }
+
+    /// An edge between its own two vertices uses its own tube tolerance. Reversing
+    /// it changes neither decision. A cut at either end still needs the wider allowance.
+    #[test]
+    fn uncut_edge_length_uses_the_edge_tolerance_and_cut_ends_keep_the_cut_tolerance() {
+        for (from, to) in [(-2, -3), (-3, -2)] {
+            assert!(!stretch_too_short(from, to, 0.12, 0.02, 0.2));
+            assert!(stretch_too_short(from, to, 0.01, 0.02, 0.2));
+        }
+        for (from, to) in [(-2, 0), (0, -2), (0, 1), (1, 0)] {
+            assert!(stretch_too_short(from, to, 0.12, 0.02, 0.2));
+            assert!(!stretch_too_short(from, to, 0.3, 0.02, 0.2));
+        }
+    }
+
+    /// Three actual loops sharing one run end are still refused. The uncut-edge
+    /// correction must not make two different loop pairs one shared run.
+    #[test]
+    fn three_loops_at_one_shared_run_end_stay_refused() {
+        let b = Brep::new();
+        let inp = CrossingInputs {
+            one_loop: false,
+            loop_edgeuses: &[],
+            loop_of: &[],
+            edgeuses: &[],
+            uvs: &[],
+            first_of_loop: &[],
+            tol_3d: 0.2,
+            uv_tol: 0.02,
+            shallow_crossings: false,
+            polish_contacts: false,
+            crossing_by_sides: false,
+            loops: &[],
+            zone_tol: 0.02,
+            only_clear_crossings: false,
+            wall_context: None,
+            join_holes: true,
+            rails: &[],
+        };
+        let mut runs = SharedRuns {
+            b: &b,
+            inp: &inp,
+            cuts: LoopCuts::default(),
+            ends: Vec::new(),
+        };
+        let p = Point3::new(0.0, 0.0, 0.0);
+        assert_eq!(runs.end_at(p, [1, 2]).unwrap(), 0);
+        assert_eq!(runs.end_at(p, [1, 2]).unwrap(), 0);
+        let error = runs.end_at(p, [2, 3]).unwrap_err();
+        assert_eq!(
+            error.offset_failure(),
+            Some(&OffsetFailure::LoopsCross {
+                face: None,
+                crossing: LoopCrossing::ThreeAtOnePoint,
+            })
+        );
     }
 
     /// The helpers' defects keep the status of the check each replaces and say their own
