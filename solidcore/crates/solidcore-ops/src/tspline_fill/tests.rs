@@ -2499,6 +2499,49 @@ fn four_islands_in_a_round_pocket_fill_as_two_pieces() {
     assert_covers(&made, body.tolerance().unwrap(), 589.0 * PI);
 }
 
+/// The reported four-island pocket at the command's defaults: G1, two requested spans, cubic,
+/// joined. The neighbouring G0 case above exercises a different start: G1 can seed its second pass
+/// with G2 rows and decides whether to open the grid from the finished attachment.
+///
+/// The opening is a radius-25 disk minus four radius-3 disks: (625 - 4 * 9)π = 589π mm².
+/// Filling it flush restores the 60 × 60 × 20 box: volume 72000 mm³, area
+/// 2 * (60 * 60 + 60 * 20 + 60 * 20) = 12000 mm². Volume alone misses a planar fold.
+#[test]
+fn four_islands_fill_once_at_the_commands_default_tangent_order() {
+    crate::test_corpus::rig_fixes();
+    let block = make_box([0.0; 3], [60.0, 60.0, 20.0]).unwrap();
+    let cutter = prism(&circle([30.0, 30.0], 25.0, 25.0, 0.0), 15.0);
+    let mut body = boolean(block, cutter, BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    for (x, y) in [(42.0, 30.0), (30.0, 42.0), (18.0, 30.0), (30.0, 18.0)] {
+        let island = prism(&circle([x, y], 20.0, 3.0, 0.0), 15.0);
+        body = boolean(body, island, BooleanOp::Union)
+            .unwrap_or_else(|e| panic!("island ({x}, {y}): {e:?}"))
+            .unwrap_or_else(|| panic!("island ({x}, {y}): union made no body"));
+    }
+    let rec = body.to_record().unwrap().0;
+    let picked = edges_where(&rec, |p| {
+        (p[2] - 20.0).abs() < 1e-9
+            && ((p[0] - 30.0).powi(2) + (p[1] - 30.0).powi(2)).sqrt() < 25.0 + 1e-6
+    });
+    let loops = rim_loops(&rec, &picked).unwrap();
+    assert_eq!(loops.holes.len(), 4);
+    let opening = FillRim {
+        holes: loops.holes,
+        order: 1,
+        ..rim(&body, &loops.rim)
+    };
+    let made = fill(&opening, true)
+        .unwrap_or_else(|e| panic!("four islands, default G1 and two spans: {e:?}"));
+    assert_covers(&made, body.tolerance().unwrap(), 589.0 * PI);
+    assert_attaches(&made.filled);
+    assert_closes(&made, &body, &picked, 72000.0);
+    let area = made.body.area(1e-9).unwrap();
+    assert!((area - 12000.0).abs() <= 1e-8 * 12000.0, "area {area}");
+    assert!(made.filled.sheet.turned_over.is_none());
+}
+
 /// Loops picked together are an opening with holes only where the
 /// kernel's nesting shows it, seen along the rim's vector area: every two outlines apart, each hole
 /// held by the rim's outline and by no other's.

@@ -462,6 +462,7 @@ pub fn fill_on(rim: &FillRim<'_>, join: bool, cage: Option<&TSpline>) -> Result<
         None => sheet_of(&cut)?,
     };
     cancelled()?;
+    eprintln!("DIAG sheet complete; making record join={join}");
     let sheet = sheet_record(&filled.sheet.faces, tolerance)?;
     if !join {
         let (made, _) = Body::from_record(&sheet, true)?;
@@ -564,6 +565,7 @@ fn joined(
     let base = marked.body(rim);
     let (target, order) = base.to_record()?;
     let solid = read_body("tspline_fill", rim.body, |_, b| is_manifold_solid(b))?;
+    eprintln!("DIAG join splitting rim");
     let (prepared, _) = split_rim(base, &filled, &target, &order)?;
     let prepared = marked.compose(prepared)?;
     sewn(rim, filled, sheet, tolerance, prepared, solid, false)
@@ -730,9 +732,11 @@ fn sewn(
     }
     cancelled()?;
     // 2. side by side, 3. sewn with its history
+    eprintln!("DIAG join making combined body");
     let part = side_by_side([&srec, sheet])?;
     let (nf, ne) = (srec.faces.len(), srec.edges.len());
     let (both, both_order) = Body::from_record(&part.brep, true)?;
+    eprintln!("DIAG join stitching");
     let mut closed = false;
     let (sewn, sewing) = history::recorded_into(&both, &both_order, Made::Plain, || {
         let (b, c) = stitch(both.copy()?, tolerance).map_err(not_joined)?;
@@ -742,6 +746,7 @@ fn sewn(
     cancelled()?;
     let face_source = |t: usize| part.faces.get(t).map(|&c| c as usize);
     let edge_source = |t: usize| part.edges.get(t).map(|&c| c as usize);
+    eprintln!("DIAG join stitched closed={closed}; checking glue");
     // 4. every rim piece glued, in loop order
     let mut joined_of: BTreeMap<usize, usize> = BTreeMap::new();
     for (t, &c) in part.edges.iter().enumerate() {
@@ -872,6 +877,7 @@ fn sewn(
     } else {
         Expect::FACES
     };
+    eprintln!("DIAG join finishing result closed={closed}");
     Ok(FillBody {
         filled,
         join: true,

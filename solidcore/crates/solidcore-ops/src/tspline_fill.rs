@@ -716,6 +716,7 @@ pub fn fill_start(rim: &FillRim<'_>) -> Result<FillStart> {
 /// [`fill_start`] on a rim whose marks are cut in (no mark left), laid out for the cage `given`
 /// where there is one ([`laid_out_on`]).
 fn start_of(rim: &FillRim<'_>, given: Option<&TSpline>) -> Result<FillStart> {
+    eprintln!("DIAG start order={} spans={} degree={} holes={} saved={}", rim.order, rim.spans, rim.degree, rim.holes.len(), given.is_some());
     let laid = laid_out(rim, given)?;
     let (cage, roles) = pass_one(&laid.cage, &laid, flat_fill(&laid.sides))?;
     let links = laid.links.iter().map(|l| (l.edge, l.along)).collect();
@@ -1270,6 +1271,7 @@ fn laid_out_on(rim: &FillRim<'_>, face: Option<u32>, given: Option<&TSpline>) ->
         None if tangent && stars => rim.spans.max(TANGENT_STAR_SPANS),
         None => rim.spans,
     };
+    eprintln!("DIAG layout family={:?} regions={} spans={spans}", layout.family, layout.regions.len());
     let plan = fill_plan(layout, spans, rim.degree).map_err(|e| cage_err(&e))?;
     let mut place = |pos: LoopPos| -> std::result::Result<PlainVec3, SplineError> {
         let l = links
@@ -1289,6 +1291,7 @@ fn laid_out_on(rim: &FillRim<'_>, face: Option<u32>, given: Option<&TSpline>) ->
             &mut plan, &record, &links, &bounds, &rim.pins, &order, tolerance,
         )?;
     }
+    eprintln!("DIAG seated spans={} kinks={}; building cage", plan.spans, plan.kinks.len());
     let cage = plan
         .cage(&places)
         .map_err(|e| match (&e, plan.layout.family) {
@@ -1297,6 +1300,7 @@ fn laid_out_on(rim: &FillRim<'_>, face: Option<u32>, given: Option<&TSpline>) ->
             (SplineError::Invalid(_), Family::Pieces(_)) => declined(PIECES_TOO_CLOSE.into()),
             _ => cage_err(&e),
         })?;
+    eprintln!("DIAG cage built charts={} points={}", cage.chart_count(), cage.points().len());
     // 5. the ties
     let bisector_at = |pos: LoopPos| -> Result<Vec3> {
         if let (0.0, Some(&(_, b))) = (pos.at, folds.iter().find(|x| x.0 == pos.edge)) {
@@ -1499,6 +1503,7 @@ fn pass_one(cage: &TSpline, laid: &Laid, open: bool) -> Result<(TSpline, Vec<Rol
 
     cancelled()?;
     let start = fitted.start_solve(&roles).map_err(|e| cage_err(&e))?;
+    eprintln!("DIAG pass_one open={open} free={}", roles.iter().filter(|r| **r == Role::Free).count());
     if !open {
         return Ok((start, roles));
     }
@@ -1572,6 +1577,7 @@ fn without_folds(
         .unfolded(roles, tolerance, rim, &crate::cancel::is_cancelled)
         .map_err(|e| cage_err(&e))?;
     cancelled()?;
+    eprintln!("DIAG without_folds opened={}", opened.is_some());
     Ok(opened.unwrap_or(start))
 }
 
@@ -1587,7 +1593,13 @@ fn side_sheet(
 ) -> Result<AttachedSheet> {
     let layouts: Vec<TieLayout> = sides.iter().map(|s| s.layout.clone()).collect();
     let orders: Vec<EdgeOrders> = sides.iter().map(|s| s.orders.clone()).collect();
-    attached_sheet_of_start(cage, &ties_of(record, sides), &layouts, &orders, told)
+    eprintln!("DIAG attachment begin orders={:?}", sides.iter().map(|s| s.order).collect::<Vec<_>>());
+    let made = attached_sheet_of_start(cage, &ties_of(record, sides), &layouts, &orders, told);
+    match &made {
+        Ok(sheet) => eprintln!("DIAG attachment built faces={} turned_over={:?}", sheet.faces.len(), sheet.turned_over),
+        Err(e) => eprintln!("DIAG attachment failed {e:?}"),
+    }
+    made
 }
 
 /// Pass 2 of the start (module notes, step 7) from pass 1's `start`: the attachment at the asked
@@ -1600,6 +1612,7 @@ fn pass_two(
     sides: &[FillSide],
     opening: Option<f64>,
 ) -> Result<(TSpline, Vec<Role>, AttachedSheet)> {
+    eprintln!("DIAG pass_two opening={opening:?}");
     let first = side_sheet(start, record, sides, Told::Nothing)?;
     cancelled()?;
     let roles = first
@@ -1666,11 +1679,15 @@ fn start_pass_two(
         }
     };
     let smooth = match pass_two_from(start, record, sides, None).and_then(finished) {
-        Ok((made, true)) => return Ok(made),
+        Ok((made, true)) => {
+            eprintln!("DIAG pass_two keeps original start: finished sheet whole");
+            return Ok(made);
+        }
         Ok((made, false)) if folds(start)? || folds(&made.0)? => Ok(made),
         Err(e) if e != Error::Cancelled && folds(start)? => Err(e),
         done => return done.map(|(made, _)| made),
     };
+    eprintln!("DIAG pass_two opening original start after folded or failed attachment");
     let opened = without_folds(start.clone(), held, tolerance, &|_| None)?;
     match pass_two_from(&opened, record, sides, Some(tolerance)).and_then(finished) {
         Ok((made, true)) => Ok(made),
@@ -1711,13 +1728,14 @@ fn pass_two_from(
                         Some(t) => cage.folds_flat(t).map_err(|e| cage_err(&e))?,
                         None => false,
                     };
+                    eprintln!("DIAG G2 seed built cage_folded={folded} turned_over={:?}", sheet.turned_over);
                     if !folded {
                         return Ok((cage, roles, Some(sheet)));
                     }
                 }
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 // the G2 rows only seed the start: the asked orders' pass 2 below
-                Err(_) => {}
+                Err(e) => eprintln!("DIAG G2 seed failed {e:?}"),
             }
         }
     }

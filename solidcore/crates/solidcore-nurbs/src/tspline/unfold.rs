@@ -498,6 +498,7 @@ fn opened(
         }
         eps = lowered(least, eps, gain);
     }
+    eprintln!("DIAG unfold solver least={least} eps={eps} steps_left={left}");
     (least > 0.0).then_some(x)
 }
 
@@ -836,9 +837,12 @@ impl TSpline {
         self.weights_one()?;
         let unknowns = self.unknowns(roles)?;
         let Some(plane) = self.plane(tolerance)? else {
+            eprintln!("DIAG unfold not planar at tolerance={tolerance}");
             return Ok(None);
         };
-        if self.folded_in(&plane, rim)?.is_empty() || 2 * unknowns.free.len() > MAX_COORDINATES {
+        let folds = self.folded_in(&plane, rim)?;
+        eprintln!("DIAG unfold folded_squares={} free={} limit={MAX_COORDINATES}", folds.len(), unknowns.free.len());
+        if folds.is_empty() || 2 * unknowns.free.len() > MAX_COORDINATES {
             return Ok(None);
         }
         let points = self.points();
@@ -896,8 +900,13 @@ impl TSpline {
                 cancelled,
             )?;
             // what one balance cannot open, the others have not either
-            let Some((sheet, x)) = made else { break };
-            if !sheet.steps_back()? {
+            let Some((sheet, x)) = made else {
+                eprintln!("DIAG unfold did not open; steps_left={left}");
+                break;
+            };
+            let steps_back = sheet.steps_back()?;
+            eprintln!("DIAG unfold opened steps_back={steps_back}");
+            if !steps_back {
                 return Ok(Some(sheet));
             }
             (first, to) = (first.or(Some(sheet)), x);
@@ -947,6 +956,7 @@ impl TSpline {
             let [xs, ys, zs] = &solved;
             let sheet = self.placed(roles, &unknowns.index, [xs, ys, zs])?;
             let folds = sheet.folded_in(plane, net.rim)?;
+            eprintln!("DIAG unfold round={round} remaining_folds={} steps_left={left}", folds.len());
             if folds.is_empty() {
                 return Ok(Some((sheet, to)));
             }
