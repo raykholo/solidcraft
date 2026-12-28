@@ -1,0 +1,1 @@
+offset: planar corner gaps follow both certified boundary segments and immediate-neighbor cuts keep their existing trim (#42393)
