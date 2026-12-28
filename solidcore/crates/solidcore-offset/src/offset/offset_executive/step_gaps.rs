@@ -2139,8 +2139,14 @@ impl OffsetExecutive {
             attributes: &mut *notifications.attributes,
             key_of: notifications.result_key_of,
         };
-        NotifyState::from_kernel_stores(&mut stores)
-            .with_kernel_env(kernel, |kernel, env| squeeze_edge(kernel, b, env, e, at))?;
+        eprintln!(
+            "DIAG squeeze face={face:?} edge={e:?} edgeuses={:?} original_uses={orig_eus:?}",
+            edge::edgeuses(b, e, None, None)?
+        );
+        let squeezed = NotifyState::from_kernel_stores(&mut stores)
+            .with_kernel_env(kernel, |kernel, env| squeeze_edge(kernel, b, env, e, at));
+        eprintln!("DIAG squeeze result={squeezed:?}");
+        squeezed?;
         closed_edges.push((face, across));
         Ok(true)
     }

@@ -1359,10 +1359,17 @@ impl OffsetExecutive {
                 0.0
             };
             found.map_or(0.0, |r| {
+                eprintln!(
+                    "DIAG face={face:?} reach={} shift={} tolerance={}",
+                    r.reach,
+                    r.shift,
+                    original.tolerance()
+                );
                 (r.reach + r.shift + spare).max(original.tolerance())
             })
         };
         self.extension_reaches.insert(face, reach);
+        eprintln!("DIAG extension face={face:?} margin={reach:?}");
         let (primary, mate) = crate::topology::face::p2::faceuses(original, face)?;
         for faceuse in [Some(faceuse), primary, mate].into_iter().flatten() {
             self.faceuse_extension_reaches.insert(faceuse, reach);

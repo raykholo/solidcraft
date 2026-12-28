@@ -2701,7 +2701,10 @@ impl OffsetExecutive {
                 // DoExtendedOffset builds no vertex caps from these loop points.
                 let _ = self.copy_shell_face_prefix(kernel, original, id, true, notifications)?;
             } else {
-                self.offset_face_prefix(kernel, original, id, true, notifications)?;
+                eprintln!("DIAG stage offset_face_prefix face={id:?} enter");
+                let built = self.offset_face_prefix(kernel, original, id, true, notifications);
+                eprintln!("DIAG stage offset_face_prefix face={id:?} result={built:?}");
+                built?;
             }
         }
         // Not upstream (solidcraft#13704): the tangent edges of open faces whose wall's
@@ -3072,7 +3075,10 @@ impl OffsetExecutive {
             // the edges that run past a step wall's corner or a gap segment's end (after
             // WR-531's caps below, in the fork's order)
             self.reconstruct_periodic_boundaries(kernel, original, notifications)?;
-            let gap_ends = self.close_loop_gaps(kernel, original, notifications)?;
+            eprintln!("DIAG stage close_loop_gaps enter");
+            let gaps = self.close_loop_gaps(kernel, original, notifications);
+            eprintln!("DIAG stage close_loop_gaps error={:?}", gaps.as_ref().err());
+            let gap_ends = gaps?;
 
             // Not upstream (WR-531; the fork's tangency-labs/smlib@d5dadaa): a vertex where
             // one face closes on itself to a point (a cone's apex, the tip of a drilled hole:
@@ -3165,15 +3171,24 @@ impl OffsetExecutive {
             // cpp:1613–1703: retain owning-list order and the active face mark.
             // Temporarily replace each eligible surface before computing unrestricted
             // trim bounds; restore the original before reporting an out-of-domain error.
-            self.extend_result_faces_prefix(kernel, mark_type, notifications)?;
+            eprintln!("DIAG stage extend_result_faces enter");
+            let extending = self.extend_result_faces_prefix(kernel, mark_type, notifications);
+            eprintln!("DIAG stage extend_result_faces result={extending:?}");
+            extending?;
 
             // Not upstream (WR-345, tangency-labs/solidcore#854): an offset face whose loops
             // cross (an inner loop's offset grown past the outer loop's) is rebuilt from the
             // stretches of its loops that bound it, before the merge sees it.
-            self.resolve_crossing_loops(kernel, original, notifications)?;
+            eprintln!("DIAG stage resolve_crossing_loops enter");
+            let crossing = self.resolve_crossing_loops(kernel, original, notifications);
+            eprintln!("DIAG stage resolve_crossing_loops result={crossing:?}");
+            crossing?;
 
             // (not upstream) each kept edge is the original edge on both its faces
-            self.restore_kept_edges(kernel, original, notifications)?;
+            eprintln!("DIAG stage restore_kept_edges enter");
+            let restoring = self.restore_kept_edges(kernel, original, notifications);
+            eprintln!("DIAG stage restore_kept_edges result={restoring:?}");
+            restoring?;
 
             // Opposing inset patches contribute no cavity where they coincide.
             // Preserve their non-overlapping regions before stitching the sheets.
@@ -5341,12 +5356,13 @@ impl OffsetExecutive {
         marked: &BTreeSet<EdgeuseId>,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
+        eprintln!("DIAG mate input_edgeuses=({edgeuse:?},{radial:?}) enter");
         let mut stores = NotificationStores {
             records: &mut *notifications.records,
             attributes: &mut *notifications.attributes,
             key_of: notifications.original_key_of,
         };
-        self.build_offset_of_edgeuses_with_marked(
+        let built = self.build_offset_of_edgeuses_with_marked(
             kernel,
             original,
             edgeuse,
@@ -5356,7 +5372,9 @@ impl OffsetExecutive {
             &mut stores,
             notifications.result_key_of,
             notifications.result_curve_ref,
-        )
+        );
+        eprintln!("DIAG mate input_edgeuses=({edgeuse:?},{radial:?}) result={built:?}");
+        built
     }
 
     fn extend_result_faces_prefix(

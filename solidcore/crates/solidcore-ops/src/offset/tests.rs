@@ -37,6 +37,233 @@ fn volume(b: &Body) -> f64 {
     b.volume(1e-8).unwrap()
 }
 
+/// Independent section integral for the reported clamped cubic splines. Inserting the
+/// inner knots gives these Bezier spans. Quadratic derivative roots isolate every cubic
+/// crossing of y = `flat`; bisection only refines those monotone brackets. Integrating
+/// `(y-flat) x'` on the positive intervals gives the excess over the cut rectangle.
+#[allow(clippy::disallowed_methods, clippy::float_cmp)] // Closed-form oracle, exact coefficient zeros.
+fn probe_cubic_section_area(points: &[[f64; 2]], flat: f64, top: f64) -> f64 {
+    let mean = |a: [f64; 2], b: [f64; 2]| [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+    let mix = |a: [f64; 2], b: [f64; 2], c: [f64; 2], wa: f64, wb: f64, wc: f64| {
+        [wa * a[0] + wb * b[0] + wc * c[0], wa * a[1] + wb * b[1] + wc * c[1]]
+    };
+    let spans = match points {
+        &[a, b, c, d, e] => {
+            let join = mix(b, c, d, 0.25, 0.5, 0.25);
+            vec![[a, b, mean(b, c), join], [join, mean(c, d), d, e]]
+        }
+        &[a, b, c, d, e, f] => {
+            let left = mix(b, c, d, 0.25, 7.0 / 12.0, 1.0 / 6.0);
+            let right = mix(c, d, e, 1.0 / 6.0, 7.0 / 12.0, 0.25);
+            vec![
+                [a, b, mean(b, c), left],
+                [left, mix(c, d, e, 2.0 / 3.0, 1.0 / 3.0, 0.0),
+                 mix(c, d, e, 1.0 / 3.0, 2.0 / 3.0, 0.0), right],
+                [right, mean(d, e), e, f],
+            ]
+        }
+        _ => panic!("probe oracle needs five or six cubic controls"),
+    };
+    let power = |[a, b, c, d]: [f64; 4]| {
+        [a, 3.0 * (b - a), 3.0 * (c - 2.0 * b + a), d - 3.0 * c + 3.0 * b - a]
+    };
+    let mut excess = 0.0;
+    for span in spans {
+        let x = power(span.map(|p| p[0]));
+        let mut y = power(span.map(|p| p[1]));
+        y[0] -= flat;
+        let height = |t| y.iter().rev().fold(0.0, |v, &c| v * t + c);
+        let mut stationary = vec![0.0, 1.0];
+        let (a, b, c) = (3.0 * y[3], 2.0 * y[2], y[1]);
+        if a == 0.0 {
+            if b != 0.0 {
+                let t = -c / b;
+                if (0.0..1.0).contains(&t) {
+                    stationary.push(t);
+                }
+            }
+        } else {
+            let discriminant = b * b - 4.0 * a * c;
+            if discriminant >= 0.0 {
+                let root = det::sqrt(discriminant);
+                for t in [(-b - root) / (2.0 * a), (-b + root) / (2.0 * a)] {
+                    if (0.0..1.0).contains(&t) {
+                        stationary.push(t);
+                    }
+                }
+            }
+        }
+        stationary.sort_by(f64::total_cmp);
+        let mut cuts = vec![0.0, 1.0];
+        for pair in stationary.windows(2) {
+            let (mut lo, mut hi) = (pair[0], pair[1]);
+            let positive = height(lo) > 0.0;
+            if positive == (height(hi) > 0.0) {
+                continue;
+            }
+            for _ in 0..64 {
+                let middle = 0.5 * (lo + hi);
+                if (height(middle) > 0.0) == positive {
+                    lo = middle;
+                } else {
+                    hi = middle;
+                }
+            }
+            cuts.push(0.5 * (lo + hi));
+        }
+        cuts.sort_by(f64::total_cmp);
+        let integral = |t: f64| {
+            let mut sum = 0.0;
+            let mut ti = 1.0;
+            for (i, &yi) in y.iter().enumerate() {
+                let mut power = ti;
+                for (j, &xj) in x.iter().enumerate().skip(1) {
+                    power *= t;
+                    sum += yi * j as f64 * xj * power / (i + j) as f64;
+                }
+                ti *= t;
+            }
+            sum
+        };
+        for pair in cuts.windows(2) {
+            if height(0.5 * (pair[0] + pair[1])) > 0.0 {
+                excess += integral(pair[1]) - integral(pair[0]);
+            }
+        }
+    }
+    (top - flat) * points.last().unwrap_or_else(|| panic!("empty probe profile"))[0] - excess
+}
+
+/// Diagnostic reproduction, unapplied until a run is authorized. For the two cap moves
+/// V = (h+d) A(c); for the cut wall V = h A(c-d), where A is the independent polynomial
+/// integral above. One test visits all three reported message classes without stopping at
+/// the first refused move. It also visits the first part's reported working .022 neighbour.
+#[test]
+#[allow(clippy::too_many_lines, clippy::disallowed_methods)] // Three reproductions; closed-form placement.
+fn cut_cubic_plates_report_where_their_flat_face_move_stops() {
+    use crate::sweep::{extrude, Curve, DraftCorner};
+
+    struct Case<'a> {
+        name: &'a str,
+        profile: &'a [[f64; 2]],
+        top: f64,
+        height: f64,
+        flat: f64,
+        pad: f64,
+        bar_width: f64,
+        axis: [f64; 3],
+        angle: f64,
+        translate: [f64; 3],
+        pick: [f64; 3],
+        distance: f64,
+        cap: bool,
+    }
+    all_fixes();
+    let cases = [
+        Case {
+            name: "cap gap", profile: &[[0.0, -0.973697], [10.37641, 1.569808],
+                [16.782574, -1.061758], [26.631154, 1.288553], [35.9664, 0.884885]],
+            top: 6.0, height: 13.3347, flat: 0.58607158, pad: 1.0, bar_width: 9.0,
+            axis: [0.0, 0.0, 1.0], angle: 264.49628953940754,
+            translate: [44.16340001274193, 21.951090514110334, -7.745775366501647],
+            pick: [47.81373339595148, 3.53287810271096, 5.588924633498355],
+            distance: 0.02, cap: true,
+        },
+        Case {
+            name: "cap edgeuse", profile: &[[0.0, 0.366551], [14.987572, 0.580909],
+                [25.615398, -1.113293], [37.934565, -0.679388], [51.5084, 1.695359]],
+            top: 6.0, height: 14.7902, flat: 0.389691822, pad: 1.0, bar_width: 9.0,
+            axis: [0.3, 0.5, 0.8], angle: 104.51793362995036,
+            translate: [-24.537609779137558, -33.5786106570409, 30.169891930959352],
+            pick: [-19.46471107471603, -4.920135619927372, 38.17903301860532],
+            distance: -1.5, cap: true,
+        },
+        Case {
+            name: "cut wall refused", profile: &[[0.0, -0.034061], [17.931601, -4.567446],
+                [44.657655, -0.096087], [61.138884, -0.51145], [87.649146, -0.975742],
+                [107.8514, -0.125448]],
+            top: 18.0, height: 42.803, flat: -0.279560439, pad: 3.0, bar_width: 27.0,
+            axis: [0.0, 0.0, 1.0], angle: 96.93687524529776,
+            translate: [-48.318905241897795, 2.977273050649643, 38.578283997098],
+            pick: [-50.68222326304652, 24.716559326268424, 59.979783997098],
+            distance: 0.6, cap: false,
+        },
+    ];
+    let mut failures = Vec::new();
+    for case in cases {
+        let name = case.name;
+        let profile = case.profile;
+        let length = profile.last().unwrap_or_else(|| panic!("{name}: no controls"))[0];
+        let mut knots = vec![0.0; 4];
+        if profile.len() == 5 {
+            knots.push(0.5);
+        } else {
+            knots.extend([1.0 / 3.0, 2.0 / 3.0]);
+        }
+        knots.extend([1.0; 4]);
+        let mut outline = vec![Curve::Nurbs {
+            degree: 3, points: profile.iter().map(|&[x, y]| [x, y, 0.0, 1.0]).collect(), knots,
+        }];
+        let ends = [[length, profile.last().unwrap_or_else(|| panic!("{name}: no end"))[1], 0.0],
+            [length, case.top, 0.0], [0.0, case.top, 0.0], [0.0, profile[0][1], 0.0]];
+        outline.extend(ends.iter().zip(ends.iter().skip(1)).map(|(&start, &end)| Curve::Line { start, end }));
+        let plate = extrude(&outline, [0.0, 0.0, 1.0], case.height, 0.0, DraftCorner::default(), true)
+            .unwrap_or_else(|e| panic!("{name}: extrude {e:?}"));
+        let bar = make_box([-case.pad, case.flat - case.bar_width, -case.pad],
+            [length + 2.0 * case.pad, case.bar_width, case.height + 2.0 * case.pad])
+            .unwrap_or_else(|e| panic!("{name}: bar {e:?}"));
+        let [ax, ay, az] = case.axis;
+        let norm = det::sqrt(ax * ax + ay * ay + az * az);
+        let (x, y, z) = (ax / norm, ay / norm, az / norm);
+        let radians = case.angle * PI / 180.0;
+        let (c, s) = (det::cos(radians), det::sin(radians));
+        let v = 1.0 - c;
+        let [tx, ty, tz] = case.translate;
+        // Row-vector Rodrigues matrix: the last row is the translation.
+        let matrix = [[c + x*x*v, y*x*v + z*s, z*x*v - y*s, 0.0],
+            [x*y*v - z*s, c + y*y*v, z*y*v + x*s, 0.0],
+            [x*z*v + y*s, y*z*v - x*s, c + z*z*v, 0.0], [tx, ty, tz, 1.0]];
+        let placed = |body: &Body| {
+            body.transform(&matrix).unwrap_or_else(|e| panic!("{name}: placement {e:?}"));
+            let record = body.to_record().unwrap_or_else(|e| panic!("{name}: record {e:?}")).0;
+            Body::from_record(&record, true).unwrap_or_else(|e| panic!("{name}: import {e:?}")).0
+        };
+        let body = crate::boolean::boolean(placed(&plate), placed(&bar), crate::BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("{name}: cut {e:?}"))
+            .unwrap_or_else(|| panic!("{name}: cut empty"));
+        let area = probe_cubic_section_area(profile, case.flat, case.top);
+        let before = body.volume(1e-8).unwrap_or_else(|e| panic!("{name}: volume {e:?}"));
+        eprintln!("DIAG case={name} before={before} expected={}", case.height * area);
+        assert!((before - case.height * area).abs() < 0.001, "{name}: input volume");
+        let distances = if name == "cap gap" { vec![0.02, 0.022] } else { vec![case.distance] };
+        for distance in distances {
+            let input = body.to_record().unwrap_or_else(|e| panic!("{name}: input record {e:?}")).0;
+            let moved = Body::from_record(&input, true).unwrap_or_else(|e| panic!("{name}: input import {e:?}")).0;
+            let moved_order = order(&moved);
+            let picked = through(&moved, &moved_order, case.pick);
+            let expected = if case.cap {
+                (case.height + distance) * area
+            } else {
+                case.height * probe_cubic_section_area(profile, case.flat - distance, case.top)
+            };
+            eprintln!("DIAG begin case={name} face={picked} distance={distance} expected={expected}");
+            let result = offset_faces_with(&moved, &moved_order, &[picked], distance, Contract::Closed);
+            eprintln!("DIAG end case={name} distance={distance} result={result:?}");
+            if result.is_err() {
+                failures.push(format!("{name} at {distance}: {result:?}"));
+                continue;
+            }
+            let measured = moved.volume(1e-8).unwrap_or_else(|e| panic!("{name}: moved volume {e:?}"));
+            let sound = moved.check_solid();
+            eprintln!("DIAG case={name} after={measured} expected={expected} sound={sound:?}");
+            if (measured - expected).abs() >= 0.001 || sound.is_err() {
+                failures.push(format!("{name} at {distance}: volume {measured} vs {expected}, {sound:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// The reported quintic plate, cut through its full height by a bar at local y = `flat`.
 /// The frame is applied before the record round-trip, so the side reaches the local
 /// operation as a bare net, just as it does through the application's adapter.

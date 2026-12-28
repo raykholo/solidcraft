@@ -2451,6 +2451,11 @@ fn solve_line_root(
     mu: Vec3,
     guess: &Cell<Option<[f64; 3]>>,
 ) -> Result<Option<LineRoot>> {
+    eprintln!(
+        "DIAG line x0={mx0:?} u={mu:?} carried={:?} range={:?}",
+        guess.get(),
+        net.range
+    );
     let at = |y: [f64; 3]| -> Result<Linearised<3>> {
         let [a, b, tau] = y;
         Ok(net.at(a, b)?.map(|(p, su, sv)| {
@@ -2481,6 +2486,7 @@ fn solve_line_root(
                         let det = dot(cross(jet.su, jet.sv), point(mu));
                         det.lo > 0.0 || det.hi < 0.0
                     });
+            eprintln!("DIAG foot uv=({u:?},{v:?}) use_foot={use_foot}");
             if use_foot {
                 return Ok(net.at(u, v)?.map(|(p, _, _)| [u, v, (p - mx0).dot(mu)]));
             }
@@ -2496,6 +2502,7 @@ fn solve_line_root(
         },
     };
     let mut root = newton(start, &at, &inverse_of_columns3)?;
+    eprintln!("DIAG newton start={start:?} root={root:?} carried={carried:?}");
     if root.is_none() && carried.is_some() {
         if let Some(g) = first(net)? {
             root = newton(g, &at, &inverse_of_columns3)?;
@@ -2529,13 +2536,17 @@ fn solve_line_root(
         }
     }
     let Some(root) = root else {
+        eprintln!("DIAG line no Newton candidate");
         return Ok(None);
     };
+    eprintln!("DIAG line chosen root={root:?}");
     guess.set(Some(root));
-    let Some((_, j)) = at(root)? else {
+    let Some((f, j)) = at(root)? else {
         return Ok(None);
     };
+    eprintln!("DIAG line chosen residual={f:?}");
     let Some(c) = inverse_of_columns3(&j) else {
+        eprintln!("DIAG line chosen root singular");
         return Ok(None);
     };
     Ok(Some((root, c)))
@@ -2578,9 +2589,15 @@ pub(super) fn line_meets(
             .map(|jet| [jet.su, jet.sv, minus_u]))
     };
     let Some([a, b, tau]) = krawczyk(root, c, &value, &jacobian)? else {
+        eprintln!("DIAG line certificate failed root={root:?} x0={mx0:?} u={mu:?}");
         return Ok(None);
     };
-    Ok(net.jet_as_built(a, b, mx0)?.map(|_| tau))
+    let built = net.jet_as_built(a, b, mx0)?;
+    eprintln!(
+        "DIAG line certified uv=({a:?},{b:?}) tau={tau:?} point={:?}",
+        built.map(|jet| jet.p)
+    );
+    Ok(built.map(|_| tau))
 }
 
 /// [`line_meets`] over a parameter piece `[t0, t1]` using a first-order linear predictor
@@ -2664,12 +2681,14 @@ pub(super) fn line_meets_piece(
             .map(|jet| [jet.su, jet.sv, minus_u]))
     };
     let Some([za, zb, ztau]) = krawczyk([0.0; 3], c, &value, &jacobian)? else {
+        eprintln!("DIAG piece certificate failed root={root:?} x0={mx0:?} u={mu:?}");
         return Ok(None);
     };
     if has_continued && net.jet_as_built(a_lin + za, b_lin + zb, mx0)?.is_none() {
         return Ok(None);
     }
     let tau_piece = tau_lin + ztau;
+    eprintln!("DIAG piece certified root={root:?} tau={tau_piece:?}");
 
     // Midpoint root at δ = 0 (steers interval_maximum halving), reusing root, c, and g0.
     let minus_u_mid = scale(piece.u_mid, Ivl::from(-1.0));
