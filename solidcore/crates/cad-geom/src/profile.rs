@@ -163,6 +163,366 @@ pub fn profile_overlap_start(
     None
 }
 
+// Equal endpoints and two hulls in a half-tolerance tube around their common chord give
+// a parameter-independent certificate. Continuity makes both curves reach every chord
+// projection, so their distance is at most the sum of the two tube radii. This also keeps
+// straight cubics with different control spacing shared, irrespective of their speed.
+fn cubic_common_chord(a: [Vec2; 4], b: [Vec2; 4], tolerance: f64) -> bool {
+    use crate::interval::Interval as I;
+    let [start, _, _, end] = a;
+    let [other_start, _, _, other_end] = b;
+    if start != other_start || end != other_end {
+        return false;
+    }
+    let origin = CubicHullPoint::point(start);
+    let direction = CubicHullPoint::point(end).sub(origin);
+    let length2 = direction.norm2();
+    if !length2.is_finite() || length2.lo <= 0.0 {
+        return false;
+    }
+    let limit = I::point(tolerance)
+        .mul(I::point(0.5))
+        .square()
+        .mul(length2)
+        .lo;
+    a.into_iter().chain(b).all(|p| {
+        if p == start || p == end {
+            return true;
+        }
+        let offset = CubicHullPoint::point(p).sub(origin);
+        let along = offset.0.mul(direction.0).add(offset.1.mul(direction.1));
+        along.lo >= 0.0 && along.hi <= length2.lo && offset.cross(direction).square().hi <= limit
+    })
+}
+
+/// Whether two equally directed cubics share a boundary at `carrier_tol`, with only their
+/// corners allowed to differ by `end_tol`. Project nearby ends before comparing the common
+/// span: different trims of one carrier need not have corresponding control points.
+///
+/// The difference of the restricted cubics is a cubic too. Its Bernstein hull, subdivided
+/// with outward-rounded arithmetic, bounds the distance at every parameter, not just at
+/// sample points. Omitted end pieces must fit wholly inside their endpoint allowance.
+/// An uncertain certificate returns false; it never expands either tolerance.
+pub fn cubic_shared_boundary(a: [Vec2; 4], b: [Vec2; 4], end_tol: f64, carrier_tol: f64) -> bool {
+    use crate::interval::Interval as I;
+    if !end_tol.is_finite()
+        || !carrier_tol.is_finite()
+        || end_tol < 0.0
+        || carrier_tol < 0.0
+        || !a.into_iter().chain(b).all(Vec2::is_finite)
+    {
+        return false;
+    }
+    if a == b || cubic_common_chord(a, b, carrier_tol) {
+        return true;
+    }
+    let ah = a.map(CubicHullPoint::point);
+    let bh = b.map(CubicHullPoint::point);
+    let end2 = I::point(end_tol).square().lo;
+    let [a0, _, _, a3] = ah;
+    let [b0, _, _, b3] = bh;
+    if a0.sub(b0).norm2().hi > end2 || a3.sub(b3).norm2().hi > end2 {
+        return false;
+    }
+    let difference = |[a, b, c, d]: [CubicHullPoint; 4], [e, f, g, h]: [CubicHullPoint; 4]| {
+        [a.sub(e), b.sub(f), c.sub(g), d.sub(h)]
+    };
+    let full_delta = difference(ah, bh);
+    let carrier2 = I::point(carrier_tol).square().lo;
+    if full_delta.into_iter().all(|q| q.norm2().hi <= carrier2) {
+        return true;
+    }
+    let [p0, p1, p2, p3] = a;
+    let ac = Seg2::Cubic { p0, p1, p2, p3 };
+    let [p0, p1, p2, p3] = b;
+    let bc = Seg2::Cubic { p0, p1, p2, p3 };
+    let Some((alo, blo)) = profile_overlap_start(&ac, &bc, end_tol, carrier_tol) else {
+        return false;
+    };
+    let Some((aback, bback)) =
+        profile_overlap_start(&ac.reversed(), &bc.reversed(), end_tol, carrier_tol)
+    else {
+        return false;
+    };
+    let (ahi, bhi) = (1.0 - aback, 1.0 - bback);
+    let local_ends = |p: [CubicHullPoint; 4], lo: f64, hi: f64| {
+        let [start, _, _, end] = p;
+        lo.is_finite()
+            && hi.is_finite()
+            && 0.0 <= lo
+            && lo < hi
+            && hi <= 1.0
+            && (lo == 0.0
+                || cubic_hull_restrict(p, 0.0, lo)
+                    .into_iter()
+                    .all(|q| q.sub(start).norm2().hi <= end2))
+            && (hi == 1.0
+                || cubic_hull_restrict(p, hi, 1.0)
+                    .into_iter()
+                    .all(|q| q.sub(end).norm2().hi <= end2))
+    };
+    if !local_ends(ah, alo, ahi) || !local_ends(bh, blo, bhi) {
+        return false;
+    }
+    // Subtract before restricting when the parameters agree: identical large coordinates
+    // then cancel exactly instead of contributing two independent rounding enclosures.
+    let delta = if alo == blo && ahi == bhi {
+        cubic_hull_restrict(full_delta, alo, ahi)
+    } else {
+        difference(
+            cubic_hull_restrict(ah, alo, ahi),
+            cubic_hull_restrict(bh, blo, bhi),
+        )
+    };
+    let mut stack = vec![(delta, 0_u8)];
+    // Bound both depth and work on hostile input; a failed certificate only leaves edges
+    // available for partial matching. No recursion or input-sized reservation is needed.
+    let mut remaining = 4096_u32;
+    while let Some((p, depth)) = stack.pop() {
+        if p.into_iter().all(|q| q.norm2().hi <= carrier2) {
+            continue;
+        }
+        let [start, _, _, end] = p;
+        if start.norm2().lo > carrier2 || end.norm2().lo > carrier2 || depth >= 16 || remaining == 0
+        {
+            return false;
+        }
+        remaining -= 1;
+        let (left, right) = cubic_hull_split(p, I::point(0.5));
+        stack.push((right, depth + 1));
+        stack.push((left, depth + 1));
+    }
+    true
+}
+
+// A sign certificate relative to an exact directed line. Only the interval's sign is used:
+// axis-aligned lines compare coordinates directly; other lines enclose the determinant.
+fn support_side(a: Vec2, b: Vec2, p: Vec2) -> crate::interval::Interval {
+    use crate::interval::Interval as I;
+    if ![a, b, p].into_iter().all(Vec2::is_finite) || a == b {
+        return I::WHOLE;
+    }
+    let sign = |x: f64, y: f64| {
+        if x < y {
+            -1.0
+        } else if x > y {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    if a.x == b.x {
+        return I::point(if b.y > a.y {
+            sign(a.x, p.x)
+        } else {
+            sign(p.x, a.x)
+        });
+    }
+    if a.y == b.y {
+        return I::point(if b.x > a.x {
+            sign(p.y, a.y)
+        } else {
+            sign(a.y, p.y)
+        });
+    }
+    if p == a || p == b {
+        return I::ZERO;
+    }
+    I::point(b.x)
+        .sub(I::point(a.x))
+        .mul(I::point(p.y).sub(I::point(a.y)))
+        .sub(
+            I::point(b.y)
+                .sub(I::point(a.y))
+                .mul(I::point(p.x).sub(I::point(a.x))),
+        )
+}
+
+// A convex polygon is the intersection of its closed inward half-planes. Requiring every
+// vertex to be in every half-plane rejects concave boundaries rather than filling their bays.
+fn convex_supports(region: &Region2) -> Option<Loop2> {
+    if !region.holes.is_empty() || region.outer.segs.len() < 3 {
+        return None;
+    }
+    let boundary = region.outer.ccw();
+    if !boundary.joints().all(|(a, b)| a.end() == b.start()) {
+        return None;
+    }
+    for edge in &boundary.segs {
+        let Seg2::Line { a, b } = *edge else {
+            return None;
+        };
+        let mut strict = false;
+        for vertex in boundary.segs.iter().map(Seg2::start) {
+            let side = support_side(a, b, vertex);
+            if side.lo < 0.0 || !side.is_finite() {
+                return None;
+            }
+            strict |= side.lo > 0.0;
+        }
+        if !strict {
+            return None;
+        }
+    }
+    Some(boundary)
+}
+
+fn hull_inside_support(a: Vec2, b: Vec2, seg: &Seg2) -> bool {
+    let inside = |p| support_side(a, b, p).lo >= 0.0;
+    match *seg {
+        Seg2::Line { a, b } => inside(a) && inside(b),
+        Seg2::Cubic { p0, p1, p2, p3 } => [p0, p1, p2, p3].into_iter().all(inside),
+        Seg2::Conic { a, apex, b, w } => {
+            w.is_finite() && w >= 0.0 && [a, apex, b].into_iter().all(inside)
+        }
+        Seg2::Bezier { n, p } => {
+            (4..=MAX_BEZIER_DEGREE).contains(&usize::from(n))
+                && p.get(..=usize::from(n))
+                    .is_some_and(|pts| pts.iter().copied().all(inside))
+        }
+        Seg2::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+        } => {
+            use crate::interval::Interval as I;
+            // The whole circle's box is a conservative enclosure of any arc. Interval
+            // arithmetic keeps its corners outside even when center +/- radius rounds.
+            if !center.is_finite()
+                || !radius.is_finite()
+                || radius < 0.0
+                || !start.is_finite()
+                || !sweep.is_finite()
+            {
+                return false;
+            }
+            let reach = I {
+                lo: -radius,
+                hi: radius,
+            };
+            let x = I::point(center.x).add(reach);
+            let y = I::point(center.y).add(reach);
+            [
+                Vec2::new(x.lo, y.lo),
+                Vec2::new(x.lo, y.hi),
+                Vec2::new(x.hi, y.lo),
+                Vec2::new(x.hi, y.hi),
+            ]
+            .into_iter()
+            .all(inside)
+        }
+    }
+}
+
+// Only remove exact straight subdivisions, never round a small real bend into a line.
+fn continuing_lines(first: Seg2, second: Seg2) -> bool {
+    let (Seg2::Line { a, b }, Seg2::Line { a: c, b: d }) = (first, second) else {
+        return false;
+    };
+    if b != c || !support_side(a, b, d).is_zero() {
+        return false;
+    }
+    if b.x > a.x {
+        d.x > b.x
+    } else if b.x < a.x {
+        d.x < b.x
+    } else if b.y > a.y {
+        d.y > b.y
+    } else {
+        d.y < b.y
+    }
+}
+
+fn coalesce_convex_boundary(boundary: Loop2) -> Loop2 {
+    let mut segs: Vec<Seg2> = Vec::new();
+    for seg in boundary.segs {
+        if let Some(last) = segs.last_mut()
+            && continuing_lines(*last, seg)
+        {
+            *last = Seg2::Line {
+                a: last.start(),
+                b: seg.end(),
+            };
+        } else {
+            segs.push(seg);
+        }
+    }
+    if let Some((&last, &first)) = segs.last().zip(segs.first())
+        && continuing_lines(last, first)
+    {
+        segs.pop();
+        if let Some(first) = segs.first_mut() {
+            *first = Seg2::Line {
+                a: last.start(),
+                b: first.end(),
+            };
+        }
+    }
+    Loop2 { segs }
+}
+
+/// Absorb union regions certified to lie inside a larger, hole-free convex polygon.
+/// Each exact curve's control hull (a whole-circle box for arcs) must lie in every supporting
+/// half-plane. Positive rational weights preserve the hull property. Uncertain containment,
+/// concave containers and containers with holes stay unchanged; no sampled outline or tolerance
+/// participates. Only a boundary that absorbs another region has its exact straight subdivisions
+/// coalesced. All other regions keep their coordinates, segmentation and order.
+pub fn absorb_contained_regions(regions: Vec<Region2>) -> Vec<Region2> {
+    if regions.len() < 2 {
+        return regions;
+    }
+    let supports: Vec<Option<Loop2>> = regions.iter().map(convex_supports).collect();
+    let areas: Vec<f64> = regions.iter().map(Region2::area).collect();
+    let mut absorbed = vec![false; regions.len()];
+    let mut containers = vec![false; regions.len()];
+    for (i, inner) in regions.iter().enumerate() {
+        for (j, outer) in supports.iter().enumerate() {
+            let Some(outer) = outer else { continue };
+            if !areas
+                .get(i)
+                .zip(areas.get(j))
+                .is_some_and(|(a, b)| a.is_finite() && b.is_finite() && b > a)
+                || inner.outer.segs.is_empty()
+            {
+                continue;
+            }
+            if outer.segs.iter().all(|edge| {
+                let Seg2::Line { a, b } = *edge else {
+                    return false;
+                };
+                inner
+                    .outer
+                    .segs
+                    .iter()
+                    .all(|seg| hull_inside_support(a, b, seg))
+            }) {
+                if let Some(value) = absorbed.get_mut(i) {
+                    *value = true;
+                }
+                if let Some(value) = containers.get_mut(j) {
+                    *value = true;
+                }
+                break;
+            }
+        }
+    }
+    regions
+        .into_iter()
+        .zip(absorbed)
+        .zip(containers)
+        .filter_map(|((mut region, absorbed), container)| {
+            if absorbed {
+                return None;
+            }
+            if container {
+                region.outer = coalesce_convex_boundary(region.outer);
+            }
+            Some(region)
+        })
+        .collect()
+}
+
 /// Largest conic weight [`Seg2Geom::check`] accepts.
 const MAX_WEIGHT: f64 = 1e12;
 
@@ -1591,9 +1951,9 @@ pub fn quadratic_cleanup_chord(points: [Vec2; 3], tolerance: f64, others: &[Vec<
 // A pair of outward-rounded coordinates. Every subdivision below encloses the
 // exact restriction of the input cubic, including de Casteljau rounding.
 #[derive(Clone, Copy)]
-struct TextHullPoint(crate::interval::Interval, crate::interval::Interval);
+struct CubicHullPoint(crate::interval::Interval, crate::interval::Interval);
 
-impl TextHullPoint {
+impl CubicHullPoint {
     fn point(p: Vec2) -> Self {
         Self(
             crate::interval::Interval::point(p.x),
@@ -1623,12 +1983,12 @@ impl TextHullPoint {
     }
 }
 
-fn text_hull_split(
-    p: [TextHullPoint; 4],
+fn cubic_hull_split(
+    p: [CubicHullPoint; 4],
     t: crate::interval::Interval,
-) -> ([TextHullPoint; 4], [TextHullPoint; 4]) {
+) -> ([CubicHullPoint; 4], [CubicHullPoint; 4]) {
     let [a, b, c, d] = p;
-    let mix = |a: TextHullPoint, b: TextHullPoint| {
+    let mix = |a: CubicHullPoint, b: CubicHullPoint| {
         a.scale(crate::interval::Interval::point(1.0).sub(t))
             .add(b.scale(t))
     };
@@ -1638,9 +1998,9 @@ fn text_hull_split(
     ([a, ab, abc, m], [m, bcd, cd, d])
 }
 
-fn text_hull_box(p: [TextHullPoint; 4]) -> TextHullPoint {
+fn text_hull_box(p: [CubicHullPoint; 4]) -> CubicHullPoint {
     let [a, b, c, d] = p;
-    TextHullPoint(
+    CubicHullPoint(
         a.0.hull(b.0).hull(c.0).hull(d.0),
         a.1.hull(b.1).hull(c.1).hull(d.1),
     )
@@ -1649,7 +2009,7 @@ fn text_hull_box(p: [TextHullPoint; 4]) -> TextHullPoint {
 // Enclose the true bounding-box diagonal, rather than sizing the radius by text
 // height or by a display polyline. Endpoints bound the box from inside; control
 // hulls bound it from outside. Eight dyadic subdivisions tighten both bounds.
-fn text_radius_threshold(p: [TextHullPoint; 4]) -> crate::interval::Interval {
+fn text_radius_threshold(p: [CubicHullPoint; 4]) -> crate::interval::Interval {
     use crate::interval::Interval as I;
     let mut stack = vec![(p, 0_u8)];
     let mut outer = text_hull_box(p);
@@ -1657,7 +2017,7 @@ fn text_radius_threshold(p: [TextHullPoint; 4]) -> crate::interval::Interval {
     let mut first = true;
     while let Some((q, depth)) = stack.pop() {
         if depth < 8 {
-            let (l, r) = text_hull_split(q, I::point(0.5));
+            let (l, r) = cubic_hull_split(q, I::point(0.5));
             stack.push((r, depth + 1));
             stack.push((l, depth + 1));
         } else {
@@ -1665,7 +2025,7 @@ fn text_radius_threshold(p: [TextHullPoint; 4]) -> crate::interval::Interval {
             let h = text_hull_box(q);
             // Store minima of upper endpoint bounds and maxima of lower bounds
             // in an ordinary interval-shaped pair (it need not itself be ordered).
-            let ends = TextHullPoint(
+            let ends = CubicHullPoint(
                 I {
                     lo: a.0.hi.min(b.0.hi),
                     hi: a.0.lo.max(b.0.lo),
@@ -1680,8 +2040,8 @@ fn text_radius_threshold(p: [TextHullPoint; 4]) -> crate::interval::Interval {
                 inner = ends;
                 first = false;
             } else {
-                outer = TextHullPoint(outer.0.hull(h.0), outer.1.hull(h.1));
-                inner = TextHullPoint(
+                outer = CubicHullPoint(outer.0.hull(h.0), outer.1.hull(h.1));
+                inner = CubicHullPoint(
                     I {
                         lo: inner.0.lo.min(ends.0.lo),
                         hi: inner.0.hi.max(ends.0.hi),
@@ -1704,7 +2064,7 @@ fn text_radius_threshold(p: [TextHullPoint; 4]) -> crate::interval::Interval {
 }
 
 fn text_radius_terms(
-    p: [TextHullPoint; 4],
+    p: [CubicHullPoint; 4],
     t: crate::interval::Interval,
 ) -> (crate::interval::Interval, crate::interval::Interval) {
     use crate::interval::Interval as I;
@@ -1728,18 +2088,18 @@ fn text_radius_terms(
     (n.mul(n).mul(n), v.cross(w).square())
 }
 
-fn text_hull_restrict(p: [TextHullPoint; 4], lo: f64, hi: f64) -> [TextHullPoint; 4] {
+fn cubic_hull_restrict(p: [CubicHullPoint; 4], lo: f64, hi: f64) -> [CubicHullPoint; 4] {
     use crate::interval::Interval as I;
-    let (left, _) = text_hull_split(p, I::point(hi));
+    let (left, _) = cubic_hull_split(p, I::point(hi));
     if lo == 0.0 {
         left
     } else {
-        text_hull_split(left, I::point(lo).div(I::point(hi))).1
+        cubic_hull_split(left, I::point(lo).div(I::point(hi))).1
     }
 }
 
 fn text_retained_cubic(
-    p: [TextHullPoint; 4],
+    p: [CubicHullPoint; 4],
     start: Vec2,
     end: Vec2,
     tolerance: f64,
@@ -1753,7 +2113,7 @@ fn text_retained_cubic(
     if [(a, start), (b, p1), (c, p2), (d, end)]
         .into_iter()
         .any(|(exact, rounded)| {
-            let error = exact.sub(TextHullPoint::point(rounded)).norm2();
+            let error = exact.sub(CubicHullPoint::point(rounded)).norm2();
             !error.is_finite() || error.hi > limit.lo
         })
     {
@@ -1833,7 +2193,7 @@ pub fn cubic_widest_placement(points: [Vec2; 4]) -> Option<WidestPlacement> {
     if !points.iter().all(|p| p.x.is_finite() && p.y.is_finite()) {
         return None;
     }
-    let original = points.map(TextHullPoint::point);
+    let original = points.map(CubicHullPoint::point);
     // The width along an axis is at most the curve's diameter times the length of the axis's
     // shadow on the plane, and the squares of the three shadows add up to 2. So no box has a
     // diagonal above the root of 2 times that of any box the curve fits in.
@@ -1923,7 +2283,7 @@ pub fn cubic_cleanup_corners(
     others: &[Vec<Seg2>],
     corner: TextCorner,
 ) -> Option<Vec<Seg2>> {
-    let threshold = text_radius_threshold(points.map(TextHullPoint::point));
+    let threshold = text_radius_threshold(points.map(CubicHullPoint::point));
     text_cleanup_corners(points, threshold, tolerance, join, others, corner)
 }
 
@@ -1945,7 +2305,7 @@ pub fn cubic_cleanup_corners_for_diagonal(
 /// The stretches of the cubic, by parameter, that turn within the root of `threshold`: each with
 /// whether some of it is proved to. `None` when the work ran out.
 fn text_tight_ranges(
-    original: [TextHullPoint; 4],
+    original: [CubicHullPoint; 4],
     threshold: crate::interval::Interval,
 ) -> Option<Vec<(f64, f64, bool)>> {
     use crate::interval::Interval as I;
@@ -2002,7 +2362,7 @@ fn text_cleanup_corners(
         return None;
     }
     let [first_point, _, _, last_point] = points;
-    let original = points.map(TextHullPoint::point);
+    let original = points.map(CubicHullPoint::point);
     let threshold = threshold.square();
     if !threshold.is_finite() || threshold.lo <= 0.0 {
         return None;
@@ -2012,7 +2372,7 @@ fn text_cleanup_corners(
         return None;
     }
     let join2 = I::point(join).square().hi;
-    let apart = |a: TextHullPoint, b: TextHullPoint| a.sub(b).norm2().lo > join2;
+    let apart = |a: CubicHullPoint, b: CubicHullPoint| a.sub(b).norm2().lo > join2;
     // A certified bad interval can be much narrower than the modelling scale:
     // its two shoulders would then collapse into one profile vertex. Enclose
     // it in a stretch whose endpoint separation is at least the radius minimum
@@ -2023,7 +2383,7 @@ fn text_cleanup_corners(
     for (mut lo, mut hi, _) in ranges {
         let mut separated = false;
         for _ in 0..256 {
-            let [a, _, _, d] = text_hull_restrict(original, lo, hi);
+            let [a, _, _, d] = cubic_hull_restrict(original, lo, hi);
             if d.sub(a).norm2().lo >= threshold.hi && apart(a, d) {
                 separated = true;
                 break;
@@ -2037,16 +2397,16 @@ fn text_cleanup_corners(
         }
         // What would be left of the cubic beside the stretch goes with it when its own ends
         // would join.
-        let [a, _, _, d] = text_hull_restrict(original, lo, hi);
-        if !apart(TextHullPoint::point(first_point), a) {
+        let [a, _, _, d] = cubic_hull_restrict(original, lo, hi);
+        if !apart(CubicHullPoint::point(first_point), a) {
             lo = 0.0;
         }
-        if !apart(d, TextHullPoint::point(last_point)) {
+        if !apart(d, CubicHullPoint::point(last_point)) {
             hi = 1.0;
         }
         if let Some(last) = expanded.last_mut()
             && (lo <= last.1 || {
-                let [_, _, _, before] = text_hull_restrict(original, last.0, last.1);
+                let [_, _, _, before] = cubic_hull_restrict(original, last.0, last.1);
                 !apart(before, a)
             })
         {
@@ -2059,7 +2419,7 @@ fn text_cleanup_corners(
     let mut cursor = 0.0;
     let mut end = points.into_iter().next()?;
     for (lo, hi) in expanded {
-        let [a, b, c, d] = text_hull_restrict(original, lo, hi);
+        let [a, b, c, d] = cubic_hull_restrict(original, lo, hi);
         let (v, w) = (b.sub(a), d.sub(c));
         let determinant = v.cross(w);
         let start = if lo == cursor { end } else { a.mid() };
@@ -2067,8 +2427,8 @@ fn text_cleanup_corners(
         // the next double, and the next segment starts at the original.
         let finish = if hi >= 1.0 { last_point } else { d.mid() };
         // Widened stretches that ran into each other can come round to where they began.
-        let from = TextHullPoint::point(start);
-        let to = TextHullPoint::point(finish);
+        let from = CubicHullPoint::point(start);
+        let to = CubicHullPoint::point(finish);
         if !apart(from, to) {
             return None;
         }
@@ -2077,7 +2437,7 @@ fn text_cleanup_corners(
         let pointed = (corner == TextCorner::Pointed && !determinant.contains_zero())
             .then(|| a.add(v.scale(d.sub(a).cross(w).div(determinant))).mid())
             .filter(|c| {
-                let c = TextHullPoint::point(*c);
+                let c = CubicHullPoint::point(*c);
                 apart(from, c) && apart(c, to)
             });
         let corner_point = pointed.unwrap_or(finish);
@@ -2095,10 +2455,10 @@ fn text_cleanup_corners(
         // interval subdivision error and rounding of the emitted vertices.
         let hull = text_hull_box([a, b, c, d]);
         let vertices = text_hull_box([
-            TextHullPoint::point(start),
-            TextHullPoint::point(corner_point),
-            TextHullPoint::point(finish),
-            TextHullPoint::point(finish),
+            CubicHullPoint::point(start),
+            CubicHullPoint::point(corner_point),
+            CubicHullPoint::point(finish),
+            CubicHullPoint::point(finish),
         ]);
         let x = hull.0.hull(vertices.0);
         let y = hull.1.hull(vertices.1);
@@ -2131,7 +2491,7 @@ fn text_cleanup_corners(
         }
         if lo > cursor {
             out.push(text_retained_cubic(
-                text_hull_restrict(original, cursor, lo),
+                cubic_hull_restrict(original, cursor, lo),
                 end,
                 start,
                 tolerance,
@@ -2153,7 +2513,7 @@ fn text_cleanup_corners(
     if cursor < 1.0 {
         let [_, _, _, p3] = points;
         out.push(text_retained_cubic(
-            text_hull_restrict(original, cursor, 1.0),
+            cubic_hull_restrict(original, cursor, 1.0),
             end,
             p3,
             tolerance,
@@ -2231,6 +2591,131 @@ pub fn boundary_area_and_probes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cubic lens has x=3t and height 3e*t*(1-t), e=4e-5 mm, hence area
+    /// integral(9e*t*(1-t),0..1)=3e/2=6e-5 mm². It lies in the 3×2 rectangle,
+    /// so their union extruded by 1 mm has volume 6 mm³, not 6.00006 mm³.
+    /// The enclosing rectangle's split sides are exact straight subdivisions.
+    #[test]
+    fn a_convex_union_absorbs_control_hulls_but_preserves_holes_and_bulges() {
+        let polygon = |points: &[(f64, f64)]| {
+            Loop2::polygon(
+                &points
+                    .iter()
+                    .map(|&(x, y)| Vec2::new(x, y))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let outer = Region2 {
+            outer: polygon(&[
+                (0.0, 0.0),
+                (3.0, 0.0),
+                (3.0, 1.0),
+                (3.0, 2.0),
+                (0.0, 2.0),
+                (0.0, 1.0),
+            ]),
+            holes: Vec::new(),
+        };
+        let lower = Seg2::Cubic {
+            p0: Vec2::new(0.0, 1.0),
+            p1: Vec2::new(1.0, 1.0),
+            p2: Vec2::new(2.0, 1.0),
+            p3: Vec2::new(3.0, 1.0),
+        };
+        let lens = |rise: f64| Region2 {
+            outer: Loop2 {
+                segs: vec![
+                    lower,
+                    Seg2::Cubic {
+                        p0: Vec2::new(3.0, 1.0),
+                        p1: Vec2::new(2.0, 1.0 + rise),
+                        p2: Vec2::new(1.0, 1.0 + rise),
+                        p3: Vec2::new(0.0, 1.0),
+                    },
+                ],
+            },
+            holes: Vec::new(),
+        };
+        for swapped in [false, true] {
+            let inner = lens(4e-5);
+            let pair = if swapped {
+                vec![inner, outer.clone()]
+            } else {
+                vec![outer.clone(), inner]
+            };
+            let union = absorb_contained_regions(pair);
+            assert_eq!(union.len(), 1);
+            assert_eq!(union[0].outer.segs.len(), 4);
+            assert!((union[0].area() - 6.0).abs() < 1e-12);
+        }
+        // A positive rational conic and an arc retain their exact hull/disk certificates.
+        for inner in [
+            Region2 {
+                outer: Loop2 {
+                    segs: vec![
+                        lower,
+                        Seg2::Conic {
+                            a: lower.end(),
+                            apex: Vec2::new(1.5, 1.5),
+                            b: lower.start(),
+                            w: 0.75,
+                        },
+                    ],
+                },
+                holes: Vec::new(),
+            },
+            Region2 {
+                outer: Loop2::circle(Vec2::new(1.5, 1.0), 0.25),
+                holes: Vec::new(),
+            },
+        ] {
+            assert_eq!(
+                absorb_contained_regions(vec![outer.clone(), inner]).len(),
+                1
+            );
+        }
+        // The endpoints lie inside, but at t=1/2 the upper cubic has y=3.25 > 2.
+        let bulge = vec![outer.clone(), lens(3.0)];
+        assert_eq!(absorb_contained_regions(bulge.clone()), bulge);
+        let mut frame = outer.clone();
+        frame
+            .holes
+            .push(polygon(&[(0.5, 0.5), (2.5, 0.5), (2.5, 1.5), (0.5, 1.5)]));
+        let island = Region2 {
+            outer: Loop2::circle(Vec2::new(1.5, 1.0), 0.25),
+            holes: Vec::new(),
+        };
+        let with_hole = vec![frame, island];
+        assert_eq!(absorb_contained_regions(with_hole.clone()), with_hole);
+        // A concave container's bounding box does not certify its missing corner.
+        let bay = vec![
+            Region2 {
+                outer: polygon(&[
+                    (0.0, 0.0),
+                    (3.0, 0.0),
+                    (3.0, 1.0),
+                    (1.0, 1.0),
+                    (1.0, 2.0),
+                    (0.0, 2.0),
+                ]),
+                holes: Vec::new(),
+            },
+            Region2 {
+                outer: Loop2::circle(Vec2::new(2.0, 1.5), 0.25),
+                holes: Vec::new(),
+            },
+        ];
+        assert_eq!(absorb_contained_regions(bay.clone()), bay);
+        assert!(
+            support_side(
+                Vec2::new(-0.0, 0.0),
+                Vec2::new(-0.0, 1.0),
+                Vec2::new(0.0, 0.5)
+            )
+            .is_zero()
+        );
+    }
 
     /// Our own arch, 720 units high: its curve is tightest at its top, where v = (24, 0) and
     /// a = (0, -5760), so the radius is 0.1. Upright its box is 600 by 720, a diagonal of 937.23,
@@ -3239,6 +3724,86 @@ mod tests {
             profile_overlap_start(&line, &offset, 1e-4, 1e-6),
             Some((0.0, 0.0))
         );
+    }
+
+    /// x=3t, y=1 and y=1+3e*t*(1-t), e=4e-5. The midpoint gap is 3e/4=3e-5,
+    /// above the 1e-6 carrier allowance despite equal endpoints. With e=1.25e-6 the
+    /// maximum gap is 9.375e-7, below it even though a control lies outside that allowance.
+    /// A shifted trim of the very same cubic is the working corner-allowance neighbour.
+    #[test]
+    fn cubic_shared_boundaries_separate_corner_and_carrier_allowances() {
+        let a = [
+            Vec2::new(0.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(3.0, 1.0),
+        ];
+        let bulge = |e: f64| {
+            [
+                a[0],
+                a[1] + Vec2::new(0.0, e),
+                a[2] + Vec2::new(0.0, e),
+                a[3],
+            ]
+        };
+        let b = bulge(4e-5);
+        let near = bulge(1.25e-6);
+        let [p0, p1, p2, p3] = b;
+        let Seg2::Cubic { p0, p1, p2, p3 } =
+            (Seg2::Cubic { p0, p1, p2, p3 }).part(1e-5, 1.0 - 1e-5)
+        else {
+            panic!("a cubic's trim is cubic");
+        };
+        let trim = [p0, p1, p2, p3];
+        assert!(cubic_shared_boundary(a, a, 0.0, 0.0));
+        for mirror in [false, true] {
+            for turn in [false, true] {
+                let place = |p: [Vec2; 4]| {
+                    p.map(|q| {
+                        let x = if mirror { -q.x } else { q.x };
+                        if turn {
+                            Vec2::new(-q.y, x)
+                        } else {
+                            Vec2::new(x, q.y)
+                        }
+                    })
+                };
+                for reversed in [false, true] {
+                    let orient = |p: [Vec2; 4]| {
+                        let [a, b, c, d] = place(p);
+                        if reversed { [d, c, b, a] } else { [a, b, c, d] }
+                    };
+                    for swapped in [false, true] {
+                        let same = |a, b| {
+                            let (a, b) = (orient(a), orient(b));
+                            let (a, b) = if swapped { (b, a) } else { (a, b) };
+                            cubic_shared_boundary(a, b, 1e-4, 1e-6)
+                        };
+                        assert!(!same(a, b), "a real middle cell is not a shared carrier");
+                        assert!(same(a, a), "identical controls keep their boundary");
+                        let respaced = [
+                            a[0],
+                            a[1] + Vec2::new(4e-5, 0.0),
+                            a[2] - Vec2::new(4e-5, 0.0),
+                            a[3],
+                        ];
+                        assert!(
+                            same(a, respaced),
+                            "different speeds on a straight carrier still join"
+                        );
+                        assert!(
+                            same(a, near),
+                            "subdivision certifies the full distance bound"
+                        );
+                        assert!(same(b, trim), "nearby ends of the same carrier still join");
+                        assert!(
+                            !same(a, a.map(|p| p + Vec2::new(0.0, 5e-5))),
+                            "parallel carriers stay distinct"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

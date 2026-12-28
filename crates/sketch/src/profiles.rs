@@ -4756,11 +4756,18 @@ fn same_seg(a: &Seg2, b: &Seg2, end_tol: f64, carrier_tol: f64) -> bool {
                 && a.end().dist(b.end()) <= end_tol
                 && a.mid().dist(b.mid()) <= end_tol
         }
-        // Free-form segments (text outlines, ellipses, splines): the same curve when they run
-        // through the same points.
+        (Seg2::Cubic { p0, p1, p2, p3 }, Seg2::Cubic { p0: q0, p1: q1, p2: q2, p3: q3 }) => {
+            cad_geom::profile::cubic_shared_boundary([p0, p1, p2, p3], [q0, q1, q2, q3], end_tol, carrier_tol)
+        }
+        // Other free-form segments (text outlines, ellipses): retain their existing matching.
         (Seg2::Line { .. } | Seg2::Arc { .. }, _) | (_, Seg2::Line { .. } | Seg2::Arc { .. }) => false,
-        _ => [0.0, 0.25, 0.5, 0.75, 1.0].iter().all(|t| a.point_at(*t).dist(b.point_at(*t)) <= end_tol),
+        _ => runs_alongside(a, b, end_tol),
     }
+}
+
+/// Whether two free-form segments run through the same points, to `tol`, at five parameters.
+fn runs_alongside(a: &Seg2, b: &Seg2, tol: f64) -> bool {
+    [0.0, 0.25, 0.5, 0.75, 1.0].iter().all(|t| a.point_at(*t).dist(b.point_at(*t)) <= tol)
 }
 
 /// A closed loop's segments with each run that `joins` says continue one another made one line.
@@ -4969,10 +4976,17 @@ fn started_at(s: Seg2, p: Vec2) -> Seg2 {
     }
 }
 
-/// Cancel opposite segment pairs within `end_tol`, returning whether any pair was cancelled.
+/// Cancel opposite segment pairs that are `same` and end within `end_tol` of each other,
+/// returning whether any pair was cancelled.
 /// At `MERGE_TOL` this includes zero-width slits within one loop (a ring's radial seam).
 /// A larger endpoint allowance only joins distinct loops, leaving a lone narrow loop intact.
-fn cancel_opposite_pairs(segs: &[Seg2], loop_ids: &[usize], alive: &mut [bool], end_tol: f64) -> bool {
+fn cancel_opposite_pairs(
+    segs: &[Seg2],
+    loop_ids: &[usize],
+    alive: &mut [bool],
+    end_tol: f64,
+    same: impl Fn(&Seg2, &Seg2) -> bool,
+) -> bool {
     let mut shared = false;
     let distinct_loops_only = end_tol > MERGE_TOL;
     let mut end_grid = PointGrid::new(end_tol, segs.len());
@@ -4993,7 +5007,7 @@ fn cancel_opposite_pairs(segs: &[Seg2], loop_ids: &[usize], alive: &mut [bool], 
             if alive.get(j).copied().unwrap_or(false)
                 && (!distinct_loops_only || loop_ids.get(i) != loop_ids.get(j))
                 && let Some(b) = segs.get(j)
-                && same_seg(a, &b.reversed(), end_tol, MERGE_TOL)
+                && same(a, &b.reversed())
             {
                 best_j = Some(j);
             }
@@ -5012,15 +5026,12 @@ fn cancel_opposite_pairs(segs: &[Seg2], loop_ids: &[usize], alive: &mut [bool], 
 }
 
 /// Whether two free-form overlap sub-segments stay within `carrier_tol` across their interior.
-/// Identical-control-point cubics pass directly via the Bézier convex-hull bound; general pairs
-/// (including higher-degree Béziers or reparametrised conics) are checked along both chord-bounded
+/// The interval Bernstein certificate of whole-edge matching passes cubics directly; other pairs
+/// (including higher-degree Béziers or reparametrised curves) are checked along both chord-bounded
 /// polylines so a gap between fixed sample parameters cannot slip through.
 fn freeform_on_carrier(sub_a: Seg2, sub_b: Seg2, end_tol: f64, carrier_tol: f64) -> bool {
-    if let (Seg2::Cubic { p0: a0, p1: a1, p2: a2, p3: a3 }, Seg2::Cubic { p0: b0, p1: b1, p2: b2, p3: b3 }) = (sub_a, sub_b)
-        && a0.dist(b0) <= carrier_tol
-        && a1.dist(b1) <= carrier_tol
-        && a2.dist(b2) <= carrier_tol
-        && a3.dist(b3) <= carrier_tol
+    if let (Seg2::Cubic { p0, p1, p2, p3 }, Seg2::Cubic { p0: q0, p1: q1, p2: q2, p3: q3 }) = (sub_a, sub_b)
+        && cad_geom::profile::cubic_shared_boundary([p0, p1, p2, p3], [q0, q1, q2, q3], end_tol, carrier_tol)
     {
         return true;
     }
@@ -5258,19 +5269,25 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
     if segs.len() > MAX_EDGES {
         return regions.to_vec();
     }
-    // Remove tight opposite copies first, so they do not use the partial-split budget. Before
-    // using the larger endpoint allowance, split shared stretches: a narrow region can use two
-    // parts of a spline where its neighbours each use the whole span. Cancelling whole spans
-    // at that allowance first can pair the neighbours and strand the narrow region's parts.
-    // The tight pass after splitting matches each part to its actual opposite copy first.
+    // Whole edges decide first, at both established allowances. Splitting before the
+    // endpoint pass changes unions that already close, leaving short steps at their corners.
+    // Only the remaining partial runs need subdivision before another cancellation pass.
     let mut alive = vec![true; segs.len()];
-    let mut shared = cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL);
+    let tight = |a: &Seg2, b: &Seg2| same_seg(a, b, MERGE_TOL, MERGE_TOL);
+    let ends = |a: &Seg2, b: &Seg2| same_seg(a, b, tol, MERGE_TOL);
+    let mut shared = cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL, tight);
+    shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol, ends);
     if split_partial_overlaps(&mut segs, &mut loop_ids, &mut alive, tol) {
-        shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL);
+        shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL, tight);
+        shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol, ends);
     }
-    shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol);
+    // Two boundaries of one narrow area have found their own copies by now. A cubic still
+    // left over has only a loosely drawn neighbour, which the wider allowance joins as ever.
+    shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol, |a, b| {
+        matches!((a, b), (Seg2::Cubic { .. }, Seg2::Cubic { .. })) && runs_alongside(a, b, tol)
+    });
     if !shared {
-        return regions.to_vec();
+        return cad_geom::profile::absorb_contained_regions(regions.to_vec());
     }
     // Where the shared boundaries ended, the outline is left split in two: the lines on either
     // side are one edge again (else they make split faces and vertices that booleans trip on).
@@ -5407,7 +5424,10 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
         let inside = r.interior_point();
         width(r) > APART && !out.iter().any(|o| o.contains(inside))
     };
-    if out.is_empty() || (open && regions.iter().any(lost)) { regions.to_vec() } else { out }
+    let out = if out.is_empty() || (open && regions.iter().any(lost)) { regions.to_vec() } else { out };
+    // The established boundary union decides first. Only areas it leaves separate can be
+    // absorbed, and only a certificate on their exact curves may prove containment.
+    cad_geom::profile::absorb_contained_regions(out)
 }
 
 /// How thin a region is a hairline sliver to [`with_slivers_between`]: 5 µm (sketch units are
@@ -5763,6 +5783,104 @@ mod tests {
         }
     }
 
+    /// The same two splines in an outline with a notch in its top edge, x from 300 to 600 and
+    /// y from 950 up, clear above both. The union is the outline: 1034.9 x 1021.374 less
+    /// 300 x 71.374, 1,035,607.7526 mm^2, with eight straight edges.
+    #[test]
+    fn all_regions_of_a_notched_outline_cut_by_nearly_equal_fit_splines_merge_into_it() {
+        let mut sk = Sketch::new();
+        let corners = [(0.0, 0.0), (1034.9, 0.0), (1034.9, 1021.374), (600.0, 1021.374), (600.0, 950.0), (300.0, 950.0), (300.0, 1021.374), (0.0, 1021.374)];
+        for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+            sk.add_line(Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), None, None, None).unwrap();
+        }
+        for mid in [(875.501059082538, 830.8064811235901), (875.5009735653724, 830.8065754492712)] {
+            let pts = [(0.0, 280.46536869327673), mid, (1034.9, 835.423596264116)]
+                .into_iter()
+                .map(|(x, y)| sk.add_point(Vec2::new(x, y), None).unwrap())
+                .collect();
+            sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None)
+                .unwrap();
+        }
+        let found = find_profiles_checked(&sk);
+        assert!(!found.incomplete);
+        let regions: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
+        let merged = merge_regions(&regions);
+        assert_eq!(merged.len(), 1, "{merged:?}");
+        assert!(merged[0].holes.is_empty(), "{merged:?}");
+        assert_eq!(merged[0].outer.segs.len(), 8, "{merged:?}");
+        assert!((merged[0].area() - 1_035_607.752_6).abs() < 1e-6, "{merged:?}");
+    }
+
+    /// The issue's B rectangle has area 1034.9*1021.374 = 1,057,019.9526 mm².
+    /// Removing the top notch removes (600-300)*(1021.374-950) = 21,412.2 mm²,
+    /// so a 1 mm extrusion of all cells has volume 1,035,607.7526 mm³. Both splines
+    /// stay below the notch: every cubic control is below y=837, by their hull bound.
+    /// The close whole dividers must not cancel each other before matching their exact
+    /// partial copies. That used to leave two regions. Reflection, a quarter turn and
+    /// reversed selection preserve the volume. The unrelated offset-corner union must
+    /// retain every segment of its established result in the very same merge operation.
+    #[test]
+    fn a_notched_spline_partition_preserves_a_working_whole_edge_union() {
+        let neighbour = [
+            Region2 { outer: rect_loop(2000.0, 0.0, 2005.0, 5.0), holes: Vec::new() },
+            Region2 {
+                outer: Loop2::polygon(&[
+                    Vec2::new(2005.0, 5e-5),
+                    Vec2::new(2010.0, 0.0),
+                    Vec2::new(2010.0, 5.0),
+                    Vec2::new(2005.0, 5.0 - 5e-5),
+                ]),
+                holes: Vec::new(),
+            },
+        ];
+        let expected_neighbour = merge_regions_naive(&neighbour);
+        for (mirror, turn, swapped) in [(false, false, false), (true, false, true), (false, true, true), (true, true, false)] {
+            let place = |x: f64, y: f64| {
+                let x = if mirror { -x } else { x };
+                if turn { Vec2::new(-y, x) } else { Vec2::new(x, y) }
+            };
+            let corners = [
+                (0.0, 0.0),
+                (1034.9, 0.0),
+                (1034.9, 1021.374),
+                (600.0, 1021.374),
+                (600.0, 950.0),
+                (300.0, 950.0),
+                (300.0, 1021.374),
+                (0.0, 1021.374),
+            ];
+            let mut sk = Sketch::new();
+            for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+                sk.add_line(place(a.0, a.1), place(b.0, b.1), None, None, None).unwrap();
+            }
+            for mid in [(875.501059082538, 830.8064811235901), (875.5009735653724, 830.8065754492712)] {
+                let pts = [(0.0, 280.46536869327673), mid, (1034.9, 835.423596264116)]
+                    .into_iter()
+                    .map(|(x, y)| sk.add_point(place(x, y), None).unwrap())
+                    .collect();
+                sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None).unwrap();
+            }
+            let found = find_profiles_checked(&sk);
+            assert!(!found.incomplete);
+            let mut selected: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
+            if swapped {
+                selected.reverse();
+            }
+            selected.extend(neighbour.iter().cloned());
+            let merged = merge_regions(&selected);
+            assert_eq!(merged.len(), 2, "mirror={mirror}, turn={turn}, swapped={swapped}: {merged:?}");
+            let (neighbour_result, partition): (Vec<Region2>, Vec<Region2>) = merged
+                .into_iter()
+                .partition(|r| r.outer.segs.iter().any(|s| s.start() == Vec2::new(2000.0, 0.0)));
+            assert_same_regions(&neighbour_result, &expected_neighbour);
+            assert_eq!(partition.len(), 1, "{partition:?}");
+            assert!(partition[0].holes.is_empty());
+            assert_eq!(partition[0].outer.segs.len(), 8, "{partition:?}");
+            assert!(partition[0].outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. })));
+            assert!((partition[0].area() - 1_035_607.752_6).abs() < 1e-6);
+        }
+    }
+
     /// #39699 B: the natural cubic controls lie inside the rectangle (the four inner controls
     /// are enclosed by (267..271, 535..542), (535..541, 789..803), (927..929, 835..837),
     /// (980..983, 835..837) for either spline). The convex-hull property keeps both curves
@@ -5809,6 +5927,158 @@ mod tests {
             assert_eq!(merged[0].outer.segs.len(), 4, "{case}: {merged:?}");
             assert!((merged[0].area() - 1_057_019.952_6).abs() < 1e-6, "{case}: {merged:?}");
         }
+    }
+
+    /// Two rectangles 3 wide and 1 high meet at `y = 1`. The lower one's top edge bows by
+    /// `3e*t*(1-t)`, `e = 4e-5`, so it runs up to 0.00003 mm past the upper one's straight
+    /// bottom edge. With no area drawn between them they still join into the outline of
+    /// `3 * 2`, as they always have.
+    #[test]
+    fn neighbours_with_a_loosely_drawn_spline_between_them_still_merge() {
+        let v = Vec2::new;
+        let line = |a, b| Seg2::Line { a, b };
+        let lower = Region2 {
+            outer: Loop2 {
+                segs: vec![
+                    line(v(0.0, 0.0), v(3.0, 0.0)),
+                    line(v(3.0, 0.0), v(3.0, 1.0)),
+                    Seg2::Cubic { p0: v(3.0, 1.0), p1: v(2.0, 1.00004), p2: v(1.0, 1.00004), p3: v(0.0, 1.0) },
+                    line(v(0.0, 1.0), v(0.0, 0.0)),
+                ],
+            },
+            holes: Vec::new(),
+        };
+        let upper = Region2 {
+            outer: Loop2 {
+                segs: vec![
+                    Seg2::Cubic { p0: v(0.0, 1.0), p1: v(1.0, 1.0), p2: v(2.0, 1.0), p3: v(3.0, 1.0) },
+                    line(v(3.0, 1.0), v(3.0, 2.0)),
+                    line(v(3.0, 2.0), v(0.0, 2.0)),
+                    line(v(0.0, 2.0), v(0.0, 1.0)),
+                ],
+            },
+            holes: Vec::new(),
+        };
+        let merged = merge_regions(&[lower, upper]);
+        assert_eq!(merged.len(), 1, "{merged:?}");
+        assert_eq!(merged[0].outer.segs.len(), 4, "{merged:?}");
+        assert!((merged[0].area() - 6.0).abs() < 1e-9, "{}", merged[0].area());
+    }
+
+    /// The second region lies wholly inside the first and shares no edge with it. Its
+    /// endpoints and cubic controls all lie strictly in [0,1034.9]×[0,1021.374], so its
+    /// full convex hull does too. Union with that rectangle has area 1034.9×1021.374 and a
+    /// 1 mm extrusion has volume 1,057,019.9526 mm³. The duplicated interior contributes zero
+    /// additional volume. Reflection, a quarter turn and exchanging the two inputs preserve it.
+    /// Before containment was part of union, these loops had no opposite shared edges and
+    /// remained two regions. Straight subdivisions of the rectangle must also become one edge.
+    #[test]
+    fn a_rectangle_absorbs_a_narrow_area_wholly_inside_it() {
+        let residual = [
+            Region2 {
+                outer: Loop2 {
+                    segs: vec![
+                        Seg2::Line { a: Vec2::new(1034.9, 1021.374), b: Vec2::new(0.0, 1021.374) },
+                        Seg2::Line { a: Vec2::new(0.0, 1021.374), b: Vec2::new(0.0, 280.4653686932769) },
+                        Seg2::Line { a: Vec2::new(0.0, 280.4653686932769), b: Vec2::new(0.0, 0.0) },
+                        Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(1034.9, 0.0) },
+                        Seg2::Line { a: Vec2::new(1034.9, 0.0), b: Vec2::new(1034.9, 835.423596264116) },
+                        Seg2::Line { a: Vec2::new(1034.9, 835.423596264116), b: Vec2::new(1034.9, 1021.374) },
+                    ],
+                },
+                holes: Vec::new(),
+            },
+            Region2 {
+                outer: Loop2 {
+                    segs: vec![
+                        Seg2::Line { a: Vec2::new(19.169112602642176, 298.88936872781744), b: Vec2::new(21.086237497215414, 300.7310657325968) },
+                        Seg2::Cubic {
+                            p0: Vec2::new(21.086237497215443, 300.7310657325968),
+                            p1: Vec2::new(283.0971342832579, 552.4170779378118),
+                            p2: Vec2::new(546.8060072397273, 798.5166142209699),
+                            p3: Vec2::new(875.501059082538, 830.8064811235901),
+                        },
+                        Seg2::Cubic {
+                            p0: Vec2::new(875.501059082538, 830.8064811235901),
+                            p1: Vec2::new(923.5441935897164, 835.5260727636959),
+                            p2: Vec2::new(972.9756728979453, 835.6779001809207),
+                            p3: Vec2::new(1022.5139479601008, 835.4783611194623),
+                        },
+                        Seg2::Line { a: Vec2::new(1022.5139479601011, 835.4783611194623), b: Vec2::new(1024.9909420691697, 835.4681141774524) },
+                        Seg2::Line { a: Vec2::new(1024.9909420691697, 835.4681141774524), b: Vec2::new(1022.513941192, 835.4783693576123) },
+                        Seg2::Cubic {
+                            p0: Vec2::new(1022.5139411919997, 835.4783693576122),
+                            p1: Vec2::new(972.9756390664804, 835.6779413248931),
+                            p2: Vec2::new(923.544132857623, 835.5261459714951),
+                            p3: Vec2::new(875.5009735653724, 830.8065754492712),
+                        },
+                        Seg2::Cubic {
+                            p0: Vec2::new(875.5009735653724, 830.8065754492712),
+                            p1: Vec2::new(546.8059297753405, 798.5168704772097),
+                            p2: Vec2::new(283.0970936614477, 552.4172148447478),
+                            p3: Vec2::new(21.08623447020932, 300.731075940874),
+                        },
+                        Seg2::Line { a: Vec2::new(21.086234470209238, 300.731075940874), b: Vec2::new(19.169112602642176, 298.88936872781744) },
+                    ],
+                },
+                holes: Vec::new(),
+            },
+        ];
+        for mirror in [false, true] {
+            for turn in [false, true] {
+                for order in [[0, 1], [1, 0]] {
+                    let placed: Vec<Region2> = order
+                        .into_iter()
+                        .map(|i| Region2 {
+                            outer: Loop2 {
+                                segs: residual[i]
+                                    .outer
+                                    .segs
+                                    .iter()
+                                    .map(|s| {
+                                        s.map_controls(|p| {
+                                            let x = if mirror { -p.x } else { p.x };
+                                            if turn { Vec2::new(-p.y, x) } else { Vec2::new(x, p.y) }
+                                        })
+                                    })
+                                    .collect(),
+                            },
+                            holes: Vec::new(),
+                        })
+                        .collect();
+                    let merged = merge_regions(&placed);
+                    assert_eq!(merged.len(), 1, "mirror={mirror}, turn={turn}, order={order:?}: {merged:?}");
+                    assert!(merged[0].holes.is_empty());
+                    assert_eq!(merged[0].outer.segs.len(), 4);
+                    assert!((merged[0].area() - 1_057_019.952_6).abs() < 1e-6);
+                    // The working single-rectangle neighbour retains its exact segmentation.
+                    let rectangle = &placed[order[0]..=order[0]];
+                    assert_same_regions(&merge_regions(rectangle), rectangle);
+                }
+            }
+        }
+    }
+
+    /// Whole-edge cancellation already joined these offset corners: the 5e-5 mm gaps are
+    /// below `ENDPOINT_JOIN_TOL`. Splitting first preserves short vertical steps instead.
+    /// This is a byte-for-byte preservation check, including when another pair of areas
+    /// elsewhere needs the new partial-run joining pass.
+    #[test]
+    fn partial_joining_preserves_the_whole_edge_union_at_offset_corners() {
+        let solid = |outer| Region2 { outer, holes: Vec::new() };
+        let pair = [
+            solid(rect_loop(10.0, 0.0, 15.0, 5.0)),
+            solid(Loop2::polygon(&[Vec2::new(15.0, 5e-5), Vec2::new(20.0, 0.0), Vec2::new(20.0, 5.0), Vec2::new(15.0, 5.0 - 5e-5)])),
+        ];
+        assert_same_regions(&merge_regions(&pair), &merge_regions_naive(&pair));
+        // This neighbour shares a partial line rather than a whole edge: union area is
+        // 4 + 2 = 6 mm², or 6 mm³ at height 1 mm. Its common edge has length 1 mm.
+        let mut mixed = pair.to_vec();
+        mixed.extend([solid(rect_loop(30.0, 0.0, 32.0, 2.0)), solid(rect_loop(32.0, 0.5, 34.0, 1.5))]);
+        let merged = merge_regions(&mixed);
+        assert_eq!(merged.len(), 2, "{merged:?}");
+        assert_same_regions(&merged[..1], &merge_regions_naive(&pair));
+        assert!((merged[1].area() - 6.0).abs() < 1e-12);
     }
 
     /// The same profiles, in the same order, with the same curves, holes, geometry and ids.
