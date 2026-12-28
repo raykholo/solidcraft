@@ -50,6 +50,34 @@ fn volume(b: &crate::Body) -> f64 {
     b.volume_at(1e-4).unwrap()
 }
 
+#[test]
+fn two_level_guides_beside_a_kept_side_do_not_enlarge_the_loft() {
+    for mirror in [1.0, -1.0] {
+        let outline = |h: f64| {
+            Loop2::polygon(&[
+                Vec2::new(mirror * h, -h),
+                Vec2::new(mirror * h, h),
+                Vec2::new(-mirror * h, h),
+                Vec2::new(-mirror * h, -h),
+            ])
+        };
+        let sections = [(at(0.0), outline(100.0)), (at(400.0), outline(60.0))];
+        let rails = [
+            vec![Vec3::new(mirror * 72.0, 100.0, 0.0), Vec3::new(-mirror * 14.4, -60.0, 400.0)],
+            vec![Vec3::new(-mirror * 100.0, -48.0, 0.0), Vec3::new(-mirror * 60.0, -6.0, 400.0)],
+        ];
+        for fit in [RailFit::Scale, RailFit::Stretch] {
+            let body = loft_with_rails(&sections, &rails, fit).unwrap_or_else(|e| panic!("mirror {mirror}, {fit:?}: {e:?}"));
+            let got = measure(&body).unwrap_or_else(|e| panic!("mirror {mirror}, {fit:?}: measure: {e:?}")).volume;
+            // For scale, A(f)=4|r|²/(X²+Y²); the three rational pieces and
+            // their integral are derived in solidcore/tests/loft_rails.rs. Each area
+            // is <= 200², so V <= 200²*400. Stretch has determinant |r|/|a|,
+            // the geometric mean of the plain and scaled areas, also <= 200².
+            assert!(got > 0.0 && got < 16_000_000.0, "mirror {mirror}, {fit:?}: volume {got}");
+        }
+    }
+}
+
 /// How far `p` is from the nearest face's surface of the body.
 fn off(b: &crate::Body, p: Vec3) -> f64 {
     off_faces(b, p, |_| true)
@@ -304,7 +332,7 @@ fn scale_rails_that_cross_at_one_point_keep_the_prism() {
         assert!(close(v, 16_000.0, 1e-7), "volume {v} vs 16000");
     }
     let sheet: Vec<_> = sections.iter().map(|(plane, shape)| (*plane, shape.segs.clone())).collect();
-    let area = measure(&loft_sheet_with_rails(&sheet, &rails, RailFit::Scale).unwrap()).area;
+    let area = measure(&loft_sheet_with_rails(&sheet, &rails, RailFit::Scale).unwrap()).unwrap().area;
     assert!(close(area, 3200.0, 1e-7), "area {area} vs 3200");
 
     let bent = (0..=40).map(|i| f64::from(i) / 40.0).map(|f| Vec3::new(-5.0 * f, -10.0 - 4.0 * f * (1.0 - f), 40.0 * f)).collect();

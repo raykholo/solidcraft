@@ -8,6 +8,7 @@
 
 use solidcore::curve::arc::ArcDefinition;
 use solidcore::curve::curve::Curve;
+use solidcore::curve::ellipse::Ellipse;
 use solidcore::curve::hermite_curve::HermiteCurve;
 use solidcore::error::sweep::SweepFailure;
 use solidcore::error::{Reason, SolidError};
@@ -49,6 +50,157 @@ fn scale_sections<'a>(lower: &'a [Curve], upper: &'a [Curve]) -> [RailSection<'a
             curves: upper.iter().collect(),
         },
     ]
+}
+
+/// Integral of `(rx² + ry²) / (x² + y²)` when each coordinate is affine in f.
+/// Polynomial division leaves a multiple of D'/D and a multiple of 1/D.
+fn chord_ratio_integral(span: [f64; 2], source: [[f64; 2]; 2], target: [[f64; 2]; 2]) -> f64 {
+    let [[x0, x1], [y0, y1]] = source;
+    let [[rx0, rx1], [ry0, ry1]] = target;
+    let (a, b, c) = (
+        x1 * x1 + y1 * y1,
+        2.0 * (x0 * x1 + y0 * y1),
+        x0 * x0 + y0 * y0,
+    );
+    let quotient = (rx1 * rx1 + ry1 * ry1) / a;
+    let linear = 2.0 * (rx0 * rx1 + ry0 * ry1) - quotient * b;
+    let constant = rx0 * rx0 + ry0 * ry0 - quotient * c;
+    let logarithm = linear / (2.0 * a);
+    let remainder = constant - logarithm * b;
+    let discriminant = det::sqrt(4.0 * a * c - b * b);
+    let primitive = |f: f64| {
+        quotient * f + logarithm * det::ln(a * f * f + b * f + c)
+            + remainder * 2.0 / discriminant * det::atan((2.0 * a * f + b) / discriminant)
+    };
+    primitive(span[1]) - primitive(span[0])
+}
+
+/// The reported square ordering, also reflected in x. Keeping the curve order matters:
+/// the moving guide takes the shorter way through the right side, not the left side.
+fn level_square(h: f64, z: f64, mirror: f64) -> Vec<Curve> {
+    let corners = [
+        Point3::new(mirror * h, -h, z),
+        Point3::new(mirror * h, h, z),
+        Point3::new(-mirror * h, h, z),
+        Point3::new(-mirror * h, -h, z),
+    ];
+    corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .map(|(&a, &b)| line(a, b))
+        .collect()
+}
+
+#[test]
+fn level_guides_beside_a_kept_side_use_one_bounded_construction() {
+    for mirror in [1.0, -1.0] {
+        let mut k = Kernel::default();
+        let (lower, upper) = (
+            level_square(100.0, 0.0, mirror),
+            level_square(60.0, 400.0, mirror),
+        );
+        let sections = [
+            RailSection {
+                origin: Point3::ZERO,
+                normal: Vec3::Z,
+                curves: lower.iter().collect(),
+            },
+            RailSection {
+                origin: Point3::new(0.0, 0.0, 400.0),
+                normal: Vec3::Z,
+                curves: upper.iter().collect(),
+            },
+        ];
+        let moving = line(
+            Point3::new(mirror * 72.0, 100.0, 0.0),
+            Point3::new(-mirror * 14.4, -60.0, 400.0),
+        );
+        let kept = line(
+            Point3::new(-mirror * 100.0, -48.0, 0.0),
+            Point3::new(-mirror * 60.0, -6.0, 400.0),
+        );
+        // h = 100 - 40f. The guided chord divided by h is (X,Y), piecewise:
+        // (1.72+3.52f, 1.48-.38f), (2, 1.76-3.90f), (4.28-3.52f, -.52-.38f).
+        // Breaks: f=7/88 and 57/88. The rail chord is (172-126.4f, 148-202f).
+        // Turned scale squared = |r|² / (h² |(X,Y)|²); section area = 4 |r|²/|(X,Y)|².
+        // Volume = 400 times its integral. All quantities come from the drawn part.
+        let target = [[172.0, -126.4], [148.0, -202.0]];
+        let want = 1600.0
+            * (chord_ratio_integral([0.0, 7.0 / 88.0], [[1.72, 3.52], [1.48, -0.38]], target)
+                + chord_ratio_integral(
+                    [7.0 / 88.0, 57.0 / 88.0],
+                    [[2.0, 0.0], [1.76, -3.90]],
+                    target,
+                )
+                + chord_ratio_integral(
+                    [57.0 / 88.0, 1.0],
+                    [[4.28, -3.52], [-0.52, -0.38]],
+                    target,
+                ));
+        assert!(
+            want > 0.0 && want < 16_000_000.0,
+            "mirror {mirror}: integral {want}"
+        );
+        let opts = RailLoftOptions {
+            closed: true,
+            cap: true,
+            ..RailLoftOptions::new(1e-4)
+        };
+        let mut made = loft_rails(&mut k, &sections, &[&moving, &kept], &opts)
+            .unwrap_or_else(|e| panic!("mirror {mirror}: {e:?}"));
+        let got = brep_volume_default(&k, &mut made.skin.brep, 1e-9)
+            .unwrap_or_else(|e| panic!("mirror {mirror}: volume: {e:?}"));
+        assert!(
+            got < 16_000_000.0,
+            "mirror {mirror}: volume {got}, integral {want}"
+        );
+        // The rail certificate grades the skin's guided curves, not the entire section
+        // field. The exact station areas are checked separately in the sweep's unit tests.
+        // This integration check also catches a grossly wrong interpolated body.
+        assert!(
+            (got - want).abs() < want * 0.01,
+            "mirror {mirror}: volume {got}, integral {want}"
+        );
+    }
+}
+
+#[test]
+fn neighbouring_straight_guides_keep_the_square_frustum() {
+    let mut k = Kernel::default();
+    let (lower, upper) = (
+        level_square(100.0, 0.0, 1.0),
+        level_square(60.0, 400.0, 1.0),
+    );
+    let sections = [
+        RailSection {
+            origin: Point3::ZERO,
+            normal: Vec3::Z,
+            curves: lower.iter().collect(),
+        },
+        RailSection {
+            origin: Point3::new(0.0, 0.0, 400.0),
+            normal: Vec3::Z,
+            curves: upper.iter().collect(),
+        },
+    ];
+    let moving = line(
+        Point3::new(72.0, 100.0, 0.0),
+        Point3::new(43.2, 60.0, 400.0),
+    );
+    let kept = line(
+        Point3::new(-100.0, -48.0, 0.0),
+        Point3::new(-60.0, -28.8, 400.0),
+    );
+    let opts = RailLoftOptions {
+        closed: true,
+        cap: true,
+        ..RailLoftOptions::new(1e-4)
+    };
+    let mut made = loft_rails(&mut k, &sections, &[&moving, &kept], &opts).unwrap();
+    let got = brep_volume_default(&k, &mut made.skin.brep, 1e-9).unwrap();
+    // No station moves: 400 * integral_0^1 4(100-40f)^2 df = 31,360,000/3 mm³.
+    let want = 31_360_000.0 / 3.0;
+    assert!((got - want).abs() < 1e-6 * want, "{got} vs {want}");
 }
 
 #[test]
@@ -98,7 +250,7 @@ fn square_scale_rails_that_pass_are_refused_for_sheets_and_solids() {
 fn two_circles_with_a_scale_rail_past_the_other_are_refused() {
     let mut k = Kernel::default();
     let circle = |z| {
-        Curve::arc(
+        Curve::from(Ellipse::arc(
             &k,
             &ArcDefinition {
                 centre: Point3::new(0.0, 0.0, z),
@@ -109,7 +261,7 @@ fn two_circles_with_a_scale_rail_past_the_other_are_refused() {
                 end: std::f64::consts::TAU,
             },
         )
-        .unwrap()
+        .unwrap())
     };
     let (lower, upper) = ([circle(0.0)], [circle(40.0)]);
     let sections = scale_sections(&lower, &upper);
@@ -1750,5 +1902,101 @@ fn a_rail_with_no_nurbs_form_is_refused_as_a_rail_not_a_section_curve() {
         }
         Err(e) => panic!("{e:?}"),
         Ok(_) => panic!("a rail with no NURBS form built"),
+    }
+}
+
+/// Seeded analytical diagnostic; intentionally unapplied to the production/test tree.
+#[test]
+fn seeded_kept_side_level_guides_diagnostic() {
+    use solidcore::blend::fillet_section::interval::Ivl;
+
+    // Exact candidates for min |(100-40f)(c+df)|: endpoints, a zero of the
+    // affine factor, and the quadratic's stationary point. All evaluated outward.
+    fn minimum(span: [f64; 2], [c, d]: [f64; 2]) -> Ivl {
+        let [lo, hi] = span;
+        let value = |f: Ivl| {
+            ((Ivl::from(100.0) - Ivl::from(40.0) * f)
+                * (Ivl::from(c) + Ivl::from(d) * f)).square().sqrt()
+        };
+        let ends = [value(Ivl::from(lo)), value(Ivl::from(hi))];
+        let mut lower = ends.iter().map(|v| v.lo).fold(f64::INFINITY, f64::min);
+        let mut upper = ends.iter().map(|v| v.hi).fold(f64::INFINITY, f64::min);
+        if d != 0.0 {
+            let root = Ivl::from(-c) / Ivl::from(d);
+            if root.hi >= lo && root.lo <= hi {
+                lower = 0.0;
+                if root.lo >= lo && root.hi <= hi {
+                    upper = 0.0;
+                }
+            }
+            let f = (Ivl::from(100.0) * Ivl::from(d) - Ivl::from(40.0) * Ivl::from(c))
+                / (Ivl::from(80.0) * Ivl::from(d));
+            if f.hi >= lo && f.lo <= hi {
+                let at = value(f);
+                lower = lower.min(at.lo);
+                if f.lo >= lo && f.hi <= hi {
+                    upper = upper.min(at.hi);
+                }
+            }
+        }
+        Ivl::new(lower.max(0.0), upper)
+    }
+
+    let mut seed = 0x4290_7abc_91ef_263d_u64;
+    let mut next = || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        #[allow(clippy::cast_precision_loss)] // 53 random bits exactly representable
+        let value = (seed >> 11) as f64 / 9_007_199_254_740_992.0;
+        value
+    };
+    for row in 0..900 {
+        // Back to front through the RIGHT side (v > u selects the shorter lift),
+        // with the other rail on the left. Rails keep their circular order.
+        let u = 0.05 + 0.8 * next();
+        let v = u + (0.95 - u) * (0.1 + 0.8 * next());
+        let (w0, w1) = (0.05 + 0.9 * next(), 0.05 + 0.9 * next());
+        let delta = -2.0 + v - u;
+        let (c0, c1) = (-u / delta, -(1.0 + u) / delta);
+        let pieces = [
+            ([0.0, c0], [[2.0 - 2.0 * u, -2.0 * delta], [2.0 * w0, 2.0 * (w1 - w0)]]),
+            ([c0, c1], [[2.0, 0.0], [2.0 * (u + w0), 2.0 * (delta + w1 - w0)]]),
+            ([c1, 1.0], [[4.0 + 2.0 * u, 2.0 * delta], [-2.0 + 2.0 * w0, 2.0 * (w1 - w0)]]),
+        ];
+        let target = [
+            [200.0 * (1.0 - u), 120.0 * v - 200.0 * (1.0 - u)],
+            [200.0 * w0, 120.0 * (w1 - 1.0) - 200.0 * w0],
+        ];
+        let integral: f64 = pieces.iter().map(|(span, source)| {
+            1600.0 * chord_ratio_integral(*span, *source, target)
+        }).sum();
+        let mut along = Ivl::from(f64::INFINITY);
+        let mut across = Ivl::from(f64::INFINITY);
+        for (span, [x, y]) in pieces {
+            let a = minimum(span, y);
+            // The kept plane is x-z/10=-100; its unit normal is (1,0,-.1)/sqrt(1.01).
+            let b = minimum(span, x) / Ivl::from(1.01).sqrt();
+            along = Ivl::new(along.lo.min(a.lo), along.hi.min(a.hi));
+            across = Ivl::new(across.lo.min(b.lo), across.hi.min(b.hi));
+        }
+        let mut k = Kernel::default();
+        let (lower, upper) = (level_square(100.0, 0.0, 1.0), level_square(60.0, 400.0, 1.0));
+        let sections = [
+            RailSection { origin: Point3::ZERO, normal: Vec3::Z, curves: lower.iter().collect() },
+            RailSection { origin: Point3::new(0.0, 0.0, 400.0), normal: Vec3::Z, curves: upper.iter().collect() },
+        ];
+        let moving = line(
+            Point3::new(100.0 * (1.0 - 2.0 * u), 100.0, 0.0),
+            Point3::new(60.0 * (2.0 * v - 1.0), -60.0, 400.0),
+        );
+        let kept = line(
+            Point3::new(-100.0, 100.0 * (1.0 - 2.0 * w0), 0.0),
+            Point3::new(-60.0, 60.0 * (1.0 - 2.0 * w1), 400.0),
+        );
+        let opts = RailLoftOptions { closed: true, cap: true, ..RailLoftOptions::new(1e-4) };
+        let volume = loft_rails(&mut k, &sections, &[&moving, &kept], &opts).and_then(|mut made| {
+            brep_volume_default(&k, &mut made.skin.brep, 1e-9)
+        });
+        eprintln!("DIAG row={row} u={u} v={v} w0={w0} w1={w1} volume={volume:?} turned_integral={integral} min_guided_along={along:?} min_guided_across={across:?}");
     }
 }

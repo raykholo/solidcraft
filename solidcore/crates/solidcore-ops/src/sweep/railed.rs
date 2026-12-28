@@ -389,6 +389,37 @@ pub fn loft_side_planes(
         .collect()
 }
 
+/// Whether a two-rail loft loses a kept sizing direction over its whole height, before its
+/// stations are placed. The kernel's [`solidcore::sweep::loft_rails::loft_kept_direction_lost`]
+/// decides from the paired section curves and guided wire parameters (`ends[r]` on the first
+/// and last sections). A true result selects the turned construction, with no kept planes.
+///
+/// # Errors
+/// The kernel's invalid-input and cancellation errors.
+pub fn loft_kept_direction_lost(
+    sections: &[Vec<super::LoftCurve>],
+    ends: [[f64; 2]; 2],
+    closed: bool,
+    planes: &[SidePlane],
+) -> Result<bool> {
+    use solidcore::sweep::loft_rails::side_planes::SidePlane as KernelPlane;
+    let v = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
+    let planes: Vec<_> = planes
+        .iter()
+        .map(|p| KernelPlane {
+            origin: v(p.origin),
+            normal: v(p.normal),
+        })
+        .collect();
+    crate::session::run("loft_kept_direction_lost", |k| {
+        k.check_cancelled("sweep::loft_rails")?;
+        Ok(
+            solidcore::sweep::loft_rails::loft_kept_direction_lost(k, sections, ends, closed, &planes)
+                .map_err(refused),
+        )
+    })?
+}
+
 /// A loft station's curves moved so that the points one or two guide rails guide land on them,
 /// as the kernel's railed loft moves its own stations
 /// ([`solidcore::sweep::loft_rails::move_rail_station`]): `pairs` holds each guided point with
