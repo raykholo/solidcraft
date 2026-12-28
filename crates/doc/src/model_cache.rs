@@ -16,6 +16,8 @@ use std::collections::HashMap;
 
 /// A model's results and states as records, and the kernel bodies they refer to by index.
 pub struct SavedModel {
+    /// Optional display chunks; never part of model records or feature evaluation.
+    pub references: Arc<crate::stored_meshes::StoredReferences>,
     pub records: Json,
     pub bodies: Vec<Body>,
 }
@@ -1192,7 +1194,7 @@ impl Model {
                 let digest = doc_evaluation_digest(doc, &vals, &self.import_digests, ctx, self.results.iter().map(|r| r.fingerprint));
                 out.insert("doc_fingerprint".into(), json!(hex(digest)));
             }
-            Ok((SavedModel { records, bodies: w.bodies }, PendingChecks(pending)))
+            Ok((SavedModel { references: Default::default(), records, bodies: w.bodies }, PendingChecks(pending)))
         })
         .ok()
     }
@@ -1288,7 +1290,7 @@ impl SavedModel {
         if first == 0 {
             return None;
         }
-        let mut kept = SavedModel { records: self.records.clone(), bodies: self.bodies.clone() };
+        let mut kept = SavedModel { references: self.references.clone(), records: self.records.clone(), bodies: self.bodies.clone() };
         for r in kept.records.get_mut("features")?.as_array_mut()?.iter_mut().skip(first).filter_map(Json::as_object_mut) {
             r.remove("state");
         }
@@ -1355,7 +1357,9 @@ impl SavedModel {
         .collect::<Result<Vec<_>>>()?;
         let mut model_bodies = Vec::new();
         for r in list("model_bodies")? {
-            let body = bodies.get(index(r.get("body"), bodies.len())?).cloned().ok_or_else(|| bad("saved model: body"))?;
+            let body_index = index(r.get("body"), bodies.len())?;
+            let body = bodies.get(body_index).cloned().ok_or_else(|| bad("saved model: body"))?;
+            let stored = self.bodies.get(body_index).and_then(|body| self.references.get(body));
             let mut b =
                 ModelBody::new(text(r.get("name"))?, body, r.get("feature").and_then(Json::as_u64).ok_or_else(|| bad("saved model: feature"))?);
             // A state at rest, as `detach_state_for_cache` leaves one: a feature that takes a body from it (a
@@ -1463,6 +1467,7 @@ impl SavedModel {
                 }
                 b.body = b.body.clone().with_paint(Some(paint));
             }
+            b.stored_reference = stored.map(|chunk| crate::stored_meshes::BoundReference::new(&b.body, chunk));
             model_bodies.push(b);
         }
         // Sheets made from surfaces: none in a model that holds none. Each one's weight is what it
@@ -2252,7 +2257,7 @@ impl SavedModel {
         }
         let kept: Vec<usize> = (0..self.bodies.len()).filter(|i| kernel_used.get(*i) == Some(&true)).collect();
         let bodies = kept.iter().filter_map(|i| self.bodies.get(*i).cloned()).collect();
-        Some((SavedModel { records, bodies }, kept, used))
+        Some((SavedModel { references: Default::default(), records, bodies }, kept, used))
     }
 }
 
@@ -3312,7 +3317,7 @@ mod tests {
         assert_eq!(restored_turn, solidcraft_kernel::FilletTurn::MitreFirst);
 
         // Older saved models without a `"turn"` key in `"rounds"` default cleanly to Mitre.
-        let mut legacy = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut legacy = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         for r in legacy.records["rounds"].as_array_mut().expect("rounds array") {
             r.as_object_mut().expect("round object").remove("turn");
         }
@@ -3373,7 +3378,7 @@ mod tests {
         let adopted = Model::adopt(&doc, &saved).expect("adopt");
         assert_eq!(adopted.results.iter().map(|r| r.results).collect::<Vec<_>>(), model.results.iter().map(|r| r.results).collect::<Vec<_>>());
 
-        let mut other = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut other = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         other.records["features"][1]["results"]["blend"] = json!(version(Family::Blend) + 1);
         other.records["features"][0].as_object_mut().expect("record").remove("results");
         let adopted = Model::adopt(&doc, &other).expect("adopt another build's tags");
@@ -3428,7 +3433,7 @@ mod tests {
         assert_eq!(taken.last_recomputed, 0);
 
         // That build's fillets were another number: the fillet is evaluated again, the box kept.
-        let mut other = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut other = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         other.records["features"][1]["results"]["blend"] = json!(version(Family::Blend) + 1);
         let taken = Model::adopt(&doc, &other.up_to_first_changed(&doc).expect("kept up to the fillet")).expect("taken");
         assert_eq!(taken.last_recomputed, 1, "only the fillet");
@@ -3437,7 +3442,7 @@ mod tests {
         assert!((volume(&taken) - volume(&model)).abs() < 1e-6);
 
         // A first feature without a tag leaves nothing to take.
-        let mut untagged = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut untagged = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         untagged.records["features"][0].as_object_mut().expect("record").remove("results");
         assert!(untagged.up_to_first_changed(&doc).is_none());
     }
@@ -3500,7 +3505,7 @@ mod tests {
 
         // Saved before Delete Face named the offset family: it alone is evaluated again, and the
         // result it makes now names it.
-        let mut untagged = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut untagged = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         untagged.records["features"][2]["results"].as_object_mut().expect("tag").remove("offset");
         let kept = untagged.up_to_first_changed(&doc).expect("kept up to the Delete Face");
         assert!(kept.records["features"][1].get("state").is_some() && kept.records["features"][2].get("state").is_none());
@@ -3513,7 +3518,7 @@ mod tests {
         assert_eq!(Model::adopt(&doc, &resaved.up_to_first_changed(&doc).expect("kept")).expect("taken").last_recomputed, 0);
 
         // Saved under another offset number: evaluated again too.
-        let mut other = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut other = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         other.records["features"][2]["results"]["offset"] = json!(version(Family::Offset) + 1);
         let taken = Model::adopt(&doc, &other.up_to_first_changed(&doc).expect("kept up to the Delete Face")).expect("taken");
         assert_eq!(taken.last_recomputed, 1, "only the Delete Face");
@@ -3619,7 +3624,7 @@ mod tests {
         let here = first_x(&model);
         // The saved model with its sketch's solve moved, as another solver left it, and `tag`.
         let older = |tag: Json| {
-            let mut o = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+            let mut o = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
             for s in o.records["sketches"].as_array_mut().expect("sketches").iter_mut().filter(|s| s["feature"] == json!(sketch)) {
                 let mut sk: Sketch = serde_json::from_value(s["sketch"].clone()).expect("sketch");
                 sk.points[0].pos.x += 1.0;
@@ -3719,7 +3724,7 @@ mod tests {
             assert_eq!(Model::adopt(doc, &saved.up_to_first_changed(doc).expect("kept")).expect("taken").last_recomputed, 0);
 
             // As 0.62.0 saved it: the tag leaves offset out.
-            let mut older = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+            let mut older = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
             let tag = older.records["features"][1]["results"].as_object_mut().expect("tag");
             tag.remove("offset");
             let kept = older.up_to_first_changed(doc).expect("kept up to it");
@@ -3767,7 +3772,7 @@ mod tests {
         let saved = model.saved(&doc).expect("saved model");
         assert_eq!(saved.records["features"][1]["results"]["make"], json!(version(Family::Make)));
 
-        let mut older = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut older = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         older.records["features"][1]["results"] = json!({});
         let kept = older.up_to_first_changed(&doc).expect("kept up to the surface");
         assert!(kept.records["features"][0].get("state").is_some() && kept.records["features"][1].get("state").is_none());
@@ -3778,7 +3783,7 @@ mod tests {
 
         // Saved before results were tagged at all (no `results` key, not an empty one): refused
         // the same way, and still shown at once from another build's model.
-        let mut untagged = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut untagged = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         untagged.records["features"][1].as_object_mut().expect("record").remove("results");
         assert!(Model::adopt(&doc, &untagged).is_err(), "a surface without a tag is not this build's result");
         assert_eq!(Model::adopt_from_another_build(&doc, &untagged).expect("shown as saved").last_recomputed, 0);
@@ -3839,7 +3844,7 @@ mod tests {
 
         // Simulate a 0.62.0 save where the 3D wire solve failed (warning + wires.ok == false + stale
         // arc coordinates, while keeping an empty `results` tag).
-        let mut failing = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut failing = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         for sk_rec in failing.records["sketches"].as_array_mut().unwrap() {
             if sk_rec["feature"].as_u64() == Some(sk_id) {
                 sk_rec["report"]["wires"]["ok"] = json!(false);
@@ -3963,7 +3968,7 @@ mod tests {
         assert_eq!(saved.records["features"][1]["results"]["sketch"], json!(version(Family::Sketch)));
 
         // Simulate a 0.62 save: cached sketch holds the NURBS form and an older `sketch` result number.
-        let mut older = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+        let mut older = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
         let old_exact = serde_json::to_value(vec![nurbs_curve]).unwrap();
         for sk_rec in older.records["sketches"].as_array_mut().unwrap() {
             if sk_rec["feature"].as_u64() == Some(sk_id) {
@@ -4227,14 +4232,14 @@ mod tests {
         assert!((fallback_vol - expected_vol).abs() < 1e-6, "stale final state was served: {fallback_vol} vs {expected_vol}");
 
         // 2a. Saved feature fingerprint tampered AFTER an unkept state -> falls back to full evaluation.
-        let mut tampered_fp = SavedModel { records: thinned.records.clone(), bodies: thinned.bodies.clone() };
+        let mut tampered_fp = SavedModel { references: Default::default(), records: thinned.records.clone(), bodies: thinned.bodies.clone() };
         tampered_fp.records["features"][5]["fingerprint"] = json!("0000000000000000");
         let fp_fallback = Model::adopt_final_only(&doc, &tampered_fp).expect("tampered intermediate fp falls back cleanly");
         assert!(fp_fallback.last_recomputed > 0);
         assert!(!fp_fallback.has_unkept());
 
         // 2b. Saved feature fingerprint tampered on kept final feature (with trailing suppressed feature) -> rejected in pass 1.
-        let mut tampered_final_fp = SavedModel { records: thinned.records.clone(), bodies: thinned.bodies.clone() };
+        let mut tampered_final_fp = SavedModel { references: Default::default(), records: thinned.records.clone(), bodies: thinned.bodies.clone() };
         tampered_final_fp.records["features"][6]["fingerprint"] = json!("0000000000000000");
         assert!(Model::adopt_final_only(&doc, &tampered_final_fp).is_err());
 
@@ -4246,14 +4251,14 @@ mod tests {
         assert!(Model::adopt_final_only(&changed_head, &thinned).is_err());
 
         // 4. Final active feature's state itself is missing -> falls back to full evaluation.
-        let mut missing_final = SavedModel { records: thinned.records.clone(), bodies: thinned.bodies.clone() };
+        let mut missing_final = SavedModel { references: Default::default(), records: thinned.records.clone(), bodies: thinned.bodies.clone() };
         missing_final.records["features"][6].as_object_mut().unwrap().remove("state");
         let missing_fallback = Model::adopt_final_only(&doc, &missing_final).expect("missing final falls back cleanly");
         assert!(missing_fallback.last_recomputed > 0);
         assert!(!missing_fallback.has_unkept());
 
         // 5. Legacy thinned record without `doc_fingerprint` -> falls back conservatively.
-        let mut no_doc_fp = SavedModel { records: thinned.records.clone(), bodies: thinned.bodies.clone() };
+        let mut no_doc_fp = SavedModel { references: Default::default(), records: thinned.records.clone(), bodies: thinned.bodies.clone() };
         no_doc_fp.records.as_object_mut().unwrap().remove("doc_fingerprint");
         let legacy_fallback = Model::adopt_final_only(&doc, &no_doc_fp).expect("missing doc_fingerprint falls back cleanly");
         assert!(legacy_fallback.last_recomputed > 0);

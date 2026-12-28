@@ -45,6 +45,7 @@ pub mod inertia;
 pub mod linkage;
 mod mesh;
 pub mod mesh_distance;
+pub mod mesh_wire;
 pub mod paper;
 pub mod pixel_grid;
 pub mod plain_text;

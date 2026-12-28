@@ -10,8 +10,20 @@ use crate::schema::{ParamCheck, input_schema_for, output_schema_for};
 
 #[test]
 fn schemas_and_the_key_check_agree() {
-    let keys =
-        ["also_export", "cache", "cache_level", "compression", "format", "linked_bodies", "overwrite", "path", "preview", "sign", "signing_key"];
+    let keys = [
+        "also_export",
+        "cache",
+        "cache_level",
+        "compression",
+        "format",
+        "linked_bodies",
+        "overwrite",
+        "path",
+        "preview",
+        "reference_meshes",
+        "sign",
+        "signing_key",
+    ];
     assert_keys(input_schema_for::<SaveParams>(), &keys);
     assert_keys(input_schema_for::<SaveAsParams>(), &keys);
 }
@@ -55,7 +67,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
 #[test]
 fn the_types_read_each_key_as_the_handlers_do() {
     let all = json!({"format": "json", "compression": "compact", "cache": false, "preview": true, "overwrite": true});
-    for key in ["path", "format", "compression", "cache_level", "cache", "preview", "overwrite"] {
+    for key in ["path", "format", "compression", "cache_level", "cache", "preview", "reference_meshes", "overwrite"] {
         assert!(parse::<SaveParams>(json!({ key: null })).is_ok(), "{key}: null reads as left out");
     }
     assert!(parse::<SaveParams>(json!({})).is_ok());
@@ -336,4 +348,27 @@ fn cache_level_sets_how_hard_one_save_compresses_the_saved_model() {
         }
     }
     assert!(!refused.exists());
+}
+
+#[test]
+fn save_commands_opt_in_to_finished_reference_meshes_and_the_next_plain_save_drops_them() {
+    let dir = folder("reference-meshes");
+    let mut session = crate::schema::tests::session_at(ParamCheck::Strict);
+    session.execute("solid.box", &json!({"length": 2, "width": 3, "height": 4})).unwrap();
+    let path = dir.join("display.sc");
+    for command in ["file.save_as", "file.save"] {
+        let result = session
+            .execute(command, &json!({"path": path, "reference_meshes": true}))
+            .unwrap_or_else(|e| panic!("{command}: {e}"));
+        matches(command, &result);
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{command}: {e}"));
+        let world = solidcraft_io::read_design_geometry(&bytes).unwrap_or_else(|| panic!("{command}: saved model"));
+        assert!(world.bodies[0].publish_stored_reference(), "{command}: stored reference");
+    }
+    session.execute("file.save", &json!({})).unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    let world = solidcraft_io::read_design_geometry(&bytes).unwrap();
+    assert!(!world.bodies[0].has_stored_reference());
+    assert!(!world.bodies[0].reference_ready());
+    assert!(parse::<SaveParams>(json!({"reference_meshes": "yes"})).is_err());
 }

@@ -5,7 +5,7 @@
 //! and the number of entries; a part is read no further than its declared size (a decompression
 //! bomb stops there). What a part holds, and how a payload is encoded, is the app's.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 
@@ -21,6 +21,21 @@ pub enum Compression {
     #[default]
     Fast,
     Compact,
+}
+
+/// A bounded optional display part, retained compressed until it is published.
+pub struct DeferredDisplayPart {
+    pub bytes: Vec<u8>,
+    pub expanded: usize,
+    pub method: zip::CompressionMethod,
+    crc: u32,
+}
+
+impl DeferredDisplayPart {
+    /// Check the exact expansion length and the ZIP checksum after bounded decompression.
+    pub fn valid(&self, bytes: &[u8]) -> bool {
+        bytes.len() == self.expanded && crc32fast::hash(bytes) == self.crc
+    }
 }
 
 /// An app's budgets for its containers. The functions are read each time they are needed, so a
@@ -51,6 +66,37 @@ impl Limits {
 
 fn invalid(message: impl std::fmt::Display) -> FormatError {
     FormatError::Invalid(message.to_string())
+}
+
+/// Only disposable reference chunks may be ambiguous. zip can coalesce equal names, so when
+/// its entry count differs, check the bounded central directory before ignoring those chunks.
+fn duplicate_reference_parts<R: Read + Seek>(source: &mut R, end: &[u8], count: usize) -> Result<(BTreeSet<String>, usize), FormatError> {
+    let offset = u32::from_le_bytes(end.get(16..20).ok_or_else(|| invalid("ZIP directory offset"))?.try_into().map_err(invalid)?);
+    source.seek(SeekFrom::Start(u64::from(offset))).map_err(invalid)?;
+    let mut seen = HashSet::new();
+    let mut duplicates = BTreeSet::new();
+    let mut repeated = 0usize;
+    for _ in 0..count {
+        let mut header = [0u8; 46];
+        source.read_exact(&mut header).map_err(invalid)?;
+        if header.get(..4) != Some(b"PK\x01\x02".as_slice()) {
+            return Err(invalid("ZIP directory entry"));
+        }
+        let word = |at| -> Result<usize, FormatError> {
+            Ok(u16::from_le_bytes(header.get(at..at + 2).ok_or_else(|| invalid("ZIP directory length"))?.try_into().map_err(invalid)?) as usize)
+        };
+        let mut name = vec![0; word(28)?];
+        source.read_exact(&mut name).map_err(invalid)?;
+        if !seen.insert(name.clone()) {
+            if !name.starts_with(b"cache/reference/") {
+                return Err(invalid("duplicate archive entry"));
+            }
+            duplicates.insert(String::from_utf8(name).map_err(invalid)?);
+            repeated += 1;
+        }
+        source.seek(SeekFrom::Current((word(30)? + word(32)?) as i64)).map_err(invalid)?;
+    }
+    Ok((duplicates, repeated))
 }
 
 /// A part's bytes, at most `limit` and exactly its declared size.
@@ -475,23 +521,48 @@ impl<R: Read + Seek> Reader<R> {
         // before a preview can be shown.
         let config = zip::read::Config { archive_offset: zip::read::ArchiveOffset::Known(0) };
         let mut zip = zip::ZipArchive::with_config(config, source).map_err(invalid)?;
-        if u16_at(4)? != 0
-            || u16_at(6)? != 0
-            || u16_at(8)? as usize != zip.len()
-            || u16_at(10)? as usize != zip.len()
-            || end.len() != 22 + u16_at(20)? as usize
-        {
-            return Err(invalid("duplicate entries or unsupported ZIP directory"));
+        let mut duplicates = BTreeSet::new();
+        if declared != zip.len() {
+            let mut source = zip.into_inner();
+            let (names, repeated) = duplicate_reference_parts(&mut source, end, declared)?;
+            let config = zip::read::Config { archive_offset: zip::read::ArchiveOffset::Known(0) };
+            zip = zip::ZipArchive::with_config(config, source).map_err(invalid)?;
+            if declared.checked_sub(repeated) != Some(zip.len()) {
+                return Err(invalid("duplicate entries or unsupported ZIP directory"));
+            }
+            duplicates = names;
         }
         let mut places = HashMap::with_capacity(zip.len());
         let mut total = 0u64;
+        let mut optional = HashMap::new();
         let mut exceeds_expanded_open_limit = false;
         for i in 0..zip.len() {
             let part = zip.by_index_raw(i).map_err(invalid)?;
             let name = part.name().map_err(invalid)?.into_owned();
-            if name.is_empty() || name.contains('\\') || name.split('/').any(|c| c.is_empty() || c == "." || c == "..") || places.contains_key(&name)
-            {
+            if name.is_empty() || name.contains('\\') || name.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
                 return Err(invalid("duplicate or invalid archive entry"));
+            }
+            let reference = name.starts_with("cache/reference/");
+            if duplicates.contains(&name) {
+                continue;
+            }
+            if places.contains_key(&name) {
+                if !reference {
+                    return Err(invalid("duplicate or invalid archive entry"));
+                }
+                places.remove(&name);
+                optional.remove(&name);
+                duplicates.insert(name);
+                continue;
+            }
+            if reference {
+                // A disposable chunk must not make its authoritative design unopenable. Do not
+                // relax any part, expanded, file or entry-count budget to accommodate it.
+                if part.size() <= (limits.part_limit)(&name) as u64 {
+                    optional.insert(name.clone(), part.size());
+                    places.insert(name, i);
+                }
+                continue;
             }
             total = total.checked_add(part.size()).ok_or_else(|| invalid("expanded size overflow"))?;
             if part.size() > (limits.part_limit)(&name) as u64 {
@@ -502,6 +573,12 @@ impl<R: Read + Seek> Reader<R> {
         }
         if total > (limits.max_expanded)() as u64 {
             return Err(FormatError::TooLarge { size: total, limit: (limits.max_expanded)() as u64 });
+        }
+        let optional_total = optional.values().try_fold(0u64, |sum, size| sum.checked_add(*size));
+        if let Some(expanded) = optional_total.and_then(|size| total.checked_add(size)).filter(|&size| size <= (limits.max_expanded)() as u64) {
+            exceeds_expanded_open_limit |= open_limits.is_some_and(|open| expanded > (open.max_expanded)() as u64);
+        } else {
+            places.retain(|name, _| !name.starts_with("cache/reference/"));
         }
         Ok(Self { zip, places, blobs: BTreeMap::new(), hydrated: 0, document: None, exceeds_expanded_open_limit, limits })
     }
@@ -521,6 +598,11 @@ impl<R: Read + Seek> Reader<R> {
         self.places.contains_key(name)
     }
 
+    /// Whether a usable part has this prefix, without allocating a directory listing.
+    pub fn has_parts_under(&self, prefix: &str) -> bool {
+        self.places.keys().any(|name| name.starts_with(prefix))
+    }
+
     fn part_named(&mut self, name: &str) -> zip::result::ZipResult<zip::read::ZipFile<'_, R>> {
         let place = *self.places.get(name).ok_or(zip::result::ZipError::FileNotFound)?;
         self.zip.by_index(place)
@@ -528,13 +610,18 @@ impl<R: Read + Seek> Reader<R> {
 
     /// The names of every part, in the container's order.
     pub fn part_names(&self) -> Vec<String> {
-        self.zip.file_names().filter_map(|name| name.ok().map(|name| name.into_owned())).collect()
+        self.zip.file_names().filter_map(|name| name.ok().map(|name| name.into_owned())).filter(|name| self.places.contains_key(name)).collect()
     }
 
     /// The names of every part with each one's place in the container ([`Self::limited_part_at`]),
     /// in the container's order. A name that does not decode is left out.
     pub fn indexed_part_names(&self) -> Vec<(String, usize)> {
-        self.zip.file_names().enumerate().filter_map(|(index, name)| name.ok().map(|name| (name.into_owned(), index))).collect()
+        self.zip
+            .file_names()
+            .enumerate()
+            .filter_map(|(index, name)| name.ok().map(|name| (name.into_owned(), index)))
+            .filter(|(name, _)| self.places.contains_key(name))
+            .collect()
     }
 
     /// The length the directory declares for a part, before reading or decompressing it.
@@ -546,6 +633,26 @@ impl<R: Read + Seek> Reader<R> {
     pub fn limited_part(&mut self, name: &str, limit: usize) -> Result<Vec<u8>, FormatError> {
         let part = self.part_named(name).map_err(|e| invalid(format!("required part `{name}`: {e}")))?;
         read_limited(part, limit)
+    }
+
+    /// Keep one optional display chunk compressed until the next display frame. Both its
+    /// declared expansion and compressed input are bounded before reading any payload.
+    pub fn deferred_display_part(&mut self, name: &str, limit: usize) -> Option<DeferredDisplayPart> {
+        if !name.starts_with("cache/reference/") {
+            return None;
+        }
+        let place = *self.places.get(name)?;
+        let part = self.zip.by_index_raw(place).ok()?;
+        let expanded = usize::try_from(part.size()).ok().filter(|&n| n <= limit)?;
+        let compressed = usize::try_from(part.compressed_size()).ok().filter(|&n| n <= limit.saturating_add(1 << 20))?;
+        let method = part.compression();
+        if !matches!(method, zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated) {
+            return None;
+        }
+        let crc = part.crc32();
+        let mut bytes = Vec::new();
+        part.take((compressed as u64).saturating_add(1)).read_to_end(&mut bytes).ok()?;
+        (bytes.len() == compressed).then_some(DeferredDisplayPart { bytes, expanded, method, crc })
     }
 
     /// The part at this place in the container ([`Self::indexed_part_names`]), at most `limit` bytes.

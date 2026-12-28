@@ -833,7 +833,7 @@ pub use solidcraft_kernel_api::body_values::PhysicalMaterial;
 
 /// How closely [`Body::mesh`] follows the exact surfaces, and the facet angle a viewport draws
 /// at: the mesher's own (solidcore-tess).
-pub use solidcore_tess::{DISPLAY_ANGLE, MeshTolerance};
+pub use solidcore_tess::{DISPLAY_ANGLE, MeshTolerance, REFERENCE_MESHER_VERSION};
 /// How [`Body::export_mesh`] meshes (the mesh path's spec and its default smallest angle), and what it reports.
 pub use solidcraft_kernel_api::mesh_export::{CurvedFaces, FaceModes, MESH_MIN_ANGLE, MeshSpec, PlanStats, PlanarFaces, ShapeLimit, Unshaped};
 

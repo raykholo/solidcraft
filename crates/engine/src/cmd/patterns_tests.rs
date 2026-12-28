@@ -1622,7 +1622,7 @@ fn a_path_pattern_saved_without_the_make_family_is_made_again_once() {
     let kept = saved.up_to_first_changed(&s.doc).expect("kept");
     assert_eq!(Model::adopt(&s.doc, &kept).expect("taken").last_recomputed, 0, "saved by this build: kept");
 
-    let mut older = SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+    let mut older = SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
     older.records["features"][at]["results"] = json!({});
     let kept = older.up_to_first_changed(&s.doc).expect("kept up to the pattern");
     assert!(kept.records["features"][at].get("state").is_none(), "the pattern is not kept");

@@ -574,14 +574,21 @@ Containers favor fast reading and saving by default. Scripts can request
 `"compression": "compact"` when file size matters more than CPU time.
 
 Containers deduplicate identical STEP, mesh and image payloads. Mesh coordinates retain
-their original double precision; this is not a conversion to STL. Geometry still rebuilds
-from the timeline when opening. When a saved display preview is available, desktop Open
-shows it while checking geometry; editing starts after the complete rebuild. Cancelling
-keeps the current design. Previews cannot be edited or measured. Scripts can opt in to a disposable geometry
-cache with `cache: true` on warm saves; saving never rebuilds cold geometry just to
-create one. Ordinary saves and browser downloads default to `cache: false`. An additional display-mesh cache remains opt-in
-with `preview: true`. Unsupported or mismatched caches are ignored. Browser opening
-still rebuilds synchronously.
+their original double precision; this is not a conversion to STL. Save and Save As keep the
+evaluated model by default when it can be saved (`cache: false` leaves it out). Opening adopts
+a compatible model or rebuilds it, and a saved preview can show the design while that happens.
+Cancelling keeps the current design. The coarse preview (`preview: true`) uses meshes already
+made and remains separate from the model.
+
+For a design published on the web, scripts can save with `reference_meshes: true` on
+`file.save` or `file.save_as`. The CLI's `run --save` and `exec --save` accept
+`--reference-meshes`. This makes missing reference meshes and keeps each body definition once,
+so the browser can publish them before starting mesh workers. It adds save work and file size;
+the default is false. A later ordinary save drops these optional meshes. Changed definitions,
+incompatible mesh versions and damaged chunks use the normal mesher. Reference meshes are
+display data, never a replacement for native bodies. See [Design containers](../../../design-container.md#finished-reference-meshes)
+for the encoding and limits.
+
 A save also includes a picture of the design, from the window, the command line or a script. It
 travels with the file, so Home and the parts library can show the design without rebuilding it.
 It shows the model alone from the isometric view. SolidCraft draws a grid under it in your theme's

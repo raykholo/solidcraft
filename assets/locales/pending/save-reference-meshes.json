@@ -1,0 +1,6 @@
+{
+  "en": {
+    "ui.save_reference_meshes": "Store finished display meshes",
+    "ui.save_reference_meshes_tip": "Make missing reference meshes and keep one per body definition in the design, so the web app can show it without meshing again. The file will be larger."
+  }
+}

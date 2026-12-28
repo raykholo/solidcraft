@@ -650,11 +650,20 @@ impl FileLoad {
             return None;
         }
         let world = crate::open_meshing::session_world(stage.session.as_ref()?);
-        if world.bodies.len() < 16 {
+        if world.bodies.len() < 16 && !stage.session.as_ref()?.doc.reference_meshes_available {
             return None;
         }
         stage.browser.get_or_insert(BrowserProgress { done: 0, total: world.bodies.len(), cached: false, finished: false });
         Some((r.request.serial, world))
+    }
+
+    /// The staged design's source for optional reference chunks when no saved model was adopted.
+    pub fn browser_mesh_path(&self) -> Option<&str> {
+        let running = self.running.as_ref()?;
+        (!running.cancelled()
+            && running.request.kind == Kind::Open
+            && running.staged.as_ref()?.session.as_ref()?.doc.reference_meshes_available)
+            .then_some(running.request.path.as_str())
     }
 
     /// A failed or unavailable worker releases the normal sliced fallback. It
@@ -1956,12 +1965,17 @@ fn step_staged(running: &mut Running) {
         let Some(session) = staged.session.as_ref() else { return };
         let world = crate::open_meshing::session_world(session);
         while staged.warmed < world.bodies.len() && in_budget() {
+            let reads_chunk = world.bodies.get(staged.warmed).is_some_and(|body| body.has_stored_reference() && !body.reference_ready());
             if let Some(body) = world.bodies.get(staged.warmed) {
                 // A rigid placement has the same triangle count as its source. Warm the
                 // mesh the renderer shares without allocating transformed vertices per copy.
+                let _ = body.publish_stored_reference();
                 staged.triangles = staged.triangles.saturating_add(body.mesh_in_place().0.triangle_count());
             }
             staged.warmed += 1;
+            if reads_chunk {
+                break;
+            }
         }
         if staged.warmed < world.bodies.len() {
             if let Some(progress) = &mut staged.browser {
