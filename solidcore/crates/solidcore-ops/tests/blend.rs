@@ -45834,6 +45834,202 @@ fn two_distance_chamfers_on_leaning_flats_keep_their_roots_when_turned_and_swapp
     check_two_distance_chamfers_on_leaning_flats(true, true);
 }
 
+/// Removed volume at a tilted cylindrical bore, from the exact ruled boundary, independently
+/// of the section solver. Write `a=(sin L,0,cos L)`, `n(t)=(cos L cos t,sin t,-sin L cos t)`,
+/// `p=sin L cos t`, `h=sqrt(1-p²)`. With plane and cylinder setbacks `d` and `b`, the signed
+/// offsets are `rP=(b+pd)/h`, `rC=(d+pb)/h`. The cylinder foot is `Q=Rn+va`, where
+/// `v=((R+rC)p-rP)/cos L`; the plane foot is `P=Q+rC n+rP Z`, so `P.z=0`.
+/// For a held angle `theta`, `b=d sin theta/(h cos theta-p sin theta)` at each t.
+///
+/// Apply the divergence theorem with field `(0,0,z)` to the removed volume. The plane's
+/// flux is zero. The ruled chamfer is `X(t,u)=Q(t)+u D(t)`, `D=P-Q`, oriented by
+/// `X_t cross X_u` towards the remaining plate. Since `X.z=(1-u)Q.z`, integrating u gives
+/// `Q.z * (cross(Q',D).z/2 + cross(D',D).z/6)`. Here
+/// `cross(Q',D).z=-R rC cos L + sin L v' rC sin t` and
+/// `cross(D',D).z=-rC² cos L`. The cylinder's outward normal from the removed volume
+/// is `-n`, and its area element is `R dt dv`. Between Q and z=0 its flux is
+/// `-R p Q.z²/(2 cos L)`. Their sum integrated over t is the volume. This supplies the
+/// curvature Jacobian that a triangle area times rim length misses.
+///
+/// At L=0 it reduces exactly to `pi b (R d+d²/3)`: for R=10 it gives 32.463124087,
+/// 16.231562044 and 15.969762656 for 1x1, 1x0.5 and 0.5x1. The equal-distance integral
+/// at 50 degrees rounds to 35.888, independently checking the already correct neighbour.
+/// The smooth periodic integrand is integrated at two resolutions; their difference must be
+/// below 1e-7 mm³, well below the volume assertion's 2e-4 mm³ (blend-net and volume error).
+fn tilted_bore_chamfer_volume(lean: f64, d: f64, second: ChamferSecond) -> f64 {
+    let (s, c) = det::sin_cos(lean);
+    let radius = 10.0;
+    let integrate = |count: u32| {
+        let step = 2.0 * PI / f64::from(count);
+        (0..count)
+            .map(|i| {
+                let (st, ct) = det::sin_cos((f64::from(i) + 0.5) * step);
+                let (p, dp) = (s * ct, -s * st);
+                let h = (1.0 - p * p).sqrt();
+                let dh = -p * dp / h;
+                let (b, db) = match second {
+                    ChamferSecond::Distance(b) => (b, 0.0),
+                    ChamferSecond::Angle(angle) => {
+                        let (sa, ca) = det::sin_cos(angle);
+                        let den = h * ca - p * sa;
+                        let b = d * sa / den;
+                        (b, -b * (dh * ca - dp * sa) / den)
+                    }
+                };
+                let rp = (b + p * d) / h;
+                let rc = (d + p * b) / h;
+                let drp = (db + dp * d) / h - rp * dh / h;
+                let drc = (dp * b + p * db) / h - rc * dh / h;
+                let v = ((radius + rc) * p - rp) / c;
+                let dv = (drc * p + (radius + rc) * dp - drp) / c;
+                let z = -radius * p + v * c;
+                let cross_qd = -radius * rc * c + s * dv * rc * st;
+                let cross_dd = -rc * rc * c;
+                z * (cross_qd / 2.0 + cross_dd / 6.0) - radius * p * z * z / (2.0 * c)
+            })
+            .sum::<f64>()
+            * step
+    };
+    let coarse = integrate(8192);
+    let fine = integrate(16384);
+    assert!(
+        (fine - coarse).abs() < 1e-7,
+        "oracle convergence: {coarse} {fine}"
+    );
+    fine
+}
+
+/// The issue's 120 x 120 x 20 plate and R10 bore, with its axis through the origin. A proper
+/// quarter turn carries the entire part and the support choice; negative lean mirrors the
+/// bore. Swapping the named support and the distances must give the same ruled chamfer.
+fn check_tilted_bore_chamfer(
+    degrees: f64,
+    plane: f64,
+    second: ChamferSecond,
+    turned: bool,
+    swapped: bool,
+) -> Result<(), String> {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    let lean = degrees.to_radians();
+    let expected = tilted_bore_chamfer_volume(lean, plane, second);
+    let plate = make_box([-60.0, -60.0, -20.0], [120.0, 120.0, 20.0]).unwrap();
+    let hole = make_cylinder([0.0, 0.0, -50.0], 10.0, 100.0).unwrap();
+    // turn_about uses the opposite convention to a right-handed positive rotation.
+    hole.transform(&turn_about(1, -degrees)).unwrap();
+    let body = boolean(plate, hole, BooleanOp::Subtract).unwrap().unwrap();
+    let pick = [0.0, 10.0, 0.0];
+    let mut up = [0.0, 0.0, 1.0];
+    if turned {
+        body.transform(&turn_about(1, -90.0)).unwrap();
+        up = [1.0, 0.0, 0.0];
+    }
+    let rim = edge_at(&body, pick);
+    let before = body.volume(1e-12).unwrap();
+    let made = if swapped {
+        let ChamferSecond::Distance(round) = second else {
+            panic!("the swapped fixture takes two distances");
+        };
+        let [a, b] = edge_faces_along(&body, rim, up).unwrap();
+        let cylinder = if a.1 < b.1 { a.0 } else { b.0 };
+        chamfer_sides(
+            &body,
+            &[rim],
+            &[cylinder],
+            round,
+            ChamferSecond::Distance(plane),
+        )
+    } else {
+        chamfer_sides_facing(&body, &[rim], plane, second, up)
+    };
+    let context =
+        format!("lean {degrees}, {plane} x {second:?}, turned {turned}, swapped {swapped}");
+    made.map_err(|error| format!("{context}: {error:?}"))?;
+    let after = body
+        .volume(1e-12)
+        .map_err(|error| format!("{context}: {error:?}"))?;
+    let removed = before - after;
+    if !removed.is_finite() || (removed - expected).abs() >= 2e-4 {
+        return Err(format!("{context}: removed {removed}, hand {expected}"));
+    }
+    let validity = body
+        .check(CheckLevel::All)
+        .map_err(|error| format!("{context}: {error:?}"))?;
+    if validity.failures != 0 {
+        return Err(format!("{context}: {} validity failures", validity.failures));
+    }
+    Ok(())
+}
+
+/// Below `smaller/larger=sin L` a valid station's normal intersection crosses a support.
+/// The positive-offset gates selected constant pairs on these rims, or their retry refused
+/// the change of size. Both outcomes violate the ruled-boundary oracle above.
+/// Equal distances and 1x0.9 at 50 degrees already used the right stationwise construction.
+#[test]
+fn two_distance_chamfers_on_a_tilted_bore_keep_signed_station_offsets() {
+    for (plane, round) in [(1.0, 1.0), (1.0, 0.5), (0.5, 1.0)] {
+        let upright = PI * round * (10.0 * plane + plane * plane / 3.0);
+        let integral = tilted_bore_chamfer_volume(0.0, plane, ChamferSecond::Distance(round));
+        assert!((integral - upright).abs() < 1e-10);
+    }
+    let equal = tilted_bore_chamfer_volume(
+        50.0_f64.to_radians(),
+        1.0,
+        ChamferSecond::Distance(1.0),
+    );
+    assert!((equal - 35.888).abs() < 0.0005);
+    let mut errors = Vec::new();
+    for (lean, plane, round) in [
+        (50.0, 1.0, 1.0), // unchanged equal-distance neighbour
+        (50.0, 1.0, 0.9), // unchanged positive-offset neighbour
+        (20.0, 1.0, 0.2),
+        (30.0, 1.0, 0.5), // an offset passes through zero
+        (50.0, 1.0, 0.5),
+        (50.0, 0.5, 1.0), // exchange only the distances: another surface
+    ] {
+        if let Err(error) =
+            check_tilted_bore_chamfer(lean, plane, ChamferSecond::Distance(round), false, false)
+        {
+            errors.push(error);
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// A proper turn, mirrored lean and exchanged API support order cannot make a signed
+/// station offset positive. The old positive-offset gates still selected a wrong constant
+/// pair on these rims; the 25-degree neighbour must retain its existing result.
+#[test]
+fn two_distance_chamfers_on_a_tilted_bore_survive_turning_mirroring_and_swapping() {
+    let mut errors = Vec::new();
+    for lean in [-50.0, 25.0, 50.0] {
+        if let Err(error) =
+            check_tilted_bore_chamfer(lean, 1.0, ChamferSecond::Distance(0.5), true, true)
+        {
+            errors.push(error);
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// The same selection gate kept a distance and angle on one constant pair on a closed rim,
+/// despite `HeldAngle` already permitting signed offsets. The 50-degree case must fail the
+/// volume oracle without the fix; the upright neighbour keeps its conical construction.
+#[test]
+fn distance_angle_chamfers_on_a_tilted_bore_use_the_shared_signed_sections() {
+    let angle = det::atan(0.5_f64);
+    let mut errors = Vec::new();
+    for lean in [0.0, 50.0] {
+        if let Err(error) =
+            check_tilted_bore_chamfer(lean, 1.0, ChamferSecond::Angle(angle), false, false)
+        {
+            errors.push(error);
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
 /// T-7073: the block of [`an_open_edge_whose_wedge_varies_keeps_its_chamfer_setback_everywhere`],
 /// its hole's axis through (0, `middle`, 0) (20: on the side face, the rim open; 0: inside the
 /// block, the rim one closed edge), its rim chamfered by `chamfer`, and the setbacks measured

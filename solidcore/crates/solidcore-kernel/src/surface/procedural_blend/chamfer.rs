@@ -183,11 +183,12 @@ impl StationSize {
     }
 
     /// The support (0 or 1) whose offset is positive wherever the size fits, the radius of
-    /// [`Self::scale`]: support 1's for setbacks, the one the angle is not measured from for a
-    /// distance and an angle ([`HeldAngle`]).
+    /// [`Self::scale`]: the support with the smaller setback, or the one the angle is not
+    /// measured from for a distance and an angle ([`HeldAngle`]).
     #[must_use]
     pub const fn radius_support(self) -> usize {
         match self {
+            Self::Setbacks([a, b]) if a > b => 1,
             Self::Angle(HeldAngle { second: false, .. }) => 1,
             _ => 0,
         }
@@ -204,12 +205,24 @@ impl StationSize {
         let ([r1, r2], [d1, d2]) = self.offsets(p)?;
         Ok(match self {
             Self::Setbacks([a, b]) => {
-                let den = b + p * a;
-                StationScale {
-                    radius: r1,
-                    d_radius: d1,
-                    weights: [1.0, (a + p * b) / den],
-                    d_weights: [0.0, (b * b - a * a) / (den * den)],
+                // The offset on the smaller setback's support stays positive for -1 < p < 1:
+                // larger + p * smaller > larger - smaller. The other offset may cross zero.
+                if self.radius_support() == 0 {
+                    let den = b + p * a;
+                    StationScale {
+                        radius: r1,
+                        d_radius: d1,
+                        weights: [1.0, (a + p * b) / den],
+                        d_weights: [0.0, (b * b - a * a) / (den * den)],
+                    }
+                } else {
+                    let den = a + p * b;
+                    StationScale {
+                        radius: r2,
+                        d_radius: d2,
+                        weights: [(b + p * a) / den, 1.0],
+                        d_weights: [(a * a - b * b) / (den * den), 0.0],
+                    }
                 }
             }
             Self::Angle(held) => {
@@ -436,17 +449,22 @@ impl ChamferDefinition {
     /// # Errors
     ///
     /// `InvalidInput` where the normals are parallel (`|p| >= 1`: the tangent planes meet
-    /// in no line, or are one plane) or an offset is not positive.
+    /// in no line, or are one plane), the setbacks are not finite and positive, or an offset
+    /// or derivative overflows. Offsets are signed, as for [`HeldAngle`].
     pub fn station_offsets(setbacks: [f64; 2], p: f64) -> Result<([f64; 2], [f64; 2])> {
         let [d1, d2] = setbacks;
         let q = 1.0 - p * p;
         let s = q.sqrt();
         let r = [(d2 + p * d1) / s, (d1 + p * d2) / s];
         let dr = [r[1] / q, r[0] / q];
-        if !(q > 0.0 && r.iter().chain(&dr).all(|v| v.is_finite()) && r[0] > 0.0 && r[1] > 0.0) {
+        if !(q > 0.0
+            && positive(d1)
+            && positive(d2)
+            && r.iter().chain(&dr).all(|v| v.is_finite()))
+        {
             return Err(SolidError::invalid_input(
                 OP,
-                "a station's setbacks have positive offsets only where its tangent planes meet in a line",
+                "a station needs positive finite setbacks, nonparallel tangent planes and finite signed offsets",
             ));
         }
         Ok((r, dr))
@@ -660,6 +678,43 @@ mod tests {
             let [r1, r2] = chamfer.offsets().unwrap();
             assert_eq!(r1.signum(), side);
             assert!(r2 > 0.0);
+        }
+    }
+
+    /// For positive setbacks the smaller setback's support has the positive offset
+    /// `(larger+p*smaller)/sqrt(1-p²)` throughout -1 < p < 1. The other crosses zero
+    /// at `p=-smaller/larger`. Both support orders must retain finite weights and derivatives
+    /// there; requiring two positive offsets or dividing by the crossing offset fails this.
+    #[test]
+    fn held_setbacks_keep_signed_offsets_and_finite_weights_through_zero() {
+        for setbacks in [[1.0, 0.5], [0.5, 1.0]] {
+            let size = StationSize::Setbacks(setbacks);
+            for p in [-0.8_f64, -0.5, -0.2, 0.0, 0.7] {
+                let (r, dr) = size.offsets(p).unwrap();
+                let scale = size.scale(p).unwrap();
+                assert!(scale.radius > 0.0);
+                assert_eq!(scale.radius, r[size.radius_support()]);
+                assert_eq!(scale.d_radius, dr[size.radius_support()]);
+                let [a, b] = setbacks;
+                let h = (1.0 - p * p).sqrt();
+                // Invert the signed offsets: positive setbacks on the same two rays.
+                assert!(close((r[1] - p * r[0]) / h, a));
+                assert!(close((r[0] - p * r[1]) / h, b));
+                if p == -0.5 {
+                    assert!(r.contains(&0.0));
+                }
+                let step = 1e-6;
+                let up = size.scale(p + step).unwrap();
+                let down = size.scale(p - step).unwrap();
+                for i in 0..2 {
+                    assert!(close(scale.radius * scale.weights[i], r[i]));
+                    let slope = (up.weights[i] - down.weights[i]) / (2.0 * step);
+                    assert!((slope - scale.d_weights[i]).abs() < 1e-8);
+                    let product_rate = scale.d_radius * scale.weights[i]
+                        + scale.radius * scale.d_weights[i];
+                    assert!(close(product_rate, dr[i]));
+                }
+            }
         }
     }
 

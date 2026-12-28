@@ -15045,8 +15045,9 @@ fn chamfer_sides_impl_in(
 /// COMPROMISE (T-7073): `attempt`, and where it failed after chamfering an open chain, a creased
 /// closed rim or a single edge station by station (its setback held at every station where its
 /// wedge varies), `attempt` again with those chamfered with one offset for the chain, as before T-7073,
-/// whose answer (its result or its refusal, word for word) is then the blend's. The station solve
-/// does not yet trace every chain main builds: a chain whose end is trimmed by a side face over
+/// whose successful result is then the blend's. If it too fails, the first held construction's
+/// refusal is reported. The station solve does not yet trace every chain main builds:
+/// a chain whose end is trimmed by a side face over
 /// a cove (`fillets/23831-chamfer-chain-folds-onto-a-step-over-a-cove`), or whose trace loops
 /// past its limit as the radius varies (`fillets/chamfer-slot-back-wall-across-a-rounded-groove-0-4`),
 /// or a closed rim whose walls meet in creases, where its bands do not close up (the foot of a
@@ -15111,6 +15112,9 @@ fn held_or_one_offset<T>(
         Err(e) if open_chains_held_stationwise() == before => return Err(e),
         Err(e) => e,
     };
+    let refused_note = crate::session::note();
+    let refused_failure = crate::session::failed_so_far();
+    eprintln!("held first refusal: {refused:?}; detail={:?}", refused_failure.1);
     if seam_to_clear {
         let (cleared, past) = watching_traces_past_the_edge(|| {
             crate::body::expecting_unchanged(body, edits, || with_seams_cleared(&attempt))
@@ -15175,20 +15179,16 @@ fn held_or_one_offset<T>(
             }
         }
     }
-    match refused {
-        // a refusal as too large for its faces (the room checks of a chamfer held at every
-        // station: its band's room, its ends' side edges) stands only where main's one offset
-        // is refused too: a size main builds is never refused here. Then the held chamfer's
-        // refusal, naming its own fit, is the answer. So for an angle past the other face
-        // somewhere along a round
-        Error::TooLarge { .. } | Error::ChamferAngleTooLarge { .. } => match again() {
-            Ok(built) => Ok(built),
-            Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
-                Err(e)
-            }
-            Err(_) => Err(refused),
-        },
-        _ => again(),
+    match again() {
+        Ok(built) => Ok(built),
+        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => Err(e),
+        Err(_) => {
+            // Preparation can refuse the retry because one pair would change the sizes.
+            // That says nothing about why the requested held construction failed.
+            crate::session::note_back(refused_note);
+            crate::session::failure_back(refused_failure);
+            Err(refused)
+        }
     }
 }
 
