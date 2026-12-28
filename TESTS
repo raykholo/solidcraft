@@ -1,0 +1,6 @@
+solidcore-ops overflow_first
+solidcore-ops notch_rim
+solidcore-blend overflow_first
+solidcore-ops tangent_chain
+solidcore-ops tangent_rollover
+solidcraft-engine notch
