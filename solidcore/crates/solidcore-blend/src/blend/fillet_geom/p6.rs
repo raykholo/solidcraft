@@ -3423,6 +3423,68 @@ impl FilletBrep {
                         for &f in &collected_faces {
                             // check for faces that 'leaked out' of the closed loop
                             if Some(f) == adj_orig_face {
+                                if !bad_trim {
+                                    use std::io::Write as _;
+                                    let _ = writeln!(std::io::stderr(),
+                                        "DIAG leak geom={g:?} side={ii} rail={fb_edge:?}");
+                                    let _ = writeln!(std::io::stderr(),
+                                        "DIAG leak target={brep_edge:?} inside={matched_orig_face:?} outside={adj_orig_face:?}");
+                                    let diagnostic = (|| -> Result<()> {
+                                        let mut seen = Vec::new();
+                                        for &face in &collected_faces {
+                                            let _ = writeln!(std::io::stderr(), "DIAG leakface {face:?}");
+                                            for e in crate::topology::face::p4::edges(
+                                                target, face, None, false, None,
+                                            )? {
+                                                if seen.contains(&e) { continue; }
+                                                seen.push(e);
+                                                let faces = edge::faces(target, e, None)?;
+                                                let marked = marks.is_marked(
+                                                    k, TrimOriginalBody::Target,
+                                                    Entity::Edge(e), orig_mark_type,
+                                                );
+                                                let _ = writeln!(std::io::stderr(),
+                                                    "DIAG leake {e:?} marked={marked}");
+                                                for other in faces {
+                                                    let _ = writeln!(std::io::stderr(),
+                                                        "DIAG leakside {e:?} {other:?}");
+                                                }
+                                                let ends = [edge::start_vertex(target, e)?, edge::end_vertex(target, e)?];
+                                                for v in ends.into_iter().flatten() {
+                                                    let p = target.vertex(v)?.point;
+                                                    let _ = writeln!(std::io::stderr(),
+                                                        "DIAG leakv {e:?} {v:?} ({:.9e},{:.9e},{:.9e})", p.x, p.y, p.z);
+                                                }
+                                                if let Some(curve) = edge::curve(target, e)? {
+                                                    let ivl = edge::interval(target, e)?;
+                                                    for (end, t) in [(0, ivl.min()), (1, ivl.max())] {
+                                                        let p = curve.evaluate_point(k, t)?;
+                                                        let _ = writeln!(std::io::stderr(),
+                                                            "DIAG leakc {e:?} end={end} ({:.9e},{:.9e},{:.9e})", p.x, p.y, p.z);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        for e in crate::topology::brep::p1::edges(self.brep(), None)? {
+                                            let rec = self.fillet_edge(e)?;
+                                            if !matches!(rec.fillet_edge_type(), FilletEdgeType::FilletXSideFace
+                                                | FilletEdgeType::OnEdge | FilletEdgeType::RailExtension) {
+                                                continue;
+                                            }
+                                            let _ = writeln!(std::io::stderr(),
+                                                "DIAG capedge {e:?} kind={:?} face={:?}", rec.fillet_edge_type(), rec.original_face());
+                                            for mapped in rec.fillet_brep_edges() {
+                                                let mate = (env.brep_mate)(mapped);
+                                                let _ = writeln!(std::io::stderr(),
+                                                    "DIAG capmap {e:?} fillet={mapped:?} target={mate:?}");
+                                            }
+                                        }
+                                        Ok(())
+                                    })();
+                                    if diagnostic.is_err() {
+                                        let _ = writeln!(std::io::stderr(), "DIAG leak query_failed");
+                                    }
+                                }
                                 bad_trim = true;
                             }
 

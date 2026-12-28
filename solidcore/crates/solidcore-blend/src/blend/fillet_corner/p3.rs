@@ -181,12 +181,13 @@ pub enum ExecutiveErrorObject {
     FilletVertex(VertexId),
     /// The fillet surface of a [`FilletGeomId`] (`pFilletGeom->GetFilletSurface()`).
     FilletGeomSurface(FilletGeomId),
-    /// A target face's surface (`extended = false`) or registered extended surface
-    /// (`extended = true`, `m_vExtendedSurfacesMap`).
+    /// A target face's surface (`extended = false`) or its continuation
+    /// (`extended = true`: registered in `m_vExtendedSurfacesMap`, or a side plane
+    /// continued to the rib ends).
     TargetFaceSurface {
         /// Target face id.
         face: FaceId,
-        /// Whether the surface came from `extended_surfaces_map`.
+        /// Whether this is a continuation rather than the original face's patch.
         extended: bool,
     },
     /// The temporary planar end-face surface constructed by `CalcFilletIntSideFace`
@@ -1764,7 +1765,10 @@ impl FilletCorner {
         // a face
         let mixed_chamfers = self.kind == FilletCornerKind::ThreeByTwoMixed && self.chamfer;
         let mitred = self.bevel && fillet_edges > 1 && !self.bevel_gap_patch && !mixed_chamfers;
-        if mitred || total_edges < 3 {
+        // A mitre has no filler between its rounds. Its side cuts can, however,
+        // leave a trimmed side face: those cuts need caps on that face's continuation.
+        let side_caps = mitred && self.kind == FilletCornerKind::NByTwo && total_edges >= 3;
+        if (mitred && !side_caps) || total_edges < 3 {
             return Ok(());
         }
 
@@ -2437,6 +2441,9 @@ impl FilletCorner {
     /// Those of the patch builders; [`SolidError::InvalidInput`] for more than three
     /// edges and no vertex (module docs).
     pub fn create_corner_patch_nx2(&mut self, env: &mut CornerEnv<'_>) -> Result<()> {
+        if self.bevel && !self.bevel_gap_patch {
+            return env.with_patch_env(|env| self.create_mitre_side_patches(env));
+        }
         let total_edges = self.edges.len();
 
         // The fork's (WR-644, tangency-labs/smlib@2223108): a mitre whose rails meet the
@@ -2521,6 +2528,9 @@ impl FilletCorner {
         extended_surface: impl Fn(FaceId) -> Option<Surface>,
         note_end_face_error: &mut dyn FnMut(&FilletCorner),
     ) -> Result<()> {
+        if self.bevel && !self.bevel_gap_patch {
+            return self.create_mitre_side_patches(env);
+        }
         let total_edges = self.edges.len();
 
         // The fork's (WR-644): the gap's patch only, as in

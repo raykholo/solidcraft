@@ -1,0 +1,1 @@
+blend: close a mitre's continued side-plane rib with the original side edge and rail, retaining complete original ribs before continuing clipped ones (#42229)

@@ -10918,30 +10918,28 @@ fn tiny_notch_frame([x, y, z]: [f64; 3], turned: bool) -> [f64; 3] {
 
 /// The tiny notched block of SolidCraft #42229, reflected in x when `mirrored`.
 /// `end` is the notch's end on the front; `0.4 - corner` is the plane/cylinder seam.
-/// `turned` carries the complete fixture into [`tiny_notch_frame`].
-fn tiny_notched_block(corner: f64, end: f64, mirrored: bool, turned: bool) -> Body {
+/// `turned` carries the complete fixture into [`tiny_notch_frame`]; `scale` multiplies
+/// every coordinate, dimension, radius and pick by the same factor.
+fn tiny_notched_block(corner: f64, end: f64, mirrored: bool, turned: bool, scale: f64) -> Body {
     use solidcore_ops::boolean::{boolean, BooleanOp};
 
+    let at = |p: [f64; 3]| tiny_notch_frame(p.map(|v| v * scale), turned);
     let sx = if mirrored { -1.0 } else { 1.0 };
     let origin = [if mirrored { -0.4 } else { 0.0 }, 0.0, 0.0];
-    let b = make_box(
-        tiny_notch_frame(origin, turned),
-        tiny_notch_frame([0.4, 0.4, 1.2], turned),
-    )
-    .unwrap();
-    let upright = edge_at(&b, tiny_notch_frame([sx * 0.4, 0.0, 0.6], turned));
+    let b = make_box(at(origin), at([0.4, 0.4, 1.2])).unwrap();
+    let upright = edge_at(&b, at([sx * 0.4, 0.0, 0.6]));
     blend(
         &b,
         Blend::Round,
         &[upright],
-        &[corner],
+        &[corner * scale],
         &[],
         Corners::Filled,
     )
     .unwrap();
     let tool = make_box(
-        tiny_notch_frame([if mirrored { -end } else { -0.1 }, -0.1, 0.3], turned),
-        tiny_notch_frame([end + 0.1, 0.6, 0.6], turned),
+        at([if mirrored { -end } else { -0.1 }, -0.1, 0.3]),
+        at([end + 0.1, 0.6, 0.6]),
     )
     .unwrap();
     boolean(b, tool, BooleanOp::Subtract).unwrap().unwrap()
@@ -10975,13 +10973,23 @@ fn tiny_notched_block(corner: f64, end: f64, mirrored: bool, turned: bool) -> Bo
 /// change neither integral. Without the side-crossing handoff, the seam rows
 /// assign both split ends to a horizontal rail. Its y = 0 rail cannot meet the
 /// upright round: h > r, so the whole upright cylinder has y >= h - r > 0.
-/// Both original and transformed fixtures therefore fail to build before the fix;
-/// the control in each fixture must keep the same closed-form volume.
-fn assert_tiny_notch_rim(mirrored: bool, turned: bool) {
+/// The shared side-rib calculator must then continue the roof/floor plane beyond
+/// its old parameter rectangle to that end. Otherwise its intersection is clipped
+/// to the kept crossing and cannot reach the new end (the measured refusal in all
+/// three frames before continuation). Continuing that rib also requires the
+/// triangular side cap between the rib, rail and original side edge. Without it
+/// the measured matrices leak at the trim; the small-radius row at scale 2
+/// builds but misses the oracle by 1.65e-7 mm^3. The control must keep its volume.
+/// A uniform scale s multiplies every length by s and every volume and its rounding
+/// allowance by s^3; it does not change either section integral.
+fn assert_tiny_notch_rim(mirrored: bool, turned: bool, scale: f64) {
     rig_fixes();
     let r = 0.04237_f64;
     let k = 1.0 - PI / 4.0;
     let control = (0.6 + 2.0 * 0.2) * k * r * r + 2.0 * r.powi(3) * (5.0 / 3.0 - PI / 2.0);
+    let at = |p: [f64; 3]| tiny_notch_frame(p.map(|v| v * scale), turned);
+    let volume_scale = scale.powi(3);
+    let mut failures = Vec::new();
     // Keep the working neighbour in each regression: each test also contains the failing
     // seam case, so a test cannot pass merely because the control still builds.
     for (corner, end, radius, removed, turn) in [
@@ -10992,71 +11000,102 @@ fn assert_tiny_notch_rim(mirrored: bool, turned: bool) {
         (0.2, 0.2, 0.01529, 0.0000549711, Turn::Auto),
     ] {
         let case = format!(
-            "corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored} turned={turned}"
+            "corner={corner} end={end} radius={radius} turn={turn:?} mirrored={mirrored} turned={turned} scale={scale}"
         );
-        let b = tiny_notched_block(corner, end, mirrored, turned);
+        let b = tiny_notched_block(corner, end, mirrored, turned, scale);
         let check = b.check(CheckLevel::All).unwrap();
         assert!(check.is_valid(), "{case}: before the rim: {check}");
         // Box less the upright corner's (square minus quarter disc) strip, less the notch.
-        let before = 1.2 * (0.16 - k * corner * corner) - end * 0.4 * 0.6;
+        let before = (1.2 * (0.16 - k * corner * corner) - end * 0.4 * 0.6) * volume_scale;
         let got_before = b.volume(1e-8).unwrap();
         assert!(
-            (got_before - before).abs() < 1e-9,
+            (got_before - before).abs() < 1e-9 * volume_scale,
             "{case}: before the rim: {got_before} vs {before}"
         );
         let sx = if mirrored { -1.0 } else { 1.0 };
         let mut picks = [
-            edge_at(&b, tiny_notch_frame([sx * end * 0.5, 0.0, 0.3], turned)),
-            edge_at(&b, tiny_notch_frame([sx * end, 0.0, 0.6], turned)),
-            edge_at(&b, tiny_notch_frame([sx * end * 0.5, 0.0, 0.9], turned)),
+            edge_at(&b, at([sx * end * 0.5, 0.0, 0.3])),
+            edge_at(&b, at([sx * end, 0.0, 0.6])),
+            edge_at(&b, at([sx * end * 0.5, 0.0, 0.9])),
         ];
         if mirrored {
             picks.reverse();
         }
-        blend_with(
+        let result = blend_with(
             &b,
             Blend::Round,
             &picks,
-            &[radius],
+            &[radius * scale],
             &[],
             Corners::Filled,
             BlendOptions {
                 turn,
                 ..BlendOptions::default()
             },
-        )
-        .unwrap_or_else(|error| panic!("{case}: rim round: {error:?}"));
-        let check = b.check(CheckLevel::All).unwrap();
-        assert!(check.is_valid(), "{case}: after the rim: {check}");
-        let got = b.volume(1e-8).unwrap();
-        let want = before - removed;
-        assert!(
-            (got - want).abs() < 1e-9,
-            "{case}: after the rim: {got} vs {want}"
         );
+        eprintln!("DIAG case c={corner} e={end} r={radius}");
+        eprintln!("DIAG frame mirror={mirrored} turn={turned} scale={scale} mode={turn:?}");
+        eprintln!("DIAG result ok={}", result.is_ok());
+        if let Err(error) = result {
+            failures.push(format!("{case}: rim round: {error:?}"));
+            continue;
+        }
+        let check = b.check(CheckLevel::All).unwrap();
+        if !check.is_valid() {
+            failures.push(format!("{case}: after the rim: {check}"));
+        }
+        let got = match b.volume(1e-8) {
+            Ok(volume) => volume,
+            Err(error) => {
+                failures.push(format!("{case}: volume: {error:?}"));
+                continue;
+            }
+        };
+        let want = before - removed * volume_scale;
+        eprintln!("DIAG volume valid={} got={got:.17e} want={want:.17e}", check.is_valid());
+        if !got.is_finite() || (got - want).abs() >= 1e-9 * volume_scale {
+            failures.push(format!("{case}: after the rim: {got} vs {want}"));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A four-edge Turn must mitre its rounds, handing a rail that misses the side
-/// edge to the other round. Before that handoff the first seam row is refused.
+/// A four-edge `Turn` must mitre its rounds and carry each side plane to the
+/// partner round's rail end, closing the gap on that continuation with a side cap.
+/// Without that cap the first seam row is refused by the original-surface trim.
 #[test]
 fn a_tiny_notch_rim_keeps_its_radius_across_the_old_corners_seam() {
-    assert_tiny_notch_rim(false, false);
+    assert_tiny_notch_rim(false, false, 1.0);
 }
 
-/// The same regression reflected in x, with the pick order reversed: keeping an
-/// unmeasured side parameter instead of the real crossing refuses this fixture too.
+/// The same regression reflected in x, with the pick order reversed: keeping a
+/// continued rib without its side cap leaves the original-surface trim open too.
 #[test]
 fn a_mirrored_tiny_notch_rim_keeps_its_radius_with_reversed_picks() {
-    assert_tiny_notch_rim(true, false);
+    assert_tiny_notch_rim(true, false, 1.0);
 }
 
 /// The same part turned about (1, 1, 1): both the side edge and the missed rail
-/// change their world axes. The unchanged side-parameter comparison still hands
-/// the wrong rail to the intersection. Each matrix includes the working neighbour.
+/// change their world axes. The continued rib still needs its closing side cap.
+/// Each matrix includes the working neighbour.
 #[test]
 fn a_turned_tiny_notch_rim_keeps_its_radius_across_the_old_corners_seam() {
-    assert_tiny_notch_rim(false, true);
+    assert_tiny_notch_rim(false, true, 1.0);
+}
+
+/// The same hand-derived volumes at two uniformly larger sizes. Each matrix still
+/// includes the failing seam rows and the unchanged cylindrical neighbour. Both
+/// scales leak after the side-plane continuation in the supplied run.
+#[test]
+fn a_scaled_tiny_notch_rim_keeps_its_radius_across_the_old_corners_seam() {
+    let mut failed_scales = Vec::new();
+    for scale in [1.25, 2.0] {
+        let result = std::panic::catch_unwind(|| assert_tiny_notch_rim(false, false, scale));
+        if result.is_err() {
+            failed_scales.push(scale);
+        }
+    }
+    assert!(failed_scales.is_empty(), "failed scales: {failed_scales:?}");
 }
 
 /// The ledge of the kernel case `10876-fillet-ledge-convex-and-concave-edges-at-bore-r0-5`:
