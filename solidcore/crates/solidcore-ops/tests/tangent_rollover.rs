@@ -10848,10 +10848,10 @@ mod round_consumes_small_arc {
             if turned {
                 // A quarter turn about y, translated: the extrusion no longer follows z.
                 b.transform(&[
-                    [0.0, 0.0, 1.0, 40.0],
-                    [0.0, 1.0, 0.0, -10.0],
-                    [-1.0, 0.0, 0.0, 25.0],
-                    [0.0, 0.0, 0.0, 1.0],
+                    [0.0, 0.0, -1.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [40.0, -10.0, 25.0, 1.0],
                 ])
                 .unwrap();
                 pick = [pick[2] + 40.0, pick[1] - 10.0, 25.0 - pick[0]];
