@@ -1246,6 +1246,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             let pc_type = v.brep_point_classif(which).point_class();
             let pc_object = v.brep_point_classif(which).object();
             let position = v.position();
+            let source = pc_object.and_then(|o| brep.topology_entity(o).map(|(_, e)| e));
+            eprintln!("DIAG VERTEX39486 vd={vd:?} which={which} class={pc_type:?} source={source:?} at={position:?} clear={}", k.clears_cylinder_boundaries());
 
             let v = self.vd_mut(vd)?;
             let held = kept_in == Some(which);
@@ -1466,6 +1468,17 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     ) -> (Result<()>, bool) {
         let mut edited = false;
         let result = self.imprint_edge_definition_inner(k, brep, ed, &mut edited);
+        if let Err(error) = &result {
+            let mut cause = Some(error);
+            while let Some(error) = cause {
+                if let Some(failure) = error.failure() {
+                    eprintln!("DIAG IMPRINT39486 ed={ed:?} clear={} edited={edited} operation={} reason={:?} site={:?}", k.clears_cylinder_boundaries(), failure.operation, failure.reason, failure.site);
+                } else {
+                    eprintln!("DIAG IMPRINT39486 ed={ed:?} error={error:?}");
+                }
+                cause = error.cause();
+            }
+        }
         (result, edited)
     }
 
@@ -5050,6 +5063,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         calling_ed: Option<EdgeDefId>,
     ) -> Result<()> {
         let unknown = || dangling("face handle is unknown");
+        let entity = |o: O| brep.topology_entity(o).map(|(_, e)| e);
+        eprintln!("DIAG SPLIT39486 entry which={which} old={:?} new={:?} calling={calling_ed:?} clear={}", entity(old_face), entity(new_face), k.clears_cylinder_boundaries());
 
         // Face UVDomains = Min(current FaceUVDomain, UVTrimCurve domain) (statuses
         // ignored)
@@ -5118,9 +5133,19 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             )?;
             // Not upstream (tangency-labs/solidcore#3700): on no child's interior, the child
             // its imprinted vertex is on (`final_vertices_child`).
-            if which_face == 0 {
-                which_face =
-                    self.final_vertices_child(brep, which, &[&[vd]], old_face, new_face)?;
+            if which_face == 0
+                || (k.clears_cylinder_boundaries()
+                    && old_domain.contains_point(uv, EFF_ZERO)
+                    && new_domain.contains_point(uv, EFF_ZERO))
+            {
+                let child = self.final_vertices_child(brep, which, &[&[vd]], old_face, new_face)?;
+                if child == 2 {
+                    which_face = child;
+                } else if k.clears_cylinder_boundaries()
+                    && self.final_vertices_child(brep, which, &[&[vd]], new_face, old_face)? == 2
+                {
+                    which_face = 1;
+                }
             }
             if which_face == 2 {
                 // move the VertexDefinition (passed on as the
@@ -5177,8 +5202,17 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 &new_domain,
                 &mut indices,
             )?;
-            moved_any_ed |=
-                self.assign_split_edge(brep, which, ed, old_face, new_face, which_face)?;
+            moved_any_ed |= self.assign_split_edge(
+                k,
+                brep,
+                which,
+                ed,
+                old_face,
+                new_face,
+                which_face,
+                old_domain.contains_point(face_uv, EFF_ZERO)
+                    && new_domain.contains_point(face_uv, EFF_ZERO),
+            )?;
         }
 
         if !ambiguous.is_empty() {
@@ -5211,8 +5245,17 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                         &mut indices,
                     )?,
                 };
-                moved_any_ed |=
-                    self.assign_split_edge(brep, which, ed, old_face, new_face, side)?;
+                moved_any_ed |= self.assign_split_edge(
+                    k,
+                    brep,
+                    which,
+                    ed,
+                    old_face,
+                    new_face,
+                    side,
+                    old_domain.contains_point(uv, EFF_ZERO)
+                        && new_domain.contains_point(uv, EFF_ZERO),
+                )?;
             }
         }
         if moved_any_ed {
@@ -5234,21 +5277,34 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         Ok(())
     }
 
-    /// A midpoint on a split boundary needs the same endpoint decision whether
+    /// A midpoint in overlapping child domains needs the same endpoint decision whether
     /// classified by the prepared batch or by the serial fallback. Whether the definition
     /// moved to `new_face`: the caller then compacts the old face's bucket of the index.
     fn assign_split_edge(
         &mut self,
+        k: &Kernel,
         brep: &impl ProtoBrep<O>,
         which: i32,
         ed: EdgeDefId,
         old_face: O,
         new_face: O,
         mut which_face: i32,
+        domains_overlap: bool,
     ) -> Result<bool> {
+        let entity = |o: Option<O>| o.and_then(|o| brep.topology_entity(o).map(|(_, e)| e));
+        eprintln!("DIAG SPLIT39486 edge ed={ed:?} which={which} old={:?} new={:?} midpoint_side={which_face} overlap={domains_overlap} clear={}", entity(Some(old_face)), entity(Some(new_face)), k.clears_cylinder_boundaries());
         // Not upstream (tangency-labs/solidcore#3700): on no child's interior, the child
         // the imprinted vertices at its ends are on (`final_vertices_child`).
-        if which_face == 0 && self.ed_ref(ed)?.proto_edge().is_some() {
+        // In the clear-boundary construction the two interiors may still be closer than
+        // the classification band. A midpoint read on the old child cannot override the
+        // split's actual vertex uses. Use the same endpoint disambiguation as for an
+        // undecided midpoint, only when both child domains can contain it. Exclusive
+        // domain membership and the original construction keep their decisions. This
+        // uses the imprint pipeline's resolved-interval contract: intersections with the
+        // other operand's face boundaries already delimit the interval at both ends.
+        if (which_face == 0 || (k.clears_cylinder_boundaries() && domains_overlap))
+            && self.ed_ref(ed)?.proto_edge().is_some()
+        {
             let ends = [
                 self.edge_def_start_proto_vertex(ed)?,
                 self.edge_def_end_proto_vertex(ed)?,
@@ -5256,7 +5312,22 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             if let [Some(start), Some(end)] = ends.map(|pv| pv.and_then(|pv| self.proto_vertex(pv)))
             {
                 let ends = [start.vertex_definitions(), end.vertex_definitions()];
-                which_face = self.final_vertices_child(brep, which, &ends, old_face, new_face)?;
+                let child = self.final_vertices_child(brep, which, &ends, old_face, new_face)?;
+                for vds in ends {
+                    for &vd in vds {
+                        let vertex = self.vd_ref(vd)?.final_vertex(which);
+                        let faces = vertex.map(|v| brep.vertex_use_faces(v).map(|faces| faces.into_iter().map(entity).collect::<Vec<_>>()));
+                        eprintln!("DIAG SPLIT39486 end ed={ed:?} vd={vd:?} which={which} child={child} vertex={:?} faces={faces:?}", entity(vertex));
+                    }
+                }
+                if child == 2 {
+                    which_face = child;
+                } else if k.clears_cylinder_boundaries()
+                    && domains_overlap
+                    && self.final_vertices_child(brep, which, &ends, new_face, old_face)? == 2
+                {
+                    which_face = 1;
+                }
             }
         }
         if which_face != 2 {
@@ -9676,6 +9747,94 @@ mod tests {
             .vertex_defs_on_src_topo(&geo, 2, e_old)
             .unwrap()
             .is_empty());
+    }
+
+    /// A resolved line interval has both ends on the new child of a split face, one
+    /// exclusively there. A midpoint classified on the old child within the boundary band
+    /// must not strand the definition there in the clear-boundary construction: no source
+    /// vertex use exists for insertion. The normal construction keeps its original answer.
+    /// Without the fix `assign_split_edge` ignores the ends for classification 1, so the
+    /// positive assertion fails before the endpoint lookup. Reversing the interval and
+    /// exchanging the operand handles do not change the split's incidence decision.
+    #[test]
+    fn a_resolved_interval_follows_its_imprinted_ends_in_the_clear_construction() {
+        for which in [1, 2] {
+            for reverse in [false, true] {
+                let k = Kernel::default();
+                let [old, new, across] = [30, 31, 32].map(|i| H(i, ClassObjectKind::Face));
+                let mut geo = Geo {
+                    curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])],
+                    points: vec![Point3::ZERO, Point3::new(1.0, 0.0, 0.0)],
+                    // One end belongs to both children, the other to the new child only.
+                    vertex_faces: vec![(0, old.0), (0, new.0), (1, new.0)],
+                    ..Geo::default()
+                };
+                let mut m = manager();
+                let curve = H(0, ClassObjectKind::Curve);
+                let ivl = geo.curves[0].natural_interval();
+                let ends = [0, 1].map(|i| {
+                    let pv = m.new_proto_vertex(geo.points[i], 1e-5).unwrap();
+                    let vertex = H(i, ClassObjectKind::Vertex);
+                    let mut pc = PointClassification::new(1e-5);
+                    pc.set_class_object(PointClassType::Vertex, Some(vertex));
+                    let mut vd = VertexDefinition::new(
+                        &k,
+                        &geo,
+                        &pc,
+                        &pc,
+                        geo.points[i],
+                        1e-5,
+                        1e-6,
+                        Some(pv),
+                    )
+                    .unwrap();
+                    vd.set_final_vertex(which, Some(vertex));
+                    let vd = m.insert_vertex_definition(vd).unwrap();
+                    m.add_vertex_definition(pv, vd).unwrap();
+                    pv
+                });
+                let [start, end] = if reverse {
+                    [ends[1], ends[0]]
+                } else {
+                    ends
+                };
+                let pe = m.new_proto_edge(&k, Some(start), Some(end), ivl).unwrap();
+                let (one, two) = if which == 1 {
+                    (old, across)
+                } else {
+                    (across, old)
+                };
+                let ed = m
+                    .insert_edge_definition(EdgeDefinition::new(
+                        Some(curve), ivl, one, two, 1e-5, None, None, None,
+                    ))
+                    .unwrap();
+                m.add_edge_definition(&k, &mut geo, pe, ed).unwrap();
+                assert!(!m.assign_split_edge(&k, &geo, which, ed, old, new, 1, true).unwrap());
+                assert_eq!(m.edge_def(ed).unwrap().src_topo(which), Some(old));
+                k.with_clear_cylinder_boundaries(|k| {
+                    // An exclusive UV domain still wins over the endpoint disambiguation.
+                    assert!(!m.assign_split_edge(k, &geo, which, ed, old, new, 1, false).unwrap());
+                    assert!(m.assign_split_edge(k, &geo, which, ed, old, new, 1, true).unwrap());
+                    assert_eq!(m.edge_def(ed).unwrap().src_topo(which), Some(new));
+                    for (pv, at_start) in [(start, true), (end, false)] {
+                        assert!(m
+                            .proto_vertex_final_vertex(k, &geo, pv, which, ed, at_start)
+                            .unwrap()
+                            .is_some());
+                    }
+                    // A neighbour whose far end is on the old child only must stay there.
+                    m.set_edge_def_src_topo(ed, which, PointClassType::Face, old, &geo).unwrap();
+                    geo.vertex_faces = vec![(0, old.0), (0, new.0), (1, old.0)];
+                    assert!(!m.assign_split_edge(k, &geo, which, ed, old, new, 1, true).unwrap());
+                    assert_eq!(m.edge_def(ed).unwrap().src_topo(which), Some(old));
+                    // Interchanging the child labels must also correct a midpoint read on
+                    // the new child when the actual ends are on the old child only.
+                    assert!(!m.assign_split_edge(k, &geo, which, ed, old, new, 2, true).unwrap());
+                    assert_eq!(m.edge_def(ed).unwrap().src_topo(which), Some(old));
+                });
+            }
+        }
     }
 
     /// A face split twice, its edge definitions' middles in both children's UV domains at the

@@ -389,7 +389,22 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
                 cb.clone_for_trial_keeping_definitions()?,
             ))
         });
+        if op == BooleanOp::Subtract {
+            for (which, body) in [(1, &ca), (2, &cb)] {
+                for vertex in body.vertex_list() {
+                    let v = body.vertex(*vertex)?;
+                    eprintln!("DIAG INPUT39486 which={which} vertex={vertex:?} at={:?} tolerance={:e} faces={:?}", v.point, v.tolerance, solidcore::topology::vertex::faces(body, *vertex));
+                }
+            }
+        }
         let mut done = prepared_pair(k, ca, cb, op, expect, contract);
+        let outcome = match &done {
+            Ok(Done::Body(..)) => "body".to_owned(),
+            Ok(Done::Empty) => "empty".to_owned(),
+            Ok(Done::Refused(e)) => format!("refused {e:?}"),
+            Err(e) => format!("error {}", e.operation()),
+        };
+        eprintln!("DIAG CUT39486 own={own_boundary_construction} {outcome}");
         // A successful first answer is returned verbatim, including its face and edge lists.
         // Both failure sites in curve classification use the same second reading.
         let refused = match &done {

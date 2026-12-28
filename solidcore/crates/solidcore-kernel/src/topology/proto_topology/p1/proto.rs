@@ -5836,7 +5836,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// The B-rep `which` vertex at `pv` connected to the source of the edge
     /// definition `ed` and closest to its start (or end) (`GetFinalVertex`). Not upstream
     /// (#34101): among vertices that are the same point to rounding, the one whose
-    /// definition is also on the edge's other source.
+    /// definition is also on the edge's other source. A vertex on another face of the same
+    /// shell cannot supply this end: insertion needs a vertex use on the source face.
     ///
     /// # Errors
     ///
@@ -5860,6 +5861,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let brep_topo_ed = d.src_topo(which);
         let other_topo_ed = d.src_topo(3 - which);
         let ed_pos = d.end_position(k, geometry, at_start)?;
+        let entity = |o: Option<O>| o.and_then(|o| geometry.topology_entity(o).map(|(_, e)| e));
+        eprintln!("DIAG END39486 query ed={ed:?} pv={pv:?} which={which} start={at_start} end={ed_pos:?} source={:?} across={:?} clear={}", entity(brep_topo_ed), entity(other_topo_ed), k.clears_cylinder_boundaries());
 
         // (vertex, distance to the edge's end, whether the definition's vertex on the other
         // B-rep is connected to the edge's other source)
@@ -5868,6 +5871,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             let Some(vtx) = self.vd(vd)?.final_vertex(which) else {
                 continue;
             };
+            let faces = geometry.vertex_use_faces(vtx)?.into_iter().map(entity).collect::<Vec<_>>();
+            eprintln!("DIAG END39486 candidate ed={ed:?} pv={pv:?} which={which} vd={vd:?} final={:?} at={:?} faces={faces:?} connected={:?}", entity(Some(vtx)), geometry.vertex_point(vtx), are_connected(geometry, brep_topo_ed, Some(vtx)));
             if are_connected(geometry, brep_topo_ed, Some(vtx))? {
                 let dist = ed_pos.distance(geometry.vertex_point(vtx)?);
                 let other_side = match self.vd(vd)?.final_vertex(3 - which) {
@@ -5910,6 +5915,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 }
             }
         }
+        eprintln!("DIAG END39486 answer ed={ed:?} pv={pv:?} which={which} final={:?}", entity(ret_val));
         Ok(ret_val)
     }
 
