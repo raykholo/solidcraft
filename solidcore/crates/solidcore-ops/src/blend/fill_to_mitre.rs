@@ -16,7 +16,7 @@ use super::{
 };
 use crate::boolean::boolean_with;
 use crate::session::{read_body, with_body};
-use crate::{Body, BooleanOp, Error, PointClass, Result};
+use crate::{Body, BooleanOp, Contract, Error, Result};
 
 /// The call's name in the session's records.
 const CALL: &str = "blend_fill_to_mitre";
@@ -80,7 +80,8 @@ pub(super) fn plan(
     let failed = crate::session::failed_so_far();
     match plan_on_copy(body, order, edges, &each) {
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => Err(e),
-        Err(_) => {
+        Err(e) => {
+            eprintln!("DIAG plan error {e:?}");
             crate::session::failure_back(failed);
             Ok(None)
         }
@@ -119,6 +120,7 @@ fn plan_on_copy(
         }
     })?
     .unwrap_or_default();
+    eprintln!("DIAG plan pieces={} {fills:?}", fills.len());
     if fills.is_empty() {
         return Ok(None);
     }
@@ -135,9 +137,9 @@ fn plan_on_copy(
 }
 
 /// The rounded `body` with each of `fills` it lacks joined on, and `blended` with its faces'
-/// indices on the result. `None`, `body` untouched, where it lacks none, where a piece does not
-/// close against the walls and the flat the round ended on (an opening in one of them), and where
-/// a join makes or loses a solid.
+/// indices on the result. `None`, `body` untouched, where a piece cannot be built, does not
+/// close against the walls and the flat the round ended on (an opening in one of them), or a
+/// join makes or loses a solid. Pieces already present are left alone by exact subtraction.
 ///
 /// # Errors
 /// The kernel's from the joins; the contract's refusals of `options`; [`Error::ChangedMeanwhile`]
@@ -149,16 +151,6 @@ pub(super) fn join(
     options: BlendOptions,
 ) -> Result<Option<Blended>> {
     let (mut out, seen) = body.copy_counted()?;
-    let mut lacking = Vec::new();
-    for fill in fills {
-        let p = fill.inside;
-        if out.classify_point([p.x, p.y, p.z])? == PointClass::Outside {
-            lacking.push(fill);
-        }
-    }
-    if lacking.is_empty() {
-        return Ok(None);
-    }
     let solids = out.solid_count()?;
     let expect = with_body(CALL, &out, |k, b| {
         Ok(Ok::<_, Error>(
@@ -166,12 +158,22 @@ pub(super) fn join(
         ))
     })??;
     tag_step_end_faces(&out, &blended.made)?;
-    for fill in lacking {
-        let (section, between) = (prism(&fill.section)?, prism(&fill.between)?);
-        let Some(piece) = boolean_with(section, between, BooleanOp::Intersect, options.contract)?
-        else {
+    for fill in fills {
+        eprintln!("DIAG join piece {fill:?}");
+        let Some(piece) = piece(fill, options.contract)? else {
             return Ok(None);
         };
+        // The whole piece, not one interior witness, decides whether anything is missing.
+        let missing = boolean_with(
+            piece.copy()?,
+            out.copy()?,
+            BooleanOp::Subtract,
+            options.contract,
+        )?;
+        eprintln!("DIAG join missing={}", missing.is_some());
+        if missing.is_none() {
+            continue;
+        }
         let [round, hidden] = read_body(CALL, &piece, |k, b| {
             Ok(Ok::<_, Error>(kernel::faces_of(k, b, fill)?))
         })??;
@@ -181,7 +183,9 @@ pub(super) fn join(
             return Ok(None);
         };
         out = joined;
-        if any_hidden(&out)? {
+        let hidden = any_hidden(&out)?;
+        eprintln!("DIAG union surviving_hidden={hidden}");
+        if hidden {
             return Ok(None);
         }
     }
@@ -199,34 +203,83 @@ pub(super) fn join(
     }))
 }
 
-/// Checks an unfilled result before it replaces the input. An opening across the cap's
-/// contact with a rail can prevent the piece's hidden faces from closing. The round then
-/// needs a trimmed piece; returning the one-flat cap alone silently loses material.
-/// An opening wholly between the flats, such as a duct below the cap, does not cross this
-/// junction and retains its existing construction.
+/// Builds the kernel's whole planned piece, without clipping it to an opening.
+fn piece(fill: &FillToMitre, contract: Contract) -> Result<Option<Body>> {
+    boolean_with(
+        prism(&fill.section)?,
+        prism(&fill.between)?,
+        BooleanOp::Intersect,
+        contract,
+    )
+}
+
+/// Checks an unfilled result before it replaces the input. Each whole planned piece must
+/// already be present (its exact difference from the round is empty), or be certified wholly
+/// in one bounded opening, or cover one opening's entire mouth on its supporting wall.
+/// A pocket crossing just part of a piece cannot excuse its omission.
 ///
 /// # Errors
-/// A classification failure; a typed refusal when a needed foot beside retained support
-/// was not built at an opening across the cap's contact with its rail.
-pub(super) fn check_unfilled(original: &Body, rounded: &Body, fills: &[FillToMitre]) -> Result<()> {
+/// A typed refusal when a piece is missing and containment is not proved; cancellation,
+/// exhausted fuel or a concurrent change. Other proof errors are refusals, never acceptance.
+pub(super) fn check_unfilled(
+    original: &Body,
+    rounded: &Body,
+    fills: &[FillToMitre],
+    contract: Contract,
+) -> Result<()> {
+    let proved = unfilled_in_openings(original, rounded, fills, contract);
+    eprintln!("DIAG unfilled certificate={proved:?}");
+    match proved {
+        Ok(true) => Ok(()),
+        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => Err(e),
+        Ok(false) | Err(_) => Err(Error::Refused {
+            operation: CALL,
+            reason: "an opening crosses the round's cap at a contact rail and its foot between the two flats was not built",
+        }),
+    }
+}
+
+/// The whole-boundary certificates behind [`check_unfilled`]. No point classification participates.
+fn unfilled_in_openings(
+    original: &Body,
+    rounded: &Body,
+    fills: &[FillToMitre],
+    contract: Contract,
+) -> Result<bool> {
+    let openings = read_body(CALL, original, |k, b| {
+        Ok(Ok::<_, Error>(kernel::openings(k, b)?))
+    })??;
+    eprintln!("DIAG bounded openings={openings:?}");
     for fill in fills {
-        let p = fill.inside;
-        if rounded.classify_point([p.x, p.y, p.z])? != PointClass::Outside {
+        eprintln!("DIAG guard piece {fill:?}");
+        let Some(piece) = piece(fill, contract)? else {
+            return Ok(false);
+        };
+        let missing = boolean_with(
+            piece.copy()?,
+            rounded.copy()?,
+            BooleanOp::Subtract,
+            contract,
+        )?;
+        eprintln!("DIAG guard missing={}", missing.is_some());
+        if missing.is_none() {
             continue;
         }
-        let p = fill.support_contact;
-        if original.classify_point([p.x, p.y, p.z])? == PointClass::Outside {
-            continue;
-        }
-        let p = fill.cap_contact;
-        if original.classify_point([p.x, p.y, p.z])? == PointClass::Outside {
-            return Err(Error::Refused {
-                operation: CALL,
-                reason: "an opening crosses the round's cap at a contact rail and its foot between the two flats was not built",
-            });
+        if !read_body(CALL, &piece, |k, b| {
+            let contained = kernel::in_opening(k, b, &openings)?;
+            eprintln!("DIAG whole piece in opening={contained}");
+            if contained {
+                Ok(true)
+            } else {
+                let covered = kernel::covers_opening(k, b, &openings)?;
+                eprintln!("DIAG whole mouth in footprint={covered}");
+                Ok(covered)
+            }
+        })? {
+            return Ok(false);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Marks the faces of `piece` at the places `hidden`, which its join must leave nothing of.

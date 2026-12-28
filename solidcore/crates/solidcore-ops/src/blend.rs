@@ -4687,18 +4687,19 @@ fn blend_impl_tried(
     }
     if let (Ok(blended), Some(planned)) = (&made, &to_mitres) {
         let failed = crate::session::failed_so_far();
-        let made = match crate::attempts::run_opt("ops.blend.fill_to_mitre", || {
+        let joined = crate::attempts::run_opt("ops.blend.fill_to_mitre", || {
             fill_to_mitre::join(body, blended, &planned.fills, options)
-        }) {
+        });
+        eprintln!("DIAG join result={joined:?}");
+        let made = match joined {
             Ok(Some(filled)) => filled,
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
                 return Err(e);
             }
-            // An unfilled round may stand only when it has not lost a required foot at an
-            // opening across the cap's contact with its rail.
+            // Certify the whole piece in an opening, or a whole mouth inside its wall footprint.
             Ok(None) | Err(_) => {
                 crate::session::failure_back(failed);
-                fill_to_mitre::check_unfilled(given, body, &planned.fills)?;
+                fill_to_mitre::check_unfilled(given, body, &planned.fills, options.contract)?;
                 blended.clone()
             }
         };
