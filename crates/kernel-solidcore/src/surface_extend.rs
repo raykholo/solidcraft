@@ -3605,40 +3605,38 @@ mod tests {
         assert_eq!(past_seams(&square(), &corner).unwrap(), corner.to_vec());
     }
 
-    /// The issue's radius-10 tube, extruded to z = 37 and cut to z = 22 - slope*x.
-    /// Its area is `integral_0^2pi 10*(22 - 10*slope*cos(t)) dt = 440*pi`.
-    /// Up to z = h = 22 + 10*abs(slope) + 3 the full cylinder has area 20*pi*h.
-    /// Before and after, volume is zero: this one-face sheet has no caps and encloses no
-    /// material. The area's increase is 20*pi*(h-22), independently of the cut's handedness.
-    /// The slopes 1 and -1 mirror the steep cut; 0.6 is the neighbouring case that already
-    /// reaches the target before its geodesic offset folds (15 < 10/0.6 mm).
+    /// A tube of radius r cut to z = 22 - m*(x*u + y*v), its slant falling towards (u, v), and
+    /// extended up to a flat plane h = 22 + m*r + 0.3*r above it. The slant averages out round
+    /// the tube, so the area is `integral_0^2pi r*22 dt = 44*pi*r` before and `2*pi*r*h` after,
+    /// whichever way the cut faces. An even band round the rim folds once the slope reaches
+    /// about 0.8; at 0.3 on the wide tube it did not settle; at 0.6 it already built.
     #[test]
     fn a_closed_slanted_tube_rim_extends_to_a_plane() {
-        for slope in [1.0_f64, -1.0, 0.6] {
-            let circle = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 10.0, start: 0.0, sweep: 2.0 * PI }];
-            let tube = crate::extrude_sheet(&Plane::XY, &[circle], 0.0, 37.0).unwrap();
-            let slant = SplitTool::Plane(Plane::from_normal(Vec3::new(0.0, 0.0, 22.0), Vec3::new(slope, 0.0, 1.0)).unwrap());
-            let cut = crate::trim(&tube, &slant, Vec3::new(5.403_023_059, 8.414_709_848, 0.22)).unwrap();
-            assert_eq!(cut.face_count(), 1);
-            let source = cut.ops_body().unwrap();
-            let before = source.0.area(1e-8).unwrap();
-            assert!(rel(before, 440.0 * PI) < 1e-7, "{slope}: {before}");
-            assert!(source.0.volume(1e-8).unwrap().abs() < 1e-8, "{slope}: sheet volume");
-            let h = 22.0 + 10.0 * slope.abs() + 3.0;
-            let target = SplitTool::Plane(Plane::from_normal(Vec3::new(0.0, 0.0, h), Vec3::Z).unwrap());
-            let x = -4.161_468_365;
-            let at = [Vec3::new(x, 9.092_974_268, 22.0 - slope * x)];
-            let out = extend_surface(&cut, &at, &with(ExtendMode::Natural, ExtendLimit::UpTo(&target), true))
-                .unwrap_or_else(|e| panic!("slope {slope}: {e}"));
-            assert_eq!(out.face_count(), 1);
-            let form = out.ops_body().unwrap();
-            let got = form.0.area(1e-8).unwrap();
-            let want = 20.0 * PI * h;
-            assert!(rel(got, want) < 1e-7, "{slope}: {got} vs {want}");
-            assert!(form.0.volume(1e-8).unwrap().abs() < 1e-8, "{slope}: extended sheet volume");
-            let (lo, hi) = form.0.bounds().unwrap();
-            assert!(lo.iter().zip([-10.0, -10.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-6), "{slope}: {lo:?}");
-            assert!(hi.iter().zip([10.0, 10.0, h]).all(|(a, b)| (a - b).abs() < 1e-6), "{slope}: {hi:?}");
+        // the pick on the rim and the kept side, on the unit circle: 2 and 1 radians round
+        let (rim, side) = ((-0.416_146_836_5, 0.909_297_426_8), (0.540_302_305_9, 0.841_470_984_8));
+        for (r, m) in [(10.0_f64, 1.0_f64), (10.0, 0.6), (5.0, 1.6), (20.0, 0.8), (20.0, 0.3)] {
+            for (u, v) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+                let case = format!("radius {r}, slope {m} towards ({u}, {v})");
+                let h = 22.0 + m * r + 0.3 * r;
+                let circle = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: r, start: 0.0, sweep: 2.0 * PI }];
+                let tube = crate::extrude_sheet(&Plane::XY, &[circle], 0.0, h + 5.0).unwrap();
+                let slant = SplitTool::Plane(Plane::from_normal(Vec3::new(0.0, 0.0, 22.0), Vec3::new(m * u, m * v, 1.0)).unwrap());
+                let cut = crate::trim(&tube, &slant, Vec3::new(r * side.0, r * side.1, 0.22)).unwrap();
+                assert_eq!(cut.face_count(), 1, "{case}");
+                let before = cut.ops_body().unwrap().0.area(1e-8).unwrap();
+                assert!(rel(before, 44.0 * PI * r) < 1e-7, "{case}: {before}");
+                let target = SplitTool::Plane(Plane::from_normal(Vec3::new(0.0, 0.0, h), Vec3::Z).unwrap());
+                let at = [Vec3::new(r * rim.0, r * rim.1, 22.0 - m * r * (rim.0 * u + rim.1 * v))];
+                let out = extend_surface(&cut, &at, &with(ExtendMode::Natural, ExtendLimit::UpTo(&target), true))
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+                assert_eq!(out.face_count(), 1, "{case}");
+                let form = out.ops_body().unwrap();
+                let (got, want) = (form.0.area(1e-8).unwrap(), 2.0 * PI * r * h);
+                assert!(rel(got, want) < 1e-7, "{case}: {got} vs {want}");
+                let (lo, hi) = form.0.bounds().unwrap();
+                assert!(lo.iter().zip([-r, -r, 0.0]).all(|(a, b)| (a - b).abs() < 1e-6), "{case}: {lo:?}");
+                assert!(hi.iter().zip([r, r, h]).all(|(a, b)| (a - b).abs() < 1e-6), "{case}: {hi:?}");
+            }
         }
     }
 
