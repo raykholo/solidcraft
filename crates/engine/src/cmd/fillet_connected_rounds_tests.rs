@@ -3410,11 +3410,7 @@ fn check_top_round_over_drafted_corner(x_sign: f64, y_sign: f64) {
         let mut s = Session::default();
         let x0 = if x_sign < 0.0 { -60.0 } else { 0.0 };
         let y0 = if y_sign < 0.0 { -40.0 } else { 0.0 };
-        run(
-            &mut s,
-            "solid.box",
-            json!({"corner":[x0,y0,0],"length":60,"width":40,"height":30,"operation":"new","body_name":"Block"}),
-        );
+        run(&mut s, "solid.box", json!({"corner":[x0,y0,0],"length":60,"width":40,"height":30,"operation":"new","body_name":"Block"}));
         run(&mut s, "solid.fillet", json!({"edges":[[0,0,15]],"radius":5}));
         if angle != 0.0 {
             run(
