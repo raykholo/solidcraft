@@ -1,0 +1,6 @@
+solidcore-ops silently_drop
+solidcore-ops corner_piece
+solidcore-ops duct
+solidcore-ops slotted
+solidcore-ops pocketed
+solidcore-blend fill_to_mitre
