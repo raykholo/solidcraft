@@ -315,6 +315,8 @@ use crate::nurbs::math::{gamma, NOW, NOZ};
 use crate::nurbs::nurbs_crv::is_clamped;
 use crate::query::brep::BrepFaceServices;
 use crate::query::distance_bound::bspline_curve_distance_lower_bound;
+use std::io::Write as _;
+
 use crate::query::edge::ClosestPoint;
 use crate::query::seam_bound::{curve_b_spline, seam_angle_enclosure};
 use crate::surface::implicit::{AnalyticSupport, Implicit};
@@ -366,9 +368,9 @@ type Stretch<O> = (O, Extent2d, f64, [(f64, Point2); 2]);
 /// How the incident offsets locate an end of their edges.
 #[derive(Clone, Copy, Debug)]
 enum VertexImages {
-    /// Every oriented normal gives the same displacement within the vertex's budget.
+    /// A crease ends with every normal image within the vertex's end-gap budget.
     Common(Point3),
-    /// Tangent sectors, but no common image: keep each face's own image as a candidate.
+    /// Tangent sectors keep each face's own image and the adjacent cuts.
     PerFace,
 }
 
@@ -1586,7 +1588,7 @@ impl<O: ClassObject, B: OffsetBrep<O>> FaceOffsetBrep<O> for OffsetFaceBrep<'_, 
 
 /// `pEdgeuse->NormalizedEvaluate(t, bParameterSpaceEval, rPoint, pOptFirstDeriv = NULL,
 /// bOKToMakeUVTrimCurve = TRUE)`: the point at the normalised parameter (every call
-/// here passes `FALSE`, a 3D evaluation, and no derivative).
+/// here requests no derivative; vertex contacts read UV endpoints).
 fn edgeuse_normalized_evaluate<O>(
     k: &Kernel,
     brep: &mut impl OffsetBrep<O>,
@@ -7259,6 +7261,8 @@ impl OffsetGeometryCreation {
                 base_vertex,
             ))?
             .flatten();
+            let _ = writeln!(std::io::stderr(), "SC39208 trim v={:?} d={} images={images:?} tangent={} adjacent={}",
+                brep.vertex_point(base_vertex)?, self.offset_distance, tan_eus.len(), off_adj_eus.len());
             let smooth_image = match images {
                 Some(VertexImages::Common(image)) => Some(image),
                 _ => None,
@@ -8158,6 +8162,8 @@ impl OffsetGeometryCreation {
             }
         }
 
+        let points = ends.map(|t| curve_of(brep, curve_3d).and_then(|c| c.evaluate_point(k, t)));
+        let _ = writeln!(std::io::stderr(), "SC39208 chosen d={} ends={ends:?} points={points:?} cuts={cuts:?} dropped={dropped:?}", self.offset_distance);
         // cull zero length curves
         let scaled_zero = EFF_ZERO * (1.0 + trim_ivl.max_dimension());
         if trim_ivl.length() > scaled_zero {
@@ -8989,7 +8995,8 @@ impl OffsetGeometryCreation {
         solve_corner(guess)?.map_or(Ok(None), project)
     }
 
-    /// Classifies the incident offset images at `vertex`. A common image requires
+    /// Classifies the incident offset images at `vertex`. Tangent sectors keep their
+    /// per-face images and adjacent cuts. Only an ending crease uses a common image:
     /// `|d| |n_i - n_j|` below half the smaller of the vertex and body tolerances, for
     /// every pair of oriented normals. The half is the vertex's end-gap budget in
     /// `AssertValid`; the body's tolerance alone says nothing about that budget.
@@ -9001,11 +9008,11 @@ impl OffsetGeometryCreation {
     /// wide as its short side has exactly this contact. It keeps a point, not two corners
     /// joined by a short edge. Sheet borders are allowed too (#23139).
     ///
-    /// Where there is no common image, retain the prior smooth-sector construction:
-    /// all edges must be tangent sectors or lamina, and the face images must agree to
-    /// the body tolerance. Each face then supplies its own image as a candidate, and
-    /// adjacent surfaces still supply their cuts. A local operation, an unmoved opening,
-    /// or fewer than two carried faces keeps the ordinary trim construction.
+    /// For tangent sectors or lamina edges the face images must agree to the body
+    /// tolerance, as before. Even equal normals at a smooth vertex do not establish
+    /// an isolated crossing of the offsets: their contact can run along an edge.
+    /// Each face therefore keeps its own image and adjacent cuts. A local operation,
+    /// an unmoved opening, or fewer than two carried faces keeps the ordinary trim.
     ///
     /// # Errors
     ///
@@ -9026,13 +9033,18 @@ impl OffsetGeometryCreation {
         }
         let shell_faces = executive.shell_faces();
         let mut uses = Vec::new();
-        for &edge in &edges {
+        let mut has_crease = false;
+        for edge in edges {
+            let lamina = brep.edge_is_lamina(edge)?;
             for eu in brep.edge_edgeuses(edge)? {
                 let unmoved = brep
                     .edgeuse_face(eu)?
                     .is_some_and(|face| contains(&shell_faces, &face));
                 if unmoved {
                     return Ok(None);
+                }
+                if !lamina && !brep.edgeuse_is_tangent_sector(k, eu, self.tangency_tol_degrees())? {
+                    has_crease = true;
                 }
                 // the uses the offset carries (a face's other use, below it, has the image
                 // on the other side)
@@ -9054,21 +9066,15 @@ impl OffsetGeometryCreation {
         if faces.len() < 2 {
             return Ok(None);
         }
-        let common = self.common_vertex_image(k, brep, vertex, &uses);
-        if let Some(Some(image)) = contact_branches::as_found_unless_defect(common)? {
-            return Ok(Some(VertexImages::Common(image)));
-        }
-        // No common normal: the old construction is still needed for nearly smooth
-        // rounds. It takes per-face images and does not suppress the adjacent cuts.
-        for edge in edges {
-            let lamina = brep.edge_is_lamina(edge)?;
-            for eu in brep.edge_edgeuses(edge)? {
-                if !(lamina
-                    || brep.edgeuse_is_tangent_sector(k, eu, self.tangency_tol_degrees())?)
-                {
-                    return Ok(None);
-                }
-            }
+        // The common-point construction is for an isolated contact at the end of a
+        // crease. Do not replace the established trims of ordinary smooth sectors,
+        // including a round's rails, just because their normals happen to agree here.
+        let _ = writeln!(std::io::stderr(), "SC39208 scope v={:?} d={} crease={has_crease} faces={} uses={}",
+            brep.vertex_point(vertex)?, self.offset_distance, faces.len(), uses.len());
+        if has_crease {
+            return self
+                .common_vertex_image(k, brep, vertex, &uses)
+                .map(|image| image.map(VertexImages::Common));
         }
         let tol = brep.brep_tolerance(vertex)?;
         let mut first: Option<Point3> = None;
@@ -9083,16 +9089,18 @@ impl OffsetGeometryCreation {
         Ok(Some(VertexImages::PerFace))
     }
 
-    /// The representative normal image, only where every incident displacement fits
-    /// the existing vertex end-gap budget. No available certificate means no common image.
+    /// The representative normal image of an ending crease, only where every incident
+    /// displacement fits the existing vertex end-gap budget. Read the normals at the
+    /// incident UV endpoints: a distance-tolerant point solve need not recover their
+    /// parameters accurately enough to distinguish a tangent contact from a crossing.
     ///
     /// # Errors
     ///
-    /// Those of the vertex queries and [`Self::offset_vertex_normal`].
+    /// Those of the topology queries, endpoint and surface evaluations.
     fn common_vertex_image<O: ClassObject + SolutionObject>(
         &self,
         k: &Kernel,
-        brep: &impl OffsetBrep<O>,
+        brep: &mut impl OffsetBrep<O>,
         vertex: O,
         uses: &[O],
     ) -> Result<Option<Point3>> {
@@ -9107,9 +9115,48 @@ impl OffsetGeometryCreation {
         let _exact = NetScope::exact(k);
         let mut normals = Vec::new();
         for &eu in uses {
-            normals.push(Self::offset_vertex_normal(k, brep, eu, vertex, budget)?);
+            // A missing trim supplies no parameter certificate for this contact.
+            if brep.edgeuse_uv_trim_curve(eu)?.is_none() {
+                let _ = writeln!(std::io::stderr(), "SC39208 common missing UV v={:?} d={}", brep.vertex_point(vertex)?, self.offset_distance);
+                return Ok(None);
+            }
+            let t = if brep.edgeuse_vertex(eu)? == Some(vertex) {
+                0.0
+            } else {
+                1.0
+            };
+            let uv = edgeuse_normalized_evaluate(k, brep, eu, t, true, false, false)?;
+            let face = brep
+                .edgeuse_face(eu)?
+                .ok_or(dangling("edge use without face"))?;
+            let sur = brep
+                .face_surface(face)?
+                .ok_or(dangling("face without surface"))?;
+            let surface = surface_of(brep, sur)?;
+            let uv = Point2::new(uv.x, uv.y);
+            let foot_gap = surface.evaluate_point(k, uv)?.distance(brep.vertex_point(vertex)?);
+            let _ = writeln!(std::io::stderr(), "SC39208 foot v={:?} d={} uv={uv:?} gap={foot_gap} budget={budget}",
+                brep.vertex_point(vertex)?, self.offset_distance);
+            if !foot_gap.is_finite() || foot_gap > budget {
+                return Ok(None);
+            }
+            let normal = surface.evaluate_normal(k, uv, Side::Left, Side::Left)?;
+            let faceuse = brep
+                .edgeuse_faceuse(eu)?
+                .ok_or(dangling("edge use without face use"))?;
+            let sign = if brep.faceuse_orientation(faceuse)? == OrientType::Opposite {
+                -1.0
+            } else {
+                1.0
+            };
+            let projected = Self::offset_vertex_normal(k, brep, eu, vertex, budget);
+            let _ = writeln!(std::io::stderr(), "SC39208 normal endpoint={:?} projected={projected:?}", normal * sign);
+            normals.push(normal * sign);
         }
-        if !normals_share_vertex_image(&normals, self.offset_distance, budget) {
+        let shared = normals_share_vertex_image(&normals, self.offset_distance, budget);
+        let _ = writeln!(std::io::stderr(), "SC39208 common v={:?} d={} budget={budget} accepted={shared} normals={normals:?}",
+            brep.vertex_point(vertex)?, self.offset_distance);
+        if !shared {
             return Ok(None);
         }
         let point = brep.vertex_point(vertex)?;
@@ -10702,6 +10749,7 @@ impl OffsetGeometryCreation {
         let found = self.contacts_at_ends(k, brep, &*executive, ends, tol);
         let contacts = contact_branches::as_found_unless_defect(found)?.unwrap_or_default();
         if !contacts.is_empty() {
+            let _ = writeln!(std::io::stderr(), "SC39208 mate d={} tol={tol} contacts={contacts:?} curves={}", self.offset_distance, ssi.curves_3d.len());
             let through = contact_branches::run_through_contacts(
                 k,
                 &ssi,
@@ -10710,6 +10758,7 @@ impl OffsetGeometryCreation {
                 tol,
                 tangency,
             );
+            let _ = writeln!(std::io::stderr(), "SC39208 repaired {:?}", through.as_ref().map(|hit| hit.as_ref().map(|s| s.curves_3d.len())));
             if let Some(Some(through)) = contact_branches::as_found_unless_defect(through)? {
                 ssi = through;
             }

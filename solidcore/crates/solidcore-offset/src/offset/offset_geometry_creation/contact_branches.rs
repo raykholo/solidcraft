@@ -28,6 +28,8 @@
 //! another tangent than its span's is given the span, and the pieces are joined again by
 //! these tangents.
 
+use std::io::Write as _;
+
 use super::{
     b_spline_part, contains, det, distance, join_through_tangent_points, max2, BSplineCurve,
     ClassObject, Curve, CurveKind, Extent1d, Extent2d, Kernel, NoObject, OffsetBrep,
@@ -195,6 +197,7 @@ pub(super) fn run_through_contacts(
     let [(s1, _), (s2, _)] = supports;
     join_through_tangent_points(k, &mut ssi, [s1, s2], tol, tangency_tol_radians)?;
     let left_over = ends_at(k, &ssi, contacts, tol)? > end_budget;
+    let _ = writeln!(std::io::stderr(), "SC39208 join end_budget={end_budget} ends={} curves={} left_over={left_over}", ends_at(k, &ssi, contacts, tol)?, ssi.curves_3d.len());
     Ok((!left_over).then_some(ssi))
 }
 
@@ -274,6 +277,7 @@ fn halves_to(
         return Ok(None);
     }
     let clear = SHORTEST * max2(miss, tol);
+    let _ = writeln!(std::io::stderr(), "SC39208 half piece={piece} contact={contact:?} miss={miss} tol={tol} clear={clear}");
     let mut halves = Vec::new();
     // the way each half runs on past the point, and the curve's own at the end that is there
     let mut onward = Vec::new();
@@ -291,6 +295,7 @@ fn halves_to(
             reach *= 0.5;
         }
         let Some((half, gap, direction)) = made else {
+            let _ = writeln!(std::io::stderr(), "SC39208 no certified span piece={piece} far={far} chord={chord} clear={clear}");
             return Ok(None);
         };
         halves.push(half);

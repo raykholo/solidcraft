@@ -24,6 +24,7 @@
 //! `split_edges_at_step_corners` at the ends of the segments `close_loop_gaps` adds.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
 
 use super::p1::{forget_seconds, OffsetExecutive, OffsetOperation};
 use super::p2::OffsetNotifications;
@@ -1362,6 +1363,8 @@ impl OffsetExecutive {
                                 let faces = edge::faces(original, e, None).ok()?;
                                 faces.into_iter().find(|g| Some(*g) != face)
                             };
+                            let origin = original_vertex.map(|v| original.vertex(v).map(|v| v.point));
+                            let _ = writeln!(std::io::stderr(), "SC39208 gap original={origin:?} face={face:?} ends={vertex_point:?}->{gap_end:?} off={off} tol={tol}");
                             let why = OffsetFailure::LoopGapOpen {
                                 face,
                                 beside: across(u).or_else(|| across(other)),

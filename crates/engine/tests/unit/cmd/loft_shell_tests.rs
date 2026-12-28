@@ -3,6 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::io::Write as _;
+
 use cad_geom::det::DetMath;
 use serde_json::Value;
 use solidcraft_derive::json;
@@ -557,35 +559,43 @@ fn lofts_with_straight_edges_of_uneven_pace_mesh_finely() {
 /// similarly integrates the annulus area, `pi r^2 - pi (r - t)^2`, to give volume
 /// `(P - 2) * pi * (r*r - (r - t)*(r - t))`. Both cuts stand 1 mm from the
 /// joins and end caps, beyond these walls. These are material volumes, not cavity
-/// volumes or values measured from an earlier release. The reported 1371.31059 is
-/// deliberately not a whole-duct oracle.
+/// volumes or values measured from an earlier release. The whole-duct integral
+/// remains unproved and supplies no test expectation.
 #[test]
 fn a_rectangle_to_equal_width_circle_duct_shells_closed() {
+    equal_width_duct_volumes([10.0, 47.809, 31.016, 46.051, 0.0, 23.904], 0.2, |p| p);
     for wall in [0.125, 0.03125] {
-        equal_width_duct_volumes([13.996, 43.349, 29.575, 52.211, 9.318, 21.6745], wall, false);
+        equal_width_duct_volumes([13.996, 43.349, 29.575, 52.211, 9.318, 21.6745], wall, |p| p);
     }
-    // A neighbour already covered in solidcore's offset tests: block first, circle
-    // diameter equal to the short side, without the straight cylinder. Its existing
-    // whole-volume expectations remain unchanged there.
-    equal_width_duct_volumes([10.0, 47.809, 31.016, 46.051, 0.0, 23.904], 0.2, false);
 }
 
 /// The same failing duct turned cyclically, (x,y,z) -> (y,z,x). All dimensions and
 /// the two closed-form slice volumes above are invariant under this proper rotation.
-/// It also exchanges the long and short world-coordinate directions. The larger wall
-/// already builds; the smaller one exercises the remaining corner failure beside it.
+/// It also exchanges the long and short world-coordinate directions. Reflecting x
+/// reverses the end order in world coordinates and the sketch frame's handedness;
+/// exchanging x and y checks a reflection with the long side along a different axis.
+/// Neither transformation changes the independently derived material volumes.
 #[test]
 fn a_turned_equal_width_circle_duct_uses_the_same_inner_corners() {
+    let placements: [fn([f64; 3]) -> [f64; 3]; 3] = [|[x, y, z]| [y, z, x], |[x, y, z]| [-x, y, z], |[x, y, z]| [y, x, z]];
     for wall in [0.125, 0.03125] {
-        equal_width_duct_volumes([13.996, 43.349, 29.575, 52.211, 9.318, 21.6745], wall, true);
+        for place in placements {
+            equal_width_duct_volumes([13.996, 43.349, 29.575, 52.211, 9.318, 21.6745], wall, place);
+        }
     }
 }
 
-fn equal_width_duct_volumes([block, width, height, loft, pipe, a]: [f64; 6], wall: f64, turned: bool) {
-    let place = |p: [f64; 3]| if turned { [p[1], p[2], p[0]] } else { p };
+fn equal_width_duct_volumes([block, width, height, loft, pipe, a]: [f64; 6], wall: f64, place: fn([f64; 3]) -> [f64; 3]) {
+    let bounds = |low: [f64; 3], high: [f64; 3]| {
+        let (low, high) = (place(low), place(high));
+        let corner: [f64; 3] = std::array::from_fn(|i| low[i].min(high[i]));
+        let size: [f64; 3] = std::array::from_fn(|i| (high[i] - low[i]).abs());
+        (corner, size)
+    };
     let r = 0.5 * height;
     let mut s = crate::session();
-    run(&mut s, "solid.box", json!({"corner": place([-block, 0.0, 0.0]), "length": if turned { width } else { block }, "width": if turned { height } else { width }, "height": if turned { block } else { height }, "operation": "new", "body_name": "A"}));
+    let (corner, size) = bounds([-block, 0.0, 0.0], [0.0, width, height]);
+    run(&mut s, "solid.box", json!({"corner": corner, "length": size[0], "width": size[1], "height": size[2], "operation": "new", "body_name": "A"}));
     for (name, x) in [("R", 0.0), ("O", loft)] {
         run(&mut s, "sketch.create", json!({"plane": {"origin": place([x, 0.0, 0.0]), "x_dir": place([0.0, 1.0, 0.0]), "y_dir": place([0.0, 0.0, 1.0])}, "name": name}));
         if name == "R" {
@@ -599,6 +609,7 @@ fn equal_width_duct_volumes([block, width, height, loft, pipe, a]: [f64; 6], wal
     if pipe > 0.0 {
         run(&mut s, "solid.cylinder", json!({"base": place([loft, a, r]), "axis": place([1.0, 0.0, 0.0]), "radius": r, "height": pipe, "operation": "join", "targets": ["A"]}));
     }
+    let _ = writeln!(std::io::stderr(), "SC39208 test dimensions={:?} wall={wall} axis={:?}", [block, width, height, loft, pipe, a], place([1.0, 0.0, 0.0]));
     run(&mut s, "solid.shell", json!({"thickness": wall, "faces": [], "body": "A"}));
     let measured = run(&mut s, "inspect.measure", json!({}));
     assert_eq!(measured["bodies"][0]["kernel"]["shells"], 2, "{measured}");
@@ -615,11 +626,11 @@ fn equal_width_duct_volumes([block, width, height, loft, pipe, a]: [f64; 6], wal
         slices.push((loft + 1.0, pipe - 2.0, (pipe - 2.0) * std::f64::consts::PI * (r * r - (r - wall) * (r - wall))));
     }
     for (x, length, want) in slices {
-        let size = place([length, width + 2.0, height + 2.0]);
-        run(&mut s, "solid.box", json!({"corner": place([x, -1.0, -1.0]), "length": size[0], "width": size[1], "height": size[2], "operation": "intersect", "targets": ["A"]}));
+        let (corner, size) = bounds([x, -1.0, -1.0], [x + length, width + 1.0, height + 1.0]);
+        run(&mut s, "solid.box", json!({"corner": corner, "length": size[0], "width": size[1], "height": size[2], "operation": "intersect", "targets": ["A"]}));
         let measured = run(&mut s, "inspect.measure", json!({}));
         let got = measured["bodies"][0]["volume_mm3"].as_f64().unwrap();
-        assert!((got - want).abs() < 1e-5 * want, "turned={turned}, wall={wall}, x={x}: {got} mm³, expected {want}");
+        assert!((got - want).abs() < 1e-5 * want, "wall={wall}, slice at {corner:?}: {got} mm³, expected {want}");
         run(&mut s, "edit.undo", json!({}));
     }
 }
