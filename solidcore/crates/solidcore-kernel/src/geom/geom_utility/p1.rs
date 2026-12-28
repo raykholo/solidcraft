@@ -99,6 +99,8 @@
 //!   each other between them. Nested circles
 //!   that stay within the contact tolerance of each other all round keep their crossings:
 //!   they touch along no single point.
+//!   This includes near-concentric circles: interval signs prove two distinct roots
+//!   before the centre-distance coincidence shortcut is allowed to merge them.
 //!   In both functions the tangent point is on the side the smaller of the two overlaps
 //!   names. Upstream takes the inside formula whenever the centres are nearer than the
 //!   radii's sum by more than `SM_EFF_ZERO · (1 + |c1|)`, so circles overlapping from
@@ -315,8 +317,7 @@ pub fn triangle_decomposition(
         return Err(invalid(OP, "legs shorter than the base"));
     }
 
-    let q = (left_leg_length * left_leg_length
-        - right_leg_length * right_leg_length
+    let q = ((left_leg_length - right_leg_length) * (left_leg_length + right_leg_length)
         - base_length * base_length)
         / (-2.0 * base_length);
 
@@ -1101,8 +1102,37 @@ pub fn circle_coplanar_circle_intersect_in_contact(
     // check center/center distance
     let cc_dist = circle1_center.distance(circle2_center);
 
-    // when centers are coincident
-    if cc_dist < tolerance {
+    // A small distance between centres is not coincidence: nearly concentric circles
+    // can cross almost a diameter apart. Prove those crossings before the tolerance
+    // shortcut. The interval signs include arithmetic rounding, not a wider contact band.
+    let distinct_crossing = if cc_dist < tolerance {
+        use crate::blend::fillet_section::interval::Ivl;
+        let dx = Ivl::from(circle2_center.x) - Ivl::from(circle1_center.x);
+        let dy = Ivl::from(circle2_center.y) - Ivl::from(circle1_center.y);
+        let dz = Ivl::from(circle2_center.z) - Ivl::from(circle1_center.z);
+        let d2 = dx * dx + dy * dy + dz * dz;
+        let r1 = Ivl::from(circle1_radius);
+        let r2 = Ivl::from(circle2_radius);
+        let difference = r1 - r2;
+        let sum = r1 + r2;
+        // The half-chord must also be resolved at the existing tolerance. Tiny
+        // circles whose two roots still fit in one tolerance keep the old decision.
+        let numerator = d2 + difference * sum;
+        let half_chord2 = r1 * r1 - numerator * numerator / (Ivl::from(4.0) * d2);
+        let tol = Ivl::from(tolerance);
+        circle1_radius > 0.0
+            && circle2_radius > 0.0
+            && (d2 - difference * difference).lo > 0.0
+            && (sum * sum - d2).lo > 0.0
+            && (half_chord2 - tol * tol).lo > 0.0
+            // The common solver and unitize below require a resolved centre direction.
+            && cc_dist > EFF_ZERO
+    } else {
+        false
+    };
+
+    // Coincidence or nesting unresolved at arithmetic precision keeps its old contract.
+    if cc_dist < tolerance && !distinct_crossing {
         return Ok(if (circle1_radius - circle2_radius).abs() < tolerance {
             CircleCircle::Coincident
         } else {
@@ -1139,7 +1169,7 @@ pub fn circle_coplanar_circle_intersect_in_contact(
     let in_contact = contact_tolerance > 0.0
         && !all_round
         && within_contact_tol(overlap, contact_tolerance, size);
-    if overlap < zero || in_contact {
+    if !distinct_crossing && (overlap < zero || in_contact) {
         // Tangent intersection - from either inside or outside.
         let mut vec = circle2_center - circle1_center;
         vec /= cc_dist; // Unitize
@@ -2288,6 +2318,73 @@ mod tests {
             circle_coplanar_circle_intersect(Vec3::Z, Vec3::ZERO, 1.0, v(1., 0., 0.), 1.0, 1e-6)
                 .unwrap();
         assert_eq!(r.count(), 2);
+    }
+
+    /// Near-concentric crossings are not coincidence. Subtracting the circle equations
+    /// gives the chord's foot `a = (d^2 + (r1-r2)(r1+r2))/(2d)` and half-height
+    /// `sqrt(r1^2-a^2)`. At equal radii and small `d`, the chord is almost a diameter,
+    /// even for `d` below the modelling tolerance. Mirrors, a quarter turn and swapped
+    /// operands preserve the two roots. The concentric and resolved-distance neighbours
+    /// keep their existing classifications. Without the fix the sub-tolerance rows
+    /// return `Coincident` and never reach the chord construction.
+    #[test]
+    fn nearly_concentric_circles_keep_their_two_crossings() {
+        for (normal, direction) in [(Vec3::Z, Vec3::X), (Vec3::Z, -Vec3::X), (Vec3::X, Vec3::Y)] {
+            for distance in [5e-7_f64, 2e-5_f64] {
+                for radius in [1.0_f64, 1.0_f64 - 2e-10] {
+                    let other = direction * distance;
+                    let along =
+                        (distance * distance + (1.0 - radius) * (1.0 + radius)) / (2.0 * distance);
+                    for swapped in [false, true] {
+                        let (a, ra, b, rb) = if swapped {
+                            (other, radius, Vec3::ZERO, 1.0)
+                        } else {
+                            (Vec3::ZERO, 1.0, other, radius)
+                        };
+                        let hit = circle_coplanar_circle_intersect_in_contact(
+                            normal, a, ra, b, rb, 1e-5, 1e-5,
+                        )
+                        .unwrap();
+                        let CircleCircle::Crossing(p, q) = hit else {
+                            panic!("d={distance} swapped={swapped}: {hit:?}");
+                        };
+                        assert!(p.distance(q) > 1.9, "{p:?} {q:?}");
+                        for point in [p, q] {
+                            assert!((point.length() - 1.0).abs() < 1e-8);
+                            assert!((point.distance(other) - radius).abs() < 1e-8);
+                            assert!((point.dot(direction) - along).abs() < 1e-8);
+                            assert!(point.dot(normal).abs() < 1e-12);
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                circle_coplanar_circle_intersect_in_contact(
+                    normal,
+                    Vec3::ZERO,
+                    1.0,
+                    Vec3::ZERO,
+                    1.0,
+                    1e-5,
+                    1e-5,
+                )
+                .unwrap(),
+                CircleCircle::Coincident
+            );
+            assert_eq!(
+                circle_coplanar_circle_intersect_in_contact(
+                    normal,
+                    Vec3::ZERO,
+                    1e-6,
+                    direction * 1e-6,
+                    1e-6,
+                    1e-5,
+                    1e-5,
+                )
+                .unwrap(),
+                CircleCircle::Coincident
+            );
+        }
     }
 
     /// WR-787: two circles overlapping past touching by δ below the contact tolerance touch

@@ -843,9 +843,12 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                 true
             } else {
                 // `Err`: not proved, so the trace is dropped, as without this
-                let mut proved_arc = || -> Result<Option<Vec<_>>> {
+                let mut proved_arc = || -> Result<bool> {
+                    if side_arcs::prove_circle_crossing(k, &self.base)? {
+                        return Ok(true);
+                    }
                     let Some(side) = side_arcs::prove(k, &self.base)? else {
-                        return Ok(None);
+                        return Ok(false);
                     };
                     let known = self.base.is_point_on_curve_cached(
                         k,
@@ -855,23 +858,23 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                         &mut drop_caches,
                     )?;
                     if known {
-                        return Ok(None);
+                        return Ok(false);
                     }
                     let Some(arc) = side.arc(k)? else {
-                        return Ok(None);
+                        return Ok(false);
                     };
                     let known = side.is_among(k, &arc, &out.curves_3d, &mut drop_caches)?;
-                    Ok((!known).then_some(arc))
-                };
-                let arc = match proved_arc() {
-                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                    Err(_) => None,
-                    Ok(arc) => arc,
-                };
-                if let Some(arc) = arc {
+                    if known {
+                        return Ok(false);
+                    }
                     side_arcs::take_as_trace(&mut self.base, arc);
-                    proved_crossing = true;
-                }
+                    Ok(true)
+                };
+                proved_crossing = match proved_arc() {
+                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                    Err(_) => false,
+                    Ok(proved) => proved,
+                };
                 proved_crossing
             };
 
