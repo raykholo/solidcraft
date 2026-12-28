@@ -16,6 +16,8 @@
 //! ([`crate::blend::chamfer_section::knife`]); or, for designs saved before, the linear
 //! section on the ball of radius the distance (#2793,
 //! `FilletSession::set_chamfers_as_before`). No recursion.
+//! A one-offset retry of two unequal setbacks is refused where exact wedge measurements
+//! already require different offsets: a successful retry must not change the requested sizes.
 
 use super::{FilletBody, FilletObject, FilletSession, FilletSurfaceGenerator};
 use crate::blend::blend_refusal::{chains_among, setback_below_resolution, BlendRefusal};
@@ -1974,7 +1976,9 @@ impl FilletSession<'_> {
     /// [`BlendRefusal::ChamferAngleTooLarge`] for an angle past the wedge's room;
     /// [`BlendFailure::SizeBelowResolution`](crate::error::blend::BlendFailure::SizeBelowResolution)
     /// at the edge for a setback (a distance, or one computed from an angle or a chord at
-    /// the wedge) below eight times the body's tolerance, along either face.
+    /// the wedge) below eight times the body's tolerance, along either face;
+    /// [`SolidError::Unsupported`] for a one-offset retry of unequal setbacks whose
+    /// measured wedge variation requires different offsets.
     pub fn prepare_chamfers(
         &mut self,
         k: &Kernel,
@@ -2363,7 +2367,12 @@ impl FilletSession<'_> {
             // closed edge, or of two mirror-image arcs, #36151): its widest wedge is compared
             // too, as its ends and middle can all lie where it is narrowest.
             let closed = closed_unanchored.get(index).copied().unwrap_or(false);
-            if !conic && equal_chamfer && !varying_chain && !super::open_chains_one_offset() {
+            if !conic
+                && equal_chamfer
+                && !varying_chain
+                && (!super::open_chains_one_offset()
+                    || matches!(size, ChamferSize::Distances([a, b]) if a != b))
+            {
                 let tol = 0.5 * target.tolerance();
                 let mut low = f64::INFINITY;
                 let mut high = f64::NEG_INFINITY;
@@ -2448,6 +2457,15 @@ impl FilletSession<'_> {
                     }
                 }
                 if !runs_out && low.is_finite() && high.is_finite() && high - low > tol {
+                    if super::open_chains_one_offset() {
+                        // The exact wedge measurements already require different offsets.
+                        // A retry with one pair would change the two sizes, even if it built
+                        // a topologically valid body. Preserve the requested construction.
+                        return Err(SolidError::Unsupported {
+                            operation: OP_ALONG,
+                            reason: "a constant-offset retry cannot preserve two different setbacks along this varying wedge",
+                        });
+                    }
                     super::note_open_chain_stationwise();
                     // a closed chain has no ends and keeps main's room checks
                     for &other in on_chain.iter().filter(|_| !closed) {
@@ -2846,6 +2864,70 @@ impl FilletSession<'_> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// On B's shaft, `y=-4.8+0.3z` meets `x²+y²=25`. Its normal dot with the
+    /// cylinder varies with z, so `[0.45,0.3]` requires varying station offsets.
+    /// A retry that disables that construction used to prepare successfully with constant
+    /// offsets and subsequently returned 506.4351 rather than the hand volume 506.7087052.
+    /// Preparation must reject the change of size before tracing a chamfer.
+    /// The two-distance chamfer of the box is the constant-wedge neighbour and stays allowed.
+    #[test]
+    fn a_two_distance_retry_cannot_discard_a_measured_change_of_offsets() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::primitive::api_primitives::{create_box, create_cylinder_on};
+
+        let mut k = Kernel::default();
+        let (sine, cosine) = det::sin_cos(0.6131_f64);
+        let shaft_frame = Axis2Placement::new(
+            Point3::ZERO,
+            Vec3::new(cosine, sine, 0.0),
+            Vec3::new(-sine, cosine, 0.0),
+        );
+        let cutter_frame = Axis2Placement::new(
+            Point3::new(0.0, -4.8, 0.0),
+            Vec3::X,
+            Vec3::new(0.0, 0.3, 1.0).normalize(),
+        );
+        let shaft = create_cylinder_on(&mut k, &shaft_frame, 5.0, 7.0).unwrap();
+        let cutter = create_cylinder_on(&mut k, &cutter_frame, 50.0, 50.0).unwrap();
+        let mut body = crate::boolean::api_brep::boolean_difference(&mut k, shaft, cutter).unwrap();
+        let edges: Vec<EdgeId> = body
+            .edge_list()
+            .iter()
+            .copied()
+            .filter(|&id| {
+                let curve = edge::curve(&body, id).unwrap().unwrap();
+                let ivl = edge::interval(&body, id).unwrap();
+                let a = curve.evaluate_point(&k, ivl.min()).unwrap();
+                let b = curve.evaluate_point(&k, ivl.max()).unwrap();
+                let p = curve.evaluate_point(&k, ivl.evaluate(0.5)).unwrap();
+                (a.z - b.z).abs() > 1.0 && (p.y + 4.8 - 0.3 * p.z).abs() < 1e-7
+            })
+            .collect();
+        assert_eq!(edges.len(), 2);
+        for id in edges {
+            let mut session = FilletSession::new(&mut k, &mut body).unwrap();
+            let size = [ChamferSize::Distances([0.45, 0.3])];
+            session.prepare_chamfers(&k, &[id], &size).unwrap();
+            let error = super::super::with_open_chains_one_offset(|| {
+                session.prepare_chamfers(&k, &[id], &size)
+            })
+            .unwrap_err();
+            assert!(matches!(error, SolidError::Unsupported { .. }), "{error:?}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("cannot preserve two different setbacks")
+            );
+        }
+        let mut body = create_box(&mut k, Point3::ZERO, 5.0, 5.0, 7.0).unwrap();
+        let id = body.edge_list()[0];
+        let mut session = FilletSession::new(&mut k, &mut body).unwrap();
+        super::super::with_open_chains_one_offset(|| {
+            session.prepare_chamfers(&k, &[id], &[ChamferSize::Distances([0.45, 0.3])])
+        })
+        .unwrap();
+    }
 
     /// The preparations' refusals of their values are typed, with the status of the bare
     /// `SM_ERR_INVALID_INPUT` they replaced (#13790).

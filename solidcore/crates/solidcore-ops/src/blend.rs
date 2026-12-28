@@ -14581,6 +14581,8 @@ fn chamfer_sides_impl_in(
 /// loft from a circle to a polygon, solidcraft#38005).
 /// There the chamfer keeps main's offset, its setback varying with the wedge, rather than being
 /// refused. A cancellation, a fuel limit or a body changed meanwhile ends it at once.
+/// For two unequal setbacks, the preparation refuses that retry where its exact wedge
+/// measurements require different offsets: one constant pair would change the requested sizes.
 ///
 /// Before that, `attempt` runs once more with the seams cleared ([`with_seams_cleared`]): a
 /// cylinder's seam is only its parameterisation, and one that splits the chain or lies under its
@@ -14614,6 +14616,7 @@ fn held_or_one_offset<T>(
         return round_the_rim()?.ok_or(Error::Unsupported("no chamfer round the whole rim"));
     }
     let (first, seam_to_clear) = watching_seams_to_clear(&attempt);
+    eprintln!("DIAG held built={} error={:?} seam_to_clear={seam_to_clear}", first.is_ok(), first.as_ref().err());
     let refused = match first {
         Ok(built) => return Ok(built),
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
@@ -14661,7 +14664,11 @@ fn held_or_one_offset<T>(
             }
             Err(_) => Err(refused),
         },
-        _ => again(),
+        _ => {
+            let retry = again();
+            eprintln!("DIAG retry built={} error={:?}", retry.is_ok(), retry.as_ref().err());
+            retry
+        }
     }
 }
 
