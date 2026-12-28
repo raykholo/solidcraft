@@ -1185,6 +1185,11 @@ impl Bounded {
     }
 }
 
+/// Temporary diagnostics: a closed stderr pipe must not panic.
+pub fn pocket_probe(args: std::fmt::Arguments<'_>) {
+    let _ = std::io::Write::write_fmt(&mut std::io::stderr().lock(), args);
+}
+
 /// Whether the rational curve `curve` lies on `a`, as [`lies_on`] checks it of a surface:
 /// on every Bézier segment (a patch of degrees `(p, 0)`), every Bernstein coefficient of the
 /// implicit equation is within the rounding of computing it from the segment's control
@@ -1205,7 +1210,12 @@ pub fn curve_lies_on(curve: &BSplineCurve, a: &Implicit) -> Result<bool> {
         .as_ref()
         .ok_or_else(|| SolidError::surface(OP, SurfaceFailure::CurveWithoutNurb))?;
     for seg in nurb.decompose_bez()? {
-        if !bezier_on(seg.degree(), 0, seg.cpts().iter(), a) {
+        let residual = bezier_residual(seg.degree(), 0, seg.cpts().iter(), a);
+        if !residual.within() {
+            pocket_probe(format_args!(
+                "SECTION failed equation={a:?} points={:?} coefficients={:?} tol={:.17e} radii={:?}\n",
+                seg.cpts(), residual.coefficients, residual.tol, residual.radii
+            ));
             return Ok(false);
         }
     }
