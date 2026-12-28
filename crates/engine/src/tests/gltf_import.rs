@@ -83,6 +83,75 @@ fn components(s: &mut Session) -> Vec<Value> {
     run(s, "component.list", json!({}))["components"].as_array().unwrap().clone()
 }
 
+#[test]
+fn a_designs_glow_survives_glb_import_and_a_second_glb_export() {
+    let dir = temp_dir("glow-round-trip");
+    let design = dir.join("lamp.solidcraft").to_string_lossy().to_string();
+    let first = dir.join("first.glb").to_string_lossy().to_string();
+    let second = dir.join("second.glb").to_string_lossy().to_string();
+    let material = |path: &str| {
+        let bytes = std::fs::read(path).unwrap();
+        let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let g: Value = serde_json::from_slice(&bytes[20..20 + length]).unwrap();
+        g["materials"].as_array().unwrap().iter().find(|m| m["name"] == "Lamp").unwrap().clone()
+    };
+    for (color, strength) in [([255, 128, 0], 0.4), ([255, 128, 0], 1.0), ([39, 165, 77], 3.125000000000001), ([0; 3], 1.0), ([0; 3], 4.0)] {
+        let mut source = Session::default();
+        run(&mut source, "solid.box", json!({"length": 7, "width": 11, "height": 17, "body_name": "Lamp"}));
+        let glow = json!({"color": color, "strength": strength});
+        run(&mut source, "appearance.assign", json!({"bodies": ["Lamp"], "name": "Lamp", "color": [32, 64, 96], "emissive": glow}));
+        run(&mut source, "file.save_as", json!({"path": design}));
+        let mut opened = Session::default();
+        run(&mut opened, "doc.open", json!({"path": design}));
+        run(&mut opened, "file.export", json!({"path": first}));
+
+        let mut imported = Session::default();
+        let reply = run(&mut imported, "file.insert_mesh", json!({"path": first}));
+        assert_eq!(reply["warnings"], json!([]), "{reply}");
+        let look = imported.doc.appearances.bodies.values().find(|l| l.name == "Lamp").unwrap();
+        assert_eq!(serde_json::to_value(look.emissive).unwrap(), glow);
+        run(&mut imported, "file.export", json!({"path": second}));
+        let (before, after) = (material(&first), material(&second));
+        // IEC sRGB: c/12.92 below the knee, ((c + .055)/1.055)^2.4 above it.
+        // These expectations come from the authored bytes, independently of either file.
+        for (at, channel) in color.into_iter().enumerate() {
+            let c = f64::from(channel) / 255.0;
+            let linear = if c <= 0.04045 { c / 12.92 } else { cad_geom::det::powf((c + 0.055) / 1.055, 2.4) };
+            assert!((before["emissiveFactor"][at].as_f64().unwrap() - linear).abs() < 1e-14);
+        }
+        if strength != 1.0 || color == [0; 3] {
+            assert_eq!(before["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"], strength);
+        }
+        // An sRGB code is decoded for export and rounded back to that same code on import.
+        // Thus the second factor equals the first, and the separate authored strength is exact,
+        // including a dim strength and a value that float32 would round to 3.125. Black keeps
+        // its explicit strength extension even at 1, preserving the authored optional glow.
+        assert_eq!(after["emissiveFactor"], before["emissiveFactor"]);
+        assert_eq!(after["extensions"]["KHR_materials_emissive_strength"], before["extensions"]["KHR_materials_emissive_strength"]);
+    }
+}
+
+#[test]
+fn an_emissive_texture_import_reports_its_warning() {
+    let dir = temp_dir("emissive-texture");
+    let mut c = cube_file();
+    c.json["nodes"] = json!([{"mesh": 0}]);
+    c.json["scenes"][0]["nodes"] = json!([0]);
+    c.json["materials"][0]["emissiveFactor"] = json!([0.0, 1.0, 0.0]);
+    c.json["materials"][0]["emissiveTexture"] = json!({"index": 0});
+    c.json["textures"] = json!([{"source": 0}]);
+    c.json["images"] = json!([{"uri": "glow.png"}]);
+    let path = c.glb(&dir, "lamp.glb");
+    let mut s = Session::default();
+    let reply = run(&mut s, "file.insert_mesh", json!({"path": path}));
+    assert!(
+        reply["warnings"].as_array().unwrap().iter().any(|w| w.as_str().is_some_and(|s| s.contains("emissive textures are not imported"))),
+        "{reply}"
+    );
+    // A unit linear green channel is sRGB 255, with the default emissive strength 1.
+    assert_eq!(serde_json::to_value(s.doc.appearances.bodies["Block"].emissive).unwrap(), json!({"color": [0, 255, 0], "strength": 1.0}));
+}
+
 /// `robot.glb`: a `Base` (Block, at x = 0.1 m) with an `Arm` (Peg, 0.05 m up Y, a quarter turn
 /// about Y), and three `Bolt` nodes all placing the Peg mesh (0.03 m apart along X).
 fn robot(dir: &std::path::Path, up: Option<&str>) -> (Session, Value, String) {
