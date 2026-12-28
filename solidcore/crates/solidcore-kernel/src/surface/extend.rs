@@ -724,6 +724,7 @@ fn widened(
     distance: f64,
 ) -> Result<Extended> {
     let grown = s.continued(k, dom, side, distance)?;
+    eprintln!("DIAG plane-widen side={side:?} distance={distance} source-step={:?} grown-step={:?}", s.step_uv_domain_with_nurb(k), grown.step_uv_domain_with_nurb(k));
     let map = |uv: Point2| -> Result<Point2> {
         grown.convert_uv_from_step_to_nurbs(k, s.convert_uv_from_nurbs_to_step(k, uv)?)
     };

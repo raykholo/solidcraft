@@ -58,6 +58,7 @@ pub use solidcore::query::edge_turn::PastCorner;
 /// Why the kernel refuses an extension as too far ([`Error::TooFar`]).
 pub use solidcore::surface::extend::ExtendRefusal;
 use solidcore::surface::extend::{Continuity, Extended};
+use solidcore::surface::implicit::{AnalyticSupport, SupportKind};
 use solidcore::surface::reach::curves_on_sides;
 use solidcore::surface::side::BoxSide;
 use solidcore::surface::surface::{Surface, SurfaceKind};
@@ -1175,6 +1176,8 @@ pub fn extend_room_to_a_turn(
 /// whole edge on it: a whole cylindrical face and a plane parallel to its axis. The kernel
 /// computes the arc length without first constructing a closed trial sheet. `None` means the
 /// caller needs its general extend-and-intersect path; it is not a refusal.
+/// A NURBS cylinder uses that query only after the kernel proves its analytic support and
+/// parametrisation; the face itself keeps its original representation.
 ///
 /// # Errors
 /// An edge outside `order`, or the kernel's errors reading the face and its plane crossing.
@@ -1193,14 +1196,36 @@ pub fn distance_to_plane(
         let Some(surf) = face_p2::surface(b, *f)? else {
             return Ok(None);
         };
-        let SurfaceKind::Cone(c) = surf.kind() else {
-            return Ok(None);
+        eprintln!("DIAG plane-source cone={} spline={}", matches!(surf.kind(), SurfaceKind::Cone(_)), matches!(surf.kind(), SurfaceKind::BSpline(_)));
+        // A cylindrical NURBS face has the same stopping event as a labelled cylinder.
+        // Prove both its support and its parametrisation before using the same query;
+        // recognising the point set alone would not justify reusing `dom` and `side`.
+        let analytic;
+        let c = match surf.kind() {
+            SurfaceKind::Cone(c) => c,
+            SurfaceKind::BSpline(net) => {
+                analytic = match AnalyticSupport::derive(k, SupportKind::Cylinder, net)
+                    .and_then(|support| support.build(k, net.copy()))
+                {
+                    Ok(s) => { eprintln!("DIAG plane-source NURBS-certified"); s },
+                    // This query is optional: an unwired recogniser leaves the existing
+                    // extend-and-intersect construction in charge, not a new refusal.
+                    Err(e @ SolidError::Unported { .. }) => { eprintln!("DIAG plane-source NURBS-unported {e:?}"); return Ok(None); },
+                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                    Err(e) => { eprintln!("DIAG plane-source NURBS-unproved {e:?}"); return Ok(None); },
+                };
+                let SurfaceKind::Cone(c) = analytic.kind() else {
+                    return Ok(None);
+                };
+                c
+            }
+            _ => return Ok(None),
         };
         let holed = face_p2::loops(b, *f, false, None)?.len() != 1;
         let dom = face_p2::uv_domain(b, *f)?;
-        let Ok(side) = whole_box_side(k, b, *f, surf, &dom, holed, picked)? else {
-            return Ok(None);
-        };
+        let selection = whole_box_side(k, b, *f, surf, &dom, holed, picked)?;
+        eprintln!("DIAG plane-source side={selection:?} dom={dom:?} holed={holed}");
+        let Ok(side) = selection else { return Ok(None); };
         let [ox, oy, oz] = origin;
         let [nx, ny, nz] = normal;
         c.distance_to_plane(
@@ -1304,6 +1329,87 @@ mod tests {
             .iter()
             .position(|&e| edge_distance(&k, &b, e, p) < 1e-9)
             .unwrap()
+    }
+
+    /// A radius-20, height-40 quarter cylinder is a sheet, so its volume is zero.
+    /// With `S(t,z) = (20 cos(t), 20 sin(t), z)`, its area element is `20 dt dz`:
+    /// the first crossing at `a` degrees gives area `800 a pi / 180`, and the added
+    /// arc is `20 (a - 90) pi / 180`. A plane with radial normal at `(a+b)/2`
+    /// and offset `20 cos((b-a)/2)` has crossings exactly at `a` and `b`.
+    /// Thus #41885 wants `1599.4 pi = 5024.66329015 mm^2`, and the working
+    /// neighbour wants `1597.6 pi = 5019.00842338 mm^2`. Keeping the neighbour's
+    /// tail from `b=359.8` to 360 adds `8 pi / 9 = 2.79252680 mm^2`.
+    ///
+    /// The raw NURBS must report the same event before any trial is built. Previously
+    /// every row returned `None` solely because it had no cone label. Reflection,
+    /// a quarter turn, swapped UV and reversed height preserve the derived area.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+    fn a_cylindrical_nurbs_sheet_reaches_its_first_plane_crossing() {
+        for (sign, turned, swap, inside_out) in [
+            (1.0, false, false, false),
+            (-1.0, false, false, false),
+            (-1.0, true, true, true),
+        ] {
+            let mut k = Kernel::default();
+            let (x, y) = if turned {
+                (Vec3::Y, -Vec3::X)
+            } else {
+                (Vec3::X, Vec3::Y)
+            };
+            let pl = Axis2Placement::new(Vec3::ZERO, x, y);
+            let mut c =
+                Cone::create_canonical(&k, &pl, 20.0, 20.0, 40.0, swap, inside_out).unwrap();
+            let (lo, hi) = if sign > 0.0 { (0.0, 90.0) } else { (-90.0, 0.0) };
+            c.adjust_step_uv_domain(&k, &Extent2d::from_bounds(lo, 0.0, hi, 40.0))
+                .unwrap();
+            let source = Surface::from(c);
+            let net = solidcore::blend::fillet_section::station::as_b_spline(&k, &source)
+                .unwrap()
+                .unwrap()
+                .into_owned();
+            let (b, _) = sheet_on(&mut k, Surface::from(net), 1e-6).unwrap();
+            let order = Order {
+                split_edges: 0,
+                faces: b.face_list().to_vec(),
+                edges: b.edge_list().to_vec(),
+                vertices: b.vertex_list().to_vec(),
+            };
+            let sheet = Body::new(b);
+            assert!(matches!(step_box(&sheet).0, SurfaceKind::BSpline(_)));
+            let at = y * (sign * 20.0) + Vec3::Z * 20.0;
+            let edge = edge_at(&sheet, &order, [at.x, at.y, at.z]);
+            for (first, second) in [(359.865_f64, 359.986_f64), (359.46, 359.8)] {
+                let mid = (sign * (first + second) * 0.5).to_radians();
+                let half = ((second - first) * 0.5).to_radians();
+                let n = x * det::cos(mid) + y * det::sin(mid);
+                let p = n * (20.0 * det::cos(half));
+                let distance = distance_to_plane(
+                    &sheet,
+                    &order,
+                    edge,
+                    [p.x, p.y, p.z],
+                    [n.x, n.y, n.z],
+                )
+                .unwrap()
+                .expect("a proved cylindrical NURBS has the plane event too");
+                let want = 20.0 * (first - 90.0).to_radians();
+                assert!((distance - want).abs() < 1e-8, "{sign} {first}: {distance}");
+                let (out, _) = extend_sheet_measured(
+                    &sheet,
+                    &order,
+                    edge,
+                    distance,
+                    Continuation::Natural,
+                    Measure::AtMiddle,
+                )
+                .unwrap();
+                let mass = out.mass_properties(1e-8).unwrap();
+                let want = 800.0 * first.to_radians();
+                assert!((mass.area - want).abs() < 1e-5, "{sign} {first}: {mass:?}");
+                assert_eq!(mass.volume, 0.0);
+            }
+        }
     }
 
     fn step_box(body: &Body) -> (SurfaceKind, Extent2d) {
