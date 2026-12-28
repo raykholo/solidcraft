@@ -3122,7 +3122,12 @@ impl Surface {
             // A curve that lies in a plane over some knot spans and leaves it over
             // others (#19912): those spans become ranges, and the general solve looks for
             // crossings over the rest.
-            let split = if dist_to_surface <= distance_tolerance {
+            // The usual construction runs first, unchanged. Only the touch retry
+            // requires the whole-span certificate even for a close sampled drop:
+            // a sampled residual can miss a departure between its readings.
+            let split = if dist_to_surface <= distance_tolerance
+                && !k.contact_readings().crossings().takes_touches()
+            {
                 None
             } else {
                 self.spans_in_plane(k, handles, curve, interval, distance_tolerance)?
@@ -3153,6 +3158,9 @@ impl Surface {
                 (split, _) => split,
             };
 
+            if let Some((ranges, gaps)) = &split {
+                eprintln!("DIAG support touches={} interval={interval:?} dropped={dist_to_surface} tolerance={distance_tolerance} ranges={} gaps={gaps:?}", k.contact_readings().crossings().takes_touches(), ranges.len());
+            }
             // Otherwise: a range solution per dropped curve
             let Some((ranges, span_gaps)) = split else {
                 for uv_curve in &uv_curves {
