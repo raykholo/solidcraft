@@ -1567,11 +1567,13 @@ fn rail_surface_normal(
     tsect: &TsectPnt,
 ) -> Result<Vec3> {
     let uv = tsect.uv_pos(srf(rail_index, OP_RAIL_EU)?);
-    solvers
+    let base = solvers
         .offset_surface(fb, g, rail_index)?
         .ok_or_else(|| missing_set_up(OP_RAIL_EU, FilletSetUp::RailOffsetSurface))?
-        .base_surface()
-        .evaluate_normal_extending(k, uv, Side::Left, Side::Left)
+        .base_surface();
+    with_out_of_bounds_enabled_in_place(base, || {
+        base.evaluate_normal(k, uv, Side::Left, Side::Left)
+    })
 }
 
 /// Where the planes through `feet` square to the unit `normals` meet in the section's plane,
