@@ -1326,6 +1326,7 @@ impl FilletSession<'_> {
         // (#2715; a clone's surfaces have no owner, so the caller's body would save none)
         let saved = self.objects.target.snapshot()?;
         let result = self.keep_features_steps(k);
+        eprintln!("P42565 keep_in_fills={} result={result:?}", self.executive.options.keep_in_fills);
         if result.is_err() {
             self.objects.target.restore(saved);
         }
@@ -1457,6 +1458,7 @@ impl FilletSession<'_> {
                 }
             }
         }
+        eprintln!("P42565 supports={supports:?} concave={concave:?} on_two={on_two_edges:?}");
         let on_tol = 10.0 * tol;
         // A crease off a planar wall is exact; any other is fitted, within a tenth of the
         // fillet's tolerance, as the fillet's own fitted sections are.
@@ -2097,6 +2099,9 @@ impl FilletSession<'_> {
             .into_iter()
             .filter(|feature| !feature.creases.is_empty())
             .collect();
+        for f in &kept {
+            eprintln!("P42565 kept support={:?} fills={} continued={} mouth={} creases={}", f.support, f.fills, f.continued, f.mouth, f.creases.len());
+        }
         if kept.is_empty() {
             return Ok(false);
         }
@@ -2279,6 +2284,7 @@ impl FilletSession<'_> {
             }
             taken.extend(points_on(k, self.objects.target, &faces)?);
         }
+        eprintln!("P42565 gone={gone:?} stops={stops:?} of {target_faces}");
         for f in gone {
             delete(k, self.objects.target, f)?;
         }
