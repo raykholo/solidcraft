@@ -4267,6 +4267,11 @@ impl CircularCrossSectionFsg {
         if let Some(b) = shortly {
             b.law.count_proof_pieces(gn.pieces);
         }
+        match &first {
+            Ok(Some(_)) => eprintln!("ROUND_DEFINITION made"),
+            Ok(None) => eprintln!("ROUND_DEFINITION station construction declined"),
+            Err(error) => eprintln!("ROUND_DEFINITION error: {error}"),
+        }
         match first {
             Err(ref e) if matches!(e.blend_failure(), Some(BlendFailure::NotCertified { .. })) => {
                 if let (Some(r0), Some(b)) = (constant_law_radius, ball.law.as_ref()) {

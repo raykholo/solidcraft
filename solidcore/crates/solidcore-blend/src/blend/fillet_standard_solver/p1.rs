@@ -3697,6 +3697,8 @@ impl CircularCrossSectionFsg {
             }
         }
 
+        eprintln!("ROUND_SECTIONS kept: count={} first={:?} last={:?} rail={:?}", params.len(), params.first(), params.last(), rail1.natural_interval());
+
         // a point section takes the nearest circle's arcs and weights (WR-711)
         if arcs.on
             && collapse_point_sections(&mut sections, &params)?
@@ -3932,6 +3934,9 @@ impl CircularCrossSectionFsg {
                     SolverFailure::RadiusVanishes { radius },
                 ));
             } else if (radius1 - radius2).abs() > radius1 / 10.0 {
+                if kkk == 0 {
+                    eprintln!("ROUND_SECTION skipped: t={t} r1={radius1} r2={radius2} rail={:?}", rail1.natural_interval());
+                }
                 // skip adding a cross section for this parameter value
                 // But put something into the arrays (on 1st pass), to keep the indexing correct. [B663]
                 if kkk == 0 {

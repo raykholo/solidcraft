@@ -477,6 +477,7 @@ pub fn merge_knot_vectors(
     let s = |j: usize| at(sk, j, OP);
 
     if (r(0)? - s(0)?).abs() > PTOL || (r(mr)? - s(ms)?).abs() > PTOL {
+        eprintln!("SKIN_KNOT_ENDS: skin=({},{}) rail=({},{}) degree={p}", r(0)?, r(mr)?, s(0)?, s(ms)?);
         return Err(SolidError::nurbs(OP, NurbsFailure::Input));
     }
 

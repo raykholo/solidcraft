@@ -2057,7 +2057,11 @@ impl GnSectionFsg {
                 Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => {
                     return Err(e)
                 }
-                Err(_) if feet_check => return Ok(None),
+                Err(error) if feet_check => {
+                    eprintln!("ROUND_STATION solve: j={j} s={s} seed={seed:?} radii={r:?} sides={side:?}");
+                    eprintln!("ROUND_STATION cause: {error}");
+                    return Ok(None);
+                }
                 Err(e) => return Err(e),
             };
             for (f, &rf) in r.iter().enumerate() {
@@ -2077,7 +2081,10 @@ impl GnSectionFsg {
                         s
                     };
                     let rail: &BSplineCurve = if f == 0 { rail1 } else { rail2 };
-                    if rail.evaluate_point(at)?.distance(rho) > tol {
+                    let gap = rail.evaluate_point(at)?.distance(rho);
+                    if gap > tol {
+                        eprintln!("ROUND_STATION foot: j={j} s={s} cp={at} rail={f} gap={gap} tol={tol}");
+                        eprintln!("ROUND_STATION seed: {seed:?} radii={r:?} sides={side:?}");
                         return Ok(None);
                     }
                     continue;
