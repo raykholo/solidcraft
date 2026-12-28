@@ -8643,6 +8643,87 @@ fn a_blind_rim_notch_closes_with_its_seam_in_each_quarter() {
     }
 }
 
+/// The lower notch is the report's block reflected about z = 25. Moving y = 10
+/// to 12 makes a 20 by 22 by 50 prism. The whole radius-1.2 pocket is then
+/// inside it and removes pi * 1.2^2 * 10, so V = 22000 - 14.4 pi. The six
+/// block faces gain a wall and floor; twelve edges gain two circles and a seam;
+/// eight vertices gain its ends: [8, 15, 10]. The upper neighbor has the same
+/// volume and topology and already builds. Without the ruling certificate fix
+/// the lower input rejects the shared seam before recognition, with `PastSide`.
+#[test]
+fn a_lower_blind_rim_notch_and_its_upper_neighbor_close_to_equal_pockets() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.2 * 1.2 * 10.0;
+    for lower in [false, true] {
+        let b = block_with_blind_rim_notch(9.5, [1.0, 0.0]);
+        if lower {
+            b.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 0.0, 50.0, 1.0],
+            ])
+            .unwrap();
+        }
+        moved_to(&b, &[[0.0, 10.0, 25.0]], 2.0, want, [8, 15, 10]);
+    }
+}
+
+/// Reflecting the lower notch in x or cyclically exchanging (x,y,z) with
+/// (z,x,y) preserves the prism volume 20 * 22 * 50 and the removed pocket
+/// volume pi * 1.2^2 * 10 derived above. The face moved is transformed too.
+/// The identity case pins the measured lower failure, so this test fails on
+/// the old certificate even if another transform happens to mask its rounding.
+#[test]
+fn a_lower_blind_rim_notch_closes_when_mirrored_or_its_axis_is_exchanged() {
+    all_fixes();
+    let want = 20.0 * 22.0 * 50.0 - PI * 1.2 * 1.2 * 10.0;
+    for (motion, picked) in [
+        (
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [0.0, 10.0, 25.0],
+        ),
+        (
+            [
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [0.0, 10.0, 25.0],
+        ),
+        (
+            [
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [25.0, 0.0, 10.0],
+        ),
+    ] {
+        let b = block_with_blind_rim_notch(9.5, [1.0, 0.0]);
+        b.transform(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 0.0, 50.0, 1.0],
+        ])
+        .unwrap();
+        // Keep the identity case identical to the measured input: another
+        // record round trip can re-read its analytic frame differently.
+        if picked != [0.0, 10.0, 25.0] || motion[0][0] != 1.0 {
+            b.transform(&motion).unwrap();
+        }
+        moved_to(&b, &[picked], 2.0, want, [8, 15, 10]);
+    }
+}
+
 /// A round body's top and the notch floor both touch only the moved side and
 /// notch walls. Their outward normals distinguish them even with identical
 /// adjacency. Moving the side from radius 10 to 12 leaves a complete blind

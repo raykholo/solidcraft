@@ -1212,6 +1212,95 @@ pub fn curve_lies_on(curve: &BSplineCurve, a: &Implicit) -> Result<bool> {
     Ok(true)
 }
 
+/// Whether `curve` follows a cylinder's straight rulings, using the cylinder's stored
+/// net rather than planes reconstructed from its rounded analytic frame. The caller has
+/// already established that `cylinder` is a cylinder. Its generating direction supplies
+/// two points of the axis direction, including swapped nets and generators written at
+/// higher degree or at nonuniform speed.
+///
+/// For homogeneous generator ends `(A, a)`, `(B, b)`, the direction is `G = a B - b A`.
+/// With the curve's first control point `(C, c)`, every control point `(H, w)` must satisfy
+/// `G cross (c H - w C) = 0`. These linear homogeneous identities prove the entire curve
+/// lies on one line parallel to the generator, including rational and multi-span curves.
+/// The first point fixes the line; this does not prove that point is on the cylinder.
+/// No point is sampled and no angular or distance tolerance is used. [`Scalar`] carries
+/// each stored coordinate's rounding and every product's and subtraction's own rounding;
+/// there is no normalization or subtraction of nearly equal squared lengths.
+///
+/// # Errors
+///
+/// Those of making or reading the cylinder's NURB; `SM_ERR` without curve NURB data.
+pub fn curve_follows_ruling(k: &Kernel, curve: &BSplineCurve, cylinder: &Cone) -> Result<bool> {
+    use crate::nurbs::b_spline_surface::SurfParamType::{U, V};
+    use crate::nurbs::math::CPoint;
+
+    let mut made;
+    let cylinder = if cylinder.rev.base().gw_nurb().is_none() {
+        made = cylinder.clone();
+        made.make_nurb(k)?;
+        &made
+    } else {
+        cylinder
+    };
+    let (nu, nv, points) = cylinder.rev.base().control_points()?;
+    let ends = match cylinder.rev.gen_dir_param_extent().1 {
+        U => nu.checked_sub(1).and_then(|i| i.checked_mul(nv)),
+        V => nv.checked_sub(1),
+        _ => return Ok(false),
+    };
+    let (Some(a), Some(b)) = (points.first(), ends.and_then(|i| points.get(i))) else {
+        return Ok(false);
+    };
+    let nurb = curve
+        .nurb
+        .as_ref()
+        .ok_or_else(|| SolidError::surface(OP, SurfaceFailure::CurveWithoutNurb))?;
+    let Some(first) = nurb.cpts().first() else {
+        return Ok(false);
+    };
+    let homogeneous = |p: &CPoint| {
+        let z = if p.z == NOZ { 0.0 } else { p.z };
+        let w = if p.w == NOW { 1.0 } else { p.w };
+        [p.x, p.y, z, w].map(Scalar::near)
+    };
+    let [ax, ay, az, aw] = homogeneous(a);
+    let [bx, by, bz, bw] = homogeneous(b);
+    if aw.v == 0.0 || bw.v == 0.0 {
+        return Ok(false);
+    }
+    let g = [
+        aw.mul(bx).sub(bw.mul(ax)),
+        aw.mul(by).sub(bw.mul(ay)),
+        aw.mul(bz).sub(bw.mul(az)),
+    ];
+    // A collapsed generator supplies no direction. Non-finite values certify nothing.
+    let finite = |s: Scalar| s.v.is_finite() && s.r.is_finite();
+    if !g.into_iter().all(finite) || !g.into_iter().any(|s| s.v.abs() > s.r) {
+        return Ok(false);
+    }
+    let [cx, cy, cz, cw] = homogeneous(first);
+    if cw.v == 0.0 {
+        return Ok(false);
+    }
+    let [gx, gy, gz] = g;
+    for p in nurb.cpts() {
+        let [hx, hy, hz, hw] = homogeneous(p);
+        let dx = cw.mul(hx).sub(hw.mul(cx));
+        let dy = cw.mul(hy).sub(hw.mul(cy));
+        let dz = cw.mul(hz).sub(hw.mul(cz));
+        for cross in [
+            gy.mul(dz).sub(gz.mul(dy)),
+            gz.mul(dx).sub(gx.mul(dz)),
+            gx.mul(dy).sub(gy.mul(dx)),
+        ] {
+            if !finite(cross) || !cross.vanishes() {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// The plane `form` lies on, certified by [`lies_on`]: through its first control point,
 /// normal to the two of its control points' chords from there that span the most (the
 /// farthest point, then the one farthest off that chord), so the normal is as well
@@ -8363,6 +8452,76 @@ mod tests {
             curve_distance_bound(&far, &cylinder, [0.0, 0.0]).unwrap(),
             None
         );
+    }
+
+    /// At (1.2, 9.5), a vertical seam spans 10 mm. A re-read frame's transverse
+    /// normal (1, 0, 5.921189464667501e-15) gives a false residual 5.9212e-14.
+    /// At z = 0..10 the old plane bound is `gamma(24) * 19`, about 5.0626e-14;
+    /// at z = 40..50 it is `gamma(24) * 100`, about 2.6645e-13. The same ruling
+    /// must certify at either height. Reading its direction from the stored generator
+    /// avoids that frame error. A rational straight curve also certifies, but a middle
+    /// control point displaced by 1e-5 does not: endpoints alone are insufficient.
+    #[test]
+    fn a_ruling_uses_its_stored_generator_instead_of_the_reread_frame() {
+        use crate::nurbs::crv_basic::Curve as NurbCurve;
+        use crate::nurbs::math::CPoint;
+
+        let k = Kernel::default();
+        for (z, swap) in [(0.0, false), (40.0, false), (0.0, true), (40.0, true)] {
+            let mut cylinder = Cone::new_cylinder_bounded(
+                Point3::new(0.0, 9.5, z),
+                Vec3::X,
+                Vec3::Y,
+                1.2,
+                0.0,
+                360.0,
+                10.0,
+                swap,
+                false,
+                true,
+            );
+            cylinder.make_nurb(&k).unwrap();
+            let first = Point3::new(1.2, 9.5, z);
+            let line = BSplineCurve::from_nurb(
+                NurbCurve::new(
+                    vec![
+                        CPoint::new(first.x, first.y, z, NOW),
+                        CPoint::new(first.x, first.y, z + 10.0, NOW),
+                    ],
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                )
+                .unwrap(),
+                3,
+                false,
+            );
+            let plane = Implicit::Plane {
+                origin: first,
+                normal: Vec3::new(1.0, 0.0, 5.921_189_464_667_501e-15),
+            };
+            assert_eq!(curve_lies_on(&line, &plane).unwrap(), z == 40.0);
+            assert!(curve_follows_ruling(&k, &line, &cylinder).unwrap());
+            for bow in [0.0, 1e-5] {
+                let rational = BSplineCurve::from_nurb(
+                    NurbCurve::new(
+                        vec![
+                            CPoint::new(first.x, first.y, z, 1.0),
+                            CPoint::new((first.x + bow) * 0.5, first.y * 0.5, (z + 5.0) * 0.5, 0.5),
+                            CPoint::new(first.x, first.y, z + 10.0, 1.0),
+                        ],
+                        2,
+                        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    )
+                    .unwrap(),
+                    3,
+                    false,
+                );
+                assert_eq!(
+                    curve_follows_ruling(&k, &rational, &cylinder).unwrap(),
+                    bow == 0.0
+                );
+            }
+        }
     }
 
     /// A straight segment 100 long held 1e-10 off the plane z = 0 (both ends at that height)

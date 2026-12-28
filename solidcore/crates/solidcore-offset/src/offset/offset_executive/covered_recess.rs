@@ -97,7 +97,7 @@ use crate::math::{Point2, Point3, Vec3};
 use crate::nurbs::b_spline_curve::{BSplineCurve, NurbCircleParam, ProjectionType};
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
-use crate::surface::implicit::{curve_lies_on, Implicit};
+use crate::surface::implicit::{curve_follows_ruling, curve_lies_on, Implicit};
 use crate::surface::surface::p2::SurfaceKind;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::Surface;
@@ -718,19 +718,18 @@ impl OffsetExecutive {
                 {
                     return Ok(None);
                 }
-                // Two plane identities prove the entire trim is one ruling,
-                // rather than recognising a straight edge from samples.
+                // Prove the entire trim follows the stored cylinder's rulings.
+                // A frame re-read from the net can tilt by its construction's
+                // rounding; planes through one end with those rounded normals
+                // do not carry that error, especially after reflection.
                 let Some(curve) = edge::create_trimmed_nurbs_curve(k, b, e)? else {
                     return Ok(None);
                 };
                 let Some(form) = curve.bspline_part(k)? else {
                     return Ok(None);
                 };
-                let at = curve.evaluate_point(k, curve.natural_interval().min())?;
-                for normal in [frame.x_axis(), frame.y_axis()] {
-                    if !curve_lies_on(&form, &Implicit::Plane { origin: at, normal })? {
-                        return Ok(None);
-                    }
+                if !curve_follows_ruling(k, &form, c)? {
+                    return Ok(None);
                 }
                 if !neighbours.contains(h) {
                     neighbours.push(*h);
