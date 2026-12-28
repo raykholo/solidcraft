@@ -21714,6 +21714,8 @@ fn a_variable_round_whose_split_at_a_slight_law_corner_fails_is_built_as_before(
 /// c r = (10 - 3 pi) / (12 - 3 pi) r inside the wall, so it sweeps (1 - pi/4) r^2 (R - c r) an
 /// angle. That circle is square to the rim where the ball's is tilted by the law's slope, which
 /// takes less than 3e-4 mm3 more here.
+/// The last four rims also build after the exact quarter turn `(x, y, z) -> (x, -z, y)`:
+/// its determinant is 1, so the volume derivation and required splits are unchanged.
 #[test]
 fn a_smooth_variable_round_of_a_cylinder_rim_is_whole_only_where_its_pieces_leave_its_edges() {
     use std::f64::consts::PI;
@@ -21732,20 +21734,36 @@ fn a_smooth_variable_round_of_a_cylinder_rim_is_whole_only_where_its_pieces_leav
         (20.68, 12.31, 0.5, (0.27, 0.563), true),
     ];
     let mut failures = Vec::new();
-    for (radius, height, r0, (at, r1), is_split) in cases {
-        let case = format!("cylinder {radius} x {height}, {r0} to {r1} at {at}");
+    let placed = cases.into_iter().flat_map(|case| {
+        [(case, false)]
+            .into_iter()
+            .chain(case.4.then_some((case, true)))
+    });
+    for ((radius, height, r0, (at, r1), is_split), turned) in placed {
+        let case = format!("cylinder {radius} x {height}, {r0} to {r1} at {at}, turned={turned}");
         // two cubics meeting at the middle point with no slope, that of the line between the
         // rim's two ends, and leaving the ends along the line to the middle point
         let third = (r1 - r0) / 3.0;
         let radii = [r0, r0 + third, r1, r1, r1, r0 + third, r0];
         let knots = [0.0, 0.0, 0.0, 0.0, at, at, at, 1.0, 1.0, 1.0, 1.0];
         let b = make_cylinder([0.0; 3], radius, height).unwrap();
-        let rim = edge_at(&b, [0.0, radius, height]);
-        let start = vertex_at(&b, [radius, 0.0, height]);
+        if turned {
+            b.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, -1.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+        }
+        let place = |[x, y, z]| if turned { [x, -z, y] } else { [x, y, z] };
+        let rim = edge_at(&b, place([0.0, radius, height]));
+        let start = vertex_at(&b, place([radius, 0.0, height]));
         if let Err(e) = fillet_variable(&b, rim, start, 3, &knots, &radii) {
             failures.push(format!("{case}: {e:?}"));
             continue;
         }
+        eprintln!("CYLINDER_RIM made: {case} faces={} expected_split={is_split}", b.counts().unwrap()[0]);
         // the wall, the two ends and the round
         if (b.counts().unwrap()[0] > 4) != is_split {
             failures.push(format!("{case}: split is not {is_split}"));
@@ -48079,6 +48097,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
     let mut reflected_volumes = Vec::new();
     let mut failures = Vec::new();
     for (cut, mirror) in [(false, false), (true, false), (true, true)] {
+        eprintln!("SPLINE_WALL case: points={} cut={cut} mirror={mirror}", roof.len());
         all_fixes();
         let roof_spans = fit_beziers(&vecs(&roof), false).unwrap();
         for span in &roof_spans {
@@ -48228,6 +48247,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
             &radii,
         );
         if let Err(error) = made {
+            eprintln!("SPLINE_WALL refused: cut={cut} mirror={mirror}: {error:?}");
             failures.push(format!(
                 "{} points, cut={cut}, mirror={mirror}: {error:?}",
                 roof.len()
@@ -48243,6 +48263,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
             ));
         }
         let after = volume(&body);
+        eprintln!("SPLINE_WALL made: cut={cut} mirror={mirror} before={before} after={after} valid={}", report.is_valid());
         if !(18.0 * a..before).contains(&after) {
             failures.push(format!(
                 "{} points, cut={cut}, mirror={mirror}: volume {after} of {before}",

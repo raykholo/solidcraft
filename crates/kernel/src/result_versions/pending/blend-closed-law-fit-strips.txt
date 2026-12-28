@@ -1,0 +1,1 @@
+blend: closed variable rounds and requested strips retain the adaptive radius-fit joints that place their checked pieces (#42139)
