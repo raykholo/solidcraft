@@ -1,0 +1,4 @@
+solidcore-blend a_supplied_smooth_law
+solidcore-ops a_smooth_round_of_an_extruded_wall
+solidcore-ops a_smooth_variable_round_beside
+solidcore-ops smooth_variable
