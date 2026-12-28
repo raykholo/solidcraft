@@ -1597,8 +1597,10 @@ pub(crate) fn intersect_revolved_into<T: Revolved + ?Sized, R: Revolved + ?Sized
     let y_axis = me.position.y_axis();
     let z_axis = me.position.z_axis();
 
+    crate::p42800!(k, "phase=revolved-dispatch origin1={} axis1={} origin2={} axis2={} axis_dot={:.17e} angular_tol={:.17e} approx={:.17e}", crate::p42800::xyz(k, origin), crate::p42800::raw(z_axis), crate::p42800::xyz(k, other_origin), crate::p42800::raw(other_z_axis), z_axis.dot(other_z_axis), angular_tolerance, approx_tol_3d.unwrap_or(-1.0));
     // no work - coordinate systems are not parallel
     if !z_axis.is_parallel_to(other_z_axis, angular_tolerance) {
+        crate::p42800!(k, "phase=revolved-dispatch-end reason=nonparallel more=true count={}", out.curves_3d.len());
         return Ok(true);
     }
 

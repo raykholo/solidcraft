@@ -1983,6 +1983,7 @@ impl SurfOfRevolution {
         let axis = self.position.z_axis();
         let ang_tol_rad = EFF_ZERO_SQRT;
         let tol = approx_tol_3d.unwrap_or(EFF_ZERO_SQRT);
+        crate::p42800!(k, "phase=revolved-plane-start plane_origin={} plane_normal={} axis={} approx={:.17e} contact={:.17e}", crate::p42800::xyz(k, plane_origin), crate::p42800::raw(plane_normal), crate::p42800::raw(axis), tol, contact_tol);
 
         // the generator's out-of-bounds flag is the surface's during the call
         // (SmTemporaryChangeValue)
@@ -2028,6 +2029,7 @@ impl SurfOfRevolution {
             let vec_between = self.position.origin() - plane_origin;
             let dist_plane_to_center = vec_between.dot(plane_normal);
             if dist_plane_to_center.abs() > tol {
+                crate::p42800!(k, "phase=revolved-plane-end reason=offset-meridian more=true distance={:.17e} tol={:.17e} count={}", dist_plane_to_center, tol, out.curves_3d.len());
                 return Ok(true);
             }
 

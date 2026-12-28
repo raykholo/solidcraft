@@ -700,6 +700,7 @@ impl<O: ClassObject> CurveClassification<O> {
             let this = self.at(i)?;
             let common = contained_mid(this.mid.point_class())
                 && contained_mid(other.at(i)?.mid.point_class());
+            crate::p42800!(k, "phase=extract-decision interval={} range=({:.17e},{:.17e}) class1={:?} class2={:?} kept={}", i, this.interval.min(), this.interval.max(), this.mid.point_class(), other.intervals().get(i).map(|part| part.mid.point_class()), common);
             if common {
                 let mut curve = self.curve_geometry(geometry)?.copy(k)?;
                 let mut interval = this.interval;

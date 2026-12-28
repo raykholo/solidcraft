@@ -2170,7 +2170,15 @@ impl SurfaceIntersector<'_> {
             arch = self.step_on_tangent_rim_arch(k, &prev_tsp, guess, step_size)?;
         }
         if let Some(point) = arch {
-            return self.check_next_span(k, prev, next, &prev_tsp, point, res);
+            let checked = self.check_next_span(k, prev, next, &prev_tsp, point, res);
+            match &checked {
+                Ok(r) if !r.found_good_point || r.clipped || r.boundary_hit => {
+                    crate::p42800!(detail k, "phase=arch-span good={} clipped={} boundary={} requested={:.17e} clipped_step={:.17e} prev={}", r.found_good_point, r.clipped, r.boundary_hit, unclipped_step_size, step_size, crate::p42800::xyz(k, prev_tsp.crv_pos()));
+                }
+                Err(e) => { crate::p42800!(k, "phase=arch-span error={}", e); }
+                _ => {}
+            }
+            return checked;
         }
 
         let mut tacnode =
@@ -2723,6 +2731,7 @@ impl SurfaceIntersector<'_> {
         step: f64,
     ) -> Result<Option<TsectPnt>> {
         if prev.point_type != IntersectionPointType::Crossing {
+            crate::p42800!(detail k, "phase=arch-reject guard=previous-type type={:?} prev={} step={:.17e}", prev.point_type, crate::p42800::xyz(k, prev.crv_pos()), step);
             return Ok(None);
         }
         let surfaces = [SrfIndex::First, SrfIndex::Second];
@@ -2762,6 +2771,7 @@ impl SurfaceIntersector<'_> {
             && (separation - major).abs() <= rounding
             && (r - minor).abs() <= rounding)
         {
+            crate::p42800!(detail k, "phase=arch-reject guard=placement R={:.17e} r={:.17e} minor={:.17e} separation={:.17e} axis_dot={:.17e} equatorial={:.17e} rounding={:.17e} approx={:.17e}", major, r, minor, separation, axial.dot(around), from_torus.dot(around), rounding, self.this_approx_tol_3d);
             return Ok(None);
         }
         let origin = t.origin() + from_torus;
@@ -2773,6 +2783,7 @@ impl SurfaceIntersector<'_> {
         if old_z.abs() <= rounding
             || (old_x + old_z * old_z / (4.0 * major)).abs() > self.this_approx_tol_3d
         {
+            crate::p42800!(detail k, "phase=arch-reject guard=old-factor local=({:.17e},{:.17e},{:.17e}) factor={:.17e} rounding={:.17e} approx={:.17e} step={:.17e}", old_x, old_y, old_z, old_x+old_z*old_z/(4.0*major), rounding, self.this_approx_tol_3d, step);
             return Ok(None);
         }
         let (x, y, z, tangent) = if dy.abs() > dz.abs() {
@@ -2780,6 +2791,7 @@ impl SurfaceIntersector<'_> {
             let x = -crate::geom::vector3d::sqrt((r - y) * (r + y));
             let z = crate::geom::vector3d::sqrt(-4.0 * major * x).copysign(old_z);
             if !(x < -rounding && z.abs() > rounding) {
+                crate::p42800!(detail k, "phase=arch-reject guard=around-coordinate x={:.17e} y={:.17e} z={:.17e} rounding={:.17e}", x,y,z,rounding);
                 return Ok(None);
             }
             let dx_dy = -y / x;
@@ -2795,6 +2807,7 @@ impl SurfaceIntersector<'_> {
             let x = -z * z / (4.0 * major);
             let y = crate::geom::vector3d::sqrt((r - x) * (r + x)).copysign(old_y);
             if !y.is_finite() || y.abs() <= rounding {
+                crate::p42800!(detail k, "phase=arch-reject guard=axial-coordinate x={:.17e} y={:.17e} z={:.17e} rounding={:.17e}", x,y,z,rounding);
                 return Ok(None);
             }
             let dx_dz = -z / (2.0 * major);
@@ -2802,11 +2815,13 @@ impl SurfaceIntersector<'_> {
             (x, y, z, tangent * dz.signum())
         };
         if tangent.dot(d) <= 0.0 {
+            crate::p42800!(detail k, "phase=arch-reject guard=direction dot={:.17e}", tangent.dot(d));
             return Ok(None);
         }
         let root = origin + radial * x + around * y + axial * z;
         let mut uvs = guess;
         let mut boundary = false;
+        let mut p42800_inversions = Vec::new();
         // Invert on each regular surface separately. The STEP generator inverse loses
         // accuracy near its circle's extrema, even for points exactly on the arch.
         for ((s, domain), uv) in surfaces.into_iter().zip(self.uv_domains).zip(&mut uvs) {
@@ -2818,17 +2833,22 @@ impl SurfaceIntersector<'_> {
                 *uv,
             )?;
             if !solve.found || solve.solution.start.solution_value > rounding {
+                crate::p42800!(detail k, "phase=arch-reject guard=inversion surface={:?} found={} residual={:.17e} rounding={:.17e} root={} old={} step={:.17e}", s, solve.found, solve.solution.start.solution_value, rounding, crate::p42800::xyz(k, root), crate::p42800::xyz(k, prev.crv_pos()), step);
                 return Ok(None);
             }
             *uv = Point2::new(
                 solve.solution.start.param(0)?,
                 solve.solution.start.param(1)?,
             );
+            if k.p42800.is_some() {
+                p42800_inversions.push((s, solve.found, solve.solution.start.solution_value, *uv, domain.contains_point(*uv, 0.0)));
+            }
             boundary |= domain
                 .is_point_on_boundary(*uv, EFF_ZERO * (1.0 + domain.max_dimension()))
                 .0;
         }
         if z == 0.0 && !boundary {
+            crate::p42800!(detail k, "phase=arch-reject guard=rim-without-boundary root={}", crate::p42800::xyz(k, root));
             return Ok(None);
         }
         let mut point = TsectPnt::zeroed();
@@ -2837,6 +2857,12 @@ impl SurfaceIntersector<'_> {
         self.compute_point_values(k, uvs, &mut point, Some(prev), None)?;
         if z != 0.0 {
             point.point_type = IntersectionPointType::Crossing;
+        }
+        if boundary || z == 0.0 || crate::p42800::first(k, "arch-candidate") {
+            for (s, found, residual, uv, inside) in p42800_inversions {
+                crate::p42800!(k, "phase=arch-inversion side={:?} found={} residual={:.17e} rounding={:.17e} uv=({:.17e},{:.17e}) inside={} boundary={}", s, found, residual, rounding, uv.x, uv.y, inside, boundary);
+            }
+            crate::p42800!(k, "phase=arch-boundary independent={} local=({:.17e},{:.17e},{:.17e}) root={} result={} type={:?} step={:.17e} boundary={}", if dy.abs()>dz.abs() { "around" } else { "axial" }, x,y,z,crate::p42800::xyz(k, root),crate::p42800::xyz(k, point.crv_pos()),point.point_type,step,boundary);
         }
         Ok(Some(point))
     }

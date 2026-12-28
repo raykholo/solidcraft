@@ -858,6 +858,26 @@ pub fn find_radial_sector_between(
         }
     }
 
+    crate::p42800::radial_phase(k, b, e);
+    crate::p42800!(k, "phase=radial-start edge={:?} classify_eu={:?} orientation={:?} region={:?} candidates={}", e, classify_eu, required_orientation, region, cands.len());
+    if crate::p42800::active(k) {
+        for &eu in &cands {
+            crate::p42800!(k, "phase=radial-candidate edge={:?} eu={:?} face={:?}", e, eu, eu1::face(b, eu).ok().flatten());
+            if let Ok(Some(f)) = eu1::face(b, eu) {
+                if let Ok(face) = b.face(f) {
+                    if let Some(surface) = &face.surface { crate::p42800::support(k, surface); }
+                }
+            }
+        }
+        let cb = other.as_deref().unwrap_or(&*b);
+        if let Ok(Some(f)) = eu1::face(cb, classify_eu) {
+            crate::p42800!(k, "phase=radial-classified face={:?}", f);
+            if let Ok(face) = cb.face(f) {
+                if let Some(surface) = &face.surface { crate::p42800::support(k, surface); }
+            }
+        }
+        crate::p42800::edge(k, "radial-edge", b, e);
+    }
     // no work - no candidate edgeuses after culling
     if cands.is_empty() {
         return Err(SolidError::topology(OP, TopologyFailure::NoRadialCandidate));
@@ -884,6 +904,7 @@ pub fn find_radial_sector_between(
     // neck 0.018 mm wide, the walls within 1e-5 of each other, and the steps that ran on past
     // the next tip put the face in the holes' space.
     if let Some(eu) = sector_at_edge(k, b, e, &cands, other.as_deref_mut(), classify_eu)? {
+        crate::p42800!(k, "phase=radial-at-edge chosen={:?}", eu);
         out.radial_edgeuse = Some(eu);
         return Ok(out);
     }
@@ -920,6 +941,7 @@ pub fn find_radial_sector_between(
                 }
             };
 
+            crate::p42800!(k, "phase=radial-stepped edge={:?} eu={:?} parameter={:.17e} class={:?} side={:?}", e, eu, param, class, side);
             let Some(sector) = sector_of_class(b, e, eu, class)? else {
                 continue;
             };
@@ -938,6 +960,7 @@ pub fn find_radial_sector_between(
         }
     }
 
+    crate::p42800!(k, "phase=radial-end parted={} beyond={} refused={}", parted.is_some(), beyond.is_some(), parted.is_none() && beyond.is_none());
     // No valid answers found is a valid case.
     parted
         .or(beyond)
@@ -1010,7 +1033,7 @@ fn sector_at_edge(
         let mut inside = None;
         let mut clear = true;
         for &eu in cands {
-            match radial_sector_classify_at_edge(
+            let reading = radial_sector_classify_at_edge(
                 k,
                 (&mut *b).into(),
                 e,
@@ -1018,7 +1041,12 @@ fn sector_at_edge(
                 eu,
                 other.as_deref_mut().map(BrepEdit::new),
                 classify_eu,
-            ) {
+            );
+            match &reading {
+                Ok(class) => { crate::p42800!(k, "phase=radial-at-edge edge={:?} eu={:?} parameter={:.17e} class={:?}", e, eu, param, class); }
+                Err(error) => { crate::p42800!(k, "phase=radial-at-edge edge={:?} eu={:?} parameter={:.17e} error={}", e, eu, param, error); }
+            }
+            match reading {
                 Ok(Some(RadialSectorClass::Inside)) => {
                     inside = Some(eu);
                     break;

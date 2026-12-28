@@ -3935,6 +3935,9 @@ pub struct MemoKeyText(
 /// independent kernels never interfere.
 #[derive(Debug)]
 pub struct Kernel {
+    /// Print-only state for the isolated elbow/rod probe; never read by geometry.
+    #[doc(hidden)]
+    pub p42800: Option<Arc<crate::p42800::Trace>>,
     /// Geometric tolerances.
     pub tolerances: Tolerances,
     /// The seed of every generator a call makes for its random draws
@@ -4240,6 +4243,7 @@ impl Kernel {
     pub(crate) fn metadata_view(&self, context: &Context) -> Self {
         let k = self;
         Kernel {
+            p42800: k.p42800.as_ref().map(|trace| Arc::new(trace.view())),
             tolerances: k.tolerances,
             seed: k.seed,
             caches: Caches {
@@ -4429,6 +4433,7 @@ impl Kernel {
     #[must_use]
     pub fn new(options: &KernelOptions) -> Self {
         Self {
+            p42800: None,
             tolerances: options.tolerances,
             seed: options.seed,
             caches: Caches::default(),

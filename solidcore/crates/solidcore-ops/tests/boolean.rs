@@ -16296,6 +16296,105 @@ fn cylinder_cut_by_top_tangent_torus_satisfies_volume_identities() {
     }
 }
 
+/// Print-only investigation of #42800. Run this one test in isolation with
+/// --nocapture --test-threads 1: session::run lends the next call the same idle
+/// kernel (LIFO), and the trace is shared with its metadata views. No added retries,
+/// tolerance changes or expected values taken from kernel output.
+#[test]
+#[allow(clippy::disallowed_methods, clippy::panic, clippy::expect_used, clippy::print_stderr)]
+fn p42800_elbow_rod_one_logged_run() {
+    use solidcore::p42800::Trace;
+    use solidcore_ops::{make_cylinder, make_torus};
+    use std::sync::Arc;
+
+    all_fixes();
+    let trace = Arc::new(Trace::default());
+    // Hand-derived section integrals in .lane/CAUSE.md. The small case is the
+    // R=40,r=10,h=2 integral scaled by 1/8; the rod still extends 30 mm outside.
+    let rows: [(&str, f64, f64, f64, f64); 7] = [
+        ("R40_r10_h0.1", 40.0, 10.0, 0.1, 31.4158567186),
+        ("R40_r10_h0.5", 40.0, 10.0, 0.5, 157.0709053723),
+        ("R40_r10_h1", 40.0, 10.0, 1.0, 314.0894434311),
+        ("R40_r10_h2", 40.0, 10.0, 2.0, 627.7598443931),
+        ("R40_r10_h3", 40.0, 10.0, 3.0, 940.5916076220),
+        ("R49.768_r7.814_h1", 49.768, 7.814, 1.0, 191.7745963863),
+        ("R20_r5_h1", 20.0, 5.0, 1.0, 627.7598443931 / 8.0),
+    ];
+    let mut failures = Vec::new();
+    let mut measurements = Vec::new();
+    for (row, major, minor, overlap, common) in rows {
+        let va = PI * PI * major * minor * minor / 2.0;
+        let vb = PI * minor * minor * (30.0 + overlap);
+        let mut got = Vec::new();
+        for (op_name, op, want) in [
+            ("join", BooleanOp::Union, va + vb - common),
+            ("cut", BooleanOp::Subtract, va - common),
+            ("intersect", BooleanOp::Intersect, common),
+        ] {
+            let name = format!("{row}_{op_name}");
+            eprintln!("P42800 case={name} start");
+            trace.case(&name, major, minor, overlap);
+            let answer = (|| -> solidcore_ops::Result<f64> {
+                let full = make_torus([0.0; 3], major, minor)?;
+                let clip = make_box([0.0, 0.0, -20.0], [120.0, 120.0, 40.0])?;
+                // Use the issue's full torus cut by a quadrant box, not a revolve.
+                let elbow = boolean(full, clip, BooleanOp::Intersect)?
+                    .ok_or(Error::Empty)?;
+                let rod = make_cylinder([0.0; 3], minor, 30.0 + overlap)?;
+                // Proper +90 degree rotation about x: +z becomes -y. The base
+                // is (R,h,0), so the remote end stays at y=-30 for every h.
+                rod.transform(&[
+                    [1.0, 0.0, 0.0, major],
+                    [0.0, 0.0, -1.0, overlap],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ])?;
+                eprintln!("P42800 case={name} phase=operands-ready R={major:.17e} r={minor:.17e} h={overlap:.17e} expected={want:.17e}");
+                // Only diagnostic state is changed. Attach after construction,
+                // so the budget is reserved for the elbow/rod face pairs.
+                session::run("p42800_attach", |k| {
+                    k.p42800 = Some(Arc::clone(&trace));
+                    Ok(())
+                })?;
+                let result = boolean(elbow, rod, op)?.ok_or(Error::Empty)?;
+                result.volume(1e-8)
+            })();
+            match answer {
+                Ok(v) => {
+                    eprintln!("P42800 case={name} verdict={v:.17e}");
+                    measurements.push((name.clone(), v, want));
+                    got.push(Some(v));
+                }
+                Err(e) => {
+                    eprintln!("P42800 case={name} verdict=error:{}", e.to_string().replace('\n', " | "));
+                    failures.push(format!("{name}: {e}"));
+                    got.push(None);
+                }
+            }
+            // Do not leave trace state in the pool for unrelated tests.
+            if let Err(e) = session::run("p42800_detach", |k| {
+                k.p42800 = None;
+                Ok(())
+            }) {
+                failures.push(format!("{name}: detach: {e}"));
+            }
+        }
+        if let [Some(join), Some(cut), Some(intersect)] = got.as_slice() {
+            measurements.push((format!("{row}_join+intersect"), join + intersect, va + vb));
+            measurements.push((format!("{row}_cut+intersect"), cut + intersect, va));
+        }
+    }
+    // No assertion can prevent a later operation's start/verdict being printed.
+    // The 1e-3 mm^3 bound is the existing boolean area's integration accuracy;
+    // it is much smaller than the 0.0698 mm^3 missing sliver at R40,h=1.
+    for (name, v, want) in measurements {
+        if (v - want).abs() > 1e-3 || !v.is_finite() {
+            failures.push(format!("{name}: volume={v:.17e} expected={want:.17e}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// #31029: a quarter disc in z = 0 (the arc of the circle of radius r = 12 about (20, 12)
 /// from (20, 0) to (32, 12), closed by its two radii) revolved a quarter turn about the line
 /// x = 20 - major, z = 0 along +y into z < 0, combined with the cylinder of that same circle

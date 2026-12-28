@@ -5122,6 +5122,16 @@ pub fn remove_slit_loops_where_solids_touch(
                 continue;
             }
 
+            crate::p42800::topology_phase(k, "slit-removal");
+            crate::p42800!(k, "phase=slit-loop-drop face={:?} loop={:?} edgeuses={}", f, l, uses.len());
+            if k.p42800.is_some() {
+                for &eu in &uses {
+                    if let Ok(Some(e)) = eu1::edge(b, eu) {
+                        crate::p42800!(k, "phase=slit-loop-edge edge={:?} eu={:?} tol={:.17e}", e, eu, edge::tolerance(b,e).unwrap_or(-1.0));
+                        crate::p42800::edge(k, "slit-loop-edge", b, e);
+                    }
+                }
+            }
             // take the loop off its face, then its edge uses and vertex uses off their
             // edges and vertices
             let other_lu = lu1::other_loopuse(b, lu)?.ok_or_else(|| {

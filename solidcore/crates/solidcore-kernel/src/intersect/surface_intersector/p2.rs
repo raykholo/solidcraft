@@ -1025,6 +1025,16 @@ impl SurfaceIntersector<'_> {
             .map(|&id| self.point(id).cloned())
             .collect::<Result<Vec<_>>>()?;
 
+        crate::p42800!(k, "phase=flush-start count={} closed={} approx={:.17e}", pnts.len(), self.curve_is_closed, self.this_approx_tol_3d);
+        if k.p42800.is_some() {
+            use std::fmt::Write as _;
+            let mut witnesses = String::new();
+            for p in &pnts {
+                let a = p.uv_pos(SrfIndex::First); let b = p.uv_pos(SrfIndex::Second);
+                let _ = write!(witnesses, " t={:.17e}:{}:type={:?}:angle={:.17e}:uv1=({:.17e},{:.17e}):uv2=({:.17e},{:.17e})", p.curve_parameter, crate::p42800::xyz(k, p.crv_pos()), p.point_type, p.tangent_plane_angle_rad, a.x, a.y, b.x, b.y);
+            }
+            crate::p42800!(k, "phase=flush-trace{}", witnesses);
+        }
         let lone_start_on_found_curve = self.lone_start_on_found_curve.take();
 
         // check no points to flush.
@@ -1036,6 +1046,7 @@ impl SurfaceIntersector<'_> {
         // on a found curve leaves a point of that curve, not a touching point
         if let [only] = ids.as_slice() {
             if lone_start_on_found_curve == Some(*only) {
+                crate::p42800!(k, "phase=flush-drop reason=lone-start-on-found-curve");
                 return Ok(());
             }
         }
@@ -1085,6 +1096,7 @@ impl SurfaceIntersector<'_> {
             .windows(2)
             .all(|w| matches!(w, [a, b] if a.crv_pos().closer_than(self.this_approx_tol_3d, b.crv_pos())));
         if too_short {
+            crate::p42800!(k, "phase=flush-drop reason=consecutive-points-within-approx approx={:.17e}", self.this_approx_tol_3d);
             return Ok(());
         }
 
@@ -1242,6 +1254,10 @@ impl SurfaceIntersector<'_> {
             curve_type = TsectCurveType::NearTangent;
         }
         out.curve_types.push(curve_type);
+        crate::p42800!(k, "phase=flush-end type={:?} max_angle={:.17e} max_deviation={:.17e} collapsed_points={}", curve_type, max_angle, max_deviation, dropped);
+        if let Some(c) = out.curves_3d.last() {
+            crate::p42800::curve(k, "flush-found", out.curves_3d.len().saturating_sub(1), &format!("{:?}", curve_type), c);
+        }
         Ok(())
     }
 

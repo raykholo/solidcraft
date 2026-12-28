@@ -713,6 +713,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
         // r/R, so loops above the tolerance on surfaces curved at model scale stay above
         // tol/modelSize, while tangent curves and tangent points fall below it.
         let min_loop_angle_rad = self.min_loop_angle_rad(k)?;
+        crate::p42800!(k, "phase=interior-start seeds={} min_loop_angle={:.17e} approx={:.17e}", solutions.len(), min_loop_angle_rad, self.base.this_approx_tol_3d);
         // (WR-75) seeds of the tangential curve pass, which does not run where a self
         // intersection's trivial solution lies in both domains (#18930)
         let collect_tangent_curve_seeds = !self.trivial_solution_in_both_domains();
@@ -766,6 +767,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
 
             // for nodes that do not intersect - skip to next node pair
             if !found_answer {
+                crate::p42800!(detail k, "phase=seed-drop reason=no-root uv1=({:.17e},{:.17e}) uv2=({:.17e},{:.17e})", uv_guess1.x, uv_guess1.y, uv_guess2.x, uv_guess2.y);
                 self.push_tangent_seed(&mut tangent_seeds, node1, node2)?;
                 continue;
             }
@@ -791,8 +793,10 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                     }
                     low_angle_start = true;
                 }
+                crate::p42800!(detail k, "phase=interior-seed point={} uv1=({:.17e},{:.17e}) uv2=({:.17e},{:.17e}) angle={:.17e} low={} min_loop_angle={:.17e}", crate::p42800::xyz(k, surf_pnt), uv.x, uv.y, uv2.x, uv2.y, angle_rad, low_angle_start, min_loop_angle_rad);
                 // too small an angle for a loop above the tolerance
                 if low_angle_start && angle_rad < min_loop_angle_rad {
+                    crate::p42800!(detail k, "phase=seed-drop reason=min-loop-angle angle={:.17e} min={:.17e}", angle_rad, min_loop_angle_rad);
                     continue;
                 }
             }
@@ -805,6 +809,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                 None,
                 &mut drop_caches,
             )? {
+                crate::p42800!(detail k, "phase=seed-drop reason=on-output point={}", crate::p42800::xyz(k, surf_pnt));
                 continue;
             }
             if low_angle_start
@@ -816,6 +821,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                     &mut rejected_caches,
                 )?
             {
+                crate::p42800!(detail k, "phase=seed-drop reason=on-rejected point={}", crate::p42800::xyz(k, surf_pnt));
                 continue;
             }
 
@@ -825,10 +831,13 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             self.base.curve_trace_direction = 1.0;
             match compute_point_values(k, &mut self.base, uv_pts, start_tsp) {
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                Err(_) => continue,
+                Err(e) => { crate::p42800!(k, "phase=seed-drop reason=point-values error={}", e); continue; },
                 Ok(()) => {}
             }
 
+            if let Ok(p) = self.base.point(start_tsp) {
+                crate::p42800!(k, "phase=interior-trace-start point={} type={:?} angle={:.17e} low={}", crate::p42800::xyz(k, p.crv_pos()), p.point_type, p.tangent_plane_angle_rad, low_angle_start);
+            }
             // init trace params
             self.base.start_point = Some(start_tsp);
 
@@ -839,14 +848,20 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             // loop that is not a single point within tolerance, or an arc of a
             // crossing that is proved to be one ([`side_arcs`])
             let mut proved_crossing = false;
-            let mut keep_curve = if !low_angle_start || self.probation_loop_is_large()? {
+            let mut keep_curve = if !low_angle_start || {
+                let large = self.probation_loop_is_large()?;
+                crate::p42800!(k, "phase=probation loop_is_large={} closed={} points={}", large, self.base.curve_is_closed, self.base.curve_points.len());
+                large
+            } {
                 true
             } else {
                 // `Err`: not proved, so the trace is dropped, as without this
                 let mut proved_arc = || -> Result<Option<Vec<_>>> {
                     let Some(side) = side_arcs::prove(k, &self.base)? else {
+                        crate::p42800!(k, "phase=probation side_prove=false");
                         return Ok(None);
                     };
+                    crate::p42800!(k, "phase=probation side_prove=true");
                     let known = self.base.is_point_on_curve_cached(
                         k,
                         side.found_at(k)?,
@@ -855,17 +870,20 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                         &mut drop_caches,
                     )?;
                     if known {
+                        crate::p42800!(k, "phase=probation side-drop reason=found-point-on-output");
                         return Ok(None);
                     }
                     let Some(arc) = side.arc(k)? else {
+                        crate::p42800!(k, "phase=probation side-drop reason=arc-not-built");
                         return Ok(None);
                     };
                     let known = side.is_among(k, &arc, &out.curves_3d, &mut drop_caches)?;
+                    crate::p42800!(k, "phase=probation side-arc points={} among-output={}", arc.len(), known);
                     Ok((!known).then_some(arc))
                 };
                 let arc = match proved_arc() {
                     Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                    Err(_) => None,
+                    Err(e) => { crate::p42800!(k, "phase=probation side-error={}", e); None },
                     Ok(arc) => arc,
                 };
                 if let Some(arc) = arc {
@@ -905,9 +923,11 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                                 | TsectCurveType::Touching
                         )
                     ));
+            crate::p42800!(k, "phase=probation low={} closed={} keep={} proved_crossing={} reject={} before={} after={}", low_angle_start, self.base.curve_is_closed, keep_curve, proved_crossing, reject, num_curves, out.curves_3d.len());
             if reject {
                 while out.curves_3d.len() > num_curves {
                     if let Some(c) = out.curves_3d.pop() {
+                        crate::p42800::curve(k, "probation-drop", out.curves_3d.len(), &format!("{:?}", out.curve_types.last()), &c);
                         rejected_curves.push(c);
                     }
                     if out.surface1_uv_curves.len() > num_curves {

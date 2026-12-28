@@ -2627,6 +2627,10 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             &mut dropped,
         );
 
+        if let Some(mgr) = &self.proto_topo_mgr {
+            crate::p42800::topology_phase(k, "imprint");
+            crate::p42800::proto(k, "imprint-end", mgr, &*brep);
+        }
         // SmTemporaryChangeValue destructors
         k.context.set_doing_boolean(old_doing_boolean);
         brep.set_editing_enabled(other_brep, old_edit2)?;
@@ -2671,6 +2675,8 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             }
         };
 
+        crate::p42800::topology_phase(k, "imprint");
+        crate::p42800::proto(k, "imprint-start", mgr, &*brep);
         // (#21801) every vertex definition imprinted so far
         let mut imprinted: BTreeSet<VertexDefId> = BTreeSet::new();
         let pvs = mgr.proto_vertices().to_vec();
@@ -2743,6 +2749,10 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             {
                 k.check_cancelled("boolean::topology_intersector::p1::imprint_intersections")?;
                 let (result, edited) = mgr.imprint_edge_definition_reporting_edits(k, brep, ed);
+                match &result {
+                    Ok(()) => { crate::p42800!(k, "phase=imprint-edge proto={:?} definition={:?} verdict=kept", pe, ed); }
+                    Err(e) => { crate::p42800!(k, "phase=imprint-edge proto={:?} definition={:?} verdict=dropped edited={} error={}", pe, ed, edited, e); }
+                }
                 let left_out = match &result {
                     Err(e) if !edited => Some(e.clone()),
                     _ => None,

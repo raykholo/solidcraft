@@ -57,6 +57,8 @@ pub mod intersect;
 pub mod mass;
 pub mod nurbs;
 pub mod offset;
+#[doc(hidden)]
+pub mod p42800;
 pub mod primitive;
 pub mod prism;
 pub mod profile;

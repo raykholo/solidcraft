@@ -6792,7 +6792,8 @@ fn torus_special_cases_into(
             out,
         )
     };
-    Ok(match other.kind_with_nurb(k)? {
+    crate::p42800!(k, "phase=torus-dispatch-start approx={:.17e} contact={:.17e} domain1=({:.17e},{:.17e},{:.17e},{:.17e}) domain2=({:.17e},{:.17e},{:.17e},{:.17e})", approx_tol_3d.unwrap_or(-1.0), contact, uv_domain.u_min(), uv_domain.u_max(), uv_domain.v_min(), uv_domain.v_max(), other_uv_domain.u_min(), other_uv_domain.u_max(), other_uv_domain.v_min(), other_uv_domain.v_max());
+    let more = match other.kind_with_nurb(k)? {
         // the plane's boxes take its face's tolerance
         SurfaceKind::Plane(p) => t.intersect_with_plane_owned_into(
             k,
@@ -6832,7 +6833,9 @@ fn torus_special_cases_into(
             out,
         )?,
         _ => true,
-    })
+    };
+    crate::p42800!(k, "phase=torus-dispatch-end more={} count={}", more, out.curves_3d.len());
+    Ok(more)
 }
 
 /// [`base_global_surface_intersect_in`] into `out`: `SmSurfaceIntersector::DoIntersection`

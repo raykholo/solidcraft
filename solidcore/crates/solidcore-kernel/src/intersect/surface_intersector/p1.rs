@@ -1720,6 +1720,7 @@ impl<'s> SurfaceIntersector<'s> {
         self.check_linkable(id)?;
         let start = self.point(id)?.clone();
         let mut found_match = false;
+        crate::p42800!(detail k, "phase=boundary-seed id={:?} point={} type={:?} angle={:.17e} uv1=({:.17e},{:.17e}) uv2=({:.17e},{:.17e}) approx={:.17e}", id, crate::p42800::xyz(k, start.crv_pos()), start.point_type, start.tangent_plane_angle_rad, start.uv_pos(SrfIndex::First).x, start.uv_pos(SrfIndex::First).y, start.uv_pos(SrfIndex::Second).x, start.uv_pos(SrfIndex::Second).y, self.this_approx_tol_3d);
 
         // Is rStartTSP a bounded intersection
         let scaled_zero = EFF_ZERO * 100.0 * (1.0 + start.srf_pos(SrfIndex::First).max_dimension());
@@ -1736,6 +1737,7 @@ impl<'s> SurfaceIntersector<'s> {
                 if !self.is_same_tangent_cluster(k, &start, &target, false)? {
                     continue;
                 }
+                crate::p42800!(k, "phase=boundary-cluster candidate={:?} target={:?} distance={:.17e} candidate_deviation={:.17e} target_deviation={:.17e} replace={}", id, tid, start.crv_pos().distance(target.crv_pos()), start.deviation, target.deviation, tangent_start_rank(&start) < tangent_start_rank(&target));
                 if tangent_start_rank(&start) < tangent_start_rank(&target) {
                     // the new point is the better representative: it takes the
                     // target's place, keeping the target's direction. The sign of
@@ -1775,6 +1777,7 @@ impl<'s> SurfaceIntersector<'s> {
 
             // when UVDists for both Surfs are zero
             if dist_uv1_sq < EFF_ZERO_SQ && dist_uv2_sq < EFF_ZERO_SQ {
+                crate::p42800!(detail k, "phase=boundary-seed-drop reason=same-uv candidate={:?} target={:?} uv1_sq={:.17e} uv2_sq={:.17e} threshold={:.17e}", id, tid, dist_uv1_sq, dist_uv2_sq, EFF_ZERO_SQ);
                 found_match = true;
                 break;
             }
@@ -1841,6 +1844,7 @@ impl<'s> SurfaceIntersector<'s> {
                     // the candidate is not added.)
                     let ang = start.crv_deriv().angle_between(tsp.crv_deriv());
                     if ang.is_ok_and(|ang_between_rad| ang_between_rad < ang_tol_rad) {
+                        crate::p42800!(detail k, "phase=boundary-seed-drop reason=exact-bounded-pair candidate={:?} target={:?} distance={:.17e} uv1_sq={:.17e} uv2_sq={:.17e} ang_tol={:.17e} approx={:.17e}", id, tid, start.crv_pos().distance(tsp.crv_pos()), dist_uv1_sq, dist_uv2_sq, ang_tol_rad, self.this_approx_tol_3d);
                         found_match = true;
                         break;
                     }
@@ -1855,6 +1859,7 @@ impl<'s> SurfaceIntersector<'s> {
 
                 // CurrentPoint surf/surf distance is less than tolerance
                 if p1.distance(p2) < self.this_approx_tol_3d {
+                    crate::p42800!(detail k, "phase=boundary-seed-drop reason=small-uv-surface-gap candidate={:?} target={:?} gap={:.17e} approx={:.17e}", id, tid, p1.distance(p2), self.this_approx_tol_3d);
                     found_match = true;
                     break;
                 }
@@ -1863,6 +1868,7 @@ impl<'s> SurfaceIntersector<'s> {
 
         // add Point to m_vStartPoints list
         if !found_match {
+            crate::p42800!(detail k, "phase=boundary-seed-kept id={:?}", id);
             // put crossing points in front of tangent, coincident, and singular points
             if start.point_type == IntersectionPointType::Crossing {
                 self.start_points.push(id);
@@ -1970,6 +1976,7 @@ impl<'s> SurfaceIntersector<'s> {
             for q in left {
                 let candidate = self.point(q)?.clone();
                 if self.is_same_tangent_cluster(k, &end, &candidate, true)? {
+                    crate::p42800!(k, "phase=boundary-seed-drop reason=end-tangent-cluster id={:?} point={} end={} distance={:.17e} approx={:.17e}", q, crate::p42800::xyz(k, candidate.crv_pos()), crate::p42800::xyz(k, end.crv_pos()), candidate.crv_pos().distance(end.crv_pos()), self.this_approx_tol_3d);
                     self.start_points.retain(|&id| id != q);
                 }
             }
@@ -2098,6 +2105,7 @@ impl<'s> SurfaceIntersector<'s> {
                 let ivl = curve.natural_interval();
                 let crv_pnt = curve.evaluate_point(k, ivl.min())?;
                 if crv_pnt.distance(point) < self.this_approx_tol_3d * 4.0 {
+                    crate::p42800!(detail k, "phase=seed-match curve={} reason=degenerate distance={:.17e} threshold={:.17e} point={}", jj, crv_pnt.distance(point), self.this_approx_tol_3d*4.0, crate::p42800::xyz(k, point));
                     return Ok(true);
                 }
             } else {
@@ -2120,6 +2128,7 @@ impl<'s> SurfaceIntersector<'s> {
                     jj,
                 )?;
                 if near.success && near.distance < self.this_approx_tol_3d {
+                    crate::p42800!(detail k, "phase=seed-match curve={} reason=near-drop distance={:.17e} threshold={:.17e} point={}", jj, near.distance, self.this_approx_tol_3d, crate::p42800::xyz(k, point));
                     return Ok(true);
                 }
 
@@ -2139,6 +2148,7 @@ impl<'s> SurfaceIntersector<'s> {
 
                 // If the point is within tolerance, it's on the curve.
                 if success && dist < self.this_approx_tol_3d {
+                    crate::p42800!(detail k, "phase=seed-match curve={} reason=second-drop distance={:.17e} threshold={:.17e} point={}", jj, dist, self.this_approx_tol_3d, crate::p42800::xyz(k, point));
                     return Ok(true);
                 }
 
@@ -2152,6 +2162,7 @@ impl<'s> SurfaceIntersector<'s> {
                     && self.is_point_on_curve_gap_checked(k, curve, point, crv_param)?
                         == Some(true)
                 {
+                    crate::p42800!(detail k, "phase=seed-match curve={} reason=midgap-test distance={:.17e} threshold={:.17e} point={}", jj, dist, self.this_approx_tol_3d*10.0, crate::p42800::xyz(k, point));
                     return Ok(true);
                 }
             }
@@ -2209,6 +2220,7 @@ impl<'s> SurfaceIntersector<'s> {
             return Ok(None);
         };
         let gap_mid = mid_srf1.distance(mid_srf2);
+        crate::p42800!(detail k, "phase=seed-midgap point={} curve_point={} midpoint_gap={:.17e} endpoint_gap1={:.17e} endpoint_gap2={:.17e} curve_gap1={:.17e} curve_gap2={:.17e}", crate::p42800::xyz(k, point), crate::p42800::xyz(k, crv_pt), gap_mid, int_pt_gap1, int_pt_gap2, crv_pt_gap1, crv_pt_gap2);
         Ok(Some(
             gap_mid < (int_pt_gap1 + int_pt_gap2) + (crv_pt_gap1 + crv_pt_gap2),
         ))

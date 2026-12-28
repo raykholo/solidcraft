@@ -1245,6 +1245,9 @@ fn trace_step<'s, V: IntersectorVirtuals<'s> + ?Sized>(
     base.trace_steps_left -= 1;
     match v.compute_next_point(k, prev, step_size, next) {
         Ok(n) => {
+            if !n.found_good_point {
+                crate::p42800!(detail k, "phase=correction-failed step={:.17e} clipped={} boundary={} deviation={:.17e} angle={:.17e}", step_size, n.clipped, n.boundary_hit, n.deviation_found.unwrap_or(-1.0), n.angle_found_rad.unwrap_or(-1.0));
+            }
             step.found_good_point = n.found_good_point;
             if let Some(d) = n.deviation_found {
                 step.deviation = d;
@@ -1258,7 +1261,7 @@ fn trace_step<'s, V: IntersectorVirtuals<'s> + ?Sized>(
             Ok(true)
         }
         Err(e) if e.is_unported_or_cancelled() => Err(e),
-        Err(_) => Ok(false),
+        Err(e) => { crate::p42800!(detail k, "phase=correction-failed step={:.17e} error={}", step_size, e); Ok(false) },
     }
 }
 
@@ -1452,8 +1455,14 @@ fn trace_test<'s, V: IntersectorVirtuals<'s> + ?Sized>(
     next: TsectId,
     done: &mut bool,
 ) -> Result<()> {
+    let before = if k.p42800.is_some() { v.intersector().point(next).ok().map(|p| p.crv_pos()) } else { None };
     if let Some(d) = test_point_with(v, k, next)? {
         *done = d;
+    }
+    if let (Some(before), Ok(after)) = (before, v.intersector().point(next)) {
+        if before != after.crv_pos() || *done {
+            crate::p42800!(k, "phase=test-point-snap before={} after={} movement={:.17e} type={:?} done={}", crate::p42800::xyz(k, before), crate::p42800::xyz(k, after.crv_pos()), before.distance(after.crv_pos()), after.point_type, *done);
+        }
     }
     Ok(())
 }
@@ -1471,6 +1480,7 @@ pub fn trace_curve_with<'s, V: IntersectorVirtuals<'s> + ?Sized>(
     start: TsectId,
     curves_3d: &[Curve],
 ) -> Result<()> {
+    crate::p42800!(k, "phase=trace-start start={:?} found_curves={} direction={:.17e}", start, curves_3d.len(), v.intersector().curve_trace_direction);
     let uv_tol = v.intersector().trace_uv_tolerances();
 
     // when there are no points on the curve: pick a walking direction from the
@@ -1596,6 +1606,9 @@ pub fn trace_curve_with<'s, V: IntersectorVirtuals<'s> + ?Sized>(
         // curve, whose earlier trace stopped part way; stop here so the two traces
         // meet instead of the second retracing the first
         if stop_at_found_curve_end(v, k, start, tsp, curves_3d, uv_tol)? {
+            if let Ok(p) = v.intersector().point(tsp) {
+                crate::p42800!(k, "phase=trace-stop reason=found-curve-end point={} type={:?}", crate::p42800::xyz(k, p.crv_pos()), p.point_type);
+            }
             break;
         }
 
@@ -1662,6 +1675,9 @@ pub fn trace_curve_with<'s, V: IntersectorVirtuals<'s> + ?Sized>(
                 after_corner = true;
                 continue;
             }
+            if let Ok(p) = v.intersector().point(tsp) {
+                crate::p42800!(k, "phase=trace-stop reason=no-good-point last={} step={:.17e} tries={}", crate::p42800::xyz(k, p.crv_pos()), step_size, tries);
+            }
             break;
         }
 
@@ -1676,6 +1692,9 @@ pub fn trace_curve_with<'s, V: IntersectorVirtuals<'s> + ?Sized>(
             {
                 drop_unturned_corner(v.intersector_mut());
                 note_lone_start_on_found_curve(v.intersector_mut());
+                if let (Ok(a), Ok(b)) = (v.intersector().point(tsp), v.intersector().point(next)) {
+                    crate::p42800!(k, "phase=trace-stop reason=span-on-found-curve from={} to={}", crate::p42800::xyz(k, a.crv_pos()), crate::p42800::xyz(k, b.crv_pos()));
+                }
                 break;
             }
             approach_certified(v, k, tsp, next, uv_tol)?;
@@ -1905,6 +1924,7 @@ pub fn trace_curve_with<'s, V: IntersectorVirtuals<'s> + ?Sized>(
         }
     }
     drop_unturned_corner(v.intersector_mut());
+    crate::p42800!(k, "phase=trace-end count={} closed={} iterations={}", v.intersector().curve_points.len(), v.intersector().curve_is_closed, iterations);
     Ok(())
 }
 
@@ -2175,6 +2195,7 @@ fn end_on_previous_tangent_at<'s, V: IntersectorVirtuals<'s> + ?Sized>(
         on_line
     };
 
+    crate::p42800!(k, "phase=tangent-foot at_end={} prev={} target={} foot={} target_gap={:.17e} along={:.17e} tol={:.17e}", at_end, crate::p42800::xyz(k, prev_tsp.crv_pos()), crate::p42800::xyz(k, curve_end), crate::p42800::xyz(k, foot), foot.distance(curve_end), along, tol);
     // the foot's parameters on a surface, from the first-order step's
     let foot_uv = |s: SrfIndex, domain: &Extent2d, uv_tol: f64| -> Result<Option<Point2>> {
         let surface = v.intersector().surface(s);
@@ -2188,6 +2209,7 @@ fn end_on_previous_tangent_at<'s, V: IntersectorVirtuals<'s> + ?Sized>(
             return Ok(None);
         };
         let there = found && on.distance(foot) <= tol && domain.contains_point(uv, uv_tol);
+        crate::p42800!(k, "phase=tangent-foot-inversion side={:?} found={} gap={:.17e} tol={:.17e} there={} uv=({:.17e},{:.17e}) uv_tol={:.17e}", s, found, on.distance(foot), tol, there, uv.x, uv.y, uv_tol);
         Ok(there.then_some(uv))
     };
     let [domain0, domain1] = v.intersector().uv_domains;
@@ -2225,6 +2247,7 @@ fn end_on_previous_tangent_at<'s, V: IntersectorVirtuals<'s> + ?Sized>(
     let Some(acc) = ignored(v.intersector_mut().test_span_accuracy(k, prev, end))? else {
         return Ok(false);
     };
+    crate::p42800!(k, "phase=tangent-foot-span good={} deviation={:.17e}", acc.found_good_point, acc.deviation_found.unwrap_or(0.0));
     if !acc.found_good_point {
         return Ok(false);
     }

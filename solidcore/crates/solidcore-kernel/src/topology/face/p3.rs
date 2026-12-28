@@ -3342,10 +3342,12 @@ fn crossing_beside_tangent_samples(
     tol: f64,
 ) -> Result<bool> {
     if tol.is_nan() || tol <= 0.0 {
+        crate::p42800!(k, "phase=beside-tangent verdict=false reason=invalid-tolerance tol={:.17e}", tol);
         return Ok(false);
     }
     let mut apart: f64 = 0.0;
     let mut theta: f64 = 0.0;
+    let mut p42800_band: f64 = 0.0;
     for (from, to) in [(crossing, tangent), (tangent, crossing)] {
         let ivl = from.natural_interval();
         let to_ivl = to.natural_interval();
@@ -3362,6 +3364,7 @@ fn crossing_beside_tangent_samples(
                 crate::geom::global_solver::SolverOperation::Minimize,
             )?;
             if !near.success {
+                crate::p42800!(k, "phase=beside-tangent verdict=false reason=curve-drop distance={:.17e}", near.distance);
                 return Ok(false);
             }
             apart = apart.max(near.distance);
@@ -3380,11 +3383,14 @@ fn crossing_beside_tangent_samples(
                     context,
                 )?;
                 if !drop.success {
+                    crate::p42800!(k, "phase=beside-tangent verdict=false reason=surface-drop gap={:.17e}", drop.gap);
                     return Ok(false);
                 }
                 band += drop.gap;
             }
+            if k.p42800.is_some() { p42800_band = p42800_band.max(band); }
             if band.is_nan() || band > tol {
+                crate::p42800!(k, "phase=beside-tangent verdict=false reason=band band={:.17e} tol={:.17e} apart={:.17e} theta={:.17e}", band, tol, apart, theta);
                 return Ok(false);
             }
             let mut normals = [Vec3::new(0.0, 0.0, 0.0); 2];
@@ -3399,6 +3405,7 @@ fn crossing_beside_tangent_samples(
                     context,
                 )?;
                 if !drop.success {
+                    crate::p42800!(k, "phase=beside-tangent verdict=false reason=surface-drop gap={:.17e}", drop.gap);
                     return Ok(false);
                 }
                 *normal = surface.evaluate_normal(k, drop.result_uv, Side::Left, Side::Left)?;
@@ -3410,17 +3417,20 @@ fn crossing_beside_tangent_samples(
     let reach = 1.5 * apart;
     // (a NaN reading refuses: every comparison below is false for it)
     let within = reach > 0.0 && reach <= 1000.0 * tol && theta * reach / 4.0 <= tol;
+    crate::p42800!(k, "phase=beside-tangent apart={:.17e} theta={:.17e} reach={:.17e} theta_reach_over4={:.17e} tol={:.17e} band_max={:.17e} within={}", apart, theta, reach, theta*reach/4.0, tol, p42800_band, within);
     if !within {
         return Ok(false);
     }
-    crate::intersect::curve_class::p3::curve_runs_along(
+    let along = crate::intersect::curve_class::p3::curve_runs_along(
         k,
         crossing,
         &crossing.natural_interval(),
         tangent,
         &tangent.natural_interval(),
         reach,
-    )
+    );
+    match &along { Ok(v) => { crate::p42800!(k, "phase=beside-tangent runs_along={} reach={:.17e}", v, reach); }, Err(e) => { crate::p42800!(k, "phase=beside-tangent runs_along-error={}", e); } }
+    along
 }
 
 /// Removes entry `ii` of each of the intersector's parallel lists that has one.
@@ -3628,6 +3638,13 @@ pub fn face_intersect_breps_cached(
     let other_zone_tol = face2::tolerance(ob, other)?;
     let this_zone_tol = face2::tolerance(b, f)?;
     let zone_tol = smos_max(this_zone_tol, other_zone_tol);
+    if k.p42800.is_some() {
+        if let (Ok(a), Ok(b)) = (surface_of(b, f), surface_of(ob, other)) {
+            crate::p42800::pair(k, format!("{:?}/{:?}", f, other), a, b);
+        }
+        crate::p42800!(k, "phase=face-start approx={:.17e} zone1={:.17e} zone2={:.17e} angle={:.17e}",
+            approx_tol_3d, this_zone_tol, other_zone_tol, ang_tol_rad);
+    }
 
     let mut curves_3d: Vec<Curve> = Vec::new();
     let mut uv_curves1: Vec<Option<Curve>> = Vec::new();
@@ -3761,6 +3778,16 @@ pub fn face_intersect_breps_cached(
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
             curve_types = r.curve_types;
+            for (id, c) in curves_3d.iter().enumerate() {
+                crate::p42800::curve(k, "ssi-found", id, &format!("{:?}", curve_types.get(id)), c);
+                if let Some(uv) = uv_curves1.get(id).and_then(Option::as_ref) {
+                    crate::p42800::uv_curve(k, "ssi-uv1", id, uv);
+                }
+                if let Some(uv) = uv_curves2.get(id).and_then(Option::as_ref) {
+                    crate::p42800::uv_curve(k, "ssi-uv2", id, uv);
+                }
+            }
+            crate::p42800!(k, "phase=ssi-end count={}", curves_3d.len());
             curve_own_edges.clear();
             curve_edge_tols.clear();
 
@@ -3799,6 +3826,8 @@ pub fn face_intersect_breps_cached(
                             })?,
                             _ => CapVerdict::Unsupported,
                         };
+                        crate::p42800!(k, "phase=cap-enclosure curve={} verdict={} approx={:.17e}", ii,
+                            match &verdict { CapVerdict::Collapse(_) => "collapse", CapVerdict::KeepCrossing => "keep-crossing", CapVerdict::Undecided => "undecided", CapVerdict::Unsupported => "legacy-samples" }, approx_tol_3d);
                         match verdict {
                             CapVerdict::Collapse(centre) => {
                                 k.work_counters.add_cap_enclosure_collapsed();
@@ -3830,6 +3859,10 @@ pub fn face_intersect_breps_cached(
                     ii += 1;
                     continue;
                 };
+                if let Some(c) = curves_3d.get(ii) {
+                    crate::p42800::curve(k, "cap-collapse-drop", ii, &format!("{:?}", curve_types.get(ii)), c);
+                }
+                crate::p42800!(k, "phase=cap-collapse curve={} centre={} approx={:.17e}", ii, crate::p42800::xyz(k, centre), approx_tol_3d);
                 if caps.iter().any(|c| c.distance(centre) <= approx_tol_3d) {
                     // another piece of a cap already made a point
                     remove_intersection_entry(
@@ -3857,6 +3890,9 @@ pub fn face_intersect_breps_cached(
                 ii += 1;
             }
 
+            for (id, c) in curves_3d.iter().enumerate() {
+                crate::p42800::curve(k, "after-cap-collapse", id, &format!("{:?}", curve_types.get(id)), c);
+            }
             // (not upstream, #15049) a crossing beside a tangent curve of the same contact goes
             let surfaces = [
                 (&surface, domain, this_handle),
@@ -3880,6 +3916,8 @@ pub fn face_intersect_breps_cached(
                         if crossing_beside_tangent_contact(
                             k, drop, keep, &surfaces, &mut sided, zone_tol,
                         )? {
+                            crate::p42800!(k, "phase=beside-tangent-drop curve={} tangent={} zone={:.17e}", ii, jj, zone_tol);
+                            crate::p42800::curve(k, "beside-tangent-drop", ii, "crossing", drop);
                             beside = true;
                             break;
                         }
@@ -3905,8 +3943,10 @@ pub fn face_intersect_breps_cached(
                 slot.surfaces = service.into_caches();
             }
         }
+        if let Err(e) = &step { crate::p42800!(k, "phase=ssi-filters-error error={}", e); }
         step?;
     }
+    crate::p42800!(k, "phase=after-filters count={}", curves_3d.len());
     for (ii, curve) in curves_3d.iter().enumerate() {
         let curve_type = curve_types
             .get(ii)
@@ -3942,6 +3982,7 @@ pub fn face_intersect_breps_cached(
             .get(ii)
             .and_then(Option::as_ref)
             .map(|_| IntersectObject::UvCurve(ii, true));
+        crate::p42800::curve(k, "trim-input", ii, &format!("{:?}", curve_type), curve);
         let ivl = curve.natural_interval();
         let mut cc1 = curve_classification(k, IntersectObject::Curve(ii), &ivl, uv1, zone_tol)?;
         let mut cc2 = curve_classification(k, IntersectObject::Curve(ii), &ivl, uv2, zone_tol)?;
@@ -4106,6 +4147,8 @@ pub fn face_intersect_breps_cached(
             )?;
         }
 
+        crate::p42800::classes(k, "trim-face1", ii, &cc1);
+        crate::p42800::classes(k, "trim-face2", ii, &cc2);
         let extract = ExtractOptions {
             uv_curves1: true,
             uv_curves2: true,
@@ -4127,6 +4170,7 @@ pub fn face_intersect_breps_cached(
                 edited: false,
             };
             let ex = cc1.extract_geometry_mut(k, &mut objects, &mut cc2, extract);
+            if let Err(e) = &ex { crate::p42800!(k, "phase=extract-error curve={} error={}", ii, e); }
             // an edit of the B-reps (not a query) may change what the kept face
             // caches were made from
             if objects.edited {
@@ -4139,6 +4183,13 @@ pub fn face_intersect_breps_cached(
         };
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
+        crate::p42800::classes(k, "extract-face1", ii, &cc1);
+        crate::p42800::classes(k, "extract-face2", ii, &cc2);
+        crate::p42800!(k, "phase=trim-result source={} curves={} points={}", ii, ex.curves_3d.len(), ex.points_3d.len());
+        for (piece, c) in ex.curves_3d.iter().enumerate() {
+            crate::p42800!(k, "phase=trim-kept source={} piece={}", ii, piece);
+            crate::p42800::curve(k, "trim-kept", piece, &format!("{:?}", curve_type), c);
+        }
         let found = !ex.curves_3d.is_empty();
         out.curves_3d.extend(ex.curves_3d);
         if let Some(v) = out.this_uv_curves.as_mut() {
