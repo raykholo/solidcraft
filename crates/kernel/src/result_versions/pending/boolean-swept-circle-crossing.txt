@@ -1,0 +1,1 @@
+boolean: a ball at the end of an obliquely swept circle keeps both thin lobes; the open wall crossing is proved from the exact cylinder instead of rejected as contact (#42040)
