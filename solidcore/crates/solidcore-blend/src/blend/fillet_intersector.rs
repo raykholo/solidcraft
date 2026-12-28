@@ -1184,7 +1184,10 @@ fn keep_unported<T>(r: Result<T>) -> Result<Option<T>> {
     match r {
         Ok(v) => Ok(Some(v)),
         Err(e) if e.is_unported_or_cancelled() => Err(e),
-        Err(_) => Ok(None),
+        Err(e) => {
+            eprintln!("DIAG fillet-intersector ignored={e:?}");
+            Ok(None)
+        }
     }
 }
 
@@ -2047,6 +2050,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
 
         // quit when NR iteration can't find a next step value
         if !step.found_answer {
+            eprintln!("DIAG next-point missing clipped={} boundary={} step={step_size:?}", out.clipped, out.boundary_hit);
             return Ok(out);
         }
 
@@ -3533,7 +3537,8 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         points: &[TsectId],
         opts: &PointIntersectionOptions,
     ) -> Result<IntersectionCurve> {
-        do_point_intersection_with(
+        eprintln!("DIAG point-trace begin domains={:?} points={points:?}", self.base.base.uv_domains);
+        let result = do_point_intersection_with(
             &mut FilletDispatch {
                 intersector: self,
                 solver,
@@ -3542,7 +3547,9 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
             k,
             points,
             opts,
-        )
+        );
+        eprintln!("DIAG point-trace end result={:?}", result.as_ref().map(|_| ()));
+        result
     }
 
     /// `DoLawIntersection` (the `SmSurfaceIntersector` method, not overridden) run on

@@ -5259,6 +5259,54 @@ fn a_springs_moved_wall_takes_a_round_on_its_edge() {
     }
 }
 
+/// Diagnostic reproduction of #38624 C, without changing the reported picks or options.
+/// Before rounding, cylindrical coordinates give dV = r dr dtheta dz, hence
+/// V = pi * turns * section * (outer^2 - inner^2), independent of pitch.
+/// Moving the outer cylindrical support moves all its face pieces, not only the picked one.
+#[test]
+fn a_moved_spring_wall_round_reports_its_first_failure() {
+    use std::f64::consts::PI;
+    let mut s = Session::default();
+    let section = 2.052557089680588;
+    let turns = 0.654257392200114;
+    let distance = 0.5131446365503208;
+    let inner = 10.0 - section * 0.5;
+    let outer = 10.0 + section * 0.5;
+    run(
+        &mut s,
+        "solid.coil",
+        json!({"diameter": 20, "pitch": 7.979463404827742, "revolutions": turns,
+            "section": "square", "section_size": section, "body_name": "S"}),
+    );
+    let want_coil = PI * turns * section * (outer * outer - inner * inner);
+    eprintln!("DIAG case=C coil expected={want_coil:.15}");
+    run(
+        &mut s,
+        "solid.offset_face",
+        json!({"faces": [[-5.136776472518945, 9.756656497990548, 2.6103114591994205]],
+            "body": "S", "distance": distance}),
+    );
+    let outer = outer + distance;
+    let want_moved = PI * turns * section * (outer * outer - inner * inner);
+    eprintln!("DIAG case=C moved expected={want_moved:.15}");
+    let result = s.execute(
+        "solid.fillet",
+        &json!({"edges": [[-5.375833493009729, 10.210715039342244, 3.6365900040397143]],
+            "radius": 0.13056265820955443}),
+    );
+    eprintln!("DIAG case=C fillet result={result:?}");
+    // Measure only after the exact three-command recipe: preparing measurement caches
+    // between its commands could change the failure being diagnosed. A refused feature
+    // leaves the moved solid in the session, so its independent volume can still be checked.
+    let actual = volume(&mut s);
+    eprintln!("DIAG case=C final volume={actual:.15} unrounded={want_moved:.15}");
+    if result.is_err() {
+        assert!(rel(actual, want_moved) < 1e-3, "C move: {actual} versus {want_moved}");
+    }
+    assert!(result.is_ok(), "C fillet: {result:?}");
+    assert!(actual > 0.0 && actual < want_moved, "C convex round: {actual} versus {want_moved}");
+}
+
 #[test]
 fn coil_and_loft_to_a_point() {
     use std::f64::consts::{PI, TAU};

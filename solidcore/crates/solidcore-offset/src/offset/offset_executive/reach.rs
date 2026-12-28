@@ -7047,6 +7047,7 @@ pub fn local_extension_reach_across(
             return Err(uncertified());
         }
     }
+    eprintln!("DIAG local-reach face={own_face:?} reach={} shift={} tolerance={tolerance}", found.reach, found.shift);
     Ok(Some(found))
 }
 

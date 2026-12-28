@@ -536,12 +536,14 @@ impl SurfaceIntersector<'_> {
     fn check_in_domains(&self, next: TsectId, uv_tol: [f64; 2]) -> Result<()> {
         let p = self.point(next)?;
         if !self.uv_domains[0].contains_point(p.uv_pos(SrfIndex::First), uv_tol[0]) {
+            eprintln!("DIAG outside surface=0 uv={:?} domain={:?} allowance={:?}", p.uv_pos(SrfIndex::First), self.uv_domains[0], uv_tol[0]);
             return Err(SolidError::intersect(
                 OP_TRACE,
                 IntersectFailure::PointOutsideDomain { surface: 0 },
             ));
         }
         if !self.uv_domains[1].contains_point(p.uv_pos(SrfIndex::Second), uv_tol[1]) {
+            eprintln!("DIAG outside surface=1 uv={:?} domain={:?} allowance={:?}", p.uv_pos(SrfIndex::Second), self.uv_domains[1], uv_tol[1]);
             return Err(SolidError::intersect(
                 OP_TRACE,
                 IntersectFailure::PointOutsideDomain { surface: 1 },

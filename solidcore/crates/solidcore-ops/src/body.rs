@@ -1540,6 +1540,7 @@ fn finish_proved_or_keep(
     } else {
         is_manifold_solid(&b)?
     };
+    eprintln!("DIAG finish-proved closed={closed} faces={} edges={}", b.face_list().len(), b.edge_list().len());
     let outward = if closed {
         match prove_naming(k, &mut b)? {
             Ok(outward) => outward,
@@ -1766,6 +1767,7 @@ pub(crate) fn finish_under_or_keep(
         && !is_manifold_solid(&b)?
         && !(expect.touching && brep_is_closed_touching_solids(&b)?)
     {
+        eprintln!("DIAG finish-closed not-solid faces={} edges={}", b.face_list().len(), b.edge_list().len());
         return Ok(Err((Error::NotSolid, b)));
     }
     if let Some(test) = invalid_as_held(k, &mut b, expect)? {

@@ -468,6 +468,11 @@ impl FilletSolver {
 
             // branch on SolverType
             let solver_type = ops.solver_type()?;
+            eprintln!(
+                "DIAG clip type={solver_type:?} side={si} step={step:?} radius={radius:?} current={:?}/{:?} tangent={:?}/{:?} domains={uv_domains:?} guess={uv:?}",
+                current.uv_pos(SrfIndex::First), current.uv_pos(SrfIndex::Second),
+                current.uv_deriv(SrfIndex::First), current.uv_deriv(SrfIndex::Second),
+            );
             if solver_type == FilletSolverType::ConstDist {
                 // Implicit radius at the boundary: the chord or setback of the
                 // crossing's two rails.
@@ -595,6 +600,10 @@ impl FilletSolver {
                     ops.solver_mut()
                         .keep_extension_of_iso_copy(si, &iso_curve)?;
                     ops.solver_mut().keep_extension_of_copy(oi, &other)?;
+                    eprintln!(
+                        "DIAG iso side={si} fixed={surf_param:?} value={iso_param:?} guess={guess:?} natural={:?} trace={this_domain:?} switched={past_corner} result={found:?}",
+                        iso_curve.natural_interval(),
+                    );
                     let found = found?;
                     let Some(at) = found.as_ref().map(|f| f.t) else {
                         break found;
@@ -605,6 +614,7 @@ impl FilletSolver {
                     let Some((side, along)) = side_past_corner(this_domain, surf_param, at) else {
                         break found;
                     };
+                    eprintln!("DIAG corner from={surf_param:?} at={at:?} to={side:?} boundary={along:?}");
                     (guess, iso_param) = (iso_param, along);
                     surf_param = side;
                     *get2_mut(&mut uv, si) = match side {
@@ -686,6 +696,10 @@ impl FilletSolver {
 
             // when a next point was found - surf uvPoints are set
             if out.found_good_point {
+                eprintln!(
+                    "DIAG clipped-result uv={:?}/{:?} domains={uv_domains:?}",
+                    next.uv_pos(SrfIndex::First), next.uv_pos(SrfIndex::Second),
+                );
                 // set stepSize based on point found and relative distance from the
                 // old point.
                 let diff = current.uv_pos(SrfIndex::First) - next.uv_pos(SrfIndex::First);
@@ -1042,6 +1056,7 @@ impl FilletSolver {
         };
         let cc1 = rail_class(fillets, 0)?;
         let cc2 = rail_class(fillets, 1)?;
+        eprintln!("DIAG rail-class geom={fillet_geom:?} trim={trim_type:?} first={cc1:?} second={cc2:?}");
         let interval_of = |cc: &CurveClassification<FilletClassObject>,
                            i: usize|
          -> Result<Extent1d> { Ok(cc.at(i)?.interval) };
@@ -1127,6 +1142,7 @@ impl FilletSolver {
             }
         }
 
+        eprintln!("DIAG rail-trim geom={fillet_geom:?} overlap={found_intersection} first={ivls1:?} second={ivls2:?}");
         if found_intersection {
             self.split_fillet_geom_with_target(
                 k,
