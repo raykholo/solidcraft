@@ -25898,6 +25898,21 @@ fn a_hole_ending_a_hair_before_a_bore_s_wall_ends_keeps_its_rim_once() {
     }
 }
 
+/// `a` op `b` as the program makes it: once more where it is refused and a run ended at a closed
+/// rim's own vertex (#39478).
+fn past_a_closed_rim(a: &Body, b: &Body, op: BooleanOp) -> solidcore_ops::Result<Option<Body>> {
+    session::settling_rim_runs(
+        || boolean(a.copy()?, b.copy()?, op),
+        |made| {
+            made.as_ref().is_ok_and(|made| {
+                made.as_ref()
+                    .is_none_or(|made| made.check(CheckLevel::All).unwrap().is_valid())
+            })
+        },
+        |_| true,
+    )
+}
+
 /// #39478: an extruded circle of radius 5 cut by a block whose lower face is z = mx + b.
 /// The wall's closed intersection with that plane passes through the cylinder's seam near
 /// its top rim. The retained height is min(H, mx + b), positive across the whole disc. Its
@@ -25983,7 +25998,7 @@ fn slanted_cuts_grazing_an_extruded_circles_rim_keep_the_closed_crossing() {
                     tool.transform(&half_turn).unwrap();
                 }
                 let case = format!("height {height}, lowered {lower}, turned {turned}");
-                let cut = match boolean(part, tool, BooleanOp::Subtract) {
+                let cut = match past_a_closed_rim(&part, &tool, BooleanOp::Subtract) {
                     Ok(Some(cut)) => cut,
                     Ok(None) => {
                         refused.push(format!("{case}: empty"));
@@ -26052,7 +26067,7 @@ fn a_revolved_cylinder_grazing_a_box_corner_keeps_its_closed_rim() {
                 tool.transform(&half_turn).unwrap();
             }
             let case = format!("axis y {axis_y}, turned {turned}");
-            let cut = boolean(part, tool, BooleanOp::Subtract)
+            let cut = past_a_closed_rim(&part, &tool, BooleanOp::Subtract)
                 .unwrap_or_else(|e| panic!("{case}: {e}"))
                 .unwrap_or_else(|| panic!("{case}: empty"));
             let check = cut.check(CheckLevel::All).unwrap();

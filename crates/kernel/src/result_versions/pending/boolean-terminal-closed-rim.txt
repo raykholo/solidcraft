@@ -1,1 +1,0 @@
-boolean: retain proved, uncrowded terminal crossing pieces at a closed edge's own vertex instead of erasing them (#39478)

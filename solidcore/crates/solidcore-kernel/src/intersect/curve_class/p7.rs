@@ -1426,15 +1426,15 @@ impl<O: ClassObject> CurveClassification<O> {
                 // shortens it towards that point. And the vertex must stay a vertex of its own
                 // (`run_vertex_is_crowded`): where the curve's next point on either side of it
                 // lies within the imprint's combine radius, the heuristic removes the run. And the
-                // curve must go on past the vertex, or the edge must continue through its own
-                // closing vertex. Surface boundaries can split a closed crossing into open
-                // curves: neither short end piece has a classification neighbour at the rim's
-                // closing vertex (#39478), but both are needed to close the crossing there.
-                // At an open edge's end the terminal rule still removes the run (a block's
-                // bottom plane over the end of a curvature-continuous round of a slab's top
-                // edge: with that whole open run kept the union merged a solid into the outside).
-                // The first and last stored intervals of a closed classification are
-                // neighbours too (#39478). Its parameter seam is not a curve end.
+                // curve must go on past the vertex: a run the curve ends with has no neighbour
+                // there to be joined to and take the class of, and the heuristic removes it (a
+                // block's bottom plane over the end of a curvature-continuous round of a slab's
+                // top edge: with that whole open run kept the union merged a solid into the
+                // outside). An operation done again after a refusal ([`crate::kernel::RimRuns`],
+                // #39478) also goes on through the vertex of a closed edge, and from the last
+                // interval of a closed classification to its first. A body's seam can split a
+                // closed crossing at the rim's own start point into open curves, and the cut
+                // closes there only with both short end pieces.
                 if !rtn
                     && tgt_end.point_class() == PointClassType::Vertex
                     && near_vertex
@@ -1446,11 +1446,11 @@ impl<O: ClassObject> CurveClassification<O> {
                         || (tgt_class
                             .run_vertex_neighbor(k, geometry, index, ii < 2)?
                             .is_none()
-                            && !edge_continues_through_vertex(
+                            && !(edge_continues_through_vertex(
                                 geometry,
                                 edge_obj,
                                 tgt_end.object(),
-                            )?)
+                            )? && k.contact_readings().rim_runs().go_through()))
                         || mate_mid.point_class() != PointClassType::Face
                         || tgt_class.run_vertex_is_crowded(
                             k,
@@ -1503,9 +1503,10 @@ impl<O: ClassObject> CurveClassification<O> {
         Ok((CoincidentMaybe::No, position))
     }
 
-    /// The interval past a run's vertex, including across a closed classification's seam.
-    /// Use the same closure relation as the imprint's boundary classifications, over the
-    /// classified interval rather than the curve's potentially larger natural domain.
+    /// The interval past a run's vertex. Across a closed classification's seam only where runs
+    /// go on there ([`crate::kernel::RimRuns`]); by the same closure relation as the imprint's
+    /// boundary classifications, over the classified interval rather than the curve's
+    /// potentially larger natural domain.
     fn run_vertex_neighbor(
         &self,
         k: &Kernel,
@@ -1522,7 +1523,10 @@ impl<O: ClassObject> CurveClassification<O> {
             return Ok(next);
         }
         let last = self.point_class_mate_interval(k, geometry, 0)?;
-        Ok(if at_max { last.map(|_| 0) } else { last })
+        if last.is_none() || !k.contact_readings().rim_runs().go_through() {
+            return Ok(None);
+        }
+        Ok(if at_max { Some(0) } else { last })
     }
 
     /// Not upstream (tangency-labs/solidcraft#35136): whether the vertex that ends interval
@@ -4787,6 +4791,7 @@ mod tests {
     use super::*;
     use crate::curve::line::{BoundedLineOptions, Line};
     use crate::intersect::point_class::ClassObjectKind as K;
+    use crate::kernel::{ContactReadings, RimRuns};
     use crate::surface::volume::Volume;
 
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -4865,7 +4870,8 @@ mod tests {
 
     #[test]
     fn a_closed_classification_has_a_neighbor_on_both_sides_of_its_seam() {
-        let k = Kernel::default();
+        let mut k = Kernel::default();
+        k.set_contact_readings(ContactReadings::default().with_rim_runs(RimRuns::through()));
         let geo = Geo {
             curves: vec![meridian(&k, Point3::ZERO, 1.0, 1.0)],
         };
@@ -4937,6 +4943,7 @@ mod tests {
         }
 
         let mut k = Kernel::default();
+        k.set_contact_readings(ContactReadings::default().with_rim_runs(RimRuns::through()));
         let brep = create_cylinder(&mut k, Point3::ZERO, 10.0, 5.0).unwrap();
         let (rim, circle, domain) = closed_edge(&k, &brep);
         let vertex = edge::start_end_vertices(&brep, rim).unwrap().0.unwrap();
@@ -5029,9 +5036,26 @@ mod tests {
         }
     }
 
+    /// The first try of an operation ends a run at the seam, as before, and notes that it did.
+    #[test]
+    fn a_run_at_a_seam_ends_there_in_the_first_try_and_is_noted() {
+        let mut k = Kernel::default();
+        let geo = Geo {
+            curves: vec![meridian(&k, Point3::ZERO, 1.0, 1.0)],
+        };
+        let runs = RimRuns::default();
+        k.set_contact_readings(ContactReadings::default().with_rim_runs(runs.clone()));
+        let cc = angular_classification(&k, &geo.curves[0], &[0.0, 90.0, 270.0, 360.0]);
+        assert_eq!(cc.run_vertex_neighbor(&k, &geo, 1, true).unwrap(), Some(2));
+        assert!(!runs.met());
+        assert_eq!(cc.run_vertex_neighbor(&k, &geo, 0, false).unwrap(), None);
+        assert!(runs.met());
+    }
+
     #[test]
     fn crowding_checks_the_neighbor_across_a_closed_classifications_seam() {
-        let k = Kernel::default();
+        let mut k = Kernel::default();
+        k.set_contact_readings(ContactReadings::default().with_rim_runs(RimRuns::through()));
         let geo = Geo {
             curves: vec![meridian(&k, Point3::ZERO, 1.0, 1.0)],
         };
