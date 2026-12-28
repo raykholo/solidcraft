@@ -420,6 +420,56 @@ pub fn loft_kept_direction_lost(
     })?
 }
 
+/// The kernel's exact guide contact events, with the same shorter-way wire interpolation
+/// as [`loft_kept_direction_lost`].
+///
+/// # Errors
+/// The kernel's invalid-input error for a count or guided parameter outside the section.
+pub fn guide_contact_stations(ends: &[[f64; 2]], curves: usize, closed: bool) -> Result<Vec<f64>> {
+    solidcore::sweep::loft_rails::guide_contact_stations(ends, curves, closed).map_err(refused)
+}
+
+/// Skin placed rail stations on separate contact intervals, joining their common row curves.
+/// `contacts` contains interior row indices; the kernel gives each side its own tangent.
+/// `how` supplies the caps, end conditions and spacing, and `leaves` supplies the ordinary
+/// end derivatives where `how.ends` is free. No rail certificate is implied by this skin.
+///
+/// # Errors
+/// Invalid contact rows or curves, the kernel's skin and stitch errors, or a body that does
+/// not close when capped.
+pub fn skin_rail_stations(
+    rows: &[Vec<super::LoftCurve>],
+    contacts: &[usize],
+    how: &RailLoft,
+    leaves: [super::LoftLeave; 2],
+) -> Result<Body> {
+    let ends = if how.ends == [LoftEnd::Free; 2] {
+        super::leave_ends(leaves)
+    } else {
+        rail_ends(how.ends)?
+    };
+    let opts = RailLoftOptions {
+        cap: how.cap,
+        ends,
+        homogeneous_spacing: how.homogeneous_spacing,
+        ..RailLoftOptions::new(1e-4)
+    };
+    making("skin_rail_stations", |k| {
+        match solidcore::sweep::loft_rails::skin_rail_stations(k, rows, contacts, &opts) {
+            Ok(skin) => finish_closed(
+                k,
+                skin.brep,
+                if how.cap {
+                    Expect::SOLID
+                } else {
+                    Expect::FACES
+                },
+            ),
+            Err(e) => Ok(Err(refused(e))),
+        }
+    })
+}
+
 /// A loft station's curves moved so that the points one or two guide rails guide land on them,
 /// as the kernel's railed loft moves its own stations
 /// ([`solidcore::sweep::loft_rails::move_rail_station`]): `pairs` holds each guided point with

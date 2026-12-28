@@ -78,6 +78,36 @@ fn two_level_guides_beside_a_kept_side_do_not_enlarge_the_loft() {
     }
 }
 
+/// Cyclically turn the axes of the reported part at one tenth size: (x,y,z)->(z,x,y).
+/// Similarity preserves the area ratio 4|r|²/(X²+Y²), and volume scales by 1/1000,
+/// so the scale volume stays below 16,000 mm³. The neighbouring fixed contacts give
+/// 40 integral_0^1 4(10-4f)² df = 31,360/3 mm³ exactly. Two contact events give
+/// three strips per wall (twelve walls, two caps); the old smooth skin had four walls.
+#[test]
+fn a_turned_rail_loft_splits_at_contacts_and_keeps_its_neighbour() {
+    let point = |x: f64, y: f64, z: f64| Vec3::new(z, x, y);
+    let plane = |z: f64| Plane { origin: point(0.0, 0.0, z), x: Vec3::Y, y: Vec3::Z };
+    let outline = |h: f64| Loop2::polygon(&[Vec2::new(h, -h), Vec2::new(h, h), Vec2::new(-h, h), Vec2::new(-h, -h)]);
+    let sections = [(plane(0.0), outline(10.0)), (plane(40.0), outline(6.0))];
+    for neighbour in [false, true] {
+        let moving_end = if neighbour { point(4.32, 6.0, 40.0) } else { point(-1.44, -6.0, 40.0) };
+        let kept_end = if neighbour { point(-6.0, -2.88, 40.0) } else { point(-6.0, -0.6, 40.0) };
+        // The rail order is exchanged too: it must not choose different corner events.
+        let rails = [vec![point(-10.0, -4.8, 0.0), kept_end], vec![point(7.2, 10.0, 0.0), moving_end]];
+        let body = loft_with_rails(&sections, &rails, RailFit::Scale).unwrap();
+        assert_eq!(body.face_count(), if neighbour { 6 } else { 14 });
+        let got = measure(&body).unwrap().volume;
+        if neighbour {
+            assert!(close(got, 31_360.0 / 3.0, 1e-6), "{got}");
+        } else {
+            assert!(got > 0.0 && got < 16_000.0, "{got}");
+        }
+        let sheet_sections: Vec<_> = sections.iter().map(|(plane, outline)| (*plane, outline.segs.clone())).collect();
+        let sheet = loft_sheet_with_rails(&sheet_sections, &rails, RailFit::Scale).unwrap();
+        assert_eq!(sheet.face_count(), if neighbour { 4 } else { 12 });
+    }
+}
+
 /// How far `p` is from the nearest face's surface of the body.
 fn off(b: &crate::Body, p: Vec3) -> f64 {
     off_faces(b, p, |_| true)
