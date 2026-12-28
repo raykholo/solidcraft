@@ -3606,8 +3606,10 @@ mod tests {
     }
 
     /// The issue's radius-10 tube, extruded to z = 37 and cut to z = 22 - slope*x.
-    /// Its area is integral_0^2pi 10*(22 - 10*slope*cos(t)) dt = 440*pi.
+    /// Its area is `integral_0^2pi 10*(22 - 10*slope*cos(t)) dt = 440*pi`.
     /// Up to z = h = 22 + 10*abs(slope) + 3 the full cylinder has area 20*pi*h.
+    /// Before and after, volume is zero: this one-face sheet has no caps and encloses no
+    /// material. The area's increase is 20*pi*(h-22), independently of the cut's handedness.
     /// The slopes 1 and -1 mirror the steep cut; 0.6 is the neighbouring case that already
     /// reaches the target before its geodesic offset folds (15 < 10/0.6 mm).
     #[test]
@@ -3618,8 +3620,10 @@ mod tests {
             let slant = SplitTool::Plane(Plane::from_normal(Vec3::new(0.0, 0.0, 22.0), Vec3::new(slope, 0.0, 1.0)).unwrap());
             let cut = crate::trim(&tube, &slant, Vec3::new(5.403_023_059, 8.414_709_848, 0.22)).unwrap();
             assert_eq!(cut.face_count(), 1);
-            let before = cut.ops_body().unwrap().0.area(1e-8).unwrap();
+            let source = cut.ops_body().unwrap();
+            let before = source.0.area(1e-8).unwrap();
             assert!(rel(before, 440.0 * PI) < 1e-7, "{slope}: {before}");
+            assert!(source.0.volume(1e-8).unwrap().abs() < 1e-8, "{slope}: sheet volume");
             let h = 22.0 + 10.0 * slope.abs() + 3.0;
             let target = SplitTool::Plane(Plane::from_normal(Vec3::new(0.0, 0.0, h), Vec3::Z).unwrap());
             let x = -4.161_468_365;
@@ -3631,6 +3635,7 @@ mod tests {
             let got = form.0.area(1e-8).unwrap();
             let want = 20.0 * PI * h;
             assert!(rel(got, want) < 1e-7, "{slope}: {got} vs {want}");
+            assert!(form.0.volume(1e-8).unwrap().abs() < 1e-8, "{slope}: extended sheet volume");
             let (lo, hi) = form.0.bounds().unwrap();
             assert!(lo.iter().zip([-10.0, -10.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-6), "{slope}: {lo:?}");
             assert!(hi.iter().zip([10.0, 10.0, h]).all(|(a, b)| (a - b).abs() < 1e-6), "{slope}: {hi:?}");
