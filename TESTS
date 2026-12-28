@@ -1,0 +1,5 @@
+solidcore-kernel glue
+solidcore-kernel proto_topology
+solidcore-ops slots_with
+solidcore-ops pinch
+solidcraft-engine slots_with
