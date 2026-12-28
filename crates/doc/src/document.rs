@@ -8723,6 +8723,9 @@ fn compose_rename_step(cur: &mut std::collections::BTreeMap<String, String>, ste
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(remote = "Self")] // the derived fns are its own, called by the impls after it
 pub struct Document {
+    /// The opened container has optional reference-display chunks. Never saved or compared.
+    #[serde(skip)]
+    pub reference_meshes_available: bool,
     /// Repairs made while opening this design, reported by `doc.open`; never saved.
     #[serde(skip)]
     pub load_warnings: Vec<String>,
@@ -9640,6 +9643,7 @@ impl Document {
 
     pub fn new(name: &str) -> Self {
         Document {
+            reference_meshes_available: false,
             load_warnings: Vec::new(),
             faces_renumbered: false,
             pieces_named_before: false,
@@ -10142,6 +10146,7 @@ impl Document {
             return true;
         }
         let Document {
+            reference_meshes_available: _,
             load_warnings,
             faces_renumbered: _,
             pieces_named_before: _,

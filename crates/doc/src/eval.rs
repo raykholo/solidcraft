@@ -21,6 +21,7 @@ use solidcraft_kernel::api::eval::{CurveEval as _, RecordEval as _};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
 use cad_values::{Loop2, Plane, Region2, Vec2, Vec3};
@@ -134,6 +135,8 @@ pub struct ModelBody {
     /// mesh. Shared by the copies of this body that keep its placement.
     bounds: Arc<OnceLock<solidcraft_geom::Aabb3>>,
     mesh: Arc<OnceLock<Arc<Mesh>>>,
+    stored_reference: Option<crate::stored_meshes::BoundReference>,
+    reference_from_file: Arc<AtomicBool>,
     /// Joint face measurements use their own tolerance, independent of display quality.
     /// Shared by snapshots of this geometry; the body identity guards direct replacement.
     joint_faces: Arc<OnceLock<JointFaces>>,
@@ -629,6 +632,8 @@ impl ModelBody {
             feature,
             frame_member_line: None,
             mesh: Arc::new(OnceLock::new()),
+            stored_reference: None,
+            reference_from_file: Arc::new(AtomicBool::new(false)),
             bounds: Arc::new(OnceLock::new()),
             joint_faces: Arc::new(OnceLock::new()),
             faces: Default::default(),
@@ -941,6 +946,7 @@ impl ModelBody {
     #[cfg(test)]
     pub(crate) fn with_reference_mesh_for_test(mut self, mesh: Mesh) -> Self {
         self.mesh = Arc::new(OnceLock::from(Arc::new(mesh)));
+        self.reference_from_file = Arc::new(AtomicBool::new(false));
         self
     }
 
@@ -45734,6 +45740,8 @@ impl PlacedBodies {
         self.reused(b, m).map(|placed| {
             let mut fresh = ModelBody::new(name.to_string(), placed.body.clone(), b.feature);
             fresh.mesh = placed.mesh.clone();
+            fresh.reference_from_file = placed.reference_from_file.clone();
+            fresh.stored_reference = placed.stored_reference.clone();
             fresh.bounds = placed.bounds.clone();
             fresh.measured = placed.measured.clone();
             fresh.joint_faces = placed.joint_faces.clone();
@@ -45878,6 +45886,8 @@ impl FrameBodies {
 fn in_frame(b: &ModelBody, m: &crate::Mat, placed: &ModelBody) -> ModelBody {
     let mut moved = ModelBody::new(b.name.clone(), placed.body.clone(), b.feature);
     moved.mesh = placed.mesh.clone();
+    moved.reference_from_file = placed.reference_from_file.clone();
+    moved.stored_reference = placed.stored_reference.clone();
     moved.plan = placed.plan.clone();
     moved.plan_mesh = placed.plan_mesh.clone();
     moved.held_plan = placed.held_plan.clone();

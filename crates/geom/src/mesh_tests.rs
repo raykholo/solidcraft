@@ -311,3 +311,45 @@ fn bench() {
         println!("(both runs with checks: {:?})", start.elapsed());
     }
 }
+
+#[test]
+fn reference_wire_is_lossless_for_signed_zero_and_every_display_buffer() {
+    let mut mesh = Mesh {
+        positions: vec![Vec3::new(-0., 0., 0.), Vec3::X, Vec3::Y],
+        normals: vec![Vec3::Z; 3],
+        triangles: vec![[0, 1, 2]],
+        tri_face: vec![0],
+        edges: vec![vec![Vec3::ZERO, Vec3::X], vec![Vec3::X, Vec3::Y], vec![Vec3::Y, Vec3::ZERO]],
+        seams: vec![true, false, false],
+        smooth_edges: vec![false, true, false],
+        sharp_edges: vec![false, false, true],
+        edge_faces: vec![vec![0], vec![0, 1], vec![1]],
+        ..Mesh::default()
+    };
+    for outlines in [false, true] {
+        mesh.display_only_edges = outlines;
+        let bytes = crate::mesh_wire::encode(&mesh).unwrap_or_else(|| panic!("outlines={outlines}: encode"));
+        // Eight u32 list counts, six Vec3s, one indexed/labeled triangle, three two-point
+        // polylines, nine flags, and three face-list counts with four face labels.
+        assert_eq!(bytes.len(), 32 + 6 * 24 + 16 + 3 * (4 + 2 * 24) + 9 + 3 * 4 + 4 * 4);
+        let mut decoded = crate::mesh_wire::decode(&bytes, 1).unwrap_or_else(|| panic!("outlines={outlines}: decode"));
+        let decoded = decoded.pop().unwrap_or_else(|| panic!("outlines={outlines}: mesh"));
+        assert_eq!(decoded.positions[0].x.to_bits(), (-0.0f64).to_bits());
+        assert_eq!(decoded.display_only_edges, outlines);
+        assert_eq!(crate::mesh_wire::encode(&decoded), Some(bytes.clone()));
+        for end in 0..bytes.len() {
+            assert!(crate::mesh_wire::decode(&bytes[..end], 1).is_none(), "outlines={outlines}, truncated at {end}");
+        }
+        let mut damaged = bytes.clone();
+        damaged[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(crate::mesh_wire::decode(&damaged, 1).is_none(), "outlines={outlines}: hostile count");
+        damaged = bytes.clone();
+        damaged[4..12].copy_from_slice(&f64::INFINITY.to_le_bytes());
+        assert!(crate::mesh_wire::decode(&damaged, 1).is_none(), "outlines={outlines}: nonfinite");
+        damaged = bytes.clone();
+        damaged.push(0);
+        assert!(crate::mesh_wire::decode(&damaged, 1).is_none(), "outlines={outlines}: trailing data");
+        assert!(crate::mesh_wire::decode(&bytes, 0).is_none());
+        assert!(crate::mesh_wire::decode(&bytes, crate::mesh_wire::BATCH + 1).is_none());
+    }
+}

@@ -8611,7 +8611,8 @@ fn a_partial_cylinder_saved_before_the_interior_line_was_dropped_follows_the_fac
     assert!(link.curve_edges.is_empty(), "{:?}", link.curve_edges);
     let saved = s.model.saved(&s.doc).expect("the model saves");
     let sketch_now = solidcraft_kernel::result_versions::version(solidcraft_kernel::result_versions::Family::Sketch);
-    let mut as_saved_before = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+    let mut as_saved_before =
+        solidcraft_doc::SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
     let features = as_saved_before.records["features"].as_array_mut().unwrap();
     let at = features.iter().position(|f| f["id"] == json!(sketch)).expect("the projection sketch");
     assert_eq!(features[at]["results"]["sketch"], json!(sketch_now));
@@ -8652,7 +8653,7 @@ fn a_partial_cylinder_saved_before_the_interior_line_was_dropped_follows_the_fac
         assert!((p[0] - want[0]).abs() < 1e-8 && (p[1] - want[1]).abs() < 1e-8, "{corners:?} vs {want:?}");
     }
     // This build's own number keeps the stored sketch, including one marked lost on purpose.
-    let mut current = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+    let mut current = solidcraft_doc::SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
     for record in current.records["sketches"].as_array_mut().unwrap() {
         if record["feature"] != json!(sketch) {
             continue;

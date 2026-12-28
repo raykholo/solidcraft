@@ -8420,7 +8420,7 @@ fn a_rotated_square_member_is_not_rebuilt_even_when_its_bounds_match() {
     let saved = s.model.saved(&s.doc).unwrap();
     let doc = s.doc.to_json();
     assert!(solidcraft_doc::Model::adopt(&s.doc, &saved).is_ok(), "the new cache is adopted");
-    let mut legacy = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+    let mut legacy = solidcraft_doc::SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
     for state in legacy.records["states"].as_array_mut().unwrap() {
         for member in state["frame_members"].as_array_mut().unwrap() {
             member.as_object_mut().unwrap().remove("unmodified");
@@ -8501,7 +8501,7 @@ fn trims_undo_reopen_and_keep_their_members_through_the_saved_model() {
     }
     // A model saved before members were recorded knows none: it is not adopted, the design is
     // evaluated again, and a trim still finds its members.
-    let mut old = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+    let mut old = solidcraft_doc::SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
     for st in old.records["states"].as_array_mut().unwrap() {
         st.as_object_mut().unwrap().remove("frame_members");
     }
@@ -8794,7 +8794,7 @@ fn a_member_coped_to_a_surface_body_names_the_offset_family() {
     assert!(rel(volume, 2025.0 * 198.0) < MEASURED, "{volume}");
 
     let saved = s.model.saved(&s.doc).expect("the model saves");
-    let mut older = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+    let mut older = solidcraft_doc::SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
     let at = older.records["features"].as_array().expect("records").len() - 1;
     let tag = older.records["features"][at]["results"].as_object_mut().expect("the trim's tag");
     assert_eq!(tag.get("offset").and_then(Value::as_u64), Some(u64::from(version(Family::Offset))));

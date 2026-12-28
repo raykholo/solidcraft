@@ -2,6 +2,7 @@
 //! source mesh and map it into each pose; retain the exact placed B-rep separately in ModelBody.
 use cad_geom::det::DetMath;
 use solidcraft_geom::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use cad_values::Vec3;
@@ -22,6 +23,30 @@ impl ModelBody {
         self.mesh_placement.as_deref().map_or(&self.mesh, |placed| &placed.mesh)
     }
 
+    /// Identity of the reference cell, shared by every rigid occurrence of a definition.
+    pub fn reference_id(&self) -> usize {
+        std::ptr::from_ref(self.reference_cell()) as usize
+    }
+
+    /// Does this definition carry a saved display chunk? Does not read or decode it.
+    pub fn has_stored_reference(&self) -> bool {
+        self.stored_reference().is_some()
+    }
+
+    fn stored_reference(&self) -> Option<&crate::stored_meshes::BoundReference> {
+        self.mesh_placement.as_deref().map_or(self.stored_reference.as_ref(), |placed| placed.stored_reference.as_ref())
+    }
+
+    /// Consume at most one saved chunk through the same validation and publication as a worker.
+    /// Invalid or already consumed data is a cache miss. No native body is encoded here.
+    pub fn publish_stored_reference(&self) -> bool {
+        if self.reference_ready() {
+            return true;
+        }
+        let Some(mesh) = self.stored_reference().and_then(|entry| entry.mesh(self.reference_body())) else { return false };
+        self.accept_reference_shared(mesh, true)
+    }
+
     /// Has this placement's source already been meshed? Does not make a moved copy.
     pub fn reference_ready(&self) -> bool {
         self.reference_cell().get().is_some()
@@ -31,12 +56,32 @@ impl ModelBody {
     /// replace a mesh another reader has already made. Approximate levels belong
     /// only to the viewport, never to this cell.
     pub fn accept_reference(&self, mesh: Mesh) -> bool {
+        self.accept_reference_shared(Arc::new(mesh), false)
+    }
+
+    /// Publish a stored display packet after its native binding has been checked by IO.
+    /// Normal-quality presentation can then draw its triangles without requesting a new plan.
+    pub fn accept_stored_reference(&self, mesh: Mesh) -> bool {
+        self.accept_reference_shared(Arc::new(mesh), true)
+    }
+
+    fn reference_file_flag(&self) -> &AtomicBool {
+        self.mesh_placement.as_deref().map_or(self.reference_from_file.as_ref(), |placed| placed.reference_from_file.as_ref())
+    }
+
+    /// Was the current reference cell filled from a checked stored packet? Display routing only.
+    pub fn reference_from_file(&self) -> bool {
+        self.reference_file_flag().load(Ordering::Relaxed)
+    }
+
+    fn accept_reference_shared(&self, mesh: Arc<Mesh>, from_file: bool) -> bool {
         let body = self.reference_body();
-        if mesh.triangle_count() == 0
+        if mesh.display_only_edges != body.is_mesh()
+            || mesh.triangle_count() == 0
             || !mesh.buffers_within(solidcraft_geom::MeshBufferLimits {
                 positions: 1_000_000,
                 triangles: 1_000_000,
-                edges: body.edge_count(),
+                edges: if body.is_mesh() { 100_000 } else { body.edge_count() },
                 stations: 1_000_000,
                 faces: body.face_count(),
                 unowned_face: None,
@@ -44,7 +89,9 @@ impl ModelBody {
         {
             return false;
         }
-        let _ = self.reference_cell().set(Arc::new(mesh));
+        if self.reference_cell().set(mesh).is_ok() && from_file {
+            self.reference_file_flag().store(true, Ordering::Relaxed);
+        }
         true
     }
 
@@ -64,6 +111,8 @@ pub(super) type RunningOnCell = Arc<std::sync::Mutex<Option<(Body, Arc<kernel::R
 pub(super) struct PlacedMesh {
     body: Body,
     mesh: Arc<OnceLock<Arc<Mesh>>>,
+    stored_reference: Option<crate::stored_meshes::BoundReference>,
+    reference_from_file: Arc<AtomicBool>,
     /// The definition's display plans and their meshes by display quality (its own cells):
     /// each placement draws them moved, so a part is planned once however often it is placed.
     plans: Arc<[OnceLock<Option<Arc<TessPlan>>>; 4]>,
@@ -121,6 +170,8 @@ impl PlacedMesh {
             Some(original) => Self {
                 body: original.body.clone(),
                 mesh: original.mesh.clone(),
+                stored_reference: original.stored_reference.clone(),
+                reference_from_file: original.reference_from_file.clone(),
                 plans: original.plans.clone(),
                 plan_meshes: original.plan_meshes.clone(),
                 running_on: original.running_on.clone(),
@@ -131,6 +182,8 @@ impl PlacedMesh {
             None => Self {
                 body: source.body.clone(),
                 mesh: source.mesh.clone(),
+                stored_reference: source.stored_reference.clone(),
+                reference_from_file: source.reference_from_file.clone(),
                 plans: source.plan.clone(),
                 plan_meshes: source.plan_mesh.clone(),
                 running_on: source.running_on.clone(),
@@ -259,6 +312,7 @@ impl ModelBody {
     pub(super) fn keep_meshes_of(&mut self, old: &ModelBody) {
         if same_triangles(&self.body, &old.body) {
             self.mesh = old.mesh.clone();
+            self.reference_from_file = old.reference_from_file.clone();
             self.plan = old.plan.clone();
             self.plan_mesh = old.plan_mesh.clone();
             self.held_plan = old.held_plan.clone();

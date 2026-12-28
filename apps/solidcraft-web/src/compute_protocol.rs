@@ -358,4 +358,85 @@ mod tests {
         assert_eq!(schedule.poll_next(), Some(1), "a worker without a reply cannot starve its peer");
         assert_eq!(schedule.poll_next(), Some(0));
     }
+    #[test]
+    fn saved_meshes_publish_one_definition_per_frame_before_any_worker_is_started() {
+        use super::mesh_schedule::{Packed, Schedule, Stored, Work};
+        use solidcraft_engine::{doc, geom, io, kernel};
+        use kernel::api::record::Vec3;
+        let document = doc::Document::new("stored meshes");
+        // A synthetic saved model is unnecessary here: exercise the public archive path too,
+        // which covers a design whose model cache was absent or could not be adopted.
+        let mut world = doc::ModelState::default();
+        for i in 0..24 {
+            let body = kernel::box_solid(Vec3::ZERO, Vec3::new(i as f64 + 1., 2., 3.)).unwrap_or_else(|e| panic!("body {i}: {e}"));
+            world.bodies.push(doc::ModelBody::new(format!("Body{i}"), body, 1));
+        }
+        let source = std::sync::Arc::new(world);
+        let bytes = io::with_reference_meshes(Some(source.clone()), || io::write_design_container(&document)).unwrap();
+        let path = std::env::temp_dir().join(format!("solidcraft-web-stored-meshes-{}.sc", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let mut archive = io::read_design_reference_meshes(path.to_str().unwrap()).unwrap();
+        let mut cold = doc::ModelState::default();
+        for body in &source.bodies {
+            cold.bodies.push(doc::ModelBody::new(body.name.clone(), body.body.clone(), 1));
+        }
+        let mut stored = Stored::new(&cold, true);
+        let mut schedule = Schedule::new(1, 4, (0..cold.bodies.len()).map(|i| Work::new(i, 1, 6)).collect());
+        for frame in 0..cold.bodies.len() {
+            let finished = stored.advance(&cold, |body| { assert!(archive.publish(body), "frame {frame}"); });
+            assert_eq!(cold.bodies.iter().filter(|body| body.reference_ready()).count(), frame + 1);
+            assert_eq!(finished, frame + 1 == cold.bodies.len());
+            assert_eq!(schedule.poll_next(), None, "frame {frame}: no worker admitted before saved publication");
+        }
+        let mut worker_starts = 0;
+        for worker in 0..4 {
+            let batch = schedule.start(worker, |i| {
+                if cold.bodies[i].reference_ready() { Packed::Skip } else { worker_starts += 1; Packed::Added }
+            });
+            assert!(batch.is_none());
+        }
+        assert_eq!(worker_starts, 0, "all matches: no request or Port::open is needed");
+        for (i, (saved, body)) in source.bodies.iter().zip(&cold.bodies).enumerate() {
+            let expected = geom::mesh_wire::encode(&saved.mesh_in_place().0).unwrap_or_else(|| panic!("body {i}: source"));
+            let actual = geom::mesh_wire::encode(&body.mesh_in_place().0).unwrap_or_else(|| panic!("body {i}: published"));
+            assert_eq!(actual, expected, "body {i}");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn adopted_model_meshes_are_published_before_scheduling_only_the_unmatched_definitions() {
+        use super::mesh_schedule::{Packed, Schedule, Stored, Work};
+        use solidcraft_engine::{Session, geom, io, kernel};
+        use kernel::api::record::Vec3;
+        let mut session = Session::default();
+        for i in 0..18 {
+            session.execute("solid.box", &serde_json::json!({"length": i + 1, "width": 2, "height": 3, "operation": "new"}))
+                .unwrap_or_else(|e| panic!("body {i}: {e}"));
+        }
+        let source = session.world_state().unwrap();
+        let bytes = io::with_reference_meshes(Some(source.clone()), || session.design_container(io::DesignCompression::Fast, false, true)).unwrap();
+        let opened = io::read_design_geometry(&bytes).unwrap();
+        assert_eq!(opened.bodies.len(), 18);
+        let mut world = (*opened).clone();
+        world.bodies.push(solidcraft_engine::doc::ModelBody::new(
+            "Edited".into(), kernel::box_solid(Vec3::ZERO, Vec3::new(99., 2., 3.)).unwrap(), 1,
+        ));
+        let mut stored = Stored::new(&world, false);
+        let mut schedule = Schedule::new(4, 4, (0..world.bodies.len()).map(|i| Work::new(i, 1, 6)).collect());
+        for frame in 0..18 {
+            let finished = stored.advance(&world, |body| { assert!(body.publish_stored_reference(), "frame {frame}"); });
+            assert_eq!(world.bodies.iter().filter(|body| body.reference_ready()).count(), frame + 1);
+            assert_eq!(finished, frame == 17);
+            assert_eq!(schedule.poll_next(), None);
+        }
+        let batch = schedule.start(0, |i| if world.bodies[i].reference_ready() { Packed::Skip } else { Packed::Added }).unwrap();
+        assert_eq!(batch.indices, [18], "only the edited definition reaches a worker");
+        for (i, body) in world.bodies.iter().take(18).enumerate() {
+            let actual = geom::mesh_wire::encode(&body.mesh_in_place().0).unwrap_or_else(|| panic!("body {i}: published"));
+            let expected = geom::mesh_wire::encode(&source.bodies[i].mesh_in_place().0).unwrap_or_else(|| panic!("body {i}: source"));
+            assert_eq!(actual, expected, "body {i}");
+        }
+    }
+
 }

@@ -10121,6 +10121,7 @@ fn joint_solve_moved(before: &[solidcraft_doc::Occurrence], after: &[solidcraft_
 /// to be decided on here.
 fn same_but_features(a: &Document, b: &Document) -> bool {
     let Document {
+        reference_meshes_available: _,
         load_warnings: _,
         faces_renumbered: _,
         pieces_named_before: _,

@@ -568,7 +568,7 @@ fn an_adopted_model_at_the_saved_pose_evaluates_nothing() {
     s.model.evaluate(&s.doc);
     assert_eq!(s.model.recomputed, before, "the adopted model is current");
 
-    let mut older = solidcraft_doc::SavedModel { records: saved.records.clone(), bodies: saved.bodies.clone() };
+    let mut older = solidcraft_doc::SavedModel { references: Default::default(), records: saved.records.clone(), bodies: saved.bodies.clone() };
     for f in older.records["features"].as_array_mut().unwrap() {
         f.as_object_mut().unwrap().remove("pose");
     }

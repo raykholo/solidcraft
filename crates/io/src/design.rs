@@ -13,6 +13,7 @@ mod drawing;
 mod import_cache;
 mod native_cache;
 mod provenance;
+mod reference_meshes;
 mod text;
 mod thumbnail;
 pub use drawing::{FileKind, file_kind, read_drawing, read_drawing_file, write_drawing_container};
@@ -24,6 +25,7 @@ pub use provenance::{
     OpenPgpSignature, OpenPgpSigner, ProvenanceChain, ProvenanceRecord, ProvenanceReport, ProvenanceSave, ProvenanceSigner, ProvenanceStatus,
     ProvenanceSummary, SignatureSource, Signer,
 };
+pub use reference_meshes::{ReferenceMeshArchive, read_design_reference_meshes, with_reference_meshes};
 pub use text::{design_text, large_file_text};
 pub use thumbnail::{THUMBNAIL_SIZE, read_design_thumbnail, read_design_thumbnail_file};
 
@@ -659,6 +661,9 @@ fn write_container(
     }
     writer.part("container.json", &container_bytes, false)?;
     for (name, bytes) in doc.newer_file.iter().flat_map(|file| &file.parts) {
+        if name.starts_with("cache/reference/") {
+            continue;
+        }
         // A signed save writes the chain the caller carries; older raw records cannot be checked
         // here, so they are replaced rather than kept beside the new entry.
         if matches!(contents, ContainerContents::Signed(_)) && name.starts_with("provenance/") {
@@ -711,6 +716,7 @@ fn write_container(
         // well, so a design grows by much less than the meshes' raw size.
         writer.part("cache/preview.bin", &data, true)?;
     }
+    reference_meshes::write(&mut writer, budget)?;
     if let Some(png) = thumbnail {
         thumbnail::write(&mut writer, png, &metadata)?;
     }
@@ -2373,6 +2379,7 @@ fn read_document_within<R: Read + Seek>(reader: &mut PackageReader<R>, record_bo
     } else {
         read_known_document(reader, &bytes, text, record_bodies, &check_empty_mesh)?
     };
+    doc.reference_meshes_available = reader.has_parts_under("cache/reference/");
     doc.container_generator = generator;
     let (drawings, kept) = drawing::read(reader)?;
     doc.drawings = drawings;
@@ -3735,6 +3742,7 @@ mod tests {
             "sketch_key_set": 0, "blend_edges": {}, "fitted": {}, "tapered": {}, "named_faces": [],
         });
         solidcraft_doc::SavedModel {
+            references: Default::default(),
             records: json!({
                 "features": [{"id": 1, "fingerprint": "0000000000000000", "ms": 0.0, "skipped": false, "state": 0}],
                 "states": [state], "model_bodies": records, "names": [{"faces": [], "info": []}], "sketches": [], "sheets": [],
@@ -4612,6 +4620,7 @@ mod tests {
             .map(|(i, ms)| json!({"id": i + 1, "fingerprint": "0000000000000000", "ms": ms, "skipped": false, "state": i}))
             .collect();
         solidcraft_doc::SavedModel {
+            references: Default::default(),
             records: json!({
                 "features": features, "states": states, "model_bodies": records, "names": [{"faces": [], "info": []}], "sketches": [],
                 "threads": [], "validation": "each_feature", "rounds": [], "sketch_key_sets": [{"set": [], "drop": []}],
@@ -8455,4 +8464,231 @@ mod tests {
             assert!(*read > 0 && *read * 20 < written, "{read} bytes read to name a design written out as {written}");
         }
     }
+    fn reference_mesh_design() -> (Document, solidcraft_doc::SavedModel, Arc<solidcraft_doc::ModelState>, Vec<u8>) {
+        let doc = Document::new("Reference meshes");
+        let geometry = saved_model(vec![
+            solidcraft_kernel::box_solid(cad_values::Vec3::ZERO, cad_values::Vec3::new(2., 3., 4.)).unwrap(),
+            solidcraft_kernel::cylinder(cad_values::Vec3::ZERO, cad_values::Vec3::Z, 2., 5.).unwrap(),
+        ]);
+        let world = geometry.final_state().unwrap();
+        let bytes = with_reference_meshes(Some(world.clone()), || {
+            write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry))
+        })
+        .unwrap();
+        (doc, geometry, world, bytes)
+    }
+
+    #[test]
+    fn reference_meshes_round_trip_every_buffer_and_plain_saves_omit_them() {
+        let (doc, geometry, world, bytes) = reference_mesh_design();
+        let opened = read_design_geometry(&bytes).unwrap();
+        for (i, (expected, body)) in world.bodies.iter().zip(&opened.bodies).enumerate() {
+            assert!(!body.reference_ready(), "body {i}: reading the model must not decode the display");
+            assert!(body.publish_stored_reference(), "body {i}: publishes a matching chunk");
+            let expected = solidcraft_geom::mesh_wire::encode(&expected.mesh_in_place().0).unwrap_or_else(|| panic!("body {i}: encode source"));
+            let actual = solidcraft_geom::mesh_wire::encode(&body.mesh_in_place().0).unwrap_or_else(|| panic!("body {i}: encode opened"));
+            assert_eq!(actual, expected, "body {i}: all float bits, indices, edges and flags survive");
+        }
+        let plain = write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry)).unwrap();
+        assert!(parts(&plain).keys().all(|name| !name.starts_with("cache/reference/")));
+        assert_eq!(design_content_sha256(&plain).unwrap(), design_content_sha256(&bytes).unwrap(), "reference meshes are outside signatures");
+        assert_eq!(
+            plain,
+            with_reference_meshes(None, || write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry))).unwrap(),
+            "a plain save retains its exact bytes"
+        );
+        let reopened = crate::read_design(&bytes).unwrap();
+        assert!(reopened.reference_meshes_available);
+        assert!(parts(&write_design_container(&reopened).unwrap()).keys().all(|name| !name.starts_with("cache/reference/")));
+    }
+
+    #[test]
+    fn an_edited_native_definition_loses_only_its_stored_reference() {
+        let (doc, mut geometry, _, before) = reference_mesh_design();
+        geometry.bodies[0] = solidcraft_kernel::box_solid(cad_values::Vec3::ZERO, cad_values::Vec3::new(20., 3., 4.)).unwrap();
+        let mut after = parts(&write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry)).unwrap());
+        // A stale publisher kept the old optional parts beside the edited native model.
+        after.extend(parts(&before).into_iter().filter(|(name, _)| name.starts_with("cache/reference/")));
+        let opened = read_design_geometry(&package(&after)).unwrap();
+        assert!(!opened.bodies[0].publish_stored_reference(), "edited native bytes cannot claim the old mesh");
+        assert!(opened.bodies[1].publish_stored_reference(), "the unchanged definition retains its mesh");
+    }
+
+    #[test]
+    fn repeated_occurrences_store_one_reference_definition_and_keep_their_placements() {
+        let mut doc = Document::new("Repeated meshes");
+        let component = doc.add_component(Some("Part"), 0).unwrap();
+        doc.body_components.insert("Body0".into(), component);
+        doc.occurrences[0].transform[3][0] = 10.;
+        let mut moved = solidcraft_doc::IDENTITY;
+        moved[3][1] = 20.;
+        doc.add_occurrence(component, 0, moved).unwrap();
+        let geometry = native_geometry();
+        let definitions = geometry.final_state().unwrap();
+        let world = Arc::new(solidcraft_doc::world_state(&doc, &definitions).unwrap());
+        assert_eq!(world.bodies.len(), 2);
+        assert_eq!(world.bodies[0].reference_id(), world.bodies[1].reference_id());
+        let bytes = with_reference_meshes(Some(world), || write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry)))
+            .unwrap();
+        assert_eq!(parts(&bytes).keys().filter(|name| name.starts_with("cache/reference/")).count(), 1);
+        let opened = read_design_geometry(&bytes).unwrap();
+        let placed = solidcraft_doc::world_state(&doc, &opened).unwrap();
+        assert!(placed.bodies[0].publish_stored_reference());
+        assert!(placed.bodies[1].reference_ready());
+        assert!(placed.bodies.iter().all(solidcraft_doc::ModelBody::reference_from_file));
+        assert_eq!(placed.bodies[0].mesh_in_place().1[3][0], 10.);
+        assert_eq!(placed.bodies[1].mesh_in_place().1[3][1], 20.);
+    }
+
+    #[test]
+    fn damaged_reference_chunks_are_misses_and_never_damage_the_design() {
+        let (_, _, _, bytes) = reference_mesh_design();
+        let original = parts(&bytes);
+        let name = original.keys().find(|name| name.starts_with("cache/reference/")).unwrap().clone();
+        let payload = &original[&name];
+        for case in [
+            "magic",
+            "version",
+            "native hash",
+            "counts",
+            "truncated",
+            "oversized",
+            "trailing",
+            "nonfinite",
+            "triangle index",
+            "face index",
+            "flag",
+            "empty mesh",
+        ] {
+            let mut entries = original.clone();
+            let mut damaged = payload.clone();
+            match case {
+                "magic" => damaged[0] ^= 1,
+                "empty mesh" => {
+                    damaged.truncate(44);
+                    damaged.extend([0; 32]);
+                }
+                "version" => damaged[8..12].copy_from_slice(&u32::MAX.to_le_bytes()),
+                "native hash" => damaged[12] ^= 1,
+                "counts" => damaged[44..48].copy_from_slice(&u32::MAX.to_le_bytes()),
+                "truncated" => { damaged.pop(); }
+                "oversized" => damaged.resize(45 + solidcraft_geom::mesh_wire::LIMIT, 0),
+                "trailing" => damaged.push(0),
+                "nonfinite" => damaged[48..56].copy_from_slice(&f64::NAN.to_le_bytes()),
+                "triangle index" | "face index" | "flag" => {
+                    let word = |at| u32::from_le_bytes(payload[at..at + 4].try_into().unwrap_or_else(|e| panic!("{case}: {e}"))) as usize;
+                    let normals = 48 + word(44) * 24;
+                    let triangles = normals + 4 + word(normals) * 24;
+                    if case == "triangle index" {
+                        damaged[triangles + 4..triangles + 8].copy_from_slice(&u32::MAX.to_le_bytes());
+                    } else if case == "face index" {
+                        damaged[triangles + 16..triangles + 20].copy_from_slice(&u32::MAX.to_le_bytes());
+                    } else {
+                        let mut at = triangles + 4 + word(triangles) * 16;
+                        let edges = word(at);
+                        at += 4;
+                        for _ in 0..edges {
+                            at += 4 + word(at) * 24;
+                        }
+                        assert!(word(at) > 0, "{case}: the source has edge flags");
+                        damaged[at + 4] = 2;
+                    }
+                }
+                _ => panic!("unknown row {case}"),
+            }
+            entries.insert(name.clone(), damaged);
+            let file = package(&entries);
+            let opened = read_design_geometry(&file).unwrap_or_else(|| panic!("{case}: native model still opens"));
+            let accepted = opened.bodies.iter().filter(|b| b.publish_stored_reference()).count();
+            assert_eq!(accepted, 1, "{case}: only the damaged chunk is ignored");
+            assert!(crate::read_design(&file).is_ok(), "{case}: document still opens");
+        }
+    }
+
+    fn replace_reference_zip_size(bytes: &mut [u8], name: &str, size: u32) {
+        let places: Vec<_> = bytes.windows(name.len()).enumerate().filter_map(|(i, value)| (value == name.as_bytes()).then_some(i)).collect();
+        assert_eq!(places.len(), 2);
+        for at in places {
+            let offset = if bytes.get(at - 30..at - 26) == Some(b"PK\x03\x04".as_slice()) { at - 8 } else { at - 22 };
+            bytes[offset..offset + 4].copy_from_slice(&size.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn duplicate_reference_members_and_zip_bombs_are_ignored_within_container_limits() {
+        let (_, _, _, bytes) = reference_mesh_design();
+        let mut entries = parts(&bytes);
+        let name = entries.keys().find(|name| name.starts_with("cache/reference/")).unwrap().clone();
+        let alias = format!("cache/reference/{}.bin", "z".repeat(64));
+        entries.insert(alias.clone(), entries[&name].clone());
+        let mut duplicate = package(&entries);
+        let places: Vec<_> = duplicate.windows(alias.len()).enumerate().filter_map(|(i, value)| (value == alias.as_bytes()).then_some(i)).collect();
+        for at in places {
+            duplicate[at..at + name.len()].copy_from_slice(name.as_bytes());
+        }
+        let opened = read_design_geometry(&duplicate).expect("a duplicate disposable chunk is not a bad document");
+        assert_eq!(opened.bodies.iter().filter(|b| b.publish_stored_reference()).count(), 1);
+        assert!(crate::read_design(&duplicate).is_ok());
+        for (case, size) in [("declared bomb", u32::MAX), ("undeclared expansion", 64)] {
+            let mut bomb = bytes.clone();
+            replace_reference_zip_size(&mut bomb, &name, size);
+            assert!(crate::read_design(&bomb).is_ok(), "{case}: the design still opens");
+            let opened = read_design_geometry(&bomb).unwrap_or_else(|| panic!("{case}: model opens"));
+            assert_eq!(opened.bodies.iter().filter(|b| b.publish_stored_reference()).count(), 1, "{case}: bounded cache miss");
+        }
+        let mut broken_crc = package(&parts(&bytes));
+        let mut archive = zip::ZipArchive::new(Cursor::new(&broken_crc)).unwrap();
+        let part = archive.by_name(&name).unwrap();
+        let at = part.data_start() as usize;
+        drop(part);
+        drop(archive);
+        broken_crc[at] ^= 1;
+        let opened = read_design_geometry(&broken_crc).expect("bad optional CRC does not affect the model");
+        assert_eq!(opened.bodies.iter().filter(|b| b.publish_stored_reference()).count(), 1);
+    }
+
+    #[test]
+    fn reference_mesh_save_honours_cancellation() {
+        struct Stop;
+        impl solidcraft_kernel::watch::Watch for Stop {
+            fn cancelled(&self) -> bool { true }
+            fn progress(&self, _: &'static str, _: usize, _: usize) {}
+        }
+        let (doc, geometry, world, _) = reference_mesh_design();
+        let result = solidcraft_kernel::watch::watching(Arc::new(Stop), || {
+            with_reference_meshes(Some(world), || write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry)))
+        });
+        assert_eq!(result.unwrap_err().to_string(), "save cancelled");
+
+        struct StopWhenMeshed(Arc<solidcraft_doc::ModelState>);
+        impl solidcraft_kernel::watch::Watch for StopWhenMeshed {
+            fn cancelled(&self) -> bool { self.0.bodies.iter().any(solidcraft_doc::ModelBody::reference_ready) }
+            fn progress(&self, _: &'static str, _: usize, _: usize) {}
+        }
+        let cold = geometry.final_state().unwrap();
+        let result = solidcraft_kernel::watch::watching(Arc::new(StopWhenMeshed(cold.clone())), || {
+            with_reference_meshes(Some(cold.clone()), || write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry)))
+        });
+        assert!(cold.bodies.iter().any(solidcraft_doc::ModelBody::reference_ready), "the save reached cold reference generation");
+        assert_eq!(result.unwrap_err().to_string(), "save cancelled");
+    }
+
+    #[test]
+    fn a_mesh_bodys_reference_preserves_outline_pickability_and_all_buffers() {
+        let body = solidcraft_kernel::mesh_body(&[cad_values::Vec3::ZERO, cad_values::Vec3::X, cad_values::Vec3::Y], &[[0, 1, 2]]).unwrap();
+        let geometry = saved_model(vec![body]);
+        let world = geometry.final_state().unwrap();
+        let doc = Document::new("Mesh reference");
+        let bytes = with_reference_meshes(Some(world.clone()), || {
+            write_design_container_with_cache(&doc, DesignCompression::Fast, None, Some(&geometry))
+        })
+        .unwrap();
+        let opened = read_design_geometry(&bytes).unwrap();
+        assert!(opened.bodies[0].publish_stored_reference());
+        let mesh = opened.bodies[0].mesh_in_place().0;
+        assert!(mesh.display_only_edges);
+        assert!((0..mesh.edges.len()).all(|i| !mesh.edge_pickable(i)));
+        assert_eq!(solidcraft_geom::mesh_wire::encode(&mesh), solidcraft_geom::mesh_wire::encode(&world.bodies[0].mesh_in_place().0));
+    }
+
 }

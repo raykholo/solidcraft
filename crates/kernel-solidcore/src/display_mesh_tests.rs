@@ -534,3 +534,79 @@ fn a_rim_round_onto_a_rounded_corner_meshes_finely_on_large_parts() {
         }
     }
 }
+
+/// Closed-form canaries for the persistent reference result version. These expectations are
+/// independent of a cache round trip: triangle source bodies have exactly their three corners,
+/// one unit axis normal and one face label; native planar patches have those corners and rims.
+#[test]
+fn persistent_reference_results_require_a_mesher_version_change() {
+    const RECORDED_VERSION: u32 = 1;
+    const CHANGE: &str = "reference mesh result changed: raise REFERENCE_MESHER_VERSION beside the mesher and update the recorded canaries";
+    assert_eq!(crate::REFERENCE_MESHER_VERSION, RECORDED_VERSION, "{CHANGE}");
+    for (case, corners, normal) in [
+        ("XY triangle", [Vec3::ZERO, Vec3::X, Vec3::Y], Vec3::Z),
+        ("YZ triangle", [Vec3::ZERO, Vec3::Y, Vec3::Z], Vec3::X),
+        ("ZX triangle", [Vec3::ZERO, Vec3::Z, Vec3::X], Vec3::Y),
+    ] {
+        let body = crate::mesh_body(&corners, &[[0, 1, 2]]).unwrap_or_else(|e| panic!("{case}: {e}"));
+        let actual = body.mesh(&crate::display_tolerance(body.size())).unwrap_or_else(|e| panic!("{case}: {e}"));
+        let expected = Mesh {
+            positions: corners.to_vec(),
+            normals: vec![normal; 3],
+            triangles: vec![[0, 1, 2]],
+            tri_face: vec![0],
+            ..Mesh::default()
+        };
+        let actual = solidcraft_geom::mesh_wire::encode(&actual).unwrap_or_else(|| panic!("{case}: {CHANGE}"));
+        let expected = solidcraft_geom::mesh_wire::encode(&expected).unwrap_or_else(|| panic!("{case}: invalid canary"));
+        assert_eq!(actual, expected, "{case}: {CHANGE}");
+    }
+    for (width, height) in [(1., 1.), (2., 4.), (4., 2.)] {
+        let case = format!("native triangle {width} x {height}");
+        let points = [Vec2::ZERO, Vec2::new(width, 0.), Vec2::new(0., height)];
+        let region = Region2 { outer: Loop2::polygon(&points), holes: Vec::new() };
+        let body = crate::surfaces::patch_region(&Plane::XY, &region).unwrap_or_else(|e| panic!("{case}: {e}"));
+        let mesh = body.mesh(&crate::display_tolerance(body.size())).unwrap_or_else(|e| panic!("{case}: {e}"));
+        let mut positions = mesh.positions.clone();
+        let order = |a: &Vec3, b: &Vec3| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)).then(a.z.total_cmp(&b.z));
+        positions.sort_by(order);
+        let mut expected = vec![Vec3::ZERO, Vec3::new(width, 0., 0.), Vec3::new(0., height, 0.)];
+        expected.sort_by(order);
+        assert_eq!(positions, expected, "{case}: {CHANGE}");
+        assert_eq!(mesh.normals, vec![Vec3::Z; 3], "{case}: {CHANGE}");
+        assert_eq!(mesh.tri_face, vec![0], "{case}: {CHANGE}");
+        assert_eq!(mesh.triangles.len(), 1, "{case}: {CHANGE}");
+        let mut indices = mesh.triangles[0];
+        indices.sort_unstable();
+        assert_eq!(indices, [0, 1, 2], "{case}: {CHANGE}");
+        let [a, b, c] = mesh.tri(&mesh.triangles[0]).unwrap_or_else(|| panic!("{case}: {CHANGE}"));
+        assert_eq!((b - a).cross(c - a), Vec3::new(0., 0., width * height), "{case}: {CHANGE}");
+        let mut edges: Vec<_> = mesh
+            .edges
+            .iter()
+            .map(|edge| {
+                assert_eq!(edge.len(), 2, "{case}: {CHANGE}");
+                let mut ends = [edge[0], edge[1]];
+                ends.sort_by(order);
+                ends
+            })
+            .collect();
+        let mut rims = vec![
+            [Vec3::ZERO, Vec3::new(width, 0., 0.)],
+            [Vec3::new(width, 0., 0.), Vec3::new(0., height, 0.)],
+            [Vec3::new(0., height, 0.), Vec3::ZERO],
+        ];
+        for rim in &mut rims {
+            rim.sort_by(order);
+        }
+        let edge_order = |a: &[Vec3; 2], b: &[Vec3; 2]| order(&a[0], &b[0]).then(order(&a[1], &b[1]));
+        edges.sort_by(edge_order);
+        rims.sort_by(edge_order);
+        assert_eq!(edges, rims, "{case}: {CHANGE}");
+        assert_eq!(mesh.edge_faces, vec![vec![0]; 3], "{case}: {CHANGE}");
+        assert_eq!(mesh.seams, vec![false; 3], "{case}: {CHANGE}");
+        assert_eq!(mesh.smooth_edges, vec![false; 3], "{case}: {CHANGE}");
+        assert_eq!(mesh.sharp_edges, vec![false; 3], "{case}: {CHANGE}");
+        assert!(!mesh.display_only_edges, "{case}: {CHANGE}");
+    }
+}

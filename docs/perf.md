@@ -861,6 +861,17 @@ rebuilds instant. A matching cache key is not enough to trust unvalidated geomet
 The native B-rep increment described below supplies provisional display, not editable
 session restoration. It is separate from #287's import parallelism.
 
+## Finished reference meshes for published designs
+
+`reference_meshes: true` on Save or Save As makes missing reference meshes and keeps one per
+native definition, separately from the coarse preview below. The browser checks their native
+hashes and mesher version, then publishes one bounded chunk per frame before scheduling only
+missing definitions. Adopting the saved model avoids native re-encoding for this check.
+Files without stored reference chunks keep their existing parallel-worker path. The lossless
+f64 encoding also keeps normals, edges and flags, so its size cannot be inferred from a
+float32 GLB alone. No new load-time measurements are claimed; see
+[the encoding and limits](design-container.md#finished-reference-meshes).
+
 ## Opt-in mesh preview measurements (#303, phase one)
 
 The phase-one desktop implementation can show an experimental saved picture while the file worker rebuilds geometry.

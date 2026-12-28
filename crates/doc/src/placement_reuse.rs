@@ -1324,6 +1324,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
 /// Assembly records do not feed any of the feature kinds accepted by `local_geometry`.
 fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
     let Document {
+        reference_meshes_available: _,
         load_warnings: _,
         faces_renumbered: _,
         pieces_named_before: _,
