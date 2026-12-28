@@ -3595,6 +3595,7 @@ fn cached_face_has_seam(
 /// Those of [`face_intersect`].
 #[allow(clippy::too_many_lines)] // one upstream routine
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::print_stderr)] // temporary diagnostic probe
 pub fn face_intersect_breps_cached(
     k: &Kernel,
     breps: FaceBreps<'_>,
@@ -3757,6 +3758,10 @@ pub fn face_intersect_breps_cached(
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
             )?;
+            eprintln!(
+                "DIAG SSI faces {f:?} {other:?} raw curves {} domains {domain:?} {other_domain:?}",
+                r.curves_3d.len(),
+            );
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
@@ -3841,6 +3846,7 @@ pub fn face_intersect_breps_cached(
                     );
                     continue;
                 }
+                eprintln!("DIAG SSI faces {f:?} {other:?} collapse cap {ii} at {centre:?}");
                 caps.push(centre);
                 let point = BSplineCurve::create_degenerate_curve(3, centre)?;
                 if let Some(slot) = curves_3d.get_mut(ii) {
@@ -4139,6 +4145,7 @@ pub fn face_intersect_breps_cached(
         };
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
+        eprintln!("DIAG SSI faces {f:?} {other:?} classified piece curves {}", ex.curves_3d.len());
         let found = !ex.curves_3d.is_empty();
         out.curves_3d.extend(ex.curves_3d);
         if let Some(v) = out.this_uv_curves.as_mut() {
@@ -4168,6 +4175,7 @@ pub fn face_intersect_breps_cached(
         out.cc_this_uv_curves = Some(uv_curves1);
         out.cc_other_uv_curves = Some(uv_curves2);
     }
+    eprintln!("DIAG SSI faces {f:?} {other:?} returned curves {}", out.curves_3d.len());
     Ok(out)
 }
 

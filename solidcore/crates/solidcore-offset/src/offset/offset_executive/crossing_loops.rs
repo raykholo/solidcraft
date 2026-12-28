@@ -89,6 +89,8 @@
 //! (`SharedRuns::join`), and the ends of the two holes inside one another go. Holes that run
 //! along one another in opposite directions, or along the outer loop, are still refused.
 
+#![allow(clippy::print_stderr)] // temporary diagnostic probe, never a production change
+
 use std::collections::BTreeMap;
 
 use super::p1::{OffsetExecutive, OffsetOperation};
@@ -181,7 +183,9 @@ struct LoopStretch {
 /// (`sm_UnresolvedCrossing`): the offset fails with `SM_ERR_BAD_INTERSECTIONS` rather
 /// than merge a face whose loops cross; `crossing` names the configuration. The face is
 /// named by `resolve_crossing_loops`, which knows the input face it comes from.
+#[track_caller]
 fn unresolved(crossing: LoopCrossing) -> SolidError {
+    eprintln!("DIAG refusal {crossing:?} at {}", core::panic::Location::caller());
     Failure::new(
         OP,
         OffsetFailure::LoopsCross {
@@ -196,7 +200,9 @@ fn unresolved(crossing: LoopCrossing) -> SolidError {
 /// the offset walls they come from meet there, so the offset would pinch to nothing
 /// along a line (or over a stretch). No face is bounded there, and the offset is refused
 /// with `SM_ERR_OFFSET_WALLS_TOUCH`; `contact` names the configuration.
+#[track_caller]
 fn walls_touch(contact: WallContact) -> SolidError {
+    eprintln!("DIAG touch {contact:?} at {}", core::panic::Location::caller());
     Failure::new(
         OP,
         OffsetFailure::WallsTouch {
@@ -2627,6 +2633,13 @@ impl OffsetExecutive {
         let mut passing: Option<Vec<Crossing>> = None;
         // (solidcraft#38858) whether a round is tangent to the face at one of them
         let mut past_round = false;
+        eprintln!(
+            "DIAG face {f:?} operation {:?} merged {} loops {} nodes {} touches {touches:?}",
+            self.operation(),
+            self.merge_results(),
+            loops.len(),
+            joined.nodes,
+        );
         if !self.merge_results() {
             // (a face turned inside out whole, crossing nowhere, comes of walls that
             // passed each other; only the local operation's final gate holds the stitched
@@ -2685,6 +2698,7 @@ impl OffsetExecutive {
                     }
                 }
             }
+            eprintln!("DIAG decision face {f:?} parted {parted} past_round {past_round}");
             if !parted {
                 passing = Some(crossings);
             }
@@ -2952,6 +2966,18 @@ impl OffsetExecutive {
         // where they meet, each region between two crossings the loops wind round the other
         // way going with the parts of the two walls above it
         if let Some(crossings) = &passing {
+            eprintln!("DIAG cutting face {f:?} floor_loops {floor_loops:?}");
+            for (i, s) in stretches.iter().enumerate() {
+                eprintln!(
+                    "DIAG stretch {i} loop {} nodes {} {} keep {} floor {} mid {:?}",
+                    s.loop_index,
+                    s.start,
+                    s.end,
+                    s.keep,
+                    s.floor,
+                    s.mid,
+                );
+            }
             self.cut_passing_walls(
                 kernel,
                 original,
@@ -3792,6 +3818,11 @@ impl OffsetExecutive {
             };
             for wall in self.walls_across(original, b, f, inner)? {
                 let into = wall_rise(kernel, b, wall, crossing.point, normal, tol_3d)?;
+                eprintln!(
+                    "DIAG round face {f:?} crossing {:?} uses {:?} wall {wall:?} rise {into:?} sine {sine}",
+                    crossing.point,
+                    crossing.edgeuses,
+                );
                 if into.is_some_and(|into| into.abs() <= sine) {
                     return Ok(true);
                 }
@@ -4100,7 +4131,11 @@ impl OffsetExecutive {
             {
                 return Err(unresolved(LoopCrossing::Unmerged));
             }
-            if self.floor_is_cavity(kernel, original, b, f, stretches, chain)? {
+            let cavity = self.floor_is_cavity(kernel, original, b, f, stretches, chain)?;
+            eprintln!(
+                "DIAG lens face {f:?} chain {chain:?} cavity {cavity} past_round {past_round}",
+            );
+            if cavity {
                 return Err(unresolved(if past_round {
                     LoopCrossing::RoundPastEdge
                 } else {
@@ -4166,6 +4201,9 @@ impl OffsetExecutive {
             {
                 return Err(unresolved(LoopCrossing::Unmerged));
             }
+            eprintln!(
+                "DIAG walls face {f:?} from {from:?} to {to:?} fit {fit} first {walls_s:?} second {walls_t:?}",
+            );
             let mut pool: Vec<(Meeting, usize, usize)> = Vec::new();
             for (si, &(wall_s, _)) in walls_s.iter().enumerate() {
                 for (ti, &(wall_t, _)) in walls_t.iter().enumerate() {
@@ -4177,10 +4215,16 @@ impl OffsetExecutive {
                             curve.evaluate_point(kernel, ivl.min())?,
                             curve.evaluate_point(kernel, ivl.max())?,
                         ];
+                        eprintln!(
+                            "DIAG meeting walls {wall_s:?} {wall_t:?} ends {ends:?} from_gaps {:?} to_gaps {:?}",
+                            ends.map(|p| p.distance(from)),
+                            ends.map(|p| p.distance(to)),
+                        );
                         pool.push((Meeting { curve, ivl, ends }, si, ti));
                     }
                 }
             }
+            eprintln!("DIAG pool face {f:?} curves {}", pool.len());
             let mut used = vec![false; pool.len()];
             // the walk along the meeting from `start`, over curves not walked yet, to `stop`
             // or, where no curve goes on, to the last curve's end: one way only, never two
@@ -4197,6 +4241,9 @@ impl OffsetExecutive {
                                     .is_some_and(|(m, _, _)| m.ends.iter().any(|&p| near(p, here)))
                         })
                         .collect();
+                    eprintln!(
+                        "DIAG walk here {here:?} stop {stop:?} candidates {next:?} path {path:?}",
+                    );
                     let i = match next.as_slice() {
                         [i] => *i,
                         [] if !path.is_empty() => break,
@@ -4327,6 +4374,11 @@ impl OffsetExecutive {
                 }
             }
         }
+        eprintln!(
+            "DIAG wall_through face {f:?} edgeuse {:?} middle {:?} candidates {faces:?}",
+            s.edgeuse,
+            s.mid,
+        );
         let mut found = None;
         for wf in faces {
             if edge_through(kernel, b, wf, s.mid, &[], tol_3d)?.is_some() {
@@ -4336,6 +4388,7 @@ impl OffsetExecutive {
                 found = Some(wf);
             }
         }
+        eprintln!("DIAG wall_through chosen {found:?}");
         found.ok_or_else(|| unresolved(LoopCrossing::Unmerged))
     }
 
@@ -4371,6 +4424,10 @@ impl OffsetExecutive {
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
         let key_of = notifications.result_key_of;
+        eprintln!(
+            "DIAG cut_wall {wall:?} beyond {beyond:?} meetings {} tolerance {tol_3d}",
+            meetings.len(),
+        );
         let mut pieces = vec![wall];
         let mut cuts: Vec<EdgeId> = Vec::new();
         // (solidcraft#32075) the meetings' curves in one list, each meeting's first marked: a
@@ -4546,6 +4603,9 @@ impl OffsetExecutive {
             .copied()
             .filter(|g| !gone.contains(g))
             .collect();
+        eprintln!(
+            "DIAG cut_wall {wall:?} pieces {pieces:?} gone {gone:?} stays {stays:?} cuts {cuts:?}",
+        );
         if gone.is_empty() || stays.is_empty() {
             return Err(unresolved(LoopCrossing::Unmerged));
         }

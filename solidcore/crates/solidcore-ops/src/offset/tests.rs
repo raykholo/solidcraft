@@ -22,6 +22,38 @@ fn all_fixes() {
     session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
 }
 
+/// solidcraft#39444: the 40 x 40 x 20 block, boss R4 x 8 at (30, 20, 20),
+/// foot R2, side x = 40 moved to 35.9995. With rho measured from the boss axis,
+/// the foot has height 2 - sqrt(4 - (6 - rho)^2), rho in [4, 6]. Its volume is
+/// 2 pi integral_4^6 rho height d rho = 136 pi / 3 - 12 pi^2. The block after
+/// the move is 28799.6 and the cylinder is 128 pi: 29225.70747380916 mm^3.
+/// Clipping the foot takes less than 5e-12: its lost footprint fits in a rectangle
+/// 0.0005 by 2 sqrt(12 * 0.0005), and its height is less than 6.250001e-8.
+/// This is a diagnostic reproduction, applied only with the accompanying probe.
+#[test]
+fn a_side_moved_just_past_a_rounds_rail_builds() {
+    all_fixes();
+    let block = make_box([0.0; 3], [40.0, 40.0, 20.0]).unwrap();
+    let boss = make_cylinder([30.0, 20.0, 20.0], 4.0, 8.0).unwrap();
+    let b = crate::boolean::boolean(block, boss, crate::BooleanOp::Union)
+        .unwrap()
+        .unwrap();
+    let foot = edge_at(&b, [34.0, 20.0, 20.0]);
+    blend(&b, Blend::Round, &[foot], &[2.0], &[], Corners::Filled).unwrap();
+    let o = order(&b);
+    let side = face(&b, &o, |bx| {
+        (bx.min().x - 40.0).abs() < 1e-9 && (bx.max().x - 40.0).abs() < 1e-9
+    });
+    // Closed is the contract used by SolidCraft; check all geometry separately below.
+    offset_faces_with(&b, &o, &[side], -4.0005, Contract::Closed)
+        .unwrap_or_else(|e| panic!("side just past foot rail: {e:#?}"));
+    let want = 28_799.6 + 520.0 * PI / 3.0 - 12.0 * PI * PI;
+    let got = volume(&b);
+    assert!((got - want).abs() < 1e-4, "{got} against {want}");
+    let report = b.check(crate::CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{}", report.text);
+}
+
 /// The 30 x 20 x 10 block at the origin.
 fn block() -> Body {
     make_box([0.0; 3], [30.0, 20.0, 10.0]).unwrap()
