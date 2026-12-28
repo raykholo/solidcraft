@@ -45386,6 +45386,143 @@ fn a_chamfer_to_the_centre_named_along_a_face_not_of_its_edge_is_refused() {
     assert_eq!(volume(&b), before, "refused, yet changed");
 }
 
+/// Two setbacks on the leaning flat of a round shaft, including the working R60 neighbour.
+/// The solid before chamfering is `x²+y² <= R²`, `0 <= z <= H`, `y >= -c+bz`.
+/// Its volume is `[F(-c+bH)-F(-c)]/b`, where
+/// `F(y) = R²(πy/2 - y asin(y/R) - sqrt(R²-y²)) + (R²-y²)^(3/2)/3`.
+///
+/// The chamfer's volume is derived from its exact ruled surface, not measured output.
+/// Put `s=sqrt(1+b²)`, `v=sin(t)/s`, `h=sqrt(1-v²)`, and let `dP`, `dC` be the flat and
+/// cylinder setbacks. The offsets are `rC=(dP-dC*v)/h`, `rP=(dC-dP*v)/h`. Its two feet are
+/// `P=((R-rC)cos(t), (R-rC)sin(t)-rP/s, (P.y+c)/b)` and
+/// `Q=(R cos(t), R sin(t), P.z-b*rP/s)`. Thus `P` lies on the flat and `Q` on the cylinder,
+/// with the required tangent-plane setbacks. A horizontal slice follows `(1-u)P(t)+uQ(t)`
+/// with `t` determined by `(1-u)P.z(t)+uQ.z(t)=z`; it is generally not a straight line.
+///
+/// For the positive edge put `f=-c+bz`, `e=sqrt(R²-f²)`, `tE=asin(f/R)`. If `p` is the
+/// flat contact's x coordinate and `tQ` the cylinder contact's angle, Green's theorem gives
+/// the removed area as `[R²(tQ-tE) - f(e-p) - integral(x dy-y dx, P..Q)]/2`.
+/// Integrating over z gives removals 5807.4737284, 0.3676961, 5498.7155091 mm³ in A, B,
+/// and the neighbour, hence the volumes in the table below. Reflection in x and a proper
+/// turn preserve these volumes: reflection sends `(x,y,z)` to `(-x,y,z)`, fixes the
+/// defining inequalities and sends each support to itself. It therefore preserves the
+/// flat/cylinder assignment of the distances, not just the unchamfered body. Exchanging
+/// the supports AND distances in the API is the same assignment; exchanging only the
+/// distances instead defines a different surface, obtained by swapping `dP` and `dC`
+/// in the formulas above. The relative bound 1e-8 allows integration and blend-net
+/// error; it is far below either wrong removal (22152.8534609 and 0.6412995 mm³).
+///
+/// Both orientations are checked against that independent answer, rather than just against
+/// each other: the neighbour must stay right, and two equally wrong results must not pass.
+/// In B the correct bottom flat contact is `P=(±0.7287736522,-4.8,0)`, and its cylinder
+/// contact is `Q=(±1.2054596696,-4.8525114,-0.5599085581)`. Put `a=abs(Q.x)/5`,
+/// `k=sqrt(1-a²)`, `h=sqrt((0.09+a²)/1.09)`. The tangent planes meet in the normal section
+/// at `M=P+0.45*(±a/h,-0.09*k/(1.09*h),-0.3*k/(1.09*h))`, approximately
+/// `(±1.0231,-4.8978,-0.3261)`. Its nearest point on its own capped edge is
+/// `(±1.4,-4.8,0)`, about 0.508 mm away; the opposite edge is about 2.447 mm away.
+/// Thus an absolute 0.45 mm ownership limit rejects even the correct root. Comparing
+/// the shared edges must retain that root on both sides, also after exchanging supports.
+fn check_two_distance_chamfers_on_leaning_flats(turned: bool, swapped: bool) {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    // A proper quarter turn about y: carry the surfaces, seam, pick and looking direction.
+    let place = |[x, y, z]: [f64; 3]| if turned { [z, y, -x] } else { [x, y, z] };
+    let cylinder = |base: [f64; 3], axis: [f64; 3], radius: f64, height: f64| {
+        extrude(
+            &[Curve::Arc {
+                center: place(base),
+                axis: place(axis),
+                reference: place([1.0, 0.0, 0.0]),
+                radius,
+                start: 0.6131,
+                end: 0.6131 + 2.0 * PI,
+            }],
+            place(axis),
+            height,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap()
+    };
+    let mut volume_errors = Vec::new();
+    for (name, radius, height, c, lean, flat, round, expected) in [
+        ("A", 50.0_f64, 90.0, 38.5, 0.05, 15.0, 11.0, 642_296.511_565),
+        ("B", 5.0, 7.0, 4.8, 0.3, 0.45, 0.3, 506.708_705_2),
+        (
+            "neighbour",
+            60.0,
+            100.0,
+            45.0,
+            0.06,
+            14.0,
+            10.0,
+            1_018_800.572_109_2,
+        ),
+    ] {
+        let s = f64::sqrt(1.0 + lean * lean);
+        for sign in [-1.0, 1.0] {
+            let shaft = cylinder([0.0; 3], [0.0, 0.0, 1.0], radius, height);
+            let cutter = cylinder(
+                [0.0, -c, 0.0],
+                [0.0, -1.0 / s, lean / s],
+                10.0 * radius,
+                10.0 * radius,
+            );
+            let body = boolean(shaft, cutter, BooleanOp::Subtract)
+                .unwrap()
+                .unwrap();
+            let y = -c + lean * height / 2.0;
+            let pick = place([sign * (radius * radius - y * y).sqrt(), y, height / 2.0]);
+            let edge = edge_at(&body, pick);
+            let up = place([0.0, 0.0, 1.0]);
+            if swapped {
+                // Select the cylinder explicitly and exchange the distances: same geometry,
+                // opposite support order. The flat alone has a positive normal dot up.
+                let [a, b] = edge_faces_along(&body, edge, up).unwrap();
+                let face = if a.1 < b.1 { a.0 } else { b.0 };
+                chamfer_sides(
+                    &body,
+                    &[edge],
+                    &[face],
+                    round,
+                    ChamferSecond::Distance(flat),
+                )
+                .unwrap();
+            } else {
+                chamfer_sides_facing(&body, &[edge], flat, ChamferSecond::Distance(round), up)
+                    .unwrap();
+            }
+            let got = body.volume(1e-10).unwrap();
+            if (got - expected).abs() >= 1e-8 * expected || !got.is_finite() {
+                volume_errors.push(format!(
+                    "{name} side {sign}, turned={turned}, swapped={swapped}: {got}, expected {expected}"
+                ));
+            }
+            assert_eq!(body.check(CheckLevel::All).unwrap().failures, 0);
+        }
+    }
+    // Retain both sides and the working neighbour's evidence even when B's first side fails.
+    assert!(volume_errors.is_empty(), "{}", volume_errors.join("\n"));
+}
+
+/// In this fixture, A's and B's negative edges could end on the opposite flat contact,
+/// then quietly use a single pair of offsets. Their reflected edges and the neighbour
+/// already built the hand-derived volume and must keep it.
+#[test]
+fn two_distance_chamfers_on_leaning_flats_keep_both_edges_local() {
+    check_two_distance_chamfers_on_leaning_flats(false, false);
+}
+
+/// The same exact parts carried through a quarter turn, with the distance-bearing supports
+/// exchanged. A coordinate sign, a global up direction or a preferred support index cannot
+/// distinguish the wanted root from the one on the opposite edge.
+#[test]
+fn two_distance_chamfers_on_leaning_flats_keep_their_roots_when_turned_and_swapped() {
+    check_two_distance_chamfers_on_leaning_flats(true, true);
+}
+
 /// T-7073: the block of [`an_open_edge_whose_wedge_varies_keeps_its_chamfer_setback_everywhere`],
 /// its hole's axis through (0, `middle`, 0) (20: on the side face, the rim open; 0: inside the
 /// block, the rim one closed edge), its rim chamfered by `chamfer`, and the setbacks measured
