@@ -12,14 +12,19 @@
     clippy::float_arithmetic
 )]
 
+mod common;
+
 use solidcore_ops::blend_surface::{
     blend_edges, fillet_crossing, fillet_sheets, BlendEdges, BlendSide, FilletCrossing,
     FilletSheets, Section, SheetSide,
 };
-use solidcore_ops::continuity::{ContinuityTolerances, SeamReport};
+use solidcore_ops::continuity::{ContinuityTolerances, G1AllAlong, SeamReport};
+use solidcore_ops::net_sheet::sheet_from_surface;
+use solidcore_ops::session;
 use solidcore_ops::sweep::railed::Continuity;
 use solidcore_ops::sweep::{loft, Curve};
 use solidcore_ops::{Body, Error, Order};
+use solidcore_record::brep::Surface;
 
 fn line(start: [f64; 3], end: [f64; 3]) -> Curve {
     Curve::Line { start, end }
@@ -566,6 +571,139 @@ fn a_fillet_runs_round_a_cylinder_crossing_a_sheet() {
     assert!(!f.seams.is_empty());
     for seam in &f.seams {
         holds(seam, 1);
+    }
+}
+
+/// The issue's quadratic-by-linear nets: A = (x, y, 4 - x²/25) and
+/// B = (x, y, 1 + y²/25), over [-10, 10]². The middle control height 8 gives a peak
+/// of 4, since the middle quadratic Bernstein weight is 1/2. Their intersection is
+/// x² + y² = 75, strictly inside the square. `turned` rotates (x, y, z) to (z, y, -x),
+/// preserving the front sides. These are open sheets, so their solid volume is zero.
+fn crossing_arch(second: bool, turned: bool) -> Body {
+    let points = [-10.0, 0.0, 10.0]
+        .into_iter()
+        .zip([0.0, 8.0, 0.0])
+        .map(|(x, height)| {
+            [-10.0, 10.0]
+                .into_iter()
+                .map(|y| {
+                    let [x, y, z] = if second {
+                        [y, x, 5.0 - height]
+                    } else {
+                        [x, y, height]
+                    };
+                    if turned {
+                        [z, y, -x]
+                    } else {
+                        [x, y, z]
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let surface = Surface::Spline {
+        points,
+        u_knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        v_knots: vec![0.0, 0.0, 1.0, 1.0],
+    };
+    let label = format!("second={second}, turned={turned}");
+    let (record, _) =
+        sheet_from_surface(&surface).unwrap_or_else(|e| panic!("arch {label}: sheet: {e:?}"));
+    Body::from_record(&record, false)
+        .unwrap_or_else(|e| panic!("arch {label}: body: {e:?}"))
+        .0
+}
+
+/// The crossing radius is rho = sqrt(75). At (rho, 0), A's slope has magnitude
+/// 2 rho / 25. The issue chooses half the remaining width times tan of half that angle:
+/// r = (10 sqrt(3) - 15) / (sqrt(37) + 5), between 0.209 and 0.210 mm.
+/// The ball's two contact rails are closed and stay inside the square: their foot
+/// coordinates a, b obey a² + b² <= 75 + 50 r, hence |a|, |b| < 9.25, and each
+/// horizontal normal displacement is at most r < 0.210. Each rail gets nine stations;
+/// certifying off must spend no enclosures on proving tangency along either rail.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn crossing_arch_seams_measure_stations_without_certifying_the_whole_edge() {
+    common::all_fixes();
+    let rho = 75_f64.sqrt();
+    let radius = 0.5 * (10.0 - rho) * ((2.0 * rho / 25.0).atan() / 2.0).tan();
+    assert!((0.209..0.210).contains(&radius));
+    for turned in [false, true] {
+        session::certifying(false, || {
+            let (a, b) = (crossing_arch(false, turned), crossing_arch(true, turned));
+            let tolerance = a
+                .tolerance()
+                .unwrap_or_else(|e| panic!("turned={turned}: A tolerance: {e:?}"))
+                .max(
+                    b.tolerance()
+                        .unwrap_or_else(|e| panic!("turned={turned}: B tolerance: {e:?}")),
+                );
+            let how = FilletCrossing {
+                sides: [SheetSide::Front; 2],
+                fillet: FilletSheets {
+                    tolerance,
+                    ..fillet_how(Section::Radius(radius), true)
+                },
+            };
+            #[cfg(feature = "profile")]
+            let (result, calls) = session::profiled(|| fillet_crossing(&a, &b, &how));
+            #[cfg(not(feature = "profile"))]
+            let result = fillet_crossing(&a, &b, &how);
+            let result =
+                result.unwrap_or_else(|e| panic!("turned={turned}: crossing fillet: {e:?}"));
+            assert!(result.trimmed.is_some(), "turned={turned}");
+            assert_eq!(result.seams.len(), 2, "turned={turned}: {:?}", result.seams);
+            for seam in &result.seams {
+                assert_eq!(seam.stations.len(), 9, "turned={turned}: {seam:?}");
+                assert_eq!(
+                    seam.g1_all_along,
+                    G1AllAlong::NotDecided("Certify geometry is off".into()),
+                    "turned={turned}: {seam:?}"
+                );
+                for station in &seam.stations {
+                    let [x, y, z] = if turned {
+                        let [x, y, z] = station.point;
+                        [-z, y, x]
+                    } else {
+                        station.point
+                    };
+                    let on_a = (z - (4.0 - x * x / 25.0)).abs();
+                    let on_b = (z - (1.0 + y * y / 25.0)).abs();
+                    assert!(
+                        on_a.min(on_b) <= how.fillet.seam.gap_mm,
+                        "turned={turned}: {station:?}"
+                    );
+                    assert!(
+                        station.gap_mm <= how.fillet.seam.gap_mm
+                            && station.normal_angle_rad <= how.fillet.seam.angle_rad,
+                        "turned={turned}: {station:?}"
+                    );
+                }
+            }
+            #[cfg(feature = "profile")]
+            {
+                let reports: Vec<_> = calls
+                    .iter()
+                    .filter(|call| call.call == "continuity_report")
+                    .collect();
+                assert!(reports.len() >= result.seams.len(), "turned={turned}");
+                for call in reports {
+                    for name in [
+                        "blend::certificate::gn_enclose_over",
+                        "blend::certificate::definition_partials_over_box",
+                    ] {
+                        let count: u64 = call
+                            .profile
+                            .summary
+                            .iter()
+                            .filter(|row| row.name == name)
+                            .map(|row| row.count)
+                            .sum();
+                        assert_eq!(count, 0, "turned={turned}: seam proof called {name}");
+                    }
+                }
+            }
+        });
     }
 }
 

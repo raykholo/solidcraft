@@ -82,6 +82,57 @@ fn a_round_s_rails_are_tangent_with_a_curvature_jump_of_its_inverse_radius() {
         .all(|s| s.order_at_stations == Some(1) || s.order_at_stations == Some(0)));
 }
 
+/// A neighbouring exact case: a radius-4 round on a 40 by 30 by 20 box has two
+/// tangent rails with curvature jump 1/4 mm^-1, and right-angle creases elsewhere.
+/// Certification changes only the whole-edge verdict, never the nine station measures.
+#[test]
+fn turning_certification_off_keeps_round_and_crease_station_measures() {
+    common::all_fixes();
+    let b = make_box([0.0; 3], [40.0, 30.0, 20.0]).unwrap();
+    let e = edge_at(&b, [20.0, 30.0, 20.0]);
+    blend(&b, Blend::Round, &[e], &[4.0], &[], Corners::Filled).unwrap();
+    let order = b.own_order();
+    let measure = || b.continuity_report(&order, &[], 9, tolerances()).unwrap();
+    let certified = solidcore_ops::session::certifying(true, measure);
+    let fast = solidcore_ops::session::certifying(false, measure);
+    assert_eq!(fast.unmeasured, certified.unmeasured);
+    assert_eq!(fast.seams.len(), certified.seams.len());
+    let mut rails = 0;
+    let mut creases = 0;
+    for (seen, proved) in fast.seams.iter().zip(&certified.seams) {
+        assert_eq!(seen.edge, proved.edge);
+        assert_eq!(seen.stations.len(), 9, "edge {}", seen.edge);
+        assert_eq!(seen.stations, proved.stations, "edge {}", seen.edge);
+        assert_eq!(seen.worst, proved.worst, "edge {}", seen.edge);
+        assert_eq!(seen.order_at_stations, proved.order_at_stations);
+        assert_eq!(
+            seen.g1_all_along,
+            G1AllAlong::NotDecided("Certify geometry is off".into()),
+            "edge {}",
+            seen.edge
+        );
+        match proved.g1_all_along {
+            G1AllAlong::Tangent => {
+                rails += 1;
+                assert_eq!(proved.order_at_stations, Some(1));
+                for station in &seen.stations {
+                    assert!((station.curvature_jump_per_mm - 0.25).abs() <= 1e-6);
+                }
+            }
+            G1AllAlong::NotTangent => {
+                creases += 1;
+                assert_eq!(proved.order_at_stations, Some(0));
+            }
+            ref other => panic!("edge {}: {other:?}", proved.edge),
+        }
+    }
+    assert_eq!(rails, 2);
+    assert!(creases > 0);
+    // A later certified report on the same body must still run its proof.
+    let again = solidcore_ops::session::certifying(true, measure);
+    assert_eq!(again, certified);
+}
+
 #[test]
 fn a_cylinder_s_circles_comb_towards_the_axis() {
     let radius = 7.0;

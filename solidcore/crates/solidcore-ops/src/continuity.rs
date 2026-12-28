@@ -7,6 +7,8 @@
 //! highest order whose test, and every lower one's, its worst station passes. The one verdict
 //! that holds along the whole edge is [`SeamReport::g1_all_along`], the kernel's proved
 //! tangency test (`solidcore::query::tangent_edge::tangent_all_along`) at the caller's angle.
+//! With "Certify geometry" off, that proof is not run: the report still measures its stations
+//! and leaves the whole-edge verdict [`G1AllAlong::NotDecided`].
 //!
 //! Separate sheets ([`sheet_seams`]): where two sheets' boundary edges run together within the
 //! caller's zone is the kernel's ([`solidcore::curve::proximity::Overlap`], the run proved
@@ -122,7 +124,7 @@ pub struct SeamReport {
     /// edge between the stations.
     pub order_at_stations: Option<usize>,
     /// Whether the faces meet within the caller's angle all along the edge, proved by the
-    /// kernel ([`G1AllAlong`]).
+    /// kernel ([`G1AllAlong`]); [`G1AllAlong::NotDecided`] with "Certify geometry" off.
     pub g1_all_along: G1AllAlong,
 }
 
@@ -135,7 +137,7 @@ pub enum G1AllAlong {
     NotTangent,
     /// A piece of the edge the kernel's bound cannot place on either side of the angle.
     Undecided,
-    /// The kernel does not decide this edge: why.
+    /// No whole-edge verdict: why (including "Certify geometry" off).
     NotDecided(String),
 }
 
@@ -311,7 +313,9 @@ impl Body {
     /// seam between two faces), each measured by the kernel (gap, normal angle, and the jumps
     /// of curvature, its change and that change's rate) between the faces' outward uses, and
     /// judged against the caller's `tolerances` at those stations only; with each seam, the
-    /// kernel's proved verdict on G1 all along it at `tolerances.angle_rad`.
+    /// kernel's proved verdict on G1 all along it at `tolerances.angle_rad`. With "Certify
+    /// geometry" off, only the stations are measured and [`SeamReport::g1_all_along`] is
+    /// [`G1AllAlong::NotDecided`], explaining that the proof was skipped.
     ///
     /// # Errors
     /// [`Error::Argument`] for a station count outside [`MIN_STATIONS`]..=[`MAX_STATIONS`], a
@@ -355,16 +359,25 @@ impl Body {
                     }
                     return Ok(Err(Error::Argument));
                 };
-                let g1 = match tangent_all_along(k, b, e, tolerances.angle_rad) {
-                    Ok(Some(Tangency::Tangent)) => G1AllAlong::Tangent,
-                    Ok(Some(Tangency::NotTangent)) => G1AllAlong::NotTangent,
-                    Ok(Some(Tangency::Undecided { .. })) => G1AllAlong::Undecided,
-                    Ok(None) => G1AllAlong::NotDecided("not an edge between two face uses".into()),
-                    Err(
-                        err @ (solidcore::SolidError::Unsupported { .. }
-                        | solidcore::SolidError::InvalidInput { .. }),
-                    ) => G1AllAlong::NotDecided(err.to_string()),
-                    Err(err) => return Err(err),
+                // Reporting is optional certification, unlike the tangency decisions that
+                // modelling operations need. Keep station measures in either mode, without
+                // presenting their sampled order as a whole-edge proof.
+                let g1 = if k.uncertified() {
+                    G1AllAlong::NotDecided("Certify geometry is off".into())
+                } else {
+                    match tangent_all_along(k, b, e, tolerances.angle_rad) {
+                        Ok(Some(Tangency::Tangent)) => G1AllAlong::Tangent,
+                        Ok(Some(Tangency::NotTangent)) => G1AllAlong::NotTangent,
+                        Ok(Some(Tangency::Undecided { .. })) => G1AllAlong::Undecided,
+                        Ok(None) => {
+                            G1AllAlong::NotDecided("not an edge between two face uses".into())
+                        }
+                        Err(
+                            err @ (solidcore::SolidError::Unsupported { .. }
+                            | solidcore::SolidError::InvalidInput { .. }),
+                        ) => G1AllAlong::NotDecided(err.to_string()),
+                        Err(err) => return Err(err),
+                    }
                 };
                 match seam(k, b, (i, e, faces), stations, tol, g1)? {
                     Ok(Some(s)) => seams.push(s),
