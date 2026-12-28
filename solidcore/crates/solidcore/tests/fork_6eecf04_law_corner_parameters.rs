@@ -13,6 +13,7 @@
     clippy::indexing_slicing
 )]
 
+use solidcore::blend::fillet_law::RoundingLetBy;
 use solidcore::blend::fillet_standard_solver::p1::FilletLaw;
 use solidcore::error::SolidError;
 use solidcore::geom::extent1d::Extent1d;
@@ -246,8 +247,10 @@ fn an_edge_interval_or_edge_map_with_no_length_or_not_finite_is_refused() {
 /// `2 + h + j (1 - h) / 5` on the long piece. Rounding the penultimate short-piece
 /// control makes its reconstructed slope differ from 1 by about `2^-30`, above the
 /// old corner limit. The fit's defining slope, rather than that subtraction, determines
-/// continuity. Reversing the edge or mapping a subset cannot create a corner. A law
-/// that really turns (slopes -4 and +4) must still report its corner.
+/// continuity on an open edge. A closed rim or an explicitly requested strip build
+/// still needs its split: continuity alone does not prove that one face closes or
+/// that the pieces stay on their edges. Reversing the edge or mapping a subset
+/// changes neither decision. A real slope jump (-4 to +4) must remain a corner.
 #[test]
 fn a_fitted_laws_shared_slope_is_not_a_corner_on_a_short_piece() {
     let h = 1.0_f64 / 1_048_576.0;
@@ -258,17 +261,33 @@ fn a_fitted_laws_shared_slope_is_not_a_corner_on_a_short_piece() {
     radii.extend((1..=5).map(|j| 2.0 + h + f64::from(j) * (1.0 - h) / 5.0));
     let mut law = spline_law(5, &knots, &radii, false);
     law.joins_smoothly = true;
-    // The edge's curvature or a closed rim used to force this limit even for the fit.
-    law.divides_at_rounding = true;
+    // An open smooth fit, with no request to build strips.
+    law.divides_at_rounding = false;
     let edge = Extent1d::from_min_max(10.0, 170.0);
     for reverse in [false, true] {
+        let law = law
+            .clone()
+            .dividing_at_rounding(false, &RoundingLetBy::default());
         assert!(law.corner_parameters(&edge, reverse).unwrap().is_empty());
         let at = if reverse {
             170.0 - 160.0 * h
         } else {
             10.0 + 160.0 * h
         };
-        assert!(!law.has_corner_within(&edge, reverse, at, 1e-9).unwrap());
+        // The caller must still be told that one face omitted a split. Otherwise its
+        // existing strip build is unreachable if that face is refused downstream.
+        assert!(law.rounding_let_by.any());
+        let near = law
+            .clone()
+            .dividing_at_rounding(false, &RoundingLetBy::default());
+        assert!(!near.has_corner_within(&edge, reverse, at, 1e-9).unwrap());
+        assert!(near.rounding_let_by.any());
+        // Closed rims and requested strips keep the original classifier. The rounded
+        // short-piece slope differs by about 2^-30, so this split must survive.
+        let mut split = law.clone();
+        split.divides_at_rounding = true;
+        assert_eq!(split.corner_parameters(&edge, reverse).unwrap(), vec![at]);
+        assert!(split.has_corner_within(&edge, reverse, at, 1e-9).unwrap());
     }
     law.edge_map = Extent1d::from_min_max(0.0, 0.75);
     assert!(law.corner_parameters(&edge, false).unwrap().is_empty());

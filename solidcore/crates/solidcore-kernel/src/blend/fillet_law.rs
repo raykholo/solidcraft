@@ -156,16 +156,11 @@ pub struct FilletLaw {
     /// Not upstream: the work of the fillet's short proofs; `None`: each proof counts by itself.
     pub proof_work: Option<ProofWork>,
     /// Not upstream: the round is not built as one face, or was refused as one
-    /// ([`Self::dividing_at_rounding`]): an unfitted law keeps the fork's limit for a corner,
-    /// without [`slope_rounding`]. This does not introduce corners into a law fitted
-    /// from a smooth law along arc length ([`Self::joins_smoothly`]).
-    /// Fitted along its edge ([`Self::along_arc_length`]), a law takes it for these edges:
-    ///
-    /// - A spline edge whose curvature jumps at a knot inside it. The balls' centres change speed
-    ///   there, so the round's surface has a joint, and as one face its sections can stop short
-    ///   of that joint. This does not put a corner at the knot itself.
-    /// - A closed edge, a cylinder's rim: where the law's slopes differ at its vertex one face
-    ///   does not close on itself, and a shell of one that does is refused.
+    /// ([`Self::dividing_at_rounding`]): the law keeps the fork's limit for a corner,
+    /// without [`slope_rounding`], including a fitted law. Fitting along a closed edge
+    /// ([`Self::along_arc_length`]) also sets it: where the law's slopes differ at the
+    /// vertex one face need not close on itself, even though the interior joins are smooth.
+    /// The existing split construction and its edge checks decide which pieces can be kept.
     pub divides_at_rounding: bool,
     /// Not upstream: what tells the fillet that a jump was let by as rounding.
     pub rounding_let_by: RoundingLetBy,
@@ -302,9 +297,10 @@ impl FilletLaw {
     /// length is refused, where the fork returns no corners. And a jump no larger than rounding
     /// makes between two spans as short as those beside the knot ([`slope_rounding`]) is no
     /// corner, where the fork takes every jump over `1e-12` as one. A law fitted from a
-    /// smooth law along arc length ([`Self::joins_smoothly`]) has no interior corners:
-    /// neither rounding of its control radii nor a jump of the edge's curvature creates one.
-    /// Other laws keep the fork's limit when [`Self::divides_at_rounding`] is set.
+    /// smooth law along an open edge's arc length ([`Self::joins_smoothly`]) has no interior
+    /// corners unless a split was requested ([`Self::divides_at_rounding`]): neither rounding
+    /// of its control radii nor a jump of the edge's curvature creates one. Closed edges
+    /// retain the split and its checks that the pieces stay on their edges.
     ///
     /// # Errors
     ///
@@ -354,12 +350,6 @@ impl FilletLaw {
             if !(ivl.min().is_finite() && ivl.max().is_finite() && ivl.length() > 0.0) {
                 return Err(SolidError::invalid_input(OP_CORNERS, what));
             }
-        }
-        // This is continuity of the defining radius along arc length, not a comparison
-        // of derivatives reconstructed from rounded controls of short Hermite pieces.
-        // A turn of the edge itself is collected separately among the solver's G1 knots.
-        if self.joins_smoothly {
-            return Ok(Vec::new());
         }
         let FilletLawKind::BSpline { law_curve, .. } = &self.kind else {
             return Ok(Vec::new());
@@ -411,7 +401,11 @@ impl FilletLaw {
                 (d_left - d_right).abs(),
                 EFF_ZERO * (1.0 + d_left.abs() + d_right.abs()),
             );
-            if jump <= limit + rounding {
+            // Continuity of a smooth fit on an open edge is known from its construction.
+            // Closed edges and requested strips retain their split and its edge checks.
+            // Still record a jump let by: the caller uses it if one face is refused.
+            // Returning early for the whole law would silently disable that existing path.
+            if jump <= limit + rounding || (self.joins_smoothly && !self.divides_at_rounding) {
                 if jump > limit {
                     self.rounding_let_by.0.store(true, Ordering::Relaxed);
                 }

@@ -1,0 +1,1 @@
+blend: closed smooth radius laws retain their checked splits, and open fits report omitted splits so the existing strip build remains reachable (#42139)

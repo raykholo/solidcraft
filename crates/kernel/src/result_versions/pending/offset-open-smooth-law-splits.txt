@@ -1,0 +1,1 @@
+offset: tools with smooth variable rounds retain closed-rim splits and the existing strip build when one face is refused (#42139)

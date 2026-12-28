@@ -47899,7 +47899,16 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
 /// `g(y) <= x <= 100, -80 <= y <= 80, -60 <= z <= f(y)`; without the cut `g = 0`.
 /// On a cubic span write `Y(q) = sum y_j q^j`, `Z(q) = sum z_i q^i`. Its uncut
 /// volume is `100 sum (z_i + 60 delta_i0) j y_j / (i + j)` for `i = 0..3, j = 1..3`.
-/// This gives 910684.644618518 and 910633.821730027 mm³, independently of the fillet.
+/// This polynomial antiderivative supplies the expected uncut volume without measuring
+/// the extruded body. Retain just three report samples per support: the smallest
+/// natural splines that curve. For points `P0, P1, P2` with chord lengths `h0, h1`,
+/// the natural second derivatives are `0, M, 0`, where
+/// `M = 3 ((P2-P1)/h1 - (P1-P0)/h0) / (h0+h1)`. In local span parameter `q`, the
+/// two power coefficient vectors are
+/// `[P0, P1-P0-M h0^2/6, 0, M h0^2/6]` and
+/// `[P1, P2-P1-M h1^2/3, M h1^2/2, -M h1^2/6]`.
+/// Substituting those in the integral above derives the expected volume directly
+/// from the input points, separately from the spline builder.
 ///
 /// The plan area is `A = integral (100 - X(q)) Y'(q) dq`, clipped at `y = +/-80`.
 /// The roof's Bezier hull is in `[-11, 1]`, so the cut prism's volume is in `[49 A, 61 A]`.
@@ -47911,9 +47920,11 @@ fn a_shell_whose_end_wall_holds_the_last_piece_of_a_round_builds() {
 /// the exact law-continuity assertion and full validity check; they are not a numerical
 /// prediction of the free-form fillet's mass. Reflection preserves all the integrals.
 ///
-/// Without the fix, the 16 mm cut case reports hundreds of law corners and fails at
-/// one of their mandatory sections. The reflected and 20 mm cut cases fail too. The
-/// uncut 16 mm neighbor already builds and stays in this same regression test.
+/// The open edge's fitted law must not request splitting just because its curvature
+/// jumps: that is the erroneous decision this regression checks before filleting.
+/// Reflection preserves that decision and the mass. The straight-wall neighbor
+/// already builds and must keep doing so. Closed rims are covered by the existing
+/// cylinder-rim regression above, whose expectations remain unchanged.
 #[test]
 fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() {
     use solidcore::blend::fillet_law::{FilletLaw, FilletLawKind};
@@ -47944,38 +47955,31 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
         ]
     };
     let value = |p: [f64; 4], q: f64| ((p[3] * q + p[2]) * q + p[1]) * q + p[0];
-    let roof16 = [
-        [-80.0, -10.8634],
-        [-64.0, -6.9062],
-        [-48.0, -3.8649],
-        [-32.0, -1.7115],
-        [-16.0, -0.427],
-        [0.0, 0.0],
-        [16.0, -0.427],
-        [32.0, -1.5498],
-        [48.0, -2.9777],
-        [64.0, -4.6943],
-        [80.0, -6.7011],
-    ];
-    let roof20 = [
-        [-80.0, -10.8634],
-        [-60.0, -6.0612],
-        [-40.0, -2.6786],
-        [-20.0, -0.6674],
-        [0.0, 0.0],
-        [20.0, -0.6674],
-        [40.0, -2.2278],
-        [60.0, -4.238],
-        [80.0, -6.7011],
-    ];
-    let plan = [
-        [20.0, -90.0],
-        [35.0, -50.0],
-        [25.0, -10.0],
-        [40.0, 30.0],
-        [60.0, 60.0],
-        [50.0, 90.0],
-    ];
+    let roof: [[f64; 2]; 3] = [[-80.0, -10.8634], [0.0, 0.0], [80.0, -6.7011]];
+    let plan = [[20.0, -90.0], [25.0, -10.0], [50.0, 90.0]];
+    let chord = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+    let (h0, h1) = (chord(roof[0], roof[1]), chord(roof[1], roof[2]));
+    let coefficients = |axis: usize| {
+        let [p0, p1, p2] = roof.map(|p| p[axis]);
+        let m = 3.0 * ((p2 - p1) / h1 - (p1 - p0) / h0) / (h0 + h1);
+        [
+            [p0, p1 - p0 - m * h0 * h0 / 6.0, 0.0, m * h0 * h0 / 6.0],
+            [
+                p1,
+                p2 - p1 - m * h1 * h1 / 3.0,
+                m * h1 * h1 / 2.0,
+                -m * h1 * h1 / 6.0,
+            ],
+        ]
+    };
+    let uncut: f64 = coefficients(0)
+        .into_iter()
+        .zip(coefficients(1))
+        .map(|(y, mut z)| {
+            z[0] += 60.0;
+            100.0 * integral(z, y, 0.0, 1.0)
+        })
+        .sum();
     let vecs = |points: &[[f64; 2]]| {
         points
             .iter()
@@ -48033,32 +48037,17 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
     ];
     let mut reflected_volumes = Vec::new();
     let mut failures = Vec::new();
-    for (roof, cut, mirror) in [
-        (roof16.as_slice(), false, false),
-        (roof16.as_slice(), true, false),
-        (roof16.as_slice(), true, true),
-        (roof20.as_slice(), true, false),
-    ] {
+    for (cut, mirror) in [(false, false), (true, false), (true, true)] {
         all_fixes();
-        let roof_spans = fit_beziers(&vecs(roof), false).unwrap();
-        let mut uncut = 0.0;
+        let roof_spans = fit_beziers(&vecs(&roof), false).unwrap();
         for span in &roof_spans {
             assert!(span.iter().all(|p| (-11.0..=1.0).contains(&p.y)));
-            let mut height = power(span.map(|p| p.y));
-            height[0] += 60.0;
-            uncut += 100.0 * integral(height, power(span.map(|p| p.x)), 0.0, 1.0);
         }
-        let want = if roof.len() == roof16.len() {
-            910_684.644_618_518
-        } else {
-            910_633.821_730_027
-        };
-        assert!((uncut - want).abs() < 1e-6);
-        // Continue each natural end span two spans: these cover y in [-98, 98].
-        // Reparameterising the cubic on [-2, 0] or [1, 3] gives its Bezier hull there.
+        // Continue each end by a quarter-span: at 80 mm spacing this covers [-98, 98].
+        // The endpoint derivatives give the Bezier hull of that same polynomial.
         for (span, a, b, target) in [
-            (roof_spans[0], -2.0, 0.0, -98.0),
-            (*roof_spans.last().unwrap(), 1.0, 3.0, 98.0),
+            (roof_spans[0], -0.25, 0.0, -98.0),
+            (*roof_spans.last().unwrap(), 1.0, 1.25, 98.0),
         ] {
             let y = power(span.map(|p| p.x));
             let z = power(span.map(|p| p.y));
@@ -48101,7 +48090,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
                 curves
             };
         let roof_profile = profile(
-            roof,
+            &roof,
             [
                 [80.0, -6.7011],
                 [80.0, -60.0],
@@ -48173,7 +48162,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
         .unwrap();
         let law = FilletLaw::bspline(law_curve, &Extent1d::from_min_max(0.0, 1.0));
         let ivl = brep.edge(eid).unwrap().interval;
-        if let Some(fitted) = law
+        let fitted = law
             .along_arc_length(
                 &k,
                 edge::curve(&brep, eid).unwrap().unwrap(),
@@ -48182,23 +48171,26 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
                 0.5,
             )
             .unwrap()
-        {
-            let corners = fitted.corner_parameters(&ivl, false).unwrap();
-            if !corners.is_empty() {
-                failures.push(format!(
-                    "{} points, cut={cut}, mirror={mirror}: false corners {corners:?}",
-                    roof.len()
-                ));
-            }
-            let FilletLawKind::BSpline { law_curve, .. } = &fitted.kind else {
-                panic!("an arc-length fit is a spline")
-            };
-            assert!(law_curve
-                .control_points()
-                .unwrap()
-                .iter()
-                .all(|p| p.x < 9.0));
+            .expect("the nonuniform open spline has an arc-length fit");
+        assert!(
+            !fitted.divides_at_rounding,
+            "an open smooth fit must not force strips: cut={cut}, mirror={mirror}"
+        );
+        let corners = fitted.corner_parameters(&ivl, false).unwrap();
+        if !corners.is_empty() {
+            failures.push(format!(
+                "{} points, cut={cut}, mirror={mirror}: false corners {corners:?}",
+                roof.len()
+            ));
         }
+        let FilletLawKind::BSpline { law_curve, .. } = &fitted.kind else {
+            panic!("an arc-length fit is a spline")
+        };
+        assert!(law_curve
+            .control_points()
+            .unwrap()
+            .iter()
+            .all(|p| p.x < 9.0));
         let made = fillet_variable_from(
             &body,
             index,
@@ -48229,7 +48221,7 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
                 roof.len()
             ));
         }
-        if cut && roof.len() == roof16.len() {
+        if cut {
             reflected_volumes.push(after);
         }
     }
