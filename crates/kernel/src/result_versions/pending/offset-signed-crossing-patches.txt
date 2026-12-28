@@ -1,0 +1,1 @@
+offset: local moves classify inner overlaps before cutting walls, carry signed patches through winding and record both sides of squeezed mated edges (#41147)
