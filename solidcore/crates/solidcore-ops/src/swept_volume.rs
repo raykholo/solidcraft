@@ -813,13 +813,46 @@ fn read_back(swept: Body) -> Result<Body> {
 /// Those of [`Body::to_record`] and of finding a face's side, a cancel and spent fuel. Points
 /// that cannot be found or placed are passed over: they show no fault.
 fn bounds_the_sweep(swept: &Body, solid: &Body, motion: &Motion) -> Result<bool> {
-    use crate::measure::PointClass;
-    // a body with no volume, or inside out, bounds nothing
-    match swept.volume(1e-6) {
-        Ok(v) if v > 0.0 => {}
-        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
-        _ => return Ok(false),
+    // A union that left a face inside the sweep is already wrong. Do not integrate all its
+    // faces and close their gaps onto the edges before rejecting it: short moves can leave
+    // several such candidates before the parts join. The volume measure works on a private
+    // copy, so none of its preparation is needed by the boundary checks.
+    if !boundary_follows_motion(swept, solid, motion)? {
+        // Diagnostic only: count the precise integration eliminated by the fix.
+        if let Err(e) = diag_volume(swept, motion, "rejected") {
+            eprintln!("DIAG rejected volume error: {e:?}");
+        }
+        return Ok(false);
     }
+    // A body with no volume, or inside out, bounds nothing, even if no face showed a fault.
+    match diag_volume(swept, motion, "retained") {
+        Ok(v) => Ok(v > 0.0),
+        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => Err(e),
+        Err(_) => Ok(false),
+    }
+}
+
+/// Diagnostic only: the same volume measure, counting inside its own kernel call.
+fn diag_volume(swept: &Body, motion: &Motion, branch: &str) -> Result<f64> {
+    use solidcore::mass::integrator::properties::{brep_volume_default, no_unsure_region};
+    crate::session::measure_body("swept_volume::diag", swept, |k, b| {
+        let iso = k.work_counters.mass_iso_evaluations();
+        let closure = k.work_counters.mass_closure_evaluations();
+        let volume = no_unsure_region(b).and_then(|()| brep_volume_default(k, b, 1e-6));
+        eprintln!(
+            "DIAG {branch} motion={motion:?} faces={} iso={} closure={} volume={volume:?}",
+            b.faces().ids().count(),
+            k.work_counters.mass_iso_evaluations().saturating_sub(iso),
+            k.work_counters.mass_closure_evaluations().saturating_sub(closure),
+        );
+        volume
+    })
+}
+
+/// The boundary tests of [`bounds_the_sweep`], before measuring a candidate's volume. A point
+/// that cannot be found or placed shows no fault; the caller still checks the volume then.
+fn boundary_follows_motion(swept: &Body, solid: &Body, motion: &Motion) -> Result<bool> {
+    use crate::measure::PointClass;
     let (record, order) = swept.to_record()?;
     let sides = face_sides(&record);
     let placed = swept.face_internal_points(&order).and_then(|points| {
@@ -3439,7 +3472,63 @@ fn shadow_curve(
 )]
 mod tests {
     use super::*;
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{extrude, revolve, Curve, DraftCorner};
+
+    /// The issue's standing ring, R = 3, r = 1, has volume 2π²Rr² = 6π². A 0.3 slide
+    /// in its plane covers 66.415574118 (the stadium less the hole's lens, integrated over
+    /// x). Keeping the ring alone, at either end, loses that track. Reject both that candidate
+    /// and its mirror without any mass-integrand evaluations; the old check measured each one.
+    #[test]
+    fn an_incomplete_ring_sweep_is_rejected_before_it_is_measured() {
+        use std::f64::consts::{PI, TAU};
+
+        use crate::session::counted;
+        use solidcore::kernel::{UpstreamFixes, WorkCounters};
+
+        crate::session::set_thread_fixes(UpstreamFixes::NAMES.iter().copied()).unwrap();
+        let ring = revolve(
+            &[Curve::Arc {
+                center: [0.0, 3.0, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                reference: [1.0, 0.0, 0.0],
+                radius: 1.0,
+                start: 0.0,
+                end: TAU,
+            }],
+            [0.0; 3],
+            [1.0, 0.0, 0.0],
+            TAU,
+            true,
+        )
+        .unwrap();
+        for by in [[0.0, 0.3, 0.0], [0.0, -0.3, 0.0]] {
+            let motion = Motion::Slide { by };
+            let (cut, _) = cut_at_characteristics(&ring, &motion)
+                .unwrap_or_else(|e| panic!("cut {by:?}: {e:?}"));
+            for at_end in [false, true] {
+                let case = format!("{by:?}, at end: {at_end}");
+                let incomplete = cut.copy().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                if at_end {
+                    carry(&incomplete, &motion).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                }
+                let (whole, evaluated) = counted(WorkCounters::mass_iso_evaluations, || {
+                    bounds_the_sweep(&incomplete, &cut, &motion)
+                });
+                let whole = whole.unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                assert!(!whole, "{case}");
+                assert_eq!(evaluated, 0, "{case}: integrated a rejected ring");
+                // Check that the counter observes the integration that used to precede the
+                // boundary test, and that this was a positive-volume candidate.
+                let (volume, measured) = counted(WorkCounters::mass_iso_evaluations, || {
+                    incomplete.volume(1e-6)
+                });
+                let volume = volume.unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                assert!(measured > 0, "{case}: no integration counted");
+                let expected = 6.0 * PI * PI;
+                assert!((volume - expected).abs() < 1e-6 * expected, "{case}: {volume}");
+            }
+        }
+    }
 
     fn line(a: [f64; 2], b: [f64; 2]) -> Curve {
         Curve::Line {

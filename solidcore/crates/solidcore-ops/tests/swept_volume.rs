@@ -4199,6 +4199,43 @@ fn standing_rings_moved(ways: &[&str], rings: &[(f64, f64, &[f64])]) -> usize {
 
 const RING_MOVES: &[f64] = &[0.1, 0.2, 0.3, 0.5, 1.0, 2.5];
 
+/// The short slide and its reflection still fill the hole's track when incomplete unions are
+/// rejected before measuring them. At x, w = √(1 - x²), the area is the stadium of radius
+/// 3 + w less the lens of radius 3 - w whose centres are 0.3 apart:
+/// π(3+w)² + 0.6(3+w) - 2(3-w)² acos(0.15/(3-w))
+/// + 0.15√(4(3-w)² - 0.09). Its integral over [-1,1] is 66.415574118.
+/// The neighbouring slide of length 9 fills the hole: integrate π(3+w)² + 18(3+w)
+/// over [-1,1], giving 108 + 9π + π(18 + 3π + 4/3).
+#[test]
+fn short_ring_slides_keep_their_volume_both_ways_and_on_a_longer_slide() {
+    all_fixes();
+    let circle = Curve::Arc {
+        center: [0.0, 3.0, 0.0],
+        axis: [0.0, 0.0, 1.0],
+        reference: [1.0, 0.0, 0.0],
+        radius: 1.0,
+        start: 0.0,
+        end: TAU,
+    };
+    let ring = revolve(&[circle], [0.0; 3], [1.0, 0.0, 0.0], TAU, true).unwrap();
+    for (by, expected) in [
+        ([0.0, 0.3, 0.0], 66.415_574_118),
+        ([0.0, -0.3, 0.0], 66.415_574_118),
+        (
+            [0.0, 9.0, 0.0],
+            108.0 + 9.0 * PI + PI * (18.0 + 3.0 * PI + 4.0 / 3.0),
+        ),
+    ] {
+        let swept = swept_volume(&ring, &Motion::Slide { by })
+            .unwrap_or_else(|e| panic!("{by:?}: {e:?}"));
+        let volume = swept.volume(1e-10).unwrap_or_else(|e| panic!("{by:?}: {e:?}"));
+        assert!(
+            (volume - expected).abs() < 1e-6 * expected,
+            "{by:?}: {volume}, expected {expected}"
+        );
+    }
+}
+
 #[test]
 fn a_standing_revolved_ring_moved_a_little_is_whole() {
     let built = standing_rings_moved(&["revolved"], &[(3.0, 1.0, RING_MOVES)]);
