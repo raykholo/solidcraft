@@ -2069,6 +2069,50 @@ impl FilletSession<'_> {
         self.prepare_sized_offsets(k, edges, sizes, along, FilletSurfaceGenerator::Linear)
     }
 
+    /// The rail sizes of the prepared chamfers, in `edges` order, for the shared contact
+    /// crossing split. Reads the chain's definitions, so a curved strip whose offsets follow
+    /// its local wedge uses that same law while finding its seam crossings.
+    ///
+    /// # Errors
+    /// A topology or solver lookup failure, or an edge without a prepared chamfer definition.
+    pub fn chamfer_contact_sizes(
+        &self,
+        edges: &[EdgeId],
+    ) -> Result<Vec<crate::blend::contact_crossings::ContactSize>> {
+        use crate::blend::contact_crossings::ContactSize;
+        let mut sizes = Vec::new();
+        for &edge in edges {
+            let mut size = None;
+            for object in &self.executive.solvers {
+                let FilletObject::Solver(id) = object else {
+                    continue;
+                };
+                let base = self.objects.solver(*id)?.base();
+                let [Some(first), Some(second)] = base.edgeuses else {
+                    continue;
+                };
+                if eu1::edge(self.objects.target, first)? != Some(edge) {
+                    continue;
+                }
+                if let (Some(definition), Some(a), Some(b)) = (
+                    base.chamfer,
+                    eu1::face(self.objects.target, first)?,
+                    eu1::face(self.objects.target, second)?,
+                ) {
+                    size = Some(ContactSize::Chamfer {
+                        faces: [a, b],
+                        definition,
+                    });
+                }
+                break;
+            }
+            sizes.push(size.ok_or_else(|| {
+                defect(OP_ALONG, "a contact crossing needs the edge's prepared chamfer")
+            })?);
+        }
+        Ok(sizes)
+    }
+
     /// Prepare a tangent conic on the rails of two face setbacks.
     ///
     /// # Errors

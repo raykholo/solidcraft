@@ -1,0 +1,1 @@
+blend: chamfer rails share tangent-seam contact splits and support handoffs with rounds; fit estimate probes share the candidate budget

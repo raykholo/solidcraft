@@ -126,3 +126,39 @@ fn a_search_started_at_an_estimate_keeps_the_refusals_of_one_without() {
     });
     assert_eq!(stopped.err(), Some(4898.0 * fit_step(5.0)));
 }
+
+/// Near-estimate probes, their upward refinement and a return to grid exploration share
+/// one candidate budget. With budget zero even a valid estimate must do no work. The old
+/// search started its four probes regardless of budget and then granted a second full budget.
+#[test]
+fn an_estimate_and_its_refinement_share_the_candidate_budget() {
+    for budget in [0, 1, 2, 4, 5, 22] {
+        for largest in [0, 7, 4999] {
+            let calls = RefCell::new(Vec::new());
+            let q = fit_step(5.0);
+            let blend = |d: f64| {
+                calls.borrow_mut().push(d);
+                if d <= f64::from(largest) * q {
+                    Ok(d)
+                } else {
+                    Err(d)
+                }
+            };
+            let search = largest_that_fits_near(5.0, Some(4.899), budget, blend, |_| {
+                FitRefusal::Failed
+            })
+            .unwrap();
+            assert_eq!(search.tried, calls.borrow().len());
+            assert!(search.tried <= budget, "{budget}: {:?}", calls.borrow());
+            if let Some((at, made)) = search.found {
+                assert_eq!(at, made);
+                assert!(calls.borrow().contains(&at));
+            } else if let Some((at, error)) = search.smallest_refused {
+                assert_eq!(at, error);
+                assert_eq!(at, calls.borrow().iter().copied().fold(f64::INFINITY, f64::min));
+            } else {
+                assert_eq!(budget, 0);
+            }
+        }
+    }
+}

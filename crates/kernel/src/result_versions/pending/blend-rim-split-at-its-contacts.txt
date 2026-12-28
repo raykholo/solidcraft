@@ -1,1 +1,0 @@
-blend: a rim whose ball crosses a seam is split there and rounded in one go, which was refused (#39103)

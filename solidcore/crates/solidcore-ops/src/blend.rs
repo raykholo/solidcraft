@@ -73,7 +73,8 @@ use solidcore::blend::chamfer_side::{
 };
 use solidcore::blend::closed_rim::{turn_rim, RadiiLaw};
 use solidcore::blend::contact_crossings::{
-    may_cross_seams, split_at_contact_crossings, split_at_junction_crossings, SeamSplit as Split,
+    may_cross_seams, split_at_contact_crossings, split_at_junction_crossings, ContactSize,
+    SeamSplit as Split,
 };
 use solidcore::blend::definition_check::{BlendFaceKind, BlendFaceLog, MadeBlendFace};
 use solidcore::blend::fillet_executive::p3::{
@@ -1726,7 +1727,24 @@ fn pass(
     p: Pass<'_>,
     stopped: &mut Stopped,
 ) -> solidcore::Result<std::result::Result<Made, Refused>> {
-    as_this_try_asks(k, |k| pass_as_asked(k, b, p, stopped))
+    as_this_try_asks(k, |k| {
+        let before = if p.section.chamfer() && !p.seam_split {
+            b.snapshot().ok()
+        } else {
+            None
+        };
+        let log = before.as_ref().and_then(|_| k.blend_face_log.clone());
+        let made = pass_as_asked(k, b, p.clone(), stopped)?;
+        if made.is_err() {
+            if let Some(saved) = before {
+                if let Some(split) = split_from_before(k, b, &p, saved, log.as_ref())? {
+                    *stopped = Stopped::default();
+                    return Ok(Ok(split));
+                }
+            }
+        }
+        Ok(made)
+    })
 }
 
 /// [`pass`], with the kernel's traces set.
@@ -1907,7 +1925,8 @@ fn pass_or_split_at_crossings(
     if first.is_ok() || p.seam_split {
         return Ok(first);
     }
-    for split in [split_at_contact_crossings, split_at_junction_crossings] {
+    let splits: [SplitEdges; 2] = [split_at_contact_crossings, split_at_junction_crossings];
+    for split in splits {
         if let Some(Ok(made)) = pass_split_at_contact_crossings(k, b, p, split)? {
             *stopped = Stopped::default();
             return Ok(Ok(made));
@@ -2232,25 +2251,17 @@ fn split_from_before(
     let log_failed = k.blend_face_log.take();
     let note = crate::session::note();
     b.restore(saved);
-    for split in [split_at_contact_crossings, split_at_junction_crossings] {
+    let splits: [SplitEdges; 2] = [split_at_contact_crossings, split_at_junction_crossings];
+    for split in splits {
         k.blend_face_log = log_before.cloned();
-        match pass_split_at_contact_crossings(k, b, p, split) {
-            Ok(Some(Ok(made))) => return Ok(Some(made)),
-            Err(e) if e.is_cancelled() => return Err(e),
-            Ok(_) | Err(_) => {}
+        let attempt = pass_split_at_contact_crossings(k, b, p, split);
+        match &attempt {
+            Ok(Some(Ok(_))) => eprintln!("DIAG seam-pass built chamfer={}", p.section.chamfer()),
+            Ok(Some(Err(e))) => eprintln!("DIAG seam-pass refused chamfer={} error={e:?}", p.section.chamfer()),
+            Ok(None) => eprintln!("DIAG seam-pass no-split chamfer={}", p.section.chamfer()),
+            Err(e) => eprintln!("DIAG seam-pass error chamfer={} error={e:?}", p.section.chamfer()),
         }
-    }
-    // The overflow-first route has already failed, including both split attempts above.
-    // Pieces at contact crossings must now be built together: stopping to classify their
-    // overflow again only returns work to the route that could not build them. Keep every
-    // earlier successful route, including the whole-junction split, ahead of this retry.
-    if p.overflow.is_some() {
-        let together = Pass {
-            overflow: None,
-            ..p.clone()
-        };
-        k.blend_face_log = log_before.cloned();
-        match pass_split_at_contact_crossings(k, b, &together, split_at_junction_crossings) {
+        match attempt {
             Ok(Some(Ok(made))) => return Ok(Some(made)),
             Err(e) if e.is_cancelled() => return Err(e),
             Ok(_) | Err(_) => {}
@@ -2262,11 +2273,12 @@ fn split_from_before(
     Ok(None)
 }
 
-/// How a split pass splits a body's edges for their radii: one of
+/// How a split pass splits a body's edges for their prepared rail sizes: one of
 /// [`split_at_contact_crossings`] and [`split_at_junction_crossings`].
-type SplitEdges = fn(&mut Kernel, &mut Brep, &[EdgeId], &[f64]) -> solidcore::Result<Option<Split>>;
+type SplitEdges =
+    fn(&mut Kernel, &mut Brep, &[EdgeId], &[ContactSize]) -> solidcore::Result<Option<Split>>;
 
-/// The pass `p`, a constant round, run again with each of its edges split where its ball's
+/// The pass `p`, a constant round or a chamfer, run again with each edge split where its rail's
 /// contact crosses a tangent seam of the faces it rolls on, as `split_edges` finds them
 /// ([`solidcore::blend::contact_crossings`]): a vertex on the edge there, no geometry changed.
 /// Each piece rolls over whole onto the faces its contacts lie on, and the pieces meet on the
@@ -2282,15 +2294,26 @@ fn pass_split_at_contact_crossings(
     p: &Pass<'_>,
     split_edges: SplitEdges,
 ) -> solidcore::Result<Option<std::result::Result<Made, Refused>>> {
-    let Section::Round(radii) = p.section else {
-        return Ok(None);
+    let count = match p.section {
+        Section::Round(radii) => radii.len(),
+        Section::Chamfer { sizes, .. } => sizes.len(),
+        _ => return Ok(None),
     };
-    if radii.len() != p.edges.len() || !p.laws.is_empty() || !p.setbacks.is_empty() {
+    if count != p.edges.len() || !p.laws.is_empty() || !p.setbacks.is_empty() {
         return Ok(None);
     }
     b.with_rollback(
         |b| {
-            let Some(split) = split_edges(k, b, p.edges, radii)? else {
+            let contacts = match p.section {
+                Section::Round(radii) => radii.iter().copied().map(ContactSize::Round).collect(),
+                Section::Chamfer { sizes, along } => {
+                    let mut session = FilletSession::new(k, b)?;
+                    session.prepare_chamfers_along(k, p.edges, sizes, along)?;
+                    session.chamfer_contact_sizes(p.edges)?
+                }
+                _ => return Ok(None),
+            };
+            let Some(split) = split_edges(k, b, p.edges, &contacts)? else {
                 return Ok(None);
             };
             let pieces = split.pieces;
@@ -2301,20 +2324,53 @@ fn pass_split_at_contact_crossings(
             }
             let mut edges = Vec::new();
             let mut sizes = Vec::new();
+            let mut chamfers = Vec::new();
+            let mut along_faces = Vec::new();
             let mut turns = Vec::new();
-            for ((each, &radius), &e) in pieces.iter().zip(radii).zip(p.edges) {
+            for (index, (each, &e)) in pieces.iter().zip(p.edges).enumerate() {
                 let turn = p.edge_turns.iter().find(|(x, _)| *x == e).map(|&(_, t)| t);
                 for &piece in each {
                     edges.push(piece);
-                    sizes.push(radius);
+                    match p.section {
+                        Section::Round(radii) => {
+                            if let Some(&radius) = radii.get(index) {
+                                sizes.push(radius);
+                            }
+                        }
+                        Section::Chamfer { sizes, along } => {
+                            if let Some(&size) = sizes.get(index) {
+                                chamfers.push(size);
+                            }
+                            let first = along.get(index).copied().or_else(|| {
+                                match contacts.get(index) {
+                                    Some(ContactSize::Chamfer {
+                                        faces: [face, _], ..
+                                    }) => Some(*face),
+                                    _ => None,
+                                }
+                            });
+                            if let Some(face) = first {
+                                along_faces.push(face);
+                            }
+                        }
+                        _ => {}
+                    }
                     if let Some(t) = turn {
                         turns.push((piece, t));
                     }
                 }
             }
+            let section = match p.section {
+                Section::Round(_) => Section::Round(&sizes),
+                Section::Chamfer { .. } => Section::Chamfer {
+                    sizes: &chamfers,
+                    along: &along_faces,
+                },
+                _ => return Ok(None),
+            };
             let again = Pass {
                 edges: &edges,
-                section: Section::Round(&sizes),
+                section,
                 edge_turns: &turns,
                 seam_split: true,
                 ..p.clone()

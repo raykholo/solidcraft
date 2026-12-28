@@ -263,10 +263,12 @@ const NEAR_CLIMB: u64 = 8;
 /// so, where halving the whole grid takes up to fourteen.
 ///
 /// The size found is held to what [`largest_that_fits`] holds it to: it was built, and the next step
-/// up was refused (or is the size asked). So `near` decides nothing but where the search starts.
+/// up was refused (or is the size asked), unless the shared candidate budget ends first.
+/// So `near` decides nothing but where the search starts.
 /// Where every size under the largest that fits builds, both end on the same size. Where none of the
 /// sizes tried near the estimate builds, or it gives no size on the grid under `size`, the search
-/// is [`largest_that_fits`] as it stands, with its whole `budget`.
+/// continues as [`largest_that_fits`] with the remaining `budget`. Every attempted size,
+/// including the estimate probes and upward refinement, consumes that one budget.
 ///
 /// # Errors
 /// As [`largest_that_fits`].
@@ -278,30 +280,34 @@ pub fn largest_that_fits_near<B, E>(
     refusal: impl Fn(&E) -> FitRefusal,
 ) -> Result<FitSearch<B, E>, E> {
     let mut tried = 0;
+    let mut smallest_refused: Option<(f64, E)> = None;
     if let Some(first) = near.and_then(|near| candidate_under(near, size, 0.0)) {
         let q = fit_step(size);
         // the sizes n q, as `largest_that_fits` has them: `refused` is refused, or the size asked
         let asked = (size / q).ceil() as u64;
         let mut refused = asked;
         let mut at = (first / q).round() as u64;
-        let mut attempt = |n: u64| match blend(n as f64 * q) {
-            Ok(built) => {
-                tried += 1;
-                Ok(Some(built))
-            }
-            Err(e) if refusal(&e) == FitRefusal::Stop => Err(e),
-            Err(_) => {
-                tried += 1;
-                Ok(None)
+        let mut attempt = |n: u64, tried: &mut usize| {
+            *tried += 1;
+            let at = n as f64 * q;
+            match blend(at) {
+                Ok(built) => Ok(Some(built)),
+                Err(e) if refusal(&e) == FitRefusal::Stop => Err(e),
+                Err(e) => {
+                    if smallest_refused.as_ref().is_none_or(|(size, _)| at < *size) {
+                        smallest_refused = Some((at, e));
+                    }
+                    Ok(None)
+                }
             }
         };
         let mut best = None;
         let mut down = 2;
         for _ in 0..NEAR_REFUSALS {
-            if at == 0 || at >= refused {
+            if tried == budget || at == 0 || at >= refused {
                 break;
             }
-            if let Some(built) = attempt(at)? {
+            if let Some(built) = attempt(at, &mut tried)? {
                 best = Some((at, built));
                 break;
             }
@@ -311,12 +317,12 @@ pub fn largest_that_fits_near<B, E>(
         }
         if let Some((mut lo, mut built)) = best {
             let mut climb = (refused == asked).then_some(1);
-            while refused - lo > 1 {
+            while refused - lo > 1 && tried < budget {
                 let n = match climb {
                     Some(step) => lo.saturating_add(step).min(refused - 1),
                     None => lo + (refused - lo) / 2,
                 };
-                if let Some(b) = attempt(n)? {
+                if let Some(b) = attempt(n, &mut tried)? {
                     (lo, built) = (n, b);
                     climb = climb.map(|step| step * 2).filter(|&s| s <= NEAR_CLIMB);
                 } else {
@@ -324,6 +330,7 @@ pub fn largest_that_fits_near<B, E>(
                     climb = None;
                 }
             }
+            eprintln!("DIAG fit-near done tried={tried} budget={budget} found={}", lo as f64 * q);
             return Ok(FitSearch {
                 found: Some((lo as f64 * q, built)),
                 smallest_refused: None,
@@ -331,8 +338,20 @@ pub fn largest_that_fits_near<B, E>(
             });
         }
     }
-    let mut search = largest_that_fits(size, None, budget, blend, refusal)?;
+    let mut search = largest_that_fits(size, None, budget.saturating_sub(tried), blend, refusal)?;
     search.tried += tried;
+    eprintln!("DIAG fit-near explored estimate_tries={tried} total={} budget={budget} found={:?}", search.tried, search.found.as_ref().map(|(size, _)| size));
+    if search.found.is_none() {
+        if let Some(near) = smallest_refused {
+            if search
+                .smallest_refused
+                .as_ref()
+                .is_none_or(|(at, _)| near.0 < *at)
+            {
+                search.smallest_refused = Some(near);
+            }
+        }
+    }
     Ok(search)
 }
 

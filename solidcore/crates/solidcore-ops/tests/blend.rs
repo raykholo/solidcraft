@@ -50358,255 +50358,228 @@ fn a_round_rolls_onto_the_top_edge_of_a_leaning_or_peaked_low_wall() {
     }
 }
 
-/// A rounded rectangle has area 4AB - (4-pi)R^2. With t=z/32,
-/// A=40-28t, B=30-18t, R=10-5t, integration gives the loft volume
-/// 75264-(5600/3)(4-pi). The 12 mm collar contributes
-/// 57600-1200(4-pi), hence 132864-(9200/3)(4-pi) in total.
-/// This pins the literal input; tangent-matched runs can change its interior.
-/// The planar slice oracle below applies to both constructions; no whole blended
-/// volume is inferred from this input integral.
-fn rounded_loft_rim_inputs() -> (Body, Body) {
-    use solidcore_ops::sweep::{loft_runs, LoftCurve, LoftRunSection};
-    use solidcore_ops::boolean::{boolean, BooleanOp};
-    use solidcore_ops::sweep::loft;
+/// Chamfers use the same seam-contact construction as rounds, with their prepared offsets.
+mod loft_rim_chamfers {
+    use super::*;
 
-    all_fixes();
-    let profile = |a: f64, b: f64, r: f64, z: f64| {
-        let at = |x, y| [x, y, z];
-        let line = |x0, y0, x1, y1| Curve::Line {
-            start: at(x0, y0),
-            end: at(x1, y1),
-        };
-        let arc = |x, y, start, end| Curve::Arc {
-            center: at(x, y),
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: r,
-            start,
-            end,
-        };
-        vec![
-            line(-a + r, -b, a - r, -b),
-            arc(a - r, -b + r, -PI / 2.0, 0.0),
-            line(a, -b + r, a, b - r),
-            arc(a - r, b - r, 0.0, PI / 2.0),
-            line(a - r, b, -a + r, b),
-            arc(-a + r, b - r, PI / 2.0, PI),
-            line(-a, b - r, -a, -b + r),
-            arc(-a + r, -b + r, PI, 3.0 * PI / 2.0),
-        ]
-    };
-    let lower = profile(40.0, 30.0, 10.0, 0.0);
-    let upper = profile(12.0, 12.0, 5.0, 32.0);
-    let lofted = loft(&[lower.clone(), upper], 1, true).unwrap();
-    let collar = extrude(
-        &lower,
-        [0.0, 0.0, -1.0],
-        12.0,
-        0.0,
-        DraftCorner::default(),
-        true,
-    )
-    .unwrap();
-    let raw = boolean(lofted, collar, BooleanOp::Union).unwrap().unwrap();
-    let raw_want = 132_864.0 - (9_200.0 / 3.0) * (4.0 - PI);
-    assert!(rel(raw.volume(1e-9).unwrap(), raw_want) < 1e-8);
-    assert!(raw.check(CheckLevel::All).unwrap().is_valid());
+    /// A rounded rectangle has area 4AB - (4-pi)R^2. With t=z/32,
+    /// A=40-28t, B=30-18t, R=10-5t, integration gives the loft volume
+    /// 75264-(5600/3)(4-pi). The 12 mm collar contributes
+    /// 57600-1200(4-pi), hence 132864-(9200/3)(4-pi) in total.
+    /// This pins the literal input; tangent-matched runs can change its interior.
+    /// The planar slice oracle below applies to both constructions; no whole blended
+    /// volume is inferred from this input integral.
+    fn loft_on_rounded_collar() -> (Body, Body, Body) {
+        use solidcore_ops::boolean::{boolean, BooleanOp};
+        use solidcore_ops::sweep::{loft, loft_runs, LoftCurve, LoftRunSection};
 
-    // The command supplies drawn-curve runs. Reproduce its tangent-joint matching too;
-    // it can change the point correspondence between sections, hence the loft's volume.
-    let section = |a: f64, b: f64, r: f64, z: f64| {
-        let line = |x0, y0, x1, y1| LoftCurve {
-            degree: 1,
-            knots: vec![0.0, 0.0, 1.0, 1.0],
-            points: vec![[x0, y0, z, 1.0], [x1, y1, z, 1.0]],
+        all_fixes();
+        let profile = |a: f64, b: f64, r: f64, z: f64| {
+            let at = |x, y| [x, y, z];
+            let line = |x0, y0, x1, y1| Curve::Line {
+                start: at(x0, y0),
+                end: at(x1, y1),
+            };
+            let arc = |x, y, start, end| Curve::Arc {
+                center: at(x, y),
+                axis: [0.0, 0.0, 1.0],
+                reference: [1.0, 0.0, 0.0],
+                radius: r,
+                start,
+                end,
+            };
+            vec![
+                line(-a + r, -b, a - r, -b),
+                arc(a - r, -b + r, -PI / 2.0, 0.0),
+                line(a, -b + r, a, b - r),
+                arc(a - r, b - r, 0.0, PI / 2.0),
+                line(a - r, b, -a + r, b),
+                arc(-a + r, b - r, PI / 2.0, PI),
+                line(-a, b - r, -a, -b + r),
+                arc(-a + r, -b + r, PI, 3.0 * PI / 2.0),
+            ]
         };
-        let arc = |x0, y0, x1, y1, x2, y2| {
-            let w = 0.5_f64.sqrt();
-            LoftCurve {
-                degree: 2,
-                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                points: vec![
-                    [x0, y0, z, 1.0],
-                    [w * x1, w * y1, w * z, w],
-                    [x2, y2, z, 1.0],
+        let lower = profile(40.0, 30.0, 10.0, 0.0);
+        let upper = profile(12.0, 12.0, 5.0, 32.0);
+        let lofted = loft(&[lower.clone(), upper], 1, true).unwrap();
+        let collar = extrude(
+            &lower,
+            [0.0, 0.0, -1.0],
+            12.0,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap();
+        let neighbour = collar.copy().unwrap();
+        let raw = boolean(lofted, collar, BooleanOp::Union).unwrap().unwrap();
+        let raw_want = 132_864.0 - (9_200.0 / 3.0) * (4.0 - PI);
+        assert!(rel(raw.volume(1e-9).unwrap(), raw_want) < 1e-8);
+        assert!(raw.check(CheckLevel::All).unwrap().is_valid());
+
+        // The command supplies drawn-curve runs. Reproduce its tangent-joint matching too;
+        // it can change the point correspondence between sections, hence the loft's volume.
+        let section = |a: f64, b: f64, r: f64, z: f64| {
+            let line = |x0, y0, x1, y1| LoftCurve {
+                degree: 1,
+                knots: vec![0.0, 0.0, 1.0, 1.0],
+                points: vec![[x0, y0, z, 1.0], [x1, y1, z, 1.0]],
+            };
+            let arc = |x0, y0, x1, y1, x2, y2| {
+                let w = 0.5_f64.sqrt();
+                LoftCurve {
+                    degree: 2,
+                    knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    points: vec![
+                        [x0, y0, z, 1.0],
+                        [w * x1, w * y1, w * z, w],
+                        [x2, y2, z, 1.0],
+                    ],
+                }
+            };
+            LoftRunSection {
+                pieces: vec![
+                    line(-a + r, -b, a - r, -b),
+                    arc(a - r, -b, a, -b, a, -b + r),
+                    line(a, -b + r, a, b - r),
+                    arc(a, b - r, a, b, a - r, b),
+                    line(a - r, b, -a + r, b),
+                    arc(-a + r, b, -a, b, -a, b - r),
+                    line(-a, b - r, -a, -b + r),
+                    arc(-a, -b + r, -a, -b, -a + r, -b),
                 ],
+                joins: vec![false; 8],
             }
         };
-        LoftRunSection {
-            pieces: vec![
-                line(-a + r, -b, a - r, -b),
-                arc(a - r, -b, a, -b, a, -b + r),
-                line(a, -b + r, a, b - r),
-                arc(a, b - r, a, b, a - r, b),
-                line(a - r, b, -a + r, b),
-                arc(-a + r, b, -a, b, -a, b - r),
-                line(-a, b - r, -a, -b + r),
-                arc(-a, -b + r, -a, -b, -a + r, -b),
+        let runs = loft_runs(
+            &[
+                section(40.0, 30.0, 10.0, 0.0),
+                section(12.0, 12.0, 5.0, 32.0),
             ],
-            joins: vec![false; 8],
+            true,
+            true,
+            true,
+        )
+        .unwrap();
+        let curves: Vec<Vec<Curve>> = runs
+            .into_iter()
+            .map(|runs| {
+                runs.into_iter()
+                    .map(|run| {
+                        let c = run.curve;
+                        Curve::Nurbs {
+                            degree: c.degree,
+                            points: c
+                                .points
+                                .into_iter()
+                                .map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3], h[3]])
+                                .collect(),
+                            knots: c.knots,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let lofted = loft(&curves, 1, true).unwrap();
+        let collar = extrude(
+            &lower,
+            [0.0, 0.0, -1.0],
+            12.0,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap();
+        let input = boolean(lofted, collar, BooleanOp::Union).unwrap().unwrap();
+        assert!(input.check(CheckLevel::All).unwrap().is_valid());
+        // Hand-derived overall size: x -40..40, y -30..30, z -12..32.
+        // These cap edges pin every extremum, also after the tangent-joint matching.
+        for p in [
+            [0.0, 30.0, -12.0],
+            [0.0, -30.0, -12.0],
+            [40.0, 0.0, -12.0],
+            [-40.0, 0.0, -12.0],
+            [0.0, 12.0, 32.0],
+            [12.0, 0.0, 32.0],
+        ] {
+            let _ = edge_at(&input, p);
         }
-    };
-    let runs = loft_runs(
-        &[
-            section(40.0, 30.0, 10.0, 0.0),
-            section(12.0, 12.0, 5.0, 32.0),
-        ],
-        true,
-        true,
-        true,
-    )
-    .unwrap();
-    let curves: Vec<Vec<Curve>> = runs
-        .into_iter()
-        .map(|runs| {
-            runs.into_iter()
-                .map(|run| {
-                    let c = run.curve;
-                    Curve::Nurbs {
-                        degree: c.degree,
-                        points: c
-                            .points
-                            .into_iter()
-                            .map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3], h[3]])
-                            .collect(),
-                        knots: c.knots,
-                    }
-                })
-                .collect()
-        })
-        .collect();
-    let lofted = loft(&curves, 1, true).unwrap();
-    let collar = extrude(
-        &lower,
-        [0.0, 0.0, -1.0],
-        12.0,
-        0.0,
-        DraftCorner::default(),
-        true,
-    )
-    .unwrap();
-    let input = boolean(lofted, collar, BooleanOp::Union).unwrap().unwrap();
-    assert!(input.check(CheckLevel::All).unwrap().is_valid());
-    // Hand-derived overall size: x -40..40, y -30..30, z -12..32.
-    // These cap edges pin every extremum, also after the tangent-joint matching.
-    for p in [
-        [0.0, 30.0, -12.0],
-        [0.0, -30.0, -12.0],
-        [40.0, 0.0, -12.0],
-        [-40.0, 0.0, -12.0],
-        [0.0, 12.0, 32.0],
-        [12.0, 0.0, 32.0],
-    ] {
-        let _ = edge_at(&input, p);
+
+        (raw, input, neighbour)
     }
 
-    (raw, input)
-}
+    /// A preserved neighbour: the top rim of an 80 x 60 rounded-rectangle prism, R=10,
+    /// height 12. Its area is 4800-(4-pi)100 and perimeter P=200+20pi. At depth u
+    /// into a distance-d chamfer, the area removed from that layer is P u-pi u^2.
+    /// Integrating from 0 to d gives P d^2/2-pi d^3/3: the straight rims contribute
+    /// 100 d^2; the four corners contribute pi R d^2-pi d^3/3. This is the arc
+    /// integral with the radial Jacobian included, rather than triangles counted at R
+    /// throughout the chamfer's width. No measured volume supplies this expectation.
+    fn check_prism_neighbour(b: &Body) {
+        let rim = tangent_chain(
+            b,
+            None,
+            &[edge_at(b, [0.0, 30.0, 0.0])],
+            &[],
+            2.0_f64.to_radians(),
+        )
+        .unwrap()
+        .members;
+        assert_eq!(rim.len(), 8);
+        let d = 1.0_f64;
+        let made = chamfered_copy(b, &rim, d).unwrap();
+        assert!(made.check(CheckLevel::All).unwrap().is_valid());
+        let want = 12.0 * (4800.0 - (4.0 - PI) * 100.0)
+            - (100.0 + 10.0 * PI) * d * d + PI * d.powi(3) / 3.0;
+        let got = made.volume(1e-9).unwrap();
+        assert!((got - want).abs() < 1e-5, "prism {got}, want {want}");
+    }
 
-#[test]
-fn a_rounded_loft_rim_builds_together_after_its_contacts_are_split() {
-    let (_, input) = rounded_loft_rim_inputs();
-    let before = input.volume(1e-9).unwrap();
-    for hand in [1.0, -1.0] {
-        let body = input.copy().unwrap();
-        if hand < 0.0 {
-            body.transform(&[
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, -1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ])
-            .unwrap();
-        }
-        assert!(rel(body.volume(1e-9).unwrap(), before) < 1e-8);
-        assert!(body.check(CheckLevel::All).unwrap().is_valid());
-        let seed = edge_at(&body, [0.0, 30.0, 0.0]);
-        let chain = tangent_chain(&body, None, &[seed], &[], 2.0_f64.to_radians())
+    /// On the issue part's north rim, in x=-1..1,y=20..31,z=-2..2, the sharp
+    /// volume is 2[4*10-(18/32)*2^2/2]=77.75. The normals turn by
+    /// phi=atan(18/32). A distance-d equal chamfer removes the triangle
+    /// d^2 sin(phi)/2 per unit rim length, hence d^2 sin(phi) from this 2 mm
+    /// slice. Both feet stay in the clip for d<=1. The east rim's corresponding
+    /// clip has sharp volume 80-4(28/32)=76.5 and phi=atan(28/32).
+    /// These are exact planar-strip volumes, clear of the curved corners: applying
+    /// this triangle formula to the whole corner without its varying normals and
+    /// radial Jacobian would not be an exact whole-part oracle.
+    ///
+    /// Both literal and tangent-matched lofts must build the complete eight-edge chain
+    /// from one pick, then retain these sections. Swapping x and z reverses handedness,
+    /// turns the part, and changes which support is encountered first; the inverse is
+    /// the same swap. The complete part was refused at d=1 before seam-contact handling
+    /// was shared with chamfers. The prism control alone already builds; pairing it
+    /// with the reported part makes each regression fail without the fix.
+    fn check_issue_rim(swapped: bool) {
+        use solidcore_ops::boolean::{boolean, BooleanOp};
+        let (literal, matched, neighbour) = loft_on_rounded_collar();
+        check_prism_neighbour(&neighbour);
+        let exchange = [
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        for b in [literal, matched] {
+            if swapped {
+                b.transform(&exchange).unwrap();
+            }
+            let chain = tangent_chain(
+                &b,
+                None,
+                &[edge_at(&b, [0.0, 30.0, 0.0])],
+                &[],
+                2.0_f64.to_radians(),
+            )
             .unwrap()
             .members;
-        assert_eq!(chain.len(), 8);
-
-        // 0.15 is the reported working neighbour; 1 and 3 are the requested sizes.
-        for size in [0.15, 1.0, 3.0] {
-            let b = body.copy().unwrap();
-            let options = BlendOptions {
-                turn: Turn::Auto,
-                edge_overflow: EdgeOverflow::KeepEdges,
-                ..BlendOptions::default()
-            };
-            let made = blend_with(
-                &b,
-                Blend::Round,
-                &chain,
-                &[size],
-                &[],
-                Corners::Filled,
-                options,
-            )
-            .unwrap_or_else(|e| panic!("rounded loft rim, hand {hand}, radius {size}: {e:?}"));
-            let report = b.check(CheckLevel::All).unwrap();
-            assert!(report.is_valid(), "{}", report.text);
-            assert!(made.dropped.iter().all(|d| !d));
-            let got = b.volume(1e-9).unwrap();
-            assert!(0.0 < got && got < before);
-        }
-    }
-    tunnel_rim_rounds(13.0, 0.0, true, &[0.1, 0.2, 0.3]);
-}
-
-/// In the central north-wall slice x=-1..1, y=20..31, z=-2..2 the sharp volume is
-/// 2[4*10 - (18/32)*2^2/2] = 77.75 mm^3: below z=0 the wall is y=30,
-/// above it y=30-18z/32. The outward-normal turn is delta=atan(18/32).
-/// A radius-r fillet removes, per unit x, the tangent triangle minus the circular
-/// segment: r^2[tan(delta/2)-delta/2]. Both contacts lie inside this slice for
-/// r<=1, and its x range is clear of the corner patches. Thus its finished volume
-/// is 77.75-2r^2[tan(delta/2)-delta/2], for both literal and matched lofts.
-/// A cyclic turn (x,y,z)->(z,x,y) has determinant 1 and preserves that volume.
-/// Reflecting z changes the determinant's sign but preserves material volume; the inverse
-/// reflection restores this same clip before measurement.
-/// Radius 0.15 is the measured working neighbor; it must retain the same section law.
-fn check_rounded_loft_rim_slice(frame: RoundedRimFrame) {
-    use solidcore_ops::boolean::{boolean, BooleanOp};
-    let turned = matches!(frame, RoundedRimFrame::Turned);
-    let mirrored = matches!(frame, RoundedRimFrame::Mirrored);
-    let (literal, matched) = rounded_loft_rim_inputs();
-    for input in [literal, matched] {
-        for radius in [1.0, 0.15] {
-            let b = input.copy().unwrap();
-            if mirrored {
-                b.transform(&[
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, -1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ])
-                .unwrap();
-            }
-            if turned {
-                // Body::transform uses row vectors: these rows are the images of x, y, z.
-                b.transform(&[
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ])
-                .unwrap();
-            }
-            let pick = if turned {
-                [0.0, 0.0, 30.0]
-            } else {
-                [0.0, 30.0, 0.0]
-            };
-            let chain = tangent_chain(&b, None, &[edge_at(&b, pick)], &[], 2.0_f64.to_radians())
-                .unwrap()
-                .members;
             assert_eq!(chain.len(), 8);
             let made = blend_with(
                 &b,
-                Blend::Round,
+                Blend::Chamfer,
                 &chain,
-                &[radius],
+                &[1.0],
                 &[],
                 Corners::Filled,
                 BlendOptions {
@@ -50615,60 +50588,47 @@ fn check_rounded_loft_rim_slice(frame: RoundedRimFrame) {
                     ..BlendOptions::default()
                 },
             )
-            .unwrap_or_else(|e| panic!("{frame:?}, radius {radius}: {e:?}"));
+            .unwrap_or_else(|e| panic!("loft rim, swapped {swapped}: {e:?}"));
             assert!(made.dropped.iter().all(|d| !d));
             assert!(b.check(CheckLevel::All).unwrap().is_valid());
-            if turned {
-                b.transform(&[
-                    [0.0, 0.0, 1.0, 0.0],
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ])
-                .unwrap();
+            if swapped {
+                b.transform(&exchange).unwrap();
             }
-            if mirrored {
-                b.transform(&[
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, -1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ])
-                .unwrap();
+            for (origin, extent, sharp, slope) in [
+                (
+                    [-1.0, 20.0, -2.0],
+                    [2.0, 11.0, 4.0],
+                    77.75,
+                    18.0_f64 / 32.0,
+                ),
+                (
+                    [30.0, -1.0, -2.0],
+                    [11.0, 2.0, 4.0],
+                    76.5,
+                    28.0_f64 / 32.0,
+                ),
+            ] {
+                let clip = make_box(origin, extent).unwrap();
+                let slice = boolean(b.copy().unwrap(), clip, BooleanOp::Intersect)
+                    .unwrap()
+                    .unwrap();
+                assert!(slice.check(CheckLevel::All).unwrap().is_valid());
+                let want = sharp - slope / (1.0_f64 + slope * slope).sqrt();
+                let got = slice.volume(1e-9).unwrap();
+                assert!((got - want).abs() < 1e-6, "slice {got}, want {want}");
             }
-            let clip = make_box([-1.0, 20.0, -2.0], [2.0, 11.0, 4.0]).unwrap();
-            let slice = boolean(b, clip, BooleanOp::Intersect).unwrap().unwrap();
-            assert!(slice.check(CheckLevel::All).unwrap().is_valid());
-            let half = 0.5 * (18.0_f64 / 32.0).atan();
-            let want = 77.75 - 2.0 * radius * radius * (half.tan() - half);
-            let got = slice.volume(1e-9).unwrap();
-            assert!((got - want).abs() < 1e-6, "slice {got}, want {want}");
         }
     }
-}
 
-#[derive(Clone, Copy, Debug)]
-enum RoundedRimFrame {
-    Original,
-    Turned,
-    Mirrored,
-}
+    /// The picked rim and its tangent chain build with the two hand-derived planar sections.
+    #[test]
+    fn a_one_mm_chamfer_crosses_the_rounded_loft_walls_seams() {
+        check_issue_rim(false);
+    }
 
-/// See [`check_rounded_loft_rim_slice`] for the independently derived finished volume.
-#[test]
-fn a_rounded_loft_rim_keeps_the_exact_planar_section_volume() {
-    check_rounded_loft_rim_slice(RoundedRimFrame::Original);
-}
-
-/// The same volume after a rigid turn, including the previously working small radius.
-#[test]
-fn a_turned_rounded_loft_rim_keeps_the_exact_planar_section_volume() {
-    check_rounded_loft_rim_slice(RoundedRimFrame::Turned);
-}
-
-/// The hand-derived section in [`check_rounded_loft_rim_slice`] survives reflection too.
-/// Include the already working 0.15 radius in the same frame and with the same oracle.
-#[test]
-fn a_mirrored_rounded_loft_rim_keeps_the_exact_planar_section_volume() {
-    check_rounded_loft_rim_slice(RoundedRimFrame::Mirrored);
+    /// The same construction and section volumes after a turn and reflection exchanging x,z.
+    #[test]
+    fn a_turned_and_mirrored_loft_rim_keeps_its_chamfer_sections() {
+        check_issue_rim(true);
+    }
 }

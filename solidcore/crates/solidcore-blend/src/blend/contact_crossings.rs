@@ -1,4 +1,4 @@
-//! (not upstream) A round's edge split where its ball's contact crosses a tangent seam of the
+//! (not upstream) A blend's edge split where its rail contact crosses a tangent seam of the
 //! faces it rolls on, so that each piece rolls on one face on each side.
 //!
 //! Upstream: none. A round whose contact line runs from one face onto the next across a seam
@@ -63,6 +63,7 @@ use crate::kernel::Kernel;
 use crate::math::{Point2, Point3, Vec3, EFF_ZERO};
 use crate::query::api_queries::{face_normal_at_uv, face_reach_box};
 use crate::query::face::p1::linear_face_surface_box;
+use crate::surface::procedural_blend::chamfer::ChamferDefinition;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
 use crate::topology::{edge, Brep, EdgeId, FaceId, FaceuseId};
@@ -256,6 +257,50 @@ pub struct SeamSplit {
     pub rolled_creases: Vec<(EdgeId, f64)>,
 }
 
+/// The offsets that define a blend's rails, independent of its section (arc or chord).
+/// Chamfers keep the definition selected for the whole chain, including its station law;
+/// a setback is never treated as a rolling radius.
+#[derive(Clone, Copy, Debug)]
+pub enum ContactSize {
+    /// A circular round with one radius on both supports.
+    Round(f64),
+    /// A prepared chamfer, with its supports in the definition's order.
+    Chamfer {
+        /// The two support faces, before any roll-over.
+        faces: [FaceId; 2],
+        /// The chain's offsets or station-held sizes.
+        definition: ChamferDefinition,
+    },
+}
+
+impl From<f64> for ContactSize {
+    fn from(radius: f64) -> Self {
+        Self::Round(radius)
+    }
+}
+
+impl ContactSize {
+    /// The two offsets towards the blend, at the current contacts' normals.
+    fn offsets(self, dot: f64) -> Result<[f64; 2]> {
+        match self {
+            Self::Round(r) => Ok([r; 2]),
+            Self::Chamfer { definition, .. } => match definition.station_size() {
+                Some(size) => size.offsets(dot).map(|(offsets, _)| offsets),
+                None => definition.offsets(),
+            },
+        }
+    }
+
+    /// The reference offsets' largest magnitude, for the existing Join angle budget.
+    fn reach(self) -> Result<f64> {
+        let offsets = match self {
+            Self::Round(r) => return Ok(r),
+            Self::Chamfer { definition, .. } => definition.offsets()?,
+        };
+        Ok(offsets.iter().fold(0.0_f64, |r, d| r.max(d.abs())))
+    }
+}
+
 /// Where a side's contact crosses a seam: the edge's parameter there, and the faces the contact
 /// crosses from and to.
 type Crossing = (f64, FaceId, FaceId);
@@ -285,7 +330,13 @@ pub fn contact_crossings(
     e: EdgeId,
     radius: f64,
 ) -> Result<Option<Vec<f64>>> {
-    let (crossings, _) = crossings_and_roll(k, b, e, radius, &mut Neighbours::default())?;
+    let (crossings, _) = crossings_and_roll(
+        k,
+        b,
+        e,
+        ContactSize::Round(radius),
+        &mut Neighbours::default(),
+    )?;
     Ok(crossings.map(|found| found.into_iter().map(|(t, _, _)| t).collect()))
 }
 
@@ -297,9 +348,10 @@ fn crossings_and_roll(
     k: &Kernel,
     b: &mut Brep,
     e: EdgeId,
-    radius: f64,
+    size: ContactSize,
     neighbours: &mut Neighbours,
 ) -> Result<(Option<Vec<Crossing>>, Vec<RolledCrease>)> {
+    let radius = size.reach()?;
     if !(radius.is_finite() && radius > 0.0) {
         return Ok((None, Vec::new()));
     }
@@ -307,7 +359,15 @@ fn crossings_and_roll(
     let [f0, f1] = faces.as_slice() else {
         return Ok((None, Vec::new()));
     };
-    let (f0, f1) = (*f0, *f1);
+    let (f0, f1) = match size {
+        ContactSize::Round(_) => (*f0, *f1),
+        ContactSize::Chamfer { faces: [a, c], .. }
+            if faces.contains(&a) && faces.contains(&c) =>
+        {
+            (a, c)
+        }
+        ContactSize::Chamfer { .. } => return Ok((None, Vec::new())),
+    };
     let budget_deg = crate::blend::blend_corner::join_within_xsect_tolerance_deg(
         radius,
         crate::topology::vertex::corner::xsect_tol_3d_of_brep(k, b),
@@ -339,7 +399,7 @@ fn crossings_and_roll(
         return Ok((None, Vec::new()));
     }
     let ball = |b: &mut Brep, t: f64| -> Result<Option<[Contact; 2]>> {
-        Ok(match ball_at(k, b, &curve, t, radius, convex, &sides)? {
+        Ok(match ball_at(k, b, &curve, t, size, convex, &sides)? {
             Ball::Touches(contacts) => Some(contacts),
             Ball::PastTheFaces | Ball::Unsolved => None,
         })
@@ -353,7 +413,7 @@ fn crossings_and_roll(
         let t = ivl.evaluate(f64::from(i) / f64::from(STATIONS));
         // at the edge's ends a contact may lie past the sides' faces, where the body ends on a
         // face that leans over them: the ball is followed where it touches both
-        let contacts = match ball_at(k, b, &curve, t, radius, convex, &sides)? {
+        let contacts = match ball_at(k, b, &curve, t, size, convex, &sides)? {
             Ball::Touches(contacts) => contacts,
             Ball::PastTheFaces => {
                 past_the_faces = previous.is_some();
@@ -664,18 +724,18 @@ pub fn may_cross_seams(k: &Kernel, b: &mut Brep, edges: &[EdgeId], radii: &[f64]
     Ok(false)
 }
 
-/// Each edge of `edges` split at its contact crossings for a round of the matching size of
-/// `radii` ([`contact_crossings`]): for each, the pieces in the order of its parameter, or the
+/// Each edge of `edges` split at its contact crossings for the matching rail size of
+/// `radii` (a round's radius as `f64`, or a prepared [`ContactSize`]): for each, the pieces in the order of its parameter, or the
 /// edge alone where it has none (or where they are not found). `None` where no edge is split,
 /// a crossing the split takes as an end vertex's own included.
 ///
 /// # Errors
 /// Those of [`contact_crossings`] and of the split.
-pub fn split_at_contact_crossings(
+pub fn split_at_contact_crossings<S: Copy + Into<ContactSize>>(
     k: &mut Kernel,
     b: &mut Brep,
     edges: &[EdgeId],
-    radii: &[f64],
+    radii: &[S],
 ) -> Result<Option<SeamSplit>> {
     split_at_crossings(k, b, edges, radii, Junctions::Whole)
 }
@@ -687,11 +747,11 @@ pub fn split_at_contact_crossings(
 ///
 /// # Errors
 /// As [`split_at_contact_crossings`].
-pub fn split_at_junction_crossings(
+pub fn split_at_junction_crossings<S: Copy + Into<ContactSize>>(
     k: &mut Kernel,
     b: &mut Brep,
     edges: &[EdgeId],
-    radii: &[f64],
+    radii: &[S],
 ) -> Result<Option<SeamSplit>> {
     split_at_crossings(k, b, edges, radii, Junctions::Split)
 }
@@ -709,11 +769,11 @@ enum Junctions {
 ///
 /// # Errors
 /// Those of [`contact_crossings`] and of the split.
-fn split_at_crossings(
+fn split_at_crossings<S: Copy + Into<ContactSize>>(
     k: &mut Kernel,
     b: &mut Brep,
     edges: &[EdgeId],
-    radii: &[f64],
+    radii: &[S],
     junctions: Junctions,
 ) -> Result<Option<SeamSplit>> {
     if edges.len() != radii.len() {
@@ -729,7 +789,8 @@ fn split_at_crossings(
         // of them rolls over
         // an edge whose crossings are not decided is not split, but the creases its solved
         // stations' contacts lie past are rolled over all the same
-        let (crossings, creases) = crossings_and_roll(k, b, e, r, &mut neighbours)?;
+        let (crossings, creases) = crossings_and_roll(k, b, e, r.into(), &mut neighbours)?;
+        eprintln!("DIAG seam-crossings edge={e:?} size={:?} crossings={crossings:?} creases={creases:?}", r.into());
         let crossings = crossings.unwrap_or_default();
         let all: Vec<f64> = crossings.iter().map(|&(t, _, _)| t).collect();
         let off = crossings_off_junctions(b, e, edges, crossings)?;
@@ -971,15 +1032,17 @@ enum Ball {
     Unsolved,
 }
 
-/// The ball of radius `radius` at `t` along `curve`, on `sides`, by Newton's method on the
-/// contacts' tangent planes.
+/// The offset contacts of `size` at `t` along `curve`, on `sides`, by Newton's method on
+/// their tangent planes. A round keeps its radius; a chamfer reads its prepared offsets
+/// or its existing station law at the current normals. The section between the contacts
+/// does not enter this solve.
 #[allow(clippy::too_many_arguments)]
 fn ball_at(
     k: &Kernel,
     b: &mut Brep,
     curve: &crate::curve::curve::Curve,
     t: f64,
-    radius: f64,
+    size: ContactSize,
     convex: bool,
     sides: &[Side; 2],
 ) -> Result<Ball> {
@@ -1009,16 +1072,18 @@ fn ball_at(
         }
     }
     let mut centre = p;
-    let mut contacts: Option<[Contact; 2]> = None;
+    let mut contacts = None;
     for _ in 0..NEWTON_STEPS {
         let [n0, n1] = normals;
         let [q0, q1] = feet;
+        let offsets = size.offsets(n0.dot(n1))?;
+        let [r0, r1] = offsets;
         // n_i . c = n_i . q_i + s r, tangent . c = tangent . p
         let Some(next) = solve3(
             [n0, n1, tangent],
             [
-                n0.dot(q0 - Point3::default()) + s * radius,
-                n1.dot(q1 - Point3::default()) + s * radius,
+                n0.dot(q0 - Point3::default()) + s * r0,
+                n1.dot(q1 - Point3::default()) + s * r1,
                 tangent.dot(p - Point3::default()),
             ],
         ) else {
@@ -1027,8 +1092,8 @@ fn ball_at(
         let moved = (next - centre).length();
         centre = next;
         let mut found = [None, None];
-        for (rail, side) in sides.iter().enumerate() {
-            let Some((contact, n)) = nearest_contact(k, b, side, centre, radius)? else {
+        for (rail, (side, radius)) in sides.iter().zip(offsets).enumerate() {
+            let Some((contact, n)) = nearest_contact(k, b, side, centre, radius.abs())? else {
                 return Ok(Ball::PastTheFaces);
             };
             if let (Some(slot), Some(fs), Some(ns)) = (
@@ -1044,15 +1109,15 @@ fn ball_at(
         let [Some(c0), Some(c1)] = found else {
             return Ok(Ball::Unsolved);
         };
-        contacts = Some([c0, c1]);
+        contacts = Some(([c0, c1], offsets));
         if moved <= 1e-3 * tol {
             break;
         }
     }
-    let Some(cs) = contacts else {
+    let Some((cs, offsets)) = contacts else {
         return Ok(Ball::Unsolved);
     };
-    for c in &cs {
+    for (c, radius) in cs.iter().zip(offsets.map(f64::abs)) {
         if ((centre - c.point).length() - radius).abs() > tol {
             // the nearest foot held is out of the ball's reach, or the ball cuts into a face
             return Ok(if (centre - c.point).length() > radius {
