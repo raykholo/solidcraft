@@ -5818,6 +5818,21 @@ mod tests {
         assert_eq!(first_turn(ray(0.0), 3.0, [(bent, 0), (right, 1)]), Some(1));
     }
 
+    /// An arriving cubic whose last three controls coincide still arrives along its chord, at any
+    /// angle. Run back it turns a quarter clockwise to the left exit, three quarters to the right.
+    #[test]
+    fn a_cubic_with_collapsed_end_handles_turns_from_its_chord() {
+        for deg in [0.0_f64, 35.0, 90.0, 180.0, 250.0] {
+            let along = Vec2::from_angle(deg.to_radians());
+            let left = Vec2::new(-along.y, along.x);
+            let arriving = Seg2::Cubic { p0: along * -3.0, p1: Vec2::ZERO, p2: Vec2::ZERO, p3: Vec2::ZERO };
+            assert!(arriving.end_tangent().dist(along) < 1e-12, "arriving at {deg} degrees");
+            let back = arriving.reversed();
+            let exit = |to: Vec2| Seg2::Line { a: Vec2::ZERO, b: to };
+            assert_eq!(first_turn(back, 3.0, [(exit(left * -1.0), 0), (exit(left), 1)]), Some(1), "arriving at {deg} degrees");
+        }
+    }
+
     /// A held tangency can leave 1e-7 radians on the wrong side. For these cubics C'(0) is
     /// (3, 3a), C''(0) is (0, 6b), so curvature has the sign of b and magnitude about 2/3.
     /// Their relative bend over the shorter chord exceeds one radian, far above that residue.

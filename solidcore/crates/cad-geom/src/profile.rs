@@ -427,6 +427,23 @@ fn hull_inside_support(a: Vec2, b: Vec2, seg: &Seg2) -> bool {
     hull_satisfies(seg, |p| support_side(a, b, p).lo >= 0.0)
 }
 
+// The box of every point the containment certificates test, or `None` for a loop they refuse.
+// Both prove each of these points inside the polygon, so a hull whose box leaves the polygon's
+// box can have no certificate: comparing the boxes first changes no answer.
+fn hull_bounds(boundary: &Loop2) -> Option<Aabb2> {
+    let mut bounds = Aabb2::EMPTY;
+    boundary
+        .segs
+        .iter()
+        .all(|seg| {
+            hull_satisfies(seg, |p| {
+                bounds.add(p);
+                p.is_finite()
+            })
+        })
+        .then_some(bounds)
+}
+
 // A convex hull disjoint from a polygon's entire boundary has constant containment.
 // Separate each boundary edge from the hull by an outline support, then classify one
 // hull point by directed ray crossings. Using the outline's lines keeps the certificate
@@ -559,11 +576,24 @@ pub fn absorb_contained_regions(regions: Vec<Region2>) -> Vec<Region2> {
     let supports: Vec<Option<Loop2>> = regions.iter().map(convex_supports).collect();
     let boundaries: Vec<Option<&Loop2>> = regions.iter().map(polygon_boundary).collect();
     let areas: Vec<f64> = regions.iter().map(Region2::area).collect();
+    let hulls: Vec<Option<Aabb2>> = regions.iter().map(|r| hull_bounds(&r.outer)).collect();
     let mut absorbed = vec![false; regions.len()];
     let mut containers = vec![false; regions.len()];
     for (i, inner) in regions.iter().enumerate() {
+        let Some(hull) = hulls.get(i).copied().flatten() else {
+            continue;
+        };
         for (j, outer) in boundaries.iter().enumerate() {
             let Some(outer) = outer else { continue };
+            // Most pairs of a large sketch lie apart: four comparisons instead of a certificate.
+            if !hulls.get(j).copied().flatten().is_some_and(|b| {
+                b.min.x <= hull.min.x
+                    && b.min.y <= hull.min.y
+                    && hull.max.x <= b.max.x
+                    && hull.max.y <= b.max.y
+            }) {
+                continue;
+            }
             if !areas
                 .get(i)
                 .zip(areas.get(j))

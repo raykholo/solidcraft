@@ -210,9 +210,10 @@ pub fn seg_start_tangent(s: &Seg2) -> Vec2 {
     match *s {
         Seg2::Line { a, b } => unit2(b - a).unwrap_or(Vec2::X),
         Seg2::Arc { start, sweep, .. } => perp(from_angle(start)) * sweep.signum(),
-        Seg2::Cubic { p0, p1, p2, .. } => {
-            unit2(p1 - p0).or_else(|| unit2(p2 - p0)).unwrap_or(Vec2::X)
-        }
+        Seg2::Cubic { p0, p1, p2, p3 } => unit2(p1 - p0)
+            .or_else(|| unit2(p2 - p0))
+            .or_else(|| unit2(p3 - p0))
+            .unwrap_or(Vec2::X),
         Seg2::Conic { a, apex, b, .. } => {
             unit2(apex - a).or_else(|| unit2(b - a)).unwrap_or(Vec2::X)
         }
@@ -261,9 +262,10 @@ pub fn seg_end_tangent(s: &Seg2) -> Vec2 {
     match *s {
         Seg2::Line { a, b } => unit2(b - a).unwrap_or(Vec2::X),
         Seg2::Arc { start, sweep, .. } => perp(from_angle(start + sweep)) * sweep.signum(),
-        Seg2::Cubic { p1, p2, p3, .. } => {
-            unit2(p3 - p2).or_else(|| unit2(p3 - p1)).unwrap_or(Vec2::X)
-        }
+        Seg2::Cubic { p0, p1, p2, p3 } => unit2(p3 - p2)
+            .or_else(|| unit2(p3 - p1))
+            .or_else(|| unit2(p3 - p0))
+            .unwrap_or(Vec2::X),
         Seg2::Conic { a, apex, b, .. } => {
             unit2(b - apex).or_else(|| unit2(b - a)).unwrap_or(Vec2::X)
         }
