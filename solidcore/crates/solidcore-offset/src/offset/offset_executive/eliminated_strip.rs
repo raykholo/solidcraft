@@ -127,7 +127,7 @@ use crate::topology::brep::p1::{faces, vertices};
 use crate::topology::edge;
 use crate::topology::edgeuse::{p1 as eu, p2 as eu2, p3 as eu3};
 use crate::topology::face::{p2 as face2, p4 as face4};
-use crate::topology::{Brep, EdgeId, EdgeuseId, FaceId};
+use crate::topology::{Brep, EdgeId, EdgeuseId, FaceId, VertexId};
 use solidcore_kernel::eval::ray_tensor::{curve_value, Interval};
 
 const OP: &str = "offset::eliminated_strip";
@@ -355,10 +355,15 @@ fn is_cylinder(b: &Brep, f: FaceId) -> Result<bool> {
 }
 
 /// What an inset makes of a strip ([`rails`]) that is empty between its rails.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Eliminated {
     /// The neighbours' offsets meet across it: mated along these rails.
     Mated([EdgeId; 2]),
+    /// A tangent plane strip, with common corners for the trims at its planar ends.
+    MatedAt {
+        rails: [EdgeId; 2],
+        ends: Vec<(VertexId, Point3)>,
+    },
     /// The neighbours' offsets meet across it along two rails, with extra seam-split rail
     /// edges `(kept_rail, extra_rail)` in consecutive squeeze order on the unmated offset sheets.
     MatedSplit {
@@ -716,7 +721,16 @@ pub(super) fn rails(
             && super::short_wall::closes(k, b, p, [ua, ub], d, parallel, unmoved)?
         {
             k.short_walls.note();
-            return Ok(Some(Eliminated::Mated([e1, e2])));
+            let ends = super::short_wall::tangent_ends(k, b, p, [ua, ub], d, parallel, unmoved)?;
+            eprintln!("DIAG eliminated strip={p:?} wall={d} rails={e1:?},{e2:?} ends={ends:?}");
+            return Ok(Some(if ends.is_empty() {
+                Eliminated::Mated([e1, e2])
+            } else {
+                Eliminated::MatedAt {
+                    rails: [e1, e2],
+                    ends,
+                }
+            }));
         }
         // (solidcraft#37123) a piece of the hole's wall that no edge leads to
         if let Some(side) = super::short_wall::cut_open(k, b, p, [ua, ub], d, parallel, unmoved)? {

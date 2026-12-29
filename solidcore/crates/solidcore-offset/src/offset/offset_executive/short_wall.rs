@@ -13,6 +13,12 @@
 //! N2' meet each other. This is the edge event of the straight skeleton (`eliminated_strip`),
 //! with one of the strip's corners reentrant.
 //!
+//! A plane strip can also end tangentially on a concave cylinder. Its tangent contact moves
+//! along the plane's normal, while its convex corner moves along the plane. Once the latter
+//! passes the contact, the plane has no inset left. The cylinder and the convex plane neighbour
+//! meet directly. At planar ends their common generator meets each end plane in one point;
+//! that point is shared by both ends of the squeezed strip, including at shallow crossings.
+//!
 //! Trimmed all the same, P' runs backwards and N2' is cut where P' crosses it instead of where
 //! N1' does. Unlike with two convex corners, the floor's outline does not cross itself then, so
 //! `crossing_loops` has nothing to see, and the wall round N2 is left thinner than asked.
@@ -71,13 +77,14 @@ use crate::kernel::Kernel;
 use crate::math::{det, Point3, Vec3};
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
+use crate::nurbs::math::gamma;
 use crate::surface::implicit::AnalyticSupport;
 use crate::topology::edge;
 use crate::topology::edgeuse::p1 as eu;
 use crate::topology::face::p2 as face2;
 use crate::topology::topology_traverser::face_edges;
 use crate::topology::vertex;
-use crate::topology::{Brep, EdgeId, EdgeuseId, FaceId};
+use crate::topology::{Brep, EdgeId, EdgeuseId, FaceId, VertexId};
 
 /// Steps of the bisection for the distance at which the wall shrinks to nothing: as many as
 /// halve an interval of doubles down to its rounding.
@@ -715,7 +722,9 @@ struct Wall {
 
 impl Wall {
     /// Reads the wall between the corners `q`; `None` where the corners are not one reentrant
-    /// and one convex, or one of them is no crossing beyond the sine `parallel`.
+    /// and one convex. Between another line and a concave circle, a tangent plane counts
+    /// as the reentrant end: its contact moves along the plane normal, without a
+    /// transversal intersection solve.
     fn new(p: Section, beside: [Section; 2], q: [P2; 2], parallel: f64) -> Option<Self> {
         let chord = sub(q[1], q[0]);
         let length = dot(chord, chord).sqrt();
@@ -742,7 +751,16 @@ impl Wall {
             };
             let (np, ns) = (p.normal(x), side.normal(x));
             let turn = cross(np, ns);
-            if turn.is_nan() || turn.abs() <= parallel {
+            let tangent = matches!(
+                (p, *side),
+                (Section::Line { .. }, Section::Circle { out: -1.0, .. })
+            ) && beside.iter().any(|s| matches!(s, Section::Line { .. }))
+                && dot(np, ns) > 0.0
+                && turn.abs() <= gamma(64);
+            if tangent {
+                eprintln!("DIAG tangent strip={p:?} neighbour={side:?} contact={x:?}");
+            }
+            if turn.is_nan() || (turn.abs() <= parallel && !tangent) {
                 return None;
             }
             // into the wall from this corner, along it
@@ -754,8 +772,8 @@ impl Wall {
                 -1.0
             };
             if let (Some(slot), Some(flag)) = (turns.get_mut(i), reentrant.get_mut(i)) {
-                *slot = turn;
-                *flag = dot(ns, t) * sense > 0.0;
+                *slot = if tangent { 0.0 } else { turn };
+                *flag = tangent || dot(ns, t) * sense > 0.0;
             }
         }
         (reentrant[0] != reentrant[1]).then_some(Self {
@@ -772,8 +790,19 @@ impl Wall {
     /// where they have changed places, and the first corner.
     fn length(&self, d: f64, tol: f64) -> Option<(f64, P2)> {
         let p = self.p.inset(d, tol)?;
-        let a = p.meet(self.beside[0].inset(d, tol)?, self.turns[0])?;
-        let b = p.meet(self.beside[1].inset(d, tol)?, self.turns[1])?;
+        let contact = |side: Section, turn: f64| {
+            let side = side.inset(d, tol)?;
+            if turn == 0.0 {
+                let (Section::Line { n, .. }, Section::Circle { at, r, .. }) = (p, side) else {
+                    return None;
+                };
+                Some([at[0] - r * n[0], at[1] - r * n[1]])
+            } else {
+                p.meet(side, turn)
+            }
+        };
+        let a = contact(self.beside[0], self.turns[0])?;
+        let b = contact(self.beside[1], self.turns[1])?;
         let length = match p {
             Section::Line { .. } => dot(sub(b, a), self.along),
             Section::Circle { at, r, .. } => {
@@ -995,6 +1024,87 @@ fn across(
             slack,
         }),
     )
+}
+
+/// Common corners at the planar ends of an eliminated tangent strip. Both edges beside
+/// an end must trim to this one point before the end edge is squeezed out. The section's
+/// normal turn selects the generator continuously from the strip's collapse event.
+/// Nonplanar ends keep the executive's ordinary trimming construction.
+///
+/// # Errors
+///
+/// Those of the topology queries, section evaluations and cancellation checks.
+pub(super) fn tangent_ends(
+    k: &Kernel,
+    b: &Brep,
+    p: FaceId,
+    uses: [EdgeuseId; 2],
+    d: f64,
+    parallel: f64,
+    unmoved: &[FaceId],
+) -> Result<Vec<(VertexId, Point3)>> {
+    let mut ends = Vec::new();
+    let Some(Across {
+        edges,
+        wall,
+        axes: [x, y, v],
+        origin,
+        ..
+    }) = across(k, b, p, uses, parallel)?
+    else {
+        return Ok(ends);
+    };
+    let Section::Line { n, .. } = wall.p else {
+        return Ok(ends);
+    };
+    let tangent = if wall.turns[0] == 0.0 {
+        wall.beside[0]
+    } else if wall.turns[1] == 0.0 {
+        wall.beside[1]
+    } else {
+        return Ok(ends);
+    };
+    let Section::Circle { at, r, .. } = tangent else {
+        return Ok(ends);
+    };
+    let contact = [at[0] - r * n[0], at[1] - r * n[1]];
+    let turn = cross(wall.beside[0].normal(contact), wall.beside[1].normal(contact));
+    let tol = b.tolerance();
+    let (Some(a), Some(c)) = (wall.beside[0].inset(d, tol), wall.beside[1].inset(d, tol)) else {
+        return Ok(ends);
+    };
+    let Some(q) = a.meet(c, turn) else {
+        return Ok(ends);
+    };
+    let on_generator = origin + x * q[0] + y * q[1];
+    for e in face_edges(b, p)? {
+        k.check_cancelled("offset::offset_executive::short_wall::tangent_ends")?;
+        if edges.contains(&e) {
+            continue;
+        }
+        let faces = edge::faces(b, e, None)?;
+        let [f, g] = faces.as_slice() else {
+            continue;
+        };
+        let end = if *f == p { *g } else { *f };
+        let Some(cap) = plane(b, end)? else {
+            continue;
+        };
+        let along = cap.normal.dot(v);
+        if along.abs() <= gamma(64) {
+            continue;
+        }
+        let inset = if unmoved.contains(&end) { 0.0 } else { d };
+        let distance = (cap.normal.dot(cap.origin - on_generator) - inset) / along;
+        if !distance.is_finite() {
+            continue;
+        }
+        let corner = on_generator + v * distance;
+        if let Some((a, c)) = edge::start_end_vertices(b, e)? {
+            ends.extend([(a, corner), (c, corner)]);
+        }
+    }
+    Ok(ends)
 }
 
 /// The side beyond the reentrant corner of wall `p` that the hole across `p` comes back out
@@ -1644,6 +1754,58 @@ fn beyond(b: &Brep, f: FaceId, e: EdgeId, v: Vec3, slack: f64) -> Result<Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The underside z = 10 has width 5.3 - r beside the concave quarter round
+    /// (y + r)^2 + (z - 10 + r)^2 = r^2. Its inset's width is 5.3 - r - d.
+    #[test]
+    fn a_tangent_plane_strip_closes_and_keeps_the_rounds_near_branch() {
+        for (r, d) in [
+            (5.0, 0.5),
+            (4.5, 1.0),
+            (4.0, 2.0),
+            (5.0, 1.0),
+            (4.5, 2.0),
+            (4.0, 3.0),
+            (4.0, 1.0),
+        ] {
+            let strip = Section::Line {
+                n: [0.0, -1.0],
+                c: -10.0,
+            };
+            let front = Section::Line {
+                n: [-1.0, 0.0],
+                c: 5.3,
+            };
+            let round = Section::Circle {
+                at: [-r, 10.0 - r],
+                r,
+                out: -1.0,
+            };
+            let near = round
+                .inset(d, 1e-6)
+                .and_then(|c| c.meet(front.inset(d, 1e-6)?, -1.0))
+                .unwrap_or_else(|| panic!("radius {r}, wall {d}: no near branch"));
+            let radius = r + d;
+            let past = radius - 5.3;
+            let height = 10.0 - r + (radius * radius - past * past).sqrt();
+            assert!((near[0] - (d - 5.3)).abs() < 1e-12);
+            assert!((near[1] - height).abs() < 1e-12);
+            for reverse in [false, true] {
+                let (sides, corners) = if reverse {
+                    ([round, front], [[-r, 10.0], [-5.3, 10.0]])
+                } else {
+                    ([front, round], [[-5.3, 10.0], [-r, 10.0]])
+                };
+                let wall = Wall::new(strip, sides, corners, 1e-3)
+                    .unwrap_or_else(|| panic!("radius {r}, wall {d}, reverse {reverse}"));
+                let (width, _) = wall
+                    .length(d, 1e-6)
+                    .unwrap_or_else(|| panic!("radius {r}, wall {d}, reverse {reverse}: no width"));
+                assert!((width - (5.3 - r - d)).abs() < 1e-12);
+                assert_eq!(wall.closes(d, 1e-6, 1e-3), d > 5.3 - r);
+            }
+        }
+    }
 
     /// The issue's wall: the pocket's side x = 7.1 from its corner at y = 0 to the hole of
     /// radius 8 about (-0.3, 3.7). Inset by `d`, its ends are at y = -d and at

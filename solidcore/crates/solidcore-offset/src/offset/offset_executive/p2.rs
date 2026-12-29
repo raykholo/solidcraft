@@ -4054,6 +4054,11 @@ impl OffsetExecutive {
             OP_EXTENDED,
             EDGE_NO_VERTEX,
         )?;
+        eprintln!(
+            "DIAG squeeze edge={offset_edge:?} ends={:?},{:?} tolerance={}",
+            offset.vertex(v1)?.point, offset.vertex(v2)?.point,
+            offset.edge(offset_edge)?.tolerance,
+        );
         if v1 == v2
             || offset.vertex(v1)?.point.distance(offset.vertex(v2)?.point)
                 > 10.0 * offset.edge(offset_edge)?.tolerance
@@ -4928,6 +4933,11 @@ impl OffsetExecutive {
                 match eliminated {
                     super::eliminated_strip::Eliminated::Mated(rails) => {
                         self.eliminated_strips.insert(id, rails);
+                    }
+                    super::eliminated_strip::Eliminated::MatedAt { rails, ends } => {
+                        eprintln!("DIAG anchor strip={id:?} rails={rails:?} ends={ends:?}");
+                        self.eliminated_strips.insert(id, rails);
+                        self.known_ends.extend(ends);
                     }
                     super::eliminated_strip::Eliminated::MatedSplit { rails, extras } => {
                         self.eliminated_strips.insert(id, rails);

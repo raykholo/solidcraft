@@ -42,6 +42,98 @@ fn order(b: &Body) -> Order {
     b.to_record().unwrap().1
 }
 
+/// The two joined boxes of solidcraft#42995, with a concave round under the overhang.
+fn rounded_overhang(r: f64) -> Body {
+    let base = make_box([0.0; 3], [50.0, 30.0, 10.0])
+        .unwrap_or_else(|e| panic!("round {r}: base: {e}"));
+    let pad = make_box([15.0, -5.3, 10.0], [20.0, 20.0, 24.0])
+        .unwrap_or_else(|e| panic!("round {r}: pad: {e}"));
+    let b = crate::boolean::boolean(base, pad, crate::BooleanOp::Union)
+        .unwrap_or_else(|e| panic!("round {r}: union: {e}"))
+        .unwrap_or_else(|| panic!("round {r}: empty union"));
+    let edge = edge_at(&b, [25.0, 0.0, 10.0]);
+    blend(&b, Blend::Round, &[edge], &[r], &[], Corners::Filled)
+        .unwrap_or_else(|e| panic!("round {r}: fillet: {e}"));
+    b
+}
+
+/// In the central inset span (20 - 2t), the cavity below the opening has an extra area
+/// (14.7 - 2t)(24 + t) behind y = t. Ahead of y = t its floor is the upper arc of
+/// (y + r)^2 + (z - 10 + r)^2 = (r + t)^2, clipped at y = t - 5.3. If r + t < 5.3,
+/// the surviving flat strip has width 5.3 - r - t and floor z = 10 + t instead.
+/// Integrating sqrt(R^2 - u^2) gives (u sqrt(R^2 - u^2) + R^2 asin(u/R))/2.
+/// Add the base cavity (50 - 2t)(30 - 2t)(10 - 2t). The outer boxes have volume 24600,
+/// and the round adds 20 r^2 (1 - pi/4). All quantities here are mm or mm^3.
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn rounded_overhang_shell_volume(r: f64, t: f64) -> f64 {
+    let radius = r + t;
+    let past = radius - 5.3;
+    let ahead = if past > 0.0 {
+        let integral = 0.5
+            * (past * (radius * radius - past * past).sqrt()
+                + radius * radius * det::asin(past / radius));
+        (24.0 + r) * 5.3 - PI * radius * radius / 4.0 + integral
+    } else {
+        -past * (24.0 - t) + radius * (24.0 + r) - PI * radius * radius / 4.0
+    };
+    let cavity = (50.0 - 2.0 * t) * (30.0 - 2.0 * t) * (10.0 - 2.0 * t)
+        + (20.0 - 2.0 * t) * ((14.7 - 2.0 * t) * (24.0 + t) + ahead);
+    24600.0 + 20.0 * r * r * (1.0 - PI / 4.0) - cavity
+}
+
+#[test]
+fn a_shell_drops_the_flat_under_an_overhang_when_it_passes_the_rounds_tangent() {
+    all_fixes();
+    for (r, t) in [
+        (5.0, 0.5),
+        (4.5, 1.0),
+        (4.0, 2.0),
+        (5.0, 1.0),
+        (4.5, 2.0),
+        (4.0, 3.0),
+        // Neighbour already right: the 1.3 mm flat keeps 0.3 mm at a 1 mm wall.
+        (4.0, 1.0),
+    ] {
+        for turned in [false, true] {
+            let what = format!("round {r}, wall {t}, turned {turned}");
+            let body = rounded_overhang(r);
+            if turned {
+                // Row vectors: (x,y,z) -> (z+7,x-11,y+13).
+                body.transform(&[
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [7.0, -11.0, 13.0, 1.0],
+                ])
+                .unwrap_or_else(|e| panic!("{what}: transform: {e}"));
+            }
+            let o = order(&body);
+            let top = face(&body, &o, |bounds| {
+                let (lo, hi, at) = if turned {
+                    (bounds.min().x, bounds.max().x, 41.0)
+                } else {
+                    (bounds.min().z, bounds.max().z, 34.0)
+                };
+                (lo - at).abs() < 1e-8 && (hi - at).abs() < 1e-8
+            });
+            shell(&body, &o, &[top], -t).unwrap_or_else(|e| panic!("{what}: shell: {e}"));
+            let report = body
+                .check(crate::CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{what}: check: {e}"));
+            assert!(report.is_valid(), "{what}: {}", report.text);
+            let want = rounded_overhang_shell_volume(r, t);
+            let got = body
+                .volume(1e-8)
+                .unwrap_or_else(|e| panic!("{what}: volume: {e}"));
+            assert!((got - want).abs() < 1e-5, "{what}: {got} against {want}");
+            assert_eq!(
+                body.solid_count().unwrap_or_else(|e| panic!("{what}: {e}")),
+                1
+            );
+        }
+    }
+}
+
 /// The record index (through `order`) of the face of `b` whose tight box `pick` accepts.
 fn face(b: &Body, order: &Order, pick: impl Fn(&Extent3d) -> bool) -> usize {
     let k = Kernel::default();

@@ -7886,6 +7886,8 @@ impl OffsetGeometryCreation {
                     Some(tol_3d),
                     SolutionRequested::All,
                 )?;
+                eprintln!("DIAG known end={point:?} on_curve={} candidates={}",
+                    !known.is_empty(), solutions.as_slice().len());
                 if !known.is_empty() {
                     solutions = known;
                     face_solutions.clear();

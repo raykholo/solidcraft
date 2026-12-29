@@ -1,0 +1,1 @@
+offset: a shell whose inset passes a flat strip tangent to a concave cylinder mates its neighbours at their common corners (#42995)
