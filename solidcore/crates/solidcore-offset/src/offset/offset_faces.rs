@@ -2141,11 +2141,13 @@ fn ordinary_face_offset(
 /// face moved onto it reaches past that extent where the move grew it. Such a target is not
 /// measured by drops: the face lies on it when its net is proved within `tol` of the target
 /// wherever the target exists ([`lies_on_offset`]), a certificate at every parameter.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch, never a production change.
 fn on_target(k: &Kernel, b: &Brep, f: FaceId, targets: &[Surface], tol: f64) -> Result<bool> {
     let Some(s) = crate::topology::face::p2::surface(b, f)? else {
         return Ok(false);
     };
     let domain = crate::topology::face::p2::uv_domain(b, f)?;
+    eprintln!("DIAG on_target face={f:?} kind={} domain={domain:?} targets={} tol={tol:e}", s.type_code(), targets.len());
     for target in targets {
         if retained_offset_target_patch(s, &domain, target)? {
             return Ok(true);
@@ -2222,6 +2224,7 @@ fn on_target(k: &Kernel, b: &Brep, f: FaceId, targets: &[Surface], tol: f64) -> 
 ///
 /// Those of the NURBS forms, of the extraction and of [`sheet_bound`] (a normal of `S`
 /// that vanishes, a cancel).
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch, never a production change.
 fn lies_on_offset(k: &Kernel, s: &Surface, target: &OffsetSurface, tol: f64) -> Result<bool> {
     if matches!(s.kind(), SurfaceKind::Plane(_)) {
         return match plane_lies_on_offset(k, s, target, tol) {
@@ -2232,22 +2235,43 @@ fn lies_on_offset(k: &Kernel, s: &Surface, target: &OffsetSurface, tol: f64) -> 
         };
     }
     let d = target.offset_distance();
+    eprintln!(
+        "DIAG lies_on_offset kind={} target_distance={d:e} target_bits={:x} tol={tol:e} definition={:?}",
+        s.type_code(),
+        d.to_bits(),
+        s.offset_definition().map(|definition| (definition.distance(), definition.bound(), definition.is_uncertified())),
+    );
+    if let Some(definition) = s.offset_definition() {
+        let record = definition.to_record(k);
+        eprintln!("DIAG lies_on_offset map={:?}", record.as_ref().map(|r| &r.map));
+    }
     // the record of the construction: the net of an offset by this distance
     if s.offset_definition()
         .is_none_or(|definition| definition.distance().to_bits() != d.to_bits())
     {
+        eprintln!("DIAG lies_on_offset reject=distance_or_definition");
         return Ok(false);
     }
     let (Some(base), Some(form)) = (as_b_spline(k, target.base_surface())?, as_b_spline(k, s)?)
     else {
+        eprintln!("DIAG lies_on_offset reject=no_spline_form");
         return Ok(false);
     };
     let Some(base) = base.gw_nurb() else {
+        eprintln!("DIAG lies_on_offset reject=no_base_nurb");
         return Ok(false);
     };
     let Some(net) = form.gw_nurb() else {
+        eprintln!("DIAG lies_on_offset reject=no_result_nurb");
         return Ok(false);
     };
+    if let Some(definition) = s.offset_definition() {
+        let own = definition.recertify(k, &form);
+        eprintln!(
+            "DIAG lies_on_offset own_certificate={own:?} stated={:e}",
+            definition.bound(),
+        );
+    }
     // the box the two share, in the base's parameters
     let ends = |knots: &[f64]| Some((*knots.first()?, *knots.last()?));
     let shared = |a: &[f64], b: &[f64]| {
@@ -2259,8 +2283,10 @@ fn lies_on_offset(k: &Kernel, s: &Surface, target: &OffsetSurface, tol: f64) -> 
         shared(base.u_knots(), net.u_knots()),
         shared(base.v_knots(), net.v_knots()),
     ) else {
+        eprintln!("DIAG lies_on_offset reject=no_common_box");
         return Ok(false);
     };
+    eprintln!("DIAG lies_on_offset common_box=({ul:e},{ur:e},{vb:e},{vt:e})");
     // each breakpoint of the base inside the box is a knot of the net
     let refines = |base: &[f64], net: &[f64], lo: f64, hi: f64| {
         base.iter()
@@ -2270,6 +2296,18 @@ fn lies_on_offset(k: &Kernel, s: &Surface, target: &OffsetSurface, tol: f64) -> 
     if !refines(base.u_knots(), net.u_knots(), ul, ur)
         || !refines(base.v_knots(), net.v_knots(), vb, vt)
     {
+        let missing = |base: &[f64], net: &[f64], lo: f64, hi: f64| {
+            base.iter()
+                .copied()
+                .filter(|x| *x > lo && *x < hi && !net.contains(x))
+                .collect::<Vec<_>>()
+        };
+        eprintln!(
+            "DIAG lies_on_offset reject=knots missing_u={:?} missing_v={:?}",
+            missing(base.u_knots(), net.u_knots(), ul, ur),
+            missing(base.v_knots(), net.v_knots(), vb, vt),
+        );
+        eprintln!("DIAG lies_on_offset base_u={:?} result_u={:?} base_v={:?} result_v={:?}", base.u_knots(), net.u_knots(), base.v_knots(), net.v_knots());
         return Ok(false);
     }
     // (the certificate is of the nets a certified sheet has: bicubic polynomial ones, or a
@@ -2288,13 +2326,16 @@ fn lies_on_offset(k: &Kernel, s: &Surface, target: &OffsetSurface, tol: f64) -> 
             .all(|c| c.w > 0.0 && c.w.is_finite());
     let (p, q) = net.degrees();
     if !weighted || !certified_degree(p) || !certified_degree(q) {
+        eprintln!("DIAG lies_on_offset reject=degree_or_weights degree=({p},{q}) weighted={weighted}");
         return Ok(false);
     }
     let part = crate::nurbs::b_spline_surface::p1::BSplineSurface::from_nurb(
         extract_patch(net, Rectangle { ul, ur, vb, vt })?,
         false,
     );
-    Ok(sheet_bound(k, target.base_surface(), &part, d)? <= tol)
+    let proved = sheet_bound(k, target.base_surface(), &part, d);
+    eprintln!("DIAG lies_on_offset certificate={proved:?} tol={tol:e}");
+    Ok(proved? <= tol)
 }
 
 /// Whether the plane `s` is proved to lie on the implicit offset surface `target` (`S + d n`,
@@ -4906,10 +4947,13 @@ impl OffsetFacesExecutive {
 
     /// One pass of [`Self::move_faces`]: the faces marked [`MARK_MOVED`] moved by
     /// `distance` in one local operation.
+    #[allow(clippy::print_stderr)] // Temporary diagnostic patch, never a production change.
     fn move_by(&mut self, k: &mut Kernel, b: &mut Brep, distance: f64, tol: f64) -> Result<()> {
         let moved = marked_moved(b)?;
         let make = OffsetGeometryCreation::new(distance.abs(), tol);
-        if self.try_prepared_screw_offset(k, b, &moved, distance, tol)? {
+        let prepared = self.try_prepared_screw_offset(k, b, &moved, distance, tol)?;
+        eprintln!("DIAG move_by moved={moved:?} distance={distance:e} tol={tol:e} prepared={prepared}");
+        if prepared {
             return Ok(());
         }
         let mut faces = Vec::new();
@@ -4921,7 +4965,9 @@ impl OffsetFacesExecutive {
         }
         let targets: Vec<Surface> = surfaces.clone();
         // The local operation takes the surfaces over, also when it fails.
-        let swallowed = local_operation_simple_swallowing(k, b, &faces, surfaces)?;
+        let built = local_operation_simple_swallowing(k, b, &faces, surfaces);
+        eprintln!("DIAG move_by local_operation={built:?}");
+        let swallowed = built?;
 
         self.join_across_closed_walls(k, b, &targets, tol, swallowed)
     }
@@ -5076,6 +5122,7 @@ impl OffsetFacesExecutive {
     /// "moved no face" refusal is unchanged (any face on a new surface), but where the move took
     /// one skin of the body over another whole (`swallowed`, #37378): a piece grown past the walls
     /// of the hollow it lies in is inside the material, and no face of it is left.
+    #[allow(clippy::print_stderr)] // Temporary diagnostic patch, never a production change.
     fn join_across_closed_walls(
         &mut self,
         k: &mut Kernel,
@@ -5108,6 +5155,7 @@ impl OffsetFacesExecutive {
             }
         }
         if !moved_any && !swallowed {
+            eprintln!("DIAG join_across_closed_walls reject=no_effect targets={} tol={tol:e}", targets.len());
             return Err(self.refuse(
                 OffsetFacesRefusal::NoEffect,
                 "the local operation reported success but moved no face onto its new surface",

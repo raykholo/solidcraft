@@ -1230,6 +1230,67 @@ fn volume_and_top(s: &mut Session) -> (f64, f64) {
     m.map_or((f64::NAN, f64::NAN), |m| (m.volume, m.bbox.max.z))
 }
 
+/// #42673: the reported part, including the helix command and sweep placement.
+/// With R the core radius, rt the crest radius, m the flank slope and T the turns,
+/// the ideal union has volume pi R^2 H + 2 pi T m (rt-R)^2 (rt+2R)/3.
+/// The pick is at r=r0+0.7(rt-r0), theta=9pi/2, z=z0-0.3b+2.25P.
+/// Its lower outward normal is (-P/(2pi r), m, -1), normalized. Moving inward
+/// by delta removes the point delta/2 along the inward normal and keeps the one
+/// at 3delta/2; neither point is near a cap, root, crest or adjacent turn.
+#[cfg(feature = "solidcore")]
+#[test]
+fn offset_face_fractional_triangular_thread_diagnostic() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"base": [0, 0, 5.014244865878842], "radius": 20.89268694116184, "height": 37.16809006832691, "axis": "Z", "operation": "new", "body_name": "Bar"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "H"}));
+    run(&mut s, "sketch.helix", json!({"face": [20.89268694116184, 0, 23.598289900042296], "input": "turns", "turns": 5.93}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.remove", json!({"bodies": ["Bar"]}));
+    run(&mut s, "sketch.create", json!({"name": "C", "plane": {"origin": [0, 0, 0], "normal": [0, -1, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}}));
+    run(
+        &mut s,
+        "sketch.line",
+        json!({"points": [[20.39126245457396, 3.816251971938606], [22.898384887513377, 5.014244865878842], [20.39126245457396, 6.212237759819079]], "closed": true}),
+    );
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.cylinder", json!({"base": [0, 0, 0], "radius": 20.89268694116184, "height": 47.19657980008459, "axis": "Z", "operation": "new", "body_name": "Core"}));
+    run(&mut s, "solid.sweep", json!({"sketch": "C", "path_sketch": "H", "path": [{"curve": "w1", "sketch": "H"}], "operation": "join", "orientation": [0, 0, 1], "targets": ["Core"]}));
+
+    let radius = 20.89268694116184_f64;
+    let crest = 22.898384887513377_f64;
+    let slope = (5.014244865878842 - 3.816251971938606) / (crest - 20.39126245457396);
+    let ideal = PI * radius * radius * 47.19657980008459 + 2.0 * PI * 5.93 * slope * (crest - radius) * (crest - radius) * (crest + 2.0 * radius) / 3.0;
+    let (before, _) = volume_and_top(&mut s);
+    eprintln!("DIAG issue42673 before={before:e} ideal_screw_volume={ideal:e}");
+    assert!(s.model.results.iter().all(|result| result.error.is_none()), "before offset: {:?}", s.model.results);
+
+    let pick = Vec3::new(0.0, 22.14624815763155, 18.757410682981014);
+    let delta = 0.12535612164697105;
+    let rise = (37.16809006832691 / 5.93) / (2.0 * PI);
+    let norm = (1.0 + slope * slope + rise * rise / (pick.y * pick.y)).sqrt();
+    let inward = Vec3::new(rise / pick.y, -slope, 1.0) * (1.0 / norm);
+    let removed = pick + inward * (0.5 * delta);
+    let kept = pick + inward * (1.5 * delta);
+    let original_classes = {
+        let state = s.model.state();
+        let body = &state.body("Core").unwrap().body;
+        (body.classify_point(removed).unwrap(), body.classify_point(kept).unwrap())
+    };
+    eprintln!("DIAG issue42673 original_normal_points={original_classes:?}");
+    let result = s.execute("solid.offset_face", &json!({"faces": [[0, 22.14624815763155, 18.757410682981014]], "distance": -0.12535612164697105}));
+    eprintln!("DIAG issue42673 offset={result:?}");
+    result.unwrap_or_else(|e| panic!("issue42673 lower flank: {e}"));
+    let (after, _) = volume_and_top(&mut s);
+    eprintln!("DIAG issue42673 after={after:e} removed_volume={:e}", before - after);
+    assert!(s.model.results.iter().all(|result| result.error.is_none()), "after offset: {:?}", s.model.results);
+    let state = s.model.state();
+    let body = &state.body("Core").unwrap().body;
+    assert_eq!(original_classes, (solidcraft_kernel::PointClass::Inside, solidcraft_kernel::PointClass::Inside));
+    assert_eq!(body.classify_point(removed).unwrap(), solidcraft_kernel::PointClass::Outside);
+    assert_eq!(body.classify_point(kept).unwrap(), solidcraft_kernel::PointClass::Inside);
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+}
+
 /// #20496: Offset Face with a distance of 0 leaves the face where it is, as Offset Plane does: no
 /// kernel error, the body is unchanged and the feature stays in the timeline.
 #[test]

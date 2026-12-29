@@ -487,6 +487,7 @@ fn section_band(
 ///
 /// # Errors
 /// Invalid B-rep data or a recognized thread whose reach cannot be certified.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch, never a production change.
 pub fn thread_extension_reach(
     k: &Kernel,
     body: &Brep,
@@ -717,6 +718,7 @@ pub fn thread_extension_reach(
         }
     }
     let (groups, mut labels) = group_lands(lands);
+    eprintln!("DIAG thread_extension_reach cylindrical_land_groups={}", groups.len());
     let [inner, outer] = groups.as_slice() else {
         return Ok(None);
     };

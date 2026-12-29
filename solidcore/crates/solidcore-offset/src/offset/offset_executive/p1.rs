@@ -1925,6 +1925,7 @@ impl OffsetExecutive {
     /// [`OffsetFailure::OffsetBaseKindUnsupported`] (`SM_ERR`) for a base that is not a
     /// B-spline surface; those of `certified_offset`
     /// and of `ReplaceSurface` (`SER`). The notifications' statuses are not checked.
+    #[allow(clippy::print_stderr)] // Temporary diagnostic patch, never a production change.
     pub fn replace_implicit_offsets(
         kernel: &mut Kernel,
         brep: &mut Brep,
@@ -1962,11 +1963,13 @@ impl OffsetExecutive {
                 coarsest,
                 kernel.uncertified(),
             )?;
+            eprintln!("DIAG replacement face={f:?} distance={:e} asked={approximation_tol_3d:e} coarsest={coarsest:e} bound={bound:e}", offset.offset_distance());
             // (not upstream) a net whose sliver end the check would refuse is made again over the
             // domain without it, as a shrink that ended there would have left the face
             if let Some(mut domain) =
                 domain_without_sliver_ends(kernel, &approximation, approximation_tol_3d)?
             {
+                eprintln!("DIAG replacement face={f:?} cut_sliver_domain={domain:?}");
                 let mut cut = offset.clone();
                 cut.trim_with_domain(kernel, &mut domain)?;
                 let (net, bound, _) = offset_sheet_surface(
