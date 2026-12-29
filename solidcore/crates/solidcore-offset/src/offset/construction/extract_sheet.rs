@@ -42,6 +42,7 @@
 //! | Rust                       | Upstream |
 //! |----------------------------|----------|
 //! | [`construct_offset_sheet`] | none (S1 -> S4 of the one-sided thicken, then [`extract_sheet`]) |
+//! | [`wall_stands_past_sheet`] | none (a check of the wall made back from the moved sheet) |
 //! | [`extract_sheet`]          | none (the `d` side of `∂M`, its faces checked and given their sources' attributes) |
 //!
 //! Deviations: not upstream.
@@ -49,16 +50,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use solidcore_kernel::error::offset::OffsetFailure;
-use solidcore_kernel::error::{EntityRef, Failure, Result, SolidError};
+use solidcore_kernel::error::{ignored, EntityRef, Failure, Result, SolidError};
 use solidcore_kernel::geom::attribute::Behavior;
 use solidcore_kernel::geom::vector3d::{Point3, Vec3};
 use solidcore_kernel::kernel::Kernel;
 use solidcore_kernel::offset::construction::sheets::SheetClass;
-use solidcore_kernel::query::api_queries::edge_closest_point;
+use solidcore_kernel::query::api_queries::{
+    edge_closest_point, face_normal_at_vertex, face_parameters_at_point,
+};
 use solidcore_kernel::topology::brep::p1 as bp1;
 use solidcore_kernel::topology::brep::p5 as bp5;
 use solidcore_kernel::topology::edgeuse::p1 as eu1;
 use solidcore_kernel::topology::face::p1 as face1;
+use solidcore_kernel::topology::face::p2::upward_faceuse;
 use solidcore_kernel::topology::{edge, vertex, Brep, EdgeId, FaceId, VertexId};
 
 use super::arrangement::{build_arrangement, Arrangement};
@@ -957,6 +961,82 @@ pub fn carry_edge_attributes(k: &Kernel, source: &Brep, made: &mut Brep) -> Resu
         }
     }
     Ok(())
+}
+
+/// How many of the bodies' tolerances a corner of a wall may lie off the sheet it ends on: the
+/// widest gap the offset leaves open in a face's outline, over which its corners' tolerances grow.
+const OFF_THE_SHEET: f64 = 10.0;
+
+/// Whether `wall`, made by thickening `moved` by `back` along its normals, stands past `sheet`,
+/// where `moved` is `sheet` moved by the opposite of `back` ([`construct_offset_sheet`]): the wall
+/// was to end on `sheet` there, and holds material that `sheet` thickened directly does not.
+///
+/// Where a crease of `sheet` is not square to its side edges, the two faces' offsets end at
+/// different places on the mitre, and `moved` has a short free edge between them
+/// (tangency-labs/solidcraft#37149). The wall on that edge stands square to its face. On a crease
+/// that turns away from the move, that takes it back past the crease, over the neighbour's end,
+/// where the wall of `sheet` stops in the mitre (solidcraft#43956).
+///
+/// The proof is a corner of `wall` straight back from a corner of `moved` that is on no face of
+/// `sheet`. A corner the kernel cannot place is none, so `false` says only that nothing was found.
+///
+/// Evaluates on `moved` and `sheet`, whose missing UV trims it may make; changes nothing else.
+///
+/// # Errors
+///
+/// A cancellation; those of the topology queries.
+pub fn wall_stands_past_sheet(
+    k: &Kernel,
+    wall: &Brep,
+    moved: &mut Brep,
+    sheet: &mut Brep,
+    back: f64,
+) -> Result<bool> {
+    let near = wall
+        .tolerance()
+        .max(moved.tolerance())
+        .max(sheet.tolerance());
+    let corners = vertex_points(wall)?;
+    let own = vertex_points(sheet)?;
+    let faces = bp1::faces(sheet, None)?;
+    for v in bp1::vertices(moved, None)? {
+        k.check_cancelled(OP)?;
+        let at = vertex::point(moved, v)?;
+        for f in vertex::faces(moved, v)? {
+            let Some(along) = upward_faceuse(moved, f)? else {
+                continue;
+            };
+            let Some(normal) = ignored(face_normal_at_vertex(k, moved, v, f, along))? else {
+                continue;
+            };
+            let foot = at + normal.value * back;
+            let is_one_of = |points: &[Point3]| points.iter().any(|p| p.distance(foot) <= near);
+            if !is_one_of(&corners) || is_one_of(&own) {
+                continue;
+            }
+            let mut off = true;
+            for &g in &faces {
+                let on = face_parameters_at_point(k, sheet, g, foot, OFF_THE_SHEET * near);
+                // (not placed: no proof that it is off the face)
+                if !matches!(ignored(on)?, Some(None)) {
+                    off = false;
+                    break;
+                }
+            }
+            if off {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Where each vertex of `b` lies.
+fn vertex_points(b: &Brep) -> Result<Vec<Point3>> {
+    bp1::vertices(b, None)?
+        .into_iter()
+        .map(|v| vertex::point(b, v))
+        .collect()
 }
 
 #[cfg(test)]
