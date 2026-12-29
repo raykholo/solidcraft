@@ -7931,6 +7931,70 @@ mod tests {
     use super::*;
     use cad_geom::det::DetMath;
 
+    /// The reported variable round, through the cone and fillet commands and STEP.
+    /// With R = 12.102282, T = 9.441588 and H = 8.454095, the sharp frustum's
+    /// volume is V(H) = pi * H * (R^2 + R*T + T^2) / 3. The radius law stays
+    /// between 1.612843 and m = 1.693908. A rolling sphere's centre is at H-r,
+    /// so no removed point is below L = H-2*m. The retained lower frustum has
+    /// radius r(L) = R-(R-T)*L/H and volume V(L) = pi*L*(R^2+R*r(L)+r(L)^2)/3.
+    /// Both volumes must lie strictly between V(L) and V(H), independently of
+    /// the reported measured value. Export and import preserve the same solid,
+    /// so their volumes must also agree. The untouched bottom and top centres
+    /// give the exact box 24.204564 by 24.204564 by 8.454095 mm. A cyclic
+    /// spatial turn preserves volume and cycles those box dimensions.
+    #[test]
+    fn tapered_boss_variable_round_stays_closed_through_step() {
+        for turned in [false, true] {
+            let place = |[x, y, z]: [f64; 3]| if turned { [z, x, y] } else { [x, y, z] };
+            let rim = place([9.441588, 0., 8.454095]);
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane");
+            std::fs::create_dir_all(&dir).unwrap();
+            let dir = tempfile::tempdir_in(dir).unwrap();
+            let path = dir.path().join("boss.step");
+            let mut source = Session::default();
+            source
+                .execute(
+                    "solid.cone",
+                    &json!({"base": [0, 0, 0], "axis": place([0., 0., 1.]), "radius": 12.102282, "top_radius": 9.441588, "height": 8.454095,
+                        "operation": "new", "body_name": "A"}),
+                )
+                .unwrap();
+            source
+                .execute(
+                    "solid.fillet",
+                    &json!({"body": "A", "edges": [rim], "type": "variable", "radius": 1.612843,
+                        "radius2": 1.612843, "start": rim, "mid": [[0.5, 1.693908]]}),
+                )
+                .unwrap();
+            let before = source.execute("inspect.measure", &json!({})).unwrap();
+            assert_eq!(before["bodies"][0]["closed"], true, "{before}");
+            assert_eq!(before["bodies"][0]["faces"], 4, "{before}");
+            let (r, t, h) = (12.102282, 9.441588, 8.454095);
+            let lower_height = h - 2.0 * 1.693908;
+            let lower_radius = r - (r - t) * lower_height / h;
+            let lower = std::f64::consts::PI * lower_height * (r * r + r * lower_radius + lower_radius * lower_radius) / 3.0;
+            let sharp = std::f64::consts::PI * h * (r * r + r * t + t * t) / 3.0;
+            let volume = before["bodies"][0]["volume_mm3"].as_f64().unwrap();
+            assert!(volume > lower && volume < sharp, "{volume} outside ({lower}, {sharp})");
+            let bounds = source.model.state().bodies[0].body.exact_bounds().unwrap();
+            let size = bounds.max - bounds.min;
+            let [width, depth, height] = place([24.204564, 24.204564, 8.454095]);
+            assert!((size.x - width).abs() < 1e-6, "width: {bounds:?}");
+            assert!((size.y - depth).abs() < 1e-6, "depth: {bounds:?}");
+            assert!((size.z - height).abs() < 1e-6, "height: {bounds:?}");
+            source.execute("file.export_step", &json!({"path": path})).unwrap();
+            let mut target = Session::default();
+            let inserted = target.execute("file.insert_step", &json!({"path": path})).unwrap();
+            assert!(inserted["surface_bodies"].as_array().is_none_or(Vec::is_empty), "{inserted}");
+            let after = target.execute("inspect.measure", &json!({})).unwrap();
+            assert_eq!(after["bodies"].as_array().unwrap().len(), 1, "{after}");
+            assert_eq!(after["bodies"][0]["closed"], true, "{after}");
+            let back = after["bodies"][0]["volume_mm3"].as_f64().unwrap();
+            assert!(back > lower && back < sharp, "{back} outside ({lower}, {sharp})");
+            assert!((back - volume).abs() <= 1e-6 * volume, "volume {volume} came back as {back}");
+        }
+    }
+
     #[test]
     fn plain_json_decal_reports_error_without_losing_image() {
         use image::ImageEncoder;

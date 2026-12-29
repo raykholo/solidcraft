@@ -17,8 +17,10 @@
 //! Periodic parameters are unwrapped along each curve, and each loop's uses are moved by whole
 //! periods so every use starts where the one before it ends: a seam edge used twice gets two
 //! pcurves a period apart. A spline closed on itself in a direction is periodic there, one knot
-//! interval per period ([`uv`]). At a pole the parameter along the collapsed direction is
-//! undefined; there it is taken from the nearest sample where it is defined, so a pcurve runs
+//! interval per period ([`uv`]). Where the boundary curves agree at different rational paces
+//! instead, each seam use takes its own proved boundary preimage. At a pole the parameter along
+//! the collapsed direction is undefined; there it is taken from the nearest sample where it is
+//! defined, so a pcurve runs
 //! straight into the pole, and where two uses meet at a pole the loop runs along the pole's line.
 //!
 //! Origin: SolidCraft's `crates/geom/src/brep/pcurve.rs` (MIT OR Apache-2.0), moved here with its
@@ -159,8 +161,10 @@ impl From<EvalError> for Error {
 /// edge record's own tolerance (its pcurve is fitted to that, never closer than the face's), and
 /// the use's exact pcurve where the producer holds one (`given`, on the use's interval in its
 /// curve's direction: a kernel's own UV trim mapped exactly into the record's parameters). A
-/// given pcurve is taken as it is, only moved by whole periods with its loop; it is never
-/// checked against the edge or replaced here (`brep::geometry::check` checks it).
+/// given pcurve is taken as it is, then placed with its loop. Whole periods place
+/// periodic uses; on a nonperiodic patch a discontinuous repeated seam use may
+/// instead take another certified boundary preimage. Other given curves are not
+/// checked against the edge or replaced here (`brep::geometry::check` checks them).
 #[derive(Clone, Copy, Debug)]
 pub struct EdgeUse<'a> {
     /// The edge's index (a seam edge used twice is fitted once).
@@ -813,10 +817,67 @@ fn patch_box(nl: &NlSurface) -> Option<[[f64; 2]; 2]> {
 fn boundary_of(
     n: &Nurbs,
     curve: &Curve,
-    [t0, t1]: [f64; 2],
+    interval: [f64; 2],
     cap: f64,
     face: Option<[[f64; 2]; 2]>,
 ) -> Option<BoundaryIso> {
+    boundary_candidates(n, curve, interval, cap, face)?
+        .into_iter()
+        .min_by(|a, b| a.gap.total_cmp(&b.gap))
+}
+
+/// Whether `curve` covers both boundaries across `direction` (u: 0, v: 1), in
+/// the same sense, within half `tolerance` of each. This proves geometric closure,
+/// including different rational paces; it does not assert a parameter period.
+/// The maps and whole-curve bounds are the ones used for boundary pcurves.
+///
+/// # Errors
+/// [`Error::Invalid`] for malformed geometry, an interval or tolerance, or a
+/// direction other than 0 or 1; the usual boundary proof budget also applies.
+pub fn boundary_closes(
+    surface: &Surface,
+    curve: &Curve,
+    interval: [f64; 2],
+    direction: usize,
+    tolerance: f64,
+) -> Result<bool> {
+    check_cover_numbers(tolerance, 1.0, tolerance)?;
+    super::check::surface(surface).map_err(|e| Error::Invalid(e.to_string()))?;
+    check_boundary_curve(curve)?;
+    let [a, b] = interval;
+    if direction > 1 || !a.is_finite() || !b.is_finite() || a >= b {
+        return Err(Error::Invalid("a boundary closure interval or direction".into()));
+    }
+    let on = On::new(surface)?;
+    let SurfaceEval::Eval(EvalSurface::Nurbs(n), _) = &on.surface else {
+        return Ok(false);
+    };
+    check_boundary_net(n)?;
+    let Some(candidates) = boundary_candidates(n, curve, interval, 0.5 * tolerance, None)
+    else {
+        return Ok(false);
+    };
+    let curve = CurveEval::new(curve)?;
+    let sides = if direction == 0 { [2, 3] } else { [0, 1] };
+    Ok(sides.into_iter().all(|side| {
+        candidates.iter().any(|c| {
+            c.side == side
+                && matches!((eval(&c.pcurve, a), eval(&c.pcurve, b)), (Some(p), Some(q))
+                    if p.get(1 - direction).zip(q.get(1 - direction)).is_some_and(|(p, q)| p < q))
+                && on.lifts(&c.pcurve, &curve, interval, 0.5 * tolerance)
+        })
+    }))
+}
+
+/// All proved boundary preimages of an edge. A patch's two ends may trace the same
+/// curve at different paces without the surface being periodic at equal parameters.
+fn boundary_candidates(
+    n: &Nurbs,
+    curve: &Curve,
+    [t0, t1]: [f64; 2],
+    cap: f64,
+    face: Option<[[f64; 2]; 2]>,
+) -> Option<Vec<BoundaryIso>> {
     // A periodic direction has no boundary to be the edge of (its two ends are one curve, and
     // the loop's pcurves run round it).
     if n.closed().iter().any(|c| *c) {
@@ -854,7 +915,7 @@ fn boundary_of(
         end(t0, edge.knots().first(), edge.cpts().first())?,
         end(t1, edge.knots().last(), edge.cpts().last())?,
     );
-    let mut best: Option<BoundaryIso> = None;
+    let mut candidates = Vec::new();
     for (side, (dir, at, a, b)) in sides.into_iter().enumerate() {
         // A side the face's box does not hold is no boundary of the face.
         if !(inside(a) && inside(b)) {
@@ -871,6 +932,8 @@ fn boundary_of(
         for reversed in [false, true] {
             // Ends first: a boundary whose ends are not the edge's is not proved.
             let (s, e) = if reversed { (i1, i0) } else { (i0, i1) };
+            #[allow(clippy::print_stderr)]
+            { eprintln!("BOUNDARY ends side={side} reversed={reversed} interval={:?} gap={:?} cap={cap}", [t0, t1], [s.dist(e0), e.dist(e1)]); }
             if !(s.dist(e0) <= cap && e.dist(e1) <= cap) {
                 continue;
             }
@@ -924,15 +987,17 @@ fn boundary_of(
                 knots.push(t1);
                 Some((gap, Curve2::Spline { knots, points }))
             });
+            #[allow(clippy::print_stderr)]
+            { eprintln!("BOUNDARY proof side={side} reversed={reversed} affine={proved:?} mapped={:?} cap={cap}", found.as_ref().map(|(gap, _)| *gap)); }
             let Some((gap, pcurve)) = found else {
                 continue;
             };
-            if gap <= cap && best.as_ref().is_none_or(|b| gap < b.gap) {
-                best = Some(BoundaryIso { pcurve, gap, side });
+            if gap <= cap {
+                candidates.push(BoundaryIso { pcurve, gap, side });
             }
         }
     }
-    best
+    Some(candidates)
 }
 
 /// The pcurve of a rational edge along the boundary curve `iso` (the parameter of the other
@@ -1439,8 +1504,8 @@ fn each_pcurve(
     tolerance: f64,
 ) -> Result<Vec<Vec<Result<Curve2>>>> {
     super::check::surface(surface_record).map_err(|e| Error::Invalid(e.to_string()))?;
-    // A seam edge used twice is worked out once: each edge's use worked out so far, by edge (a
-    // perforated plate's face has an edge or more for every hole).
+    // Cache an edge's initial pcurve. Nonperiodic seam uses choose their own proved
+    // boundary preimages below, once their neighbouring trims are known.
     let mut done: HashMap<u32, Result<Curve2>> = HashMap::new();
     let mut out = Vec::new();
     for (w, l) in loops.iter().enumerate() {
@@ -1494,6 +1559,9 @@ fn each_pcurve(
             pcs.push(pc);
         }
         out.push(pcs);
+    }
+    for (uses, pcs) in loops.iter().zip(&mut out) {
+        on.place_boundary_uses(uses, pcs, tolerance);
     }
     Ok(out)
 }
@@ -1731,6 +1799,114 @@ impl On {
         };
         boundary_of(n, record, range, 0.5 * tol, self.face)
             .filter(|b| self.lifts(&b.pcurve, curve, range, 0.5 * tol))
+    }
+
+    /// Choose each seam use's proved boundary preimage from its two neighbours.
+    /// Reusing an edge's pcurve is sound on a periodic patch, where `close` moves it
+    /// by whole periods. It is insufficient when the end curves agree geometrically
+    /// but have different rational parameters: translating then changes the lift.
+    /// Only a use with a jump across half the patch is reconsidered. Periodic
+    /// surfaces and loops that already run on keep their original pcurves. A
+    /// trim supplied to fill missing neighbours can expose the same ambiguity.
+    fn place_boundary_uses(
+        &self,
+        uses: &[EdgeUse<'_>],
+        pcs: &mut [Result<Curve2>],
+        tolerance: f64,
+    ) {
+        if self.dom.period.iter().any(Option::is_some) {
+            return;
+        }
+        let SurfaceEval::Eval(EvalSurface::Nurbs(n), _) = &self.surface else {
+            return;
+        };
+        let mut directions: HashMap<u32, u8> = HashMap::new();
+        for u in uses {
+            *directions.entry(u.edge).or_default() |= if u.forward { 1 } else { 2 };
+        }
+        let ends = |pc: &Curve2, forward: bool| -> Option<([f64; 2], [f64; 2])> {
+            let [a, b] = pc.interval()?;
+            let (a, b) = (eval(pc, a)?, eval(pc, b)?);
+            Some(if forward { (a, b) } else { (b, a) })
+        };
+        for (i, u) in uses.iter().enumerate() {
+            if directions.get(&u.edge) != Some(&3) {
+                continue;
+            }
+            let before = if i == 0 {
+                uses.len().checked_sub(1)
+            } else {
+                Some(i - 1)
+            };
+            let previous = before.and_then(|j| {
+                ends(pcs.get(j)?.as_ref().ok()?, uses.get(j)?.forward).map(|(_, b)| b)
+            });
+            let next = uses
+                .get(i + 1)
+                .zip(pcs.get(i + 1))
+                .or_else(|| uses.first().zip(pcs.first()));
+            let next = next.and_then(|(v, pc)| ends(pc.as_ref().ok()?, v.forward).map(|(a, _)| a));
+            let own = if u.tolerance.is_finite() && u.tolerance <= MAX_EDGE_TOLERANCE {
+                tolerance.max(u.tolerance)
+            } else {
+                tolerance
+            };
+            // Parameter distance is only a choice between certified lifts. Normalising
+            // by the knot ranges makes the choice independent of their units or order.
+            // At a pole the jump is free, so it cannot choose a boundary preimage.
+            let at_pole = |q| self.pole(q, own).is_ok_and(|p| p.into_iter().any(|pole| pole));
+            let distance = |a: [f64; 2], b: [f64; 2]| {
+                if at_pole(a) || at_pole(b) {
+                    return 0.0;
+                }
+                a.into_iter()
+                    .zip(b)
+                    .zip(self.dom.range)
+                    .fold(0.0_f64, |gap, ((a, b), r)| match r {
+                        Some((lo, hi)) if hi > lo => gap.max((a - b).abs() / (hi - lo)),
+                        _ => gap,
+                    })
+            };
+            let score = |pc: &Curve2| -> Option<f64> {
+                let (a, b) = ends(pc, u.forward)?;
+                Some(
+                    previous
+                        .map_or(0.0, |p| distance(p, a))
+                        .max(next.map_or(0.0, |p| distance(b, p))),
+                )
+            };
+            let Some(mut best) = pcs.get(i).and_then(|pc| pc.as_ref().ok()).and_then(score) else {
+                continue;
+            };
+            if best <= 0.5 {
+                continue;
+            }
+            let (Ok(curve), Some(candidates)) = (
+                CurveEval::new(u.curve),
+                boundary_candidates(n, u.curve, u.interval, 0.5 * own, self.face),
+            ) else {
+                continue;
+            };
+            #[allow(clippy::print_stderr)]
+            { eprintln!("BOUNDARY use={i} edge={} forward={} given={} before={previous:?} next={next:?} score={best}", u.edge, u.forward, u.given.is_some()); }
+            let mut chosen = None;
+            for candidate in candidates {
+                #[allow(clippy::print_stderr)]
+                { eprintln!("BOUNDARY candidate side={} gap={} score={:?} lifts={}", candidate.side, candidate.gap, score(&candidate.pcurve), self.lifts(&candidate.pcurve, &curve, u.interval, 0.5 * own)); }
+                if let Some(gap) = score(&candidate.pcurve)
+                    && gap < best
+                    && self.lifts(&candidate.pcurve, &curve, u.interval, 0.5 * own)
+                {
+                    best = gap;
+                    chosen = Some(candidate.pcurve);
+                }
+            }
+            if let (Some(pc), Some(slot)) = (chosen, pcs.get_mut(i)) {
+                #[allow(clippy::print_stderr)]
+                { eprintln!("BOUNDARY choice use={i} edge={} score={best} endpoints={:?}", u.edge, ends(&pc, u.forward)); }
+                *slot = Ok(pc);
+            }
+        }
     }
 
     /// The closed-form pcurve where there is one (unchecked).

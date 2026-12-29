@@ -25,6 +25,145 @@ fn about_z(origin: [f64; 3], down: bool) -> Frame {
     )
 }
 
+/// A diamond frustum's four planar sides held as one rational patch. Each ruling
+/// joins radii 4 and 1 over height 14. Its two end rulings have the same points but
+/// weights 1:2 and 1:4, so they trace the same seam at different paces. Translating a
+/// pcurve by the knot width is therefore wrong. The UV boundary encloses area 4;
+/// in space, sections have area `2 r(z)^2`, giving volume `2 * 14 * (16 + 4 + 1) / 3 = 196`.
+/// The equal-weight neighbour already works and must retain its pcurves.
+#[test]
+fn seam_uses_choose_their_own_proved_boundary_without_a_global_period() {
+    for swapped in [false, true] {
+        for turned in [false, true] {
+            for last_weight in [4.0, 2.0] {
+                let place = |[x, y, z]: [f64; 3]| if turned { [z, x, y] } else { [x, y, z] };
+                let h = |p: [f64; 3], w: f64| {
+                    let [x, y, z] = place(p);
+                    [x * w, y * w, z * w, w]
+                };
+                let ring = [[1., 0.], [0., 1.], [-1., 0.], [0., -1.], [1., 0.]];
+                let rows: Vec<Vec<[f64; 4]>> = ring
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, [x, y])| {
+                        vec![
+                            h([4. * x, 4. * y, 0.], 1.),
+                            h([x, y, 14.], if i == 4 { last_weight } else { 2. }),
+                        ]
+                    })
+                    .collect();
+                let knots = vec![0., 0., 1., 2., 3., 4., 4.];
+                let across = vec![0., 0., 1., 1.];
+                let bottom = Curve::RationalSpline {
+                    knots: knots.clone(),
+                    homogeneous: rows.iter().map(|r| r[0]).collect(),
+                };
+                let top = Curve::RationalSpline {
+                    knots: knots.clone(),
+                    homogeneous: rows.iter().map(|r| r[1]).collect(),
+                };
+                let seam = Curve::RationalSpline {
+                    knots: across.clone(),
+                    homogeneous: rows[0].clone(),
+                };
+                let surface = if swapped {
+                    Surface::RationalSpline {
+                        u_knots: across,
+                        v_knots: knots,
+                        homogeneous: (0..2)
+                            .map(|j| rows.iter().map(|r| r[j]).collect())
+                            .collect(),
+                    }
+                } else {
+                    Surface::RationalSpline {
+                        u_knots: knots,
+                        v_knots: across,
+                        homogeneous: rows,
+                    }
+                };
+                let periodic = SurfaceEval::new(&surface).unwrap().domain().period;
+                assert_eq!(periodic.iter().any(Option::is_some), last_weight == 2.);
+                if last_weight == 4. {
+                    assert!(
+                        boundary_closes(&surface, &seam, [0., 1.], usize::from(swapped), 1e-6).unwrap()
+                    );
+                    assert!(
+                        !boundary_closes(&surface, &seam, [0., 1.], usize::from(!swapped), 1e-6).unwrap()
+                    );
+                }
+                let mut uses: Vec<_> = [
+                    (0, &bottom, [0., 4.], true),
+                    (1, &seam, [0., 1.], true),
+                    (2, &top, [0., 4.], false),
+                    (1, &seam, [0., 1.], false),
+                ]
+                .into_iter()
+                .map(|(edge, curve, interval, forward)| EdgeUse {
+                    edge,
+                    curve,
+                    interval,
+                    forward,
+                    tolerance: 1e-6,
+                    given: None,
+                })
+                .collect();
+                // Every starting use and both traversal directions, independent of which
+                // boundary the edge cache encounters first.
+                for _ in 0..2 {
+                    for start in 0..4 {
+                        let loops = vec![uses.iter().cycle().skip(start).take(4).copied().collect()];
+                        let pcs = pcurves(&surface, &loops, 1e-6).unwrap();
+                        let exact = exact_pcurves(&surface, &loops, 1e-6, None).unwrap();
+                        // The importer's fitted pass supplies the initial exact
+                        // seam on both uses while filling the neighbouring rails.
+                        // Certified placement still chooses each use's own side.
+                        let mut given = loops.clone();
+                        let low = Curve2::Spline {
+                            knots: vec![0., 0., 1., 1.],
+                            points: if swapped {
+                                vec![[0., 0.], [1., 0.]]
+                            } else {
+                                vec![[0., 0.], [0., 1.]]
+                            },
+                        };
+                        for u in &mut given[0] {
+                            if u.edge == 1 {
+                                u.given = Some(&low);
+                            }
+                        }
+                        let supplied = pcurves(&surface, &given, 1e-6).unwrap();
+                        for (l, pcs) in [(&loops[0], &pcs[0]), (&given[0], &supplied[0])] {
+                            let mut ends = Vec::new();
+                            for ((u, pc), own) in l.iter().zip(pcs).zip(&exact[0]) {
+                                assert!(own.is_some());
+                                assert!(lift_error(&surface, u.curve, u.interval, pc) < 1e-6);
+                                let a = eval(pc, u.interval[0]).unwrap();
+                                let b = eval(pc, u.interval[1]).unwrap();
+                                ends.push(if u.forward { (a, b) } else { (b, a) });
+                            }
+                            for (a, b) in ends.iter().zip(ends.iter().cycle().skip(1)) {
+                                assert!(
+                                    a.1.iter().zip(b.0).all(|(x, y)| (x - y).abs() < 1e-9),
+                                    "{ends:?}"
+                                );
+                            }
+                            let area: f64 = ends
+                                .iter()
+                                .map(|(a, b)| (a[0] * b[1] - a[1] * b[0]) / 2.)
+                                .sum();
+                            assert!((area.abs() - 4.).abs() < 1e-9, "{area}");
+                        }
+                    }
+                    uses.reverse();
+                    for u in &mut uses {
+                        u.forward = !u.forward;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A face's inward ray is normal × tangent, reversed with the loop. Every
 /// permutation must give the same cyclic order, including an oblique edge.
 #[test]

@@ -451,8 +451,15 @@ fn spline_axis(s: &BSurface, eval: &SurfaceEval) -> R<Option<Axis>> {
 
 /// The spline's seam frame for a loop winding in `dir`.
 fn spline_axis_in(s: &BSurface, eval: &SurfaceEval, dir: usize) -> R<Option<Axis>> {
+    let Some(period) = eval.domain().period.get(dir).copied().flatten() else { return Ok(None) };
+    spline_axis_over(s, eval, dir, period)
+}
+
+/// The same frame for geometrically identified boundaries. `period` is their
+/// knot width for counting turns, not a period for evaluating the surface.
+fn spline_axis_over(s: &BSurface, eval: &SurfaceEval, dir: usize, period: f64) -> R<Option<Axis>> {
     let dom = eval.domain();
-    let (Some(period), [Some(u), Some(v)]) = (dom.period.get(dir).copied().flatten(), dom.range) else { return Ok(None) };
+    let [Some(u), Some(v)] = dom.range else { return Ok(None) };
     let ((s0, s1), (o0, o1)) = if dir == 0 { (u, v) } else { (v, u) };
     // The control points at the start of the closed parameter, the knots clamped: the first
     // column (u index 0) or the first entry of every row (v index 0).
@@ -943,13 +950,47 @@ impl Assembly<'_> {
             let eval = SurfaceEval::new(&surface).map_err(|e| e.to_string())?;
             // Periodic as the surface is, or as a spline closed on itself is (its knot width).
             let dom = eval.domain().period;
-            let periods = [(natural[0], dom[0]), (natural[1], dom[1])].map(|(n, p)| if n { Some(TAU) } else { p });
+            let mut periods = [(natural[0], dom[0]), (natural[1], dom[1])].map(|(n, p)| if n { Some(TAU) } else { p });
+            // Equal boundary images need not have equal parameters. Count turns
+            // across a certified identification without changing the evaluator's
+            // domain, surface or tolerance. Actual periodic surfaces keep the
+            // existing path, including their seam placement.
+            let mut geometric_axis = None;
+            if periods.iter().all(Option::is_none) {
+                for d in 0..2 {
+                    let Some(line) = super::reseam::first_line(&surface, d) else { continue };
+                    let Some((lo, hi)) = eval.domain().range.get(d).copied().flatten() else { continue };
+                    let Some((a, b)) = eval.domain().range.get(1 - d).copied().flatten() else { continue };
+                    let proof = crate::kernel::boundary_closes(&surface, &line, [a, b], d, self.tol);
+                    #[allow(clippy::print_stderr)]
+                    { eprintln!("SEAM closure face={} direction={d} width={} tolerance={} proof={proof:?}", self.faces.get(fi).map_or(0, |f| f.origin), hi - lo, self.tol); }
+                    if proof.unwrap_or(false) {
+                        geometric_axis = spline_axis_over(&surface, &eval, d, hi - lo)?;
+                        if geometric_axis.is_some() {
+                            if let Some(p) = periods.get_mut(d) {
+                                *p = Some(hi - lo);
+                            }
+                            break;
+                        }
+                    }
+                }
+                if let Some(ax) = &geometric_axis {
+                    // A seam at another place cancels the two rims' turns. Open
+                    // only a proved band with discontinuous exact trims; a face
+                    // whose trims already run on keeps its topology as written.
+                    self.open_spline_band(fi, ax, &eval, periods)?;
+                }
+            }
             if periods.iter().all(Option::is_none) {
                 fi += 1;
                 continue;
             }
+            let face = self.faces.get(fi).ok_or("face reference")?;
             let with_face = |why| format!("face #{}: {why}", face.origin);
-            let mut found = axis(&surface).map_or_else(|| spline_axis(&surface, &eval).map_err(with_face), |ax| Ok(Some(ax)))?;
+            let mut found = match geometric_axis {
+                Some(ax) => Some(ax),
+                None => axis(&surface).map_or_else(|| spline_axis(&surface, &eval).map_err(with_face), |ax| Ok(Some(ax)))?,
+            };
             let poles: Vec<Vec3> = found.iter().flat_map(|ax| ax.poles.iter().flatten().copied()).collect();
             let mut up = Vec::new();
             let mut down = Vec::new();
@@ -960,6 +1001,8 @@ impl Assembly<'_> {
             for (li, l) in face.loops.iter().enumerate() {
                 let Bound::Edges(es) = l else { continue };
                 let mut w = self.winding(&eval, es, periods, &poles)?;
+                #[allow(clippy::print_stderr)]
+                { eprintln!("SEAM winding face={} loop={li} turns={w:?} periods={periods:?} evaluator={dom:?}", face.origin); }
                 // A spline closed in both directions has two possible seam curves. The rims of
                 // the band tell us which parameter wraps. Both rims must wrap the same way.
                 if dom.iter().all(Option::is_some)
@@ -1051,10 +1094,86 @@ impl Assembly<'_> {
                     continue;
                 }
             }
+            #[allow(clippy::print_stderr)]
+            { eprintln!("SEAM joined face={step} bounds={:?}", self.faces.get(fi).map(|f| &f.loops)); }
             added += 1;
             fi += 1;
         }
         Ok((added, split_faces))
+    }
+
+    /// Remove a misplaced internal seam from a geometrically closed spline band.
+    /// As for bent cone/cylinder seams, deleting opposite uses changes no region.
+    /// Require two closed rims with opposite unit winding, no edge shared with
+    /// another face, and a measured jump in the original exact pcurves or a seam
+    /// certified apart from the patch's boundary. Continuous trims stay as written.
+    fn open_spline_band(&mut self, fi: usize, ax: &Axis, eval: &SurfaceEval, periods: [Option<f64>; 2]) -> R<()> {
+        let face = self.faces.get(fi).ok_or("face reference")?;
+        if face.given.is_some() {
+            return Ok(());
+        }
+        let Some(loops) = edge_bounds(face) else { return Ok(()) };
+        let Some((rims, seams, _)) = self.rings_and_seams(&loops)? else { return Ok(()) };
+        if rims.len() != 2 || ax.poles.iter().any(Option::is_some) {
+            return Ok(());
+        }
+        for &e in &seams {
+            let uses = self.faces.iter().flat_map(|f| &f.loops).filter_map(|l| match l {
+                Bound::Edges(es) => Some(es),
+                Bound::Vertex(_) => None,
+            }).flatten().filter(|u| u.0 == e).count();
+            if uses != 2 {
+                return Ok(());
+            }
+        }
+        let d = ax.kind.winds_in();
+        let mut turns = Vec::new();
+        for rim in &rims {
+            turns.push(self.winding(eval, rim, periods, &[])?);
+        }
+        let unit = if d == 0 { [1, 0] } else { [0, 1] };
+        let back = unit.map(|w| -w);
+        if !matches!(turns.as_slice(), [a, b] if (*a == unit && *b == back) || (*a == back && *b == unit)) {
+            return Ok(());
+        }
+        let uses = super::uses_of(&self.edges, &loops, None)?;
+        let Ok(pcs) = pcurve::exact_pcurves(&face.surface, &uses, self.tol, None) else { return Ok(()) };
+        let ends = loops.iter().zip(pcs).map(|(l, pcs)| {
+            l.iter().zip(pcs).map(|(&(_, forward), pc)| {
+                let pc = pc?;
+                let [a, b] = pc.interval()?;
+                let (a, b) = (pcurve::eval(&pc, a)?, pcurve::eval(&pc, b)?);
+                Some(if forward { (a, b) } else { (b, a) })
+            }).collect::<Option<Vec<_>>>()
+        }).collect::<Option<Vec<_>>>();
+        let Some((lo, hi)) = eval.domain().range.get(d).copied().flatten() else { return Ok(()) };
+        let jumps = ends.as_ref().map(|ends| {
+            ends.iter().any(|l| {
+                l.iter().zip(l.iter().cycle().skip(1)).any(|(a, b)| {
+                    a.1.get(d).zip(b.0.get(d)).is_some_and(|(a, b)| (a - b).abs() > 0.5 * (hi - lo))
+                })
+            })
+        });
+        if jumps == Some(false) {
+            return Ok(());
+        }
+        let away = if let Kind::Iso { line, .. } = &ax.kind
+            && let Some((a, b)) = eval.domain().range.get(1 - d).copied().flatten()
+        {
+            seams.iter().any(|e| self.edges.get(*e as usize).is_some_and(|edge| {
+                crate::kernel::curves_apart(&[(&edge.curve, edge.interval, self.tol)], &[(line, [a, b], self.tol)]).unwrap_or(false)
+            }))
+        } else {
+            false
+        };
+        #[allow(clippy::print_stderr)]
+        { eprintln!("SEAM open face={} turns={turns:?} jumps={jumps:?} away={away} old_seams={seams:?}", face.origin); }
+        if jumps == Some(true) || away {
+            let face = self.faces.get_mut(fi).ok_or("face reference")?;
+            face.loops = rims.into_iter().map(Bound::Edges).collect();
+            face.outer = None;
+        }
+        Ok(())
     }
 
     /// The rims of the one band that two loops winding alike can bound, the one at the lower
@@ -1658,6 +1777,13 @@ impl Assembly<'_> {
                     return Err("a closed spline with no range across it".into());
                 };
                 let v_of = |p: Vec3| -> R<f64> {
+                    // Geometric closure can identify different v values on the
+                    // two boundaries. Find the parameter on the seam curve we
+                    // actually construct, not on either preimage of the surface.
+                    if eval.domain().period.get(*dir).is_some_and(Option::is_none) {
+                        let c = CurveEval::new(line).map_err(|why| why.to_string())?;
+                        return crate::topology::project(&c, v0, v1, &[], p, false).ok_or_else(|| "a seam vertex off its boundary curve".into());
+                    }
                     Ok(match ax.poles {
                         [Some(q), _] if q.dist(p) <= self.tol => v0,
                         [_, Some(q)] if q.dist(p) <= self.tol => v1,
@@ -5138,6 +5264,14 @@ impl Assembly<'_> {
         // edge's covers its ends.
         let on_seam = |s: &Self, v: u32| -> R<bool> {
             let p = s.vpoint(v)?;
+            if let Kind::Iso { line, dir, .. } = &ax.kind
+                && eval.domain().period.get(*dir).is_some_and(Option::is_none)
+            {
+                let Some((lo, hi)) = eval.domain().range.get(1 - *dir).copied().flatten() else { return Ok(false) };
+                let c = CurveEval::new(line).map_err(|why| why.to_string())?;
+                return Ok(crate::topology::project(&c, lo, hi, &[], p, false)
+                    .and_then(|t| c.point(t)).is_some_and(|q| q.dist(p) <= s.tol));
+            }
             let Some(q) = eval.project(p, None, f64::INFINITY) else { return Ok(false) };
             let on = if d == 0 { [start, q[1]] } else { [q[0], start] };
             let Some(c) = eval.point(on) else { return Ok(false) };

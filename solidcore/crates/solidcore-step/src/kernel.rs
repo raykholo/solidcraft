@@ -13,6 +13,14 @@ pub(crate) use solidcore::eval::uv::{Starts, unwrap};
 /// Why a record cannot be evaluated: it does not convert (too deep), or the kernel refuses it.
 pub(crate) type Error = String;
 
+/// Whole-curve proof of geometric closure at possibly different boundary paces;
+/// this does not make the surface evaluator periodic.
+pub(crate) fn boundary_closes(surface: &Surface, curve: &Curve, interval: [f64; 2], direction: usize, tolerance: f64) -> Result<bool, Error> {
+    let surface = c::surface(surface).map_err(|e| e.to_string())?;
+    let curve = c::curve(curve).map_err(|e| e.to_string())?;
+    k::pcurve::boundary_closes(&surface, &curve, interval, direction, tolerance).map_err(|e| e.to_string())
+}
+
 /// Certified upper bounds on the distance between a spline record's two boundary curves along u
 /// and along v, over the whole of the other parameter, rounding counted
 /// ([`solidcore::nurbs::b_spline_surface::BSplineSurface::boundary_gap_bound`], docs/

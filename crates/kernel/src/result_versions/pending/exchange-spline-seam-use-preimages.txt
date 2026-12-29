@@ -1,0 +1,1 @@
+exchange: geometrically closed spline bands get boundary seams and per-use certified boundary parameters even when the patch has no parameter period, retaining faces previously lost on STEP insertion (#43032)

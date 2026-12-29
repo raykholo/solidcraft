@@ -507,6 +507,122 @@ fn volume(solid: &Solid) -> f64 {
     body.volume(1e-9).unwrap()
 }
 
+/// A square frustum with diamond sections of area `2 r(z)^2`, where
+/// `r(z) = 4 - 3z/14`. Integration gives
+/// `V = 2 * 14 * (4^2 + 4*1 + 1^2) / 3 = 196 mm^3`.
+/// Its four bilinear rational patches are planar quadrilaterals, so changing
+/// positive ruling weights changes their pace but not the enclosed solid.
+/// `seam_at` selects no seam, the patch's boundary, or its next ruling.
+fn rational_frustum(last_weight: f64, swapped: bool, turned: bool, seam_at: Option<usize>) -> Solid {
+    let place = |[x, y, z]: [f64; 3]| if turned { [z, x, y] } else { [x, y, z] };
+    let h = |p: [f64; 3], w: f64| {
+        let [x, y, z] = place(p);
+        [x * w, y * w, z * w, w]
+    };
+    let ring = [[1., 0.], [0., 1.], [-1., 0.], [0., -1.], [1., 0.]];
+    let rows: Vec<Vec<[f64; 4]>> = ring.into_iter().enumerate().map(|(i, [x, y])| {
+        vec![h([4. * x, 4. * y, 0.], 1.), h([x, y, 14.], if i == 4 { last_weight } else { 2. })]
+    }).collect();
+    let knots = vec![0., 0., 1., 2., 3., 4., 4.];
+    let across = vec![0., 0., 1., 1.];
+    let bottom = BCurve::RationalSpline { knots: knots.clone(), homogeneous: rows.iter().map(|r| r[0]).collect() };
+    let top = BCurve::RationalSpline { knots: knots.clone(), homogeneous: rows.iter().map(|r| r[1]).collect() };
+    let seam = BCurve::RationalSpline { knots: across.clone(), homogeneous: rows[seam_at.unwrap_or(0)].clone() };
+    let surface = if swapped {
+        BSurface::RationalSpline {
+            u_knots: across, v_knots: knots,
+            homogeneous: (0..2).map(|j| rows.iter().map(|r| r[j]).collect()).collect(),
+        }
+    } else {
+        BSurface::RationalSpline { u_knots: knots, v_knots: across, homogeneous: rows }
+    };
+    let trims = solidcore_ops::pcurve::KernelTrims;
+    let mut asm = Assembly::new(1e-6, Some(&trims));
+    let a = asm.add_vertex(place([4., 0., 0.])).unwrap();
+    let b = asm.add_vertex(place([1., 0., 14.])).unwrap();
+    let (bottom, along) = asm.add_edge(1, bottom, [0., 4.], [a, a]).unwrap();
+    assert!(along);
+    let (top, along) = asm.add_edge(2, top, [0., 4.], [b, b]).unwrap();
+    assert!(along);
+    // Keep a vertex at the patch's cut as well as the written seam. This
+    // isolates seam placement from the unrelated problem of fitting across it.
+    let (a, b, mut lower, mut upper) = if seam_at == Some(1) {
+        let c = asm.split_edge(bottom, 1.).unwrap();
+        let bottom_rest = u32::try_from(asm.edges.len() - 1).unwrap();
+        let d = asm.split_edge(top, 1.).unwrap();
+        let top_rest = u32::try_from(asm.edges.len() - 1).unwrap();
+        (c, d, vec![(bottom_rest, true), (bottom, true)], vec![(top, false), (top_rest, false)])
+    } else {
+        (a, b, vec![(bottom, true)], vec![(top, false)])
+    };
+    // Exchanging u and v reverses the natural normal and therefore every use.
+    let mut bounds = if seam_at.is_some() {
+        let (seam, along) = asm.add_edge(3, seam, [0., 1.], [a, b]).unwrap();
+        assert!(along);
+        let mut uses = lower.clone();
+        uses.push((seam, true));
+        uses.extend(upper.clone());
+        uses.push((seam, false));
+        vec![Bound::Edges(uses)]
+    } else {
+        vec![Bound::Edges(lower.clone()), Bound::Edges(upper.clone())]
+    };
+    if swapped {
+        for bound in &mut bounds {
+            if let Bound::Edges(es) = bound {
+                reverse(es);
+            }
+        }
+    }
+    let wall = asm.add_face(4, surface, bounds, Some(0), !swapped).unwrap();
+    let plane = |z: f64| BSurface::Plane { origin: place([0., 0., z]), u_axis: place([1., 0., 0.]), v_axis: place([0., 1., 0.]) };
+    reverse(&mut lower);
+    reverse(&mut upper);
+    let bottom = asm.add_face(5, plane(0.), vec![Bound::Edges(lower)], Some(0), false).unwrap();
+    let top = asm.add_face(6, plane(14.), vec![Bound::Edges(upper)], Some(0), true).unwrap();
+    asm.finish(0, "frustum".into(), vec![vec![(wall, true), (bottom, true), (top, true)]], Kind::Solid).unwrap()
+}
+
+/// The boundary seam has two preimages with different paces (weights 1:2
+/// and 1:4). Both normal and cyclically turned solids have the hand-derived
+/// volume 196 mm^3 (`rational_frustum`). Without per-use boundary maps the
+/// repeated seam's pcurves jump a full knot width. Weight 2 is the unchanged
+/// periodic neighbour; its assertions alone already pass on main.
+#[test]
+fn a_frustum_with_different_parameters_on_its_two_seam_uses_keeps_its_volume() {
+    for turned in [false, true] {
+        for weight in [4., 2.] {
+            let solid = rational_frustum(weight, false, turned, Some(0));
+            assert!(!solid.sheet, "{:?}", solid.notes);
+            assert_eq!(solid.brep.faces.len(), 3);
+            let got = volume(&solid);
+            assert!((got - 196.).abs() < 1e-6, "turned {turned}, weight {weight}: {got}");
+        }
+    }
+}
+
+/// Both rims go once round the patch, with opposite senses. Missing seams
+/// and seams at the next ruling need the same cut along its boundary. The
+/// geometric solid is the frustum derived in `rational_frustum`: 196 mm^3,
+/// also after a cyclic turn or exchanging u/v (and hence the natural normal).
+/// Without geometric closure in the seam step the weight-4 cases are skipped
+/// there and later refused for a full-width UV jump. The preceding test keeps
+/// the already-importing weight-2 neighbour's volume and physical face count.
+#[test]
+fn spline_bands_get_a_boundary_seam_without_a_parameter_period() {
+    for swapped in [false, true] {
+        for turned in [false, true] {
+            for seam_at in [None, Some(1)] {
+                let solid = rational_frustum(4., swapped, turned, seam_at);
+                assert!(!solid.sheet, "{:?}", solid.notes);
+                assert_eq!(solid.brep.faces.len(), 3);
+                let got = volume(&solid);
+                assert!((got - 196.).abs() < 1e-6, "swapped {swapped}, turned {turned}, seam {seam_at:?}: {got}");
+            }
+        }
+    }
+}
+
 /// The 10 × 20 × 30 box with face `f` of [`FACES`] on `definition` (`own`: the definition's own
 /// normal points out of the box there), and the record surface that face got.
 fn box_with(f: usize, definition: &SweptSurface, own: bool) -> R<(Solid, BSurface)> {

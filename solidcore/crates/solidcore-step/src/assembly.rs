@@ -3006,6 +3006,13 @@ impl<'t> Assembly<'t> {
         // rounding while the uses beside it end on it: put on the range ([`onto_seam`]).
         onto_seam(&surface, &edge_loops, &mut pcs);
         self.raise_edges(&surface, &edge_loops, &pcs, took_given, nearest_in_closed_form(&label))?;
+        #[allow(clippy::print_stderr)]
+        for (li, (l, pc)) in edge_loops.iter().zip(&pcs).enumerate() {
+            for (ui, (&(e, forward), c)) in l.iter().zip(pc).enumerate() {
+                let endpoints = c.interval().map(|[a, b]| (pcurve::eval(c, a), pcurve::eval(c, b)));
+                eprintln!("FINAL face={} loop={li} use={ui} edge={e} forward={forward} endpoints={endpoints:?}", self.faces.get(fi).map_or(0, |f| f.origin));
+            }
+        }
         // Signed areas of the loops that close in (u, v).
         let periods = natural_periods(&surface);
         // Each use starts near where the one before it ends, along a bounded direction that
