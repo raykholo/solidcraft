@@ -47,6 +47,161 @@ use solidcore_ops::{
     EdgeOverflow, Error, FitKind, Order, SetBack, Turn, Unblendable,
 };
 
+/// The reported 40 x 40 x 20 block, pocket radius 10 down to z = 12, and a through
+/// capsule of radius 2 with end centres at y = +/- `half_straight`. Its volume before
+/// rounding is 32000 - 800 pi - 12 (8 h + 4 pi). The cyclic rotation maps (x,y,z) to
+/// (z,x,y), putting the pocket floor on x = 12 without changing the expected solid.
+fn slotted_pocket(half_straight: f64, across: bool) -> Body {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    let h = half_straight;
+    let block = make_box([-20.0, -20.0, 0.0], [40.0, 40.0, 20.0]).unwrap();
+    let pocket = make_cylinder([0.0, 0.0, 12.0], 10.0, 8.0).unwrap();
+    let body = boolean(block, pocket, BooleanOp::Subtract).unwrap().unwrap();
+    let profile = [
+        Curve::Line {
+            start: [2.0, -h, 12.0],
+            end: [2.0, h, 12.0],
+        },
+        Curve::Arc {
+            center: [0.0, h, 12.0],
+            axis: [0.0, 0.0, 1.0],
+            reference: [1.0, 0.0, 0.0],
+            radius: 2.0,
+            start: 0.0,
+            end: PI,
+        },
+        Curve::Line {
+            start: [-2.0, h, 12.0],
+            end: [-2.0, -h, 12.0],
+        },
+        Curve::Arc {
+            center: [0.0, -h, 12.0],
+            axis: [0.0, 0.0, 1.0],
+            reference: [1.0, 0.0, 0.0],
+            radius: 2.0,
+            start: PI,
+            end: 2.0 * PI,
+        },
+    ];
+    let slot = extrude(
+        &profile,
+        [0.0, 0.0, -1.0],
+        12.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let body = boolean(body, slot, BooleanOp::Subtract).unwrap().unwrap();
+    if across {
+        body.transform(&[
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+        .unwrap();
+    }
+    let want = 32_000.0 - 800.0 * PI - 12.0 * (8.0 * h + 4.0 * PI);
+    let got = volume(&body);
+    assert!(
+        (got - want).abs() < 1e-5,
+        "h {h}, across {across}: {got} != {want}"
+    );
+    body
+}
+
+/// Add the round over the floor outside the capsule. At floor radius q its height is
+/// H(q) = r - sqrt(r^2 - (q - (10-r))^2), for 10-r <= q <= 10. The capsule excludes
+/// angular measure L(q) = 4 asin(2/q) up to sqrt(h^2+4), then
+/// 4 acos((q^2+h^2-4)/(2 h q)) up to h+2, then zero. Hence the added volume is
+/// integral[(2 pi - L(q)) q H(q) dq]. At h=7 this gives the issue's 28774.7093 (r=3)
+/// and 28853.1852 (r=4) mm^3. The 0.02 mm^3 check allows integration error while the
+/// point checks distinguish the continued capsule from clipping by its two side planes.
+fn assert_round_over_floor_slot(radius: f64, across: bool, want: f64) {
+    use solidcore_ops::PointClass;
+
+    let body = slotted_pocket(7.0, across);
+    let at = |[x, y, z]| if across { [z, x, y] } else { [x, y, z] };
+    let foot = edge_at(&body, at([10.0, 0.0, 12.0]));
+    blend(&body, Blend::Round, &[foot], &[radius], &[], Corners::Filled)
+        .unwrap_or_else(|e| panic!("r {radius}, across {across}: {e:?}"));
+    let check = body
+        .check(CheckLevel::All)
+        .unwrap_or_else(|e| panic!("r {radius}, across {across}: check {e:?}"));
+    assert!(check.is_valid(), "r {radius}, across {across}: {check:?}");
+    let got = body
+        .volume(1e-8)
+        .unwrap_or_else(|e| panic!("r {radius}, across {across}: volume {e:?}"));
+    assert!(
+        (got - want).abs() < 0.02,
+        "r {radius}, across {across}: {got} != {want}"
+    );
+    // At y=9.25 the added height exceeds 0.5 and is less than 2 for both radii.
+    // At y=8.75 the capsule stays empty where either radius would add over 0.5 mm.
+    for (p, side) in [
+        ([0.0, 9.25, 12.5], PointClass::Inside),
+        ([0.0, -9.25, 12.5], PointClass::Inside),
+        ([0.0, 8.75, 12.5], PointClass::Outside),
+        ([0.0, -8.75, 12.5], PointClass::Outside),
+        ([0.0, 9.25, 14.0], PointClass::Outside),
+        ([5.0, 8.0, 12.5], PointClass::Inside),
+        ([0.0, 9.0, 12.5], PointClass::OnBoundary),
+        (
+            [0.0, 9.0, 12.0 + radius - (2.0 * radius - 1.0).sqrt()],
+            PointClass::OnBoundary,
+        ),
+    ] {
+        let got = body
+            .classify_point(at(p))
+            .unwrap_or_else(|e| panic!("r {radius}, across {across}, {p:?}: {e:?}"));
+        assert_eq!(got, side, "r {radius}, across {across}, {p:?}");
+    }
+}
+
+#[test]
+fn a_pocket_foot_round_continues_the_whole_floor_slot_through_its_fill() {
+    for (radius, want) in [(3.0, 28_774.7093), (4.0, 28_853.1852)] {
+        assert_round_over_floor_slot(radius, false, want);
+    }
+}
+
+#[test]
+fn a_pocket_foot_round_over_a_floor_slot_also_builds_on_a_vertical_floor() {
+    for (radius, want) in [(3.0, 28_774.7093), (4.0, 28_853.1852)] {
+        assert_round_over_floor_slot(radius, true, want);
+    }
+}
+
+/// Neighbours already right: r=1 just touches the long slot at y=+/-9; r=4 stays
+/// clear of the shorter slot ending at +/-5. Neither slot removes any of the round.
+/// Its full annular fill is 2 pi [(10-r) r^2 (1-pi/4) + r^3/6], by integrating H.
+#[test]
+fn pocket_foot_rounds_touching_or_clear_of_the_floor_slot_keep_their_volume() {
+    for (h, r) in [(7.0, 1.0), (3.0, 4.0)] {
+        let body = slotted_pocket(h, false);
+        let foot = edge_at(&body, [10.0, 0.0, 12.0]);
+        blend(&body, Blend::Round, &[foot], &[r], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("h {h}, r {r}: {e:?}"));
+        let check = body
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("h {h}, r {r}: check {e:?}"));
+        assert!(check.is_valid(), "h {h}, r {r}: {check:?}");
+        let base = 32_000.0 - 800.0 * PI - 12.0 * (8.0 * h + 4.0 * PI);
+        let fill = 2.0 * PI * ((10.0 - r) * r * r * (1.0 - PI / 4.0) + r * r * r / 6.0);
+        let got = body
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("h {h}, r {r}: volume {e:?}"));
+        assert!(
+            (got - base - fill).abs() < 0.02,
+            "h {h}, r {r}: {got} != {}",
+            base + fill
+        );
+    }
+}
+
 /// A knob of radius 20 and height 15 with `count` scallops: cylinders of radius 8 centred
 /// on its side at `phase` plus whole turns of 2 pi / `count` from +Y, cut from z = 2 up,
 /// each scallop's floor edge rounded at 5.

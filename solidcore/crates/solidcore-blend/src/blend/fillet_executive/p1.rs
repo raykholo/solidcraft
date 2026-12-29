@@ -119,7 +119,7 @@
 //!   edges are users of) must follow the deletions keeps them itself.
 //! - No recursion.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::blend::fillet_executive::p3::{
     ErrorInfo, ExecutionOptions, ExecutiveAccess, FilletExecutive,
@@ -502,6 +502,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             cliff_overflow: false,
             end_runs: Vec::new(),
             continued_cliffs: BTreeMap::new(),
+            cut_loops: BTreeSet::new(),
             open_ends: Vec::new(),
             overflow_first: false,
             classify_only: false,

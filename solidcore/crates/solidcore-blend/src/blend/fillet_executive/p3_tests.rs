@@ -7,7 +7,7 @@ use crate::boolean::topology_intersector::p1::{IntersectionResults, Intersection
 use crate::geom::solution_array::ObjectKind;
 use crate::intersect::point_class::ClassObjectKind;
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Handle(u8);
@@ -194,6 +194,7 @@ impl ExecutiveAccess<Handle> for Access {
             left_across: Vec::new(),
             return_across: Vec::new(),
             continued_cliffs: Vec::new(),
+            cut_loops: Vec::new(),
             wraps_past_both_ends: false,
             concave_overflow_trim: false,
             end_rim_passed: false,
@@ -817,6 +818,7 @@ fn state() -> FilletExecutive<Handle> {
         cliff_overflow: false,
         end_runs: Vec::new(),
         continued_cliffs: BTreeMap::new(),
+        cut_loops: BTreeSet::new(),
         open_ends: Vec::new(),
         overflow_first: false,
         classify_only: false,

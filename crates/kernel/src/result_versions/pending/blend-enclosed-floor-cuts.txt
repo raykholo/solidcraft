@@ -1,0 +1,1 @@
+blend: concave rounds crossed by enclosed floor cuts keep each complete opening through their fill (#42848)
