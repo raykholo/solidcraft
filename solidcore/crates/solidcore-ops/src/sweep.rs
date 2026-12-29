@@ -1111,6 +1111,14 @@ fn extrude_matching(
 ) -> Result<Body> {
     making("extrude", |k| {
         let made = parsed!(parse(k, profile));
+        // At a closing spline joint the corner moves along the generator with height.
+        // Draft the original walls and intersect their definitions, rather than ruling
+        // the final trimmed offset to the entire generator. No opening corner is changed.
+        let neutral = if cap && draft > 0.0 {
+            kextrude::closing_spline_profile(k, &made.curves, v3(direction), &DRAFT)?
+        } else {
+            None
+        };
         let drafted = (draft != 0.0).then(|| Draft {
             angle_deg: degrees(draft),
             corner: match corner {
@@ -1125,12 +1133,17 @@ fn extrude_matching(
             &made.curves,
             v3(direction),
             distance,
-            drafted,
+            drafted.filter(|_| neutral.is_none()),
             cap,
             &DRAFT,
             matching,
         ) {
-            Ok(TaperExtrude::Solid(r)) => finish_closed(k, r, expect),
+            Ok(TaperExtrude::Solid(mut r)) => {
+                if let Some(origin) = neutral {
+                    parsed!(draft_closing_walls(k, &mut r, origin, v3(direction), draft)?);
+                }
+                finish_closed(k, r, expect)
+            }
             Ok(TaperExtrude::Refused(r)) => Ok(Err(refused(r))),
             Err(SolidError::InvalidInput { operation, .. }) if operation == kextrude::OP => {
                 Ok(Err(Error::Argument))
@@ -1138,6 +1151,38 @@ fn extrude_matching(
             Err(e) => Ok(Err(status(e))),
         }
     })
+}
+
+/// Draft the walls of a straight extrusion of a closing spline profile, about
+/// `origin` in its original profile plane. Used also by adapters which keep their
+/// own extrusion input checks. The caller selects this construction with
+/// [`kextrude::closing_spline_profile`]; opening corners need their corner rule.
+///
+/// # Errors
+/// The draft's typed refusal, or the kernel's surface and intersection errors.
+pub fn draft_closing_walls(
+    k: &mut Kernel,
+    body: &mut Brep,
+    origin: Vec3,
+    pull: Vec3,
+    angle: f64,
+) -> solidcore::Result<Result<()>> {
+    crate::offset::complete_uv_trims(k, body)?;
+    let faces = kextrude::straight_extrusion_walls(k, body, pull)?;
+    eprintln!("DIAG draft walls={} origin={origin:?} pull={pull:?} angle={angle}", faces.len());
+    let lean = solidcore::offset::draft::Draft::new(origin, pull, pull, angle)?;
+    let surfaces = match solidcore::offset::draft::draft_surfaces(k, body, &faces, &lean)? {
+        Ok(surfaces) => surfaces,
+        Err(refusal) => {
+            eprintln!("DIAG draft surfaces refused={refusal:?}");
+            return Ok(Err(crate::offset::draft_refused(refusal)));
+        }
+    };
+    let mut exec = solidcore::offset::offset_faces::OffsetFacesExecutive::new();
+    let moved = exec.move_draft_onto(k, body, &faces, surfaces);
+    eprintln!("DIAG draft intersections result={moved:?} faces={}", body.face_list().len());
+    moved?;
+    Ok(Ok(()))
 }
 
 /// A drafted solid whose far cap may be about as narrow as the tolerance (#32256), made by

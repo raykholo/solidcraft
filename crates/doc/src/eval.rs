@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
-use cad_values::{Loop2, Plane, Region2, Vec2, Vec3};
+use cad_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use solidcraft_geom::{Mesh, UnitVec3, regions_apart};
 use solidcraft_kernel::api::TessPlan;
@@ -26597,9 +26597,15 @@ fn feature_tools_with_constructor(
                 let mut tools = Vec::new();
                 // `taper2 == -taper` (to 1e-12 rad, so an expression that rounds differently still counts) drafts one plane through
                 // the profile: the second side's walls continue the first side's, so the tool is
-                // one drafted extrusion through the start plane, one wall per curve. (To a curved
-                // face the first side is cut back on its own, below.)
-                if a != 0.0 && b != 0.0 && (taper + taper2).abs() <= 1e-12 && target.is_none() {
+                // one drafted extrusion through the start plane, one wall per curve, for lines
+                // and arcs. A free curve's parallel is not another curve of the same degree:
+                // fitting a start section and drafting that fit changes the offset family.
+                // Those profiles keep their original section for each side, below.
+                // (To a curved face the first side is cut back on its own, below.)
+                let analytic =
+                    regions.iter().all(|r| r.loops().all(|l| l.segs.iter().all(|s| matches!(s, Seg2::Line { .. } | Seg2::Arc { .. }))));
+                eprintln!("DIAG dispatch analytic={analytic} a={a} b={b} taper={taper} taper2={taper2}");
+                if a != 0.0 && b != 0.0 && (taper + taper2).abs() <= 1e-12 && target.is_none() && analytic {
                     let ((c0, s0), (c1, s1)) = (at(base + a), at(base + b));
                     for (k, r) in regions.iter().enumerate() {
                         let roles = crate::lineage::ProfileRoles {
@@ -26647,6 +26653,7 @@ fn feature_tools_with_constructor(
                                     thin: None,
                                 };
                                 let tool = drafted_tool(&ss, r, &start_plane, (0.0, reach.abs()), reach.signum(), taper, extent.corner, roles, notes);
+                                eprintln!("DIAG side reach={reach} taper={taper} made={:?}", tool.as_ref().map(|_| ()));
                                 out.push(tool.map_err(|e| refused_draft(e, name, k, &regions))?);
                             }
                         }
@@ -26690,7 +26697,11 @@ fn feature_tools_with_constructor(
                     } else if first.len() == second.len() {
                         // The two halves of each profile share the profile at the start plane:
                         // one union joins them there.
-                        first.iter().zip(&second).map(|(f1, f2)| union_all(&[f1, f2])).collect::<Result<_>>()?
+                        first.iter().zip(&second).map(|(f1, f2)| {
+                            let joined = union_all(&[f1, f2]);
+                            eprintln!("DIAG union made={:?}", joined.as_ref().map(|_| ()));
+                            joined
+                        }).collect::<Result<_>>()?
                     } else {
                         let all: Vec<&Traced> = first.iter().chain(&second).collect();
                         vec![union_all(&all)?]
