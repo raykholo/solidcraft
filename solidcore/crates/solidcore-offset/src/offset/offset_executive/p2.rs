@@ -2244,8 +2244,11 @@ impl OffsetExecutive {
                 Some(copy) => copy,
                 None => &mut *original,
             };
-            let mut shell =
-                run_shell_offset(kernel, source, options, faces, notifications, splits)?;
+            shell_diagnostic(kernel, "offset begin");
+            let made = run_shell_offset(kernel, source, options, faces, notifications, splits);
+            shell_diagnostic(kernel, "offset end");
+            eprintln!("DIAG offset error={:?}", made.as_ref().err());
+            let mut shell = made?;
             // (not upstream, solidcore#3762) a sharp inward shell that is no manifold solid
             // where a neck narrower than two walls joins two heads (the neck's faces' insets
             // run back over the heads' faces): the cavity is made again from the body with
@@ -2285,7 +2288,8 @@ impl OffsetExecutive {
             }
             // (a runaway fit's shell states its coarser tolerance: its nets are fitted to it)
             let fit_tolerance = tolerance.max(shell.tolerance());
-            OffsetExecutive::replace_implicit_offsets(
+            shell_diagnostic(kernel, "replace implicit begin");
+            let replaced = OffsetExecutive::replace_implicit_offsets(
                 kernel,
                 &mut shell,
                 fit_tolerance,
@@ -2294,8 +2298,10 @@ impl OffsetExecutive {
                     attributes: &mut *notifications.attributes,
                     key_of: notifications.result_key_of,
                 },
-            )?;
-
+            );
+            eprintln!("DIAG replace implicit error={:?}", replaced.as_ref().err());
+            shell_diagnostic(kernel, "replace implicit end");
+            replaced?;
             if options.create_offset_solid && !input_is_manifold {
                 // Continuation cpp:300–325: only after MergeBrep succeeds is the
                 // original consumed. StitchFaces starts at tolerance / 10.0 and
@@ -2402,14 +2408,18 @@ impl OffsetExecutive {
                 return Ok(shell);
             }
 
-            let mut shell = shell_difference(
+            shell_diagnostic(kernel, "difference begin");
+            let difference = shell_difference(
                 kernel,
                 &mut input,
                 shell,
                 options.offset.distance,
                 tolerance,
                 notifications,
-            )?;
+            );
+            shell_diagnostic(kernel, "difference end");
+            eprintln!("DIAG difference error={:?}", difference.as_ref().err());
+            let mut shell = difference?;
             // (not upstream) a shell of a manifold solid is a manifold solid or a refusal (the
             // ops contract, `finish`): the guard above refuses a shell that is no closed
             // manifold solid where the shell is the result, and this final gate refuses a
@@ -3102,7 +3112,11 @@ impl OffsetExecutive {
             let status = self.squeeze_untrimmed_ends(kernel, original, &mut offset, notifications);
             self.set_offset_brep(offset);
             status?;
-            let gap_ends = self.close_loop_gaps(kernel, original, notifications)?;
+            shell_diagnostic(kernel, "gaps begin");
+            let gaps = self.close_loop_gaps(kernel, original, notifications);
+            shell_diagnostic(kernel, "gaps end");
+            eprintln!("DIAG gaps error={:?}", gaps.as_ref().err());
+            let gap_ends = gaps?;
 
             // Not upstream (WR-531; the fork's tangency-labs/smlib@d5dadaa): a vertex where
             // one face closes on itself to a point (a cone's apex, the tip of a drilled hole:
@@ -3293,7 +3307,11 @@ impl OffsetExecutive {
                 Some(offset) if self.shell_cavity => Some(vertex_balls(offset)?),
                 _ => None,
             };
-            let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            shell_diagnostic(kernel, "merge begin");
+            let merged = self.piecewise_merge(kernel, original, Some(&mut *notifications));
+            shell_diagnostic(kernel, "merge end");
+            eprintln!("DIAG merge error={:?}", merged.as_ref().err());
+            let mut result = merged?;
             let made_by_merge = match before_merge {
                 Some(before) => vertices_made(&result, &before)?,
                 None => Vec::new(),
@@ -7117,6 +7135,16 @@ fn run_shell_offset_closing(
         gaps,
         notifications,
     )
+}
+
+fn shell_diagnostic(kernel: &Kernel, phase: &str) {
+    eprintln!(
+        "DIAG {phase} blend={:?} pairs={} starts={} trim_pieces={}",
+        kernel.blend_counts.get(),
+        kernel.work_counters.face_pairs(),
+        kernel.work_counters.ssi_starts_solved(),
+        kernel.work_counters.trim_bisection_pieces(),
+    );
 }
 
 fn shell_difference(

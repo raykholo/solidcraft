@@ -4154,7 +4154,7 @@ fn offset_net(
             .max(RELAX_AFTER_MIN)
     };
     let (allowed_u, allowed_v) = (allowed(&sub), allowed(&svb));
-    for _round in 0..MAX_ROUNDS {
+    for round in 0..MAX_ROUNDS {
         k.check_cancelled(OP)?;
         if budgeted && (extra_u.len() > allowed_u || extra_v.len() > allowed_v) {
             return Ok(None);
@@ -4164,6 +4164,9 @@ fn offset_net(
         let gu = greville(&ku);
         let gv = greville(&kv);
         let (nu_g, nv_g) = (gu.len(), gv.len());
+        eprintln!(
+            "DIAG offset fit round={round} grid={nu_g}x{nv_g} budgeted={budgeted} distance={d} tolerance={tol}"
+        );
         // the exact offset at the net's Greville points, a row of them per item
         let grid_row = |wk: &Kernel, i: usize| -> Result<Vec<Vec3>> {
             wk.check_cancelled(OP)?;

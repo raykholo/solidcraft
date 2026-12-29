@@ -917,7 +917,10 @@ pub fn shell_with_walls(
             // taken as given, as a boolean or a blend under Closed takes its operands'; proving
             // it here cost the certified volume sign and a validity check on every shell
             // (T-5017: a third of a refusal) and stood for no proof the caller asked for
-            let room = room_of_proved(k, b, &open, inward)?;
+            eprintln!("DIAG room begin wall={inward}");
+            let room = room_of_proved(k, b, &open, inward);
+            eprintln!("DIAG room end wall={inward} answer={room:?}");
+            let room = room?;
             if let Err(e) = room {
                 return Ok(Err(e));
             }

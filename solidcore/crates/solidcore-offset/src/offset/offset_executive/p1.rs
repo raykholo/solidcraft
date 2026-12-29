@@ -1955,6 +1955,10 @@ impl OffsetExecutive {
                 offset.offset_distance(),
                 brep.tolerance(),
             );
+            eprintln!(
+                "DIAG fit face={f:?} distance={} tolerance={approximation_tol_3d} coarsest={coarsest}",
+                offset.offset_distance(),
+            );
             let (approximation, bound, _) = offset_sheet_surface(
                 kernel,
                 offset,
@@ -1962,6 +1966,7 @@ impl OffsetExecutive {
                 coarsest,
                 kernel.uncertified(),
             )?;
+            eprintln!("DIAG fit done face={f:?} bound={bound}");
             // (not upstream) a net whose sliver end the check would refuse is made again over the
             // domain without it, as a shrink that ended there would have left the face
             if let Some(mut domain) =

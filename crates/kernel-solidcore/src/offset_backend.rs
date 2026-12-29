@@ -403,9 +403,23 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
     // A refusal comes with the kernel's own, where the shell itself was refused.
     let once = |t: f64, rules: ShellRules| {
         crate::validation::validating(crate::Validation::EachStep, || {
-            let (result, walls) =
-                tagged.shell_faces_with_walls(&opened, -t, rules).map_err(|e| Box::new((refused("shell", Some(t), e.clone()), Some(e))))?;
-            finish_run("shell", b, &sb, order.clone(), result).map(|made| (made, walls)).map_err(|e| Box::new((e, None)))
+            let started = std::time::Instant::now();
+            eprintln!("DIAG shell attempt begin wall={t} rules={rules:?}");
+            let made = tagged.shell_faces_with_walls(&opened, -t, rules);
+            eprintln!(
+                "DIAG shell attempt end wall={t} rules={rules:?} elapsed={:?} error={:?}",
+                started.elapsed(),
+                made.as_ref().err(),
+            );
+            let (result, walls) = made.map_err(|e| Box::new((refused("shell", Some(t), e.clone()), Some(e))))?;
+            eprintln!("DIAG shell validation begin wall={t}");
+            let finished = finish_run("shell", b, &sb, order.clone(), result);
+            eprintln!(
+                "DIAG shell validation end wall={t} elapsed={:?} error={:?}",
+                started.elapsed(),
+                finished.as_ref().err(),
+            );
+            finished.map(|made| (made, walls)).map_err(|e| Box::new((e, None)))
         })
         .0
     };

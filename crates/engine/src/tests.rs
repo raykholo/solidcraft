@@ -10873,6 +10873,33 @@ fn a_variable_round_peaking_halfway_round_a_cone_rim_builds_at_every_height() {
     }
 }
 
+/// Diagnostic reproduction of S0791 (#25065), not an expected refusal. A closed rim's
+/// law rises from 0.07 to 0.14 halfway round and returns to 0.07. All rounding is in the
+/// top 2 * 0.14 slab: even discarding that entire slab leaves volume
+/// pi * 0.5^2 * (1000 - 0.28); the sharp cylinder has volume 250 pi.
+#[cfg(feature = "solidcore")]
+#[test]
+fn diagnose_closed_shell_of_a_tall_cylinder_with_a_variable_top_round() {
+    solidcraft_kernel::rigor::following_designs(|| {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"radius": 0.5, "height": 1000, "base": [0, 0, 0], "body_name": "Part"}));
+        run(
+            &mut s,
+            "solid.fillet",
+            json!({"body": "Part", "edges": [[0, -0.5, 1000]], "type": "variable", "radius": 0.07, "radius2": 0.07, "start": [0.5, 0, 1000], "mid": [[0.5, 0.14]], "smooth": false}),
+        );
+        eprintln!("DIAG S0791 part built; measuring before shell");
+        let outer = total_volume(&s);
+        assert!((PI * 0.25 * 999.72..250.0 * PI).contains(&outer), "S0791 rounded volume {outer}");
+        let started = std::time::Instant::now();
+        eprintln!("DIAG S0791 command begin");
+        let done = s.execute("solid.shell", &json!({"body": "Part", "faces": [], "thickness": 0.06, "direction": "inside"}));
+        eprintln!("DIAG S0791 command end elapsed={:?} result={done:?}", started.elapsed());
+        // This probe records either answer: the reported defect is work before the answer.
+        // It deliberately pins neither a refusal nor a timing as correct behaviour.
+    });
+}
+
 /// The volume of the cone frustum 25 to 15 in radius and 30 high whose top rim has a variable fillet
 /// of 1 mm at the rim's start, 2 mm halfway round and 1 mm back at the start, the radius straight
 /// between them. The frustum has pi 30 (25^2 + 25 15 + 15^2) / 3 = 12250 pi. Its wall leaves the top
