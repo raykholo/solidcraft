@@ -15,7 +15,8 @@
 //! same algebra, but only the first keeps their cancellation near the face's focal
 //! distance. It does so only where the offset is not proved short of that distance
 //! (`offset_near_focal`, #19306); elsewhere, and in the floating-point jets, it keeps the
-//! fork's sum.
+//! fork's sum. Held setbacks keep the constant term of their current offset in that
+//! expansion too, and add only its varying remainder ([`held_offset_series`]).
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -1179,6 +1180,46 @@ fn offset_at<T: GnScalar>(w: &[V3<T>], deg: usize, a: usize, b: usize) -> V3<T> 
     w.get(a * (deg + 1) + b).copied().unwrap_or(vz)
 }
 
+/// The joint expansion of `S + d0 N`, composed with the foot's parameter series. A held
+/// setback's offset depends on both feet, so its constant term is known only after both
+/// normals have been computed. Keep that term in the joint expansion and add only the
+/// varying remainder times the normal afterwards: `S + d N = (S + d0 N) + (d - d0) N`.
+/// In an enclosure each base point has its own `d0`; the remainder's constant term is
+/// identically zero, including when the enclosure of `d0` has width.
+fn held_offset_series<T: GnScalar>(
+    pf: &Partials<T>,
+    d0: T,
+    parameters: [&Ser<T>; 2],
+    tr: Trunc,
+) -> Result<VSer<T>> {
+    let top = (tr.s() + tr.e()).min(tr.degree());
+    let coefficients = offset_taylor(pf, d0, top)?;
+    let [u, v] = parameters;
+    let (mut du, mut dv) = (u.masked(tr), v.masked(tr));
+    let zero = T::of(0.0);
+    du.set(0, 0, zero);
+    dv.set(0, 0, zero);
+    let mut out = VSer::constant(V3 {
+        x: zero,
+        y: zero,
+        z: zero,
+    });
+    let mut pu = Ser::constant(T::of(1.0));
+    for a in 0..=top {
+        let mut pv = Ser::constant(T::of(1.0));
+        for b in 0..=(top - a) {
+            let mono = pu.mul_valued(&pv, a, b, tr);
+            let c = offset_at(&coefficients, top, a, b);
+            for (component, coefficient) in out.a.iter_mut().zip([c.x, c.y, c.z]) {
+                component.add_scaled_from(&mono, coefficient, a + b, tr);
+            }
+            pv = pv.mul_valued(&dv, b, 1, tr);
+        }
+        pu = pu.mul_valued(&du, a, 1, tr);
+    }
+    Ok(out)
+}
+
 /// An equal setback d has radius d * (1 + q) / sqrt((1 - q) * (1 + q)), where
 /// q is the dot product of the unit normals towards the centre. Both factors must be
 /// positive over the station or enclosure. Treating q as a series retains its dependence
@@ -1542,16 +1583,30 @@ pub fn gn_evaluate_vn<T: GnScalar>(
         if !sys.hold && tr.e() >= 1 {
             tau.set(0, 1, T::of(1.0));
         }
-        for ((((centre, foot), normal), side), radius) in v_out
+        let [u0, v0, u1, v1] = x;
+        let parameters = [[u0, v0], [u1, v1]];
+        let offsets = v_out
             .iter_mut()
             .zip(&f_out)
             .zip(&n_out)
             .zip(sys.side)
-            .zip(&radii)
+            .zip(&radii);
+        for (((((centre, foot), normal), side), radius), (pf, parameters)) in
+            offsets.zip(sys.p.into_iter().zip(parameters))
         {
             let offset = radius.mul(&tau, tr);
             offset.scale_into(T::of(side), tr, &mut w);
-            foot.add_times_into(normal, &w, tr, centre);
+            let d0 = w.at(0, 0);
+            if offset_near_focal(pf, d0) {
+                if tr.s() == 0 && tr.e() == 0 {
+                    eprintln!("DIAG held_joint point enclosure, reference offsets={:?}", sys.r);
+                }
+                let joint = held_offset_series(pf, d0, parameters, tr)?;
+                w.set(0, 0, zero_s);
+                joint.add_times_into(normal, &w, tr, centre);
+            } else {
+                foot.add_times_into(normal, &w, tr, centre);
+            }
         }
     }
     let [v0, v1] = v_out;
@@ -2248,7 +2303,8 @@ fn offset_taylor_deg0<T: GnScalar>(pf: &Partials<T>, d0: T) -> Result<V3<T>> {
 }
 
 /// Evaluates `G` at `Trunc(0, 0)` directly on the stack (zero heap allocations), matching
-/// `gn_evaluate(sys, x, Trunc(0, 0))` bit for bit.
+/// `gn_evaluate(sys, x, Trunc(0, 0))` bit for bit. A held offset's enclosure near a focal
+/// distance uses the joint series evaluation instead.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gn_evaluate_point_ref<T: GnScalar>(
     p: [&Partials<T>; 2],
@@ -2381,6 +2437,26 @@ pub(crate) fn gn_evaluate_point_ref<T: GnScalar>(
         }
     };
     if let Some(offsets) = radii {
+        let near_focal = p
+            .into_iter()
+            .zip(offsets)
+            .zip(side)
+            .any(|((pf, offset), side)| offset_near_focal(pf, offset * T::of(side)));
+        if near_focal {
+            let sys = GnSystem {
+                p,
+                leader: leader.clone(),
+                tangent: tangent.clone(),
+                r,
+                side,
+                hold: true,
+                law,
+                rule,
+            };
+            let parameters = x.map(Ser::constant);
+            let (g, _) = gn_evaluate(&sys, &parameters, Trunc::new(0, 0)?)?;
+            return Ok(g.each_ref().map(|coefficient| coefficient.at(0, 0)));
+        }
         for ((((centre, foot), normal), sidef), offset) in v_out
             .iter_mut()
             .zip(f_out)
@@ -2592,7 +2668,8 @@ fn held_angle_point<T: GnScalar>(
 
 /// Evaluates both the residual `G(x)` at `tau = 1` and the Jacobian `dG/dx` on the stack
 /// without cloning `leader`/`tangent` or allocating series, matching [`gn_linearize`] bit
-/// for bit.
+/// for bit. A held offset's enclosure near a focal distance uses the joint series
+/// evaluation instead, retaining the cancellation in the Jacobian as in the higher jets.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gn_linearize_ref<T: GnScalar>(
     p: [&Partials<T>; 2],
@@ -2629,6 +2706,51 @@ pub(crate) fn gn_linearize_ref<T: GnScalar>(
     };
     let f0_const = eval_face_dual(p0, d00, has_law, eq, zero, zero, wt0.as_deref())?;
     let f1_const = eval_face_dual(p1, d01, has_law, eq, zero, zero, wt1.as_deref())?;
+    if let Some(size) = held.filter(|_| T::JOINT_OFFSET) {
+        let normals = [f0_const.1, f1_const.1];
+        let radii = match size {
+            StationSize::Setbacks(d) => equal_setback_radius_dual(normals, side, d)?,
+            StationSize::Angle(angle) => held_angle_radius_dual(normals, side, angle)?,
+        };
+        let near_focal = p
+            .into_iter()
+            .zip(radii)
+            .zip(side)
+            .any(|((pf, radius), side)| offset_near_focal(pf, radius.c0 * T::of(side)));
+        if near_focal {
+            let sys = GnSystem {
+                p,
+                leader: leader.clone(),
+                tangent: tangent.clone(),
+                r,
+                side,
+                hold: true,
+                law,
+                rule,
+            };
+            let tr = Trunc::new(0, 1)?;
+            let mut residual = [zero; 4];
+            let mut jacobian = [[zero; 4]; 4];
+            for column in 0..4 {
+                let mut parameters = x.map(Ser::constant);
+                for (index, parameter) in parameters.iter_mut().enumerate() {
+                    if index == column {
+                        parameter.set(0, 1, one);
+                    }
+                }
+                let (g, _) = gn_evaluate(&sys, &parameters, tr)?;
+                if column == 0 {
+                    residual = g.each_ref().map(|coefficient| coefficient.at(0, 0));
+                }
+                for (row, coefficient) in jacobian.iter_mut().zip(&g) {
+                    if let Some(entry) = row.get_mut(column) {
+                        *entry = coefficient.at(0, 1);
+                    }
+                }
+            }
+            return Ok((residual, jacobian));
+        }
+    }
     let f0_u = eval_face_dual(p0, d00, has_law, eq, one, zero, wt0.as_deref())?;
     let f0_v = eval_face_dual(p0, d00, has_law, eq, zero, one, wt0.as_deref())?;
     let f1_u = eval_face_dual(p1, d01, has_law, eq, one, zero, wt1.as_deref())?;
@@ -4859,6 +4981,135 @@ mod tests {
                 width <= 2.0 * closed + 1e-12,
                 "width {width:e} against the closed form's {closed:e}"
             );
+        }
+    }
+
+    /// The supports at the low end of the reported shaft's ellipse, or its mirror in x.
+    /// The cylinder foot is d below the edge; the plane foot is d along (cos t, 0, -sin t)
+    /// towards the axis. Both have normal offset rho = d (1 + sin t) / cos t.
+    fn slanted_shaft_feet(d: f64, mirror: f64) -> [Partials<f64>; 2] {
+        let (radius, height) = (7.0865, 23.1963);
+        let (sine, cosine) = det::sin_cos(64.1593_f64.to_radians());
+        let low = height - radius * sine / cosine;
+        let vector = |x: f64, y: f64, z: f64| V3 { x, y, z };
+        let mut cylinder = Partials::default();
+        // S(u, v) = (mirror R cos u, mirror R sin u, v), at u = 0.
+        for order in 0..=MAX_K {
+            let (x, y) = match order & 3 {
+                0 => (mirror * radius, 0.0),
+                1 => (0.0, mirror * radius),
+                2 => (-mirror * radius, 0.0),
+                _ => (0.0, -mirror * radius),
+            };
+            cylinder.set(order, 0, vector(x, y, 0.0));
+        }
+        cylinder.set(0, 0, vector(mirror * radius, 0.0, low - d));
+        cylinder.set(0, 1, vector(0.0, 0.0, 1.0));
+        let mut plane = Partials::default();
+        plane.set(
+            0,
+            0,
+            vector(mirror * (radius - d * cosine), 0.0, low + d * sine),
+        );
+        plane.set(1, 0, vector(cosine, 0.0, -mirror * sine));
+        plane.set(0, 1, vector(0.0, 1.0, 0.0));
+        [cylinder, plane]
+    }
+
+    /// #42996: R = 7.0865, tilt = 64.1593 degrees. The radius at the low tip is
+    /// rho = d (1 + sin t) / cos t, so the fold is at d = R cos t / (1 + sin t),
+    /// between 1.62 and 1.63 mm (the reported 1.6499 is about 1.5% past it).
+    /// Near that size `V_u = (0, mirror (R - rho), 0)`. Its enclosure must retain
+    /// R - rho, rather than adding widths proportional to R and rho independently.
+    #[test]
+    fn a_held_setback_keeps_the_slanted_shafts_focal_cancellation() {
+        let radius = 7.0865;
+        let (sine, cosine) = det::sin_cos(64.1593_f64.to_radians());
+        let limit = radius * cosine / (1.0 + sine);
+        assert!((1.62..1.63).contains(&limit));
+        assert!((1.014..1.016).contains(&(1.6499 / limit)));
+        for mirror in [-1.0, 1.0] {
+            // The neighbour at half the limit is well clear of the fold and must keep
+            // its existing enclosure too; 0.995 is the rim search's near-limit candidate.
+            for share in [0.5, 0.995] {
+                let case = format!("mirror {mirror}, share {share}");
+                let d = share * limit;
+                let rho = share * radius;
+                let partials = slanted_shaft_feet(d, mirror);
+                let enclosed = partials.each_ref().map(|p| {
+                    let mut out = Partials::default();
+                    for a in 0..=MAX_K {
+                        for b in 0..=(MAX_K - a) {
+                            let p = p.at(a, b);
+                            out.set(
+                                a,
+                                b,
+                                V3 {
+                                    x: Ivl::from(p.x),
+                                    y: Ivl::from(p.y),
+                                    z: Ivl::from(p.z),
+                                },
+                            );
+                        }
+                    }
+                    out
+                });
+                let zero = VSer::constant(V3 {
+                    x: Ivl::from(0.0),
+                    y: Ivl::from(0.0),
+                    z: Ivl::from(0.0),
+                });
+                let [first, second] = &enclosed;
+                let mut sys = GnSystem {
+                    p: [first, second],
+                    leader: zero.clone(),
+                    tangent: zero,
+                    // Deliberately the reference wedge's offsets, far from rho: the
+                    // joint expansion must use the current normals' radius instead.
+                    r: [0.1; 2],
+                    side: [-1.0; 2],
+                    hold: true,
+                    law: None,
+                    rule: Some(StationRule::EqualSetback([d; 2])),
+                };
+                let half = 1e-5;
+                let mut parameters = core::array::from_fn(|_| Ser::constant(Ivl::from(0.0)));
+                parameters[0].set(1, 0, Ivl::new(1.0 - half, 1.0 + half));
+                let tr = Trunc::new(1, 0).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let (_, _, centre, _) = gn_evaluate_vn(&sys, &parameters, tr)
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                for (coordinate, component) in centre.a.iter().enumerate() {
+                    let derivative = component.at(1, 0);
+                    let expected = if coordinate == 1 {
+                        mirror * (radius - rho)
+                    } else {
+                        0.0
+                    };
+                    let closed_width = 2.0 * half * expected.abs();
+                    assert!(
+                        derivative.lo <= expected && expected <= derivative.hi,
+                        "{case}, coordinate {coordinate}: {derivative:?} misses {expected}"
+                    );
+                    assert!(
+                        derivative.hi - derivative.lo <= 2.0 * closed_width + 1e-9,
+                        "{case}, coordinate {coordinate}: {derivative:?}, width {closed_width}"
+                    );
+                }
+                // q = sin(t) cos(u), so rho''(0) = -rho sin(t) / cos(t)^2.
+                // Retain that variation as well as tau's: V = S - tau rho(u) N.
+                sys.hold = false;
+                let tr = Trunc::new(2, 1).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let (_, _, centre, _) = gn_evaluate_vn(&sys, &parameters, tr)
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let [x, y, _] = &centre.a;
+                let second = 0.5 * mirror * (-radius + rho + rho * sine / (cosine * cosine));
+                for (actual, expected) in [(x.at(2, 0), second), (y.at(1, 1), -mirror * rho)] {
+                    assert!(
+                        actual.lo <= expected && expected <= actual.hi,
+                        "{case}: {actual:?} misses the varying offset coefficient {expected}"
+                    );
+                }
+            }
         }
     }
 

@@ -47818,6 +47818,164 @@ fn a_closed_rim_of_one_edge_keeps_its_chamfer_setbacks_everywhere() {
     }
 }
 
+/// The reported shaft, cut below the plane sin(t) x + cos(t) (z - h) = 0.
+/// `flat` removes everything below y = its corner plus its width. The other cutter faces
+/// are outside the shaft. `mirror` reflects the part in x by reversing the end's tilt.
+fn shaft_with_a_slanted_end(
+    [radius, height, tilt, end_height, half_box]: [f64; 5],
+    flat: Option<[f64; 2]>,
+    mirror: f64,
+    case: &str,
+) -> Body {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    all_fixes();
+    let shaft = make_cylinder([0.0; 3], radius, height)
+        .unwrap_or_else(|e| panic!("{case}: cylinder: {e:?}"));
+    let cutter = make_box(
+        [-half_box, -half_box, 0.0],
+        [2.0 * half_box, 2.0 * half_box, half_box],
+    )
+    .unwrap_or_else(|e| panic!("{case}: end cutter: {e:?}"));
+    let mut transform = turn_about(1, mirror * tilt);
+    transform[3][2] = end_height;
+    cutter
+        .transform(&transform)
+        .unwrap_or_else(|e| panic!("{case}: move cutter: {e:?}"));
+    let shaft = boolean(shaft, cutter, BooleanOp::Subtract)
+        .unwrap_or_else(|e| panic!("{case}: slanted cut: {e:?}"))
+        .unwrap_or_else(|| panic!("{case}: slanted cut left nothing"));
+    let Some([corner, width]) = flat else {
+        return shaft;
+    };
+    let cutter = make_box(
+        [-2.0 * radius, corner, -1.0],
+        [4.0 * radius, width, height + 3.0],
+    )
+    .unwrap_or_else(|e| panic!("{case}: flat cutter: {e:?}"));
+    boolean(shaft, cutter, BooleanOp::Subtract)
+        .unwrap_or_else(|e| panic!("{case}: flat cut: {e:?}"))
+        .unwrap_or_else(|| panic!("{case}: flat cut left nothing"))
+}
+
+/// #42996's three parts and their mirrors. Before chamfering, V = pi R^2 h for the
+/// full shaft. With y >= a, V = h (R^2 acos(a/R) - a sqrt(R^2-a^2)): the integral of
+/// the end's -x tan(t) term vanishes by symmetry. A refusal must preserve that body.
+#[test]
+fn an_oversized_chamfer_of_a_slanted_shaft_end_is_refused() {
+    for (dimensions, flat, distance, pick) in [
+        (
+            [7.0865, 44.9154, 64.1593, 23.1963, 179.661_565_278_174_18],
+            None,
+            1.6499,
+            [0.9198, 7.0266, 21.297_070_027_331_52],
+        ),
+        (
+            [28.4803, 244.2805, 71.4583, 130.8872, 977.122_167_279_064_3],
+            Some([-83.3231, 85.4409]),
+            7.0115,
+            [-5.4375, 27.9564, 147.098_844_027_782_77],
+        ),
+        (
+            [8.7585, 36.6743, 19.7231, 24.7758, 146.697_121_962_564_55],
+            Some([-23.2118, 26.2755]),
+            8.204,
+            [3.1573, 8.1696, 23.643_890_247_880_3],
+        ),
+    ] {
+        for mirror in [-1.0, 1.0] {
+            let case = format!("R {}, tilt {}, mirror {mirror}", dimensions[0], dimensions[2]);
+            let body = shaft_with_a_slanted_end(dimensions, flat, mirror, &case);
+            let radius = dimensions[0];
+            let area = flat.map_or(PI * radius * radius, |[corner, width]| {
+                let a = corner + width;
+                radius * radius * (a / radius).acos() - a * (radius * radius - a * a).sqrt()
+            });
+            let expected = dimensions[3] * area;
+            let before = volume(&body);
+            assert!((before - expected).abs() < 1e-3, "{case}: {before} != {expected}");
+            let [x, y, z] = pick;
+            // Report picks are rounded in x and y; the command chooses their nearest edge.
+            let seed = nearest_edge(&body, [mirror * x, y, z]);
+            let chain = tangent_chain(&body, None, &[seed], &[], 2.0_f64.to_radians())
+                .unwrap_or_else(|e| panic!("{case}: rim chain: {e:?}"));
+            let edges = chain.members;
+            let refused = blend(
+                &body,
+                Blend::Chamfer,
+                &edges,
+                &vec![distance; edges.len()],
+                &[],
+                Corners::Filled,
+            )
+            .expect_err(&case);
+            assert!(
+                matches!(
+                    refused,
+                    Error::NoRoom | Error::NoRoomBecause { .. } | Error::TooLarge { .. }
+                ),
+                "{case}: {refused:?}"
+            );
+            assert_eq!(volume(&body).to_bits(), before.to_bits(), "{case}");
+        }
+    }
+}
+
+/// The neighbouring valid size, half the full shaft's fold limit
+/// `d_max = R cos(t) / (1 + sin(t))`. At the lowest point the two rail points are
+/// (R, 0, h - R tan(t) - d) and (R - d cos(t), 0, h - R tan(t) + d sin(t)).
+/// Both lie exactly d from the old edge, on their respective supports.
+#[test]
+fn a_smaller_chamfer_of_the_slanted_shaft_keeps_its_size() {
+    let dimensions: [f64; 5] = [7.0865, 44.9154, 64.1593, 23.1963, 179.661_565_278_174_18];
+    let (sine, cosine) = det::sin_cos(dimensions[2].to_radians());
+    let radius = dimensions[0];
+    let distance = 0.5 * radius * cosine / (1.0 + sine);
+    let low = dimensions[3] - radius * sine / cosine;
+    for mirror in [-1.0, 1.0] {
+        let case = format!("mirror {mirror}, distance {distance}");
+        let body = shaft_with_a_slanted_end(dimensions, None, mirror, &case);
+        let seed = nearest_edge(&body, [0.0, radius, dimensions[3]]);
+        let chain = tangent_chain(&body, None, &[seed], &[], 2.0_f64.to_radians())
+            .unwrap_or_else(|e| panic!("{case}: rim chain: {e:?}"));
+        let edges = chain.members;
+        blend(
+            &body,
+            Blend::Chamfer,
+            &edges,
+            &vec![distance; edges.len()],
+            &[],
+            Corners::Filled,
+        )
+        .unwrap_or_else(|e| panic!("{case}: chamfer: {e:?}"));
+        assert!(
+            body.check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{case}: check: {e:?}"))
+                .is_valid(),
+            "{case}"
+        );
+        let (kernel, brep) = kernel_copy(&body);
+        for point in [
+            [mirror * radius, 0.0, low - distance],
+            [mirror * (radius - distance * cosine), 0.0, low + distance * sine],
+        ] {
+            let p = Vec3::new(point[0], point[1], point[2]);
+            let gap = brep
+                .edge_list()
+                .iter()
+                .map(|&edge| {
+                    edge_closest_point(&kernel, &brep, edge, p)
+                        .unwrap_or_else(|e| panic!("{case}, {point:?}: closest point: {e:?}"))
+                        .closest
+                        .distance
+                })
+                .fold(f64::INFINITY, f64::min);
+            assert!(gap < 32.0 * brep.tolerance(), "{case}, {point:?}: gap {gap}");
+        }
+    }
+}
+
 /// A cancel while the chamfer through a bore is cut stands: the chamfer returns `Cancelled` and
 /// nothing polls the token after the poll that cancelled it (the executives are not run after
 /// the cone's cut was cancelled). The poll to cancel at is half of those the whole chamfer

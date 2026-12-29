@@ -5290,6 +5290,7 @@ fn blend_impl_tried(
         let each = vec![size; sizes.len()];
         let mut tried = crate::attempts::begin("ops.blend.estimate_verify");
         tried.note("size", &size);
+        eprintln!("DIAG estimate_verify begin kind={kind:?} asked={asked} size={size} below={below:?}");
         // as the blend asked was built, its retry with one offset included: a size that builds
         // only so is one that builds. How narrow it came out is not noted: the copy is dropped
         let verified = with_estimated_sizes(|| {
@@ -5303,6 +5304,7 @@ fn blend_impl_tried(
             })
         });
         tried.end(&verified);
+        eprintln!("DIAG estimate_verify end size={size} success={}", verified.is_ok());
         match verified {
             // A size named is one the caller keeps: where it judges a result as it keeps it
             // (`BlendOptions::judge`), its verdict on this build decides too. The blend itself

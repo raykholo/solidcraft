@@ -1,0 +1,1 @@
+blend: held chamfer offsets retain their focal cancellation when certifying the surface (#42996)

@@ -2121,6 +2121,7 @@ impl GnSectionFsg {
             law_round.is_some(),
             &mut pieces,
         );
+        eprintln!("DIAG certificate end order={} pieces={pieces} success={}", self.order, certified.is_ok());
         self.pieces = pieces;
         let (mut stations, bound, spans, [certifications, halvings], with_room) = certified?;
         self.certified_bound = bound;
@@ -2416,6 +2417,7 @@ impl GnSectionFsg {
         net_law: bool,
         pieces: &mut usize,
     ) -> Result<CertifiedSpans> {
+        eprintln!("DIAG certificate begin order={} stations={} offsets={r:?} held_setback={}", self.order, stations.len(), matches!(law, Some(GnLaw::EqualSetback(_))));
         // "Certify geometry" off: each span is decided by its sampled error, not proved
         // "Certify geometry" off does not skip the proof of a chamfer held at every station
         // (T-7073): sampled, its section can stand off its feet's setbacks unseen
@@ -3034,6 +3036,7 @@ impl GnSectionFsg {
                     all = false;
                 }
             }
+            eprintln!("DIAG certificate round={rounds} spans={} unproved={unproved} halvings={halvings} pieces={} all={all}", bounds.len(), *pieces);
             if all {
                 break;
             }
