@@ -9,6 +9,8 @@
 //! edges sliding in a known ledge plane, through the existing circular section and face-move
 //! construction. Unsupported contacts keep the refusal. A drawn arc has no fillet ownership.
 
+#![allow(clippy::print_stderr)]
+
 use super::{
     edge, end_vertices, face_across, face_edges, outward_normal, Stretch, TANGENCY_TOL_DEG,
 };
@@ -518,27 +520,29 @@ pub fn move_with_edge_rounds(
                 let motion = match motion {
                     Some(motion) => motion,
                     None => {
-                        let plane = consumed::plane(b, face)?.ok_or_else(cannot_follow)?;
+                        let plane = consumed::plane(b, face)?.ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?;
                         offset =
                             FaceMotion::new(plane.normal * distance, Point3::ZERO, Vec3::Z, 0.0)?;
                         &offset
                     }
                 };
                 surfaces
-                    .push(transformed_face_surface(k, b, face, motion)?.ok_or_else(cannot_follow)?);
+                    .push(transformed_face_surface(k, b, face, motion)?.ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?);
             }
             let mut checks = Vec::new();
             for (round, ledges) in rounds {
                 let round = *round;
                 if moved.contains(&round) {
-                    return Err(cannot_follow());
+                    { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
                 }
                 let (surface, check) = rebuilt(k, b, round, ledges, faces, &surfaces)?;
                 moved.push(round);
                 surfaces.push(surface);
                 checks.push(check);
             }
-            super::OffsetFacesExecutive::new().move_onto(k, b, &moved, surfaces)?;
+            let made = super::OffsetFacesExecutive::new().move_onto(k, b, &moved, surfaces);
+            eprintln!("P42589 move_onto {made:?}");
+            made?;
             for check in checks {
                 check.verify(k, b)?;
             }
@@ -566,32 +570,35 @@ impl Contacts {
             .face(self.round)?
             .surface
             .as_ref()
-            .ok_or_else(cannot_follow)?;
+            .ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?;
+        eprintln!("P42589 verify kind {:?} recognised exact {:?}", std::mem::discriminant(surface.kind()), analytic_of(k, surface, tol)?.map(|f| (f.exact, f.implicit)));
         let (origin, axis, radius) = exact_cylinder(k, surface, tol)?;
+        eprintln!("P42589 verify origin {origin:?} axis {axis:?} radius {radius:?} want {:?} {:?} {:?} edge {:?} tol {tol:?}", self.centre, self.axis, self.radius, self.edge);
         if (radius - self.radius).abs() > tol
             || axis.cross(self.axis).length() * radius > tol
             || (origin - self.centre).cross(self.axis).length() > tol
             || ((self.edge - origin).cross(axis).length() - radius).abs() > tol
         {
-            return Err(cannot_follow());
+            { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
         }
-        let wall = consumed::plane(b, self.wall)?.ok_or_else(cannot_follow)?;
+        let wall = consumed::plane(b, self.wall)?.ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?;
         if (wall.normal.dot(self.centre - wall.origin) - radius).abs() > tol
             || wall.normal.dot(axis).abs() * radius > tol
         {
-            return Err(cannot_follow());
+            { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
         }
         let contact = self.centre - wall.normal * radius;
         let (mut touches_wall, mut through_edge) = (false, false);
         for e in face_edges(b, self.round)? {
             let rail = Stretch::of(b, e)?;
+            eprintln!("P42589 rail {e:?} across {:?} wall {:?} at {:?} off contact {:?} off edge {:?} spline {}", face_across(b, e, self.round)?, self.wall, samples_of(k, b, e)?, samples_of(k, b, e)?.map(|p| (p - contact).cross(axis).length()), samples_of(k, b, e)?.map(|p| (p - self.edge).cross(axis).length()), rail.curve.bspline_part(k)?.is_some());
             if face_across(b, e, self.round)? == Some(self.wall) {
                 let (a, z, _) = straight(k, &rail, tol)?;
                 if [a, z]
                     .iter()
                     .any(|&p| (p - contact).cross(axis).length() > tol)
                 {
-                    return Err(cannot_follow());
+                    { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
                 }
                 touches_wall = true;
             } else if samples_of(k, b, e)?
@@ -603,13 +610,13 @@ impl Contacts {
                     .iter()
                     .any(|&p| (p - self.edge).cross(axis).length() > tol)
                 {
-                    return Err(cannot_follow());
+                    { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
                 }
                 through_edge = true;
             }
         }
         if !touches_wall || !through_edge {
-            return Err(cannot_follow());
+            { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
         }
         Ok(())
     }
@@ -618,7 +625,7 @@ impl Contacts {
 fn exact_cylinder(k: &Kernel, surface: &Surface, tol: f64) -> Result<(Point3, Vec3, f64)> {
     let found = analytic_of(k, surface, tol)?
         .filter(|found| found.exact)
-        .ok_or_else(cannot_follow)?;
+        .ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?;
     match found.implicit {
         Implicit::Cone {
             origin,
@@ -635,7 +642,7 @@ fn straight(k: &Kernel, stretch: &Stretch, tol: f64) -> Result<(Point3, Point3, 
     let a = stretch.curve.evaluate_point(k, stretch.over.min())?;
     let z = stretch.curve.evaluate_point(k, stretch.over.max())?;
     let axis = (z - a).unitize()?;
-    let net = stretch.curve.bspline_part(k)?.ok_or_else(cannot_follow)?;
+    let net = stretch.curve.bspline_part(k)?.ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?;
     let data = net.canonical()?;
     if data.control_points.is_empty()
         || data.weights.iter().any(|&w| !w.is_finite() || w <= 0.0)
@@ -644,7 +651,7 @@ fn straight(k: &Kernel, stretch: &Stretch, tol: f64) -> Result<(Point3, Point3, 
             .iter()
             .any(|&p| (p - a).cross(axis).length() > tol)
     {
-        return Err(cannot_follow());
+        { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
     }
     Ok((a, z, axis))
 }
@@ -656,15 +663,15 @@ fn plane_onto(
     faces: &[FaceId],
     surfaces: &[Surface],
 ) -> Result<consumed::Plane> {
-    let mut plane = consumed::plane(b, face)?.ok_or_else(cannot_follow)?;
+    let mut plane = consumed::plane(b, face)?.ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?;
     if let Some(i) = faces.iter().position(|&f| f == face) {
         let Some(SurfaceKind::Plane(onto)) = surfaces.get(i).map(Surface::kind) else {
-            return Err(cannot_follow());
+            { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
         };
         let normal = onto.evaluate_normal().unitize()?;
         // A tilted wall needs a varying section, not this cylinder construction.
         if plane.normal.cross(normal).length() > crate::math::EFF_ZERO {
-            return Err(cannot_follow());
+            { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
         }
         plane.origin = onto.position().origin();
     }
@@ -712,21 +719,21 @@ fn rebuilt(
     use crate::nurbs::b_spline_curve::BSplineCurve;
     use crate::nurbs::b_spline_surface::SurfParamType;
     let tol = b.tolerance();
-    let rest = rest_of(k, b, round, tol)?.ok_or_else(cannot_follow)?;
+    let rest = rest_of(k, b, round, tol)?.ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?;
     let [wall] = rest.walls.as_slice() else {
-        return Err(cannot_follow());
+        { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
     };
-    let old = b.face(round)?.surface.as_ref().ok_or_else(cannot_follow)?;
+    let old = b.face(round)?.surface.as_ref().ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?;
     let (origin, cylinder_axis, radius) = exact_cylinder(k, old, tol)?;
-    let rim = Stretch::of(b, rest.rim.ok_or_else(cannot_follow)?)?;
+    let rim = Stretch::of(b, rest.rim.ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?)?;
     let (mut a, mut z, axis) = straight(k, &rim, tol)?;
     if axis.cross(cylinder_axis).length() * radius > tol {
-        return Err(cannot_follow());
+        { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
     }
     let wall_plane = plane_onto(b, *wall, faces, surfaces)?;
     let n = wall_plane.normal;
     if axis.dot(n).abs() > crate::math::EFF_ZERO {
-        return Err(cannot_follow());
+        { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
     }
     let old_centre = origin + cylinder_axis * cylinder_axis.dot(a - origin);
     let from = old_centre - a;
@@ -734,7 +741,7 @@ fn rebuilt(
     let old_lay = Lay::of(k, old, axis, n)?;
     let hangs = hangs_on(k, b, round, &rest, faces, None, tol)?;
     if hangs.is_empty() {
-        return Err(cannot_follow());
+        { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
     }
     for moved in hangs.into_iter().flatten() {
         let mut floor = None;
@@ -749,13 +756,13 @@ fn rebuilt(
                 }
             }
         }
-        let floor = floor.ok_or_else(cannot_follow)?;
+        let floor = floor.ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?;
         let past = plane_onto(b, moved, faces, surfaces)?;
         // The edge must slide along the known ledge and stay parallel to its original line.
         let dir = floor.normal.cross(axis).unitize()?;
         let denominator = past.normal.dot(dir);
         if denominator.abs() <= crate::math::EFF_ZERO {
-            return Err(cannot_follow());
+            { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
         }
         let shift = dir * (past.normal.dot(past.origin - a) / denominator);
         a += shift;
@@ -763,7 +770,7 @@ fn rebuilt(
     }
     let strip = n.dot(a - wall_plane.origin);
     if !(strip > tol && strip < radius - tol) {
-        return Err(cannot_follow());
+        { eprintln!("P42589 refused at line {}", line!()); return Err(cannot_follow()); }
     }
     // C is on the wall's radius-offset plane and on the edge's radius pipe. The old ball
     // chooses the side of the pipe; no ledge is needed to determine it for a wall move.
@@ -790,9 +797,9 @@ fn rebuilt(
     let mut surface = Surface::from(net.clone());
     let found = analytic_of(k, &surface, tol)?
         .filter(|f| f.exact)
-        .ok_or_else(cannot_follow)?;
+        .ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?;
     // Keep the exact analytic support and the section generator's parameterisation.
-    surface = found.support.ok_or_else(cannot_follow)?.build(k, net)?;
+    surface = found.support.ok_or_else(|| { eprintln!("P42589 refused at line {}", line!()); cannot_follow() })?.build(k, net)?;
     // The move lifts the face's edges off their old parameters, which it stretches onto the
     // new surface's domain. So the wall's rail and the edge must lie on the same sides of it as
     // before. The same lay on the same side of the axis also keeps the normal's sense.
