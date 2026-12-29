@@ -25,14 +25,15 @@
 //!
 //! **Meets.** At a tolerance `tol`: `Yes` when `upper <= tol` (with the witness); when
 //! `lower > tol`, the boundaries do not touch, and the bodies meet only if one encloses the
-//! other: a point of each boundary is classified in the other body, `Yes` when one is
-//! inside its material, `No` when both are outside. A classification on the other's boundary
+//! other: a point of each boundary shell is classified in the other body, `Yes` when one is
+//! inside its material, `No` when every shell is outside. Once the boundaries are proved
+//! apart, the first outside point settles its shell. A classification on the other's boundary
 //! or not decided is no answer. If the bracket still straddles `tol` after the first
 //! [`FIRST_CONTACT_PAIRS`], a radial gap between the entire bodies, solids or open surfaces,
 //! can prove separation (a pin in a through bore). Where it does not, the bracket is refined up to [`MAX_CONTACT_PAIRS`];
-//! A boundary point strictly inside the other's material also proves `Yes` while the
-//! bracket straddles `tol`; an outside point alone proves nothing then. Still straddling
-//! at the work limit without an inside witness, planar solids use the existing exact
+//! Still straddling at that limit, a boundary point strictly inside the other's material
+//! proves `Yes`; an outside point alone proves nothing then. Without an inside witness,
+//! planar solids use the existing exact
 //! [`planar_interiors_disjoint`] events. Interior overlap proves `Yes`; interior separation
 //! proves `No` only with a boundary lower bound above `tol`. Otherwise the answer remains
 //! [`Verdict::Undecided`].
@@ -1288,6 +1289,13 @@ fn face_shell_key(b: &Brep, f: FaceId) -> Result<Option<(Option<u32>, Option<u32
     Ok(Some(if s0 <= s1 { (s0, s1) } else { (s1, s0) }))
 }
 
+thread_local! {
+    static DIAG_EXHAUSTIVE_SHELLS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    static DIAG_POINT_CLASSIFICATIONS: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
 enum Containment {
     Inside(Point3),
     Outside,
@@ -1300,14 +1308,16 @@ enum Containment {
 /// classification's tolerance from `outer`'s boundary
 /// ([`crate::query::distance_bound::face_distance_lower_bound`] over `outer`'s faces) and
 /// classified outside `outer`. An unclassified shell leaves containment undecided.
-/// An outside or undecided point must not hide a later inside witness: callers also
-/// use this search before proving that the boundaries are disjoint.
+/// With `search_inside`, an outside point does not stop the shell's search for an inside
+/// witness. Otherwise the caller must have proved the boundaries apart: the first outside
+/// point then settles its whole connected shell. An undecided point never stops the search.
 fn point_in(
     k: &Kernel,
     inner: &mut Brep,
     p_inner: &Prepared,
     outer: &Brep,
     projection: Projection,
+    search_inside: bool,
 ) -> Result<Containment> {
     use crate::query::distance_bound::face_distance_lower_bound;
     let tol = brep_zone_tol_3d(k, outer, SmallTopoType::NormalSize);
@@ -1326,7 +1336,7 @@ fn point_in(
     let mut all_outside = true;
     for face_indices in shells.into_values() {
         let mut shell_outside = false;
-        for idx in face_indices {
+        'shell: for idx in face_indices {
             let Some(fp) = p_inner.faces.get(idx) else {
                 return Ok(Containment::Undecided);
             };
@@ -1346,10 +1356,14 @@ fn point_in(
                 if !far {
                     continue;
                 }
+                DIAG_POINT_CLASSIFICATIONS.with(|n| n.set(n.get().saturating_add(1)));
                 let class = classifier.point_3d_classify(k, p, tol, true);
                 match classified_material(classifier.brep(), class)? {
                     Some(false) => {
                         shell_outside = true;
+                        if !search_inside {
+                            break 'shell;
+                        }
                     }
                     Some(true) => return Ok(Containment::Inside(p)),
                     None => {}
@@ -1430,24 +1444,12 @@ pub fn meets_prepared(
             upper: first.1,
             witness: first.2,
         });
-    } else if matches!(
-        probe(point_in(k, b, &pb, a, Projection::AtTrim))?,
-        Some(Containment::Inside(_))
-    ) || matches!(
-        probe(point_in(k, a, pa, b, Projection::AtTrim))?,
-        Some(Containment::Inside(_))
-    ) {
-        // A point on one boundary strictly inside the other's material proves meeting
-        // even while the boundary-distance bracket straddles tol. In particular a whole
-        // swallowed piece need never have a boundary within tol of the surrounding fill.
-        // Outside witnesses alone cannot prove separation until the boundaries are apart.
-        return Ok(Contact {
-            verdict: Verdict::Yes,
-            lower: first.0,
-            upper: first.1,
-            witness: first.2,
-        });
     } else {
+        // The reviewed order: the whole search before the boundary distance was settled.
+        if DIAG_EXHAUSTIVE_SHELLS.with(std::cell::Cell::get) {
+            let _ = probe(point_in(k, b, &pb, a, Projection::AtTrim, true))?;
+            let _ = probe(point_in(k, a, pa, b, Projection::AtTrim, true))?;
+        }
         bracket(
             k,
             a,
@@ -1464,12 +1466,26 @@ pub fn meets_prepared(
     let verdict = if upper <= tol {
         Verdict::Yes
     } else if !done {
-        Verdict::Undecided
+        // The boundary distance stayed open. A point on one boundary strictly inside the
+        // other's material still proves meeting: a swallowed piece need never have a boundary
+        // within tol of the surrounding fill. Outside points alone prove nothing here. Asked
+        // last, because it classifies every piece of every face.
+        if matches!(
+            probe(point_in(k, b, &pb, a, Projection::AtTrim, true))?,
+            Some(Containment::Inside(_))
+        ) || matches!(
+            probe(point_in(k, a, pa, b, Projection::AtTrim, true))?,
+            Some(Containment::Inside(_))
+        ) {
+            Verdict::Yes
+        } else {
+            Verdict::Undecided
+        }
     } else {
         // the boundaries are more than tol apart: they meet only if one encloses the other
         match (
-            point_in(k, b, &pb, a, Projection::AtTrim)?,
-            point_in(k, a, pa, b, Projection::AtTrim)?,
+            point_in(k, b, &pb, a, Projection::AtTrim, DIAG_EXHAUSTIVE_SHELLS.with(std::cell::Cell::get))?,
+            point_in(k, a, pa, b, Projection::AtTrim, DIAG_EXHAUSTIVE_SHELLS.with(std::cell::Cell::get))?,
         ) {
             (Containment::Inside(_), _) | (_, Containment::Inside(_)) => Verdict::Yes,
             (Containment::Outside, Containment::Outside) => Verdict::No,
@@ -1683,11 +1699,11 @@ fn solid_gap_unlocked(
                 witness,
             });
         }
-        let ab = point_in(k, a, &pa, b, Projection::ToTrim)?;
+        let ab = point_in(k, a, &pa, b, Projection::ToTrim, false)?;
         if let Containment::Inside(p) = ab {
             return Ok(solid_overlap(p));
         }
-        let ba = point_in(k, b, &pb, a, Projection::ToTrim)?;
+        let ba = point_in(k, b, &pb, a, Projection::ToTrim, false)?;
         if let Containment::Inside(p) = ba {
             return Ok(solid_overlap(p));
         }
@@ -4411,6 +4427,75 @@ mod tests {
         );
     }
 
+    /// Two 40*36*2 plates, each with a 9 by 8 grid of 1*1 through holes:
+    /// volume 40*36*2 - 72*1*1*2 = 2736; six outside faces plus four
+    /// walls per hole give 6 + 4*72 = 294 faces and one boundary shell each.
+    /// Their z intervals [0,2] and [5,7] prove a 3 mm clearance. Thus one
+    /// outside point per shell suffices: two body-point classifications in total.
+    /// Both modes run `meets` on fresh copies with the same geometry and initial
+    /// cache state. `before` restores the reviewed exhaustive final-shell search;
+    /// `now` uses the short search. Times are printed in microseconds with no
+    /// speed threshold; classification counts, independent of build profile,
+    /// test the amount of work. Construction and copying are outside the timer.
+    #[test]
+    fn diag_meets_clear_plates_with_holes() {
+        use crate::boolean::api_brep::boolean_difference;
+        use crate::topology::brep::mirror::transform_matrix;
+
+        let mut k = Kernel::default();
+        let mut plate = create_box(&mut k, Point3::ZERO, 40.0, 36.0, 2.0).unwrap();
+        for row in 0..8 {
+            for column in 0..9 {
+                let corner = Point3::new(
+                    2.0 + 4.0 * f64::from(column),
+                    2.0 + 4.0 * f64::from(row),
+                    -1.0,
+                );
+                let hole = create_box(&mut k, corner, 1.0, 1.0, 4.0).unwrap();
+                plate = boolean_difference(&mut k, plate, hole).unwrap();
+            }
+        }
+        let mut other = brep_copy(&mut k, &plate).unwrap();
+        let translation = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 5.0, 1.0],
+        ];
+        transform_matrix(&mut k, &mut other, &translation, false).unwrap();
+        assert_eq!(plate.face_list().len(), 294);
+        assert_eq!(other.face_list().len(), 294);
+        let mut counts = (0_u64, 0_u64);
+        for (mode, exhaustive) in [("now", false), ("before", true)] {
+            let mut a = brep_copy(&mut k, &plate).unwrap();
+            let mut b = brep_copy(&mut k, &other).unwrap();
+            DIAG_POINT_CLASSIFICATIONS.with(|n| n.set(0));
+            DIAG_EXHAUSTIVE_SHELLS.with(|flag| flag.set(exhaustive));
+            let start = std::time::Instant::now();
+            let result = meets(&k, &mut a, &mut b, 1e-5);
+            let micros = start.elapsed().as_micros();
+            DIAG_EXHAUSTIVE_SHELLS.with(|flag| flag.set(false));
+            let classified = DIAG_POINT_CLASSIFICATIONS.with(std::cell::Cell::get);
+            let result = result.unwrap();
+            println!(
+                "DIAG meets_clear_plates mode={mode} faces_a={} faces_b={} \
+                 us={micros} point_classifications={classified} verdict={:?}",
+                a.face_list().len(),
+                b.face_list().len(),
+                result.verdict,
+            );
+            assert_eq!(result.verdict, Verdict::No);
+            assert!(result.lower > 1e-5);
+            if exhaustive {
+                counts.1 = classified;
+            } else {
+                counts.0 = classified;
+            }
+        }
+        assert_eq!(counts.0, 2);
+        assert!(counts.1 > counts.0, "point classifications: {counts:?}");
+    }
+
     #[test]
     fn contact_parallel_box_faces_close_the_lower_bound_before_one_thousand_pairs() {
         let mut k = Kernel::default();
@@ -4465,14 +4550,14 @@ mod tests {
             .sort_by(|left, right| centre(right).x.total_cmp(&centre(left).x));
         assert!(centre(prepared.faces.first().unwrap()).x > 10.0);
         assert!(matches!(
-            point_in(&k, &mut inner, &prepared, &outer, Projection::AtTrim).unwrap(),
+            point_in(&k, &mut inner, &prepared, &outer, Projection::AtTrim, true).unwrap(),
             Containment::Inside(p) if p.x < 10.0
         ));
 
         let mut clear = create_box(&mut k, Point3::new(12.0, 2.0, 2.0), 3.0, 6.0, 6.0).unwrap();
         let prepared = Prepared::about(&k, &clear).unwrap();
         assert!(matches!(
-            point_in(&k, &mut clear, &prepared, &outer, Projection::AtTrim).unwrap(),
+            point_in(&k, &mut clear, &prepared, &outer, Projection::AtTrim, false).unwrap(),
             Containment::Outside
         ));
     }
