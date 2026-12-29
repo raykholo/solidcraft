@@ -1,0 +1,9 @@
+solidcore-ops shared_section
+solidcore-ops a_sector_top_moves
+solidcore-ops a_step_level
+solidcore-ops a_folded_floor
+solidcore-ops a_bracket_cut
+solidcore-ops a_wall_beside_a_fold
+solidcore-ops a_local_
+solidcore-ops a_refused_local
+solidcore-kernel local_sections_are_scoped
