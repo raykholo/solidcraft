@@ -901,7 +901,9 @@ pub fn find_radial_sector_between(
     // for 10 points along the edge until one classifies uniquely; (not upstream) an answer read
     // past a crossing back is kept in `beyond`, and gives way only to `parted`, one read where
     // the faces have parted on the side they leave the edge on, and only if no such point gives
-    // the answer of `beyond`
+    // the answer of `beyond`. A later try of a boolean takes the first answer as it is
+    // (`Caches::first_sector_reading`, solidcraft#38747)
+    let first_settles = k.caches.first_sector_reading.get();
     let mut beyond: Option<RadialSector> = None;
     let mut parted = None;
     for ii in 0u32..10 {
@@ -934,7 +936,7 @@ pub fn find_radial_sector_between(
                 continue;
             };
             match beyond {
-                None if side == SideRead::CrossedBack => beyond = Some(sector),
+                None if side == SideRead::CrossedBack && !first_settles => beyond = Some(sector),
                 None => return Ok(sector),
                 Some(kept) if side == SideRead::Parted => {
                     if sector == kept {
