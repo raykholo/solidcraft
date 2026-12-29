@@ -176,6 +176,7 @@ pub struct FilletLaw {
     /// without [`slope_rounding`], including a fitted law. Fitting along a closed edge
     /// ([`Self::along_arc_length`]) also sets it: where the law's slopes differ at the
     /// vertex one face need not close on itself, even though the interior joins are smooth.
+    /// (Not where the closed edge's law could only be fitted at its own knots.)
     /// The existing split construction and its edge checks decide which pieces can be kept.
     ///
     /// It says only where the round is divided. Whether the law itself has a corner, and so
@@ -192,8 +193,9 @@ pub struct FilletLaw {
     pub joins_smoothly: bool,
     /// Not upstream: the knots of this fitted law ([`Self::joins_smoothly`]) that are the knots
     /// of the law it was fitted from, where a round divided at rounding
-    /// ([`Self::divides_at_rounding`]) is divided, and nowhere else. Empty for a law that was not
-    /// fitted, or fitted from one without knots inside: its own joints are then looked at.
+    /// ([`Self::divides_at_rounding`]) is divided, and nowhere else. Only those inside the edge.
+    /// Empty for a law that was not fitted, or fitted from one without knots there, or on a closed
+    /// edge without them: its own joints are then looked at.
     pub divided_at: Vec<f64>,
 }
 

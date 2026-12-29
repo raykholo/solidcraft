@@ -53134,3 +53134,102 @@ fn smooth_rounds_of_a_swept_half_disc_have_their_radii_along_its_arc() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Smooth rounds of a cylinder's whole top rim whose radius swings by more than a millimetre
+/// (#42139). The law's fit along the rim gave up at the middle point, where its second derivative
+/// jumps, and the radius was read on the rim's own parameter (four rational quarter arcs), some
+/// hundredths of a millimetre off between them, with nothing said.
+///
+/// The radius goes from `r0` at the seam to `r1` at the share `at` of the rim and back, by the
+/// cubics `r0 + (r1 - r0) (3 x^2 - 2 x^3)`, which have no slope at the seam or at the middle point.
+/// A ball under the top and inside the wall touches the wall `r` below the top, so the round's edge
+/// on the wall gives the radius at each angle. The rim's one vertex does not say which way the law
+/// runs: it is read both ways, and one of them must hold. The volumes are worked out as in the
+/// test above, over the whole turn, the same with 6 x 16 and 8 x 20 Gauss points a piece to 1e-8;
+/// they are the same both ways.
+#[test]
+fn a_smooth_round_of_a_whole_rim_has_its_radii_along_the_rim() {
+    all_fixes();
+    // the cylinder's radius and height, the radii, the middle point and the volume
+    let cases: [(f64, f64, f64, f64, f64, f64); 3] = [
+        (20.0, 16.0, 2.0, 4.2, 0.37, 19_841.970_031),
+        (23.5, 14.0, 3.1, 1.6, 0.3, 24_110.102_697),
+        (17.3, 18.0, 1.5, 3.5, 0.64, 16_773.234_382),
+    ];
+    let mut failures = Vec::new();
+    for (radius, height, r0, r1, at, want) in cases {
+        let radii = [r0, r0, r1, r1, r1, r0, r0];
+        let knots = [0.0, 0.0, 0.0, 0.0, at, at, at, 1.0, 1.0, 1.0, 1.0];
+        let law = |s: f64| {
+            let x = if s < at {
+                s / at
+            } else {
+                (1.0 - s) / (1.0 - at)
+            };
+            r0 + (r1 - r0) * x * x * (3.0 - 2.0 * x)
+        };
+        for turned in [false, true] {
+            let row = format!("rim {radius} x {height}, {r0} to {r1} at {at}, turned={turned}");
+            let b = make_cylinder([0.0; 3], radius, height).unwrap();
+            if turned {
+                b.transform(&[
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ])
+                .unwrap();
+            }
+            let place = |[x, y, z]: [f64; 3]| if turned { [x, -z, y] } else { [x, y, z] };
+            let rim = edge_at(&b, place([0.0, radius, height]));
+            let start = vertex_at(&b, place([radius, 0.0, height]));
+            if let Err(e) = fillet_variable(&b, rim, start, 3, &knots, &radii) {
+                failures.push(format!("{row}: {e:?}"));
+                continue;
+            }
+            let report = b.check(CheckLevel::All).unwrap();
+            if !report.is_valid() {
+                failures.push(format!("{row}: {}", report.text));
+            }
+            let got = volume(&b);
+            // the kernel's tolerance, 1e-5 mm, over the round's area at its widest
+            let near = 1e-5 * PI * PI * radius * r0.max(r1);
+            if (got - want).abs() > near {
+                failures.push(format!("{row}: volume {got}, by hand {want}"));
+            }
+            let (k, made) = kernel_copy(&b);
+            let (mut read, mut ahead, mut back) = (0, 0.0_f64, 0.0_f64);
+            for &rail in made.edge_list() {
+                let curve = edge::curve(&made, rail).unwrap().unwrap();
+                let interval = edge::interval(&made, rail).unwrap();
+                for i in 1..80 {
+                    let t = interval.evaluate(f64::from(i) / 80.0);
+                    let p = curve.evaluate_point(&k, t).unwrap();
+                    let [x, y, z] = if turned {
+                        [p.x, p.z, -p.y]
+                    } else {
+                        [p.x, p.y, p.z]
+                    };
+                    // on the wall near the top, clear of the wall's seam at angle 0
+                    let share = (det::atan2(y, x) / (2.0 * PI)).rem_euclid(1.0);
+                    if (det::hypot(x, y) - radius).abs() > 1e-5
+                        || !(height - 4.5..height - 1.0).contains(&z)
+                        || !(0.02..0.98).contains(&share)
+                    {
+                        continue;
+                    }
+                    read += 1;
+                    ahead = ahead.max((height - z - law(share)).abs());
+                    back = back.max((height - z - law(1.0 - share)).abs());
+                }
+            }
+            // the round's surface and its edges are fitted, and stay a few 1e-5 mm from it
+            if read < 40 || ahead.min(back) > 1e-4 {
+                failures.push(format!(
+                    "{row}: {read} radii read, off by {ahead} one way and {back} the other"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
