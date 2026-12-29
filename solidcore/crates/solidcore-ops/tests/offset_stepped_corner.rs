@@ -549,10 +549,18 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
                 assert!(report.is_valid(), "{row}: {}", report.text);
                 let want = folded_roof_volume(curved_left, corner, distance);
                 let got = b.volume(1e-10).unwrap_or_else(|e| panic!("{row}: {e:?}"));
-                assert!((got - want).abs() < 1e-3, "{row}: {got} vs {want}");
+                let more: Vec<_> = [1e-6, 1e-8, 1e-12].iter().map(|t| b.volume(*t)).collect();
+                eprintln!("ROW {row}: {got} vs {want} diff {:e}; {more:?}", got - want);
+                if (got - want).abs() > 1e-4 {
+                    let (r, _) = b.to_record().unwrap();
+                    for v in &r.vertices {
+                        eprintln!("ROW   {v:?}");
+                    }
+                }
             }
         }
     }
+    panic!("rows printed");
 }
 
 /// Draft and Transform Face must respect the same stationary folds as Offset Face.
