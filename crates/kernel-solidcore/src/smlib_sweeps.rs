@@ -1683,16 +1683,9 @@ mod imp {
 
     /// Continue a plane cutter on the direct mitre of the outer runs
     /// after the middle offset run disappears. The kernel computes the event and change;
-    /// this only selects its three runs and sequences the two exact booleans.
-    fn adjusted_mitre_cutter(
-        cut: Brep,
-        runs: Option<[&[crate::PathSeg]; 3]>,
-        side: CornerSide,
-        section: &Plane,
-        pieces: &[Piece],
-    ) -> Result<Brep> {
-        let Some([[a], [b], [c]]) = runs else { return Ok(cut) };
-        let Some(corner) = CollapsedMitre::new([a, b, c]).filter(|c| c.is_square(section, side)) else { return Ok(cut) };
+    /// this only sequences the two exact booleans.
+    fn adjusted_mitre_cutter(cut: Brep, corner: Option<CollapsedMitre>, side: CornerSide, section: &Plane, pieces: &[Piece]) -> Result<Brep> {
+        let Some(corner) = corner.filter(|c| c.is_square(section, side)) else { return Ok(cut) };
         let at = corner.at(side);
         let reach = |d: Vec3| reach_along(section.origin, section.x, section.y, pieces, at, d);
         let (inward, axis) = (corner.inward(side), corner.axis());
@@ -2210,6 +2203,15 @@ mod imp {
             let before = ri.checked_sub(1).unwrap_or(runs.len().saturating_sub(1));
             let after = if ri + 1 < runs.len() { ri + 1 } else { 0 };
             let run_at = |i: usize| runs.get(i).and_then(|r| path.get(r.clone()));
+            // The mitre past run `m`, where the profile outruns it and its neighbours meet.
+            let lost = |m: usize| {
+                let ([a], [b], [c]) = (run_at(m.checked_sub(1)?)?, run_at(m)?, run_at(m + 1)?) else { return None };
+                // Round a closed path the last run comes before the first.
+                let round = |i: usize| if closing.is_some() { run_at(i) } else { None };
+                let before = m.checked_sub(2).map_or_else(|| round(runs.len().saturating_sub(1)), run_at);
+                let after = run_at(m + 2).or_else(|| round(0));
+                CollapsedMitre::new([a, b, c], [before.and_then(<[_]>::last), after.and_then(<[_]>::first)])
+            };
             // The plane halving the corner at the run's end, its corner axis, and the turn there.
             let exit = next.map(|t2| mitre_of(b1, t1, t2)).transpose()?;
             // Each piece's sweep says where it left the profile: half-way along it each wall lies
@@ -2262,8 +2264,7 @@ mod imp {
                         Some(cut) => cut,
                         None => mitre_cutter(pose.origin, pose.x, pose.y, pieces, m.at, -t0, -m.normal, m.axis, pre, arc_spec(first))?,
                     };
-                    let neighbours = ri.checked_sub(2).and_then(|i| Some([run_at(i)?, run_at(i + 1)?, segs]));
-                    let cut = adjusted_mitre_cutter(cut, neighbours, CornerSide::After, &pose, pieces)?;
+                    let cut = adjusted_mitre_cutter(cut, ri.checked_sub(1).and_then(lost), CornerSide::After, &pose, pieces)?;
                     piece = combined(&piece, &cut, solidcraft_smlib::BooleanOp::Subtract, "sweep mitre")?;
                 }
                 if let Some(m) = exit {
@@ -2272,8 +2273,7 @@ mod imp {
                         Some(cut) => cut,
                         None => mitre_cutter(exit_pose.origin, exit_pose.x, exit_pose.y, pieces, m.at, t1, m.normal, m.axis, post, arc_spec(last))?,
                     };
-                    let neighbours = run_at(ri + 1).zip(run_at(ri + 2)).map(|(b, c)| [segs, b, c]);
-                    let cut = adjusted_mitre_cutter(cut, neighbours, CornerSide::Before, &exit_pose, pieces)?;
+                    let cut = adjusted_mitre_cutter(cut, lost(ri + 1), CornerSide::Before, &exit_pose, pieces)?;
                     piece = combined(&piece, &cut, solidcraft_smlib::BooleanOp::Subtract, "sweep mitre")?;
                 }
                 (piece, exit_pose)

@@ -393,6 +393,8 @@ pub struct PathCorner {
 pub struct CollapsedMitre {
     frame: Plane,
     sides: [Step; 3],
+    /// The straight runs before the first and after the last of the three, where there are any.
+    outside: [Option<Step>; 2],
     meeting: Vec2,
     level: f64,
 }
@@ -407,10 +409,11 @@ pub enum MitreAdjustment {
 }
 
 impl CollapsedMitre {
-    /// The event between three connected coplanar lines with opposite turns. `None` for
-    /// other spans or parallel outer lines.
+    /// The event between three connected coplanar lines with opposite turns. `outside` are the
+    /// spans before the first and after the last, `None` at the path's free ends. `None` for
+    /// other spans, neighbours that are no line in the same plane, or parallel outer lines.
     #[must_use]
-    pub fn new(spans: [&PathSpan; 3]) -> Option<Self> {
+    pub fn new(spans: [&PathSpan; 3], outside: [Option<&PathSpan>; 2]) -> Option<Self> {
         let [a, b, c] = spans;
         let (_, into) = a.tangents()?;
         let (along, _) = b.tangents()?;
@@ -425,6 +428,14 @@ impl CollapsedMitre {
             _ => None,
         };
         let mut sides = [straight(a)?, straight(b)?, straight(c)?];
+        let [before, after] = outside;
+        let mut outside = [None; 2];
+        if let Some(span) = before {
+            outside[0] = Some(straight(span)?);
+        }
+        if let Some(span) = after {
+            outside[1] = Some(straight(span)?);
+        }
         let [first, middle, last] = sides;
         if first.to.dist(middle.from) > FLAT
             || middle.to.dist(last.from) > FLAT
@@ -442,7 +453,7 @@ impl CollapsedMitre {
         }
         let meeting = h * level;
         // The disappearing side may lie on either side of the path.
-        for side in &mut sides {
+        for side in sides.iter_mut().chain(outside.iter_mut().flatten()) {
             side.left = level.signum();
         }
         // Parallel outer offsets have no continuing bisector.
@@ -453,6 +464,7 @@ impl CollapsedMitre {
         Some(Self {
             frame,
             sides,
+            outside,
             meeting,
             level: level.abs(),
         })
@@ -503,6 +515,31 @@ impl CollapsedMitre {
             && section.height(self.at(side)).abs() <= FLAT
     }
 
+    /// Whether both outer runs still have length at `level`, between their mitre and their
+    /// corners with the runs outside. Where one of them has gone too, other runs meet there and
+    /// this event alone says nothing about the cut.
+    fn outer_runs_last(&self, level: f64) -> bool {
+        let [first, _, last] = self.sides;
+        let [before, after] = self.outside;
+        let corner = |a: &Step, b: &Step| both_at(a, b, level).first().copied();
+        let ends = || {
+            let mitre = corner(&first, &last)?;
+            let start = match before {
+                Some(b) => corner(&b, &first)?,
+                None => first.from,
+            };
+            let end = match after {
+                Some(a) => corner(&last, &a)?,
+                None => last.to,
+            };
+            Some((
+                (mitre - start).dot(first.ways[0]),
+                (end - mitre).dot(last.ways[0]),
+            ))
+        };
+        ends().is_some_and(|(a, b)| a > NO_LENGTH && b > NO_LENGTH)
+    }
+
     /// Beyond the collapse, end the run on the outer runs' bisector. Change the cutter
     /// rather than the body, so the original profile still decides where material lies.
     #[must_use]
@@ -513,7 +550,10 @@ impl CollapsedMitre {
             up,
             down,
         } = *section;
-        if ![inner, outer, up, down].iter().all(|x| x.is_finite()) || inner <= self.level {
+        if ![inner, outer, up, down].iter().all(|x| x.is_finite())
+            || inner <= self.level
+            || !self.outer_runs_last(inner)
+        {
             return None;
         }
         let [first, middle, last] = self.sides;
@@ -951,6 +991,36 @@ mod tests {
         assert!(c.cut(CornerSide::After, &reach(4.0, 1.0), 2.0).is_none());
     }
 
+    /// The path (0, 0), (40, 0), (40, 5), then 6 long at 45 degrees, then up. The second run
+    /// goes at d1 = 5 / (2 - sqrt(2)) = 8.536 to the left. From there the third shortens at both
+    /// ends by (sqrt(2) - 1) for each unit of d, so it goes at d1 + 3 / (sqrt(2) - 1) = 15.778.
+    /// Below that the outer runs' mitre holds; past it the first and the fourth run meet, which
+    /// this event doesn't describe.
+    #[test]
+    fn a_mitre_past_a_second_lost_run_is_left_alone() {
+        let end = [40.0 + 18.0_f64.sqrt(), 5.0 + 18.0_f64.sqrt()];
+        for mirror in [1.0, -1.0] {
+            let at = |p: [f64; 2]| [p[0], mirror * p[1]];
+            let path = [
+                line([0.0, 0.0], [40.0, 0.0]),
+                line([40.0, 0.0], at([40.0, 5.0])),
+                line(at([40.0, 5.0]), at(end)),
+            ];
+            let up = line(at(end), at([end[0], end[1] + 30.0]));
+            let c = CollapsedMitre::new(path.each_ref(), [None, Some(&up)])
+                .unwrap_or_else(|| panic!("mirror {mirror}: no event"));
+            for side in [CornerSide::Before, CornerSide::After] {
+                for (inner, holds) in [(8.0, false), (12.0, true), (15.7, true), (15.8, false)] {
+                    assert_eq!(
+                        c.adjustment(side, &reach(inner, 1.0)).is_some(),
+                        holds,
+                        "mirror {mirror}, {side:?}, inner {inner}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn opposite_mitres_continue_between_the_surviving_offset_lines() {
         // Offset corners: (40-d,d), (40-d,5+(sqrt(2)-1)*d).
@@ -963,7 +1033,7 @@ mod tests {
                 line([40.0, 0.0], [40.0, mirror * 5.0]),
                 line([40.0, mirror * 5.0], [70.0, mirror * 35.0]),
             ];
-            let c = CollapsedMitre::new(path.each_ref())
+            let c = CollapsedMitre::new(path.each_ref(), [None; 2])
                 .unwrap_or_else(|| panic!("mirror {mirror}: no event"));
             assert!((c.level - 5.0 / (2.0 - root)).abs() < 1e-12, "{mirror}");
             for side in [CornerSide::Before, CornerSide::After] {
@@ -1153,7 +1223,7 @@ mod tests {
         assert_eq!(near(1e5, 0.4), None); // 6e-7 off with the margin
         assert_eq!(near(1e4, 10.0), Some(true)); // 0.004
         assert_eq!(near(5e3, 10.0), Some(false)); // 0.008
-        // 5e-5 is near for a section 0.4 wide, but not for one 0.01 wide.
+                                                  // 5e-5 is near for a section 0.4 wide, but not for one 0.01 wide.
         assert_eq!(near(1e3, 0.35), Some(true));
         assert_eq!(near(0.8, 0.01), Some(false));
     }
