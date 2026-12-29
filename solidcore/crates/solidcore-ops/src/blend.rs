@@ -5419,7 +5419,14 @@ fn blend_impl_tried(
     if let (Ok(blended), Some(planned)) = (&made, &to_mitres) {
         let failed = crate::session::failed_so_far();
         let made = match crate::attempts::run_opt("ops.blend.fill_to_mitre", || {
-            fill_to_mitre::join(given, body, blended, &planned.fills, options)
+            fill_to_mitre::join(
+                given,
+                body,
+                blended,
+                &planned.fills,
+                fill_to_mitre::Lacks::Any,
+                options,
+            )
         }) {
             Ok(Some(filled)) => filled,
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
@@ -5427,9 +5434,43 @@ fn blend_impl_tried(
             }
             // Certify the whole piece in an opening, or a whole mouth inside its wall footprint.
             Ok(None) | Err(_) => {
-                crate::session::failure_back(failed);
-                fill_to_mitre::check_unfilled(given, body, &planned.fills, options.contract)?;
-                blended.clone()
+                crate::session::failure_back(failed.clone());
+                let checked =
+                    fill_to_mitre::check_unfilled(given, body, &planned.fills, options.contract);
+                match checked {
+                    Ok(()) => blended.clone(),
+                    Err(
+                        e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile),
+                    ) => return Err(e),
+                    // Only the pieces whose middle is missing, where that leaves none out. The
+                    // refusal stands as it was otherwise.
+                    Err(refused) => {
+                        let noted = crate::session::failed_so_far();
+                        let again = fill_to_mitre::join(
+                            given,
+                            body,
+                            blended,
+                            &planned.fills,
+                            fill_to_mitre::Lacks::Middle,
+                            options,
+                        );
+                        match again {
+                            Ok(Some(filled)) => {
+                                crate::session::failure_back(failed);
+                                filled
+                            }
+                            Err(
+                                e @ (Error::Cancelled
+                                | Error::OutOfFuel { .. }
+                                | Error::ChangedMeanwhile),
+                            ) => return Err(e),
+                            Ok(None) | Err(_) => {
+                                crate::session::failure_back(noted);
+                                return Err(refused);
+                            }
+                        }
+                    }
+                }
             }
         };
         planned.install(given)?;

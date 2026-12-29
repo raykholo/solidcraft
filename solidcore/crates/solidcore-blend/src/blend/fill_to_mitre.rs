@@ -48,6 +48,10 @@ const OP: &str = "blend::fill_to_mitre::plan";
 /// between them to be a piece: a thinner one is within what a boolean tells apart.
 const LEAST: f64 = 1e-4;
 
+/// The part of the cube over the round's width that [`FillToMitre::is_sliver`] takes for nothing:
+/// a hundredth of a layer [`LEAST`] thick.
+const SLIVER: f64 = 1e-2 * LEAST;
+
 /// What a round's end on one of two flats lacks up to the other.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FillToMitre {
@@ -67,6 +71,19 @@ pub struct FillToMitre {
     pub walls: [[Vec3; 2]; 2],
     /// Where the round leaves the two walls in the plane square to its edge at the edge's end.
     pub leaves: [Point3; 2],
+}
+
+impl FillToMitre {
+    /// Whether a rest of `volume` is too small to be a part of the piece that was left out: the
+    /// flats can cross almost where the round leaves a wall, and what one of them has past the
+    /// other there is thinner than a boolean tells apart.
+    #[must_use]
+    pub fn is_sliver(&self, volume: f64) -> bool {
+        let [[at, _], _] = self.walls;
+        let [leaves, _] = self.leaves;
+        let across = (leaves - at).length();
+        volume.abs() <= across * across * across * SLIVER
+    }
 }
 
 /// One wall of the corner where the edge ends: the wall, the flat its foot runs onto, and the

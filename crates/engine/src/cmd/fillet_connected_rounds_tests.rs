@@ -3578,6 +3578,53 @@ fn two_rounds_that_leave_a_gap_at_the_fold_between_them_are_not_taken_for_one() 
     assert!(refused || (added - 4.203_464).abs() < 1e-5, "{added}");
 }
 
+/// Two walls, 12 high, in an inside corner. The foot of the first slopes back 3 over its lowest 3,
+/// the foot of the second 2 over its lowest 5, and the two meet in a valley.
+///
+/// By hand, a round of the upright edge takes its section times the height down to the lower of the
+/// two feet, y + 3 and 5 + 2.5 x. Under the second wall the first one
+/// runs on down to its own foot, a pyramid of 2 x 0.8 / 2 x 2 / 3 = 0.533333.
+fn sloped_feet(edges: &serde_json::Value, r: f64) -> Result<f64, String> {
+    let mut s = Session::default();
+    for (origin, x_dir, points, operation) in [
+        ([-25, 0, 0], [0, 1, 0], json!([[0, 3], [0, 12], [-25, 12], [-25, 0], [-3, 0]]), "new_body"),
+        ([0, 30, 0], [1, 0, 0], json!([[0, 5], [0, 12], [-25, 12], [-25, 0], [-2, 0]]), "join"),
+    ] {
+        run(&mut s, "sketch.create", json!({"plane": {"origin": origin, "x_dir": x_dir, "y_dir": [0, 0, 1]}}));
+        run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        let mut extrude = json!({"distance": 55, "operation": operation});
+        if operation == "join" {
+            extrude["targets"] = json!(["Block"]);
+        } else {
+            extrude["body_name"] = json!("Block");
+        }
+        run(&mut s, "solid.extrude", extrude);
+    }
+    let before = volume(&mut s);
+    s.execute("solid.fillet", &json!({"body": "Block", "edges": edges, "radius": r})).map_err(|e| format!("{e}"))?;
+    if let Some(e) = s.model.results.iter().find_map(|x| x.error.as_ref()) {
+        return Err(format!("{e:?}"));
+    }
+    Ok(volume(&mut s) - before)
+}
+
+/// #43883: the two feet cross 2 mm from the edge, almost where a 2.001 or 2.005 mm round leaves the
+/// second wall. What the second foot has past the first one there is a sliver, and joining it
+/// failed: 0.77.0 refused these two sizes, and 0.76.0 built them.
+#[test]
+fn a_round_that_leaves_the_wall_where_the_two_feet_cross_builds() {
+    let upright = json!([[0, 0, 11.8]]);
+    let both = json!([[0, 0, 11.8], [-1.6, -2, 1]]);
+    for (r, want) in [(1.99, 7.804_178), (2.001, 7.882_670), (2.005, 7.911_311), (2.02, 8.019_184)] {
+        let added = sloped_feet(&upright, r).unwrap_or_else(|e| panic!("{r}: {e}"));
+        assert!((added - want).abs() < 1e-5, "{r}: {added}, not {want}");
+        // the round of the valley only adds to that
+        let with_valley = sloped_feet(&both, r).unwrap_or_else(|e| panic!("{r}, both: {e}"));
+        assert!(with_valley > want, "{r}, both: {with_valley}");
+    }
+}
+
 /// A funnel in a block: a square opening of half width `wide` at `height`, down to one of half width
 /// `narrow` at `outlet`, and the square outlet below it.
 fn funnel(wide: f64, narrow: f64, outlet: f64, height: f64) -> Session {
