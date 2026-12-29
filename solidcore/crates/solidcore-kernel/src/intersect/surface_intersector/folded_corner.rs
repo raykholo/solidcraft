@@ -17,6 +17,8 @@ use crate::geom::vector2d::{Point2, Vec2};
 use crate::geom::vector3d::Vec3;
 use crate::math::{EFF_ZERO, EFF_ZERO_SQRT};
 
+use super::p1::{SrfIndex, TsectPnt};
+
 /// How far from parallel, as the sine of their angle, the two first derivatives may be: the
 /// rounding of a patch's own coordinates turns them by about 1e-15.
 const PARALLEL: f64 = 1.0e-10;
@@ -88,6 +90,14 @@ pub(super) fn folded_corner(
     })
 }
 
+/// The finite UV tangent of a span, using that span's length at a folded corner.
+/// The predictor stored in the point is used unchanged everywhere else.
+pub(super) fn span_uv_deriv(p: &TsectPnt, s: SrfIndex, domain: &Extent2d, step: f64) -> Vec2 {
+    folded_corner(p.srf_eval_matrix(s), p.uv_pos(s), domain)
+        .and_then(|corner| corner.uv_deriv(p.crv_deriv(), step))
+        .unwrap_or_else(|| p.uv_deriv(s))
+}
+
 impl FoldedCorner {
     /// The derivative of the parameters, by length, of a curve through the corner with the unit
     /// tangent `tangent`: the one that takes it from the corner to where it is `step` away (or
@@ -105,7 +115,7 @@ impl FoldedCorner {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -132,6 +142,44 @@ mod tests {
         assert!((out + Vec2::new(0.01, 0.01)).length() < 1e-15, "{out:?}");
         // along the first derivatives: a regular crossing
         assert!(c.uv_deriv(Vec3::X, s).is_none());
+    }
+
+    /// For S = (u - v, u², 0), an intersection along y has u = v = sqrt(s).
+    /// Its finite endpoint displacement must use the span's s, not the predictor's 1e-4.
+    /// At s = 0.01 the old displacement was 1, ten times the correct 0.1: the first
+    /// Bezier handle was beyond the other endpoint. Reversing the trace reverses the handle.
+    #[test]
+    fn folded_span_handles_use_their_own_length_in_both_directions() {
+        let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+        for sign in [-1.0, 1.0] {
+            let mut p = TsectPnt::new();
+            *p.uv_pos_mut(SrfIndex::First) = Point2::new(0.0, 0.0);
+            let m = p.srf_eval_matrix_mut(SrfIndex::First);
+            m[1][0] = Vec3::X;
+            m[0][1] = -Vec3::X;
+            m[2][0] = Vec3::new(0.0, 2.0, 0.0);
+            m[1][1] = Vec3::ZERO;
+            m[0][2] = Vec3::ZERO;
+            *p.crv_deriv_mut() = Vec3::Y * sign;
+            *p.uv_deriv_mut(SrfIndex::First) = corner(0.0, 0.0)
+                .unwrap_or_else(|| panic!("direction {sign}: no folded corner"))
+                .uv_deriv(p.crv_deriv(), 1e-4)
+                .unwrap_or_else(|| panic!("direction {sign}: no corner predictor"));
+            for step in [1e-6_f64, 1e-4, 0.01] {
+                let got = span_uv_deriv(&p, SrfIndex::First, &domain, step) * step;
+                let want = Vec2::new(step.sqrt(), step.sqrt()) * sign;
+                assert!(
+                    got.distance(want) < 1e-15,
+                    "direction {sign}, step {step}: {got:?}"
+                );
+            }
+            // A neighbouring regular point must retain its actual derivative, bit for bit.
+            p.srf_eval_matrix_mut(SrfIndex::First)[1][0] = Vec3::new(1.0, 0.2, 0.0);
+            assert_eq!(
+                span_uv_deriv(&p, SrfIndex::First, &domain, 0.01),
+                p.uv_deriv(SrfIndex::First)
+            );
+        }
     }
 
     #[test]

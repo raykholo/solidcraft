@@ -145,6 +145,7 @@ use crate::nurbs::knots::Side;
 use crate::surface::surface::p2::TsectCurveType;
 use crate::surface::surface::{Surface, SurfaceKind};
 
+use super::folded_corner::span_uv_deriv;
 use super::sphere_span;
 
 /// The singular parameter of a curve point at a pole
@@ -1493,16 +1494,16 @@ impl<'s> SurfaceIntersector<'s> {
         // Create two parameter space Hermite curves and a 3D Hermite curve.
         let uv_crv0 = HermiteCurve::from_2d(
             tsect.uv_pos(SrfIndex::First),
-            tsect.uv_deriv(SrfIndex::First) * step_size,
+            self.span_uv_deriv(&tsect, SrfIndex::First, step_size) * step_size,
             next_tsp.uv_pos(SrfIndex::First),
-            next_tsp.uv_deriv(SrfIndex::First) * step_size,
+            self.span_uv_deriv(&next_tsp, SrfIndex::First, step_size) * step_size,
             2,
         );
         let uv_crv1 = HermiteCurve::from_2d(
             tsect.uv_pos(SrfIndex::Second),
-            tsect.uv_deriv(SrfIndex::Second) * step_size,
+            self.span_uv_deriv(&tsect, SrfIndex::Second, step_size) * step_size,
             next_tsp.uv_pos(SrfIndex::Second),
-            next_tsp.uv_deriv(SrfIndex::Second) * step_size,
+            self.span_uv_deriv(&next_tsp, SrfIndex::Second, step_size) * step_size,
             2,
         );
         let crv_3d = HermiteCurve::new(
@@ -1612,16 +1613,16 @@ impl<'s> SurfaceIntersector<'s> {
         }
         let uv_crv0 = HermiteCurve::from_2d(
             a.uv_pos(SrfIndex::First),
-            a.uv_deriv(SrfIndex::First) * step_size,
+            self.span_uv_deriv(a, SrfIndex::First, step_size) * step_size,
             b.uv_pos(SrfIndex::First),
-            b.uv_deriv(SrfIndex::First) * step_size,
+            self.span_uv_deriv(b, SrfIndex::First, step_size) * step_size,
             2,
         );
         let uv_crv1 = HermiteCurve::from_2d(
             a.uv_pos(SrfIndex::Second),
-            a.uv_deriv(SrfIndex::Second) * step_size,
+            self.span_uv_deriv(a, SrfIndex::Second, step_size) * step_size,
             b.uv_pos(SrfIndex::Second),
-            b.uv_deriv(SrfIndex::Second) * step_size,
+            self.span_uv_deriv(b, SrfIndex::Second, step_size) * step_size,
             2,
         );
         let crv_3d = HermiteCurve::new(
@@ -1679,9 +1680,9 @@ impl<'s> SurfaceIntersector<'s> {
             .all(|(srf, surface)| {
                 let uv = [
                     lift(a.uv_pos(srf)),
-                    lift_d(a.uv_deriv(srf)),
+                    lift_d(self.span_uv_deriv(a, srf, step_size)),
                     lift(b.uv_pos(srf)),
-                    lift_d(b.uv_deriv(srf)),
+                    lift_d(self.span_uv_deriv(b, srf, step_size)),
                 ];
                 !matches!(
                     sphere_span::sphere_span_image_kept(
@@ -2521,6 +2522,7 @@ pub fn is_point_on_tsect_curve(
     prev: &TsectPnt,
     next: &TsectPnt,
     approx_tol_3d: f64,
+    domains: &[Extent2d; 2],
 ) -> Result<bool> {
     let mut tol = approx_tol_3d;
 
@@ -2568,12 +2570,12 @@ pub fn is_point_on_tsect_curve(
     }
 
     // Do bounding-box checks in the uv-space of both surfaces.
-    for srf in [SrfIndex::First, SrfIndex::Second] {
+    for (srf, domain) in [SrfIndex::First, SrfIndex::Second].into_iter().zip(domains) {
         let herm_uv = HermiteCurve::from_2d(
             prev.uv_pos(srf),
-            prev.uv_deriv(srf) * delta_t,
+            span_uv_deriv(prev, srf, domain, delta_t) * delta_t,
             next.uv_pos(srf),
-            next.uv_deriv(srf) * delta_t,
+            span_uv_deriv(next, srf, domain, delta_t) * delta_t,
             2,
         );
 
@@ -3760,19 +3762,19 @@ mod tests {
             );
 
             assert_eq!(
-                is_point_on_tsect_curve(&k, &end_back, &prev, &next, 1.0e-3),
+                is_point_on_tsect_curve(&k, &end_back, &prev, &next, 1.0e-3, &si.uv_domains),
                 Ok(true)
             );
             assert_eq!(
-                is_point_on_tsect_curve(&k, &end_forward, &prev, &next, 1.0e-3),
+                is_point_on_tsect_curve(&k, &end_forward, &prev, &next, 1.0e-3, &si.uv_domains),
                 Ok(false)
             );
             assert_eq!(
-                is_point_on_tsect_curve(&k, &interior, &prev, &next, 1.0e-3),
+                is_point_on_tsect_curve(&k, &interior, &prev, &next, 1.0e-3, &si.uv_domains),
                 Ok(true)
             );
             assert_eq!(
-                is_point_on_tsect_curve(&k, &disjoint, &prev, &next, 1.0e-3),
+                is_point_on_tsect_curve(&k, &disjoint, &prev, &next, 1.0e-3, &si.uv_domains),
                 Ok(false)
             );
         }
