@@ -629,8 +629,9 @@ fn a_wall_moves_either_way_past_a_fold_of_its_roof() {
                     .unwrap_or_else(|e| panic!("{row}: {e:?}"));
                 let m = if curved_left { 0.5 } else { -0.25 };
                 let at = [30.0, 10.0 * m, roof_height(curved_left, 30.0) / 2.0];
+                let [turned_x, turned_y, turned_z, shift] = matrix;
                 let pick = std::array::from_fn(|i| {
-                    at[0] * matrix[0][i] + at[1] * matrix[1][i] + at[2] * matrix[2][i] + matrix[3][i]
+                    at[0] * turned_x[i] + at[1] * turned_y[i] + at[2] * turned_z[i] + shift[i]
                 });
                 let order = b.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}")).1;
                 let wall = b
