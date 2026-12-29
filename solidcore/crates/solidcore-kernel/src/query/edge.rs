@@ -73,6 +73,10 @@
 //!   classification says so (`SideRead::CrossedBack`), and
 //!   [`crate::topology::edge::find_radial_sector_between`] asks the edge's other points for one
 //!   where the faces part on the side they leave the edge on.
+//! - **Transverse analytic sections** (not upstream). Where the sector's faces share one
+//!   support, a curve proved on a crossing plane and sphere orders the faces at the edge.
+//!   A shallow cap can stay within the step-off tolerance all the way to its pole; that
+//!   does not make its retained intersection curve a coincidence.
 //! - **Loops.** The step-off loops of both classifications keep upstream's bound (20
 //!   rounds of growing step-offs). No recursion.
 
@@ -1386,6 +1390,166 @@ fn side_read(steps: Steps, class: RadialSectorClass) -> SideRead {
     }
 }
 
+/// Which way an analytic ellipse turns about the projection of `centre` into the plane
+/// normal to `normal`, before the curve's and edge use's reversals. `None` unless that
+/// projection is proved strictly inside the projected ellipse.
+///
+/// With `g = ellipse centre - centre`, axes `X,Y`, radii `rx,ry` and
+/// `D = n . (X x Y)`, the projected centre has ellipse coordinates
+/// `a = -n . (g x Y)/(rx D)`, `b = -n . (X x g)/(ry D)`. If `a^2+b^2<1`, the
+/// radial direction turns with the ellipse everywhere, with sign D. The interval proof
+/// uses the definition, not a pcurve normal or a nearly tangent pair's small cross product.
+fn section_turn(curve: &Curve, centre: Vec3, normal: Vec3) -> Option<bool> {
+    use cad_geom::interval::{box3, Ivl};
+    use crate::curve::curve::CurveKind;
+
+    let CurveKind::Ellipse(ellipse) = curve.kind() else {
+        return None;
+    };
+    if !(ellipse.x_radius() > 0.0 && ellipse.y_radius() > 0.0) {
+        return None;
+    }
+    let boxed = |v: Vec3| box3::boxed([v.x, v.y, v.z]);
+    let n = boxed(normal);
+    let x = boxed(ellipse.position().x_axis());
+    let y = boxed(ellipse.position().y_axis());
+    let g = box3::subtract(boxed(ellipse.position().origin()), boxed(centre));
+    let d = box3::dot(n, box3::cross(x, y));
+    let a = box3::dot(n, box3::cross(g, y)) / (Ivl::from(ellipse.x_radius()) * d);
+    let b = box3::dot(n, box3::cross(x, g)) / (Ivl::from(ellipse.y_radius()) * d);
+    let inside = a.square() + b.square();
+    if !inside.is_finite() || inside.hi >= 1.0 {
+        return None;
+    }
+    if d.lo > 0.0 {
+        Some(true)
+    } else if d.hi < 0.0 {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// A half-sector on one support, cut by a plane/sphere section, read without stepping off
+/// the edge. The exact contact predicate proves crossing; the coefficient distance bound
+/// puts both curves on both supports to rounding, with their combined error less than the
+/// cap height. Thus their band cannot reach the pole instead of the crossing circle.
+///
+/// The classified analytic arc must wind about that circle's axis ([`section_turn`]).
+/// Normal orientations come from the surfaces' definitions and face uses, and traversal
+/// from the arc and edge use. For outward normals, `n . (sphere normal x tangent)` has the
+/// arc's winding sign: the sphere normal's radial coefficient is strictly positive. Swap
+/// the two supports and the sign reverses. This avoids trusting a pcurve's small normal
+/// component, whose error can exceed the crossing angle arbitrarily near tangency.
+///
+/// `None` leaves other kinds, zero sectors and unproved sections to the step-offs.
+fn transverse_half_sector(
+    k: &Kernel,
+    brep: &Brep,
+    sector: [EdgeuseId; 2],
+    other: &Brep,
+    classify_eu: EdgeuseId,
+) -> Result<Option<RadialSectorClass>> {
+    use cad_geom::interval::{box3, Ivl};
+    use crate::curve::curve::CurveKind;
+    use crate::geom::analytic_contact::{plane_sphere, Contact};
+    use crate::surface::implicit::{curve_distance_bound, AnalyticSupport, Implicit};
+
+    let support = |b: &Brep, eu: EdgeuseId| -> Result<Option<(Implicit, bool)>> {
+        let Some(face) = eu1::face(b, eu)? else {
+            return Ok(None);
+        };
+        let Some(surface) = b.face(face)?.surface.as_ref() else {
+            return Ok(None);
+        };
+        let reversed = match surface.kind() {
+            SurfaceKind::Plane(_) => false,
+            SurfaceKind::Sphere(s) => s.base().swap_uv() != s.inside_out(),
+            _ => return Ok(None),
+        };
+        let Some(fu) = eu1::faceuse(b, eu)? else {
+            return Ok(None);
+        };
+        let reversed = reversed ^ (b.faceuse(fu)?.orientation == OrientType::Opposite);
+        Ok(AnalyticSupport::of(surface).map(|s| (s.implicit(), reversed)))
+    };
+    let [sector_eu, radial_eu] = sector;
+    let (Some((one, reversed)), Some((two, radial_reversed)), Some((classified, other_reversed))) = (
+        support(brep, sector_eu)?,
+        support(brep, radial_eu)?,
+        support(other, classify_eu)?,
+    ) else {
+        eprintln!("DIAG section declined: support/face-use data");
+        return Ok(None);
+    };
+    if one != two
+        || reversed != radial_reversed
+        || eu1::orientation(brep, sector_eu)? == eu1::orientation(brep, radial_eu)?
+    {
+        eprintln!("DIAG section declined: not a half-sector supports={one:?}/{two:?} reversed={reversed}/{radial_reversed}");
+        return Ok(None);
+    }
+    let (origin, normal, centre, radius) = match (one, classified) {
+        (Implicit::Plane { origin, normal }, Implicit::Sphere { centre, radius })
+        | (Implicit::Sphere { centre, radius }, Implicit::Plane { origin, normal }) => {
+            (origin, normal, centre, radius)
+        }
+        _ => return Ok(None),
+    };
+    if plane_sphere(origin, normal, centre, radius) != Some(Contact::Crossing) {
+        eprintln!("DIAG section declined: contact is not Crossing");
+        return Ok(None);
+    }
+    let boxed = |v: Vec3| box3::boxed([v.x, v.y, v.z]);
+    let n = boxed(normal);
+    let distance = box3::dot(box3::subtract(boxed(centre), boxed(origin)), n) / box3::norm(n);
+    let height = Ivl::from(radius) - Ivl::from(distance.mag());
+    if !height.is_finite() || height.lo <= 0.0 {
+        eprintln!("DIAG section declined: unresolved cap height {height:?}");
+        return Ok(None);
+    }
+    for (b, eu) in [(brep, sector_eu), (other, classify_eu)] {
+        let Some(edge) = b.edgeuse(eu)?.edge else {
+            return Ok(None);
+        };
+        let Some(curve) = curve_of(b, edge, OP_RADIAL)?.bspline_part(k)? else {
+            return Ok(None);
+        };
+        let (Some(gap), Some(other_gap)) = (
+            curve_distance_bound(&curve, &one, [0.0, 0.0])?,
+            curve_distance_bound(&curve, &classified, [0.0, 0.0])?,
+        ) else {
+            eprintln!("DIAG section declined: curve support gap unproved edge={edge:?}");
+            return Ok(None);
+        };
+        let error = Ivl::from(gap) + Ivl::from(other_gap);
+        if !error.is_finite() || error.hi >= height.lo {
+            eprintln!("DIAG section declined: curve error={error:?} cap={height:?} edge={edge:?}");
+            return Ok(None);
+        }
+    }
+    let Some(edge) = other.edgeuse(classify_eu)?.edge else {
+        return Ok(None);
+    };
+    let curve = curve_of(other, edge, OP_RADIAL)?;
+    let Some(turn) = section_turn(curve, centre, normal) else {
+        eprintln!("DIAG section declined: kind={} winding unproved edge={edge:?}", curve.kind().name());
+        return Ok(None);
+    };
+    let CurveKind::Ellipse(ellipse) = curve.kind() else {
+        return Ok(None);
+    };
+    let turn = turn
+        ^ ellipse.inside_out()
+        ^ (eu1::orientation(other, classify_eu)? == OrientType::Opposite);
+    let inside = turn ^ reversed ^ other_reversed ^ matches!(one, Implicit::Sphere { .. });
+    Ok(Some(if inside {
+        RadialSectorClass::Inside
+    } else {
+        RadialSectorClass::Outside
+    }))
+}
+
 /// The body of [`radial_sector_classify_between`] (`step` set) and
 /// [`radial_sector_classify_at_edge`] (`step` clear: `None` instead of the first step).
 /// `shown` is given what the steps show, for [`side_read`].
@@ -1568,6 +1732,7 @@ fn sector_classify(
 
         // if any StepOff calculation stepped off a surface
         if stepped_off_surface {
+            eprintln!("DIAG left face edge={edge:?} sector={sector_eu:?} classify={classify_eu:?} count={count} off=({off1},{off2},{off3}) angles=({ang1:e},{ang2:e},{ang3:e}) last_gap={last_min:e} tolerance={tolerance:e}");
             // its an error to step off on first pass
             if count == 0 {
                 return Err(SolidError::query(
@@ -1705,6 +1870,28 @@ fn sector_classify(
         ang2 = vec_status(s1.binormal.angle_between(bin3), OP_RADIAL)?;
         ang3 = vec_status(s2.binormal.angle_between(bin3), OP_RADIAL)?;
 
+        if count == 0 && !lamina_edge && ang2.min(ang3) < SECTOR_CLEAR_ANGLE {
+            // An exact transverse section decides even when the two faces leave the edge
+            // under the step-off threshold. A failed proof changes no classification.
+            if let Some(Some(class)) = ignored(transverse_half_sector(
+                k,
+                &brep,
+                [sector_eu, eu_radial],
+                other_brep.as_deref().unwrap_or(&brep),
+                classify_eu,
+            ))? {
+                // Diagnostic only: compare the proved answer with the former stepped path.
+                eprintln!("DIAG exact section edge={edge:?} sector={sector_eu:?} classify={classify_eu:?} class={class:?} stepped={step} tolerance={tolerance:e} angles=({ang1:e},{ang2:e},{ang3:e})");
+            } else {
+                let classify_brep = other_brep.as_deref().unwrap_or(&brep);
+                let classify_kind = classify_brep.edgeuse(classify_eu)?.edge
+                    .and_then(|e| classify_brep.edge(e).ok())
+                    .and_then(|e| e.curve.as_ref())
+                    .map(|c| c.kind().name());
+                eprintln!("DIAG no certified section edge={edge:?} sector={sector_eu:?} classify={classify_eu:?} kind={classify_kind:?} stepped={step} tolerance={tolerance:e}");
+            }
+        }
+
         // the side at the edge, where the binormals show one: faces closer than this are
         // parallel there, as for the zero sector above
         if count == 0 && !lamina_edge && ang2.min(ang3) > EFF_ZERO_SQRT {
@@ -1835,6 +2022,7 @@ fn sector_classify(
             // else when ang3 (RadialMateFaceuse/ClassifyFaceuse angle) is small and less
             // than ang2
             let on_radial = ang3 <= ang2 + EFF_ZERO && ang3 < 0.5 * PI / 180.0;
+            eprintln!("DIAG legacy coincidence edge={edge:?} sector={sector_eu:?} classify={classify_eu:?} count={count} inside={inside} on_sector={on_sector} on_radial={on_radial} angles=({ang1:e},{ang2:e},{ang3:e}) gap={min_dist:e} tolerance={tolerance:e}");
             if on_sector
                 && (done
                     || !holds_coincidence(
@@ -1890,6 +2078,7 @@ fn sector_classify(
         last_min = min_dist;
     }
 
+    eprintln!("DIAG legacy final edge={edge:?} sector={sector_eu:?} classify={classify_eu:?} inside={inside} zero={zero_sector:?} count={count}");
     // the sector's faces stayed together through every step
     if let Some(class) = zero_sector {
         return Ok(Some(class));
@@ -2470,6 +2659,41 @@ mod tests {
             assert!((gap - 1e-3).abs() < 1e-15, "{gap}");
         }
         assert!(parting([Vec3::ZERO; 3]).is_nan());
+    }
+
+    /// Winding is known from the analytic arc even when its section is near a sphere pole.
+    /// A centre outside or on the projected ellipse, or an edge-on projection, proves none.
+    #[test]
+    fn an_analytic_section_turns_about_a_centre_inside_its_projection() {
+        use crate::curve::ellipse::{Ellipse, EllipseOptions};
+        let k = Kernel::default();
+        let centre = Vec3::new(0.0, 0.0, 0.0);
+        for (label, offset, y, normal, want) in [
+            ("pole circle", 0.0, Vec3::Y, Vec3::Z, Some(true)),
+            ("reverse normal", 0.0, Vec3::Y, -Vec3::Z, Some(false)),
+            ("reverse axes", 0.0, -Vec3::Y, Vec3::Z, Some(false)),
+            ("inside", 0.005, Vec3::Y, Vec3::Z, Some(true)),
+            ("outside", 0.02, Vec3::Y, Vec3::Z, None),
+            ("on rim", 0.01, Vec3::Y, Vec3::Z, None),
+            ("edge on", 0.0, Vec3::Y, Vec3::X, None),
+        ] {
+            let circle = Ellipse::new(
+                &k,
+                Vec3::new(offset, 0.0, 7.75),
+                Vec3::X,
+                y,
+                Extent1d::from_min_max(0.0, 360.0),
+                0.01,
+                0.01,
+                &EllipseOptions::default(),
+            )
+            .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert_eq!(
+                section_turn(&Curve::from(circle), centre, normal),
+                want,
+                "{label}"
+            );
+        }
     }
 
     #[test]

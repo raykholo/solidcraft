@@ -2061,6 +2061,7 @@ fn solid_result_holds(
             crowded.push(e);
         }
     }
+    eprintln!("DIAG result faces={} crowded={crowded:?}", result.face_list().len());
     if crowded.is_empty() {
         return Ok(());
     }

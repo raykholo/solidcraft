@@ -1,0 +1,1 @@
+boolean: joins at a shallow sphere cap classify its crossing circle before stepping off the faces (#23556)

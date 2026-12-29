@@ -2203,6 +2203,7 @@ fn classify_edge_faces(
             continue;
         }
         if let Some(found) = sector.coincident_faceuse {
+            eprintln!("DIAG coincident face edge={edge_id:?} other_edge={other_edge:?} source={source_face:?} partner={found:?} reverse={reverse} zero={}", sector.zero_sector);
             let source_fu = linked(
                 eu::faceuse(if reverse { other } else { primary }, edgeuse)?,
                 BooleanStage::Classify,
@@ -2423,6 +2424,7 @@ fn classify_edge_faces(
             }
             let (compatible, other_compatible, modified) =
                 intersector.fix_face_coincidence(kernels, primary, other, attributes, pf, of)?;
+            eprintln!("DIAG repaired faces primary={pf:?} other={of:?} paired={compatible:?}/{other_compatible:?} modified={modified}");
             if modified {
                 return Ok(false);
             }

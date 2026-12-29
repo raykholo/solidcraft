@@ -10034,6 +10034,139 @@ fn a_ball_dipped_twice_the_tolerance_into_a_swept_block_face_joins_it() {
     }
 }
 
+/// The two reported sphere/box joins in solidcraft#23556. The box spans about [-3r, 3r]
+/// across and starts at c = r - h, so only its bottom meets the sphere, in the circle
+/// rho^2 = h(2r - h). Integrating pi(r^2 - z^2) from c to r gives the overlap volume
+/// pi h^2(r - h/3): about 1.47e-9 and 1.61e-9 mm^3. The union is the box plus the sphere
+/// less that cap, with one sphere face and six box faces. In particular the cap and the
+/// planar disc must both go, even though h is less than a face tolerance.
+#[test]
+fn a_box_shaving_a_spheres_pole_by_a_hair_joins_it() {
+    all_fixes();
+    let cases = [
+        (
+            "556013fd186b7e5e",
+            7.758_466_922_627_455,
+            -23.275_400_767_882_363,
+            7.758_459_164_160_532_5,
+            46.550_801_535_764_73,
+            15.516_941_603_721_83,
+        ),
+        (
+            "ff1a1e07e664a2a6",
+            8.009_136_217_635_48,
+            -24.027_408_652_906_438,
+            8.009_128_208_499_261,
+            48.054_817_305_812_875,
+            16.018_280_444_407_175,
+        ),
+        // Neighbour already covered by the twice-the-tolerance joins above: the same
+        // box over a deeper cap, whose faces part before either face is left.
+        ("deeper cap", 15.0, -45.0, 14.999_98, 90.0, 30.0),
+    ];
+    for (case, r, low, c, width, height) in cases {
+        let h = r - c;
+        let want = width * width * height + 4.0 * PI * r * r * r / 3.0
+            - PI * h * h * (r - h / 3.0);
+        for (pose, reflected, turned) in [
+            ("north", false, false),
+            ("south", true, false),
+            ("east", false, true),
+        ] {
+            for swap_operands in [false, true] {
+                let label = format!("{case} {pose} swapped={swap_operands}");
+                let z = if reflected { -c - height } else { c };
+                let corners = [
+                    [low, low, z],
+                    [low + width, low, z],
+                    [low + width, low + width, z],
+                    [low, low + width, z],
+                ];
+                let square: Vec<Curve> = (0..4)
+                    .map(|i| Curve::Line {
+                        start: corners[i],
+                        end: corners[(i + 1) % 4],
+                    })
+                    .collect();
+                // Match solid.box's swept rectangle, rather than the make_box constructor.
+                let block = extrude(
+                    &square,
+                    [0.0, 0.0, 1.0],
+                    height,
+                    0.0,
+                    DraftCorner::default(),
+                    true,
+                )
+                .unwrap_or_else(|e| panic!("{label}: box: {e:?}"));
+                let ball = make_sphere([0.0; 3], r)
+                    .unwrap_or_else(|e| panic!("{label}: sphere: {e:?}"));
+                if turned {
+                    // Row vectors: (x, y, z) -> (z, x, y), a proper rotation.
+                    let turn = [
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ];
+                    for body in [&ball, &block] {
+                        body.transform(&turn)
+                            .unwrap_or_else(|e| panic!("{label}: turn: {e:?}"));
+                    }
+                }
+                let joined = if swap_operands {
+                    boolean(block, ball, BooleanOp::Union)
+                } else {
+                    boolean(ball, block, BooleanOp::Union)
+                }
+                .unwrap_or_else(|e| panic!("{label}: join: {e:?}"))
+                .unwrap_or_else(|| panic!("{label}: empty join"));
+                let report = joined
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{label}: check: {e:?}"));
+                assert!(report.is_valid(), "{label}: {}", report.text);
+                assert!(
+                    joined
+                        .is_manifold_solid()
+                        .unwrap_or_else(|e| panic!("{label}: manifold: {e:?}")),
+                    "{label}"
+                );
+                assert_eq!(
+                    joined
+                        .solid_count()
+                        .unwrap_or_else(|e| panic!("{label}: solids: {e:?}")),
+                    1,
+                    "{label}"
+                );
+                let got = joined
+                    .volume(1e-10)
+                    .unwrap_or_else(|e| panic!("{label}: volume: {e:?}"));
+                assert!((got - want).abs() <= 1e-9 * want, "{label}: {got} vs {want}");
+                // Volume alone cannot detect a retained cap this small. Its extra sphere
+                // face or planar disc would leave more than these seven boundary faces.
+                let (record, _) = joined
+                    .to_record()
+                    .unwrap_or_else(|e| panic!("{label}: record: {e:?}"));
+                assert_eq!(record.faces.len(), 7, "{label}");
+                assert_eq!(
+                    record
+                        .faces
+                        .iter()
+                        .filter(|f| matches!(f.surface, Surface::Sphere { .. }))
+                        .count(),
+                    1,
+                    "{label}"
+                );
+                let (reread, _) = Body::from_record(&record, true)
+                    .unwrap_or_else(|e| panic!("{label}: reread: {e:?}"));
+                let report = reread
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{label}: reread check: {e:?}"));
+                assert!(report.is_valid(), "{label}: reread: {}", report.text);
+            }
+        }
+    }
+}
+
 /// tangency-labs/solidcraft#40411: a square bar from z = 0 up to h, its corners d from the axis,
 /// and a ball about the origin a hair larger than d. Each side face, a from the axis (d = a√2),
 /// meets the ball in a circle that the face's upright edges lie inside by (r² − d²) / 2a, 1.4e-6
