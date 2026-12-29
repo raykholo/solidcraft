@@ -8055,23 +8055,15 @@ mod tests {
 
     /// What a chamfer takes off the pin: `2 pi` times the integral of the radius over the
     /// section between the cylinder, the sphere and the chamfer's line, by Green's theorem
-    /// (`-pi` times the integral of `r^2 dx` round the section, counter-clockwise), with the
-    /// arc in 200 000 steps. The feet are `(x, r)` on the cylinder (r = 2) and on the sphere.
+    /// (`-pi` times the integral of `r^2 dx` round the section, counter-clockwise). On the
+    /// sphere `r^2 = 9 - (x - 2)^2`: from its foot at x = end + h back to the edge the
+    /// integral is `-4 h + sqrt(5) h^2 + h^3/3`. The feet are `(x, r)` on the cylinder
+    /// (r = 2) and on the sphere.
     fn pin_removed(on_cylinder: [f64; 2], on_sphere: [f64; 2]) -> f64 {
         let end = 2.0 + 5.0_f64.sqrt();
         let straight = |a: [f64; 2], b: [f64; 2]| (a[1] * a[1] + a[1] * b[1] + b[1] * b[1]) / 3.0 * (b[0] - a[0]);
-        // the sphere's arc from its foot back up to the edge
-        let angle_of = |p: [f64; 2]| p[1].det_atan2(p[0] - 2.0);
-        let (from, to) = (angle_of(on_sphere), angle_of([end, 2.0]));
-        let n = 200_000;
-        let mut arc = 0.0;
-        for i in 0..n {
-            let (a0, a1) = (from + (to - from) * i as f64 / n as f64, from + (to - from) * (i + 1) as f64 / n as f64);
-            let am = 0.5 * (a0 + a1);
-            let r2 = |a: f64| 9.0 * a.det_sin() * a.det_sin();
-            let dx = |a: f64| 2.0 + 3.0 * a.det_cos();
-            arc += (r2(a0) + 4.0 * r2(am) + r2(a1)) / 6.0 * (dx(a1) - dx(a0));
-        }
+        let h = on_sphere[0] - end;
+        let arc = -4.0 * h + 5.0_f64.sqrt() * h * h + h * h * h / 3.0;
         // chord, sphere arc to the edge, the cylinder back to the chamfer's foot
         let loop_integral = straight(on_cylinder, on_sphere) + arc + straight([end, 2.0], on_cylinder);
         (std::f64::consts::PI * loop_integral).abs()
@@ -8156,21 +8148,26 @@ mod tests {
         );
     }
 
-    /// A distance on the sphere with a shallow angle to it (0.3 at 5 degrees, 1 at 5
-    /// and at 15 degrees): measured on the faces' curves, its offsets make no chamfer the edge's
-    /// definition can hold (the setbacks they stand for fold at this wedge). So its sizes are
-    /// read on the straight section, as they were before the curves were measured, and it
-    /// builds one valid solid, as it did then, rather than being refused.
+    /// A shallow ball-side chamfer keeps the chord distance and the angle to the tangent at
+    /// its foot. Its offsets can be held at the feet's tangent crossing even when their
+    /// equivalent setbacks at the edge's crossing put one behind the edge. Integrating the
+    /// section gives 0.0298 and 0.0451 mm^3 at 5 degrees for distances 0.3 and 0.5, and
+    /// 0.822 mm^3 at 15 degrees for distance 1; the straight section cut far too much.
     #[test]
-    fn a_shallow_angle_on_the_sphere_that_folds_on_its_curve_keeps_the_straight_section() {
+    fn a_shallow_angle_on_the_sphere_keeps_its_chord_distance() {
         let pin = sphere_ended_pin();
         let before = crate::measure(&pin).unwrap().volume;
-        for (d, angle) in [(0.3, 5.0_f64), (1.0, 5.0), (1.0, 15.0)] {
-            let out = chamfer_sides(&pin, &[PIN_EDGE], d, ChamferSide::Angle(angle.to_radians()), true)
-                .unwrap_or_else(|e| panic!("{d} at {angle} degrees: {e}"));
-            let m = crate::measure(&out).unwrap();
-            assert!(m.shells == 1 && m.volume < before, "{d} at {angle} degrees");
-            assert!(out.validity().is_empty(), "{d} at {angle} degrees: {:?}", out.validity());
+        for (d, degrees) in [(0.27, 5.0_f64), (0.3, 5.0), (0.5, 5.0), (1.0, 15.0)] {
+            let angle = degrees.to_radians();
+            let theta = 2.0_f64.det_atan2(5.0_f64.sqrt()) - 2.0 * (d / 6.0).det_asin();
+            let foot = [2.0 + 3.0 * theta.det_cos(), 3.0 * theta.det_sin()];
+            let cylinder = [foot[0] - (2.0 - foot[1]) * (theta + angle).det_tan(), 2.0];
+            let want = pin_removed(cylinder, foot);
+            let out = chamfer_sides(&pin, &[PIN_EDGE], d, ChamferSide::Angle(angle), true)
+                .unwrap_or_else(|e| panic!("{d} at {degrees} degrees: {e}"));
+            let m = crate::measure(&out).unwrap_or_else(|e| panic!("{d} at {degrees} degrees: {e}"));
+            assert!((before - m.volume - want).abs() < 1e-6, "{d} at {degrees} degrees: {} vs {want}", before - m.volume);
+            assert!(m.shells == 1 && out.validity().is_empty(), "{d} at {degrees} degrees: {:?}", out.validity());
         }
     }
 

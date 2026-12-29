@@ -1601,6 +1601,46 @@ impl FilletSession<'_> {
         )
     }
 
+    /// A section whose other contact has returned to the edge, with its exact distance
+    /// limit. Keep the existing fit margin below that event, in distance units, and report
+    /// both the candidate size and the limiting bound as scales of the requested distance.
+    fn larger_than_section(
+        &mut self,
+        edge: EdgeId,
+        face: crate::topology::FaceId,
+        distance: f64,
+        limit: f64,
+    ) -> Result<SolidError> {
+        use crate::blend::fillet_executive::{FitKind, FitSize, NoRoomReason};
+
+        let refused = self.larger_than_face(edge, face);
+        let size = limit - FOLD_MARGIN * edge::tolerance(self.objects.target, edge)?;
+        if !(size.is_finite() && size > 0.0) {
+            return Ok(refused);
+        }
+        let fit = FitSize {
+            size: size / distance,
+            edge: Some(edge),
+            kind: FitKind::Scale,
+        };
+        self.executive.note_fit_radius(
+            fit.size,
+            Some(FilletObject::Topology(
+                FilletBody::Target,
+                EntityRef::Edge(edge),
+            )),
+            fit.kind,
+        );
+        self.executive.fit_open_limit = limit / distance;
+        Ok(SolidError::FilletRefused {
+            operation: OP_ALONG,
+            code: crate::error::SM_ERR,
+            entity: Some(EntityRef::Face(face)),
+            reason: Some(NoRoomReason::RailLeavesFace),
+            fit,
+        })
+    }
+
     /// The offsets, in the order of the edge uses `uses`, of knife edge `id`'s chamfer of
     /// `distances` (the first along `uses[1]`'s face where `on_second`, else `uses[0]`'s):
     /// [`chamfer_section::knife`] on the faces' curves at the edge's middle. Refused where the
@@ -1647,7 +1687,7 @@ impl FilletSession<'_> {
             }
         }
         match chamfer_section::knife(bends, d)? {
-            chamfer_section::Section::Fits(r) => Ok(r),
+            chamfer_section::Section::Fits { offsets, .. } => Ok(offsets),
             chamfer_section::Section::NoChamfer(_) => Err(size_invalid(id)),
         }
     }
@@ -2711,6 +2751,22 @@ impl FilletSession<'_> {
                         } else {
                             bends
                         };
+                        match (
+                            conic,
+                            stationwise,
+                            size,
+                            chamfer_section::distance_limit(wedge, bends, size),
+                        ) {
+                            (false, false, ChamferSize::DistanceAngle { distance, .. }, Some(limit))
+                                if distance >= limit =>
+                            {
+                                let other = if on_second { u0 } else { u1 };
+                                let face = eu1::face(self.objects.target, other)?
+                                    .ok_or_else(|| defect(OP_ALONG, RADIAL_OF_BLENDABLE))?;
+                                return Err(self.larger_than_section(id, face, distance, limit)?);
+                            }
+                            _ => {}
+                        }
                         // No chamfer of these sizes on the exact section (the angle's line
                         // misses the other face, the distances fold on the faces' curves, the
                         // chord does not fit, the offsets' setbacks on the straight section
@@ -2720,7 +2776,10 @@ impl FilletSession<'_> {
                         // (`chamfer_section::blocked_by`) and the one built would land on that
                         // face all the same, at another size than the one asked.
                         match chamfer_section::offsets(wedge, bends, size)? {
-                            chamfer_section::Section::Fits(along_first) => {
+                            chamfer_section::Section::Fits {
+                                offsets: along_first,
+                                wedge: reference,
+                            } => {
                                 section_feet =
                                     chamfer_section::contact_coordinates(wedge, bends, size);
                                 if on_second {
@@ -2731,12 +2790,13 @@ impl FilletSession<'_> {
                                 } else {
                                     along_first
                                 };
-                                let c = ChamferDefinition::of_offsets(r, wedge).map_err(|_| {
-                                    defect(
-                                        OP_ALONG,
-                                        "the section's offsets were checked to give positive setbacks at this wedge",
-                                    )
-                                })?;
+                                let c = ChamferDefinition::of_offsets(r, reference.unwrap_or(wedge))
+                                    .map_err(|_| {
+                                        defect(
+                                            OP_ALONG,
+                                            "the section's offsets were checked to give positive setbacks at its reference wedge",
+                                        )
+                                    })?;
                                 Some((c, along_first))
                             }
                             chamfer_section::Section::NoChamfer(_) if conic => {
