@@ -509,9 +509,11 @@ impl FilletLaw {
         // each side's law on past its corner as the side's end span, which a piece of the
         // fitted law (a short quintic) does not continue as the side's own law does
         if !self.own_corner_parameters(interval, reverse)?.is_empty() {
+            eprintln!("P42139 corners {:?}", self.own_corner_parameters(interval, reverse)?);
             return Ok(None);
         }
         let Some(map) = ArcLengthMap::for_edge(k, curve, interval, run_on)? else {
+            eprintln!("P42139 no map, interval {interval:?}");
             return Ok(None);
         };
         let closed = curve.is_closed(k, interval, CLOSED_GAP)?;
@@ -753,6 +755,7 @@ fn fit_piece(
     // (a NaN is not within it either)
     if worst.is_nan() || worst > tol {
         if halvings >= MAX_HALVINGS {
+            eprintln!("P42139 not held: {} to {}, h {h:e}, worst {worst:e}, tol {tol:e}, start {start:?}, end {end:?}", start.t, end.t);
             // not held after the last halving: no law is made
             return Ok(false);
         }
@@ -1750,5 +1753,45 @@ mod tests {
             let along = law.along_arc_length(&k, &curve, &ivl, false, 0.5).unwrap();
             assert!(along.is_none(), "strips {divides}");
         }
+    }
+
+    #[test]
+    fn p42139_radii() {
+        use crate::curve::arc::ArcDefinition;
+        use crate::curve::ellipse::Ellipse;
+        use std::f64::consts::PI;
+        let k = Kernel::default();
+        let (mut lost, mut all) = (0, 0);
+        for n in 0..240 {
+            for whole in [false, true] {
+                for m in [0.3_f64, 0.37, 0.4] {
+                    let radius = 17.0 + 0.1 * f64::from(n);
+                    let arc = ArcDefinition {
+                        centre: Point3::new(0.0, 0.0, 6.0),
+                        axis: Vec3::new(0.0, 0.0, 1.0),
+                        reference: Vec3::new(1.0, 0.0, 0.0),
+                        radius,
+                        start: 0.0,
+                        end: if whole { 2.0 * PI } else { PI },
+                    };
+                    let curve = Curve::from(Ellipse::arc(&k, &arc).unwrap());
+                    let ivl = curve.natural_interval();
+                    let (d0, dm, d1) = ((4.02 - 1.88) / m, 0.79, (2.67 - 4.02) / (1.0 - m));
+                    let radii = if whole {
+                        [2.0, 2.0, 4.2, 4.2, 4.2, 2.0, 2.0]
+                    } else {
+                        [1.88, 1.88 + d0 * m / 3.0, 4.02 - dm * m / 3.0, 4.02, 4.02 + dm * (1.0 - m) / 3.0, 2.67 - d1 * (1.0 - m) / 3.0, 2.67]
+                    };
+                    let knots = [0.0, 0.0, 0.0, 0.0, m, m, m, 1.0, 1.0, 1.0, 1.0];
+                    let law = FilletLaw::of_radii(3, &knots, &radii, false).unwrap();
+                    all += 1;
+                    if law.along_arc_length(&k, &curve, &ivl, false, 0.5).unwrap().is_none() {
+                        lost += 1;
+                        eprintln!("P42139 LOST R {radius} whole {whole} at {m}");
+                    }
+                }
+            }
+        }
+        eprintln!("P42139 {lost} of {all} lost");
     }
 }

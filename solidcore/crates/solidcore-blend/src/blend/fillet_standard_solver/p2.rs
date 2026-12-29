@@ -1761,7 +1761,9 @@ fn set_law_arc_length(
     };
     // (a law read off the edge is one of the edge's own parameter already)
     if let (false, Some(reverse)) = (constant || law.measured, reverse) {
+        eprintln!("P42139 asked, keeps {}, divides {}", law.keeps_parameter, law.divides_at_rounding);
         if let Some(along) = law.along_arc_length(k, curve, interval, reverse, LAW_RUN_ON)? {
+            eprintln!("P42139 along");
             *law = along;
         }
     }
