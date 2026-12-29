@@ -160,7 +160,14 @@ fn common_basis([mut a, mut b]: [Curve; 2]) -> Result<[Curve; 2]> {
 /// factor of two at which a quadratic would stall. This avoids retracing any forward
 /// chord. A noncollinear chord cannot cancel the derivative; this is not a
 /// certificate against reversed matching or intersections between run curves.
-fn chord_scale(k: &Kernel, [a, b]: &[Curve; 2], run: Vec3, normal: Vec3) -> Result<f64> {
+/// Return the bound and the knot insertions that give both rims the proof's
+/// piecewise Bezier basis, without changing either curve.
+fn chord_scale(
+    k: &Kernel,
+    [a, b]: &[Curve; 2],
+    run: Vec3,
+    normal: Vec3,
+) -> Result<(f64, Vec<f64>)> {
     let vector = |v: Vec3| [v.x, v.y, v.z].map(Ivl::from);
     let run = vector(run);
     let normal = vector(normal);
@@ -196,8 +203,10 @@ fn chord_scale(k: &Kernel, [a, b]: &[Curve; 2], run: Vec3, normal: Vec3) -> Resu
             .map(|(x, q)| x.mig().max(norm(q).lo))
     };
     let mut scale = 1.0_f64;
-    // Stop when a hull separates from zero rather than solving for an exact
-    // closest point. Bound subdivision even if the two rims actually touch.
+    // Keep the partition that proves separation. Using its bound with the
+    // original, coarser net can leave reversed run controls even though the
+    // actual chords are all forward. Interior boundaries need Bezier
+    // multiplicity so the constructed net has the same hulls as the proof.
     let mut todo: Vec<_> = a
         .knots()
         .windows(2)
@@ -206,22 +215,38 @@ fn chord_scale(k: &Kernel, [a, b]: &[Curve; 2], run: Vec3, normal: Vec3) -> Resu
             (hi > lo).then_some((lo, hi, 0u32))
         })
         .collect();
+    let mut refinement = Vec::new();
+    let (start, _) = a.param_bounds();
+    for &(lo, _, _) in &todo {
+        if lo > start {
+            let have = a.knots().iter().filter(|&&t| t == lo).count();
+            refinement.extend(std::iter::repeat_n(lo, a.degree().saturating_sub(have)));
+        }
+    }
     while let Some((lo, hi, depth)) = todo.pop() {
         k.check_cancelled(OP)?;
         let lower = bound(lo, hi).filter(|x| x.is_finite()).unwrap_or(0.0);
+        eprintln!("DIAG chord depth={depth} interval=[{lo},{hi}] lower={lower}");
         if lower > 0.0 {
             scale = scale.min(lower);
-        } else if depth < 10 {
-            let mid = lo + (hi - lo) * 0.5;
-            todo.extend([(lo, mid, depth + 1), (mid, hi, depth + 1)]);
         } else {
-            return Err(SolidError::NotConverged {
-                operation: OP,
-                iterations: depth,
-            });
+            let mid = lo + (hi - lo) * 0.5;
+            // Exhaust parameter precision, not a fixed geometric resolution.
+            // The depth bound also limits work for true contact; every piece
+            // polls cancellation and fuel before computing its enclosure.
+            if depth >= f64::MANTISSA_DIGITS || mid <= lo || mid >= hi {
+                return Err(SolidError::NotConverged {
+                    operation: OP,
+                    iterations: depth,
+                });
+            }
+            refinement.extend(std::iter::repeat_n(mid, a.degree()));
+            todo.extend([(lo, mid, depth + 1), (mid, hi, depth + 1)]);
         }
     }
-    Ok(scale)
+    refinement.sort_by(f64::total_cmp);
+    eprintln!("DIAG chord accepted scale={scale} inserted_knots={}", refinement.len());
+    Ok((scale, refinement))
 }
 
 /// With a common denominator the end derivative of a quadratic Bézier is
@@ -386,8 +411,14 @@ pub fn skin_planar_g1(
     let mut scale = 1.0_f64;
     for (p, q) in a.segs.iter().zip(&b.segs) {
         k.check_cancelled(OP)?;
-        let pair = compatible([section_curve(&fa, p)?, section_curve(&fb, q)?])?;
-        scale = scale.min(chord_scale(k, &pair, run, active_normal)?);
+        let mut pair = compatible([section_curve(&fa, p)?, section_curve(&fb, q)?])?;
+        let (lower, refinement) = chord_scale(k, &pair, run, active_normal)?;
+        scale = scale.min(lower);
+        if !refinement.is_empty() {
+            for curve in &mut pair {
+                *curve = curve.refine(&refinement)?;
+            }
+        }
         walls.push(pair);
     }
     // One speed for the entire loft keeps both sides of each seam on the same curve.
@@ -425,7 +456,7 @@ pub fn skin_planar_g1(
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing, clippy::unwrap_used)]
+#[allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)] // test assertions
 mod tests {
     use super::*;
     use crate::math::Vec2;
@@ -508,7 +539,7 @@ mod tests {
             CPoint::new(1.0, 0.0, 0.0, 1.0),
         ]);
         let mut k = Kernel::default();
-        let l = chord_scale(&k, &[a.clone(), b], Vec3::Z, Vec3::Z).unwrap();
+        let (l, _) = chord_scale(&k, &[a.clone(), b], Vec3::Z, Vec3::Z).unwrap();
         // The true minimum in the max norm is (sqrt(5)−1)/2, where
         // |2t−1| = 4t(1−t). No positive value follows from the unsplit hull.
         assert!(l > 0.0 && l <= (5.0_f64.sqrt() - 1.0) / 2.0);
@@ -528,6 +559,51 @@ mod tests {
             chord_scale(&k, &coincident, Vec3::Z, Vec3::Z),
             Err(SolidError::OutOfFuel { operation: OP, .. })
         ));
+    }
+
+    #[test]
+    fn chord_partition_keeps_parabolic_run_controls_forward() {
+        let k = Kernel::default();
+        for gap in [0.0001, 0.002, 1.0, 4.0] {
+            // y = 1000(t - 1/3)^2; every vertical chord is at least gap.
+            let points: [(f64, f64); 3] = [
+                (0.0, 1000.0 / 9.0),
+                (50.0, -2000.0 / 9.0),
+                (100.0, 4000.0 / 9.0),
+            ];
+            let curve = |top: bool| {
+                Curve::new(
+                    points
+                        .iter()
+                        .map(|&(x, y)| CPoint::new(x, y, if top { y + gap } else { 0.0 }, 1.0))
+                        .collect(),
+                    2,
+                    RUN.to_vec(),
+                )
+                .unwrap_or_else(|e| panic!("gap {gap}, top {top}: {e:?}"))
+            };
+            let curves = [curve(false), curve(true)];
+            let (scale, refinement) = chord_scale(&k, &curves, Vec3::Z, Vec3::Z)
+                .unwrap_or_else(|e| panic!("gap {gap}, chord bound: {e:?}"));
+            assert!(scale > 0.0 && scale <= gap, "gap {gap}: bound {scale}");
+            let refined = curves.each_ref().map(|c| {
+                c.refine(&refinement)
+                    .unwrap_or_else(|e| panic!("gap {gap}, rim refinement: {e:?}"))
+            });
+            for end in [DerivEnd::Start, DerivEnd::End] {
+                let row = format!("gap {gap}, end {end:?}");
+                let net = patch(refined.clone(), end, Vec3::Z * (scale / 3.0))
+                    .unwrap_or_else(|e| panic!("{row}, patch: {e:?}"));
+                assert_rims(&net, &curves);
+                let rows: Vec<Vec<_>> = net
+                    .rows()
+                    .map(|r| r.iter().map(|p| p.to_euclid()).collect())
+                    .collect();
+                for ((a, m), b) in rows[0].iter().zip(&rows[1]).zip(&rows[2]) {
+                    assert!(a.z < m.z && m.z < b.z, "{row}: {a:?}, {m:?}, {b:?}");
+                }
+            }
+        }
     }
 
     #[test]

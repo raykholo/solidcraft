@@ -4143,6 +4143,144 @@ fn planar_g1_keeps_caps_when_their_supporting_planes_cross() {
     }
 }
 
+/// The issue's four-sided outline, on z = 0 and z = y + gap. A cyclic rotation
+/// (x, y, z) -> (y, z, x) gives the same part along another world axis.
+fn parabolic_rim_sections(gap: f64, turned: bool) -> [solidcore_ops::sweep::LoftSection; 2] {
+    use solidcore_ops::sweep::LoftSection;
+    use solidcore_record::{Plane, Seg2, Vec2, Vec3};
+
+    let place = |p: Vec3| {
+        if turned {
+            Vec3::new(p.y, p.z, p.x)
+        } else {
+            p
+        }
+    };
+    let outline = |stretch: f64| {
+        let v = |x: f64, y: f64| Vec2::new(x, stretch * y);
+        let a = v(0.0, 1000.0 / 9.0);
+        let b = v(100.0, 4000.0 / 9.0);
+        let c = v(100.0, 500.0);
+        let d = v(0.0, 500.0);
+        vec![
+            Seg2::Conic {
+                a,
+                apex: v(50.0, -2000.0 / 9.0),
+                b,
+                w: 1.0,
+            },
+            Seg2::Line { a: b, b: c },
+            Seg2::Line { a: c, b: d },
+            Seg2::Line { a: d, b: a },
+        ]
+    };
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    [
+        LoftSection {
+            plane: Plane {
+                origin: Vec3::ZERO,
+                x: place(Vec3::new(1.0, 0.0, 0.0)),
+                y: place(Vec3::new(0.0, 1.0, 0.0)),
+            },
+            segs: outline(1.0),
+        },
+        LoftSection {
+            plane: Plane {
+                origin: place(Vec3::new(0.0, 0.0, gap)),
+                x: place(Vec3::new(1.0, 0.0, 0.0)),
+                y: place(Vec3::new(0.0, s, s)),
+            },
+            segs: outline(std::f64::consts::SQRT_2),
+        },
+    ]
+}
+
+/// #22857: x = 100t, y = 1000(t - 1/3)^2, so the two rims' gap is y + m >= m.
+/// The walls run vertically and never retrace; independent planar caps enclose
+/// V = integral_0^100 integral_f(x)^500 (y + m) dy dx
+///   = 902500000/81 + 350000m/9 mm^3, f(x) = (x - 100/3)^2/10.
+/// Both tangent ends and another orientation keep four walls, not five.
+/// The 4 mm gap already builds and must keep the same volume.
+#[test]
+fn planar_g1_separated_parabolic_rims_keep_four_walls_and_sew() {
+    use solidcore_ops::stitch::{open_edges, sew};
+    use solidcore_ops::sweep::loft_sheet_planar_g1;
+
+    rig_fixes();
+    for gap in [0.0001, 0.002, 1.0, 4.0] {
+        for turned in [false, true] {
+            let sections = parabolic_rim_sections(gap, turned);
+            let caps = sections.each_ref().map(|s| {
+                let curves = s
+                    .segs
+                    .iter()
+                    .map(|seg| {
+                        Curve::from_seg2(seg, &s.plane).unwrap_or_else(|e| {
+                            panic!("gap {gap}, turned {turned}, cap curve: {e:?}")
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                planar_faces(&curves).unwrap_or_else(|e| {
+                    panic!("gap {gap}, turned {turned}, independent cap: {e:?}")
+                })
+            });
+            for end in [0, 1] {
+                let row = format!("gap {gap}, turned {turned}, tangent end {end}");
+                let (record, mut sources) = loft_sheet_planar_g1(&sections, end, 0.0, true)
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                assert_eq!(record.faces.len(), 4, "{row}");
+                sources.sort();
+                assert_eq!(
+                    sources,
+                    vec![vec![0, 4], vec![1, 5], vec![2, 6], vec![3, 7]],
+                    "{row}"
+                );
+                let (sheet, _) = Body::from_record(&record, true)
+                    .unwrap_or_else(|e| panic!("{row}, sheet record: {e:?}"));
+                let rims = open_edges(&sheet).unwrap_or_else(|e| panic!("{row}, rims: {e:?}"));
+                assert_eq!(rims.len(), 8, "{row}");
+                let sewn = sew(&[&sheet, &caps[0], &caps[1]], 1e-5)
+                    .unwrap_or_else(|e| panic!("{row}, sew original caps: {e:?}"));
+                assert!(sewn.closed && sewn.open_edges.is_empty(), "{row}");
+                assert!(
+                    sewn.body
+                        .check(CheckLevel::All)
+                        .unwrap_or_else(|e| panic!("{row}, validity: {e:?}"))
+                        .is_valid(),
+                    "{row}"
+                );
+                let want = 902_500_000.0 / 81.0 + 350_000.0 * gap / 9.0;
+                let got = sewn
+                    .body
+                    .volume(1e-8)
+                    .unwrap_or_else(|e| panic!("{row}, volume: {e:?}"));
+                assert!(
+                    (got - want).abs() < want * 1e-8,
+                    "{row}: volume {got}, want {want}"
+                );
+            }
+        }
+    }
+}
+
+/// Contact at the parabola's minimum (m = 0) and intersections either side of it
+/// (m < 0) still fail the same separation certificate, in both tangent orders.
+#[test]
+fn planar_g1_parabolic_rims_that_touch_or_cross_are_refused() {
+    use solidcore_ops::sweep::loft_sheet_planar_g1;
+
+    rig_fixes();
+    for gap in [0.0, -0.0001, -1.0] {
+        for end in [0, 1] {
+            assert!(
+                loft_sheet_planar_g1(&parabolic_rim_sections(gap, false), end, 0.0, true)
+                    .is_err(),
+                "gap {gap}, tangent end {end}"
+            );
+        }
+    }
+}
+
 /// Check the entire exported rim, not just the vertices that met during stitching.
 fn assert_slot_rims(sheet: &Body, rims: &[usize]) {
     use solidcore::curve::curve::CurveKind;

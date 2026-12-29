@@ -3641,6 +3641,7 @@ pub fn loft_sheet_planar_g1(
     let body = Body::new(brep);
     let report = body.check(crate::CheckLevel::All)?;
     if !report.is_valid() {
+        eprintln!("DIAG planar G1 invalid export: {report}");
         return Err(Error::Internal(format!("loft_sheet_planar_g1: {report}")));
     }
     let (record, order) = body.to_record()?;

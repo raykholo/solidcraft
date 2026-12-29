@@ -1551,6 +1551,10 @@ pub(super) fn eval(
             // exactly, as a solid loft's (#20545); designs saved before keep their sampled ends.
             // A section that is one straight run has no plane of its own for solidcore's square
             // end to take, so a loft with one keeps the ends it always had.
+            eprintln!(
+                "DIAG surface loft planar={planar} plain={plain} sampled_ends={sampled_ends} continuity={continuity:?} rails={}",
+                rails.len()
+            );
             if planar && !plain && !*sampled_ends && rails.is_empty() {
                 let mut secs = Vec::with_capacity(sections.len());
                 let mut sketches = Vec::with_capacity(sections.len());
