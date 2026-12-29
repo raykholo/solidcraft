@@ -1129,6 +1129,10 @@ pub fn proved_bounding_box(
     let complete = probe(crate::topology::trimming_tools::face_uv_curves_present(
         b, f,
     ))? == Some(true);
+    eprintln!(
+        "DIAG face-box face={f:?} kind={} stored={stored:?} complete={complete}",
+        surface.type_string()
+    );
     let trims_on: &Brep = if complete {
         b
     } else {
@@ -1145,25 +1149,31 @@ pub fn proved_bounding_box(
         }
     };
     let mut domain = stored;
-    if let (Some(Some(trims)), Some(natural)) = (
-        probe(crate::topology::face::p1::certified_uv_trim_domain(
-            k, trims_on, f,
-        ))?,
-        probe(surface.natural_uv_domain_with_nurb(k))?,
-    ) {
+    let trim_box = probe(crate::topology::face::p1::certified_uv_trim_domain(
+        k, trims_on, f,
+    ))?;
+    let natural_box = probe(surface.natural_uv_domain_with_nurb(k))?;
+    eprintln!("DIAG face-box face={f:?} trims={trim_box:?} natural={natural_box:?}");
+    if let (Some(Some(trims)), Some(natural)) = (trim_box, natural_box) {
         // a margin far below any face's size, so a strip a rounding wide is no strip
         let margin = 1e-9 * natural.max_dimension().max(1.0);
         let mut grown = trims;
         grown.expand_absolute(margin);
-        if trims.is_contained_by(&natural, margin) && trims.is_contained_by(&stored, margin) {
+        let contained =
+            trims.is_contained_by(&natural, margin) && trims.is_contained_by(&stored, margin);
+        eprintln!("DIAG face-box face={f:?} contained={contained}");
+        if contained {
             if let Ok(narrowed) = grown.intersect(&stored) {
-                if trim_strips_outside(k, trims_on, f, &stored, &narrowed)? {
+                let outside = trim_strips_outside(k, trims_on, f, &stored, &narrowed)?;
+                eprintln!("DIAG face-box face={f:?} strips-outside={outside}");
+                if outside {
                     domain = narrowed;
                 }
             }
         }
     }
     let Some(Some(mut bx)) = probe(surface.certified_bounding_box(k, &domain))? else {
+        eprintln!("DIAG face-box face={f:?} no-surface-certificate domain={domain:?}");
         return Ok(None);
     };
     // the largest tolerance of the face, its edges and vertices, on `b` and where the trims
@@ -1196,6 +1206,7 @@ pub fn proved_bounding_box(
     // twice it: the trims the intersections make on `b` later, which may differ from those
     // made on the copy by up to their own raise of that tolerance, are covered too
     bx.expand_absolute(zone_tol3d(k, 2.0 * tol));
+    eprintln!("DIAG face-box face={f:?} domain={domain:?} tolerance={tol} box={bx:?}");
     Ok(Some(bx))
 }
 

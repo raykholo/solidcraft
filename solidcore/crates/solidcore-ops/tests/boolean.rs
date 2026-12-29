@@ -747,6 +747,164 @@ fn wedges_of_a_grooved_ring_unite_and_wedges_apart_pair_no_faces() {
     assert!(near(volume(&u), want), "{}, closed form {want}", volume(&u));
 }
 
+/// The intermediate state reported in #21181: a curved slice with no UV trims and the
+/// whole supporting surface's domain. Boxing it must make trims only on a scratch copy.
+/// Two 2-degree slices of the ring above meet in a radial plane. Their volume is
+/// (4/360)(336 pi - 7 pi^2): the annulus less half of a torus, over four degrees.
+/// Both slices lie in [3.9, 10] x [0, 0.7] x [0, 4], since
+/// 4 cos(4 degrees) > 3.9 and 10 sin(4 degrees) < 0.7. Check that size directly,
+/// as well as the union, with prepared trims, without trims, mirrored and turned.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn curved_slice_boxes_stay_local_without_trims_or_a_narrow_stored_domain() {
+    use solidcore::geom::extent3d::Extent3d;
+    use solidcore::math::Point3;
+    use solidcore::surface::surface::SurfaceKind;
+    use solidcore::topology::face::p1::remove_uv_trim_curves;
+    use solidcore::topology::trimming_tools::face_uv_curves_present;
+
+    fn checked<T, E: std::fmt::Debug>(result: Result<T, E>, row: &str) -> T {
+        result.unwrap_or_else(|e| panic!("{row}: {e:?}"))
+    }
+
+    all_fixes();
+    let step = 2f64.to_radians();
+    let p = |x: f64, z: f64| [x, 0.0, z];
+    let section = [(4.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0)];
+    let section: Vec<_> = section
+        .iter()
+        .zip(section.iter().cycle().skip(1))
+        .map(|(&(x0, z0), &(x1, z1))| Curve::Line {
+            start: p(x0, z0),
+            end: p(x1, z1),
+        })
+        .collect();
+    let wedge = revolve(&section, [0.0; 3], [0.0, 0.0, 1.0], step, true).unwrap();
+    let tube = [Curve::Arc {
+        center: [7.0, 0.0, 4.0],
+        axis: [0.0, -1.0, 0.0],
+        reference: [1.0, 0.0, 0.0],
+        radius: 1.0,
+        start: 0.0,
+        end: TAU,
+    }];
+    let torus = revolve(&tube, [0.0; 3], [0.0, 0.0, 1.0], TAU, true).unwrap();
+    let a = boolean(wedge, torus, BooleanOp::Subtract).unwrap().unwrap();
+    let b = a.copy().unwrap();
+    let (s, c) = det::sin_cos(step);
+    b.transform(&[
+        [1.0 - 2.0 * s * s, 2.0 * s * c, 0.0, 0.0],
+        [2.0 * s * c, 1.0 - 2.0 * c * c, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    .unwrap();
+
+    for (pose, xy, limits) in [
+        (
+            "original",
+            [[1.0, 0.0], [0.0, 1.0]],
+            [[3.9, 0.0], [10.0, 0.7]],
+        ),
+        (
+            "mirrored",
+            [[1.0, 0.0], [0.0, -1.0]],
+            [[3.9, -0.7], [10.0, 0.0]],
+        ),
+        (
+            "turned",
+            [[0.0, 1.0], [-1.0, 0.0]],
+            [[-0.7, 3.9], [0.0, 10.0]],
+        ),
+    ] {
+        for missing in [false, true] {
+            let row = format!("{pose}, missing trims {missing}");
+            let matrix = [
+                [xy[0][0], xy[0][1], 0.0, 0.0],
+                [xy[1][0], xy[1][1], 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ];
+            let want_box = Extent3d::from_points(
+                Point3::new(limits[0][0], limits[0][1], 0.0),
+                Point3::new(limits[1][0], limits[1][1], 4.0),
+            );
+            let mut k = solidcore::Kernel {
+                fixes: solidcore::kernel::UpstreamFixes::all(),
+                ..solidcore::Kernel::default()
+            };
+            let mut operands = Vec::new();
+            for (side, source) in [("left", &a), ("right", &b)] {
+                let row = format!("{row}, {side}");
+                let body = checked(source.copy(), &row);
+                checked(body.transform(&matrix), &row);
+                let record = checked(body.to_record(), &row).0;
+                let (mut held, _) =
+                    checked(solidcore_convert::brep::to_kernel(&mut k, &record, true), &row);
+                let faces = checked(solidcore::topology::brep::p1::faces(&held, None), &row);
+                let mut curved = Vec::new();
+                for f in faces {
+                    let face = checked(held.face(f), &row);
+                    let surface = face
+                        .surface
+                        .as_ref()
+                        .unwrap_or_else(|| panic!("{row}: no surface"));
+                    if matches!(surface.kind(), SurfaceKind::Plane(_)) {
+                        continue;
+                    }
+                    let natural = checked(surface.natural_uv_domain_with_nurb(&k), &row);
+                    if missing {
+                        checked(remove_uv_trim_curves(&mut held, f), &row);
+                        checked(held.face_mut(f), &row).uv_domain = natural;
+                    } else {
+                        checked(
+                            solidcore::topology::trimming_tools::create_uv_trim_curves(
+                                &k, &mut held, f,
+                            ),
+                            &row,
+                        );
+                        assert!(
+                            checked(face_uv_curves_present(&held, f), &row),
+                            "{row}: prepared face {f:?} lacks trims"
+                        );
+                    }
+                    curved.push(f);
+                }
+                assert!(!curved.is_empty(), "{row}: no curved faces");
+                let mut scratch = None;
+                for f in curved {
+                    let row = format!("{row}, face {f:?}");
+                    let bx = checked(
+                        solidcore::query::face::p1::proved_bounding_box(&k, &held, f, &mut scratch),
+                        &row,
+                    )
+                    .unwrap_or_else(|| panic!("{row}: no certified box"));
+                    // 1e-3 covers the existing zone widths, not a changed modelling tolerance.
+                    assert!(bx.is_contained_by(&want_box, 1e-3), "{row}: {bx:?}");
+                    if missing {
+                        assert!(
+                            !checked(face_uv_curves_present(&held, f), &row),
+                            "{row}: boxing changed the operand"
+                        );
+                    }
+                }
+                if missing {
+                    assert!(scratch.is_some(), "{row}: no scratch copy made");
+                }
+                operands.push(held);
+            }
+            let operands = operands.into_iter().map(Body::from_kernel).collect();
+            let joined = checked(union_all(operands), &row);
+            let report = checked(joined.check(CheckLevel::All), &row);
+            assert!(report.is_valid(), "{row}: {}", report.text);
+            assert_eq!(checked(joined.solid_count(), &row), 1, "{row}");
+            let want = 4.0 / 360.0 * (336.0 * PI - 7.0 * PI * PI);
+            let got = checked(joined.volume(1e-8), &row);
+            assert!(near(got, want), "{row}: {got}, closed form {want}");
+        }
+    }
+}
+
 /// A plate 42 x 42 x 5 at `x0` along x with a pocket 2 deep cut into its top: a 41 x 41 square
 /// with corners rounded to 4, 0.5 in from each side (tangency-labs/solidcraft#22034). Its
 /// volume is 42² · 5 − 2 (41² − (4 − π) 4²) = 5586 − 32π.

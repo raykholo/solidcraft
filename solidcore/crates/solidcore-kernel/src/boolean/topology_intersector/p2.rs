@@ -1625,6 +1625,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
 
         let faces1 = brep.brep_faces(this)?;
         let faces2 = brep.brep_faces(other)?;
+        eprintln!("DIAG face-pairs operands={}x{}", faces1.len(), faces2.len());
 
         {
             let mgr = self
@@ -1988,6 +1989,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 let mut uv_curves1 = Vec::new();
                 let mut uv_curves2 = Vec::new();
                 let mut int_pts: Vec<Point3> = Vec::new();
+                eprintln!(
+                    "DIAG ssi pair=({ii},{jj}) coincident={are_coincident} box1={:?} box2={:?}",
+                    boxes1.get(ii),
+                    boxes2.get(jj)
+                );
                 let mut fi = face_face_intersect_curves(
                     k,
                     brep,
@@ -2017,6 +2023,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     deleted.extend(list.iter().copied());
                 }
 
+                eprintln!(
+                    "DIAG ssi-result pair=({ii},{jj}) curves={} points={}",
+                    fi.curves_3d.len(),
+                    int_pts.len()
+                );
                 // low work - no curve or point XSects to process.
                 if fi.curves_3d.is_empty() && int_pts.is_empty() {
                     continue;
