@@ -412,17 +412,18 @@ impl FilletSession<'_> {
             } else {
                 None
             };
-            // a round main leaves unrolled (its closed form rolls no side, or a straight
-            // edge it does not decide) goes to its sections only by a sharp far edge
+            // A smooth rollover on one side does not decide sharp-rim contact on the
+            // other. In particular, crossing a cylinder's seam must not prevent the
+            // other rail from resting on the rim of a narrow strip.
             let sharp = !self.executive.classify_only
                 && !inputs.not_circular
                 && (lone || apart != Apart::No)
                 && match &closed {
-                    Some(r) => r.iter().all(Option::is_none),
+                    Some(r) => r.iter().any(Option::is_none),
                     None => !edge_is_curved(k, &*self.objects.target, inputs.edge)?,
                 }
                 && sharp_far_edge(k, &*self.objects.target, inputs, &mut tangency)?;
-            let onto_edge_only = sharp && closed.is_some();
+            let onto_edge_only = sharp && closed.is_some_and(|r| r.iter().all(Option::is_none));
             let mut rollovers = if let Some(rollovers) = closed.filter(|_| !sharp) {
                 // the section is every section only on a face beyond that is prismatic
                 // along the edge too; elsewhere the rolled rails are proved after the trace
@@ -491,7 +492,7 @@ impl FilletSession<'_> {
                 let mut kept = false;
                 let alone =
                     (lone || apart != Apart::No) && self.objects.past_walls != PastWalls::Withheld;
-                let (rolled, past_a_wall) = rails_wholly_past(
+                let (mut rolled, past_a_wall) = rails_wholly_past(
                     k,
                     on,
                     solver,
@@ -505,6 +506,28 @@ impl FilletSession<'_> {
                 self.objects.kept_a_side_at_a_joint |= kept;
                 if past_a_wall {
                     self.objects.past_walls = PastWalls::Taken;
+                }
+                // The closed form already decided the smooth supports. The section
+                // probe supplements that decision with rim contact; finding no such
+                // contact must not discard a smooth rollover that built before.
+                if let Some(closed) = closed {
+                    if rolled.iter().flatten().all(|r| !r.onto_edge) {
+                        // Keep the closed form's prismatic proof as well as its
+                        // supports: a sampled smooth trial has no such certificate.
+                        rolled = closed;
+                    } else {
+                        for (side, smooth) in rolled.iter_mut().zip(closed) {
+                            if side.is_none() {
+                                *side = smooth;
+                            }
+                        }
+                    }
+                    if rolled == closed
+                        && (lone || closed.iter().flatten().all(|r| r.prismatic_beyond))
+                    {
+                        self.objects.solver_mut(id)?.base_mut().rollover_proof =
+                            RolloverProof::ClosedForm;
+                    }
                 }
                 rolled
             };
@@ -848,6 +871,8 @@ fn roll_solver_surface(
 /// or is not the ball of radii `offsets` there ([`is_ball_at`], each rail's contact read past
 /// its base's domain where `past_domain` says). With `walk` (a piece of an edge split at a
 /// tangent seam), each section is walked from the one before ([`section_walked`]).
+/// The extended chart is tried first. Only a refused sharp-rim trial tries wrapping;
+/// every section must still pass the same ball and walk checks.
 #[allow(clippy::too_many_arguments)]
 fn sections(
     k: &Kernel,
@@ -859,18 +884,59 @@ fn sections(
     ts: &[f64],
     walk: bool,
 ) -> Result<Option<Vec<TsectPnt>>> {
+    let saved = solver.base().clone();
+    let extended = probe(sections_on_chart(
+        k,
+        target,
+        solver,
+        offsets,
+        past_domain,
+        curve,
+        ts,
+        walk,
+        SeamDomain::Extended,
+    ))?
+    .flatten();
+    eprintln!(
+        "DIAG sections extended={} faces={:?} edges={:?}",
+        extended.is_some(), saved.rolled_faces, saved.rolled_edges
+    );
+    if extended.is_some() || saved.rolled_edges.iter().all(Option::is_none) {
+        return Ok(extended);
+    }
+    // Keep every section the trace's chart can build. Only a refused sharp-rim
+    // trial tries the closed support across its seam, from the original state.
+    *solver.base_mut() = saved;
+    sections_on_chart(
+        k,
+        target,
+        solver,
+        offsets,
+        past_domain,
+        curve,
+        ts,
+        walk,
+        SeamDomain::Wrapped,
+    )
+}
+
+/// [`sections`] on one chart, with the same ball and continuation checks on either chart.
+#[allow(clippy::too_many_arguments)]
+fn sections_on_chart(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &mut SolverObject,
+    offsets: &[f64; 2],
+    past_domain: [bool; 2],
+    curve: &Curve,
+    ts: &[f64],
+    walk: bool,
+    seam: SeamDomain,
+) -> Result<Option<Vec<TsectPnt>>> {
     let mut out: Vec<TsectPnt> = Vec::new();
     let mut previous_t: Option<f64> = None;
     for &t in ts {
         k.check_cancelled(OP)?;
-        // on the trace's domain, extended past a closed surface's seam, as on main: a proposal
-        // that fires and is not accepted after the trace is refused (`RailLeavesFace`), not
-        // left to the rollover recovery after the trace, and the acceptance
-        // ([`rail_within_face`]) refuses a rolled rail that comes within the gap of a face
-        // across its face's edges, as one does that ends on such a face; wrapped, the sections
-        // would propose rails rolled across a seam onto the rest of their surface, which the
-        // recovery builds on main. A piece of an edge split at a tangent seam walks from the
-        // section before ([`section_walked`]); every other round takes the solve as main does
         let solved = if walk {
             section_walked(
                 k,
@@ -880,22 +946,21 @@ fn sections(
                 curve,
                 t,
                 previous_t.zip(out.last()),
+                seam,
             )?
         } else {
-            ball_section_at(
-                k,
-                target,
-                solver,
-                curve,
-                t,
-                out.last(),
-                SeamDomain::Extended,
-            )?
+            ball_section_at(k, target, solver, curve, t, out.last(), seam)?
         };
+        eprintln!("DIAG carried-section seam={seam:?} t={t} found={}", solved.is_some());
         let Some(section) = solved else {
             return Ok(None);
         };
-        if !is_ball_at(k, target, solver, offsets, past_domain, curve, t, &section)? {
+        let ball = is_ball_at(k, target, solver, offsets, past_domain, curve, t, &section)?;
+        eprintln!(
+            "DIAG carried-ball seam={seam:?} t={t} ball={ball} uv0={:?} uv1={:?}",
+            section.uv_pos(SrfIndex::First), section.uv_pos(SrfIndex::Second)
+        );
+        if !ball {
             return Ok(None);
         }
         out.push(section);
@@ -921,6 +986,7 @@ const WALK_HALVINGS: u32 = 4;
 ///
 /// # Errors
 /// Those of the solves and evaluations.
+#[allow(clippy::too_many_arguments)]
 fn section_walked(
     k: &Kernel,
     target: &mut Brep,
@@ -929,6 +995,7 @@ fn section_walked(
     curve: &Curve,
     t: f64,
     previous: Option<(f64, &TsectPnt)>,
+    seam: SeamDomain,
 ) -> Result<Option<TsectPnt>> {
     let first = ball_section_at(
         k,
@@ -937,7 +1004,7 @@ fn section_walked(
         curve,
         t,
         previous.map(|(_, s)| s),
-        SeamDomain::Extended,
+        seam,
     )?;
     let Some((t0, start)) = previous else {
         return Ok(first);
@@ -973,9 +1040,7 @@ fn section_walked(
     }
     // solved from the previous section's contacts alone: the solve from the edge's point
     // dropped on each face can converge on another ball in the same plane
-    if let Some(section) =
-        ball_section_from(k, target, solver, curve, t, start, SeamDomain::Extended)?
-    {
+    if let Some(section) = ball_section_from(k, target, solver, curve, t, start, seam)? {
         if near(k, solver, start, t0, &section, t)? {
             return Ok(Some(section));
         }
@@ -987,9 +1052,7 @@ fn section_walked(
         let mut walked = true;
         for step in 1..=steps {
             let next_t = t0 + (t - t0) * f64::from(step) / f64::from(steps);
-            let Some(next) =
-                ball_section_from(k, target, solver, curve, next_t, &at, SeamDomain::Extended)?
-            else {
+            let Some(next) = ball_section_from(k, target, solver, curve, next_t, &at, seam)? else {
                 walked = false;
                 break;
             };
@@ -1539,7 +1602,8 @@ const LIMIT_BISECTIONS: usize = 40;
 /// whole length of its edge, or `None` on a side where it touches its own face.
 ///
 /// The ball's section is solved at the ends of the edge and [`SAMPLES`] - 1 points between
-/// ([`ball_section_at`], on the faces' surfaces extended as the trace extends them). A side
+/// ([`ball_section_at`], on the trace's extended chart first, then wrapping closed
+/// directions only after a refusal beside a sharp rim). A side
 /// rolls over when its contact lies off its face (`inputs.faces`) at every one, and some edge of
 /// that face, tangent to the face beyond within `inputs.tangency`
 /// (`sm_TestManifoldTangentRollover`), has a face beyond that carries the ball at every one
@@ -1629,8 +1693,12 @@ fn rails_wholly_past(
     // side rolled as its trial found: past a tangent seam the ball's contact on one side moves
     // with the face the other side rolls on, so a side rolls over only with the other
     // ([`crate::blend::contact_crossings`] splits the edge where both contacts are on their
-    // faces beyond). Only for such a piece (`inputs.seam_split`)
-    if inputs.seam_split && out.iter().filter(|r| r.is_some()).count() == 1 {
+    // faces beyond). A smooth rollover paired with sharp-rim contact needs the same
+    // coupled trial: the rim alone may not carry the ball on the narrow face before
+    // the seam. Pure sharp-rim pairs keep their existing independent trials.
+    let mixed = sides.candidates.iter().flatten().any(|r| r.onto_edge)
+        && sides.candidates.iter().flatten().any(|r| !r.onto_edge);
+    if (inputs.seam_split || mixed) && out.iter().filter(|r| r.is_some()).count() == 1 {
         for rail in 0..2 {
             if out.get(rail).is_some_and(Option::is_some)
                 || sides.wholly_off.get(rail) != Some(&true)
@@ -1927,6 +1995,7 @@ fn sharp_far_edge(
 /// off its face at every section; `None` where no side with a candidate has it so (or the edge
 /// has no curve, or a section is not found or is not the ball there, [`is_ball_at`]). `alone`:
 /// the round is the blend's only one, or meets no other ([`FilletSession::round_apart`]).
+/// Only after the extended chart refuses is the closed support tried, beside a sharp rim.
 ///
 /// # Errors
 /// Those of the section solves, the classifications and the topology queries.
@@ -1938,6 +2007,54 @@ fn sides_wholly_off(
     onto_edge_only: bool,
     alone: bool,
     tangency: &mut Tangency,
+) -> Result<Option<Sides>> {
+    let saved = solver.base().clone();
+    let extended = probe(sides_on_chart(
+        k,
+        target,
+        solver,
+        inputs,
+        onto_edge_only,
+        alone,
+        tangency,
+        SeamDomain::Extended,
+    ))?
+    .flatten();
+    eprintln!(
+        "DIAG proposal extended={} edge={:?} offsets={:?}",
+        extended.is_some(), inputs.edge, inputs.offsets
+    );
+    if extended.is_some() || inputs.not_circular {
+        return Ok(extended);
+    }
+    // A smooth candidate on one side cannot make the extended chart complete
+    // for the other side's rim. Try the closed support only after that chart
+    // refuses, and only where the candidates include sharp-edge contact.
+    *solver.base_mut() = saved;
+    sides_on_chart(
+        k,
+        target,
+        solver,
+        inputs,
+        onto_edge_only,
+        alone,
+        tangency,
+        SeamDomain::Wrapped,
+    )
+}
+
+/// [`sides_wholly_off`] on one chart. Wrapping is eligible only beside a sharp far edge;
+/// smooth-only proposals retain the extended chart and their partial recovery.
+#[allow(clippy::too_many_arguments)]
+fn sides_on_chart(
+    k: &Kernel,
+    target: &mut Brep,
+    solver: &mut SolverObject,
+    inputs: &Inputs,
+    onto_edge_only: bool,
+    alone: bool,
+    tangency: &mut Tangency,
+    seam: SeamDomain,
 ) -> Result<Option<Sides>> {
     let Some(curve) = edge::evaluation_curve(target, inputs.edge)? else {
         return Ok(None);
@@ -2104,6 +2221,13 @@ fn sides_wholly_off(
         .each_ref()
         .map(|found| found.iter().any(|r| r.onto_edge));
     let over_smooth = candidates.iter().flatten().any(|r| !r.onto_edge);
+    eprintln!(
+        "DIAG candidates seam={seam:?} edge={:?} offsets={:?} candidates={candidates:?}",
+        inputs.edge, inputs.offsets
+    );
+    if seam == SeamDomain::Wrapped && onto.iter().all(|&edge| !edge) {
+        return Ok(None);
+    }
     if onto_edge_only && k.fixes.fillet_trace_reaches_rails {
         let on: &mut Brep = if over_smooth {
             &mut *target
@@ -2152,17 +2276,18 @@ fn sides_wholly_off(
         }
         // on the trace's domain, as in [`sections`]
         let section = loop {
-            let found = ball_section_at(
-                k,
-                on,
-                solver,
-                &curve,
-                t,
-                previous.as_ref(),
-                SeamDomain::Extended,
-            )?;
+            let found = ball_section_at(k, on, solver, &curve, t, previous.as_ref(), seam)?;
+            eprintln!(
+                "DIAG own-section seam={seam:?} t={t} found={} past={past:?}",
+                found.is_some()
+            );
             if let Some(found) = found {
-                if is_ball_at(k, on, solver, &inputs.offsets, past, &curve, t, &found)? {
+                let ball = is_ball_at(k, on, solver, &inputs.offsets, past, &curve, t, &found)?;
+                eprintln!(
+                    "DIAG own-ball seam={seam:?} t={t} ball={ball} uv0={:?} uv1={:?}",
+                    found.uv_pos(SrfIndex::First), found.uv_pos(SrfIndex::Second)
+                );
+                if ball {
                     past_a_wall = past_a_wall
                         || (past != boxed
                             && !is_ball_at(
@@ -2229,6 +2354,7 @@ fn sides_wholly_off(
         ivl,
         onto,
         over_smooth,
+        seam,
         tolerance,
         first_section.as_ref(),
         previous.as_ref(),
@@ -2237,6 +2363,9 @@ fn sides_wholly_off(
     if wholly_off.iter().all(|&w| !w) {
         return Ok(None);
     }
+    eprintln!(
+        "DIAG proposal-kept seam={seam:?} edge={:?} off={wholly_off:?}", inputs.edge
+    );
     Ok(Some(Sides {
         curve,
         ts,
@@ -2270,6 +2399,7 @@ fn clear_rails_entering_face_past_ends(
     ivl: crate::geom::extent1d::Extent1d,
     onto: [bool; 2],
     over_smooth: bool,
+    seam: SeamDomain,
     tolerance: f64,
     first_section: Option<&TsectPnt>,
     last_section: Option<&TsectPnt>,
@@ -2326,7 +2456,7 @@ fn clear_rails_entering_face_past_ends(
                 &line,
                 s,
                 prev_ext.as_ref(),
-                SeamDomain::Extended,
+                seam,
             )?
             else {
                 break;
@@ -2417,6 +2547,10 @@ fn carried(
     let trial = probe(carried_rolled(
         k, target, solver, inputs, sides, rollovers, slight,
     ));
+    eprintln!(
+        "DIAG carry edge={:?} offsets={:?} rolls={rollovers:?} result={trial:?}",
+        inputs.edge, inputs.offsets
+    );
     solver.base_mut().set_offsets_data(&saved)?;
     solver.base_mut().rolled_faces = saved_rolled;
     solver.base_mut().rolled_edges = saved_edges;
@@ -2756,12 +2890,22 @@ fn carried_rolled(
                 };
                 let centre =
                     crate::blend::fillet_solver::p2::eval_offset(k, solver.base_mut(), rail, uv)?;
-                if !in_fan(centre - contact, n0, n1, fan_margin)? {
+                let accepted = in_fan(centre - contact, n0, n1, fan_margin)?;
+                eprintln!(
+                    "DIAG fan rail={rail} station={index} centre={centre:?} \
+                     contact={contact:?} n0={n0:?} n1={n1:?} margin={fan_margin} accepted={accepted}"
+                );
+                if !accepted {
                     return Ok(false);
                 }
                 continue;
             }
-            if off(classify(k, target, rollover.face, uv, tolerance)?)
+            let class = classify(k, target, rollover.face, uv, tolerance)?;
+            eprintln!(
+                "DIAG smooth-carried rail={rail} station={index} face={:?} class={class:?}",
+                rollover.face
+            );
+            if off(class)
                 && !(inputs.seam_split && (index == 0 || index == last))
                     .then(|| end_contact_beside(k, target, solver, inputs, rail, rollover.face, uv))
                     .transpose()?
@@ -2788,7 +2932,12 @@ fn carried_rolled(
             continue;
         }
         let uv = first.uv_pos(side_of(rail));
-        if !offset_proved_regular(k, target, rollover.face, offset_beyond, uv)? {
+        let regular = offset_proved_regular(k, target, rollover.face, offset_beyond, uv)?;
+        eprintln!(
+            "DIAG regular rail={rail} face={:?} offset={offset_beyond} regular={regular}",
+            rollover.face
+        );
+        if !regular {
             return Ok(false);
         }
     }
@@ -3503,6 +3652,10 @@ impl SessionObjects<'_> {
                         seam_split,
                     ),
                 };
+                eprintln!(
+                    "DIAG post-trim rail={rail:?} side={which} face={onto:?} \
+                     rolled={rolled_edges:?} result={within:?}"
+                );
                 if probe(within)? != Some(true) {
                     return Ok(false);
                 }

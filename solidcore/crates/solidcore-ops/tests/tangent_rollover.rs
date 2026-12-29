@@ -6734,6 +6734,162 @@ fn a_round_wider_than_a_counterbore_floor_rolls_on_the_hole_s_sharp_rim() {
     );
 }
 
+/// SolidCraft #43460: a boss centred at (0, 0.024), radius 2.359, meets y = 0 at
+/// x = e = sqrt(R² - d²) = 2.358877911211176. The slot starts at a = e + 1.598.
+/// At r = 4.154 the free ball centre is (5.036096603521422, r), past the slot.
+/// The ball resting on the rim instead solves |C - (0,d)| = R+r, |C - (a,0)| = r:
+/// subtraction gives 2a C.x - 2d C.y = (R+r)² - r² + a² - d². Its upper intersection is
+/// C = (5.182151376954594, 3.969183912864849). Its contact with the boss is
+/// T = (R C.x/(R+r), d + R(C.y-d)/(R+r)). Write
+/// F(q,x) = (x sqrt(q²-x²) + q² asin(x/q))/2. Integrate the ball's lower arc from T.x to a
+/// and subtract the boss's upper arc from T.x to e. That gives
+/// C.y(a-T.x) - F(r,a-C.x) + F(r,T.x-C.x) - F(R,e) + F(R,T.x) - d(e-T.x),
+/// but still counts existing material: the disk protrudes beyond e up to R, between
+/// y = d - sqrt(R²-x²) and d + sqrt(R²-x²). Subtract its area
+/// 2(F(R,R)-F(R,e)) = R² asin(d/R) - e d, independent of the fillet radius.
+/// The corrected added volume is about 10.0040476846 mm³ over the height 14.443;
+/// the omitted disk slice accounts for about 0.0000564268 mm³.
+/// Keeping the ball on the plane and clipping at the slot gives about 12.6411105447.
+/// At r = 1 its free contact x = 3.214079183840995 is before the slot. Use upper
+/// limit C.x rather than a: about 1.8876721274 mm³ is added, including the same slice
+/// subtraction. Reflection preserves area; uniform scale s multiplies volume by s³.
+fn boss_slot_added_volume(r: f64) -> f64 {
+    let (boss, d, height) = (2.359_f64, 0.024_f64, 14.443_f64);
+    let e = (boss * boss - d * d).sqrt();
+    let a = e + 1.598;
+    let free_x = ((boss + r).powi(2) - (r - d).powi(2)).sqrt();
+    let (cx, cy, end) = if free_x <= a {
+        (free_x, r, free_x)
+    } else {
+        // Intersect the circles about O=(0,d) and S=(a,0). The projection
+        // of C-O onto S-O is q(S-O); the positive perpendicular is (d,a).
+        let length2 = a * a + d * d;
+        let q = ((boss + r).powi(2) - r * r + length2) / (2.0 * length2);
+        let h = (((boss + r).powi(2) - q * q * length2) / length2).sqrt();
+        (q * a + h * d, d - q * d + h * a, a)
+    };
+    let tx = boss * cx / (boss + r);
+    let integral = |q: f64, x: f64| {
+        0.5 * (x * (q * q - x * x).sqrt() + q * q * (x / q).asin())
+    };
+    let disk_slice = boss * boss * (d / boss).asin() - e * d;
+    let area = cy * (end - tx) - integral(r, end - cx) + integral(r, tx - cx)
+        - integral(boss, e)
+        + integral(boss, tx)
+        - d * (e - tx)
+        - disk_slice;
+    height * area
+}
+
+/// The issue's primitives, with the volume derived by [`boss_slot_added_volume`].
+fn check_boss_beside_slot(reference: [f64; 3], mirror: bool, scale: f64, radius: f64) {
+    fixes();
+    let case = format!("seam {reference:?}, mirror {mirror}, scale {scale}, radius {radius}");
+    eprintln!("DIAG CASE {case} expected={}", boss_slot_added_volume(radius));
+    let plate = make_box([-19.821, -12.513, 0.0], [38.96587791121118, 12.513, 14.443])
+        .unwrap_or_else(|err| panic!("{case}: plate: {err:?}"));
+    let slot = make_box([3.9568779112111763, -3.253, -1.0], [11.188, 8.0, 16.443])
+        .unwrap_or_else(|err| panic!("{case}: slot: {err:?}"));
+    let plate = boolean(plate, slot, BooleanOp::Subtract)
+        .unwrap_or_else(|err| panic!("{case}: slot cut: {err:?}"))
+        .unwrap_or_else(|| panic!("{case}: slot left no plate"));
+    let boss = extrude(
+        &[Curve::Arc {
+            center: [0.0, 0.024, 0.0],
+            axis: [0.0, 0.0, 1.0],
+            reference,
+            radius: 2.359,
+            start: 0.0,
+            end: std::f64::consts::TAU,
+        }],
+        [0.0, 0.0, 1.0],
+        14.443,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap_or_else(|err| panic!("{case}: boss: {err:?}"));
+    let b = boolean(plate, boss, BooleanOp::Union)
+        .unwrap_or_else(|err| panic!("{case}: join: {err:?}"))
+        .unwrap_or_else(|| panic!("{case}: join left no body"));
+    let sx = if mirror { -scale } else { scale };
+    if mirror || scale != 1.0 {
+        b.transform(&[
+            [sx, 0.0, 0.0, 0.0],
+            [0.0, scale, 0.0, 0.0],
+            [0.0, 0.0, scale, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+        .unwrap_or_else(|err| panic!("{case}: transform: {err:?}"));
+    }
+    let before = b
+        .volume(1e-10)
+        .unwrap_or_else(|err| panic!("{case}: volume: {err:?}"));
+    // The plate minus the slot, plus the disk above y=0. This includes the
+    // disk slice beyond the foot, independently of how the boolean splits its seam.
+    let (boss, d) = (2.359_f64, 0.024_f64);
+    let foot = (boss * boss - d * d).sqrt();
+    let blank = 14.443
+        * (38.96587791121118 * 12.513 - 11.188 * 3.253
+            + 0.5 * PI * boss * boss
+            + d * foot
+            + boss * boss * (d / boss).asin());
+    let scaled_volume = scale * scale * scale;
+    assert!(
+        (before / scaled_volume - blank).abs() < 2e-7,
+        "{case}: original volume {}, expected {blank}",
+        before / scaled_volume
+    );
+    let e = edge_at(&b, [sx * 2.358877911211176, 0.0, scale * 7.2215]);
+    blend(&b, Blend::Round, &[e], &[scale * radius], &[], Corners::Filled)
+        .unwrap_or_else(|err| panic!("{case}: round: {err:?}"));
+    let report = b
+        .check(CheckLevel::All)
+        .unwrap_or_else(|err| panic!("{case}: check: {err:?}"));
+    assert!(report.is_valid(), "{case}: {report}");
+    b.check_solid()
+        .unwrap_or_else(|err| panic!("{case}: solid: {err:?}"));
+    let after = b
+        .volume(1e-10)
+        .unwrap_or_else(|err| panic!("{case}: volume: {err:?}"));
+    let added = (after - before) / scaled_volume;
+    let want = boss_slot_added_volume(radius);
+    eprintln!("DIAG RESULT {case} before={before} after={after} added={added} want={want}");
+    assert!(
+        (added - want).abs() < 2e-7,
+        "{case}: added {added}, expected {want}"
+    );
+}
+
+const BOSS_SEAM_BESIDE_FOOT: [f64; 3] = [0.9999956728953384, -0.0029418005709470037, 0.0];
+
+#[test]
+fn a_boss_beside_a_slot_rests_on_its_rim_with_the_seam_beside_its_foot() {
+    // These neighbours already build: their correct volumes must stay unchanged.
+    check_boss_beside_slot([0.0, -1.0, 0.0], false, 1.0, 4.154);
+    for radius in [1.0_f64, 2.117_f64] {
+        check_boss_beside_slot(BOSS_SEAM_BESIDE_FOOT, false, 1.0, radius);
+    }
+    // Without the seam fix this same part is refused as RailLeavesFace.
+    check_boss_beside_slot(BOSS_SEAM_BESIDE_FOOT, false, 1.0, 4.154);
+}
+
+#[test]
+fn a_boss_beside_a_slot_rests_on_its_rim_when_mirrored() {
+    // Reflection also swaps the support order in the measured trace.
+    check_boss_beside_slot(BOSS_SEAM_BESIDE_FOOT, true, 1.0, 4.154);
+}
+
+#[test]
+fn a_boss_beside_a_slot_rests_on_its_rim_at_larger_scales() {
+    check_boss_beside_slot(BOSS_SEAM_BESIDE_FOOT, false, 2.5, 4.154);
+}
+
+#[test]
+fn a_boss_beside_a_slot_rests_on_its_rim_at_ten_times_the_size() {
+    check_boss_beside_slot(BOSS_SEAM_BESIDE_FOOT, false, 10.0, 4.154);
+}
+
 /// A concave round (r 3) wider than the strip beside its wall rolls on the strip's sharp rim
 /// (w 1.5) onto the cliff: the volume is the L step's plus the closed-form fill.
 #[test]
