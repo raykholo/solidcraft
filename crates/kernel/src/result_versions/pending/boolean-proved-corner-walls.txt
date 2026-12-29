@@ -1,0 +1,1 @@
+boolean: separate corner readings require proved wall supports; solid proofs reject pinched parallel walls even at the correct volume (#39970)

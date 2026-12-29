@@ -16,10 +16,11 @@
 //! | [`ProtoTopologyManager::resolve_overlapping_proto_edges`] | `SmProtoTopologyManager::ResolveOverlappingProtoEdges` |
 //!
 //! Deviations:
-//! - **Consistent corner gluing**: before any glue, a pair of boundaries running alongside
-//!   one another on a common face requires the far corners to be joined too. Dependencies
-//!   between corners are resolved together, so visiting the top before the floor cannot
-//!   pinch two separate walls into one corner (tangency-labs/solidcraft#39970).
+//! - **Consistent corner gluing**: the usual gluing runs first. After a complete Boolean
+//!   refusal, a later reading can keep corners apart only with distinct parallel wall
+//!   supports. Alongside boundaries on a common face require their far corners to be
+//!   joined too; dependencies are resolved together. Nearby crossings alone prove no
+//!   wall and cannot authorize separation (tangency-labs/solidcraft#39970).
 //! - **Vertices placed by their best certified edge crossing** (not upstream, WR-410,
 //!   tangency-labs/solidcore#1059, the default since its flag was retired;
 //!   the SolidCraft fork's `FindOrCreateProtoEdge` change): after each end's proto vertex,
@@ -2627,12 +2628,15 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// Record those dependencies first, then remove inconsistent corners to a fixed point.
     /// This is the greatest subset satisfying all dependencies, independent of vertex,
     /// definition and operand visitation order. Cycles with no inconsistent end survive.
+    /// A later reading may separate that subset only where distinct plane supports prove
+    /// the walls apart; unresolved curved continuations leave the original refusal intact.
     fn inconsistent_glue_corners(
         &self,
         k: &Kernel,
         geometry: &impl ProtoBrep<O>,
     ) -> Result<Vec<ProtoVertexId>> {
         let mut dependencies = Vec::new();
+        let mut unproved = Vec::new();
         for which in [1, 2] {
             // Only a corner of two or more vertices can depend on another, or be one that
             // is depended on. The rest are left out, so a B-rep without any costs one pass.
@@ -2700,6 +2704,30 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     corners.push((pv, groups));
                 }
             }
+            if corners.is_empty() {
+                continue;
+            }
+            // The same points on the other operand. An edge cut into this one lies on two
+            // pieces of one face here; the wall that cut it is a face there.
+            let mut mates: BTreeMap<VertexId, Vec<O>> = BTreeMap::new();
+            for &pv in self.proto_vertices() {
+                for &vd in self
+                    .proto_vertex(pv)
+                    .ok_or(dangling("proto vertex is deleted"))?
+                    .vertex_definitions()
+                {
+                    let def = self
+                        .vertex_def(vd)
+                        .ok_or(dangling("vertex definition is deleted"))?;
+                    if let (Some(own), Some(mate)) =
+                        (def.final_vertex(which), def.final_vertex(3 - which))
+                    {
+                        if let Some((_, EntityRef::Vertex(id))) = geometry.topology_entity(own) {
+                            mates.entry(id).or_default().push(mate);
+                        }
+                    }
+                }
+            }
             for (pv, vertices) in corners
                 .iter()
                 .flat_map(|(pv, groups)| groups.iter().map(|vertices| (*pv, vertices)))
@@ -2746,6 +2774,24 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                                 {
                                     continue;
                                 }
+                                // Near continuations alone can be the two crossings of
+                                // one curved wall. Keeping those apart can split connected
+                                // material without changing its volume. Require distinct
+                                // parallel supports for the walls leaving the common face.
+                                let mut wall = false;
+                                for &fa in faces.iter().filter(|f| !other_faces.contains(f)) {
+                                    for &fc in other_faces.iter().filter(|f| !faces.contains(f)) {
+                                        wall |= crate::topology::edge::separate_plane_supports(
+                                            b, fa, fc,
+                                        )?;
+                                    }
+                                }
+                                if !wall {
+                                    wall = separate_mate_walls(geometry, &mates, (a, va), (c, vc))?;
+                                }
+                                if !wall && !unproved.contains(&pv) {
+                                    unproved.push(pv);
+                                }
                                 // Both ends must be in every group of a corner, so in its
                                 // first one, which is the one it is found by.
                                 let next: Vec<ProtoVertexId> = corners_at
@@ -2765,7 +2811,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 }
             }
         }
-        Ok(separate_glue_corners(&dependencies))
+        let separate = separate_glue_corners(&dependencies);
+        // The dependency closure is one construction. Do not apply just its proved
+        // portion: its other corners may depend on one of the unproved separations.
+        if separate.iter().any(|pv| unproved.contains(pv)) {
+            return Ok(Vec::new());
+        }
+        Ok(separate)
     }
 
     /// `SmProtoTopologyManager::GlueCoincidentBrepVertices()`: glues the final
@@ -2789,7 +2841,14 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // statuses SMLib drops, passed on as the fork does (bcc6f01)
         let mut deleted_curves: Vec<O> = Vec::new();
         let pvs: Vec<ProtoVertexId> = self.proto_vertices().to_vec();
-        let separate = self.inconsistent_glue_corners(k, &*brep)?;
+        // Main's gluing always gets the first try. In particular, separate definitions of
+        // two nearby crossings can be the one corner that keeps the result connected.
+        // Do not even query continuations in that try: the query spends fuel and fills caches.
+        let separate = if k.contact_readings().glue_corners().separates() {
+            self.inconsistent_glue_corners(k, &*brep)?
+        } else {
+            Vec::new()
+        };
 
         // We need to check whether these are in any other ProtoVertices, ProtoEdges, or
         // ProtoFaces:
@@ -2846,9 +2905,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             if num_vds < 2 {
                 continue;
             }
-            // Keep this inconsistent corner's definitions and both operands intact:
-            // squeezing only one side would still identify the separate walls later.
+            k.contact_readings().glue_corners().note_group();
+            // Only after the whole first Boolean was refused, keep this inconsistent
+            // corner's definitions and both operands intact. Squeezing only one side
+            // would still identify the separate walls later.
             if separate.contains(&pv) {
+                k.contact_readings().glue_corners().note_separate();
                 continue;
             }
 
@@ -4412,6 +4474,49 @@ fn xsect_tol<O: Copy>(brep: &impl ProtoBrep<O>, v1: O, v2: O) -> Result<f64> {
         .topology_tolerance(v2)
         .ok_or(dangling("vertex is unknown"))?;
     Ok(t1 + t2)
+}
+
+/// Whether two boundaries, each given by its two ends, lie on faces of the other operand
+/// whose exact plane supports have no common point. A face counts for a boundary only if it
+/// has both of its ends. `mates` are the ends' vertices on that operand.
+fn separate_mate_walls<O: Copy>(
+    geometry: &impl ProtoBrep<O>,
+    mates: &BTreeMap<VertexId, Vec<O>>,
+    (a, far_a): (VertexId, VertexId),
+    (c, far_c): (VertexId, VertexId),
+) -> Result<bool> {
+    let faces_at = |v: VertexId| -> Result<Vec<crate::topology::FaceId>> {
+        let mut faces = Vec::new();
+        for &mate in mates.get(&v).into_iter().flatten() {
+            if let Some((b, EntityRef::Vertex(id))) = geometry.topology_entity(mate) {
+                faces.extend(crate::topology::vertex::faces(b, id)?);
+            }
+        }
+        Ok(faces)
+    };
+    let along = |near: VertexId, far: VertexId| -> Result<Vec<crate::topology::FaceId>> {
+        let far = faces_at(far)?;
+        let mut faces = faces_at(near)?;
+        faces.retain(|f| far.contains(f));
+        Ok(faces)
+    };
+    let Some(b) = mates
+        .get(&a)
+        .into_iter()
+        .flatten()
+        .find_map(|&mate| geometry.topology_entity(mate).map(|(b, _)| b))
+    else {
+        return Ok(false);
+    };
+    let others = along(c, far_c)?;
+    for fa in along(a, far_a)? {
+        for &fc in &others {
+            if crate::topology::edge::separate_plane_supports(b, fa, fc)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Greatest set of consistent corners. Each row requires at least one of its far-corner
