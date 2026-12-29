@@ -23,6 +23,54 @@ fn record(body: &solidcore_ops::Body) -> brep::Brep {
     body.to_record().expect("the body's record").0
 }
 
+/// Replay the exact export records and settings supplied locally for the chamfer report.
+/// The report has no part or dimensions; a made-up tube is not a reproduction of it.
+#[test]
+fn maximum_chamfer_export_records_mesh_without_missing_faces() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        label: String,
+        body: brep::Brep,
+        body_size: f64,
+        chord: f64,
+        side: Option<f64>,
+        min_angle: f64,
+        compact_planes: bool,
+        chord_only: bool,
+    }
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../.lane/tessellation-input.json");
+    let json = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("supply the report's exact export records at {path}: {e}"));
+    let cases: Vec<Case> = serde_json::from_str(&json)
+        .unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert!(!cases.is_empty(), "{path}: at least one export case is required");
+    let mut failed = false;
+    for case in cases {
+        let spec = MeshSpec { chord: case.chord, size: case.side, min_angle: case.min_angle };
+        let faces = FaceModes {
+            planar: if case.compact_planes { PlanarFaces::Compact } else { PlanarFaces::Shaped },
+            curved: if case.chord_only { CurvedFaces::Chord } else { CurvedFaces::Shaped },
+        };
+        eprintln!("DIAG replay label={} spec={spec:?} faces={faces:?} size={:?}", case.label, case.body_size);
+        // Mesh the record directly: rebuilding it in the kernel could regenerate its pcurves
+        // and erase the evidence. This is the same entry point the export adapter uses.
+        match crate::mesh_with_planar(&case.body, &spec, faces, case.body_size, None) {
+            Ok((plan, stats)) => {
+                eprintln!("DIAG replay-planned label={} stats={stats:?}", case.label);
+                failed |= !stats.unmeshed.is_empty() || !stats.lenient.is_empty();
+                let (mesh, refused) = plan.evaluate();
+                eprintln!("DIAG replay-evaluated label={} triangles={} refused={refused:?}", case.label, mesh.triangles.len());
+                failed |= mesh.triangles.is_empty() || !refused.is_empty();
+            }
+            Err(error) => {
+                eprintln!("DIAG replay-refused label={} reason={error}", case.label);
+                failed = true;
+            }
+        }
+    }
+    assert!(!failed, "an export case failed; see its DIAG replay label above");
+}
+
 /// tangency-labs/solidcraft#14915: a plate 60 x 60 x 10 with a ball of radius 20 sunk 0.1 mm into
 /// its top (centre at z = 19.9), joined: the two meet at under 6 degrees round a circle of radius
 /// 1.9975 on the plate's top face. Its box diagonal: 98.44.

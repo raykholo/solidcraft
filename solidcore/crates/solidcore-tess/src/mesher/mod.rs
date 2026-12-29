@@ -886,6 +886,7 @@ fn plan_with_stations(
         let (fp, s) = match r {
             Ok(done) => done,
             Err(e) => {
+                eprintln!("DIAG face-refused face={fi} reason={e}");
                 stats.unmeshed.push(RefusedFace {
                     face: fi,
                     reason: e.to_string(),
@@ -1093,6 +1094,7 @@ pub(crate) fn prepare(
     purpose: Purpose<'_>,
     stations: &[Vec<f64>],
 ) -> Result<Prepared> {
+    eprintln!("DIAG prepare mesh={} tol={tol:?} turn={turn:?} record={b:?}", matches!(purpose, Purpose::Mesh(_)));
     let faces = &b.faces;
     let forward = forward_faces(b);
     // The faces each edge bounds, each once, in the order of the edge's uses.
@@ -1236,8 +1238,12 @@ pub(crate) fn prepare(
     .enumerate()
     {
         nodes.push(match r {
-            Ok(n) => n,
+            Ok(n) => {
+                eprintln!("DIAG sampled edge={ei} nodes={} capped={:?} tol={:?}", n.points.len(), n.capped, n.tol);
+                n
+            }
             Err(e) => {
+                eprintln!("DIAG sample-refused edge={ei} reason={e}");
                 let fs = edge_faces.get(ei).map_or(&[][..], Vec::as_slice);
                 if fs.is_empty() {
                     unsampled_edges.push(crate::RefusedEdge {
@@ -1267,6 +1273,7 @@ pub(crate) fn prepare(
     };
     let kept_strict = relax_crowded_faces(b, &jobs, &rules, &gaps, &mut nodes);
     for (ei, e) in split_thin_loops(b, &mut nodes) {
+        eprintln!("DIAG thin-loop-refused edge={ei} reason={e}");
         for &fi in edge_faces.get(ei).map_or(&[][..], Vec::as_slice) {
             if let (Some(slot @ None), Some(f)) = (why.get_mut(fi), faces.get(fi)) {
                 *slot = Some(unsupported(format!(
@@ -1295,7 +1302,11 @@ pub(crate) fn prepare(
         else {
             return Err(unsupported(format!("face {fi}: missing")));
         };
-        boundary(b, fi, face, eval, map, nodes, &rules, purpose)
+        let result = boundary(b, fi, face, eval, map, nodes, &rules, purpose);
+        if let Err(error) = &result {
+            eprintln!("DIAG boundary-refused face={fi} reason={error}");
+        }
+        result
     };
     let skip: Vec<bool> = why.iter().map(Option::is_some).collect();
     let mut boundaries: Vec<Boundary> = Vec::with_capacity(faces.len());
@@ -1560,6 +1571,7 @@ fn boundary(
                     )
                 })?;
                 if !(on.dist(*p) <= accept + vertex_reach(b, edge, *t)) {
+                    eprintln!("DIAG pcurve-off-edge face={fi} edge={} node={k} t={t:?} uv={q:?} on={on:?} point={p:?} accept={accept:?} vertex_reach={:?}", oe.edge, vertex_reach(b, edge, *t));
                     return Err(fail(
                         oe.edge,
                         format!(
@@ -1589,6 +1601,7 @@ fn boundary(
                 q[0] += shift[0];
                 q[1] += shift[1];
             }
+            eprintln!("DIAG boundary-use face={fi} edge={} forward={} period={:?} shift={shift:?} first={:?} last={:?}", oe.edge, oe.forward, dom.period, eq.first(), eq.last());
             if let (Some(&v), Some(q)) =
                 (edge.vertices.get(usize::from(!oe.forward)), eq.first_mut())
             {
@@ -2018,6 +2031,12 @@ fn untangle(
         if tangled.is_empty() {
             return Ok(Vec::new());
         }
+        for (fi, crossings) in &tangled {
+            eprintln!("DIAG untangle round={round} face={fi} crossings={}", crossings.len());
+            for &(edge, segment) in crossings.iter().take(8) {
+                eprintln!("DIAG crossing-side edge={edge} segment={segment} nodes={:?}", nodes.get(edge as usize).map(|n| n.points.len()));
+            }
+        }
         if round == MAX_UNTANGLE {
             // Refinement cannot part two curves that touch or cross: where they come within the chord
             // tolerance of each other, they share nodes.
@@ -2058,6 +2077,10 @@ fn untangle(
         } else {
             std::collections::BTreeMap::new()
         };
+        eprintln!("DIAG untangle-action round={round} welds={} split_edges={}", welds.len(), split.len());
+        for (edge, parameters) in split.iter().take(8) {
+            eprintln!("DIAG split-request edge={edge} count={} first={:?} last={:?}", parameters.len(), parameters.first(), parameters.last());
+        }
         for ((e, i), to) in welds {
             let Some(n) = nodes.get_mut(e as usize) else {
                 continue;
@@ -2079,6 +2102,7 @@ fn untangle(
                 continue;
             };
             if let Err(err) = edges::insert_crossings(b, e as usize, slot, &ts) {
+                eprintln!("DIAG crossing-insert-refused round={round} edge={e} reason={err}");
                 for &fi in edge_faces.get(e as usize).into_iter().flatten() {
                     refuse(fi, &err, why);
                 }
@@ -2153,6 +2177,9 @@ fn crossing_parameters(
                 continue;
             };
             let forward = n.points.get(j as usize) == Some(start);
+            if events.len() < 8 {
+                eprintln!("DIAG crossing-event face={fi} at={at:?} other={other:?} fraction={:?} end={:?} forward={forward} interval=({t:?},{u:?}) uv_start={:?} xyz_start={start:?}", event.fraction, event.end, fb.loops.get(event.at.0).and_then(|lp| lp.uv.get(event.at.1)));
+            }
             let end = if let Some(end) = event.end {
                 let Some(other_start) = fb
                     .loops
@@ -4805,7 +4832,10 @@ fn plan_face_split(
                 min_area: cdt::smallest_area(tol),
             }),
         };
-        cdt::triangulate(&uvs, &ranges, fill).ok_or_else(|| fail("boundary crosses itself"))
+        cdt::triangulate(&uvs, &ranges, fill).ok_or_else(|| {
+            eprintln!("DIAG cdt-refused stage=triangulate face={fi} kind={kind} nodes={} ranges={ranges:?} seamed={seamed}", uvs.len());
+            fail("boundary crosses itself")
+        })
     };
     // Planar and curved faces alike: a structured grid where the boundary runs along the
     // parameter box (a rectangle, a cylinder half), a Coons grid on four corners, else Delaunay.
@@ -5014,7 +5044,10 @@ fn plan_face_split(
             .flatten();
         let meshed = carried
             .or_else(|| cdt::mesh(&muv, &mranges, &seeds, &sag, shape.size_at, refine))
-            .ok_or_else(|| fail("boundary crosses itself"))?;
+            .ok_or_else(|| {
+                eprintln!("DIAG cdt-refused stage=mesh face={fi} kind={kind} nodes={} ranges={mranges:?} seamed={seamed}", muv.len());
+                fail("boundary crosses itself")
+            })?;
         let mut limits: Vec<crate::ShapeLimit> = Vec::new();
         if !whole {
             limits.push(crate::ShapeLimit::Seeds);

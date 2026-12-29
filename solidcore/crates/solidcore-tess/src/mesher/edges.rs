@@ -460,6 +460,7 @@ pub(crate) fn split_segments(b: &brep::Brep, ei: usize, nodes: &mut Nodes, segs:
     segs.dedup();
     let n = nodes.points.len().min(nodes.params.len());
     if n + segs.len() > MAX_EDGE_NODES {
+        eprintln!("DIAG node-limit stage=split-segments edge={ei} existing={n} requested={}", segs.len());
         return Err(fail(format!("more than {MAX_EDGE_NODES} nodes")));
     }
     let curve = match edge.curve {
@@ -527,6 +528,7 @@ fn insert(b: &brep::Brep, ei: usize, nodes: &mut Nodes, ts: &[f64], shaping: boo
     };
     let n = nodes.points.len().min(nodes.params.len());
     let (mut points, mut params) = (Vec::new(), Vec::new());
+    eprintln!("DIAG insert edge={ei} shaping={shaping} nodes={n} requests={}", ts.len());
     let mut next = ts.into_iter().peekable();
     let mut added = 0;
     for k in 0..n {
@@ -552,6 +554,7 @@ fn insert(b: &brep::Brep, ei: usize, nodes: &mut Nodes, ts: &[f64], shaping: boo
             }
             last = m;
             if n + added >= MAX_EDGE_NODES {
+                eprintln!("DIAG node-limit stage=insert edge={ei} shaping={shaping} existing={n} added={added} segment=({t:?},{u:?}) requested={m:?} ends=({p:?},{q:?}) point={pm:?}");
                 return if shaping { Ok(false) } else { Err(fail(format!("more than {MAX_EDGE_NODES} nodes"))) };
             }
             added += 1;
@@ -561,6 +564,7 @@ fn insert(b: &brep::Brep, ei: usize, nodes: &mut Nodes, ts: &[f64], shaping: boo
     }
     nodes.points = points;
     nodes.params = params;
+    eprintln!("DIAG inserted edge={ei} shaping={shaping} before={n} after={}", nodes.points.len());
     Ok(true)
 }
 
@@ -574,6 +578,7 @@ pub(crate) fn snap(ei: usize, nodes: &mut Nodes, add: &[(f64, Vec3)]) -> Result<
     add.sort_by(|a, b| a.0.total_cmp(&b.0));
     add.dedup_by(|a, b| a.0 == b.0);
     if nodes.points.len() + add.len() > MAX_EDGE_NODES {
+        eprintln!("DIAG node-limit stage=snap edge={ei} existing={} requested={}", nodes.points.len(), add.len());
         return Err(TessError::Failed(format!("tessellation: edge {ei}: more than {MAX_EDGE_NODES} nodes")));
     }
     let n = nodes.points.len().min(nodes.params.len());
