@@ -1,0 +1,184 @@
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.home", "params": {"sample": 0, "open": false}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "doc.open", "params": {"path": "@FILES@/midsurface-drafted-extruded-taper-0.76.0.sc"}, "allow_paths": ["@FILES@"]}}
+{"sleep": 12}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43642-1-saved-home.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43642-1-saved-front.png"}}
+{"method": "engine.execute", "params": {"command": "edit.undo", "params": {}}}
+{"sleep": 6}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43642-2-rebuilt-home.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43642-2-rebuilt-front.png"}}
+{"method": "engine.execute", "params": {"command": "doc.open", "params": {"path": "@FILES@/round-past-both-rims-ledge-0.75.0.sc"}, "allow_paths": ["@FILES@"]}}
+{"sleep": 12}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42769-1-saved-home.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42769-1-saved-front.png"}}
+{"method": "engine.execute", "params": {"command": "edit.undo", "params": {}}}
+{"sleep": 6}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42769-2-rebuilt-home.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42769-2-rebuilt-front.png"}}
+{"method": "engine.execute", "params": {"command": "doc.open", "params": {"path": "@FILES@/trim-by-a-pipe-that-only-touches-0.76.0.sc"}, "allow_paths": ["@FILES@"]}}
+{"sleep": 12}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43459-1-saved-home.png"}}
+{"method": "engine.execute", "params": {"command": "edit.undo", "params": {}}}
+{"sleep": 6}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/43459-2-rebuilt-home.png"}}
+{"method": "engine.execute", "params": {"command": "doc.open", "params": {"path": "@FILES@/loft-rails-pass-each-other-0.75.0.sc"}, "allow_paths": ["@FILES@"]}}
+{"sleep": 12}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42786-1-saved-home.png"}}
+{"method": "engine.execute", "params": {"command": "edit.undo", "params": {}}}
+{"sleep": 6}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42786-2-rebuilt-home.png"}}
+{"method": "engine.execute", "params": {"command": "doc.open", "params": {"path": "@FILES@/fair-wavy-sheet-with-a-hole-0.75.0.sc"}, "allow_paths": ["@FILES@"]}}
+{"sleep": 12}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42790-1-saved-home.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42790-1-saved-front.png"}}
+{"method": "engine.execute", "params": {"command": "edit.undo", "params": {}}}
+{"sleep": 6}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42790-2-rebuilt-home.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42790-2-rebuilt-front.png"}}
+{"method": "engine.execute", "params": {"command": "doc.open", "params": {"path": "@FILES@/cone-inset-blind-hole-0.75.0.sc"}, "allow_paths": ["@FILES@"]}}
+{"sleep": 12}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42772-1-saved-home.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42772-1-saved-front.png"}}
+{"method": "engine.execute", "params": {"command": "edit.undo", "params": {}}}
+{"sleep": 6}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42772-2-rebuilt-home.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42772-2-rebuilt-front.png"}}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Pocket"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [0, 0, 0], "length": 100, "width": 100, "height": 70, "body_name": "Block"}}}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [15, 15, 40], "length": 60, "width": 60, "height": 40, "operation": "new", "body_name": "Tool"}}}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [40, 40, 39], "length": 40, "width": 40, "height": 42, "operation": "cut", "targets": ["Tool"]}}}
+{"method": "engine.execute", "params": {"command": "solid.fillet", "params": {"body": "Tool", "edges": [[40, 40, 60]], "radius": 3}}}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42679-1-tool-home.png"}}
+{"method": "engine.execute", "params": {"command": "solid.combine", "params": {"target": "Block", "tools": ["Tool"], "operation": "cut", "offset": "4 mm", "offset_edges": "sharp", "keep_tools": false}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42679-2-cut-home.png"}}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Plate"}}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"length": 60, "width": 30, "height": 20, "body_name": "Plate"}}}
+{"method": "engine.execute", "params": {"command": "solid.hole", "params": {"position": [20, 15, 20], "diameter": 6.6}}}
+{"method": "engine.execute", "params": {"command": "solid.chamfer", "params": {"edges": [[23.3, 15, 20]], "distance": 1}}}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42680-1-hole-home.png"}}
+{"method": "engine.execute", "params": {"command": "parts.fastener", "params": {"family": "socket_head_cap_screw", "size": "M6", "at": [23.3, 15, 20]}}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "select.clear", "params": {}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42680-2-screw-home.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 700, "y": 690}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/42680-2-screw-front.png"}}
