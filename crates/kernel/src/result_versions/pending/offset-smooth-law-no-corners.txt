@@ -1,1 +1,1 @@
-offset: a smooth variable radius fitted along an open edge gets no corners from rounding or from the edge's knots, and a round refused for its run-on past the edge is tried once more with a shorter one (#42139)
+offset: smooth variable rounds on open edges ignore false fit joints, fit separately across radius-law knots to retain arc-length radii on arcs, and shorten unused run-on after a skin refusal (#42139)

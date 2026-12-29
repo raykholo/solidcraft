@@ -1705,6 +1705,8 @@ fn set_law_arc_length(
     if let (false, Some(reverse)) = (constant || law.measured, reverse) {
         if let Some(along) = law.along_arc_length(k, curve, interval, reverse, LAW_RUN_ON)? {
             *law = along;
+        } else {
+            eprintln!("ARC_PARAMETER kept t0={} t1={} reverse={reverse}", interval.min(), interval.max());
         }
     }
     Ok(())

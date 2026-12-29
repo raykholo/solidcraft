@@ -23419,6 +23419,150 @@ fn a_smooth_variable_round_of_a_cylinder_rim_is_whole_only_where_its_pieces_leav
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The circular segment of part 68: `y <= -6.447` in a cylinder of radius
+/// 17.872 and height 19.766. Put `b = asin(6.447/R)`. Its area is
+/// `R^2 (pi/2-b) - 6.447 sqrt(R^2-6.447^2)` (sector less triangle),
+/// so its unrounded volume is that area times the height.
+///
+/// The command's smooth law is cubic Hermite between its supplied radii, with
+/// endpoint secants and interior slopes `(r[i+1]-r[i-1])/(u[i+1]-u[i-1])`.
+/// On this arc the length share is exactly `u = (theta-b)/(pi-2b)`.
+/// A ball tangent to the top at H and the cylinder has centre height `H-r`;
+/// its cylinder contact is also at `H-r`. Thus measuring `H-z` on the round's
+/// cylinder rail measures the radius itself, even when the envelope tilts.
+/// This is not a comparison of fitted law values or approximate volumes.
+/// Main can build the round with the *parameter* law after a fit across a C1
+/// law knot gives up; that rail fails this arc-length radius assertion.
+/// Reflection preserves the volume and radii. The constant-radius neighbor
+/// exercises the same supports and keeps its existing radius.
+#[test]
+fn a_smooth_variable_round_on_an_arc_has_the_requested_radius_on_its_rails() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    let (radius, height, cut) = (17.872_f64, 19.766, 6.447_f64);
+    let beta = (cut / radius).asin();
+    let sweep = PI - 2.0 * beta;
+    let x = (radius * radius - cut * cut).sqrt();
+    let points = [
+        (0.0, 1.581),
+        (0.15, 1.63),
+        (0.3, 1.44),
+        (0.45, 2.56),
+        (0.9, 1.24),
+        (1.0, 1.624),
+    ];
+    let slopes: Vec<f64> = points
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            let (a, b) = (points[i.saturating_sub(1)], points[(i + 1).min(5)]);
+            (b.1 - a.1) / (b.0 - a.0)
+        })
+        .collect();
+    let mut knots = vec![0.0; 4];
+    let mut radii = vec![points[0].1];
+    for (i, (a, b)) in points.iter().zip(points.iter().skip(1)).enumerate() {
+        let h = b.0 - a.0;
+        radii.extend([
+            a.1 + slopes[i] * h / 3.0,
+            b.1 - slopes[i + 1] * h / 3.0,
+            b.1,
+        ]);
+        knots.extend(std::iter::repeat_n(b.0, if i == 4 { 4 } else { 3 }));
+    }
+    let law = |u: f64| {
+        let i = points.iter().skip(1).take_while(|p| p.0 < u).count().min(4);
+        let (a, b) = (points[i], points[i + 1]);
+        let h = b.0 - a.0;
+        let q = (u - a.0) / h;
+        let v = 1.0 - q;
+        v * v * v * a.1
+            + 3.0 * v * v * q * (a.1 + h * slopes[i] / 3.0)
+            + 3.0 * v * q * q * (b.1 - h * slopes[i + 1] / 3.0)
+            + q * q * q * b.1
+    };
+    assert!((law(0.375) - 2.064_375).abs() < 1e-12);
+    let cylinder = make_cylinder([0.0; 3], radius, height).unwrap();
+    let tool = make_box([-99.0, -cut, -1.0], [198.0, 99.0, height + 2.0]).unwrap();
+    let input = boolean(cylinder, tool, BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    for (mirror, constant) in [(false, false), (true, false), (false, true)] {
+        let body = input.copy().unwrap();
+        let sign = if mirror { -1.0 } else { 1.0 };
+        if mirror {
+            body.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, -1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+        }
+        let exact = height * (radius * radius * (PI / 2.0 - beta) - cut * x);
+        assert!((volume(&body) - exact).abs() < 1e-6);
+        let rim = edge_at(&body, [0.0, -sign * radius, height]);
+        if constant {
+            blend(&body, Blend::Round, &[rim], &[1.581], &[], Corners::Filled).unwrap();
+        } else {
+            fillet_variable_from(&body, rim, [x, -sign * cut, height], 3, &knots, &radii)
+                .unwrap();
+        }
+        assert!(body.check(CheckLevel::All).unwrap().is_valid());
+        let after = volume(&body);
+        assert!(after > 0.0 && after < exact);
+        if constant {
+            // A constant sphere cannot remove material below H-2r. That core
+            // gives a hand-derived enclosure for the working neighbor's volume.
+            let lower = exact * (height - 2.0 * 1.581) / height;
+            assert!(after >= lower);
+        }
+        let (k, made) = kernel_copy(&body);
+        let mut shares = Vec::new();
+        for &rail in made.edge_list() {
+            let curve = edge::curve(&made, rail).unwrap().unwrap();
+            let interval = edge::interval(&made, rail).unwrap();
+            for i in 1..80 {
+                let t = interval.evaluate(f64::from(i) / 80.0);
+                let p = curve.evaluate_point(&k, t).unwrap();
+                // Cylinder contacts near the top: exclude the bottom rim, the
+                // top-plane rail and the two straight ends of the segment.
+                if (p.x.hypot(p.y) - radius).abs() > 1e-5
+                    || !(height - 4.0..height - 0.5).contains(&p.z)
+                {
+                    continue;
+                }
+                let u = ((-sign * p.y).atan2(p.x) - beta) / sweep;
+                if !(0.05..0.95).contains(&u) {
+                    continue;
+                }
+                let want = if constant { 1.581 } else { law(u) };
+                let got = height - p.z;
+                // One rail's geometric approximation tolerance, 1e-5 mm.
+                assert!(
+                    (got - want).abs() < 1e-5,
+                    "mirror={mirror} constant={constant} u={u}: radius {got}, wanted {want}"
+                );
+                shares.push(u);
+            }
+        }
+        // At least one radius measurement within every interior law span.
+        for (lo, hi) in [
+            (0.05, 0.15),
+            (0.15, 0.3),
+            (0.3, 0.45),
+            (0.45, 0.9),
+            (0.9, 0.95),
+        ] {
+            assert!(
+                shares.iter().any(|&u| lo < u && u < hi),
+                "mirror={mirror} constant={constant}: no rail measurement in {lo}..{hi}"
+            );
+        }
+    }
+}
+
 /// A smooth variable round of a pie slice's arc, and the slice then hollowed to a wall of 0.031 mm,
 /// open at the bottom. The arc is an open edge, so its round is made in one piece first
 /// (solidcraft#39682), not split at its law's knots as those of the closed rims above are.

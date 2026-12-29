@@ -534,6 +534,9 @@ impl FilletLaw {
         cuts.sort_by(f64::total_cmp);
         cuts.dedup_by(|x, y| (*x - *y).abs() <= 1.0e-13);
         // A smooth input law can be only C1: its second derivative jumps at a knot.
+        // A quintic straddling that jump need not pass fit_piece after MAX_HALVINGS.
+        // Returning None then keeps the original *parameter* law in set_law_arc_length:
+        // on a rational arc even a successful round would have the wrong radii.
         // On an open edge built whole, fit each side separately rather than halving across
         // that jump until the fit gives up. A closed rim or a requested strip build retains
         // its adaptive pieces: their joints also place the round's checked strips, not
@@ -656,6 +659,7 @@ impl FilletLaw {
             weights: None,
             trim: None,
         })?;
+        eprintln!("ARC_FIT made law_knots={} pieces={}", law_knots.len(), pieces.len());
         Ok(Some(Self {
             kind: FilletLawKind::BSpline {
                 law_curve,
@@ -703,6 +707,8 @@ fn fit_piece(
     // (a NaN is not within it either)
     if worst.is_nan() || worst > tol {
         if halvings >= MAX_HALVINGS {
+            eprintln!("ARC_FIT refused a={} b={} r0={} r1={} error={} tolerance={}",
+                start.t, end.t, start.s, end.s, worst, tol);
             // not held after the last halving: no law is made
             return Ok(false);
         }
@@ -1150,6 +1156,276 @@ mod tests {
                     .is_some());
             }
         }
+    }
+
+    /// Part 68's arc and Catmull-Rom radius law. The radius in each span is its
+    /// Hermite cubic, composed with the arc-length table's quintic. This is a
+    /// polynomial of degree 15. In Bernstein form the convex hull of its difference
+    /// from the fitted quintic bounds the error *everywhere*, not at three samples.
+    /// All coefficient arithmetic below is rounded outwards. Subdivision tightens
+    /// that enclosure without changing either polynomial or the fit tolerance.
+    /// Main fails at `expect`: halving across the law's C1 knot can give up, leaving
+    /// the parameter law. A successful fit must also pass the whole-span enclosure.
+    #[test]
+    fn a_circular_arcs_smooth_radius_fit_holds_between_its_check_points() {
+        use crate::curve::arc::ArcDefinition;
+        use crate::curve::ellipse::Ellipse;
+        use crate::geom::certified::{product_bounds, quotient_bounds, sum_bounds};
+        use std::f64::consts::PI;
+
+        type I = (f64, f64);
+        fn point(x: f64) -> I {
+            (x, x)
+        }
+        fn add(a: I, b: I) -> I {
+            (sum_bounds(a.0, b.0).0, sum_bounds(a.1, b.1).1)
+        }
+        fn neg(a: I) -> I {
+            (-a.1, -a.0)
+        }
+        fn mul(a: I, b: I) -> I {
+            let products = [
+                product_bounds(a.0, b.0),
+                product_bounds(a.0, b.1),
+                product_bounds(a.1, b.0),
+                product_bounds(a.1, b.1),
+            ];
+            (
+                products.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
+                products.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max),
+            )
+        }
+        fn divide(a: I, b: f64) -> I {
+            assert!(b > 0.0);
+            (quotient_bounds(a.0, b).0, quotient_bounds(a.1, b).1)
+        }
+        // Degrees never exceed 15: every intermediate integer is exactly representable.
+        fn choose(n: usize, k: usize) -> f64 {
+            let mut c = 1.0;
+            for j in 0..k {
+                c = c * (n - j) as f64 / (j + 1) as f64;
+            }
+            c
+        }
+        fn product(a: &[I], b: &[I]) -> Vec<I> {
+            let (m, n) = (a.len() - 1, b.len() - 1);
+            let mut out = vec![point(0.0); m + n + 1];
+            for (i, &a) in a.iter().enumerate() {
+                for (j, &b) in b.iter().enumerate() {
+                    let weight = divide(
+                        point(choose(m, i) * choose(n, j)),
+                        choose(m + n, i + j),
+                    );
+                    out[i + j] = add(out[i + j], mul(mul(a, b), weight));
+                }
+            }
+            out
+        }
+        fn split(p: &[I], t: I) -> (Vec<I>, Vec<I>) {
+            let mut row = p.to_vec();
+            let (mut left, mut right) = (Vec::new(), Vec::new());
+            while !row.is_empty() {
+                left.push(row[0]);
+                right.push(*row.last().unwrap());
+                row = row
+                    .iter()
+                    .zip(row.iter().skip(1))
+                    .map(|(&a, &b)| add(mul(a, add(point(1.0), neg(t))), mul(b, t)))
+                    .collect();
+            }
+            right.reverse();
+            (left, right)
+        }
+        fn enclosed(p: &[I], tol: f64, depth: u32) -> bool {
+            if p.iter().all(|&(lo, hi)| lo >= -tol && hi <= tol) {
+                return true;
+            }
+            if depth == 0 {
+                return false;
+            }
+            let (a, b) = split(p, point(0.5));
+            enclosed(&a, tol, depth - 1) && enclosed(&b, tol, depth - 1)
+        }
+        // Quintic Hermite in Bernstein form, from exact stored table nodes.
+        fn controls(a: Node, b: Node) -> Vec<I> {
+            let h = add(point(b.t), neg(point(a.t)));
+            let (m0, m1) = (mul(point(a.right.ds), h), mul(point(b.left.ds), h));
+            let (d0, d1) = (
+                mul(point(a.right.dds), mul(h, h)),
+                mul(point(b.left.dds), mul(h, h)),
+            );
+            vec![
+                point(a.s),
+                add(point(a.s), divide(m0, 5.0)),
+                add(
+                    add(point(a.s), divide(mul(point(2.0), m0), 5.0)),
+                    divide(d0, 20.0),
+                ),
+                add(
+                    add(point(b.s), neg(divide(mul(point(2.0), m1), 5.0))),
+                    divide(d1, 20.0),
+                ),
+                add(point(b.s), neg(divide(m1, 5.0))),
+                point(b.s),
+            ]
+        }
+
+        let k = Kernel::default();
+        let (radius, cut) = (17.872_f64, 6.447_f64);
+        let beta = (cut / radius).asin();
+        let curve = Curve::from(
+            Ellipse::arc(
+                &k,
+                &ArcDefinition {
+                    centre: Point3::new(0.0, 0.0, 19.766),
+                    axis: Vec3::new(0.0, 0.0, -1.0),
+                    reference: Vec3::new(1.0, 0.0, 0.0),
+                    radius,
+                    start: beta,
+                    end: PI - beta,
+                },
+            )
+            .unwrap(),
+        );
+        let points = [
+            (0.0, 1.581),
+            (0.15, 1.63),
+            (0.3, 1.44),
+            (0.45, 2.56),
+            (0.9, 1.24),
+            (1.0, 1.624),
+        ];
+        let slopes: Vec<f64> = points
+            .iter()
+            .enumerate()
+            .map(|(i, _)| {
+                let (a, b) = (points[i.saturating_sub(1)], points[(i + 1).min(5)]);
+                (b.1 - a.1) / (b.0 - a.0)
+            })
+            .collect();
+        let mut knots = vec![0.0; 4];
+        let mut radii = vec![points[0].1];
+        for (i, (a, b)) in points.iter().zip(points.iter().skip(1)).enumerate() {
+            let h = b.0 - a.0;
+            radii.extend([
+                a.1 + slopes[i] * h / 3.0,
+                b.1 - slopes[i + 1] * h / 3.0,
+                b.1,
+            ]);
+            knots.extend(std::iter::repeat_n(b.0, if i == 4 { 4 } else { 3 }));
+        }
+        let law = FilletLaw::of_radii(3, &knots, &radii, false).unwrap();
+        let ivl = curve.natural_interval();
+        let map = ArcLengthMap::for_edge(&k, &curve, &ivl, 0.5)
+            .unwrap()
+            .unwrap();
+        let fit = law
+            .along_arc_length(&k, &curve, &ivl, false, 0.5)
+            .unwrap()
+            .expect("fit on each side of the smooth law's knots");
+        let fitted = fit.law_curve().unwrap().canonical().unwrap();
+        let mut checked = 0;
+        for (i, (&a, &b)) in fitted
+            .knots
+            .iter()
+            .zip(fitted.knots.iter().skip(1))
+            .enumerate()
+        {
+            if a < 0.0 || b > 1.0 {
+                continue;
+            }
+            let t0 = ivl.min() + a * ivl.length();
+            let t1 = ivl.min() + b * ivl.length();
+            let (&n0, &n1) = map
+                .nodes
+                .iter()
+                .zip(map.nodes.iter().skip(1))
+                .find(|(x, y)| x.t <= 0.5 * (t0 + t1) && 0.5 * (t0 + t1) <= y.t)
+                .unwrap();
+            assert!(t0 >= n0.t - 1e-13 && t1 <= n1.t + 1e-13);
+            let h = n1.t - n0.t;
+            let lo = divide(add(point(t0), neg(point(n0.t))), h);
+            let hi = divide(add(point(t1), neg(point(n0.t))), h);
+            let (prefix, _) = split(&controls(n0, n1), hi);
+            // lo/hi, with the common positive cell width cancelled.
+            let relative = divide(add(point(t0), neg(point(n0.t))), t1 - n0.t);
+            let (_, restricted) = split(&prefix, relative);
+            assert!(lo.0 > -1e-10 && hi.1 < 1.0 + 1e-10);
+            let u: Vec<I> = restricted
+                .into_iter()
+                .map(|s| {
+                    divide(
+                        mul(add(s, neg(point(map.s0))), point(map.scale)),
+                        ivl.length(),
+                    )
+                })
+                .collect();
+            let middle = (map.map(0.5 * (t0 + t1)) - ivl.min()) / ivl.length();
+            let span = points
+                .iter()
+                .skip(1)
+                .take_while(|p| p.0 < middle)
+                .count()
+                .min(4);
+            let (start, end) = (points[span].0, points[span + 1].0);
+            let u: Vec<I> = u
+                .into_iter()
+                .map(|x| divide(add(x, neg(point(start))), end - start))
+                .collect();
+            assert!(u[0].0 > -1e-9 && u.last().unwrap().1 < 1.0 + 1e-9);
+            let complement: Vec<I> = u.iter().map(|&x| add(point(1.0), neg(x))).collect();
+            // Subtract a common origin before composing, so coefficient cancellation
+            // is governed by radius changes rather than the absolute radius.
+            let origin = radii[3 * span];
+            let mut rows: Vec<Vec<I>> = radii
+                .iter()
+                .skip(3 * span)
+                .take(4)
+                .map(|&r| vec![add(point(r), neg(point(origin)))])
+                .collect();
+            while rows.len() > 1 {
+                rows = rows
+                    .iter()
+                    .zip(rows.iter().skip(1))
+                    .map(|(a, b)| {
+                        product(a, &complement)
+                            .into_iter()
+                            .zip(product(b, &u))
+                            .map(|(a, b)| add(a, b))
+                            .collect()
+                    })
+                    .collect();
+            }
+            let expected = &rows[0];
+            let mut got: Vec<I> = fitted
+                .control_points
+                .iter()
+                .skip(5 * i)
+                .take(6)
+                .map(|p| add(point(p.x), neg(point(origin))))
+                .collect();
+            while got.len() < expected.len() {
+                got = product(&got, &[point(1.0), point(1.0)]);
+            }
+            let residual: Vec<I> = got
+                .into_iter()
+                .zip(expected)
+                .map(|(a, &b)| add(a, neg(b)))
+                .collect();
+            let ends = [
+                fitted.control_points[5 * i].x,
+                fitted.control_points[5 * i + 5].x,
+            ];
+            let tolerance = LAW_FIT * (1.0 + ends[0].abs() + ends[1].abs());
+            let held = enclosed(&residual, tolerance, 8);
+            if !held {
+                let hull = residual.iter().fold(0.0_f64, |m, p| m.max(p.0.abs()).max(p.1.abs()));
+                eprintln!("ARC_CERT refused a={a} b={b} hull={hull} tolerance={tolerance}");
+            }
+            assert!(held, "radius fit on {a}..{b}");
+            checked += 1;
+        }
+        assert!(checked > 32);
     }
 
     /// A law along a whole circle keeps the split construction. Along an open curve a
