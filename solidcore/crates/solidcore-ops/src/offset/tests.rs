@@ -21789,6 +21789,9 @@ fn upright_walls_with_sloping_rims_thicken_to_both_sides() {
 /// straight back from the taller one's corner is 1.86 tan(56.9 / 2 degrees) = 1.0076 on in its
 /// plane, and 1.0076 sin(56.9 degrees) = 0.844 off the other wall. So just one side of the slanted
 /// sheet is found out, whichever way the sheet faces.
+///
+/// The wall made straight from the sheet has its corners on the sheet and on the moved one alone, so
+/// it is never found out.
 #[test]
 fn a_wall_made_back_from_a_moved_sheet_is_found_past_a_slanted_fold() {
     all_fixes();
@@ -21807,11 +21810,15 @@ fn a_wall_made_back_from_a_moved_sheet_is_found_past_a_slanted_fold() {
                         t,
                         &super::ConstructionOptions::default(),
                     )?;
+                    let direct = super::shell_brep_full(k, b, t, &[])?;
                     let made = super::shell_brep_full(k, &moved, -t, &[])?;
-                    super::wall_stands_past_sheet(k, &made, &mut moved, b, -t)
+                    let wrong = super::wall_stands_past_sheet(k, &direct, &mut moved, b, -t)?;
+                    let stands = super::wall_stands_past_sheet(k, &made, &mut moved, b, -t)?;
+                    Ok([wrong, stands].map(usize::from).to_vec())
                 })
                 .unwrap_or_else(|e| panic!("{what}, by {t}: {e:?}"));
-            if stands {
+            assert_eq!(stands[0], 0, "{what}, by {t}: the direct wall");
+            if stands[1] == 1 {
                 past.push(t);
             }
         }

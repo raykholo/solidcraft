@@ -56,14 +56,14 @@ use solidcore_kernel::geom::vector3d::{Point3, Vec3};
 use solidcore_kernel::kernel::Kernel;
 use solidcore_kernel::offset::construction::sheets::SheetClass;
 use solidcore_kernel::query::api_queries::{
-    edge_closest_point, face_normal_at_vertex, face_parameters_at_point,
+    closest_to_points, edge_closest_point, face_normal_at_vertex,
 };
 use solidcore_kernel::topology::brep::p1 as bp1;
 use solidcore_kernel::topology::brep::p5 as bp5;
 use solidcore_kernel::topology::edgeuse::p1 as eu1;
 use solidcore_kernel::topology::face::p1 as face1;
 use solidcore_kernel::topology::face::p2::upward_faceuse;
-use solidcore_kernel::topology::{edge, vertex, Brep, EdgeId, FaceId, VertexId};
+use solidcore_kernel::topology::{edge, vertex, Brep, BrepId, EdgeId, FaceId, VertexId};
 
 use super::arrangement::{build_arrangement, Arrangement};
 use super::extract::{
@@ -977,8 +977,9 @@ const OFF_THE_SHEET: f64 = 10.0;
 /// that turns away from the move, that takes it back past the crease, over the neighbour's end,
 /// where the wall of `sheet` stops in the mitre (solidcraft#43956).
 ///
-/// The proof is a corner of `wall` straight back from a corner of `moved` that is on no face of
-/// `sheet`. A corner the kernel cannot place is none, so `false` says only that nothing was found.
+/// The proof is a corner of `wall` straight back from a corner of `moved` whose measured distance
+/// from every face of `sheet`, as it is trimmed, is above `OFF_THE_SHEET`. A corner whose
+/// distance the kernel does not find proves nothing, so `false` says only that nothing was found.
 ///
 /// Evaluates on `moved` and `sheet`, whose missing UV trims it may make; changes nothing else.
 ///
@@ -986,7 +987,7 @@ const OFF_THE_SHEET: f64 = 10.0;
 ///
 /// A cancellation; those of the topology queries.
 pub fn wall_stands_past_sheet(
-    k: &Kernel,
+    k: &mut Kernel,
     wall: &Brep,
     moved: &mut Brep,
     sheet: &mut Brep,
@@ -998,7 +999,8 @@ pub fn wall_stands_past_sheet(
         .max(sheet.tolerance());
     let corners = vertex_points(wall)?;
     let own = vertex_points(sheet)?;
-    let faces = bp1::faces(sheet, None)?;
+    // the wall's corners straight back from one of `moved`, but at no corner of `sheet`
+    let mut feet = Vec::new();
     for v in bp1::vertices(moved, None)? {
         k.check_cancelled(OP)?;
         let at = vertex::point(moved, v)?;
@@ -1011,24 +1013,20 @@ pub fn wall_stands_past_sheet(
             };
             let foot = at + normal.value * back;
             let is_one_of = |points: &[Point3]| points.iter().any(|p| p.distance(foot) <= near);
-            if !is_one_of(&corners) || is_one_of(&own) {
-                continue;
-            }
-            let mut off = true;
-            for &g in &faces {
-                let on = face_parameters_at_point(k, sheet, g, foot, OFF_THE_SHEET * near);
-                // (not placed: no proof that it is off the face)
-                if !matches!(ignored(on)?, Some(None)) {
-                    off = false;
-                    break;
-                }
-            }
-            if off {
-                return Ok(true);
+            if is_one_of(&corners) && !is_one_of(&own) {
+                feet.push(foot);
             }
         }
     }
-    Ok(false)
+    if feet.is_empty() {
+        return Ok(false);
+    }
+    let faces = bp1::faces(sheet, None)?;
+    let measured = closest_to_points(k, sheet, BrepId::from_index(0), &faces, &feet)?;
+    Ok(measured
+        .into_iter()
+        .flatten()
+        .any(|to_sheet| to_sheet.distance > OFF_THE_SHEET * near))
 }
 
 /// Where each vertex of `b` lies.
