@@ -305,7 +305,9 @@ fn drafted(
         let refs: Vec<Option<&Curve>> = curves.iter().map(Some).collect();
         // SMLib's draft extrusion takes a single chain of curves, square to the extrusion: the
         // height's sign picks the side, matched to `direction` here.
-        if !one_loop(k, &curves, 1e-6)? {
+        let closed = one_loop(k, &curves, 1e-6)?;
+        eprintln!("DIAG drafted adapter: closed={closed}, matching={matching:?}, curves={}", curves.len());
+        if !closed {
             return Ok(Err(Error::Argument));
         }
         let Ok(normal) = compute_crvs_normal(k, &curves) else { return Ok(Err(Error::Argument)) };
@@ -532,6 +534,7 @@ fn one_loop(k: &Kernel, curves: &[Curve], tol: f64) -> solidcore::Result<bool> {
     let (mut first, mut prev) = (None, None);
     for c in curves {
         let (a, b) = ends(k, c)?;
+        eprintln!("DIAG drafted loop: gap={:?}, start={a:?}, end={b:?}", prev.map(|p: Vec3| (a - p).length()));
         match prev {
             None => first = Some(a),
             Some(p) if (a - p).length() > tol => return Ok(false),
@@ -539,6 +542,7 @@ fn one_loop(k: &Kernel, curves: &[Curve], tol: f64) -> solidcore::Result<bool> {
         }
         prev = Some(b);
     }
+    eprintln!("DIAG drafted loop last: first={first:?}, prev={prev:?}, tol={tol:e}");
     Ok(matches!((first, prev), (Some(f), Some(p)) if (p - f).length() <= tol))
 }
 

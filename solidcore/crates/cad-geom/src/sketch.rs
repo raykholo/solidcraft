@@ -1108,6 +1108,54 @@ fn turns_back_or_vanishes(s: &Seg2, s2: &Seg2, tol: f64) -> bool {
     c.dot(c2) <= 0.0 || crate::det::hypot(c2.x, c2.y) <= tol
 }
 
+/// An arc with its start moved to `q`, keeping its end and signed sweep. Unlike
+/// [`seg_with_end_at`], this moves the circle too: two disjoint circles cannot be joined by
+/// changing their end angles alone. The arc is turned and scaled about its far end by
+/// [`crate::path::PathSpan::starting_at`], which bounds the displacement of the whole arc by
+/// `most`. `None` for another segment kind or when that bound cannot be met.
+#[must_use]
+pub fn arc_start_at(s: &Seg2, q: Vec2, most: f64) -> Option<Seg2> {
+    let Seg2::Arc {
+        center,
+        radius,
+        start,
+        sweep,
+    } = *s
+    else {
+        return None;
+    };
+    if !(q.is_finite()
+        && center.is_finite()
+        && radius.is_finite()
+        && radius > 0.0
+        && start.is_finite()
+        && sweep.is_finite()
+        && sweep.abs() < std::f64::consts::TAU
+        && most.is_finite()
+        && most >= 0.0)
+    {
+        return None;
+    }
+    let lift = |p: Vec2| Vec3::new(p.x, p.y, 0.0);
+    let span = crate::path::PathSpan::Arc {
+        a: lift(seg_start(s)),
+        center: lift(center),
+        axis: Vec3::new(0.0, 0.0, sweep.signum()),
+        angle: sweep.abs(),
+    };
+    let crate::path::PathSpan::Arc { center, .. } = span.starting_at(lift(q), most)? else {
+        return None;
+    };
+    let center = Vec2::new(center.x, center.y);
+    let spoke = q - center;
+    Some(Seg2::Arc {
+        center,
+        radius: len2d(spoke),
+        start: crate::det::atan2(spoke.y, spoke.x),
+        sweep,
+    })
+}
+
 /// `s` with its start (`start`) or its end moved to `q`: a line's or a curve's end point, or the
 /// angle an arc starts or ends at, turned the least way (the caller puts `q` on the arc's circle).
 pub fn seg_with_end_at(s: &Seg2, q: Vec2, start: bool) -> Seg2 {
@@ -1490,6 +1538,56 @@ pub fn cut_leaves_line(corner: Vec2, far: Vec2, end: Vec2, other: Vec2) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arc_start_moves_onto_a_join_without_projecting_it_back_to_its_circle() {
+        // The semicircle from (1, 0) to (-1, 0), with its start moved to (1, e), is
+        // the same half turn about (0, e/2), radius sqrt(1 + e²/4). Its far end stays
+        // (-1, 0), and every point moves at most e (its diameter is its chord).
+        let e = 2.5e-6;
+        for sweep in [std::f64::consts::PI, -std::f64::consts::PI] {
+            let arc = Seg2::Arc {
+                center: Vec2::ZERO,
+                radius: 1.0,
+                start: 0.0,
+                sweep,
+            };
+            let q = Vec2::new(1.0, e);
+            let moved = arc_start_at(&arc, q, e)
+                .unwrap_or_else(|| panic!("sweep {sweep}: bounded move refused"));
+            let Seg2::Arc {
+                center,
+                radius,
+                sweep: angle,
+                ..
+            } = moved
+            else {
+                panic!("sweep {sweep}: lost the arc")
+            };
+            assert!(
+                len2d(center - Vec2::new(0.0, e * 0.5)) < 1e-14,
+                "sweep {sweep}: {center:?}"
+            );
+            assert!(
+                (radius - (1.0 + e * e * 0.25).sqrt()).abs() < 1e-14,
+                "sweep {sweep}: {radius}"
+            );
+            assert_eq!(angle, sweep);
+            assert!(len2d(seg_start(&moved) - q) < 1e-14, "sweep {sweep}: start");
+            let end_gap = len2d(seg_end(&moved) - seg_end(&arc));
+            assert!(end_gap < 1e-14, "sweep {sweep}: end");
+            let outside = arc_start_at(&arc, q, e * 0.5);
+            assert_eq!(outside, None, "sweep {sweep}: outside bound");
+        }
+        // A nearly whole circle can move far more than its short chord's endpoint does.
+        let long = Seg2::Arc {
+            center: Vec2::ZERO,
+            radius: 1.0,
+            start: 0.0,
+            sweep: std::f64::consts::TAU - 0.01,
+        };
+        assert_eq!(arc_start_at(&long, Vec2::new(1.0, e), 10.0 * e), None);
+    }
 
     /// A line 5 from a circle's centre touches a circle of radius 5 at the centre's foot, also
     /// with the radius a rounding error off, and misses or cuts one of radius 4.9 or 5.1.

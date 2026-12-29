@@ -302,6 +302,7 @@ impl PrimitiveCreation {
         matching: EdgeMatching,
     ) -> Result<Option<CornerRefusal>> {
         // init SmPrimitiveCreation memory
+        eprintln!("DIAG taper geometry: curves={}, height={height:e}, draft_deg={draft_angle_deg:e}, corner={corner:?}, matching={matching:?}", curves.len());
         self.init_entity_maps();
         if self.region().is_none() {
             return Err(SolidError::primitive(OP, PrimitiveFailure::NoRegion));

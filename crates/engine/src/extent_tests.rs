@@ -1511,6 +1511,60 @@ fn extrude_with_a_taper_of_zero_on_a_profile_with_a_hole_is_straight() {
     assert!((zero - plain).abs() < 1e-6 * plain, "taper 0 gives {zero}, none gives {plain}");
 }
 
+/// #23836: the report's three-point arcs, including the moved concave-arc start.
+/// For the unperturbed outline let a = asin(4/7), k = sqrt(33). Its centres are
+/// (14-k, -4), (14, 0), (14-k, 4), radii 1, 6, 1; the tangent points are
+/// (14-6k/7, ±24/7). Green's theorem gives A = 240-6k+pi/2-35a and perimeter
+/// P = 58-2k+pi+14a. An inward offset s has area A-Ps+(2+pi/2)s²: the two
+/// square left corners contribute 2, and the smooth arcs turn through pi in total.
+/// For h=2 and t=tan(1°), the cut volume is 2A-2Pt+8(2+pi/2)t²/3.
+/// Moving the input point by at most 1.75e-6 per coordinate changes its circle by
+/// less than 2e-5 here; closing the join moves the arc by less than 3e-6. A 1e-4
+/// outline band, perimeter <60, height 2 bounds the volume change by <0.013 mm³;
+/// 0.02 also covers integration rounding. No measured volume supplies this oracle.
+#[test]
+fn an_extrude_cut_with_nearby_arc_ends_builds_straight_and_with_taper() {
+    let alpha = (4.0_f64 / 7.0).det_asin();
+    let k = 33.0_f64.sqrt();
+    let area = 240.0 - 6.0 * k + PI * 0.5 - 35.0 * alpha;
+    let perimeter = 58.0 - 2.0 * k + PI + 14.0 * alpha;
+    for gap in [0.0, 1e-7, 1.75e-6] {
+        for mirror in [1.0, -1.0] {
+            for tapered in [false, true] {
+                let case = format!("gap {gap:e}, mirror {mirror}, tapered {tapered}");
+                let mut s = Session::default();
+                let mut execute = |command: &str, params: Value| {
+                    let result = s.execute(command, &params);
+                    eprintln!("DIAG {case}: {command}: {result:?}");
+                    result.unwrap_or_else(|e| panic!("{case}: {command} {params}: {e}"))
+                };
+                let p = |x: f64, y: f64| [mirror * x, y];
+                execute("solid.box", json!({"length": 60, "width": 40, "height": 6, "center": [0, 0, 3], "body_name": "Block"}));
+                execute("sketch.create", json!({"plane": "XY", "name": "S"}));
+                execute("sketch.line", json!({"points": [p(-10.0, -5.0), p(8.255437353, -5.0)]}));
+                execute("sketch.arc.three_point", json!({"start": p(8.255437353, -5.0), "end": p(9.07608916, -3.428571429), "through": p(9.141842614, -4.46291005)}));
+                execute("sketch.arc.three_point", json!({"start": p(9.07608916 + gap, -3.428571429 + gap), "end": p(9.07608916, 3.428571429), "through": p(8.0, 0.0)}));
+                execute("sketch.arc.three_point", json!({"start": p(9.07608916, 3.428571429), "end": p(8.255437353, 5.0), "through": p(9.141842614, 4.46291005)}));
+                execute("sketch.line", json!({"points": [p(8.255437353, 5.0), p(-10.0, 5.0)]}));
+                execute("sketch.line", json!({"points": [p(-10.0, 5.0), p(-10.0, -5.0)]}));
+                execute("sketch.finish", json!({}));
+                let mut params = json!({"sketch": "S", "distance": 2, "operation": "cut", "targets": ["Block"]});
+                if tapered {
+                    params["taper"] = json!("-1 deg");
+                }
+                execute("solid.extrude", params);
+                let measured = execute("inspect.measure", json!({"bodies": ["Block"]}));
+                let volume = measured["bodies"][0]["volume_mm3"].as_f64().unwrap_or_else(|| panic!("{case}: {measured}"));
+                let t = if tapered { 1.0_f64.to_radians().det_tan() } else { 0.0 };
+                let removed = 2.0 * area - 2.0 * perimeter * t + (8.0 / 3.0) * (2.0 + PI * 0.5) * t * t;
+                let expected = 60.0 * 40.0 * 6.0 - removed;
+                assert!((volume - expected).abs() < 0.02, "{case}: volume {volume}, expected {expected}");
+                assert!(s.model.results.iter().all(|r| r.error.is_none()), "{case}: {:?}", s.model.results);
+            }
+        }
+    }
+}
+
 fn through_all_block() -> Session {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"corner": [-20, -20, -30], "length": 60, "width": 60, "height": 60, "body_name": "Blk"}));

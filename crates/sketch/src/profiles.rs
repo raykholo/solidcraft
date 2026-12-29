@@ -1316,7 +1316,21 @@ fn close_graph_joints(mut segs: Vec<Seg2>, edge_nodes: &[(usize, usize)], edge_a
             (Seg2::Line { .. }, Seg2::Line { .. }) => (with_end(a, point), set_start(b, point)),
             (Seg2::Line { .. }, Seg2::Arc { .. }) => (with_end(a, b.start()), b),
             (Seg2::Arc { .. }, Seg2::Line { .. }) => (a, with_end(b.reversed(), a.end()).reversed()),
-            (Seg2::Arc { .. }, Seg2::Arc { .. }) => (with_end(a, point), set_start(b, point)),
+            (Seg2::Arc { .. }, Seg2::Arc { .. }) => {
+                let (a, b) = (with_end(a, point), set_start(b, point));
+                eprintln!("DIAG profile arc joint {i}: trimmed_gap={:e} a={a:?} b={b:?}", a.end().dist(b.start()));
+                // A touch within the joining tolerance need not be an intersection of the
+                // circles. Trimming angles then leaves two distinct ends. Close that accepted
+                // joint by moving the second circle, keeping its other end and arc angle; the
+                // kernel bounds the displacement of the entire arc by the same joining limit.
+                let b = if a.end().dist(b.start()) > 1e-12 {
+                    cad_geom::sketch::arc_start_at(&b, a.end(), tol).unwrap_or(b)
+                } else {
+                    b
+                };
+                eprintln!("DIAG profile arc joint {i}: closed_gap={:e} b={b:?}", a.end().dist(b.start()));
+                (a, b)
+            }
             _ => (a, b),
         };
         if let Some(slot) = segs.get_mut(i) {

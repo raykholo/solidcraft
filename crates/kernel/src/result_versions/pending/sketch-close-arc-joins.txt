@@ -1,0 +1,1 @@
+sketch: nearby arc ends accepted as one profile corner close geometrically before extrusion (#23836)
