@@ -76,8 +76,8 @@ use super::cliff_overflow::SOLVER_EDGE;
 use super::law_corners::RoundBody;
 use super::{invalid, FilletBody, FilletExecutive, FilletObject, FilletSession, SessionObjects};
 use crate::blend::fillet_cliff_overflow::{
-    continued_surface, cut_fillet_at_open_end, section_edge, section_end, section_end_face,
-    Refusal, SectionEnd,
+    continued_end_surface, continues_at_end, cut_fillet_at_open_end, section_edge, section_end,
+    section_end_face, Refusal, SectionEnd,
 };
 use crate::blend::fillet_corner::p3::FilletCorner;
 use crate::blend::fillet_executive::p3::NoRoomReason;
@@ -111,7 +111,6 @@ use crate::nurbs::iges::clamp_curve;
 use crate::nurbs::knots::Side;
 use crate::nurbs::nurbs_crv::is_clamped;
 use crate::query::brep::BrepIdentity;
-use crate::surface::offset_surface::OffsetSurface;
 use crate::surface::plane::Plane;
 use crate::surface::procedural_blend::NetScope;
 use crate::surface::recognise::analytic_of;
@@ -2966,14 +2965,14 @@ impl SessionObjects<'_> {
                         let surface = face::p2::surface(target, end_face)?
                             .ok_or_else(|| input_missing(OverflowInput::FaceSurface))?;
                         if plane_of(k, surface)?.is_some()
-                            || !OffsetSurface::continues_as_itself(surface)
+                            || !continues_at_end(surface)?
                         {
                             surface.clone_for_evaluation()?
                         } else {
                             // not the fork's: an end face that is not planar but continues as
-                            // itself (a cylinder, cone, sphere or torus) cuts the fillet by its
-                            // surface continued past the fillet's corners, a cone as deep as
-                            // they lie
+                            // itself (an analytic surface, or a chamfer across its chords)
+                            // cuts the fillet by its surface continued past the fillet's
+                            // corners, a cone as deep as they lie
                             let mut corners = Vec::new();
                             for &f in &sheet_faces {
                                 for v in face::p4::vertices(&sheet, f, None, false, None)? {
@@ -2982,7 +2981,7 @@ impl SessionObjects<'_> {
                             }
                             corners.extend(cone_at_heights_of(k, target, end_face, &corners)?);
                             let surface =
-                                continued_surface(k, target, end_face, &corners, solver_tol)?;
+                                continued_end_surface(k, target, end_face, &corners, solver_tol)?;
                             continued = surface.exact;
                             surface.surface
                         }

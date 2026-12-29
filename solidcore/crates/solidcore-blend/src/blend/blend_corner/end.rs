@@ -4527,6 +4527,7 @@ pub fn calc_end_edge_geom(
         let first =
             end_refusal_past_side_edge(k, target, corner, solvers, fil_eu, side_eu, other_face);
         // Not the fork's: nor is it refused for its size where the round facing it across the
+        eprintln!("DIAG end refusal cliff={cliff_overflow} misses={misses:?} runs_on={runs_on} fit={:?}", first.as_ref().ok().and_then(|found| found.as_ref()).map(|refusal| refusal.fit));
         // side edge is this one carried on: the two meet behind the notch that parts them. A
         // walk or evaluation that fails in telling leaves the refusal for its size standing.
         let carried_on = matches!(first, Ok(Some(_)))

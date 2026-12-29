@@ -44,7 +44,6 @@ use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3, BIG_DOUBLE};
 use crate::nurbs::knots::Side;
 use crate::query::face::p1::{point_3d_classify, Point3dClassifyOptions};
-use crate::surface::offset_surface::OffsetSurface;
 use crate::surface::plane::p1::Plane;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
@@ -53,7 +52,7 @@ use crate::topology::{edge, edgeuse::p1 as eu, vertex, Brep, EdgeId, FaceId, Ver
 
 use super::rails_fit::{edge_bounds_material, is_concave_edge};
 use crate::blend::band_room::plane_normal;
-use crate::blend::fillet_cliff_overflow::continued_surface;
+use crate::blend::fillet_cliff_overflow::{continued_end_surface, continues_at_end};
 
 /// `smos_Min(a, b)`: `a < b ? a : b`.
 fn smos_min(a: f64, b: f64) -> f64 {
@@ -161,8 +160,9 @@ fn rail_at_end_plane(
 }
 
 /// Where rail `curve` meets the surface of end face `g` continued exactly as itself (a
-/// cylinder, cone, sphere or torus, [`continued_surface`]), as [`rail_at_end_plane`] does for
-/// a planar end face: the crossing nearest `v_point`. The surface is continued far enough to
+/// cylinder, cone, sphere, torus or chamfer, [`continued_end_surface`]), as
+/// [`rail_at_end_plane`] does for a planar end face: the crossing nearest `v_point`.
+/// The surface is continued far enough to
 /// hold the feet of the rail's points. `None` where the rail does not reach it, or the end
 /// face's surface does not continue exactly (any other kind, which is not judged).
 ///
@@ -176,6 +176,7 @@ fn rail_at_end_surface(
     v_point: Point3,
     tol: f64,
 ) -> Result<Option<Point3>> {
+    eprintln!("DIAG rail end={g:?} continuable={}", cuts_as_continued(k, target, g)?);
     if !cuts_as_continued(k, target, g)? {
         return Ok(None);
     }
@@ -186,7 +187,8 @@ fn rail_at_end_surface(
         let t = ivl.evaluate(i as f64 / RAIL_SAMPLES as f64);
         points.push(curve.evaluate_point(k, t)?);
     }
-    let continued = continued_surface(k, target, g, &points, tol)?;
+    let continued = continued_end_surface(k, target, g, &points, tol)?;
+    eprintln!("DIAG rail end={g:?} exact={} gap={}", continued.exact, continued.gap);
     if !continued.exact {
         return Ok(None);
     }
@@ -201,6 +203,7 @@ fn rail_at_end_surface(
         tol,
     )?;
     let mut nearest: Option<(f64, Point3)> = None;
+    eprintln!("DIAG rail end={g:?} crossings={}", solutions.as_slice().len());
     for sol in solutions.as_slice() {
         let mut ts = vec![sol.start.param(0)?];
         if sol.solution_type == SolutionType::RangeOfValues {
@@ -374,7 +377,7 @@ fn boundary_requires_cut(
 
 /// Whether the overflow's open-end cut can cut a blend off at end face `f` by its surface
 /// continued: a planar face by its plane, a cylinder, cone, sphere or torus by itself
-/// continued exactly (`cut_fillet_at_open_end`). Any other surface does not continue exactly.
+/// continued exactly, or a procedural chamfer across its chords (`cut_fillet_at_open_end`).
 ///
 /// # Errors
 /// Those of the plane test and the face lookup.
@@ -382,8 +385,10 @@ fn cuts_as_continued(k: &Kernel, target: &Brep, f: FaceId) -> Result<bool> {
     if plane_normal(k, target, f)?.is_some() {
         return Ok(true);
     }
-    Ok(crate::topology::face::p2::surface(target, f)?
-        .is_some_and(OffsetSurface::continues_as_itself))
+    match crate::topology::face::p2::surface(target, f)? {
+        Some(surface) => continues_at_end(surface),
+        None => Ok(false),
+    }
 }
 
 /// Whether face `g` has a boundary requiring a cut, other than one of the side's `run`,
@@ -1143,9 +1148,8 @@ impl FilletSolver {
                         // standing on the end face (#16654).
                         if let Some(g) = end_face {
                             // a planar end face cuts by its plane; one that continues
-                            // exactly as itself (a cylinder, cone, sphere or torus) by its
-                            // surface continued (not the fork's, which judges no end face
-                            // that is not planar); any other is not judged
+                            // exactly (an analytic surface or a chamfer across its chords)
+                            // by its surface continued; any other is not judged
                             let end_normal = plane_normal(k, target, g)?;
                             let crossing = match end_normal {
                                 Some(normal) => {

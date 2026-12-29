@@ -26,6 +26,7 @@
 //!
 //! Not upstream. No recursion.
 
+use crate::blend::fillet_cliff_overflow::chamfer_chord_sides;
 use crate::blend::fillet_geom::p4::rail_crossing_nearest;
 use crate::blend::fillet_solver::p1::{
     FilletSolver, FilletSurfaceGenerator, FilletSurfaceGeneratorType,
@@ -37,7 +38,6 @@ use crate::error::Result;
 use crate::geom::extent2d::Extent2d;
 use crate::kernel::Kernel;
 use crate::math::{Point2, Point3, Vec3};
-use crate::nurbs::b_spline_surface::SurfParamType;
 use crate::surface::extend::Continuity;
 use crate::surface::side::BoxSide;
 use crate::surface::surface::p5::DropPointOptions;
@@ -84,26 +84,14 @@ impl Chords {
 /// # Errors
 /// Those of reading the surface's net and of the evaluations.
 fn chords_of(k: &Kernel, own: &Surface, tol: f64) -> Result<Option<Chords>> {
+    let Some(sides) = chamfer_chord_sides(own)? else {
+        return Ok(None);
+    };
     let SurfaceKind::ProceduralBlend(mouth) = own.kind() else {
         return Ok(None);
     };
-    if mouth.order() != 0 {
-        return Ok(None);
-    }
     // the chords run across the definition's stations: along v, or along u when it is swapped
     let along_u = mouth.definition_map().2;
-    let (across, sides): (_, &'static [BoxSide; 2]) = if along_u {
-        (SurfParamType::U, &[BoxSide::UMin, BoxSide::UMax])
-    } else {
-        (SurfParamType::V, &[BoxSide::VMin, BoxSide::VMax])
-    };
-    let weights = mouth.net().control_point_net()?.weights;
-    let even = weights
-        .first()
-        .is_none_or(|&first| weights.iter().all(|&w| w == first));
-    if mouth.net().degree(across) != 1 || !even {
-        return Ok(None);
-    }
     let face_box = own.natural_uv_domain_with_nurb(k)?;
     let chords = Chords {
         along_u,

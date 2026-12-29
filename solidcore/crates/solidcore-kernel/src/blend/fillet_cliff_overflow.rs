@@ -68,11 +68,14 @@ use crate::intersect::point_class::{PointClassType, PointClassification};
 use crate::kernel::Kernel;
 use crate::math::{Point2, Point3, Vec2, Vec3, BIG_DOUBLE, EFF_ZERO, EFF_ZERO_SQRT};
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
+use crate::nurbs::b_spline_surface::SurfParamType;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::query::brep::BrepFaceServices;
 use crate::query::face::p1::{point_3d_classify, Point3dClassifyOptions};
+use crate::surface::extend::Continuity;
 use crate::surface::offset_surface::OffsetSurface;
 use crate::surface::plane::Plane;
+use crate::surface::side::BoxSide;
 use crate::surface::surf_of_revolution::SurfOfRevolution;
 use crate::surface::surface::p1::SurfaceSolveContext;
 use crate::surface::surface::p2::{SurfaceKind, TsectCurveType};
@@ -283,6 +286,128 @@ pub struct ContinuedSurface {
     /// `rbExact`: `false` when a point farther than the tolerance has its foot on a side of
     /// a surface that does not continue exactly (any other kind).
     pub exact: bool,
+}
+
+/// The sides across a procedural chamfer's straight, equally weighted chords. Continuing
+/// these sides keeps the definition and its station range; it solves no station past an end.
+///
+/// # Errors
+/// Those of reading the net's weights.
+pub fn chamfer_chord_sides(surface: &Surface) -> Result<Option<&'static [BoxSide; 2]>> {
+    let SurfaceKind::ProceduralBlend(blend) = surface.kind() else {
+        return Ok(None);
+    };
+    if blend.order() != 0 {
+        return Ok(None);
+    }
+    let (across, sides): (_, &'static [BoxSide; 2]) = if blend.definition_map().2 {
+        (SurfParamType::U, &[BoxSide::UMin, BoxSide::UMax])
+    } else {
+        (SurfParamType::V, &[BoxSide::VMin, BoxSide::VMax])
+    };
+    if blend.net().degree(across) != 1 {
+        return Ok(None);
+    }
+    let weights = blend.net().control_point_net()?.weights;
+    let even = weights
+        .first()
+        .is_none_or(|&first| weights.iter().all(|&w| w == first));
+    Ok(even.then_some(sides))
+}
+
+/// Whether a non-planar end surface has an exact continuation used by the overflow's cut:
+/// an analytic surface as itself, or a procedural chamfer across its chords.
+///
+/// # Errors
+/// Those of reading a chamfer's net.
+pub fn continues_at_end(surface: &Surface) -> Result<bool> {
+    Ok(OffsetSurface::continues_as_itself(surface) || chamfer_chord_sides(surface)?.is_some())
+}
+
+/// Continue an overflow's end face past the feet of `points`. Analytic surfaces use
+/// [`continued_surface`]; a procedural chamfer uses its exact chord continuation, with its
+/// station range kept. The intersection and the open-end cut still have to close within
+/// that range. A foot on a station boundary is legitimate (a rail on the end's side wall).
+///
+/// # Errors
+/// Those of the face lookup, certified extension, evaluation and cancellation.
+pub fn continued_end_surface(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    points: &[Point3],
+    tol: f64,
+) -> Result<ContinuedSurface> {
+    let base = face::p2::surface(b, f)?.ok_or_else(|| input_missing(OverflowInput::FaceSurface))?;
+    let Some(sides) = chamfer_chord_sides(base)? else {
+        return continued_surface(k, b, f, points, tol);
+    };
+    let mut surface = base.copy(k)?;
+    for _ in 0..32 {
+        k.check_cancelled(OP)?;
+        let domain = surface.natural_uv_domain_with_nurb(k)?;
+        let edge = 1.0e-9
+            * if sides.first().is_some_and(|side| side.is_u()) {
+                domain.size().x.max(1.0)
+            } else {
+                domain.size().y.max(1.0)
+            };
+        let mut grow = Vec::new();
+        let mut gap = 0.0_f64;
+        for &point in points {
+            let dropped = surface.drop_point::<NoObject>(
+                k,
+                point,
+                &domain,
+                &DropPointOptions::default(),
+            )?;
+            if !dropped.success {
+                return Ok(ContinuedSurface {
+                    surface,
+                    gap: BIG_DOUBLE,
+                    exact: false,
+                });
+            }
+            gap = gap.max(dropped.gap);
+            if dropped.gap <= tol {
+                continue;
+            }
+            for &side in sides {
+                let uv = if side.is_u() {
+                    dropped.result_uv.x
+                } else {
+                    dropped.result_uv.y
+                };
+                let at = side.at(&domain);
+                let on_side = if side.is_high() {
+                    uv >= at - edge
+                } else {
+                    uv <= at + edge
+                };
+                if on_side && !grow.contains(&side) {
+                    grow.push(side);
+                }
+            }
+        }
+        eprintln!("DIAG chord continuation end={f:?} growing={} gap={gap}", grow.len());
+        if grow.is_empty() {
+            return Ok(ContinuedSurface {
+                surface,
+                gap,
+                exact: true,
+            });
+        }
+        // This grows the domain, never the blend size. Each extension keeps the same
+        // definition and certifies its net against it, including the new part.
+        surface = surface
+            .extended_sides(k, &grow, Continuity::Natural, 2.0 * gap)?
+            .surface;
+    }
+    Ok(ContinuedSurface {
+        surface,
+        gap: BIG_DOUBLE,
+        exact: false,
+    })
 }
 
 /// The kind's surface of revolution, for a surface that continues as itself

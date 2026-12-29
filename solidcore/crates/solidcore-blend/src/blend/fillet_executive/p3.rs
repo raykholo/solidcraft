@@ -3684,6 +3684,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             } else {
                 (false, None)
             };
+            eprintln!("DIAG choose overflow rails_fit={} end_fit={end_fit} continued={continued}", judged.fit);
             // Not the fork's (SolidCraft #27668): a chamfer whose rail, at an Nx1 end of
             // mixed convexity, runs off its face into the material before the end face
             // overflows that face as a run off it between the edge's ends does (neither

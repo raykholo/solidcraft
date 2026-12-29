@@ -65,6 +65,163 @@ fn box_corner() -> (Body, Order, Vec<usize>) {
     (b, order, e)
 }
 
+/// The issue's cubic wall, reflected in x when `sign` is negative. Replacing it with
+/// x = 40 gives the flat-wall control. All dimensions are in mm.
+fn block_with_bottom_wall_chamfer(sign: f64, curved: bool, bottom: f64) -> Body {
+    let point = |x: f64, y: f64| [sign * x, y, 0.0];
+    let line = |start: [f64; 3], end: [f64; 3]| Curve::Line { start, end };
+    let far = if curved { 44.0 } else { 40.0 };
+    let wall = if curved {
+        Curve::Nurbs {
+            degree: 3,
+            points: [(44.0, 20.0), (44.0, 13.0), (40.0, 7.0), (40.0, 0.0)]
+                .map(|(x, y)| [sign * x, y, 0.0, 1.0])
+                .to_vec(),
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        }
+    } else {
+        line(point(40.0, 20.0), point(40.0, 0.0))
+    };
+    let profile = [
+        line(point(40.0, 0.0), point(0.0, 0.0)),
+        line(point(0.0, 0.0), point(0.0, 20.0)),
+        line(point(0.0, 20.0), point(far, 20.0)),
+        wall,
+    ];
+    let body = extrude(
+        &profile,
+        [0.0, 0.0, 1.0],
+        20.0,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap_or_else(|e| panic!("sign {sign}, curved {curved}, bottom {bottom}: extrude: {e}"));
+    // Integral X dY = 840 for the cubic, 800 for the rectangle; height = 20.
+    let initial = body
+        .volume(1e-8)
+        .unwrap_or_else(|e| panic!("sign {sign}, curved {curved}, bottom {bottom}: initial volume: {e}"));
+    let want = if curved { 16800.0 } else { 16000.0 };
+    assert!(
+        (initial - want).abs() < 1e-4,
+        "sign {sign}, curved {curved}: {initial}"
+    );
+    let lower = edge_at(&body, point(if curved { 42.0 } else { 40.0 }, 10.0));
+    blend(&body, Blend::Chamfer, &[lower], &[bottom], &[], Corners::Filled).unwrap_or_else(
+        |e| panic!("sign {sign}, curved {curved}, bottom {bottom}: lower chamfer: {e}"),
+    );
+    body
+}
+
+/// The free wall is C(t)=(40+12t²-8t³,21t-3t²+2t³). The square wedge uses equal offsets d.
+/// With L=|C'|, its wall rail solves Y+d X'/L=d, and its flat rail is x=X-d Y'/L.
+/// Integrating X dY and subtracting the rail chord's trapezoid gives the removed XY area
+/// d Y Y'/(2 L) - 168t³ + 144t⁴ - 24t⁵ + 8t⁶. This is about .1708 mm² at d=.6,
+/// rather than the .18 mm² triangle of a flat wall. The root is monotone near this endpoint.
+fn spline_upright_section(d: f64) -> (f64, f64) {
+    let values = |t: f64| {
+        let x = 40.0 + 12.0 * t * t - 8.0 * t * t * t;
+        let y = 21.0 * t - 3.0 * t * t + 2.0 * t * t * t;
+        let dx = 24.0 * t * (1.0 - t);
+        let dy = 21.0 - 6.0 * t + 6.0 * t * t;
+        let length = (dx * dx + dy * dy).sqrt();
+        (x, y, dx / length, dy / length)
+    };
+    let (mut lo, mut hi) = (0.0, 0.1);
+    for _ in 0..64 {
+        let t = 0.5 * (lo + hi);
+        let (_, y, nx, _) = values(t);
+        if y + d * nx < d {
+            lo = t;
+        } else {
+            hi = t;
+        }
+    }
+    let t = 0.5 * (lo + hi);
+    let (x, y, _, ny) = values(t);
+    let area = 0.5 * d * ny * y - 168.0 * t.powi(3) + 144.0 * t.powi(4)
+        - 24.0 * t.powi(5)
+        + 8.0 * t.powi(6);
+    (area, x - d * ny)
+}
+
+/// A lower chamfer of b removes b² length(C)/2: the curvature term integrates to zero
+/// since C's endpoint tangents agree. Its length lies between 20 and 14+sqrt(52), the
+/// chord's and control polygon's lengths. The upright then removes A times height 20,
+/// less its overlap with the lower chamfer, which lies within the bottom b mm alone.
+/// Thus (20-b) A <= additional removal <= 20 A. Its flat rail must reach z=0 once
+/// 40-x exceeds b; the old .4043 mm refusal was that rail reaching the short side's end.
+#[test]
+fn an_upright_chamfer_runs_past_a_spline_walls_smaller_bottom_chamfer() {
+    all_fixes();
+    for (sign, bottom, d) in [
+        (1.0, 0.4, 0.6),
+        (-1.0, 0.4, 0.6),
+        (1.0, 0.2, 0.6),
+        (1.0, 0.6, 0.6),
+    ] {
+        let row = format!("sign {sign}, bottom {bottom}, upright {d}");
+        let body = block_with_bottom_wall_chamfer(sign, true, bottom);
+        let before = body.volume(1e-8).unwrap_or_else(|e| panic!("{row}: volume: {e}"));
+        let lower_removed = 16800.0 - before;
+        assert!(
+            lower_removed >= 10.0 * bottom * bottom - 1e-4,
+            "{row}: {lower_removed}"
+        );
+        assert!(
+            lower_removed <= 0.5 * bottom * bottom * (14.0 + 52.0_f64.sqrt()) + 1e-4,
+            "{row}: {lower_removed}"
+        );
+        let upright = edge_at(&body, [sign * 40.0, 0.0, 10.0]);
+        blend(&body, Blend::Chamfer, &[upright], &[d], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{row}: upright chamfer: {e}"));
+        let report = body
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{row}: check: {e}"));
+        assert!(report.is_valid(), "{row}: {}", report.text);
+        let removed = before
+            - body
+                .volume(1e-8)
+                .unwrap_or_else(|e| panic!("{row}: final volume: {e}"));
+        let (area, flat_x) = spline_upright_section(d);
+        assert!(
+            removed >= (20.0 - bottom) * area - 1e-4,
+            "{row}: {removed}, A={area}"
+        );
+        assert!(
+            removed <= 20.0 * area + 1e-4,
+            "{row}: {removed}, A={area}"
+        );
+        if 40.0 - flat_x > bottom {
+            let (record, _) = body.to_record().unwrap_or_else(|e| panic!("{row}: record: {e}"));
+            assert!(
+                record.vertices.iter().any(|v| {
+                    (v.point[0] - sign * flat_x).abs() < 1e-4
+                        && v.point[1].abs() < 1e-4
+                        && v.point[2].abs() < 1e-4
+                }),
+                "{row}: the upright rail must reach the bottom at x={flat_x}"
+            );
+        }
+    }
+}
+
+/// Neighboring case that already builds: a 40 x 20 x 20 block, lower chamfer b=.4,
+/// upright d=.6. The two triangular prisms remove 20(b²+d²)/2. Their overlap is
+/// d b²/2-b³/6 = .0373333333333 mm³, giving V=15994.8373333333 mm³.
+#[test]
+fn an_upright_chamfer_still_runs_past_a_flat_walls_smaller_bottom_chamfer() {
+    all_fixes();
+    let body = block_with_bottom_wall_chamfer(1.0, false, 0.4);
+    let upright = edge_at(&body, [40.0, 0.0, 10.0]);
+    blend(&body, Blend::Chamfer, &[upright], &[0.6], &[], Corners::Filled).unwrap();
+    assert!(body.check(CheckLevel::All).unwrap().is_valid());
+    let want = 16000.0 - 10.0 * (0.4 * 0.4 + 0.6 * 0.6) + 0.6 * 0.4 * 0.4 / 2.0
+        - 0.4 * 0.4 * 0.4 / 6.0;
+    let got = body.volume(1e-8).unwrap();
+    assert!((got - want).abs() < 1e-5, "{got} vs {want}");
+}
+
 fn chamfer(
     body: &Body,
     order: &Order,

@@ -1,0 +1,1 @@
+blend: a chamfer ending on a smaller spline-wall chamfer continues across its chords instead of offering a reduced size (#39365)
