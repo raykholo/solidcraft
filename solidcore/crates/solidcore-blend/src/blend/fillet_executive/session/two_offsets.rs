@@ -2867,6 +2867,10 @@ impl FilletSession<'_> {
             chamfers.push(Some(held.unwrap_or(chamfer)));
         }
         let offsets: Vec<[f64; 2]> = first.iter().zip(&second).map(|(&a, &b)| [a, b]).collect();
+        #[allow(clippy::print_stderr)] // temporary diagnostic probe
+        eprintln!(
+            "DIAG prepare edges={edges:?} sizes={sizes:?} along={along:?} own_wedges={wedges:?} measured={measured:?} offsets={offsets:?} on_curves={on_curves:?}"
+        );
         self.prepare_two_offsets(
             k,
             edges,

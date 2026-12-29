@@ -460,3 +460,49 @@ fn spline_outline_rim_by_two_distances() {
     let expected = base - rim_volume(perimeter, 2.0, 2.0 * 60f64.to_radians().det_tan());
     assert!(rel(volume(&out), expected) < 1e-4, "{} vs {expected}", volume(&out));
 }
+
+/// Private diagnostic replay. STEP entity numbers identify topology, not dimensions.
+/// Each size starts from the unchanged supplied operand; reflecting that whole operand
+/// gives the opposite hand without reconstructing its already chamfered opposite side.
+#[test]
+#[allow(clippy::print_stderr)]
+fn diagnostic_small_flange_round_on_both_hands() {
+    use solidcore_ops::{chamfer_first_faces_ordered, chamfer_sides_ordered, ChamferSecond};
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.lane/before-chamfer.step");
+    let text = std::fs::read_to_string(path).unwrap();
+    let imported = crate::step_import(&text).unwrap();
+    let part = imported.bodies.iter().find(|b| b.face_origin.contains(&5858)).unwrap();
+    let wall = part.face_origin.iter().position(|&f| f == 3605).unwrap();
+    let round = part.face_origin.iter().position(|&f| f == 5858).unwrap();
+    let wall_edges = part.body.topology().face_edge_loops(wall).unwrap();
+    let round_edges = part.body.topology().face_edge_loops(round).unwrap();
+    let seed = wall_edges.into_iter().flatten().map(|(e, _)| e)
+        .find(|e| round_edges.iter().flatten().any(|(f, _)| f == e)).unwrap();
+    let seed = usize::try_from(seed).unwrap();
+    for (hand, reflected) in [("native", false), ("reflected", true)] {
+        for (a, h) in [(1.8, 0.5), (1.9, 0.5), (2.0, 0.5), (2.0, 0.6)] {
+            eprintln!("DIAG replay BEGIN hand={hand} first={a} second={h}");
+            let (b, order) = solidcore_ops::Body::from_record(part.body.record(), false).unwrap();
+            if reflected {
+                b.transform(&[
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]).unwrap();
+            }
+            let chain = solidcore_ops::tangent_chain(&b, Some(&order), &[seed], &[], PI / 90.0)
+                .unwrap();
+            let choices = chamfer_first_faces_ordered(&b, &order, &chain.members, [0.0, 0.0, 1.0])
+                .unwrap();
+            let along: Vec<_> = choices.iter().map(|&(face, _)| face).collect();
+            eprintln!("DIAG replay chain={:?} choices={choices:?}", chain.members);
+            let result = chamfer_sides_ordered(
+                &b, &order, &chain.members, &along, a, ChamferSecond::Distance(h),
+            );
+            eprintln!("DIAG replay END hand={hand} first={a} second={h} result={result:?}");
+        }
+    }
+}
