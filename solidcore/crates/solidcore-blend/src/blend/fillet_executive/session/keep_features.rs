@@ -470,10 +470,11 @@ struct Feature {
 }
 
 impl Feature {
-    /// Not the fork's: whether the piece `piece` of a concave round's sheet lies where this
-    /// feature stands: inside the pin (in `target`'s material), or straight over the hole or the
-    /// tube's bore (in its void just below the face it opens in, or the tube stands on). Read at a
-    /// point inside the piece.
+    /// Whether a split sheet piece lies on the feature's side of its creases, including when
+    /// a seam or an edge between round faces also bounds it. With the feature's own walls,
+    /// a convex round cuts away the piece in the void and a concave round the piece in the
+    /// material. A continued hole is read just below its mouth instead. Read at an interior
+    /// point after the sheet has been split along the wall intersections.
     fn covers(&self, k: &Kernel, target: &Brep, sheet: &mut Brep, piece: FaceId) -> Result<bool> {
         let edges = face::p4::edges(sheet, piece, None, false, None)?;
         let mut cut = false;
@@ -491,8 +492,15 @@ impl Feature {
             let read = crate::blend::band_islands::in_material(k, target, &[p])?;
             Ok(read.first().copied().flatten())
         };
-        if !self.continued && in_material(p)? == Some(true) {
-            return Ok(true);
+        if !self.continued {
+            let material = in_material(p)?;
+            eprintln!(
+                "DIAG covers piece={piece:?} p={p:?} fills={} material={material:?}",
+                self.fills
+            );
+            if material == Some(self.fills) {
+                return Ok(true);
+            }
         }
         let Some((at, up)) = self.opens else {
             return Ok(false);
@@ -1322,6 +1330,7 @@ impl FilletSession<'_> {
         // (#2715; a clone's surfaces have no owner, so the caller's body would save none)
         let saved = self.objects.target.snapshot()?;
         let result = self.keep_features_steps(k);
+        eprintln!("DIAG keep_features result={result:?}");
         if result.is_err() {
             self.objects.target.restore(saved);
         }
@@ -1961,10 +1970,15 @@ impl FilletSession<'_> {
                         continue;
                     }
                     let found = creases(k, sheet, sheet_face, wall_body, wall, crease_tol)?;
+                    eprintln!(
+                        "DIAG intersections sheet={sheet_face:?} wall={wall:?} curves={}",
+                        found.len()
+                    );
                     let mut on_wall = Vec::new();
                     for curve in &found {
                         on_wall.extend(pieces_in_face(k, wall_body, wall, curve, tol, wall_cache)?);
                     }
+                    eprintln!("DIAG on_wall wall={wall:?} curves={}", on_wall.len());
                     for curve in &on_wall {
                         // the sheet changes in this loop (`creases`): a fresh copy each time
                         let mut fresh = CurveOnClassifyCache::default();
@@ -2072,12 +2086,13 @@ impl FilletSession<'_> {
             .into_iter()
             .filter(|feature| !feature.creases.is_empty())
             .collect();
+        eprintln!("DIAG kept_features count={}", kept.len());
         if kept.is_empty() {
             return Ok(false);
         }
 
-        // 3: each sheet face split along its creases; the pieces over a footprint, bounded by
-        // its feature's creases alone, go
+        // 3: each sheet face split along its creases; the pieces over a footprint go,
+        // including those whose boundary also follows a seam of the round
         for &sheet_face in &sheet_faces {
             let Some(curves) = sheet_creases.get(&sheet_face) else {
                 continue;
@@ -2099,10 +2114,15 @@ impl FilletSession<'_> {
                     }
                     // not the fork's: one cut by a seam of the round, or by the edge between two
                     // of its faces, is bounded by that too: told by where it lies
-                    if every
-                        || (feature.fills
-                            && feature.covers(k, self.objects.target, sheet, piece)?)
-                    {
+                    let classify = feature.fills
+                        || (!feature.continued && !filling.contains(&sheet_face));
+                    let covered = !every
+                        && classify
+                        && feature.covers(k, self.objects.target, sheet, piece)?;
+                    eprintln!(
+                        "DIAG split piece={piece:?} every={every} classify={classify} covered={covered}"
+                    );
+                    if every || covered {
                         over = true;
                         break;
                     }

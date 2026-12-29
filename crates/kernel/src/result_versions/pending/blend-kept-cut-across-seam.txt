@@ -1,0 +1,1 @@
+blend: holes inside a round's band keep their void when the opening crosses a seam (#33635)
