@@ -9236,6 +9236,43 @@ fn a_spline_side_partly_flush_with_the_tool_cuts_exactly() {
     near(spline_plate_and_flush_box(&whole, 2.0, false, false, "join"), 42.0 + 27.0 * 4.0, "whole side");
 }
 
+/// #43394: one Combine must not hide a failed first pair through its batched or sequential
+/// route. The exact gap integral is 0.00427118555... mm², extruded 20 mm; the closed-form
+/// envelope is 2470 mm³, so the intended volume is 2469.914576289... mm³.
+#[test]
+fn a_combine_with_two_tools_keeps_the_first_joins_gap_diagnostic() {
+    let mut s = crate::session();
+    for (command, params) in [
+        ("sketch.create", json!({"plane": "XY", "name": "S"})),
+        (
+            "sketch.spline.control_knots",
+            json!({
+                "points": [[0,-0.01],[1,-0.01],[2,0],[3,0],[4,0],[5,0],[6,0],
+                           [7,0],[8,0],[9,0.03],[10,-0.3],[11,0],[12,0],[13,0]],
+                "degree": 4,
+                "knots": [0,0,0,0,0,1,2,3,4,5,6,7,8,9,10,10,10,10,10]
+            }),
+        ),
+        ("sketch.line", json!({"points": [[0,-0.01],[0,3],[13,3],[13,0]]})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "S", "distance": 20, "operation": "new", "body_name": "Plate"})),
+        ("solid.box", json!({"corner": [-1,-5,-1], "length": 15, "width": 5, "height": 22, "operation": "new", "body_name": "Box"})),
+        ("solid.box", json!({"corner": [2,2,0], "length": 2, "width": 2, "height": 20, "operation": "new", "body_name": "Second"})),
+    ] {
+        s.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e:?}"));
+    }
+    match s.execute("solid.combine", &json!({"target": "Plate", "tools": ["Box", "Second"], "operation": "join"})) {
+        Ok(_) => {
+            let got = volume(&s, "Plate");
+            assert!((got - 2_469.914_576_289).abs() < 1e-5, "{got}");
+        }
+        Err(error) => {
+            let message = error.to_string();
+            assert!(message.contains("tolerance") || message.contains("check") || message.contains("boundary"), "{message}");
+        }
+    }
+}
+
 /// The area between y = 0 and what of a clamped cubic B-spline with the control points `(i, ys[i])`,
 /// on knots 1 apart, lies above it: the integral of y dx by the midpoint rule, both from the
 /// spline's own recursion (de Boor).

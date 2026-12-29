@@ -96,7 +96,7 @@
 use crate::boolean::gathered::{Gathered, Held};
 use crate::boolean::merge::MergeOptions;
 use crate::error::boolean::{BooleanFailure, BooleanStage};
-use crate::error::{ignored, Result, SolidError};
+use crate::error::{ignored, EntityRef, Result, SolidError};
 use crate::geom::a_object::BooleanOperation;
 use crate::kernel::Kernel;
 use crate::primitive::primitive_creation::model::PrimitiveModel;
@@ -113,6 +113,32 @@ pub use crate::primitive::primitive_creation::p1::Boolean2d;
 const OP_BOOLEAN: &str = "boolean::api_brep::boolean";
 const OP_MERGE_BREPS: &str = "boolean::api_brep::merge_breps";
 const OP_PIECEWISE: &str = "boolean::api_brep::piecewise_merge";
+
+/// Whether a Boolean-assigned edge width still fails the body's existing tolerance limit.
+///
+/// A list union carries these widths between its pairs, so another tool may remove the
+/// affected boundary. A completed operation must report the unresolved boundary before a
+/// record conversion discards its provenance. This is `SmBrep` pointer test 59, restricted
+/// to widths the Boolean assigned; imported widths keep their existing repair path.
+///
+/// # Errors
+/// A cancellation or an invalid edge reference.
+pub fn has_unresolved_edge_width(k: &Kernel, b: &Brep) -> Result<bool> {
+    let limit = crate::geom::tol::LARGE_SMALL_SIZE_RATIO * b.tolerance();
+    for &e in b.edge_list() {
+        k.check_cancelled(OP_BOOLEAN)?;
+        let assigned = b
+            .find_attribute(
+                EntityRef::Edge(e),
+                crate::geom::attribute::ids::BOOLEAN_ASSIGNED_WIDTH,
+            )
+            .is_some();
+        if assigned && b.edge(e)?.tolerance >= limit {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// The outcome of a two-B-rep boolean ([`boolean`], [`boolean_with_options`]).
 #[derive(Debug)]

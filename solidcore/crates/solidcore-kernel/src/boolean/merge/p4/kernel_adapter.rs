@@ -32,7 +32,7 @@ use crate::boolean::topology_intersector::p1::{set_subset_objects, Relations};
 use crate::error::boolean::BooleanFailure;
 use crate::error::{Result, SolidError};
 use crate::geom::a_object::{BooleanOperation, REGION_TYPE};
-use crate::geom::attribute::{ids, AttributeStore, ObjectKey};
+use crate::geom::attribute::{ids, Attribute, AttributeStore, Behavior, ObjectKey};
 use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::context::{Context, MarkLock, MarkType};
 use crate::geom::object::ObjectRef;
@@ -763,15 +763,41 @@ impl<'keys> ManifoldKernelAdapter<'keys> {
             )
         {
             if let Some(body) = primary.as_mut() {
+                // Attributes live in the merge's store until its driver restores them to
+                // the B-rep. Read provenance here, under the current notification keys.
+                let assigned = body
+                    .edge_list()
+                    .iter()
+                    .copied()
+                    .filter(|&e| {
+                        attributes
+                            .find_attribute(
+                                self.object_key(false, MergeEntity::Edge(e)),
+                                ids::BOOLEAN_ASSIGNED_WIDTH,
+                            )
+                            .is_some()
+                    })
+                    .collect();
                 // The merge has restored the result to world coordinates. Certify the
                 // copied boundaries and the primary's shortened ones at the coordinates and
                 // tolerances the result keeps.
-                crate::heal::bad_gaps::tighten_boolean_edge_tolerances(
+                let newly_assigned = crate::heal::bad_gaps::tighten_boolean_edge_tolerances(
                     kernels.primary,
                     body,
                     &self.merge.intersector.copied_edges,
                     &brought,
+                    &assigned,
                 )?;
+                eprintln!("DIAG merge operation={operation:?} brought={brought:?} protected={assigned:?} newly_assigned={newly_assigned:?}");
+                for e in newly_assigned {
+                    kernels.primary.check_cancelled(OP)?;
+                    let mark = attributes.insert(Attribute::long(
+                        ids::BOOLEAN_ASSIGNED_WIDTH,
+                        1,
+                        Behavior::Copy,
+                    ))?;
+                    attributes.add_attribute(self.object_key(false, MergeEntity::Edge(e)), mark)?;
+                }
             }
         }
         Ok(assigned)

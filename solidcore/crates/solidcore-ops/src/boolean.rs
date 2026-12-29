@@ -184,11 +184,28 @@ impl crate::session::Answer for Done {
 /// an edge or at a vertex allowed; under [`Contract::Proved`] the result keeps the proof its
 /// solid test made, for the next operation that takes it as an operand.
 fn finished(k: &mut Kernel, r: Brep, expect: Expect, contract: Contract) -> KernelResult<Done> {
+    if let Some(refusal) = unresolved_width(k, &r)? {
+        return Ok(refusal);
+    }
     Ok(match finish_under(k, r, expect.touching(), contract)? {
         Ok((b, outward)) => Done::Body(Box::new(b), outward),
         Err(Error::Empty) => Done::Empty,
         Err(e) => Done::Refused(e),
     })
+}
+
+/// Refuse an unresolved Boolean boundary before exporting its result. Pairwise steps of a
+/// list union retain its provenance until the whole union finishes, so a later tool can
+/// still remove that boundary. A separate operation cannot export it and erase the evidence.
+fn unresolved_width(k: &Kernel, r: &Brep) -> KernelResult<Option<Done>> {
+    eprintln!("DIAG completed unresolved={} edges={} tolerance={:?}", sm::has_unresolved_edge_width(k, r)?, r.edge_list().len(), r.tolerance());
+    Ok(
+        sm::has_unresolved_edge_width(k, r)?.then_some(Done::Refused(Error::Refused {
+            operation: "SmApiBoolean",
+            reason: "the Boolean left an unresolved boundary: an edge tolerance reaches the \
+                     limit relative to the body's tolerance",
+        })),
+    )
 }
 
 /// What a boolean's result gets before the result contract checks it. First each face whose
@@ -1328,6 +1345,9 @@ fn finish_or_refute_empty(
         Err(e) => return Err(e),
     };
     after_boolean(k, &mut r, coarser)?;
+    if let Some(refusal) = unresolved_width(k, &r)? {
+        return Ok(refusal);
+    }
     match finish_under_or_keep(k, r, expect.touching(), contract)? {
         Ok((b, outward)) => {
             if let Some(at) = witnesses.tool_missed(k, &b, primary_orig_slots) {
