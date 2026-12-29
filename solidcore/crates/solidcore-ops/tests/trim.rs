@@ -67,6 +67,76 @@ fn area(b: &Body) -> f64 {
     b.area(1e-8).unwrap()
 }
 
+/// An L grown 14 mm past its inside edge has area 700 + 20 × 14 = 980.
+/// Its exact old boundary separates the original 700 from the added strip's 280.
+#[test]
+fn an_extension_is_partitioned_at_the_original_boundary() {
+    let original = planar_faces(&polygon(&[
+        [0.0, 0.0, 0.0],
+        [40.0, 0.0, 0.0],
+        [40.0, 10.0, 0.0],
+        [20.0, 10.0, 0.0],
+        [20.0, 25.0, 0.0],
+        [0.0, 25.0, 0.0],
+    ]))
+    .unwrap();
+    let grown = planar_faces(&polygon(&[
+        [0.0, 0.0, 0.0],
+        [40.0, 0.0, 0.0],
+        [40.0, 24.0, 0.0],
+        [20.0, 24.0, 0.0],
+        [20.0, 25.0, 0.0],
+        [0.0, 25.0, 0.0],
+    ]))
+    .unwrap();
+    let cut = solidcore_ops::trim::partition_extension(&grown, &original).unwrap();
+    let (_, order) = cut.to_record().unwrap();
+    assert_eq!(order.faces.len(), 2);
+    let mut areas = order
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(f, _)| cut.face_area(&order, f, 1e-8).unwrap())
+        .collect::<Vec<_>>();
+    areas.sort_by(f64::total_cmp);
+    assert!((areas[0] - 280.0).abs() < 1e-6, "{areas:?}");
+    assert!((areas[1] - 700.0).abs() < 1e-6, "{areas:?}");
+    assert!((area(&original) - 700.0).abs() < 1e-6);
+    assert!((area(&grown) - 980.0).abs() < 1e-6);
+    assert!(cut.check(CheckLevel::All).unwrap().is_valid());
+}
+
+/// The old circular boundary separates a disk of area 100π from its extension's
+/// annulus of area (225 − 100)π, using the circle itself rather than a polygon.
+#[test]
+fn an_extension_is_partitioned_at_a_curved_original_boundary() {
+    let disk = |radius| {
+        let circle = solidcore_ops::curve::circle(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            radius,
+        )
+        .unwrap();
+        planar_faces(&[circle]).unwrap()
+    };
+    let original = disk(10.0);
+    let grown = disk(15.0);
+    let cut = solidcore_ops::trim::partition_extension(&grown, &original).unwrap();
+    let (_, order) = cut.to_record().unwrap();
+    assert_eq!(order.faces.len(), 2);
+    let mut areas = order
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(f, _)| cut.face_area(&order, f, 1e-8).unwrap())
+        .collect::<Vec<_>>();
+    areas.sort_by(f64::total_cmp);
+    assert!((areas[0] - 100.0 * PI).abs() < 1e-6, "{areas:?}");
+    assert!((areas[1] - 125.0 * PI).abs() < 1e-6, "{areas:?}");
+    assert!(cut.check(CheckLevel::All).unwrap().is_valid());
+}
+
 /// The two regions of a cut, the smaller first, with their areas.
 fn two(cut: &Body, regions: &[Region]) -> [(Region, f64); 2] {
     assert_eq!(regions.len(), 2, "{regions:?}");

@@ -44,6 +44,21 @@ fn trace_outer(outer: Outer) -> serde_json::Value {
 }
 
 impl Brep {
+    /// Partition a one-face extension along the original face's exact boundary, retaining
+    /// the extension's provenance on all pieces ([`solidcore_ops::trim::partition_extension`]).
+    /// Both operands are unchanged.
+    pub fn partition_extension(&self, original: &Brep) -> Result<Brep> {
+        let r = core::call::ops_as(
+            "partition_extension",
+            &[("brep", self.core()), ("original", original.core())],
+            trim_refusal,
+            || solidcore_ops::trim::partition_extension(self.core(), original.core()),
+        )
+        .map(Brep::made_core);
+        trace::made("partition_extension", &[self, original], &r, || json!({}));
+        r
+    }
+
     /// A copy trimmed by the complete bounded cutting sheet, retaining the connected regions
     /// nearest `points`. The kernel's intersection edges separate regions; picks use exact
     /// trimmed faces. The operands and their provenance are preserved. A cutter that separates no

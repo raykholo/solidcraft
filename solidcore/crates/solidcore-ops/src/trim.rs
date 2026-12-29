@@ -55,6 +55,7 @@ use solidcore::geom::tol::are_same_to_tol;
 use solidcore::kernel::Grazes;
 use solidcore::kernel::Kernel;
 use solidcore::mass::integrator::properties::{partition_face, sheet_face};
+use solidcore::nurbs::b_spline_curve_n_lib::TrimMode;
 use solidcore::offset::offset_faces::close_openings;
 use solidcore::query::api_queries::face_internal_point;
 use solidcore::topology::brep::p1 as brep_p1;
@@ -326,6 +327,59 @@ pub fn split_face_by_curves(
     }
     regions.sort_by_key(|r| r.face);
     Ok((b, regions))
+}
+
+/// Partition a one-face extension along the original face's exact boundary. Both operands
+/// are unchanged; the result retains the extended face's attributes on every piece. This
+/// separates material already present from the added strips before a target trims them.
+/// The original boundary must lie on the extended surface (as an exact continuation does).
+///
+/// # Errors
+/// [`Error::Argument`] unless both operands have one face, or for more than [`MAX_CURVES`]
+/// boundary edges; [`Error::CurveDoesNotCut`] when the boundary separates no strip;
+/// the kernel's errors.
+pub fn partition_extension(body: &Body, original: &Body) -> Result<Body> {
+    let b = run_on("partition_extension", &[("brep", body), ("original", original)], |k| {
+        let curves = {
+            let source = original.lock();
+            let [face] = source.face_list() else {
+                return Ok(Err(Error::Argument));
+            };
+            let edges = face_p4::edges(&source, *face, None, false, None)?;
+            if edges.len() > MAX_CURVES {
+                return Ok(Err(Error::Argument));
+            }
+            let mut curves = Vec::new();
+            for e in edges {
+                k.check_cancelled("partition_extension")?;
+                let edge = source.edge(e)?;
+                let Some(curve) = &edge.curve else {
+                    return Ok(Err(Error::Argument));
+                };
+                let mut curve = curve.copy(k)?;
+                let mut interval = edge.interval;
+                curve.trim(k, &mut interval, TrimMode::Silent)?;
+                curves.push(curve);
+            }
+            curves
+        };
+        let mut a = {
+            let source = body.lock();
+            if source.face_list().len() != 1 {
+                return Ok(Err(Error::Argument));
+            }
+            brep_copy(k, &source)?
+        };
+        let Some(&face) = a.face_list().first() else {
+            return Ok(Err(Error::Argument));
+        };
+        let tolerance = a.tolerance();
+        match merge_on(k, &mut a, face, &curves, tolerance)? {
+            Ok(_) => Ok(Ok(a)),
+            Err(e) => Ok(Err(e)),
+        }
+    })??;
+    Ok(Body::new(b))
 }
 
 /// Whether `b` is one or more sheets, each open or closed: [`is_sheets`], or a body whose edges
