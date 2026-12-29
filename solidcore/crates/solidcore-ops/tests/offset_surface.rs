@@ -2680,6 +2680,100 @@ fn a_pointed_solid_of_revolution_grows_with_rounded_points() {
     }
 }
 
+/// The section (0,0), (60,0), (60,16), (30,10), (0,10), extruded 20 mm.
+/// Its area is `A = 60*10 + 30*6/2 = 690`, its perimeter
+/// `L = 116 + 6*sqrt(26)`, and its one negative turn is `a = atan(1/5)`.
+/// The positive turns sum to `2*pi+a`: their round sectors add `(pi+a/2)*r^2`,
+/// while the inside mitre removes `tan(a/2)*r^2`. Thus `A(r) = A+L*r+c*r^2`,
+/// `c = pi+a/2-tan(a/2)`, with `tan(a/2) = sqrt(26)-5`.
+/// At either end, distance u beyond the end plane, `r = sqrt(d^2-u^2)`.
+/// Integrating the middle and both ends gives
+/// `V(d) = 20*(A+L*d+c*d^2)+2*A*d+pi*L*d^2/2+4*c*d^3/3`.
+/// The surrounding box is 100*40*80; at d=0.5 its remaining volume is
+/// 303970.2615543... mm³, derived here without using a kernel measurement.
+///
+/// Each orientation first checks d=2, the working neighbour in the report, then d=0.5,
+/// where the old stitch welds the cut-off rims and fails vertex tolerance test 82.
+fn shallow_inside_corner_offset(plane: &solidcore_record::Plane) {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::offset::offset_solid;
+    use solidcore_ops::prism::extrude_planar_regions;
+    use solidcore_ops::{BooleanOp, CheckLevel};
+    use solidcore_record::{Loop2, Region2, Vec2};
+
+    all_fixes();
+    let prism = |points: &[[f64; 2]], half: f64| {
+        let points: Vec<_> = points.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+        let region = Region2 {
+            outer: Loop2::polygon(&points),
+            holes: vec![],
+        };
+        extrude_planar_regions(plane, &[region], -half, half).unwrap()
+    };
+    let outline = [
+        [0.0, 0.0],
+        [60.0, 0.0],
+        [60.0, -16.0],
+        [30.0, -10.0],
+        [0.0, -10.0],
+    ];
+    let a = 690.0;
+    let length = 116.0 + 6.0 * 26.0_f64.sqrt();
+    let c = PI + 0.2_f64.atan() / 2.0 - (26.0_f64.sqrt() - 5.0);
+    for d in [2.0_f64, 0.5_f64] {
+        let tool = prism(&outline, 10.0);
+        assert!((tool.volume(1e-9).unwrap() - 20.0 * a).abs() < 1e-6);
+        offset_solid(&tool, d, true).unwrap();
+        let check = tool.check(CheckLevel::All).unwrap();
+        assert!(check.is_valid(), "d={d}: {}", check.text);
+        let grown = 20.0 * (a + length * d + c * d * d)
+            + 2.0 * a * d
+            + PI * length * d * d / 2.0
+            + 4.0 * c * d * d * d / 3.0;
+        let actual = tool.volume(1e-9).unwrap();
+        assert!((actual - grown).abs() < 1e-4, "d={d}: {actual} vs {grown}");
+        let block = prism(
+            &[[-20.0, -60.0], [80.0, -60.0], [80.0, 20.0], [-20.0, 20.0]],
+            20.0,
+        );
+        let cut = boolean(block, tool, BooleanOp::Subtract).unwrap().unwrap();
+        let check = cut.check(CheckLevel::All).unwrap();
+        assert!(check.is_valid(), "d={d}: {}", check.text);
+        let actual = cut.volume(1e-9).unwrap();
+        let want = 320_000.0 - grown;
+        assert!((actual - want).abs() < 1e-4, "d={d}: {actual} vs {want}");
+    }
+}
+
+/// The report's XZ prism and its working d=2 neighbour; see the integral above.
+#[test]
+fn a_rounded_offset_at_a_shallow_inside_corner_keeps_its_exact_end_curves() {
+    shallow_inside_corner_offset(&solidcore_record::Plane::XZ);
+}
+
+/// Reflection in x changes the normal and end ordering, but preserves the volume integral.
+#[test]
+fn a_mirrored_shallow_inside_corner_keeps_its_rounded_offset() {
+    use solidcore_record::{Plane, Vec3};
+    shallow_inside_corner_offset(&Plane {
+        origin: Vec3::ZERO,
+        x: Vec3::new(-1.0, 0.0, 0.0),
+        y: Vec3::new(0.0, 0.0, -1.0),
+    });
+}
+
+/// A quarter turn about Y exchanges the profile's world axes; translation changes neither
+/// the mitre nor the integral. The working neighbour is checked in this frame too.
+#[test]
+fn a_turned_shallow_inside_corner_keeps_its_rounded_offset() {
+    use solidcore_record::{Plane, Vec3};
+    shallow_inside_corner_offset(&Plane {
+        origin: Vec3::new(7.0, -3.0, 11.0),
+        x: Vec3::new(0.0, 0.0, -1.0),
+        y: Vec3::new(-1.0, 0.0, 0.0),
+    });
+}
+
 /// #3758: a radius-2 through-hole cut by a long tool (z = -20..40) through a 60×40×10 plate
 /// (z = -10..0) and a slotted rib (z = -5..30) is drafted about z = -30 (pull = -Z). The
 /// tool's unused end at z = 40 would close past atan(2/70) ≈ 1.637°, whereas the hole face

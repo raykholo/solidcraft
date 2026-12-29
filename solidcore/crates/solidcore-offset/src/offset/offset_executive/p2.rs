@@ -2612,7 +2612,7 @@ impl OffsetExecutive {
             // cpp:887–902: a failed merge drops its partial result.
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
             // cpp:965: the stitch status is only asserted.
-            crate::error::ignore_status(stitch::stitch_into_solid(kernel, &mut result))?;
+            stitch_rounded_offset(kernel, &mut result)?;
             // (not upstream, solidcraft#33641) a rounded inset keeps the regions that are
             // cavity, as the extended one does (WR-667): where an edge's tube or a face's
             // offset crosses the planes' offsets beyond a corner of the body (a hole's offset
@@ -7232,6 +7232,132 @@ fn shell_difference_with(
     }
 }
 
+/// One pass of the offset's stitch at the input body's tolerance. Cut-off rims may remain
+/// lamina: `MakeManifold` removes those faces, rather than welding their distinct boundaries.
+fn stitch_at_body_tolerance(kernel: &mut Kernel, result: &mut Brep) -> Result<()> {
+    let mut callback = DefaultStitchCallback::new();
+    let mut one_pass = Stitch::new(&mut callback, result.tolerance(), true, false);
+    one_pass.fast_edge_compare = true;
+    one_pass.split_edges_with_vertices = false;
+    one_pass.making_manifold_solid = true;
+    one_pass.do_stitching(kernel, result, None, None, MinGapRequest::default())?;
+    Ok(())
+}
+
+/// A rounded offset keeps the widening stitch first (solidcraft#43195). Only when its
+/// extracted solid fails the check is the same merge tried with the body-tolerance stitch.
+/// At an inside corner the merge already contains the exact mitre and the end curves on
+/// the two cylinders. Welding the cut-off rims instead can identify different points and
+/// leave a vertex tolerance that fails clearance (test 82).
+///
+/// Both trials keep the existing intersection geometry. The second must pass the full
+/// check and retain exactly the faces the first kept: it may not repair a tolerance by
+/// dropping part of the body. Trials notify nobody; only the chosen stitch edits the live
+/// body. If neither trial proves a correction, the existing stitch and its caller's
+/// refusal stand. A previously valid result always takes the existing stitch.
+fn stitch_rounded_offset(kernel: &mut Kernel, result: &mut Brep) -> Result<()> {
+    let infinite = result.infinite_region();
+    let has_inside = bp1::regions(result, None)?
+        .into_iter()
+        .any(|region| infinite.is_some_and(|outside| region != outside));
+    if has_inside && !brep_is_closed_manifold(result)? {
+        let lease = match kernel.context.take_notify_lease() {
+            Ok(lease) => lease,
+            Err(e) if e.is_cancelled() => return Err(e),
+            Err(_) => {
+                return crate::error::ignore_status(stitch::stitch_into_solid(kernel, result));
+            }
+        };
+        let trial = rounded_stitch_trial(kernel, result);
+        kernel.context.restore_notify_lease(lease)?;
+        if let Err(error) = &trial {
+            eprintln!("DIAG rounded stitch trial could not decide: {error}");
+        }
+        match trial {
+            Ok(Some(shape)) => {
+                stitch_at_body_tolerance(kernel, result)?;
+                if Shape::of(result)? != shape {
+                    return Err(SolidError::port_invariant(
+                        "offset::offset_executive::p2::stitch_rounded_offset",
+                        "the body-tolerance stitch did not reproduce its checked trial",
+                    ));
+                }
+                return Ok(());
+            }
+            Err(e) if e.is_cancelled() => return Err(e),
+            Ok(None) | Err(_) => {}
+        }
+    }
+    crate::error::ignore_status(stitch::stitch_into_solid(kernel, result))
+}
+
+/// The first stitch's extracted body fails and the second's passes, keeping the same faces.
+/// Returns the topology before extraction so the live stitch can be compared with its trial.
+fn rounded_stitch_trial(kernel: &mut Kernel, merged: &Brep) -> Result<Option<Shape>> {
+    use crate::topology::brep::validation::ValidityScope;
+    let mut widened = merged.clone_for_trial_keeping_definitions()?;
+    crate::error::ignore_status(stitch::stitch_into_solid(kernel, &mut widened))?;
+    let Some(mut first) = rounded_stitch_boundary(kernel, &widened)? else {
+        return Ok(None);
+    };
+    eprintln!("DIAG rounded stitch widened kept faces={:?}", first.faces);
+    if rounded_stitch_valid(kernel, &mut first.body, ValidityScope::Stitched)? {
+        return Ok(None);
+    }
+    let mut tight = merged.clone_for_trial_keeping_definitions()?;
+    stitch_at_body_tolerance(kernel, &mut tight)?;
+    let Some(mut second) = rounded_stitch_boundary(kernel, &tight)? else {
+        eprintln!("DIAG rounded stitch tight boundary is not closed and manifold");
+        return Ok(None);
+    };
+    eprintln!("DIAG rounded stitch tight kept faces={:?}", second.faces);
+    if second.faces != first.faces
+        || !rounded_stitch_valid(kernel, &mut second.body, ValidityScope::Body)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(Shape::of(&tight)?))
+}
+
+/// Extracts the finite regions, preserving the surfaces' definitions in the trial.
+fn rounded_stitch_boundary(kernel: &mut Kernel, body: &Brep) -> Result<Option<Kept>> {
+    manifold_boundary(kernel, body.clone_for_trial_keeping_definitions()?)
+}
+
+/// The API's tolerance update and the full body check, without changing the live result.
+fn rounded_stitch_valid(
+    kernel: &mut Kernel,
+    body: &mut Brep,
+    scope: crate::topology::brep::validation::ValidityScope,
+) -> Result<bool> {
+    use crate::topology::brep::validation::{check_brep_scoped, CheckLevel};
+    body.refresh_cached_topology();
+    update_result_tolerances(kernel, body)?;
+    let checked = check_brep_scoped(kernel, body, CheckLevel::Level2, scope)?;
+    eprintln!("DIAG rounded stitch check scope={scope:?} lines={:?}", checked.lines());
+    Ok(checked.is_valid())
+}
+
+/// Extracts the boundary of every finite region of an owned trial.
+fn manifold_boundary(kernel: &mut Kernel, mut body: Brep) -> Result<Option<Kept>> {
+    for face in bp1::faces(&body, None)? {
+        kernel.check_cancelled(OP_SOLID)?;
+        eprintln!(
+            "DIAG rounded stitch boundary face={face:?} regions={:?} edges={:?}",
+            crate::topology::face::p2::face_side_regions(&body, face)?,
+            crate::topology::face::p4::edges(&body, face, None, false, None)?,
+        );
+    }
+    crate::error::ignored(crate::topology::brep::p5::make_manifold(
+        kernel, &mut body, None, false,
+    ))?;
+    if !brep_is_closed_manifold(&body)? {
+        return Ok(None);
+    }
+    let faces = bp1::faces(&body, None)?.into_iter().collect();
+    Ok(Some(Kept { body, faces }))
+}
+
 /// The merged offset's protective stitch (WR-455, #855; tangency-labs/smlib@601d804):
 /// one pass at the body's tolerance, then upstream's `StitchIntoSolid`, which doubles its
 /// tolerance up to a 200th of the body's size, only where widening completes the solid.
@@ -7283,12 +7409,7 @@ pub(crate) fn stitch_merged_offset(
     result: &mut Brep,
     to_be_solid: bool,
 ) -> Result<()> {
-    let mut callback = DefaultStitchCallback::new();
-    let mut one_pass = Stitch::new(&mut callback, result.tolerance(), true, false);
-    one_pass.fast_edge_compare = true;
-    one_pass.split_edges_with_vertices = false;
-    one_pass.making_manifold_solid = true;
-    one_pass.do_stitching(kernel, result, None, None, MinGapRequest::default())?;
+    stitch_at_body_tolerance(kernel, result)?;
     if !to_be_solid || brep_is_closed_manifold(result)? {
         return Ok(());
     }
@@ -7442,15 +7563,7 @@ struct Kept {
 /// [`Kept`] of `b` when it is closed and manifold (the offset and shell gates' test);
 /// `None` otherwise.
 fn kept_by_make_manifold(kernel: &mut Kernel, b: &Brep) -> Result<Option<Kept>> {
-    let mut body = b.clone_for_trial()?;
-    crate::error::ignored(crate::topology::brep::p5::make_manifold(
-        kernel, &mut body, None, false,
-    ))?;
-    if !brep_is_closed_manifold(&body)? {
-        return Ok(None);
-    }
-    let faces = bp1::faces(&body, None)?.into_iter().collect();
-    Ok(Some(Kept { body, faces }))
+    manifold_boundary(kernel, b.clone_for_trial()?)
 }
 
 /// `OffsetBrep`'s `SER(SM_ERR)` after a failed `DoSolidOffset`: the status is `SM_ERR`,

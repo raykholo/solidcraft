@@ -16728,6 +16728,27 @@ fn combine_cut_offset_round_edges() {
     assert_eq!(saved["offset_edges"], "round", "{saved}");
 }
 
+/// The reported shallow inside corner (#43195), through the exact sketch and Combine
+/// commands. The XZ frame maps the negative sketch ordinates to positive world heights.
+/// The hand integral in `offset_surface::shallow_inside_corner_offset` gives
+/// 303970.2615543... mm³ left in the block; the grown tool must pass its check before cutting.
+#[test]
+fn combine_cut_offset_round_at_a_shallow_inside_corner() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Side"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [60, 0], [60, -16], [30, -10], [0, -10]], "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 20, "direction": "symmetric", "operation": "new_body", "name": "Tool", "body_name": "Tool"}));
+    run(&mut s, "solid.box", json!({"corner": [-20, -20, -20], "length": 100, "width": 40, "height": 80, "name": "Block", "body_name": "Block"}));
+    run(&mut s, "solid.combine", json!({"target": "Block", "tools": ["Tool"], "operation": "cut", "keep_tools": false, "name": "Clearance cut", "offset": "0.5", "offset_edges": "round"}));
+    let state = s.model.state();
+    assert!(state.body("Tool").is_none(), "the cut consumes the tool");
+    let block = &state.body("Block").unwrap().body;
+    assert!(block.is_manifold_solid().unwrap());
+    let volume = solidcraft_kernel::measure(block).unwrap().volume;
+    assert!((volume - 303_970.261_554_3).abs() < 1e-4, "{volume}");
+}
+
 /// #37280: a 3 x 2 x 4 box with one edge chamfered 0.5 by 1, grown 3 mm with rounded edges, came
 /// back as a leftover piece of a few mm³ instead of the grown body (536.479 mm³). Until such a
 /// body is grown whole, the cut is refused, naming the offset and the tool.
