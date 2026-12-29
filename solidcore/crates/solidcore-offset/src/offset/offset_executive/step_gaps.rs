@@ -882,6 +882,10 @@ impl OffsetExecutive {
         b: &mut Brep,
         closed_edges: &[(FaceId, Option<(EdgeId, FaceId)>)],
     ) -> Result<(Vec<FaceId>, BTreeSet<FaceId>)> {
+        eprintln!(
+            "DIAG CLOSED_EDGES triangles={} edges={closed_edges:?}",
+            self.recharted_shell_triangles,
+        );
         if self.recharted_shell_triangles {
             self.check_closed_rim_edges(kernel, original, b, closed_edges)?;
             return Ok((Vec::new(), BTreeSet::new()));
@@ -931,13 +935,16 @@ impl OffsetExecutive {
             kernel.check_cancelled(OP)?;
             let refusal = || self.edge_vanishes(original, face, None);
             let Some((edge, across)) = across else {
+                eprintln!("DIAG RIM_REFUSAL no opposite edge face={face:?}");
                 return Err(refusal());
             };
             let source_uses = self.faceuse_to_faces.firsts(face);
             let [source_use] = source_uses.as_slice() else {
+                eprintln!("DIAG RIM_REFUSAL source mapping face={face:?} uses={source_uses:?}");
                 return Err(refusal());
             };
             let Some(source) = eu::faceuse_face(original, *source_use)? else {
+                eprintln!("DIAG RIM_REFUSAL no source face={face:?}");
                 return Err(refusal());
             };
             if let Some(&(first, first_source, first_across)) = sides.get(&edge) {
@@ -946,13 +953,16 @@ impl OffsetExecutive {
                     || across != first_source
                     || !paired.insert(edge)
                 {
+                    eprintln!("DIAG RIM_REFUSAL pair face={face:?} first={first:?} source={source:?} across={across:?} first_source={first_source:?} first_across={first_across:?}");
                     return Err(refusal());
                 }
             } else {
                 let (Some(a), Some(z)) = edge::start_end_vertices(original, edge)? else {
+                    eprintln!("DIAG RIM_REFUSAL missing vertices edge={edge:?}");
                     return Err(refusal());
                 };
                 if !source_vertices.insert(a) || !source_vertices.insert(z) {
+                    eprintln!("DIAG RIM_REFUSAL shared source vertex edge={edge:?} ends=({a:?}, {z:?})");
                     return Err(refusal());
                 }
                 sides.insert(edge, (face, source, across));
@@ -960,12 +970,14 @@ impl OffsetExecutive {
             if checked_faces.insert(face) {
                 let loops = face2::loops(b, face, false, None)?;
                 if loops.is_empty() || face3::is_degenerate(kernel, b, face, false, None)? {
+                    eprintln!("DIAG RIM_REFUSAL empty face={face:?} loops={loops:?}");
                     return Err(refusal());
                 }
                 for loop_id in loops {
                     kernel.check_cancelled(OP)?;
                     let edges = crate::topology::loopuse::loop_edges(b, loop_id)?;
                     if edges.iter().flatten().count() < 3 {
+                        eprintln!("DIAG RIM_REFUSAL short loop face={face:?} edges={edges:?}");
                         return Err(refusal());
                     }
                 }
@@ -1168,6 +1180,11 @@ impl OffsetExecutive {
         };
         let ivl = curve.natural_interval();
         let gap_end = curve.evaluate_point(if at_curve_start { ivl.min() } else { ivl.max() })?;
+        eprintln!(
+            "DIAG GAP face={f:?} source={:?} edge={e:?} input_edge={:?} other={other:?} vertex={v:?} target={vertex_point:?} gap_end={gap_end:?} at_start={at_start} close_edges={close_edges} tol={tol}",
+            self.original_face(original, f),
+            self.original_edge(original, b, u),
+        );
 
         // A vertex that moved along the edge into it (a step down): the edge is trimmed to
         // it.
@@ -1179,6 +1196,9 @@ impl OffsetExecutive {
                     Extent1d::from_min_max(ivl.min(), at)
                 };
                 let long_enough = keep.length() > EFF_ZERO * (1.0 + ivl.max_dimension());
+                eprintln!(
+                    "DIAG GAP_TRIM edge={e:?} at={at} value={value} whole={ivl:?} keep={keep:?} long_enough={long_enough}",
+                );
                 if !long_enough {
                     // (fork ccbf77a, WR-566) the vertex moved to the edge's other end, where
                     // the edge's other vertex is: the edge closed to a point. That is sound
@@ -1562,6 +1582,11 @@ impl OffsetExecutive {
         } else {
             Extent1d::from_min_max(ivl.min(), at)
         };
+        eprintln!(
+            "DIAG OTHER_TRIM face={f:?} edge={e:?} input_edge={:?} target={gap_end:?} vertex={vertex_point:?} at={at} value={value} whole={ivl:?} keep={keep:?} at_curve_start={at_curve_start} triangles={} tol={tol}",
+            self.original_edge(original, b, other),
+            self.recharted_shell_triangles,
+        );
         if keep.length() <= EFF_ZERO * (1.0 + ivl.max_dimension()) {
             if self.recharted_shell_triangles {
                 let at_start = edgeuse_vertex(b, other)? == v;
@@ -5228,7 +5253,13 @@ impl OffsetExecutive {
     /// past the edge's other end ([`crate::error::offset::OffsetFailure::EdgeVanishes`]), naming `edge` of
     /// `original`, else the face of `original` that `f` comes from (error context only:
     /// a lookup that fails names nothing).
+    #[track_caller]
     fn edge_vanishes(&self, original: &Brep, f: FaceId, edge: Option<EdgeId>) -> SolidError {
+        eprintln!(
+            "DIAG EDGE_VANISH caller={} face={f:?} source={:?} edge={edge:?}",
+            core::panic::Location::caller(),
+            self.original_face(original, f),
+        );
         let face = if edge.is_none() {
             self.original_face(original, f)
         } else {

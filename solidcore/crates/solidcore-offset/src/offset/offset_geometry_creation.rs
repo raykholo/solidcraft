@@ -4086,6 +4086,9 @@ fn touch_between(
                 && off(h_lo)
                 && off(h_hi)
                 && height.abs() <= tol;
+            eprintln!(
+                "DIAG TOUCH_ROOT point={point:?} height={height} ends=({h_lo}, {h_hi}) sine={sine} touch={touch} tol={tol}",
+            );
             return Ok(touch.then_some(point));
         }
         if (sine > 0.0) == (s_hi > 0.0) {
@@ -7066,6 +7069,16 @@ impl OffsetGeometryCreation {
                 }
             } // end 2nd iteration branch
 
+            let original_middle =
+                edgeuse_normalized_evaluate(k, brep, base_edgeuse, 0.5, false, false, true)?;
+            eprintln!(
+                "DIAG TRIM_BEGIN end={i} old={:?} middle={original_middle:?} own_span={own_span:?} distance={} local={} touching={}",
+                brep.vertex_point(base_vertex)?,
+                self.offset_distance(),
+                executive.is_local_operation(),
+                k.touching_wall_rules(),
+            );
+
             if executive.refines_thread_corners()
                 && !executive.is_kept_pinch(base_vertex)
                 && !brep.edge_is_closed(base_edge)?
@@ -7634,6 +7647,13 @@ impl OffsetGeometryCreation {
                 let mut grazes: Vec<(f64, Point2)> = Vec::new();
                 let mut runs_along = false;
                 for sol in sols2.as_slice() {
+                    eprintln!(
+                        "DIAG RAW_CUT end={i} range={} t={:?} stop={:?} point={:?}",
+                        sol.solution_type == SolutionType::RangeOfValues,
+                        sol.start.param(0),
+                        sol.end.param(0),
+                        curve_of(brep, curve_3d)?.evaluate_point(k, sol.start.param(0)?),
+                    );
                     // Not upstream (WR-495): a curve that lies on the surface all the way
                     // (the exact circle on a neighbour's offset plane, its one coincident
                     // range the whole curve) is not cut by it anywhere: the range's ends are
@@ -7720,6 +7740,9 @@ impl OffsetGeometryCreation {
                                 uv,
                                 tol_3d,
                             )?);
+                    eprintln!(
+                        "DIAG CUT_CLASS end={i} angle={angle_deg} transversal={transversal} crosses={crosses} tol={tol_3d}",
+                    );
                     if angle_deg < 85.0 || angle_deg > 95.0 || crosses {
                         // save solution as possible trimPoint
                         solutions.add(sol);
@@ -7768,6 +7791,7 @@ impl OffsetGeometryCreation {
             {
                 let mut touches = Vec::new();
                 for (surface, domain, tol, ends) in stretches {
+                    eprintln!("DIAG TOUCH_BRACKET end={i} ends={ends:?} tol={tol}");
                     touches.extend(touch_between(
                         k,
                         curve_of(brep, curve_3d)?,
@@ -7789,6 +7813,11 @@ impl OffsetGeometryCreation {
                     )?;
                 }
             }
+            eprintln!(
+                "DIAG TOUCH_CHOICE end={i} touch={touch:?} candidates={} tangent_neighbours={}",
+                solutions.len(),
+                tan_eus.len(),
+            );
             if touch.is_some() {
                 solutions = SolutionArray::new();
                 face_solutions.clear();
@@ -8019,6 +8048,11 @@ impl OffsetGeometryCreation {
 
                     // search for the best solution
                     let dist_moved = distance(pnt, base_point);
+                    eprintln!(
+                        "DIAG CANDIDATE end={i} old={base_point:?} t={t} point={pnt:?} moved={dist_moved} first={} twin={}",
+                        at_first(t)?,
+                        first_again(t)?,
+                    );
                     if open_second && dist_moved < again_dist && (at_first(t)? || first_again(t)?) {
                         again_dist = dist_moved;
                     }
@@ -8190,6 +8224,10 @@ impl OffsetGeometryCreation {
                 }
             }
 
+            eprintln!(
+                "DIAG END_CHOICE end={i} old={base_point:?} t={found_param} point={:?} cut={cut} twin={found_twin} dropped={dropped:?}",
+                curve_of(brep, curve_3d)?.evaluate_point(k, found_param),
+            );
             // else set Interval
             trim_ivl.add_value(found_param);
             if let Some(end) = ends.get_mut(i) {
@@ -8276,6 +8314,11 @@ impl OffsetGeometryCreation {
             }
         }
 
+        eprintln!(
+            "DIAG TRIM_RESULT ends={ends:?} interval={trim_ivl:?} inverted={inverted} across_seam={across_seam} points={:?}",
+            [trim_ivl.min(), trim_ivl.evaluate(0.5), trim_ivl.max()]
+                .map(|t| curve_of(brep, curve_3d).and_then(|c| c.evaluate_point(k, t))),
+        );
         // cull zero length curves
         let scaled_zero = EFF_ZERO * (1.0 + trim_ivl.max_dimension());
         if trim_ivl.length() > scaled_zero {
@@ -8840,6 +8883,7 @@ impl OffsetGeometryCreation {
             }
             corner += ext.evaluate_point(k, dropped.result_uv)? - point;
         }
+        eprintln!("DIAG CARRIED old={point:?} corner={corner:?} places={places:?} tol={tol}");
         Ok(places
             .iter()
             .copied()

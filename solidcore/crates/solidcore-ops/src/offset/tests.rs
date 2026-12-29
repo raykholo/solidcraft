@@ -18035,6 +18035,88 @@ fn a_post_barely_proud_under_a_sloping_top_still_shells() {
     assert_eq!(b.counts().unwrap()[0], 17);
 }
 
+/// solidcraft#43318: the reported extrusion and nearly flush post, with the sloping top
+/// open. Write h(y) = z0 - (z0 - z1) y / Y, c = h(axis_y), r = R - t.
+/// Ignoring the protrusion, the outside volume is L Y (z0 + z1) / 2 + pi R^2 (H - c),
+/// and the cavity is (L - 2t)(Y - 2t)((z0 + z1) / 2 - t) + pi r^2 (H - t - c).
+/// Their difference is 25,177,369.354 mm^3 to three decimals, as reported. Each omitted
+/// circular segment is at most 2 delta sqrt(2 R delta) in area; even times H the two
+/// corrections total less than 0.00005 mm^3, far below the 1e-9 relative assertion.
+/// This diagnostic test must stay with the unapplied probe until there is a fix.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form volume, not ops geometry
+fn a_sloping_block_with_a_post_two_millionths_proud_shells_open_at_its_top() {
+    use crate::sweep::{extrude, Curve, DraftCorner};
+
+    all_fixes();
+    let (length, width, high, low) = (400.0, 422.296, 375.9834, 202.45260000000002);
+    let (radius, axis_y, height, wall) = (64.409, 97.663, 453.189, 45.0863);
+    let corners = [
+        [0.0, 0.0, 0.0],
+        [0.0, width, 0.0],
+        [0.0, width, low],
+        [0.0, 0.0, high],
+    ];
+    let sides = [(0, 1), (1, 2), (2, 3), (3, 0)].map(|(a, b)| Curve::Line {
+        start: corners[a],
+        end: corners[b],
+    });
+    let block = extrude(
+        &sides,
+        [1.0, 0.0, 0.0],
+        length,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let post = turned_cylinder([64.40899800000001, axis_y, 0.0], radius, height);
+    let joined = crate::boolean::union_copies(&block, &post)
+        .unwrap()
+        .unwrap();
+    let (record, _) = joined.to_record().unwrap();
+    let (body, order) = Body::from_record(&record, true).unwrap();
+    let open = through(&body, &order, [280.0, 253.37759999999997, 271.86492000000004]);
+    {
+        let raw = body.lock();
+        for &v in raw.vertex_list() {
+            eprintln!(
+                "DIAG INPUT_VERTEX id={v:?} point={:?} faces={:?}",
+                raw.vertex(v).map(|v| v.point),
+                solidcore::topology::vertex::faces(&raw, v),
+            );
+        }
+    }
+    let mean = 0.5 * (high + low);
+    let at_post = high - (high - low) * axis_y / width;
+    let inner = radius - wall;
+    let outside = length * width * mean + PI * radius * radius * (height - at_post);
+    let cavity = (length - 2.0 * wall) * (width - 2.0 * wall) * (mean - wall)
+        + PI * inner * inner * (height - wall - at_post);
+    let want = outside - cavity;
+    assert!((want - 25_177_369.354).abs() < 0.0005, "oracle {want}");
+    assert!(rel(volume(&body), outside) < 1e-9, "input volume");
+    eprintln!(
+        "DIAG SHELL_CALL open={open} want={want} counts={:?}",
+        body.counts(),
+    );
+    let result = super::shell_with_walls(
+        &body,
+        &order,
+        &[open],
+        -wall,
+        Contract::Closed,
+        super::ShellRules::Usual,
+    );
+    eprintln!("DIAG SHELL_RETURN result={result:?}");
+    let _walls = result.unwrap_or_else(|e| panic!("reported part, wall {wall}: {e:?}"));
+    assert!(body.is_manifold_solid().unwrap());
+    let report = body.check(crate::CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{report}");
+    let measured = volume(&body);
+    assert!(rel(measured, want) < 1e-9, "{measured} not {want}");
+}
+
 /// solidcraft#31742: the 60 x 40 x 25 block with its upright edges rounded off by a ball about
 /// its centre, shelled inward open at its top. The ball's face at each upright edge is narrow
 /// half way up, and past a small wall the insets of the two sides meet there before the ball's

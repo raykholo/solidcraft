@@ -7070,6 +7070,9 @@ fn run_shell_offset_closing(
         // Edges of the cavity may close on an opening's rim only; a closed shell has none,
         // so its cavity is built as that of a body drawn with planes.
         let rim_triangles = triangles && !open.is_empty();
+        eprintln!(
+            "DIAG SHELL_SOURCE clipped={was_clipped} joined={joined} sharpened={sharpened} seams={seams} triangles={triangles} rim_triangles={rim_triangles} gaps={gaps:?}",
+        );
         // (a second run is made apart from the caller's stores, which the first one wrote to)
         let again = gaps != LoopGaps::default();
         // (not upstream, solidcraft#41917) a hole that parts the opening's plane, whose wall
