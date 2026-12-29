@@ -5811,3 +5811,116 @@ fn a_chamfer_wider_than_the_side_beside_it_still_needs_valid_arguments() {
         assert_eq!(b.volume(1e-12).unwrap(), before);
     }
 }
+
+/// The block of solidcraft#43998, 30 high: 20 wide and 10 long up to its back face at y = 0, its
+/// side at x = 0 running on to y = `b`, and a slanted face from there back to the back face at
+/// x = `a`. The back face ends at y = `far` on the far side, x = 20. `mirrored` turns x about.
+fn lipped_block([a, b]: [f64; 2], far: f64, mirrored: bool) -> Body {
+    let mut outline = vec![[0.0, b], [0.0, -10.0], [20.0, -10.0], [20.0, far], [a, 0.0]];
+    if mirrored {
+        for p in &mut outline {
+            p[0] = -p[0];
+        }
+        outline.reverse();
+    }
+    prism(&outline, 30.0)
+}
+
+/// What a chamfer `d` high on the side face and `w` wide on the bottom takes off the side's bottom
+/// edge of [`lipped_block`] with its back face square. It cuts `d (1 - x / w)` high at `x` from the
+/// side: `10 d w / 2` of the 10 long block, and of the lip, `b (1 - x / a)` long there, the integral
+/// of `b (1 - x / a) d (1 - x / w)` from 0 to `m`, the smaller of `a` and `w`:
+/// `b d (m - m^2 (1 / a + 1 / w) / 2 + m^3 / (3 a w))`.
+fn lipped_edge_takes([a, b]: [f64; 2], d: f64, w: f64) -> f64 {
+    let m = a.min(w);
+    let lip = m - m * m * (1.0 / a + 1.0 / w) / 2.0 + m * m * m / (3.0 * a * w);
+    5.0 * d * w + b * d * lip
+}
+
+/// Checks `body` after a chamfer that should have taken `want` of the volume `before`.
+fn took(what: &str, body: &Body, before: f64, want: f64) {
+    let report = body.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{what}: {report}");
+    let got = before - body.volume(1e-12).unwrap();
+    assert!(
+        (got - want).abs() < 1e-8 * before,
+        "{what}: {got} vs {want}"
+    );
+}
+
+/// solidcraft#43998: a chamfer wider than the slanted face its edge ends on left the wedge between
+/// that face's plane and the back face, `(b / a) (d - a)^3 / 6`: 4.5 of the 133.6667 a 5 mm chamfer
+/// takes. It takes all below its flat, and its flat is one face: the block's seven and that one. No
+/// wider than the slanted face (1.5 and 2 here) it is as it always was. Both ways the chamfer is
+/// asked for, and the block's mirror image.
+#[test]
+fn a_chamfer_past_a_leaning_end_face_takes_the_wedge_behind_it() {
+    all_fixes();
+    assert!((lipped_edge_takes([2.0, 2.0], 5.0, 5.0) - 401.0 / 3.0).abs() < 1e-9);
+    assert!((lipped_edge_takes([2.0, 2.0], 9.0, 9.0) - 1265.0 / 3.0).abs() < 1e-9);
+    for (lip, d) in [
+        ([2.0, 2.0], 1.5),
+        ([2.0, 2.0], 2.0),
+        ([2.0, 2.0], 3.0),
+        ([2.0, 2.0], 5.0),
+        ([2.0, 2.0], 9.0),
+        ([4.0, 2.0], 6.0),
+        ([2.0, 4.0], 5.0),
+    ] {
+        for mirrored in [false, true] {
+            for by_sides in [false, true] {
+                let what = format!("lip {lip:?}, {d}, mirrored {mirrored}, by sides {by_sides}");
+                let body = lipped_block(lip, 0.0, mirrored);
+                let before = body.volume(1e-12).unwrap();
+                let e = edge_at(&body, [0.0, -4.0, 0.0]);
+                if by_sides {
+                    let down = [0.0, 0.0, -1.0];
+                    chamfer_sides_facing(&body, &[e], d, ChamferSecond::Distance(d), down)
+                        .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                } else {
+                    let made = blend(&body, Blend::Chamfer, &[e], &[d], &[], Corners::Filled)
+                        .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                    assert_eq!(made.made.len(), 1, "{what}: its one face");
+                }
+                took(&what, &body, before, lipped_edge_takes(lip, d, d));
+                assert_eq!(body.counts().unwrap()[0], 8, "{what}: faces");
+            }
+        }
+    }
+}
+
+/// The same with two distances, 6 up the side and 5 along the bottom: `5 * 30` of the block and
+/// `12 (2 - 1.4 + 4 / 15)` of the lip, 160.4. And with the back face leaning out, from the slant at
+/// x = 2 to y = 1 at x = 20: the 5 mm chamfer goes on to it, taking the integral of
+/// `(x - 2) / 18 (5 - x)` from 2 to 5 more, `27 / 108`. And with the front bottom edge too, which
+/// takes `20 * 12.5`, the two meeting in the mitre at the front corner: `5^3 / 3` is both's.
+#[test]
+fn a_chamfer_past_a_leaning_end_face_with_other_sizes_faces_and_edges() {
+    all_fixes();
+    let lip = [2.0, 2.0];
+    let at = [0.0, -4.0, 0.0];
+
+    let body = lipped_block(lip, 0.0, false);
+    let before = body.volume(1e-12).unwrap();
+    let e = edge_at(&body, at);
+    let side = [-1.0, 0.0, 0.0];
+    chamfer_sides_facing(&body, &[e], 6.0, ChamferSecond::Distance(5.0), side).unwrap();
+    took("two distances", &body, before, 160.4);
+
+    let body = lipped_block(lip, 1.0, false);
+    let before = body.volume(1e-12).unwrap();
+    let e = edge_at(&body, at);
+    blend(&body, Blend::Chamfer, &[e], &[5.0], &[], Corners::Filled).unwrap();
+    took("a leaning back", &body, before, 401.0 / 3.0 + 0.25);
+
+    let body = lipped_block(lip, 0.0, false);
+    let before = body.volume(1e-12).unwrap();
+    let picks = [edge_at(&body, at), edge_at(&body, [10.0, -10.0, 0.0])];
+    blend(&body, Blend::Chamfer, &picks, &[5.0], &[], Corners::Filled).unwrap();
+    took(
+        "two edges",
+        &body,
+        before,
+        401.0 / 3.0 + 250.0 - 125.0 / 3.0,
+    );
+}
