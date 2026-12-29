@@ -177,7 +177,7 @@ pub(super) fn join(
         // joined earlier in this loop. Certify the omission before attempting the union.
         let failed = crate::session::failed_so_far();
         let note = crate::session::note();
-        match omitted_in_opening(original, &missing) {
+        match omitted_in_opening(original, &missing, fill) {
             Ok(true) => continue,
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
                 return Err(e);
@@ -277,7 +277,7 @@ fn unfilled_in_openings(
         };
         // A pocket may cut a corner off a piece that is otherwise there: only what is
         // missing has to be the pocket's.
-        if omitted_in_opening(original, &missing)? {
+        if omitted_in_opening(original, &missing, fill)? {
             continue;
         }
         return Ok(false);
@@ -287,11 +287,13 @@ fn unfilled_in_openings(
 
 /// Whether one opening takes all of this difference, so that it may stay unfilled.
 /// Construction and final validation ask the same question of the same whole piece.
-fn omitted_in_opening(original: &Body, missing: &Body) -> Result<bool> {
+fn omitted_in_opening(original: &Body, missing: &Body, fill: &FillToMitre) -> Result<bool> {
     let openings = read_body(CALL, original, |k, b| {
         Ok(Ok::<_, Error>(kernel::openings(k, b)?))
     })??;
-    read_body(CALL, missing, |k, b| kernel::in_opening(k, b, &openings))
+    read_body(CALL, missing, |k, b| {
+        kernel::in_opening(k, b, &openings, fill)
+    })
 }
 
 /// Marks the faces of `piece` at the places `hidden`, which its join must leave nothing of.

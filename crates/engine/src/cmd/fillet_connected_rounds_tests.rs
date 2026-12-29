@@ -3540,3 +3540,107 @@ fn a_round_across_a_draft_s_fold_and_over_an_outside_round_builds() {
         }
     }
 }
+
+/// #43883: a wall and a boss that lean 2 degrees on one side of the parting plane and 10 on the
+/// other. The two rounds end on the flats there and leave a gap between them; by hand they add
+/// 4.203464 mm^3 (the two halves above). 0.76.0 refuses this and 0.77.0 gave 3.262055. It either
+/// builds whole or is refused.
+#[test]
+fn two_rounds_that_leave_a_gap_at_the_fold_between_them_are_not_taken_for_one() {
+    let mut s = Session::default();
+    let wall = json!([[0, 0], [4, 0], [4, 20], [0, 20]]);
+    let boss = json!([[2, 4], [10, 4], [10, 12], [2, 12]]);
+    for (points, distance, direction, operation, taper) in [
+        (&wall, 20.0, "positive", "new_body", "-2 deg"),
+        (&wall, 20.0, "negative", "join", "-10 deg"),
+        (&boss, 10.0, "positive", "join", "-2 deg"),
+        (&boss, 10.0, "negative", "join", "-10 deg"),
+    ] {
+        run(&mut s, "sketch.create", json!({"plane": "YZ"}));
+        run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        let mut extrude = json!({"distance": distance, "direction": direction, "operation": operation, "taper": taper});
+        if operation == "new_body" {
+            extrude["body_name"] = json!("Block");
+        } else {
+            extrude["targets"] = json!(["Block"]);
+        }
+        run(&mut s, "solid.extrude", extrude);
+    }
+    let before = volume(&mut s);
+    let on = |x: f64, degrees: f64| {
+        let t = f64::to_radians(degrees).det_sin() / f64::to_radians(degrees).det_cos();
+        json!([x, 4.0 - t * x.abs(), 12.0 - t * x.abs()])
+    };
+    let made = s.execute("solid.fillet", &json!({"edges": [on(5.0, 2.0), on(-5.0, 10.0)], "radius": 1}));
+    let refused = made.is_err() || s.model.results.iter().any(|x| x.error.is_some());
+    let added = volume(&mut s) - before;
+    assert!(refused || (added - 4.203_464).abs() < 1e-5, "{added}");
+}
+
+/// A funnel in a block: a square opening of half width `wide` at `height`, down to one of half width
+/// `narrow` at `outlet`, and the square outlet below it.
+fn funnel(wide: f64, narrow: f64, outlet: f64, height: f64) -> Session {
+    let mut s = Session::default();
+    let b = wide + 10.0;
+    run(
+        &mut s,
+        "solid.box",
+        json!({"corner": [-b, -b, 0], "length": 2.0 * b, "width": 2.0 * b, "height": height, "operation": "new", "body_name": "Block"}),
+    );
+    for (z, q) in [(height, wide), (outlet, narrow)] {
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
+        run(&mut s, "sketch.line", json!({"points": [[q, q], [-q, q], [-q, -q], [q, -q]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    run(&mut s, "solid.loft", json!({"sections": [{"sketch": "Sketch1"}, {"sketch": "Sketch2"}], "operation": "cut", "targets": ["Block"]}));
+    run(
+        &mut s,
+        "solid.box",
+        json!({"corner": [-narrow, -narrow, 0], "length": 2.0 * narrow, "width": 2.0 * narrow, "height": outlet, "operation": "cut", "targets": ["Block"]}),
+    );
+    s
+}
+
+/// #43921: a round on the upright corner of a funnel's square outlet runs on to both sloping walls.
+/// The outlet itself was taken for an opening that cuts the round off, so it stopped short on one.
+///
+/// By hand: `u` and `v` from the two walls into the outlet, the sloping walls carried on lie at
+/// `outlet - u / s` and `outlet - v / s`, with `s` their run over their rise. The round reaches the
+/// higher one, so it fills its section A = (1 - pi/4) r^2 over the outlet's height, less the
+/// integral of min(u, v) / s over the section. For r = 1 that integral of min(u, v) is
+/// 2 (c^2/2 - c^3/3 - (pi/8 - 1/4 - sqrt(2)/12)) with c = 1 - 1/sqrt(2), and it grows with r^3.
+/// The funnel of the issue gives 28.813978 mm^3. The sloping round after it brings the sum to
+/// 87.967879 mm^3, as derived in #42647.
+#[test]
+fn a_round_in_a_funnel_s_square_outlet_reaches_both_sloping_walls() {
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4, FRAC_PI_8, SQRT_2};
+    let c = 1.0 - FRAC_1_SQRT_2;
+    let least = 2.0 * (c * c / 2.0 - c * c * c / 3.0 - (FRAC_PI_8 - 0.25 - SQRT_2 / 12.0));
+    for (wide, narrow, outlet, height, r) in
+        [(20.0, 12.0, 16.0, 48.0, 3.0), (20.0, 12.0, 16.0, 48.0, 1.0), (30.0, 15.0, 20.0, 50.0, 4.0), (20.0, 14.0, 10.0, 40.0, 1.5)]
+    {
+        let slope = (wide - narrow) / (height - outlet);
+        let want = (1.0 - FRAC_PI_4) * r * r * outlet - least * r * r * r / slope;
+        let mut s = funnel(wide, narrow, outlet, height);
+        let before = volume(&mut s);
+        run(&mut s, "solid.fillet", json!({"edges": [[narrow, narrow, outlet / 2.0]], "radius": r}));
+        assert!(s.model.results.iter().all(|x| x.error.is_none()), "{narrow}, {r}: {:?}", s.model.results);
+        let added = volume(&mut s) - before;
+        assert!((added - want).abs() < 1e-5, "{narrow}, {r}: {added}, by hand {want}");
+    }
+    let mut s = funnel(20.0, 12.0, 16.0, 48.0);
+    let before = volume(&mut s);
+    for edge in [json!([12, 12, 8]), json!([16, 16, 32])] {
+        run(&mut s, "solid.fillet", json!({"edges": [edge], "radius": 3}));
+    }
+    assert!(s.model.results.iter().all(|x| x.error.is_none()), "{:?}", s.model.results);
+    let added = volume(&mut s) - before;
+    assert!((added - 87.967_879).abs() < 1e-5, "one after the other: {added}");
+    // Both at once: 0.76.0 refuses this and 0.77.0 left a gap between the two (80.954072).
+    let mut s = funnel(20.0, 12.0, 16.0, 48.0);
+    let made = s.execute("solid.fillet", &json!({"edges": [[12, 12, 8], [16, 16, 32]], "radius": 3}));
+    let refused = made.is_err() || s.model.results.iter().any(|x| x.error.is_some());
+    let added = volume(&mut s) - before;
+    assert!(refused || (added - 87.967_879).abs() < 1e-5, "both at once: {added}");
+}
