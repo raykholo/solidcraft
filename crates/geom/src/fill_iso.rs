@@ -2028,6 +2028,38 @@ pub fn turn(jump: f64, k: usize, size: f64) -> f64 {
 
 /// The patches, their sides and the spokes.
 fn finished(quilt: Quilt, achieved: Achieved) -> SplineResult<IsoFill> {
+    for (k, patch) in quilt.patches.iter().enumerate() {
+        for d in 0..2 {
+            let (space, other) = (&patch.spaces[d], &patch.spaces[1 - d]);
+            eprintln!("DIAG fill patch {k} dir {d} degree {} breaks {:?} rational {}", space.degree(), breaks(space), patch.rational);
+            for (x, m) in interior_knots(space).into_iter().filter(|(_, m)| *m >= space.degree()) {
+                // the derivative across the line x from its left and its right, and along it
+                let across = |t: f64, left: bool| -> SplineResult<Vec3> {
+                    let ([u, v], (du, dv)) = if d == 0 { ([x, t], (1, 0)) } else { ([t, x], (0, 1)) };
+                    let row = patch.row_sided(u, v, du, dv, if d == 0 { [left, false] } else { [false, left] })?;
+                    Ok(row.iter().fold(Vec3::ZERO, |s, (i, j, c)| s + patch.at(*i, *j) * *c))
+                };
+                let count = 4 * station_count(other);
+                let (mut worst, mut at) = (0.0f64, 0.0);
+                for i in 0..=count {
+                    let t = i as f64 / count as f64;
+                    let along = if d == 0 { patch.eval(x, t, 0, 1)? } else { patch.eval(t, x, 1, 0)? };
+                    let (l, r) = (across(t, true)?.cross(along), across(t, false)?.cross(along));
+                    let turn = (l * (1.0 / l.len())).dist(r * (1.0 / r.len()));
+                    if turn > worst {
+                        (worst, at) = (turn, t);
+                    }
+                }
+                let ratio = |t: f64| -> SplineResult<f64> { Ok(across(t, false)?.len() / across(t, true)?.len()) };
+                eprintln!(
+                    "DIAG fill patch {k} dir {d} knot {x} x{m}: turn {worst:e} rad at {at}, speed ratios {} and {}",
+                    ratio(0.0)?,
+                    ratio(1.0)?
+                );
+            }
+        }
+    }
+    eprintln!("DIAG fill achieved {achieved:?}");
     let n = quilt.patches.len();
     let mut patches = Vec::with_capacity(n);
     for (k, patch) in quilt.patches.iter().enumerate() {

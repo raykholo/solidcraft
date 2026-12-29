@@ -1849,6 +1849,32 @@ fn joint_meeting(
     if joint_meets(ps, along_u, at, d, tol, b)? {
         return Ok(Meeting::Met);
     }
+    {
+        // the largest turn at nine points of each piece of the joint
+        let mut worst = 0.0_f64;
+        for (left, right) in joint_pairs(ps, along_u, at - 1, at)? {
+            let (l, r) = (PatchEval::of(left), PatchEval::of(right));
+            let [u0, u1, v0, v1] = left.range;
+            for i in 0..=8 {
+                let t = f64::from(i) / 8.0;
+                let (u, v) = if along_u { (u1, v0 + (v1 - v0) * t) } else { (u0 + (u1 - u0) * t, v1) };
+                if let (Ok((p, m)), Ok((q, n))) = (l.point_and_normal(u, v), r.point_and_normal(u, v)) {
+                    let turn = (m - n).length();
+                    if turn > worst {
+                        worst = turn;
+                        eprintln!("DIAG joint at {at} along_u {along_u} uv ({u}, {v}): turn {turn:e} rad, points apart {:e}", (p - q).length());
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "DIAG joint at {at} along_u {along_u} of {}x{} patches: d {d} tol {tol:e}: gap {:e} = {:.3} tol (old limit 0.354, new limit 1)",
+            ps.len(),
+            ps.first().map_or(0, Vec::len),
+            worst * d.abs(),
+            worst * d.abs() / tol
+        );
+    }
     let h = 0.5 * tol / d.abs();
     // (past a right angle, a tolerance wider than the offset is far, the sine says nothing)
     if !(h.is_finite() && h * h < 0.5) {
