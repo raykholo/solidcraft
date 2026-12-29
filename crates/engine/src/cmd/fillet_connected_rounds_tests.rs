@@ -31,6 +31,58 @@ fn volume(s: &mut Session) -> f64 {
     value["total"]["volume_mm3"].as_f64().unwrap()
 }
 
+/// Command-path diagnostic alongside the public ops probe. Success here means the commands
+/// were observed, not that a refused second blend has been fixed.
+#[cfg(feature = "solidcore")]
+#[test]
+fn inside_corner_end_commands_probe() {
+    for funnel in [false, true] {
+        for chamfer in [false, true] {
+            for upright_first in [false, true] {
+                let mut s = Session::default();
+                let height = if funnel { 48 } else { 20 };
+                run(&mut s, "solid.box", json!({"corner":[-30,-30,0],"length":60,"width":60,"height":height,"operation":"new","body_name":"Block"}));
+                if funnel {
+                    for (z, half) in [(48, 20), (16, 12)] {
+                        run(&mut s, "sketch.create", json!({"plane":{"origin":[0,0,z],"x_dir":[1,0,0],"y_dir":[0,1,0]}}));
+                        run(&mut s, "sketch.line", json!({"points":[[half,half],[-half,half],[-half,-half],[half,-half]],"closed":true}));
+                        run(&mut s, "sketch.finish", json!({}));
+                    }
+                    run(&mut s, "solid.loft", json!({"sections":[{"sketch":"Sketch1"},{"sketch":"Sketch2"}],"operation":"cut","targets":["Block"]}));
+                }
+                let outlet = if funnel { 16 } else { 20 };
+                run(&mut s, "solid.box", json!({"corner":[-12,-12,0],"length":24,"width":24,"height":outlet,"operation":"cut","targets":["Block"]}));
+                if !funnel {
+                    run(&mut s, "solid.chamfer", json!({"edges":[[12,0,20],[-12,0,20],[0,12,20],[0,-12,20]],"distance":5}));
+                }
+                // Hole: 60²*20 - 24²*20 - int_0^5 ((24+2t)²-24²) dt.
+                // Funnel: 60²*48 - 24²*16 - 32*(24²+24*16+16²/3).
+                let want = if funnel { 390400.0 / 3.0 } else { 177340.0 / 3.0 };
+                let before = volume(&mut s);
+                assert!((before - want).abs() < 1e-6);
+                let slope = if funnel { [16.0, 16.0, 32.0] } else { [14.5, 14.5, 17.5] };
+                let upright = [12.0, 12.0, 8.0];
+                let picks = if upright_first { [upright, slope] } else { [slope, upright] };
+                let size = if funnel { 3.0 } else { 2.0 };
+                let command = if chamfer { "solid.chamfer" } else { "solid.fillet" };
+                eprintln!("inside_corner_end commands funnel={funnel} chamfer={chamfer} upright_first={upright_first}");
+                for (step, pick) in picks.into_iter().enumerate() {
+                    let params = if chamfer { json!({"edges":[pick],"distance":size}) } else { json!({"edges":[pick],"radius":size}) };
+                    let saved = s.doc.to_json();
+                    let made = s.execute(command, &params);
+                    eprintln!("inside_corner_end commands step={step} result={made:?}");
+                    if made.is_err() {
+                        assert_eq!(s.doc.to_json(), saved, "refusal changed the document");
+                        break;
+                    }
+                    let got = volume(&mut s);
+                    eprintln!("inside_corner_end commands step={step} volume={got} added={}", got - before);
+                }
+            }
+        }
+    }
+}
+
 /// #36397. Only the edge common to both faces may be passed to the blend.
 #[test]
 fn between_faces_rounds_only_the_shared_edge_of_a_cube() {

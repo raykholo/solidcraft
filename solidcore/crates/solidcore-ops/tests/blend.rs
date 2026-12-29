@@ -47,6 +47,355 @@ use solidcore_ops::{
     EdgeOverflow, Error, FitKind, Order, SetBack, Turn, Unblendable,
 };
 
+/// A square outlet, with a chamfered mouth or a lofted mouth. These fixtures use the public
+/// operations: the first round's fill between the two end flats must reach the second call.
+fn inside_corner_end_fixture(mouth: &str) -> (Body, [f64; 3]) {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_ops::sweep::loft;
+
+    let funnel = mouth == "funnel" || mouth == "unequal slopes";
+    let height = if funnel { 48.0 } else { 20.0 };
+    let mut body = make_box([-30.0, -30.0, 0.0], [60.0, 60.0, height]).unwrap();
+    if funnel {
+        let top_y = if mouth == "unequal slopes" {
+            24.0
+        } else {
+            20.0
+        };
+        let rectangle = |x: f64, y: f64, z: f64| {
+            let points = [[x, y, z], [-x, y, z], [-x, -y, z], [x, -y, z], [x, y, z]];
+            points
+                .windows(2)
+                .map(|p| Curve::Line {
+                    start: p[0],
+                    end: p[1],
+                })
+                .collect()
+        };
+        let tool = loft(
+            &[rectangle(20.0, top_y, 48.0), rectangle(12.0, 12.0, 16.0)],
+            1,
+            true,
+        )
+        .unwrap();
+        body = boolean(body, tool, BooleanOp::Subtract).unwrap().unwrap();
+        let tool = make_box([-12.0, -12.0, 0.0], [24.0, 24.0, 16.0]).unwrap();
+        body = boolean(body, tool, BooleanOp::Subtract).unwrap().unwrap();
+        // At fraction t up the loft, the opening is (24 + 16t)(24 + 2bt), b = top_y-12.
+        // Integrating over 32 mm gives 32(576 + 12(16+2b) + 32b/3), plus 24²*16 below.
+        let b = top_y - 12.0;
+        let removed =
+            24.0 * 24.0 * 16.0 + 32.0 * (576.0 + 12.0 * (16.0 + 2.0 * b) + 32.0 * b / 3.0);
+        assert!((volume(&body) - (60.0 * 60.0 * height - removed)).abs() < 1e-6);
+        (body, [16.0, (12.0 + top_y) / 2.0, 32.0])
+    } else {
+        let floor = if mouth == "pocket" { 5.0 } else { 0.0 };
+        let rim = match mouth {
+            "small mouth" => 1.0,
+            "pocket" => 2.0,
+            _ => 5.0,
+        };
+        let tool = make_box([-12.0, -12.0, floor], [24.0, 24.0, height - floor]).unwrap();
+        body = boolean(body, tool, BooleanOp::Subtract).unwrap().unwrap();
+        let z = if mouth == "pocket" { floor } else { height };
+        let edges = [
+            [12.0, 0.0, z],
+            [-12.0, 0.0, z],
+            [0.0, 12.0, z],
+            [0.0, -12.0, z],
+        ]
+        .map(|p| edge_at(&body, p));
+        blend(&body, Blend::Chamfer, &edges, &[rim], &[], Corners::Filled).unwrap();
+        // The open mouth removes int_0^d ((24+2t)²-24²) dt = 48d²+4d³/3.
+        // The pocket's foot fills int_0^d (24²-(24-2t)²) dt = 48d²-4d³/3.
+        let change = if mouth == "pocket" {
+            48.0 * rim * rim - 4.0 * rim * rim * rim / 3.0
+        } else {
+            -48.0 * rim * rim - 4.0 * rim * rim * rim / 3.0
+        };
+        let want = 60.0 * 60.0 * height - 24.0 * 24.0 * (height - floor) + change;
+        assert!((volume(&body) - want).abs() < 1e-6);
+        let mid = if mouth == "pocket" {
+            [12.0 - rim / 2.0, 12.0 - rim / 2.0, floor + rim / 2.0]
+        } else {
+            [12.0 + rim / 2.0, 12.0 + rim / 2.0, height - rim / 2.0]
+        };
+        (body, mid)
+    }
+}
+
+/// Observe the ordinary executive on a copy of a body whose first blend was made publicly.
+/// Save its original status before the independent intersection queries. In particular, a rail
+/// with no placed end has no meaningful vertex point; inspect its traced curve instead.
+fn inspect_inside_corner_end(body: &Body, picks: &[usize], kind: Blend, size: f64) {
+    use solidcore::blend::fillet_executive::session::FilletSession;
+    use solidcore::blend::fillet_standard_solver::p1::FilletSurfaceGeneratorType;
+    use solidcore::intersect::api_intersectors::curve_face_contacts;
+    use solidcore::surface::procedural_blend::{chamfer::ChamferSize, NetScope};
+    use solidcore::topology::{edgeuse::p1 as eu, face, vertex};
+
+    let (mut k, mut target) = kernel_copy(body);
+    let mut contacts_on = target
+        .clone_standing_for_self_keeping_definitions()
+        .unwrap();
+    let edges: Vec<_> = picks.iter().map(|&i| target.edge_list()[i]).collect();
+    let mut session = FilletSession::new(&mut k, &mut target).unwrap();
+    session.set_keep_edges(true);
+    let prepared = if kind == Blend::Chamfer {
+        session.prepare_chamfers(&k, &edges, &[ChamferSize::Distances([size; 2])])
+    } else {
+        session.prepare_per_edge_constant_radius(
+            &mut k,
+            &edges,
+            &[size],
+            &[FilletSurfaceGeneratorType::Circular],
+            1,
+            1.0,
+        )
+    };
+    eprintln!("inside_corner_end native_prepare={prepared:?}");
+    if prepared.is_err() {
+        return;
+    }
+    let created = session.create_corners(&k, None);
+    eprintln!("inside_corner_end native_corners={created:?}");
+    if created.is_err() {
+        return;
+    }
+    if kind == Blend::Chamfer {
+        for id in session.fillet_corners().unwrap() {
+            session.set_corner_bevel(id, true).unwrap();
+        }
+    }
+    let made = session.do_filleting(&mut k, None);
+    eprintln!(
+        "inside_corner_end native_result={made:?} error={:?} fit={:?} site={:?}",
+        session.error_info(),
+        session.fit_size(),
+        session.error_site()
+    );
+    let pseudo = session.pseudo_brep();
+    for id in session.fillet_corners().unwrap() {
+        let c = session.corner(id).unwrap();
+        eprintln!(
+            "inside_corner_end corner={id:?} vertex={:?} event={:?}",
+            c.vertex, c.blend
+        );
+        if let Some(v) = c.vertex {
+            eprintln!(
+                "inside_corner_end at={:?} adjacent={:?}",
+                vertex::point(&contacts_on, v).unwrap(),
+                vertex::edges(&contacts_on, v, None).unwrap()
+            );
+        }
+        for &v in c.vertices.iter().take(2) {
+            let record = pseudo.fillet_vertex(v).unwrap();
+            eprintln!(
+                "inside_corner_end rail_vertex={v:?} status={:?} class={:?} on={:?}",
+                record.status(),
+                record.point_class(),
+                record.point_class_object()
+            );
+            if record.is_processed() {
+                eprintln!(
+                    "inside_corner_end placed={:?}",
+                    pseudo.vertex_point(v).unwrap()
+                );
+            }
+        }
+        // The rib's original face is the chosen end face. List its full boundary and the
+        // face across each edge: the needed run may leave through either boundary, or both.
+        let mut faces = Vec::new();
+        for &e in &c.edges {
+            let record = pseudo.fillet_edge(e).unwrap();
+            eprintln!(
+                "inside_corner_end cap_edge={e:?} type={:?} face={:?} status={:?}",
+                record.edge_type, record.orig_face, record.status
+            );
+            if let Some(f) = record.orig_face {
+                if !faces.contains(&f) {
+                    faces.push(f);
+                    eprintln!(
+                        "inside_corner_end end_face={f:?} surface={:?}",
+                        contacts_on
+                            .face(f)
+                            .unwrap()
+                            .surface
+                            .as_ref()
+                            .map(surface_kind_name)
+                    );
+                    for e in face::edges(&contacts_on, f, None, false, None).unwrap() {
+                        eprintln!(
+                            "inside_corner_end end_face={f:?} boundary={e:?} faces={:?} ends={:?}",
+                            edge::faces(&contacts_on, e, None).unwrap(),
+                            [
+                                edge::start_vertex(&contacts_on, e).unwrap(),
+                                edge::end_vertex(&contacts_on, e).unwrap()
+                            ]
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let _exact = NetScope::exact(&k);
+    let tolerance = contacts_on.tolerance();
+    for (g, geometry) in pseudo.geoms().iter().enumerate() {
+        let Some(solver) = geometry.solver else {
+            eprintln!("inside_corner_end geom={g} no_solver");
+            continue;
+        };
+        let solver = session.solver(solver).unwrap().base();
+        let supports: Vec<_> = solver
+            .edgeuses
+            .iter()
+            .flatten()
+            .filter_map(|&u| eu::face(&contacts_on, u).unwrap())
+            .collect();
+        for (side, rail) in geometry.rails.iter().enumerate() {
+            let Some(rail) = rail else {
+                eprintln!("inside_corner_end geom={g} side={side} no_traced_rail");
+                continue;
+            };
+            let Some(curve) = edge::curve(pseudo.brep(), *rail).unwrap() else {
+                eprintln!("inside_corner_end geom={g} side={side} rail_without_curve");
+                continue;
+            };
+            eprintln!(
+                "inside_corner_end geom={g} side={side} rail_interval={:?} deviation={:?}",
+                edge::interval(pseudo.brep(), *rail).unwrap(),
+                geometry.deviations[side]
+            );
+            let interval = curve.natural_interval();
+            let ends = [interval.min(), interval.max()].map(|t| curve.evaluate_point(&k, t));
+            eprintln!("inside_corner_end natural_interval={interval:?} trace_ends={ends:?}");
+            // Query every non-support face, including the first blend and each neighbour.
+            // An empty contact list is a geometric miss; an error remains an error in the log.
+            for f in contacts_on.face_list().to_vec() {
+                if supports.contains(&f) {
+                    continue;
+                }
+                let hits = curve_face_contacts(&k, curve, &mut contacts_on, f, tolerance);
+                match &hits {
+                    Ok(hits) if hits.is_empty() => {}
+                    _ => {
+                        eprintln!(
+                            "inside_corner_end geom={g} side={side} face={f:?} contacts={hits:?}"
+                        );
+                        eprintln!(
+                            "inside_corner_end face={f:?} surface={:?}",
+                            contacts_on
+                                .face(f)
+                                .unwrap()
+                                .surface
+                                .as_ref()
+                                .map(surface_kind_name)
+                        );
+                        if let Ok(hits) = hits {
+                            for hit in hits {
+                                let points = hit.t.map(|t| curve.evaluate_point(&k, t));
+                                eprintln!("inside_corner_end contact_points={points:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Diagnostic, not a success oracle: compare the public result with the ordinary end built
+/// on the exact same first-blend body. A passing probe only means evidence was collected.
+#[test]
+fn inside_corner_end_public_path_probe() {
+    all_fixes();
+    for (mouth, kind, slope, upright) in [
+        ("hole", Blend::Round, 2.0, 2.0),
+        ("hole", Blend::Round, 2.0, 1.5),
+        ("hole", Blend::Round, 2.0, 1.0),
+        ("hole", Blend::Round, 1.0, 2.0),
+        ("hole four corners", Blend::Round, 2.0, 2.0),
+        ("hole moved", Blend::Round, 2.0, 2.0),
+        ("small mouth", Blend::Round, 0.5, 0.5),
+        ("hole", Blend::Chamfer, 2.0, 2.0),
+        ("hole", Blend::Chamfer, 1.0, 2.0),
+        ("funnel", Blend::Round, 3.0, 3.0),
+        ("unequal slopes", Blend::Round, 3.0, 3.0),
+        // With z measured from the joint, x=12+pz, y=12+qz, the slope round R reaches wall x at
+        // R(sqrt(1+q²)-pq/sqrt(1+p²)), and on wall y with p and q exchanged.
+        // With p=1/4, q=3/8, R=3 those straddle 2.9: only one upright rail passes it.
+        ("unequal slopes", Blend::Round, 3.0, 2.9),
+        ("pocket", Blend::Round, 2.0, 2.0),
+    ] {
+        for upright_first in [false, true] {
+            eprintln!("inside_corner_end mouth={mouth} kind={kind:?} slope={slope} upright={upright} upright_first={upright_first}");
+            let (body, slope_pick) = inside_corner_end_fixture(mouth);
+            let moved = mouth == "hole moved";
+            if moved {
+                use solidcore_ops::affine::{rotation, then, translation};
+                let turn = rotation([0.0; 3], [0.0, 0.0, 1.0], PI / 2.0).unwrap();
+                let shift = translation([73.0, -41.0, 29.0]).unwrap();
+                body.transform(&then(&turn, &shift).unwrap()).unwrap();
+            }
+            let before = volume(&body);
+            let picks = [slope_pick, [12.0, 12.0, 8.0]];
+            let sizes = [slope, upright];
+            let order = if upright_first { [1, 0] } else { [0, 1] };
+            for (step, i) in order.into_iter().enumerate() {
+                let signs: &[[f64; 2]] = if mouth == "hole four corners" {
+                    &[[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
+                } else {
+                    &[[1.0, 1.0]]
+                };
+                let picked: Vec<_> = signs
+                    .iter()
+                    .map(|s| {
+                        let [x, y, z] = picks[i];
+                        let p = [s[0] * x, s[1] * y, z];
+                        let p = if moved {
+                            [73.0 - p[1], -41.0 + p[0], 29.0 + p[2]]
+                        } else {
+                            p
+                        };
+                        edge_at(&body, p)
+                    })
+                    .collect();
+                if kind == Blend::Round {
+                    let (mut k, mut copy) = kernel_copy(&body);
+                    let edges: Vec<_> = picked.iter().map(|&i| copy.edge_list()[i]).collect();
+                    let radii = vec![sizes[i]; edges.len()];
+                    let plan =
+                        solidcore::blend::fill_to_mitre::plan(&mut k, &mut copy, &edges, &radii);
+                    eprintln!("inside_corner_end step={step} fill_plan={plan:?}");
+                }
+                if step == 1 {
+                    inspect_inside_corner_end(&body, &picked, kind, sizes[i]);
+                }
+                let (record, _) = body.to_record().unwrap();
+                let made = blend(&body, kind, &picked, &[sizes[i]], &[], Corners::Filled);
+                eprintln!("inside_corner_end step={step} public_result={made:?}");
+                if made.is_err() {
+                    eprintln!(
+                        "inside_corner_end input_kept={}",
+                        body.to_record().unwrap().0 == record
+                    );
+                    break;
+                }
+                let checked = body.check(CheckLevel::All).unwrap();
+                eprintln!(
+                    "inside_corner_end step={step} valid={} {checked}",
+                    checked.is_valid()
+                );
+                let got = volume(&body);
+                eprintln!(
+                    "inside_corner_end step={step} volume={got} added={}",
+                    got - before
+                );
+            }
+        }
+    }
+}
+
 /// A knob of radius 20 and height 15 with `count` scallops: cylinders of radius 8 centred
 /// on its side at `phase` plus whole turns of 2 pi / `count` from +Y, cut from z = 2 up,
 /// each scallop's floor edge rounded at 5.
