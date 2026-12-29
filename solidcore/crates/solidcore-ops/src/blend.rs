@@ -6087,22 +6087,45 @@ pub fn then_with_closed_rim_corners<T, E: std::fmt::Debug>(
         return run();
     }
     let input_size = std::cell::Cell::new(0_u64);
+    let first_units = std::cell::Cell::new(0_u64);
+    // Probe only: count the whole plain attempt, including workers and finish judges.
+    // An effectively unlimited shared tank avoids omitting their calls from the count.
     let refused = match with_closed_rim_joins(ClosedRimJoins::Watching(false), || {
-        let made = run();
+        let (made, _) = crate::fuel::within_total(u64::MAX, || {
+            let made = run();
+            first_units.set(crate::fuel::diagnostic_total_spent());
+            made
+        });
         input_size.set(closed_rim_input_size());
         made
     }) {
         (Err(e), ClosedRimJoins::Watching(true)) if !stops(&e) => e,
-        (made, _) => return made,
+        (made, _) => {
+            eprintln!(
+                "DIAG CLOSED_RIM input_size={} first_units={} tight_units=0 built={} \
+                 tight_built=false total_ran_out=false retried=false",
+                input_size.get(), first_units.get(), made.is_ok(),
+            );
+            return made;
+        }
     };
     let (note, failed) = (crate::session::note(), crate::session::failed_so_far());
     let units = input_size.get().saturating_mul(CLOSED_RIM_UNITS_PER_ENTITY);
+    let tight_units = std::cell::Cell::new(0_u64);
     let (made, ran_out) = crate::fuel::within_total(units, || {
-        with_closed_rim_joins(ClosedRimJoins::Tight, || {
+        let made = with_closed_rim_joins(ClosedRimJoins::Tight, || {
             with_estimated_sizes(|| crate::attempts::run("ops.blend.closed_rim_corners", &run))
         })
-        .0
+        .0;
+        tight_units.set(crate::fuel::diagnostic_total_spent());
+        made
     });
+    eprintln!(
+        "DIAG CLOSED_RIM input_size={} first_units={} tight_units={} built={} \
+         tight_built={} total_ran_out={} retried=true budget={units}",
+        input_size.get(), first_units.get(), tight_units.get(),
+        made.is_ok() && !ran_out, made.is_ok(), ran_out,
+    );
     if ran_out {
         // Even a swallowed ops error cannot turn an exhausted optional attempt into success.
         crate::session::note_back(note);

@@ -179,6 +179,13 @@ pub fn within_total<R>(units: u64, f: impl FnOnce() -> R) -> (R, bool) {
     (result, ran_out)
 }
 
+// Diagnostic only: the innermost shared tank, including polls on worker/judge threads.
+pub(crate) fn diagnostic_total_spent() -> u64 {
+    CURRENT.with(|c| {
+        c.borrow().totals.last().and_then(|t| t.tank.polls()).unwrap_or(0)
+    })
+}
+
 /// Joins all active totals to the call's tank. The kernel polls every member of a joined
 /// token even after one stops, so ties with the caller's tank remain observable.
 pub(crate) fn with_totals(mut tank: Option<CancelToken>) -> Option<CancelToken> {
