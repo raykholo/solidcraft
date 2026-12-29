@@ -63,6 +63,58 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// A through bore tangent to x = 3s in [-13s, 3s] x [-13s, 13s] x [0, 10s].
+/// The entire radius-3s disc lies in the rectangle, so the cut's volume is exactly
+/// s^3 (16 * 26 * 10 - pi * 3^2 * 10), regardless of the cylinder's seam angle.
+/// Changing the angle's sign mirrors the seam across y = 0 without changing the part.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_tangent_through_bore_keeps_both_seam_sides_at_each_scale() {
+    all_fixes();
+    for (s, angles) in [
+        (1.0, [0.0, 1e-6, 2e-6, 5e-6, 0.1]),
+        (0.05, [0.0, 2e-5, 5e-5, 1e-4, 0.1]),
+    ] {
+        for angle in angles {
+            for theta in [-angle, angle] {
+                let row = format!("s={s}, theta={theta}");
+                let stock = make_box(
+                    [-13.0 * s, -13.0 * s, 0.0],
+                    [16.0 * s, 26.0 * s, 10.0 * s],
+                )
+                .unwrap_or_else(|e| panic!("{row}: box: {e:?}"));
+                let tool = solidcore_ops::make_cylinder([0.0; 3], 3.0 * s, 12.0 * s)
+                    .unwrap_or_else(|e| panic!("{row}: cylinder: {e:?}"));
+                let (sn, cs) = det::sin_cos(theta);
+                tool.transform(&[
+                    [cs, sn, 0.0, 0.0],
+                    [-sn, cs, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, -s, 1.0],
+                ])
+                .unwrap_or_else(|e| panic!("{row}: placement: {e:?}"));
+                let cut = boolean(stock, tool, BooleanOp::Subtract)
+                    .unwrap_or_else(|e| panic!("{row}: cut: {e:?}"))
+                    .unwrap_or_else(|| panic!("{row}: empty cut"));
+                let report = cut
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{row}: check: {e:?}"));
+                assert!(report.is_valid(), "{row}: {}", report.text);
+                let count = cut
+                    .solid_count()
+                    .unwrap_or_else(|e| panic!("{row}: solids: {e:?}"));
+                assert_eq!(count, 1, "{row}");
+                let cube = s * s * s;
+                let want = (4160.0 - 90.0 * PI) * cube;
+                let got = cut
+                    .volume(1e-9 * cube)
+                    .unwrap_or_else(|e| panic!("{row}: volume: {e:?}"));
+                assert!((got - want).abs() < 1e-6 * cube, "{row}: {got} != {want}");
+            }
+        }
+    }
+}
+
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
 /// boxes made as the app makes them (tangency-labs/solidcraft#27209): each a rectangle extruded
 /// up, the pocket from z = 0.17 by 0.25 - 0.17 (a rounding under 0.08), and every tolerance

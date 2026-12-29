@@ -1,0 +1,1 @@
+boolean: a tangent through bore keeps both sides of its cylinder seam when the touching line lies within the edge's tolerance (#24076)

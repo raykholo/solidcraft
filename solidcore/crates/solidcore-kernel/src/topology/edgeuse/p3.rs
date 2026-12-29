@@ -102,6 +102,9 @@
 //!   instead invents a whole-period excursion between nearby points on the surface. This
 //!   continuous lift is an intermediate chart: import assembly completes the face's seams
 //!   with `face::p1::complete_imported_face_seams` before publishing its stored trims.
+//! - **Tolerant seams.** An edge used twice on a face gets both seam-side trims when their
+//!   entire images are proved within its existing tolerance. A curve drop's smaller UV
+//!   boundary band does not decide which side of a topological seam an edge use belongs to.
 //! - **Passed-on statuses (WR-663).** The statuses the fork passes on
 //!   (tangency-labs/smlib 666242b: `CreateUVTrimCurve`'s box, seam transforms, 2D
 //!   conversions, trims, end evaluations and drops, `NormalizedEvaluate`;
@@ -737,6 +740,8 @@ pub struct CreatedUvTrimCurve {
     /// `*pdMaxDeviation`: `MaxDist(DropPt->SrfNormalLine, 3dCurvePt)` (`Some` with
     /// `want_deviation`).
     pub max_deviation: Option<f64>,
+    /// The whole-curve certificate of a constructed seam trim. A later refit discards it.
+    pub(crate) seam_gap_bound: Option<f64>,
 }
 
 /// An `SmObject*` handle (never dereferenced) naming a face's surface or an edge's
@@ -774,6 +779,180 @@ fn seam_curves(k: &Kernel, uv_curve: &Curve, delta: Vec3) -> Result<Vec<Curve>> 
     let mut copy = uv_curve.clone();
     copy.convert_to_2d(k)?;
     Ok(vec![other, copy])
+}
+
+/// Whether `e` has two uses on one side of `f`, as a seam or an embedded edge does.
+/// No UV evaluation here: it would recursively build the trims being constructed.
+fn used_twice_on_face(b: &Brep, e: EdgeId, f: FaceId) -> Result<bool> {
+    let mut uses = 0;
+    for &eu in &b.edge(e)?.edgeuses {
+        let face = faceuse(b, eu)?
+            .map(|fu| faceuse_face(b, fu))
+            .transpose()?
+            .flatten();
+        if face == Some(f) {
+            uses += 1;
+        }
+    }
+    Ok(uses == 4)
+}
+
+/// Whether an existing neighbouring trim requires the other periodic branch at a shared
+/// vertex. Read only stored trims, never build one recursively. A crack whose two uses
+/// already meet their neighbours in one chart must keep that chart, even beside a seam.
+fn needs_other_seam_side(
+    k: &Kernel,
+    b: &Brep,
+    eu: EdgeuseId,
+    surface: &Surface,
+    dropped: &Curve,
+    param: SurfParamType,
+    period: Extent1d,
+) -> Result<bool> {
+    let Some(e) = edge(b, eu)? else {
+        return Ok(false);
+    };
+    let face = crate::topology::edgeuse::p1::face(b, eu)?;
+    let ivl = b.edge(e)?.interval;
+    let coordinate = |p: Point3| if param == SurfParamType::U { p.x } else { p.y };
+    for &used in &b.edge(e)?.edgeuses {
+        k.check_cancelled(OP)?;
+        if crate::topology::edgeuse::p1::face(b, used)? != face {
+            continue;
+        }
+        let use_ = b.edgeuse(used)?;
+        for (neighbour, start) in [(use_.cw, true), (use_.ccw, false)] {
+            let Some(neighbour) = neighbour else {
+                continue;
+            };
+            let Some(trim) = uv_trim_curve(b, neighbour)?.0 else {
+                continue;
+            };
+            let Some(other) = edge(b, neighbour)? else {
+                continue;
+            };
+            let other_ivl = b.edge(other)?.interval;
+            let at_low = start == (orientation(b, used)? == OrientType::Same);
+            let other_at_low = start != (orientation(b, neighbour)? == OrientType::Same);
+            let t = if at_low { ivl.min() } else { ivl.max() };
+            let other_t = if other_at_low {
+                other_ivl.min()
+            } else {
+                other_ivl.max()
+            };
+            let (Some(here), Some(there)) = (
+                ignored(dropped.evaluate_point(k, t))?,
+                ignored(trim.evaluate_point(k, other_t))?,
+            ) else {
+                continue;
+            };
+            if (coordinate(here) - coordinate(there)).abs() > 0.5 * period.length() {
+                // At a pole all parameters across its collapsed side are equivalent: a
+                // change of branch there does not establish a gap in the loop.
+                let tol = b.edge(e)?.tolerance;
+                let (Some(here_pole), Some(there_pole)) = (
+                    ignored(surface.is_singularity(k, Point2::new(here.x, here.y), tol, false))?,
+                    ignored(surface.is_singularity(k, Point2::new(there.x, there.y), tol, false))?,
+                ) else {
+                    continue;
+                };
+                if !here_pole.singular && !there_pole.singular {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Both sides of a topological seam, on the dropped curve's own parameters. The drop's
+/// boundary band controls approximation, whereas the edge's tube controls whether it can
+/// represent the seam. Flatten the dropped UV curve onto each end of a closed parameter and
+/// take the pair only when both images are enclosed within the existing edge tolerance at
+/// every edge parameter. An embedded edge away from the seam cannot pass that proof.
+/// A stored neighbouring trim must also require the opposite branch of the period; an
+/// embedded edge whose uses already close in one chart keeps that chart.
+///
+/// A shorter drop and a pair without exact data keep the ordinary drop. No tolerance grows,
+/// and no sampled nearness or surface derivative decides this construction.
+fn tolerant_seam_curves(
+    k: &Kernel,
+    b: &Brep,
+    eu: EdgeuseId,
+    surface: &Surface,
+    dropped: &Curve,
+) -> Result<Option<(Vec<Curve>, f64)>> {
+    use crate::nurbs::math::NOW;
+    use crate::query::curve_surface_gap::{trim_same_parameter_gap_bound_within, MAX_PIECES};
+
+    let Some(e) = edge(b, eu)? else {
+        return Ok(None);
+    };
+    let rec = b.edge(e)?;
+    let ivl = rec.interval;
+    let span = dropped.natural_interval();
+    if span.min() != ivl.min() || span.max() != ivl.max() {
+        return Ok(None);
+    }
+    let Some(curve) = rec.curve.as_ref() else {
+        return Ok(None);
+    };
+    let tol = rec.tolerance;
+    eprintln!("DIAG seam candidate edge={e:?} use={eu:?} interval={ivl:?} drop={span:?} tolerance={tol:e}");
+    let net = match dropped.kind() {
+        CurveKind::BSpline(c) => c.nurb_ref()?.clone(),
+        CurveKind::Line(c) => c.base_with_nurb()?.nurb_ref()?.clone(),
+        _ => return Ok(None),
+    };
+    let natural = surface.natural_uv_domain_with_nurb(k)?;
+    for (param, period) in [
+        (SurfParamType::U, natural.u_interval()),
+        (SurfParamType::V, natural.v_interval()),
+    ] {
+        k.check_cancelled(OP)?;
+        if !surface.is_closed(k, &natural, param, Some(tol), false)?.0 {
+            continue;
+        }
+        let needs_other = needs_other_seam_side(k, b, eu, surface, dropped, param, period)?;
+        eprintln!("DIAG seam direction={param:?} period={period:?} needs_other_side={needs_other}");
+        if !needs_other {
+            continue;
+        }
+        let mut pair = Vec::new();
+        let mut bound = 0.0_f64;
+        for side in [period.min(), period.max()] {
+            let mut moved = net.clone();
+            for p in moved.cpts_mut() {
+                let weight = if p.w == NOW { 1.0 } else { p.w };
+                if param == SurfParamType::U {
+                    p.x = side * weight;
+                } else {
+                    p.y = side * weight;
+                }
+            }
+            let moved = Curve::from(BSplineCurve::from_nurb(moved, 2, false));
+            let gap = trim_same_parameter_gap_bound_within(
+                k,
+                surface,
+                curve,
+                &moved,
+                [ivl.min(), ivl.max()],
+                0.0,
+                [tol, tol],
+                Some(MAX_PIECES),
+            )?;
+            eprintln!("DIAG seam certificate direction={param:?} side={side:e} bound={gap:?} tolerance={tol:e}");
+            let Some(gap) = gap.filter(|g| g.is_finite() && *g <= tol) else {
+                break;
+            };
+            bound = bound.max(gap);
+            pair.push(moved);
+        }
+        if pair.len() == 2 {
+            return Ok(Some((pair, bound)));
+        }
+    }
+    Ok(None)
 }
 
 /// Maximum number of edge/face gap entries kept by [`FitGapMemo`]; oldest evicted first.
@@ -1264,6 +1443,8 @@ fn create_uv_trim_curve_fitted(
     let uv_trim_at_start = uv_trim_curve(b, eu)?.0.is_some();
     let surface_handle = handle(ObjectKind::Surface, f.index());
     let curve_handle = handle(ObjectKind::Curve, e.index());
+    let two_sides = used_twice_on_face(b, e, f)?;
+    eprintln!("DIAG trim edge={e:?} use={eu:?} face={f:?} two_sides={two_sides} fit={fit_tol:e}");
 
     // DropCurve output arguments.
     // If we have a CrvOnSurf for a seam, we will populate uv_curves directly and skip
@@ -1370,6 +1551,7 @@ fn create_uv_trim_curve_fitted(
                     curve: copy,
                     max_dist_to_surf: 0.0,
                     max_deviation: want_deviation.then_some(0.0),
+                    seam_gap_bound: None,
                 });
             }
         }
@@ -1398,7 +1580,7 @@ fn create_uv_trim_curve_fitted(
         // Not upstream: a plain drop made before from the same content ([`UvDropMemo`]), its
         // pole ends proved within the tolerance the edge has now ([`pole_trim_accept`]).
         let memo_accept = pole_trim_accept(b, e, &surface)?;
-        let memo_key = if memo_ok && !uv_trim_at_start {
+        let memo_key = if memo_ok && !uv_trim_at_start && !two_sides {
             uv_drop_key(
                 k,
                 &surface,
@@ -1437,6 +1619,7 @@ fn create_uv_trim_curve_fitted(
         // extending just a bit across the surface boundary; DropCurve() returns
         // nothing in that case.
         for ii in 0..4_u32 {
+            let mut seam_gap_bound = None;
             // drop curve to surface
             let mut drop_curve_called = false;
             if !have_curves {
@@ -1481,6 +1664,7 @@ fn create_uv_trim_curve_fitted(
                         uv_curves = out.uv_curves;
                     }
                     one_first_drop = ii == 0 && l_ok && uv_curves.len() == 1;
+                    eprintln!("DIAG trim drop use={eu:?} iteration={ii} ok={l_ok} curves={} tolerance={zone_tol:e}", uv_curves.len());
                 } else {
                     // (ii==1 || ii==3) - Try DropAndTrimCurve branch
                     drop_curve_called = false;
@@ -1575,6 +1759,24 @@ fn create_uv_trim_curve_fitted(
                 continue;
             }
 
+            // The intersector can identify an intersection curve with this face's seam
+            // within the edge's tube while DropCurve's approximation band yields just one
+            // UV curve. Both topological uses still need their own side of the period.
+            if two_sides {
+                if let [dropped] = uv_curves.as_slice() {
+                    if let Some((pair, bound)) =
+                        tolerant_seam_curves(k, b, eu, &surface, dropped)?
+                    {
+                        uv_curves = pair;
+                        max_drop_approx_dev = max_drop_approx_dev.max(bound);
+                        seam_gap_bound = Some(bound);
+                        one_first_drop = false;
+                        // These are whole-interval seam curves, including after DropAndTrim.
+                        drop_curve_called = true;
+                    }
+                }
+            }
+
             // Check for the DropCurve methods returning two curves.
             // The only legitimate ways for this to happen are (1) the curve runs along a
             // seam, or (2) it runs across a seam, but only by less than tolerance. The
@@ -1642,6 +1844,7 @@ fn create_uv_trim_curve_fitted(
                     &mut uv_curves,
                     fail,
                 )?;
+                eprintln!("DIAG trim selected use={eu:?} midpoint={:?}", uv_curves.first().map(|c| c.evaluate_point(k, edge_domain.mid())));
             } // end 2 UVCurves check -- looking for seam curves
 
             // no curves with DropCurve() (possibly curve crossing seam) - try again with
@@ -1678,8 +1881,14 @@ fn create_uv_trim_curve_fitted(
                     .pop()
                     .ok_or_else(|| null("CreateUVTrimCurve: no UV curve"))?;
                 let accept = pole_trim_accept(b, e, &surface)?;
+                let seam_before = seam_gap_bound.map(|bound| (new_curve.clone(), bound));
                 let new_curve =
                     straighten_pole_ends(k, &surface, &curve, &edge_domain, new_curve, accept)?;
+                // An edit of a pole end needs its own certificate; it cannot carry the
+                // pre-edit seam bound into the lazy attachment's tolerance decision.
+                let seam_gap_bound = seam_before
+                    .filter(|(before, _)| before.same_definition(&new_curve))
+                    .map(|(_, bound)| bound);
                 if fail.create_path_type == CreateUvTrimCurvePathType::Unknown {
                     fail.create_path_type = CreateUvTrimCurvePathType::Okay;
                     fail.brep = brep_handle(b, eu)?;
@@ -1693,11 +1902,14 @@ fn create_uv_trim_curve_fitted(
 
                 // successfully constructed and selected a UVTrimCurve for this Edgeuse -
                 // set output
+                // A certified seam already fits the existing tube: the recovery's error
+                // accounting is still wanted, but its tolerance raise is unnecessary.
+                let raise_iteration = if seam_gap_bound.is_some() { 0 } else { ii };
                 finish(
                     k,
                     b,
                     e,
-                    ii,
+                    raise_iteration,
                     want_deviation,
                     &mut max_dist_to_surf,
                     &mut max_deviation,
@@ -1707,6 +1919,7 @@ fn create_uv_trim_curve_fitted(
                     curve: new_curve,
                     max_dist_to_surf,
                     max_deviation,
+                    seam_gap_bound,
                 };
                 // the plain drop, which edited nothing but the surface's owner: kept, where its
                 // trim was proved at the tolerance its key names (the edge's, not raised since)
@@ -1876,6 +2089,7 @@ fn create_uv_trim_curve_fitted(
                 curve: new_curve,
                 max_dist_to_surf,
                 max_deviation,
+                seam_gap_bound: None,
             });
         } // end iters trying DropCurve and DropAndTrimCurve
 
@@ -2537,6 +2751,7 @@ fn brute_force(
             curve: Curve::from(degen),
             max_dist_to_surf: d,
             max_deviation: dv,
+            seam_gap_bound: None,
         });
     }
 
@@ -2589,6 +2804,7 @@ fn brute_force(
         curve: Curve::from(new_curve),
         max_dist_to_surf: d,
         max_deviation: dv,
+        seam_gap_bound: None,
     })
 }
 
@@ -2703,7 +2919,11 @@ pub fn get_or_create_uv_trim_curve(
     // Not upstream (#21105): in a validate-only pass (`Kernel::with_held_trim_raise`, the
     // pass's `bValidateOnly`) the trim raises nothing, as `SetUVTrimCurve` raises nothing on
     // a B-rep marked validate-only; the raise distance is then not wanted, and not proved.
-    let raise_by = if k.caches.hold_trim_raise.get() || b.validate_only() {
+    let covered_seam = match (created.seam_gap_bound, edge(b, eu)?) {
+        (Some(bound), Some(e)) => bound <= b.edge(e)?.tolerance,
+        _ => false,
+    };
+    let raise_by = if covered_seam || k.caches.hold_trim_raise.get() || b.validate_only() {
         0.0
     } else {
         trim_raise_distance(k, b, eu, &created.curve, created.max_dist_to_surf)?
@@ -2816,6 +3036,7 @@ fn compact_refused_trim(
                         curve: curve.clone(),
                         max_dist_to_surf: created.max_dist_to_surf + bound,
                         max_deviation: created.max_deviation,
+                        seam_gap_bound: None,
                     });
                 }
             }
@@ -2837,6 +3058,7 @@ fn compact_refused_trim(
         curve,
         max_dist_to_surf: created.max_dist_to_surf + bound,
         max_deviation: created.max_deviation,
+        seam_gap_bound: None,
     })
 }
 
@@ -6828,6 +7050,153 @@ mod tests {
     use crate::math::det;
     use crate::topology::Edgeuse;
 
+    /// The tangent line (3, 0, z), 0 <= z <= 10, stands for a cylinder's seam turned
+    /// by +/-2e-6: their distance is 6 sin(1e-6) < 1e-5. It needs both seam trims even
+    /// though its projection is outside the drop's approximately 5e-6 seam band.
+    #[test]
+    fn a_tolerant_seam_keeps_both_sides_before_a_face_is_copied() {
+        use crate::curve::line::Line;
+        use crate::nurbs::crv_basic::Curve as NlCurve;
+        use crate::nurbs::math::{CPoint, NOW};
+        use crate::primitive::api_primitives::create_cylinder_on;
+
+        for theta in [-2e-6, 2e-6] {
+            let (sn, cs) = det::sin_cos(theta);
+            let frame = Axis2Placement::new(
+                Point3::ZERO,
+                Vec3::new(cs, sn, 0.0),
+                Vec3::new(-sn, cs, 0.0),
+            );
+            let mut k = Kernel::default();
+            let mut b = create_cylinder_on(&mut k, &frame, 3.0, 10.0)
+                .unwrap_or_else(|e| panic!("theta={theta}: cylinder: {e:?}"));
+            let e = b
+                .edges()
+                .iter()
+                .find_map(|(e, rec)| (rec.vertices.len() == 2).then_some(e))
+                .unwrap_or_else(|| panic!("theta={theta}: no seam"));
+            let uses = b
+                .edge(e)
+                .unwrap_or_else(|e| panic!("theta={theta}: seam uses: {e:?}"))
+                .edgeuses
+                .clone();
+            let eu = uses[0];
+            let f = crate::topology::edgeuse::p1::face(&b, eu)
+                .unwrap_or_else(|e| panic!("theta={theta}: face: {e:?}"))
+                .unwrap_or_else(|| panic!("theta={theta}: no face"));
+            let surface = b
+                .face(f)
+                .unwrap_or_else(|e| panic!("theta={theta}: seam face: {e:?}"))
+                .surface
+                .as_ref()
+                .unwrap_or_else(|| panic!("theta={theta}: no surface"))
+                .clone();
+            let natural = surface
+                .natural_uv_domain_with_nurb(&k)
+                .unwrap_or_else(|e| panic!("theta={theta}: domain: {e:?}"));
+            let ivl = b
+                .edge(e)
+                .unwrap_or_else(|e| panic!("theta={theta}: interval: {e:?}"))
+                .interval;
+            let mut line = Curve::from(Line::from_points(
+                Point3::new(3.0, 0.0, 0.0),
+                Point3::new(3.0, 0.0, 10.0),
+                3,
+            ));
+            line.edit_parameterization(&k, &ivl)
+                .unwrap_or_else(|e| panic!("theta={theta}: parameters: {e:?}"));
+            b.edge_mut(e)
+                .unwrap_or_else(|e| panic!("theta={theta}: replace seam: {e:?}"))
+                .curve = Some(line);
+            for &used in &uses {
+                delete_uv_trim_curve(&mut b, used)
+                    .unwrap_or_else(|e| panic!("theta={theta}: clear {used:?}: {e:?}"));
+            }
+            let mut low = false;
+            let mut high = false;
+            for used in uses {
+                let made = create_uv_trim_curve(&k, &mut b, used, true, None)
+                    .unwrap_or_else(|e| panic!("theta={theta}: trim {used:?}: {e:?}"));
+                let p = made
+                    .curve
+                    .evaluate_point(&k, ivl.mid())
+                    .unwrap_or_else(|e| panic!("theta={theta}: midpoint {used:?}: {e:?}"));
+                let at_low = (p.x - natural.u_min()).abs() < 1e-12;
+                let at_high = (p.x - natural.u_max()).abs() < 1e-12;
+                assert!(at_low || at_high, "theta={theta}: {used:?}: {p:?}");
+                low |= at_low;
+                high |= at_high;
+                assert_eq!(made.curve.natural_interval(), ivl, "theta={theta}");
+            }
+            assert!(low && high, "theta={theta}: both sides of the seam");
+
+            let before = b
+                .edge(e)
+                .unwrap_or_else(|e| panic!("theta={theta}: original tolerance: {e:?}"))
+                .tolerance;
+            let fetched = get_or_create_uv_trim_curve(&k, &mut b, eu, false, false, true)
+                .unwrap_or_else(|e| panic!("theta={theta}: attach seam: {e:?}"));
+            fetched
+                .status
+                .unwrap_or_else(|e| panic!("theta={theta}: attached seam status: {e:?}"));
+            let after = b
+                .edge(e)
+                .unwrap_or_else(|e| panic!("theta={theta}: attached tolerance: {e:?}"))
+                .tolerance;
+            assert_eq!(before, after, "theta={theta}: the existing tube covers the seam");
+
+            // Endpoint nearness is insufficient: this curve has the same ends, but its
+            // quadratic middle is 0.0005 off the tangent line, outside the existing tube.
+            let bowed = NlCurve::new(
+                vec![
+                    CPoint::new(3.0, 0.0, 0.0, NOW),
+                    CPoint::new(3.0, 0.001, 5.0, NOW),
+                    CPoint::new(3.0, 0.0, 10.0, NOW),
+                ],
+                2,
+                vec![
+                    ivl.min(),
+                    ivl.min(),
+                    ivl.min(),
+                    ivl.max(),
+                    ivl.max(),
+                    ivl.max(),
+                ],
+            )
+            .unwrap_or_else(|e| panic!("theta={theta}: bowed curve: {e:?}"));
+            b.edge_mut(e)
+                .unwrap_or_else(|e| panic!("theta={theta}: replace with bow: {e:?}"))
+                .curve = Some(Curve::from(BSplineCurve::from_nurb(bowed, 3, false)));
+            let mut dropped = Curve::from(Line::from_points(
+                Point3::new(natural.u_min(), natural.v_min(), 0.0),
+                Point3::new(natural.u_min(), natural.v_max(), 0.0),
+                2,
+            ));
+            dropped
+                .edit_parameterization(&k, &ivl)
+                .unwrap_or_else(|e| panic!("theta={theta}: drop parameters: {e:?}"));
+            assert!(
+                needs_other_seam_side(
+                    &k,
+                    &b,
+                    eu,
+                    &surface,
+                    &dropped,
+                    SurfParamType::U,
+                    natural.u_interval(),
+                )
+                .unwrap_or_else(|e| panic!("theta={theta}: seam neighbours: {e:?}")),
+                "theta={theta}: the bowed control must reach the whole-curve proof"
+            );
+            assert!(
+                tolerant_seam_curves(&k, &b, eu, &surface, &dropped)
+                    .unwrap_or_else(|e| panic!("theta={theta}: bowed proof: {e:?}"))
+                    .is_none(),
+                "theta={theta}: endpoint nearness must not move an entire curve"
+            );
+        }
+    }
+
     fn lone() -> (Brep, EdgeuseId) {
         let mut b = Brep::new();
         let eu = b.add_edgeuse_record(Edgeuse::default()).unwrap();
@@ -8773,6 +9142,7 @@ mod tests {
                 curve: Curve::from(dense),
                 max_dist_to_surf: 0.0,
                 max_deviation: None,
+                seam_gap_bound: None,
             },
         )
         .unwrap();
@@ -8806,6 +9176,7 @@ mod tests {
                 curve: trim.clone(),
                 max_dist_to_surf: 0.0,
                 max_deviation: None,
+                seam_gap_bound: None,
             },
         )
         .unwrap();

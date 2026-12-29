@@ -2157,6 +2157,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let d = self.ed_ref(ed)?;
         let type1 = d.src_topo_type(1);
         let type2 = d.src_topo_type(2);
+        eprintln!("DIAG imprint definition={ed:?} sources=({type1:?},{type2:?}) interval={:?} tolerance={:e}", d.xsect_interval(), d.raw_tolerance());
 
         // First do Brep 1.
         let mut new_e1 = None;
@@ -5055,6 +5056,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // ignored)
         let old_domain = brep.face_trim_uv_domain(k, old_face)?;
         let new_domain = brep.face_trim_uv_domain(k, new_face)?;
+        eprintln!("DIAG split operand={which} old_domain={old_domain:?} new_domain={new_domain:?}");
 
         if !brep
             .face_uv_domain(old_face)

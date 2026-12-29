@@ -2670,6 +2670,7 @@ impl Surface {
             SurfParamType::Neither
         };
 
+        eprintln!("DIAG drop seam start={:?} band=({uv_tol_x:e},{uv_tol_y:e}) on_seam={on_seam:?} closed=({closed_u},{closed_v}) tolerance={approx_tol_3d:e}", start.uv_pd.first());
         // For DropToSeamPts, copy the solution across the seam when the curve runs
         // along it
         if on_seam != SurfParamType::Neither {

@@ -1563,8 +1563,10 @@ fn trim_back_on_seam(
         }
     }
     let Some((param, side, middle)) = seam else {
+        eprintln!("DIAG carry use={new_eu:?} no_source_seam");
         return Ok(None);
     };
+    eprintln!("DIAG carry use={new_eu:?} source_seam={param:?} side={side:e}");
     // MakeFace attaches a trim only where it sorts an edge's uses; the others are dropped when
     // first read, as here
     let fetch = eu3::get_or_create_uv_trim_curve(k, brep, new_eu, false, false, true)?;
@@ -1575,6 +1577,7 @@ fn trim_back_on_seam(
     let Some(mut moved) = uv_net(made)? else {
         return Ok(None);
     };
+    eprintln!("DIAG carry use={new_eu:?} dropped_ends={:?}", made.ends(k));
     if moved
         .cpts()
         .iter()
