@@ -3784,6 +3784,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         // The fork's overflow-first stop (WR-634, tangency-labs/smlib@241f7ba): with
         // `SetOverflowFirst`, when blends of several edges overflow, nothing is built; with
         // `SetClassifyOnly`, nothing is built either way. The overflowing edges are kept.
+        eprintln!("DIAG cliff overflow={overflow}, first={}, solvers={}, overflowing={}, concave={concave}, crash={concave_crash}", self.overflow_first, self.solvers.len(), overflowing.len());
         if self.classify_only
             || (self.overflow_first
                 && overflow

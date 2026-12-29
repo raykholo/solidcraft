@@ -9721,6 +9721,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                         Ok(true)
                                     );
                                 if !near_a {
+                                    eprintln!("DIAG bands overlap face={face_a:?}, rail={p:?}, width={width}, near_b={near_b}");
                                     return Ok(false);
                                 }
                                 let pair = [edge_a, edge_b];
