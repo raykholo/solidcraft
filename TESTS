@@ -1,0 +1,5 @@
+solidcore-ops a_wall_moves_either
+solidcore-ops shared_section
+solidcore-ops a_wall_beside_a_fold
+solidcore-offset a_line_meets_a_cylinder
+solidcore-kernel local_sections_are_scoped
