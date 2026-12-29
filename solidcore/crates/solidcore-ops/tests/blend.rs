@@ -22,6 +22,7 @@ use std::io::Read as _;
 
 use solidcore::blend::blend_corner::join_gap::chords_as_balls;
 use solidcore::blend::definition_check::surface_kind_name;
+use solidcore::blend::fillet_executive::api::fillet_edges;
 use solidcore::boolean::api_brep::{boolean_difference, boolean_intersection, boolean_union};
 use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::kernel::Kernel;
@@ -40352,28 +40353,97 @@ fn a_round_that_would_lose_a_hole_in_its_band_is_refused() {
     );
 }
 
-/// A boss inside a concave round's band (SCX `concave-band-boss-lost`, solidcraft#33636): a boss
-/// of radius 0.5, height 2 at (20, 12) on the low top of [`stepped_block`], the step's foot
-/// rounded 3 (its band on the low top runs out to y 13). The round made dropped the boss:
-/// refused, naming the boss.
+/// The volume of #33636, by hand: the step is 28000, its round adds 40 * 9 * (1 - pi/4).
+/// Over the boss's disc, v = y - 12, the round is 3 - sqrt(8 + 2v - v^2) high. The boss
+/// contributes the integral of sqrt(8 + 2v - v^2) - 1 over that disc, not its full pi/2.
+/// Expand sqrt(1 + q), q = (2v - v^2)/8, through degree 8 and integrate each term exactly:
+/// E[v^(2k)] = Catalan(k)/16^k on the disc of radius 1/2, odd moments zero. The pairs below
+/// are the binomial coefficients and E[q^n]. Since |q| <= 5/32, the omitted volume is less
+/// than (pi/4) sqrt(8) (1/2) (5/32)^9 / (1 - 5/32) < 7.4e-8 mm^3.
+fn concave_band_boss_volume() -> f64 {
+    let terms = [
+        (1.0, 1.0),
+        (0.5, -1.0 / 128.0),
+        (-1.0 / 8.0, 33.0 / 8192.0),
+        (1.0 / 16.0, -389.0 / 2_097_152.0),
+        (-5.0 / 128.0, 5063.0 / 134_217_728.0),
+        (7.0 / 256.0, -55_701.0 / 17_179_869_184.0),
+        (-21.0 / 1024.0, 552_833.0 / 1_099_511_627_776.0),
+        (33.0 / 2048.0, -31_889_069.0 / 562_949_953_421_312.0),
+        (-429.0 / 32_768.0, 290_889_803.0 / 36_028_797_018_963_968.0),
+    ];
+    let mean: f64 = terms.into_iter().map(|(c, moment)| c * moment).sum();
+    28_360.0 - 90.0 * PI + PI * 0.25 * (8.0_f64.sqrt() * mean - 1.0)
+}
+
+/// A boss inside a concave round's band (#33636) stays above the round. Reflecting y about
+/// 15 gives the same solid and volume. Moving the boss's axis to y = 14 puts its whole
+/// footprint outside the band y = 10..13: all of its pi/2 stays.
 #[test]
-fn a_concave_round_that_would_lose_a_boss_in_its_band_is_refused() {
+fn a_concave_round_keeps_a_boss_in_its_band_and_its_mirror() {
     all_fixes();
-    let b = solidcore_ops::boolean::boolean(
-        stepped_block(),
-        make_cylinder([20.0, 12.0, 20.0], 0.5, 2.0).unwrap(),
-        solidcore_ops::BooleanOp::Union,
-    )
-    .unwrap()
-    .unwrap();
-    let foot = edge_at(&b, [5.0, 10.0, 20.0]);
-    refused_for_losing(
-        &b,
-        foot,
-        3.0,
-        blend::BandFeatureKind::Boss,
-        [20.0, 12.0, 20.0],
-    );
+    let in_band = concave_band_boss_volume();
+    assert!((in_band - 28_078.682_879_143_245).abs() < 1e-7);
+    for mirrored in [false, true] {
+        for (y, want) in [(12.0, in_band), (14.0, 28_360.0 - 90.0 * PI + PI * 0.5)] {
+            let row = format!("boss at y {y}, mirrored {mirrored}");
+            let boss = make_cylinder([20.0, y, 20.0], 0.5, 2.0)
+                .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            let b = solidcore_ops::boolean::boolean(
+                stepped_block(),
+                boss,
+                solidcore_ops::BooleanOp::Union,
+            )
+            .unwrap_or_else(|e| panic!("{row}: {e:?}"))
+            .unwrap_or_else(|| panic!("{row}: no union"));
+            if mirrored {
+                b.transform(&[
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 30.0, 0.0, 1.0],
+                ])
+                .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            }
+            let map_y = |v: f64| if mirrored { 30.0 - v } else { v };
+            let foot = edge_at(&b, [5.0, map_y(10.0), 20.0]);
+            // Exercise the kernel directly too: no ops guard or give-back can mask a loss.
+            let (mut k, mut native) = kernel_copy(&b);
+            let e = native
+                .edge_list()
+                .get(foot)
+                .copied()
+                .unwrap_or_else(|| panic!("{row}: no foot edge"));
+            fillet_edges(&mut k, &mut native, &[e], 3.0, 1, 1, 1.0)
+                .unwrap_or_else(|e| panic!("{row}, kernel: {e:?}"));
+            let native = Body::new(native);
+            let direct = native
+                .volume(1e-10)
+                .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            assert!((direct - want).abs() < 1e-5, "{row}, kernel: {direct} for {want}");
+            blend(&b, Blend::Round, &[foot], &[3.0], &[], Corners::Filled)
+                .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            let check = b
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            assert!(check.is_valid(), "{row}: {}", check.text);
+            let got = b.volume(1e-10).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            assert!((got - want).abs() < 1e-5, "{row}: {got} for {want}");
+            for (p, side) in [
+                ([20.0, map_y(y), 21.9], solidcore_ops::PointClass::Inside),
+                ([20.6, map_y(y), 21.9], solidcore_ops::PointClass::Outside),
+                ([5.0, map_y(11.0), 20.5], solidcore_ops::PointClass::Inside),
+                ([5.0, map_y(12.0), 20.5], solidcore_ops::PointClass::Outside),
+            ] {
+                assert_eq!(
+                    b.classify_point(p)
+                        .unwrap_or_else(|e| panic!("{row}, {p:?}: {e:?}")),
+                    side,
+                    "{row}, {p:?}"
+                );
+            }
+        }
+    }
 }
 
 /// The part of tangency-labs/solidcraft#38092: a block 30 x 65 x 12 under z 0 with a block
@@ -40778,8 +40848,8 @@ fn a_concave_chamfer_keeps_a_tube_in_its_band() {
 
 /// #37977: a tube beside a plain hole, both in the band: the hole goes on up through the round
 /// (its circle of radius 0.8, 3 from the wall, takes the floor's 5 and the round over it). A tube
-/// whose foot touches the band's edge (its middle 4.5 from the wall) is not built yet, and a boss
-/// with no hole is still refused: never made without it. One with a hole only as deep as the boss
+/// whose foot touches the band's edge (its middle 4.5 from the wall) is not built yet. A boss
+/// with no hole is kept too. One with a hole only as deep as the boss
 /// is kept as a tube is (#38840).
 #[test]
 fn a_round_beside_a_tube_keeps_the_holes_and_loses_no_boss() {
@@ -40818,7 +40888,21 @@ fn a_round_beside_a_tube_keeps_the_holes_and_loses_no_boss() {
     };
     let b = boss();
     let foot = edge_at(&b, [0.0, 15.0, 0.0]);
-    refused_for_losing(&b, foot, 6.0, blend::BandFeatureKind::Boss, [3.0, 0.0, 0.0]);
+    blend(&b, Blend::Round, &[foot], &[6.0], &[], Corners::Filled).unwrap();
+    assert!(b.check(CheckLevel::All).unwrap().is_valid());
+    // The same fill, with the boss's whole disc rather than an annulus excluded from it:
+    // 13000 + 1440 (1 - pi/4) + 27 pi - integral_disc(6 - sqrt(36 - (6 - x)^2)).
+    let first = floor_and_wall();
+    let foot = edge_at(&first, [0.0, 15.0, 0.0]);
+    blend(&first, Blend::Round, &[foot], &[6.0], &[], Corners::Filled).unwrap();
+    let want = solidcore_ops::boolean::boolean(
+        first,
+        make_cylinder([3.0, 0.0, 0.0], 1.5, 12.0).unwrap(),
+        solidcore_ops::BooleanOp::Union,
+    )
+    .unwrap()
+    .unwrap();
+    assert!((volume(&b) - volume(&want)).abs() < 1e-4);
     // the hole as deep as the boss: the tube, with the floor's 5 under its bore still there
     let b = cut(boss(), [3.0, 0.0, 0.0], 13.0);
     let foot = edge_at(&b, [0.0, 15.0, 0.0]);
@@ -41004,13 +41088,12 @@ fn a_hole_in_a_boss_under_a_concave_round_goes_on_up_through_it() {
     }
 }
 
-/// #36692: chord-length and curvature-continuous rounds of the step's foot of [`stepped_block`]
-/// over a boss, or over a blind hole, inside their band are refused as the constant round of the
-/// same width is (the two tests above), naming what would be lost, and leave the body as it was.
-/// Both dropped the boss and filled the hole with no error. The chord is the constant round's of
-/// radius 3 at a square corner, `3 sqrt(2)`; the curvature-continuous round has its rails.
+/// #36692, #33636: chord-length and curvature-continuous rounds keep a boss just as the
+/// constant round does: the union of the round's fill and the boss. A blind hole still needs
+/// its walls continued up and is refused here. The chord is the constant round's of radius 3
+/// at a square corner, `3 sqrt(2)`; the curvature-continuous round has its rails.
 #[test]
-fn chord_and_curvature_rounds_that_would_lose_a_boss_or_a_hole_are_refused() {
+fn chord_and_curvature_rounds_keep_bosses_and_refuse_unkept_holes() {
     all_fixes();
     let at = [20.0, 12.0, 20.0];
     for (kind, size) in [
@@ -41032,15 +41115,39 @@ fn chord_and_curvature_rounds_that_would_lose_a_boss_or_a_hole_are_refused() {
                 solidcore_ops::BooleanOp::Subtract,
             ),
         ] {
-            let b = solidcore_ops::boolean::boolean(
-                stepped_block(),
-                make_cylinder([20.0, 12.0, from], 0.5, height).unwrap(),
-                op,
-            )
-            .unwrap()
-            .unwrap();
+            let cylinder = make_cylinder([20.0, 12.0, from], 0.5, height)
+                .unwrap_or_else(|e| panic!("{kind:?} {what:?}: {e:?}"));
+            let b = solidcore_ops::boolean::boolean(stepped_block(), cylinder, op)
+                .unwrap_or_else(|e| panic!("{kind:?} {what:?}: {e:?}"))
+                .unwrap_or_else(|| panic!("{kind:?} {what:?}: no boolean result"));
             let before = volume(&b);
             let foot = edge_at(&b, [5.0, 10.0, 20.0]);
+            if what == blend::BandFeatureKind::Boss {
+                blend(&b, kind, &[foot], &[size], &[], Corners::Filled)
+                    .unwrap_or_else(|e| panic!("{kind:?} {what:?}: {e:?}"));
+                let first = stepped_block();
+                let foot = edge_at(&first, [5.0, 10.0, 20.0]);
+                blend(&first, kind, &[foot], &[size], &[], Corners::Filled)
+                    .unwrap_or_else(|e| panic!("{kind:?}, round first: {e:?}"));
+                let boss = make_cylinder(at, 0.5, 2.0)
+                    .unwrap_or_else(|e| panic!("{kind:?}, boss: {e:?}"));
+                let want =
+                    solidcore_ops::boolean::boolean(first, boss, solidcore_ops::BooleanOp::Union)
+                        .unwrap_or_else(|e| panic!("{kind:?}, round first: {e:?}"))
+                        .unwrap_or_else(|| panic!("{kind:?}: no union"));
+                let check = b
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
+                assert!(check.is_valid(), "{kind:?}: {}", check.text);
+                assert!((volume(&b) - volume(&want)).abs() < 1e-5, "{kind:?}");
+                if kind != Blend::Curvature {
+                    assert!(
+                        (volume(&b) - concave_band_boss_volume()).abs() < 1e-5,
+                        "{kind:?}"
+                    );
+                }
+                continue;
+            }
             match blend(&b, kind, &[foot], &[size], &[], Corners::Filled) {
                 Err(Error::BandFeatureLost { kind: k, at: p }) => {
                     assert_eq!(k, what, "{kind:?}");

@@ -290,8 +290,8 @@ pub struct ExecutionOptions {
     pub trimming: bool,
     /// `m_bDoClassification`.
     pub classification: bool,
-    /// Not upstream (solidcraft#36960): keep the pins and holes standing in
-    /// the band of a concave round too
+    /// Not upstream (solidcraft#36960): keep holes in a concave round's band too,
+    /// and features under concave chamfers (rounds always keep pins)
     /// ([`FilletSession::set_keep_features_in_fills`](super::session::FilletSession::set_keep_features_in_fills)).
     pub keep_in_fills: bool,
     /// Not upstream (solidcraft#37597): a round whose rail crosses a gap in its face runs on past it

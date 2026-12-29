@@ -1,0 +1,1 @@
+blend: concave rounds keep bosses in their bands by trimming against their own faces (#33636)

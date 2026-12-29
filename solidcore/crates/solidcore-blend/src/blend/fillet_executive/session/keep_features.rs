@@ -93,10 +93,10 @@
 //! - **Concave rounds (`ExecutionOptions::keep_in_fills`).** The fork's roles hold for a round that
 //!   takes material off. One that adds it (a wall's foot) covers the ground from above: a boss's
 //!   own walls rise through the round and cut it, as a cut's do under a convex round, and a
-//!   cut's walls are continued up to it, as a boss's are down. Asked for by the caller, each
-//!   feature is then judged against the concave rounds in those roles (`Feature::fills`) and
-//!   against the others as before. A boss that ends within the round is cut by its top too, so
-//!   every face of it is a wall.
+//!   cut's walls are continued up to it, as a boss's are down. A boss is always judged against
+//!   the concave rounds in those roles (`Feature::fills`), a cut when asked for by the caller,
+//!   and both against the others as before. A boss that ends within the round is cut by its
+//!   top too, so every face of it is a wall.
 //! - **A tube in a concave round.** A boss whose bore goes on through the floor is kept whether
 //!   the caller asks or not, for it is no island a caller can watch (`unwatched`). Its outside
 //!   cuts the round; where the round stands over its top, its bore goes on up from its mouth
@@ -903,28 +903,6 @@ struct Standing {
     boss: bool,
     /// Its faces (a boss's outside, not its bore's), and the pieces the round's edges cut them in.
     faces: BTreeSet<FaceId>,
-    /// Those of a boss's faces that a hole which is not kept opens in ([`holed`]).
-    holed: BTreeSet<FaceId>,
-}
-
-/// Not the fork's: which of `faces`, a boss's, have an inner loop that is no smaller boss's foot
-/// (not every edge of it is concave): a hole opens there. A round over the whole boss would fill it.
-fn holed(k: &Kernel, b: &mut Brep, faces: &[FaceId]) -> Result<BTreeSet<FaceId>> {
-    let mut found = BTreeSet::new();
-    for &f in faces {
-        for l in face::p2::loops(b, f, false, None)? {
-            if loopuse::is_outer_loop(b, l)? {
-                continue;
-            }
-            let edges: Vec<EdgeId> = loopuse::loop_edges(b, l)?.into_iter().flatten().collect();
-            for e in edges {
-                if !is_concave_edge(k, b, e)? {
-                    found.insert(f);
-                }
-            }
-        }
-    }
-    Ok(found)
 }
 
 /// Not the fork's: about how many points of the faces a round takes [`points_on`] reads, and the
@@ -1573,28 +1551,26 @@ impl FilletSession<'_> {
         }
         let mut standing: Vec<Standing> = Vec::new();
         for site in filled {
-            if keep_all
+            // A boss rises into a filling round: its own faces, not walls continued below
+            // its footprint, cut the sheet. Being watched by the caller does not make it
+            // dispensable (#33636). Keep it in this construction on the first pass too.
+            let mut boss = true;
+            for &e in &site.rim {
+                boss = boss && is_concave_edge(k, self.objects.target, e)?;
+            }
+            if boss
+                || keep_all
                 || (any_tube
                     && unwatched(self.objects.target, site.support, &site.rim, &rolled_on)?)
             {
                 sites.push(site);
             } else if any_tube {
-                // a boss or a hole beside a tube, for the caller to watch; not every caller does
-                let mut boss = true;
-                for &e in &site.rim {
-                    boss = boss && is_concave_edge(k, self.objects.target, e)?;
-                }
+                // a hole beside a tube, for the caller to watch; not every caller does
                 let walls = faces_across(self.objects.target, site.support, &site.rim)?;
                 let faces = feature_faces(self.objects.target, site.support, &walls)?;
-                let holed = if boss {
-                    holed(k, self.objects.target, &faces)?
-                } else {
-                    BTreeSet::new()
-                };
                 standing.push(Standing {
-                    boss,
+                    boss: false,
                     faces: faces.into_iter().collect(),
-                    holed,
                 });
             }
         }
@@ -1657,8 +1633,6 @@ impl FilletSession<'_> {
                     standing.push(Standing {
                         boss,
                         faces: walls.iter().copied().collect(),
-                        // (its holes go on up through the round)
-                        holed: BTreeSet::new(),
                     });
                     for (top, mouth) in mouths {
                         // (the bore's own wall cuts the round below its mouth)
@@ -2249,7 +2223,7 @@ impl FilletSession<'_> {
             if faces.is_empty() {
                 continue;
             }
-            if !one.boss || !one.holed.is_disjoint(&gone) {
+            if !one.boss {
                 return Err(self.feature_lost());
             }
             taken.extend(points_on(k, self.objects.target, &faces)?);
