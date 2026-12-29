@@ -86,6 +86,7 @@ pub fn section_plane_is_square_to_axis(normal: Vec3, axis: Vec3) -> bool {
     length > 0.0 && length.is_finite() && !((normal * (1.0 / length)).cross(axis).length() > 0.0)
 }
 
+pub(crate) mod coincidence;
 pub(crate) mod cylinder_section;
 pub mod meridian_separator;
 pub mod path;

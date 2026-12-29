@@ -22,6 +22,7 @@
     clippy::panic,
     clippy::indexing_slicing
 )] // test helpers
+use solidcore::boolean::api_brep::{boolean_intersection, boolean_union};
 use solidcore::curve::curve::Curve;
 use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::geom::axis2_placement::Axis2Placement;
@@ -200,6 +201,105 @@ fn volume(k: &Kernel, b: &mut Brep) -> f64 {
 /// SolidCraft's coil of case 2552: a 0.9 square from r 4.1 to 5, pitch 1.5, 10 high.
 fn coil() -> Meridian {
     Meridian::Polygon(vec![(4.1, 0.0), (5.0, 0.0), (5.0, 0.9), (4.1, 0.9)])
+}
+
+/// The issue's radial/axial square, placed before the screw sweep rather than
+/// transforming its output. Cycling the coordinates moves the screw axis to X.
+fn split_coil_piece(
+    k: &mut Kernel,
+    pitch: f64,
+    turns: f64,
+    start: f64,
+    height: f64,
+    along_x: bool,
+) -> solidcore::Result<Brep> {
+    let place = |r: f64, z: f64| {
+        let (x, y) = (r * det::cos(start), r * det::sin(start));
+        if along_x {
+            Point3::new(z + height, x, y)
+        } else {
+            Point3::new(x, y, z + height)
+        }
+    };
+    let corners = [(46.0, -4.0), (54.0, -4.0), (54.0, 4.0), (46.0, 4.0)];
+    let profile = corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .map(|(&(ra, za), &(rb, zb))| {
+            create_line_segment(place(ra, za), place(rb, zb)).map(Curve::from)
+        })
+        .collect::<solidcore::Result<Vec<_>>>()?;
+    let axis = if along_x { Vec3::X } else { Z };
+    screw_sweep_with(
+        k,
+        &profile,
+        O + axis * height,
+        axis,
+        pitch,
+        turns,
+        None,
+        0.002,
+        Walls::Pieces,
+    )
+}
+
+#[test]
+fn split_coils_intersect_without_cutting_their_screw_walls() {
+    // X(r,q,t)=(r cos(a+t),r sin(a+t),q+pitch*t/TAU), r in [46,54],
+    // q in [-4,4], t in [0,6*pi]. Its Jacobian is r, so the volume is
+    // 6*pi * 8 * (54^2-46^2)/2 = 19200*pi, for either pitch sign or axis.
+    // A split at 1.4 turns makes 24-degree spans beside the whole coil's
+    // 22.5-degree spans. The 1.5-turn neighbour already shares the whole grid.
+    for (case, pitch, split, along_x) in [
+        ("reported", 20.0, 1.4, false),
+        ("reflected", -20.0, 1.4, false),
+        ("other axis", 20.0, 1.4, true),
+        ("aligned neighbour", 20.0, 1.5, false),
+    ] {
+        let mut k = Kernel::default();
+        let start = 200.0 * PI / 180.0;
+        let a = split_coil_piece(&mut k, pitch, 3.0, start, 0.0, along_x)
+            .unwrap_or_else(|e| panic!("{case}: whole coil: {e:?}"));
+        let b = split_coil_piece(&mut k, pitch, split, start, 0.0, along_x)
+            .unwrap_or_else(|e| panic!("{case}: first piece: {e:?}"));
+        let c = split_coil_piece(
+            &mut k,
+            pitch,
+            3.0 - split,
+            start + TAU * split,
+            pitch * split,
+            along_x,
+        )
+        .unwrap_or_else(|e| panic!("{case}: second piece: {e:?}"));
+        let b = boolean_union(&mut k, b, c)
+            .unwrap_or_else(|e| panic!("{case}: join pieces: {e:?}"));
+        let mut result = boolean_intersection(&mut k, a, b)
+            .unwrap_or_else(|e| panic!("{case}: intersect coils: {e:?}"));
+        let checked = check_brep(&mut k, &mut result, CheckLevel::Level0)
+            .unwrap_or_else(|e| panic!("{case}: check: {e:?}"));
+        assert!(checked.is_valid(), "{case}: {:?}", checked.lines());
+        let solid = p2::is_manifold_solid(&result)
+            .unwrap_or_else(|e| panic!("{case}: solid: {e:?}"));
+        assert!(solid, "{case}: not a solid");
+        let got = union_volume(&k, &mut result).abs();
+        eprintln!("DIAG {case}: volume={got} faces={}", result.face_list().len());
+        assert!((got - 19200.0 * PI).abs() < 0.001, "{case}: volume {got}");
+    }
+}
+
+#[test]
+fn an_axial_shift_is_not_screw_surface_coincidence() {
+    let mut k = Kernel::default();
+    let start = 200.0 * PI / 180.0;
+    let a = split_coil_piece(&mut k, 20.0, 3.0, start, 0.0, false).unwrap();
+    let b = split_coil_piece(&mut k, 20.0, 3.0, start, 0.25, false).unwrap();
+    let mut result = boolean_intersection(&mut k, a, b).unwrap();
+    // At every angle the overlap is 8 - 0.25 = 7.75 mm high. Neighbouring
+    // turns stay apart (pitch 20), so V = 6*pi * 7.75 * 400 = 18600*pi.
+    let got = union_volume(&k, &mut result).abs();
+    assert!((got - 18600.0 * PI).abs() < 0.001, "volume {got}");
+    let checked = check_brep(&mut k, &mut result, CheckLevel::Level0).unwrap();
+    assert!(checked.is_valid(), "{:?}", checked.lines());
 }
 
 /// The groove of an M10x1.5 thread (ISO 68-1).

@@ -3645,6 +3645,11 @@ pub fn face_intersect_breps_cached(
         coincidence_check(k, surface_of(b, f)?, surface_of(ob, other)?, approx_tol_3d)?
     };
 
+    let screw_pair = surface_of(b, f)?.kept_sweep().is_some()
+        && surface_of(ob, other)?.kept_sweep().is_some();
+    if screw_pair {
+        eprintln!("DIAG faces {f:?}/{other:?} coincidence={are_coincident} distance={coinc_dist}");
+    }
     let mut have_curves = false;
     if are_coincident && coinc_dist < approx_tol_3d {
         have_curves = true;
@@ -3701,6 +3706,9 @@ pub fn face_intersect_breps_cached(
     // (not upstream) the curves are the faces' own edge curves, known to their tolerance;
     // an intersection curve is known as far as the two surfaces' angle fixes it
     let curves_are_edges = have_curves;
+    if screw_pair {
+        eprintln!("DIAG faces {f:?}/{other:?} edges={curves_are_edges} curves={}", curves_3d.len());
+    }
     let [this_native_support, other_native_support] = if curves_are_edges {
         [None, None]
     } else {
@@ -4127,6 +4135,9 @@ pub fn face_intersect_breps_cached(
                 edited: false,
             };
             let ex = cc1.extract_geometry_mut(k, &mut objects, &mut cc2, extract);
+            if screw_pair {
+                eprintln!("DIAG faces {f:?}/{other:?} boundary classification and extraction ok={}", ex.is_ok());
+            }
             // an edit of the B-reps (not a query) may change what the kept face
             // caches were made from
             if objects.edited {

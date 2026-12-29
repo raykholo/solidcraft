@@ -1162,6 +1162,18 @@ impl Surface {
         tol_3d: f64,
         whole_surface: bool,
     ) -> Result<Coincidence> {
+        k.check_cancelled(OP_COINC)?;
+        if !whole_surface
+            && crate::surface::procedural_sweep::coincidence::same_helicoid(
+                k, self, other, tol_3d,
+            )?
+        {
+            eprintln!("DIAG screw definition coincidence accepted tol={tol_3d}");
+            return Ok(Coincidence {
+                are_coincident: true,
+                max_distance: 0.0,
+            });
+        }
         // init output
         let mut res = Coincidence {
             are_coincident: false,

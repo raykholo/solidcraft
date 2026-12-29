@@ -1,0 +1,1 @@
+boolean: intersect coils on the same screw definition without cutting their different spline approximations (#16879)
