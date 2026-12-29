@@ -6100,6 +6100,59 @@ fn rooted_in_left_out_edge(mut error: SolidError, dropped: Option<SolidError>) -
     error
 }
 
+// Unapplied diagnostic only: the exact operand topology on either side of imprinting.
+fn diag_join_topology(k: &Kernel, b: &Brep, stage: &str) -> Result<()> {
+    use crate::surface::surface::SurfaceKind;
+
+    eprintln!("DIAG topology {stage} tolerance={:e}", b.tolerance());
+    for &v in b.vertex_list() {
+        k.check_cancelled(OP)?;
+        let vertex = b.vertex(v)?;
+        eprintln!(
+            "DIAG vertex {stage} id={v:?} point={:?} tolerance={:e}",
+            vertex.point, vertex.tolerance
+        );
+    }
+    for &e in b.edge_list() {
+        k.check_cancelled(OP)?;
+        let record = b.edge(e)?;
+        eprintln!(
+            "DIAG edge {stage} id={e:?} ends={:?} tolerance={:e}",
+            edge::start_end_vertices(b, e)?,
+            record.tolerance
+        );
+        for &u in &record.edgeuses {
+            eprintln!(
+                "DIAG use {stage} edge={e:?} use={u:?} face={:?} \
+                 orientation={:?} radial={:?} mate={:?} shell={:?}",
+                eu::face(b, u)?,
+                eu::orientation(b, u)?,
+                eu::radial(b, u)?,
+                eu::mate(b, u)?,
+                eu::shell(b, u)?
+            );
+        }
+    }
+    for &f in b.face_list() {
+        k.check_cancelled(OP)?;
+        let face = b.face(f)?;
+        if let Some(surface) = face.surface.as_ref() {
+            eprintln!(
+                "DIAG face {stage} id={f:?} kind={:?}",
+                std::mem::discriminant(surface.kind())
+            );
+            if let SurfaceKind::Plane(plane) = surface.kind() {
+                eprintln!(
+                    "DIAG plane {stage} face={f:?} origin={:?} normal={:?}",
+                    plane.position().origin(),
+                    plane.evaluate_normal()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn manifold_boolean_translated(
     kernels: &mut BooleanKernels<'_>,
     primary: &mut Option<Brep>,
@@ -6156,6 +6209,8 @@ fn manifold_boolean_translated(
     let lock = caller_lock.unwrap_or(&mut local_lock);
     let second = usize::from(kernels.other.is_some());
     // Intersections precede binding the classification mark lock upstream.
+    diag_join_topology(kernels.primary, a, "A-before-imprint")?;
+    diag_join_topology(kernels.other(), b, "B-before-imprint")?;
     let intersect = intersector
         .intersect_insert_relate(kernels, a, b, attributes)
         .and_then(|()| {
@@ -6173,6 +6228,8 @@ fn manifold_boolean_translated(
             intersector.take_dropped_definition(),
         ));
     }
+    diag_join_topology(kernels.primary, a, "A-after-imprint")?;
+    diag_join_topology(kernels.other(), b, "B-after-imprint")?;
     let bind = kernels.mark_action(|contexts| lock.set_context_pair(contexts, 0, second));
     if let Err(error) = bind {
         a.set_editing_enabled(edit_a);

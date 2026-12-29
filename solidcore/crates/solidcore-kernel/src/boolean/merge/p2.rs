@@ -1006,6 +1006,12 @@ fn make_faceuse_attempt_with_precomputed(
             )?;
 
             // classify Edgeuse->Face against BrepEdge
+            eprintln!(
+                "DIAG insert face={face_to_make:?} region={region:?} \
+                 other-edge={other_edge:?} primary-edge={brep_edge:?} \
+                 other-use={eu_other:?} orientation={orient:?} void={}",
+                brep.region(region)?.is_void()
+            );
             let found = match edge::find_radial_sector_between(
                 ctx.kernel(),
                 brep,
