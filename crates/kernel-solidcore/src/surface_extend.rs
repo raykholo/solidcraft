@@ -2484,8 +2484,8 @@ fn never_meets(e: &KernelError) -> bool {
     matches!(e, KernelError::Invalid(m) if m.contains("never meets the body"))
 }
 
-/// How much of the longest extension's length one that has not come round to the surface must have for
-/// [`up_to_body`] to stop it instead: enough that it reaches what the longest reaches.
+/// How much of the longest extension's length the ordinary shorter choice in [`up_to_body`]
+/// must have. If that choice refuses, the retry uses the longest one's contacts instead.
 const NEARLY: f64 = 0.99;
 
 /// The faces extended past the target body and cut where they first run into it, keeping the
@@ -2502,8 +2502,9 @@ const NEARLY: f64 = 0.99;
 /// it meets first, as the whole extension is: a body smaller than the extension (a lid narrower
 /// than the edge) is still reached. Just short of a full turn the far edge has come round to the
 /// surface, and the cut of the longest one can fail for that: then the longest that has not come
-/// round is stopped so, where it is nearly as long ([`NEARLY`]). A refusal that is an answer (a face
-/// set back behind another's surface) stands.
+/// round is stopped so, where it is nearly as long ([`NEARLY`]). If that refuses, the free
+/// extension can still be cut using the longest one's contacts: it must end on every contact,
+/// including those a shorter extension alone might not discover.
 fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body, mode: ExtendMode) -> Result<(Body, Vec<usize>)> {
     let inside = inside_points(body)?;
     let reach = reach_of(body, at, target)?;
@@ -2547,16 +2548,36 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
         _ => {
             longest_on = longest_on.filter(|(on, ..)| longest.as_ref().is_none_or(|(l, ..)| on > l));
             let least = longest_on.as_ref().map_or(0.0, |(on, ..)| on * NEARLY);
-            let longest = longest.filter(|(l, ..)| *l >= least);
-            for (_, long, grown, free, e) in longest_on.into_iter().chain(longest) {
-                match met_first(body, &long, &grown, &inside, target, e) {
+            for (_, long, grown, free, e) in longest_on.iter().chain(longest.iter().filter(|(l, ..)| *l >= least)) {
+                match met_first(body, long, grown, &inside, target, e.clone()) {
                     Ok(cut) => {
                         // A side run on free is checked as it is kept, after the cut.
-                        crosses_nothing_now(&cut.0, &free)?;
+                        crosses_nothing_now(&cut.0, free)?;
                         return Ok(cut);
                     }
                     Err(e) if halts(&e) => return Err(e),
                     Err(KernelError::Invalid(_)) => break,
+                    Err(_) => {}
+                }
+            }
+            // Length is only a proxy for reaching the same contacts. After the ordinary cut
+            // refuses, use the longest candidate's evidence on the open candidate instead of
+            // rediscovering contacts on a shorter one (which could miss a set-back front).
+            if let (Some((on_length, evidence, _, _, missed)), Some((free_length, long, grown, free, _))) = (&longest_on, &longest) {
+                eprintln!("DIAG retry full={on_length} free={free_length}");
+                let retry = crate::surface_trim::faces_met_first(evidence, body, &inside, target)
+                    .and_then(|met| stopping_faces(body, target, met, missed.clone()))
+                    .and_then(|StoppingFaces { kept, dropped }| {
+                        let cut = past_the_body(body, long, grown, &inside, target, &kept, &dropped)?;
+                        Ok((cut, kept.into_iter().map(|(f, _)| f).collect()))
+                    });
+                eprintln!("DIAG retry result={:?}", retry.as_ref().map(|(cut, faces)| (cut.face_count(), faces)));
+                match retry {
+                    Ok(cut) => {
+                        crosses_nothing_now(&cut.0, free)?;
+                        return Ok(cut);
+                    }
+                    Err(e) if halts(&e) => return Err(e),
                     Err(_) => {}
                 }
             }
@@ -2750,32 +2771,44 @@ fn past_the_body(
     let mut cut = crate::boolean_record::operand(long, 0, &counts);
     // (the pieces kept are those the points inside the faces lie in)
     let near: Vec<Vec3> = grown.keys().filter_map(|f| inside.get(*f).copied()).collect();
-    let apart = extension_apart(body, long, grown, &near, &sides)?;
+    let apart = extension_apart(body, long, grown, &near, &sides)
+        .inspect_err(|e| eprintln!("DIAG past apart error={e:?}"))?;
+    eprintln!("DIAG past begin size={} sides={sides:?} apart={apart:?} met={met:?} dropped={dropped:?}", long.size());
     for (face, _) in met {
         let tool = SplitTool::Face { body: target, face: *face };
-        cut = match crate::surface_trim::trim_keep_apart_if_crossed(&cut, &tool, TrimKeep::Regions(inside), Some(&apart)) {
+        cut = match crate::surface_trim::trim_keep_apart_if_crossed(&cut, &tool, TrimKeep::Regions(inside), Some(&apart))
+            .inspect_err(|e| eprintln!("DIAG past trim face={face} error={e:?}"))
+        {
             Ok(Some(next)) => {
-                sides = edges_from(&next, &sides)?;
+                sides = edges_from(&next, &sides).inspect_err(|e| eprintln!("DIAG past edges face={face} error={e:?}"))?;
+                eprintln!("DIAG past trim face={face} pieces={} sides={sides:?}", next.face_count());
                 crate::record::after(next, &cut, &counts)
             }
             // Already cut short of this face's surface by another's.
-            Ok(None) => cut,
+            Ok(None) => {
+                eprintln!("DIAG past trim face={face} misses");
+                cut
+            }
             Err(KernelError::Invalid(_)) => return Err(runs_past_the_body()),
             Err(e) => return Err(e),
         };
     }
     if !sides.is_empty() || keeps_far_edge(body, long, Some(grown), &cut, far_tolerance(body.size(), long.size()))? {
+        eprintln!("DIAG past far refusal sides={sides:?}");
         return Err(runs_past_the_body());
     }
     let tol = on_tolerance(&cut, target);
     let points: Vec<Vec3> = met.iter().flat_map(|(_, p)| p.iter().copied()).collect();
     if !ends_on(&cut, &points, tol)? {
+        eprintln!("DIAG past ends_on refusal tol={tol} points={points:?}");
         return Err(stops_off_the_body());
     }
-    check_dropped_not_crossed(&cut, dropped, tol)?;
+    check_dropped_not_crossed(&cut, dropped, tol).inspect_err(|e| eprintln!("DIAG past dropped error={e:?}"))?;
     if crate::surface_trim::crosses_body_interior(&cut, target)? {
+        eprintln!("DIAG past crosses_body_interior refusal");
         return Err(runs_through_the_body());
     }
+    eprintln!("DIAG past success vertices={:?}", cut.record().vertices);
     Ok(crate::record::after(cut, long, &crate::record::counts(&[body])))
 }
 

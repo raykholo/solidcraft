@@ -11596,6 +11596,104 @@ mod tests {
         assert!((area(&s, "Sheet") - 300.0).abs() < 1e-6, "{}", area(&s, "Sheet"));
     }
 
+    /// #42958: the three given arc points A, M, E define u=M-A, v=E-A, d=2 det(u,v),
+    /// C=A+((|u|² vy-|v|² uy)/d, (ux |v|²-vx |u|²)/d), r=|A-C|.
+    /// Thus C≈(0.00000003936546,0.00000001781871), r≈218.8703670414871.
+    /// The first front crossing is t=asin((-183.21223393-Cy)/r)≈-0.9919256958612149;
+    /// A has angle a≈0.8430243001893697. The stopped sheet has area H r (a-t)
+    /// =176706.30987678468 mm², H=439.98802602, and zero volume. Its front corners are
+    /// (119.73936240916025,-183.21223393,0/H). Reflection preserves these measures.
+    /// The boxes touch at z=329.75653011 with no overlapping volume, so their union's volume
+    /// is 141.58340083·78.71810477·339.75653011 + 130.49729179·47.23086286·66.7364246 mm³.
+    /// Swapping their construction order must also preserve the result.
+    ///
+    /// The working neighbour is the radius-100 wall from angle -1 to 0, 40 high, extending
+    /// to y=15 above a block only 20 high: area 40·100·(1+asin(0.15)), volume zero.
+    /// Its unchanged stopping block has volume (300-50)·(25-15)·(20+8)=70000 mm³.
+    /// Adding a third tier, z=396.49295471..416.49295471 with its front 4 mm farther back,
+    /// must be refused: the first front plane stops the sheet before that tier's contact.
+    /// Without the fix the issue's first extension is refused, after this neighbour passes.
+    #[test]
+    fn an_arc_wall_up_to_joined_blocks_with_one_front_plane() {
+        let mut neighbour = Session::default();
+        run(&mut neighbour, "sketch.create", json!({"name": "S", "plane": "XY"}));
+        run(
+            &mut neighbour,
+            "sketch.arc.three_point",
+            json!({"start": [100.0 * (-1.0f64).det_cos(), 100.0 * (-1.0f64).det_sin()],
+                "through": [100.0 * (-0.5f64).det_cos(), 100.0 * (-0.5f64).det_sin()], "end": [100, 0]}),
+        );
+        run(&mut neighbour, "sketch.finish", json!({}));
+        run(&mut neighbour, "surface.extrude", json!({"sketch": "S", "distance": 40, "body_name": "T", "curves": ["a1"]}));
+        run(&mut neighbour, "solid.box", json!({"corner": [50, 15, -8], "length": 250, "width": 10, "height": 28, "body_name": "B"}));
+        run(&mut neighbour, "surface.extend", json!({"body": "T", "edges": [[100, 0, 20]], "mode": "natural", "up_to": {"body": "B"}}));
+        let want = 40.0 * 100.0 * (1.0 + 0.15f64.det_asin());
+        assert!((area(&neighbour, "T") / want - 1.0).abs() < 1e-6);
+        assert!(volume(&neighbour, "T").abs() < 1e-6);
+        assert!((volume(&neighbour, "B") - 70_000.0).abs() < 1e-6);
+        assert!((bbox(&neighbour, "T").max.y - 15.0).abs() < 1e-6);
+
+        for (sign, swapped) in [(1.0, false), (-1.0, false), (1.0, true), (-1.0, true)] {
+            let mut s = Session::default();
+            run(&mut s, "sketch.create", json!({"name": "S", "plane": "XY"}));
+            run(
+                &mut s,
+                "sketch.arc.three_point",
+                json!({"start": [sign * 145.59426499, 163.42138045],
+                    "through": [sign * 182.86526621, 120.26858277], "end": [sign * 207.72508395, 68.95307887]}),
+            );
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "surface.extrude", json!({"sketch": "S", "distance": 439.98802602, "body_name": "T", "curves": ["a1"]}));
+            let low_x = if sign > 0.0 { 97.70973508 } else { -239.29313591 };
+            let high_x = if sign > 0.0 { 108.79584412 } else { -239.29313591 };
+            let low = json!({"corner": [low_x, -261.9303387, -10], "length": 141.58340083, "width": 78.71810477, "height": 339.75653011});
+            let high = json!({"corner": [high_x, -230.44309679, 329.75653011], "length": 130.49729179, "width": 47.23086286, "height": 66.7364246});
+            let blocks = if swapped { [high, low] } else { [low, high] };
+            for (i, mut block) in blocks.into_iter().enumerate() {
+                block["operation"] = json!(if i == 0 { "new" } else { "join" });
+                block["body_name"] = json!("B");
+                if i != 0 {
+                    block["targets"] = json!(["B"]);
+                }
+                run(&mut s, "solid.box", block);
+            }
+            let target_volume = 141.58340083 * 78.71810477 * 339.75653011 + 130.49729179 * 47.23086286 * 66.7364246;
+            assert!((volume(&s, "B") / target_volume - 1.0).abs() < 1e-9);
+            run(
+                &mut s,
+                "surface.extend",
+                json!({"body": "T", "edges": [[sign * 207.72508395, 68.95307887, 217.92231792]], "mode": "natural", "up_to": {"body": "B"}}),
+            );
+            assert!((area(&s, "T") / 176_706.30987678468 - 1.0).abs() < 1e-6, "sign={sign}, swapped={swapped}: {}", area(&s, "T"));
+            assert!(volume(&s, "T").abs() < 1e-6);
+            assert!((volume(&s, "B") / target_volume - 1.0).abs() < 1e-9);
+            let state = s.world_state().unwrap();
+            let sheet = &state.body("T").unwrap().body;
+            assert!(sheet.is_surface() && sheet.face_count() == 1 && sheet.shell_count() == 1);
+            for z in [0.0, 439.98802602] {
+                assert!(sheet.record().vertices.iter().any(|v| {
+                    (v.point[0] - sign * 119.73936240916025).abs() < 1e-5
+                        && (v.point[1] + 183.21223393).abs() < 1e-5
+                        && (v.point[2] - z).abs() < 1e-5
+                }));
+            }
+            let bounds = bbox(&s, "T");
+            assert!((bounds.min.y + 183.21223393).abs() < 1e-5 && bounds.min.z.abs() < 1e-5 && (bounds.max.z - 439.98802602).abs() < 1e-5);
+            run(&mut s, "edit.undo", json!({}));
+            run(
+                &mut s,
+                "solid.box",
+                json!({"corner": [high_x, -230.44309679, 396.49295471], "length": 130.49729179,
+                    "width": 43.23086286, "height": 20, "operation": "join", "targets": ["B"]}),
+            );
+            let stepped = s.execute(
+                "surface.extend",
+                &json!({"body": "T", "edges": [[sign * 207.72508395, 68.95307887, 217.92231792]], "mode": "natural", "up_to": {"body": "B"}}),
+            );
+            assert!(stepped.is_err(), "a shorter candidate must not hide the set-back tier: sign={sign}, swapped={swapped}");
+        }
+    }
+
     /// The script of #31077: the sheet 0…20 × 0…20 extended up to the whole box `Stop` (x 30…34,
     /// y 5…11, z −2…2), which stands in front of the middle of its edge x = 20 only: the plane of
     /// the face it meets first, x = 30, is extended across the whole edge, 20 × 30 = 600, as up
