@@ -167,7 +167,9 @@ mod smlib {
     /// answer is held against points of the two bodies ([`disproved`]): where all that fails or a
     /// point proves it wrong, it is tried again with one vertex for both
     /// ([`solidcore_ops::session::settling_grazes`], #37299), and that answer is to pass the same
-    /// ([`agrees`]).
+    /// ([`agrees`]). Last, where a cut or an intersection still fails and two round walls of the two
+    /// lean apart by a hair, all of it is tried once more for such walls
+    /// ([`solidcore_ops::session::settling_hairpins`], #38747).
     pub(crate) fn boolean(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
         let guarded = op == BoolOp::Union && [a, b].into_iter().any(has_ball_face);
         let lost = |r: &Result<Option<Body>>| guarded && r.as_ref().is_ok_and(|made| made.as_ref().is_some_and(|m| lost_a_piece(m, &[a, b])));
@@ -210,11 +212,16 @@ mod smlib {
                 Err(_) => refused = Some(made),
             }
         }
-        let made = solidcore_ops::session::settling_grazes(
-            || settled(&[a, b], |turn| refused.take().unwrap_or_else(|| attempt(turn)), passes),
+        let made = solidcore_ops::session::settling_hairpins(
+            || {
+                solidcore_ops::session::settling_grazes(
+                    || settled(&[a, b], |turn| refused.take().unwrap_or_else(|| attempt(turn)), passes),
+                    |r| leaving_no_form(r.as_ref().ok().and_then(Option::as_ref), || passes(r)),
+                    |r| leaving_no_form(r.as_ref().ok().and_then(Option::as_ref), || disproved(a, b, op, r.as_ref().map(Option::as_ref)).map(Err)),
+                    |r| leaving_no_form(r.as_ref().ok().and_then(Option::as_ref), || agrees(a, b, op, r.as_ref().map(Option::as_ref))),
+                )
+            },
             |r| leaving_no_form(r.as_ref().ok().and_then(Option::as_ref), || passes(r)),
-            |r| leaving_no_form(r.as_ref().ok().and_then(Option::as_ref), || disproved(a, b, op, r.as_ref().map(Option::as_ref)).map(Err)),
-            |r| leaving_no_form(r.as_ref().ok().and_then(Option::as_ref), || agrees(a, b, op, r.as_ref().map(Option::as_ref))),
         );
         if lost(&made) { Err(lost_material()) } else { made.map_err(|e| naming_a_fold(e, &[a, b])) }
     }
