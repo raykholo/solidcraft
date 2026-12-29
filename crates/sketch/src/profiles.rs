@@ -5225,13 +5225,14 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
 
 /// Union of regions that touch along shared boundary segments (one extrude of several adjacent
 /// profiles makes one body). Disjoint regions stay separate.
-pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
+pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> { merge_way(regions, 0) }
+pub fn merge_way(regions: &[Region2], way: u8) -> Vec<Region2> {
     // A region drawn again on top of another is one region (#5543): a circle drawn twice at one
     // place is two profiles, and extruded as two coincident tools a cut through a grid of holes
     // with four such circles retried with the tool nudged and took fifty times as long.
     // So is a strip between two copies of a spline that lies inside a region drawn without it:
     // joined to that region, it would be taken away from it or added to it a second time.
-    let distinct = cad_geom::profile::without_strips_inside(without_repeats(regions), APART, ENDPOINT_JOIN_TOL);
+    let distinct = if way == 0 { cad_geom::profile::without_strips_inside(without_repeats(regions), APART, ENDPOINT_JOIN_TOL) } else { without_repeats(regions) };
     let regions = distinct.as_slice();
     // Curve ends this close are one corner of a profile, so two regions' copies of a boundary
     // whose corners are that close are one shared boundary: a tangent touch splits into two
@@ -5262,8 +5263,9 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
     // endpoint pass changes unions that already close, leaving short steps at their corners.
     // Only the remaining partial runs need subdivision before another cancellation pass.
     let mut alive = vec![true; segs.len()];
-    let tight = |a: &Seg2, b: &Seg2| same_seg(a, b, MERGE_TOL, MERGE_TOL);
-    let ends = |a: &Seg2, b: &Seg2| same_seg(a, b, tol, MERGE_TOL);
+    let cubics = |a: &Seg2, b: &Seg2| way == 2 && matches!((a, b), (Seg2::Cubic { .. }, Seg2::Cubic { .. }));
+    let tight = |a: &Seg2, b: &Seg2| if cubics(a, b) { runs_alongside(a, b, MERGE_TOL) } else { same_seg(a, b, MERGE_TOL, MERGE_TOL) };
+    let ends = |a: &Seg2, b: &Seg2| if cubics(a, b) { runs_alongside(a, b, tol) } else { same_seg(a, b, tol, MERGE_TOL) };
     let mut shared = cancel_opposite_pairs(&segs, &loop_ids, &mut alive, MERGE_TOL, tight);
     shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol, ends);
     if split_partial_overlaps(&mut segs, &mut loop_ids, &mut alive, tol) {
@@ -6297,6 +6299,19 @@ mod tests {
             let sp: Vec<Vec<Vec2>> = (0..copies).map(|c| base.iter().enumerate().map(|(k, p)| if c == 0 || (shared && (k == 0 || k == n - 1)) { *p } else { v(p.x, p.y + size * (2.0 * r() - 1.0)) }).collect()).collect();
             let (f, m) = probe_rect([w, h], &sp);
             let on = |s: &Seg2| matches!(s, Seg2::Line { .. }); let ok = m.len() == 1 && m[0].holes.is_empty() && m[0].outer.segs.iter().all(on) && (m[0].outer.segs.iter().map(Seg2::length).sum::<f64>() - 2.0 * (w + h)).abs() < 1e-6 && (m[0].area() - w * h).abs() < 1e-6;
+            {
+                let fine = |m: &[Region2]| m.len() == 1 && m[0].holes.is_empty() && m[0].outer.segs.iter().all(on) && (m[0].area() - w * h).abs() < 1e-6;
+                let area = |m: &[Region2]| m.iter().map(Region2::area).sum::<f64>() - w * h;
+                let ways: Vec<Vec<Region2>> = (0..3).map(|k| merge_way(&f, k)).collect();
+                if ways.iter().any(|m| !fine(m)) {
+                    println!("PW {i} sum {:.3e} {}", area(&f), ways.iter().map(|m| format!("{}:{}:{:.2e}", if fine(m) { "ok" } else { "no" }, m.len(), area(m))).collect::<Vec<_>>().join(" "));
+                }
+                if [100, 170, 257, 321, 511, 695, 767, 803, 857, 862, 885, 918, 1051, 1072, 1186, 1247].contains(&i) {
+                    println!("PX {i} found {}", probe_show(&f));
+                    println!("PX {i} now {}", probe_show(&ways[0]));
+                    println!("PX {i} loose {}", probe_show(&ways[2]));
+                }
+            }
             if !ok {
                 bad += 1;
                 println!("PG BAD {i} n={n} copies={copies} shared={shared} size={size:.2e} found={} merged={} area {:.2e}", f.len(), m.len(), m.iter().map(Region2::area).sum::<f64>() - w * h);
