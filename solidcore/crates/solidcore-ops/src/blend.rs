@@ -2617,6 +2617,7 @@ fn pass_on(
     let mut fit_edge = None;
     let done = {
         let mut s = FilletSession::new(k, b)?;
+        eprintln!("DIAG pass edges={:?} chamfer={}", p.edges, p.section.chamfer());
         // read as the corners are made: a lone round's rims (#30466)
         s.set_keep_edges(p.trim.keep_edges.get());
         // read as the corners are made: an End split at a notch, only on a round's second try
@@ -2674,6 +2675,7 @@ fn pass_on(
             ChamferCorner::Facet => solidcore::blend::blend_corner::BlendChamferCorner::Facet,
         });
         let prepared = prepare(k, &mut s, p.edges, p.section, p.laws);
+        eprintln!("DIAG prepare result={prepared:?}");
         let prepared_ok = prepared.is_ok();
         // a set-back vertex is no Ball: its corner is the one the setback is set on
         if !p.section.chamfer() {
@@ -2715,6 +2717,7 @@ fn pass_on(
         if let Ok(Ok(_)) = step {
             step = corners(&mut s, p.section, p.setbacks);
         }
+        eprintln!("DIAG corners ready={}", matches!(step, Ok(Ok(_))));
         if s.keeps_edges() {
             PAST_A_RIM.with(|c| c.set(s.rolled_past_a_rim()));
         }
@@ -4503,6 +4506,7 @@ fn blend_impl(
     options: BlendOptions,
 ) -> Result<Blended> {
     let mut op = crate::attempts::begin("ops.blend");
+    eprintln!("DIAG blend entry kind={kind:?} edges={edges:?} sizes={sizes:?}");
     if crate::attempts::enabled() {
         attempt_features::note_blend_features(
             &mut op, body, order, kind, edges, sizes, edge_turns, setbacks, corners,
@@ -4579,6 +4583,7 @@ fn blend_impl(
         ROUNDS_ROLLED_PAST.with(|n| n.set(n.get().wrapping_add(1)));
     }
     op.end(&made);
+    eprintln!("DIAG blend returned error={:?}", made.as_ref().err());
     made
 }
 

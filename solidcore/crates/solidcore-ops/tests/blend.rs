@@ -51043,3 +51043,139 @@ fn a_round_rolls_onto_the_top_edge_of_a_leaning_or_peaked_low_wall() {
         );
     }
 }
+
+/// Diagnostic for #31042, kept in the unapplied probe until its first failing stage is known.
+/// The input has n walls, two caps, 3n edges and 2n vertices. With q = 2^(-20/53),
+/// the octagon's section area is q*w*h (shoelace). The 16-gon's is
+/// (b + q*(a-b))*w*h, a=((2+sqrt(2))/4)^(20/53), b=((2-sqrt(2))/4)^(20/53).
+/// Thus the caps at x=-60 and 74 have areas 450*q and 300*q for n=8; each crease
+/// spans exactly 134 in x. The smooth loft is cubic, not a stack of straight frusta:
+/// its volume is K*integral(w(t)*h(t)*x'(t), t=0..1), as derived in `.lane/WHY.md`.
+#[test]
+#[allow(clippy::too_many_lines)] // one diagnostic run gathers every reported case before failing
+fn smooth_polygon_loft_blend_deciding_stages() {
+    use solidcore_ops::sweep::loft;
+
+    let mut failures = Vec::new();
+    for fixes in [true, false] {
+        if fixes {
+            all_fixes();
+        } else {
+            solidcore_ops::session::set_thread_fixes([])
+                .unwrap_or_else(|e| panic!("fixes={fixes}: {e:?}"));
+        }
+        for n in [8_u32, 16] {
+            for turned in [false, true] {
+                let row = format!("n={n} fixes={fixes} turned={turned}");
+                let section = |x: f64, w: f64, h: f64, z: f64| {
+                    let points: Vec<[f64; 3]> = (0..n)
+                        .map(|i| {
+                            let angle = 2.0 * PI * f64::from(i) / f64::from(n);
+                            let (c, s) = (angle.cos(), angle.sin());
+                            let y = c.abs().powf(2.0 / 2.65).copysign(c) * w / 2.0;
+                            let z = z + s.abs().powf(2.0 / 2.65).copysign(s) * h / 2.0;
+                            if turned {
+                                [z, x, y] // rigid cyclic permutation, determinant +1
+                            } else {
+                                [x, y, z]
+                            }
+                        })
+                        .collect();
+                    points
+                        .iter()
+                        .zip(points.iter().cycle().skip(1))
+                        .map(|(&start, &end)| Curve::Line { start, end })
+                        .collect::<Vec<_>>()
+                };
+                let sections = [
+                    section(-60.0, 45.0, 10.0, 65.0),
+                    section(-20.0, 56.0, 24.0, 72.0),
+                    section(30.0, 52.0, 25.0, 72.0),
+                    section(74.0, 30.0, 10.0, 65.0),
+                ];
+                eprintln!("DIAG {row} loft begin");
+                let body = loft(&sections, 3, true)
+                    .unwrap_or_else(|e| panic!("{row} loft: {e:?}"));
+                let (record, order) = body
+                    .to_record()
+                    .unwrap_or_else(|e| panic!("{row} record: {e:?}"));
+                assert_eq!(record.faces.len(), n as usize + 2, "{row}");
+                assert_eq!(record.edges.len(), 3 * n as usize, "{row}");
+                assert_eq!(record.vertices.len(), 2 * n as usize, "{row}");
+                for (i, face) in record.faces.iter().enumerate() {
+                    eprintln!(
+                        "DIAG {row} face={i} surface={:?} domain={:?}",
+                        face.surface, face.domain,
+                    );
+                }
+                let check = body
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{row} input check: {e:?}"));
+                assert!(check.is_valid(), "{row} input: {}", check.text);
+                let before = body
+                    .volume(1e-9)
+                    .unwrap_or_else(|e| panic!("{row} input volume: {e:?}"));
+                eprintln!("DIAG {row} input volume={before:.12}");
+                let ends = body
+                    .edge_samples(&order, &[0.0, 1.0])
+                    .unwrap_or_else(|e| panic!("{row} endpoints: {e:?}"));
+                let along = usize::from(turned);
+                let all: Vec<usize> = (0..record.edges.len()).collect();
+                let (creases, rims): (Vec<usize>, Vec<usize>) = all
+                    .iter()
+                    .copied()
+                    .partition(|&e| (ends[e][0][along] - ends[e][1][along]).abs() > 1.0);
+                assert_eq!(creases.len(), n as usize, "{row}");
+                assert_eq!(rims.len(), 2 * n as usize, "{row}");
+                eprintln!("DIAG {row} creases={creases:?} rims={rims:?} ends={ends:?}");
+                let cases = [
+                    ("one crease", Blend::Round, 0.1, &creases[..1]),
+                    ("every crease", Blend::Round, 0.75, &creases[..]),
+                    ("cap rims", Blend::Round, 0.1, &rims[..]),
+                    ("every edge", Blend::Round, 0.75, &all[..]),
+                    ("every chamfer", Blend::Chamfer, 0.26, &all[..]),
+                ];
+                for (name, kind, size, edges) in cases {
+                    let case = format!("{row} {name} size={size}");
+                    let (copy, copy_order) = body
+                        .copy_with_order(&order)
+                        .unwrap_or_else(|e| panic!("{case} copy: {e:?}"));
+                    eprintln!("DIAG {case} begin");
+                    match blend_ordered(
+                        &copy,
+                        &copy_order,
+                        kind,
+                        edges,
+                        &[size],
+                        &[],
+                        Corners::Filled,
+                        BlendOptions::default(),
+                    ) {
+                        Ok(_) => {
+                            let check = copy
+                                .check(CheckLevel::All)
+                                .unwrap_or_else(|e| panic!("{case} result check: {e:?}"));
+                            if !check.is_valid() {
+                                failures.push(format!("{case}: {}", check.text));
+                            }
+                            let after = copy
+                                .volume(1e-9)
+                                .unwrap_or_else(|e| panic!("{case} result volume: {e:?}"));
+                            eprintln!("DIAG {case} built volume={after:.12}");
+                            let (made, _) = copy
+                                .to_record()
+                                .unwrap_or_else(|e| panic!("{case} result record: {e:?}"));
+                            eprintln!("DIAG {case} built faces={}", made.faces.len());
+                        }
+                        Err(e) => {
+                            eprintln!("DIAG {case} refused={e:?}");
+                            failures.push(format!("{case}: {e:?}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    all_fixes();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

@@ -1640,7 +1640,9 @@ impl FilletSession<'_> {
                 }
                 return result;
             }
+            eprintln!("DIAG merge begin");
             let result = session.merge_fillet(k);
+            eprintln!("DIAG merge result={result:?}");
             session.objects.target.set_editing_enabled(editing);
             result?;
             if let Some(output) = error_out {

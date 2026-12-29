@@ -473,6 +473,15 @@ impl FilletSolver {
 
         // :1495-1553 SetExtensionFlags, edge, curve end points, surfaces, geometry 0
         let mut st = c1_setup(ops, &mut cx)?;
+        eprintln!(
+            "DIAG solver endpoints={:?} {:?} bases={} {} extend={} {}",
+            st.pv_start,
+            st.pv_end,
+            st.base_surfaces[0].type_string(),
+            st.base_surfaces[1].type_string(),
+            ops.solver().extend_before,
+            ops.solver().extend_after,
+        );
 
         // :1582-1867 build the ordered sTsectPnts on one of the two edge uses
         let edge_closed = st.edge_curve.is_closed(cx.k, &st.ivl, 0.0)?;
@@ -502,7 +511,13 @@ impl FilletSolver {
         c2_trace_to_edge_ends(ops, &mut cx, &mut st)?;
 
         // :1872-1920 no points; drop near-duplicate end points
+        eprintln!("DIAG seeds before clean={}", st.tsect_pnts.len());
         c2_clean_ends(ops, &mut cx, &mut st)?;
+        eprintln!("DIAG seeds after clean={}", st.tsect_pnts.len());
+        for &seed in &st.tsect_pnts {
+            cx.k.check_cancelled(OP)?;
+            eprintln!("DIAG seed {:?}", st.store.get(cx.fillets, seed)?);
+        }
 
         // :1955-2011 analytic fillet (WR-669, opt-in: the round's exact class instead)
         let conic = matches!(
@@ -514,6 +529,7 @@ impl FilletSolver {
         } else {
             c3_try_analytic(ops, &mut cx, &mut st)?
         };
+        eprintln!("DIAG exact built={exact}");
         if exact {
             return Ok(());
         }
@@ -525,6 +541,7 @@ impl FilletSolver {
             let mut fi = c3_make_intersector(ops, cx.k, &st, &surfaces)?;
             // :2054-2090 trace locals, reversal at a tangent last point
             c3_trace_start(ops, &mut cx, &mut st)?;
+            eprintln!("DIAG trace start {:?}", st.trace);
             // :2093-2467 while (!bFoundAllPoints)
             c4_trace(ops, &mut cx, &mut st, &mut fi)?;
         }
@@ -3118,7 +3135,14 @@ fn c4_trace(
             ang_tol_rad: st.trace.angle_tol,
         };
         let mut points = st.store.snapshot(cx.fillets, &st.tsect_pnts)?;
+        eprintln!(
+            "DIAG trace pass={loop_count} points={} extend={} {}",
+            points.len(),
+            args.extend_before,
+            args.extend_after,
+        );
         let stat = do_point_intersection(fi, ops, cx, &mut points, args);
+        eprintln!("DIAG trace pass={loop_count} result={stat:?}");
         // Not upstream (tangency-labs/solidcraft#41907): for the attempt that ends the traces at the
         // edge. On the first pass only: a later one goes on from a point the pass before did not
         // reach, inside the edge, and always runs back past its start
@@ -3137,6 +3161,12 @@ fn c4_trace(
             ops.solver_mut().set_status(FilStatus::SurfTracingFailure);
         }
         let flushed = fi.take_flush_outcome();
+        eprintln!(
+            "DIAG flush made={} unmade={} broke_off={}",
+            flushed.made,
+            flushed.unmade,
+            fi.base.base.trace_broke_off,
+        );
         unmade.after_pass(flushed.unmade, flushed.made, stat);
         // Check all points, after the first one, to make sure
         // that they were properly processed by DoPointIntersection().
