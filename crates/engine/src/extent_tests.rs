@@ -924,6 +924,48 @@ fn axial_slot(s: &mut Session, z0: f64, z1: f64) {
     run(s, "sketch.finish", json!({}));
 }
 
+/// #28026 records an 8 x 5 rectangle draw on YZ: y = -14..-6, z = 3..8.
+/// The report omits its curved face and extent picks: use a cylinder centred at (20, -10),
+/// radius 10, as the start object. Its side meets the centre ray at x = 10 and 30.
+/// From the far side To x = 0 must remove 25 * 8 * 5 = 1000 from a 30 * 12 * 9 block,
+/// leaving 2240 mm³. Starting at the first crossing instead leaves 3040 mm³.
+#[test]
+fn a_cut_from_a_curved_object_uses_the_picked_crossing_on_the_same_ray() {
+    for (case, sign, pick, offset, expected) in [
+        ("far side", 1.0, 30.0, 0.0, 2240.0),
+        ("mirrored far side", -1.0, 30.0, 0.0, 2240.0),
+        // Start offset is along +X: x = 32 removes 27 * 40, leaving 2160.
+        ("offset far side", 1.0, 30.0, 2.0, 2160.0),
+        // The already correct first crossing must still remove only 5 * 40.
+        ("near side", 1.0, 10.0, 0.0, 3040.0),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"base": [sign * 20.0, -10, 0], "radius": 10, "height": 20, "body_name": "Start"}));
+        let left = if sign > 0.0 { 5.0 } else { -35.0 };
+        run(&mut s, "solid.box", json!({"corner": [left, -16, 1], "length": 30, "width": 12, "height": 9, "body_name": "Block"}));
+        run(&mut s, "solid.box", json!({"corner": [-1, -12, 4], "length": 1, "width": 4, "height": 3, "body_name": "End"}));
+        run(&mut s, "sketch.create", json!({"plane": "YZ", "name": "Window"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-14, 3], "p1": [-6, 8]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(
+            &mut s,
+            "solid.extrude",
+            json!({"sketch": "Window", "from": [sign * pick, -10, 5.5], "to": [0, -10, 5.5],
+                "start_offset": offset, "operation": "cut", "targets": ["Block"]}),
+        );
+        let check = |s: &mut Session| {
+            assert!(s.model.results.iter().all(|r| r.error.is_none()), "row {case}: {:?}", s.model.results);
+            let measured = body(s, "Block");
+            let volume = measured["volume_mm3"].as_f64().unwrap_or_else(|| panic!("row {case}: {measured}"));
+            assert!((volume - expected).abs() < 1e-5, "row {case}: volume {volume}, want {expected}");
+            assert_eq!(s.model.state().bodies.len(), 3, "row {case}: only Block is cut");
+        };
+        check(&mut s);
+        let doc = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap_or_else(|e| panic!("row {case}: {e:?}"));
+        check(&mut Session::new(doc));
+    }
+}
+
 /// The volume a cut of [`axial_slot`] from y = 0 along -y takes from a body of revolution about z
 /// with outside radius `outer(z)` and a bore of radius `bore`: the integral over z of the
 /// section between the bore and the outside, where the integral of sqrt(r^2 - x^2) over x in

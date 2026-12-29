@@ -57,6 +57,21 @@ pub fn symmetric_offset_intervals(gap: f64, half: f64) -> [(f64, f64); 2] {
     [(gap, gap + half), (-gap - half, -gap)]
 }
 
+/// The crossing nearest a picked level along the extrusion normal.
+/// All crossings of the selected face participate, including two on the same ray.
+/// Equal distances keep the first candidate, so callers supply their preferred tie order.
+/// Non-finite candidates are excluded; a non-finite pick gives no crossing.
+#[must_use]
+pub fn picked_level(levels: impl IntoIterator<Item = f64>, pick: f64) -> Option<f64> {
+    if !pick.is_finite() {
+        return None;
+    }
+    levels
+        .into_iter()
+        .filter(|level: &f64| level.is_finite())
+        .min_by(|a: &f64, b: &f64| (a - pick).abs().total_cmp(&(b - pick).abs()))
+}
+
 /// Distances from a parting plane to the two neutral planes when enlarging the outline.
 /// A wall grows by `distance * tan(angle)` at the parting plane. The least common growth
 /// that removes no material is the larger of the two `height * tan(angle)` values.
@@ -108,6 +123,21 @@ pub fn draft_over(offset: f64, height: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picked_level_keeps_later_crossings_on_the_same_ray() {
+        // A radius-10 cylinder centred 20 along X crosses at X = 10 and 30.
+        assert_eq!(picked_level([10.0, 30.0], 30.0), Some(30.0));
+        assert_eq!(picked_level([-10.0, -30.0], -30.0), Some(-30.0));
+        assert_eq!(picked_level([10.0, 30.0], 10.0), Some(10.0));
+        // Opposite rays, a crossing at the sketch, and the caller's tie order stay intact.
+        assert_eq!(picked_level([10.0, -10.0], -10.0), Some(-10.0));
+        assert_eq!(picked_level([40.0, 0.0], 0.0), Some(0.0));
+        assert_eq!(picked_level([30.0, 10.0], 20.0), Some(30.0));
+        assert_eq!(picked_level([], 10.0), None);
+        assert_eq!(picked_level([f64::NAN, 30.0], 30.0), Some(30.0));
+        assert_eq!(picked_level([30.0], f64::INFINITY), None);
+    }
 
     /// A wall leaning 45 degrees moves as far across as along; the lean is found again from
     /// where the wall ends, whichever way it leans and runs.

@@ -26397,6 +26397,7 @@ fn feature_tools_with_constructor(
                 (None, Some(p)) => height_at(ObjectEnd::From, &tst, from_face, &ss.plane, centre, p.0),
                 (None, None) => 0.0,
             };
+            eprintln!("DIAG extrude-start feature={} pick={:?} name={from_name:?} face={from_face:?} centre={centre:?} from={from}", f.id, extent.from.map(|p| p.0));
             // From Object on a flat face at a slant starts on the face, so both ends follow its
             // slope, unless the design was built when it started at the face's level. With To
             // Object on a curved face, through all or a taper, or on a face within 5 degrees of
@@ -26496,6 +26497,7 @@ fn feature_tools_with_constructor(
             } else {
                 None
             };
+            eprintln!("DIAG extrude-start-mode curved={curved_from:?} kept_level={} reason={curved_level_because:?}", extent.from_curved_level);
             let level_because = match (&slanted_from, &kept_slope) {
                 // The second side's own end keeps the start at the face's level too.
                 (Some(_), _) if extent.to2.is_some() => Some("To Object is set"),
@@ -26605,6 +26607,7 @@ fn feature_tools_with_constructor(
                 }
                 (None, _) => val(vals, &extent.distance, Kind::Length)?,
             };
+            eprintln!("DIAG extrude-run from={from} d={d} to={:?} offset={:?}", extent.to.map(|p| p.0), extent.start_offset);
             // Two Sides: where the second side ends when it runs through all or to an object
             // (#18691), measured as the first side is, from where the extrude starts.
             let second_end = match (extent.through_all2, extent.to2) {
@@ -38912,7 +38915,10 @@ fn height_at(end: ObjectEnd, st: &ModelState, face: Option<(usize, usize)>, plan
     if let Some(square) = square_face_level(st, (bi, fi), plane) {
         return square.level;
     }
-    // Keep the first crossing of the picked face on each side, even if another face is in front.
+    let pick = h(p);
+    // From Object keeps every crossing of the picked face on each side: two crossings can
+    // lie on the same ray, and the picked side can be the second one. To Object still keeps
+    // its first crossing on each side, even if another face is in front.
     // From Object can also start at the profile centre on a curved face. Keep that crossing
     // separately so it cannot hide the opposite side. To Object needs an end away from the sketch.
     let mut hits_centre = false;
@@ -38920,20 +38926,27 @@ fn height_at(end: ObjectEnd, st: &ModelState, face: Option<(usize, usize)>, plan
         if !b.body.is_mesh()
             && let Ok(hits) = b.body.face_hits_by_ray([centre.x, centre.y, centre.z], [dir.x, dir.y, dir.z])
         {
+            eprintln!("DIAG object-height from={} face={fi} centre={centre:?} dir={dir:?} pick={p:?} hits={hits:?}", end == ObjectEnd::From);
             let on_face = b.body.tolerance();
             let (near, beyond) = hits.split_at(hits.partition_point(|hit| hit.distance <= on_face));
             hits_centre |= near.iter().any(|hit| hit.face == fi);
-            return beyond.iter().find(|hit| hit.face == fi).map(|hit| h(centre + dir * hit.distance));
+            let mut levels = beyond.iter().filter(|hit| hit.face == fi).map(|hit| h(centre + dir * hit.distance));
+            return match end {
+                ObjectEnd::From => cad_geom::extrude::picked_level(levels, pick),
+                ObjectEnd::To => levels.next(),
+            };
         }
+        eprintln!("DIAG object-height-fallback from={} face={fi} centre={centre:?} dir={dir:?}", end == ObjectEnd::From);
         ray_face(b, centre, dir).filter(|(_, hit_face)| *hit_face == fi).map(|(t, _)| h(centre + dir * t))
     };
     let [along, against] = [n, n * -1.0].map(meets);
     // A second crossing of this face distinguishes a near and a far side. A lone contact
     // (for example at the edge of a slanted face) keeps the level of the pick.
     let middle = (end == ObjectEnd::From && hits_centre && (along.is_some() || against.is_some())).then(|| h(centre));
-    let pick = h(p);
-    // Nearest the pick's level, with the crossing further along the normal first in a tie.
-    [along, middle, against].into_iter().flatten().min_by(|a, b| (a - pick).abs().total_cmp(&(b - pick).abs())).unwrap_or(pick)
+    // Nearest the pick's level; between rays, prefer along the normal in a tie.
+    let chosen = cad_geom::extrude::picked_level([along, middle, against].into_iter().flatten(), pick).unwrap_or(pick);
+    eprintln!("DIAG object-height from={} face={fi} pick_level={pick} along={along:?} middle={middle:?} against={against:?} chosen={chosen}", end == ObjectEnd::From);
+    chosen
 }
 
 /// The face a To Object pick is on: the nearest face over every solid body, `(body index,

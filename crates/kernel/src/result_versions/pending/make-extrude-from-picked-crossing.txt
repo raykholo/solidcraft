@@ -1,0 +1,1 @@
+make: From Object uses the picked crossing when a curved face crosses the same ray twice (#28026)
