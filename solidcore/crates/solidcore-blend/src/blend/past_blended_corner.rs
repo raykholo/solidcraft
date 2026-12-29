@@ -89,27 +89,28 @@ fn side(
         _ => return Ok(None),
     };
     let Some(others) = others_at(b, far, beside)? else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     let Some([on, seam]) = of_face_first(b, others, wall)? else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     let Some(beyond) = across(b, on, wall)? else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     if across(b, seam, middle)? != Some(beyond) || [on, seam].iter().any(|e| picked.contains(e)) {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     }
     let Some(run) = flat_wedge(k, b, on, tol)?.filter(|w| !w.concave) else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     let Some(normal) = normal_on(&run, beyond) else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     let end = [run.start, run.end]
         .map(|p| (p - at).dot(into))
         .into_iter()
         .fold(f64::NEG_INFINITY, f64::max);
+    eprintln!("P42647 side leaves={leaves} end={end} normal={normal:?}");
     Ok((leaves < end - tol).then_some(Side {
         flat: Flat {
             at: run.start,
@@ -165,7 +166,7 @@ fn behind_corner(
     let line = n0.cross(n1);
     let sine = line.length();
     if sine.is_nan() || sine <= CORNER {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     }
     let along = line * (1.0 / sine);
     let Some(at) = meet(
@@ -179,7 +180,7 @@ fn behind_corner(
         ],
         end.at,
     ) else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     // out along each wall, on the air's side of the other
     let into = [n0.cross(along), n1.cross(along)];
@@ -187,11 +188,11 @@ fn behind_corner(
         let lean = i.dot(other);
         (lean.abs() > CORNER).then(|| if lean > 0.0 { i } else { -i })
     }) else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     let far = [(sides[0].far, i0), (sides[1].far, i1)].map(|(p, i)| (p - at).dot(i));
     if far.iter().any(|&d| d.is_nan() || d <= tol) {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     }
     let corner = |leaves: [f64; 2], radius| Space::Corner {
         at,
@@ -216,7 +217,7 @@ fn behind_corner(
         tan_angle: 0.0,
     }) = implicit_of(k, b, middle)?
     else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     let leaves = radius * (1.0 + i0.dot(i1)) / sine;
     let centre = at + i0 * leaves + n0 * radius;
@@ -225,6 +226,7 @@ fn behind_corner(
         && axis.cross(along).length() <= CORNER
         && (off - along * off.dot(along)).length() <= loose
         && far.iter().all(|d| (d - leaves).abs() <= loose);
+    eprintln!("P42647 corner radius={radius} leaves={leaves} far={far:?} axis={axis:?} along={along:?} off={off:?} loose={loose} -> {round}");
     Ok(round.then(|| corner([leaves; 2], Some(radius))))
 }
 
@@ -243,19 +245,19 @@ fn space(
 ) -> Result<Option<Space>> {
     let [w0, w1] = w.faces;
     let Some(others) = others_at(b, v, w.edge)? else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     let Some([x, y]) = of_face_first(b, others, w0)? else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     let Some(middle) = across(b, x, w0)? else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     if across(b, y, w1)? != Some(middle)
         || w.faces.contains(&middle)
         || [x, y].iter().any(|e| picked.contains(e))
     {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     }
     let [i0, i1] = w.into;
     // on one plane, both contacts within its edges
@@ -279,6 +281,7 @@ fn space(
             {
                 break;
             }
+            eprintln!("P42647 plane rise={rise} from={from} to={to} concave={}", foot.concave);
             on = Some(Space::Plane {
                 flat: Flat {
                     at: end.at,
@@ -295,15 +298,15 @@ fn space(
     for (wall, beside, into) in [(w0, x, i0), (w1, y, i1)] {
         let to = (end.at, into, leaves);
         let Some(s) = side(k, b, [wall, middle], beside, v, to, picked, tol)? else {
-            return Ok(None);
+            return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
         };
         if s.flat.normal.dot(end.out) <= CORNER {
-            return Ok(None);
+            return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
         }
         sides.push(s);
     }
     let [s0, s1] = *sides else {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     };
     behind_corner(k, b, middle, [s0, s1], end, tol, loose)
 }
@@ -434,14 +437,14 @@ pub fn may_apply(b: &Brep, edges: &[EdgeId]) -> Result<bool> {
             .flatten()
         {
             let Some(others) = others_at(b, v, e)? else {
-                return Ok(false);
+                return { eprintln!("P42647 may no at {}", line!()); Ok(false) };
             };
             let Some([x, y]) = of_face_first(b, others, w0)? else {
-                return Ok(false);
+                return { eprintln!("P42647 may no at {}", line!()); Ok(false) };
             };
             let middle = across(b, x, w0)?;
             if middle.is_none() || across(b, y, w1)? != middle {
-                return Ok(false);
+                return { eprintln!("P42647 may no at {}", line!()); Ok(false) };
             }
         }
     }
@@ -463,13 +466,13 @@ pub fn plan(
     round: bool,
 ) -> Result<Option<Vec<PastBlendedCorner>>> {
     if edges.len() != each.len() || !may_apply(b, edges)? {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     }
     let size = calculate_bounding_box(k, &mut *b, BoundingBoxOptions::default())?
         .size()
         .length();
     if !(size > 0.0 && size.is_finite()) {
-        return Ok(None);
+        return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
     }
     let tol = (size * 1e-9).max(1e-9);
     let loose = (size * 1e-6).max(1e-9);
@@ -477,10 +480,10 @@ pub fn plan(
     for (&e, &distance) in edges.iter().zip(each) {
         k.check_cancelled(OP)?;
         let Some(w) = flat_wedge(k, b, e, tol)?.filter(|w| w.concave) else {
-            return Ok(None);
+            return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
         };
         if w.vertices.iter().any(|v| ended.contains(v)) {
-            return Ok(None);
+            return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
         }
         ended.extend(w.vertices);
         let [i0, i1] = w.into;
@@ -491,7 +494,7 @@ pub fn plan(
             distance
         };
         if !(leaves > tol && leaves.is_finite()) {
-            return Ok(None);
+            return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
         }
         let ends = [
             End {
@@ -506,19 +509,20 @@ pub fn plan(
         let mut spaces = Vec::new();
         for (v, end) in w.vertices.into_iter().zip(ends) {
             let Some(s) = space(k, b, &w, v, end, leaves, edges, (tol, loose))? else {
-                return Ok(None);
+                return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
             };
             corners += usize::from(matches!(s, Space::Corner { .. }));
             spaces.push(s);
         }
         let [s0, s1] = *spaces else {
-            return Ok(None);
+            return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
         };
         let Some(piece) = laid_out(&w, [s0, s1], ends, leaves, round.then_some(distance)) else {
-            return Ok(None);
+            return { eprintln!("P42647 plan no at {}", line!()); Ok(None) };
         };
         found.push(piece);
     }
+    eprintln!("P42647 planned corners={corners} {found:?}");
     Ok((corners > 0).then_some(found))
 }
 
@@ -627,5 +631,6 @@ pub fn faces_of(k: &Kernel, piece: &Brep, fill: &PastBlendedCorner) -> Result<[V
             hidden.push(i);
         }
     }
+    eprintln!("P42647 faces of piece {} made={made:?} hidden={hidden:?}", piece.face_list().len());
     Ok([made, hidden])
 }

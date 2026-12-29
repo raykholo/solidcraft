@@ -15886,6 +15886,7 @@ fn past_blended_corner_where_refused(
     options: BlendOptions,
     refused: Error,
 ) -> Result<Vec<usize>> {
+    eprintln!("P42647 refused {refused:?}");
     if !matches!(
         refused,
         Error::TooLarge {
@@ -15898,7 +15899,7 @@ fn past_blended_corner_where_refused(
     let failed = crate::session::failed_so_far();
     let note = crate::session::note();
     let code = crate::session::code_now();
-    match crate::attempts::run_opt("ops.blend.past_blended_corner", || {
+    let tried = crate::attempts::run_opt("ops.blend.past_blended_corner", || {
         past_blended_corner::fill(
             body,
             order,
@@ -15908,7 +15909,9 @@ fn past_blended_corner_where_refused(
             options.contract,
             options.judge,
         )
-    }) {
+    });
+    eprintln!("P42647 tried {tried:?}");
+    match tried {
         Ok(Some(made)) => Ok(made),
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => Err(e),
         Ok(None) | Err(_) => {
