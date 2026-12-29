@@ -2162,6 +2162,9 @@ fn run_work(
         }
         Ok(Ok(())) => (Ok(()), true),
         Ok(Err(e)) => {
+            if call == "SmApiBoolean" {
+                eprintln!("DIAG boolean_session raw={e:?}");
+            }
             DETAIL.with(|d| d.replace(Some(e.to_string())));
             kernel_code = Some(e.failure_code(call));
             (Err(status(e)), true)

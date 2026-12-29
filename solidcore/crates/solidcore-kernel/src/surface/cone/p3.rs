@@ -59,6 +59,10 @@
 //! overlap over the faces' common heights is greatest at an end and within the contact
 //! tolerance, they touch at the end circles' touching points instead of going to the general
 //! intersection, which traced the thin lens between the end circles' crossings.
+//! Equal-radius cylinders with crossing axes use the axes as infinite lines, not the finite
+//! axial segments of the faces (#43426). Their ellipses can cross both face domains while the
+//! axes meet outside one or both segments; the ellipse trimming, not the axis crossing, decides
+//! which portions belong to the faces. The existing axis-distance and radius tolerances stay.
 //! No input-driven recursion is introduced.
 
 use super::p2::Lies;
@@ -73,10 +77,9 @@ use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::extent3d::Extent3d;
 use crate::geom::geom_utility::p1::{
-    circle_coplanar_circle_intersect_in_contact, line_closest_point, line_plane_intersect,
-    parallelogram_cross_vectors, CircleCircle,
+    circle_coplanar_circle_intersect_in_contact, line_closest_point, line_line_closest_point,
+    line_plane_intersect, parallelogram_cross_vectors, CircleCircle,
 };
-use crate::geom::geom_utility::p2::segment_segment_intersect;
 use crate::geom::tol::{
     approx_tol3d, are_same_to_tol, contact_tol_3d, is_zero, within_contact_tol,
 };
@@ -1477,10 +1480,20 @@ impl Cone {
             {
                 return Ok(true);
             }
-            let points = segment_segment_intersect(bottom, top, other_bottom, other_top, tol)?;
-            let [point] = points.as_slice() else {
+            // The two ellipses depend on the infinite axes. A face can start beyond their
+            // crossing and still hold part of an ellipse (a round rolling past a narrow face
+            // does exactly that). Clip the ellipses to both domains below, not the axes here.
+            let (along, other_along) =
+                line_line_closest_point(origin, axis, other_origin, other_axis)?;
+            let point = origin + along * axis;
+            let other_point = other_origin + other_along * other_axis;
+            eprintln!(
+                "DIAG cylinder_axes r={} other_r={} point={point:?} other_point={other_point:?} tol={tol}",
+                self.top_radius(), other.top_radius()
+            );
+            if point.distance(other_point) > max2(tol, EFF_ZERO) {
                 return Ok(true);
-            };
+            }
             let (vec1, vec2) = parallelogram_cross_vectors(
                 axis,
                 other_axis,
@@ -1498,8 +1511,8 @@ impl Cone {
                 };
                 for y in [y, -y] {
                     let mut frame = Axis2Placement::IDENTITY;
-                    frame.set_canonical(*point, x, y)?;
-                    add_ellipse_intervals_trimmed_to_two_cones(
+                    frame.set_canonical(point, x, y)?;
+                    let trimmed = add_ellipse_intervals_trimmed_to_two_cones(
                         k,
                         frame.origin(),
                         frame.x_axis(),
@@ -1514,7 +1527,12 @@ impl Cone {
                         tol,
                         &mut out.curves_3d,
                         &mut degenerate,
-                    )?;
+                    );
+                    eprintln!(
+                        "DIAG cylinder_ellipse result={trimmed:?} arcs={} points={}",
+                        out.curves_3d.len(), degenerate.len()
+                    );
+                    trimmed?;
                 }
             }
             let count = out.curves_3d.len();
@@ -2114,6 +2132,9 @@ impl Cone {
             }
             _ => true,
         };
+        if matches!(target, IntersectTarget::Cone(_)) {
+            eprintln!("DIAG cone_dispatch general={needs_more} arcs={}", out.curves_3d.len());
+        }
         if needs_more {
             // DoIntersection resets every native output before its general solve.
             *out = SurfaceIntersection::default();
@@ -2232,6 +2253,89 @@ mod tests {
                     (swept - 4.0 * PI).abs() < 1e-6,
                     "{wider:e} {miss:e} {turn}: {swept}"
                 );
+            }
+        }
+    }
+
+    /// Two radius-two cylinders about z and y, both trimmed to axial heights [1, 3].
+    /// Their axes meet at the origin, outside both segments, but their walls meet in the
+    /// ellipse y = z, x^2 + z^2 = 4, with 1 <= z <= 2. Its ends are (+/-sqrt(3), 1, 1)
+    /// and it passes through (0, 2, 2). The other ellipse, y = -z, is outside the domains.
+    /// Testing finite axis segments asked for the general intersector instead of this arc.
+    #[test]
+    fn crossing_cylinder_axes_need_not_meet_inside_either_face() {
+        let k = Kernel::default();
+        for turned in [false, true] {
+            let orient = |p: Vec3| {
+                if turned {
+                    Vec3::new(p.z, p.x, p.y)
+                } else {
+                    p
+                }
+            };
+            for reverse in [false, true] {
+                for swap in [false, true] {
+                    let start = if reverse { 3.0 } else { 1.0 };
+                    let sign = if reverse { -1.0 } else { 1.0 };
+                    let cylinder = |origin, y| {
+                        let mut c = Cone::new_cylinder_bounded(
+                            orient(origin),
+                            orient(Vec3::X),
+                            orient(y),
+                            2.0,
+                            0.0,
+                            360.0,
+                            2.0,
+                            swap,
+                            false,
+                            false,
+                        );
+                        c.make_nurb(&k).unwrap();
+                        c
+                    };
+                    let a = cylinder(Vec3::new(0.0, 0.0, start), sign * Vec3::Y);
+                    let b = cylinder(Vec3::new(0.0, start, 0.0), -sign * Vec3::Z);
+                    let da = a.rev().base().natural_uv_domain();
+                    let db = b.rev().base().natural_uv_domain();
+                    for (a, da, b, db) in [(&a, da, &b, db), (&b, db, &a, da)] {
+                        let (more, found) = a
+                            .intersect_with_cone(&k, &da, b, &db, Some(1e-8))
+                            .unwrap();
+                        assert!(!more, "turned={turned}, reverse={reverse}, swap={swap}");
+                        assert!(!found.curves_3d.is_empty());
+                        for curve in &found.curves_3d {
+                            assert!(matches!(curve.kind(), CurveKind::Ellipse(_)));
+                            let interval = curve.natural_interval();
+                            for i in 0..=16_u8 {
+                                let p = curve
+                                    .evaluate_point(
+                                        &k,
+                                        interval.min() + interval.length() * f64::from(i) / 16.0,
+                                    )
+                                    .unwrap();
+                                let p = if turned {
+                                    Vec3::new(p.y, p.z, p.x)
+                                } else {
+                                    p
+                                };
+                                assert!((p.y - p.z).abs() < 1e-10, "{p:?}");
+                                assert!((p.x * p.x + p.z * p.z - 4.0).abs() < 1e-10);
+                                assert!(p.z >= 1.0 - 1e-8 && p.z <= 2.0 + 1e-8);
+                            }
+                        }
+                        for p in [
+                            Vec3::new(-3.0_f64.sqrt(), 1.0, 1.0),
+                            Vec3::new(0.0, 2.0, 2.0),
+                            Vec3::new(3.0_f64.sqrt(), 1.0, 1.0),
+                        ] {
+                            let present = found
+                                .curves_3d
+                                .iter()
+                                .any(|curve| ellipse_contains(&k, curve, orient(p)).unwrap());
+                            assert!(present, "missing {p:?}");
+                        }
+                    }
+                }
             }
         }
     }

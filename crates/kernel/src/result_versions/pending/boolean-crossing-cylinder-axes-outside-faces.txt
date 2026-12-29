@@ -1,0 +1,1 @@
+boolean: equal-radius cylinders whose axes cross outside their finite axial spans intersect along the analytic ellipses clipped to both face domains (#43426)

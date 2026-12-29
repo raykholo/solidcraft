@@ -703,6 +703,9 @@ fn matched_pair(
     } else {
         sm::boolean_with_empty_crossing_diagnostic(k, a, b, operation(op))
     };
+    if let Err(e) = &res {
+        eprintln!("DIAG boolean_kernel op={op:?} raw={e:?}");
+    }
     let done = finish_or_refute_empty(
         k,
         res,
@@ -713,6 +716,12 @@ fn matched_pair(
         coarser,
     )
     .and_then(|d| held.refute(k, d));
+    match &done {
+        Err(e) => eprintln!("DIAG boolean_finish op={op:?} error={e:?}"),
+        Ok(Done::Refused(e)) => eprintln!("DIAG boolean_finish op={op:?} refused={e:?}"),
+        Ok(Done::Empty) => eprintln!("DIAG boolean_finish op={op:?} empty"),
+        Ok(Done::Body(..)) => eprintln!("DIAG boolean_finish op={op:?} body"),
+    }
     let done = match op {
         BooleanOp::Union => misplaced_as_refusal(done),
         _ => done,

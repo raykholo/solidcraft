@@ -1,0 +1,1 @@
+blend: rounds on edges taken whole by a larger round use the exact cylinder intersections even when their axes meet beyond a face, retaining all three rounds on a narrow block (#43426)

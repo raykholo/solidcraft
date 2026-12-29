@@ -10542,7 +10542,8 @@ fn blend_session(
 
 /// `made`, the blend on `body` that an overflowing blend took the edges of `left` out of, with
 /// their own blends too ([`taken_whole::with_taken_edges`]); as it is, `body` untouched, where
-/// those do not build.
+/// those do not build. Those picks keep their [`Blended::dropped`] flags: callers must report
+/// them as left out, not treat this partial body as having every requested blend.
 ///
 /// # Errors
 /// A cancellation, the fuel run out, or the body changed meanwhile.
