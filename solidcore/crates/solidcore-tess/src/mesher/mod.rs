@@ -363,6 +363,10 @@ fn plan_with_stations(
         why,
         tangled,
     } = prepare(b, tol, turn, purpose, stations)?;
+    #[cfg(test)]
+    for (fi, fb) in boundaries.iter().enumerate() {
+        eprintln!("DIAG prepared face={fi} tol={tol:?} mesh={} size={:?} reach={} why={:?} tangled={tangled:?} loops={:?} lines={:?}", matches!(purpose, Purpose::Mesh(_)), sizes.get(fi), fb.reach, why.get(fi), fb.loops, fb.lines);
+    }
     let curved = evals
         .iter()
         .filter(|e| !matches!(***e, EvalSurface::Plane { .. }))
@@ -3684,6 +3688,10 @@ fn plan_or_fill_split(
             may_split,
         ),
     };
+    #[cfg(test)]
+    if let Err(error) = &strict {
+        eprintln!("DIAG strict face={fi} mesh={} error={error}", matches!(purpose, Purpose::Mesh(_)));
+    }
     if let Purpose::Mesh(_) = purpose {
         return strict.map(|planned| (planned, stats));
     }
@@ -3712,7 +3720,12 @@ fn plan_or_fill_split(
                     });
                     Ok((fp, stats))
                 }
-                Err(_) => Err(first),
+                Err(error) => {
+                    #[cfg(test)]
+                    eprintln!("DIAG lenient face={fi} error={error}");
+                    let _ = error;
+                    Err(first)
+                }
             }
         }
     }
@@ -4756,6 +4769,8 @@ fn plan_face_split(
         ranges,
         seamed,
     } = polygons(s, loops, rules, h, reach).map_err(fail)?;
+    #[cfg(test)]
+    eprintln!("DIAG polygons face={fi} mesh={} lenient={} seamed={seamed} ranges={ranges:?} uv={uvs:?} fixed={fixed:?}", matches!(purpose, Purpose::Mesh(_)), lenient == Lenient::Yes);
     if uvs.len() < 3 {
         return Err(fail("degenerate boundary"));
     }
@@ -4776,6 +4791,8 @@ fn plan_face_split(
     let polys: Vec<&[[f64; 2]]> = ranges.iter().filter_map(|r| uvs.get(r.clone())).collect();
     let step = [h / speed[0], h / speed[1]];
     let delaunay = || {
+        #[cfg(test)]
+        eprintln!("DIAG layout face={fi} delaunay");
         // A flat face with no size asked of it: the boundary nodes alone, no interior seeds.
         let seeds = if bare {
             Vec::new()
@@ -4839,6 +4856,10 @@ fn plan_face_split(
         // refinement adds.
         let nb = uvs.len();
         let caps = pole_caps(s, &uvs, &fixed, &ranges, reach).map_err(|why| fail(&why))?;
+        #[cfg(test)]
+        for cap in &caps {
+            eprintln!("DIAG cap face={fi} loop={} copies={:?} before={} after={} off={}", cap.lp, cap.copies, cap.before, cap.after, !ring_off_boundary(cap, &uvs, &fixed, &ranges).is_empty());
+        }
         // A ring through boundary nodes farther from the pole than a ring may lie would have
         // chords off the surface by more than the tolerance at the fan's angle: the edges take
         // nodes at the ring's reach first, and the face is planned again ([`plan_at`]).
@@ -4887,6 +4908,8 @@ fn plan_face_split(
                 .flatten()
                 .collect();
             if !far.is_empty() {
+                #[cfg(test)]
+                eprintln!("DIAG cap-split face={fi} sides={}", far.len());
                 return Ok(Planned::Split(far, Vec::new()));
             }
         }
@@ -5054,6 +5077,8 @@ fn plan_face_split(
         }
         let fans = tris.len()..tris.len() + fan.len();
         tris.extend(fan);
+        #[cfg(test)]
+        eprintln!("DIAG mesh-before-shaping face={fi} triangles={tris:?} extra={:?}", meshed.extra);
         for q in &meshed.extra {
             nodes.push(*q);
             pos.push(
@@ -5167,6 +5192,8 @@ fn plan_face_split(
         } else {
             None
         };
+        #[cfg(test)]
+        eprintln!("DIAG layout face={fi} display-quad={}", quad.is_some());
         let mut division = division::Division::new(s, bbox, rules, h);
         let grid_cap = if quad.is_some() {
             grid::MAX_STRUCTURED_GRID
@@ -5237,6 +5264,8 @@ fn plan_face_split(
         };
         match structured {
             Some(r) => {
+                #[cfg(test)]
+                eprintln!("DIAG layout face={fi} structured-or-coons");
                 if planar {
                     stats.planar += 1;
                 } else {
@@ -5293,6 +5322,8 @@ fn plan_face_split(
                 };
                 match trimmed {
                     Some(r) => {
+                        #[cfg(test)]
+                        eprintln!("DIAG layout face={fi} trimmed");
                         stats.structured += 1;
                         r
                     }
@@ -5315,6 +5346,8 @@ fn plan_face_split(
     // imported sliver, its short sides within the vertices' tolerance) is made of them alone:
     // both edges have the same nodes, and the faces either side of it meet there.
     if lenient == Lenient::No && !closed_boundary(&ranges, &fixed, &uvs, &triangles) {
+        #[cfg(test)]
+        eprintln!("DIAG boundary-failed face={fi} mesh={} extra={extra:?} triangles={triangles:?}", matches!(purpose, Purpose::Mesh(_)));
         return Err(fail("triangulation does not follow the boundary"));
     }
     // At a pole the boundary has two copies of one node: a triangle on both copies has two
@@ -5843,7 +5876,7 @@ fn closed_boundary(
             .count();
         crossed % 2 == 0
     };
-    runs.iter().all(|(k, &(fwd, bwd, ends))| match sides.get(k) {
+    let follows = runs.iter().all(|(k, &(fwd, bwd, ends))| match sides.get(k) {
         Some(&t) => {
             if fwd + bwd == 1 {
                 t == 1
@@ -5854,7 +5887,12 @@ fn closed_boundary(
         None => fwd == bwd && outside(*k, ends),
     }) && sides
         .iter()
-        .all(|(k, &m)| runs.contains_key(k) || m == 2)
+        .all(|(k, &m)| runs.contains_key(k) || m == 2);
+    #[cfg(test)]
+    if !follows {
+        eprintln!("DIAG boundary-counts canonical={one:?} runs={runs:?} triangle-sides={sides:?}");
+    }
+    follows
 }
 
 #[cfg(test)]

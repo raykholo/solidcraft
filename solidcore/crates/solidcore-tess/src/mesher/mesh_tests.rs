@@ -23,6 +23,116 @@ fn record(body: &solidcore_ops::Body) -> brep::Brep {
     body.to_record().expect("the body's record").0
 }
 
+/// Diagnostic for the two joined cylinder/ball parts in #43471. This deliberately records
+/// meshing failures instead of stopping at the first one: both paths need their branch data.
+/// The cap case has volume π(43.5²·44.5 + 1.2²(7 − 1.2/3)) = 84214.629π mm³;
+/// the ball's radial extent is only 13.4, so it cannot intersect the cylinder wall.
+#[test]
+#[allow(clippy::too_many_lines)] // Keep both paths and all reported inputs in one diagnostic run.
+fn diagnose_coarse_joined_cylinder_and_ball() {
+    let cases = [
+        (
+            "wall", true, [11.769785524327235, 20.717351064313867, 24.664585615455945],
+            13.715389616410391, 3.0, [12.69887686659662, 10.88241197440936, 26.485398227243824],
+            7.779986113883583,
+        ),
+        ("cap", false, [0.0; 3], 43.5, 44.5, [6.4, 0.0, 38.7], 7.0),
+    ];
+    for (name, along_x, base, radius, height, centre, ball_radius) in cases {
+        for mirror in [false, true] {
+            let what = format!("{name}, mirror={mirror}");
+            let cylinder = make_cylinder([0.0; 3], radius, height)
+                .unwrap_or_else(|e| panic!("{what}: cylinder: {e:?}"));
+            let axes = if along_x {
+                [[0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]
+            } else {
+                [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+            };
+            cylinder.transform(&[axes[0], axes[1], axes[2], [base[0], base[1], base[2], 1.0]])
+                .unwrap_or_else(|e| panic!("{what}: cylinder placement: {e:?}"));
+            let ball = make_sphere(centre, ball_radius)
+                .unwrap_or_else(|e| panic!("{what}: ball: {e:?}"));
+            if mirror {
+                let reflection = [
+                    [-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0],
+                ];
+                for operand in [&cylinder, &ball] {
+                    operand.transform(&reflection)
+                        .unwrap_or_else(|e| panic!("{what}: mirror: {e:?}"));
+                }
+            }
+            let joined = boolean(cylinder, ball, BooleanOp::Union)
+                .unwrap_or_else(|e| panic!("{what}: union: {e:?}"))
+                .unwrap_or_else(|| panic!("{what}: empty union"));
+            let b = joined.to_record()
+                .unwrap_or_else(|e| panic!("{what}: body record: {e:?}")).0;
+            let json = serde_json::to_string(&b)
+                .unwrap_or_else(|e| panic!("{what}: record: {e:?}"));
+            let volume = joined.volume(1e-9)
+                .unwrap_or_else(|e| panic!("{what}: volume: {e:?}"));
+            // Exact coordinate bounds of the union, independent of its artificial seams.
+            let spans = if along_x {
+                [2.0 * ball_radius, base[1] + radius - (centre[1] - ball_radius), 2.0 * radius]
+            } else {
+                [2.0 * radius, 2.0 * radius, centre[2] + ball_radius]
+            };
+            let physical_size = spans.iter().map(|s| s * s).sum::<f64>().sqrt();
+            // Reproduce the adapter's `span_of`: vertices and three points along every edge.
+            // Its display-quality size is a characteristic span, not the exact solid's AABB.
+            let mut samples: Vec<_> = b.vertices.iter().map(|v| v.point).collect();
+            for edge in &b.edges {
+                if let Ok(curve) = solidcore_ops::eval_curve::ExactCurve::read(edge.parameters()) {
+                    let [lo, hi] = edge.interval;
+                    for fraction in [0.25, 0.5, 0.75] {
+                        if let Some(p) = curve.point(lo + fraction * (hi - lo)).filter(|p| p.is_finite()) {
+                            samples.push([p.x, p.y, p.z]);
+                        }
+                    }
+                }
+            }
+            let mut bounds = [(f64::INFINITY, f64::NEG_INFINITY); 3];
+            for point in samples {
+                for ((lo, hi), x) in bounds.iter_mut().zip(point) {
+                    *lo = lo.min(x);
+                    *hi = hi.max(x);
+                }
+            }
+            let size = bounds.iter().map(|(lo, hi)| (hi - lo) * (hi - lo)).sum::<f64>().sqrt();
+            eprintln!("DIAG case={what} size={size} physical-size={physical_size} volume={volume} faces={} record={json}", b.faces.len());
+            for (label, tolerance) in [
+                ("normal", crate::MeshTolerance::display(size * 0.001)),
+                ("coarse", crate::MeshTolerance {
+                    chord: size * 0.003,
+                    angle: Some(30_f64.to_radians()),
+                }),
+                ("validity", crate::MeshTolerance::chord((size * 0.01).min(1.0))),
+            ] {
+                eprintln!("DIAG begin={what} display={label} tolerance={tolerance:?}");
+                match crate::plan(&b, &tolerance, size) {
+                    Ok((plan, stats)) => {
+                        let counts: Vec<_> = plan.faces.iter().map(|f| f.triangles.len()).collect();
+                        eprintln!("DIAG end={what} display={label} triangles={counts:?} stats={stats:?}");
+                    }
+                    Err(error) => eprintln!("DIAG end={what} display={label} error={error}"),
+                }
+            }
+            for chord in [0.2, 0.5, 1.0, 2.0] {
+                eprintln!("DIAG begin={what} mesh-chord={chord}");
+                match crate::mesh(&b, &MeshSpec::chord(chord), size, None) {
+                    Ok((plan, stats)) => {
+                        let counts: Vec<_> = plan.faces.iter().map(|f| f.triangles.len()).collect();
+                        let (_, refused) = plan.welded()
+                            .unwrap_or_else(|e| panic!("{what}: chord {chord}: welding: {e:?}"));
+                        eprintln!("DIAG end={what} mesh-chord={chord} triangles={counts:?} refused={refused:?} stats={stats:?}");
+                    }
+                    Err(error) => eprintln!("DIAG end={what} mesh-chord={chord} error={error}"),
+                }
+            }
+        }
+    }
+}
+
 /// tangency-labs/solidcraft#14915: a plate 60 x 60 x 10 with a ball of radius 20 sunk 0.1 mm into
 /// its top (centre at z = 19.9), joined: the two meet at under 6 degrees round a circle of radius
 /// 1.9975 on the plate's top face. Its box diagonal: 98.44.
