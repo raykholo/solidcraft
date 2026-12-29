@@ -1,0 +1,1 @@
+offset: restored straight foot and rim tubes keep their exact cylindrical supports instead of spline continuations (#42719)

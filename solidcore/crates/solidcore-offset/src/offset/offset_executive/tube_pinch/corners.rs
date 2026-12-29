@@ -41,7 +41,9 @@ use crate::nurbs::b_spline_curve::{BSplineCurve, NurbCircleParam};
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::query::api_queries::face_bounding_box;
-use crate::surface::surface::SurfaceKind;
+use crate::surface::cone::p1::Cone;
+use crate::surface::implicit::{curve_off_bound, Implicit};
+use crate::surface::surface::{Surface, SurfaceKind};
 use crate::sweep::directed;
 use crate::topology::brep::p1 as bp1;
 use crate::topology::brep::p2::{is_manifold_solid, ArenaNotifyState};
@@ -367,11 +369,17 @@ pub(super) fn pinched_corners(k: &Kernel, b: &Brep, d: f64) -> Result<Vec<Corner
 
 /// A face to rebuild: its surface, its loops (each curve with how it is run) and whether it is
 /// a plane.
-type Rebuilt = (
-    Option<crate::surface::surface::Surface>,
-    Vec<Vec<(Curve, OrientType)>>,
-    bool,
-);
+type Rebuilt = (Option<Surface>, Vec<Vec<(Curve, OrientType)>>, bool);
+
+/// A straight rim's tube, known from the arc it meets, not recognised from an extended net.
+struct Tube {
+    /// The meridian's frame: origin on the tube axis, X towards the offset ledge, Y towards
+    /// the upright, Z along the straight rim.
+    meridian: Axis2Placement,
+    radius: f64,
+    /// The straight edge at the ledge, whose directed run fixes the chart's sense.
+    ledge: EdgeId,
+}
 
 /// Edits to make to a B-rep's faces, then the faces rebuilt on their own surfaces from their
 /// loops' curves and sewn ([`rebuild`]).
@@ -381,6 +389,8 @@ struct Edits {
     gone: Vec<FaceId>,
     /// Faces rebuilt from their loops' curves with the edits below.
     rebuilt: Vec<FaceId>,
+    /// Exact supports of the straight tubes whose boundaries are being restored.
+    tubes: Vec<(FaceId, Tube)>,
     /// Straight edges whose end at a point moves to another: (edge, from, to).
     moves: Vec<(EdgeId, Point3, Point3)>,
     /// Edges dropped from the loops they are in, or put in place by another curve.
@@ -572,6 +582,43 @@ fn carry_attributes(b: &Brep, f: FaceId, made: &mut Brep) -> Result<()> {
     Ok(())
 }
 
+/// The exact support of a restored straight tube. Its radius and axis come from the same
+/// construction as its new meridians. A spline continuation need not lie on a cylinder outside
+/// the final trims, so recognising or relabelling that whole net is not this construction.
+///
+/// The old face's exact box bounds the axial range; one radius beyond each end and one quarter
+/// turn beyond each meridian keep the new trims inside the support's artificial domain. These
+/// are domain bounds, not geometric tolerances. At the ledge, the face's interior is towards
+/// the meridian's Y, so `along cross Y` gives its normal. This preserves the loop's sense even
+/// for a swapped or reversed chart without evaluating the extended net. No old parameter map is
+/// carried onto the new chart: the cylinder itself is its definition, all trims built afresh.
+fn tube_surface(k: &Kernel, b: &Brep, f: FaceId, tube: &Tube, along: Vec3) -> Result<Surface> {
+    let frame = tube.meridian;
+    let (origin, axis) = (frame.origin(), frame.z_axis());
+    let mut lo = 0.0_f64;
+    let mut hi = 0.0_f64;
+    for p in face_bounding_box(k, b, f, true)?.corners() {
+        let h = (p - origin).dot(axis);
+        lo = lo.min(h);
+        hi = hi.max(h);
+    }
+    lo -= tube.radius;
+    hi += tube.radius;
+    let inside_out = along.cross(frame.y_axis()).dot(frame.x_axis()) < 0.0;
+    Ok(Surface::from(Cone::new_cylinder_bounded(
+        origin + axis * lo,
+        frame.x_axis(),
+        frame.y_axis(),
+        tube.radius,
+        -90.0,
+        180.0,
+        hi - lo,
+        false,
+        inside_out,
+        false,
+    )))
+}
+
 /// `b` with `edits` made: the faces to rebuild remade on their surfaces from their loops' edited
 /// curves, the faces to delete gone, the sheets merged, all sewn into a solid; `None` where it
 /// does not close into a manifold solid. The faces may bound a cavity of `b`: they are put back
@@ -586,6 +633,11 @@ fn rebuild(k: &mut Kernel, b: &Brep, edits: Edits) -> Result<Option<Brep>> {
             return Ok(None);
         };
         let planar = matches!(surface.kind(), SurfaceKind::Plane(_));
+        let tube = edits.tubes.iter().find(|(tube, _)| *tube == f);
+        let mut tube_along = Vec3::ZERO;
+        eprintln!("DIAG rebuild face={f:?} input={} tube={} fitted={} definition={}",
+            surface.class_string(), tube.is_some(), surface.net_is_fitted(),
+            surface.procedural_definition().is_some());
         let Some(fu) = face2::outer_faceuse(b, f)? else {
             return Ok(None);
         };
@@ -612,6 +664,10 @@ fn rebuild(k: &mut Kernel, b: &Brep, edits: Edits) -> Result<Option<Brep>> {
                     };
                 }
                 if let Some(c) = edited_curve(k, b, e, &edits, tol)? {
+                    if tube.is_some_and(|(_, tube)| tube.ledge == e) {
+                        let (start, end) = run_ends(k, &c, o)?;
+                        tube_along = end - start;
+                    }
                     chain.push((c, o));
                 }
             }
@@ -628,7 +684,37 @@ fn rebuild(k: &mut Kernel, b: &Brep, edits: Edits) -> Result<Option<Brep>> {
                 loops.push(ordered);
             }
         }
-        made.push((Some(surface.copy(k)?), loops, planar));
+        // An analytic tube already has its exact support and keeps its definition/chart.
+        let support = match tube {
+            Some((_, tube))
+                if !matches!(surface.kind(), SurfaceKind::Cone(c) if c.is_cylinder()) =>
+            {
+                tube_surface(k, b, f, tube, tube_along)?
+            }
+            _ => surface.copy(k)?,
+        };
+        eprintln!("DIAG support face={f:?} output={} along={tube_along:?}", support.class_string());
+        if let Some((_, tube)) = tube {
+            let implicit = Implicit::Cone {
+                origin: tube.meridian.origin(),
+                axis: tube.meridian.z_axis(),
+                radius: tube.radius,
+                tan_angle: 0.0,
+            };
+            eprintln!("DIAG exact tube face={f:?} support={implicit:?}");
+            for (li, boundary) in loops.iter().enumerate() {
+                for (ci, (curve, orientation)) in boundary.iter().enumerate() {
+                    let bound = match curve.kind() {
+                        crate::curve::curve::CurveKind::BSpline(net) => curve_off_bound(net, &implicit),
+                        crate::curve::curve::CurveKind::Line(line) => line.base_with_nurb()
+                            .and_then(|net| curve_off_bound(&net, &implicit)),
+                        _ => Ok(None),
+                    };
+                    eprintln!("DIAG boundary face={f:?} loop={li} curve={ci} orientation={orientation:?} off_bound={bound:?}");
+                }
+            }
+        }
+        made.push((Some(support), loops, planar));
     }
     // the copy's faces to remove: found again by matching boxes (the copy numbers afresh)
     let mut wanted: Vec<Extent3d> = Vec::new();
@@ -709,7 +795,13 @@ fn rebuild(k: &mut Kernel, b: &Brep, edits: Edits) -> Result<Option<Brep>> {
         })();
         fresh.set_editing_enabled(false);
         fresh.refresh_cached_topology();
+        eprintln!("DIAG sheet source={source:?} built={built:?}");
         built?;
+        for f in bp1::faces(&fresh, None)? {
+            if let Some(s) = face2::surface(&fresh, f)? {
+                eprintln!("DIAG sheet source={source:?} kind={}", s.class_string());
+            }
+        }
         if edits.keep_attributes {
             carry_attributes(b, source, &mut fresh)?;
         }
@@ -733,6 +825,17 @@ fn rebuild(k: &mut Kernel, b: &Brep, edits: Edits) -> Result<Option<Brep>> {
     }
     let sewn = crate::heal::stitch::p2::stitch_into_solid(k, &mut x)?;
     x.refresh_cached_topology();
+    eprintln!("DIAG sewn solid={}", sewn.produces_a_solid);
+    for f in bp1::faces(&x, None)? {
+        if let Some(s) = face2::surface(&x, f)? {
+            match s.kind() {
+                SurfaceKind::Cone(c) if c.is_cylinder() => {
+                    eprintln!("DIAG sewn face={f:?} cylinder radius={} frame={:?}", c.radius(0.0), c.rev.position);
+                }
+                _ => eprintln!("DIAG sewn face={f:?} kind={}", s.class_string()),
+            }
+        }
+    }
     Ok((sewn.produces_a_solid && is_manifold_solid(&x)?).then_some(x))
 }
 
@@ -743,8 +846,7 @@ pub(super) fn sharpened(k: &mut Kernel, b: &Brep, corners: &[Corner]) -> Result<
     let mut edits = Edits::default();
     for c in corners {
         let surface = face2::surface(b, c.wall)?;
-        let Some(SurfaceKind::Cone(cyl)) = surface.map(crate::surface::surface::Surface::kind)
-        else {
+        let Some(SurfaceKind::Cone(cyl)) = surface.map(Surface::kind) else {
             return Ok(None);
         };
         let frame = cyl.rev.position;
@@ -983,9 +1085,13 @@ pub(in crate::offset::offset_executive) fn cornered(
             .push((top, l0, short_arc(centre, rho, ends[0], ends[1])?));
         // the end meridians: the arcs of radius d about the arc's ends, from the top down
         // to the apex
-        let meridian = |end: Point3, u: Vec3| -> Result<Curve> {
+        let meridian_frame = |origin: Point3, u: Vec3| -> Result<Axis2Placement> {
             let mut frame = Axis2Placement::IDENTITY;
-            frame.set_canonical(end - a * d, a, u * -1.0)?;
+            frame.set_canonical(origin, a, -u)?;
+            Ok(frame)
+        };
+        let meridian = |origin: Point3, u: Vec3| -> Result<Curve> {
+            let frame = meridian_frame(origin, u)?;
             Ok(Curve::from(BSplineCurve::create_circle_segment(
                 3,
                 &frame,
@@ -995,8 +1101,20 @@ pub(in crate::offset::offset_executive) fn cornered(
                 NurbCircleParam::Quadratic,
             )?))
         };
-        edits.adds.push((cyl0, l0, meridian(ends[0], u0)?));
-        edits.adds.push((cyl1, l1, meridian(ends[1], u1)?));
+        edits.adds.push((cyl0, l0, meridian(rim.ends[0], u0)?));
+        edits.adds.push((cyl1, l1, meridian(rim.ends[1], u1)?));
+        for (face, ledge, origin, u) in [(cyl0, l0, rim.ends[0], u0), (cyl1, l1, rim.ends[1], u1)] {
+            if !edits.tubes.iter().any(|(f, _)| *f == face) {
+                edits.tubes.push((
+                    face,
+                    Tube {
+                        meridian: meridian_frame(origin, u)?,
+                        radius: d,
+                        ledge,
+                    },
+                ));
+            }
+        }
         for f in [top, cyl0, cyl1] {
             if !edits.rebuilt.contains(&f) {
                 edits.rebuilt.push(f);
@@ -1005,9 +1123,9 @@ pub(in crate::offset::offset_executive) fn cornered(
         // the torus patch: a meridian turned about the axis across the arc, from the end
         // the turn about `a` leaves towards the other
         let (from, u_from, to_u) = if a.cross(u0).dot(u1) > 0.0 {
-            (ends[0], u0, u1)
+            (rim.ends[0], u0, u1)
         } else {
-            (ends[1], u1, u0)
+            (rim.ends[1], u1, u0)
         };
         let span = det::acos(u_from.dot(to_u).clamp(-1.0, 1.0)).to_degrees();
         let section = [meridian(from, u_from)?];

@@ -6048,6 +6048,7 @@ fn with_foot_corners<B: std::borrow::Borrow<Brep>>(
         return Ok(None);
     }
     let arcs = super::foot_corner::foot_arcs(kernel, original.borrow(), -distance, open)?;
+    eprintln!("DIAG foot arcs={} wall={}", arcs.len(), -distance);
     if arcs.is_empty() {
         return Ok(None);
     }
@@ -6059,6 +6060,7 @@ fn with_foot_corners<B: std::borrow::Borrow<Brep>>(
     };
     let whole =
         super::foot_corner::restored(kernel, original.borrow(), &made, &arcs, -distance, open)?;
+    eprintln!("DIAG restored present={}", whole.is_some());
     let Some(mut whole) = whole else {
         return Ok(None);
     };

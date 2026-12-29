@@ -23043,10 +23043,15 @@ impl Boss {
 
 /// A plate with `boss` joined on it, the boss's chosen uprights rounded by `r`, then its foot by
 /// `f` all round.
-#[allow(clippy::disallowed_methods)] // the test body's pick points
 fn footed_boss(boss: &Boss, r: f64, f: f64) -> Body {
+    footed_boss_on_plate(boss, r, f, FOOT_PLATE)
+}
+
+/// [`footed_boss`] on a plate of the given size, for shells with the report's dimensions.
+#[allow(clippy::disallowed_methods)] // the test body's pick points
+fn footed_boss_on_plate(boss: &Boss, r: f64, f: f64, plate: [f64; 3]) -> Body {
     use crate::sweep::{extrude, Curve, DraftCorner};
-    let floor = FOOT_PLATE[2];
+    let floor = plate[2];
     let n = boss.outline.len();
     // (from inside the plate, so that the two overlap)
     let lines: Vec<Curve> = (0..n)
@@ -23067,7 +23072,7 @@ fn footed_boss(boss: &Boss, r: f64, f: f64) -> Body {
         true,
     )
     .unwrap();
-    let plate = make_box([0.0; 3], FOOT_PLATE).unwrap();
+    let plate = make_box([0.0; 3], plate).unwrap();
     let body = crate::boolean::boolean(plate, up, crate::BooleanOp::Union)
         .unwrap()
         .unwrap();
@@ -23166,6 +23171,123 @@ fn a_boss_with_a_rounded_foot_shells_past_its_upright_rounds() {
     let turn = crate::affine::rotation([7.0, -3.0, 2.0], [0.48, 0.6, 0.64], 0.7).unwrap();
     let misses = footed_boss_misses(&boss, r, f, Some(&turn), &[3.9, 4.1, 5.5]);
     assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// solidcraft#42719: the 307.512 x 295.488 x 45.004 plate with a centred
+/// 130.084 x 152.652 x 90.064 boss, upright rounds 11.456, foot round 19.292.
+/// The hollow's foot cylinders have the unchanged axes and radius `f + t = 32.476` at
+/// `t = 13.184`. Their straight floor-contact lines span 130.084 - 2r = 107.172 and
+/// 152.652 - 2r = 129.740. Derive the volume from horizontal sections, with
+/// `A = 130.084 * 152.652`, `P = 2 * (130.084 + 152.652)`, `R = r + f`, `T = f + t`:
+/// at depth `T sin(x)` below the foot axes, the section area is
+/// `A + P (f - T cos(x)) + 4 (f - T cos(x))^2 - (4 - pi) max(R - T cos(x), 0)^2`.
+/// Integrate it against `T cos(x) dx` from 0 to pi/2. Above the axes the prism has
+/// area `A - P t + 4t^2 - (4 - pi) max(r - t, 0)^2` and height `90.064 - f - t`.
+/// Call their sum `I(t)`, evaluated by [`Boss::inside`] using the antiderivatives of
+/// cos, cos^2 and cos^3. With plate dimensions `L, W, h`, the wall volume is
+/// `L W h + I(0) - (L - 2t)(W - 2t)(h - t) - I(t)`.
+/// Thus the oracle is independent of the produced body's surfaces or measured volume.
+/// Check the neighbouring wall below the upright radius and the same part turned onto its side.
+#[test]
+fn a_shelled_boss_keeps_its_four_exact_foot_cylinders() {
+    all_fixes();
+    let plate = [307.512, 295.488, 45.004];
+    let boss = Boss {
+        outline: vec![
+            [88.714, 71.418],
+            [218.798, 71.418],
+            [218.798, 224.070],
+            [88.714, 224.070],
+        ],
+        rounded: vec![true; 4],
+        height: 90.064,
+    };
+    let (r, f) = (11.456, 19.292);
+    let made = footed_boss_on_plate(&boss, r, f, plate);
+    let first = order(&made);
+    let [l, w, h] = plate;
+    let outside = l * w * h + boss.inside(r, f, 0.0);
+    assert!(rel(volume(&made), outside) < 1e-9);
+    for t in [13.184, 11.0] {
+        for turned in [false, true] {
+            let row = format!("wall {t}, turned {turned}");
+            let (body, o) = made
+                .copy_with_order(&first)
+                .unwrap_or_else(|e| panic!("{row}: copy: {e:?}"));
+            let bottom = face(&body, &o, |bx| {
+                bx.min().z.abs() < 1e-8 && bx.max().z.abs() < 1e-8
+            });
+            if turned {
+                // Row vectors: translation is the last row. (x,y,z) -> (z+17,y-29,41-x).
+                body.transform(&[
+                    [0.0, 0.0, -1.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [17.0, -29.0, 41.0, 1.0],
+                ])
+                .unwrap_or_else(|e| panic!("{row}: transform: {e:?}"));
+            }
+            shell(&body, &o, &[bottom], -t)
+                .unwrap_or_else(|e| panic!("{row}: shell: {e:?}"));
+            body.check_solid()
+                .unwrap_or_else(|e| panic!("{row}: solid: {e:?}"));
+            assert_eq!(body.counts().unwrap(), boss.counts(r, t, true), "{row}");
+            let want =
+                outside - (l - 2.0 * t) * (w - 2.0 * t) * (h - t) - boss.inside(r, f, t);
+            if t > r {
+                assert!(
+                    (want - 2_211_190.197).abs() < 0.001,
+                    "{row}: closed form {want} vs the report's rounded volume"
+                );
+            }
+            let got = volume(&body);
+            assert!(rel(got, want) < 1e-8, "{row}: volume {got} vs {want}");
+            assert_foot_cylinders(&body, f + t, turned, &row);
+        }
+    }
+}
+
+/// The straight foot cylinders, on their four derived axes, in the original or turned frame.
+fn assert_foot_cylinders(body: &Body, radius: f64, turned: bool, row: &str) {
+    use solidcore::surface::surface::{Surface, SurfaceKind};
+
+    let b = body.lock();
+    let mut cylinders = 0;
+    // The four source axes, f outside the unrounded boss walls and f above the
+    // plate. Offsetting a cylinder changes its radius, never its axis.
+    let axes = [
+        ([69.422, 0.0, 64.296], [0.0, 1.0, 0.0]),
+        ([238.090, 0.0, 64.296], [0.0, 1.0, 0.0]),
+        ([0.0, 52.126, 64.296], [1.0, 0.0, 0.0]),
+        ([0.0, 243.362, 64.296], [1.0, 0.0, 0.0]),
+    ];
+    let mut found = [false; 4];
+    for &id in b.face_list() {
+        let face = b.face(id).unwrap_or_else(|e| panic!("{row}: face: {e:?}"));
+        if let Some(SurfaceKind::Cone(c)) = face.surface.as_ref().map(Surface::kind) {
+            if c.is_cylinder() && (c.radius(0.0) - radius).abs() < 1e-8 {
+                cylinders += 1;
+                let frame = c.rev.position;
+                for (slot, &(p, a)) in found.iter_mut().zip(&axes) {
+                    let (p, a) = if turned {
+                        let [x, y, z] = p;
+                        ([z + 17.0, y - 29.0, 41.0 - x], [a[2], a[1], -a[0]])
+                    } else {
+                        (p, a)
+                    };
+                    let origin = Point3::new(p[0], p[1], p[2]);
+                    let axis = Point3::new(a[0], a[1], a[2]);
+                    if frame.z_axis().cross(axis).length() < 1e-10
+                        && (frame.origin() - origin).cross(axis).length() < 1e-8
+                    {
+                        *slot = true;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(cylinders, 4, "{row}: the hollow's four foot cylinders");
+    assert_eq!(found, [true; 4], "{row}: the four unchanged axes");
 }
 
 /// solidcraft#33240: the same with one sharp upright, whose foot is mitred outside and in, and
