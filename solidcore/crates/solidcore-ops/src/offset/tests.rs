@@ -31614,3 +31614,151 @@ fn a_leaning_neighbour_with_its_cap_in_the_sweep_does_not_take_the_cut_fillet_al
     part.check_solid().unwrap();
     assert_eq!(part.to_record().unwrap().0, before);
 }
+
+/// A successful usual construction is returned without asking for another one, and a
+/// stopped call is never restarted. This is the preservation rule for the local operations.
+#[test]
+fn a_local_second_attempt_keeps_success_and_stopped_work() {
+    for answer in [
+        Ok(7),
+        Err(Error::Cancelled),
+        Err(Error::OutOfFuel {
+            op: "local attempt",
+            spent: 4,
+            limit: 3,
+        }),
+    ] {
+        let mut calls = 0;
+        let got = super::settling_local(|rules| {
+            calls += 1;
+            assert_eq!(rules, super::LocalRules::Usual);
+            run("unasked section", |k| {
+                k.note_unasked_local_section();
+                Ok(())
+            })?;
+            answer.clone()
+        });
+        assert_eq!(got, answer);
+        assert_eq!(calls, 1);
+    }
+    let mut calls = 0;
+    let got = super::settling_local(|rules| {
+        calls += 1;
+        if rules == super::LocalRules::Usual {
+            run("unasked section", |k| {
+                k.note_unasked_local_section();
+                Ok(())
+            })?;
+            Err(Error::Unsupported("first"))
+        } else {
+            assert!(session::later_try());
+            Ok(7)
+        }
+    });
+    assert_eq!(got, Ok(7));
+    assert_eq!(calls, 2);
+    assert!(!session::later_try());
+}
+
+/// Both transactional attempts refused: keep the first error, detail and failure code,
+/// not the second attempt's diagnostic. A nested operation starts no new second attempt.
+#[test]
+fn a_refused_local_second_attempt_keeps_the_first_words_and_code() {
+    let first: crate::Result<()> = run("first local attempt", |_| {
+        Err(solidcore::SolidError::invalid_input("first support", "first refusal"))
+    });
+    let failure = session::failed_so_far();
+    let mut calls = 0;
+    let got = super::settling_local(|rules| {
+        calls += 1;
+        if rules == super::LocalRules::Usual {
+            // A kernel failure still hands its gap observation to the complete attempt.
+            let _: crate::Result<()> = run("first local attempt", |k| {
+                k.note_unasked_local_section();
+                Err(solidcore::SolidError::invalid_input("first support", "first refusal"))
+            });
+            first.clone()
+        } else {
+            run("second local attempt", |_| {
+                Err(solidcore::SolidError::invalid_input("other support", "other refusal"))
+            })
+        }
+    });
+    assert_eq!(got, first);
+    assert_eq!(calls, 2);
+    assert_eq!(session::failed_so_far(), failure);
+    let mut nested = 0;
+    let _ = session::trying_again(|| {
+        super::settling_local(|_| {
+            nested += 1;
+            Err::<(), _>(Error::Unsupported("nested refusal"))
+        })
+    });
+    assert_eq!(nested, 1);
+}
+
+/// A refusal with no skipped plane section cannot benefit from the section construction.
+/// Without the observation gate this would make two calls for an unrelated refusal.
+#[test]
+fn a_local_refusal_without_an_unasked_section_runs_once() {
+    let mut calls = 0;
+    let got = super::settling_local(|rules| {
+        calls += 1;
+        assert_eq!(rules, super::LocalRules::Usual);
+        Err::<(), _>(Error::Unsupported("no gap"))
+    });
+    assert_eq!(got, Err(Error::Unsupported("no gap")));
+    assert_eq!(calls, 1);
+    // No observation leaks from a completed attempt into the next operation.
+    let (_, met) = session::noting_local_sections(|| {
+        run("unasked section", |k| {
+            k.note_unasked_local_section();
+            Ok(())
+        })
+        .unwrap();
+    });
+    assert!(met);
+    let (got, met) = session::noting_local_sections(|| {
+        super::settling_local(|_| {
+            calls += 1;
+            run("no section", |_| Ok(()))?;
+            Err::<(), _>(Error::Unsupported("no gap"))
+        })
+    });
+    assert_eq!(got, Err(Error::Unsupported("no gap")));
+    assert!(!met);
+    assert_eq!(calls, 2);
+    let (_, outer_met) = session::noting_local_sections(|| {
+        let (_, nested_met) = session::noting_local_sections(|| {
+            run("nested unasked section", |k| {
+                k.note_unasked_local_section();
+                Ok(())
+            })
+            .unwrap();
+        });
+        assert!(nested_met);
+    });
+    assert!(outer_met);
+}
+
+/// The second local attempt enables only sections. The previous shell scope would fail
+/// the sections-alone assertion and change corner, edge and contact choices in unrelated code.
+#[test]
+fn a_local_section_attempt_leaves_shell_corner_and_contact_rules_alone() {
+    let b = make_box([0.0; 3], [10.0; 3]).unwrap();
+    let sections_alone = super::local_attempt(
+        "local section scope",
+        &b,
+        super::LocalRules::SharedSections,
+        |k, _, _, _| Ok(!k.touching_wall_rules() && k.local_shared_sections()),
+    )
+    .unwrap();
+    // Assert outside the panic guard: an assertion inside a deliberately refused call
+    // would itself be caught as a refusal and would test nothing.
+    assert!(sections_alone);
+    let restored = run("after local section", |k| {
+        Ok(!k.touching_wall_rules() && !k.local_shared_sections())
+    })
+    .unwrap();
+    assert!(restored);
+}
