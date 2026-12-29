@@ -226,6 +226,7 @@ pub fn stop_extension(
         .map(|&e| order::edge(&mapped, e))
         .collect::<Result<Vec<_>>>()?;
     let (far, starts) = far_and_starts(&cur, &mapped, &moved, original, &before, &border, accept)?;
+    eprintln!("DIAG stop before imprint accept={accept:?} moved={moved:?} far={far:?} starts={:?}", starts.all);
     tag(&cur, &mapped, &far)?;
     let Some(cur) = imprinted(cur, &[body])? else {
         return Ok(None);
@@ -234,12 +235,17 @@ pub fn stop_extension(
     let Edges { cut, far } = Edges::of(&cur, &rorder);
     let cuts = cut_samples(&cur, &record, &rorder, &cut, original, &border, accept)?;
     let kept = regions_at(&cur, &record, &rorder, &cut, inside, accept)?;
+    eprintln!("DIAG stop after imprint vertices={:?} native_faces={:?} kept={kept:?}", record.vertices, rorder.faces);
+    for (i, e) in record.edges.iter().enumerate() {
+        eprintln!("DIAG stop edge={i} native={:?} vertices={:?} uses={:?} cut={:?} far={:?}", rorder.edges.get(i), e.vertices, e.uses, cut.get(i), far.get(i));
+    }
     let reached = record.edges.iter().zip(&far).any(|(edge, far)| {
         *far && edge
             .uses
             .iter()
             .any(|u| kept.get(u.face as usize).copied().unwrap_or(false))
     });
+    eprintln!("DIAG stop reached={reached} starts={:?}", starts.all);
     if reached {
         return Ok(None);
     }
@@ -345,6 +351,7 @@ pub fn faces_met_first(
         &border,
     )?;
     let front = facing_back(&cur, &feet)?;
+    eprintln!("DIAG met front={front:?} kept={kept:?}");
     // An imprinted edge lies on the body's face within its own tolerance.
     let (clo, chi) = cur.bounds()?;
     let reach = vertex_match_tolerance(
@@ -357,7 +364,9 @@ pub fn faces_met_first(
             continue;
         };
         let middle = cur.edge_middle(&rorder, i)?;
-        let Some(face) = body.face_at(body_order, middle, reach)? else {
+        let face = body.face_at(body_order, middle, reach)?;
+        eprintln!("DIAG met edge={i} middle={middle:?} reach={reach:?} target_face={face:?}");
+        let Some(face) = face else {
             continue;
         };
         let points = cur.edge_points(&rorder, i, MET_POINTS)?;
@@ -372,6 +381,7 @@ pub fn faces_met_first(
         }
     }
     met.sort_by_key(|m| m.face);
+    eprintln!("DIAG met result={met:?}");
     Ok(met)
 }
 
@@ -449,6 +459,7 @@ fn facing_back(cur: &Body, feet: &[FaceFeet]) -> Result<Vec<EdgeId>> {
                     else {
                         continue;
                     };
+                    eprintln!("DIAG facing_back face={f:?} edge={e:?} use={eu:?} fraction={s:?} foot={foot:?} dot={part:?}");
                     back |= part < BACK_PAST;
                 }
             }
@@ -527,6 +538,7 @@ fn far_and_starts(
         }
     }
     let (record, order) = long.to_record()?;
+    eprintln!("DIAG far long vertices={:?} native_edges={:?}", record.vertices, order.edges);
     let long_open: Vec<usize> = record
         .edges
         .iter()
@@ -537,6 +549,7 @@ fn far_and_starts(
         let nearest = long.edge_closest_point(&order, i, p)?;
         Ok(nearest.is_some_and(|n| n.distance <= accept))
     };
+    eprintln!("DIAG far inputs accept={accept:?} orig_open={orig_open:?} corners={corners:?} moved={moved:?}");
     let on = |i: usize, points: &[[f64; 3]]| -> Result<bool> {
         for &m in points {
             if on_long_edge(i, m)? {
@@ -568,6 +581,7 @@ fn far_and_starts(
             open.push((i, vertices, on(i, &corners)?));
         }
     }
+    eprintln!("DIAG far classified orig_kept={orig_kept:?} open={open:?}");
     let plainly: Vec<u32> = open
         .iter()
         .filter(|(_, _, corner)| !corner)
@@ -846,6 +860,7 @@ fn runs_around(record: &Record, kept: &[bool], cut: &[bool], far: &[bool]) -> Re
         for u in &edge.uses {
             let f = u.face as usize;
             if !kept.get(f).copied().unwrap_or(false) && !tails.contains(&root(&mut parent, f)) {
+                eprintln!("DIAG runs_around refusal edge={i} face={f} component={} tails={tails:?} kept={kept:?} far={far:?}", root(&mut parent, f));
                 return Err(Error::Unsupported(
                     "part of the extension runs on past the side of the body it would stop at",
                 ));
@@ -1014,6 +1029,7 @@ fn runs_away(cur: &Body, feet: &[FaceFeet]) -> Result<()> {
                         continue;
                     };
                     if part > ON_PAST {
+                        eprintln!("DIAG runs_away refusal face={f:?} edge={e:?} use={eu:?} fraction={s:?} foot={foot:?} dot={part:?}");
                         return Ok(Err(Error::Unsupported(
                             "part of the extension runs on past the side of the body it would stop at",
                         )));

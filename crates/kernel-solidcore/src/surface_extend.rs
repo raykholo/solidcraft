@@ -2508,6 +2508,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
     let inside = inside_points(body)?;
     let reach = reach_of(body, at, target)?;
     let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_body(target), reach);
+    eprintln!("DIAG up_to_body first={first:?} reach={reach:?}");
     let mut missed = None;
     let mut shortened = false;
     // the longest shortened extension that missed part of the body, with its sides run on free
@@ -2516,9 +2517,16 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
     let mut longest: Option<(f64, Body, GrownPast, BTreeSet<usize>, KernelError)> = None;
     let mut longest_on: Option<(f64, Body, GrownPast, BTreeSet<usize>, KernelError)> = None;
     let attempt = |length: f64| -> Attempted<Option<((Body, Vec<usize>), BTreeSet<usize>)>> {
-        let (long, grown, free, _, _) = continued(body, at, picked, length, mode, false).inspect_err(|r| shortened |= too_long(r))?;
+        eprintln!("DIAG up_to_body attempt length={length:?}");
+        let (long, grown, free, _, _) = continued(body, at, picked, length, mode, false).inspect_err(|r| {
+            eprintln!("DIAG up_to_body continuation length={length:?} refusal={r:?}");
+            shortened |= too_long(r);
+        })?;
         let sides = sides_ending_on(body, &long, &grown)?;
-        match crate::surface_trim::stop_extension(&long, &sides, body, &inside, target) {
+        eprintln!("DIAG up_to_body length={length:?} sides={sides:?}");
+        let stopping = crate::surface_trim::stop_extension(&long, &sides, body, &inside, target);
+        eprintln!("DIAG up_to_body length={length:?} stop={:?}", stopping.as_ref().map(|_| ()));
+        match stopping {
             Ok(cut) => Ok(Some(((crate::record::after(cut, &long, &crate::record::counts(&[body])), Vec::new()), free))),
             // a shortened extension, or one short of the longest, that misses part of the body
             // may be too short: the search goes on, the longest such kept
@@ -2536,6 +2544,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
         }
     };
     let found = searched(first, reach, "body", attempt);
+    eprintln!("DIAG up_to_body search={:?}", found.as_ref().map(|_| ()));
     match &found {
         Ok(Reach::Cut(_)) => {}
         Err(e) if halts(e) => {}
@@ -2545,10 +2554,12 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
         // whole extension builds ([`past_the_body`]'s checks guard it). Where that refuses too,
         // the search's own answer is said.
         _ => {
+            eprintln!("DIAG up_to_body saved on={:?} free={:?}", longest_on.as_ref().map(|(l, ..)| l), longest.as_ref().map(|(l, ..)| l));
             longest_on = longest_on.filter(|(on, ..)| longest.as_ref().is_none_or(|(l, ..)| on > l));
             let least = longest_on.as_ref().map_or(0.0, |(on, ..)| on * NEARLY);
             let longest = longest.filter(|(l, ..)| *l >= least);
             for (_, long, grown, free, e) in longest_on.into_iter().chain(longest) {
+                eprintln!("DIAG up_to_body trying met_first");
                 match met_first(body, &long, &grown, &inside, target, e) {
                     Ok(cut) => {
                         // A side run on free is checked as it is kept, after the cut.
@@ -2556,7 +2567,10 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
                         return Ok(cut);
                     }
                     Err(e) if halts(&e) => return Err(e),
-                    Err(KernelError::Invalid(_)) => break,
+                    Err(e @ KernelError::Invalid(_)) => {
+                        eprintln!("DIAG up_to_body met_first refused={e}");
+                        break;
+                    }
                     Err(_) => {}
                 }
             }
@@ -2584,6 +2598,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
 fn met_first(body: &Body, long: &Body, grown: &GrownPast, inside: &[Vec3], target: &Body, missed: KernelError) -> Result<(Body, Vec<usize>)> {
     let met = crate::surface_trim::faces_met_first(long, body, inside, target)?;
     let StoppingFaces { kept, dropped } = stopping_faces(body, target, met, missed)?;
+    eprintln!("DIAG met_first kept={kept:?} dropped={dropped:?}");
     let cut = past_the_body(body, long, grown, inside, target, &kept, &dropped)?;
     Ok((cut, kept.into_iter().map(|(f, _)| f).collect()))
 }

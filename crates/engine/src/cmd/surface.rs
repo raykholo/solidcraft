@@ -11436,6 +11436,52 @@ mod tests {
     }
 
     #[cfg(feature = "solidcore")]
+    /// #42958: the supplied three points define a circle with centre approximately
+    /// (3.93655e-8, 1.78187e-8), radius 218.8703670414871, and start angle
+    /// 0.8430243001893697. The common front y = -183.21223393 meets it at angle
+    /// -0.9919256958612149, x = 119.73936240916025. Thus the stopped wall has area
+    /// 439.98802602 * 218.8703670414871 * (0.8430243001893697 + 0.9919256958612149)
+    /// = 176706.30987678468 mm², including its part above both blocks.
+    #[test]
+    fn an_arc_wall_up_to_joined_blocks_with_one_front_plane() {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"name": "S", "plane": "XY"}));
+        run(&mut s, "sketch.arc.three_point", json!({
+            "start": [145.59426499, 163.42138045],
+            "through": [182.86526621, 120.26858277],
+            "end": [207.72508395, 68.95307887]
+        }));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "surface.extrude", json!({"sketch": "S", "distance": 439.98802602, "body_name": "T", "curves": ["a1"]}));
+        run(&mut s, "solid.box", json!({
+            "corner": [97.70973508, -261.9303387, -10],
+            "length": 141.58340083, "width": 78.71810477, "height": 339.75653011,
+            "operation": "new", "body_name": "B"
+        }));
+        run(&mut s, "solid.box", json!({
+            "corner": [108.79584412, -230.44309679, 329.75653011],
+            "length": 130.49729179, "width": 47.23086286, "height": 66.7364246,
+            "operation": "join", "targets": ["B"]
+        }));
+        run(&mut s, "surface.extend", json!({
+            "body": "T", "edges": [[207.72508395, 68.95307887, 217.92231792]],
+            "mode": "natural", "up_to": {"body": "B"}
+        }));
+        let got = area(&s, "T");
+        let want = 176_706.309_876_784_68;
+        assert!((got - want).abs() < 1e-3 * want, "area {got}, expected {want}");
+        let state = s.world_state().unwrap();
+        let body = &state.body("T").unwrap().body;
+        for z in [0.0, 439.98802602] {
+            assert!(body.record().vertices.iter().any(|v| {
+                (v.point[0] - 119.73936240916025).abs() < 1e-6
+                    && (v.point[1] + 183.21223393).abs() < 1e-6
+                    && (v.point[2] - z).abs() < 1e-6
+            }), "missing front corner at z={z}");
+        }
+    }
+
+    #[cfg(feature = "solidcore")]
     /// #30988, the issue's script: a 20 × 20 floor and a wall 10 tall standing on its back edge
     /// over x 0…10, stitched into one body; the wall's free side x = 10 pushed 5 grows the wall
     /// along the floor's edge: 400 + 150 = 550, one body of two faces and eight edges, the wall's
