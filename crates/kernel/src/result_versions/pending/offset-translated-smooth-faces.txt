@@ -1,0 +1,1 @@
+offset: Transform Face carries smooth curved patches with a translated flat instead of leaving an imported curvature round on a strip (#43144)

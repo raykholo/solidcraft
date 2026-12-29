@@ -1,28 +1,21 @@
-//! (not in the fork, solidcraft#38382) A flat face moved straight out together with the pieces
-//! of fillet in its inside corners, the topology as it is.
+//! A flat face translated together with its smooth curved neighbours, keeping the topology.
 //!
-//! [`OffsetFacesExecutive`](super::OffsetFacesExecutive) takes such a fillet off, moves the face
-//! and puts the fillet back. A slot or a notch through the fillet can stop the first step: the
-//! cut's walls end on the fillet, so without it they would have to shrink to the sharp corner,
-//! which the removals do not do. Nothing has to come off, though. The faces a fillet of
-//! constant section rolls on keep their angle when the flat moves along a wall that is parallel
-//! to the move, so the fillet of the moved part is the old one moved with the flat, whatever cuts
-//! its other sides, as long as those cuts are parallel to the move too.
+//! A curvature blend imported as a spline has no recoverable fillet radius, but translating
+//! its surface preserves its section exactly. No reconstruction is needed when its other
+//! boundaries slide on walls parallel to the move. The same construction carries circular
+//! fillets cut by slots or notches (solidcraft#38382).
 //!
-//! So the flat and the fillets beside it move as one, their edges and vertices with them; each
-//! edge that runs from moved vertices along the move is drawn to their new places; and the
-//! walls those edges bound are continued where they grow. That is the part as modelled when
-//! nothing else is in the way: every other face near the space the moved faces sweep must be a
-//! wall parallel to the move ([`clear`]). Then the space swept is all empty: from a point of the
-//! body in it, going back against the move, the body can end only at a face that is not such a
-//! wall, and that is either a moved face, which has the body behind it and not before it, or a
-//! face near the space swept, which there is none of. Anything else is left as it is, for the
-//! caller to move in another way.
+//! Smooth curved neighbours join the moving group by a whole-edge tangency certificate,
+//! including pieces separated by seams. Planes stay on their supports, as do cylinders along
+//! the move. Every other face near the swept region must be such an invariant wall (`clear`),
+//! and every edge from a moving vertex into the rest must be a straight line along the move
+//! that does not close or reverse (`planned`). These conditions work both inward and outward:
+//! the translated group and the unchanged walls bound the same part with its flat at the new
+//! height. Anything outside this construction is left to the caller's general local operation.
+//!
+//! Upstream: none. The face walk visits at most the body's number of faces and polls cancellation.
 
-use super::{
-    face_across, face_edges, holes, identify_along, rises_from, IdentifyFilletOptions, OP,
-    TANGENCY_TOL_DEG,
-};
+use super::{face_across, face_edges, holes, OP, TANGENCY_TOL_DEG};
 use crate::curve::curve::Curve;
 use crate::error::{EntityRef, Result};
 use crate::geom::axis2_placement::Axis2Placement;
@@ -34,12 +27,10 @@ use crate::kernel::Kernel;
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::offset::offset_executive::consumed;
 use crate::query::face::p1::proved_face_box;
-use crate::query::same_surface::{same_surface, Analytic};
+use crate::query::tangent_edge::{prove_tangency, Tangency};
 use crate::surface::extend::{round_the_axis, Continuity};
-use crate::surface::implicit::Implicit;
-use crate::surface::recognise::analytic_of;
 use crate::surface::side::BoxSide;
-use crate::surface::surface::Surface;
+use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::brep::p2::{brep_ref, replace_surface, OldSurface};
 use crate::topology::brep::p3::with_kernel_callbacks;
 use crate::topology::{edge, vertex, Brep, EdgeId, FaceId, VertexId};
@@ -57,18 +48,16 @@ struct Slide {
     surfaces: Vec<(FaceId, Surface)>,
 }
 
-/// Moves the flat face `picked` of `b` out by the part of `by` along its normal, with every piece
-/// of fillet that fills an inside corner of it and is tangent to it along a whole edge, without
-/// changing the topology (module docs). `false`, with `b` as it came in, where the face is no
-/// plane or does not go out, where no such fillet is beside it, and where some other face near
-/// the space swept is not a plane or cylinder parallel to the move, or an edge cannot be drawn
-/// along it. The caller checks the body made.
+/// Translates the flat face `picked` of `b` by the part of `by` along its normal, together
+/// with its smooth curved neighbours (module docs), without changing the topology. Returns
+/// `false`, with `b` as it came in, where the face is no plane, the move is unresolved, there
+/// is no curved neighbour to carry, an edge cannot slide, or another face obstructs the move.
+/// The caller checks the body made.
 ///
 /// # Errors
-///
-/// A cancellation; those of finding the fillets, of the copies and of the walls' continuation,
-/// with `b` as it came in; those of the edit, with `b` part way through it.
-pub fn slide_out_with_fillets(
+/// Cancellation; those of the tangency certificates, copies and walls' continuation, with
+/// `b` as it came in; those of the edit, with `b` part way through it.
+pub fn slide_with_tangent_faces(
     k: &mut Kernel,
     b: &mut Brep,
     picked: FaceId,
@@ -78,127 +67,85 @@ pub fn slide_out_with_fillets(
     let Some(plane) = consumed::plane(b, picked)? else {
         return Ok(false);
     };
-    let along = plane.normal;
-    let reach = along.dot(by);
-    if !reach.is_finite() || reach <= tol {
+    let signed = plane.normal.dot(by);
+    eprintln!("DIAG slide picked={picked:?} signed={signed} tol={tol}");
+    if !signed.is_finite() || signed.abs() <= tol {
         return Ok(false);
     }
-    let moving = with_inside_fillets(k, b, picked, tol)?;
-    if moving.len() < 2 || !clear(k, b, &moving, along, reach, tol)? {
+    let along = plane.normal * signed.signum();
+    let reach = signed.abs();
+    let moving = with_tangent_faces(k, b, picked, along, reach, tol)?;
+    eprintln!("DIAG slide moving={moving:?}");
+    if moving.len() < 2 {
         return Ok(false);
     }
-    let Some(slide) = planned(k, b, &moving, along, reach, tol)? else {
+    let clear = clear(k, b, &moving, along, reach, tol)?;
+    eprintln!("DIAG slide clear={clear}");
+    if !clear {
+        return Ok(false);
+    }
+    let planned = planned(k, b, &moving, along, reach, tol)?;
+    eprintln!("DIAG slide planned={}", planned.is_some());
+    let Some(slide) = planned else {
         return Ok(false);
     };
     let editing = b.editing_enabled();
     b.set_editing_enabled(true);
     let made = apply(k, b, slide);
+    eprintln!("DIAG slide applied={made:?}");
     b.set_editing_enabled(editing);
     made?;
     b.refresh_cached_topology();
     Ok(true)
 }
 
-/// `picked`, then each face that [`identify_along`] reads as a fillet with an edge of `picked` as
-/// its rail, tangent there, on the outer side of `picked` ([`rises_from`]), and every further piece
-/// of such a fillet ([`rolled_as_one`]) that is tangent to `picked` along an edge or lies beside a
-/// piece taken. The seam of a boss parts the fillet at its foot, and a slot beside the seam can
-/// leave a piece that has lost its whole rail on the boss, or its whole rail on `picked`, and so
-/// reads as no fillet by itself (solidcraft#41765).
-fn with_inside_fillets(k: &Kernel, b: &mut Brep, picked: FaceId, tol: f64) -> Result<Vec<FaceId>> {
-    let options = IdentifyFilletOptions {
-        tol_3d: tol,
-        tangency_tol_deg: TANGENCY_TOL_DEG,
-        require_tangent: true,
-        require_manifold: true,
-        want_min_max_radii: false,
-    };
+/// `picked` and the curved faces smoothly joined to it, stopping at invariant walls and
+/// planes. A spline's whole-edge tangency is proved by the existing normal-field enclosure,
+/// not guessed from a few points or from fillet provenance. Split patches join through their
+/// smooth seams too. No more than the body's number of faces can join the group.
+fn with_tangent_faces(
+    k: &Kernel,
+    b: &mut Brep,
+    picked: FaceId,
+    along: Vec3,
+    reach: f64,
+    tol: f64,
+) -> Result<Vec<FaceId>> {
     let mut moving = vec![picked];
-    let mut unread = Vec::new();
-    for e in face_edges(b, picked)? {
-        if !edge::is_manifold(b, e)? || !edge::is_tangent_edge(k, b, e, TANGENCY_TOL_DEG, false)? {
-            continue;
-        }
-        let Some(blend) = face_across(b, e, picked)? else {
-            continue;
+    for next in 0..b.face_list().len() {
+        k.check_cancelled(OP)?;
+        let Some(&f) = moving.get(next) else {
+            break;
         };
-        if moving.contains(&blend) {
-            continue;
-        }
-        let id = identify_along(k, b, blend, e, &options)?;
-        let on_rail = id.rail_edges_min.contains(&e) || id.rail_edges_max.contains(&e);
-        if id.is_fillet && on_rail && rises_from(k, b, picked, &id, e)? {
-            moving.push(blend);
-        } else {
-            unread.push(blend);
-        }
-    }
-    // each piece taken brings the ones beside it, and `moving` grows by one face a time
-    let mut next = 1;
-    while let Some(&fillet) = moving.get(next) {
-        next += 1;
-        let mut near = unread.clone();
-        for e in face_edges(b, fillet)? {
-            if edge::is_manifold(b, e)? {
-                near.extend(face_across(b, e, fillet)?);
+        for e in face_edges(b, f)? {
+            k.check_cancelled(OP)?;
+            if !edge::is_manifold(b, e)? {
+                continue;
             }
-        }
-        for piece in near {
-            if !moving.contains(&piece) && rolled_as_one(k, b, piece, fillet, tol)? {
-                moving.push(piece);
+            let Some(beside) = face_across(b, e, f)? else {
+                continue;
+            };
+            if moving.contains(&beside)
+                || is_upright(k, b, beside, along, reach, tol)?
+                || b.face(beside)?
+                    .surface
+                    .as_ref()
+                    .is_none_or(|s| matches!(s.kind(), SurfaceKind::Plane(_)))
+            {
+                continue;
+            }
+            // The certificate reads both uses' pcurves; make them if the body lacks them.
+            let _ = edge::uv_trim_curve_of_surface(k, b, e, Some(f))?;
+            let _ = edge::uv_trim_curve_of_surface(k, b, e, Some(beside))?;
+            let tangent =
+                prove_tangency(k, b, e, TANGENCY_TOL_DEG * (crate::math::PI / 180.0))?;
+            eprintln!("DIAG slide edge={e:?} from={f:?} beside={beside:?} tangent={tangent:?}");
+            if matches!(tangent, Some(Tangency::Tangent)) {
+                moving.push(beside);
             }
         }
     }
     Ok(moving)
-}
-
-/// Whether faces `f` and `g` lie on one cylinder or one torus within `tol` round both: two pieces
-/// of a fillet of one radius along one line or one circle.
-fn rolled_as_one(k: &Kernel, b: &Brep, f: FaceId, g: FaceId, tol: f64) -> Result<bool> {
-    let mut scratch = None;
-    let (Some(one), Some(other), Some(mut region), Some(rest)) = (
-        rolled_on(k, b, f, tol)?,
-        rolled_on(k, b, g, tol)?,
-        proved_face_box(k, b, f, &mut scratch)?,
-        proved_face_box(k, b, g, &mut scratch)?,
-    ) else {
-        return Ok(false);
-    };
-    for p in rest.corners() {
-        region.add_point(p);
-    }
-    same_surface(&one, &other, tol, &region)
-}
-
-/// The cylinder or torus face `f` lies on ([`analytic_of`]), `None` for any other surface.
-fn rolled_on(k: &Kernel, b: &Brep, f: FaceId, tol: f64) -> Result<Option<Analytic>> {
-    let Some(surface) = b.face(f)?.surface.as_ref() else {
-        return Ok(None);
-    };
-    Ok(match analytic_of(k, surface, tol)?.map(|a| a.implicit) {
-        Some(Implicit::Cone {
-            origin,
-            axis,
-            radius,
-            tan_angle: 0.0,
-        }) => Some(Analytic::Cylinder {
-            origin,
-            axis,
-            radius,
-        }),
-        Some(Implicit::Torus {
-            centre,
-            axis,
-            major,
-            minor,
-        }) => Some(Analytic::Torus {
-            centre,
-            axis,
-            major,
-            minor,
-        }),
-        _ => None,
-    })
 }
 
 /// Whether face `f` is a plane or an exact cylinder parallel to the unit vector `along`, near

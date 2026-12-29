@@ -6,7 +6,7 @@
 //!
 //! | Rust                    | Upstream |
 //! |-------------------------|----------|
-//! | [`tangent_all_along`]   | (none)   |
+//! | [`tangent_all_along`], [`prove_tangency`] | (none) |
 //! | [`Tangency`]            | (none)   |
 //! | [`g2_all_along`], [`G2`] | (none)   |
 //! | `bernstein_roots` (private) | (none) |
@@ -2196,6 +2196,28 @@ pub fn tangent_all_along(
     decide(k, b, e, max_angle, &mut Counts::default())
 }
 
+/// [`tangent_all_along`] with the whole-edge proof required, also when the caller has
+/// disabled optional geometry certification. A modelling construction that moves a face
+/// because of a smooth joint needs this proof, rather than a sampled display classification.
+/// Shares the same normal-field enclosures and budgets; no caller setting is changed.
+///
+/// # Errors
+/// Those of [`tangent_all_along`].
+pub fn prove_tangency(
+    k: &Kernel,
+    b: &mut Brep,
+    e: EdgeId,
+    max_angle: f64,
+) -> Result<Option<Tangency>> {
+    if !(0.0..std::f64::consts::PI).contains(&max_angle) {
+        return Err(invalid("a tangency angle in [0, pi)"));
+    }
+    let Some(pair) = Pair::of(k, b, e)? else {
+        return Ok(None);
+    };
+    prove_pair(k, b, e, max_angle, &mut Counts::default(), pair)
+}
+
 /// Points [`sampled_tangency`] reads on each piece between the pcurves' knots, its ends
 /// included.
 const SAMPLED_POINTS: usize = 9;
@@ -2392,13 +2414,9 @@ pub fn decide(
     let Some(mut pair) = Pair::of(k, b, e)? else {
         return Ok(None);
     };
-    let def_a_surf = pair.a.definition.take();
-    let def_c_surf = pair.c.definition.take();
-    let mut def_a = build_def(k, def_a_surf.as_ref())?;
-    let mut def_c = build_def(k, def_c_surf.as_ref())?;
     // "Certify geometry" off (`Kernel::uncertified`), faces with no blend definition: sampled
     // first ([`sampled_tangency`]); where the samples do not decide it, proved as with it on.
-    if k.uncertified() && matches!((&def_a, &def_c), (CachedDef::None, CachedDef::None)) {
+    if k.uncertified() && pair.a.definition.is_none() && pair.c.definition.is_none() {
         // (a sampled Tangent only between analytic faces: a spline face's normal can turn
         // sharply between the pcurves' knots, at its own knot lines, which the samples step past)
         let analytic = [pair.a.eu, pair.c.eu].into_iter().all(|eu| {
@@ -2421,6 +2439,24 @@ pub fn decide(
             return Ok(Some(t));
         }
     }
+    prove_pair(k, b, e, max_angle, counts, pair)
+}
+
+/// The whole-edge proof shared by the setting-aware and mandatory-proof queries. The optional
+/// sampled answer is decided before entering here; the definition margins and subdivision
+/// budgets are the original proof's.
+fn prove_pair(
+    k: &Kernel,
+    b: &Brep,
+    e: EdgeId,
+    max_angle: f64,
+    counts: &mut Counts,
+    mut pair: Pair,
+) -> Result<Option<Tangency>> {
+    let def_a_surf = pair.a.definition.take();
+    let def_c_surf = pair.c.definition.take();
+    let mut def_a = build_def(k, def_a_surf.as_ref())?;
+    let mut def_c = build_def(k, def_c_surf.as_ref())?;
     // one angle all the way round, read at one point ([`circle_tangency`])
     if matches!((&def_a, &def_c), (CachedDef::None, CachedDef::None)) {
         k.check_cancelled(OP)?;
@@ -6162,6 +6198,21 @@ mod g2_tests {
             .expect("the tangent line's edge")
             .0;
         (k, b, e)
+    }
+
+    /// A face move needs the proof even with optional certification off: the straight
+    /// wall and the cylinder meet tangentially over their entire shared ruling.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn mandatory_tangency_proof_keeps_the_callers_setting() {
+        let (mut k, mut b, e) = wall_into_cylinder();
+        k.certify_geometry = false;
+        let half = 0.5_f64.to_radians();
+        assert_eq!(
+            prove_tangency(&k, &mut b, e, half).unwrap(),
+            Some(Tangency::Tangent)
+        );
+        assert!(!k.certify_geometry);
     }
 
     /// "Certify geometry" off ([`sampled_tangency`]): at the smooth-edge test's angle (0.5
