@@ -2178,3 +2178,21 @@ fn a_ball_that_just_crosses_a_long_sheets_edge_cuts_off_its_corners() {
         assert_ball_cuts_disc(r, near, below, above);
     }
 }
+
+#[test]
+fn p43459_time_of_a_tool_of_many_faces() {
+    for count in [50, 200] {
+        let end = f64::from(2 * count) - 0.5;
+        let flat = planar_faces(&polygon(&[
+            [0.5, 0.0, 0.0],
+            [end, 0.0, 0.0],
+            [end, 10.0, 0.0],
+            [0.5, 10.0, 0.0],
+        ]))
+        .unwrap();
+        let row = row_of_pipes_with_a_v(count, 5, 10.0);
+        let at = std::time::Instant::now();
+        let kept = trim_sheet(&flat, &row, &[[2.0, 5.0, 0.0]]);
+        eprintln!("P43459 {count} faces {:?} {:?}", at.elapsed(), kept.map(|b| area(&b)));
+    }
+}
