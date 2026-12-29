@@ -133,7 +133,7 @@ pub(crate) fn refuse(what: &str) -> KernelError {
 
 mod imp {
     use cad_geom::det::DetMath;
-    use cad_geom::path_corner::{CornerSide, PathCorner, SectionReach};
+    use cad_geom::path_corner::{CollapsedMitre, CornerSide, MitreAdjustment, PathCorner, SectionReach};
     use std::collections::BTreeSet;
 
     use solidcore_ops::sweep::Curve as SkinCurve;
@@ -1683,6 +1683,26 @@ mod imp {
         Brep::extrude(&outline, p(cut.direction), cut.height, 0.0, DraftCorner::default(), true).map(Some).map_err(|e| failed("mitre", e))
     }
 
+    /// Continue a plane cutter on the direct mitre of the outer runs
+    /// after the middle offset run disappears. The kernel computes the event and change;
+    /// this only sequences the two exact booleans.
+    fn adjusted_mitre_cutter(cut: Brep, corner: Option<CollapsedMitre>, side: CornerSide, section: &Plane, pieces: &[Piece]) -> Result<Brep> {
+        let Some(corner) = corner.filter(|c| c.is_square(section, side)) else { return Ok(cut) };
+        let at = corner.at(side);
+        let reach = |d: Vec3| reach_along(section.origin, section.x, section.y, pieces, at, d);
+        let (inward, axis) = (corner.inward(side), corner.axis());
+        let reach = SectionReach { inner: reach(inward), outer: reach(-inward), up: reach(axis), down: reach(-axis) };
+        let Some(change) = corner.adjustment(side, &reach) else { return Ok(cut) };
+        let (prism, op) = match change {
+            MitreAdjustment::Remove(p) => (p, solidcraft_smlib::BooleanOp::Subtract),
+            MitreAdjustment::Add(p) => (p, solidcraft_smlib::BooleanOp::Union),
+        };
+        let outline = prism.outline.segs.iter().map(|s| curve(&prism.plane, s)).collect::<Result<Vec<_>>>()?;
+        let prism = Brep::extrude(&outline, p(prism.direction), prism.height, 0.0, DraftCorner::default(), true)
+            .map_err(|e| failed("mitre adjustment", e))?;
+        combined(&cut, &prism, op, "mitre adjustment")
+    }
+
     /// Center, axis, and sweep angle of `s` when it is a circular arc, else `None`.
     fn arc_spec(s: &crate::PathSeg) -> Option<(Vec3, Vec3, f64)> {
         match *s {
@@ -2185,6 +2205,15 @@ mod imp {
             let before = ri.checked_sub(1).unwrap_or(runs.len().saturating_sub(1));
             let after = if ri + 1 < runs.len() { ri + 1 } else { 0 };
             let run_at = |i: usize| runs.get(i).and_then(|r| path.get(r.clone()));
+            // The mitre past run `m`, where the profile outruns it and its neighbours meet.
+            let lost = |m: usize| {
+                let ([a], [b], [c]) = (run_at(m.checked_sub(1)?)?, run_at(m)?, run_at(m + 1)?) else { return None };
+                // Round a closed path the last run comes before the first.
+                let round = |i: usize| if closing.is_some() { run_at(i) } else { None };
+                let before = m.checked_sub(2).map_or_else(|| round(runs.len().saturating_sub(1)), run_at);
+                let after = run_at(m + 2).or_else(|| round(0));
+                CollapsedMitre::new([a, b, c], [before.and_then(<[_]>::last), after.and_then(<[_]>::first)])
+            };
             // The plane halving the corner at the run's end, its corner axis, and the turn there.
             let exit = next.map(|t2| mitre_of(b1, t1, t2)).transpose()?;
             // Each piece's sweep says where it left the profile: half-way along it each wall lies
@@ -2237,6 +2266,7 @@ mod imp {
                         Some(cut) => cut,
                         None => mitre_cutter(pose.origin, pose.x, pose.y, pieces, m.at, -t0, -m.normal, m.axis, pre, arc_spec(first))?,
                     };
+                    let cut = adjusted_mitre_cutter(cut, ri.checked_sub(1).and_then(lost), CornerSide::After, &pose, pieces)?;
                     piece = combined(&piece, &cut, solidcraft_smlib::BooleanOp::Subtract, "sweep mitre")?;
                 }
                 if let Some(m) = exit {
@@ -2245,6 +2275,7 @@ mod imp {
                         Some(cut) => cut,
                         None => mitre_cutter(exit_pose.origin, exit_pose.x, exit_pose.y, pieces, m.at, t1, m.normal, m.axis, post, arc_spec(last))?,
                     };
+                    let cut = adjusted_mitre_cutter(cut, lost(ri + 1), CornerSide::Before, &exit_pose, pieces)?;
                     piece = combined(&piece, &cut, solidcraft_smlib::BooleanOp::Subtract, "sweep mitre")?;
                 }
                 (piece, exit_pose)
