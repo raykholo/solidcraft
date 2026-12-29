@@ -1344,6 +1344,7 @@ impl<'t> Assembly<'t> {
     /// named in the body's note.
     ///
     /// `measured`: [`Self::measure_edges`] has the edges' distances from this face, the nearest.
+    #[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
     fn raise_edges(&mut self, surface: &BSurface, edge_loops: &[Vec<(u32, bool)>], pcs: &[Vec<Curve2>], producers: bool, measured: bool) -> R<()> {
         let on = SurfaceEval::new(surface).map_err(|m| m.to_string())?;
         // The surface the record's face evaluates as (its spline, its NURBS form or its plane),
@@ -1379,6 +1380,11 @@ impl<'t> Assembly<'t> {
                 let asked = proving
                     .as_ref()
                     .map(|f| f.same_parameter_gap(curve, [t0, t1], c, GAP_PROOF_FLOOR * held, [0.5 * held, most / PROVED_GAP_FACTOR]));
+                eprintln!(
+                    "DIAG step.gap-proof edge={e} source={:?} interval={:?} held={held:.17e} cap={most:.17e} proof={asked:?}",
+                    edge.origin,
+                    [t0, t1]
+                );
                 let proved = match asked {
                     Some(Ok(Some(bound))) if PROVED_GAP_FACTOR * bound <= most => Some(bound),
                     Some(Err(solidcore_ops::Error::Cancelled)) => return Err(solidcore_ops::Error::Cancelled.to_string()),
@@ -1434,6 +1440,9 @@ impl<'t> Assembly<'t> {
                 // at, which the raise covers and which says nothing about the file (#35256:
                 // 39-tee-pipe's intersection edge, its trim on the cylinder's form proved 2.87e-5
                 // mm off when fitted to 2e-5, the pcurve the export wrote within 5.8e-6 of it).
+                eprintln!(
+                    "DIAG step.gap-used edge={e} gap={gap:.17e} margin={margin:.17e} tolerance-before={tolerance:.17e} producers={producers} measured={measured}"
+                );
                 let made_slack = !producers && gap <= PROVED_GAP_FACTOR * self.pcurve_tolerance();
                 let noted = self.raised_edges.contains_key(&e) || (!made_slack && EDGE_GAP_MARGIN * gap > tolerance);
                 self.cover_edge(e, gap, margin)?;
@@ -2800,6 +2809,7 @@ impl<'t> Assembly<'t> {
     /// outer loop runs clockwise about the natural normal on a surface where that cannot be a
     /// face's outer boundary.
     /// Loops that touch at one vertex are then one loop through it ([`touching::join`]).
+    #[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
     fn face_pcurves(&mut self, fi: usize) -> R<(Vec<Vec<Curve2>>, [[f64; 2]; 2], bool, Option<BSurface>)> {
         let face = self.faces.get(fi).ok_or("face reference")?;
         let label = face.surface.clone();
@@ -2916,6 +2926,9 @@ impl<'t> Assembly<'t> {
 
         // Without a kernel, a use with neither is refused below with why.
         let missing = exact.iter().flatten().any(Option::is_none);
+        eprintln!(
+            "DIAG step.pcurves face={fi} wound={wound} missing={missing} took-given={took_given} uncut-forms={uncut_forms}"
+        );
         // Closed forms taken on the uncut form, and the producer's pcurves, are given as they
         // are: made again on the form, they would have none.
         // A maker that does not take every such use is as none.

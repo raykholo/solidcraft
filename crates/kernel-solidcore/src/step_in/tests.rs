@@ -16201,3 +16201,24 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+/// Diagnostic replay of the original issue's bytes, supplied locally; the reported volume
+/// is a measurement to log, not a hand-derived oracle. Keep this test in the unapplied probe
+/// until the source geometry can be reconstructed and the repair derived.
+#[test]
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
+fn worm_shaft_import_diagnostics() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane/20_worm_shaft_m2.step");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("worm shaft input {}: {e}", path.display()));
+    let imported = step_import(&text).unwrap_or_else(|e| panic!("worm shaft import: {e}"));
+    eprintln!("DIAG import.final warnings={:#?}", imported.warnings);
+    let [part] = imported.bodies.as_slice() else {
+        panic!("worm shaft: expected one body, got {}", imported.bodies.len());
+    };
+    let check = crate::validation::failing_check(&part.body).unwrap_or_else(|e| panic!("worm shaft check: {e}"));
+    eprintln!("DIAG import.final closed={} check={check:?} record={:#?}", part.closed, part.body.record());
+    let measured = measure(&part.body).unwrap_or_else(|e| panic!("worm shaft measure: {e}"));
+    eprintln!("DIAG import.final volume={:.17e} area={:.17e} faces={}", measured.volume, measured.area, measured.faces);
+    assert!(part.closed, "worm shaft is open");
+    assert!(matches!(&check, crate::validation::Checked::Passed), "worm shaft: {check:?}");
+}

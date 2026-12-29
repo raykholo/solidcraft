@@ -748,6 +748,7 @@ fn unfixable_edge_gap(brep: &Brep, shortest: f64) -> Option<(f64, f64)> {
     None
 }
 
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
 fn read_with<'a>(
     ex: &'a Exchange,
     reader: &mut Reader<'a>,
@@ -808,8 +809,14 @@ fn read_with<'a>(
             return Err(why);
         }
     };
-    let Some(fine) = feature_tolerance(&first.brep, stated) else { return Ok(first) };
+    let Some(fine) = feature_tolerance(&first.brep, stated) else {
+        eprintln!("DIAG step.read item={item} choice=stated-no-finer stated={stated:.17e}");
+        return Ok(first);
+    };
     let (smallest, what) = smallest_feature(&first.brep);
+    eprintln!(
+        "DIAG step.read item={item} stated={stated:.17e} fine={fine:.17e} smallest={smallest:.17e} feature={what}"
+    );
     // If an edge's true 3D curve already lies off one of its adjacent faces' surfaces by at least
     // `smallest` (measured directly via 3D surface projection, independent of pcurve fitting
     // error), no finer pcurve tolerance can reduce its gap below `smallest`, so `fine_read_holds`
@@ -817,6 +824,9 @@ fn read_with<'a>(
     if stated_read_takes_in_every_gap(&first.brep, stated)
         && let Some((widest, intrinsic_gap)) = unfixable_edge_gap(&first.brep, smallest)
     {
+        eprintln!(
+            "DIAG step.read item={item} choice=stated-intrinsic-gap widest={widest:.17e} intrinsic={intrinsic_gap:.17e}"
+        );
         let mut solid = first;
         solid.notes.push(format!(
             "the file states a tolerance of {stated} mm, but the part has {what} {smallest:.3e} mm; skipping the finer read at {fine:.3e} mm because an edge lies {intrinsic_gap:.3e} mm off its face (stated-read edge tolerance {widest:.3e} mm, at least its smallest feature), so it is read as stated"
@@ -840,6 +850,9 @@ fn read_with<'a>(
         Ok(solid) if !fine_read_holds(&solid.brep, smallest) && stated_read_takes_in_every_gap(&first.brep, stated) => {
             *budget = after;
             let widest = solid.brep.edges.iter().map(|e| e.tolerance).fold(0.0, f64::max);
+            eprintln!(
+                "DIAG step.read item={item} choice=stated-fine-does-not-hold widest={widest:.17e}"
+            );
             let mut solid = first;
             solid.notes.push(format!(
                 "the file states a tolerance of {stated} mm, but the part has {what} {smallest:.3e} mm; read at {fine:.3e} mm, edges off their faces keep gaps up to {widest:.3e} mm, at least its smallest feature, so it is read as stated"
@@ -847,12 +860,17 @@ fn read_with<'a>(
             Ok(solid)
         }
         Ok(mut solid) => {
+            eprintln!(
+                "DIAG step.read item={item} choice=fine tolerance={:.17e}",
+                solid.brep.tolerance
+            );
             solid.notes.push(format!("the file states a tolerance of {stated} mm, but the part has {what} {smallest:.3e} mm: read at {fine:.3e} mm"));
             Ok(solid)
         }
         Err(why) if solidcore_ops::cancel::is_cancelled() => Err(why),
         // What cannot be read finer stays as the file states it, and says why.
         Err(why) => {
+            eprintln!("DIAG step.read item={item} choice=stated-fine-refused why={why}");
             *budget = after;
             let mut solid = first;
             solid.notes.push(format!(

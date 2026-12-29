@@ -697,7 +697,9 @@ pub(super) fn smlib_part_mode(
 /// normal, so a sheet whose file uses some faces the other way is given to SMLib with those faces
 /// turned over (exactly, on the record) and they are turned back on SMLib's body: the body faces
 /// as the file does, and each of its faces is known to be the record's face it was.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
 pub(super) fn solid_part(solid: &solidcore_step::topology::Solid) -> std::result::Result<Part, Failure> {
+    eprintln!("DIAG step.selected {solid:#?}");
     record_part_with(&solid.brep, &solid.face_origin, solid.sheet, solid.enclosing_shell_first, &solid.shell_as_listed)
 }
 
@@ -794,10 +796,12 @@ fn renumbered() -> Failure {
 }
 
 /// The body SMLib makes of `record` as given, and the record's face each of its faces is.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
 fn smlib_body(record: &solidcore_record::brep::Brep, enclosing_first: bool) -> std::result::Result<(Body, Vec<usize>, usize), Failure> {
     let failed = |e: KernelError| Failure { read: false, msg: e.to_string().trim_start_matches("the operation failed: ").to_string() };
     let brep = crate::native::import_record(record, enclosing_first).map_err(failed)?;
     let (mut canonical, body_order, prepared, exported) = brep.to_native_prepared().map_err(|e| failed(KernelError::Failed(e.to_string())))?;
+    eprintln!("DIAG step.converted order={body_order:#?} record={canonical:#?}");
     let smlib_order = crate::native::exported_numbering(record, &canonical, &body_order);
     // The kernel may answer with a tolerance past the most a record may carry, which would refuse the
     // whole part for one loose vertex.

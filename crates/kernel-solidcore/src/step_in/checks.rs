@@ -114,10 +114,13 @@ impl Outcome {
 }
 
 /// Check `job`'s body under the token and validation mode of this thread.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
 pub(super) fn check(job: &Job) -> Outcome {
     // On a worker thread: the span says which part it checks (#22473).
     let _span = solidcraft_profile::span("import", "step.check").arg("part", &job.label);
-    check_body(&job.body)
+    let outcome = check_body(&job.body);
+    eprintln!("DIAG import.check item={} label={:?} outcome={outcome:?}", job.item, job.label);
+    outcome
 }
 
 /// SMLib's check of `body`, as [`check`] says it.
@@ -177,6 +180,7 @@ fn to_heal(jobs: &[Job], outcomes: &[Outcome]) -> Vec<(u64, Vec<usize>)> {
 /// that very body ([`parallel::placed`] gives a clone, which shares its SMLib form), dressed
 /// for display (the file's colours and names, a shared mesh: nothing the check reads); with no
 /// such job it is checked here, on `part.body`.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
 fn heal_item(jobs: &[Job], outcomes: &[Outcome], item: u64, of: &[usize], heals: &Heals, ahead: &Ahead) -> ItemHeal {
     // On a worker thread: the span says which item and part it heals (#22473).
     let span = solidcraft_profile::span("import", "step.heal").arg("item", format_args!("#{item}"));
@@ -197,10 +201,20 @@ fn heal_item(jobs: &[Job], outcomes: &[Outcome], item: u64, of: &[usize], heals:
     };
     let ahead = ahead.lock().unwrap_or_else(PoisonError::into_inner).take().filter(|(of, _)| *of == item).map(|(_, h)| h);
     let (healed, note, kept, face_source) = match parallel::heal(part, item, Some(&own), ahead) {
-        parallel::Healed::Kept(healed, note, kept, face_source) => (healed, note, kept, face_source),
-        parallel::Healed::NotKept => return ItemHeal::default(),
-        parallel::Healed::Stopped => return ItemHeal { stopped: true, ..ItemHeal::default() },
+        parallel::Healed::Kept(healed, note, kept, face_source) => {
+            eprintln!("DIAG import.heal item={item} choice=kept note={note:?} remaining={kept:?}");
+            (healed, note, kept, face_source)
+        }
+        parallel::Healed::NotKept => {
+            eprintln!("DIAG import.heal item={item} choice=not-kept");
+            return ItemHeal::default();
+        }
+        parallel::Healed::Stopped => {
+            eprintln!("DIAG import.heal item={item} choice=stopped");
+            return ItemHeal { stopped: true, ..ItemHeal::default() };
+        }
         parallel::Healed::CouldNotRun(e) => {
+            eprintln!("DIAG import.heal item={item} choice=could-not-run error={e}");
             // A panic in the heal is the kernel's internal error: reported, as a check that
             // cannot run is. Any other failure leaves the check's verdict.
             if let crate::KernelError::Internal(why) = &e {

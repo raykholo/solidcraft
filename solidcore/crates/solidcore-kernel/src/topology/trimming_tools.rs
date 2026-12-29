@@ -2944,6 +2944,7 @@ fn nearest_period(value: f64, target: f64, period: f64) -> f64 {
 /// `SM_ERR` for a large UV gap without singularity; [`SolidError::InvalidInput`] for a
 /// loop without loop use; those of [`edge_uv_ends`], the evaluations and the
 /// singularity tests.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
 pub fn check_loop(
     k: &Kernel,
     b: &mut Brep,
@@ -2996,6 +2997,9 @@ pub fn check_loop(
                 end_start_dist,
             )?;
             if end_start_dist > xsect {
+                eprintln!(
+                    "DIAG check.loop-gap loop={l:?} previous={prev:?} current={cur:?} previous-uv={previous_end:?} current-uv={current_start:?} previous-3d={previous_end_3d:?} current-3d={current_start_3d:?} previous-zone={previous_zone:.17e} current-zone={current_zone:.17e} limit={xsect:.17e} gap={end_start_dist:.17e}"
+                );
                 closure = 3; // SE_MSG: signalled, processing continues
             }
 

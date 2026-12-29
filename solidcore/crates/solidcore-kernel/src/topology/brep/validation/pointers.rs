@@ -1024,6 +1024,7 @@ pub(crate) fn validate_pointers_traced(
     Ok((PointerCheck::Passed, exclusion_failed))
 }
 
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
 fn check_edges(
     k: &Kernel,
     b: &mut Brep,
@@ -1110,6 +1111,13 @@ fn check_edges(
             r.check(b, 58, false, EntityRef::Edge(e))?;
         }
         let tol = b.edge(e)?.tolerance;
+        let within_ratio = tol < b.tolerance() * tol::LARGE_SMALL_SIZE_RATIO;
+        if !within_ratio {
+            eprintln!(
+                "DIAG check.edge-ratio edge={e:?} local={tol:.17e} body={:.17e}",
+                b.tolerance()
+            );
+        }
         r.value(
             b,
             59,
@@ -1259,11 +1267,21 @@ fn wide_vertex_limit(b: &Brep) -> f64 {
 /// (`validate_and_update`), nor does the healer's `Fix_TolSizes` (`heal::heal_data`).
 pub(crate) const GROWTH_PAST_RATIO: f64 = 2.0;
 
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
 fn check_vertices(b: &Brep, r: &mut Reports<'_>) -> Result<()> {
     for &v in b.vertex_list() {
         let data = b.vertex(v)?;
         if !data.tolerance.is_finite() {
             return Err(invalid("vertex tolerance is not finite"));
+        }
+        let within_ratio = data.tolerance < wide_vertex_limit(b);
+        if !within_ratio {
+            eprintln!(
+                "DIAG check.vertex-ratio-candidate vertex={v:?} point={:?} local={:.17e} body={:.17e}",
+                data.point,
+                data.tolerance,
+                b.tolerance()
+            );
         }
         // Test #82 (a vertex tolerance under `LARGE_SMALL_SIZE_RATIO` times the body's) holds
         // here as on main for every vertex under the limit. A vertex at or past it is decided by
