@@ -88,6 +88,70 @@ fn a_wave_from_a_formula_extrudes_and_follows_its_parameter() {
     near(volume(&mut r), 100.0 * 20.0 * 10.0, 1e-4);
 }
 
+/// #34743: the spiral crosses each circle once, so it cuts neither disc into two regions.
+/// Selecting the inner disc and the annulus fills the outer disc. V = pi * 150² * 5 =
+/// 112500 pi mm³; the annulus alone has V = pi * (150² - 2.5²) * 5 = 112468.75 pi mm³.
+#[test]
+fn concentric_regions_crossed_once_by_an_equation_curve_extrude_as_one_body() {
+    for (case, curve, fill_inner) in [
+        ("reported spiral", Some((0, 360, "sin(t)*t")), true),
+        ("mirrored spiral", Some((0, 360, "-sin(t)*t")), true),
+        ("tail just outside", Some((0, 151, "sin(t)*t")), true),
+        ("tail inside", Some((0, 149, "sin(t)*t")), true),
+        ("start at radius one", Some((1, 360, "sin(t)*t")), true),
+        ("no spiral", None, true),
+        ("inner disc unselected", Some((0, 360, "sin(t)*t")), false),
+    ] {
+        let mut s = Session::default();
+        let execute = |s: &mut Session, id: &str, params: Value| {
+            s.execute(id, &params).unwrap_or_else(|e| panic!("{case}: {id} {params}: {e}"))
+        };
+        execute(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        execute(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 2.5}));
+        execute(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 150}));
+        if let Some((start, end, y)) = curve {
+            execute(&mut s, "sketch.equation_curve", json!({"x": "cos(t)*t", "y": y, "start": start, "end": end}));
+        }
+        execute(&mut s, "sketch.finish", json!({}));
+        let profiles = if fill_inner { json!([{"point": [0, -1.5]}, {"point": [0, -100]}]) } else { json!([{"point": [0, -100]}]) };
+        execute(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 5, "operation": "new", "profiles": profiles}));
+        no_trouble(&s);
+        assert_eq!(s.model.state().bodies.len(), 1, "{case}");
+        let measured = execute(&mut s, "inspect.measure", json!({}));
+        let bodies = measured["bodies"].as_array().unwrap_or_else(|| panic!("{case}: {measured}"));
+        assert!(bodies.iter().all(|b| b["closed"] == true), "{case}: {measured}");
+        let want = if fill_inner { 112_500.0 } else { 112_468.75 } * std::f64::consts::PI;
+        let got = volume(&mut s);
+        assert!((got - want).abs() < want * 1e-6, "{case}: got {got}, want {want}");
+    }
+}
+
+/// The report's reduced fit-spline reproduction, using its supplied coordinates. Both selected
+/// regions fill a radius-150 disc: V = pi * 150² * 4 = 90000 pi mm³, independently of the spline.
+#[test]
+fn concentric_regions_crossed_once_by_a_fit_spline_extrude_as_one_body() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 150}));
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 2.5}));
+    run(
+        &mut s,
+        "sketch.spline.fit_point",
+        json!({"points": [
+            [0, 0], [17.921, 6.152], [29.904, 23.275], [31.09, 47.586], [18.605, 73.47],
+            [-7.823, 94.413], [-45.666, 104.109], [-89.829, 97.58], [-133.31, 72.144],
+            [-168.201, 28.068], [-186.89, -31.186], [-183.301, -99.197], [-153.992, -167.28],
+            [-98.944, -225.569], [-21.905, -264.357], [69.77, -275.514], [165.812, -253.794],
+            [254.186, -197.841], [322.573, -110.74], [360, 0]
+        ]}),
+    );
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "S", "profiles": [0, 1], "operation": "new_body", "distance": 4}));
+    no_trouble(&s);
+    assert_eq!(s.model.state().bodies.len(), 1);
+    near(volume(&mut s), 90_000.0 * std::f64::consts::PI, 1e-6);
+}
+
 #[test]
 fn the_variable_hides_a_parameter_of_its_name_and_a_rename_leaves_it_alone() {
     let mut s = Session::default();

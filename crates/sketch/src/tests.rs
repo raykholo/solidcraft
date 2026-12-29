@@ -1926,6 +1926,51 @@ fn merging_adjacent_regions() {
     assert!(sides.contains(&4) && sides.contains(&3), "{sides:?}");
 }
 
+/// #34743: restoring a spline crossing moves the annulus's circular seam, while the inner
+/// disc keeps its chord crossing as a seam. These are still the same circle. The slit traverses
+/// a bridge twice, so selecting both regions fills the radius-150 disc: A = 22500 pi mm².
+#[test]
+fn regions_with_different_circular_seams_merge_across_a_slit() {
+    use cad_values::{Loop2, Region2};
+
+    for direction in [-1.0, 1.0] {
+        let seam = direction * FRAC_PI_2;
+        let p = v(0.0, direction * 2.5);
+        let q = v(0.0, direction * 150.0);
+        let ring = Region2 {
+            outer: Loop2 {
+                segs: vec![
+                    Seg2::Arc { center: Vec2::ZERO, radius: 150.0, start: seam, sweep: direction * 2.0 * PI },
+                    Seg2::Line { a: q, b: p },
+                    Seg2::Arc { center: Vec2::ZERO, radius: 2.5, start: seam, sweep: -direction * 2.0 * PI },
+                    Seg2::Line { a: p, b: q },
+                ],
+            },
+            holes: Vec::new(),
+        };
+        let disc = Region2 { outer: Loop2::circle(Vec2::ZERO, 2.5), holes: Vec::new() };
+        let merged = merge_regions(&[ring.clone(), disc]);
+        assert_eq!(merged.len(), 1, "direction {direction}: {merged:?}");
+        assert!(merged[0].holes.is_empty(), "direction {direction}: {merged:?}");
+        assert!((merged[0].area() - 22_500.0 * PI).abs() < 1e-8, "direction {direction}: {merged:?}");
+        assert!(
+            merged[0].outer.segs.iter().all(|s| matches!(s, Seg2::Arc { radius, .. } if *radius == 150.0)),
+            "direction {direction}: an interior circle or slit survived: {merged:?}"
+        );
+        // Leaving the inner disc unselected keeps the hole: A = (150² - 2.5²) pi.
+        let alone = merge_regions(std::slice::from_ref(&ring));
+        assert_eq!(alone.len(), 1, "direction {direction}: {alone:?}");
+        assert_eq!(alone[0].holes.len(), 1, "direction {direction}: {alone:?}");
+        assert!((alone[0].area() - 22_493.75 * PI).abs() < 1e-8, "direction {direction}: {alone:?}");
+        // A smaller selected disc leaves a real 0.5 mm radial gap and stays separate.
+        let smaller = Region2 { outer: Loop2::circle(Vec2::ZERO, 2.0), holes: Vec::new() };
+        let apart = merge_regions(&[ring, smaller]);
+        assert_eq!(apart.len(), 2, "direction {direction}: {apart:?}");
+        let area: f64 = apart.iter().map(Region2::area).sum();
+        assert!((area - 22_497.75 * PI).abs() < 1e-8, "direction {direction}: {apart:?}");
+    }
+}
+
 /// Two regions on either side of an arc whose end is a tangent touch: the sketch splits the
 /// touch into two corners a few hundredths of a micron apart, so each region's copy of the arc
 /// ends at its own corner (#12612, 3e-5 to 6e-5 mm apart). Ends that close are one corner of a

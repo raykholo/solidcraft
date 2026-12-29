@@ -525,6 +525,63 @@ impl RegionClip {
     }
 }
 
+/// Interior parameters at which opposing arcs on the same circle must be split to match their
+/// shared stretches. Each arc takes the other's ends that lie on its interior. In particular,
+/// two full circles with different seams each split at the other's seam: projecting both ends
+/// into a single interval instead would give equal parameters and lose their whole overlap.
+///
+/// The carriers must agree within `carrier_tol`, and projected ends within `end_tol`. Parameters
+/// within 1e-9 of an end stay at that end, as in the profile boundary merger. No split is needed
+/// for already matching intervals; non-arcs and arcs running the same way share no opposing side.
+pub fn opposite_arc_splits(
+    a: &Seg2,
+    b: &Seg2,
+    end_tol: f64,
+    carrier_tol: f64,
+) -> Option<(Vec<f64>, Vec<f64>)> {
+    let (
+        Seg2::Arc {
+            center: ca,
+            radius: ra,
+            sweep: sa,
+            ..
+        },
+        Seg2::Arc {
+            center: cb,
+            radius: rb,
+            sweep: sb,
+            ..
+        },
+    ) = (*a, *b)
+    else {
+        return None;
+    };
+    let compatible = sa.is_finite()
+        && sb.is_finite()
+        && sa != 0.0
+        && sb != 0.0
+        && ra > 0.0
+        && rb > 0.0
+        && ca.dist(cb) <= carrier_tol
+        && (ra - rb).abs() <= carrier_tol
+        && sa.is_sign_positive() != sb.is_sign_positive();
+    if !compatible {
+        return None;
+    }
+    let cuts = |arc: &Seg2, other: &Seg2| {
+        [other.start(), other.end()]
+            .into_iter()
+            .filter_map(|p| {
+                let t = arc.closest_param(p);
+                ((1e-9..1.0 - 1e-9).contains(&t) && arc.point_at(t).dist(p) <= end_tol)
+                    .then_some(t)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (a_cuts, b_cuts) = (cuts(a, b), cuts(b, a));
+    (!a_cuts.is_empty() || !b_cuts.is_empty()).then_some((a_cuts, b_cuts))
+}
+
 /// The geometry of a profile segment ([`Seg2`]): evaluation, derivatives, lengths, splits and
 /// closest points.
 pub trait Seg2Geom {
@@ -3315,6 +3372,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A full circle split at the other circle's seam has quarter/three-quarter pieces, even
+    /// after a reflection or a turn. Two long arcs can overlap in two separate stretches.
+    #[test]
+    fn opposing_arcs_split_at_each_others_ends_across_the_seam() {
+        let arc = |start: f64, sweep: f64| Seg2::Arc {
+            center: Vec2::new(7.0, -3.0),
+            radius: 2.5,
+            start,
+            sweep,
+        };
+        for direction in [-1.0, 1.0] {
+            for turn in [0.0, 0.713] {
+                let a = arc(turn, direction * TAU);
+                let b = arc(turn + direction * FRAC_PI_2, -direction * TAU);
+                let Some((a_cuts, b_cuts)) = opposite_arc_splits(&a, &b, 1e-4, 1e-6) else {
+                    panic!("direction {direction}, turn {turn}: the circles overlap");
+                };
+                assert!(
+                    !a_cuts.is_empty() && a_cuts.iter().all(|t| (t - 0.25).abs() < 1e-12),
+                    "direction {direction}, turn {turn}: {a_cuts:?}"
+                );
+                assert!(
+                    !b_cuts.is_empty() && b_cuts.iter().all(|t| (t - 0.25).abs() < 1e-12),
+                    "direction {direction}, turn {turn}: {b_cuts:?}"
+                );
+            }
+        }
+        let a = arc(0.0, 1.5 * PI);
+        let b = arc(FRAC_PI_2, -1.5 * PI);
+        let (mut a_cuts, mut b_cuts) = opposite_arc_splits(&a, &b, 1e-4, 1e-6)
+            .expect("two shared quarter circles, separated by two unshared quarters");
+        a_cuts.sort_by(f64::total_cmp);
+        b_cuts.sort_by(f64::total_cmp);
+        for cuts in [a_cuts, b_cuts] {
+            assert_eq!(cuts.len(), 2, "{cuts:?}");
+            assert!((cuts[0] - 1.0 / 3.0).abs() < 1e-12, "{cuts:?}");
+            assert!((cuts[1] - 2.0 / 3.0).abs() < 1e-12, "{cuts:?}");
+        }
+        assert!(opposite_arc_splits(&a, &b.reversed(), 1e-4, 1e-6).is_none());
+        let apart = arc(PI, -FRAC_PI_2);
+        assert!(opposite_arc_splits(&arc(0.0, FRAC_PI_2), &apart, 1e-4, 1e-6).is_none());
+        let other_circle = Seg2::Arc {
+            center: Vec2::new(7.0, -3.0),
+            radius: 2.500_01,
+            start: FRAC_PI_2,
+            sweep: -TAU,
+        };
+        assert!(opposite_arc_splits(&a, &other_circle, 1e-4, 1e-6).is_none());
     }
 
     /// The stretch 0 … 10 of the x axis shares with a line on it what the two overlap in, whichever

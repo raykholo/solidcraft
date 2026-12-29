@@ -844,6 +844,11 @@ fn restore_exact(
         };
         match crossing {
             Some((p, ta, tb)) => {
+                #[allow(clippy::print_stderr)] // Temporary diagnostic, unapplied in the fix.
+                eprintln!(
+                    "DIAG restore chord={p0:?} exact={p:?} before_a={:?} before_b={:?}",
+                    ra.end_geom(), rb.start_geom()
+                );
                 joined.push(a);
                 if let Some(x) = runs.get_mut(a) {
                     x.set_end(p, ta, straight_conics);
@@ -5038,10 +5043,19 @@ fn freeform_on_carrier(sub_a: Seg2, sub_b: Seg2, end_tol: f64, carrier_tol: f64)
 /// the same carrier (#25609: e.g. one region spans an unbroken spline segment while an adjacent
 /// region stops at a crossing inside that segment).
 fn partial_overlap(a: Seg2, b: Seg2, end_tol: f64, carrier_tol: f64) -> Option<(Vec<f64>, Vec<f64>)> {
+    if matches!((a, b), (Seg2::Arc { .. }, Seg2::Arc { .. })) {
+        let cuts = cad_geom::profile::opposite_arc_splits(&a, &b, end_tol, carrier_tol);
+        #[allow(clippy::print_stderr)] // Temporary diagnostic, unapplied in the fix.
+        eprintln!(
+            "DIAG arc_overlap a={a:?} b={b:?} old_a_ends={:?} old_b_ends={:?} cuts={cuts:?}",
+            [a.closest_param(b.end()), a.closest_param(b.start())],
+            [b.reversed().closest_param(a.start()), b.reversed().closest_param(a.end())]
+        );
+        return cuts;
+    }
     let same_family = matches!(
         (a, b),
         (Seg2::Line { .. }, Seg2::Line { .. })
-            | (Seg2::Arc { .. }, Seg2::Arc { .. })
             | (Seg2::Cubic { .. } | Seg2::Conic { .. } | Seg2::Bezier { .. }, Seg2::Cubic { .. } | Seg2::Conic { .. } | Seg2::Bezier { .. })
     );
     if !same_family {
@@ -5277,12 +5291,16 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
     }
     // Drop pairs that run against each other (shared boundaries and exact slits), splitting any
     // partially overlapping opposite segments between distinct loops first when needed (#25609).
+    #[allow(clippy::print_stderr)] // Temporary diagnostic, unapplied in the fix.
+    eprintln!("DIAG merge_input regions={regions:?}");
     let mut alive = vec![true; segs.len()];
     let mut shared = cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol);
     if split_partial_overlaps(&mut segs, &mut loop_ids, &mut alive, tol) {
         shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol);
     }
     if !shared {
+        #[allow(clippy::print_stderr)] // Temporary diagnostic, unapplied in the fix.
+        eprintln!("DIAG merge_no_shared input={}", regions.len());
         return regions.to_vec();
     }
     // Where the shared boundaries ended, the outline is left split in two: the lines on either
@@ -5420,6 +5438,8 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
         let inside = r.interior_point();
         width(r) > APART && !out.iter().any(|o| o.contains(inside))
     };
+    #[allow(clippy::print_stderr)] // Temporary diagnostic, unapplied in the fix.
+    eprintln!("DIAG merge_output open={open} lost={} regions={out:?}", open && regions.iter().any(lost));
     if out.is_empty() || (open && regions.iter().any(lost)) { regions.to_vec() } else { out }
 }
 
