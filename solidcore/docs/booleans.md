@@ -235,6 +235,18 @@ hairpin, and where the crossing line's middle lay 0.013 mm from the hairpin's ot
 walls within 2e-5 between them, an Intersect kept the whole cylinder. The sector's region gives the
 class: `region_keep` reads its void flag.
 
+A cut has one more try where it is refused and a round wall of one body crosses one of the other,
+their axes askew, no more than twice the intersection tolerance past touching
+(`past_crossing_cylinders`, `solidcore-ops/src/boolean.rs`; tangency-labs/solidcraft#38726). Two such
+walls cross in one small loop. Inside it they part by at most that overlap δ, which can be less than the edges'
+tolerances, and a step off the edge then never reads them apart. In this try the sector is
+read from the walls' normals at the edge, at any angle a between them for which `a² > 8 c e`, `e` the
+sum of the point's distances from the two cylinders and `c = 1/r1 + 1/r2`
+(`sector_of_crossing_cylinders`, `query/edge.rs`). In the plane square to the edge the walls part by a
+function with the slope a and a second derivative of at most c, so past `a² = 2 c e` their crossing
+is within `2e/a` of the point and they leave it in the order the normals give. The try is made on
+copies, after every other of that boolean, and only a sound body with every piece of the operands is taken; else the first refusal stands.
+
 A sector whose faces coincide is the coincident case of §5.
 
 **A sector read off the edge.** A face can cross the other body's face close beside the edge the two

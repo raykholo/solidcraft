@@ -187,15 +187,15 @@ const WITNESS_STEP: f64 = 100.0;
 
 /// A face's cylinder: a point of its axis, its unit axis and its radius.
 #[derive(Clone, Copy)]
-struct Cylinder {
-    origin: Point3,
-    axis: Vec3,
-    radius: f64,
+pub(crate) struct Cylinder {
+    pub(crate) origin: Point3,
+    pub(crate) axis: Vec3,
+    pub(crate) radius: f64,
 }
 
 impl Cylinder {
     /// The distance of `p` from the axis.
-    fn off_axis(&self, p: Point3) -> f64 {
+    pub(crate) fn off_axis(&self, p: Point3) -> f64 {
         let v = p - self.origin;
         (v - v.dot(self.axis) * self.axis).length()
     }
@@ -561,6 +561,44 @@ fn crossed_cylinder_lens_witness(
         return Ok(Some(m1 + step * n));
     }
     Ok(None)
+}
+
+/// Whether a cylinder wall of `a` and one of `b`, their axes askew, overlap past touching by no
+/// more than twice the intersection tolerance, the overlap [`crossed_cylinder_lens_witness`]
+/// reads (not upstream, tangency-labs/solidcraft#38726). Read from the surfaces alone: the
+/// walls themselves may end before the place the two cylinders are nearest.
+///
+/// # Errors
+///
+/// Those of reading the faces, or cancellation.
+pub(crate) fn askew_walls_overlap_by_a_hair(k: &Kernel, a: &Brep, b: &Brep) -> Result<bool> {
+    let mut walls = Vec::new();
+    for &g in b.face_list() {
+        walls.extend(cylinder(b, g)?);
+    }
+    if walls.is_empty() {
+        return Ok(false);
+    }
+    let most = 2.0 * xsect_tol_3d(k, SmallTopoType::NormalSize);
+    for &f in a.face_list() {
+        k.check_cancelled(OP_CROSSED_CYLINDER)?;
+        let Some(own) = cylinder(a, f)? else {
+            continue;
+        };
+        for wall in &walls {
+            let cross = own.axis.cross(wall.axis);
+            let sine = cross.length();
+            if sine.is_nan() || sine <= PARALLEL {
+                continue;
+            }
+            let distance = (wall.origin - own.origin).dot(cross).abs() / sine;
+            let overlap = own.radius + wall.radius - distance;
+            if overlap > 0.0 && overlap <= most {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Certified convex-hull points enclosing every edge of face `f` (vertices, line endpoints, and
@@ -1466,7 +1504,7 @@ fn rings(k: &Kernel, b: &Brep, f: FaceId, centre: Point3, axis: Vec3) -> Result<
 /// # Errors
 ///
 /// Those of reading the face.
-fn cylinder(b: &Brep, f: FaceId) -> Result<Option<Cylinder>> {
+pub(crate) fn cylinder(b: &Brep, f: FaceId) -> Result<Option<Cylinder>> {
     let Some(SurfaceKind::Cone(cone)) = b.face(f)?.surface.as_ref().map(Surface::kind) else {
         return Ok(None);
     };
@@ -1653,6 +1691,68 @@ mod tests {
                 .unwrap()
                 .is_valid());
         }
+    }
+
+    /// #38726: a rod of radius 0.25 along z and one of radius 0.5 whose axis leans 7/25 from it (a
+    /// 7-24-25 triangle), overlapping by a hair, with the side of each face at the crossing read
+    /// from the walls' normals (a cut's last try). The two cross in one loop on the line the rods
+    /// are nearest along, 0.6131 rad or more round from both seams and clear of all four caps. So
+    /// each wall is in two pieces: a union keeps the two outer ones and four caps, a cut the
+    /// first rod's outer piece, its two caps and the other's lens, and the common part is the
+    /// two lenses.
+    #[test]
+    fn leaning_rods_overlapping_by_a_hair_combine_by_the_normals_at_their_crossing() {
+        let (r, q) = (0.25, 0.5);
+        let (sin, cos) = (7.0 / 25.0, 24.0 / 25.0);
+        let (c, s) = (det::cos(0.6131), det::sin(0.6131));
+        let mut failed = Vec::new();
+        for overlap in [1.2e-5, 1.5e-5, 1.9e-5, 2.1e-5, 3.9e-5, 4.1e-5] {
+            for (op, expected) in [
+                (BooleanOperation::Union, 6),
+                (BooleanOperation::Difference, 4),
+                (BooleanOperation::Intersection, 2),
+            ] {
+                let mut k = Kernel::default();
+                let mut a = create_cylinder(&mut k, Point3::ZERO, r, 4.0).unwrap();
+                let turned = [
+                    [c, s, 0.0, 0.0],
+                    [-s, c, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ];
+                transform_matrix(&mut k, &mut a, &turned, true).unwrap();
+                // z goes to (0, sin, cos), and x, y to (1, 0, 0), (0, cos, -sin) turned about it;
+                // the middle of its 6 lies beside the first rod's
+                let mut b = create_cylinder(&mut k, Point3::ZERO, q, 6.0).unwrap();
+                let leaning = [
+                    [c, s * cos, -s * sin, 0.0],
+                    [-s, c * cos, -c * sin, 0.0],
+                    [0.0, sin, cos, 0.0],
+                    [r + q - overlap, -3.0 * sin, 2.0 - 3.0 * cos, 1.0],
+                ];
+                transform_matrix(&mut k, &mut b, &leaning, true).unwrap();
+                let row = format!("{op:?}, overlap {overlap:e}");
+                assert!(
+                    askew_walls_overlap_by_a_hair(&k, &a, &b).unwrap() == (overlap < 4.0e-5),
+                    "{row}"
+                );
+                let made = k.with_crossing_cylinders_read_at_edge(|k| boolean(k, a, b, op));
+                let mut made = match made {
+                    Ok(made) => made.result,
+                    Err(e) => {
+                        failed.push(format!("{row}: {e}"));
+                        continue;
+                    }
+                };
+                let faces = bp1::faces(&made, None).unwrap().len();
+                let solid = is_manifold_solid(&made).unwrap();
+                let check = check_brep(&mut k, &mut made, CheckLevel::Level2).unwrap();
+                if faces != expected || !solid || !check.is_valid() {
+                    failed.push(format!("{row}: {faces} faces, solid {solid}"));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 
     #[test]

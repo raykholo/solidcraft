@@ -165,7 +165,7 @@ use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
 use crate::query::edge::{
     lamina_side_classify_at_edge, radial_sector_classify_at_edge, radial_sector_of_curve_classify,
-    CurveSectorClass, RadialSectorClass, SideRead,
+    sector_of_crossing_cylinders, CurveSectorClass, RadialSectorClass, SideRead,
 };
 use crate::surface::surface::p2::PLANE_TYPE;
 use crate::surface::surface::Surface;
@@ -896,6 +896,17 @@ pub fn find_radial_sector_between(
     if let Some(eu) = sector_at_edge(k, b, e, &cands, other.as_deref_mut(), classify_eu)? {
         out.radial_edgeuse = Some(eu);
         return Ok(out);
+    }
+
+    // (not upstream, #38726) In a cut's last try, an edge two cylinders cross in at a small
+    // angle: their normals tell the side wherever that is proved, and no step is needed.
+    if k.caches.crossing_cylinders_at_edge.get() {
+        if let Some(eu) =
+            sector_of_crossing_cylinders(k, b, e, &cands, other.as_deref(), classify_eu)?
+        {
+            out.radial_edgeuse = Some(eu);
+            return Ok(out);
+        }
     }
 
     // for 10 points along the edge until one classifies uniquely; (not upstream) an answer read

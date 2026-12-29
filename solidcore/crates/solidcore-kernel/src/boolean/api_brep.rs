@@ -1484,6 +1484,24 @@ pub fn leaning_walls_copies(k: &Kernel, breps: &[&Brep]) -> Result<Option<Vec<Br
         .map(Some)
 }
 
+/// Copies of `a` and `b` for a cut's last try with
+/// [`Kernel::with_crossing_cylinders_read_at_edge`] (not upstream,
+/// tangency-labs/solidcraft#38726); `None` when no round wall of one crosses one of the other,
+/// their axes askew, by a hair: that try gives every other pair the first one's answer.
+///
+/// # Errors
+///
+/// Those of reading the faces and of the copies.
+pub fn crossing_cylinders_copies(k: &Kernel, a: &Brep, b: &Brep) -> Result<Option<[Brep; 2]>> {
+    if !crate::boolean::wall_strips::askew_walls_overlap_by_a_hair(k, a, b)? {
+        return Ok(None);
+    }
+    Ok(Some([
+        a.clone_standing_for_self_keeping_definitions()?,
+        b.clone_standing_for_self_keeping_definitions()?,
+    ]))
+}
+
 /// [`leaning_walls_copies`] of two operands, with a copy of the driver.
 fn leaning_walls_try(
     k: &Kernel,

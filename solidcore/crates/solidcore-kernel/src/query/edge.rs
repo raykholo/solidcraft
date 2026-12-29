@@ -76,6 +76,7 @@
 //! - **Loops.** The step-off loops of both classifications keep upstream's bound (20
 //!   rounds of growing step-offs). No recursion.
 
+use crate::boolean::wall_strips::{cylinder, Cylinder};
 use crate::curve::curve::p1::GlobalPointSolveOptions;
 use crate::curve::curve::p2::euclidian_step_off;
 use crate::curve::curve::Curve;
@@ -87,6 +88,7 @@ use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::geom::polar_box::PolarBox;
 use crate::geom::pseudo_box::PseudoBox;
 use crate::geom::solution_array::{ObjectKind, SolutionObject};
+use crate::geom::tol::rounding_of_copies;
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3, EFF_ZERO, EFF_ZERO_SQ, EFF_ZERO_SQRT, PI};
 use crate::nurbs::b_spline_curve::{BoundingBoxRequest, BoundingBoxes};
@@ -95,7 +97,7 @@ use crate::surface::surface::p2::PLANE_TYPE;
 use crate::surface::surface::SurfaceKind;
 use crate::topology::edgeuse::p1 as eu1;
 use crate::topology::edgeuse::p2::{evaluate_binormal_step_off_into, BinormalEval, StepOffOptions};
-use crate::topology::{Brep, BrepEdit, EdgeId, EdgeuseId, FaceId, VertexId};
+use crate::topology::{Brep, BrepEdit, EdgeId, EdgeuseId, FaceId, FaceuseId, VertexId};
 
 /// The angle (0.001°, radians) under which the sector test reads two planes at an edge as one
 /// surface, unless their faces are proved to part
@@ -939,28 +941,184 @@ pub(crate) fn faces_leaving_by_formula(
             },
         };
         last = Some((face, normal));
-        let normal = if b.faceuse(faceuse)?.orientation == OrientType::Opposite {
-            -normal
-        } else {
-            normal
-        };
-        let tangent = if eu1::orientation(b, edgeuse)? == OrientType::Opposite {
-            -along
-        } else {
-            along
-        };
-        let binormal = normal.cross(tangent);
-        // a face that leaves the edge has its normal square to it
-        if binormal.length().is_nan() || binormal.length() < 0.999 {
+        let Some(leaves) = leaving_by_normal(b, edgeuse, faceuse, normal, along)? else {
             return Ok(None);
-        }
-        leaving.push(Leaving {
-            edgeuse,
-            tangent,
-            binormal: binormal.unitize_or_z(),
-        });
+        };
+        leaving.push(leaves);
     }
     Ok(Some((point, leaving)))
+}
+
+/// How the face of `edgeuse`, a use in `faceuse`, leaves an edge that runs `along` there, from
+/// its surface's unit normal; `None` where that is not square to the edge.
+///
+/// # Errors
+///
+/// The B-rep walks'.
+fn leaving_by_normal(
+    b: &Brep,
+    edgeuse: EdgeuseId,
+    faceuse: FaceuseId,
+    normal: Vec3,
+    along: Vec3,
+) -> Result<Option<Leaving>> {
+    let normal = if b.faceuse(faceuse)?.orientation == OrientType::Opposite {
+        -normal
+    } else {
+        normal
+    };
+    let tangent = if eu1::orientation(b, edgeuse)? == OrientType::Opposite {
+        -along
+    } else {
+        along
+    };
+    let binormal = normal.cross(tangent);
+    // a face that leaves the edge has its normal square to it
+    Ok((binormal.length() >= 0.999).then(|| Leaving {
+        edgeuse,
+        tangent,
+        binormal: binormal.unitize_or_z(),
+    }))
+}
+
+/// How the cylinder wall of `edgeuse` leaves its edge at the parameter `at` of it, by its normal
+/// at `point`, and the wall's cylinder; `None` for a face on another surface, or where the edge
+/// has no direction.
+///
+/// # Errors
+///
+/// The B-rep walks' and those of the evaluations.
+fn wall_leaving(
+    k: &Kernel,
+    b: &Brep,
+    edgeuse: EdgeuseId,
+    at: f64,
+    point: Point3,
+) -> Result<Option<(Leaving, Cylinder)>> {
+    let (Some(edge), Some(face), Some(faceuse)) = (
+        eu1::edge(b, edgeuse)?,
+        eu1::face(b, edgeuse)?,
+        eu1::faceuse(b, edgeuse)?,
+    ) else {
+        return Ok(None);
+    };
+    let Some(wall) = cylinder(b, face)? else {
+        return Ok(None);
+    };
+    let ends = curve_of(b, edge, OP_RADIAL)?.evaluate(k, at, 1, true, true)?;
+    let Some(&along) = ends.get(1) else {
+        return Ok(None);
+    };
+    if along.length().is_nan() || along.length() <= EFF_ZERO {
+        return Ok(None);
+    }
+    let Some(normal) = normal_by_formula(k, b, face, point)? else {
+        return Ok(None);
+    };
+    let leaves = leaving_by_normal(b, edgeuse, faceuse, normal, along.unitize_or_z())?;
+    Ok(leaves.map(|leaves| (leaves, wall)))
+}
+
+/// Whether the directions two cylinder walls leave an edge in, read at `point`, are proved to be
+/// in the order they are in at the crossing the edge stands for: they are
+/// [`SECTOR_CLEAR_ANGLE`] apart, or the angle between them outweighs how far `point` may lie from
+/// that crossing.
+///
+/// In the plane square to the edge the walls' sections part by `g(s)`, `s` along them, with
+/// `g(0) = e`, `g'(0) = a` and `|g''| <= c`: `e` is at most the sum of `point`'s distances from the
+/// two cylinders, `a` the angle and `c = 1/r1 + 1/r2` the sum of their curvatures. Where
+/// `a * a > 2 c e` the walls cross within `2 e / a` of `point`, and `g'` keeps its sign up to there
+/// (it is at least `sqrt(a * a - 2 c e)`). Four times that is asked, which covers what the angle's
+/// tangent and the sections' slopes add at under ten degrees, and the walls' second crossing, `2 a / c`
+/// away, is then at least eight times as far.
+fn order_is_proved(one: &(Leaving, Cylinder), two: &(Leaving, Cylinder), point: Point3) -> bool {
+    let Ok(angle) = one.0.binormal.angle_between(two.0.binormal) else {
+        return false;
+    };
+    if angle >= SECTOR_CLEAR_ANGLE {
+        return true;
+    }
+    let off = |wall: &Cylinder| (wall.off_axis(point) - wall.radius).abs();
+    let apart = off(&one.1) + off(&two.1) + rounding_of_copies(point.max_dimension());
+    let curved = 1.0 / one.1.radius + 1.0 / two.1.radius;
+    angle > EFF_ZERO_SQRT && angle * angle > 8.0 * curved * apart
+}
+
+/// The edge use of `cands`, uses of `edge`, whose sector holds the face of `classify_eu` (in
+/// `other`; `None` is `b` itself), where all the faces are cylinder walls: read from the walls'
+/// normals at the first of the points `find_radial_sector_between` tries where the order of the
+/// faces round the edge is proved ([`order_is_proved`]) and exactly one sector holds the face.
+/// `None` where no point tells it. Not upstream (tangency-labs/solidcraft#38726).
+///
+/// Two cylinders whose axes pass a hair nearer than their radii's sum cross in one small loop.
+/// Inside it they part by that hair at most, which can be less than the loop's edges' tolerances, so
+/// faces stepped off the edge never part there: the steps run on to the loop's far side, where the
+/// order is the other one. The angle the walls cross at is small all round, and smallest near the tips
+/// of a long loop: `sin(w/2) * sqrt(8 h / r)` for two walls of radius `r / 2`, their axes at the angle
+/// `w` and `h` the hair. But the normals tell it to rounding.
+///
+/// # Errors
+///
+/// A cancellation or an unported step.
+pub(crate) fn sector_of_crossing_cylinders(
+    k: &Kernel,
+    b: &Brep,
+    edge: EdgeId,
+    cands: &[EdgeuseId],
+    other: Option<&Brep>,
+    classify_eu: EdgeuseId,
+) -> Result<Option<EdgeuseId>> {
+    for ii in 0u32..10 {
+        k.check_cancelled(OP_RADIAL)?;
+        let param = if ii == 0 { 0.5 } else { f64::from(ii) / 11.0 };
+        let Some(at) = ignored(edge_point(k, b, edge, param, other, classify_eu))? else {
+            continue;
+        };
+        let point = at.start_point;
+        let face = ignored(wall_leaving(
+            k,
+            other.unwrap_or(b),
+            classify_eu,
+            at.other_param,
+            point,
+        ))?
+        .flatten();
+        let Some(face) = face else {
+            continue;
+        };
+        let mut inside = Vec::new();
+        let mut proved = true;
+        for &eu in cands {
+            let Some(radial) = eu1::radial(b, eu)? else {
+                return Ok(None);
+            };
+            let bounds = (
+                ignored(wall_leaving(k, b, eu, at.this_param, point))?.flatten(),
+                ignored(wall_leaving(k, b, radial, at.this_param, point))?.flatten(),
+            );
+            let (Some(one), Some(two)) = bounds else {
+                proved = false;
+                break;
+            };
+            if ![(&one, &two), (&one, &face), (&two, &face)]
+                .into_iter()
+                .all(|(p, q)| order_is_proved(p, q, point))
+            {
+                proved = false;
+                break;
+            }
+            let (one, two) = (one.0, two.0);
+            let leaves = one.tangent.cross(face.0.binormal).cross(one.tangent);
+            let normal = one.tangent.cross(one.binormal);
+            if leaves.is_inside_sector(one.binormal, normal, two.binormal) {
+                inside.push(eu);
+            }
+        }
+        if let (true, &[eu]) = (proved, inside.as_slice()) {
+            return Ok(Some(eu));
+        }
+    }
+    Ok(None)
 }
 
 /// [`crate::topology::edge::find_radial_sector_at_edge`]'s sector at the edge's middle, from the
@@ -2470,6 +2628,65 @@ mod tests {
             assert!((gap - 1e-3).abs() < 1e-15, "{gap}");
         }
         assert!(parting([Vec3::ZERO; 3]).is_nan());
+    }
+
+    /// #38726: a cylinder of radius r = 0.25 along x, and one of radius q = 0.5 above it whose axis
+    /// leans by a 7-24-25 triangle and passes h = 1.5e-5 nearer than r + q. A point of their
+    /// crossing at the height r - h/2 is y = sqrt(r^2 - z^2) off the first axis' plane and v, by the
+    /// same rule, off the second's; the two normals there make the angle a, which is smallest
+    /// (0.0029) where y and v lean opposite ways. A point e off the crossing, square to the walls,
+    /// is e/2 from each: the order of the two walls is proved while a^2 > 8 (1/r + 1/q) e, and
+    /// not past it.
+    #[test]
+    fn the_order_of_two_walls_is_proved_only_near_enough_their_crossing() {
+        let (r, q, h) = (0.25_f64, 0.5_f64, 1.5e-5_f64);
+        let (sin, cos) = (7.0 / 25.0, 24.0 / 25.0);
+        let height = r + q - h;
+        let own = Cylinder {
+            origin: Point3::ZERO,
+            axis: Vec3::X,
+            radius: r,
+        };
+        let wall = Cylinder {
+            origin: Point3::new(0.0, 0.0, height),
+            axis: Vec3::new(cos, sin, 0.0),
+            radius: q,
+        };
+        let z = r - 0.5 * h;
+        let y = (r * r - z * z).sqrt();
+        let across = (q * q - (height - z) * (height - z)).sqrt();
+        for v in [across, -across] {
+            // v = -sin x + cos y
+            let point = Point3::new((cos * y - v) / sin, y, z);
+            let up = Vec3::new(0.0, y, z) / r;
+            // towards the second axis
+            let in_ = -(Vec3::new(-sin * v, cos * v, z - height) / q);
+            let along = up.cross(in_).unitize().unwrap();
+            let leaving = |normal: Vec3, wall: Cylinder| {
+                let binormal = normal.cross(along);
+                let edgeuse = EdgeuseId::from_index(0);
+                (
+                    Leaving {
+                        edgeuse,
+                        tangent: along,
+                        binormal,
+                    },
+                    wall,
+                )
+            };
+            let (one, two) = (leaving(up, own), leaving(in_, wall));
+            let angle = up.cross(in_).length();
+            assert!(angle > 0.002 && angle < 0.02, "{angle}");
+            let most = angle * angle / (8.0 * (1.0 / r + 1.0 / q));
+            let off = |e: f64| point + (0.5 * e) * up;
+            for (e, proved) in [(0.0, true), (0.5 * most, true), (2.0 * most, false)] {
+                assert_eq!(order_is_proved(&one, &two, off(e)), proved, "{v}, {e}");
+            }
+            // one wall tells nothing of itself, but of its other side of the edge
+            assert!(!order_is_proved(&one, &one, point));
+            let back = leaving(-up, own);
+            assert!(order_is_proved(&one, &back, off(2.0 * most)));
+        }
     }
 
     #[test]

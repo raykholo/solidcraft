@@ -536,21 +536,23 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
         }
         sized_tolerances(k, &mut ca, &mut cb)?;
         let mut without_planes = matched_tolerances_or_without_planes(k, &mut ca, &mut cb)?;
-        let done = pair_past_leaning_walls(k, ca, cb, |k, ca, cb| {
-            let mut done = matched_pair(k, ca, cb, op, expect, contract);
-            // (#37439) The planes' gap tightened both bodies and that boolean is refused, or its
-            // body is not sound: once more without it. Only a sound body with every piece is taken.
-            // Not inside a later try of another kind, or the tries would multiply.
-            if let Some(without) = without_planes.take() {
-                if expect.solid() && !later_try() && refused_or_unsound(k, &mut done)? {
-                    match without_the_gap(k, without, op, expect) {
-                        Ok(Some(body)) => done = Ok(body),
-                        Err(stop) if stop.is_cancelled() => return Err(stop),
-                        Ok(None) | Err(_) => {}
+        let done = past_crossing_cylinders(k, ca, cb, op, expect, |k, ca, cb| {
+            pair_past_leaning_walls(k, ca, cb, |k, ca, cb| {
+                let mut done = matched_pair(k, ca, cb, op, expect, contract);
+                // (#37439) The planes' gap tightened both bodies and that boolean is refused, or
+                // its body is not sound: once more without it. Only a sound body with every piece
+                // is taken. Not inside a later try of another kind, or the tries would multiply.
+                if let Some(without) = without_planes.take() {
+                    if expect.solid() && !later_try() && refused_or_unsound(k, &mut done)? {
+                        match without_the_gap(k, without, op, expect) {
+                            Ok(Some(body)) => done = Ok(body),
+                            Err(stop) if stop.is_cancelled() => return Err(stop),
+                            Ok(None) | Err(_) => {}
+                        }
                     }
                 }
-            }
-            done
+                done
+            })
         });
         if let Err(e) = &done {
             if matches!(
@@ -607,16 +609,94 @@ fn without_the_gap(
 ) -> KernelResult<Option<Done>> {
     let (a, b) = operands.matched(k)?;
     let (first, second) = (brep_copy(k, &a)?, brep_copy(k, &b)?);
-    let mut done = matched_pair(k, a, b, op, expect, Contract::Proved);
+    let done = matched_pair(k, a, b, op, expect, Contract::Proved);
+    sound_and_whole(k, done, &first, &second, op)
+}
+
+/// `done`, a later try of `a` op `b`, where it gives a body that passes the check
+/// [`refused_or_unsound`] makes and has every piece of the operands ([`has_every_piece`]); else
+/// `None`.
+///
+/// # Errors
+/// The kernel's from the checks.
+fn sound_and_whole(
+    k: &mut Kernel,
+    mut done: KernelResult<Done>,
+    a: &Brep,
+    b: &Brep,
+    op: BooleanOp,
+) -> KernelResult<Option<Done>> {
     if refused_or_unsound(k, &mut done)? {
         return Ok(None);
     }
     Ok(match done? {
-        Done::Body(body, outward) if has_every_piece(k, &body, &first, &second, op)? => {
+        Done::Body(body, outward) if has_every_piece(k, &body, a, b, op)? => {
             Some(Done::Body(body, outward))
         }
         Done::Body(..) | Done::Empty | Done::Refused(_) => None,
     })
+}
+
+/// `run` on two solids; where a cut is refused and a round wall of one crosses one of the other a
+/// hair past touching, their axes askew ([`sm::crossing_cylinders_copies`], #38726), once more on
+/// copies of them with the side of each face at such a crossing read from the walls' normals
+/// ([`Kernel::with_crossing_cylinders_read_at_edge`]). Only a sound body with every piece stands
+/// ([`sound_and_whole`]): anything else is the first refusal. It is the last of this boolean's
+/// tries, and not made inside a later try of another kind, or the tries would multiply. A union
+/// has none: its caller unites the bodies the other way round after a refusal, and what that
+/// builds is to stay.
+///
+/// # Errors
+/// Those of `run`; a stop of the work in the second try.
+fn past_crossing_cylinders(
+    k: &mut Kernel,
+    a: Brep,
+    b: Brep,
+    op: BooleanOp,
+    expect: Expect,
+    run: impl FnOnce(&mut Kernel, Brep, Brep) -> KernelResult<Done>,
+) -> KernelResult<Done> {
+    let copies = if op == BooleanOp::Subtract && expect.solid() && !later_try() {
+        match sm::crossing_cylinders_copies(k, &a, &b) {
+            Err(e) if sm::stopped(&e) => return Err(e),
+            copies => copies.unwrap_or(None),
+        }
+    } else {
+        None
+    };
+    let mut first = run(k, a, b);
+    let Some([a, b]) = copies else {
+        return first;
+    };
+    // (a body is handed on as it is: only a refusal is tried again)
+    if matches!(first, Ok(Done::Body(..))) || !refused_or_unsound(k, &mut first)? {
+        return first;
+    }
+    match crossing_cylinders_try(k, a, b, op, expect) {
+        Ok(Some(built)) => Ok(built),
+        Err(e) if sm::stopped(&e) => Err(e),
+        Ok(None) | Err(_) => first,
+    }
+}
+
+/// The second try of [`past_crossing_cylinders`].
+///
+/// # Errors
+/// The kernel's, from the copies, the boolean and the checks.
+fn crossing_cylinders_try(
+    k: &mut Kernel,
+    a: Brep,
+    b: Brep,
+    op: BooleanOp,
+    expect: Expect,
+) -> KernelResult<Option<Done>> {
+    let (first, second) = (brep_copy(k, &a)?, brep_copy(k, &b)?);
+    let done = trying_again(|| {
+        k.with_crossing_cylinders_read_at_edge(|k| {
+            matched_pair(k, a, b, op, expect, Contract::Proved)
+        })
+    });
+    sound_and_whole(k, done, &first, &second, op)
 }
 
 /// Whether `result` is `a` op `b` wherever the operands' boundaries are asked

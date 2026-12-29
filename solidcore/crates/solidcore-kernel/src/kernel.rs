@@ -1253,6 +1253,13 @@ pub struct Caches {
     /// one ([`Kernel::with_leaning_walls_apart`]). A [`Cell`] as [`Self::refit_raising_trims`].
     /// Crate-private: not a kernel option.
     pub(crate) leaning_walls_apart: Cell<bool>,
+    /// Not upstream (tangency-labs/solidcraft#38726): whether the sector of an edge two cylinders
+    /// cross in at a small angle is read from their normals there, where those are proved to
+    /// tell it (`query::edge::sector_of_crossing_cylinders`), before any face is stepped off the
+    /// edge. Set only for a cut's last try, after every other was refused
+    /// ([`Kernel::with_crossing_cylinders_read_at_edge`]). A [`Cell`] as
+    /// [`Self::refit_raising_trims`]. Crate-private: not a kernel option.
+    pub(crate) crossing_cylinders_at_edge: Cell<bool>,
     /// Not upstream (tangency-labs/solidcore#3776): whether an offset takes its rules for a
     /// curved wall that touches its neighbours at a corner of four faces: how the corner opens
     /// (`curved_corner_split`), what closes the gap it leaves (`close_loop_gap`), and which way
@@ -1311,6 +1318,7 @@ impl Default for Caches {
             close_trim_proofs_at_largest_gap: Cell::new(false),
             loose_vertex_reach: Cell::new(false),
             leaning_walls_apart: Cell::new(false),
+            crossing_cylinders_at_edge: Cell::new(false),
             touching_wall_rules: Cell::new(false),
             no_rim_reach: Cell::new(false),
             took_rim_reach: Cell::new(false),
@@ -1343,6 +1351,7 @@ impl Caches {
             ),
             loose_vertex_reach: Cell::new(self.loose_vertex_reach.get()),
             leaning_walls_apart: Cell::new(self.leaning_walls_apart.get()),
+            crossing_cylinders_at_edge: Cell::new(self.crossing_cylinders_at_edge.get()),
             touching_wall_rules: Cell::new(self.touching_wall_rules.get()),
             no_rim_reach: Cell::new(self.no_rim_reach.get()),
             trace_ends: self.trace_ends.clone(),
@@ -4435,6 +4444,7 @@ impl Kernel {
                 // (a boolean's workers classify as the boolean does)
                 loose_vertex_reach: Cell::new(k.caches.loose_vertex_reach.get()),
                 leaning_walls_apart: Cell::new(k.caches.leaning_walls_apart.get()),
+                crossing_cylinders_at_edge: Cell::new(k.caches.crossing_cylinders_at_edge.get()),
                 // (an offset's workers offset as the offset does)
                 touching_wall_rules: Cell::new(k.caches.touching_wall_rules.get()),
                 no_rim_reach: Cell::new(k.caches.no_rim_reach.get()),
@@ -4795,6 +4805,19 @@ impl Kernel {
         let held = self.caches.leaning_walls_apart.replace(true);
         let out = f(self);
         self.caches.leaning_walls_apart.set(held);
+        out
+    }
+
+    /// Runs `f` with the sector of an edge two cylinders cross in at a small angle read from
+    /// their normals there ([`Caches::crossing_cylinders_at_edge`]), then restores the previous
+    /// mode, whether `f` returns a value or an error (tangency-labs/solidcraft#38726).
+    pub fn with_crossing_cylinders_read_at_edge<T>(
+        &mut self,
+        f: impl FnOnce(&mut Kernel) -> T,
+    ) -> T {
+        let held = self.caches.crossing_cylinders_at_edge.replace(true);
+        let out = f(self);
+        self.caches.crossing_cylinders_at_edge.set(held);
         out
     }
 
