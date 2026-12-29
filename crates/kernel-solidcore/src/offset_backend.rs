@@ -388,6 +388,7 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
 /// [`crate::shell`] through SMLib, with each place where a feature it left solid leaves the wall
 /// thicker than asked.
 pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Result<(Body, Vec<solidcraft_kernel_api::ThickWall>)> {
+    eprintln!("DIAG shell-adapter begin thickness={thickness} open={open:?} rigor={:?}", crate::rigor::rigor());
     if !(thickness.is_finite() && thickness > 1e-6) {
         return Err(KernelError::Invalid("shell thickness must be positive".into()));
     }
@@ -401,12 +402,15 @@ pub(crate) fn shell_with_walls(b: &Body, open: &[Vec3], thickness: f64) -> Resul
     // alone (the plain call's contract), so this check is the one the result gets.
     // A refusal comes with the kernel's own, where the shell itself was refused.
     let once = |t: f64, rules: ShellRules| {
-        crate::validation::validating(crate::Validation::EachStep, || {
+        eprintln!("DIAG shell-attempt begin thickness={t} rules={rules:?} rigor={:?}", crate::rigor::rigor());
+        let answer = crate::validation::validating(crate::Validation::EachStep, || {
             let (result, walls) =
                 tagged.shell_faces_with_walls(&opened, -t, rules).map_err(|e| Box::new((refused("shell", Some(t), e.clone()), Some(e))))?;
             finish_run("shell", b, &sb, order.clone(), result).map(|made| (made, walls)).map_err(|e| Box::new((e, None)))
         })
-        .0
+        .0;
+        eprintln!("DIAG shell-attempt end thickness={t} rules={rules:?} result={:?}", answer.as_ref().map(|_| ()));
+        answer
     };
     // A refused wall whose intersections could be drawn otherwise where two faces touch is tried
     // with that drawing (#36869); the refusal shown is the first.

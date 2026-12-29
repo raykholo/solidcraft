@@ -2495,20 +2495,31 @@ fn mate_intersection<O: SolutionObject + Copy + PartialEq>(
     let [s1, other] = surfaces;
     let [domain1, domain2] = domains;
     let [march_tol, ssi_tol] = tols;
+    eprintln!(
+        "DIAG mate-ssi begin kinds={:?} domains={:?} tols={tols:?} cached={}",
+        surfaces.map(Surface::type_code),
+        domains.map(|d| [d.min.x, d.max.x, d.min.y, d.max.y]),
+        section.is_some()
+    );
     let mut ssi = match section {
         Some(section) => section,
-        None => s1.global_surface_intersect_with_context(
-            k,
-            handles,
-            &mut *solver,
-            domain1,
-            other,
-            domain2,
-            [true, true],
-            Some(march_tol),
-            Some(20.0_f64.to_radians()),
-        )?,
+        None => {
+            let found = s1.global_surface_intersect_with_context(
+                k,
+                handles,
+                &mut *solver,
+                domain1,
+                other,
+                domain2,
+                [true, true],
+                Some(march_tol),
+                Some(20.0_f64.to_radians()),
+            );
+            eprintln!("DIAG mate-ssi solve end result={:?}", found.as_ref().map(|_| ()));
+            found?
+        }
     };
+    eprintln!("DIAG mate-ssi clip begin");
     ssi.clip_exact_curves_with_context(
         k,
         Some(SurfaceIntersectContext { solver, handles }),
@@ -2519,6 +2530,7 @@ fn mate_intersection<O: SolutionObject + Copy + PartialEq>(
         ssi_tol,
     )
     .map_err(|e| {
+        eprintln!("DIAG mate-ssi clip refused error={e:?}");
         if e.is_unported_or_cancelled() {
             e
         } else {
@@ -2527,6 +2539,7 @@ fn mate_intersection<O: SolutionObject + Copy + PartialEq>(
                 .into_error()
         }
     })?;
+    eprintln!("DIAG mate-ssi end");
     Ok(ssi)
 }
 

@@ -921,3 +921,40 @@ fn a_block_lofted_to_a_cylinder_its_walls_touch_shells_with_certify_off() {
         }
     });
 }
+
+/// Diagnostic reproduction of #38765, keeping the circle's 0.0005 mm displacement from the
+/// rectangle's middle. The block has volume 10 * 15 * 34.939 = 5240.85 mm³; the cylinder has
+/// volume 30 * pi * 7.5² = 1687.5 pi mm³. The loft lies in the disjoint slab x = 0..7,
+/// inside the rectangle, so its volume is strictly between 0 and 7 * 15 * 34.939 mm³.
+/// This probe records either a shell or a refusal; it does not prescribe the unproved outcome.
+#[cfg(feature = "solidcore")]
+#[test]
+fn shell_of_a_block_lofted_to_a_close_cylinder_diagnostic() {
+    let mut s = script(json!([
+        {"command": "solid.box", "params": {"corner": [-10, 0, 0], "length": 10, "width": 15.0, "height": 34.939, "operation": "new", "body_name": "A"}},
+        {"command": "sketch.create", "params": {"plane": {"origin": [0, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}, "name": "R"}},
+        {"command": "sketch.rectangle.two_point", "params": {"p0": [0, 0], "p1": [15.0, 34.939]}},
+        {"command": "sketch.finish", "params": {}},
+        {"command": "sketch.create", "params": {"plane": {"origin": [7.0, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}, "name": "O"}},
+        {"command": "sketch.circle.center", "params": {"center": [7.5, 17.47], "radius": 7.5}},
+        {"command": "sketch.finish", "params": {}},
+        {"command": "solid.loft", "params": {"sections": [{"sketch": "R"}, {"sketch": "O"}], "operation": "join", "targets": ["A"]}},
+        {"command": "solid.cylinder", "params": {"base": [7.0, 7.5, 17.47], "axis": [1, 0, 0], "radius": 7.5, "height": 30, "operation": "join", "targets": ["A"]}}
+    ]));
+    assert_eq!(s.model.state().bodies.len(), 1);
+    let before = total_volume(&s);
+    let lower = 5240.85 + 1687.5 * PI;
+    let upper = lower + 7.0 * 15.0 * 34.939;
+    assert!((lower..upper).contains(&before), "input volume {before}, bounds {lower}..{upper}");
+    eprintln!("DIAG shell-command begin volume={before} certify={}", s.doc.certify_geometry);
+    let result = s.execute("solid.shell", &json!({"thickness": 3, "faces": [[37.0, 7.5, 17.47]]}));
+    eprintln!("DIAG shell-command end result={result:?}");
+    if result.is_ok() {
+        for b in &s.model.state().bodies {
+            let bad = b.body.validity();
+            assert!(bad.is_empty(), "{}: {bad:?}", b.name);
+        }
+        let after = total_volume(&s);
+        assert!((0.0..before).contains(&after), "shell volume {after}, input {before}");
+    }
+}

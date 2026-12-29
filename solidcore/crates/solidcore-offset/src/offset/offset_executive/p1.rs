@@ -5249,13 +5249,19 @@ pub fn runaway_fit_tolerance(
         let Some(base) = nurb.gw_nurb() else {
             continue;
         };
-        if super::p2::offset_proved_to_fold(kernel, original, f, distance, extended)? {
+        eprintln!("DIAG prefit-fold begin face={f:?} distance={distance}");
+        let folds = super::p2::offset_proved_to_fold(kernel, original, f, distance, extended)?;
+        eprintln!("DIAG prefit-fold end face={f:?} folds={folds}");
+        if folds {
             continue;
         }
         // at the body's tolerance, the one the build fits the same net to: it takes this one
         // again ([`crate::offset::construction::sheets::SampledNetMemo`])
-        if crate::offset::construction::sheets::offset_fit_runs_away(kernel, base, distance, body)?
-        {
+        eprintln!("DIAG prefit-net begin face={f:?} distance={distance} tolerance={body}");
+        let runaway =
+            crate::offset::construction::sheets::offset_fit_runs_away(kernel, base, distance, body)?;
+        eprintln!("DIAG prefit-net end face={f:?} runaway={runaway}");
+        if runaway {
             return Ok(Some(coarse));
         }
     }
@@ -5341,6 +5347,13 @@ fn offset_sheet_surface(
         "the base's B-spline form has no NURB, though `with_nurb` makes it from the \
          surface's own exact definition where it is missing",
     )?;
+    eprintln!(
+        "DIAG offset-fit begin distance={} tolerance={tolerance} coarsest={coarsest} sampled={sampled} degree={:?} n={} m={}",
+        offset.offset_distance(),
+        base_nurb.degrees(),
+        base_nurb.n(),
+        base_nurb.m()
+    );
     let (made, unproved) = if sampled {
         crate::offset::construction::sheets::sampled_offset_within(
             kernel,
@@ -5359,6 +5372,12 @@ fn offset_sheet_surface(
         )?;
         (made, false)
     };
+    eprintln!(
+        "DIAG offset-fit end bound={} unproved={unproved} n={} m={}",
+        made.bound,
+        made.surface.n(),
+        made.surface.m()
+    );
     // the sheet keeps its definition: the base it was certified on, offset by the distance. Its
     // bound is the one a reader proves from the stored numbers, so a written sheet reads back with
     // the bound it was stored with.

@@ -878,6 +878,7 @@ pub fn shell_with_walls(
     let mut left = false;
     let touching = rules == ShellRules::TouchingWalls;
     let done = with_body_proof("SmApiShellBrepFull", body, |k, b, proof, kept| {
+        eprintln!("DIAG shell-ops begin thickness={thickness} rules={rules:?}");
         if touching && !curved_wall_at_four_face_corner(b)? {
             return Ok(Err(Error::Unsupported(
                 "the rules for a touching wall, on a body with no curved wall at a corner of four faces",
@@ -888,7 +889,9 @@ pub fn shell_with_walls(
             Err(e) => return Ok(Err(e)),
         };
         // (the input's proof taken where the body holds one that stands)
+        eprintln!("DIAG shell-input-proof begin");
         let expect = Expect::under(k, b, proof, contract)?;
+        eprintln!("DIAG shell-input-proof end solid={}", expect.solid());
         // a closed manifold body that is no solid (facing in, or invalid) has no inside the
         // room test can read off its faces
         if is_manifold_solid(b)? && !expect.solid() {
@@ -916,7 +919,9 @@ pub fn shell_with_walls(
             // taken as given, as a boolean or a blend under Closed takes its operands'; proving
             // it here cost the certified volume sign and a validity check on every shell
             // (T-5017: a third of a refusal) and stood for no proof the caller asked for
+            eprintln!("DIAG shell-room begin wall={inward}");
             let room = room_of_proved(k, b, &open, inward)?;
+            eprintln!("DIAG shell-room end result={room:?}");
             if let Err(e) = room {
                 return Ok(Err(e));
             }
@@ -926,6 +931,13 @@ pub fn shell_with_walls(
         let closed_inset = thickness < 0.0 && open.is_empty() && expect.solid();
         let regions = b.regions().iter().count();
         k.narrow_gaps.close(crate::session::gap_closing());
+        eprintln!(
+            "DIAG shell-construction begin shells={} booleans={} ssi-starts={} apart-pieces={}",
+            k.work_counters.shells(),
+            k.work_counters.booleans(),
+            k.work_counters.ssi_starts_solved(),
+            k.work_counters.ssi_apart_pieces()
+        );
         let made = if touching {
             k.with_touching_wall_rules(|k| shell_brep_full_with_walls(k, b, thickness, &open))
         } else {
@@ -935,6 +947,14 @@ pub fn shell_with_walls(
             left = hair_left;
             made
         };
+        eprintln!("DIAG shell-construction end result={:?}", made.as_ref().map(|_| ()));
+        eprintln!(
+            "DIAG shell-construction counts shells={} booleans={} ssi-starts={} apart-pieces={}",
+            k.work_counters.shells(),
+            k.work_counters.booleans(),
+            k.work_counters.ssi_starts_solved(),
+            k.work_counters.ssi_apart_pieces()
+        );
         if k.narrow_gaps.met() {
             crate::session::note_narrow_gaps();
         }
@@ -963,6 +983,7 @@ pub fn shell_with_walls(
             Err(e) => Ok(Err(status(e, &in_order(order)))),
         }
     });
+    eprintln!("DIAG shell-ops end result={done:?}");
     if left {
         LEFT_A_CLOSING_HAIR.with(|n| n.set(n.get().wrapping_add(1)));
     }

@@ -705,11 +705,14 @@ fn refuse_singular_or_folding_offset(
     );
     // the test reads the face, its base and the two numbers, and no setting of the kernel's but
     // its tolerances and fixes (in the key), so a pass is proved whatever "Certify geometry" says
-    proved_once(kernel, key, Rigor::Proved, || {
+    eprintln!("DIAG fold-check begin face={face:?} distance={distance}");
+    let answer = proved_once(kernel, key, Rigor::Proved, || {
         prove_offset_neither_collapses_nor_folds(kernel, original, face, offset, operation)
             .map(|()| 1.0)
     })
-    .map(|_| ())
+    .map(|_| ());
+    eprintln!("DIAG fold-check end face={face:?} result={answer:?}");
+    answer
 }
 
 /// [`refuse_singular_or_folding_offset`]'s proof, run where no pass is kept.
@@ -734,7 +737,9 @@ fn prove_offset_neither_collapses_nor_folds(
     let distance = offset.offset_distance();
     let resolution = original.tolerance();
     check_reach(distance, resolution)?;
+    eprintln!("DIAG least-wall begin face={face:?} uv={uv_box:?}");
     let least = least_wall_at(kernel, base, distance, Some(uv_box))?;
+    eprintln!("DIAG least-wall end face={face:?} least={least:?}");
     if let Some(singular) = least.and_then(|least| singular_at(least.radius, distance, resolution))
     {
         if singular.collapses {
@@ -749,7 +754,10 @@ fn prove_offset_neither_collapses_nor_folds(
             .into_error());
         }
     }
-    match face_regularity(kernel, original, face, base, distance, uv_box, least)? {
+    eprintln!("DIAG regularity begin face={face:?}");
+    let regularity = face_regularity(kernel, original, face, base, distance, uv_box, least);
+    eprintln!("DIAG regularity end face={face:?} result={regularity:?}");
+    match regularity? {
         Regularity::Regular => Ok(()),
         Regularity::Folds { largest, at } => Err(Failure::new(
             operation,
@@ -2244,8 +2252,13 @@ impl OffsetExecutive {
                 Some(copy) => copy,
                 None => &mut *original,
             };
+            eprintln!(
+                "DIAG raw-offset begin distance={} open={faces:?}",
+                options.offset.distance
+            );
             let mut shell =
                 run_shell_offset(kernel, source, options, faces, notifications, splits)?;
+            eprintln!("DIAG raw-offset end");
             // (not upstream, solidcore#3762) a sharp inward shell that is no manifold solid
             // where a neck narrower than two walls joins two heads (the neck's faces' insets
             // run back over the heads' faces): the cavity is made again from the body with
@@ -2285,6 +2298,7 @@ impl OffsetExecutive {
             }
             // (a runaway fit's shell states its coarser tolerance: its nets are fitted to it)
             let fit_tolerance = tolerance.max(shell.tolerance());
+            eprintln!("DIAG offset-nets begin tolerance={fit_tolerance}");
             OffsetExecutive::replace_implicit_offsets(
                 kernel,
                 &mut shell,
@@ -2295,6 +2309,7 @@ impl OffsetExecutive {
                     key_of: notifications.result_key_of,
                 },
             )?;
+            eprintln!("DIAG offset-nets end");
 
             if options.create_offset_solid && !input_is_manifold {
                 // Continuation cpp:300–325: only after MergeBrep succeeds is the
@@ -2402,6 +2417,7 @@ impl OffsetExecutive {
                 return Ok(shell);
             }
 
+            eprintln!("DIAG shell-difference begin");
             let mut shell = shell_difference(
                 kernel,
                 &mut input,
@@ -2410,6 +2426,7 @@ impl OffsetExecutive {
                 tolerance,
                 notifications,
             )?;
+            eprintln!("DIAG shell-difference end");
             // (not upstream) a shell of a manifold solid is a manifold solid or a refusal (the
             // ops contract, `finish`): the guard above refuses a shell that is no closed
             // manifold solid where the shell is the result, and this final gate refuses a
@@ -2722,12 +2739,17 @@ impl OffsetExecutive {
         let faces = bp1::faces(original, None)?;
         for id in faces {
             kernel.check_cancelled(OP_EXTENDED)?;
+            eprintln!(
+                "DIAG offset-face begin face={id:?} open={}",
+                self.shell_faces().contains(&id)
+            );
             if self.shell_faces().contains(&id) {
                 // DoExtendedOffset builds no vertex caps from these loop points.
                 let _ = self.copy_shell_face_prefix(kernel, original, id, true, notifications)?;
             } else {
                 self.offset_face_prefix(kernel, original, id, true, notifications)?;
             }
+            eprintln!("DIAG offset-face end face={id:?}");
         }
         // Not upstream (solidcraft#13704): the tangent edges of open faces whose wall's
         // offset, run straight on, crosses the open face are mated, not bridged
@@ -4855,6 +4877,7 @@ impl OffsetExecutive {
         // Not upstream: the margin this face's surface is extended by, from its edges'
         // sector angles and the offset (upstream extends by five offsets).
         self.record_extension_reach(kernel, original, id, faceuse)?;
+        eprintln!("DIAG offset-face reach end face={id:?}");
         // Not upstream (solidcraft#17130): a plane strip between two plane faces (a chamfer)
         // whose inset is empty between its rails gets no offset face either: the faces
         // beside it are mated across it, as across a collapsed round below. Nor
@@ -4949,6 +4972,10 @@ impl OffsetExecutive {
             // creator object decides upstream (virtual call), not `m_eOffsetOperation`.
             super::face::build_local(original, &self.local_faces, &self.local_surfaces, faceuse)?
         };
+        eprintln!(
+            "DIAG offset-face surface end face={id:?} kind={:?}",
+            surface.as_ref().map(crate::surface::surface::Surface::type_code)
+        );
         // Not upstream (#31521): part of a turn of a cone whose offset's apex passes an edge
         if let (true, true, Some(new)) = (extended, self.local_faces.is_empty(), &surface) {
             if let Some(moved) = self.part_cone_past_its_apex(kernel, original, id, new)? {
