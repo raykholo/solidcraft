@@ -1724,8 +1724,9 @@ fn split_rolled_cap(
 /// its contacts. Constant radius only; `None` wherever the geometry is not this one (the
 /// caller's picks then decide, as before). A concave round (#41234) ends the same way where N
 /// continued runs along the filleted edge, so the round crosses it within the edge's run: both
-/// end faces run on under the material it adds. Where N leaves in the vertex's normal section
-/// or away from the edge, its End keeps its one face (#3330).
+/// end faces run on under the material it adds. A crossing in the vertex's normal section
+/// also needs both faces: its station is the endpoint itself. The section test excludes a
+/// line that only meets a contact, as under an overhang (#3330).
 ///
 /// # Errors
 /// Those of the topology walks, the evaluations and the section solves.
@@ -1804,22 +1805,20 @@ fn notch_split(
     let Ok(out) = (at - target.vertex(far)?.point).unitize() else {
         return Ok(None);
     };
-    // A concave blend's End, a round's or a chamfer's (#41791), keeps its cap on one face,
-    // extended, unless N continued advances into the filleted edge's run: under an overhang it
-    // does not (#3330)
+    // A concave blend's crossing must stand within the edge's run, including its endpoint.
+    // The direction of N alone cannot decide this: a transverse crease can cross the open
+    // section arc at the endpoint, requiring both end faces (#40516).
     let into = if concave {
         // (of length 1: the crossing's station is measured along it below)
         let Some(into) = tangent_leaving(k, target, ef, vertex)?.and_then(|t| t.unitize().ok())
         else {
             return Ok(None);
         };
-        if out.dot(into) <= 0.0 {
-            return Ok(None);
-        }
         Some(into)
     } else {
         None
     };
+    eprintln!("DIAG notch direction: at={at:?}, out={out:?}, along={:?}", into.map(|d| out.dot(d)));
     // the filleted edge's parameter at the vertex
     let interval = edge::interval(target, ef)?;
     let t_v = if edge::start_vertex(target, ef)? == Some(vertex) {
@@ -1970,13 +1969,17 @@ fn notch_split(
     } else {
         4.0 * r
     };
+    eprintln!("DIAG notch solve: at={at:?}, split={split:?}, t={t}, endpoint={t_v}, u={u}, converged={converged}, on_section={on_section}");
     if !(converged && u > tol && u < reach && on_section) {
         return Ok(None);
     }
     if let Some(into) = into {
-        // the crossing's section stands inside the edge's run
+        // The endpoint section is included. Numerical solves may put its parameter just
+        // outside the interval; only the existing spatial tolerance at this endpoint admits
+        // that rounding. A crossing past either end otherwise keeps the one-face End.
         let station = curve.evaluate_point(k, t)?;
-        if (station - at).dot(into) <= tol || t <= interval.min() || t >= interval.max() {
+        let outside = t < interval.min() || t > interval.max();
+        if (station - at).dot(into) < -tol || (outside && station.distance(at) > tol) {
             return Ok(None);
         }
     }
@@ -2802,6 +2805,7 @@ impl FilletCorner {
                 }
             }
         }
+        eprintln!("DIAG cap: vertex={:?}, seam={}, ribs={}, end_face={}", target.vertex(vertex)?.point, seam.is_some(), ribs.len(), end_face.is_some());
         self.end_face = end_face;
         for &(piece, face) in &ribs {
             pseudo

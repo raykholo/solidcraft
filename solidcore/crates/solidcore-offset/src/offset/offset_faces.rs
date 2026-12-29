@@ -7558,8 +7558,13 @@ impl OffsetFacesExecutive {
         if blends.is_empty() {
             return FollowedBlendMark::remove_from_topology(b);
         }
+        for vertex in crate::topology::brep::p1::vertices(b, None)? {
+            eprintln!("DIAG moved sharp vertex: {:?}", b.vertex(vertex)?.point);
+        }
         // 5. The sharp edges blended again, all in one call.
-        self.reblend(k, b, &blends)?;
+        let rebuilt = self.reblend(k, b, &blends);
+        eprintln!("DIAG reblend result: {rebuilt:?}; reason={}", self.reason());
+        rebuilt?;
         if hanging_feet(k, b)? > hanging {
             self.hung_over = true;
             return Err(self.refuse(
