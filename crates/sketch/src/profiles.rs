@@ -5940,7 +5940,7 @@ mod tests {
         assert!(!found.incomplete);
         let regions: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
         let merged = merge_regions(&regions);
-        assert_eq!(merged.len(), 1, "{merged:?}");
+        assert_eq!(merged.len(), 1, "input={regions:?}; merged={merged:?}");
         assert!(merged[0].holes.is_empty(), "{merged:?}");
         assert_eq!(merged[0].outer.segs.len(), 8, "{merged:?}");
         assert!((merged[0].area() - 1_035_607.752_6).abs() < 1e-6, "{merged:?}");
@@ -5950,9 +5950,9 @@ mod tests {
     /// Removing the top notch removes (600-300)*(1021.374-950) = 21,412.2 mm²,
     /// so a 1 mm extrusion of all cells has volume 1,035,607.7526 mm³. Both splines
     /// stay below the notch: every cubic control is below y=837, by their hull bound.
-    /// The close whole dividers must not cancel each other before matching their exact
-    /// partial copies. That used to leave two regions. Reflection, a quarter turn and
-    /// reversed selection preserve the volume. The unrelated offset-corner union must
+    /// The search can return the whole outline plus a strip wholly inside it; that strip
+    /// adds no volume to the union. Reflection, a quarter turn and reversed selection
+    /// preserve the volume. The unrelated offset-corner union must
     /// retain every segment of its established result in the very same merge operation.
     #[test]
     fn a_notched_spline_partition_preserves_a_working_whole_edge_union() {
@@ -6003,7 +6003,11 @@ mod tests {
             }
             selected.extend(neighbour.iter().cloned());
             let merged = merge_regions(&selected);
-            assert_eq!(merged.len(), 2, "mirror={mirror}, turn={turn}, swapped={swapped}: {merged:?}");
+            assert_eq!(
+                merged.len(),
+                2,
+                "mirror={mirror}, turn={turn}, swapped={swapped}: input={selected:?}; merged={merged:?}"
+            );
             let (neighbour_result, partition): (Vec<Region2>, Vec<Region2>) = merged
                 .into_iter()
                 .partition(|r| r.outer.segs.iter().any(|s| s.start() == Vec2::new(2000.0, 0.0)));
@@ -6013,6 +6017,64 @@ mod tests {
             assert_eq!(partition[0].outer.segs.len(), 8, "{partition:?}");
             assert!(partition[0].outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. })));
             assert!((partition[0].area() - 1_035_607.752_6).abs() < 1e-6);
+        }
+    }
+
+    /// The issue's B outline with its top notch has volume
+    /// (1034.9*1021.374 - (600-300)*(1021.374-950))*1 = 1,035,607.7526 mm³.
+    /// Both splines lie below y=837 by their cubic control hulls; the notch starts at y=950.
+    /// Reversing their insertion order, reflecting and turning preserve that union. The old
+    /// convex-only containment left a covered strip as a second region, even when turned.
+    /// A remote pair sharing a whole vertical edge already merges into one 50 mm³ prism;
+    /// it must retain main's exact segments in the same call, so the total count is two.
+    #[test]
+    fn a_turned_notched_fit_spline_union_preserves_an_existing_partition() {
+        let neighbour = [
+            Region2 { outer: rect_loop(2000.0, 0.0, 2005.0, 5.0), holes: Vec::new() },
+            Region2 { outer: rect_loop(2005.0, 0.0, 2010.0, 5.0), holes: Vec::new() },
+        ];
+        let expected_neighbour = merge_regions_naive(&neighbour);
+        assert_eq!(expected_neighbour.len(), 1);
+        assert_eq!(expected_neighbour[0].area(), 50.0);
+        for (mirror, swapped) in [(false, false), (false, true), (true, false), (true, true)] {
+            let place = |x: f64, y: f64| Vec2::new(-y, if mirror { -x } else { x });
+            let mut sk = Sketch::new();
+            let corners = [
+                (0.0, 0.0),
+                (1034.9, 0.0),
+                (1034.9, 1021.374),
+                (600.0, 1021.374),
+                (600.0, 950.0),
+                (300.0, 950.0),
+                (300.0, 1021.374),
+                (0.0, 1021.374),
+            ];
+            for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+                sk.add_line(place(a.0, a.1), place(b.0, b.1), None, None, None).unwrap();
+            }
+            let mids = [(875.501059082538, 830.8064811235901), (875.5009735653724, 830.8065754492712)];
+            let mids = if swapped { [mids[1], mids[0]] } else { mids };
+            for mid in mids {
+                let pts = [(0.0, 280.46536869327673), mid, (1034.9, 835.423596264116)]
+                    .into_iter()
+                    .map(|(x, y)| sk.add_point(place(x, y), None).unwrap())
+                    .collect();
+                sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None).unwrap();
+            }
+            let found = find_profiles_checked(&sk);
+            assert!(!found.incomplete);
+            let mut selected: Vec<Region2> = found.profiles.into_iter().map(|p| p.region).collect();
+            selected.extend(neighbour.iter().cloned());
+            let merged = merge_regions(&selected);
+            assert_eq!(merged.len(), 2, "mirror={mirror}, swapped={swapped}: {merged:?}");
+            let (remote, part): (Vec<Region2>, Vec<Region2>) =
+                merged.into_iter().partition(|r| r.outer.segs.iter().any(|s| s.start() == Vec2::new(2000.0, 0.0)));
+            assert_same_regions(&remote, &expected_neighbour);
+            assert_eq!(part.len(), 1);
+            assert!(part[0].holes.is_empty());
+            assert_eq!(part[0].outer.segs.len(), 8);
+            assert!(part[0].outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. })));
+            assert!((part[0].area() - 1_035_607.752_6).abs() < 1e-6);
         }
     }
 

@@ -338,16 +338,25 @@ fn support_side(a: Vec2, b: Vec2, p: Vec2) -> crate::interval::Interval {
         )
 }
 
-// A convex polygon is the intersection of its closed inward half-planes. Requiring every
-// vertex to be in every half-plane rejects concave boundaries rather than filling their bays.
-fn convex_supports(region: &Region2) -> Option<Loop2> {
+fn polygon_boundary(region: &Region2) -> Option<&Loop2> {
     if !region.holes.is_empty() || region.outer.segs.len() < 3 {
         return None;
     }
-    let boundary = region.outer.ccw();
-    if !boundary.joints().all(|(a, b)| a.end() == b.start()) {
+    let boundary = &region.outer;
+    if !boundary.joints().all(|(a, b)| a.end() == b.start())
+        || !boundary.segs.iter().all(
+            |seg| matches!(*seg, Seg2::Line { a, b } if a.is_finite() && b.is_finite() && a != b),
+        )
+    {
         return None;
     }
+    Some(boundary)
+}
+
+// A convex polygon is the intersection of its closed inward half-planes. Requiring every
+// vertex to be in every half-plane rejects concave boundaries rather than filling their bays.
+fn convex_supports(region: &Region2) -> Option<Loop2> {
+    let boundary = polygon_boundary(region)?.ccw();
     for edge in &boundary.segs {
         let Seg2::Line { a, b } = *edge else {
             return None;
@@ -367,8 +376,7 @@ fn convex_supports(region: &Region2) -> Option<Loop2> {
     Some(boundary)
 }
 
-fn hull_inside_support(a: Vec2, b: Vec2, seg: &Seg2) -> bool {
-    let inside = |p| support_side(a, b, p).lo >= 0.0;
+fn hull_satisfies(seg: &Seg2, mut inside: impl FnMut(Vec2) -> bool) -> bool {
     match *seg {
         Seg2::Line { a, b } => inside(a) && inside(b),
         Seg2::Cubic { p0, p1, p2, p3 } => [p0, p1, p2, p3].into_iter().all(inside),
@@ -415,6 +423,80 @@ fn hull_inside_support(a: Vec2, b: Vec2, seg: &Seg2) -> bool {
     }
 }
 
+fn hull_inside_support(a: Vec2, b: Vec2, seg: &Seg2) -> bool {
+    hull_satisfies(seg, |p| support_side(a, b, p).lo >= 0.0)
+}
+
+// A convex hull disjoint from a polygon's entire boundary has constant containment.
+// Separate each boundary edge from the hull by an outline support, then classify one
+// hull point by directed ray crossings. Using the outline's lines keeps the certificate
+// independent of the drawing axes, including after a turn. A concave outline need not
+// keep the hull inside every inward half-plane: different edges can use different supports.
+fn hull_inside_polygon(inner: &Loop2, boundary: &Loop2) -> bool {
+    let mut probe = None;
+    if !inner.segs.iter().all(|seg| {
+        hull_satisfies(seg, |p| {
+            if probe.is_none() {
+                probe = Some(p);
+            }
+            p.is_finite()
+        })
+    }) {
+        return false;
+    }
+    let Some(probe) = probe else { return false };
+    // Orient each usable support with the full hull strictly on its left. Compute
+    // this once per support, rather than revisiting every control for every edge.
+    let separators: Vec<(Vec2, Vec2)> = boundary
+        .segs
+        .iter()
+        .filter_map(|support| {
+            let Seg2::Line { a, b } = *support else {
+                return None;
+            };
+            let left = |from, to| {
+                inner
+                    .segs
+                    .iter()
+                    .all(|seg| hull_satisfies(seg, |p| support_side(from, to, p).lo > 0.0))
+            };
+            if left(a, b) {
+                Some((a, b))
+            } else if left(b, a) {
+                Some((b, a))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let mut inside = false;
+    for edge in &boundary.segs {
+        let Seg2::Line { a, b } = *edge else {
+            return false;
+        };
+        let apart = separators.iter().any(|&(from, to)| {
+            let sa = support_side(from, to, a);
+            let sb = support_side(from, to, b);
+            // Both edge ends are in a closed half-plane; the complete control hull
+            // must be strictly in the other. Uncertain signs never certify separation.
+            sa.is_finite() && sb.is_finite() && sa.hi <= 0.0 && sb.hi <= 0.0
+        });
+        if !apart {
+            return false;
+        }
+        if (a.y > probe.y) != (b.y > probe.y) {
+            let side = support_side(a, b, probe);
+            if !side.is_finite() || (side.lo <= 0.0 && side.hi >= 0.0) {
+                return false;
+            }
+            if (b.y > a.y && side.lo > 0.0) || (b.y < a.y && side.hi < 0.0) {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
 // Only remove exact straight subdivisions, never round a small real bend into a line.
 fn continuing_lines(first: Seg2, second: Seg2) -> bool {
     let (Seg2::Line { a, b }, Seg2::Line { a: c, b: d }) = (first, second) else {
@@ -434,7 +516,7 @@ fn continuing_lines(first: Seg2, second: Seg2) -> bool {
     }
 }
 
-fn coalesce_convex_boundary(boundary: Loop2) -> Loop2 {
+fn coalesce_polygon_boundary(boundary: Loop2) -> Loop2 {
     let mut segs: Vec<Seg2> = Vec::new();
     for seg in boundary.segs {
         if let Some(last) = segs.last_mut()
@@ -462,22 +544,25 @@ fn coalesce_convex_boundary(boundary: Loop2) -> Loop2 {
     Loop2 { segs }
 }
 
-/// Absorb union regions certified to lie inside a larger, hole-free convex polygon.
-/// Each exact curve's control hull (a whole-circle box for arcs) must lie in every supporting
-/// half-plane. Positive rational weights preserve the hull property. Uncertain containment,
-/// concave containers and containers with holes stay unchanged; no sampled outline or tolerance
-/// participates. Only a boundary that absorbs another region has its exact straight subdivisions
-/// coalesced. All other regions keep their coordinates, segmentation and order.
+/// Absorb union regions certified to lie inside a larger, hole-free polygon.
+/// Convex containers use each exact curve's control hull in every supporting half-plane.
+/// Otherwise outline supports must separate the full hull from every boundary edge;
+/// a certified ray crossing classifies one hull point. Nonnegative finite rational weights
+/// preserve the hull property; arcs use a whole-circle box. Uncertain containment and containers
+/// with holes stay unchanged; no sampled outline or tolerance participates. Only a boundary that absorbs
+/// another region has its exact straight subdivisions coalesced. All other regions keep their
+/// coordinates, segmentation and order.
 pub fn absorb_contained_regions(regions: Vec<Region2>) -> Vec<Region2> {
     if regions.len() < 2 {
         return regions;
     }
     let supports: Vec<Option<Loop2>> = regions.iter().map(convex_supports).collect();
+    let boundaries: Vec<Option<&Loop2>> = regions.iter().map(polygon_boundary).collect();
     let areas: Vec<f64> = regions.iter().map(Region2::area).collect();
     let mut absorbed = vec![false; regions.len()];
     let mut containers = vec![false; regions.len()];
     for (i, inner) in regions.iter().enumerate() {
-        for (j, outer) in supports.iter().enumerate() {
+        for (j, outer) in boundaries.iter().enumerate() {
             let Some(outer) = outer else { continue };
             if !areas
                 .get(i)
@@ -487,16 +572,24 @@ pub fn absorb_contained_regions(regions: Vec<Region2>) -> Vec<Region2> {
             {
                 continue;
             }
-            if outer.segs.iter().all(|edge| {
-                let Seg2::Line { a, b } = *edge else {
-                    return false;
-                };
-                inner
-                    .outer
-                    .segs
-                    .iter()
-                    .all(|seg| hull_inside_support(a, b, seg))
-            }) {
+            // Keep the established convex certificate first, including its boundary touches.
+            let contained = supports
+                .get(j)
+                .and_then(Option::as_ref)
+                .is_some_and(|support| {
+                    support.segs.iter().all(|edge| {
+                        let Seg2::Line { a, b } = *edge else {
+                            return false;
+                        };
+                        inner
+                            .outer
+                            .segs
+                            .iter()
+                            .all(|seg| hull_inside_support(a, b, seg))
+                    })
+                })
+                || hull_inside_polygon(&inner.outer, outer);
+            if contained {
                 if let Some(value) = absorbed.get_mut(i) {
                     *value = true;
                 }
@@ -516,7 +609,7 @@ pub fn absorb_contained_regions(regions: Vec<Region2>) -> Vec<Region2> {
                 return None;
             }
             if container {
-                region.outer = coalesce_convex_boundary(region.outer);
+                region.outer = coalesce_polygon_boundary(region.outer);
             }
             Some(region)
         })
@@ -2715,6 +2808,137 @@ mod tests {
             )
             .is_zero()
         );
+    }
+
+    /// The notched polygon has area 6*4 - (4-2)*(4-3) = 22 mm². The lens has
+    /// x=1.5+3t and height 3e*t*(1-t), e=1/8, hence area 3e/2=3/16 mm², wholly
+    /// covered below the notch. Their 1 mm union has volume 22 mm³. A remote square
+    /// retains its 25 mm³ volume and exact segments. Reflection, quarter/oblique turns and
+    /// swapping keep both results. Without the fix the concave container keeps the extra lens.
+    #[test]
+    fn a_concave_union_absorbs_only_separated_control_hulls() {
+        let outer = Region2 {
+            outer: Loop2::polygon(&[
+                Vec2::new(0.0, 0.0),
+                Vec2::new(6.0, 0.0),
+                Vec2::new(6.0, 4.0),
+                Vec2::new(4.0, 4.0),
+                Vec2::new(4.0, 3.0),
+                Vec2::new(2.0, 3.0),
+                Vec2::new(2.0, 4.0),
+                Vec2::new(0.0, 4.0),
+            ]),
+            holes: Vec::new(),
+        };
+        let lens = |y: f64, rise: f64| Region2 {
+            outer: Loop2 {
+                segs: vec![
+                    Seg2::Line {
+                        a: Vec2::new(1.5, y),
+                        b: Vec2::new(4.5, y),
+                    },
+                    Seg2::Cubic {
+                        p0: Vec2::new(4.5, y),
+                        p1: Vec2::new(3.5, y + rise),
+                        p2: Vec2::new(2.5, y + rise),
+                        p3: Vec2::new(1.5, y),
+                    },
+                ],
+            },
+            holes: Vec::new(),
+        };
+        let remote = Region2 {
+            outer: Loop2::polygon(&[
+                Vec2::new(20.0, 0.0),
+                Vec2::new(25.0, 0.0),
+                Vec2::new(25.0, 5.0),
+                Vec2::new(20.0, 5.0),
+            ]),
+            holes: Vec::new(),
+        };
+        for mirror in [false, true] {
+            for turn in [0, 1, 2] {
+                let place = |p: Vec2| {
+                    let x = if mirror { -p.x } else { p.x };
+                    match turn {
+                        0 => Vec2::new(x, p.y),
+                        1 => Vec2::new(-p.y, x),
+                        _ => Vec2::new(0.6 * x - 0.8 * p.y, 0.8 * x + 0.6 * p.y),
+                    }
+                };
+                let mapped = |region: &Region2| Region2 {
+                    outer: Loop2 {
+                        segs: region
+                            .outer
+                            .segs
+                            .iter()
+                            .map(|s| s.map_controls(place))
+                            .collect(),
+                    },
+                    holes: Vec::new(),
+                };
+                for swapped in [false, true] {
+                    let container = mapped(&outer);
+                    let inner = mapped(&lens(1.0, 0.125));
+                    let mut regions = if swapped {
+                        vec![inner, container]
+                    } else {
+                        vec![container, inner]
+                    };
+                    regions.push(remote.clone());
+                    let union = absorb_contained_regions(regions);
+                    assert_eq!(
+                        union.len(),
+                        2,
+                        "mirror={mirror} turn={turn} swapped={swapped}"
+                    );
+                    assert_eq!(union[0].outer.segs.len(), 8);
+                    // The oblique map and polygon area use fewer than 100 rounded operations
+                    // on magnitudes below 100; 1e-11 encloses their accumulated roundoff.
+                    assert!((union[0].area() - 22.0).abs() < 1e-11);
+                    assert_eq!(union[1], remote);
+                }
+            }
+        }
+        // All four hull-box corners are inside the arms, but the hull crosses the bay.
+        // Corner containment alone would erase this real additional area.
+        let across_bay = vec![outer.clone(), lens(3.5, 0.125)];
+        assert_eq!(absorb_contained_regions(across_bay.clone()), across_bay);
+        // Disjointness from the boundary is insufficient: the ray must put the hull inside.
+        let in_bay = Region2 {
+            outer: Loop2::circle(Vec2::new(3.0, 3.5), 0.125),
+            holes: Vec::new(),
+        };
+        let outside = vec![outer.clone(), in_bay];
+        assert_eq!(absorb_contained_regions(outside.clone()), outside);
+        let mut holed = outer.clone();
+        holed.holes.push(Loop2::circle(Vec2::new(3.0, 1.0), 0.25));
+        let with_hole = vec![holed, lens(1.0, 0.125)];
+        assert_eq!(absorb_contained_regions(with_hole.clone()), with_hole);
+        for weight in [0.75, -0.75, f64::NAN] {
+            let inner = Region2 {
+                outer: Loop2 {
+                    segs: vec![
+                        Seg2::Line {
+                            a: Vec2::new(1.0, 1.0),
+                            b: Vec2::new(5.0, 1.0),
+                        },
+                        Seg2::Conic {
+                            a: Vec2::new(5.0, 1.0),
+                            apex: Vec2::new(3.0, 2.0),
+                            b: Vec2::new(1.0, 1.0),
+                            w: weight,
+                        },
+                    ],
+                },
+                holes: Vec::new(),
+            };
+            let union = absorb_contained_regions(vec![outer.clone(), inner]);
+            assert_eq!(union.len(), if weight > 0.0 { 1 } else { 2 });
+        }
+        // A cubic's ends are inside, but its control hull escapes through the top notch.
+        let bulge = vec![outer, lens(1.0, 4.0)];
+        assert_eq!(absorb_contained_regions(bulge.clone()), bulge);
     }
 
     /// Our own arch, 720 units high: its curve is tightest at its top, where v = (24, 0) and
