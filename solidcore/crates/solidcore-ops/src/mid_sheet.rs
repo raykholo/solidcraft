@@ -2,7 +2,8 @@
 //! points lie inside a thin wall (a face no wider than the wall is its rim), a planar polygon's
 //! area, a point dropped onto a plane, a point's coordinates in a plane frame and back, and what
 //! is left of planar regions with their narrow parts worn away. Ops converts the arrays and
-//! sequences the region booleans; the kernel computes.
+//! sequences the region booleans; the kernel computes. [`canonical_sheet_flips`] reads the
+//! kernel's reference side for each newly constructed planar sheet component.
 
 use solidcore::surface::face_pair::OutwardPlane as KernelPlane;
 use solidcore::surface::mid_sheet::{
@@ -19,8 +20,28 @@ use solidcore_record::Region2;
 use crate::boolean::BooleanOp;
 use crate::face_pair::OutwardPlane;
 use crate::prism::planar_regions_boolean;
-use crate::session::{run, Answer};
-use crate::Result;
+use crate::session::{run, run_on, Answer};
+use crate::{Body, Order, Result};
+
+/// Record indices of faces to reverse to resolve a newly built midsurface's overall side,
+/// independent of construction order. The kernel chooses a reference plane in each connected
+/// sheet; closed shells and components without a plane keep their side.
+///
+/// # Errors
+/// The kernel's topology error or cancellation.
+pub fn canonical_sheet_flips(body: &Body, order: &Order) -> Result<Vec<usize>> {
+    run_on("mid_sheet::canonical_sheet_flips", &[("body", body)], |k| {
+        let b = body.lock();
+        let flipped = solidcore::surface::mid_sheet::canonical_sheet_flips(k, &b)?;
+        let flipped: std::collections::BTreeSet<_> = flipped.into_iter().collect();
+        Ok(order
+            .faces
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| flipped.contains(f).then_some(i))
+            .collect())
+    })
+}
 
 /// Plane coordinates are no refusal.
 impl Answer for [f64; 2] {}

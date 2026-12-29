@@ -12,11 +12,17 @@
 //!
 //! Not upstream: no counterpart in SMLib. Deviations: none. No recursion.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::error::{Result, SolidError};
 use crate::geom::vector3d::{Point3, Vec3};
+use crate::kernel::Kernel;
 use crate::math::{det, Vec2, PI};
 use crate::prism::profile::Region2;
 use crate::surface::face_pair::{unit_normal, OutwardPlane};
+use crate::surface::surface::SurfaceKind;
+use crate::topology::face::p2::{face_side_regions, surface};
+use crate::topology::{edge, Brep, FaceId};
 
 const HOLDS: &str = "surface::mid_sheet::wall_holds";
 const AREA: &str = "surface::mid_sheet::polygon_area";
@@ -24,6 +30,108 @@ const FRAME: &str = "surface::mid_sheet::frame";
 
 /// The most points one call takes.
 pub const MAX_POINTS: usize = 1_000_000;
+
+/// Faces to turn over to give each open, connected mid-sheet a side independent of face order.
+/// The reference is its most horizontal exact plane, then its most Y-facing one, then its
+/// most X-facing one. Parallel references are ordered by their plane equation. Its largest
+/// normal component is made positive (ties: Z, Y, X). Turning a whole component preserves
+/// agreement across every sewn edge. A component without planes, or bounding a region, keeps
+/// its side. This convention resolves the sign ambiguity of an open sheet, not a solid's
+/// outward orientation; it is only for newly constructed midsurfaces.
+///
+/// # Errors
+/// A topology or plane that cannot be read, or cancellation.
+pub fn canonical_sheet_flips(k: &Kernel, b: &Brep) -> Result<Vec<FaceId>> {
+    const OP: &str = "surface::mid_sheet::canonical_sheet_flips";
+    let mut beside: BTreeMap<FaceId, BTreeSet<FaceId>> = BTreeMap::new();
+    for &e in b.edge_list() {
+        k.check_cancelled(OP)?;
+        let faces = edge::faces(b, e, None)?;
+        if let Some((&first, others)) = faces.split_first() {
+            for &other in others {
+                beside.entry(first).or_default().insert(other);
+                beside.entry(other).or_default().insert(first);
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut flipped = Vec::new();
+    for &start in b.face_list() {
+        if !seen.insert(start) {
+            continue;
+        }
+        let mut component = vec![start];
+        let mut next = 0;
+        let mut reference: Option<([f64; 7], bool)> = None;
+        let mut bounds_region = false;
+        while let Some(&f) = component.get(next) {
+            k.check_cancelled(OP)?;
+            next += 1;
+            let [a, c] = face_side_regions(b, f)?;
+            bounds_region |= a != c;
+            let plane = surface(b, f)?.and_then(|s| match s.kind() {
+                SurfaceKind::Plane(p) => Some(p),
+                _ => None,
+            });
+            if let Some(p) = plane {
+                let candidate = plane_side(p.position().origin(), p.evaluate_normal())?;
+                if reference
+                    .as_ref()
+                    .is_none_or(|(key, _)| plane_key_cmp(&candidate.0, key).is_gt())
+                {
+                    reference = Some(candidate);
+                }
+            }
+            for &other in beside.get(&f).into_iter().flatten() {
+                if seen.insert(other) {
+                    component.push(other);
+                }
+            }
+        }
+        eprintln!("DIAG mid reference={reference:?} bounds_region={bounds_region} faces={component:?}");
+        if !bounds_region && reference.is_some_and(|(_, reverse)| reverse) {
+            flipped.extend(component);
+        }
+    }
+    Ok(flipped)
+}
+
+/// An unoriented plane's geometric key, and whether its current normal opposes its canonical
+/// side. No face index, surface parameter origin in the plane, or vote count enters the key.
+fn plane_side(point: Point3, normal: Vec3) -> Result<([f64; 7], bool)> {
+    const OP: &str = "surface::mid_sheet::canonical_sheet_flips";
+    if !finite(point) {
+        return Err(SolidError::InvalidInput {
+            operation: OP,
+            reason: "the plane's point must be finite",
+        });
+    }
+    let n = unit_normal(OP, normal)?;
+    let leading = [n.z, n.y, n.x]
+        .into_iter()
+        .fold(n.z, |best, x| if x.abs() > best.abs() { x } else { best });
+    let reverse = leading < 0.0;
+    let n = if reverse { -n } else { n };
+    Ok((
+        [n.z.abs(), n.y.abs(), n.x.abs(), n.z, n.y, n.x, point.dot(n)],
+        reverse,
+    ))
+}
+
+fn plane_key_cmp(a: &[f64; 7], b: &[f64; 7]) -> std::cmp::Ordering {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| {
+            // Signed zero is the same coefficient of a plane equation.
+            if a == b {
+                std::cmp::Ordering::Equal
+            } else {
+                a.total_cmp(b)
+            }
+        })
+        .find(|order| !order.is_eq())
+        .unwrap_or(std::cmp::Ordering::Equal)
+}
 
 /// Nine copies of `regions` whose common part keeps every part of them wider than `width`: the
 /// regions themselves, and eight copies each moved `width / 2` along one of eight directions 45°
@@ -291,6 +399,23 @@ mod tests {
 
     fn v(x: f64, y: f64, z: f64) -> Vec3 {
         Vec3::new(x, y, z)
+    }
+
+    #[test]
+    fn a_reference_plane_has_the_same_key_from_either_side_and_any_origin_on_it() {
+        // x+y=2: two origins on the same plane, opposite non-unit normals. The sign is
+        // chosen by Y in the equal-component case, not by which face came first.
+        let (a, reverse_a) = plane_side(v(0.0, 2.0, 7.0), v(2.0, 2.0, 0.0)).unwrap();
+        let (b, reverse_b) = plane_side(v(2.0, 0.0, -3.0), v(-2.0, -2.0, 0.0)).unwrap();
+        assert!(plane_key_cmp(&a, &b).is_eq());
+        assert!(!reverse_a && reverse_b);
+        let (floor, down) = plane_side(v(0.0, 0.0, 1.0), v(0.0, 0.0, -1.0)).unwrap();
+        assert!(plane_key_cmp(&floor, &a).is_gt());
+        assert!(down);
+        // Negative zero cannot break a tie between two copies of the same plane.
+        let (same, up) = plane_side(v(20.0, -10.0, 1.0), v(-0.0, 0.0, 1.0)).unwrap();
+        assert!(plane_key_cmp(&floor, &same).is_eq());
+        assert!(!up);
     }
 
     #[test]

@@ -7235,6 +7235,7 @@ fn orient_body(
         }
 
         // If more sReverse votes than sSame votes, we flip the sSameFaces
+        eprintln!("DIAG orient seed={face:?} unify={just_unify_normals} same={n_same} reverse={n_reverse}");
         if n_reverse > n_same {
             swap_faces.extend(same_faces);
         } else {

@@ -1937,6 +1937,26 @@ pub fn reverse_faces(body: &Body, at: &[Vec3]) -> Result<Body> {
     taken(body, r, &(0..r.faces.len()).map(|f| (f, chosen.contains(&f))).collect::<Vec<_>>())
 }
 
+/// Resolve the overall sign of each planar component of a newly constructed midsurface.
+/// Unlike Reverse Normal and Sew, this chooses a side from plane equations, not input normals
+/// or face order. Face origins and seams are retained in the history.
+///
+/// # Errors
+/// The kernel's topology or conversion error, or cancellation.
+pub fn orient_midsurface(body: &Body) -> Result<Body> {
+    let form = body.ops_body_result("midsurface side", || invalid("a mesh has no midsurface planes"))?;
+    let (kernel_body, order) = &*form;
+    let flipped: BTreeSet<_> = crate::watch::under_stop(|| solidcore_ops::mid_sheet::canonical_sheet_flips(kernel_body, order))
+        .map_err(|e| crate::body::ops_failure("midsurface side", e))?
+        .into_iter()
+        .collect();
+    if flipped.is_empty() {
+        return Ok(body.clone());
+    }
+    let r = body.kernel_record();
+    taken(body, r, &(0..r.faces.len()).map(|f| (f, flipped.contains(&f))).collect::<Vec<_>>())
+}
+
 /// A body with some of its faces (indices in its face order) taken away and the gap left open: a
 /// surface body of the faces left. Deleting every face is refused. The history is over `[body]`:
 /// each face left is the body's. The lines the body's faces were split along on purpose stay, as

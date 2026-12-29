@@ -3805,6 +3805,8 @@ pub fn sheets_and_bodies(body: &Body, pairs: &[Pair], build: &Build, sew: bool, 
         let sheets: Vec<Sheet> = built.into_iter().map(|(_, s)| s).collect();
         let bodies = match (sew, one_way) {
             (true, true) => surface_body_facing_one_way(&sheets).map(|b| vec![b]),
+            (false, true) => surface_bodies(&sheets, false)
+                .and_then(|bodies| bodies.iter().map(|b| ms::orient_sheets(b).map_err(ops_err("the sheets' side"))).collect()),
             _ => surface_bodies(&sheets, sew),
         };
         Ok((sheets, joining.cut, bodies))
@@ -3901,6 +3903,9 @@ fn make_sheets(body: &Body, pairs: &[Pair], build: &Build, run: Run, cut: bool) 
     let bad = |m: String| DocError::Invalid(format!("midsurface: {m}"));
     if body.is_mesh() {
         return Err(bad("a mesh body has no exact faces to join".into()));
+    }
+    for p in pairs {
+        eprintln!("DIAG mid pair={:?} thickness={} area={} mid={:?} normal={:?}", p.faces, p.thickness, p.overlap_area, p.mid.point, p.mid.outward);
     }
     if !(build.suppress_holes_below.is_finite() && build.suppress_holes_below >= 0.0) {
         return Err(bad("the size below which holes are filled must be a finite number, zero or more".into()));
@@ -5927,9 +5932,11 @@ pub fn surface_body(sheets: &[Sheet]) -> Result<Body> {
 }
 
 /// [`surface_body`] with no sheet facing the opposite way to the one it runs on into across a seam
-/// a wall's sheet stands on ([`stitch_sheets`]).
+/// a wall's sheet stands on ([`stitch_sheets`]). Each planar component's overall side is then
+/// chosen from its plane equations, independently of construction order ([`ms::orient_sheets`]).
 pub fn surface_body_facing_one_way(sheets: &[Sheet]) -> Result<Body> {
-    only_body(sewn_bodies(sheets, Some(Sew::OneWay))?)
+    let body = only_body(sewn_bodies(sheets, Some(Sew::OneWay))?)?;
+    ms::orient_sheets(&body).map_err(ops_err("the sheets' side"))
 }
 
 /// The one body the sheets were sewn into.
@@ -7082,6 +7089,81 @@ mod tests {
 
     fn union(a: &Body, b: &Body) -> Body {
         solidcraft_kernel::boolean(a, b, BoolOp::Union).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_stepped_walls_midsurface_faces_the_same_way_in_both_build_orders() {
+        // h = floor thickness, L = thick length. At z = h/2 the floor has a notch
+        // x = 47..51.5 over L: area 6000 - 4.5 L. Only the thin wall ends are confident
+        // (the 6 mm middle's aspect sqrt(20 L)/6 < 5); their sheets at x = 51.5 have
+        // area (60 - L)(20 + h/2). At t = 0.4, thickening toward the wall overlaps
+        // t^2(60 - L). For h=2, L=33.41: A=6408.045, Vaway=2563.218,
+        // Vtoward=2558.9636. For h=3, L=23.44: A=6680.56, Vtoward=2666.3744.
+        for (h, a, length) in [(2.0, 13.4, 33.41), (3.0, 13.42, 23.44)] {
+            for mirror in [false, true] {
+                let (thin, thick) = if mirror { ([47.0, 50.0], [50.0, 53.0]) } else { ([50.0, 53.0], [47.0, 50.0]) };
+                for thick_first in [false, true] {
+                    let row = format!("h={h}, L={length}, mirror={mirror}, thick_first={thick_first}");
+                    let make_box = |lo, hi| solidcraft_kernel::box_solid(vec3(lo), vec3(hi)).unwrap_or_else(|e| panic!("{row}: box: {e}"));
+                    let floor = make_box([0.0; 3], [100.0, 60.0, h]);
+                    let thin = make_box([thin[0], 0.0, h], [thin[1], 60.0, h + 20.0]);
+                    let thick = make_box([thick[0], a, h], [thick[1], a + length, h + 20.0]);
+                    let (first, last) = if thick_first { (&thick, &thin) } else { (&thin, &thick) };
+                    let join = |a: &Body, b: &Body| {
+                        solidcraft_kernel::boolean(a, b, BoolOp::Union)
+                            .unwrap_or_else(|e| panic!("{row}: join: {e}"))
+                            .unwrap_or_else(|| panic!("{row}: empty join"))
+                    };
+                    let part = join(&join(&floor, first), last);
+                    let analysis = analyze(&part, &opts(9.0)).unwrap_or_else(|e| panic!("{row}: analyze: {e}"));
+                    let pairs = confident(&analysis);
+                    assert!(pairs.iter().all(|p| p.thickness < 6.0), "{row}: {pairs:?}");
+                    let (sheets, bodies) = sheets_and_bodies(&part, &pairs, &Build::default(), true, true)
+                        .unwrap_or_else(|e| panic!("{row}: sheets: {e}"));
+                    assert!(!sheets.is_empty(), "{row}: no sheets");
+                    let mid = only_body(bodies.unwrap_or_else(|e| panic!("{row}: bodies: {e}")))
+                        .unwrap_or_else(|e| panic!("{row}: one body: {e}"));
+                    let q = Query::of(&mid);
+                    let mut floors = 0;
+                    for f in 0..mid.face_count() {
+                        let (_, n) = planar_face(&mid, &q, f, 1e-6).unwrap_or_else(|| panic!("{row}: face {f} is not planar"));
+                        if n.z.abs() > 0.5 {
+                            floors += 1;
+                            assert!(n.z > 0.0, "{row}: floor {f} faces {n:?}");
+                        }
+                    }
+                    assert!(floors > 0, "{row}: no floor faces");
+                    let expected_area = 6000.0 - 4.5 * length + (60.0 - length) * (20.0 + h * 0.5);
+                    let measured = solidcraft_kernel::measure(&mid).unwrap_or_else(|e| panic!("{row}: measure: {e}"));
+                    assert!((measured.area - expected_area).abs() < 1e-6, "{row}: {measured:?}");
+                    let toward = 0.4 * expected_area - 0.16 * (60.0 - length);
+                    let reversed = solidcraft_kernel::reverse_faces(&mid, &[]).unwrap_or_else(|e| panic!("{row}: reverse: {e}"));
+                    for (name, sheet, expected) in [("toward", &mid, toward), ("away", &reversed, 0.4 * expected_area)] {
+                        let thickened = solidcraft_kernel::thicken(sheet, 0.4, false)
+                            .unwrap_or_else(|e| panic!("{row}: {name}: thicken: {e}"));
+                        let measured = solidcraft_kernel::measure(&thickened).unwrap_or_else(|e| panic!("{row}: {name}: measure: {e}"));
+                        assert!((measured.volume - expected).abs() < 1e-6, "{row}: {name}: {measured:?}, expected {expected}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_plates_canonical_midsurface_keeps_its_size_and_reverse_normal() {
+        // A neighbouring single sheet, 40 x 30 at z=1: offset upward 0.4 gives
+        // 480 mm^3 between z=1 and 1.4; Reverse Normal puts it between z=0.6 and 1.
+        let plate = block(40.0, 30.0, 2.0);
+        let analysis = analyze(&plate, &opts(5.0)).unwrap();
+        let sheets = sheets(&plate, &confident(&analysis)).unwrap();
+        let mid = surface_body_facing_one_way(&sheets).unwrap();
+        let reversed = solidcraft_kernel::reverse_faces(&mid, &[]).unwrap();
+        for (name, body, z) in [("up", &mid, [1.0, 1.4]), ("reversed", &reversed, [0.6, 1.0])] {
+            let thick = solidcraft_kernel::thicken(body, 0.4, false).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let m = solidcraft_kernel::measure(&thick).unwrap_or_else(|e| panic!("{name}: measure: {e}"));
+            assert!((m.volume - 480.0).abs() < 1e-6, "{name}: {m:?}");
+            assert!((m.bbox.min.z - z[0]).abs() < 1e-9 && (m.bbox.max.z - z[1]).abs() < 1e-9, "{name}: {m:?}");
+        }
     }
 
     #[test]

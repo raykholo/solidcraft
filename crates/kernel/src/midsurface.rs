@@ -935,6 +935,22 @@ pub fn from_frame(f: &Frame, uv: [f64; 2]) -> Result<[f64; 3]> {
     }
 }
 
+/// Give newly built midsurface sheets a geometric side independent of face order. The kernel
+/// chooses a reference plane per connected component and turns that whole component together;
+/// it preserves closed shells and components without planes.
+///
+/// # Errors
+/// [`MidRefused`]: the kernel's topology error or cancellation; always in the stub build.
+pub fn orient_sheets(body: &crate::Body) -> Result<crate::Body> {
+    match which(OpKind::Loft) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => crate::held_kernel::reran("midsurface side", || solidcraft_kernel_solidcore::surfaces::orient_midsurface(body))
+            .map_err(|e| MidRefused { stopped: matches!(e, crate::KernelError::Stopped(_)), words: e.to_string() }),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => no_kernel("orient_sheets"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
