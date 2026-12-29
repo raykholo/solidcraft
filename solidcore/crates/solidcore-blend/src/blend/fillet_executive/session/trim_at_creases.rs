@@ -268,8 +268,14 @@ pub(in crate::blend) fn planar_openings(
                     planes.push([*origin, *outward]);
                 }
             }
+            let Some(ContinuedWall::Plane { origin, outward }) =
+                ContinuedWall::of(k, target, support)?
+            else {
+                continue;
+            };
+            let rim = [origin, outward];
             seen.extend(opening.walls.iter().map(|&(edge, _, _)| edge));
-            found.push(crate::blend::fill_to_mitre::Opening { walls: planes });
+            found.push(crate::blend::fill_to_mitre::Opening { walls: planes, rim });
             break;
         }
     }

@@ -3510,7 +3510,9 @@ fn a_round_across_a_draft_s_fold_or_up_to_it_builds() {
         let half = area * run_length * 10.0;
         let square = area * run_length * (10.0 - rho * lean);
         let on = |x: f64| json!([x, 4.0 - t * x.abs(), 12.0 - t * x.abs()]);
-        for (edges, want) in [(json!([on(5.0), on(-5.0)]), 2.0 * half), (json!([on(5.0)]), square)] {
+        // a fold this slight is tangent: the pick of one side takes the other with it
+        let one = if degrees < 1.0 { 2.0 * half } else { square };
+        for (edges, want) in [(json!([on(5.0), on(-5.0)]), 2.0 * half), (json!([on(5.0)]), one)] {
             let mut s = drafted_wall_with_boss(degrees, 10.0);
             let before = volume(&mut s);
             run(&mut s, "solid.fillet", json!({"edges": edges, "radius": r}));
@@ -3542,14 +3544,15 @@ fn a_round_across_a_draft_s_fold_and_over_an_outside_round_builds() {
 }
 
 /// #43883: a wall and a boss that lean 2 degrees on one side of the parting plane and 10 on the
-/// other. The two rounds end on the flats there and leave a gap between them; by hand they add
-/// 4.203464 mm^3 (the two halves above). 0.76.0 refuses this and 0.77.0 gave 3.262055. It either
-/// builds whole or is refused.
+/// other. Rounded together, the two rounds end on the flats there and leave a gap between them;
+/// one after the other they meet. By hand they add 4.203464 mm^3 (the two halves above), less the
+/// little the ball leaves at the fold, where it turns from one side to the other. 0.76.0 refuses
+/// both at once, and 0.77.0 left the gap (4.026178).
 #[test]
 fn two_rounds_that_leave_a_gap_at_the_fold_between_them_are_not_taken_for_one() {
     let mut s = Session::default();
     let wall = json!([[0, 0], [4, 0], [4, 20], [0, 20]]);
-    let boss = json!([[2, 4], [10, 4], [10, 12], [2, 12]]);
+    let boss = json!([[0, 4], [10, 4], [10, 12], [0, 12]]);
     for (points, distance, direction, operation, taper) in [
         (&wall, 20.0, "positive", "new_body", "-2 deg"),
         (&wall, 20.0, "negative", "join", "-10 deg"),
@@ -3573,9 +3576,9 @@ fn two_rounds_that_leave_a_gap_at_the_fold_between_them_are_not_taken_for_one() 
         json!([x, 4.0 - t * x.abs(), 12.0 - t * x.abs()])
     };
     let made = s.execute("solid.fillet", &json!({"edges": [on(5.0, 2.0), on(-5.0, 10.0)], "radius": 1}));
-    let refused = made.is_err() || s.model.results.iter().any(|x| x.error.is_some());
+    assert!(made.is_ok(), "{made:?}");
     let added = volume(&mut s) - before;
-    assert!(refused || (added - 4.203_464).abs() < 1e-5, "{added}");
+    assert!((4.203_264..4.203_465).contains(&added), "{added}");
 }
 
 /// Two walls, 12 high, in an inside corner. The foot of the first slopes back 3 over its lowest 3,
@@ -3584,7 +3587,7 @@ fn two_rounds_that_leave_a_gap_at_the_fold_between_them_are_not_taken_for_one() 
 /// By hand, a round of the upright edge takes its section times the height down to the lower of the
 /// two feet, y + 3 and 5 + 2.5 x. Under the second wall the first one
 /// runs on down to its own foot, a pyramid of 2 x 0.8 / 2 x 2 / 3 = 0.533333.
-fn sloped_feet(edges: &serde_json::Value, r: f64) -> Result<f64, String> {
+fn sloped_feet(edges: &serde_json::Value, r: f64) -> std::result::Result<f64, String> {
     let mut s = Session::default();
     for (origin, x_dir, points, operation) in [
         ([-25, 0, 0], [0, 1, 0], json!([[0, 3], [0, 12], [-25, 12], [-25, 0], [-3, 0]]), "new_body"),
@@ -3687,9 +3690,9 @@ fn a_round_in_a_funnel_s_square_outlet_reaches_both_sloping_walls() {
     // Both at once: 0.76.0 refuses this and 0.77.0 left a gap between the two (80.954072).
     let mut s = funnel(20.0, 12.0, 16.0, 48.0);
     let made = s.execute("solid.fillet", &json!({"edges": [[12, 12, 8], [16, 16, 32]], "radius": 3}));
-    let refused = made.is_err() || s.model.results.iter().any(|x| x.error.is_some());
+    assert!(made.is_ok(), "both at once: {made:?}");
     let added = volume(&mut s) - before;
-    assert!(refused || (added - 87.967_879).abs() < 1e-5, "both at once: {added}");
+    assert!((added - 87.967_879).abs() < 1e-5, "both at once: {added}");
 }
 
 /// A square hole with a chamfered rim, one sloping corner rounded and then the upright one below it

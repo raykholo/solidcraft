@@ -387,7 +387,8 @@ pub(crate) fn fillet_turning_removing(body: &Body, edges: &[Vec3], radius: f64, 
 /// face on ([`concave_overflow_round`]), and the round of a closed loop of edges round a boss's
 /// foot by carrying the foot's face on ([`concave_loop_round`]). Where SMLib refuses several
 /// edges together, the picks whose round carries a face on are rounded one at a time, after the
-/// others ([`lone_blends_in_turn`]). Where none of that applies, SMLib's error.
+/// others ([`lone_blends_in_turn`]), or those that run on to two flats before the round of the
+/// edge between the two ([`run_ons_first`]). Where none of that applies, SMLib's error.
 pub fn fillet_removing(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Result<(Body, Vec<Vec3>)> {
     let _span = solidcraft_profile::span("kernel", "fillet");
     body.require_brep("fillet")?;
@@ -414,11 +415,12 @@ fn fillet_or_in_turn(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn)
                 return Err(crate::watch::cancelled_error("fillet"));
             }
             or_refused(e, || {
-                attempts::run_opt("app.fillet.lone_rounds_in_turn", || {
-                    lone_blends_in_turn(body, edges, radius, |out, at, _| {
-                        attempts::run("app.fillet.lone_rounds_step", || fillet_carrying(out, at, radius, turn))
-                    })
-                })
+                let step =
+                    |out: &Body, at: &[Vec3], _: &[usize]| attempts::run("app.fillet.lone_rounds_step", || fillet_carrying(out, at, radius, turn));
+                if let Some(built) = attempts::run_opt("app.fillet.lone_rounds_in_turn", || lone_blends_in_turn(body, edges, radius, step))? {
+                    return Ok(Some(built));
+                }
+                attempts::run_opt("app.fillet.run_ons_first", || run_ons_first(body, edges, radius, step))
             })
         }
         out => out,
@@ -672,6 +674,60 @@ fn lone_blends_in_turn(
         let Some(&mid) = middles.get(i) else { return Ok(None) };
         steps.push((vec![mid], vec![i]));
     }
+    blends_in_steps(body, edges, &steps, step)
+}
+
+/// Several concave rounds refused together, where one of them ends on two flats and the edge the
+/// two flats meet in is picked too (a funnel's outlet and the sloping edge above it): that round
+/// first, which then runs on to both flats, and after it the others, which end on it
+/// ([`solidcore_ops::rounds_to_go_first`], #43921). `step` and the answer are as
+/// [`lone_blends_in_turn`] has them.
+fn run_ons_first(
+    body: &Body,
+    edges: &[Vec3],
+    radius: f64,
+    step: impl Fn(&Body, &[Vec3], &[usize]) -> Result<(Body, Vec<Vec3>)>,
+) -> Result<Option<(Body, Vec<Vec3>)>> {
+    if cancelled() {
+        return Err(crate::watch::cancelled_error("blend"));
+    }
+    let (picked, middles) = match crate::blend_smlib::picked_middles(body, edges) {
+        Ok(picked) => picked,
+        Err(e) if solidcraft_smlib::stop::current().is_some_and(|s| s.is_stopped()) => return Err(e),
+        Err(_) if crate::watch::cancelled() => return Err(crate::watch::cancelled_error("blend")),
+        Err(_) => return Ok(None),
+    };
+    let Some(form) = body.ops_body() else { return Ok(None) };
+    let (ops, order) = &*form;
+    let first = match crate::watch::under_stop(|| solidcore_ops::rounds_to_go_first(ops, order, &picked, radius)) {
+        Ok(first) => first,
+        Err(solidcore_ops::Error::Cancelled) => return Err(crate::watch::cancelled_error("fillet")),
+        Err(e @ (solidcore_ops::Error::Reentered | solidcore_ops::Error::OutOfFuel { .. })) => {
+            return Err(crate::body::ops_failure("rounding lone picks in turn", e));
+        }
+        Err(_) if cancelled() => return Err(crate::watch::cancelled_error("fillet")),
+        Err(_) => return Ok(None),
+    };
+    let rest: Vec<usize> = (0..edges.len()).filter(|i| !first.contains(i)).collect();
+    if first.is_empty() || rest.is_empty() {
+        return Ok(None);
+    }
+    let at = |places: Vec<usize>| {
+        let points: Option<Vec<Vec3>> = places.iter().map(|&i| middles.get(i).copied()).collect();
+        points.map(|points| (points, places))
+    };
+    let (Some(first), Some(rest)) = (at(first), at(rest)) else { return Ok(None) };
+    blends_in_steps(body, edges, &[first, rest], step)
+}
+
+/// `steps` built one after the other, each on the body the one before made: its picks, and the
+/// places in `edges` they stand for ([`lone_blends_in_turn`], which says what comes back).
+fn blends_in_steps(
+    body: &Body,
+    edges: &[Vec3],
+    steps: &[(Vec<Vec3>, Vec<usize>)],
+    step: impl Fn(&Body, &[Vec3], &[usize]) -> Result<(Body, Vec<Vec3>)>,
+) -> Result<Option<(Body, Vec<Vec3>)>> {
     let mut out = body.clone();
     let mut history: Option<crate::history::History> = None;
     let mut gone = Vec::new();
@@ -679,11 +735,8 @@ fn lone_blends_in_turn(
         if cancelled() {
             return Err(crate::watch::cancelled_error("blend"));
         }
-        // a lone edge is picked by its middle, which an earlier blend must have left on it
-        if let [mid] = at.as_slice()
-            && k > 0
-            && !crate::blend_smlib::edge_still_at(&out, *mid)
-        {
+        // a later step's edges are picked by their middles, which the blends before must have left
+        if k > 0 && !at.iter().all(|&mid| crate::blend_smlib::edge_still_at(&out, mid)) {
             return Ok(None);
         }
         let (next, step_gone) = match step(&out, at, stands_for) {
