@@ -170,7 +170,7 @@ use crate::EntityRef;
 
 use super::coincident_copy_run::drop_runs_along_coincident_copies;
 use super::coincident_strip::{
-    crossing_inside_coincident_pair, seam_strip_contacts, strip_contacts,
+    crossing_inside_coincident_pair, seam_strip_contacts, strip_contacts, FacePairIntersection,
 };
 use super::curved_strip::drop_strip_crossings;
 use super::duplicate_edge_run::{
@@ -440,6 +440,48 @@ fn curve_of<O: Copy>(geometry: &impl ClassGeometry<O>, curve: Option<O>) -> Resu
     curve
         .and_then(|c| geometry.curve(c))
         .ok_or(invalid(OP, "curve handle cannot be resolved"))
+}
+
+fn diag_intersections<O: ClassObject>(
+    k: &Kernel,
+    g: &impl IntersectorBrep<O>,
+    pairs: &[FacePairIntersection<O>],
+    stage: &str,
+) -> Result<()> {
+    for (pair, (a, b, coincident, fi, points)) in pairs.iter().enumerate() {
+        k.check_cancelled(OP_INTERSECT_TOPOLOGY)?;
+        let faces = [*a, *b].map(|f| g.topology_entity(f).map(|(_, e)| e));
+        eprintln!(
+            "DIAG {stage} pair={pair} faces={faces:?} coincident={coincident} curves={} classes={:?} points={points:?}",
+            fi.curves_3d.len(),
+            [fi.cc1.len(), fi.cc2.len()],
+        );
+        for (curve, (cc1, cc2)) in fi.cc1.iter().zip(&fi.cc2).enumerate() {
+            for piece in 0..cc1.size() {
+                k.check_cancelled(OP_INTERSECT_TOPOLOGY)?;
+                let (on1, on2) = (cc1.at(piece)?, cc2.at(piece)?);
+                let ends = [on1.interval.min(), on1.interval.max()].map(|t| {
+                    curve_of(g, cc1.curve()).and_then(|c| c.evaluate_point(k, t))
+                });
+                for (side, on) in [on1, on2].into_iter().enumerate() {
+                    let pcs = [&on.start, &on.mid, &on.end];
+                    let objects = pcs.map(|p| {
+                        p.object()
+                            .and_then(|o| g.topology_entity(o))
+                            .map(|(_, e)| e)
+                    });
+                    eprintln!(
+                        "DIAG {stage} pair={pair} curve={curve} piece={piece} side={side} interval={:?} ends={ends:?} classes={:?} objects={:?} gaps={:?}",
+                        on.interval,
+                        pcs.map(|p| p.point_class()),
+                        objects,
+                        pcs.map(|p| p.gap_3d(k, g, None)),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The prospective position and tolerance of combining `survivor` and `deleted` on one B-rep.
@@ -1954,8 +1996,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     }
                     _ => tol,
                 };
-                let (mut are_coincident, _coincident_distance) =
+                let (mut are_coincident, coincident_distance) =
                     surface_coincidence_check(k, brep, surf1, surf2, coinc_tol, false)?;
+                eprintln!(
+                    "DIAG sampled-pair i={ii} j={jj} coincident={are_coincident} distance={coincident_distance:.17e}",
+                );
                 // Not upstream (#36787): the check above compares whole surfaces, and two round
                 // walls whose axes lean apart by a hair part beyond the tolerance far from
                 // where the faces meet. The faces meet only where both their boxes reach: walls
@@ -1975,6 +2020,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                             crate::query::face::p1::walls_are_one(s1, s2, reach, box1, box2);
                     }
                 }
+
+                eprintln!(
+                    "DIAG pair i={ii} j={jj} tol={tol:.17e} coinc_tol={coinc_tol:.17e} coincident={are_coincident} boxes={:?}",
+                    [boxes1.get(ii), boxes2.get(jj)],
+                );
 
                 // Not upstream (#15718; replaces WR-614's removal after the fact): two planes
                 // whose crossing lies inside a coincident pair of their faces make no curve,
@@ -2040,6 +2090,8 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             }
         }
 
+        diag_intersections(k, &*brep, &intersections, "before-drops")?;
+
         // Not upstream (#18166): a curve over a strip of a face within the tolerance of
         // the other face beside an edge the coincident pairs imprint is no event (module
         // docs of `curved_strip`).
@@ -2091,6 +2143,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             .ok_or(invalid(OP_INTERSECT_TOPOLOGY, "no proto topology manager"))?
             .set_declared_contacts(contacts);
 
+        diag_intersections(k, &*brep, &intersections, "before-proto")?;
         let mut found_intervals = false;
         for (f1, f2, are_coincident, mut fi, int_pts) in intersections {
             k.check_cancelled(OP_INTERSECT_TOPOLOGY)?;

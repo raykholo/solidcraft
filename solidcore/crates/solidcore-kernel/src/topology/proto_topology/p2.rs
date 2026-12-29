@@ -2453,6 +2453,18 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             (d2.position(), d2.tolerance(k))
                         };
                         let dist = p1.distance(p2);
+                        let sources = [vd1, vd2].map(|vd| {
+                            self.vd_ref(vd).map(|d| {
+                                [d.src_topo(1), d.src_topo(2)]
+                                    .map(|o| o.map(|o| o.class_kind()))
+                            })
+                        });
+                        eprintln!(
+                            "DIAG combine which={which} points={:?} tolerances={:?} factor={factor:.17e} distance={dist:.17e} sources={:?}",
+                            [p1, p2],
+                            [t1, t2],
+                            sources,
+                        );
                         // (a shared corner is a vertex of each B-rep: its points are fixed,
                         // there is nothing to centre)
                         if dist > factor * (t1 + t2)
@@ -2768,6 +2780,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let v = self
             .proto_vertex(pv)
             .ok_or(dangling("proto vertex is deleted"))?;
+        eprintln!(
+            "DIAG cover before={:?} after={:?} tolerance={:?} definitions={:?}",
+            v.position(),
+            grown.position(),
+            [v.tolerance(k), grown.tolerance(k)],
+            v.vertex_definitions(),
+        );
         if self.growth_reaches_another(
             k,
             v.position(),

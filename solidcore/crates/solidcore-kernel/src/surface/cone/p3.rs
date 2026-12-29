@@ -1251,6 +1251,12 @@ impl Cone {
         if angle > PI / 2.0 {
             angle = PI - angle;
         }
+        eprintln!(
+            "DIAG cone angle={angle:.17e} tol={tol:.17e} radii={:?} axes={:?} ends={:?}",
+            [self.top_radius(), other.top_radius()],
+            [axis, other_axis],
+            [bottom, top, other_bottom, other_top],
+        );
         if angle < EFF_ZERO_SQRT {
             let param = line_closest_point(bottom, axis, other_bottom);
             let point = bottom + param * axis;
@@ -1478,6 +1484,7 @@ impl Cone {
                 return Ok(true);
             }
             let points = segment_segment_intersect(bottom, top, other_bottom, other_top, tol)?;
+            eprintln!("DIAG cone axis-hits={points:?}");
             let [point] = points.as_slice() else {
                 return Ok(true);
             };
@@ -1488,6 +1495,10 @@ impl Cone {
                 other.top_radius(),
             )?;
             let x = axis.cross(other_axis).unitize()?;
+            eprintln!(
+                "DIAG cone ellipse-center={point:?} diagonals={:?}",
+                [vec1, vec2],
+            );
             let mut degenerate = Vec::new();
             for (vec, checked) in [(vec1, true), (vec2, false)] {
                 let radius = vec.length();
@@ -1518,6 +1529,16 @@ impl Cone {
                 }
             }
             let count = out.curves_3d.len();
+            for curve in &out.curves_3d {
+                let ivl = curve.natural_interval();
+                eprintln!(
+                    "DIAG cone trimmed={ivl:?} ends={:?}",
+                    [
+                        curve.evaluate_point(k, ivl.min()),
+                        curve.evaluate_point(k, ivl.max()),
+                    ],
+                );
+            }
             for curve in degenerate {
                 let point = curve.evaluate_point(k, curve.natural_interval().min())?;
                 let mut unique = true;

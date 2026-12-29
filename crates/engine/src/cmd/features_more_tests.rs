@@ -11,6 +11,65 @@ use std::cell::Cell;
 use super::{edge_floor, edge_mid};
 use crate::Session;
 
+/// Diagnostic replay of the blind radial hole and the two reported recuts.
+/// The first cut has volume 16000 pi - integral from -3 to 3 of
+/// 2 sqrt(9-y^2) (sqrt(400-y^2)-8) dy, between 49927.78 and 49927.79 mm^3.
+/// A 1e-5 rad tilt removes about 0.0052 mm^3, including the floor wedge.
+/// This test logs every row before asserting, so a refusal does not hide the other rows.
+#[test]
+fn blind_radial_hole_recut_diagnostic() {
+    let cases = [
+        ("coaxial", 3.0, 0.0, -1.0, 0.0),
+        ("move +Z", 3.0, 1e-5, -1.0, 0.0),
+        ("move -Z", 3.0, -1e-5, -1.0, 0.0),
+        ("tilt +Z", 3.0, 0.0, -0.999_999_999_95, 1e-5),
+        ("tilt -Z", 3.0, 0.0, -0.999_999_999_95, -1e-5),
+        ("larger radius", 3.0001, 0.0, -1.0, 0.0),
+        ("smaller radius", 2.9999, 0.0, -1.0, 0.0),
+        ("larger tilt", 3.0, 0.0, -0.999_999_995, 9.999_999_983_333_334e-5),
+    ];
+    let mut refused = Vec::new();
+    for (case, radius, dz, ax, az) in cases {
+        eprintln!("DIAG row={case} BEGIN");
+        let mut s = Session::default();
+        for params in [
+            json!({"radius":20,"height":40}),
+            json!({"radius":3,"height":13,"base":[21,0,20],"axis":[-1,0,0],"operation":"cut","name":"Hole"}),
+        ] {
+            s.execute("solid.cylinder", &params).unwrap_or_else(|e| panic!("row {case}, setup {params}: {e:?}"));
+        }
+        let before = {
+            let state = s.model.state();
+            let body = &state.body("Body1").unwrap_or_else(|| panic!("row {case}: no initial body")).body;
+            let volume = solidcraft_kernel::measure(body).unwrap_or_else(|e| panic!("row {case}, initial measure: {e:?}")).volume;
+            eprintln!("DIAG row={case} first-volume={volume:.12} faces={}", body.face_count());
+            volume
+        };
+        let params = json!({"radius":radius,"height":13,"base":[21,0,20.0+dz],"axis":[ax,0,az],"operation":"cut","name":"Again"});
+        match s.execute("solid.cylinder", &params) {
+            Err(e) => {
+                eprintln!("DIAG row={case} REFUSED {e:?}");
+                refused.push(format!("{case}: {e}"));
+            }
+            Ok(reply) => {
+                let state = s.model.state();
+                let body = &state.body("Body1").unwrap_or_else(|| panic!("row {case}: no result body")).body;
+                let after = solidcraft_kernel::measure(body).unwrap_or_else(|e| panic!("row {case}, result measure: {e:?}")).volume;
+                eprintln!(
+                    "DIAG row={case} BUILT volume={after:.12} removed={:.12} bodies={} faces={} edges={} vertices={} reply={reply}",
+                    before - after,
+                    state.bodies.len(),
+                    body.face_count(),
+                    body.edge_count(),
+                    body.vertex_count(),
+                );
+            }
+        }
+        eprintln!("DIAG row={case} END");
+    }
+    assert!(refused.is_empty(), "recuts refused: {refused:#?}");
+}
+
 #[test]
 fn grouped_face_auto_operation_keeps_implicit_and_explicit_participants() {
     let mut s = Session::default();
