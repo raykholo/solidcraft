@@ -82,6 +82,7 @@ impl OffsetGeometryCreation {
             else {
                 return Ok(false);
             };
+            eprintln!("P42589 rail chosen {chosen:?} gap {chosen_gap:e} {chosen_exact} other {other:?} gap {other_gap:e} {other_exact} limit {limit:e}");
             let rounding = 16.0 * EFF_ZERO * (1.0 + chosen.length());
             let parts = |allowed: f64| chosen_gap > allowed && other_gap <= allowed;
             Ok(parts(limit) || (chosen_exact && other_exact && parts(rounding)))

@@ -592,36 +592,44 @@ impl Contacts {
     fn held_by(&self, k: &Kernel, b: &Brep, face: FaceId) -> Result<bool> {
         let tol = b.tolerance();
         let Some(surface) = b.face(face)?.surface.as_ref() else {
+            eprintln!("P42589 held_by 1 {face:?}");
             return Ok(false);
         };
         if matches!(surface.kind(), SurfaceKind::Plane(_)) {
+            eprintln!("P42589 held_by 2 {face:?}");
             return Ok(false);
         }
         let covered = match certified_uv_trim_domain(k, b, face)? {
             Some(domain) => domain,
             None => uv_domain(b, face)?,
         };
+        eprintln!("P42589 held_by {face:?} covered {covered:?} own {:?}", uv_domain(b, face));
         // One point first: most faces are not even near the cylinder.
         let p = surface.evaluate_point(k, covered.evaluate(0.5, 0.5))?;
         if ((p - self.centre).cross(self.axis).length() - self.radius).abs() > tol {
+            eprintln!("P42589 held_by 3 {face:?}");
             return Ok(false);
         }
         let Some(form) = as_b_spline(k, surface)? else {
+            eprintln!("P42589 held_by 4 {face:?}");
             return Ok(false);
         };
         // The surface was proved to be the cylinder before the move; this only finds it again, so
         // within the tolerance is enough.
         let part = form.copy_sub_patch(&covered)?;
         let Some((origin, axis, radius)) =
-            analytic_of_form(k, &part, tol)?.and_then(|found| cylinder_in(&found.implicit))
+            analytic_of_form(k, &part, tol).inspect_err(|e| eprintln!("P42589 held_by form {e:?}"))?.and_then(|found| cylinder_in(&found.implicit))
         else {
+            eprintln!("P42589 held_by 5 {face:?}");
             return Ok(false);
         };
+        eprintln!("P42589 held_by {face:?} cylinder {origin:?} {axis:?} {radius} want {:?} {} edge {:?} tol {tol}", self.centre, self.radius, self.edge);
         if (radius - self.radius).abs() > tol
             || axis.cross(self.axis).length() * radius > tol
             || (origin - self.centre).cross(self.axis).length() > tol
             || ((self.edge - origin).cross(axis).length() - radius).abs() > tol
         {
+            eprintln!("P42589 held_by 6 {face:?}");
             return Ok(false);
         }
         let contact = self.centre - self.normal * radius;
@@ -634,6 +642,7 @@ impl Contacts {
                     .all(|&p| (p - line).cross(axis).length() <= tol)
             };
             let on_edge = along(self.edge);
+            eprintln!("P42589 held_by {face:?} edge {e:?} on_edge {on_edge} contact {} samples {samples:?}", along(contact));
             if !on_edge && !along(contact) {
                 continue;
             }
@@ -643,6 +652,7 @@ impl Contacts {
                 .iter()
                 .any(|&p| (p - line).cross(axis).length() > tol)
             {
+                eprintln!("P42589 held_by 7 {face:?}");
                 return Ok(false);
             }
             if on_edge {
@@ -650,6 +660,7 @@ impl Contacts {
                 continue;
             }
             let Some(across) = face_across(b, e, face)? else {
+                eprintln!("P42589 held_by 8 {face:?}");
                 return Ok(false);
             };
             touches_wall |= consumed::plane(b, across)?.is_some_and(|wall| {
@@ -657,6 +668,7 @@ impl Contacts {
                     && wall.normal.dot(axis).abs() * radius <= tol
             });
         }
+        eprintln!("P42589 held_by {face:?} wall {touches_wall} edge {through_edge}");
         Ok(touches_wall && through_edge)
     }
 }
