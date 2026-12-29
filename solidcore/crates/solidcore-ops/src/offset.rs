@@ -1246,7 +1246,7 @@ enum LocalRules {
 }
 
 /// One outer second attempt for a local move, only if the usual construction skipped a
-/// straight plane gap's shared section. Success and stopped work stand; two refusals keep
+/// straight plane gap's shared section or moved a plane off the corner of a fold. Success and stopped work stand; two refusals keep
 /// the first refusal's words and code.
 fn settling_local<T>(mut by: impl FnMut(LocalRules) -> Result<T>) -> Result<T> {
     let (first, unasked) = crate::session::noting_local_sections(|| by(LocalRules::Usual));

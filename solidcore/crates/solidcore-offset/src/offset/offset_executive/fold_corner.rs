@@ -211,7 +211,8 @@ impl OffsetExecutive {
     /// The corner that vertex `v` of the original becomes where one moved plane leaves a fold of the
     /// faces that stay there. `None` where `v` is no such vertex, where the fold's faces are both
     /// planes (whose corners `corner_split` and the kept creases read) or one is neither a plane nor
-    /// a cylinder, or where the body does not say on which side of the crease the corner is.
+    /// a cylinder, where the new edge would be too short to be made (the corner then stays one
+    /// point), or where the body does not say on which side of the crease the corner is.
     ///
     /// # Errors
     ///
@@ -286,6 +287,8 @@ struct Fold {
 impl Fold {
     fn corner(&self, kernel: &Kernel, original: &Brep) -> Result<Option<FoldCorner>> {
         let tol = original.tolerance();
+        // (no corner is split for an edge up to this long, `split_corner_vertices`)
+        let shortest = 10.0 * tol;
         let v = vertex::point(original, self.v)?;
         let (roof, far) = self.roof;
         let (Some(wall), Some(on_roof), Some(on_across)) = (
@@ -349,7 +352,7 @@ impl Fold {
             let cut = on_crease.is_some_and(|s| {
                 s > 0.0 && s < run.length() + tol && height(v + along * s, wall) * side > 0.0
             });
-            if cut || (corner - v).dot(into_roof) <= tol {
+            if cut || (corner - v).dot(into_roof) <= tol || corner.distance(v) <= shortest {
                 return Ok(None);
             }
             return Ok(Some(FoldCorner {
@@ -381,7 +384,7 @@ impl Fold {
             || vertex::point(original, last)?.distance(corner) <= tol
             || s >= run.length() - tol
             || height(crease_end, wall) * side <= 0.0
-            || crease_end.distance(corner) <= tol
+            || crease_end.distance(corner) <= shortest
         {
             return Ok(None);
         }
@@ -416,6 +419,23 @@ impl Fold {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The line up from (3, 4, 0) meets the plane `z = 10 + x / 2` at z = 11.5, whichever way it
+    /// runs, and a line along the plane does not meet it. The point is on the plane, one a unit
+    /// higher is not.
+    #[test]
+    fn a_line_meets_a_leaning_plane_once() {
+        let normal = Vec3::new(-0.5, 0.0, 1.0).unitize().unwrap();
+        let roof = Support::Flat((Point3::new(0.0, 0.0, 10.0), normal));
+        let (foot, v) = (Point3::new(3.0, 4.0, 0.0), Point3::new(0.0, 0.0, 10.0));
+        for up in [1.0, -1.0] {
+            let met = roof.meets(foot, Vec3::new(0.0, 0.0, up), v).unwrap();
+            assert!(met.distance(Point3::new(3.0, 4.0, 11.5)) < 1e-12, "{met:?}");
+            assert!(roof.holds(met, 1e-12));
+            assert!(!roof.holds(met + Vec3::new(0.0, 0.0, 1.0), 1e-3));
+        }
+        assert!(roof.meets(foot, Vec3::new(0.0, 1.0, 0.0), v).is_none());
+    }
 
     /// A roof along y runs out of a cylinder of radius 150 smoothly at x = 0, z = 0, level there. At
     /// x = 9 the cylinder is `150 - sqrt(150^2 - 9^2) = 0.27024...` under the flat roof; the upright

@@ -1402,7 +1402,7 @@ pub struct Caches {
     /// [`Kernel::with_local_shared_sections`], never a kernel option.
     pub(crate) local_shared_sections: Cell<bool>,
     /// The usual local construction left a straight gap on a plane without asking for its
-    /// shared section. Collected by ops before returning this call's kernel to the pool.
+    /// shared section, or moves a plane off a fold's corner. Collected by ops before returning this call's kernel to the pool.
     pub(crate) unasked_local_section: Cell<bool>,
     /// Not upstream (tangency-labs/solidcraft#38310): whether a round is run on past an end
     /// where a curved side comes back, and whether one was ([`Kernel::with_rim_reach`]).
@@ -4987,7 +4987,9 @@ impl Kernel {
         self.caches.local_shared_sections.get()
     }
 
-    /// Notes a straight local gap on a plane whose shared section was not asked for.
+    /// Notes a straight local gap on a plane whose shared section was not asked for, or a corner
+    /// beside a fold of the faces that stay (solidcraft#41949): a refusal may then be worth a
+    /// second attempt by [`Self::with_local_shared_sections`].
     pub fn note_unasked_local_section(&self) {
         self.caches.unasked_local_section.set(true);
     }

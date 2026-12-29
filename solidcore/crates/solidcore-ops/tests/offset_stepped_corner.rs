@@ -489,13 +489,15 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
     }
     assert!((folded_roof_volume(false, 20.0, 2.0) - 28_643.074_1).abs() < 1e-4);
     assert!((folded_roof_volume(true, 20.0, 0.5) - 44_038.355_9).abs() < 1e-4);
-    for (name, curved_left, corner, distance, must_build) in [
-        ("A", false, 20.0, 2.0, false),
-        ("B", true, 20.0, 0.5, false),
-        ("B smaller", true, 20.0, 0.25, false),
-        ("B larger", true, 20.0, 1.0, false),
+    for (name, curved_left, corner, distance) in [
+        ("A", false, 20.0, 2.0),
+        ("A inwards", false, 20.0, -2.0),
+        ("B", true, 20.0, 0.5),
+        ("B smaller", true, 20.0, 0.25),
+        ("B larger", true, 20.0, 1.0),
+        ("B largest", true, 20.0, 4.0),
         // q=1, so the corner at 24 moves left by exactly four, ending at the fold.
-        ("ends at fold", false, 24.0, 1.0 / 1.0625_f64.sqrt(), true),
+        ("ends at fold", false, 24.0, 1.0 / 1.0625_f64.sqrt()),
     ] {
         for mirror in [1.0, -1.0] {
             for floor in [false, true] {
@@ -509,7 +511,7 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
                 ];
                 b.transform(&matrix)
                     .unwrap_or_else(|e| panic!("{row}: {e:?}"));
-                let (before, order) = b.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                let order = b.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}")).1;
                 let x = (corner + 40.0) / 2.0;
                 let m = if curved_left { 0.5 } else { -0.25 };
                 let z = roof_height(curved_left, x) / 2.0;
@@ -522,21 +524,8 @@ fn a_shared_section_stops_at_roof_and_floor_folds_and_keeps_the_usual_move() {
                     .face_at(&order, at, 1e-6)
                     .unwrap_or_else(|e| panic!("{row}: {e:?}"))
                     .unwrap_or_else(|| panic!("{row}: missing wall"));
-                let result = offset_faces(&b, &order, &[face], distance);
-                if result.is_err() && !must_build {
-                    // Refusing A or B must leave the input unchanged, not a half-finished edit.
-                    assert!(
-                        !matches!(
-                            result,
-                            Err(solidcore_ops::Error::Internal(_) | solidcore_ops::Error::Cancelled)
-                        ),
-                        "{row}: {result:?}"
-                    );
-                    let after = b.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}")).0;
-                    assert_eq!(before, after, "{row}: refusal changed the body");
-                    continue;
-                }
-                result.unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                offset_faces(&b, &order, &[face], distance)
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
                 let report = b
                     .check(CheckLevel::All)
                     .unwrap_or_else(|e| panic!("{row}: {e:?}"));

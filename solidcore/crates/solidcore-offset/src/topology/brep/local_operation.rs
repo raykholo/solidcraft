@@ -2542,6 +2542,11 @@ fn local_operation_on(
             folds.push((face, corner));
         }
     }
+    // (the outer second attempt puts such a corner on the right side of the fold: it is worth
+    // making whichever way this one is refused; where this one builds, nobody asks)
+    if !folds.is_empty() && !k.local_shared_sections() {
+        k.note_unasked_local_section();
+    }
 
     // Build a new Brep by merging in all the faces with their new surfaces; (not upstream,
     // whose status is then `SM_ERR`) the offset's error is the operation's, with its own
@@ -2636,10 +2641,6 @@ fn local_operation_on(
     }
     for (face, corner) in &folds {
         if corner.run_past(b)? {
-            // (the outer second attempt puts the corner on the right side of the fold)
-            if !k.local_shared_sections() {
-                k.note_unasked_local_section();
-            }
             return Err(
                 Failure::new(OP, OffsetFailure::LoopGapUncertified { face: Some(*face) })
                     .into_error(),
