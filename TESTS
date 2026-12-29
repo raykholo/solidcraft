@@ -1,0 +1,6 @@
+solidcore-kernel a_trim_that_slipped
+solidcore-kernel uv_trim
+solidcraft-kernel-solidcore a_result_without_a_clear
+solidcraft-kernel-solidcore validation
+solidcraft-engine close_turned_parts
+solidcraft-engine boolean_regression
