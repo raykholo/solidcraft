@@ -676,8 +676,14 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             best_answer_so_far_sq: BIG_DOUBLE,
             opt_vectors: &[],
         };
+        let diag = |stage: &str| {
+            eprintln!("DIAG ssi stage={stage} counts={:?}", k.blend_counts.get());
+        };
         self.all_pairs_apart = true;
+        diag("interior.solve.begin");
         self.solve_it(&request, &mut solutions)?;
+        diag("interior.solve.end");
+        eprintln!("DIAG interior solutions={}", solutions.len());
 
         // Not upstream (#27461): where every leaf pair whose boxes meet is proved farther apart
         // than `APART_TOLERANCES` tolerances, the surfaces have no point within that distance
@@ -717,6 +723,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
         // intersection's trivial solution lies in both domains (#18930)
         let collect_tangent_curve_seeds = !self.trivial_solution_in_both_domains();
 
+        diag("interior.traces.begin");
         // Now for each node pair do a test to see if produces a unique start point
         for sol in solutions.as_slice() {
             let uv_guess1 = Point2::new(sol.start.parameters[0], sol.start.parameters[1]);
@@ -931,8 +938,16 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             }
         }
 
+        diag("interior.traces.end");
+        eprintln!(
+            "DIAG interior curves={} contact-seeds={} curve-seeds={}",
+            out.curves_3d.len(),
+            tangent_seeds.len(),
+            self.tangent_curve_seeds.len(),
+        );
         // Not upstream (WR-74, #394): isolated tangential contact points
         if !self.base.doing_self_intersection {
+            diag("interior.contacts.begin");
             tangent_contacts::find_tangent_contact_points(
                 k,
                 &self.base,
@@ -940,6 +955,7 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
                 out,
                 &mut drop_caches,
             )?;
+            diag("interior.contacts.end");
         }
 
         Ok(())

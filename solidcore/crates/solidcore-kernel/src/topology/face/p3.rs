@@ -3746,7 +3746,23 @@ pub fn face_intersect_breps_cached(
         let other_handle = SideObject(other_index, CacheObject::Surface(other));
         let mut sided = SidedFaceServices(services);
         let step: Result<()> = (|| {
-            let r = surface.global_surface_intersect_with_context(
+            eprintln!(
+                "DIAG face-pair begin first={f:?} second={other:?} other_side={other_side} kinds=({}, {}) domains=({domain:?}, {other_domain:?}) counts={:?}",
+                surface.type_string(),
+                other_surface.type_string(),
+                k.blend_counts.get(),
+            );
+            for (side, s) in [("first", &surface), ("second", other_surface)] {
+                if let Some(definition) = s.procedural_blend() {
+                    eprintln!(
+                        "DIAG definition side={side} order={} bound={} supports={:?}",
+                        definition.order(),
+                        definition.bound(),
+                        [0, 1].map(|i| definition.support(i).map(Surface::type_string)),
+                    );
+                }
+            }
+            let pair_result = surface.global_surface_intersect_with_context(
                 k,
                 [Some(this_handle), Some(other_handle)],
                 &mut sided,
@@ -3756,7 +3772,14 @@ pub fn face_intersect_breps_cached(
                 use_surface_edges,
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
-            )?;
+            );
+            eprintln!(
+                "DIAG face-pair end first={f:?} second={other:?} ok={} error={:?} counts={:?}",
+                pair_result.is_ok(),
+                pair_result.as_ref().err(),
+                k.blend_counts.get(),
+            );
+            let r = pair_result?;
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;

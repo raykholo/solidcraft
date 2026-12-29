@@ -809,6 +809,10 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
         queries: Option<&dyn FaceQueries<O>>,
         trees_ready: bool,
     ) -> Result<SurfaceIntersection> {
+        let diag = |stage: &str| {
+            eprintln!("DIAG ssi stage={stage} counts={:?}", k.blend_counts.get());
+        };
+        diag("cache.begin");
         let mut result = SurfaceIntersection::default();
         // filled by FindBoundaryStartPoints, read at the end (not upstream)
         self.base.deferred_touching.clear();
@@ -857,6 +861,7 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
         let cache1 = first;
         let cache2 = rest.first().unwrap_or(cache1);
         self.bind_caches(cache1, cache2)?;
+        diag("cache.end");
 
         // no work - root treeNode bounding boxes are disjoint
         let root_box = |c: &SurfaceCache<O>| -> Result<Extent3d> {
@@ -898,7 +903,10 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
             best_answer_so_far_sq: BIG_DOUBLE,
             opt_vectors: &[],
         };
+        diag("overlap.begin");
         self.solve_it(&request, &mut solutions)?;
+        diag("overlap.end");
+        eprintln!("DIAG overlap records={}", solutions.len());
 
         // no work - no intersecting leafNode bounding boxes
         let Some(sol) = solutions.get(0) else {
@@ -906,6 +914,7 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
         };
         let s = sol.start.parameters;
         let e = sol.end.parameters;
+        eprintln!("DIAG overlap leaf-pairs={:?}", s.get(6));
 
         // refine the intersection box from the leaf box intersections (status ignored
         // upstream, passed on as the fork does)
@@ -928,8 +937,11 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
                     Extent2d::from_points(Point2::new(e[4], e[5]), Point2::new(e[6], e[7]));
 
                 // resolve the intersection
+                diag("grazing.begin");
                 let (more_work_required, touching) =
                     self.base.grazing_box_process(k, &uv_domain1, &uv_domain2)?;
+                diag("grazing.end");
+                eprintln!("DIAG grazing more={more_work_required}");
                 if !more_work_required {
                     if let Some(g) = touching {
                         let [uv1, uv2] = g.uv_curves;
@@ -948,6 +960,7 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
         let mut out = TsectCurves::default();
 
         // check boundary curve bounding planes for possible disjointness or grazing
+        diag("planes.begin");
         let boundary_test_result = self.base.do_boundary_plane_test(
             k,
             &mut planes1,
@@ -956,6 +969,9 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
             &bbox,
             &mut out,
         )?;
+
+        diag("planes.end");
+        eprintln!("DIAG planes result={boundary_test_result:?}");
 
         // set output with any graze intersections
         if boundary_test_result == BoundaryPlaneTestResult::Graze && !out.curves_3d.is_empty() {
@@ -1001,6 +1017,7 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
                 point_test_enabled: false,
                 process_boundary_curves: true,
             };
+            diag("boundary.search.begin");
             self.base.find_boundary_start_points_under(
                 k,
                 &mut boundary_caches,
@@ -1011,12 +1028,16 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
             )?;
         }
 
+        diag("boundary.search.end");
+        eprintln!("DIAG boundary starts={}", self.base.start_points.len());
+
         // while there are boundaryCurve/Surface xsect startPoints, use them to trace
         // out intersection curves (each pass pops one; none adds any)
         // (not upstream: one bound on the trace steps of all the start points, HANG-52)
         self.base.put_starts_on_knot_lines(k)?;
         prioritize_grazing_cylinder_starts(k, &mut self.base)?;
         self.base.set_trace_budget(true);
+        diag("boundary.all.begin");
         while let Some(&start) = self.base.start_points.last() {
             k.check_cancelled(OP_DI)?;
             // keep a copy of the start point (operator= into a fresh element)
@@ -1032,7 +1053,15 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
             // Trace an intersection curve onto m_vCurvePoints.
             let input_trace_direction = self.base.curve_trace_direction;
             self.base.boundary_start = Some(start);
+            diag("boundary.trace.begin");
             let traced = self.base.trace_curve(k, start, &out.curves_3d);
+            diag("boundary.trace.end");
+            eprintln!(
+                "DIAG boundary start={start:?} points={} remaining={} ok={}",
+                self.base.curve_points.len(),
+                self.base.start_points.len(),
+                traced.is_ok(),
+            );
             self.base.boundary_start = None;
             let traced_ok = ignored(traced)?;
             // (the bound is no status upstream ignores)
@@ -1080,6 +1109,7 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
         }
 
         self.base.set_trace_budget(false);
+        diag("boundary.all.end");
 
         // Now that we have found all boundary intersections - look for non boundary
         // intersections (the SmAdvSurfaceIntersector override)
@@ -1090,7 +1120,9 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
             curve_types: core::mem::take(&mut out.curve_types),
             deviations: core::mem::take(&mut out.deviations),
         };
+        diag("interior.begin");
         self.find_interior_curves(k, &mut interior)?;
+        diag("interior.end");
 
         // not upstream (WR-75; the fork's FindTangentCurves): trace the
         // tangential curves the marcher above cannot follow. Not in a self intersection
@@ -1111,6 +1143,8 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
                 curve_types: core::mem::take(&mut interior.curve_types),
                 deviations: core::mem::take(&mut interior.deviations),
             };
+            eprintln!("DIAG tangent-curves seeds={}", seeds.len());
+            diag("tangent-curves.begin");
             let traced = super::tangent_curves::find_tangent_curves(
                 k,
                 &mut self.base,
@@ -1131,6 +1165,8 @@ impl<'t, O: SolutionObject + Copy + PartialEq + 't> AdvSurfaceIntersector<'_, 't
                 curve_types,
                 deviations,
             };
+            diag("tangent-curves.end");
+            eprintln!("DIAG tangent-curves ok={}", traced.is_ok());
             tangent_nodes = traced?;
         }
         let InteriorCurves {

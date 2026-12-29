@@ -3573,6 +3573,35 @@ fn round_gap(c1: [f64; 2], r1: f64, c2: [f64; 2], r2: f64, x: [f64; 2], r: f64) 
     triangle - segment(r1, angle(c1, t1, x)) - segment(r2, angle(c2, x, t2)) - segment(r, angle(f, t2, t1))
 }
 
+/// Diagnostic command replay for #42781. The plate removes two extruded
+/// square-minus-quarter-disk sections, then the boss adds pi * 250^2 * 150:
+/// V before the foot = 92,000,000 + 10,375,000 pi mm^3. The final command must
+/// build; its printed refusal and the SSI phase counters diagnose an earlier stop.
+#[test]
+fn fillet_boss_as_wide_as_the_flat_between_rounded_plate_edges() {
+    let mut s = Session::default();
+    for (id, params) in [
+        ("solid.box", json!({"length": 600, "width": 800, "height": 200, "corner": [0, 0, 0], "operation": "new", "body_name": "A"})),
+        ("solid.fillet", json!({"body": "A", "edges": [[600, 400, 200], [0, 400, 200]], "radius": 50})),
+        ("solid.cylinder", json!({"radius": 250, "height": 150, "base": [300, 400, 200], "operation": "join", "targets": ["A"]})),
+    ] {
+        eprintln!("DIAG command begin {id} {params}");
+        let made = s.execute(id, &params);
+        eprintln!("DIAG command end {id} {made:?}");
+        made.unwrap_or_else(|error| panic!("{id} {params}: {error:?}"));
+    }
+    let before = volume(&mut s);
+    let expected = 92_000_000.0 + 10_375_000.0 * PI;
+    assert!(rel(before, expected) < 1e-9, "plate and boss: {before} vs {expected}");
+    eprintln!("DIAG foot begin");
+    let made = s.execute("solid.fillet", &json!({"body": "A", "edges": [[300, 650, 200]], "radius": 10, "tangent_chain": true}));
+    eprintln!("DIAG foot end {made:?}");
+    made.unwrap_or_else(|error| panic!("radius 10 boss foot: {error:?}"));
+    assert!(s.model.results.iter().all(|result| result.error.is_none()), "{:?}", s.model.results);
+    let after = volume(&mut s);
+    assert!(after > before, "a concave round adds material: {before} -> {after}");
+}
+
 /// A profile of two overlapping arcs, extruded: the vertical edges where the two walls meet are
 /// straight lines between cylinders, and their rounds end on the caps across curved edges.
 #[test]
