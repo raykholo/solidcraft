@@ -928,6 +928,7 @@ fn session_refusal_in(
     names: Names<'_>,
 ) -> std::result::Result<SessionRefusal, SolidError> {
     let info = s.error_info();
+    eprintln!("DIAG refusal code={} reason={:?} fit={:?} note={} error={e}", info.code, info.no_room_reason(), s.fit_size(), info.comment);
     if let SolidError::BlendRefused {
         refusal: BlendRefusal::SetbackTooShort { vertex, least, why },
         ..

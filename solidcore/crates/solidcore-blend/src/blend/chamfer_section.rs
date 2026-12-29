@@ -354,27 +354,43 @@ fn feet(
     })
 }
 
-/// The requested contacts on the crossing opposite the edge's local crossing, in each
+/// Requested contacts and the orientation of their offset crossing relative to the edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Contacts {
+    /// Along each support's tangent into the face and towards the other support.
+    pub(crate) coordinates: [[f64; 2]; 2],
+    /// Product of the normals' determinants at the contacts and at the edge. Negative on
+    /// the other crossing; positive on the local one. Exchanging supports keeps this sign.
+    pub(crate) normal_turn: f64,
+}
+
+/// The requested contacts used to initialize the offset solve, in each
 /// support's own frame: along its tangent and towards the other support. The two circle/line
 /// offsets can cross twice. Their normals' determinant has opposite signs at those crossings;
 /// compare it with the determinant at the edge to identify the other one.
-/// Keep the existing initialization on the local crossing, including a chamfer tangent to a
-/// support at its contact: replacing that seed can lose a valid limiting section.
+/// On the local crossing retain the contacts where both supports bend towards each other:
+/// the two circles bound a lens, and their requested feet identify its offset intersection.
+/// Keep the existing initialization on other local sections, including a chamfer tangent to a
+/// support that bends away: replacing that seed can lose a valid limiting section.
 /// Uses the same chord-to-arc conversion as [`offsets`], including angle and chord sizes.
-/// `None` on the local crossing or where the size has no feet; callers retain these only for
-/// [`Section::Fits`].
+/// Callers retain these only for [`Section::Fits`].
 pub(crate) fn contact_coordinates(
     wedge: f64,
     kappa: [f64; 2],
     size: ChamferSize,
-) -> Option<[[f64; 2]; 2]> {
+) -> Option<Contacts> {
     let [a, b] = supports(wedge, kappa);
     let (fa, fb) = feet(&a, &b, wedge, size).ok()?;
-    let other_crossing = cross(a.inward(fa), b.inward(fb)) * cross(a.m, b.m) < 0.0;
-    if !other_crossing {
+    let normal_turn = cross(a.inward(fa), b.inward(fb)) * cross(a.m, b.m);
+    eprintln!("DIAG section wedge={wedge:?} bends={kappa:?} size={size:?} normal_turn={normal_turn:?}");
+    let enclosing = a.kappa > STRAIGHT && b.kappa > STRAIGHT;
+    if !(normal_turn < 0.0 || (enclosing && normal_turn > 0.0)) {
         return None;
     }
-    Some([point_along(a.kappa, fa), point_along(b.kappa, fb)])
+    Some(Contacts {
+        coordinates: [point_along(a.kappa, fa), point_along(b.kappa, fb)],
+        normal_turn,
+    })
 }
 
 /// A chamfer on the section of a convex edge, as the line that cuts it off ([`cut`]).
@@ -922,21 +938,47 @@ mod tests {
     /// Swapping supports swaps the coordinates and reverses both determinants, keeping
     /// their product. The 4 mm neighbour has Q above the equator and uses the local seed.
     #[test]
-    fn only_the_other_offset_crossing_replaces_the_edge_seed() {
+    fn a_bored_ball_keeps_contacts_only_on_the_other_offset_crossing() {
         let wedge = det::acos(0.6);
         for (bends, want) in [
             ([0.1, 0.0], [[48.0 / 5.0, 36.0 / 5.0], [12.0, 0.0]]),
             ([0.0, 0.1], [[12.0, 0.0], [48.0 / 5.0, 36.0 / 5.0]]),
         ] {
-            let feet =
-                contact_coordinates(wedge, bends, ChamferSize::Distances([12.0; 2])).unwrap();
-            for (got, want) in feet.into_iter().flatten().zip(want.into_iter().flatten()) {
+            let feet = contact_coordinates(wedge, bends, ChamferSize::Distances([12.0; 2]))
+                .unwrap_or_else(|| panic!("bored ball bends {bends:?}: no contact seed"));
+            assert!(feet.normal_turn < 0.0);
+            for (got, want) in feet
+                .coordinates
+                .into_iter()
+                .flatten()
+                .zip(want.into_iter().flatten())
+            {
                 assert!(close(got, want), "{got} vs {want}");
             }
             assert_eq!(
                 contact_coordinates(wedge, bends, ChamferSize::Distances([4.0; 2])),
                 None
             );
+        }
+    }
+
+    /// The lens between circles of radius 5, centres 8 apart, has wedge `2 acos(4/5)`.
+    /// Each chord `d` puts its foot `d sqrt(1 - d^2/100)` along the edge tangent and
+    /// `d^2/10` towards the other face. These local contacts must initialize the solve too;
+    /// retaining them does not give them the other crossing's trimming orientation.
+    #[test]
+    fn a_circular_lens_keeps_its_requested_contacts_on_the_local_crossing() {
+        let wedge = 2.0 * det::acos(0.8);
+        for d in [1.0, 1.5, 2.0, 2.5, 3.0] {
+            let contacts = contact_coordinates(wedge, [0.2; 2], ChamferSize::Distances([d; 2]))
+                .unwrap_or_else(|| panic!("lens setback {d}: no contact seed"));
+            assert!(contacts.normal_turn > 0.0, "lens setback {d}");
+            let want = [d * (1.0 - d * d / 100.0).sqrt(), d * d / 10.0];
+            for foot in contacts.coordinates {
+                for (got, want) in foot.into_iter().zip(want) {
+                    assert!(close(got, want), "lens setback {d}: {got} vs {want}");
+                }
+            }
         }
     }
 

@@ -9122,6 +9122,75 @@ fn a_chamfer_wider_than_the_round_wall_beside_its_edge_is_refused_at_every_size(
     }
 }
 
+/// Chamfer either tip of the intersection of equal-tube coaxial rings. In the meridian,
+/// put `m = (a+b)/2`, `c = (b-a)/2`, `h = sqrt(t^2-c^2)`, `alpha = acos(c/t)`.
+/// A chord setback `d` turns each circle by `delta = 2 asin(d/(2t))`. Its feet are
+/// `(m +/- w, z)`, with `w = c(cos(delta)-1) + h sin(delta)` and
+/// `z = h cos(delta) - c sin(delta)`. The chamfer is the annulus at that height.
+/// Integrating washers `2 pi rho d rho d z` leaves
+/// `V = 2 pi m [t^2(2 alpha-delta) - c h + z(w-c)]`.
+/// For a=20, b=28, t=5, d=1.5: z=1.678576804003, w=0.709817396998,
+/// V=1074.246 mm^3 (rounded). Reflecting the selected edge in z preserves the volume.
+fn chamfer_equal_ring_lens(a: f64, b: f64, tube: f64, sizes: &[f64]) {
+    use solidcore_ops::{boolean::boolean, make_torus, BooleanOp};
+
+    let (m, c) = (0.5 * (a + b), 0.5 * (b - a));
+    let h = (tube * tube - c * c).sqrt();
+    let alpha = det::acos(c / tube);
+    let context = format!("ring lens {a}, {b}, tube {tube}");
+    let inner = make_torus([0.0; 3], a, tube)
+        .unwrap_or_else(|e| panic!("{context}: inner ring: {e:?}"));
+    let outer = make_torus([0.0; 3], b, tube)
+        .unwrap_or_else(|e| panic!("{context}: outer ring: {e:?}"));
+    let lens = boolean(inner, outer, BooleanOp::Intersect)
+        .unwrap_or_else(|e| panic!("{context}: intersection: {e:?}"))
+        .unwrap_or_else(|| panic!("{context}: empty intersection"));
+    for side in [1.0, -1.0] {
+        for &d in sizes {
+            let case = format!("{context}, side {side}, chamfer {d}");
+            eprintln!("DIAG case {case}");
+            let body = lens.copy().unwrap_or_else(|e| panic!("{case}: copy: {e:?}"));
+            let edge = edge_at(&body, [m, 0.0, side * h]);
+            blend(&body, Blend::Chamfer, &[edge], &[d], &[], Corners::Filled)
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            let checked = body
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{case}: check: {e:?}"));
+            assert!(checked.is_valid(), "{case}: invalid body");
+            let delta = 2.0 * det::asin(d / (2.0 * tube));
+            let (sin, cos) = det::sin_cos(delta);
+            let w = c * (cos - 1.0) + h * sin;
+            let z = h * cos - c * sin;
+            let want = 2.0 * PI * m * (tube * tube * (2.0 * alpha - delta) - c * h + z * (w - c));
+            let got = body
+                .volume(1e-8)
+                .unwrap_or_else(|e| panic!("{case}: volume: {e:?}"));
+            assert!(rel(got, want) < 1e-7, "{case}: {got} vs {want}");
+            // Both new rails must lie on the selected tip's annulus, rather than its mirror.
+            for rho in [m - w, m + w] {
+                let _rail = edge_at(&body, [0.6 * rho, 0.8 * rho, side * z]);
+            }
+        }
+    }
+}
+
+/// #43054: the top edge (24, 0, 3) of rings R20/R28, tube 5, refused 1.5 while
+/// 1, 2, 2.5 and 3 built correctly. Their closed-form volumes are respectively
+/// 1160.994, 1074.246, 958.793, 820.743 and 667.770 mm^3. Test both sharp edges,
+/// including the reported smaller families and their successful neighbouring sizes.
+#[test]
+fn equal_ring_lens_chamfers_keep_the_requested_size_on_either_tip() {
+    all_fixes();
+    chamfer_equal_ring_lens(20.0, 28.0, 5.0, &[1.0, 1.5, 2.0, 2.5, 3.0]);
+    chamfer_equal_ring_lens(
+        20.0,
+        24.8,
+        3.0,
+        &[0.5, 0.55, 0.8, 0.85, 0.9, 0.95, 1.0, 1.15, 1.3, 1.5, 1.7],
+    );
+    chamfer_equal_ring_lens(20.0, 24.0, 3.0, &[1.5, 1.75, 2.0]);
+}
+
 /// As [`a_chamfer_wider_than_the_round_wall_beside_its_edge_is_refused_at_every_size`], for a
 /// chamfer by its sides (either face first, and 5 at 45 degrees), and for a wall that slides
 /// along the edge instead of turning about an axis: a cylinder of radius 3 lying in the plate,
