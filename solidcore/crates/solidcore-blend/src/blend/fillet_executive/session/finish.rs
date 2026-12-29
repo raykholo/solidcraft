@@ -1603,6 +1603,7 @@ impl FilletSession<'_> {
                 && !open_setback
             {
                 let kept = session.keep_features_in_bands(k);
+                eprintln!("DIAG keep-result={kept:?}");
                 if !matches!(kept, Ok(false)) {
                     session.objects.target.set_editing_enabled(editing);
                     if let Some(output) = error_out {
