@@ -5,6 +5,8 @@
 //! Each Bézier piece of P gets g as a Bernstein polynomial (`field::compose`),
 //! and its square is cut into cells:
 //!  - g of one sign on a cell: no intersection there (a proof by coefficients);
+//!    on the closed piece, coefficients of one weak sign and a strict
+//!    coefficient on every edge leave only isolated corner zeros;
 //!  - ∂g/∂t of one sign: on every line s = const g has at most one zero, so the
 //!    zero set in the cell is a graph t(s) over intervals of s, ends on the
 //!    cell's edges, found from the edges' roots; each of its points is the root
@@ -119,6 +121,7 @@ pub(crate) fn trace_pair(
             return Ok(None);
         };
         let (g, poles) = divide_poles(piece, g, scale);
+        eprintln!("DIAG field patch={} scale={scale:e} coefficients={:?}", piece.patch, g.c);
         let Some(found) = cells(piece, g, scale, surf, settings, None) else {
             return Ok(None);
         };
@@ -164,7 +167,11 @@ fn emit_found(
         found
             .touches
             .iter()
-            .filter_map(|&(s, t)| ctx.contact_point(s, t, surf)),
+            .filter_map(|&(s, t)| {
+                let point = ctx.contact_point(s, t, surf);
+                eprintln!("DIAG contact ({s:e}, {t:e}) emitted={point:?}");
+                point
+            }),
     );
     vertices.extend(
         found
@@ -1493,6 +1500,43 @@ fn cell_size(piece: &Piece, c: &Cell) -> f64 {
     norm(sub(p(c.s1, c.t1), p(c.s0, c.t0))).max(norm(sub(p(c.s1, c.t0), p(c.s0, c.t1))))
 }
 
+/// The zero set on a closed square when it consists only of corners, proved
+/// by Bernstein coefficients. Coefficients within `clear` are zero under the
+/// field's rounding rule, irrespective of the sign their rounding left.
+///
+/// Every basis function is positive in the open square. On each open edge,
+/// every basis function of its edge polynomial is positive too. Thus one
+/// weak sign throughout, with a strict coefficient on every edge, excludes
+/// zeros everywhere except the four corners. Their values are the edge end
+/// coefficients themselves: no critical-point search or sign bracket is
+/// needed. A zero edge or mixed signs leave the existing trace in charge.
+fn corner_touches(g: &Bern, clear: f64) -> Option<Vec<(f64, f64)>> {
+    let sign = if g.c.iter().all(|&x| x >= -clear) {
+        1.0
+    } else if g.c.iter().all(|&x| x <= clear) {
+        -1.0
+    } else {
+        return None;
+    };
+    let mut touches = Vec::new();
+    for edge in 0..4 {
+        let row = g.edge(edge);
+        if !row.iter().any(|&x| sign * x > clear) {
+            return None;
+        }
+        // The two s-constant edges name each corner exactly once.
+        if edge < 2 {
+            let s = if edge == 0 { 0.0 } else { 1.0 };
+            for (value, t) in [(row.first()?, 0.0), (row.last()?, 1.0)] {
+                if value.abs() <= clear {
+                    touches.push((s, t));
+                }
+            }
+        }
+    }
+    Some(touches)
+}
+
 /// What a piece's zero set comes to, or None when a cell cannot be resolved.
 ///
 /// `derivative`: a local field's proved bands of its gradient and Hessian per
@@ -1507,6 +1551,17 @@ fn cells(
     settings: &Settings,
     derivative: Option<(f64, f64)>,
 ) -> Option<Found> {
+    // Decide the boundary of the whole piece before any sweep can use the
+    // rounded sign of a multiple endpoint zero. Subcells keep their existing
+    // ownership rules for curves shared with neighboring cells.
+    if let Some(touches) = corner_touches(&g, CLEAR * scale) {
+        eprintln!("DIAG corner-only scale={scale:e} touches={touches:?}");
+        return Some(Found {
+            touches,
+            ..Found::default()
+        });
+    }
+    eprintln!("DIAG trace-existing scale={scale:e} clear={:e}", CLEAR * scale);
     let dscale_at = |width: f64, scale: f64| {
         derivative.map_or(scale, |(gradient, hessian)| {
             ((gradient * width).max(hessian * width * width) / 1e-14).max(scale)
@@ -2468,6 +2523,68 @@ mod tests {
             "{} {}",
             c.s,
             c.t
+        );
+    }
+
+    /// g = a + b + 9ab/4, with a and b the squared distances from a corner.
+    /// Its Hessian determinant changes sign on the square, so the interior
+    /// critical-point certificate cannot decide it. Its Bernstein coefficients
+    /// nevertheless prove that the corner is its entire zero set.
+    #[test]
+    fn a_one_signed_field_keeps_isolated_corner_zeros_to_rounding() {
+        for (s, t) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
+            let a = if s == 0.0 {
+                [0.0, 0.0, 1.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
+            let b = if t == 0.0 {
+                [0.0, 0.0, 1.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
+            for sign in [-1.0, 1.0] {
+                for rounding in [-3.7e-16, 1.7e-17] {
+                    let mut c = Vec::new();
+                    for x in a {
+                        for y in b {
+                            c.push(sign * (x + y + 2.25 * x * y) + rounding);
+                        }
+                    }
+                    let g = Bern { du: 2, dv: 2, c };
+                    let case = format!("corner ({s}, {t}), sign {sign}, rounding {rounding}");
+                    assert!(matches!(critical(&g, 1.0), Inside::Unknown), "{case}");
+                    let touches = corner_touches(&g, CLEAR)
+                        .unwrap_or_else(|| panic!("{case}: corner certificate missing"));
+                    assert_eq!(touches, vec![(s, t)], "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn corner_certificate_leaves_curves_and_unresolved_fields_to_the_trace() {
+        for (name, g) in [
+            ("zero edge", power([[0.0, 0.0, 1.0], [0.0; 3], [0.0; 3]])),
+            ("crossing", quadric(0.0, 0.0, 1.0, -1.0, 0.0, 0.0)),
+            ("small loop", quadric(0.0, 0.0, 1.0, 1.0, 0.0, -2.0 * CLEAR)),
+            (
+                "all rounding",
+                Bern {
+                    du: 0,
+                    dv: 0,
+                    c: vec![0.5 * CLEAR],
+                },
+            ),
+        ] {
+            assert!(corner_touches(&g, CLEAR).is_none(), "{name}");
+        }
+        // The open edges and interior are positive, but all four vertices
+        // are zero: a certificate must keep every isolated corner.
+        let four = power([[0.0, 1.0, -1.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]]);
+        assert_eq!(
+            corner_touches(&four, CLEAR),
+            Some(vec![(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)])
         );
     }
 

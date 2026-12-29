@@ -474,6 +474,93 @@ fn a_nurbs_sphere_and_square_that_touch_meet_in_one_point_through_their_implicit
     );
 }
 
+/// A = (96u, 96v, scale H), H = 72u² + 72v² + 162u²v².
+/// The cubic Bernstein coefficients of u² are [0, 0, 1/3, 1], giving the
+/// integer height net below. Reversing both parameters turns the patch by
+/// 180 degrees about the vertical through (48, 48).
+fn corner_dish(scale: f64, far: bool) -> Patch {
+    const HEIGHTS: [[f64; 4]; 4] = [
+        [0.0, 0.0, 24.0, 72.0],
+        [0.0, 0.0, 24.0, 72.0],
+        [24.0, 24.0, 66.0, 150.0],
+        [72.0, 72.0, 150.0, 306.0],
+    ];
+    let mut poles = Vec::new();
+    for i in 0..4 {
+        for j in 0..4 {
+            let z = if far {
+                HEIGHTS[3 - i][3 - j]
+            } else {
+                HEIGHTS[i][j]
+            };
+            poles.push([32.0 * i as f64, 32.0 * j as f64, scale * z]);
+        }
+    }
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    Patch {
+        u_degree: 3,
+        v_degree: 3,
+        u_count: 4,
+        v_count: 4,
+        poles,
+        weights: None,
+        u_knots: knots.clone(),
+        v_knots: knots,
+        analytic: None,
+    }
+}
+
+/// Both patches span 96 mm in x and y. Their rises are 306 scale, hence
+/// 38.25 mm at 1/8 and 19.125 mm at 1/16. For lid = -ratio A, their gap is
+/// (1 + ratio) scale H, positive except at the corner: zero intersection
+/// length, exactly one point. The unturned 19.125 mm case at ratio 1 already worked.
+#[test]
+fn fitted_fields_keep_a_dish_and_lids_isolated_corner_contact() {
+    for scale in [0.125, 0.0625] {
+        for far in [false, true] {
+            for ratio in [1.0, 0.5] {
+                let case = format!("scale {scale}, far {far}, ratio {ratio}");
+                let (a, b) = ([corner_dish(scale, far)], [corner_dish(-ratio * scale, far)]);
+                let result = intersect_bodies(&a, &b, &Options::default())
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                assert!(result.curves.is_empty(), "{case}: {:?}", result.curves);
+                assert_eq!(result.points.len(), 1, "{case}: {:?}", result.points);
+                let corner = if far { 1.0 } else { 0.0 };
+                let contact = [96.0 * corner, 96.0 * corner, 0.0];
+                let q = result.points[0];
+                assert!(norm(sub(q.p, contact)) < 1e-6, "{case}: {:?}", q.p);
+                for (patch, param) in [(&a[0], q.a), (&b[0], q.b)] {
+                    assert!(
+                        (param.u - corner).abs().max((param.v - corner).abs()) < 1e-8,
+                        "{case}: {param:?}"
+                    );
+                    let p = patch.evaluate(param.u, param.v).unwrap_or_else(|| {
+                        panic!("{case}: patch evaluation failed at {param:?}")
+                    });
+                    assert!(norm(sub(p, q.p)) < 1e-6, "{case}: {p:?} vs {:?}", q.p);
+                }
+            }
+        }
+    }
+}
+
+/// A lid moved down by one millimetre has gap (1 + ratio) scale H + 1,
+/// strictly positive on the closed square: no curve and no point.
+#[test]
+fn fitted_fields_keep_a_dish_and_a_lowered_lid_apart() {
+    for far in [false, true] {
+        let a = [corner_dish(0.125, far)];
+        let mut lid = corner_dish(-0.125, far);
+        for p in &mut lid.poles {
+            p[2] -= 1.0;
+        }
+        let result = intersect_bodies(&a, &[lid], &Options::default())
+            .unwrap_or_else(|e| panic!("lowered lid, far {far}: {e:?}"));
+        assert!(result.curves.is_empty(), "far {far}: {:?}", result.curves);
+        assert!(result.points.is_empty(), "far {far}: {:?}", result.points);
+    }
+}
+
 /// A bicubic dome: z = k B(s) B(t) with B(s) = 3 s (1 - s) (1 - s / 2),
 /// highest where s = t = 1 - 1 / sqrt(3) (z = k / 3), over an irregular net
 /// in x and y, so of the generic implicit degree 18, past any implicit form
