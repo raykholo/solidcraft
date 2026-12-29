@@ -6144,6 +6144,98 @@ mod tests {
     }
 
     #[test]
+    fn sheared_surface_collapse_is_independent_of_orientation() {
+        // Each affine patch is S(u,v) = origin + u*su + v*sv on [0,1]^2.
+        // Its constant area vector is su x sv, so its area is that vector's length.
+        // The issue's patch, its mirror, a rotation and reversed u all have area 1 mm^2.
+        // The neighbouring rectangle has the same area; the sub-tolerance strip has
+        // area 1e-5 mm^2 and width 1e-8 mm; the collinear net has zero area.
+        let k = Kernel::default();
+        for (name, origin, su, sv, area_vector, collapsed) in [
+            (
+                "reported xy patch",
+                [0.0, 0.0, 0.0],
+                [1000.0, 0.0, 0.0],
+                [1000.0, 0.001, 0.0],
+                [0.0, 0.0, 1.0],
+                false,
+            ),
+            (
+                "mirrored xy patch",
+                [0.0, 0.0, 0.0],
+                [1000.0, 0.0, 0.0],
+                [1000.0, -0.001, 0.0],
+                [0.0, 0.0, -1.0],
+                false,
+            ),
+            (
+                "rotated yz patch",
+                [0.0, 0.0, 0.0],
+                [0.0, 1000.0, 0.0],
+                [0.0, 1000.0, 0.001],
+                [1.0, 0.0, 0.0],
+                false,
+            ),
+            (
+                "reversed u with nearly antiparallel derivatives",
+                [1000.0, 0.0, 0.0],
+                [-1000.0, 0.0, 0.0],
+                [1000.0, 0.001, 0.0],
+                [0.0, 0.0, -1.0],
+                false,
+            ),
+            (
+                "neighbouring rectangular strip",
+                [0.0, 0.0, 0.0],
+                [1000.0, 0.0, 0.0],
+                [0.0, 0.001, 0.0],
+                [0.0, 0.0, 1.0],
+                false,
+            ),
+            (
+                "mirrored strip below 3D tolerance",
+                [0.0, 0.0, 0.0],
+                [1000.0, 0.0, 0.0],
+                [1000.0, -1e-8, 0.0],
+                [0.0, 0.0, -1e-5],
+                true,
+            ),
+            (
+                "collinear yz net",
+                [0.0, 0.0, 0.0],
+                [0.0, 1000.0, 0.0],
+                [0.0, 1000.0, 0.0],
+                [0.0, 0.0, 0.0],
+                true,
+            ),
+        ] {
+            let origin = Point3::from_array(origin);
+            let su = Vec3::from_array(su);
+            let sv = Vec3::from_array(sv);
+            let surface = Surface::from(
+                BSplineSurface::create_bilinear_surface(
+                    origin,
+                    origin + su,
+                    origin + sv,
+                    origin + su + sv,
+                )
+                .unwrap_or_else(|e| panic!("{name}: constructing the patch: {e:?}")),
+            );
+            let (_, du, dv) = surface
+                .evaluate_1st_derivatives(&k, Point2::new(0.5, 0.5), false, false)
+                .unwrap_or_else(|e| panic!("{name}: evaluating derivatives: {e:?}"));
+            assert!(
+                (du.cross(dv) - Vec3::from_array(area_vector)).length() < 1e-12,
+                "{name}: area vector must match the closed form"
+            );
+            let actual = surface
+                .is_degenerate_curve(&k, EFF_ZERO_DEG, None, DEGENERATE_TOL_3D)
+                .unwrap_or_else(|e| panic!("{name}: testing collapse: {e:?}"));
+            assert_eq!(actual, collapsed, "{name}");
+        }
+    }
+
+    #[test]
     fn snap_and_seams() {
         let s = bilinear();
         let p = s
