@@ -828,8 +828,9 @@ fn carried_on_failure((what, why, cause): FailedStep) -> KernelError {
 }
 
 /// Whether `rounded` (the blend of `carried`, which extended `c_face` past its outline) built by
-/// rolling off `e`'s other face (`other`) onto a sharp edge of `other`: `other` has no surviving
-/// face in `rounded` and the blend face meets `other`'s far edge (parallel to `along`) at an
+/// rolling off `e`'s other face (`other`) onto a sharp edge of `other`: the blend meets no face
+/// left of `other` in `rounded` (one left past the edge's ends, where `other` runs on round the
+/// part, doesn't count) and the blend face meets `other`'s far edge (parallel to `along`) at an
 /// angle past half the kernel's angle tolerance from `other`'s normal (0.25°, whereas an exact fit
 /// is tangent to `other` within that bound and edge-contact rollover is at least 0.5°).
 fn rolled_off_other_face(body: &Body, rec: &Faces, e: usize, c_face: usize, carried: &Body, rounded: &Body, along: [f64; 3]) -> Result<bool> {
@@ -849,11 +850,11 @@ fn rolled_off_other_face(body: &Body, rec: &Faces, e: usize, c_face: usize, carr
             .collect::<Vec<_>>()
     };
     let other_on_carried = on_carried(other);
-    let survives = |f: usize| rh.faces.iter().any(|rf| rf.origins.contains(&FaceOrigin::Face { operand: 0, face: f }));
-    if other_on_carried.iter().any(|&oc| survives(oc)) {
-        return Ok(false);
-    }
     let own_on_carried = on_carried(c_face);
+    // whether the face `af` of the rounded body is left of one of `faces` of the carried-on one
+    let left_of = |af: u32, faces: &[usize]| {
+        rh.faces.get(af as usize).is_some_and(|p| faces.iter().any(|&face| p.origins.contains(&FaceOrigin::Face { operand: 0, face })))
+    };
     let rf = Faces::of(rounded)?;
     let mut candidates = Vec::new();
     for (bf, prov) in rh.faces.iter().enumerate() {
@@ -863,12 +864,10 @@ fn rolled_off_other_face(body: &Body, rec: &Faces, e: usize, c_face: usize, carr
         for u in rf.uses(bf) {
             let ue = u.edge as usize;
             let adj = rf.faces_of(ue);
-            let touches_own = adj.iter().any(|&af| {
-                rh.faces
-                    .get(af as usize)
-                    .is_some_and(|p| own_on_carried.iter().any(|&oc| p.origins.contains(&FaceOrigin::Face { operand: 0, face: oc })))
-            });
-            if !touches_own {
+            if adj.iter().any(|&af| left_of(af, &other_on_carried)) {
+                return Ok(false);
+            }
+            if !adj.iter().any(|&af| left_of(af, &own_on_carried)) {
                 candidates.push((bf, ue));
             }
         }
@@ -1466,14 +1465,26 @@ impl solidcore_ops::CarryOnOps for CarryOn<'_> {
     }
 
     fn carried_face_survives(&self, c: &solidcore_ops::CarriedFace, joined: &Traced, history: bool) -> Result<bool> {
-        if history {
-            return Ok(joined
-                .body
-                .history()
-                .is_some_and(|h| h.faces.iter().any(|f| f.origins.contains(&crate::history::FaceOrigin::Face { operand: 0, face: c.face }))));
-        }
+        use crate::history::FaceOrigin;
         let what = "checking the carried face";
         let jform = joined.body.ops_body_result(what, || KernelError::Invalid("a mesh body has no faces".into()))?;
+        if history {
+            let Some(h) = joined.body.history() else { return Ok(false) };
+            let of_body = |f: usize| h.faces.get(f).is_some_and(|p| p.origins.iter().any(|o| matches!(o, FaceOrigin::Face { operand: 0, .. })));
+            let faces = Faces::of(&joined.body)?;
+            // The blend's contact line on the face, between it and a face the body didn't have. What
+            // is left of the face past the edge's ends alone has none.
+            let mut contacts = Vec::new();
+            for (f, _) in h.faces.iter().enumerate().filter(|(_, p)| p.origins.contains(&FaceOrigin::Face { operand: 0, face: c.face })) {
+                for u in faces.uses(f) {
+                    let e = u.edge as usize;
+                    if faces.faces_of(e).into_iter().any(|other| !of_body(other as usize)) {
+                        contacts.push((f, e));
+                    }
+                }
+            }
+            return solidcore_ops::any_edge_along(&jform.0, &jform.1, &contacts, c.along).map_err(|err| crate::body::ops_failure(what, err));
+        }
         solidcore_ops::plane_face_survives(&jform.0, c.origin, c.along, c.across).map_err(|err| crate::body::ops_failure(what, err))
     }
 }
