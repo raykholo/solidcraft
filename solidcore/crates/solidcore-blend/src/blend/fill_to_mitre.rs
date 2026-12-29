@@ -62,10 +62,11 @@ pub struct FillToMitre {
     /// The same of the wall that runs on down to that flat, where the two flats meet past the
     /// round's contact with it.
     pub wall: Option<[Vec3; 2]>,
+    /// A point of each of the two walls the edge stands between, and that wall's outward normal,
+    /// in the order of `leaves`.
+    pub walls: [[Vec3; 2]; 2],
     /// Where the round leaves the two walls in the plane square to its edge at the edge's end.
     pub leaves: [Point3; 2],
-    /// Whether the edge the two flats meet in is rounded too: the round runs on along it.
-    pub runs_on: bool,
 }
 
 /// One wall of the corner where the edge ends: the wall, the flat its foot runs onto, and the
@@ -79,16 +80,9 @@ struct Foot {
     near: VertexId,
 }
 
-/// The two walls of a corner, and the edge their flats meet in.
-#[derive(Debug, Clone, Copy)]
-struct Corner {
-    feet: [Foot; 2],
-    mitre: EdgeId,
-}
-
 /// The corner at `e`'s end `v`, its walls in the order of `e`'s faces, or `None` where the edge
 /// does not end on two flats that meet beside its walls.
-fn corner(b: &Brep, e: EdgeId, v: VertexId) -> Result<Option<Corner>> {
+fn corner(b: &Brep, e: EdgeId, v: VertexId) -> Result<Option<[Foot; 2]>> {
     let walls = match *edge::faces(b, e, None)? {
         [x, y] if x != y => [x, y],
         _ => return Ok(None),
@@ -127,16 +121,10 @@ fn corner(b: &Brep, e: EdgeId, v: VertexId) -> Result<Option<Corner>> {
             return Ok(None);
         };
         let along = vertex::point(b, top)? - vertex::point(b, v)?;
-        if let Some((second, mitre)) = past_short_edge(b, second, along)? {
-            let feet = [first, second];
-            return Ok(Some(Corner { feet, mitre }));
+        if let Some(second) = past_short_edge(b, second, along)? {
+            return Ok(Some([first, second]));
         }
-        return Ok(
-            past_short_edge(b, first, along)?.map(|(first, mitre)| Corner {
-                feet: [first, second],
-                mitre,
-            }),
-        );
+        return Ok(past_short_edge(b, first, along)?.map(|first| [first, second]));
     }
     // the edge ends where the two flats meet
     let [x, y, z] = *others else {
@@ -167,23 +155,20 @@ fn corner(b: &Brep, e: EdgeId, v: VertexId) -> Result<Option<Corner>> {
         let faces = edge::faces(b, o, None)?;
         Ok(faces.len() == 2 && flats.iter().all(|f| faces.contains(f)))
     };
-    let mut meets = None;
+    let mut meets = false;
     for o in [x, y, z] {
         if o != first.edge && o != second.edge {
-            meets = mitred(o)?.then_some(o);
+            meets = mitred(o)?;
         }
     }
     let apart = first.flat != second.flat && flats.iter().all(|f| !walls.contains(f));
-    Ok(meets.filter(|_| apart).map(|mitre| Corner {
-        feet: [first, second],
-        mitre,
-    }))
+    Ok((meets && apart).then_some([first, second]))
 }
 
 /// The foot past `at`'s edge, where that edge runs backwards from the corner, whose edge between
 /// the walls runs along `along`, to where the wall's foot runs onto another flat, which meets
-/// `at`'s flat there, and the edge the two flats meet in.
-fn past_short_edge(b: &Brep, at: Foot, along: Vec3) -> Result<Option<(Foot, EdgeId)>> {
+/// `at`'s flat there.
+fn past_short_edge(b: &Brep, at: Foot, along: Vec3) -> Result<Option<Foot>> {
     let Some(far) = far_end(b, at.edge, at.near)? else {
         return Ok(None);
     };
@@ -208,13 +193,12 @@ fn past_short_edge(b: &Brep, at: Foot, along: Vec3) -> Result<Option<(Foot, Edge
     // on past it
     let over = 1.0 / along.dot(along);
     let across = turn.dot(end) - turn.dot(along) * end.dot(along) * over;
-    let foot = Foot {
+    Ok((across < 0.0).then_some(Foot {
         wall: at.wall,
         flat,
         edge: on,
         near: far,
-    };
-    Ok((across < 0.0).then_some((foot, mitre)))
+    }))
 }
 
 /// The end of `e` that is not `v`, where it has two.
@@ -271,7 +255,7 @@ pub fn plan(
             continue;
         };
         for v in [start, end] {
-            let Some(Corner { feet, mitre }) = corner(b, e, v)? else {
+            let Some(feet) = corner(b, e, v)? else {
                 continue;
             };
             // a blend of another edge of the corner builds the corner its own way
@@ -281,11 +265,7 @@ pub fn plan(
             let Some(w) = flat_wedge(k, b, e, tol)?.filter(|w| w.concave) else {
                 continue;
             };
-            let from = found.len();
             pieces(k, b, &w, v, feet, radius, tol, &mut found)?;
-            for piece in found.iter_mut().skip(from) {
-                piece.runs_on = edges.contains(&mitre);
-            }
         }
     }
     Ok(found)
@@ -559,8 +539,8 @@ fn piece(section: Section, own: Wall, other: Wall, tol: f64) -> Option<FillToMit
         inside,
         end: [over.at, over.normal],
         wall,
+        walls: [[at, own.normal], [at, other.normal]],
         leaves: [own_at, other_at],
-        runs_on: false,
     })
 }
 
@@ -603,19 +583,21 @@ pub fn faces_of(k: &Kernel, piece: &Brep, fill: &FillToMitre) -> Result<[Vec<usi
 }
 
 /// Whether the round that `fill` was planned for has another end on `rounded` than the one the
-/// plan is about, one of the two flats: it runs on along the edge the flats meet in, rounded too,
-/// or it ends square to its own edge. A fold in both walls, as a draft from a parting plane leaves
-/// it, has such ends. Neither lacks a piece.
+/// plan is about, one of the two flats: it runs into the round of the edge the flats meet in, made
+/// with it or before it, the two sharing an edge from wall to wall, or it ends square to its own
+/// edge. A fold in both walls, as a draft from a parting plane leaves it, has such ends. Neither
+/// lacks a piece. Two rounds that each end on the flats, with the space between them open, are no
+/// such end.
 ///
 /// # Errors
 /// The kernel's errors from the topology walks.
 pub fn ends_elsewhere(k: &Kernel, rounded: &Brep, fill: &FillToMitre) -> Result<bool> {
-    if fill.runs_on {
-        return Ok(true);
-    }
     let out = fill.section.direction;
     let size = (fill.leaves[0] - fill.leaves[1]).length();
     let tol = (size * 1e-6).max(1e-9);
+    if runs_into_a_round(k, rounded, fill, size, tol)? {
+        return Ok(true);
+    }
     for &f in rounded.face_list() {
         k.check_cancelled(OP)?;
         let Some(normal) = plane_normal(k, rounded, f, tol)? else {
@@ -646,6 +628,59 @@ pub fn ends_elsewhere(k: &Kernel, rounded: &Brep, fill: &FillToMitre) -> Result<
     Ok(false)
 }
 
+/// Whether an edge between two curved faces of `rounded` runs from one of `fill`'s walls to the
+/// other where its round leaves them: there the round runs into another one, with no flat between.
+fn runs_into_a_round(
+    k: &Kernel,
+    rounded: &Brep,
+    fill: &FillToMitre,
+    size: f64,
+    tol: f64,
+) -> Result<bool> {
+    let out = fill.section.direction;
+    let from = fill.section.profile.iter().find_map(|s| match s {
+        Stroke::Line { start, .. } => Some(*start),
+        Stroke::Arc { .. } => None,
+    });
+    let Some(from) = from else {
+        return Ok(false);
+    };
+    for &e in rounded.edge_list() {
+        k.check_cancelled(OP)?;
+        let (Some(start), Some(end)) = (
+            edge::start_vertex(rounded, e)?,
+            edge::end_vertex(rounded, e)?,
+        ) else {
+            continue;
+        };
+        let on = |v: VertexId, wall: usize| -> Result<bool> {
+            let (Some(&[at, normal]), Some(&leaf)) = (fill.walls.get(wall), fill.leaves.get(wall))
+            else {
+                return Ok(false);
+            };
+            let p = vertex::point(rounded, v)?;
+            let near = tol.max(vertex::tolerance(rounded, v)?);
+            // beside the line the round leaves the wall in, along the piece's own section
+            let along = (p - from).dot(out);
+            Ok((p - leaf).cross(out).length() <= 0.25 * size
+                && (0.0..=fill.section.distance).contains(&along)
+                && (p - at).dot(normal).abs() <= near * normal.length())
+        };
+        if !(on(start, 0)? && on(end, 1)? || on(start, 1)? && on(end, 0)?) {
+            continue;
+        }
+        let faces = edge::faces(rounded, e, None)?;
+        let mut curved = faces.len() == 2;
+        for &f in &*faces {
+            curved = curved && plane_normal(k, rounded, f, tol)?.is_none();
+        }
+        if curved {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// One bounded opening with a straight rim in a plane.
 #[derive(Debug)]
 pub struct Opening {
@@ -662,7 +697,10 @@ pub fn openings(k: &Kernel, original: &Brep) -> Result<Vec<Opening>> {
     super::fillet_executive::session::planar_openings(k, original)
 }
 
-/// Whether all of `missing` lies in one opening's continued void. Every bounding face, edge
+/// Whether all of `missing`, a part of `fill`'s piece, lies in one opening's continued void.
+/// An opening that has both of the edge's own walls among its walls is the channel the round
+/// stands in, as the outlet below a funnel is: the piece is material the round adds inside it,
+/// so that opening takes nothing from the piece and is left out. Every bounding face, edge
 /// and vertex must be certified on the void's side of every wall of that same opening. A
 /// planar face is bounded by its boundary's hull; a curved face needs a certified surface
 /// hull over its entire trim domain. Where the opening cut `missing` off the rest, the two
@@ -671,7 +709,12 @@ pub fn openings(k: &Kernel, original: &Brep) -> Result<Vec<Opening>> {
 ///
 /// # Errors
 /// The kernel's errors from topology, hulls and surface evaluation.
-pub fn in_opening(k: &Kernel, missing: &Brep, openings: &[Opening]) -> Result<bool> {
+pub fn in_opening(
+    k: &Kernel,
+    missing: &Brep,
+    openings: &[Opening],
+    fill: &FillToMitre,
+) -> Result<bool> {
     if missing.face_list().is_empty() || missing.edge_list().is_empty() {
         return Ok(false);
     }
@@ -730,6 +773,10 @@ pub fn in_opening(k: &Kernel, missing: &Brep, openings: &[Opening]) -> Result<bo
     }
     Ok(openings.iter().any(|opening| {
         opening.walls.len() >= 3
+            && !fill
+                .walls
+                .iter()
+                .all(|&wall| opening.walls.iter().any(|&w| same_plane(w, wall, contact)))
             && opening.walls.iter().all(|&[at, normal]| {
                 hull.iter().all(|&(p, error)| {
                     let scale = p.length() + at.length();
@@ -745,4 +792,36 @@ pub fn in_opening(k: &Kernel, missing: &Brep, openings: &[Opening]) -> Result<bo
                 })
             })
     }))
+}
+
+/// Whether two planes `[point, outward normal]` are one, facing the same way: neither's point is
+/// further off the other than `tol`, what the normals' own error makes over the distance between the
+/// points, and the rounding of the points themselves.
+fn same_plane([a, m]: [Vec3; 2], [b, n]: [Vec3; 2], tol: f64) -> bool {
+    let least = tol + 1e-9 * (b - a).length() + 64.0 * f64::EPSILON * (a.length() + b.length());
+    m.dot(n) > 0.0
+        && m.cross(n).length() <= CORNER * m.length() * n.length()
+        && (b - a).dot(m).abs() <= least * m.length()
+        && (b - a).dot(n).abs() <= least * n.length()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_plane;
+    use crate::Vec3;
+
+    /// Two walls a thousandth apart are two walls, and one wall given by two of its points is one,
+    /// wherever the part lies.
+    #[test]
+    fn walls_are_told_apart_the_same_way_far_from_the_origin() {
+        let normal = Vec3::new(1.0, 0.0, 0.0);
+        for far in [0.0, 1e3, 1e6] {
+            let at = Vec3::new(far, far, 0.0);
+            let beside = Vec3::new(far + 1e-3, far + 5.0, 2.0);
+            let along = Vec3::new(far, far + 5.0, 2.0);
+            assert!(!same_plane([at, normal], [beside, normal], 1e-6), "{far}");
+            assert!(same_plane([at, normal], [along, normal], 1e-6), "{far}");
+            assert!(!same_plane([at, normal], [along, -normal], 1e-6), "{far}");
+        }
+    }
 }
