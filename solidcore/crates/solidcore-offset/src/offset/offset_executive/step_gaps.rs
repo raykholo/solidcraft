@@ -1290,15 +1290,25 @@ impl OffsetExecutive {
         // where there is one. Both faces take the chord within the same tolerance, so that they
         // close the gap alike.
         //
-        // A local operation must ask on its first try: a plane always holds the chord, but
-        // its curved neighbour may hold only the section. Choosing the chord here and the
-        // section on the neighbour leaves two different boundary edges. Shells retain their
-        // usual first try and ask for the shared section under the touching-wall rules.
-        let section = if pinched
-            || (straight
-                && self.operation() != OffsetOperation::LocalOperation
-                && !kernel.touching_wall_rules())
+        // The usual construction stands whenever it builds. A local move asks for the
+        // shared section only in its outer second attempt. It changes no corner or contact
+        // rules of the shell. The section must not run past a stationary fold.
+        let shared = kernel.touching_wall_rules() || kernel.local_shared_sections();
+        if !pinched
+            && straight
+            && !shared
+            && self.operation() == OffsetOperation::LocalOperation
+            && matches!(surface.kind(), SurfaceKind::Plane(_))
         {
+            kernel.note_unasked_local_section();
+        }
+        eprintln!(
+            "DIAG gap local={} f={f:?} plane={} pinched={pinched} straight={straight} shared={shared} ends={:?}",
+            self.operation() == OffsetOperation::LocalOperation,
+            matches!(surface.kind(), SurfaceKind::Plane(_)),
+            [vertex_point, gap_end]
+        );
+        let section = if pinched || (straight && !shared) {
             // (a face's outline touches itself at a pinched vertex: no section is sought there)
             None
         } else {
@@ -1314,10 +1324,22 @@ impl OffsetExecutive {
                 tol,
                 notifications,
             );
+            eprintln!(
+                "DIAG section f={f:?} answer={:?}",
+                made.as_ref().map(|piece| piece.is_some())
+            );
             match made {
-                // a section that cannot be made is no reason against a segment proved on this
-                // face: the result is judged with it. A defect is, and is passed on.
-                Err(e) if straight && !e.is_cancelled() && !e.is_defect() => None,
+                // A shell still judges its result with the proved chord when a section
+                // cannot be made. A local second attempt must pass its fold proof: using
+                // the chord after that proof refuses would undo the safety check.
+                Err(e)
+                    if straight
+                        && self.operation() != OffsetOperation::LocalOperation
+                        && !e.is_cancelled()
+                        && !e.is_defect() =>
+                {
+                    None
+                }
                 made => made?,
             }
         };
@@ -1708,7 +1730,17 @@ impl OffsetExecutive {
                 tol,
                 notifications,
             )? {
-                Held::One(piece) => return Ok(Some(piece)),
+                Held::One(piece) => {
+                    if self.operation() == OffsetOperation::LocalOperation
+                        && kernel.local_shared_sections()
+                        && !self.section_before_folds(
+                            kernel, original, g, f, v0, ends, &piece, tol,
+                        )?
+                    {
+                        return Err(self.loop_gap_uncertified(original, f));
+                    }
+                    return Ok(Some(piece));
+                }
                 Held::Two => return Ok(None),
                 Held::None => {}
             }
@@ -1838,6 +1870,12 @@ impl OffsetExecutive {
                 return Ok(None);
             }
             if let Some(piece) = found {
+                if self.operation() == OffsetOperation::LocalOperation
+                    && kernel.local_shared_sections()
+                    && !self.section_before_folds(kernel, original, f, g, v0, ends, &piece, tol)?
+                {
+                    return Err(self.loop_gap_uncertified(original, f));
+                }
                 return Ok(Some(piece));
             }
         }
@@ -1887,12 +1925,174 @@ impl OffsetExecutive {
                 tol,
                 notifications,
             )? {
-                Held::One(piece) => return Ok(Some(piece)),
+                Held::One(piece) => {
+                    if self.operation() == OffsetOperation::LocalOperation
+                        && kernel.local_shared_sections()
+                        && !self.section_before_folds(
+                            kernel, original, g, f, v0, ends, &piece, tol,
+                        )?
+                    {
+                        return Err(self.loop_gap_uncertified(original, f));
+                    }
+                    return Ok(Some(piece));
+                }
                 Held::Two => return Ok(None),
                 Held::None => {}
             }
         }
         Ok(None)
+    }
+
+    /// A second attempt's straight gap on a plane must stay on its original curved
+    /// neighbour, rather than on that neighbour's extension beyond a fold. All stationary
+    /// boundaries are considered, not just those incident to the old corner. On the plane,
+    /// positive-weight control hulls separate the section from every other boundary. At the
+    /// old corner an unchanged boundary must run away from the gap: mere contact at that
+    /// corner otherwise hides a change to the next support (a folded roof or floor).
+    /// On the curved face, the ends of folds on the plane come from curve/plane intersections
+    /// on the original definitions. Their parameters along the gap may not separate its ends.
+    /// An unproved separation refuses this attempt; it never changes the usual construction.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn section_before_folds(
+        &self,
+        kernel: &mut Kernel,
+        original: &Brep,
+        f: FaceId,
+        g: FaceId,
+        vertex: VertexId,
+        [from, to]: [Point3; 2],
+        section: &BSplineCurve,
+        tol: f64,
+    ) -> Result<bool> {
+        eprintln!("DIAG fold f={f:?} g={g:?} vertex={vertex:?} ends={from:?}..{to:?}");
+        let (Some(flat), Some(curved)) = (
+            self.original_face(original, f),
+            self.original_face(original, g),
+        ) else {
+            eprintln!("DIAG fold refusal 1 f={f:?} g={g:?}");
+            return Ok(false);
+        };
+        let Some(surface) = original.face(flat)?.surface.as_ref() else {
+            eprintln!("DIAG fold refusal 2 f={f:?} g={g:?}");
+            return Ok(false);
+        };
+        let SurfaceKind::Plane(plane) = surface.kind() else {
+            eprintln!("DIAG fold refusal 3 f={f:?} g={g:?}");
+            return Ok(false);
+        };
+        // A moving support would put the old folds on another plane. This proof is for
+        // stationary neighbours of the moved face only.
+        if self.moved_faces.contains(&flat) || self.moved_faces.contains(&curved) {
+            eprintln!("DIAG fold refusal 4 f={f:?} g={g:?}");
+            return Ok(false);
+        }
+        let (origin, normal, _) = plane.is_planar();
+        let along = (to - from).unitize()?;
+        let across = normal.cross(along).unitize()?;
+        let old = original.vertex(vertex)?.point;
+        let toward = (from + (to - from) * 0.5 - old).unitize()?;
+        let Some(points) = positive_control_polygon(section)? else {
+            eprintln!("DIAG fold refusal 5 f={f:?} g={g:?}");
+            return Ok(false);
+        };
+        let span = projection_interval(&points, from, along)?;
+        let width = projection_interval(&points, from, across)?;
+        let ends = Extent1d::from_min_max(0.0, (to - from).dot(along));
+        if span.min() < ends.min() - tol || span.max() > ends.max() + tol {
+            eprintln!("DIAG fold refusal 6 f={f:?} g={g:?}");
+            return Ok(false);
+        }
+        eprintln!("DIAG fold hull span={span:?} width={width:?} ends={ends:?}");
+        for e in face4::edges(original, flat, None, false, None)? {
+            kernel.check_cancelled(OP)?;
+            let neighbours = edge::faces(original, e, None)?;
+            eprintln!("DIAG fold boundary e={e:?} neighbours={neighbours:?}");
+            if neighbours
+                .iter()
+                .all(|h| *h == flat || *h == curved || self.moved_faces.contains(h))
+            {
+                continue;
+            }
+            let Some(curve) = edge::create_trimmed_nurbs_curve(kernel, original, e)? else {
+                eprintln!("DIAG fold refusal 7 f={f:?} g={g:?}");
+                return Ok(false);
+            };
+            let CurveKind::BSpline(curve) = curve.kind() else {
+                eprintln!("DIAG fold refusal 8 f={f:?} g={g:?}");
+                return Ok(false);
+            };
+            let Some(boundary) = positive_control_polygon(curve)? else {
+                eprintln!("DIAG fold refusal 9 f={f:?} g={g:?}");
+                return Ok(false);
+            };
+            if edge::vertices(original, e, None)?.contains(&Some(vertex))
+                && projection_interval(&boundary, old, toward)?.max() > tol
+            {
+                eprintln!("DIAG fold refusal 10 f={f:?} g={g:?}");
+                return Ok(false);
+            }
+            let length = projection_interval(&boundary, from, along)?;
+            let side = projection_interval(&boundary, from, across)?;
+            if !separated_intervals(&length, &span, tol)
+                && !separated_intervals(&side, &width, tol)
+            {
+                eprintln!("DIAG fold refusal 11 f={f:?} g={g:?}");
+                return Ok(false);
+            }
+        }
+        for e in face4::edges(original, curved, None, false, None)? {
+            kernel.check_cancelled(OP)?;
+            let neighbours = edge::faces(original, e, None)?;
+            eprintln!("DIAG fold boundary e={e:?} neighbours={neighbours:?}");
+            if neighbours
+                .iter()
+                .all(|h| *h == curved || *h == flat || self.moved_faces.contains(h))
+            {
+                continue;
+            }
+            let Some(curve) = edge::curve(original, e)? else {
+                eprintln!("DIAG fold refusal 12 f={f:?} g={g:?}");
+                return Ok(false);
+            };
+            let interval = edge::interval(original, e)?;
+            let parameters = crate::intersect::api_intersectors::curve_plane_parameters(
+                kernel, curve, &interval, origin, normal,
+            )?;
+            // More than one parameter may bound a coplanar range, whose interior can
+            // turn back along the gap. Its endpoints alone are not an enclosure. Use the
+            // whole boundary's positive-weight hull; if it overlaps, this attempt is refused.
+            if parameters.len() > 1 {
+                let Some(trimmed) = edge::create_trimmed_nurbs_curve(kernel, original, e)? else {
+                    eprintln!("DIAG fold refusal 13 f={f:?} g={g:?}");
+                    return Ok(false);
+                };
+                let CurveKind::BSpline(trimmed) = trimmed.kind() else {
+                    eprintln!("DIAG fold refusal 14 f={f:?} g={g:?}");
+                    return Ok(false);
+                };
+                let Some(boundary) = positive_control_polygon(trimmed)? else {
+                    eprintln!("DIAG fold refusal 15 f={f:?} g={g:?}");
+                    return Ok(false);
+                };
+                let length = projection_interval(&boundary, from, along)?;
+                if !separated_intervals(&length, &span, tol) {
+                    eprintln!("DIAG fold refusal 16 f={f:?} g={g:?}");
+                    return Ok(false);
+                }
+            }
+            eprintln!("DIAG fold curve parameters e={e:?} parameters={parameters:?}");
+            let mut crossings = Extent1d::new();
+            for t in parameters {
+                let p = curve.evaluate_point(kernel, t)?;
+                crossings = crossings.union(&projection_interval(&[p], from, along)?);
+            }
+            if !crossings.is_init() && !separated_intervals(&crossings, &span, tol) {
+                eprintln!("DIAG fold refusal 17 f={f:?} g={g:?}");
+                return Ok(false);
+            }
+        }
+        eprintln!("DIAG fold proved f={f:?} g={g:?}");
+        Ok(true)
     }
 
     /// [`Self::plane_section_bridge`]'s section of offset face `f`'s extended surface `ext`
@@ -3277,6 +3477,34 @@ fn farthest_quarter(
         farthest = farthest.max(nearest.solution_value);
     }
     Ok(farthest.is_finite().then_some(farthest))
+}
+
+/// A rational curve lies in its Euclidean control hull only with positive weights.
+fn positive_control_polygon(curve: &BSplineCurve) -> Result<Option<Vec<Point3>>> {
+    let (points, weights) = curve.control_polygon()?;
+    let finite = points
+        .iter()
+        .all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite());
+    Ok((finite && !points.is_empty() && weights.iter().all(|w| w.is_finite() && *w > 0.0))
+        .then_some(points))
+}
+
+/// Linear projection of a positive-weight control hull, with no tessellation or probes.
+fn projection_interval(points: &[Point3], origin: Point3, direction: Vec3) -> Result<Extent1d> {
+    let mut interval = Extent1d::new();
+    for p in points {
+        let t = (*p - origin).dot(direction);
+        if !t.is_finite() {
+            return Err(null("a gap boundary's projection is not finite"));
+        }
+        interval.add_value(t);
+    }
+    Ok(interval)
+}
+
+/// Disjoint interiors, allowing only the tolerance already carried by the gap's ends.
+fn separated_intervals(a: &Extent1d, b: &Extent1d, tol: f64) -> bool {
+    a.max() <= b.min() + tol || b.max() <= a.min() + tol
 }
 
 /// Whether intersection error `e` is the typed empty result
