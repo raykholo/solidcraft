@@ -379,7 +379,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// to the curve's point nearest the vertex (WR-452).
     /// Nothing changes for a closed proto edge or where no check passes.
     ///
-    /// The point an end goes to (ffaf4e8, WR-498) is the proto vertex's position when
+    /// The point an end goes to is the final vertices' common point when both stored
+    /// points are equal. Otherwise (ffaf4e8, WR-498) it is the proto vertex's position when
     /// every vertex definition in it was imprinted onto `final_vertices` (the end's
     /// final vertex in B-rep 1 and in B-rep 2); otherwise it is B-rep 1's final vertex
     /// when the two final vertices lie within the definition's tolerance, and the end is
@@ -418,11 +419,18 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 });
             }
             let pv_tol = proto.raw_tolerance();
-            let pv_pos = if one_vertex {
+            let p1 = brep.vertex_point(vtx1)?;
+            let p2 = brep.vertex_point(vtx2)?;
+            // Imprinting can snap both definitions onto an existing vertex. Their common
+            // point then ends the edge in both operands; the proto vertex's earlier mean
+            // need not be there. Fitting to that mean would introduce an endpoint gap even
+            // when the curve already ends at the exact common point. This is equality of
+            // the stored points, not a larger coincidence radius.
+            let pv_pos = if p1 == p2 {
+                p1
+            } else if one_vertex {
                 proto.position()
             } else {
-                let p1 = brep.vertex_point(vtx1)?;
-                let p2 = brep.vertex_point(vtx2)?;
                 if !(p1.distance(p2) <= self.ed_ref(ed)?.raw_tolerance()) {
                     continue;
                 }

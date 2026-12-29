@@ -1,0 +1,1 @@
+boolean: intersect equal-radius cylinders on their infinite axes, and fit intersection ends to a common imprinted vertex instead of an earlier proto mean (#43426)

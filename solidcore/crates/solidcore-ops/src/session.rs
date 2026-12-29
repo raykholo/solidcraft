@@ -2329,6 +2329,7 @@ pub fn with_body<T: Answer>(
         r.unwrap_or_else(|p| resume_unwind(p))
     });
     if stale {
+        eprintln!("DIAG stale_session call={call}");
         return Err(Error::ChangedMeanwhile);
     }
     r

@@ -571,7 +571,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 v.set_class_object(PointClassType::Vertex, pc.object());
                 v.find_obj_point_3d(k, geometry)
             };
-            let apart = vertex_point(pc1)?.distance(vertex_point(pc2)?);
+            let first = vertex_point(pc1)?;
+            let second = vertex_point(pc2)?;
+            let apart = first.distance(second);
+            if apart > 0.0 {
+                eprintln!("DIAG vertex_pair first={first:?} second={second:?} apart={apart:.17e} tol={tol:.17e} position={:?} curve_crossing={} accepted={}", found_position.position, crossing.is_some(), apart <= tol);
+            }
             if apart.is_nan() || apart > tol {
                 self.apart_vertex_crossings += 1;
                 return Ok((None, false));

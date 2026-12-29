@@ -876,3 +876,83 @@ fn blend_with_crossing_in_turns_propagates_changed_meanwhile() {
         "concurrent edit body was not overwritten"
     );
 }
+
+/// Restoration can refuse after the kernel has made the overflowing rounds. That refusal
+/// must leave the session's input and revision untouched, including under an expectation
+/// left by a failed attempt. Otherwise the retry answers `ChangedMeanwhile` for its own edit.
+/// The two bottom bands overlap by `7 + 3.37 - 8.64 = 1.73` mm; restoring the upright on
+/// their already overcut result is refused. A cyclic turn preserves that overlap exactly.
+#[test]
+fn a_failed_restoration_leaves_the_session_input_and_revision_unchanged() {
+    crate::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
+        .unwrap();
+    for cyclic in [false, true] {
+        let orient = |[x, y, z]: [f64; 3]| if cyclic { [z, x, y] } else { [x, y, z] };
+        let body = crate::make_box([0.0; 3], orient([12.74, 8.64, 5.8])).unwrap();
+        let points = [[0.0, 0.0, 2.9], [6.37, 0.0, 0.0], [6.37, 8.64, 0.0]];
+        // Use a non-native order too: the trial must map entities, not reuse arena IDs.
+        let mut order = body.own_order();
+        order.edges.reverse();
+        let picks = crate::session::read_body("restoration picks", &body, |k, b| {
+            Ok(points.map(orient).map(|p| {
+                let p = solidcore::Point3::new(p[0], p[1], p[2]);
+                order
+                    .edges
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &e)| {
+                        let near = solidcore::query::api_queries::edge_closest_point(k, b, e, p)
+                            .unwrap();
+                        (i, near.closest.distance)
+                    })
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap()
+                    .0
+            }))
+        })
+        .unwrap();
+        let seen = body.edits_now();
+        let counts = body.counts().unwrap();
+        let volume = body.volume(1e-10).unwrap();
+        // Both ordinary entry and a retry must preserve the original on this refusal.
+        for retry in [false, true] {
+            let attempt = || {
+                blend_session(
+                    &body,
+                    Some(&order),
+                    Blend::Round,
+                    &picks,
+                    &[2.7, 7.0, 3.37],
+                    &[],
+                    &[],
+                    Corners::Filled,
+                    BlendOptions::default(),
+                    &mut Vec::new(),
+                    &std::cell::Cell::new(false),
+                    &std::cell::Cell::new(false),
+                    &std::cell::Cell::new(false),
+                    &std::cell::Cell::new(PolygonLimit::default()),
+                    SplitEnds::No,
+                )
+            };
+            let result = if retry {
+                crate::body::expecting_unchanged(&body, seen, attempt)
+            } else {
+                attempt()
+            };
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::Refused {
+                        operation: "blend::restore_taken_edges",
+                        ..
+                    })
+                ),
+                "{cyclic} {retry}: {result:?}"
+            );
+            assert_eq!(body.edits_now(), seen, "{cyclic} {retry}");
+            assert_eq!(body.counts().unwrap(), counts);
+            assert_eq!(body.volume(1e-10).unwrap().to_bits(), volume.to_bits());
+        }
+    }
+}

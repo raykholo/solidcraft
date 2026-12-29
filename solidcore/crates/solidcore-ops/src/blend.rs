@@ -10421,10 +10421,24 @@ fn blend_session(
     split: SplitEnds,
 ) -> Result<Blended> {
     let run = |crossing: &mut Vec<[usize; 2]>, trim: &ConcaveTrim| {
-        let ran = with_body("blend", body, |k, b| {
+        // Restoration is part of this attempt, not a second edit of its committed result.
+        // A failed restoration must leave both the body and its revision as they were:
+        // retries use the original picks and expect that revision. Keep the check at install,
+        // including the caller's expectation, so an unrelated edit still wins.
+        let (trial, mapped, seen) = match order {
+            Some(order) => {
+                let (trial, mapped, seen) = body.copy_counted_with_order(order)?;
+                (trial, Some(mapped), seen)
+            }
+            None => {
+                let (trial, seen) = body.copy_counted()?;
+                (trial, None, seen)
+            }
+        };
+        let ran = with_body("blend", &trial, |k, b| {
             blend_session_on(
-                k, b, order, kind, edges, each, edge_turns, setbacks, corners, options, crossing,
-                trim,
+                k, b, mapped.as_ref(), kind, edges, each, edge_turns, setbacks, corners, options,
+                crossing, trim,
             )
         });
         if trim.auto_turn_asked.get() {
@@ -10439,14 +10453,28 @@ fn blend_session(
         all.near |= noted.near;
         limit.set(all);
         let made = ran??;
+        eprintln!("DIAG session_trial seen={seen} input_now={} dropped={:?}", body.edits_now(), made.dropped);
         // (not upstream, #33887) an asked edge a larger blend took off whole, its own blend
-        // missing: both built. Where that fails, the blend without it stands, and says so
-        match trim.left_without.take() {
+        // missing: both built. Where that fails, refuse the incomplete blend with its reason.
+        let made = match trim.left_without.take() {
             Some(left) if setbacks.is_empty() && corners == Corners::Filled => {
-                or_without_them(body, kind, options, made, left)
+                match restore_taken_edges(&trial, kind, options, made, left) {
+                    Ok(restored) => {
+                        eprintln!("DIAG restore_trial complete input_now={}", body.edits_now());
+                        restored
+                    }
+                    Err(e) => {
+                        eprintln!("DIAG restore_trial error={e:?} seen={seen} input_now={}", body.edits_now());
+                        return Err(e);
+                    }
+                }
             }
-            _ => Ok(made),
+            _ => made,
+        };
+        if !body.take_from_unchanged(&trial, seen) {
+            return Err(Error::ChangedMeanwhile);
         }
+        Ok(made)
     };
     // A round asked alone keeps the edges past a face it is bigger than (#30466); a round
     // overflowing beside others is built first on its own (overflow first), and keeping its
@@ -10541,21 +10569,19 @@ fn blend_session(
 }
 
 /// `made`, the blend on `body` that an overflowing blend took the edges of `left` out of, with
-/// their own blends too ([`taken_whole::with_taken_edges`]); as it is, `body` untouched, where
-/// those do not build.
+/// their own blends too ([`taken_whole::with_taken_edges`]). Refuses the blend where those
+/// rounds cannot be restored: the partial body does not fulfil the requested operation.
 ///
 /// # Errors
-/// A cancellation, the fuel run out, or the body changed meanwhile.
-/// `body` then holds the blend without those edges' own, not what the caller gave: SolidCraft
-/// blends a copy it drops on any error.
-fn or_without_them(
+/// A restoration failure, a cancellation, the fuel run out, or the body changed meanwhile.
+/// `body` is the session's trial copy; the session installs it only after restoration succeeds.
+fn restore_taken_edges(
     body: &Body,
     kind: Blend,
     options: BlendOptions,
     mut made: Blended,
     left: LeftWithout,
 ) -> Result<Blended> {
-    let (note, failed) = (crate::session::note(), crate::session::failed_so_far());
     let places: Vec<usize> = left.edges.iter().map(|&(place, ..)| place).collect();
     match crate::attempts::run_opt("ops.blend.with_taken_edges", || {
         taken_whole::with_taken_edges(body, kind, &made.made, left, options)
@@ -10568,12 +10594,13 @@ fn or_without_them(
                 }
             }
         }
-        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
-            return Err(e);
-        }
-        Ok(None) | Err(_) => {
-            crate::session::note_back(note);
-            crate::session::failure_back(failed);
+        Err(e) => return Err(e),
+        Ok(None) => {
+            return Err(Error::Refused {
+                operation: "blend::restore_taken_edges",
+                reason: "the rounds removed by the larger round could not be restored without \
+                         losing material or leaving an incomplete blend",
+            });
         }
     }
     Ok(made)

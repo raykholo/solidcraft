@@ -413,8 +413,13 @@ pub(crate) fn expecting_unchanged<T>(body: &Body, edits: u64, f: impl FnOnce() -
 /// expects it on this thread. False where nothing is expected of it.
 pub(crate) fn changed_since_expected(body: &Body, edits: u64) -> bool {
     EXPECT_UNCHANGED.with(|c| {
-        c.get()
-            .is_some_and(|(key, want)| key == body_key(body) && want != edits)
+        c.get().is_some_and(|(key, want)| {
+            let stale = key == body_key(body) && want != edits;
+            if stale {
+                eprintln!("DIAG expected_revision want={want} actual={edits}");
+            }
+            stale
+        })
     })
 }
 
@@ -668,6 +673,7 @@ impl Body {
     pub(crate) fn take_from_unchanged(&self, other: &Body, seen: u64) -> bool {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if held.edits != seen || changed_since_expected(self, held.edits) {
+            eprintln!("DIAG install_revision seen={seen} actual={}", held.edits);
             return false;
         }
         expected_change_kept(self);
