@@ -98,6 +98,10 @@
 //!   whose box diagonal exceeds twice the tolerance and that is not tangent,
 //!   coincident or touching; skipped below `2 tol / modelSize` radians; rejected
 //!   traces and their start points are remembered.
+//! - **Proved transversal pairs.** A low-angle trace need not close when the cross
+//!   product of the normals is bounded away from zero over both domains. Rounded
+//!   enclosures of the exact surfaces' first partials prove this without an angle
+//!   tolerance; open crossings then keep the ordinary trace.
 //! - **Singular start direction** (not upstream, WR-512). A curve starting at a
 //!   singularity takes its first direction from the first singular direction that
 //!   points into both domains, whose angle is the search's `dAngleMin`, before the
@@ -112,6 +116,8 @@
 //!   so a closed offset surface failed its own validity test.
 //! - **Not ported.** `Dump` and the `SM_DEBUG_CODE` drawing blocks; `SM_ASSERT`s.
 
+use crate::blend::fillet_section::interval::Ivl;
+use crate::blend::fillet_section::station::Nurbs;
 use crate::curve::conic::{Conic, ConicType};
 use crate::curve::curve::p6::DropPointCaches;
 use crate::curve::curve::Curve;
@@ -123,6 +129,8 @@ use crate::geom::geom_utility::p1::point_project_to_plane;
 use crate::geom::global_solver::{
     self, Branch, GlobalSolve, GlobalSolver, SolutionRequested, SolveRequest, SolverOperation,
 };
+use crate::geom::interval_vector::cross;
+use crate::geom::nurbs_enclosure::nurbs_partials_over_box;
 use crate::geom::polar_box::PolarBox;
 use crate::geom::solution_array::{Solution, SolutionArray, SolutionObject, SolutionType};
 use crate::geom::tree::{AuxDataType, NodeId, TreeNode};
@@ -137,10 +145,11 @@ use crate::math::{max2, min2, BIG_DOUBLE, EFF_ZERO, EFF_ZERO_SQRT, PI};
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::knots::Side;
 use crate::surface::distance_bound::BezierPatches;
+use crate::surface::surface::exact_pieces::exact_nurbs_surface;
 use crate::surface::surface::p2::{
     compute_surface_point_type, drop_vectors, evaluate_geometric, LocalSurfaceType, TsectCurveType,
 };
-use crate::surface::surface::Surface;
+use crate::surface::surface::{Surface, SurfaceKind};
 use crate::surface::surface_cache::p1::{BezierPatch, SurfaceCache};
 
 mod side_arcs;
@@ -154,6 +163,8 @@ const OP_LOCAL: &str = "intersect::adv_surface_intersector::AdvSurfaceIntersecto
 const OP_SOLVE: &str = "intersect::adv_surface_intersector::AdvSurfaceIntersector::solve_branch";
 const OP_GAUSS: &str =
     "intersect::adv_surface_intersector::AdvSurfaceIntersector::branch_is_gauss_separate";
+const OP_TRANSVERSE: &str =
+    "intersect::adv_surface_intersector::AdvSurfaceIntersector::transversal_over_domains";
 
 /// `SOLV_BASE_TYPE`.
 const SOLV_BASE_TYPE: i64 = 19000;
@@ -659,7 +670,8 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
     /// The curves are appended to `out`. A candidate below either angle (but at least
     /// `2 tol / modelSize` radians) is traced on probation and kept only as a closed
     /// transversal loop larger than twice the tolerance (see the module deviations), or as
-    /// the arc a domain side cuts a proved crossing loop into ([`side_arcs`]).
+    /// the arc a domain side cuts a proved crossing loop into ([`side_arcs`]). A trace of a
+    /// pair proved transversal over both domains can also stay open.
     ///
     /// # Errors
     ///
@@ -716,6 +728,9 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
         // (WR-75) seeds of the tangential curve pass, which does not run where a self
         // intersection's trivial solution lies in both domains (#18930)
         let collect_tangent_curve_seeds = !self.trivial_solution_in_both_domains();
+        // The domains stay fixed through this search. Only a low-angle candidate needs
+        // this proof, and subsequent candidates reuse it, including a failed proof.
+        let mut proved_transversal = None;
 
         // Now for each node pair do a test to see if produces a unique start point
         for sol in solutions.as_slice() {
@@ -835,11 +850,27 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
             // do the trace, and when appropriate in the other direction as well
             trace_both_ways(k, &mut self.base, start_tsp, &out.curves_3d)?;
 
-            // a low-angle start point only yields output when it traced a closed
-            // loop that is not a single point within tolerance, or an arc of a
-            // crossing that is proved to be one ([`side_arcs`])
+            // A small angle does not imply contact: a pair proved transversal over
+            // both domains can meet in an open curve. Keep the existing trace, with
+            // its original type and deviation, without requiring it to close.
+            let transversal = if low_angle_start {
+                match proved_transversal {
+                    Some(proved) => proved,
+                    None => {
+                        let proved = self.transversal_over_domains(k)?;
+                        proved_transversal = Some(proved);
+                        proved
+                    }
+                }
+            } else {
+                false
+            };
+            // Otherwise a low-angle start needs a closed loop larger than the
+            // tolerance, or an arc of a proved crossing ([`side_arcs`]).
             let mut proved_crossing = false;
-            let mut keep_curve = if !low_angle_start || self.probation_loop_is_large()? {
+            let accepts_trace =
+                !low_angle_start || transversal || self.probation_loop_is_large()?;
+            let mut keep_curve = if accepts_trace {
                 true
             } else {
                 // `Err`: not proved, so the trace is dropped, as without this
@@ -1117,6 +1148,70 @@ impl<'s, 't, O: SolutionObject + 't> AdvSurfaceIntersector<'s, 't, O> {
         } else {
             PI
         })
+    }
+
+    /// Whether the normals are proved nonparallel at every pair of points in the two
+    /// domains. Each normal is the rounded interval cross product of the surface's
+    /// first partials, and one component of their cross product must exclude zero.
+    /// This proves regularity and transversality on the entire pair, so a small angle
+    /// cannot indicate a tangent band. No sampled normal or modelling tolerance enters
+    /// the proof. A fitted net is never substituted for a surface's definition.
+    ///
+    /// An unavailable enclosure leaves probation as it was; only cancellation escapes.
+    fn transversal_over_domains(&self, k: &Kernel) -> Result<bool> {
+        let normal = |s: SrfIndex| -> Result<Option<[Ivl; 3]>> {
+            k.check_cancelled(OP_TRANSVERSE)?;
+            let surface = self.base.surface(s);
+            if let SurfaceKind::Plane(p) = surface.kind() {
+                let domain = self.base.domain(s);
+                if let Some(bounds) = p.evaluation_domain() {
+                    if !bounds.contains_point(domain.min(), 0.0)
+                        || !bounds.contains_point(domain.max(), 0.0)
+                    {
+                        return Ok(None);
+                    }
+                }
+                let position = p.position();
+                let scaled =
+                    |v: Vec3, scale: f64| [v.x, v.y, v.z].map(|x| Ivl::from(x) * Ivl::from(scale));
+                return Ok(Some(cross(
+                    scaled(position.x_axis(), p.uv_scale().x),
+                    scaled(position.y_axis(), p.uv_scale().y),
+                )));
+            }
+            let Some(spline) = exact_nurbs_surface(k, surface)? else {
+                return Ok(None);
+            };
+            let net = Nurbs::of(&spline)?;
+            let domain = self.base.domain(s);
+            let p = nurbs_partials_over_box(
+                &net,
+                domain.u_min(),
+                domain.u_max(),
+                domain.v_min(),
+                domain.v_max(),
+                1,
+                0,
+            )?;
+            let (du, dv) = (p.at(1, 0), p.at(0, 1));
+            Ok(Some(cross([du.x, du.y, du.z], [dv.x, dv.y, dv.z])))
+        };
+        let proof = || -> Result<bool> {
+            let (Some(a), Some(b)) = (normal(SrfIndex::First)?, normal(SrfIndex::Second)?) else {
+                return Ok(false);
+            };
+            if !a.into_iter().chain(b).all(Ivl::is_finite) {
+                return Ok(false);
+            }
+            Ok(cross(a, b)
+                .into_iter()
+                .any(|x| x.is_finite() && (x.lo > 0.0 || x.hi < 0.0)))
+        };
+        match proof() {
+            Err(e) if e.is_cancelled() => Err(e),
+            Err(_) => Ok(false),
+            Ok(proved) => Ok(proved),
+        }
     }
 
     /// The WR-79 fix's (#396 part 2) test of a probationary trace: the curve just
@@ -2235,6 +2330,9 @@ mod tests {
     }
 
     use crate::geom::vector2d::Vec2;
+    use crate::nurbs::b_spline_surface::BSplineSurface;
+    use crate::nurbs::math::{CPoint, NOW};
+    use crate::nurbs::srf_basic::Surface as NurbSurface;
     use crate::surface::plane::Plane;
 
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -2272,6 +2370,176 @@ mod tests {
             Vec2::new(1.0, 1.0),
             &Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0),
         ))
+    }
+
+    /// `z = slope * (x - crossing)` over the report's 80 by 80 square. Swapping
+    /// x and y gives another orientation without rounding a rotation matrix.
+    fn tilted_square(slope: f64, crossing: f64, swapped: bool) -> Result<Surface> {
+        let point = |x: f64, y: f64| {
+            let z = slope * (x - crossing);
+            if swapped {
+                Point3::new(y, x, z)
+            } else {
+                Point3::new(x, y, z)
+            }
+        };
+        Ok(Surface::from(BSplineSurface::create_bilinear_surface(
+            point(-40.0, -40.0),
+            point(40.0, -40.0),
+            point(-40.0, 40.0),
+            point(40.0, 40.0),
+        )?))
+    }
+
+    fn assert_square_crossing(
+        k: &Kernel,
+        a: &Surface,
+        b: &Surface,
+        crossing: f64,
+        swapped: bool,
+        case: &str,
+    ) {
+        let domain_a = a
+            .natural_uv_domain_with_nurb(k)
+            .unwrap_or_else(|e| panic!("{case}: first domain: {e:?}"));
+        let domain_b = b
+            .natural_uv_domain_with_nurb(k)
+            .unwrap_or_else(|e| panic!("{case}: second domain: {e:?}"));
+        let si: AdvSurfaceIntersector<'_, '_, H> =
+            AdvSurfaceIntersector::new(k, a, &domain_a, b, &domain_b, false)
+                .unwrap_or_else(|e| panic!("{case}: intersector: {e:?}"));
+        assert!(
+            si.transversal_over_domains(k)
+                .unwrap_or_else(|e| panic!("{case}: proof: {e:?}")),
+            "{case}: transversality not proved"
+        );
+        let result = a
+            .global_surface_intersect(k, &domain_a, b, &domain_b, [false; 2], Some(1e-5), None)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert_eq!(result.curves_3d.len(), 1, "{case}: {result:?}");
+        assert!(
+            matches!(
+                result.curve_types[0],
+                TsectCurveType::Crossing | TsectCurveType::NearTangent
+            ),
+            "{case}: {:?}",
+            result.curve_types
+        );
+        let curve = &result.curves_3d[0];
+        let interval = curve.natural_interval();
+        let at = |t: f64| {
+            curve
+                .evaluate_point(k, interval.evaluate(t))
+                .unwrap_or_else(|e| panic!("{case}, t={t}: {e:?}"))
+        };
+        // Solving z = slope * (x - crossing) = 0 gives x = crossing, z = 0.
+        // Both squares bound y to [-40, 40], so the one segment has length 80.
+        let (start, end) = (at(0.0), at(1.0));
+        assert!((start.distance(end) - 80.0).abs() < 1e-7, "{case}");
+        assert!(result.deviations[0] <= 1e-5, "{case}");
+        for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let p = at(fraction);
+            let (across, along) = if swapped { (p.y, p.x) } else { (p.x, p.y) };
+            assert!(
+                (across - crossing).abs() < 1e-7
+                    && p.z.abs() < 1e-7
+                    && (-40.0 - 1e-7..=40.0 + 1e-7).contains(&along),
+                "{case}, fraction={fraction}: {p:?}"
+            );
+            for (surface, uv_curves) in [
+                (a, &result.surface1_uv_curves),
+                (b, &result.surface2_uv_curves),
+            ] {
+                let uv = uv_curves[0]
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{case}: missing UV curve"))
+                    .evaluate_point(k, interval.evaluate(fraction))
+                    .unwrap_or_else(|e| panic!("{case}: UV evaluation: {e:?}"));
+                let lift = surface
+                    .evaluate_point(k, Point2::new(uv.x, uv.y))
+                    .unwrap_or_else(|e| panic!("{case}: lift: {e:?}"));
+                assert!(lift.distance(p) < 1e-7, "{case}: {lift:?} vs {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn shallow_flat_spline_crossings_keep_their_open_line() {
+        let k = Kernel::default();
+        let square = Extent2d::from_bounds(-40.0, -40.0, 40.0, 40.0);
+        let plane = Surface::from(Plane::new(
+            Point3::ZERO,
+            Vec3::X,
+            Vec3::Y,
+            Vec2::new(1.0, 1.0),
+            &square,
+        ));
+        // Include both sides of the old five-degree cutoff. Negative slopes mirror
+        // the part; crossing = -33 checks the report's near-edge variant too.
+        for degrees in [
+            0.3_f64, 0.6, 1.0, 1.5, 1.9, 2.0, 2.1, 2.5, 3.0, 4.0, 5.0, 10.0,
+        ] {
+            for (sign, crossing, swapped) in [(1.0, 0.0, false), (-1.0, -33.0, true)] {
+                let case = format!("degrees={degrees}, sign={sign}, at={crossing}, swap={swapped}");
+                let slope = sign * det::tan(degrees * PI / 180.0);
+                let a = tilted_square(slope, crossing, swapped)
+                    .unwrap_or_else(|e| panic!("{case}: tilted square: {e:?}"));
+                let flat = tilted_square(0.0, 0.0, swapped)
+                    .unwrap_or_else(|e| panic!("{case}: flat square: {e:?}"));
+                for b in [&flat, &plane] {
+                    assert_square_crossing(&k, &a, b, crossing, swapped, &case);
+                    assert_square_crossing(&k, b, &a, crossing, swapped, &case);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn transverse_proof_distinguishes_a_curved_crossing_from_contact() {
+        let k = Kernel::default();
+        let flat = tilted_square(0.0, 0.0, false).unwrap();
+        // z = x^2, x in [-1, 1]: the quadratic Bernstein heights are [1,-1,1].
+        // Its middle normal is parallel to z = 0 and the surfaces touch along x = 0.
+        // Endpoint normals alone would wrongly suggest a transversal pair.
+        let parabolic = |slope: f64| {
+            let rows = [(-1.0, 1.0), (0.0, -1.0), (1.0, 1.0)]
+                .into_iter()
+                .map(|(x, z)| {
+                    [-1.0, 1.0]
+                        .into_iter()
+                        .map(|y| CPoint::new(x, y, z + slope * y, NOW))
+                        .collect()
+                })
+                .collect();
+            let net = NurbSurface::new(
+                rows,
+                2,
+                1,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+            )
+            .unwrap_or_else(|e| panic!("slope={slope}: {e:?}"));
+            Surface::from(BSplineSurface::from_gw_nurb(&net))
+        };
+        let touching = parabolic(0.0);
+        // z = x^2 + y/32 is curved but everywhere transversal to z = 0:
+        // (unscaled) normals cross to (-1/32, 2x, 0), whose first component is nonzero.
+        let transverse = parabolic(1.0 / 32.0);
+        let flat_domain = flat.natural_uv_domain_with_nurb(&k).unwrap();
+        for (other, expected) in [(&flat, false), (&touching, false), (&transverse, true)] {
+            let other_domain = other
+                .natural_uv_domain_with_nurb(&k)
+                .unwrap_or_else(|e| panic!("other={other:?}: domain: {e:?}"));
+            let si: AdvSurfaceIntersector<'_, '_, H> =
+                AdvSurfaceIntersector::new(&k, &flat, &flat_domain, other, &other_domain, false)
+                    .unwrap_or_else(|e| panic!("other={other:?}: {e:?}"));
+            assert_eq!(
+                si.transversal_over_domains(&k)
+                    .unwrap_or_else(|e| panic!("other={other:?}: {e:?}")),
+                expected,
+                "other={other:?}"
+            );
+        }
     }
 
     /// WR-80: a tangent start point that already lies on a found curve gives

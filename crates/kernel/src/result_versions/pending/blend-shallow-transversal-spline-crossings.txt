@@ -1,0 +1,1 @@
+blend: keep open surface crossings proved transversal over both domains when finding blend intersections (#42607)
