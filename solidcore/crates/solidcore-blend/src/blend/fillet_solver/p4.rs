@@ -3137,6 +3137,28 @@ fn c4_trace(
             ops.solver_mut().set_status(FilStatus::SurfTracingFailure);
         }
         let flushed = fi.take_flush_outcome();
+        eprintln!(
+            "DIAG trace pass {loop_count}: result={stat:?} flush={flushed:?} domains={:?} extension={:?}",
+            st.trace.domains, (args.extend_before, args.extend_after)
+        );
+        for point in &points {
+            eprintln!(
+                "DIAG trace point parameter={} centre={:?} uv={:?}/{:?}",
+                point.curve_parameter, point.crv_pos(),
+                point.uv_pos(crate::intersect::surface_intersector::p1::SrfIndex::First),
+                point.uv_pos(crate::intersect::surface_intersector::p1::SrfIndex::Second)
+            );
+        }
+        for geom in ops.solver().fillet_geoms() {
+            for side in 0..2 {
+                if let Some(rail) = cx.fillets.geom(geom)?.rail(side) {
+                    eprintln!(
+                        "DIAG trace geometry {geom:?} side {side} rail {rail:?} has_curve={}",
+                        crate::topology::edge::curve(cx.fillets.brep(), rail)?.is_some()
+                    );
+                }
+            }
+        }
         unmade.after_pass(flushed.unmade, flushed.made, stat);
         // Check all points, after the first one, to make sure
         // that they were properly processed by DoPointIntersection().

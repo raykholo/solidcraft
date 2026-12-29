@@ -1048,9 +1048,12 @@ impl SessionObjects<'_> {
     ) -> Result<()> {
         let mut note = ErrorInfo::default();
         let result = self.calc_solver_geometry_noting(k, id, executive, &mut note);
+        eprintln!("DIAG solver {id:?} calculate {result:?}");
         replay_solver_error(&mut executive.error, &note);
         let Err(error) = result else {
-            return self.apply_end_plans(k, id, executive);
+            let planned = self.apply_end_plans(k, id, executive);
+            eprintln!("DIAG solver {id:?} planned end {planned:?}");
+            return planned;
         };
         // not upstream (#18506): a round whose trace found no point, refused where its ball
         // runs off a face it rolls on

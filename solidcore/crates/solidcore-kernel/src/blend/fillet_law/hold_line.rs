@@ -13,8 +13,9 @@
 //! `d_B` the distance from `B`'s surface on the side `h` is on (`f(0) = d_B(h) > 0`: the hold line
 //! is off `B`). The root is bracketed from `0` by doubling and closed by the Illinois false
 //! position. The centre's foot on the chain (its nearest point, where `c - e(s)` is square to the
-//! chain) is the position `s` the radius belongs to, as the law of [`FilletLaw::chain_of_radii`]
-//! reads it: each edge its share of the chain, its parameter in proportion within it.
+//! chain) is the position `s` the radius belongs to. A law marked
+//! [`FilletLaw::measured_along_its_edge`] reads that position in the joined curve's parameter:
+//! each edge its share of the chain, its parameter in proportion within it.
 //!
 //! On two planes at an angle `phi` meeting in a straight edge, a hold line at the distance `w` from
 //! the edge gives `r = w tan(phi / 2)`; at a right angle `r = w`.
@@ -218,9 +219,10 @@ impl FilletLaw {
         let Some(path) = chain_path(b, edges, start)? else {
             return Ok(Err("the edges are not one open chain"));
         };
-        let Some((shares, _)) = chain_shares(k, b, edges, &path)? else {
+        let Some(shares) = chain_shares(k, b, edges, &path)? else {
             return Ok(Err("the edges are not one open chain"));
         };
+        let shares = shares.parameter;
         let Some([fa, fb]) = two_faces(b, edges)? else {
             return Ok(Err(
                 "a hold line needs the edges to run between the same two faces",

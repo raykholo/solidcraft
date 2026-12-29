@@ -1,0 +1,1 @@
+blend: variable rounds divide smooth tangent chains by physical length so their ball envelopes meet across representation seams (#43016)

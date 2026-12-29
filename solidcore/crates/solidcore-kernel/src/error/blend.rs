@@ -2848,6 +2848,9 @@ impl crate::SolidError {
     #[must_use]
     #[track_caller]
     pub fn blend(operation: &'static str, failure: BlendFailure) -> Self {
+        if matches!(&failure, BlendFailure::FilletSetUpInvalid(FilletSetUp::RailCurve)) {
+            eprintln!("DIAG missing rail curve {operation} at {}", std::panic::Location::caller());
+        }
         Failure::new(operation, failure).into_error()
     }
 
