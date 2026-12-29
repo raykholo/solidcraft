@@ -114,6 +114,31 @@ pub use notification_keys::ManifoldNotificationKeys;
 
 const OP: &str = "boolean::merge::p4::manifold_boolean";
 
+// Temporary probe: coordinates only, never used to decide geometry.
+#[allow(clippy::print_stderr)] // requested diagnostic patch, never production
+fn diagnostic_topology(k: &Kernel, b: &Brep, phase: &str) -> Result<()> {
+    for (index, f) in bp::faces(b, None)?.into_iter().enumerate() {
+        k.check_cancelled(OP)?;
+        let definition = b.face(f)?.surface.as_ref().map(|s| s.kind());
+        eprintln!("DIAG {phase} face index={index} id={f:?} definition={definition:?}");
+        for e in traverser::face_edges(b, f)? {
+            k.check_cancelled(OP)?;
+            let edge = b.edge(e)?;
+            if let Some(curve) = edge.curve.as_ref() {
+                let start = curve.evaluate_point(k, edge.interval.min());
+                let middle = curve.evaluate_point(k, edge.interval.evaluate(0.5));
+                let end = curve.evaluate_point(k, edge.interval.max());
+                eprintln!("DIAG {phase} face={f:?} edge={e:?} tol={} points={start:?} {middle:?} {end:?}", edge.tolerance);
+            }
+        }
+    }
+    for r in bp::regions(b, None)? {
+        k.check_cancelled(OP)?;
+        eprintln!("DIAG {phase} region={r:?} void={}", b.region(r)?.is_void());
+    }
+    Ok(())
+}
+
 /// State written by `ManifoldBoolean`, retained across calls as upstream members.
 #[derive(Debug)]
 pub struct ManifoldState {
@@ -1934,6 +1959,7 @@ fn material_side(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<Option<(bool, Ve
 
 // One direction of the common-edge face classification. Coincidence is always
 // recorded primary-to-other, including when reached from an other edge use.
+#[allow(clippy::print_stderr)] // temporary deciding-branch probe
 fn classify_edge_faces(
     kernels: &mut BooleanKernels<'_>,
     primary: &mut Brep,
@@ -1997,6 +2023,7 @@ fn classify_edge_faces(
                 other,
             )?
         };
+        eprintln!("DIAG strip reverse={reverse} face={source_face:?} region={strip:?} marked={source_marked}");
         if let Some(r) = strip {
             if source_marked {
                 continue;
@@ -2077,6 +2104,7 @@ fn classify_edge_faces(
                 None,
             ))?
         };
+        eprintln!("DIAG sector reverse={reverse} face={source_face:?} edge={edge_id:?} other_edge={other_edge:?} marked={source_marked} answer={sector:?}");
         let Some(sector) = sector else {
             // A missing sector alone does not prove that a union or a closed cut
             // is invalid. Only an open difference needs this early cut refusal.
@@ -2218,6 +2246,7 @@ fn classify_edge_faces(
                     | BooleanOperation::Intersection
             ) && within_partner(kernels, primary, pf, other, of, reverse)?;
             let keep = coincident_keep(operation, same_side, non_solid, None);
+            eprintln!("DIAG coincidence primary={pf:?} other={of:?} reverse={reverse} zero={} same_side={same_side} non_solid={non_solid} patch={tangent_patch} keep={keep:?}", sector.zero_sector);
             let partner_marked = if reverse {
                 state
                     .primary_marks
@@ -5192,6 +5221,7 @@ fn front_and_folds(b: &Brep, faces: &BTreeSet<FaceId>) -> Result<Option<Vec<Edge
 }
 
 // true means imprint-only or imprint/classify: preserve normal topology and exit.
+#[allow(clippy::print_stderr)] // temporary deciding-branch probe
 fn editing_stages(
     kernels: &mut BooleanKernels<'_>,
     primary: &mut Brep,
@@ -5255,6 +5285,8 @@ fn editing_stages(
             }
         }
         refresh_common(intersector, primary, other, state)?;
+        diagnostic_topology(kernels.primary, primary, "imprinted primary")?;
+        diagnostic_topology(kernels.other(), other, "imprinted other")?;
         if matches!(
             operation,
             BooleanOperation::Union | BooleanOperation::Difference | BooleanOperation::Intersection
@@ -5341,6 +5373,7 @@ fn editing_stages(
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
     }
+    eprintln!("DIAG selection operation={operation:?} closed={closed} primary_keep={:?} primary_delete={:?} other_keep={:?} other_delete={:?}", faces.keep, faces.delete, faces.other_keep, faces.other_delete);
     if operation == BooleanOperation::ImprintClassify || options.imprint_and_classify_faces {
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
@@ -5557,6 +5590,8 @@ fn editing_stages(
     }
     for leak in &leaks {
         if !leak_stays_solid(primary, leak)? {
+            eprintln!("DIAG leak deleted_face={:?}", leak.face);
+            diagnostic_topology(kernels.primary, primary, "leaked result")?;
             return Err(Failure::new(
                 OP,
                 BooleanFailure::SolidLeaks {
@@ -5636,6 +5671,7 @@ pub fn manifold_boolean(
 }
 
 /// The body of [`manifold_boolean`].
+#[allow(clippy::print_stderr)] // temporary deciding-branch probe
 fn manifold_boolean_transformed(
     kernels: &mut BooleanKernels<'_>,
     primary: &mut Option<Brep>,
@@ -5650,6 +5686,9 @@ fn manifold_boolean_transformed(
 ) -> Result<bool> {
     let a = operand(primary)?;
     let b = operand(other)?;
+    eprintln!("DIAG merge operation={operation:?}");
+    diagnostic_topology(kernels.primary, a, "input primary")?;
+    diagnostic_topology(kernels.other(), b, "input other")?;
     state.empty_crossing = None;
     kernels.primary.check_cancelled(OP)?;
     if let Some(other_kernel) = kernels.other.as_deref() {
@@ -5680,6 +5719,7 @@ fn manifold_boolean_transformed(
     // leaves its mark/edit scopes, then restores only surviving operands.
     let shift_scale = transform.shift_scale();
     let inverse_shift = transform.inverse_placement();
+    eprintln!("DIAG frame shift_scale={shift_scale:?} inverse={inverse_shift:?}");
     let mut environment = (kernels, intersector, attributes, kept);
     let outcome = transform.run(
         primary,
