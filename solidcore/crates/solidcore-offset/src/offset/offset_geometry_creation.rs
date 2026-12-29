@@ -7247,6 +7247,8 @@ impl OffsetGeometryCreation {
                     }
                 }
                 if let Some(param) = on_kept {
+                    let at = brep.vertex_point(base_vertex)?;
+                    eprintln!("DIAG kept-edge end: vertex={at:?}, t={param}");
                     if brep.edge_is_closed(base_edge)? {
                         // a closed edge's one vertex is both its ends: its curves are
                         // started there and kept whole (where they cannot all be, its ends
@@ -8092,6 +8094,15 @@ impl OffsetGeometryCreation {
             // the vertex from that one ends at the cut it reaches last, the others at the
             // first. With other mixes the nearest point stays.
             if found && face_solutions.len() == 2 {
+                eprintln!(
+                    "DIAG four-face trim: vertex={base_point:?}, nearest={found_param}"
+                );
+                for solution in solutions.as_slice() {
+                    k.check_cancelled(OP_TRIM)?;
+                    let t = solution.start.param(0)?;
+                    let p = curve_of(brep, curve_3d)?.evaluate_point(k, t)?;
+                    eprintln!("DIAG trim candidate: t={t}, point={p:?}");
+                }
                 if let Some(param) = self.first_cut_from_far_end(
                     k,
                     brep,
@@ -8109,6 +8120,7 @@ impl OffsetGeometryCreation {
                     found_twin = false;
                     cut = true;
                 }
+                eprintln!("DIAG four-face selected: t={found_param}");
             }
 
             // Not upstream (#26099): in a local operation, an open edge whose second end is
@@ -8633,6 +8645,7 @@ impl OffsetGeometryCreation {
         // its offset bounded by the union (intersection) and ends at the last cut, every
         // other edge at the first. Other mixes keep the nearest.
         let convex_count = kinds.iter().filter(|&&(convex, _)| convex).count();
+        eprintln!("DIAG four-face kinds: {kinds:?}, sided={sided}");
         let last = if !sided {
             None
         } else if convex_count == 0 || convex_count == kinds.len() {

@@ -12,6 +12,225 @@ use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::{draft, offset_faces, Body, BooleanOp, CheckLevel};
 use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
 
+/// Closed form for #40516, independent of all B-rep operations. The height is
+/// `32.477693986 - .926*x + .5*(x-16.747)+ + .926*(x-35.303)+`.
+/// Green's theorem integrates its piecewise-quadratic primitive F along the outline:
+/// `V = integral F(x) dy`. Straight pieces use exact quadratic integration, and the
+/// clockwise circular piece uses integrals of cos, cos^2 and cos^3. Splits at the two
+/// height hinges keep F polynomial in x on each piece. The reported 81507.93 mm^3 is not an oracle:
+/// the sharp moved volume is 81505.2047 mm^3 and the round adds at least
+/// `0.32 * 9.065115986` mm^3, putting the result above 81508.10 mm^3.
+fn folded_corner_volume(distance: f64, radius: f64) -> f64 {
+    let (b, c, high) = (16.747, 35.303, 32.477_693_986);
+    let (l, m) = (
+        (18.556_f64 * 18.556 + 46.969 * 46.969).sqrt(),
+        (29.518_f64 * 29.518 + 12.6 * 12.6).sqrt(),
+    );
+    let n = [46.969 / l, -18.556 / l];
+    let q = [12.6 / m, -29.518 / m];
+    let v = [29.518 / m, 12.6 / m];
+    let sine = n[0] * v[0] + n[1] * v[1];
+    let cosine = n[0] * q[0] + n[1] * q[1];
+    let corner = [
+        c + distance * v[0] / sine,
+        46.969 + distance * v[1] / sine,
+    ];
+    let center = [
+        corner[0] + radius * (n[0] + q[0]) / (1.0 + cosine),
+        corner[1] + radius * (n[1] + q[1]) / (1.0 + cosine),
+    ];
+    let first = [center[0] - radius * n[0], center[1] - radius * n[1]];
+    let last = [center[0] - radius * q[0], center[1] - radius * q[1]];
+    let primitive = |x: f64| {
+        let low = (x - b).max(0.0);
+        let top = (x - c).max(0.0);
+        high * x - 0.463 * x * x + 0.25 * low * low + 0.463 * top * top
+    };
+    let line = |a: [f64; 2], z: [f64; 2]| {
+        let mut cuts = vec![1.0];
+        if z[0] != a[0] {
+            for x in [b, c] {
+                let t = (x - a[0]) / (z[0] - a[0]);
+                if (0.0..1.0).contains(&t) {
+                    cuts.push(t);
+                }
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        let mut from = 0.0;
+        let mut volume = 0.0;
+        for to in cuts {
+            let x0 = a[0] + (z[0] - a[0]) * from;
+            let x1 = a[0] + (z[0] - a[0]) * to;
+            volume += (z[1] - a[1]) * (to - from)
+                * (primitive(x0) + 4.0 * primitive((x0 + x1) / 2.0) + primitive(x1))
+                / 6.0;
+            from = to;
+        }
+        volume
+    };
+    let a = [0.0, 0.0];
+    let start = [b + distance / n[0], 0.0];
+    let d = [64.821, 59.569];
+    let e = [64.821, 99.569];
+    let f = [0.0, 99.569];
+    let mut volume = line(a, start)
+        + line(start, first)
+        + line(last, d)
+        + line(d, e)
+        + line(e, f)
+        + line(f, a);
+    if radius == 0.0 {
+        return volume;
+    }
+    // On this outline the outward normals put both ends in the second quadrant;
+    // x increases monotonically along the clockwise arc, so each hinge has at most one cut.
+    let lo = (-q[1]).atan2(-q[0]);
+    let hi = (-n[1]).atan2(-n[0]);
+    let mut cuts = vec![hi];
+    for x in [b, c] {
+        let cos = (x - center[0]) / radius;
+        if (-1.0..1.0).contains(&cos) {
+            let angle = cos.acos();
+            if (lo..hi).contains(&angle) {
+                cuts.push(angle);
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    let mut from = lo;
+    for to in cuts {
+        let middle_x = center[0] + radius * ((from + to) / 2.0).cos();
+        let (mut f0, mut f1, mut f2) = (0.0, high, -0.463);
+        for (hinge, coefficient) in [(b, 0.25), (c, 0.463)] {
+            if middle_x > hinge {
+                f0 += coefficient * hinge * hinge;
+                f1 -= 2.0 * coefficient * hinge;
+                f2 += coefficient;
+            }
+        }
+        let k0 = f0 + f1 * center[0] + f2 * center[0] * center[0];
+        let k1 = radius * (f1 + 2.0 * f2 * center[0]);
+        let k2 = f2 * radius * radius;
+        let arc = |theta: f64| {
+            let s = theta.sin();
+            radius
+                * (k0 * s
+                    + k1 * (theta / 2.0 + (2.0 * theta).sin() / 4.0)
+                    + k2 * (s - s * s * s / 3.0))
+        };
+        volume -= arc(to) - arc(from);
+        from = to;
+    }
+    volume
+}
+
+/// Diagnostic replay of #40516 with its corrected wall click. Keep every outcome in one run:
+/// the sharp control separates the local operation from the removal/reblend path, and the
+/// outward neighbour and reflection check the report's distance and orientation asymmetry.
+#[test]
+fn a_wall_beside_a_rounded_inside_corner_and_two_height_hinges_moves() {
+    let plan = [
+        [0.0, 0.0],
+        [16.747, 0.0],
+        [35.303, 46.969],
+        [64.821, 59.569],
+        [64.821, 99.569],
+        [0.0, 99.569],
+    ];
+    let side = [
+        [-200.0, 0.0],
+        [16.747, 0.0],
+        [200.0, -91.6265],
+        [200.0, -0.212_884_014],
+        [35.303, -0.212_884_014],
+        [-200.0, 217.677_693_986],
+    ];
+    let upright = Plane {
+        origin: Vec3::new(0.0, 0.0, 0.0),
+        x: Vec3::new(1.0, 0.0, 0.0),
+        y: Vec3::new(0.0, 0.0, 1.0),
+    };
+    let sharp = combine(
+        prism(&Plane::XY, &plan, -600.0, 600.0),
+        prism(&upright, &side, -450.0, 450.0),
+        BooleanOp::Intersect,
+    );
+    let rounded = sharp.copy().expect("report: copy sharp input");
+    let edge = solidcore_ops::pick::edges(
+        &rounded,
+        &[[35.303, 46.969, -4.745_442_007_166_824]],
+        1e-6,
+    )
+    .expect("report: edge query")
+    .expect("report: inside edge");
+    eprintln!("DIAG initial fillet");
+    solidcore_ops::blend::blend(
+        &rounded,
+        solidcore_ops::blend::Blend::Round,
+        &edge,
+        &[3.828],
+        &[],
+        solidcore_ops::blend::Corners::Filled,
+    )
+    .expect("report: initial round");
+    let mut failures = Vec::new();
+    for (name, source, radius, mirror, distance) in [
+        ("sharp", &sharp, 0.0, 1.0, -1.037),
+        ("report", &rounded, 3.828, 1.0, -1.037),
+        ("mirror", &rounded, 3.828, -1.0, -1.037),
+        ("neighbour", &rounded, 3.828, 1.0, 1.037),
+    ] {
+        eprintln!("DIAG case={name}, radius={radius}, distance={distance}");
+        let attempt = || -> Result<(), String> {
+            let b = source.copy().map_err(|e| format!("copy: {e:?}"))?;
+            b.transform(&[
+                [mirror, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .map_err(|e| format!("transform: {e:?}"))?;
+            let before = b.volume(1e-10).map_err(|e| format!("volume before: {e:?}"))?;
+            let initial = folded_corner_volume(0.0, radius);
+            eprintln!("DIAG {name} before={before}, oracle={initial}");
+            let order = b.to_record().map_err(|e| format!("record: {e:?}"))?.1;
+            let face = b
+                .face_at(&order, [mirror * 26.025, 23.4845, 1.87], 1e-6)
+                .map_err(|e| format!("pick: {e:?}"))?
+                .ok_or("wall not found")?;
+            // The application uses Closed here, then checks the resulting feature body.
+            let moved = solidcore_ops::offset::offset_faces_with(
+                &b,
+                &order,
+                &[face],
+                distance,
+                solidcore_ops::Contract::Closed,
+            );
+            eprintln!("DIAG {name} move={moved:?}");
+            moved.map_err(|e| format!("move: {e:?}; input error={}", before - initial))?;
+            let report = b.check(CheckLevel::All).map_err(|e| format!("check: {e:?}"))?;
+            let got = b.volume(1e-10).map_err(|e| format!("volume after: {e:?}"))?;
+            let want = folded_corner_volume(distance, radius);
+            eprintln!(
+                "DIAG {name} after={got}, oracle={want}, valid={}",
+                report.is_valid()
+            );
+            if !report.is_valid() || (before - initial).abs() > 1e-4 || (got - want).abs() > 1e-4 {
+                return Err(format!(
+                    "before={before}/{initial}, after={got}/{want}; {}",
+                    report.text
+                ));
+            }
+            Ok(())
+        };
+        if let Err(e) = attempt() {
+            failures.push(format!("{name}: {e}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The solid over the polygon `points` of `plane`, from `start` to `end` along its normal.
 fn prism(plane: &Plane, points: &[[f64; 2]], start: f64, end: f64) -> Body {
     let corners: Vec<Vec2> = points.iter().map(|p| Vec2::new(p[0], p[1])).collect();

@@ -1482,12 +1482,24 @@ fn keep_end_definition_of(
     support: &Surface,
     net: &mut Surface,
 ) -> Result<()> {
+    eprintln!("DIAG End certify: curves={}", curves.len());
+    if let SurfaceKind::Plane(plane) = support.kind() {
+        eprintln!("DIAG End support plane: {:?}", plane.is_planar());
+    }
+    for curve in curves {
+        let interval = curve.natural_interval();
+        let from = curve.evaluate_point(k, interval.min())?;
+        let to = curve.evaluate_point(k, interval.max())?;
+        eprintln!("DIAG End boundary: {from:?} .. {to:?}");
+    }
     let boundary = curves
         .iter()
         .map(|curve| nurbs_curve(curve).cloned())
         .collect::<Result<Vec<_>>>()?;
     let definition = CornerDefinition::end(k, support, boundary)?;
-    definition.recertify(k, net)?;
+    let certified = definition.recertify(k, net);
+    eprintln!("DIAG End certificate: {certified:?}");
+    certified?;
     net.set_corner_definition(definition);
     Ok(())
 }

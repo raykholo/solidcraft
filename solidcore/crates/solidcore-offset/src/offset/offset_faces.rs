@@ -7548,18 +7548,30 @@ impl OffsetFacesExecutive {
         // 2. What each stands for, kept, and marks on the faces around it.
         self.keep_and_mark(b, &mut blends)?;
         // 3. Each taken off, its faces met at the sharp edge.
-        self.take_off(k, b, &mut blends)?;
+        let taken = self.take_off(k, b, &mut blends);
+        eprintln!("DIAG take_off: {taken:?}; blends={}", blends.len());
+        taken?;
+        for v in crate::topology::brep::p1::vertices(b, None)? {
+            eprintln!("DIAG sharp vertex {v:?}: {:?}", b.vertex(v)?.point);
+        }
         // 4. The faces moved.
-        match how {
-            Move::By { distance, tol } => self.move_faces(k, b, distance, tol)?,
-            Move::Onto(surfaces) => Self::move_marked_onto(k, b, surfaces)?,
-            Move::Nowhere => {}
+        let moved = match how {
+            Move::By { distance, tol } => self.move_faces(k, b, distance, tol),
+            Move::Onto(surfaces) => Self::move_marked_onto(k, b, surfaces),
+            Move::Nowhere => Ok(()),
+        };
+        eprintln!("DIAG local move: {moved:?}");
+        moved?;
+        for v in crate::topology::brep::p1::vertices(b, None)? {
+            eprintln!("DIAG moved vertex {v:?}: {:?}", b.vertex(v)?.point);
         }
         if blends.is_empty() {
             return FollowedBlendMark::remove_from_topology(b);
         }
         // 5. The sharp edges blended again, all in one call.
-        self.reblend(k, b, &blends)?;
+        let blended = self.reblend(k, b, &blends);
+        eprintln!("DIAG reblend: {blended:?}; reason={}", self.reason());
+        blended?;
         if hanging_feet(k, b)? > hanging {
             self.hung_over = true;
             return Err(self.refuse(

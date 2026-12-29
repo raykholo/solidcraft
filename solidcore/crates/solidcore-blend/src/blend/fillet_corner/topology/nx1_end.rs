@@ -2531,6 +2531,10 @@ impl FilletCorner {
                 let edge = edge_of(target, filleted)?;
                 crate::blend::fillet_solver::p5::is_concave_edge(k, target, edge)?
             });
+        eprintln!(
+            "DIAG End: vertex={:?}, total={total}, mixed={mixed}, same={same:?}, tangent={tangent_side:?}, split_end={split_end}, end_face={end_face:?}",
+            target.vertex(vertex)?.point
+        );
         let seam = match seam {
             Some(se) => Some(se),
             None if split_end => {
@@ -2803,6 +2807,12 @@ impl FilletCorner {
             }
         }
         self.end_face = end_face;
+        eprintln!(
+            "DIAG End chosen: vertex={:?}, face={end_face:?}, seam={}, ribs={}",
+            target.vertex(vertex)?.point,
+            seam.is_some(),
+            ribs.len()
+        );
         for &(piece, face) in &ribs {
             pseudo
                 .fillet_edge_mut(piece)?
