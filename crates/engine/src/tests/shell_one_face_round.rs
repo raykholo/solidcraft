@@ -89,3 +89,55 @@ fn a_rounded_post_with_a_boss_is_hollowed() {
         1877.2267,
     );
 }
+
+/// Part 595 from #41223, also turned half a turn about Z and at a neighbouring wall.
+/// The round only cuts the top front edge. The rear bottom edge remains from (0,-Y,0)
+/// to (W,-Y,0), and the rear top edge stays at z=H. An inward shell open at z=0
+/// preserves those outer edges: its height is H=43.10554958367659 mm and its rear
+/// extent is Y=49.70724080801354 mm. These sizes follow from the input, not a run.
+#[test]
+#[allow(clippy::print_stderr)] // local command markers for branch diagnostics
+fn a_lofts_one_face_variable_round_shell_keeps_its_outer_sizes() {
+    for (turn, wall) in [(1.0, 1.0), (-1.0, 1.0), (1.0, 0.75)] {
+        let mut s = Session::default();
+        let width = 42.859228393468214;
+        let height = 43.10554958367659;
+        let bottom_depth = 49.70724080801354;
+        let case = format!("part 595, turn {turn}, wall {wall}");
+        let lower = json!([[width, 0.0], [34.090755306036655, 1.1973900063770977], [21.33104269454886, 0.3073676626169884], [12.31396777619559, -4.355144305864231], [0.0, 0.0]]);
+        let upper = json!([[width, 0.0], [31.98641585019944, -3.735122081704773], [19.5241363552962, -2.684278266487332], [9.521829411653787, -0.13172457953465128], [0.0, 0.0]]);
+        for (name, z, depth, points) in [("A", 0.0, bottom_depth, lower), ("B", height, 48.325827804677154, upper)] {
+            for (command, params) in [
+                ("sketch.create", json!({"plane": {"origin": [0, 0, z], "x_dir": [turn, 0, 0], "y_dir": [0, turn, 0]}, "name": name})),
+                ("sketch.line", json!({"points": [[width, 0.0], [width, -depth], [0.0, -depth], [0.0, 0.0]]})),
+                ("sketch.spline.fit_point", json!({"points": points})),
+                ("sketch.finish", json!({})),
+            ] {
+                s.execute(command, &params).unwrap_or_else(|e| panic!("{case}, {command}: {e:?}"));
+            }
+        }
+        let mut solid = 0.0;
+        for (command, params) in [
+            ("solid.loft", json!({"sections": [{"sketch": "A"}, {"sketch": "B"}], "body_name": "P"})),
+            ("solid.fillet", json!({"edges": [[turn * 31.98641585019944, turn * -3.735122081704773, height]], "radius": 7.943705868310883, "type": "variable", "radius2": 3.4487846783523715, "start": [turn * width, 0.0, height], "smooth": true, "mid": [[0.5, 13.118329966927245]]})),
+            ("solid.shell", json!({"faces": [[turn * 21.429614196734107, turn * -24.85362040400677, 0.0]], "thickness": wall})),
+        ] {
+            if command == "solid.shell" {
+                solid = volume(&mut s);
+            }
+            eprintln!("DIAG command begin {case}: {command}");
+            s.execute(command, &params).unwrap_or_else(|e| panic!("{case}, {command}: {e:?}"));
+            eprintln!("DIAG command end {case}: {command}");
+        }
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{case}: {:?}", s.model.results);
+        let hollow = volume(&mut s);
+        assert!(hollow > 0.0 && hollow < solid, "{case}: hollow {hollow}, solid {solid}");
+        let state = s.world_state().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let body = &state.body("P").unwrap_or_else(|| panic!("{case}: no P")).body;
+        let bounds = body.exact_bounds().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        // Allow the model's 1e-5 mm geometry tolerance at each endpoint.
+        assert!((bounds.max.z - bounds.min.z - height).abs() < 2e-5, "{case}: {bounds:?}");
+        let rear = if turn > 0.0 { bounds.min.y } else { -bounds.max.y };
+        assert!((rear + bottom_depth).abs() < 2e-5, "{case}: {bounds:?}");
+    }
+}

@@ -35,6 +35,9 @@
 //!   section's form at that series, which the fork builds again at every point of the row
 //!   (a pure function of the order and the series: the same form), and the area integral's
 //!   series at the root is summed once per root ([`super::section::gn_area_series`]).
+//! - **The circle.** An order-1 section keeps its rational circle in the same bounded
+//!   station memo. Its control points and weight depend on the station and the orders,
+//!   not t, and the cached series keep those exact orders and the original arithmetic.
 //! - **Out-params.** `sm_T2Pow` and `EvaluateDefinition` return theirs; the partials are
 //!   `d[i][j]`, not one flat array.
 //! - **Bounds.** `T2` reads 0 past its orders (the fork's operands always share them).
@@ -454,6 +457,66 @@ pub fn bern_taylor(b: &[f64], t0: f64, lj: usize) -> Vec<f64> {
     out
 }
 
+/// The rational circle at a solved station. Its control points and weight depend on
+/// the station and the requested orders, never on the section parameter `t`.
+/// Keep the full `(ls, lt)` series so reuse preserves every floating-point operation.
+#[derive(Clone, Debug)]
+struct CircleSection {
+    ls: usize,
+    lt: usize,
+    rho1: Tv,
+    p1: Tv,
+    rho2: Tv,
+    w: T2,
+}
+
+impl CircleSection {
+    fn of(k: &Kernel, at: &Feet, ls: usize, lt: usize) -> Result<Self> {
+        let mut counts = k.blend_counts.get();
+        counts.circle_sections = counts.circle_sections.wrapping_add(1);
+        k.blend_counts.set(counts);
+        // the centre to one order more, for its tangent m'
+        let m1 = tv_of(&at.v, 0, ls + 1, lt);
+        let mut sd = Tv::zero(ls, lt);
+        let mut sm = Tv::zero(ls, lt);
+        for ((dc, mc), m1c) in sd.a.iter_mut().zip(sm.a.iter_mut()).zip(&m1.a) {
+            for i in 0..=ls {
+                dc.set(i, 0, (i + 1) as f64 * m1c.at(i + 1, 0));
+                mc.set(i, 0, m1c.at(i, 0));
+            }
+        }
+        let [f0, f1] = &at.f;
+        let rho1 = tv_of(f0, 0, ls, lt);
+        let rho2 = tv_of(f1, 0, ls, lt);
+        let inv_dd = t2_pow(&tv_dot(&sd, &sd), -1.0)?;
+        // the touch circle's centre: the ball's moved along m' by
+        // (rho - m) . m' / m' . m' (zero where r is constant)
+        let mc = sm.add(&sd.times(&tv_dot(&rho1.sub(&sm), &sd).mul(&inv_dd)));
+        let b1 = rho1.sub(&mc);
+        let b2 = rho2.sub(&mc);
+        let i1 = t2_pow(&tv_dot(&b1, &b1), -0.5)?;
+        let i2 = t2_pow(&tv_dot(&b2, &b2), -0.5)?;
+        // cos^2(theta / 2)
+        let half = tv_dot(&b1, &b2)
+            .mul(&i1)
+            .mul(&i2)
+            .add(&T2::new(ls, lt, 1.0))
+            .scale(0.5);
+        let w = t2_pow(&half, 0.5)?;
+        let inv_w2 = t2_pow(&half, -1.0)?;
+        // the middle control point, where the tangents at the rails meet
+        let p1 = mc.add(&rho1.add(&rho2).scale(0.5).sub(&mc).times(&inv_w2));
+        Ok(Self {
+            ls,
+            lt,
+            rho1,
+            p1,
+            rho2,
+            w,
+        })
+    }
+}
+
 /// `SM_STATION_MEMO`: the stations the memo keeps, 64 where SMLib keeps 4. The points a
 /// boolean traces, a quadrature integrates and a box searches along a G2 round come back to a
 /// station after more than four others, and a miss costs a solve (about 50 us). A hit is what
@@ -485,6 +548,8 @@ struct MemoSlot {
     /// point of a row; the form is a pure function of the order and the series, so a kept
     /// form is the form a new build gives).
     form: Option<Arc<GnSectionFormT<Tay<f64>>>>,
+    /// The order-1 circle, built once per station and pair of evaluation orders.
+    circle: Option<Arc<CircleSection>>,
 }
 
 /// The stations the definitions on a kernel solved last (`t_asMemo`, `t_lMemoNext`): an
@@ -521,6 +586,7 @@ fn remember(
         sided,
         station: Some(Arc::clone(station)),
         form: None,
+        circle: None,
     };
     if let Some(e) = memo.slots.get_mut(m) {
         *e = entry;
@@ -555,7 +621,7 @@ fn remember(
 /// `SM_ERR_INVALID_INPUT` for partials past what the series hold; `SM_ERR` where the
 /// radius law is not positive, the station does not solve, or the section degenerates;
 /// those of the seeds', the law's and the leader's evaluations.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::print_stderr)] // local branch diagnostics
 pub fn evaluate_definition(
     k: &Kernel,
     pb: &ProceduralBlend,
@@ -638,6 +704,7 @@ pub fn evaluate_definition(
     let mut slot: Option<usize> = None;
     let mut at: Option<Arc<Feet>> = None;
     let mut memo_form: Option<Arc<GnSectionFormT<Tay<f64>>>> = None;
+    let mut memo_circle: Option<Arc<CircleSection>> = None;
     {
         let memo = k.blend_station_memo.borrow();
         for (m, e) in memo.slots.iter().enumerate() {
@@ -648,6 +715,7 @@ pub fn evaluate_definition(
             if same && e.s == s && e.ts == ts && e.te == te && (!e.sided || e.before == before) {
                 at.clone_from(&e.station);
                 memo_form.clone_from(&e.form);
+                memo_circle.clone_from(&e.circle);
                 slot = Some(m);
                 break;
             }
@@ -660,6 +728,10 @@ pub fn evaluate_definition(
     } else {
         None
     };
+    eprintln!(
+        "DIAG station identity_hit={} content_key={} s={s:.17e} orders={ts},{te} before={before}",
+        at.is_some(), content.is_some()
+    );
     let at = if let Some(st) = at {
         st
     } else if let Some((st, sided)) = content.and_then(|key| station_memo::lookup(k, key, (ts, te)))
@@ -923,37 +995,27 @@ pub fn evaluate_definition(
         }
         sum = rho1.times(&a).add(&rho2.times(&b));
     } else {
-        // the centre to one order more, for its tangent m'
-        let m1 = tv_of(&at.v, 0, ls + 1, lt);
-        let mut sd = Tv::zero(ls, lt);
-        let mut sm = Tv::zero(ls, lt);
-        for ((dc, mc), m1c) in sd.a.iter_mut().zip(sm.a.iter_mut()).zip(&m1.a) {
-            for i in 0..=ls {
-                dc.set(i, 0, (i + 1) as f64 * m1c.at(i + 1, 0));
-                mc.set(i, 0, m1c.at(i, 0));
+        let reused = memo_circle.as_ref().is_some_and(|c| c.ls == ls && c.lt == lt);
+        eprintln!(
+            "DIAG circle reuse={reused} s={s:.17e} t={t:.17e} orders={ls},{lt} counts={:?}",
+            k.blend_counts.get()
+        );
+        let circle = if let Some(circle) = memo_circle.filter(|c| c.ls == ls && c.lt == lt) {
+            circle
+        } else {
+            let circle = Arc::new(CircleSection::of(k, &at, ls, lt)?);
+            if let Some(m) = slot {
+                let mut memo = k.blend_station_memo.borrow_mut();
+                if let Some(e) = memo.slots.get_mut(m) {
+                    e.circle = Some(Arc::clone(&circle));
+                }
             }
-        }
-        let [f0, f1] = &at.f;
-        let rho1 = tv_of(f0, 0, ls, lt);
-        let rho2 = tv_of(f1, 0, ls, lt);
-        let inv_dd = t2_pow(&tv_dot(&sd, &sd), -1.0)?;
-        // the touch circle's centre: the ball's moved along m' by
-        // (rho - m) . m' / m' . m' (zero where r is constant)
-        let mc = sm.add(&sd.times(&tv_dot(&rho1.sub(&sm), &sd).mul(&inv_dd)));
-        let b1 = rho1.sub(&mc);
-        let b2 = rho2.sub(&mc);
-        let i1 = t2_pow(&tv_dot(&b1, &b1), -0.5)?;
-        let i2 = t2_pow(&tv_dot(&b2, &b2), -0.5)?;
-        // cos^2(theta / 2)
-        let half = tv_dot(&b1, &b2)
-            .mul(&i1)
-            .mul(&i2)
-            .add(&T2::new(ls, lt, 1.0))
-            .scale(0.5);
-        let w = t2_pow(&half, 0.5)?;
-        let inv_w2 = t2_pow(&half, -1.0)?;
-        // the middle control point, where the tangents at the rails meet
-        let p1 = mc.add(&rho1.add(&rho2).scale(0.5).sub(&mc).times(&inv_w2));
+            circle
+        };
+        let rho1 = &circle.rho1;
+        let p1 = &circle.p1;
+        let rho2 = &circle.rho2;
+        let w = &circle.w;
         let t0 = t;
         let table = [
             [(1.0 - t0) * (1.0 - t0), -2.0 * (1.0 - t0), 1.0],

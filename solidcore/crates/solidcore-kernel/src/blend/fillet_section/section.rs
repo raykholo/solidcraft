@@ -3519,6 +3519,7 @@ fn counts_since(before: BlendCounts, after: BlendCounts) -> BlendCounts {
         area_sums: after.area_sums.wrapping_sub(before.area_sums),
         area_roots: after.area_roots.wrapping_sub(before.area_roots),
         net_evaluations: after.net_evaluations.wrapping_sub(before.net_evaluations),
+        circle_sections: after.circle_sections.wrapping_sub(before.circle_sections),
     }
 }
 
@@ -3532,6 +3533,7 @@ fn add_counts(k: &Kernel, more: &BlendCounts) {
     c.area_sums = c.area_sums.wrapping_add(more.area_sums);
     c.area_roots = c.area_roots.wrapping_add(more.area_roots);
     c.net_evaluations = c.net_evaluations.wrapping_add(more.net_evaluations);
+    c.circle_sections = c.circle_sections.wrapping_add(more.circle_sections);
     k.blend_counts.set(c);
 }
 

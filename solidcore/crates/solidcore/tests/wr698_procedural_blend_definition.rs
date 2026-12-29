@@ -1312,3 +1312,27 @@ fn a_support_s_turned_frame_is_refused() {
         }
     }
 }
+
+/// A neighbouring fixed-radius circle still has radius 2, and a G2 section never
+/// constructs a circular section. The memo must retain the section's own kind.
+#[test]
+fn circle_reuse_keeps_fixed_radius_and_other_section_kinds() {
+    for order in [1, 2] {
+        let k = kernel();
+        let pb = blend(&k, false, order, 0.0, false);
+        k.blend_counts.set(BlendCounts::default());
+        for t in [0.0, 0.25, 0.6, 1.0] {
+            let d = pb
+                .evaluate_definition(&k, 0.37, t, 1, 1)
+                .unwrap_or_else(|e| panic!("order {order}, t {t}: {e:?}"));
+            let p = d[0][0];
+            assert!((p.x - 3.7).abs() < 1e-12, "order {order}, t {t}: {p:?}");
+            if order == 1 {
+                let r = (det::powi(p.y - R, 2) + det::powi(p.z - R, 2)).sqrt();
+                assert!((r - R).abs() < 1e-12, "order {order}, t {t}: {r}");
+            }
+        }
+        let circles = u64::from(order == 1);
+        assert_eq!(k.blend_counts.get().circle_sections, circles, "order {order}");
+    }
+}

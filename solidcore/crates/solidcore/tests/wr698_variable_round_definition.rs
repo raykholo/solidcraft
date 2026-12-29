@@ -445,3 +445,108 @@ fn a_variable_round_rebuilt_from_its_record_is_its_definition() {
     // S, not B: the net is off it, within the bound
     assert!(off_net > 0.0 && off_net <= round.bound, "{off_net:e}");
 }
+
+/// Shell's offset and trim checks visit many section parameters at one station. The
+/// circle has radius `r sqrt(1 - r'^2 / (1 + 2 r'^2))`: intersect the radius-r ball
+/// with `(p - m) . m' = -r r'`, where `|m'|^2 = 1 + 2 r'^2`. Its construction is
+/// independent of the section parameter, including after swapping the surface's axes.
+#[test]
+fn a_variable_round_reuses_its_circle_without_changing_any_partial() {
+    use solidcore::surface::procedural_blend::BlendCounts;
+
+    for swapped in [false, true] {
+        let k = kernel();
+        let mut s = build(&k).surface.expect("the variable round's definition");
+        if swapped {
+            s.swap_uv(&k).expect("swap the round's axes");
+        }
+        k.blend_counts.set(BlendCounts::default());
+        // Distinct orders must not reuse one another's truncated series. At each
+        // order, five section points need just one circle for each of three stations.
+        for (ls, lt) in [(0, 0), (1, 2), (1, 1), (2, 1)] {
+            for along in [0.21 * L, 0.49 * L, 0.73 * L] {
+                for j in 0..=4 {
+                    let across = f64::from(j) / 4.0;
+                    let (uv, hu, hv) = if swapped {
+                        (Point2::new(across, along), lt, ls)
+                    } else {
+                        (Point2::new(along, across), ls, lt)
+                    };
+                    let flags = solidcore::nurbs::b_spline_surface_n_lib::p2::EvaluateFlags {
+                        only_upper_half: false,
+                        non_zero_tangents: false,
+                        ..Default::default()
+                    };
+                    let case = format!("swapped {swapped}, orders {ls},{lt}, uv {uv:?}");
+                    let got = s
+                        .evaluate_simple(&k, uv, hu, hv, flags)
+                        .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                    // A fresh kernel has no identity memo: it reconstructs the circle
+                    // using the original arithmetic. Compare all partials bit for bit.
+                    let fresh = kernel();
+                    let want = s
+                        .evaluate_simple(&fresh, uv, hu, hv, flags)
+                        .unwrap_or_else(|e| panic!("{case}, fresh: {e:?}"));
+                    for (a, b) in got.iter().flatten().zip(want.iter().flatten()) {
+                        assert_eq!(
+                            [a.x.to_bits(), a.y.to_bits(), a.z.to_bits()],
+                            [b.x.to_bits(), b.y.to_bits(), b.z.to_bits()],
+                            "{case}"
+                        );
+                    }
+                    let (dr, dp) = off_circle(along, got[0][0]);
+                    assert!(dr.abs() < 1e-9 && dp.abs() < 1e-9, "{case}: {dr:e} {dp:e}");
+                    assert_eq!(fresh.blend_counts.get().circle_sections, 1, "{case}");
+                }
+            }
+        }
+        let counts = k.blend_counts.get();
+        assert_eq!(counts.evaluations, 60, "swapped {swapped}: {counts:?}");
+        assert_eq!(counts.circle_sections, 12, "swapped {swapped}: {counts:?}");
+    }
+}
+
+/// The same rows as Shell evaluates on an implicit offset of the round. Its point is
+/// S + d N, so its distance from S is |d| = 1 mm; changing d's sign must keep that size.
+#[test]
+fn offsets_of_a_variable_round_reuse_circles_and_keep_their_distance() {
+    use solidcore::surface::procedural_blend::BlendCounts;
+
+    for distance in [-1.0, 1.0] {
+        let k = kernel();
+        let s = build(&k).surface.expect("the variable round's definition");
+        let offset = OffsetSurface::new(&k, distance, s.clone(), true, 0)
+            .expect("the round's implicit offset");
+        let flags = solidcore::nurbs::b_spline_surface_n_lib::p2::EvaluateFlags {
+            only_upper_half: true,
+            non_zero_tangents: false,
+            ..Default::default()
+        };
+        k.blend_counts.set(BlendCounts::default());
+        for j in 1..=3 {
+            let uv = Point2::new(0.37 * L, f64::from(j) / 4.0);
+            let case = format!("offset {distance}, uv {uv:?}");
+            let got = offset
+                .evaluate_simple(&k, uv, 1, 1, flags)
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            let fresh = kernel();
+            let want = offset
+                .evaluate_simple(&fresh, uv, 1, 1, flags)
+                .unwrap_or_else(|e| panic!("{case}, fresh: {e:?}"));
+            for (a, b) in got.iter().flatten().zip(want.iter().flatten()) {
+                assert_eq!(
+                    [a.x.to_bits(), a.y.to_bits(), a.z.to_bits()],
+                    [b.x.to_bits(), b.y.to_bits(), b.z.to_bits()],
+                    "{case}"
+                );
+            }
+            // Use another kernel so this independent point evaluation does not enter
+            // the offset's work count or fill its station memo at another order.
+            let base = s
+                .evaluate_point(&fresh, uv)
+                .unwrap_or_else(|e| panic!("{case}, base: {e:?}"));
+            assert!((got[0][0].distance(base) - 1.0).abs() < 1e-9, "{case}");
+        }
+        assert_eq!(k.blend_counts.get().circle_sections, 1, "offset {distance}");
+    }
+}

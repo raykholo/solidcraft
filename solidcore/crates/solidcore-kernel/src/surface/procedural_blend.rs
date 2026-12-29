@@ -142,6 +142,9 @@ pub struct BlendCounts {
     /// Not the fork's (#2510): evaluations a blend's net answered for its definition
     /// ([`ProceduralBlend::net_answers`]), each a B-spline evaluation.
     pub net_evaluations: u64,
+    /// Order-1 section circles constructed from solved stations. Points at another
+    /// section parameter reuse the circle at the same station and evaluation orders.
+    pub circle_sections: u64,
 }
 
 /// `SmBlendNetScope`, with the tolerance its caller asks for (#2510), for every definition
