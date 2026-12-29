@@ -25,7 +25,7 @@ use super::{
 };
 use crate::body::{Body, Contract, Expect, FinishJudge};
 use crate::boolean::boolean;
-use crate::session::{code_back, code_now, note, note_back, read_body, with_body};
+use crate::session::{failed_so_far, failure_back, note, note_back, read_body, with_body};
 use crate::{BooleanOp, Error, Result};
 
 const CALL: &str = "chamfer_past_end_face";
@@ -76,10 +76,10 @@ pub(super) fn completed(
     asked: Asked<'_>,
     build: impl FnOnce(&Body, Option<&crate::Order>) -> Result<Blended>,
 ) -> Result<Blended> {
-    let (noted, code) = (note(), code_now());
+    let (noted, failed) = (note(), failed_so_far());
     let laid_out = or_none(planned(asked))?;
     note_back(noted);
-    code_back(code);
+    failure_back(failed);
     let Some(planned) = laid_out else {
         return build(asked.body, asked.order);
     };
@@ -89,7 +89,7 @@ pub(super) fn completed(
         return Err(Error::ChangedMeanwhile);
     }
     let made = build(&copy, order.as_ref())?;
-    let (noted, code) = (note(), code_now());
+    let (noted, failed) = (note(), failed_so_far());
     let finished = or_none(crate::attempts::run_opt(
         "ops.blend.chamfer_past_end_face",
         || cut_what_is_left(&planned, &copy, &made.made, asked),
@@ -102,7 +102,7 @@ pub(super) fn completed(
         (out, made)
     } else {
         note_back(noted);
-        code_back(code);
+        failure_back(failed);
         (copy, made)
     };
     if asked.body.take_from_unchanged(&out, planned.seen) {

@@ -5924,3 +5924,117 @@ fn a_chamfer_past_a_leaning_end_face_with_other_sizes_faces_and_edges() {
         401.0 / 3.0 + 250.0 - 125.0 / 3.0,
     );
 }
+
+/// The sizes by the face they are along, each way round: 6 up the side and 5 along the bottom, asked
+/// from the side or from the bottom, and as 6 up the side at the angle whose tangent is 5 / 6 to it.
+/// Each takes the 160.4 of [`a_chamfer_past_a_leaning_end_face_with_other_sizes_faces_and_edges`].
+/// The other way round, 5 up the side and 6 along the bottom, is `5 * 30` of the block and
+/// `10 (2 - 4 (1 / 2 + 1 / 6) / 2 + 8 / 36)` of the lip, `150 + 80 / 9`.
+#[test]
+fn a_chamfer_past_a_leaning_end_face_keeps_each_size_on_its_face() {
+    all_fixes();
+    let (side, down) = ([-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
+    let angle = ChamferSecond::Angle(det::atan2(5.0, 6.0));
+    for (what, first, second, facing, want) in [
+        ("6 up", 6.0, ChamferSecond::Distance(5.0), side, 160.4),
+        ("5 along", 5.0, ChamferSecond::Distance(6.0), down, 160.4),
+        ("6 up at an angle", 6.0, angle, side, 160.4),
+        (
+            "5 up",
+            5.0,
+            ChamferSecond::Distance(6.0),
+            side,
+            150.0 + 80.0 / 9.0,
+        ),
+    ] {
+        for mirrored in [false, true] {
+            let what = format!("{what}, mirrored {mirrored}");
+            let body = lipped_block([2.0, 2.0], 0.0, mirrored);
+            let before = body.volume(1e-12).unwrap();
+            let e = edge_at(&body, [0.0, -4.0, 0.0]);
+            let facing = if mirrored {
+                [-facing[0], facing[1], facing[2]]
+            } else {
+                facing
+            };
+            chamfer_sides_facing(&body, &[e], first, second, facing)
+                .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            took(&what, &body, before, want);
+        }
+    }
+}
+
+/// A slanted face at both ends of the edge: the side runs on 2 past the back and 2 past the front,
+/// and a 5 mm chamfer goes on behind both slants. It takes `10 * 12.5` of the block and `26 / 3` of
+/// each lip, `427 / 3`; a wedge of 4.5 stayed at each end.
+#[test]
+fn a_chamfer_past_a_leaning_face_at_each_end_takes_both_wedges() {
+    all_fixes();
+    let outline = [
+        [0.0, 2.0],
+        [0.0, -12.0],
+        [2.0, -10.0],
+        [20.0, -10.0],
+        [20.0, 0.0],
+        [2.0, 0.0],
+    ];
+    let body = prism(&outline, 30.0);
+    let before = body.volume(1e-12).unwrap();
+    let e = edge_at(&body, [0.0, -4.0, 0.0]);
+    let made = blend(&body, Blend::Chamfer, &[e], &[5.0], &[], Corners::Filled).unwrap();
+    assert_eq!(made.made.len(), 1, "its one face");
+    took("both ends", &body, before, 427.0 / 3.0);
+}
+
+/// Chamfers whose corners are asked for as facets are not cut one after the other: what is left
+/// behind the slanted face is cut from the chamfers as they were built. Two of the front corner's
+/// three edges are picked, where a facet is the mitre: the 342 of
+/// [`a_chamfer_past_a_leaning_end_face_with_other_sizes_faces_and_edges`].
+#[test]
+fn a_chamfer_past_a_leaning_end_face_beside_a_facet_takes_the_wedge() {
+    all_fixes();
+    let body = lipped_block([2.0, 2.0], 0.0, false);
+    let before = body.volume(1e-12).unwrap();
+    let picks = [
+        edge_at(&body, [0.0, -4.0, 0.0]),
+        edge_at(&body, [10.0, -10.0, 0.0]),
+    ];
+    let facet = BlendOptions {
+        chamfer_corner: ChamferCorner::Facet,
+        ..BlendOptions::default()
+    };
+    blend_with(
+        &body,
+        Blend::Chamfer,
+        &picks,
+        &[5.0],
+        &[],
+        Corners::Filled,
+        facet,
+    )
+    .unwrap();
+    took("a facet", &body, before, 342.0);
+}
+
+/// Where the face behind the corner runs on past the edge's end within the chamfer, the chamfer
+/// ends as it always did (solidcraft#33634): the lip slants away from the edge's end here, from
+/// (0, 0) out to (2, 2), and the part goes on beside it to y = 10. The 5 mm chamfer is `5 - x` high
+/// at `x` from the side. It runs `10 + x` long up to the slant, x = 2, and `12` long past it, where
+/// it stops at the slanted face's far corner, y = 2: `80 + 22 / 3 + 54`, `424 / 3`.
+#[test]
+fn a_chamfer_beside_a_wall_that_runs_on_past_its_edge_still_ends_there() {
+    all_fixes();
+    let outline = [
+        [0.0, 0.0],
+        [0.0, -10.0],
+        [20.0, -10.0],
+        [20.0, 10.0],
+        [2.0, 10.0],
+        [2.0, 2.0],
+    ];
+    let body = prism(&outline, 30.0);
+    let before = body.volume(1e-12).unwrap();
+    let e = edge_at(&body, [0.0, -4.0, 0.0]);
+    blend(&body, Blend::Chamfer, &[e], &[5.0], &[], Corners::Filled).unwrap();
+    took("a wall that runs on", &body, before, 424.0 / 3.0);
+}
