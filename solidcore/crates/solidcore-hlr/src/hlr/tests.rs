@@ -5933,6 +5933,105 @@ fn a_few_hundred_placements_draw_as_one() {
 }
 
 #[test]
+fn a_line_tangent_to_a_projected_ellipse_splits_at_its_double_root() {
+    let opts = Options::default();
+    let defs = [prepare(&cuboid([0.; 3], [1.; 3]), &opts).unwrap()];
+    let scene = [identity(0, [0.; 3])];
+    let view = View::new(Vec3::new(0., 0., -1.), Vec3::new(0., 1., 0.)).unwrap();
+    let ctx = context(&defs, &scene, &view, &opts, &never).unwrap();
+    let arc = C3::Arc {
+        o: Vec3::ZERO,
+        x: Vec3::X,
+        y: Vec3::Y,
+        r: [4., 2.],
+        range: [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2],
+    };
+    #[allow(clippy::items_after_statements)] // the track helper beside its one test
+    fn track(curve: &C3, range: [f64; 2]) -> Track<'_> {
+        Track {
+            placement: 0,
+            curve,
+            range,
+            source: Source::Edge {
+                edge: 0,
+                tangent: false,
+            },
+            acc: CurveAccuracy::Analytic,
+            own: Vec::new(),
+            bound: 0.,
+            own_eps: 1e-6,
+            samples: Vec::new(),
+            sags: Vec::new(),
+            splits: Vec::new(),
+        }
+    }
+    // x = 4 cos(s): x = 4 has the double root s = 0. The y = 2 sin(s) ordinate
+    // is zero there, halfway along the line from y = -4 to 4. x = 2 is a neighbouring
+    // secant, with roots +/-pi/3 and line parameters 1/2 +/-sqrt(3)/8.
+    for (name, x, seed, angle, line_t) in [
+        ("tangent from above", 4., 0.001, 0., 0.5),
+        ("tangent from below", 4., -0.001, 0., 0.5),
+        (
+            "upper secant",
+            2.,
+            1.04,
+            std::f64::consts::PI / 3.,
+            0.5 + 3f64.sqrt() / 8.,
+        ),
+        (
+            "lower secant",
+            2.,
+            -1.04,
+            -std::f64::consts::PI / 3.,
+            0.5 - 3f64.sqrt() / 8.,
+        ),
+    ] {
+        let line = C3::Line {
+            a: Vec3::new(x, -4., 0.),
+            b: Vec3::new(x, 4., 0.),
+        };
+        let tracks = [track(&arc, arc.domain()), track(&line, [0., 1.])];
+        for reverse in [false, true] {
+            let result = if reverse {
+                refine(&tracks, &ctx, 1, line_t, 0, seed).map(|(t, s)| (s, t))
+            } else {
+                refine(&tracks, &ctx, 0, seed, 1, line_t)
+            };
+            let (s, t) = result.unwrap_or_else(|| panic!("{name}, reverse {reverse}: no root"));
+            assert!((s - angle).abs() <= 1e-12, "{name}, reverse {reverse}: {s}");
+            assert!((t - line_t).abs() <= 1e-12, "{name}, reverse {reverse}: {t}");
+        }
+    }
+    let miss = C3::Line {
+        a: Vec3::new(4.0001, -4., 0.),
+        b: Vec3::new(4.0001, 4., 0.),
+    };
+    let tracks = [track(&arc, arc.domain()), track(&miss, [0., 1.])];
+    assert!(refine(&tracks, &ctx, 0, 0.001, 1, 0.5).is_none());
+
+    let edge_on = C3::Arc {
+        o: Vec3::ZERO,
+        x: Vec3::X,
+        y: Vec3::Z,
+        r: [4., 2.],
+        range: arc.domain(),
+    };
+    for y in [0., 1.] {
+        let parallel = C3::Line {
+            a: Vec3::new(-5., y, 0.),
+            b: Vec3::new(5., y, 0.),
+        };
+        let tracks = [track(&edge_on, edge_on.domain()), track(&parallel, [0., 1.])];
+        // The projected conic lies on y = 0: an overlap at y = 0, no root at y = 1.
+        assert_eq!(
+            refine(&tracks, &ctx, 0, 0.001, 1, 0.5).is_some(),
+            y == 0.,
+            "y {y}"
+        );
+    }
+}
+
+#[test]
 fn chords_only_near_each_other_still_meet_their_crossings() {
     // An arc of radius 1000 sampled as one chord (sag about 5 mm) and a line 1 mm off that chord
     // toward the arc's bulge: all four ends lie within the sag of the other chord, yet the arc

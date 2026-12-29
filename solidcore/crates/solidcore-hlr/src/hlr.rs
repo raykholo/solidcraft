@@ -2293,12 +2293,18 @@ fn classify_track(t: &Track, ctx: &Ctx, shadows: &ShadowIndex) -> Result<Vec<Pie
         *a == *b
             || ((*a - *b).abs() <= 1e-10 * span && c.at(*a).dist(c.at(*b)) <= 1e-9 * scale.max(1.))
     });
+    if matches!(c, C3::Arc { .. }) {
+        eprintln!("DIAG cuts placement={} source={:?} curve={c:?} cuts={cuts:?}", t.placement, t.source);
+    }
     let mut pieces: Vec<Piece> = Vec::new();
     for w in cuts.windows(2) {
         let (Some(&a), Some(&b)) = (w.first(), w.get(1)) else {
             continue;
         };
         for (r, vis) in classify_range(t, a, b, ctx)? {
+            if matches!(c, C3::Arc { .. }) {
+                eprintln!("DIAG classified placement={} source={:?} input={a:.17e}..{b:.17e} range={r:?} visibility={vis:?}", t.placement, t.source);
+            }
             let vis = if vis == Visibility::Visible && in_shadow(t, r, scene, view, shadows) {
                 Visibility::Uncertain
             } else {
@@ -2411,6 +2417,12 @@ fn classify_track(t: &Track, ctx: &Ctx, shadows: &ShadowIndex) -> Result<Vec<Pie
             })
             .map(|(_, sag)| *sag)
             .fold(0., f64::max);
+    }
+    if matches!(c, C3::Arc { .. }) {
+        for piece in &pieces {
+            let ends = piece.t.map(|s| view.screen(p.apply(c.at(s))));
+            eprintln!("DIAG kept placement={} source={:?} range={:?} visibility={:?} ends={ends:?}", t.placement, t.source, piece.t, piece.visibility);
+        }
     }
     Ok(pieces)
 }
@@ -4153,7 +4165,6 @@ fn crossings_past_of(
     })?;
     drop(parted);
     let found: Vec<Crossing> = kept.into_iter().flatten().collect();
-    let count = found.len();
     let refined = ctx.map(&found, 256, |&(ta, ia, u, tb, ib, v)| {
         Ok(refine(
             tracks_ro,
@@ -4164,7 +4175,12 @@ fn crossings_past_of(
             sample_param(tracks_ro, tb, ib, v),
         ))
     })?;
-    for (&(ta, _, _, tb, _, _), (pa, pb)) in found.iter().zip(refined) {
+    let count = refined.iter().filter(|crossing| crossing.is_some()).count();
+    for (&(ta, _, _, tb, _, _), crossing) in found.iter().zip(refined) {
+        eprintln!("DIAG crossing tracks={ta},{tb} result={crossing:?}");
+        let Some((pa, pb)) = crossing else {
+            continue;
+        };
         if let Some(t) = tracks.get_mut(ta) {
             t.splits.push(pa);
         }
@@ -4439,6 +4455,7 @@ fn contact_splits(tracks: &mut [Track], ctx: &Ctx, needed: &[bool]) {
             // a cut at the edge's own end changes nothing
             let span = edge.range[1] - edge.range[0];
             if t > edge.range[0] + 1e-12 * span && t < edge.range[1] - 1e-12 * span {
+                eprintln!("DIAG contact track={ei} placement={} source={:?} t={t:.17e} point={:?}", edge.placement, edge.source, edge.c3().at(t));
                 edge.splits.push(t);
             }
         }
@@ -4478,12 +4495,28 @@ fn sample_param(tracks: &[Track], t: usize, i: usize, f: f64) -> f64 {
     }
 }
 
-/// Newton refinement of a crossing on the exact projected curves; keeps the linear estimate
-/// when the curves are tangent or the iteration leaves the curves' ranges.
-fn refine(tracks: &[Track], ctx: &Ctx, ta: usize, sa: f64, tb: usize, sb: f64) -> (f64, f64) {
+/// Refines a crossing on the exact projected curves. A line and conic are solved in closed
+/// form, including a double root at tangency; a chord's near miss is not a crossing. Other
+/// curves use Newton refinement, keeping the estimate when the Jacobian is singular or the
+/// iteration leaves the curves' ranges.
+fn refine(tracks: &[Track], ctx: &Ctx, ta: usize, sa: f64, tb: usize, sb: f64) -> Option<(f64, f64)> {
     let (Some(a), Some(b)) = (tracks.get(ta), tracks.get(tb)) else {
-        return (sa, sb);
+        return Some((sa, sb));
     };
+    let result = match (a.c3(), b.c3()) {
+        (C3::Arc { .. }, C3::Line { .. }) => refine_arc_line(a, b, ctx, sa, sb),
+        (C3::Line { .. }, C3::Arc { .. }) => {
+            refine_arc_line(b, a, ctx, sb, sa).map(|(t, s)| (s, t))
+        }
+        _ => return Some(refine_newton(a, b, ctx, sa, sb)),
+    };
+    let original = refine_newton(a, b, ctx, sa, sb);
+    eprintln!("DIAG dispatched placements={},{} sources={:?},{:?} seed={sa:.17e},{sb:.17e} original={original:?} exact={result:?}", a.placement, b.placement, a.source, b.source);
+    result
+}
+
+/// Newton refinement for curve pairs without a closed-form projected intersection.
+fn refine_newton(a: &Track, b: &Track, ctx: &Ctx, sa: f64, sb: f64) -> (f64, f64) {
     let (Some(pa), Some(pb)) = (ctx.scene.get(a.placement), ctx.scene.get(b.placement)) else {
         return (sa, sb);
     };
@@ -4503,6 +4536,7 @@ fn refine(tracks: &[Track], ctx: &Ctx, ta: usize, sa: f64, tb: usize, sb: f64) -
         let det = ja[0] * (-jb[1]) - (-jb[0]) * ja[1];
         if det.abs() <= 1e-14 * (1. + ja[0].abs() + ja[1].abs()) * (1. + jb[0].abs() + jb[1].abs())
         {
+            eprintln!("DIAG newton_singular placements={},{} sources={:?},{:?} seed={sa:.17e},{sb:.17e} iterate={s:.17e},{t:.17e} det={det:.17e} residual={f:?}", a.placement, b.placement, a.source, b.source);
             return (sa, sb);
         }
         let ds = (-f[0] * (-jb[1]) - (-jb[0]) * (-f[1])) / det;
@@ -4513,18 +4547,81 @@ fn refine(tracks: &[Track], ctx: &Ctx, ta: usize, sa: f64, tb: usize, sb: f64) -
             break;
         }
     }
+    let result = crossing_parameters(a, b, [sa, sb], [s, t]);
+    eprintln!("DIAG newton_exit placements={},{} sources={:?},{:?} seed={sa:.17e},{sb:.17e} iterate={s:.17e},{t:.17e} accepted={result:?}", a.placement, b.placement, a.source, b.source);
+    result.unwrap_or((sa, sb))
+}
+
+/// Solves `A cos(s) + B sin(s) = C`, the signed distance of a projected conic from a line.
+/// Newton's two-parameter Jacobian vanishes at a tangent root, even though its angle is known
+/// in closed form. Choose the root nearest the chord's estimate, on the same parameter turn.
+fn refine_arc_line(arc: &Track, line: &Track, ctx: &Ctx, sa: f64, sb: f64) -> Option<(f64, f64)> {
+    let C3::Arc { o, x, y, r, .. } = arc.c3() else {
+        return None;
+    };
+    let C3::Line { a, b } = line.c3() else {
+        return None;
+    };
+    let (pa, pb) = (ctx.scene.get(arc.placement)?, ctx.scene.get(line.placement)?);
+    let screen = |v: Vec3| ctx.view.screen(v);
+    let u = screen(pa.world_dir(*x * r[0]));
+    let v = screen(pa.world_dir(*y * r[1]));
+    let direction = screen(pb.world_dir(*b - *a));
+    let offset = screen(pb.apply(*a) - pa.apply(*o));
+    let cross = |p: [f64; 2]| p[0] * direction[1] - p[1] * direction[0];
+    let (aa, bb, cc) = (cross(u), cross(v), cross(offset));
+    let radius = det::hypot(aa, bb);
+    let length2 = direction[0] * direction[0] + direction[1] * direction[1];
+    eprintln!("DIAG arc_line placements={},{} sources={:?},{:?} seed={sa:.17e},{sb:.17e} coefficients={aa:.17e},{bb:.17e},{cc:.17e} radius={radius:.17e} length2={length2:.17e}", arc.placement, line.placement, arc.source, line.source);
+    if length2 == 0. {
+        // A line seen end-on: keep the point contact supplied by the chords.
+        return Some((sa, sb));
+    }
+    if radius == 0. {
+        // A conic seen on a parallel line either lies on the line or never meets it.
+        // An overlap has no isolated angular root; its chords supply the boundary.
+        return (cc == 0.).then_some((sa, sb));
+    }
+    let ratio = cc / radius;
+    if !(-1. ..=1.).contains(&ratio) {
+        eprintln!("DIAG arc_line_no_root ratio={ratio:.17e}");
+        return None;
+    }
+    let phase = det::atan2(bb, aa);
+    let half = det::acos(ratio);
+    let tau = std::f64::consts::TAU;
+    let result = [phase - half, phase + half]
+        .into_iter()
+        .filter_map(|base| {
+            let s = base + tau * ((sa - base) / tau).round();
+            let delta = screen(pa.apply(arc.c3().at(s)) - pb.apply(*a));
+            let t = (delta[0] * direction[0] + delta[1] * direction[1]) / length2;
+            crossing_parameters(arc, line, [sa, sb], [s, t])
+        })
+        .min_by(|a, b| (a.0 - sa).abs().total_cmp(&(b.0 - sa).abs()));
+    eprintln!("DIAG arc_line_result placements={},{} sources={:?},{:?} seed={sa:.17e},{sb:.17e} ratio={ratio:.17e} phase={phase:.17e} half={half:.17e} exact={result:?}", arc.placement, line.placement, arc.source, line.source);
+    result
+}
+
+/// Keeps a refined crossing within its tracks and near its original chord pair.
+fn crossing_parameters(
+    a: &Track,
+    b: &Track,
+    [sa, sb]: [f64; 2],
+    [s, t]: [f64; 2],
+) -> Option<(f64, f64)> {
     let ok = |x: f64, r: [f64; 2]| {
         x.is_finite() && x >= r[0] - 1e-12 * (r[1] - r[0]) && x <= r[1] + 1e-12 * (r[1] - r[0])
     };
     let close = (s - sa).abs() <= 0.5 * (a.range[1] - a.range[0])
         && (t - sb).abs() <= 0.5 * (b.range[1] - b.range[0]);
     if ok(s, a.range) && ok(t, b.range) && close {
-        (
+        Some((
             vec::clamp_to(s, a.range[0], a.range[1]),
             vec::clamp_to(t, b.range[0], b.range[1]),
-        )
+        ))
     } else {
-        (sa, sb)
+        None
     }
 }
 

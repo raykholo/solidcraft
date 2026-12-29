@@ -491,6 +491,134 @@ mod tests {
     use solidcore_record::brep::Curve;
 
     #[test]
+    #[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+    fn stacked_rounded_blocks_split_their_shared_rim_at_the_exact_silhouette() {
+        use crate::sweep::{extrude, Curve as SweepCurve, DraftCorner};
+        use std::f64::consts::{FRAC_PI_2, PI};
+
+        crate::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
+            .unwrap();
+        // A 30 x 40 footprint with r = 4 corners removes four 4 x 4 squares and restores
+        // four quarter-disks: A = 1200 - 64 + 16*pi. At height 6 its volume is
+        // V = 6816 + 96*pi mm^3. Two touching copies have box 30 x 40 x 12.
+        let arc = |cx: f64, cy: f64, from: f64| SweepCurve::Arc {
+            center: [cx, cy, 0.],
+            axis: [0., 0., 1.],
+            reference: [1., 0., 0.],
+            radius: 4.,
+            start: from,
+            end: from + FRAC_PI_2,
+        };
+        let line = |a: [f64; 2], b: [f64; 2]| SweepCurve::Line {
+            start: [a[0], a[1], 0.],
+            end: [b[0], b[1], 0.],
+        };
+        let profile = [
+            line([-11., -20.], [11., -20.]),
+            arc(11., -16., -FRAC_PI_2),
+            line([15., -16.], [15., 16.]),
+            arc(11., 16., 0.),
+            line([11., 20.], [-11., 20.]),
+            arc(-11., 16., FRAC_PI_2),
+            line([-15., 16.], [-15., -16.]),
+            arc(-11., -16., PI),
+        ];
+        let body = extrude(&profile, [0., 0., 1.], 6., 0., DraftCorner::default(), true).unwrap();
+        let expected_volume = 6816. + 96. * PI;
+        let volume = body.volume(1e-8).unwrap();
+        assert!((volume - expected_volume).abs() <= 1e-8 * expected_volume);
+        let (record, _) = body.to_record().unwrap();
+        let opts = Options::default();
+        let def = prepare(&record, &opts).unwrap();
+        assert_eq!(def.report.surfaces.get("cylinder"), Some(&4));
+        assert_eq!(def.report.surfaces.get("plane"), Some(&6));
+        assert_eq!(def.report.curves.get("circle_arc/circle"), Some(&8));
+        assert_eq!(def.report.curves.get("line/line"), Some(&16));
+        let rotation = [
+            Vec3::new(1., 0., 0.),
+            Vec3::new(0., 1., 0.),
+            Vec3::new(0., 0., 1.),
+        ];
+        let scene = [0., 6.].map(|z| Placement {
+            body: 0,
+            rotation,
+            translation: Vec3::new(0., 0., z),
+        });
+        let allowance = 1e-7 + 1e-9 * 2644f64.sqrt();
+        // The second sight direction mirrors the first in Y, exchanging the corner pairs.
+        // For either, n = (dy,-dx,0)/sqrt(dx^2+dy^2) and -n solve n dot d = 0.
+        for dy in [50., -50.] {
+            let view = View::new(Vec3::new(-70., dy, -114.), Vec3::new(0., 0., 1.))
+                .unwrap_or_else(|e| panic!("dy {dy}: view: {e:?}"));
+            let drawing = hidden_lines(std::slice::from_ref(&def), &scene, &view, &opts, &|| false)
+                .unwrap_or_else(|e| panic!("dy {dy}: drawing: {e:?}"));
+            assert!(drawing.unsupported.is_empty(), "dy {dy}");
+            for side in [1., -1.] {
+                let nx = side * dy / 7400f64.sqrt();
+                let ny = side * 70. / 7400f64.sqrt();
+                let (cx, cy) = (11. * nx.signum(), 16. * ny.signum());
+                let target = view.screen(Vec3::new(cx + 4. * nx, cy + 4. * ny, 6.));
+                let mut split_parameters = Vec::new();
+                for (placement, local_z) in [(0, 6.), (1, 0.)] {
+                    let case = format!("dy {dy}, side {side}, placement {placement}");
+                    let edge = record
+                        .edges
+                        .iter()
+                        .position(|e| {
+                            matches!(&e.curve, Curve::Circle { frame, .. }
+                                if (frame.origin[0] - cx).abs() < 1e-9
+                                    && (frame.origin[1] - cy).abs() < 1e-9
+                                    && (frame.origin[2] - local_z).abs() < 1e-9)
+                        })
+                        .unwrap_or_else(|| panic!("{case}: rim"));
+                    let rim = drawing
+                        .lines
+                        .iter()
+                        .find(|l| {
+                            l.placement == placement
+                                && matches!(l.source, Source::Edge { edge: e, .. } if e == edge)
+                        })
+                        .unwrap_or_else(|| panic!("{case}: line"));
+                    assert_eq!(rim.pieces.len(), 2, "{case}: {rim:?}");
+                    let (before, after) = (&rim.pieces[0], &rim.pieces[1]);
+                    assert!(
+                        matches!(
+                            (before.visibility, after.visibility),
+                            (Visibility::Visible, Visibility::Hidden)
+                                | (Visibility::Hidden, Visibility::Visible)
+                        ),
+                        "{case}: {rim:?}"
+                    );
+                    assert_eq!(before.accuracy, CurveAccuracy::Analytic);
+                    assert_eq!(after.accuracy, CurveAccuracy::Analytic);
+                    let (Some(Seg2::Conic { b, .. }), Some(Seg2::Conic { a, .. })) =
+                        (before.geometry.last(), after.geometry.first())
+                    else {
+                        panic!("{case}: conics: {rim:?}");
+                    };
+                    for p in [a, b] {
+                        let error = det::hypot(p.x - target[0], p.y - target[1]);
+                        assert!(
+                            error <= allowance,
+                            "{case}: error {error:e}, allowance {allowance:e}"
+                        );
+                    }
+                    assert_eq!(before.t[1], after.t[0]);
+                    split_parameters.push(before.t[1]);
+                }
+                // These are the same circular edge with the same frame and angular speed.
+                // Its projected speed at the event is 456/sqrt(20396) mm/rad, so two
+                // independently rounded endpoints may differ by at most twice the allowance.
+                let speed = 456. / 20396f64.sqrt();
+                assert!(
+                    (split_parameters[0] - split_parameters[1]).abs() * speed <= 2. * allowance,
+                    "dy {dy}, side {side}: {split_parameters:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn procedural_and_placed_records_are_not_supported_yet() {
         let o = Options::default();
         // A cylinder side stored as a placed revolution of its seam line, under a placement
