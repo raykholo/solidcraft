@@ -16967,6 +16967,7 @@ fn join_pattern_copies(
     let Some(kept) = st.bodies.get(*first).cloned() else { return Ok(()) };
     let all_surfaces = group.iter().all(|i| st.bodies.get(*i).is_some_and(ModelBody::is_surface));
     let others: Vec<Traced> = rest.iter().filter_map(|i| st.bodies.get(*i).map(ModelBody::traced)).collect();
+    eprintln!("DIAG join pattern feature={} tools={}", f.id, others.len());
     let (joined, _) = join_union_batch(&kept.traced(), &others, true).map_err(|e| DocError::Invalid(format!("joining the pattern's copies: {e}")))?;
     let pieces = joined.body.lumps()?;
     let lineages = crate::lineage::Lineage::lumps(&joined.body, joined.lineage.as_ref(), &pieces);
@@ -19208,12 +19209,15 @@ fn join_tool_bounds(body: &Body) -> Option<solidcraft_geom::Aabb3> {
 /// set, bodies whose boxes do not meet are joined directly without intersection work.
 /// Returns the unioned body and whether every output lump is already known to lie apart.
 fn join_union_batch(base: &Traced, others: &[Traced], try_apart: bool) -> Result<(Traced, bool)> {
+    eprintln!("DIAG join batch begin tools={} try_apart={try_apart}", others.len());
     // Each union keeps the lineage of what it joins, so the joined body's faces keep
     // their names (the tool's new faces are named by their roles).
     let union = |a: &Traced, b: &Traced| -> Result<Traced> {
         #[cfg(test)]
         cost_tests::count(|c| c.join_unions += 1);
+        eprintln!("DIAG join document pair begin");
         let u = crate::flush_join::join_bodies(&a.body, &b.body, "join produced nothing")?;
+        eprintln!("DIAG join document pair end regions={}", u.material_region_count());
         Ok(Traced::step(u, &[a, b]))
     };
     match others {
@@ -19224,6 +19228,7 @@ fn join_union_batch(base: &Traced, others: &[Traced], try_apart: bool) -> Result
             // Bodies that are all apart need no intersection work: they are one body of several
             // pieces as they stand (#3455: joining 64 separate pegs took the kernel's union 4.5 s).
             if try_apart && let Some(acc) = union_all_apart(&operands) {
+                eprintln!("DIAG join document apart shortcut");
                 // When every operand is a single material region and their grown exact boxes are
                 // mutually disjoint, no two lumps in the result can touch.
                 let all_apart = operands.iter().all(|o| o.body.material_region_count() <= 1);
@@ -19236,9 +19241,16 @@ fn join_union_batch(base: &Traced, others: &[Traced], try_apart: bool) -> Result
             #[cfg(test)]
             cost_tests::count(|c| c.join_unions += 1);
             let acc = match union_all(&operands) {
-                Ok(acc) => acc,
-                Err(e) => others.iter().try_fold(base.clone(), |acc, other| union(&acc, other)).map_err(|_| e)?,
+                Ok(acc) => {
+                    eprintln!("DIAG join batch success regions={}", acc.body.material_region_count());
+                    acc
+                }
+                Err(e) => {
+                    eprintln!("DIAG join batch failed, document fallback: {e}");
+                    others.iter().try_fold(base.clone(), |acc, other| union(&acc, other)).map_err(|_| e)?
+                }
             };
+            eprintln!("DIAG join batch end regions={}", acc.body.material_region_count());
             Ok((acc, false))
         }
     }
@@ -19545,6 +19557,7 @@ fn separate_touching(
     }
     // Pieces sharing a face are one solid: each group is listed under its least piece.
     let contacts = mb.body.region_contacts()?;
+    eprintln!("DIAG join separate feature={joining_feature} regions={n} contacts={}", contacts.len());
     let mut root: Vec<usize> = (0..n).collect();
     let find = |root: &[usize], mut k: usize| {
         while let Some(&r) = root.get(k).filter(|&&r| r != k) {

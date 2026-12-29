@@ -660,6 +660,7 @@ mod smlib {
 
     /// One try of [`union_all_as_read`].
     fn union_all_once(bodies: &[&Body], turn: Option<BallTurn>) -> Result<Body> {
+        eprintln!("DIAG join adapter attempt bodies={} turned={}", bodies.len(), turn.is_some());
         if bodies.len() > solidcraft_smlib::MAX_UNION_BREPS {
             return Err(KernelError::Invalid(format!("a union takes at most {} bodies", solidcraft_smlib::MAX_UNION_BREPS)));
         }

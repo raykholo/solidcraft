@@ -9,6 +9,43 @@ use solidcraft_derive::json;
 
 use crate::Session;
 
+// Private replay only: the report does not contain the vane's construction parameters.
+// Put the original design in .lane/com.sc before applying/running this diagnostic patch.
+#[test]
+fn edge_touching_vanes_private_replay() {
+    let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.lane/com.sc"))
+        .expect("private replay needs the original .lane/com.sc");
+    let (mut doc, _, _) = solidcraft_io::read_design_for_rebuild(&bytes, false)
+        .expect("private replay must decode com.sc");
+    doc.marker = None;
+    for name in ["CircularPattern1", "Combine1"] {
+        assert!(doc.features.iter().any(|f| f.name == name), "com.sc is missing {name}");
+    }
+    for feature in &doc.features {
+        eprintln!("DIAG join input {} {:?}", feature.name, feature.kind);
+    }
+    // A fresh evaluator ignores the file's saved model and runs both joins cold.
+    let mut model = solidcraft_doc::Model::new();
+    model.evaluate(&doc);
+    for result in &model.results {
+        eprintln!("DIAG join feature {} error={:?}", result.name, result.error);
+        assert!(result.error.is_none(), "{}: {:?}", result.name, result.error);
+    }
+    let state = model.state();
+    assert_eq!(state.bodies.len(), 20, "the report expects twenty separate vanes");
+    let mut total = 0.0;
+    for body in &state.bodies {
+        assert!(body.is_closed(), "{} must be closed", body.name);
+        let measured = solidcraft_kernel::measure(&body.body)
+            .unwrap_or_else(|e| panic!("measure {}: {e:?}", body.name));
+        eprintln!("DIAG join output {} volume={:.12}", body.name, measured.volume);
+        total += measured.volume;
+    }
+    // Printed values are observations, not an oracle: the report's rounded volumes
+    // are not an independently derived volume of the unavailable construction.
+    eprintln!("DIAG join total volume={total:.12}");
+}
+
 fn run(s: &mut Session, id: &str, p: Value) -> Value {
     match s.execute(id, &p) {
         Ok(v) => v,

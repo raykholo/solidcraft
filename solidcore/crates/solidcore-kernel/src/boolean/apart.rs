@@ -93,11 +93,16 @@ pub fn union_if_apart(k: &mut Kernel, mut a: Brep, mut b: Brep) -> Result<Apart>
 /// # Errors
 /// A cancellation.
 fn proved_apart(k: &Kernel, a: &Brep, b: &Brep) -> Result<bool> {
-    let manifold = |x: &Brep| probe(crate::topology::brep::p2::is_manifold_solid(x));
+    let manifold = |x: &Brep| {
+        let result = probe(crate::topology::brep::p2::is_manifold_solid(x));
+        eprintln!("DIAG join apart manifold={result:?}");
+        result
+    };
     if a.tolerance().partial_cmp(&b.tolerance()) != Some(core::cmp::Ordering::Equal)
         || manifold(a)? != Some(true)
         || manifold(b)? != Some(true)
     {
+        eprintln!("DIAG join apart preconditions failed tolerances={:?}", [a.tolerance(), b.tolerance()]);
         return Ok(false);
     }
     let (Some(ours), Some(theirs)) = (solid_shell_faces(k, a)?, solid_shell_faces(k, b)?) else {
@@ -113,12 +118,16 @@ fn proved_apart(k: &Kernel, a: &Brep, b: &Brep) -> Result<bool> {
         return Ok(false);
     };
     if !all_apart(k, &near, &far, margin)? {
+        eprintln!("DIAG join apart vertex boxes overlap");
         return Ok(false);
     }
     let (Some(near), Some(far)) = (shell_boxes(k, a, &ours)?, shell_boxes(k, b, &theirs)?) else {
+        eprintln!("DIAG join apart shell box unavailable");
         return Ok(false);
     };
-    all_apart(k, &near, &far, margin)
+    let result = all_apart(k, &near, &far, margin);
+    eprintln!("DIAG join apart shell boxes={result:?}");
+    result
 }
 
 /// Whether every box of `ours` lies farther than `margin` from every box of `theirs`: the boxes

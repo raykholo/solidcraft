@@ -1946,8 +1946,11 @@ fn union_step(
     let mut r = match union_if_apart(k, a, b)? {
         Apart::United(r) => *r,
         Apart::NotProved(a, b) => {
+            eprintln!("DIAG join ops full boolean begin");
             booleans.store(true, Ordering::Relaxed);
-            sm::boolean_union_constrained(k, *a, *b)?
+            let made = sm::boolean_union_constrained(k, *a, *b);
+            eprintln!("DIAG join ops full boolean end ok={}", made.is_ok());
+            made?
         }
     };
     after_boolean(k, &mut r, coarser)?;
