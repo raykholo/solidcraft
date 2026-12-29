@@ -89,6 +89,7 @@ impl<'t, O: SolutionObject + 't> TopologySolver<'t, '_, O> {
     ///
     /// # Errors
     /// Invalid branches or object lists, missing local solver, and local-solve errors.
+    #[allow(clippy::print_stderr)] // unapplied diagnostic probe
     pub fn local_solve_branch(&mut self, k: &Kernel, branch: &Branch) -> Result<bool> {
         let tree1 = self.base.tree(0)?;
         let tree2 = self.base.tree(1)?;
@@ -110,6 +111,10 @@ impl<'t, O: SolutionObject + 't> TopologySolver<'t, '_, O> {
         for list1 in first_objects {
             let object1 = tree1.list(list1)?;
             if !self.may_contain_answer(&object1.bbox, &node2.bbox)? {
+                eprintln!(
+                    "DIAG topology reject object/branch boxes=({:?},{:?})",
+                    object1.bbox, node2.bbox,
+                );
                 continue;
             }
             let second_objects = if node2.aux_type == AuxDataType::ObjectList {
@@ -120,6 +125,10 @@ impl<'t, O: SolutionObject + 't> TopologySolver<'t, '_, O> {
             for list2 in second_objects {
                 let object2 = tree2.list(list2)?;
                 if !self.may_contain_answer(&object1.bbox, &object2.bbox)? {
+                    eprintln!(
+                        "DIAG topology reject object/object boxes=({:?},{:?})",
+                        object1.bbox, object2.bbox,
+                    );
                     continue;
                 }
                 if let Some(segment) = &segment {
@@ -141,6 +150,12 @@ impl<'t, O: SolutionObject + 't> TopologySolver<'t, '_, O> {
                     .ok_or_else(|| SolidError::intersect(OP_LOCAL, IntersectFailure::NotSetUp))?;
                 self.local_solves = self.local_solves.saturating_add(1);
                 let result = local.solve_it(k, self, object1.object, object2.object);
+                eprintln!(
+                    "DIAG topology local kind={:?} ok={} best_sq={}",
+                    local.kind,
+                    result.is_ok(),
+                    self.base.best_answer_so_far_sq,
+                );
                 self.local_solver = Some(local);
                 match result {
                     // (not upstream, #26689) the adapter makes the preparation and runs

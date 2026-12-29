@@ -1703,6 +1703,7 @@ pub fn face_point_clear_of_edges(
 /// Those of shape construction and the topology solver; [`QueryFailure::NoClosestPoint`] when
 /// there is no solution, [`QueryFailure::ClosestPointNotEvaluated`] when either witness does not
 /// evaluate to a finite point.
+#[allow(clippy::print_stderr)] // unapplied diagnostic probe
 pub fn closest_between_faces(
     k: &mut Kernel,
     brep: &mut Brep,
@@ -1710,6 +1711,7 @@ pub fn closest_between_faces(
     first: &[FaceId],
     second: &[FaceId],
 ) -> Result<MembersClosest> {
+    eprintln!("DIAG face sets first={first:?} second={second:?}");
     let first: Vec<FaceKey> = first.iter().map(|f| (id, *f)).collect();
     let second: Vec<FaceKey> = second.iter().map(|f| (id, *f)).collect();
     let first = Shape::new(k, &(id, &*brep), &[], &first, &[], &[])?;
@@ -1731,6 +1733,10 @@ pub fn closest_between_faces(
     let on_probe = solution_point(k, &objects, solution, 0)?;
     let on_members = solution_point(k, &objects, solution, 1)?;
     let distance = solution.start.solution_value;
+    eprintln!(
+        "DIAG face answer distance={distance} points=({on_probe:?},{on_members:?}) witness_distance={}",
+        on_probe.distance(on_members),
+    );
     let evaluated =
         |p: Point3| !p.is_undef() && p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
     if !(distance.is_finite() && distance >= 0.0 && evaluated(on_probe) && evaluated(on_members)) {

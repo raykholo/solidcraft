@@ -3213,6 +3213,7 @@ pub fn pass_sc_convergence_test<S: SurfaceEvaluate + ?Sized>(
 /// # Errors
 ///
 /// Only [`SolidError::Unported`] (upstream ignores the evaluation statuses).
+#[allow(clippy::print_stderr)] // unapplied diagnostic probe
 pub fn pass_ss_convergence_test<S1, S2>(
     k: &Kernel,
     surface: &S1,
@@ -3257,6 +3258,9 @@ where
                 *v = v.unitize_or_z();
                 let along = v.dot(unit_diff).abs();
                 if along > EFF_ZERO && along * length > EFF_ZERO * scale {
+                    eprintln!(
+                        "DIAG SS convergence points=({pnt:?},{pnt2:?}) along={along} length={length} scale={scale} tangent={v:?}"
+                    );
                     return Ok(false);
                 }
             }
@@ -3663,6 +3667,7 @@ impl<O: SolutionObject> SsGlobalSolver<'_, '_, O> {
     /// [`SolidError::Unported`] for two patch nodes when normalizing without
     /// [`SsGlobalSolver::caches`] (the patch data lives in the surface caches:
     /// `surface.surface_cache_p1`); the production solve always sets them.
+    #[allow(clippy::print_stderr)] // unapplied diagnostic probe
     pub fn may_contain_answers(&self, branch: &Branch) -> Result<bool> {
         let k = self.kernel;
         if self.base.operation == SolverOperation::Normalize {
@@ -3733,7 +3738,14 @@ impl<O: SolutionObject> SsGlobalSolver<'_, '_, O> {
             }
         }
 
-        self.base.branch_may_contain_answers(branch)
+        let possible = self.base.branch_may_contain_answers(branch)?;
+        eprintln!(
+            "DIAG SS branch possible={possible} boxes=({:?},{:?}) best_sq={}",
+            self.base.branch_node(branch, 0)?.bbox,
+            self.base.branch_node(branch, 1)?.bbox,
+            self.base.best_answer_so_far_sq,
+        );
+        Ok(possible)
     }
 }
 

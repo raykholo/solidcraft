@@ -2181,6 +2181,7 @@ impl Surface {
     ///
     /// Those of the solver and of the evaluations; `InvalidInput` for a signed directed
     /// solve without a vector (upstream dereferences `NULL`).
+    #[allow(clippy::print_stderr)] // unapplied diagnostic probe
     pub fn local_surface_solve(
         &self,
         k: &Kernel,
@@ -2217,6 +2218,14 @@ impl Surface {
 
         // Solve it
         let solution = solver.solve_it(&guess, EFF_ZERO_SQRT)?;
+
+        eprintln!(
+            "DIAG local SS op={operation:?} guess={guess:?} found={} x={:?} termination={:?} unevaluated={}",
+            solution.found,
+            solution.x,
+            solver.termination_reason(),
+            solver.guess_unevaluated(),
+        );
 
         // a guess the equations cannot evaluate (a surface without normal there, an
         // apex) is no solver solution (WR-20) and is checked by its points alone

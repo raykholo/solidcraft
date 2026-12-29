@@ -5118,6 +5118,81 @@ pub(crate) mod tests {
         }
     }
 
+    /// Axes through (0, 0, 0) and (0, 0, h), both in XY, have common normal Z.
+    /// Their length is 40, so its feet are 20 from either end. The witnesses are
+    /// (0, 0, r) and (0, 0, h - s): gap h - r - s. Volumes are 40 pi r^2
+    /// and 40 pi s^2 (1000 pi and 640 pi for the reported radii 5 and 4).
+    #[test]
+    #[allow(clippy::print_stderr)] // unapplied diagnostic probe
+    fn skew_cylinder_measurement_reports_the_common_normal_gap() {
+        all_fixes();
+        let mut correct = true;
+        for (name, cos, sin, r, s, h, mirror) in [
+            ("30 degrees", 0.866_025_403_784_438_6, 0.5, 5.0, 4.0, 9.6, 1.0),
+            ("mirrored", 0.866_025_403_784_438_6, 0.5, 5.0, 4.0, 9.6, -1.0),
+            ("60 degrees", 0.5, 0.866_025_403_784_438_6, 5.0, 4.0, 9.25, 1.0),
+            (
+                "45 degrees",
+                0.707_106_781_186_547_6,
+                0.707_106_781_186_547_6,
+                8.0,
+                3.0,
+                13.5,
+                1.0,
+            ),
+            ("perpendicular neighbour", 0.0, 1.0, 5.0, 4.0, 9.6, 1.0),
+        ] {
+            eprintln!("DIAG case={name} radii=({r},{s}) separation={h}");
+            let a = crate::make_cylinder([0.0, 0.0, -20.0], r, 40.0)
+                .unwrap_or_else(|e| panic!("{name}: first cylinder: {e:?}"));
+            let b = crate::make_cylinder([0.0, 0.0, -20.0], s, 40.0)
+                .unwrap_or_else(|e| panic!("{name}: second cylinder: {e:?}"));
+            // Row vectors: local X -> in-plane radial, Y -> Z, Z -> axis.
+            // The translation is the last row. A negative mirror reflects in XY.
+            a.transform(&[
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, mirror, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{name}: first placement: {e:?}"));
+            b.transform(&[
+                [-sin, cos, 0.0, 0.0],
+                [0.0, 0.0, mirror, 0.0],
+                [cos, sin, 0.0, 0.0],
+                [0.0, 0.0, mirror * h, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{name}: second placement: {e:?}"));
+            let (ao, bo) = (kernel_order(&a), kernel_order(&b));
+            let af = faces_on(&a, &ao, |s| matches!(s, SurfaceKind::Cone(_)));
+            let bf = faces_on(&b, &bo, |s| matches!(s, SurfaceKind::Cone(_)));
+            assert!(!af.is_empty() && !bf.is_empty(), "{name}: no walls");
+            let all_a: Vec<_> = (0..ao.faces.len()).collect();
+            let all_b: Vec<_> = (0..bo.faces.len()).collect();
+            let pa = [0.0, 0.0, mirror * r];
+            let pb = [0.0, 0.0, mirror * (h - s)];
+            for (selection, fa, fb) in [("walls", &af, &bf), ("bodies", &all_a, &all_b)] {
+                for reverse in [false, true] {
+                    eprintln!("DIAG begin case={name} selection={selection} reverse={reverse}");
+                    let (result, from, to) = if reverse {
+                        (b.closest_faces(&bo, fb, &a, &ao, fa), pb, pa)
+                    } else {
+                        (a.closest_faces(&ao, fa, &b, &bo, fb), pa, pb)
+                    };
+                    eprintln!("DIAG result={result:?}");
+                    if let Ok(c) = result {
+                        let distance_ok = (c.distance - (h - r - s)).abs() <= 1e-9;
+                        let points_ok = close(&c.from, &from) && close(&c.to, &to);
+                        correct &= distance_ok && points_ok;
+                    } else {
+                        correct = false;
+                    }
+                }
+            }
+        }
+        assert!(correct, "see DIAG rows for each case, selection and picking order");
+    }
+
     /// The selected walls of nested cylinders are 35 - 20 = 15 apart, even though their
     /// solids overlap. Preparing their common measurement B-rep must preserve both orders.
     #[test]

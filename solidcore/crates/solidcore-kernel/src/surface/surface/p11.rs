@@ -1458,6 +1458,7 @@ impl<'t, O: SolutionObject + 't> SsGlobalSolver<'t, '_, O> {
     /// the checked (`SER`) calls: `ComputeConeBoundTo`, `LocalSurfaceIntersect`,
     /// `sm_SCLocalSolve`, `LocalSurfaceSolve` and `sm_PassSSConvergenceTest`.
     #[allow(clippy::too_many_lines)]
+    #[allow(clippy::print_stderr)] // unapplied diagnostic probe
     pub fn local_solve_branch(&mut self, branch: &Branch) -> Result<bool> {
         let k = self.kernel;
         let (id1, node1) = self.base.branch_entry(branch, 0)?;
@@ -1477,11 +1478,22 @@ impl<'t, O: SolutionObject + 't> SsGlobalSolver<'t, '_, O> {
         let view1 = patch_view(OP_SS, tree1, cache1, id1)?;
         let view2 = patch_view(OP_SS, tree2, cache2, id2)?;
 
+        eprintln!(
+            "DIAG SS leaf nodes=({id1:?},{id2:?}) domains=({:?},{:?}) boxes=({:?},{:?}) best_sq={}",
+            view1.patch.aux.uv_domain,
+            view2.patch.aux.uv_domain,
+            node1.bbox,
+            node2.bbox,
+            self.base.best_answer_so_far_sq,
+        );
+
         // If the classification of the node is outside then we can quit here
         if !is_node_valid(tree1.owner(), cache1, cache1.solve_modes(), &node1)? {
+            eprintln!("DIAG SS reject first node class");
             return Ok(false);
         }
         if !is_node_valid(tree2.owner(), cache2, cache2.solve_modes(), &node2)? {
+            eprintln!("DIAG SS reject second node class");
             return Ok(false);
         }
 
@@ -1493,9 +1505,11 @@ impl<'t, O: SolutionObject + 't> SsGlobalSolver<'t, '_, O> {
 
         // Do interval tests and reject if disjoint
         if patch1.aux.uv_domain.are_disjoint(&self.uv_domain1, 0.0) {
+            eprintln!("DIAG SS reject first domain");
             return Ok(false);
         }
         if patch2.aux.uv_domain.are_disjoint(&self.uv_domain2, 0.0) {
+            eprintln!("DIAG SS reject second domain");
             return Ok(false);
         }
 
@@ -1605,6 +1619,7 @@ impl<'t, O: SolutionObject + 't> SsGlobalSolver<'t, '_, O> {
                     tol,
                 )
             {
+                eprintln!("DIAG SS reject pseudo boxes against incumbent");
                 return Ok(false);
             }
         }
@@ -1639,13 +1654,19 @@ impl<'t, O: SolutionObject + 't> SsGlobalSolver<'t, '_, O> {
         } else {
             // Minimize, normalize, maximize (SER: checked)
             let (cone_vec, cone_angle) = node1.bbox.cone_bound_to(&node2.bbox)?;
+            eprintln!(
+                "DIAG SS polar first={polar1:?} second={polar2:?} cone=({cone_vec:?},{cone_angle})"
+            );
             if polar1.is_disjoint_with_cone(cone_vec, cone_angle) {
+                eprintln!("DIAG SS reject first normal cone");
                 return Ok(false);
             }
             if polar2.is_disjoint_with_cone(cone_vec, cone_angle) {
+                eprintln!("DIAG SS reject second normal cone");
                 return Ok(false);
             }
             if polar1.are_disjoint(&polar2) {
+                eprintln!("DIAG SS reject common normals");
                 return Ok(false); // No answer
             }
         }
@@ -1666,11 +1687,13 @@ impl<'t, O: SolutionObject + 't> SsGlobalSolver<'t, '_, O> {
             uv_guess2,
         )?;
         // Have to check for normalized answers here
+        eprintln!("DIAG SS local result={found:?}");
         if let Some((x, _)) = found {
             if op != SolverOperation::Signed3dDirectedMinimize {
                 let (uv, uv2) = split(&x);
                 // (SER: checked)
                 if !pass_ss_convergence_test(k, view1.eval, uv, view2.eval, uv2)? {
+                    eprintln!("DIAG SS reject convergence uv=({uv:?},{uv2:?})");
                     found = None;
                 }
             }
@@ -1689,7 +1712,7 @@ impl<'t, O: SolutionObject + 't> SsGlobalSolver<'t, '_, O> {
             solution.objects[0] = objects[0];
             solution.objects[1] = objects[1];
             let (uv1, uv2) = split(&x);
-            if super::p1::is_point_valid_with(
+            let valid1 = super::p1::is_point_valid_with(
                 k,
                 tree1.owner(),
                 cache1,
@@ -1697,21 +1720,35 @@ impl<'t, O: SolutionObject + 't> SsGlobalSolver<'t, '_, O> {
                 uv1,
                 None,
                 self.face_queries,
-            )? && super::p1::is_point_valid_with(
-                k,
-                tree2.owner(),
-                cache2,
-                cache2.solve_modes(),
-                uv2,
-                None,
-                self.face_queries,
-            )? {
+            )?;
+            let valid2 = valid1
+                && super::p1::is_point_valid_with(
+                    k,
+                    tree2.owner(),
+                    cache2,
+                    cache2.solve_modes(),
+                    uv2,
+                    None,
+                    self.face_queries,
+                )?;
+            eprintln!(
+                "DIAG SS trim valid1={valid1} second_checked={valid1} valid2={valid2} value={value}"
+            );
+            if valid2 {
                 let key = if op == SolverOperation::Minimize || op == SolverOperation::Maximize {
                     SortKey::ByValueWithParameter
                 } else {
                     SortKey::ByFirstTwoParameters
                 };
                 self.add_sorted_solution(&solution, key, true)?;
+                eprintln!(
+                    "DIAG SS retained first value={:?}",
+                    self.base
+                        .solutions
+                        .as_slice()
+                        .first()
+                        .map(|s| s.start.solution_value),
+                );
             }
         }
 
