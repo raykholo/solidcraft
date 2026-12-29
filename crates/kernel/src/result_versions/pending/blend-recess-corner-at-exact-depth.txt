@@ -1,0 +1,1 @@
+blend: a straight round that its two end corners use up exactly leaves only its section, and a roll-over at a corner clips the round's own section, so the three edges of a recess's corner round at the recess's exact depth (#42385)
