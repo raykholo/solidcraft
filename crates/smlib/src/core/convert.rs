@@ -290,7 +290,7 @@ pub(super) fn bspline_surface_part<'s>(k: &Kernel, s: &'s Surface) -> Result<Opt
 
 /// `body` as the flat arrays the C API exports (`FlatFromBrep`).
 pub(crate) fn to_arrays(body: &Body) -> Result<Arrays> {
-    with_body("FlatFromBrep", body, |k, b| Ok(flat_from_brep(k, b)))?
+    with_body("FlatFromBrep", body, |k, b| Ok(flat_from_brep(k, b, true)))?
 }
 
 /// [`to_arrays`] of a body made to read a file's trims from: the trims it builds raise their
@@ -301,7 +301,7 @@ pub(crate) fn to_arrays(body: &Body) -> Result<Arrays> {
 /// thread's work stops it ([`with_own_body`]): a work limit there stops a trim whose edge never
 /// drops onto its surface within the tolerance (#20575).
 pub(crate) fn to_arrays_sampled_trims(body: &Body) -> Result<Arrays> {
-    with_own_body("FlatFromBrep", body, |k, b| Ok(k.with_sampled_trim_raise(|k| flat_from_brep(k, b))))?
+    with_own_body("FlatFromBrep", body, |k, b| Ok(k.with_sampled_trim_raise(|k| flat_from_brep(k, b, false))))?
 }
 
 /// One NURBS curve's arrays (`smu_AddSmBSplineCurve3d`, `smu_AddSmBSplineCurve2d`): counts and
@@ -927,8 +927,15 @@ pub(crate) fn key_of(e: EntityRef) -> ObjectRef {
 /// without a UV trim first gets SMLib's own (`GetOrCreateUVTrimCurve`); edges and wire edges,
 /// vertices and point-shell vertices, edgeuses and wire edgeuses are split apart, every index
 /// compacted for the split.
-fn flat_from_brep(k: &mut Kernel, b: &mut Brep) -> Result<Arrays> {
+///
+/// `refit_slipped`: a trim that has slipped along its edge by more than the record allows is then
+/// fitted again (#42935). A file's import does without: its trims are made in this call and are
+/// checked against the file's edges, and the work it may do is limited.
+fn flat_from_brep(k: &mut Kernel, b: &mut Brep, refit_slipped: bool) -> Result<Arrays> {
     solidcore::topology::brep::create_missing_uv_trim_curves(k, b).map_err(sc("GetOrCreateUVTrimCurve"))?;
+    if refit_slipped {
+        solidcore::topology::brep::refit_slipped_uv_trim_curves(k, b).map_err(sc("RefitSlippedUVTrimCurves"))?;
+    }
     let b: &Brep = b;
 
     // the BrepData; its records keep the B-rep's lists' order
