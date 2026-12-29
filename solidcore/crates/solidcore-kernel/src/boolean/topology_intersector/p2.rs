@@ -435,6 +435,32 @@ fn tol_of<O: Copy>(brep: &impl IntersectorBrep<O>, topo: O) -> Result<f64> {
         .ok_or(invalid(OP, "topology handle is unknown"))
 }
 
+// Temporary probe: exact curve data and evaluated coordinates, never a decision.
+#[allow(clippy::print_stderr)] // temporary deciding-branch probe
+fn diagnostic_classes<O: ClassObject>(
+    k: &Kernel,
+    brep: &impl ClassGeometry<O>,
+    classes: &[CurveClassification<O>],
+    phase: &str,
+    pair: (Option<usize>, Option<usize>),
+) -> Result<()> {
+    for (index, class) in classes.iter().enumerate() {
+        k.check_cancelled(OP_INTERSECT_TOPOLOGY)?;
+        let Some(curve) = class.curve().and_then(|c| brep.curve(c)) else {
+            continue;
+        };
+        eprintln!("DIAG {phase} pair={pair:?} curve={index} definition={curve:?}");
+        for interval in class.intervals() {
+            k.check_cancelled(OP_INTERSECT_TOPOLOGY)?;
+            let start = curve.evaluate_point(k, interval.interval.min());
+            let middle = curve.evaluate_point(k, interval.interval.evaluate(0.5));
+            let end = curve.evaluate_point(k, interval.interval.max());
+            eprintln!("DIAG {phase} pair={pair:?} curve={index} interval={:?} class={:?} points={start:?} {middle:?} {end:?}", interval.interval, interval.mid.point_class());
+        }
+    }
+    Ok(())
+}
+
 /// The curve behind a handle (a null dereference upstream for none).
 fn curve_of<O: Copy>(geometry: &impl ClassGeometry<O>, curve: Option<O>) -> Result<&Curve> {
     curve
@@ -1602,6 +1628,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
     /// [`SolidError::InvalidInput`] without a manager or B-reps, or for a face without
     /// surface.
     #[allow(clippy::too_many_lines)]
+    #[allow(clippy::print_stderr)] // temporary deciding-branch probe
     pub fn intersect_topology(
         &mut self,
         k: &Kernel,
@@ -2017,6 +2044,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     deleted.extend(list.iter().copied());
                 }
 
+                eprintln!("DIAG pair=({ii},{jj}) coincident={are_coincident} curves={} points={int_pts:?}", fi.curves_3d.len());
                 // low work - no curve or point XSects to process.
                 if fi.curves_3d.is_empty() && int_pts.is_empty() {
                     continue;
@@ -2036,6 +2064,9 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     cc1.set_point_class_parameters_mut(k, brep, false)?;
                     cc2.set_point_class_parameters_mut(k, brep, false)?;
                 }
+                eprintln!("DIAG raw pair=({ii},{jj}) coincident={are_coincident} points={int_pts:?}");
+                diagnostic_classes(k, &*brep, &fi.cc1, "raw primary", (Some(ii), Some(jj)))?;
+                diagnostic_classes(k, &*brep, &fi.cc2, "raw other", (Some(ii), Some(jj)))?;
                 intersections.push((f1, f2, are_coincident, fi, int_pts));
             }
         }
@@ -2094,6 +2125,13 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         let mut found_intervals = false;
         for (f1, f2, are_coincident, mut fi, int_pts) in intersections {
             k.check_cancelled(OP_INTERSECT_TOPOLOGY)?;
+            let pair = (
+                faces1.iter().position(|&f| f == f1),
+                faces2.iter().position(|&f| f == f2),
+            );
+            eprintln!("DIAG kept pair={pair:?} coincident={are_coincident} points={int_pts:?}");
+            diagnostic_classes(k, &*brep, &fi.cc1, "kept primary", pair)?;
+            diagnostic_classes(k, &*brep, &fi.cc2, "kept other", pair)?;
             let mut coinc_pes = Vec::new();
             let mgr = self
                 .proto_topo_mgr

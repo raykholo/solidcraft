@@ -1390,6 +1390,7 @@ fn side_read(steps: Steps, class: RadialSectorClass) -> SideRead {
 /// [`radial_sector_classify_at_edge`] (`step` clear: `None` instead of the first step).
 /// `shown` is given what the steps show, for [`side_read`].
 #[allow(clippy::too_many_arguments)] // upstream's arguments and the step choice
+#[allow(clippy::print_stderr)] // temporary deciding-branch probe
 fn sector_classify(
     k: &Kernel,
     mut brep: BrepEdit<'_>,
@@ -1566,6 +1567,7 @@ fn sector_classify(
         let bin3 = s1.tangent.cross(s3.binormal).cross(s1.tangent);
         s3.binormal = bin3;
 
+        eprintln!("DIAG step edge={edge:?} sector={sector_eu:?} classify={classify_eu:?} count={count} step={round_step} tolerance={tolerance} reach={reach} off=({off1},{off2},{off3}) left=({sector_left},{radial_left}) held={held} zero={zero_sector:?} vectors={s1:?} {s2:?} {s3:?}");
         // if any StepOff calculation stepped off a surface
         if stepped_off_surface {
             // its an error to step off on first pass
@@ -1704,6 +1706,7 @@ fn sector_classify(
         ang1 = vec_status(s1.binormal.angle_between(s2.binormal), OP_RADIAL)?;
         ang2 = vec_status(s1.binormal.angle_between(bin3), OP_RADIAL)?;
         ang3 = vec_status(s2.binormal.angle_between(bin3), OP_RADIAL)?;
+        eprintln!("DIAG step_side edge={edge:?} count={count} diff=({diff2},{diff3}) angles=({ang1},{ang2},{ang3}) inside={inside} known=({other_than_sector:?},{other_than_radial:?})");
 
         // the side at the edge, where the binormals show one: faces closer than this are
         // parallel there, as for the zero sector above

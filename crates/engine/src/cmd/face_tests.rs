@@ -2796,3 +2796,59 @@ fn offset_face_on_an_island_in_a_pocket_leaves_the_floor_round_it_beside_the_kep
     let by_hand = std::f64::consts::PI * (100.0 - 20.0 * root + 4.0 - 1.0 / 3.0);
     assert!((taken - by_hand).abs() < 1e-3, "{taken}, by hand {by_hand}");
 }
+
+/// The plate contributes 30*30*10, the overhanging wall 40*15*8. A radius-4
+/// concave quarter round adds (16-4*pi)*30; the G2 section has that same area
+/// by its equal-area definition. Moving the plate's end by 1 adds 300+16-4*pi,
+/// so the final volume is 14100+31*(16-4*pi), with the wall still ending at 40.
+#[test]
+fn press_pull_beside_a_curvature_fillet_on_an_overhanging_wall() {
+    let area = 16.0 - 4.0 * PI;
+    let mut failures = Vec::new();
+    for kind in ["curvature", "constant"] {
+        let command = |s: &mut Session, id: &str, params: Value| {
+            s.execute(id, &params).unwrap_or_else(|e| panic!("{kind}: {id}: {e:?}"))
+        };
+        let measure = |s: &mut Session, name: &str| {
+            let reply = command(s, "inspect.measure", json!({}));
+            let bodies = reply["bodies"].as_array().unwrap_or_else(|| panic!("{kind}: {reply}"));
+            let body = bodies.iter().find(|b| b["name"] == name).unwrap_or_else(|| panic!("{kind}: no {name}: {reply}"));
+            let volume = body["volume_mm3"].as_f64().unwrap_or_else(|| panic!("{kind}: {body}"));
+            (volume, body["closed"] == true)
+        };
+        let mut s = Session::default();
+        eprintln!("DIAG case={kind} build source");
+        command(&mut s, "solid.box", json!({"corner": [0, -15, -10], "length": 30, "width": 30, "height": 10, "body_name": "Part"}));
+        command(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 15, "height": 8, "operation": "join"}));
+        command(&mut s, "solid.fillet", json!({"edges": [[15, 0, 0]], "radius": 4, "type": kind}));
+        let before = measure(&mut s, "Part");
+        eprintln!("DIAG case={kind} source={before:?} expected={}", 13800.0 + 30.0 * area);
+        let doc = Document::from_json(&s.doc.to_json()).unwrap_or_else(|e| panic!("{kind}: reopen: {e:?}"));
+        let mut independent = Session::new(doc);
+        eprintln!("DIAG case={kind} build independent tool");
+        command(&mut independent, "solid.extrude", json!({"face": [30, -10, -5], "distance": 1, "operation": "new", "body_name": "Probe tool"}));
+        let tool = measure(&mut independent, "Probe tool");
+        eprintln!("DIAG case={kind} independent_tool={tool:?} expected={}", 300.0 + area);
+        if !before.1 || (before.0 - (13800.0 + 30.0 * area)).abs() > 1e-3 {
+            failures.push(format!("{kind}: wrong source {before:?}"));
+        }
+        if !tool.1 || (tool.0 - (300.0 + area)).abs() > 1e-3 {
+            failures.push(format!("{kind}: wrong independent tool {tool:?}"));
+        }
+        eprintln!("DIAG case={kind} begin press_pull");
+        let result = s.execute("solid.press_pull", &json!({"face": [30, -10, -5], "distance": 1}));
+        eprintln!("DIAG case={kind} press_pull={result:?}");
+        match result {
+            Ok(_) => {
+                let after = measure(&mut s, "Part");
+                let want = 14100.0 + 31.0 * area;
+                eprintln!("DIAG case={kind} result={after:?} expected={want}");
+                if !after.1 || (after.0 - want).abs() > 1e-3 {
+                    failures.push(format!("{kind}: wrong result {after:?}, expected {want}"));
+                }
+            }
+            Err(e) => failures.push(format!("{kind}: refused: {e:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
