@@ -722,7 +722,7 @@ pub(crate) fn prismatic_profile(
                 let Some(analytic) = AnalyticSupport::of(&candidate) else {
                     return Ok(None);
                 };
-                if !lies_on(&form, &analytic.implicit())? {
+                if !lies_on(k, &form, &analytic.implicit())? {
                     return Ok(None);
                 }
                 Some(candidate)

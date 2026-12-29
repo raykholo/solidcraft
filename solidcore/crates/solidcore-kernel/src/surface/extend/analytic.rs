@@ -439,7 +439,7 @@ pub(super) fn revolution_turned_on(
         major,
         minor,
     };
-    if !lies_on(&form, &implicit)? {
+    if !lies_on(k, &form, &implicit)? {
         return Ok(None);
     }
     let open = TURN
@@ -511,7 +511,7 @@ fn kind_of_a_span(
                 Err(e) if e.is_cancelled() => return Err(e),
                 Err(_) => continue,
             };
-            if lies_on(form, &implicit)? {
+            if lies_on(k, form, &implicit)? {
                 return Ok(Some(implicit));
             }
         }
@@ -1041,7 +1041,7 @@ fn extended_on(
             extension,
         });
     }
-    if !lies_on(&cur, &implicit)? {
+    if !lies_on(k, &cur, &implicit)? {
         return Err(refused(ExtendRefusal::NotExact, None));
     }
     let mut surface = carrier.carry_round_on_continuation(Surface::from(cur));

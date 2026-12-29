@@ -81,7 +81,7 @@ fn surface_lies_on(k: &Kernel, b: &Brep, face: FaceId, locus: &Implicit) -> Resu
         return Ok(false);
     };
     match as_b_spline(k, s)? {
-        Some(net) => lies_on(&net, locus),
+        Some(net) => lies_on(k, &net, locus),
         None => Ok(false),
     }
 }

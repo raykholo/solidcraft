@@ -1089,7 +1089,7 @@ mod tests {
     }
 
     fn on(k: &Kernel, s: &Surface, a: &Implicit) -> bool {
-        lies_on(&as_b_spline(k, s).unwrap().unwrap(), a).unwrap()
+        lies_on(k, &as_b_spline(k, s).unwrap().unwrap(), a).unwrap()
     }
 
     fn up() -> Draft {

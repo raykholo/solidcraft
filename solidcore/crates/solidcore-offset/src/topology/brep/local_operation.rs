@@ -4298,7 +4298,8 @@ fn continued_planes(
         else {
             continue;
         };
-        if let Some(implicit::Implicit::Plane { origin, normal }) = implicit::plane_of_net(form)? {
+        if let Some(implicit::Implicit::Plane { origin, normal }) = implicit::plane_of_net(k, form)?
+        {
             out.insert(face, Surface::from(Plane::from_normal(origin, normal)));
         }
     }

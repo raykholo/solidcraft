@@ -136,6 +136,7 @@ fn cylindrical_end_wall_proof(k: &Kernel, surface: &Surface) -> Result<bool> {
             }
             let frame = cone.rev().position();
             lies_on(
+                k,
                 net,
                 &Implicit::Cone {
                     origin: frame.origin(),
@@ -181,6 +182,7 @@ fn tangent_end_extension_sides(
         return Ok(&BoxSide::ALL);
     };
     if lies_on(
+        k,
         &net,
         &Implicit::Torus {
             centre,

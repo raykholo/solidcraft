@@ -334,7 +334,7 @@ fn certified_cylinder(k: &Kernel, surface: &Surface, tol: f64) -> Result<(Point3
         })?;
     if let Some(AnalyticSupport::Cylinder { placement, radius }) = AnalyticSupport::of(surface) {
         let cyl = AnalyticSupport::Cylinder { placement, radius }.implicit();
-        if !lies_on(&form, &cyl)? {
+        if !lies_on(k, &form, &cyl)? {
             return Err(SolidError::invalid_input(
                 OP_CREATE,
                 "tight-corner cylinder support's form is off its analytic cylinder",
@@ -365,7 +365,7 @@ fn certified_cylinder(k: &Kernel, surface: &Surface, tol: f64) -> Result<(Point3
         radius: q.radius,
     }
     .implicit();
-    if !lies_on(&form, &cyl)? {
+    if !lies_on(k, &form, &cyl)? {
         return Err(SolidError::invalid_input(
             OP_CREATE,
             "tight-corner cylinder support's form is off its derived cylinder",
@@ -551,7 +551,7 @@ impl TightCornerSpec {
                         "smooth corner plane support has no NURBS form",
                     ));
                 };
-                if !lies_on(&form, &Implicit::Plane { origin, normal })? {
+                if !lies_on(k, &form, &Implicit::Plane { origin, normal })? {
                     return Err(SolidError::invalid_input(
                         OP_CREATE,
                         "smooth corner support is not an exact plane",

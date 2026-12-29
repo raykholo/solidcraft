@@ -658,7 +658,7 @@ fn cert_state_with(s: &State, apex_end: bool, exact_form: bool) -> Verdict {
     };
     if exact_form {
         check(
-            lies_on(form, &t_cone).unwrap_or(false),
+            lies_on(&Kernel::default(), form, &t_cone).unwrap_or(false),
             "the NURB form is off the cone",
         )?;
     }
@@ -1306,7 +1306,7 @@ fn cert_cone_row(
                 // a cone without polar curve has no map to its STEP form: the point is
                 // the form's at `uv` (evaluation's definition), and the form lies on `T`
                 check(
-                    lies_on(&ctx.form, &a.implicit()).unwrap_or(false),
+                    lies_on(&ctx.k, &ctx.form, &a.implicit()).unwrap_or(false),
                     "the NURB form is off the cone",
                 )?;
                 let f = ctx.form.evaluate_point(Point2::new(uv.0, uv.1)).unwrap();

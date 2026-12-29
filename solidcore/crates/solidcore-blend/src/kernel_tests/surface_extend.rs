@@ -64,13 +64,14 @@ fn a_ball_patch_extends_its_own_net_on_its_sphere_up_to_its_caps() {
         });
         assert!(kept, "{d}: the source's net moved");
         assert!(lies_on(
+            &kk,
             out.net(),
             &Implicit::Sphere {
                 centre: c,
                 radius: r
             }
         )
-        .unwrap());
+        .unwrap_or_else(|err| panic!("distance {d}: {err:?}")));
         assert!((out.radius() - r).abs() == 0.0 && out.centre() == c);
     }
 }
@@ -109,13 +110,14 @@ fn a_far_ball_patch_extends_by_the_same_small_distance_as_at_the_origin() {
             panic!("not a ball patch");
         };
         assert!(lies_on(
+            &kk,
             out.net(),
             &Implicit::Sphere {
                 centre: c,
                 radius: r
             }
         )
-        .unwrap());
+        .unwrap_or_else(|err| panic!("origin {o:e}: {err:?}")));
     }
 }
 
@@ -155,7 +157,10 @@ fn a_ball_zone_extends_past_both_its_circles_whatever_its_width() {
                 centre: at,
                 radius: r,
             };
-            assert!(lies_on(out.net(), &sphere).unwrap(), "{what}");
+            assert!(
+                lies_on(&kk, out.net(), &sphere).unwrap_or_else(|err| panic!("{what}: {err:?}")),
+                "{what}"
+            );
             let new = out.net().gw_nurb().unwrap();
             let same = kept.cpts().iter().flatten().all(|p| {
                 new.cpts()

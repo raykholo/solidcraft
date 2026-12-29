@@ -309,7 +309,7 @@ pub fn from_parameters(
     };
     let form = crate::blend::fillet_section::station::as_b_spline(k, &surface)?
         .ok_or_else(|| bad("the surface has no NURBS form"))?;
-    if !lies_on(&form, &implicit)? {
+    if !lies_on(k, &form, &implicit)? {
         return Err(bad("the surface is off the record's numbers"));
     }
     // the domain: the kernel's STEP box is the record box's image

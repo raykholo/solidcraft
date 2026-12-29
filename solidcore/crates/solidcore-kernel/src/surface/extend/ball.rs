@@ -226,7 +226,7 @@ pub(super) fn ball_extended_sides(
         centre: c,
         radius: r,
     };
-    if !lies_on(&cur, &on)? {
+    if !lies_on(k, &cur, &on)? {
         return Err(refused(ExtendRefusal::NotExact, None));
     }
     Ok(Some(ExtendedSides {

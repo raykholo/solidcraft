@@ -1199,7 +1199,7 @@ fn proved_support(k: &Kernel, s: &solidcore::surface::surface::Surface) -> Analy
         .expect("an analytic recognised in the face's B-spline");
     let support = AnalyticSupport::of(&analytic).expect("the analytic's support");
     assert!(
-        lies_on(form, &support.implicit()).unwrap(),
+        lies_on(k, form, &support.implicit()).unwrap(),
         "the face's B-spline off its recognised analytic {support:?}"
     );
     support

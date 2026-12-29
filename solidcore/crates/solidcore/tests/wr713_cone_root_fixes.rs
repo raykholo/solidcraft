@@ -71,18 +71,18 @@ fn bounded_cones_on_axes_that_are_not_orthonormal_lie_on_their_cones() {
     cyl.make_nurb(&k).unwrap();
     let form = cyl.rev().base();
     assert!(
-        lies_on(form, &on(o, z, 1.52, 0.0)).unwrap(),
+        lies_on(&k, form, &on(o, z, 1.52, 0.0)).unwrap(),
         "cylinder off radius 1.52"
     );
     assert!(
-        !lies_on(form, &on(o, z, 1.52 * x.length(), 0.0)).unwrap(),
+        !lies_on(&k, form, &on(o, z, 1.52 * x.length(), 0.0)).unwrap(),
         "cylinder on upstream's radius 1.52 |X|"
     );
 
     let mut cone = Cone::new_bounded(o, x, y, 1.0, 2.0, 0.0, 300.0, 1.5, false, false, false);
     cone.make_nurb(&k).unwrap();
     assert!(
-        lies_on(cone.rev().base(), &on(o, z, 1.0, 1.0 / 1.5)).unwrap(),
+        lies_on(&k, cone.rev().base(), &on(o, z, 1.0, 1.0 / 1.5)).unwrap(),
         "cone off its radii"
     );
 }
@@ -102,7 +102,7 @@ fn unbounded_cone_with_a_huge_axis_takes_it_as_a_direction() {
     );
     cone.make_nurb(&k).unwrap();
     let t = det::tan(20f64.to_radians());
-    assert!(lies_on(cone.rev().base(), &on(o, pl.z_axis(), 1.0, t)).unwrap());
+    assert!(lies_on(&k, cone.rev().base(), &on(o, pl.z_axis(), 1.0, t)).unwrap());
 }
 
 #[test]
@@ -161,7 +161,8 @@ fn unbounded_cone_takes_a_semi_angle_modulo_180() {
         );
         cone.make_nurb(&k).unwrap();
         assert!(
-            lies_on(cone.rev().base(), &on(Point3::ZERO, z, 1.0, t)).unwrap(),
+            lies_on(&k, cone.rev().base(), &on(Point3::ZERO, z, 1.0, t))
+                .unwrap_or_else(|e| panic!("semi {semi}: {e:?}")),
             "semi {semi}: off its cone"
         );
     }
@@ -178,7 +179,8 @@ fn unbounded_cone_far_from_the_origin_lies_on_its_cone() {
         cone.make_nurb(&k).unwrap();
         let t = det::tan(semi.to_radians());
         assert!(
-            lies_on(cone.rev().base(), &on(o, z, 2.0, t)).unwrap(),
+            lies_on(&k, cone.rev().base(), &on(o, z, 2.0, t))
+                .unwrap_or_else(|e| panic!("semi {semi}: {e:?}")),
             "semi {semi}: off its cone"
         );
     }
@@ -225,6 +227,7 @@ fn scaled_unbounded_cone_keeps_its_apex_end() {
         "apex end {lo}, apex {want}"
     );
     assert!(lies_on(
+        &k,
         cone.rev().base(),
         &on(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 2.0, t)
     )
@@ -323,7 +326,8 @@ fn offsets_of_an_unbounded_cone_are_its_offset_cones() {
             .expect("an offset");
         let r = 1.0 + d / c;
         assert!(
-            lies_on(off.rev().base(), &on(Point3::new(0.0, 0.0, 0.0), z, r, t)).unwrap(),
+            lies_on(&k, off.rev().base(), &on(Point3::new(0.0, 0.0, 0.0), z, r, t))
+                .unwrap_or_else(|e| panic!("offset {d}: {e:?}")),
             "offset {d}: off the cone of radius {r}"
         );
         // its apex end: inwards the offset cone's apex; outwards the original apex moved

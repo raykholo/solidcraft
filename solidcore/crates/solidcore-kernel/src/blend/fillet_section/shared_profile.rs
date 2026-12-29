@@ -265,7 +265,7 @@ impl SharedProfile {
             for (form, tube) in [(&b0, &t0), (&b1, &t1)] {
                 proved = proved
                     && match tube.on(n, h, rho) {
-                        Some(i) => lies_on(form, &i)?,
+                        Some(i) => lies_on(k, form, &i)?,
                         None => false,
                     };
             }

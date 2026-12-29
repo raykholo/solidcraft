@@ -210,7 +210,7 @@ pub(crate) fn plane_normal(k: &Kernel, b: &Brep, f: FaceId) -> Result<Option<Vec
                 origin: planar.point,
                 normal,
             };
-            Ok(lies_on(form, &plane)?.then_some(normal))
+            Ok(lies_on(k, form, &plane)?.then_some(normal))
         }
         _ => Ok(None),
     }

@@ -36,7 +36,8 @@
 //!   arrays (invalid knot vectors, degrees above `NL_MAXDEG` for the fixed-size scratch
 //!   arrays of `N_SrfSplit` / `N_SrfExtractIsoCrv`), the Rust functions return
 //!   [`SolidError::InvalidInput`]. For valid clamped surfaces the results agree bit
-//!   for bit (same operations in the same order).
+//!   for bit, except Bézier decomposition computes both knot-difference factors
+//!   independently and encloses its insertion arithmetic.
 //! - `N_SrfSplit` returns success without writing its outputs when the split knot's
 //!   multiplicity exceeds the degree (a bad knot vector); [`split`] returns
 //!   `InvalidInput` instead.
@@ -46,11 +47,13 @@
 
 use std::borrow::Cow;
 
+use cad_geom::interval::{next_up, Interval};
+
 use crate::error::{nurbs::NurbsFailure, Result, SolidError};
 use crate::nurbs::crv_basic::Curve;
 use crate::nurbs::geom::Rectangle;
 use crate::nurbs::knots::{KnotVector, Side, BEZIER_POLL_MASK, MAX_DEGREE};
-use crate::nurbs::math::CPoint;
+use crate::nurbs::math::{CPoint, NOW, NOZ};
 use crate::nurbs::srf_basic::{Direction, Surface};
 
 /// Snap tolerance of [`extract_patch`] (hard coded upstream).
@@ -647,71 +650,127 @@ pub fn split(sur: &Surface, t: f64, dir: Direction) -> Result<(Surface, Surface)
     ))
 }
 
-/// Scratch storage of one Bezier patch of [`decompose_to_bez`].
+/// A control point and an enclosure of its exact knot-inserted coordinates.
+#[derive(Clone, Copy, Default)]
+struct BezierPoint {
+    value: CPoint,
+    exact: [Interval; 4],
+}
+
+fn homogeneous(c: CPoint) -> [f64; 4] {
+    [
+        c.x,
+        c.y,
+        if c.z == NOZ { 0.0 } else { c.z },
+        if c.w == NOW { 1.0 } else { c.w },
+    ]
+}
+
+impl BezierPoint {
+    fn stored(value: CPoint) -> Self {
+        Self {
+            value,
+            exact: homogeneous(value).map(Interval::point),
+        }
+    }
+
+    fn blend(self, other: Self, factors: BezierFactors) -> Self {
+        let value = CPoint::combine2(factors.alpha, self.value, factors.beta, other.value);
+        let mut exact = [Interval::ZERO; 4];
+        let [alpha, beta] = factors.exact;
+        for ((out, a), b) in exact.iter_mut().zip(self.exact).zip(other.exact) {
+            *out = alpha.mul(a).add(beta.mul(b));
+        }
+        // A non-rational net has the exact constant denominator one.
+        if value.w == NOW {
+            if let Some(w) = exact.last_mut() {
+                *w = Interval::point(1.0);
+            }
+        }
+        Self { value, exact }
+    }
+
+    fn rounding(self) -> [f64; 4] {
+        let mut rounding = [0.0; 4];
+        for ((r, exact), value) in rounding
+            .iter_mut()
+            .zip(self.exact)
+            .zip(homogeneous(self.value))
+        {
+            *r = if exact.is_finite() && value.is_finite() {
+                let error = (exact.lo - value).abs().max((exact.hi - value).abs());
+                if error == 0.0 {
+                    0.0
+                } else {
+                    next_up(error)
+                }
+            } else {
+                f64::INFINITY
+            };
+        }
+        rounding
+    }
+}
+
+/// Both numerators are knot differences: `1 - alpha` loses a small, significant term
+/// when the quotient rounds to one. The intervals enclose the ratios of the supplied
+/// knots as real numbers, including subtraction, division and underflow.
+#[derive(Clone, Copy, Default)]
+struct BezierFactors {
+    alpha: f64,
+    beta: f64,
+    exact: [Interval; 2],
+}
+
+impl BezierFactors {
+    fn new(left: f64, knot: f64, right: f64) -> Self {
+        let span = right - left;
+        let denominator = Interval::point(right).sub(Interval::point(left));
+        Self {
+            alpha: (knot - left) / span,
+            beta: (right - knot) / span,
+            exact: [
+                Interval::point(knot).sub(Interval::point(left)).div(denominator),
+                Interval::point(right).sub(Interval::point(knot)).div(denominator),
+            ],
+        }
+    }
+}
+
+/// Scratch storage of one Bézier patch of [`decompose_to_bez`].
 #[derive(Clone)]
 struct Patch {
-    net: Net,
+    net: Vec<Vec<BezierPoint>>,
     u: Vec<f64>,
     v: Vec<f64>,
 }
 
-fn allocate_patches(
-    rows: usize,
-    cols: usize,
-    blank: &Patch,
-    poll: impl Fn() -> Result<()>,
-) -> Result<Vec<Vec<Patch>>> {
-    let mut patches = Vec::new();
-    for _ in 0..rows {
-        let mut row = Vec::new();
-        for _ in 0..cols {
-            poll()?;
-            row.push(blank.clone());
+impl Patch {
+    fn surface(
+        &self,
+        p: isize,
+        q: isize,
+        op: &'static str,
+        poll: impl Fn() -> Result<()>,
+    ) -> Result<(Surface, [f64; 4])> {
+        let mut rounding = [0.0_f64; 4];
+        let mut net = Vec::new();
+        for row in &self.net {
+            let mut values = Vec::new();
+            for point in row {
+                poll()?;
+                for (r, e) in rounding.iter_mut().zip(point.rounding()) {
+                    *r = r.max(e);
+                }
+                values.push(point.value);
+            }
+            net.push(values);
         }
-        patches.push(row);
+        Ok((
+            surface(net, p, q, self.u.clone(), self.v.clone(), op)?,
+            rounding,
+        ))
     }
-    Ok(patches)
-}
-
-/// `patches[iq][jq]`.
-fn patch_mut<'a>(
-    patches: &'a mut [Vec<Patch>],
-    iq: isize,
-    jq: isize,
-    op: &'static str,
-) -> Result<&'a mut Patch> {
-    patches
-        .get_mut(ix(iq, op)?)
-        .and_then(|row| row.get_mut(ix(jq, op).ok()?))
-        .ok_or_else(|| oob(op))
-}
-
-/// `patches[iq][jq].net[k][j]`.
-fn pcpt(
-    patches: &[Vec<Patch>],
-    ij: (isize, isize),
-    k: isize,
-    j: isize,
-    op: &'static str,
-) -> Result<CPoint> {
-    let pt = patches
-        .get(ix(ij.0, op)?)
-        .and_then(|row| row.get(ix(ij.1, op).ok()?))
-        .ok_or_else(|| oob(op))?;
-    at2(&pt.net, k, j, op)
-}
-
-/// `patches[iq][jq].net[k][j] = x`.
-fn pput(
-    patches: &mut [Vec<Patch>],
-    ij: (isize, isize),
-    k: isize,
-    j: isize,
-    x: CPoint,
-    op: &'static str,
-) -> Result<()> {
-    let pt = patch_mut(patches, ij.0, ij.1, op)?;
-    put2(&mut pt.net, k, j, x, op)
 }
 
 /// Decomposes `sur` into its Bezier patches without knot refinement
@@ -730,6 +789,28 @@ pub(crate) fn decompose_to_bez_with_poll(
     sur: &Surface,
     poll: impl Fn() -> Result<()>,
 ) -> Result<Vec<Vec<Surface>>> {
+    let mut patches: Vec<Vec<Surface>> = Vec::new();
+    visit_bezier_patches(sur, poll, |i, patch, _| {
+        if i == patches.len() {
+            patches.push(Vec::new());
+        }
+        patches
+            .get_mut(i)
+            .ok_or_else(|| oob("nurbs::srf_tool::p1::decompose_to_bez"))?
+            .push(patch);
+        Ok(true)
+    })?;
+    Ok(patches)
+}
+
+/// Visits patches in span order, stopping before constructing the next patch when
+/// `visit` returns false. Each coordinate's radius encloses every knot insertion back
+/// to the supplied net. Only two patches and two u strips are retained as scratch.
+pub(crate) fn visit_bezier_patches(
+    sur: &Surface,
+    poll: impl Fn() -> Result<()>,
+    mut visit: impl FnMut(usize, Surface, [f64; 4]) -> Result<bool>,
+) -> Result<bool> {
     const OP: &str = "nurbs::srf_tool::p1::decompose_to_bez";
     let Local {
         m,
@@ -743,11 +824,10 @@ pub(crate) fn decompose_to_bez_with_poll(
         ..
     } = Local::of(sur, OP)?;
 
-    // Allocate memory.
     let (knu, knv) = sur.knot_vectors()?;
-    let nsu = sx(knu.span_count_with_poll(ix(p, OP)?, &poll)?, OP)?;
-    let nsv = sx(knv.span_count_with_poll(ix(q, OP)?, &poll)?, OP)?;
-    if nsu < 1 || nsv < 1 {
+    if knu.span_count_with_poll(ix(p, OP)?, &poll)? == 0
+        || knv.span_count_with_poll(ix(q, OP)?, &poll)? == 0
+    {
         return Err(oob(OP));
     }
     let blank = Patch {
@@ -755,30 +835,24 @@ pub(crate) fn decompose_to_bez_with_poll(
         u: zeros1(succ(twice(p, OP)?, OP)?, OP)?,
         v: zeros1(succ(twice(q, OP)?, OP)?, OP)?,
     };
-    let mut sur_a = allocate_patches(ix(nsu, OP)?, ix(nsv, OP)?, &blank, &poll)?;
     let poll_mask = BEZIER_POLL_MASK as isize;
 
-    let mut bw: Net = zeros2(p, m, OP)?;
-    let mut nbw: Net = zeros2(p, m, OP)?;
-    let mut uals: Vec<f64> = zeros1(p, OP)?;
-    let mut omus: Vec<f64> = zeros1(p, OP)?;
-    let mut vals: Vec<f64> = zeros1(q, OP)?;
-    let mut omvs: Vec<f64> = zeros1(q, OP)?;
+    let mut bw: Vec<Vec<BezierPoint>> = zeros2(p, m, OP)?;
+    let mut nbw: Vec<Vec<BezierPoint>> = zeros2(p, m, OP)?;
+    let mut uals: Vec<BezierFactors> = zeros1(p, OP)?;
+    let mut vals: Vec<BezierFactors> = zeros1(q, OP)?;
 
     // Initialize for u-directional decomposition.
     let mut isu = p;
     let mut ieu = p + 1;
     let mut iq: isize = -1;
-    // NQw: the patch receiving the next patch's control points; upstream keeps the
-    // last assigned pointer (NULL before the first assignment).
-    let mut nqw: Option<(isize, isize)> = None;
 
     for i in 0..=p {
         for l in 0..=m {
             if l & poll_mask == 0 {
                 poll()?;
             }
-            put2(&mut bw, i, l, at2(&pw, i, l, OP)?, OP)?;
+            put2(&mut bw, i, l, BezierPoint::stored(at2(&pw, i, l, OP)?), OP)?;
         }
     }
 
@@ -800,12 +874,14 @@ pub(crate) fn decompose_to_bez_with_poll(
 
         // Insert the knot.
         if mlu < p {
-            let num = at(up, ieu, OP)? - at(up, isu, OP)?;
             let mut i = p;
             while i > mlu {
-                let x = num / (at(up, isu + i, OP)? - at(up, isu, OP)?);
+                let x = BezierFactors::new(
+                    at(up, isu, OP)?,
+                    at(up, ieu, OP)?,
+                    at(up, isu + i, OP)?,
+                );
                 put(&mut uals, i - mlu - 1, x, OP)?;
-                put(&mut omus, i - mlu - 1, 1.0 - x, OP)?;
                 i -= 1;
             }
 
@@ -818,12 +894,8 @@ pub(crate) fn decompose_to_bez_with_poll(
                         if l & poll_mask == 0 {
                             poll()?;
                         }
-                        let c = CPoint::combine2(
-                            at(&uals, j - su, OP)?,
-                            at2(&bw, j, l, OP)?,
-                            at(&omus, j - su, OP)?,
-                            at2(&bw, j - 1, l, OP)?,
-                        );
+                        let c = at2(&bw, j, l, OP)?
+                            .blend(at2(&bw, j - 1, l, OP)?, at(&uals, j - su, OP)?);
                         put2(&mut bw, j, l, c, OP)?;
                     }
                     j -= 1;
@@ -842,22 +914,18 @@ pub(crate) fn decompose_to_bez_with_poll(
         // Bezier strip completed. Initialize for v-directional decomposition.
         let mut isv = q;
         let mut iev = q + 1;
-        let mut jq: isize = -1;
+        let mut current = blank.clone();
+        let mut next = blank.clone();
 
         for j in 0..=q {
             for k in 0..=p {
-                pput(&mut sur_a, (iq, 0), k, j, at2(&bw, k, j, OP)?, OP)?;
+                put2(&mut current.net, k, j, at2(&bw, k, j, OP)?, OP)?;
             }
         }
 
         // Decompose in v-direction into Bezier patches.
         while iev < s {
             poll()?;
-            jq += 1;
-            let qw = (iq, jq);
-            if jq < nsv - 1 {
-                nqw = Some((iq, jq + 1));
-            }
 
             // Get knot multiplicity.
             let i0 = iev;
@@ -872,12 +940,14 @@ pub(crate) fn decompose_to_bez_with_poll(
 
             // Insert the knot.
             if mlv < q {
-                let num = at(vp, iev, OP)? - at(vp, isv, OP)?;
                 let mut i = q;
                 while i > mlv {
-                    let x = num / (at(vp, isv + i, OP)? - at(vp, isv, OP)?);
+                    let x = BezierFactors::new(
+                        at(vp, isv, OP)?,
+                        at(vp, iev, OP)?,
+                        at(vp, isv + i, OP)?,
+                    );
                     put(&mut vals, i - mlv - 1, x, OP)?;
-                    put(&mut omvs, i - mlv - 1, 1.0 - x, OP)?;
                     i -= 1;
                 }
 
@@ -887,21 +957,17 @@ pub(crate) fn decompose_to_bez_with_poll(
                     let mut j = q;
                     while j >= sv {
                         for k in 0..=p {
-                            let c = CPoint::combine2(
+                            let c = at2(&current.net, k, j, OP)?.blend(
+                                at2(&current.net, k, j - 1, OP)?,
                                 at(&vals, j - sv, OP)?,
-                                pcpt(&sur_a, qw, k, j, OP)?,
-                                at(&omvs, j - sv, OP)?,
-                                pcpt(&sur_a, qw, k, j - 1, OP)?,
                             );
-                            pput(&mut sur_a, qw, k, j, c, OP)?;
+                            put2(&mut current.net, k, j, c, OP)?;
                         }
                         j -= 1;
                     }
                     if iev < s {
-                        let nq = nqw.ok_or_else(|| oob(OP))?;
                         for k in 0..=p {
-                            let c = pcpt(&sur_a, qw, k, q, OP)?;
-                            pput(&mut sur_a, nq, k, save, c, OP)?;
+                            put2(&mut next.net, k, save, at2(&current.net, k, q, OP)?, OP)?;
                         }
                     }
                 }
@@ -910,7 +976,7 @@ pub(crate) fn decompose_to_bez_with_poll(
             // Get knot vectors.
             let (u_s, u_e) = (at(up, isu, OP)?, at(up, ieu, OP)?);
             let (v_s, v_e) = (at(vp, isv, OP)?, at(vp, iev, OP)?);
-            let pt = patch_mut(&mut sur_a, qw.0, qw.1, OP)?;
+            let pt = &mut current;
             for i in 0..=p {
                 put(&mut pt.u, i, u_s, OP)?;
                 put(&mut pt.u, i + p + 1, u_e, OP)?;
@@ -920,18 +986,24 @@ pub(crate) fn decompose_to_bez_with_poll(
                 put(&mut pt.v, j + q + 1, v_e, OP)?;
             }
 
+            poll()?;
+            let (patch, rounding) = current.surface(p, q, OP, &poll)?;
+            if !visit(ix(iq, OP)?, patch, rounding)? {
+                return Ok(false);
+            }
+
             // Patch completed - prepare for next Bezier patch.
             if iev < s {
-                let nq = nqw.ok_or_else(|| oob(OP))?;
                 for i in rv..=q {
                     for k in 0..=p {
-                        pput(&mut sur_a, nq, k, i, at2(&bw, k, iev - q + i, OP)?, OP)?;
+                        put2(&mut next.net, k, i, at2(&bw, k, iev - q + i, OP)?, OP)?;
                     }
                 }
             }
 
             isv = iev;
             iev += 1;
+            current = core::mem::replace(&mut next, blank.clone());
         }
 
         // Bezier strip decomposed - prepare for next strip.
@@ -941,27 +1013,26 @@ pub(crate) fn decompose_to_bez_with_poll(
                     if l & poll_mask == 0 {
                         poll()?;
                     }
-                    put2(&mut nbw, i, l, at2(&pw, ieu - p + i, l, OP)?, OP)?;
+                    put2(
+                        &mut nbw,
+                        i,
+                        l,
+                        BezierPoint::stored(at2(&pw, ieu - p + i, l, OP)?),
+                        OP,
+                    )?;
                 }
             }
         }
 
         isu = ieu;
         ieu += 1;
-        core::mem::swap(&mut bw, &mut nbw);
+        bw = core::mem::replace(&mut nbw, bw);
     }
 
-    sur_a
-        .into_iter()
-        .map(|row| {
-            row.into_iter()
-                .map(|pt| {
-                    poll()?;
-                    surface(pt.net, p, q, pt.u, pt.v, OP)
-                })
-                .collect()
-        })
-        .collect()
+    if iq < 0 {
+        return Err(oob(OP));
+    }
+    Ok(true)
 }
 
 /// The [`SolidError::InvalidInput`] reason of [`extract_iso_crv`] for a knot of
@@ -1609,15 +1680,62 @@ mod tests {
 
     #[test]
     fn decomposition_can_stop_before_allocating_all_patches() {
-        let blank = Patch {
-            net: zeros2(1, 1, "test patch").unwrap(),
-            u: vec![0.0, 0.0, 1.0, 1.0],
-            v: vec![0.0, 0.0, 1.0, 1.0],
-        };
         let token = crate::kernel::CancelToken::after_polls(3);
-        let result = allocate_patches(2, 2, &blank, || token.check("test decomposition"));
+        let result = decompose_to_bez_with_poll(&sample(), || token.check("test decomposition"));
         assert!(matches!(result, Err(error) if error.is_cancelled()));
         assert_eq!(token.polls(), Some(3));
+    }
+
+    #[test]
+    fn decomposition_visits_only_the_first_patch_when_it_fails() {
+        let token = crate::kernel::CancelToken::after_polls(u64::MAX);
+        let mut visited = 0;
+        let complete = visit_bezier_patches(
+            &sample(),
+            || token.check("test decomposition"),
+            |_, _, _| {
+                visited += 1;
+                Ok(false)
+            },
+        )
+        .unwrap();
+        assert!(!complete);
+        assert_eq!(visited, 1);
+        let early_polls = token.polls().unwrap();
+        token.reset();
+        let patches = decompose_to_bez_with_poll(&sample(), || token.check("test decomposition"))
+            .unwrap();
+        assert_eq!(patches.len(), 2);
+        assert!(token.polls().unwrap() > early_polls);
+    }
+
+    #[test]
+    fn decomposition_refuses_a_domain_without_a_nonzero_span() {
+        let surface = Surface::new(
+            vec![vec![CPoint::new(0.0, 0.0, 0.0, NOW); 2]; 2],
+            1,
+            1,
+            vec![0.0; 4],
+            vec![0.0; 4],
+        )
+        .unwrap();
+        assert!(decompose_to_bez(&surface).is_err());
+    }
+
+    /// Two half blends give exactly `1/4 + 2^-55`, whereas the stored midpoint is
+    /// `1/4`. The inherited radius must still cover `2^-55` after the second blend;
+    /// identically zero coordinates keep a zero radius, including at underflow.
+    #[test]
+    fn decomposition_carries_rounding_through_successive_blends() {
+        let a = BezierPoint::stored(CPoint::new(1.0, 0.0, 0.0, 1.0));
+        let b = BezierPoint::stored(CPoint::new(f64::EPSILON * 0.5, 0.0, 0.0, 1.0));
+        let zero = BezierPoint::stored(CPoint::new(0.0, 0.0, 0.0, 1.0));
+        let half = BezierFactors::new(0.0, 0.5, 1.0);
+        let result = a.blend(b, half).blend(zero, half);
+        assert_eq!(result.value.x, 0.25);
+        let [rx, ry, rz, _] = result.rounding();
+        assert!(rx >= f64::EPSILON * 0.125);
+        assert_eq!((ry, rz), (0.0, 0.0));
     }
 
     #[test]

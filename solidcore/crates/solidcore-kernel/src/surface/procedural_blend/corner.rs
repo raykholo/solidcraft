@@ -583,7 +583,7 @@ impl SweptDefinition {
             minor_radius,
         }
         .implicit();
-        if !lies_on(&form_of(k, net)?, &on_torus)? {
+        if !lies_on(k, &form_of(k, net)?, &on_torus)? {
             return Err(refuse("a swept turn's net is off its torus"));
         }
         // the torus is the definition's: the end section revolved about the side edge
@@ -630,7 +630,7 @@ impl EndDefinition {
         let on = match analytic {
             Some(a) => {
                 let a = a.implicit();
-                lies_on(&form, &a)? && lies_on(&support, &a)?
+                lies_on(k, &form, &a)? && lies_on(k, &support, &a)?
             }
             // (the same NURBS form, in any orientation of its parameters)
             None => net_distance(&support, &form) == Some(0.0),

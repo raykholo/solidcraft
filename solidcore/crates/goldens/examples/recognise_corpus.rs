@@ -115,7 +115,7 @@ fn main() {
                         Record::Torus { .. } => "torus",
                         _ => "other",
                     }),
-                    _ => match plane_of_net(net) {
+                    _ => match plane_of_net(&k, net) {
                         Ok(Some(_)) => Some("plane"),
                         _ => None,
                     },

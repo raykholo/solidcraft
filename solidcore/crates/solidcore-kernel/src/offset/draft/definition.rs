@@ -1263,12 +1263,12 @@ impl DraftDefinition {
         };
         let form =
             as_b_spline(k, net)?.ok_or_else(|| refuse("a drafted surface has a NURBS form"))?;
-        if !lies_on(&form, &label)? {
+        if !lies_on(k, &form, &label)? {
             return Err(refuse(
                 "a drafted surface's form is off its own analytic surface",
             ));
         }
-        if !lies_on(&form, &derived)? {
+        if !lies_on(k, &form, &derived)? {
             return Err(refuse("a drafted surface is not its definition's"));
         }
         Ok(0.0)

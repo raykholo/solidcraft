@@ -438,7 +438,7 @@ fn plan(k: &Kernel, b: &Brep, f: FaceId) -> Result<Option<Vec<Vec<Span>>>> {
         Some(SurfaceKind::Plane(_)) => true,
         // A plane whose trims reach past its own domain, by rounding too, was extended
         // before this as a net on the same plane.
-        Some(SurfaceKind::BSpline(net)) => plane_of_net(net)?.is_some(),
+        Some(SurfaceKind::BSpline(net)) => plane_of_net(k, net)?.is_some(),
         _ => false,
     };
     if !planar {

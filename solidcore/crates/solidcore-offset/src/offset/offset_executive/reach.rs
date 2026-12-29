@@ -1690,7 +1690,7 @@ fn exact_class_reading(
     let Some(form) = as_b_spline(k, surface)? else {
         return Ok(None);
     };
-    if !implicit::lies_on(&form, &equation)? {
+    if !implicit::lies_on(k, &form, &equation)? {
         return Ok(None);
     }
     Ok(match equation {
@@ -2111,7 +2111,7 @@ fn proved_torus(k: &Kernel, surface: &Surface) -> Result<Option<Implicit>> {
     let Some(form) = as_b_spline(k, surface)? else {
         return Ok(None);
     };
-    Ok(implicit::lies_on(&form, &equation)?.then_some(equation))
+    Ok(implicit::lies_on(k, &form, &equation)?.then_some(equation))
 }
 
 /// Where the faces `faces` (their new classes `classes`) are a round about a circle and the
@@ -2466,7 +2466,7 @@ fn plane_of_class(k: &Kernel, surface: &Surface, class: Option<&Exact>) -> Resul
             let Some(form) = as_b_spline(k, surface)? else {
                 return Ok(None);
             };
-            let Some(Implicit::Plane { origin, normal }) = implicit::plane_of_net(&form)? else {
+            let Some(Implicit::Plane { origin, normal }) = implicit::plane_of_net(k, &form)? else {
                 return Ok(None);
             };
             Ok(Some(Tangent {

@@ -98,7 +98,7 @@ fn structural(
 ) -> Result<Option<(Implicit, Option<AnalyticSupport>)>> {
     match AnalyticSupport::derive(k, kind, form) {
         Ok(support) => {
-            if lies_on(form, &support.implicit())? {
+            if lies_on(k, form, &support.implicit())? {
                 return Ok(Some((support.implicit(), Some(support))));
             }
         }
@@ -106,7 +106,7 @@ fn structural(
         Err(_) => {}
     }
     if kind == SupportKind::Plane {
-        return Ok(plane_of_net(form)?.map(|a| (a, None)));
+        return Ok(plane_of_net(k, form)?.map(|a| (a, None)));
     }
     Ok(None)
 }
@@ -177,7 +177,7 @@ pub fn analytic_of_form(k: &Kernel, form: &BSplineSurface, tol: f64) -> Result<O
             support,
         }));
     }
-    if lies_on(form, &implicit)? {
+    if lies_on(k, form, &implicit)? {
         return Ok(Some(Recognised {
             implicit,
             exact: true,
@@ -367,7 +367,7 @@ fn proved_torus(
         return Ok(None);
     }
     // a torus read off circles brought down to degree 2 is proved on the form itself
-    if matches!(circles, Cow::Owned(_)) && !lies_on(form, &implicit)? {
+    if matches!(circles, Cow::Owned(_)) && !lies_on(k, form, &implicit)? {
         return Ok(None);
     }
     if !samples.sane(&implicit) {

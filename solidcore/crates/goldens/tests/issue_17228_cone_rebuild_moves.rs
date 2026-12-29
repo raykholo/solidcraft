@@ -288,11 +288,13 @@ fn issue_17228_rigidly_moved_rows_rebuild_on_the_centre_line() {
             tan_angle: 0.0,
         };
         assert!(
-            !implicit::lies_on(edited.rev().base(), &about(axis_before)).unwrap(),
+            !implicit::lies_on(&k, edited.rev().base(), &about(axis_before))
+                .unwrap_or_else(|e| panic!("{name}: {e:?}")),
             "{name}: on the cylinder about the bottom normal"
         );
         assert!(
-            implicit::lies_on(cone.rev().base(), &about(axis_after)).unwrap(),
+            implicit::lies_on(&k, cone.rev().base(), &about(axis_after))
+                .unwrap_or_else(|e| panic!("{name}: {e:?}")),
             "{name}: not certified about the recorded axis"
         );
         // the tilt of both circles from the recorded centre line, up to its sign

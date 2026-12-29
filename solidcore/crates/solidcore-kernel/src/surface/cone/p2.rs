@@ -1854,7 +1854,7 @@ impl Cone {
                 radius: bot.radius,
                 tan_angle: 0.0,
             };
-            if !implicit::lies_on(test_surface, &certificate)? {
+            if !implicit::lies_on(k, test_surface, &certificate)? {
                 return Ok(None);
             }
         }
@@ -2037,6 +2037,7 @@ impl Cone {
     /// control point access and of the certificate.
     fn certified_cylinder_net(
         &self,
+        k: &Kernel,
         moved: Vec<(usize, usize, Point3, f64)>,
         centre: Point3,
         z: Vec3,
@@ -2053,7 +2054,7 @@ impl Cone {
             radius,
             tan_angle: 0.0,
         };
-        if !implicit::lies_on(&base, &cylinder)? {
+        if !implicit::lies_on(k, &base, &cylinder)? {
             return Err(SolidError::surface(
                 OP_REBUILD,
                 SurfaceFailure::NurbNotAnalytic {
@@ -2075,6 +2076,7 @@ impl Cone {
     /// certificate.
     fn net_on_axis(
         &self,
+        k: &Kernel,
         frame: &Axis2Placement,
         height: f64,
         radii: (f64, f64),
@@ -2084,11 +2086,11 @@ impl Cone {
         let (origin, z) = (frame.origin(), frame.z_axis());
         // (#17228) a net the certificate already puts on the cylinder is the upstream
         // result and stays untouched; any other is moved and certified
-        if keep_if_on && self.net_on_cylinder(origin, z, radius)? {
+        if keep_if_on && self.net_on_cylinder(k, origin, z, radius)? {
             return Ok(None);
         }
         let moved = self.cylinder_net(origin, z, height, radii, radius)?;
-        Ok(Some(self.certified_cylinder_net(moved, origin, z, radius)?))
+        Ok(Some(self.certified_cylinder_net(k, moved, origin, z, radius)?))
     }
 
     /// Not upstream (#17228): whether [`implicit::lies_on`] certifies the NURB as it is
@@ -2097,8 +2099,9 @@ impl Cone {
     /// # Errors
     ///
     /// Those of the certificate.
-    fn net_on_cylinder(&self, centre: Point3, z: Vec3, radius: f64) -> Result<bool> {
+    fn net_on_cylinder(&self, k: &Kernel, centre: Point3, z: Vec3, radius: f64) -> Result<bool> {
         implicit::lies_on(
+            k,
             &self.rev.base,
             &implicit::Implicit::Cone {
                 origin: centre,
@@ -2351,11 +2354,11 @@ impl Cone {
                     && self.net_off_frustum(refit.origin(), refit.z_axis(), height, radii)?
                         < self.net_off_frustum(frame.origin(), frame.z_axis(), height, radii)?;
                 if centre_nearer {
-                    let net = self.net_on_axis(&refit, height, radii, bot.radius, keep_if_on)?;
+                    let net = self.net_on_axis(k, &refit, height, radii, bot.radius, keep_if_on)?;
                     refit_position = Some(refit);
                     net
                 } else {
-                    self.net_on_axis(frame, height, radii, bot.radius, keep_if_on)?
+                    self.net_on_axis(k, frame, height, radii, bot.radius, keep_if_on)?
                 }
             }
             None => None,
@@ -2874,7 +2877,11 @@ mod tests {
         for cone in found {
             let surface = crate::surface::surface::Surface::from(cone.expect("a cylinder"));
             let support = AnalyticSupport::of(&surface).expect("an analytic surface");
-            assert!(lies_on(&form, &support.implicit()).unwrap(), "{support:?}");
+            assert!(
+                lies_on(&k, &form, &support.implicit())
+                    .unwrap_or_else(|e| panic!("{support:?}: {e:?}")),
+                "{support:?}"
+            );
             let (AnalyticSupport::Cylinder { placement, .. }
             | AnalyticSupport::Cone { placement, .. }) = support
             else {
@@ -2932,7 +2939,11 @@ mod tests {
                 .expect("a cylinder");
             let surface = crate::surface::surface::Surface::from(cone);
             let support = AnalyticSupport::of(&surface).expect("an analytic surface");
-            assert!(lies_on(&form, &support.implicit()).unwrap(), "{support:?}");
+            assert!(
+                lies_on(&k, &form, &support.implicit())
+                    .unwrap_or_else(|e| panic!("{support:?}: {e:?}")),
+                "{support:?}"
+            );
             let (AnalyticSupport::Cylinder {
                 placement,
                 radius: r,
@@ -3014,7 +3025,11 @@ mod tests {
             .expect("a cylinder");
         let surface = crate::surface::surface::Surface::from(cone);
         let support = AnalyticSupport::of(&surface).expect("an analytic surface");
-        assert!(lies_on(&form, &support.implicit()).unwrap(), "{support:?}");
+        assert!(
+            lies_on(&k, &form, &support.implicit())
+                .unwrap_or_else(|e| panic!("{support:?}: {e:?}")),
+            "{support:?}"
+        );
         let (AnalyticSupport::Cylinder { placement, .. } | AnalyticSupport::Cone { placement, .. }) =
             support
         else {
@@ -3082,7 +3097,11 @@ mod tests {
             .expect("a cylinder");
         let surface = crate::surface::surface::Surface::from(cone);
         let support = AnalyticSupport::of(&surface).expect("an analytic surface");
-        assert!(lies_on(&form, &support.implicit()).unwrap(), "{support:?}");
+        assert!(
+            lies_on(&k, &form, &support.implicit())
+                .unwrap_or_else(|e| panic!("{support:?}: {e:?}")),
+            "{support:?}"
+        );
         let (AnalyticSupport::Cylinder { placement, radius }
         | AnalyticSupport::Cone {
             placement,
@@ -3542,7 +3561,9 @@ mod tests {
                             tan_angle: 0.0,
                         };
                         assert!(
-                            implicit::lies_on(s, &cylinder).unwrap(),
+                            implicit::lies_on(&k, s, &cylinder).unwrap_or_else(|e| {
+                                panic!("{origin:?} {radius} {top} {swap} {inside}: {e:?}")
+                            }),
                             "{origin:?} {radius} {top} {swap} {inside}: not on the cylinder"
                         );
                         let (nu, nv) = (
@@ -3794,6 +3815,7 @@ mod tests {
                 let case = format!("{swap} {inside}");
                 // not on the cylinder about the bottom circle's normal
                 let on_normal = implicit::lies_on(
+                    &k,
                     &c.rev().base,
                     &implicit::Implicit::Cone {
                         origin: Vec3::ZERO,
@@ -3802,7 +3824,7 @@ mod tests {
                         tan_angle: 0.0,
                     },
                 )
-                .unwrap();
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
                 assert!(!on_normal, "{case}");
                 c.rebuild_step_from_nurb_parameters(&k).unwrap();
                 assert_eq!(net_of(&c), net, "{case}");
@@ -3819,6 +3841,7 @@ mod tests {
                 assert!(z.y.abs() < 1e-20, "{case}: {z:?}");
                 assert!(
                     implicit::lies_on(
+                        &k,
                         &c.rev().base,
                         &implicit::Implicit::Cone {
                             origin: pos.origin(),
@@ -3827,7 +3850,7 @@ mod tests {
                             tan_angle: 0.0,
                         },
                     )
-                    .unwrap(),
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}")),
                     "{case}"
                 );
             }
@@ -4742,7 +4765,11 @@ mod tests {
         assert_eq!(cylinder.rev().base().gw_nurb(), form.gw_nurb());
         let support =
             AnalyticSupport::of(&crate::surface::surface::Surface::from(cylinder)).unwrap();
-        assert!(lies_on(&form, &support.implicit()).unwrap(), "{support:?}");
+        assert!(
+            lies_on(&k, &form, &support.implicit())
+                .unwrap_or_else(|e| panic!("{support:?}: {e:?}")),
+            "{support:?}"
+        );
     }
 
     /// A full or partial cylinder far from the origin whose summed Bézier half-sweeps

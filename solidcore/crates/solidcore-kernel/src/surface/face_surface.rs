@@ -875,7 +875,7 @@ pub fn recognise_revolved(
             Err(e) if stopped(&e) => return Err(e),
             Err(_) => continue,
         };
-        let implicit_ok = match crate::surface::implicit::lies_on(&net, &support.implicit()) {
+        let implicit_ok = match crate::surface::implicit::lies_on(k, &net, &support.implicit()) {
             Ok(ok) => ok,
             Err(e) if stopped(&e) => return Err(e),
             Err(_) => continue,
@@ -1020,11 +1020,12 @@ fn recognise_placed_revolution_from_net(
         // from the canonical meridian and accept it only if `lies_on` proves every Bézier patch
         // lies on it.
         if let Some(candidate) = analytic_from_meridian(origin, axis, &profile) {
-            let implicit_ok = match crate::surface::implicit::lies_on(net, &candidate.implicit()) {
-                Ok(ok) => ok,
-                Err(e) if stopped(&e) => return Err(e),
-                Err(_) => false,
-            };
+            let implicit_ok =
+                match crate::surface::implicit::lies_on(k, net, &candidate.implicit()) {
+                    Ok(ok) => ok,
+                    Err(e) if stopped(&e) => return Err(e),
+                    Err(_) => false,
+                };
             if implicit_ok && non_overlapping_sweep(net, &candidate) {
                 if let Some(rec) = normalised_analytic_record(candidate, ref_pt) {
                     if let Some(flip) = orientation_flips(&rec) {
@@ -1830,7 +1831,7 @@ fn recognise_multi_turn_cylinder(
             Err(e) if stopped(&e) => return Err(e),
             Err(_) => continue,
         };
-        let implicit_ok = match crate::surface::implicit::lies_on(net, &support.implicit()) {
+        let implicit_ok = match crate::surface::implicit::lies_on(k, net, &support.implicit()) {
             Ok(ok) => ok,
             Err(e) if stopped(&e) => return Err(e),
             Err(_) => continue,

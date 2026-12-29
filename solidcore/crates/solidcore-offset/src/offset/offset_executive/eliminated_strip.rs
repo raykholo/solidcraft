@@ -2186,7 +2186,7 @@ fn certified_meridian_plane(
     if !extra.is_finite() || extra < 0.0 || extra > tolerance {
         return Ok(None);
     }
-    let on = lies_on(&form, &implicit)?
+    let on = lies_on(k, &form, &implicit)?
         || off_surface_bound(&form, &implicit, &form)?.is_some_and(|bound| bound <= tolerance);
     if !on {
         return Ok(None);

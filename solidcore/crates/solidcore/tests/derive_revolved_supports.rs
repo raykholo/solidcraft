@@ -266,6 +266,7 @@ fn a_shallow_cylinders_endpoints_stay_on_the_derived_support() {
     // Certify the constructed form against its intended cylinder before recognition:
     // the shallow sweep must not hide malformed weights or control points.
     assert!(lies_on(
+        &k,
         &form,
         &Implicit::Cone {
             origin: Vec3::ZERO,
@@ -284,7 +285,7 @@ fn a_shallow_cylinders_endpoints_stay_on_the_derived_support() {
             radius,
             tan_angle: 0.0,
         };
-        assert!(lies_on(&form, &implicit).unwrap());
+        assert!(lies_on(&k, &form, &implicit).unwrap());
     }
 }
 
@@ -876,7 +877,8 @@ fn a_reader_takes_a_torus_labels_own_numbers_only_where_the_form_is_off_the_toru
                         .map(Surface::from);
                     // the form lies on the torus found (the point set alone)
                     let lies = match found.as_ref().and_then(AnalyticSupport::of) {
-                        Some(of_found) => lies_on(&form, &of_found.implicit()).unwrap(),
+                        Some(of_found) => lies_on(&k, &form, &of_found.implicit())
+                            .unwrap_or_else(|e| panic!("{at}: {e:?}")),
                         None => false,
                     };
                     // the form proves the torus found: it lies on it and evaluates as it

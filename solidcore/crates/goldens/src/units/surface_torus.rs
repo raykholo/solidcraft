@@ -1562,7 +1562,7 @@ mod tests {
     ) {
         let a = axis / axis.length();
         let torus = Implicit::Torus { centre: origin, axis: a, major, minor };
-        let on = lies_on(form, &torus);
+        let on = lies_on(&Kernel::default(), form, &torus);
         assert!(matches!(on, Ok(true)), "{name}: not certified on the torus: {on:?}");
         let net = form.gw_nurb().expect("nurb");
         let ix = net.indices();

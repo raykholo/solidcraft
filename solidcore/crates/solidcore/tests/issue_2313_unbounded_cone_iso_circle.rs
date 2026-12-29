@@ -292,9 +292,12 @@ fn create_canonical_negative_semi_angle_net_is_its_cone() {
                     tan_angle,
                 };
                 let form = cone.rev().base();
-                assert!(lies_on(form, &on(t)).unwrap(), "{what}: net off its cone");
                 assert!(
-                    !lies_on(form, &on(0.0)).unwrap(),
+                    lies_on(&k, form, &on(t)).unwrap_or_else(|e| panic!("{what}: {e:?}")),
+                    "{what}: net off its cone"
+                );
+                assert!(
+                    !lies_on(&k, form, &on(0.0)).unwrap_or_else(|e| panic!("{what}: {e:?}")),
                     "{what}: net on the radius-1 cylinder"
                 );
 

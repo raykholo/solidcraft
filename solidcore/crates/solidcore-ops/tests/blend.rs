@@ -28212,7 +28212,7 @@ fn small_tab_side_round_ends_on_its_earlier_round() {
     let on_torus = |k: &Kernel, brep: &solidcore::topology::Brep, f| {
         let surface = face::surface(brep, f).unwrap().unwrap();
         let net = as_b_spline(k, surface).unwrap().unwrap();
-        lies_on(&net, &prior_torus).unwrap()
+        lies_on(k, &net, &prior_torus).unwrap()
     };
     let end_seam = [0.0, -bore, end_height];
     let (k, unfilleted_side) = kernel_copy(&body);

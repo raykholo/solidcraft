@@ -240,7 +240,7 @@ pub(super) fn zone_extended_sides(
         centre: c,
         radius: r,
     };
-    if !lies_on(&cur, &on)? {
+    if !lies_on(k, &cur, &on)? {
         return Err(refused(ExtendRefusal::NotExact));
     }
     Ok(ExtendedSides {

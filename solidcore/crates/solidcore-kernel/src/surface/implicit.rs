@@ -6,7 +6,12 @@
 //!
 //! Not upstream; the fork's `SmBallPatch::IsOnSphere` makes the sphere's check this way.
 //!
-//! Deviations: none (no upstream counterpart). No recursion.
+//! Deviations: no upstream counterpart. No recursion. Surface certificates stream patches
+//! with a fixed coefficient-pair work budget and cooperative cancellation.
+
+use std::cell::Cell;
+
+use cad_geom::interval::{next_up, Interval};
 
 use crate::blend::fillet_section::interval::Ivl;
 use crate::error::surface::SurfaceFailure;
@@ -22,7 +27,7 @@ use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface::BSplineSurface;
 use crate::nurbs::knots::MAX_DEGREE;
 use crate::nurbs::math::{gamma, NOW, NOZ};
-use crate::nurbs::srf_tool::p1::decompose_to_bez;
+use crate::nurbs::srf_tool::p1::{decompose_to_bez, visit_bezier_patches};
 use crate::surface::cone::Cone;
 use crate::surface::plane::Plane;
 use crate::surface::sphere::Sphere;
@@ -214,9 +219,11 @@ impl BPoly {
 ///
 /// # Errors
 ///
-/// `SM_ERR` without NURB data; those of the Bézier decomposition.
-pub fn lies_on(form: &BSplineSurface, a: &Implicit) -> Result<bool> {
-    every_patch_on(form, a, OP)
+/// `SM_ERR` without NURB data; cancellation or `OutOfFuel` past the certificate's fixed
+/// work budget; those of the Bézier decomposition. Knot insertion is enclosed from the
+/// supplied knots and controls, and its error is carried through the equation too.
+pub fn lies_on(k: &Kernel, form: &BSplineSurface, a: &Implicit) -> Result<bool> {
+    every_patch_on(form, a, &CertificateWork::new(k, OP))
 }
 
 /// [`lies_on`], its verdict kept in the kernel's certificates ([`Proof::OnImplicit`]): a pure
@@ -226,9 +233,10 @@ pub fn lies_on(form: &BSplineSurface, a: &Implicit) -> Result<bool> {
 ///
 /// Those of [`lies_on`].
 pub fn lies_on_once(k: &Kernel, form: &BSplineSurface, a: &Implicit) -> Result<bool> {
+    k.check_cancelled(OP)?;
     let key = certificates::key_of_content(k, Proof::OnImplicit, &[form, a], &[]);
     let verdict = certificates::proved_once(k, key, Rigor::Proved, || {
-        lies_on(form, a).map(|on| f64::from(u8::from(on)))
+        lies_on(k, form, a).map(|on| f64::from(u8::from(on)))
     })?;
     Ok(verdict == 1.0)
 }
@@ -266,8 +274,11 @@ impl Content for Implicit {
 /// # Errors
 ///
 /// `SM_ERR` without NURB data; `InvalidInput` for a section or stored control value that is not
-/// a number; those of the Bézier decomposition.
-pub fn lies_on_conic(form: &BSplineSurface, c: &ConicSection) -> Result<bool> {
+/// a number; cancellation or `OutOfFuel` past the shared certificate budget; those of the
+/// Bézier decomposition.
+pub fn lies_on_conic(k: &Kernel, form: &BSplineSurface, c: &ConicSection) -> Result<bool> {
+    let work = CertificateWork::new(k, OP_CONIC);
+    work.charge(0)?;
     // A control point that is not a number, a weight that is not positive (no point where the
     // homogeneous denominator vanishes), or a section origin that is not a number lies on no
     // section: checked on the stored values first, since an axis the section does not read is
@@ -310,18 +321,26 @@ pub fn lies_on_conic(form: &BSplineSurface, c: &ConicSection) -> Result<bool> {
         c.x.is_finite() && c.y.is_finite() && z.is_finite() && weight_of(c).is_finite()
     };
     if let Some(nurb) = form.gw_nurb() {
-        let finite = finite3(origin)
-            && weight.is_finite()
-            && forms_finite
-            && nurb.rows().flatten().all(finite_control);
+        work.input(nurb)?;
+        let mut finite = finite3(origin) && weight.is_finite() && forms_finite;
+        let mut least = f64::INFINITY;
+        let mut heaviest = 0.0_f64;
+        let mut positive = true;
+        for point in nurb.rows().flatten() {
+            work.charge(1)?;
+            finite &= finite_control(point);
+            let w = weight_of(point);
+            positive &= w > 0.0;
+            least = least.min(w);
+            heaviest = heaviest.max(w);
+        }
         if !finite {
             return Err(SolidError::invalid_input(
                 OP_CONIC,
                 "a section or control point value that is not a number",
             ));
         }
-        let checkable = (4.0 * weight * weight).is_normal()
-            && nurb.rows().flatten().all(|c| weight_of(c) > 0.0);
+        let checkable = (4.0 * weight * weight).is_normal() && positive;
         if !checkable {
             return Ok(false);
         }
@@ -334,11 +353,6 @@ pub fn lies_on_conic(form: &BSplineSurface, c: &ConicSection) -> Result<bool> {
         // `WEIGHT_MAX`], but a net built with `from_nurb` is not checked there. The Bézier
         // patches' weights are convex combinations of the net's, so none is smaller, and a
         // product of two of them stays 2^52 above the least normal.
-        let least = nurb
-            .rows()
-            .flatten()
-            .map(weight_of)
-            .fold(f64::INFINITY, f64::min);
         if !(least * least * f64::EPSILON).is_normal() {
             return Ok(false);
         }
@@ -353,7 +367,6 @@ pub fn lies_on_conic(form: &BSplineSurface, c: &ConicSection) -> Result<bool> {
         // check's allowance within a fixed multiple of the rounding it computes. It is not a
         // bound on distance (the check bounds the residual, as for any weights). A sweep's
         // net then takes weights up to 2^6.5 apart, and a turn's up to 2^3.25.
-        let heaviest = nurb.rows().flatten().map(weight_of).fold(0.0_f64, f64::max);
         let degree = match *c {
             ConicSection::Sweep { .. } => 2,
             ConicSection::Turn { .. } => 4,
@@ -386,7 +399,7 @@ pub fn lies_on_conic(form: &BSplineSurface, c: &ConicSection) -> Result<bool> {
             return Ok(false);
         }
     }
-    every_patch_on(form, c, OP_CONIC)
+    every_patch_on(form, c, &work)
 }
 
 /// The least subnormal double, 2^-1074: a product that underflows is off by at most half of
@@ -406,6 +419,7 @@ trait PatchEquation {
         p: usize,
         q: usize,
         points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
+        rounding: [f64; 4],
     ) -> Residual;
 }
 
@@ -415,29 +429,99 @@ impl PatchEquation for Implicit {
         p: usize,
         q: usize,
         points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
+        rounding: [f64; 4],
     ) -> Residual {
-        bezier_residual(p, q, points, self)
+        bezier_residual_with_rounding(p, q, points, self, rounding)
     }
 }
 
-/// [`lies_on`] and [`lies_on_conic`]: every Bézier patch of `form`'s residual of `e` within its
-/// rounding.
-fn every_patch_on(form: &BSplineSurface, e: &impl PatchEquation, op: &'static str) -> Result<bool> {
+/// Cancellation and total work shared by both surface certificates.
+struct CertificateWork<'a> {
+    kernel: &'a Kernel,
+    operation: &'static str,
+    spent: Cell<u64>,
+}
+
+impl<'a> CertificateWork<'a> {
+    fn new(kernel: &'a Kernel, operation: &'static str) -> Self {
+        Self {
+            kernel,
+            operation,
+            spent: Cell::new(0),
+        }
+    }
+
+    fn charge(&self, amount: u64) -> Result<()> {
+        self.kernel.check_cancelled(self.operation)?;
+        let next = self.spent.get().saturating_add(amount);
+        self.spent.set(next);
+        if next > CERTIFICATE_WORK {
+            return Err(SolidError::OutOfFuel {
+                operation: self.operation,
+                spent: next,
+                limit: CERTIFICATE_WORK,
+            });
+        }
+        Ok(())
+    }
+
+    fn input(&self, nurb: &crate::nurbs::srf_basic::Surface) -> Result<()> {
+        let indices = nurb.indices();
+        let controls = indices
+            .n
+            .saturating_add(1)
+            .saturating_mul(indices.m.saturating_add(1));
+        let input = controls
+            .saturating_add(nurb.u_knots().len())
+            .saturating_add(nurb.v_knots().len());
+        self.charge(u64::try_from(input).unwrap_or(u64::MAX))
+    }
+}
+
+/// Every Bézier patch's residual within the rounding of insertion and evaluation.
+fn every_patch_on(
+    form: &BSplineSurface,
+    e: &impl PatchEquation,
+    work: &CertificateWork<'_>,
+) -> Result<bool> {
+    work.charge(1)?;
+    let op = work.operation;
     let nurb = form.gw_nurb().ok_or_else(|| {
         Failure::new(op, SurfaceFailure::NoNurb)
             .with_status(SM_ERR)
             .into_error()
     })?;
-    for row in decompose_to_bez(nurb)? {
-        for patch in row {
-            let (p, q) = patch.degrees();
-            if !e.residual(p, q, patch.rows().flatten()).within() {
-                return Ok(false);
-            }
-        }
+    // Bound input reads and strip storage before the decomposer takes its local net.
+    work.input(nurb)?;
+    let (p, q) = nurb.degrees();
+    // Every residual has degree at most four in the coordinates. Its largest polynomial
+    // has N coefficients; fewer than 128 Bernstein products (including running bounds)
+    // each visit at most N² pairs. Saturation spends the budget before any allocation.
+    let extent = |degree: usize| {
+        u64::try_from(degree)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(4)
+            .saturating_add(1)
+    };
+    let n = extent(p).saturating_mul(extent(q));
+    let pairs = n.saturating_mul(n).saturating_mul(128);
+    // Check the cost of even the first patch before allocating degree-sized scratch.
+    if pairs > CERTIFICATE_WORK {
+        work.charge(pairs)?;
     }
-    Ok(true)
+    visit_bezier_patches(
+        nurb,
+        || work.charge(1),
+        |_, patch, rounding| {
+            work.charge(pairs)?;
+            Ok(e.residual(p, q, patch.rows().flatten(), rounding).within())
+        },
+    )
 }
+
+/// Coefficient-pair work plus input/decomposition polls for a whole certificate. This
+/// bounds a net whose every patch passes as well as one that stops on its first patch.
+const CERTIFICATE_WORK: u64 = 1 << 34;
 
 /// Not upstream (#30689): the section of a fillet of two distances, the rational quadratic
 /// through its feet, tangent there to the faces, its middle control point where the tangents
@@ -791,6 +875,7 @@ impl PatchEquation for ConicSection {
         p: usize,
         q: usize,
         points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
+        rounding: [f64; 4],
     ) -> Residual {
         let points: Vec<&crate::nurbs::math::CPoint> = points.collect();
         // A turn's section far along its axis from `origin` is checked from a point of the
@@ -817,7 +902,6 @@ impl PatchEquation for ConicSection {
         let Moved {
             xs,
             ws,
-            size,
             absolute,
             absolutes,
             wmax,
@@ -941,6 +1025,9 @@ impl PatchEquation for ConicSection {
                 }),
             }
         };
+        let inherited = moved_rounding(rounding, origin);
+        let [_, _, _, weight_rounding] = rounding;
+        let weight_upper = Interval::point(wmax).add(Interval::point(weight_rounding));
         let xb: [Bounded; 3] = [0, 1, 2].map(|c| {
             if read.get(c) == Some(&false) {
                 // not read: zero, so a scaled huge extent cannot overflow into a 0 x inf term
@@ -949,13 +1036,30 @@ impl PatchEquation for ConicSection {
             let x = xs.get(c).map_or_else(|| ws.scaled(0.0), |x| x.scaled(s));
             // each stored coordinate a few ulps off at its absolute size, then moved to `O`;
             // a turn's origin moved level with the patch is off by `shift` more, times W
-            let moved_by = shift.get(c).copied().unwrap_or(0.0) * wmax * (1.0 + gamma(2));
-            let r = gamma(8) * s * absolutes.get(c).copied().unwrap_or(absolute) + s * moved_by;
+            let moved_by = Interval::point(shift.get(c).copied().unwrap_or(0.0))
+                .mul(weight_upper)
+                .mul(Interval::point(1.0 + gamma(2)));
+            let inherited = inherited.get(c).copied().unwrap_or(f64::INFINITY);
+            let r = Interval::point(gamma(8))
+                .mul(Interval::point(s))
+                .mul(Interval::point(absolutes.get(c).copied().unwrap_or(absolute)))
+                .add(Interval::point(s).mul(moved_by))
+                .add(Interval::point(s.abs()).mul(Interval::point(inherited)))
+                .hi;
             Bounded::with_radius(x, r)
         });
         let wb = {
             let w = ws.scaled(s);
-            let r: Vec<f64> = w.c.iter().map(|v| gamma(4) * v.abs()).collect();
+            let r: Vec<f64> = w
+                .c
+                .iter()
+                .map(|v| {
+                    Interval::point(gamma(4))
+                        .mul(Interval::point(v.abs()))
+                        .add(Interval::point(s.abs()).mul(Interval::point(weight_rounding)))
+                        .hi
+                })
+                .collect();
             Bounded { v: w, r }
         };
         let least_weight = ws.c.iter().copied().fold(f64::INFINITY, f64::min);
@@ -1023,10 +1127,20 @@ impl PatchEquation for ConicSection {
                     .mul(Scalar::exact(2.0))
                     .sub(k.mul(a0.mul(c2).add(a2.mul(c0))));
                 if hz.vanishes() && hw.vanishes() {
-                    // |rho| <= √3 size and |z| <= √3 size, both under 2 size (scaled by `s`)
-                    let ss = s * size;
-                    let slack = 2.0 * ss * (2.0 * ss * hz.magnitude() + s * wmax * hw.magnitude());
-                    (g, slack * (1.0 + gamma(8)), 2)
+                    // Both |rho| and |z| are below twice the coordinate size. Include
+                    // the insertion and origin-shift radii in that size and in W.
+                    let twice_size = Interval::point(
+                        xb.iter().map(Bounded::magnitude).fold(0.0_f64, f64::max),
+                    )
+                    .scale(2.0);
+                    let axial = twice_size.mul(Interval::point(hz.magnitude()));
+                    let weighted = Interval::point(wb.magnitude())
+                        .mul(Interval::point(hw.magnitude()));
+                    let slack = twice_size
+                        .mul(axial.add(weighted))
+                        .scale(1.0 + gamma(8))
+                        .hi;
+                    (g, slack, 2)
                 } else {
                     (
                         g.mul(&g).combine(one, &rho2.mul(&h.mul(&h)), one.neg()),
@@ -1037,10 +1151,17 @@ impl PatchEquation for ConicSection {
             }
         };
         // an unresolved term bounds nothing: every coefficient's rounding is infinite
-        let radii: Vec<f64> =
-            f.r.iter()
-                .map(|r| if unresolved { f64::INFINITY } else { r + slack })
-                .collect();
+        let radii: Vec<f64> = f
+            .r
+            .iter()
+            .map(|r| {
+                if unresolved {
+                    f64::INFINITY
+                } else {
+                    next_up(r + slack)
+                }
+            })
+            .collect();
         let tol = radii.iter().copied().fold(0.0_f64, f64::max);
         Residual {
             degree,
@@ -1173,6 +1294,19 @@ impl Bounded {
         Self { v, r }
     }
 
+    fn linear(&self, a: f64, o: &Self, b: f64) -> Self {
+        self.combine(Scalar::exact(a), o, Scalar::exact(b))
+    }
+
+    fn magnitude(&self) -> f64 {
+        self.v
+            .c
+            .iter()
+            .zip(&self.r)
+            .map(|(v, r)| Interval::point(v.abs()).add(Interval::point(*r)).hi)
+            .fold(0.0_f64, f64::max)
+    }
+
     fn radii(&self) -> BPoly {
         BPoly {
             p: self.v.p,
@@ -1264,7 +1398,7 @@ pub fn curve_lies_on(curve: &BSplineCurve, a: &Implicit) -> Result<bool> {
 /// # Errors
 ///
 /// `SM_ERR` without NURB data; those of [`lies_on`].
-pub fn plane_of_net(form: &BSplineSurface) -> Result<Option<Implicit>> {
+pub fn plane_of_net(k: &Kernel, form: &BSplineSurface) -> Result<Option<Implicit>> {
     let (net, _, _) = euclidean_net(form)?;
     let points: Vec<Vec3> = net.into_iter().flatten().collect();
     let Some(&origin) = points.first() else {
@@ -1286,7 +1420,7 @@ pub fn plane_of_net(form: &BSplineSurface) -> Result<Option<Implicit>> {
         return Ok(None);
     };
     let plane = Implicit::Plane { origin, normal };
-    Ok(lies_on(form, &plane)?.then_some(plane))
+    Ok(lies_on(k, form, &plane)?.then_some(plane))
 }
 
 /// A Bezier patch's control points `points` moved to `origin` in homogeneous coordinates
@@ -1368,6 +1502,26 @@ fn bezier_residual<'a>(
     points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
     a: &Implicit,
 ) -> Residual {
+    bezier_residual_with_rounding(p, q, points, a, [0.0; 4])
+}
+
+/// Encloses the move of the insertion errors to the equation's origin. All terms are
+/// nonnegative; interval operations keep the upper bounds outward even at underflow.
+fn moved_rounding([x, y, z, w]: [f64; 4], origin: Vec3) -> [f64; 3] {
+    [(x, origin.x), (y, origin.y), (z, origin.z)].map(|(r, o)| {
+        Interval::point(r)
+            .add(Interval::point(o.abs()).mul(Interval::point(w)))
+            .hi
+    })
+}
+
+fn bezier_residual_with_rounding<'a>(
+    p: usize,
+    q: usize,
+    points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
+    a: &Implicit,
+    rounding: [f64; 4],
+) -> Residual {
     let origin = match *a {
         Implicit::Plane { origin, .. } | Implicit::Cone { origin, .. } => origin,
         Implicit::Sphere { centre, .. } | Implicit::Torus { centre, .. } => centre,
@@ -1380,12 +1534,24 @@ fn bezier_residual<'a>(
         wmax,
         ..
     } = moved(p, q, points, origin);
-    let dot = |v: Vec3| xs[0].combine(v.x, &xs[1], v.y).combine(1.0, &xs[2], v.z);
+    let least_weight = ws.c.iter().copied().fold(f64::INFINITY, f64::min);
+    let xs: [Bounded; 3] = {
+        let [x, y, z] = xs;
+        let [rx, ry, rz] = moved_rounding(rounding, origin);
+        [
+            Bounded::with_radius(x, rx),
+            Bounded::with_radius(y, ry),
+            Bounded::with_radius(z, rz),
+        ]
+    };
+    let [_, _, _, weight_rounding] = rounding;
+    let ws = Bounded::with_radius(ws, weight_rounding);
+    let dot = |v: Vec3| xs[0].linear(v.x, &xs[1], v.y).linear(1.0, &xs[2], v.z);
     let norm2 = || {
         xs[0]
             .mul(&xs[0])
-            .combine(1.0, &xs[1].mul(&xs[1]), 1.0)
-            .combine(1.0, &xs[2].mul(&xs[2]), 1.0)
+            .linear(1.0, &xs[1].mul(&xs[1]), 1.0)
+            .linear(1.0, &xs[2].mul(&xs[2]), 1.0)
     };
     let w2 = ws.mul(&ws);
     let (f, scale, degree) = match *a {
@@ -1397,16 +1563,18 @@ fn bezier_residual<'a>(
             ..
         } => {
             let along = dot(axis);
-            let r = ws.combine(radius, &along, tan_angle);
+            let r = ws.linear(radius, &along, tan_angle);
             let f = norm2()
-                .combine(1.0, &along.mul(&along), -1.0)
-                .combine(1.0, &r.mul(&r), -1.0);
+                .linear(1.0, &along.mul(&along), -1.0)
+                .linear(1.0, &r.mul(&r), -1.0);
             let s = size + (radius + tan_angle.abs() * size) * wmax;
             let sa = absolute + (radius + tan_angle.abs() * absolute) * wmax;
             (f, s * sa, 2)
         }
         Implicit::Sphere { radius, .. } => {
-            let f = norm2().combine(1.0, &w2, -radius * radius);
+            let radius = Scalar::exact(radius);
+            let f = norm2().combine(Scalar::exact(1.0), &w2, radius.mul(radius).neg());
+            let radius = radius.v;
             let s = size + radius * wmax;
             (f, s * (absolute + radius * wmax), 2)
         }
@@ -1415,20 +1583,30 @@ fn bezier_residual<'a>(
         } => {
             let n2 = norm2();
             let along = dot(axis);
-            let g = n2.combine(1.0, &w2, major * major - minor * minor);
-            let radial = n2.combine(1.0, &along.mul(&along), -1.0);
-            let f = g
-                .mul(&g)
-                .combine(1.0, &radial.mul(&w2), -4.0 * major * major);
+            let major2 = Scalar::exact(major).mul(Scalar::exact(major));
+            let minor2 = Scalar::exact(minor).mul(Scalar::exact(minor));
+            let g = n2.combine(Scalar::exact(1.0), &w2, major2.sub(minor2));
+            let radial = n2.linear(1.0, &along.mul(&along), -1.0);
+            let f = g.mul(&g).combine(
+                Scalar::exact(1.0),
+                &radial.mul(&w2),
+                Scalar::exact(-4.0)
+                    .mul(Scalar::exact(major))
+                    .mul(Scalar::exact(major)),
+            );
             let s = size + (major + minor) * wmax;
             (f, s * s * s * (absolute + (major + minor) * wmax), 4)
         }
     };
     let tol = gamma(4 * degree * (p + 1) * (q + 1) + 16) * scale;
-    let least_weight = ws.c.iter().copied().fold(f64::INFINITY, f64::min);
+    let radii = if rounding.iter().all(|r| *r == 0.0) {
+        Vec::new()
+    } else {
+        f.r.into_iter().map(|r| next_up(r + tol)).collect()
+    };
     Residual {
-        coefficients: f.c,
-        radii: Vec::new(),
+        coefficients: f.v.c,
+        radii,
         tol,
         degree,
         absolute,
@@ -1480,7 +1658,8 @@ fn bezier_on<'a>(
 /// apex, where `ρ_P` is small; elsewhere `|F| / (ρ + ρ_P)` is far smaller, but the bound
 /// does not need it.
 ///
-/// [`lies_on`] does not cover the rounding of the Bézier decomposition (knot insertion,
+/// This distance calculation's patch residual does not include Bézier decomposition
+/// (knot insertion,
 /// a chain of at most `p + q` convex combinations per point, each a few roundings of the
 /// homogeneous terms' size): a patch point is moved by at most `γ · 2 absolute` in `H`
 /// and `γ · W_max` in `W` (`γ = γ_{4(p+q)+4}`, `absolute` the largest coordinate of
@@ -1781,10 +1960,8 @@ fn segment_distance_bound(
 /// homogeneous coordinate, `0 ≤ α ≤ 1`:
 /// - the ratio `α` takes 3 roundings, two subtractions and a division, so
 ///   `α̂ = α (1 + θ₃)`: `alf = (ul − left) / (knot − left)` in
-///   [`extract_patch`](crate::nurbs::srf_tool::p1::extract_patch), and
-///   `x = num / (u[isu + i] − u[isu])` with `num = u[ieu] − u[isu]` in
-///   [`decompose_to_bez`];
-/// - its complement `1 − α̂` takes 1 (`oma = 1.0 − alf`, `1.0 − x`);
+///   [`extract_patch`](crate::nurbs::srf_tool::p1::extract_patch);
+/// - extraction's complement `1 − α̂` takes 1 (`oma = 1.0 − alf`);
 /// - `combine2` takes 3, two products and a sum;
 /// - so, against `α a + (1 − α) b` of the computed `a` and `b`, the `a` term carries
 ///   `α (1 + θ₅)` (ratio, product, sum) and the `b` term
@@ -1794,6 +1971,10 @@ fn segment_distance_bound(
 ///   (`γ_j + γ_k + γ_j γ_k ≤ γ_{j+k}`), and the earlier errors pass through with the
 ///   exact factors `α` and `1 − α`, so a level's error is at most the larger of its two
 ///   inputs' plus `γ₈ M̂`.
+/// Decomposition computes each factor from its own knot difference, both within three
+/// roundings. Each term then carries at most `γ₅`, including its product and sum, so its
+/// error is at most `γ₅ (α |a| + (1 − α) |b|) ≤ γ₅ M̂ ≤ γ₈ M̂` as well. The same
+/// level count and bound therefore cover both insertion algorithms.
 ///
 /// `M` is the size of the original net: every intermediate point is within its error of a
 /// convex combination of its control points, so each homogeneous coordinate is within
@@ -2713,7 +2894,7 @@ pub fn check_exact_net(k: &Kernel, net: &Surface, check: &ExactNetCheck) -> Resu
         ));
     };
     let on = match surface {
-        ClassSurface::Implicit(a) => lies_on(&form, a)?,
+        ClassSurface::Implicit(a) => lies_on(k, &form, a)?,
         ClassSurface::Canal {
             spine,
             map,
@@ -6072,6 +6253,204 @@ mod tests {
     use crate::nurbs::b_spline_surface::{BSplineSurfaceForm, CanonicalSurfaceData};
     use crate::primitive::api_primitives as ap;
 
+    fn lies_on(form: &BSplineSurface, a: &Implicit) -> Result<bool> {
+        super::lies_on(&Kernel::default(), form, a)
+    }
+
+    fn lies_on_conic(form: &BSplineSurface, c: &ConicSection) -> Result<bool> {
+        super::lies_on_conic(&Kernel::default(), form, c)
+    }
+
+    /// The open net's control hull is a unit cube. At u = 0 its exact vertical edge is
+    /// `(1, sign / (1 + A delta), v)`, A = 1e17, delta = 1e-20. Its squared radial
+    /// error from the unit cylinder is `1 / (1 + A delta)^2`, about 0.998, rather
+    /// than zero. The old insertion dropped the heavy neighbour, making a rational
+    /// quarter circle on the left and a cylinder generator on the right.
+    #[test]
+    fn knot_insertion_does_not_prove_an_off_cylinder_net_or_its_mirror() {
+        use crate::nurbs::math::CPoint;
+        use crate::nurbs::srf_basic::Surface as NurbSurface;
+
+        let cylinder = Implicit::Cone {
+            origin: Vec3::ZERO,
+            axis: Vec3::Z,
+            radius: 1.0,
+            tan_angle: 0.0,
+        };
+        let delta = 1e-20;
+        let heavy = 2.0 / delta;
+        for sign in [1.0, -1.0] {
+            let row = |x: f64, y: f64, w: f64| {
+                vec![
+                    CPoint::new(x, y * sign, 0.0, w),
+                    CPoint::new(x, y * sign, w, w),
+                ]
+            };
+            let net = NurbSurface::new(
+                vec![
+                    row(0.0, heavy, heavy),
+                    row(1.0, 1.0, 1.0),
+                    row(delta, 0.0, delta),
+                    row(delta, 0.0, delta),
+                ],
+                2,
+                1,
+                vec![-1e17, -1e17, -1e17, 0.0, 1.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+            )
+            .unwrap_or_else(|e| panic!("mirror {sign}: {e:?}"));
+            let patches = decompose_to_bez(&net)
+                .unwrap_or_else(|e| panic!("mirror {sign}, decomposition: {e:?}"));
+            let seam = patches[1][0]
+                .cpt(0, 0)
+                .unwrap_or_else(|e| panic!("mirror {sign}, seam: {e:?}"));
+            let eta = sign / (1.0 + 1e17 * delta);
+            assert!((seam.x / seam.w - 1.0).abs() < 1e-14, "mirror {sign}");
+            assert!((seam.y / seam.w - eta).abs() < 1e-14, "mirror {sign}");
+            let form = BSplineSurface::from_nurb(net, false);
+            assert!(
+                !lies_on(&form, &cylinder).unwrap_or_else(|e| panic!("mirror {sign}: {e:?}")),
+                "mirror {sign}"
+            );
+        }
+        // The same extreme knots and weights must still prove an exact generator:
+        // every Euclidean radial control is (1, 0), independently of u and v.
+        let net = NurbSurface::new(
+            [heavy, 1.0, delta, delta]
+                .map(|w| vec![CPoint::new(w, 0.0, 0.0, w), CPoint::new(w, 0.0, w, w)])
+                .to_vec(),
+            2,
+            1,
+            vec![-1e17, -1e17, -1e17, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+        )
+        .unwrap();
+        assert!(lies_on(&BSplineSurface::from_nurb(net, false), &cylinder).unwrap());
+    }
+
+    /// Tiny homogeneous weights do not turn a surface a full unit off a plane into
+    /// a proof. The open sheet is z = 1, with unit x/y size and distance exactly 1.
+    #[test]
+    fn insertion_enclosures_do_not_add_an_absolute_floor_to_tiny_weights() {
+        use crate::nurbs::math::CPoint;
+        use crate::nurbs::srf_basic::Surface as NurbSurface;
+
+        let w = 1e-305;
+        let net = NurbSurface::new(
+            (0..4)
+                .map(|i| {
+                    [0.0, 1.0]
+                        .map(|y| CPoint::new(w * (f64::from(i) / 3.0), w * y, w, w))
+                        .to_vec()
+                })
+                .collect(),
+            2,
+            1,
+            vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+        )
+        .unwrap();
+        let plane = Implicit::Plane {
+            origin: Vec3::ZERO,
+            normal: Vec3::Z,
+        };
+        assert!(!lies_on(&BSplineSurface::from_nurb(net, false), &plane).unwrap());
+    }
+
+    #[test]
+    fn both_surface_certificates_observe_cancellation() {
+        let mut k = Kernel::default();
+        let token = CancelToken::after_polls(1);
+        k.set_cancel_token(token.clone());
+        let plane = Implicit::Plane {
+            origin: Vec3::ZERO,
+            normal: Vec3::Z,
+        };
+        let missing = BSplineSurface::new();
+        assert!(super::lies_on(&k, &missing, &plane)
+            .unwrap_err()
+            .is_cancelled());
+        token.reset();
+        let section = ConicSection::Sweep {
+            origin: Vec3::ZERO,
+            forms: [Vec3::X, Vec3::Y, Vec3::Z],
+            offsets: [0.0; 3],
+            weight: 1.0,
+        };
+        assert!(super::lies_on_conic(&k, &missing, &section)
+            .unwrap_err()
+            .is_cancelled());
+    }
+
+    /// A degree-18 planar patch was already certifiable. The work bound must not
+    /// introduce a lower degree limit: the sheet spans exactly one unit in x and y.
+    #[test]
+    fn the_implicit_work_bound_keeps_an_elevated_plane() {
+        use crate::nurbs::math::CPoint;
+        use crate::nurbs::srf_basic::Surface as NurbSurface;
+
+        let knots = [vec![0.0; 19], vec![1.0; 19]].concat();
+        let net = NurbSurface::new(
+            (0..19)
+                .map(|i| {
+                    [0.0, 1.0]
+                        .map(|y| CPoint::new(f64::from(i) / 18.0, y, 0.0, NOW))
+                        .to_vec()
+                })
+                .collect(),
+            18,
+            1,
+            knots,
+            vec![0.0, 0.0, 1.0, 1.0],
+        )
+        .unwrap();
+        let plane = Implicit::Plane {
+            origin: Vec3::ZERO,
+            normal: Vec3::Z,
+        };
+        assert!(lies_on(&BSplineSurface::from_nurb(net, false), &plane).unwrap());
+    }
+
+    /// Every patch is on the plane z = 0, but 12 × 12 degree-(8, 8) patches cost
+    /// 144 × 128 × 33^4 = 21,858,895,872 coefficient-pair work, past 2^34. The
+    /// fixed budget stops an all-passing traversal too, with the typed work error.
+    #[test]
+    fn the_surface_certificate_bounds_total_work_even_when_every_patch_passes() {
+        use crate::nurbs::math::CPoint;
+        use crate::nurbs::srf_basic::Surface as NurbSurface;
+
+        let knots = || {
+            let mut knots = vec![0.0; 9];
+            knots.extend((1..12).map(f64::from));
+            knots.extend([12.0; 9]);
+            knots
+        };
+        let net = NurbSurface::new(
+            (0..20)
+                .map(|i| {
+                    (0..20)
+                        .map(|j| CPoint::new(f64::from(i), f64::from(j), 0.0, NOW))
+                        .collect()
+                })
+                .collect(),
+            8,
+            8,
+            knots(),
+            knots(),
+        )
+        .unwrap();
+        let form = BSplineSurface::from_nurb(net, false);
+        let plane = Implicit::Plane {
+            origin: Vec3::ZERO,
+            normal: Vec3::Z,
+        };
+        let error = lies_on(&form, &plane).unwrap_err();
+        assert!(matches!(
+            error,
+            SolidError::OutOfFuel { operation: OP, .. }
+        ));
+    }
+
     /// The NURBS form of an analytic surface, and its implicit equation.
     fn form_and_equation(k: &Kernel, s: &Surface) -> (BSplineSurface, Implicit) {
         let form = crate::blend::fillet_section::station::as_b_spline(k, s)
@@ -7903,7 +8282,7 @@ mod tests {
                 for i in (mlu + 1..=p).rev() {
                     let x = num / (u[isu + i] - u[isu]);
                     al[i - mlu - 1] = x;
-                    om[i - mlu - 1] = 1.0 - x;
+                    om[i - mlu - 1] = (u[isu + i] - u[ieu]) / (u[isu + i] - u[isu]);
                 }
                 for i in 1..=ru {
                     let su = mlu + i;

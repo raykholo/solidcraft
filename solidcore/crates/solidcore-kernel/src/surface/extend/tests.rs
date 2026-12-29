@@ -1394,7 +1394,7 @@ fn an_infinite_planes_sides_are_unbounded_and_a_finite_planes_extend_its_own_net
         panic!("not a B-spline: {:?}", e.surface.kind());
     };
     let on = AnalyticSupport::check(&kk, &p).unwrap().implicit();
-    assert!(lies_on(grown, &on).unwrap());
+    assert!(lies_on(&kk, grown, &on).unwrap());
     // one straight span each way (its joint knots removed): the plane's own 2 x 2 form
     assert_eq!(grown.gw_nurb().unwrap().cpts().len(), 2);
     assert_eq!(grown.gw_nurb().unwrap().u_knots().len(), 4);
@@ -1463,7 +1463,7 @@ fn a_cone_extends_its_own_net_along_up_to_its_apex_and_round_its_axis_a_quarter_
                 assert!(d.length() <= 1e-14, "{how:?} {uv:?}: {d:?}");
             }
         }
-        assert!(lies_on(grown, &on).unwrap());
+        assert!(lies_on(&kk, grown, &on).unwrap_or_else(|err| panic!("{how:?}: {err:?}")));
         // round the axis (u): each side a quarter of the 270 degrees left open, said so: the
         // radius at the side's middle (1.5) times 3 pi / 8
         for i in [0, 1] {
@@ -2391,14 +2391,14 @@ fn a_small_tilted_plane_far_from_the_origin_extends_far_on_its_plane() {
             assert!((x - own).length() <= 1e-9, "{c:?} vs {own:?}");
         }
     }
-    assert!(lies_on(grown, &on).unwrap());
+    assert!(lies_on(&kk, grown, &on).unwrap());
     // the check refuses a net 1e-9 off the plane at a far corner
     let mut net = g.cpts();
     let c = &mut net[0][0];
     let moved = Vec3::new(c.x, c.y, c.z) + normal * 1e-9;
     *c = CPoint::new(moved.x, moved.y, moved.z, NOW);
     let off = Net::new(net, 1, 1, u.to_vec(), v.to_vec()).unwrap();
-    assert!(!lies_on(&BSplineSurface::from_gw_nurb(&off), &on).unwrap());
+    assert!(!lies_on(&kk, &BSplineSurface::from_gw_nurb(&off), &on).unwrap());
     for a in e.sides {
         let SideExtension::Extended(a) = a else {
             unreachable!()
@@ -2416,7 +2416,7 @@ fn on_its_analytic(
     tol: f64,
 ) {
     use crate::surface::implicit::lies_on;
-    assert!(lies_on(s, on).unwrap());
+    assert!(lies_on(&k(), s, on).unwrap());
     let d = ball::knot_box(s).unwrap();
     for i in 0..=8 {
         for j in 0..=8 {
@@ -2993,7 +2993,10 @@ fn a_rounding_sized_distance_leaves_a_cylinder_unchanged() {
         let SurfaceKind::BSpline(form) = e.surface.kind() else {
             panic!("{d:e}: not the cylinder's B-spline form");
         };
-        assert!(lies_on(form, &on).unwrap(), "{d:e}");
+        assert!(
+            lies_on(&kk, form, &on).unwrap_or_else(|err| panic!("distance {d:e}: {err:?}")),
+            "{d:e}"
+        );
         assert!(knots_well_formed(form), "{d:e}");
         assert_eq!(dom(&e.surface), dom(&c), "{d:e}");
         assert_eq!(e.extension, 0.0, "{d:e}");
@@ -3092,7 +3095,10 @@ fn a_rounding_sized_distance_keeps_a_planes_own_form() {
                 e.surface.kind()
             );
         };
-        assert!(lies_on(form, &on).unwrap(), "{d:e}");
+        assert!(
+            lies_on(&kk, form, &on).unwrap_or_else(|err| panic!("distance {d:e}: {err:?}")),
+            "{d:e}"
+        );
         assert!(knots_well_formed(form), "{d:e}");
         assert_eq!(dom(&e.surface), dom(&p), "{d:e}");
     }
@@ -3114,7 +3120,10 @@ fn a_distance_past_the_least_step_extends_a_cylinder() {
         let SurfaceKind::BSpline(grown) = e.surface.kind() else {
             panic!("{d:e}: not a B-spline");
         };
-        assert!(lies_on(grown, &on).unwrap(), "{d:e}");
+        assert!(
+            lies_on(&kk, grown, &on).unwrap_or_else(|err| panic!("distance {d:e}: {err:?}")),
+            "{d:e}"
+        );
         assert!(knots_well_formed(grown), "{d:e}");
         let mut extended = 0;
         for s in e.sides {
