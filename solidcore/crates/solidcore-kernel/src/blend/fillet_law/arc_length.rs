@@ -552,8 +552,13 @@ impl FilletLaw {
                 (t - t0) / length
             }
         };
-        // the pieces' ends: the map's nodes
-        let mut cuts: Vec<f64> = map.node_parameters().map(share_of).collect();
+        // the pieces' ends: the map's nodes, each with its own parameter. A share turned back into
+        // a parameter can round to the other side of the node, and the second derivative read
+        // there is the next piece's where the curve is only C1: no quintic then fits the piece.
+        let mut cuts: Vec<(f64, Option<f64>)> = map
+            .node_parameters()
+            .map(|t| (share_of(t), Some(t)))
+            .collect();
         // the law over the edge and as far past its ends as the map follows the curve
         let (lo, hi) = {
             let ends = [share_of(map.first.t), share_of(map.last.t)];
@@ -562,10 +567,16 @@ impl FilletLaw {
                 ends[0].max(ends[1]).min(1.0 + run_on),
             )
         };
-        cuts.extend([lo, 0.0, 1.0, hi]);
-        cuts.retain(|x| x.is_finite() && (lo..=hi).contains(x));
-        cuts.sort_by(f64::total_cmp);
-        cuts.dedup_by(|x, y| (*x - *y).abs() <= 1.0e-13);
+        cuts.extend([lo, 0.0, 1.0, hi].map(|x| (x, None)));
+        cuts.retain(|(x, _)| x.is_finite() && (lo..=hi).contains(x));
+        cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+        cuts.dedup_by(|next, kept| {
+            let same = (next.0 - kept.0).abs() <= 1.0e-13;
+            if same {
+                kept.1 = kept.1.or(next.1);
+            }
+            same
+        });
         // A smooth input law can be only C1: its second derivative jumps at a knot.
         // A quintic straddling that jump need not pass fit_piece after MAX_HALVINGS.
         // Returning None then keeps the original *parameter* law in set_law_arc_length:
@@ -580,7 +591,7 @@ impl FilletLaw {
         // closed rim take the law's joints too.
         // Keep the exact law knot for its one-sided endpoint evaluations:
         // mapping its preimage back can round to the other side of the knot.
-        let mut boundaries: Vec<_> = cuts.into_iter().map(|at| (at, None)).collect();
+        let mut boundaries: Vec<_> = cuts.into_iter().map(|(at, t)| (at, t, None)).collect();
         let joints = if !at_knots && self.divides_at_rounding {
             self.corners_where(interval, reverse, true, |_| true)?
         } else {
@@ -597,7 +608,7 @@ impl FilletLaw {
                 let share = (knot - self.edge_map.min()) / self.edge_map.length();
                 let at = share_of(map.inverse(t_of(share)));
                 if at.is_finite() && (lo..=hi).contains(&at) {
-                    boundaries.push((at, Some(knot)));
+                    boundaries.push((at, None, Some(knot)));
                 }
             }
         }
@@ -609,15 +620,21 @@ impl FilletLaw {
             if (next.0 - kept.0).abs() > 1.0e-13 {
                 return false;
             }
-            if next.1.is_some() {
+            let node = kept.1.or(next.1);
+            if next.2.is_some() {
                 *kept = *next;
             }
+            kept.1 = node;
             true
         });
-        let cuts: Vec<f64> = boundaries.iter().map(|&(at, _)| at).collect();
+        let cuts: Vec<f64> = boundaries.iter().map(|&(at, _, _)| at).collect();
+        let nodes: Vec<_> = boundaries
+            .iter()
+            .filter_map(|&(at, t, _)| t.map(|t| (at, t)))
+            .collect();
         let law_knots: Vec<_> = boundaries
             .into_iter()
-            .filter_map(|(at, knot)| knot.map(|knot| (at, knot)))
+            .filter_map(|(at, _, knot)| knot.map(|knot| (at, knot)))
             .collect();
         // (a knot in the run-on or at an end divides nothing: it lies on another edge of the
         // chain, or where two of them meet)
@@ -629,7 +646,8 @@ impl FilletLaw {
         let mut law = self.clone();
         // the law's value and derivatives by T at the share T, from the left of T or its right
         let mut at = |share: f64, from_left: bool| -> Result<Node> {
-            let t = t_of(share);
+            let node = nodes.iter().find(|(at, _)| *at == share);
+            let t = node.map_or_else(|| t_of(share), |&(_, t)| t);
             let t_side = if reverse { !from_left } else { from_left };
             let [u, du, ddu] = map.values_side(t, t_side);
             // (the law's flag, as the curve's, picks the span above a knot when set)
@@ -1057,6 +1075,68 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Edges on a part of a circle (a rational curve whose joints are only C1), with a smooth law
+    /// 2, 4.2, 3 whose middle is 0.37 along: wherever the edge's ends lie, the law follows the
+    /// arc. The joints' shares of such an edge often don't turn back into the joints' own
+    /// parameters, and what lies past a joint is not the piece that ends there.
+    #[test]
+    fn a_smooth_law_holds_on_an_arc_whose_joints_round_past_themselves() {
+        use crate::curve::arc::ArcDefinition;
+        use crate::curve::ellipse::Ellipse;
+        use std::f64::consts::PI;
+        let k = Kernel::default();
+        let arc = ArcDefinition {
+            centre: Point3::new(0.0, 0.0, 6.0),
+            axis: Vec3::new(0.0, 0.0, 1.0),
+            reference: Vec3::new(1.0, 0.0, 0.0),
+            radius: 27.1,
+            start: 0.0,
+            end: 2.0 * PI,
+        };
+        let curve = Curve::from(Ellipse::arc(&k, &arc).unwrap());
+        let whole = curve.natural_interval();
+        let m = 0.37;
+        let knots = [0.0, 0.0, 0.0, 0.0, m, m, m, 1.0, 1.0, 1.0, 1.0];
+        let radii = [2.0, 2.0, 4.2, 4.2, 4.2, 3.0, 3.0];
+        let law = FilletLaw::of_radii(3, &knots, &radii, false).unwrap();
+        let (mut past, mut wrong) = (0, Vec::new());
+        for i in 0..40 {
+            let from = 0.003 + 0.0049 * f64::from(i);
+            let to = from + 0.47 + 0.0071 * f64::from(i);
+            let ivl = Extent1d::from_min_max(
+                whole.min() + from * whole.length(),
+                whole.min() + to * whole.length(),
+            );
+            let map = ArcLengthMap::for_edge(&k, &curve, &ivl, 1.0)
+                .unwrap()
+                .unwrap();
+            let length = ivl.max() - ivl.min();
+            past += map
+                .node_parameters()
+                .filter(|t| ivl.min() + (t - ivl.min()) / length * length != *t)
+                .count();
+            for reverse in [false, true] {
+                let Some(mut along) = law
+                    .along_arc_length(&k, &curve, &ivl, reverse, 0.5)
+                    .unwrap()
+                else {
+                    wrong.push(format!("{from} to {to}, {reverse}: no law"));
+                    continue;
+                };
+                for j in 1..20 {
+                    let t = ivl.min() + length * f64::from(j) / 20.0;
+                    let r = along.evaluate(t, &ivl, reverse).unwrap()[0];
+                    let want = law.clone().evaluate(map.map(t), &ivl, reverse).unwrap()[0];
+                    if (r - want).abs() > 1e-10 {
+                        wrong.push(format!("{from} to {to}, {reverse}, {t}: {r}, not {want}"));
+                    }
+                }
+            }
+        }
+        assert!(past > 0, "no joint rounds past itself: nothing is tested");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// A straight edge as a rational line whose weights are 0.001 and 1: its point is
