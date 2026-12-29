@@ -3451,3 +3451,91 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
         assert!((v - 13_968.616_885).abs() < 1e-4, "{v}");
     });
 }
+
+/// A wall and a boss on it, both drafted by `degrees` from the parting plane x = 0, so that the
+/// wall's front, y = 4 - t|x|, and the boss's top, z = 12 - t|x|, are folded there. The boss ends at
+/// x = 10 and at x = -`short`.
+fn drafted_wall_with_boss(degrees: f64, short: f64) -> Session {
+    let mut s = Session::default();
+    let taper = format!("-{degrees} deg");
+    let wall = json!([[0, 0], [4, 0], [4, 20], [0, 20]]);
+    let boss = json!([[2, 4], [10, 4], [10, 12], [2, 12]]);
+    for (points, distance, direction, operation) in [
+        (&wall, 20.0, "positive", "new_body"),
+        (&wall, 20.0, "negative", "join"),
+        (&boss, 10.0, "positive", "join"),
+        (&boss, short, "negative", "join"),
+    ] {
+        run(&mut s, "sketch.create", json!({"plane": "YZ"}));
+        run(&mut s, "sketch.line", json!({"points": points, "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        let mut extrude = json!({"distance": distance, "direction": direction, "operation": operation, "taper": taper});
+        if operation == "new_body" {
+            extrude["body_name"] = json!("Block");
+        } else {
+            extrude["targets"] = json!(["Block"]);
+        }
+        run(&mut s, "solid.extrude", extrude);
+    }
+    s
+}
+
+/// The round between a drafted wall and the top of a drafted boss crosses the fold at the parting
+/// plane, or ends there square to its edge. Either way no foot is missing. 0.77.0 refused both.
+///
+/// By hand, with t = tan(draft): the two planes' normals are (t, 1, 0) and (t, 0, 1) over
+/// sqrt(1 + t^2), so their angle is 2f = acos(t^2 / (1 + t^2)). The round's section is
+/// A = r^2 (tan f - f), and its edge runs sqrt(1 + 2 t^2) for each unit of x. Between the parallel
+/// planes x = 0 and x = 10 one half takes 10 A sqrt(1 + 2 t^2), and the other half is its mirror
+/// image. A half that ends square to its edge is shorter by the x of the section's centroid. That
+/// lies `rho` from the edge on the angle's bisector: the kite of the edge, the two contacts, and the
+/// centre, less the sector.
+#[test]
+fn a_round_across_a_draft_s_fold_or_up_to_it_builds() {
+    for (degrees, r) in [(0.5, 1.0), (1.0, 1.0), (2.0, 1.0), (2.0, 0.5), (3.0, 1.0)] {
+        let slope = f64::to_radians(degrees);
+        let t = slope.det_sin() / slope.det_cos();
+        let dot = t * t / (1.0 + t * t);
+        let f = 0.5 * dot.det_acos();
+        let (sin, cos) = (f.det_sin(), f.det_cos());
+        let tan = sin / cos;
+        let area = r * r * (tan - f);
+        let run_length = (1.0 + 2.0 * t * t).sqrt();
+        let centre = r / cos;
+        let kite = r * r * tan * (r * tan * sin + centre) / 3.0;
+        let sector = r * r * f * (centre - 2.0 * r * sin / (3.0 * f));
+        let rho = (kite - sector) / area;
+        let lean = 2.0 * t / (1.0 + t * t).sqrt() / (2.0 + 2.0 * dot).sqrt();
+        let half = area * run_length * 10.0;
+        let square = area * run_length * (10.0 - rho * lean);
+        let on = |x: f64| json!([x, 4.0 - t * x.abs(), 12.0 - t * x.abs()]);
+        for (edges, want) in [(json!([on(5.0), on(-5.0)]), 2.0 * half), (json!([on(5.0)]), square)] {
+            let mut s = drafted_wall_with_boss(degrees, 10.0);
+            let before = volume(&mut s);
+            run(&mut s, "solid.fillet", json!({"edges": edges, "radius": r}));
+            assert!(s.model.results.iter().all(|x| x.error.is_none()), "{degrees}, {r}: {:?}", s.model.results);
+            let added = volume(&mut s) - before;
+            assert!((added - want).abs() < 1e-6, "{degrees} degrees, radius {r}: {added}, by hand {want}");
+        }
+    }
+}
+
+/// #25684: the same round over the end of an outside round whose edge lies beside the fold. 0.76.0
+/// builds it and 0.77.0 refused it. The part's outer size is untouched by both rounds.
+#[test]
+fn a_round_across_a_draft_s_fold_and_over_an_outside_round_builds() {
+    for r in [0.5, 1.0, 1.2] {
+        let mut s = drafted_wall_with_boss(2.0, 0.5);
+        run(&mut s, "solid.fillet", json!({"radius": 0.5, "edges": [[-0.5, 7, 11.98254], [-0.5, 9.98254, 8]]}));
+        let before = volume(&mut s);
+        run(&mut s, "solid.fillet", json!({"radius": r, "edges": [[5, 3.825396, 11.825396], [-0.5, 3.98254, 7.5]]}));
+        assert!(s.model.results.iter().all(|x| x.error.is_none()), "{r}: {:?}", s.model.results);
+        assert!(volume(&mut s) > before, "{r}");
+        let state = s.model.state();
+        let bounds = state.body("Block").unwrap().body.exact_bounds().unwrap();
+        let got = [bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z];
+        for (got, want) in got.into_iter().zip([-20.0, 0.0, 0.0, 20.0, 10.0, 20.0]) {
+            assert!((got - want).abs() < 1e-6, "{r}: {got}, not {want}");
+        }
+    }
+}
