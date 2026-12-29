@@ -881,7 +881,9 @@ fn rolled_off_other_face(body: &Body, rec: &Faces, e: usize, c_face: usize, carr
         return Ok(false);
     };
     let failed = |err| crate::body::ops_failure("checking the rolled face", err);
+    eprintln!("P43616 rolled off other={other} on_other={on_other:?} candidates={candidates:?}");
     if solidcore_ops::any_edge_along(&rform.0, &rform.1, &on_other, along).map_err(failed)? {
+        eprintln!("P43616 rolled off: along other");
         return Ok(false);
     }
     solidcore_ops::rolled_off_other_face(&bform.0, &bform.1, other, &rform.0, &rform.1, &candidates, along).map_err(failed)
@@ -1488,8 +1490,11 @@ impl solidcore_ops::CarryOnOps for CarryOn<'_> {
                     }
                 }
             }
-            return solidcore_ops::any_edge_along(&jform.0, &jform.1, &contacts, c.along).map_err(|err| crate::body::ops_failure(what, err));
+            let kept = solidcore_ops::any_edge_along(&jform.0, &jform.1, &contacts, c.along).map_err(|err| crate::body::ops_failure(what, err));
+            eprintln!("P43616 survive face={} contacts={contacts:?} kept={kept:?}", c.face);
+            return kept;
         }
+        eprintln!("P43616 survive without history");
         solidcore_ops::plane_face_survives(&jform.0, c.origin, c.along, c.across).map_err(|err| crate::body::ops_failure(what, err))
     }
 }

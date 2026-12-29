@@ -841,6 +841,7 @@ pub fn carry_on<O: CarryOnOps>(
         let rolled_onto_other = ops
             .rolled_off_other_face(c, &carried, &rounded)
             .map_err(failed("checking the rolled face"))?;
+        eprintln!("P43616 carry c={c:?} rolled_onto_other={rolled_onto_other:?}");
         let what = "cutting the carried-on body from the blended one";
         let fill = ops
             .boolean(&rounded, &carried, CarryOnBool::Cut)
@@ -861,6 +862,7 @@ pub fn carry_on<O: CarryOnOps>(
         );
         if runs_past_turn(ops, c, &fill, c.past_turn(room.room)) {
             if let Some(made) = between_ends(ops, body, c, (&fill, room.room), &blend) {
+                eprintln!("P43616 carry between ends");
                 // `blend` may leave a hole in a boss to the caller, which this returns without the
                 // check below (solidcraft#43090)
                 let keeps = ops
@@ -977,6 +979,7 @@ pub fn carry_on<O: CarryOnOps>(
         {
             return Err(None);
         }
+        eprintln!("P43616 carry kept rolled_onto_other={rolled_onto_other:?}");
         let what = "measuring the result";
         if ops.volume(&joined).map_err(failed(what))? > ops.volume(body).map_err(failed(what))? {
             Ok(Carried {

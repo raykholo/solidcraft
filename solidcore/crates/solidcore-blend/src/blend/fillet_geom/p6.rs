@@ -3339,6 +3339,10 @@ impl FilletBrep {
         // one side rolled the other rail's piece reaches the faces the round swallows; with both
         // rolled neither rail names one, and the piece is the one across its edge.
         let both_on_edges = fs.rolled_edges.iter().all(Option::is_some);
+        eprintln!(
+            "P43616 trim solver={solver_id:?} rolled_edges={:?} both_on_edges={both_on_edges}",
+            fs.rolled_edges,
+        );
 
         // For both Fillet sides (both rails):
         for ii in 0..2usize {
@@ -3597,8 +3601,16 @@ impl FilletBrep {
                     } else {
                         self.other_rail_point(k, geom, ii, mid_pnt)?
                     };
-                    Ok(other.and_then(|o| fillet_side_at_rail(mid_pnt, fillet_eval.tangent, o)))
+                    let side =
+                        other.and_then(|o| fillet_side_at_rail(mid_pnt, fillet_eval.tangent, o));
+                    eprintln!(
+                        "P43616 trim chord solver={solver_id:?} rail={ii} at={mid_pnt:?} other={other:?} side={side:?}",
+                    );
+                    Ok(side)
                 })?;
+                eprintln!(
+                    "P43616 trim choice solver={solver_id:?} rail={ii} original_face={orig_face:?} split_faces={splt_faces:?} mated_edge={brep_edge:?} at={mid_pnt:?} pieces={pieces:?} chosen={inside:?}",
+                );
                 // (a loop, not a lookup, so the marking below keeps upstream's shape)
                 for (index, &eu) in edgeuses.iter().enumerate().step_by(2) {
                     // The inside piece (and all Faces connected to it) get marked for
@@ -3608,6 +3620,9 @@ impl FilletBrep {
                         let radial = eu1::radial(target, eu)?
                             .ok_or_else(|| invalid(OP_TRIM, "edge use without radial"))?;
                         let adj_orig_face = eu1::face(target, radial)?;
+                        eprintln!(
+                            "P43616 trim faces solver={solver_id:?} rail={ii} remove={matched_orig_face:?} keep={adj_orig_face:?}",
+                        );
 
                         let faces2 = edge::faces(target, brep_edge, None)?;
                         if faces2.len() == 1 {
@@ -3675,6 +3690,9 @@ impl FilletBrep {
         } // end iter ii, both fillet sides (both rails)
 
         // when no connected OrigFaces 'leaked' outside the fillet boundaries
+        eprintln!(
+            "P43616 trim collected solver={solver_id:?} bad_trim={bad_trim} delete={del_faces:?}",
+        );
         if !bad_trim {
             // accumulate output, rOriginalFacesDelete += unique sDelFaces
             for f in del_faces {

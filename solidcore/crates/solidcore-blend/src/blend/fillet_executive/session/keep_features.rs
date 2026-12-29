@@ -1326,6 +1326,7 @@ impl FilletSession<'_> {
         // (#2715; a clone's surfaces have no owner, so the caller's body would save none)
         let saved = self.objects.target.snapshot()?;
         let result = self.keep_features_steps(k);
+        eprintln!("P43616 keep features result={result:?}");
         if result.is_err() {
             self.objects.target.restore(saved);
         }
