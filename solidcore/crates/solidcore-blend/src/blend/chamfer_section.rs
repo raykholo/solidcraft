@@ -25,7 +25,9 @@
 //!
 //! Not upstream (solidcore's). Deviations: none. No recursion.
 
+use crate::blend::fillet_section::interval::Ivl;
 use crate::error::{Result, SolidError};
+use crate::geom::certified::{next_down, next_up};
 use crate::geom::vector3d::{Point3, Vec3};
 use crate::math::det;
 use crate::surface::procedural_blend::chamfer::ChamferSize;
@@ -146,15 +148,39 @@ impl Support {
         add(toward_edge, scale(self.inward(s), det::sin(angle)))
     }
 
-    /// Whether the line from `p`, on the other face, to the foot the straight distance `d` from
-    /// the edge runs through this face, which bends away from that one: the foot lies past the
-    /// last point of the face seen from `p`, or the face's circle is not `d` across.
-    fn cuts(&self, p: V, d: f64) -> bool {
-        self.arc_at(d).is_none_or(|s| {
-            let foot = self.point(s);
-            // `inward` is towards the other face, out of this one
-            dot(sub(p, foot), self.inward(s)) < 0.0
-        })
+    /// The foot and normal at chord distance `d`, enclosed without an inverse trig function:
+    /// `x = d sqrt(1 - (k d / 2)^2)`, `y = k d^2 / 2`,
+    /// `normal = m (1 - k y) - t k x`. The stored frame's sine and cosine are within
+    /// one ulp (`geom::certified`); enclosing them too keeps a tangent from becoming a cut
+    /// merely through rounding. No geometric tolerance is added.
+    fn chord_frame(&self, d: f64) -> ([Ivl; 2], [Ivl; 2]) {
+        let (k, d) = (Ivl::from(self.kappa), Ivl::from(d));
+        let half = Ivl::from(0.5) * k * d;
+        let square = Ivl::from(1.0) - half * half;
+        // The caller caps a missing foot at the diameter. Outward arithmetic can put
+        // the square a few ulps below zero there; the true square is nonnegative.
+        let x = d * Ivl::new(square.lo.max(0.0), square.hi.max(0.0)).sqrt();
+        let y = half * d;
+        let enclose = |v| Ivl::new(next_down(v), next_up(v));
+        let [tx, ty] = self.t.map(enclose);
+        let [mx, my] = self.m.map(enclose);
+        let c = Ivl::from(1.0) - k * y;
+        let s = k * x;
+        (
+            [tx * x + mx * y, ty * x + my * y],
+            [mx * c - tx * s, my * c - ty * s],
+        )
+    }
+
+    /// Whether the chord from `p` enters this support at its foot. Only a strictly
+    /// negative upper bound proves entry; an enclosure containing zero keeps tangency.
+    fn cuts(&self, p: [Ivl; 2], d: f64) -> bool {
+        if self.arc_at(d).is_none() {
+            return true;
+        }
+        let ([fx, fy], [nx, ny]) = self.chord_frame(d);
+        let [px, py] = p;
+        ((px - fx) * nx + (py - fy) * ny).hi < 0.0
     }
 }
 
@@ -631,12 +657,18 @@ pub(crate) fn blocked_by(wedge: f64, kappa: [f64; 2], size: ChamferSize) -> Opti
     let bends_away = |f: &Support| f.kappa < -STRAIGHT;
     // the foot of the setback `d`; none on a face that bends away is farther than across it
     let foot = |f: &Support, d: f64| {
-        let across = || bends_away(f).then(|| crate::math::PI / f.kappa.abs());
-        Some(f.point(f.arc_at(d).or_else(across)?))
+        let distance = if f.arc_at(d).is_some() {
+            d
+        } else if bends_away(f) {
+            2.0 / f.kappa.abs()
+        } else {
+            return None;
+        };
+        Some(f.chord_frame(distance).0)
     };
     match size {
         ChamferSize::Distances([da, db]) => {
-            let cuts = |f: &Support, d: f64, other: Option<V>| {
+            let cuts = |f: &Support, d: f64, other: Option<[Ivl; 2]>| {
                 bends_away(f) && other.is_some_and(|p| f.cuts(p, d))
             };
             if cuts(a, da, foot(b, db)) {

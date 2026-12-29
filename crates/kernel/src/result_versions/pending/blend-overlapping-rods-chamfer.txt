@@ -1,0 +1,1 @@
+blend: chamfers between overlapping rods whose chords enter a support are refused on either crease, including sizes whose offset normals still meet (#43030)

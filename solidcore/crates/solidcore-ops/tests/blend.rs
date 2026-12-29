@@ -8962,6 +8962,122 @@ fn a_chamfer_by_sides_or_along_a_lying_cylinder_wider_than_the_wall_is_refused()
     assert!(built.is_empty(), "not refused as too large: {built:?}");
 }
 
+/// Two overlapping rods have radii 4 and 2, centres 3 apart, and length 10 (#43030).
+/// Subtracting `x^2 + z^2 = 16` and `(x+3)^2 + z^2 = 4` gives their creases at
+/// `x = -7/2`, `z = +/-sqrt(15)/2`. The disk-union area, times 10, is
+/// `10 [20 pi - 16 acos(7/8) - 4 acos(-1/4) + 3 sqrt(15)/2]`.
+/// For chord setbacks `d`, put `delta = acos(11/16)`, `alpha = 2 asin(d/8)` and
+/// `beta = 2 asin(d/4)`. The added area is the triangle between the crease and the
+/// two feet, `d^2 sin(delta-(alpha+beta)/2)/2`, less the two circular segments,
+/// `8(alpha-sin(alpha)) + 2(beta-sin(beta))`. Thus 0.5 must keep its existing volume.
+/// The chord clears the smaller disk only while `alpha + 3 beta <= 2 delta`;
+/// at 1 it already enters that disk, although the offset normals still meet in front
+/// of both feet. At 2 the nearest radius along the chord is exactly `7/4`, a penetration
+/// of `1/4`; 1.5 is also past tangency, and 5 exceeds the smaller disk's diameter.
+/// None of these larger sizes has a chamfer. Reflection, rigid motion and exchanging the
+/// operands preserve all these facts. Each variant checks the working neighbour too.
+#[test]
+fn overlapping_rods_chamfers_keep_their_size_or_refuse() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    all_fixes();
+    let root = 15.0_f64.sqrt();
+    let initial = 10.0
+        * (20.0 * PI - 16.0 * det::acos(7.0 / 8.0) - 4.0 * det::acos(-0.25) + 1.5 * root);
+    let mut failures = Vec::new();
+    for (turned, swapped) in [(false, false), (false, true), (true, false)] {
+        // Native cylinders are about Z. First map them to the issue's Y axis; the
+        // turned case cycles the coordinates and translates, using exact matrix entries.
+        let at = |[x, y, z]: [f64; 3]| {
+            if turned {
+                [z + 11.0, x - 7.0, y + 3.0]
+            } else {
+                [x, z, -y]
+            }
+        };
+        let matrix = if turned {
+            [
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [11.0, -7.0, 3.0, 1.0],
+            ]
+        } else {
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        };
+        for sign in [-1.0, 1.0] {
+            for d in [0.5, 1.0, 1.5, 2.0, 5.0] {
+                let a = make_cylinder([0.0; 3], 4.0, 10.0).unwrap();
+                let b = make_cylinder([-3.0, 0.0, 0.0], 2.0, 10.0).unwrap();
+                a.transform(&matrix).unwrap();
+                b.transform(&matrix).unwrap();
+                let body = if swapped {
+                    boolean(b, a, BooleanOp::Union)
+                } else {
+                    boolean(a, b, BooleanOp::Union)
+                }
+                .unwrap()
+                .unwrap();
+                let before = volume(&body);
+                assert!(rel(before, initial) < 1e-8, "{before} vs {initial}");
+                let edge = edge_at(&body, at([-3.5, -sign * root / 2.0, 5.0]));
+                eprintln!("DIAG BEGIN turned={turned} swapped={swapped} sign={sign} distance={d}");
+                let made = blend(&body, Blend::Chamfer, &[edge], &[d], &[], Corners::Filled);
+                let after = volume(&body);
+                eprintln!("DIAG END turned={turned} swapped={swapped} sign={sign} distance={d} result={made:?} before={before} after={after}");
+                let case = (turned, swapped, sign, d);
+                if d < 1.0 {
+                    if let Err(e) = made {
+                        failures.push(format!("{case:?}: working neighbour refused: {e:?}"));
+                        continue;
+                    }
+                    let alpha = 2.0 * det::asin(d / 8.0);
+                    let beta = 2.0 * det::asin(d / 4.0);
+                    let triangle =
+                        0.5 * d * d * det::sin(det::acos(11.0 / 16.0) - 0.5 * (alpha + beta));
+                    let added = 10.0
+                        * (triangle - 8.0 * (alpha - det::sin(alpha))
+                            - 2.0 * (beta - det::sin(beta)));
+                    if !after.is_finite() || rel(after - before, added) >= 1e-7 {
+                        failures.push(format!("{case:?}: added {} vs {added}", after - before));
+                    }
+                    if !body.check(CheckLevel::All).unwrap().is_valid() {
+                        failures.push(format!("{case:?}: invalid working neighbour"));
+                    }
+                } else {
+                    if !matches!(
+                        made,
+                        Err(Error::NoRoom | Error::NoRoomBecause { .. } | Error::TooLarge { .. })
+                    ) {
+                        failures.push(format!("{case:?}: {made:?}, added {}", after - before));
+                    }
+                    if after != before {
+                        failures.push(format!("{case:?}: refusal changed the body"));
+                    }
+                }
+            }
+        }
+    }
+
+    // A limiting neighbour: relative to the tube centre the chord from (6, 0)
+    // is tangent at (3/2, 3 sqrt(3)/2). It must still build, not round into a refusal.
+    let wall = RoundWall {
+        major: 17.0,
+        tube: 3.0,
+        height: 0.0,
+    };
+    let (body, edge) = wall.on_a_plate();
+    let before = volume(&body);
+    blend(&body, Blend::Chamfer, &[edge], &[3.0], &[], Corners::Filled).unwrap();
+    assert!(rel(volume(&body) - before, wall.chamfer_adds(3.0)) < 1e-7);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// solidcraft#32866: a blend refused with no size that fits, where the kernel names the edge it
 /// refused it on, says where: the point at the middle of that edge. The cylinder of radius 3
 /// lying in the plate of

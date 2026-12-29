@@ -2719,7 +2719,40 @@ impl FilletSession<'_> {
                         // where a face is in the way of the one asked
                         // (`chamfer_section::blocked_by`) and the one built would land on that
                         // face all the same, at another size than the one asked.
-                        match chamfer_section::offsets(wedge, bends, size)? {
+                        let section = chamfer_section::offsets(wedge, bends, size)?;
+                        // Meeting normals do not prove that the chord between their feet
+                        // clears the supports. It can enter a curved face before the offsets
+                        // themselves fold. Check the face holding the built foot in both
+                        // cases, so a trimmed-away part of a support still allows overflow.
+                        // A conic round keeps its own section checks below.
+                        let built_offsets = match section {
+                            chamfer_section::Section::Fits(r) if !conic => Some(r),
+                            chamfer_section::Section::NoChamfer(_) if !conic => asked.offsets().ok(),
+                            _ => None,
+                        };
+                        let landing = chamfer_section::blocked_by(wedge, bends, size)
+                            .zip(built_offsets)
+                            .and_then(|(on, r)| {
+                                let foot = chamfer_section::foot_of_offsets(wedge, bends, r, on)?;
+                                Some((on, foot))
+                            });
+                        eprintln!("DIAG section edge={id:?} size={size:?} bends={bends:?} section={section:?} offsets={built_offsets:?} landing={landing:?}");
+                        if let Some((on, along)) = landing {
+                            let uses = if (on == 1) == on_second {
+                                [u0, u1]
+                            } else {
+                                [u1, u0]
+                            };
+                            let bend = value(OP_ALONG, &bends, on)?;
+                            let target: &mut crate::Brep = &mut *self.objects.target;
+                            let reached = face_reaches(k, target, uses, middle, bend, along)?;
+                            eprintln!("DIAG reached edge={id:?} uses={uses:?} arc={along} face={reached:?}");
+                            if let Some(face) = reached
+                            {
+                                return Err(self.larger_than_face(id, face));
+                            }
+                        }
+                        match section {
                             chamfer_section::Section::Fits(along_first) => {
                                 section_feet =
                                     chamfer_section::contact_coordinates(wedge, bends, size);
@@ -2747,30 +2780,7 @@ impl FilletSession<'_> {
                                 // Refused.
                                 return Err(size_invalid(id));
                             }
-                            chamfer_section::Section::NoChamfer(_) => {
-                                let landing = chamfer_section::blocked_by(wedge, bends, size)
-                                    .zip(asked.offsets().ok())
-                                    .and_then(|(on, r)| {
-                                        let foot =
-                                            chamfer_section::foot_of_offsets(wedge, bends, r, on)?;
-                                        Some((on, foot))
-                                    });
-                                if let Some((on, along)) = landing {
-                                    let uses = if (on == 1) == on_second {
-                                        [u0, u1]
-                                    } else {
-                                        [u1, u0]
-                                    };
-                                    let bend = value(OP_ALONG, &bends, on)?;
-                                    let target: &mut crate::Brep = &mut *self.objects.target;
-                                    if let Some(face) =
-                                        face_reaches(k, target, uses, middle, bend, along)?
-                                    {
-                                        return Err(self.larger_than_face(id, face));
-                                    }
-                                }
-                                None
-                            }
+                            chamfer_section::Section::NoChamfer(_) => None,
                         }
                     }
                     _ => on_cone,

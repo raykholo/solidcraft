@@ -39,7 +39,10 @@
 //! `CreateUVTrimCurves` and the face walk change the B-rep as upstream's do). Upstream switches the cache's point test off around the point
 //! solves (SmFace.cpp:12801); the Rust solves take no cache, so the global solve is
 //! [`Surface::global_point_solve_point_test_off`] (its face check keeps every
-//! solution without fetching a cache); the cache check-out has nothing to act on. `EdgeCurveOnClassify` lifts a 2D curve to a
+//! solution without fetching a cache); the cache check-out has nothing to act on.
+//! After a global drop supplies no in-domain UV on a cone or cylinder, its tested analytic
+//! inversion supplies a second candidate, still checked against the domain, trims and gap.
+//! `EdgeCurveOnClassify` lifts a 2D curve to a
 //! curve on the face's surface only when an upward edge use of the face is found (upstream lifts it
 //! first and ignores `SetAll`'s status). No recursion: the enclosure of an edge's gap to a
 //! plane (`edge_parts`, not upstream) halves Bézier pieces on an explicit stack, at most 40
@@ -1696,7 +1699,8 @@ impl Drop for FaceSurfaceCacheGuard {
 /// `SmFace::Point3DClassify`: classifies the 3D point `point` against face `f` into `pc`:
 /// the point is dropped onto the face's surface within `src_zone_tol_3d` (a local drop
 /// from [`Point3dClassifyOptions::guess_uv`] first, else the global drop over the face's
-/// UV domain); a drop outside the UV domain (by more than a thousandth of its diagonal)
+/// UV domain, then the tested analytic inversion for a cone or cylinder if the global drop
+/// supplies no in-domain candidate); a drop outside the UV domain (by more than a thousandth of its diagonal)
 /// leaves `pc` unknown; else the UV point is classified by
 /// [`super::p2::point_classify`], `pc`'s gap becomes the distance from `point` to the
 /// surface point, and a classification to the face, an edge or a vertex whose gap
@@ -1971,17 +1975,42 @@ fn point_3d_classify_with(
                 None,
                 SolutionRequested::Single,
             )?;
-            let Some(first) = solutions.as_slice().first() else {
-                // Point may not be inside of the boundary of the face.
-                return Ok(None);
-            };
-            solution_uv(&first.start.parameters)?
+            let found = solutions
+                .as_slice()
+                .first()
+                .map(|first| solution_uv(&first.start.parameters))
+                .transpose()?;
+            let padding = uv_domain.size().length() / 1000.0;
+            eprintln!("DIAG drop face={f:?} point={point:?} domain={uv_domain:?} first={found:?}");
+            if let Some(uv) = found.filter(|uv| uv_domain.contains_point(*uv, padding)) {
+                uv
+            } else {
+                // A failed numerical drop is not evidence that an analytic surface misses
+                // the point. Keep every in-domain answer above; only after a miss try the
+                // cone's tested STEP inversion (also the cylinder's), then its own NURBS
+                // conversion. This is a parameter candidate, not face membership: the
+                // domain, trim loops and 3D gap below must still accept it.
+                let SurfaceKind::Cone(cone) = surface.kind_with_nurb(k)? else {
+                    return Ok(None);
+                };
+                let inverted = ignored(cone.step_inversion(k, point, src_zone_tol_3d, None))?;
+                eprintln!("DIAG analytic face={f:?} point={point:?} answer={inverted:?}");
+                let Some(inverted) = inverted.filter(|inverted| inverted.inside) else {
+                    return Ok(None);
+                };
+                let Some(uv) = ignored(cone.convert_uv_from_step_to_nurbs(k, inverted.uv))? else {
+                    eprintln!("DIAG conversion_failed face={f:?} step={:?}", inverted.uv);
+                    return Ok(None);
+                };
+                uv
+            }
         }
     };
 
     // low work - UVPoint not contained by Face's domain
     let size = uv_domain.size().length();
     if !uv_domain.contains_point(uv, size / 1000.0) {
+        eprintln!("DIAG outside_domain face={f:?} uv={uv:?} domain={uv_domain:?}");
         return Ok(None);
     }
 
@@ -2029,6 +2058,7 @@ fn point_3d_classify_with(
         }
     }
 
+    eprintln!("DIAG classified face={f:?} point={point:?} uv={uv:?} class={pc:?}");
     Ok(Some(uv))
 }
 
