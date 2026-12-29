@@ -3629,6 +3629,7 @@ fn runs_along(
         bounded += 1;
         let tm = 0.5 * (t0 + t1);
         if bounded > RUN_ALONG_PIECES || !(t0 < tm && tm < t1) {
+            eprintln!("DIAG runs_along exhausted bounded={bounded} source={} target={} t={t0}..{t1} s={s0}..{s1}", curve.kind().name(), other.kind().name());
             return Ok(false);
         }
         let mid = curve.evaluate_point(k, tm)?;
@@ -3644,6 +3645,7 @@ fn runs_along(
         )?;
         let sm = dropped.parameter;
         if !(dropped.success && lo < sm && sm < hi) {
+            eprintln!("DIAG runs_along drop failed success={} sm={sm} range={lo}..{hi}", dropped.success);
             return Ok(false);
         }
         pending.push((tm, t1, sm, s1));
@@ -3965,6 +3967,7 @@ impl CircleNurbSegments {
         use crate::nurbs::math::{NOW, NOZ};
         let nurb = match curve.kind() {
             CurveKind::Ellipse(e) => e.base().nurb_ref().ok()?,
+            CurveKind::BSpline(b) => b.nurb_ref().ok()?,
             _ => return None,
         };
         let (knots, cpts) = (nurb.knots(), nurb.cpts());
@@ -4279,9 +4282,21 @@ struct CoplanarCircles {
 
 impl CoplanarCircles {
     fn prepare(curve: &Curve, other: &Curve, tol: f64) -> Option<Self> {
+        // Classification retains its two labelled circles and rounding allowance.
+        circle_of(curve)?;
+        circle_of(other)?;
+        Self::prepare_for_containment(curve, other, tol)
+    }
+
+    /// A rational quadratic need not carry a circle label: the other curve supplies
+    /// the reference circle, and the Bernstein radial bounds prove its distance from
+    /// that circle. Exact planarity, positive weights and angular coverage are still
+    /// required. Unlabelled pairs get no coordinate-resolution allowance.
+    fn prepare_for_containment(curve: &Curve, other: &Curve, tol: f64) -> Option<Self> {
         use crate::geom::expansion::{add_mul_into, cross, det3, is_zero, sub};
-        let (a0, ra, xa, ya) = circle_of(curve)?;
-        let (e0, re, xe, ye) = circle_of(other)?;
+        let (a, e) = (circle_of(curve), circle_of(other));
+        let (a0, ra, xa, ya) = a.or(e)?;
+        let (e0, re, xe, ye) = e.or(a)?;
         if !(tol > 0.0 && tol.is_finite()) {
             return None;
         }
@@ -4298,7 +4313,11 @@ impl CoplanarCircles {
         let a_segs = CircleNurbSegments::prepare(curve, (a0, ra), (xe, ye))?;
         let e_segs = CircleNurbSegments::prepare(other, (e0, re), (xe, ye))?;
         let size = |v: Vec3| v.x.abs().max(v.y.abs()).max(v.z.abs());
-        let allowance = coordinate_resolution(next_up(size(a0) + ra).max(next_up(size(e0) + re)))?;
+        let allowance = if a.is_some() && e.is_some() {
+            coordinate_resolution(next_up(size(a0) + ra).max(next_up(size(e0) + re)))?
+        } else {
+            0.0
+        };
         let concentric = a0 == e0;
         let offset_len = (a0 - e0).length();
         let mut offset2 = Vec::new();
@@ -4812,7 +4831,14 @@ fn curve_piece_runs_along_edge<O: ClassObject>(
         }
         Ok(Some((edge_interval(geometry, edge)?, closed)))
     };
-    let runs = curve_matches_edge(k, (curve, interval), edge_crv, target, tol)?;
+    let runs = curve_matches_edge(
+        k,
+        (curve, interval),
+        edge_crv,
+        target,
+        tol,
+        CoplanarCircles::prepare,
+    )?;
     if runs {
         k.work_counters.add_curved_edge_run();
     }
@@ -4820,7 +4846,9 @@ fn curve_piece_runs_along_edge<O: ClassObject>(
 }
 
 /// Prove that a trimmed curve stays within `tol` of a trimmed edge. The drops of
-/// its ends choose the stretch, and [`curve_runs_along`] proves the whole pair on enclosures.
+/// its ends choose the stretch, and the whole pair is proved on enclosures. A rational
+/// quadratic without a circle label can use the edge's circle as the reference for
+/// the radial and angular certificate, without a coordinate-resolution allowance.
 /// If the ends of a short piece drop onto the same point of an open edge, that point is
 /// used in the proof.
 /// `closed` says the edge has one vertex at both ends, so a stretch may pass through its seam.
@@ -4835,7 +4863,21 @@ pub fn curve_within_edge(
     closed: bool,
     tol: f64,
 ) -> Result<bool> {
-    curve_matches_edge(k, curve, edge_crv, |_| Ok(Some((*edge_ivl, closed))), tol)
+    let prepared = CoplanarCircles::prepare_for_containment(curve.0, edge_crv, tol).is_some();
+    eprintln!(
+        "DIAG containment source={} target={} source_interval={:?} target_interval={edge_ivl:?} closed={closed} tol={tol:e} prepared={prepared}",
+        curve.0.kind().name(), edge_crv.kind().name(), curve.1,
+    );
+    let answer = curve_matches_edge(
+        k,
+        curve,
+        edge_crv,
+        |_| Ok(Some((*edge_ivl, closed))),
+        tol,
+        CoplanarCircles::prepare_for_containment,
+    )?;
+    eprintln!("DIAG containment within={answer}");
+    Ok(answer)
 }
 
 /// Resolve the target only after measuring the distance between the curve ends. The
@@ -4846,6 +4888,7 @@ fn curve_matches_edge(
     edge_crv: &Curve,
     target: impl FnOnce(bool) -> Result<Option<(Extent1d, bool)>>,
     tol: f64,
+    circles: fn(&Curve, &Curve, f64) -> Option<CoplanarCircles>,
 ) -> Result<bool> {
     let ends = [
         curve.evaluate_point(k, interval.min())?,
@@ -4862,7 +4905,7 @@ fn curve_matches_edge(
     };
     if short && closed {
         // Close ends on a closed edge can bound a loop.
-        return curve_runs_along(k, curve, interval, edge_crv, &edge_ivl, tol);
+        return runs_along(k, (curve, interval), (edge_crv, &edge_ivl), tol, circles);
     }
     let mut params = [0.0; 2];
     for (p, s) in ends.into_iter().zip(params.iter_mut()) {
@@ -4881,16 +4924,15 @@ fn curve_matches_edge(
     if !(s0 < s1 || s1 < s0) {
         return Ok(false);
     }
-    let mut runs = curve_runs_along(
+    let mut runs = runs_along(
         k,
-        curve,
-        interval,
-        edge_crv,
-        &Extent1d::from_min_max(s0.min(s1), s0.max(s1)),
+        (curve, interval),
+        (edge_crv, &Extent1d::from_min_max(s0.min(s1), s0.max(s1))),
         tol,
+        circles,
     )?;
     if !runs && closed {
-        runs = runs_through_seam(k, (edge_crv, &edge_ivl), curve, interval, params, tol)?;
+        runs = runs_through_seam(k, (edge_crv, &edge_ivl), curve, interval, params, tol, circles)?;
     }
     Ok(runs)
 }
@@ -5004,6 +5046,7 @@ fn runs_through_seam(
     interval: &Extent1d,
     [s0, s1]: [f64; 2],
     tol: f64,
+    circles: fn(&Curve, &Curve, f64) -> Option<CoplanarCircles>,
 ) -> Result<bool> {
     let (e0, e1) = (edge_ivl.min(), edge_ivl.max());
     let (t0, t1) = (interval.min(), interval.max());
@@ -5026,13 +5069,12 @@ fn runs_through_seam(
     {
         let [u0, u1] = flipped;
         if (u0 < u1 || u1 < u0)
-            && curve_runs_along(
+            && runs_along(
                 k,
-                curve,
-                interval,
-                edge_crv,
-                &Extent1d::from_min_max(u0.min(u1), u0.max(u1)),
+                (curve, interval),
+                (edge_crv, &Extent1d::from_min_max(u0.min(u1), u0.max(u1))),
                 tol,
+                circles,
             )?
         {
             return Ok(true);
@@ -5061,13 +5103,12 @@ fn runs_through_seam(
     };
     for ((c0, c1), (u0, u1)) in [((t0, tm), first), ((tm, t1), second)] {
         if u0.partial_cmp(&u1) != Some(core::cmp::Ordering::Less)
-            || !curve_runs_along(
+            || !runs_along(
                 k,
-                curve,
-                &Extent1d::from_min_max(c0, c1),
-                edge_crv,
-                &Extent1d::from_min_max(u0, u1),
+                (curve, &Extent1d::from_min_max(c0, c1)),
+                (edge_crv, &Extent1d::from_min_max(u0, u1)),
                 tol,
+                circles,
             )?
         {
             return Ok(false);
@@ -6636,6 +6677,83 @@ mod tests {
             cc.at(0).expect("interval").mid.point_class(),
             PointClassType::Unknown
         );
+    }
+
+    /// The box [-30, 30]^2 clips the radius-28 rim about (10, 0) at
+    /// cos(t) = 5/7. The kept arc has length 28 * (2 pi - 2 acos(5/7)),
+    /// about 132.518 mm. Its independently built NURBS has different ends
+    /// from the whole rim; equality of their definitions cannot prove containment.
+    #[test]
+    fn a_clipped_rational_rim_lies_on_its_circle_in_either_orientation() {
+        use crate::curve::ellipse::{Ellipse, EllipseOptions};
+
+        let k = Kernel::default();
+        let alpha = det::acos(5.0 / 7.0).to_degrees();
+        for sign in [1.0, -1.0] {
+            let circle = |radius: f64, z: f64, span: Extent1d| {
+                Ellipse::new_circle(
+                    &k,
+                    Point3::new(sign * 10.0, 0.0, z),
+                    Vec3::new(sign, 0.0, 0.0),
+                    Vec3::new(0.0, 1.0, 0.0),
+                    span,
+                    radius,
+                    &EllipseOptions::default(),
+                )
+                .unwrap_or_else(|e| panic!("orientation {sign}: {e:?}"))
+            };
+            let whole = Extent1d::from_min_max(0.0, 360.0);
+            let kept = Extent1d::from_min_max(alpha, 360.0 - alpha);
+            let edge = Curve::from(circle(28.0, 0.0, whole));
+            let arc = circle(28.0, 0.0, kept);
+            let spline = Curve::from(arc.base().clone());
+            assert!(!spline.same_definition(&edge), "orientation {sign}");
+            assert!(
+                CoplanarCircles::prepare(&spline, &edge, 1e-5).is_none(),
+                "orientation {sign}: the classifier keeps its labelled-circle path"
+            );
+            for (name, source, target, closed, expected) in [
+                ("clipped rim", spline.clone(), edge.clone(), true, true),
+                (
+                    "whole rim",
+                    Curve::from(circle(28.0, 0.0, whole).base().clone()),
+                    edge.clone(),
+                    true,
+                    true,
+                ),
+                (
+                    "wrong arc",
+                    spline,
+                    Curve::from(circle(28.0, 0.0, Extent1d::from_min_max(0.0, alpha))),
+                    false,
+                    false,
+                ),
+                (
+                    "off plane",
+                    Curve::from(circle(28.0, 0.01, kept).base().clone()),
+                    edge.clone(),
+                    true,
+                    false,
+                ),
+                (
+                    "off radius",
+                    Curve::from(circle(28.01, 0.0, kept).base().clone()),
+                    edge,
+                    true,
+                    false,
+                ),
+            ] {
+                let got = curve_within_edge(
+                    &k,
+                    (&source, &source.natural_interval()),
+                    (&target, &target.natural_interval()),
+                    closed,
+                    1e-5,
+                )
+                .unwrap_or_else(|e| panic!("orientation {sign}, {name}: {e:?}"));
+                assert_eq!(got, expected, "orientation {sign}, {name}");
+            }
+        }
     }
 
     /// The circles of #18065's half-torus seam test: a boss's top circle (its radius as the

@@ -150,13 +150,21 @@ fn along_own_edges(
     let mut kept = Vec::new();
     for at in indices {
         // An ordinary crossing is one of the first's edges, so those are asked first.
-        if lies_on(&cut, at, body, new, tol)? || !lies_on(&cut, at, &own, &edges, tol)? {
+        let covered = lies_on(&cut, at, body, new, tol)?;
+        eprintln!("DIAG reverse edge={at} first_covers={covered} interval={:?} tol={tol:e}", cut.record().edges.get(at).map(|e| e.interval));
+        if covered {
+            continue;
+        }
+        let on_own = lies_on(&cut, at, &own, &edges, tol)?;
+        eprintln!("DIAG reverse edge={at} on_own={on_own}");
+        if !on_own {
             continue;
         }
         let mut shown = false;
         for n in new {
             shown = shown || lies_on(body, *n, &cut, &[at], tol)?;
         }
+        eprintln!("DIAG reverse edge={at} shown={shown} keep={}", !shown);
         if !shown {
             kept.push(at);
         }

@@ -230,6 +230,52 @@ fn a_web_that_crosses_a_tube_and_ends_on_it_meets_it_twice_in_either_order() {
     }
 }
 
+/// The 60 x 60 x 10 box occupies [-30, 30]^2 x [0, 10]. The radius-28
+/// tube about (10, 0) crosses x = 30 at y = +/-sqrt(384). Each horizontal
+/// arc has length 28 * (TAU - 2 acos(5/7)); two arcs and two 10 mm lines
+/// total about 285.037 mm (the report's 285.1 is rounded inaccurately).
+#[test]
+fn a_tube_overhanging_a_box_keeps_both_clipped_rims_in_either_pick_order() {
+    use solidcore_record::{Plane, Seg2, Vec2, Vec3};
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    let block = crate::box_solid(Vec3::new(-30.0, -30.0, 0.0), Vec3::new(30.0, 30.0, 10.0)).unwrap();
+    for (name, cx, foot, seam) in [
+        ("right overhang", 10.0_f64, 0.0, 0.0),
+        ("left overhang through the seam", -10.0, 0.0, FRAC_PI_2),
+        ("whole rim inside the box", 0.0, 0.0, 0.0),
+        ("tube crosses the bottom", 10.0, -5.0, 0.0),
+    ] {
+        let arc_length = if cx == 0.0 { 28.0 * TAU } else { 28.0 * (TAU - 2.0 * cad_geom::det::acos(5.0 / 7.0)) };
+        let line_length = if cx == 0.0 { 0.0 } else { 20.0 };
+        let round = Seg2::Arc { center: Vec2::new(cx, 0.0), radius: 28.0, start: seam, sweep: TAU };
+        let tube = crate::extrude_sheet(&Plane::XY, &[vec![round]], foot, 20.0).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        for (order, a, b) in [("box first", &block, &tube), ("tube first", &tube, &block)] {
+            let edges = crate::intersection::meeting_edges(a, None, b, None, 1e-2).unwrap_or_else(|e| panic!("{name}, {order}: {e:?}"));
+            let mut lengths = [0.0; 3];
+            for e in &edges {
+                let curve = solidcore_ops::eval_curve::ExactCurve::read(&e.curve).unwrap_or_else(|e| panic!("{name}, {order}: {e:?}"));
+                let p = curve.point(e.interval[0]).unwrap_or_else(|| panic!("{name}, {order}: no start"));
+                let q = curve.point(e.interval[1]).unwrap_or_else(|| panic!("{name}, {order}: no end"));
+                let length = solidcore_ops::curve::arc_length(&e.curve, Some(e.interval)).unwrap_or_else(|e| panic!("{name}, {order}: {e:?}"));
+                if (p.z - q.z).abs() < 1e-5 {
+                    let (level, z) = if p.z.abs() < 1e-5 { (0, 0.0) } else { (1, 10.0) };
+                    assert!((p.z - z).abs() < 1e-5, "{name}, {order}: {p:?}");
+                    lengths[level] += length;
+                } else {
+                    assert!((p.x - q.x).abs().max((p.y - q.y).abs()) < 1e-5, "{name}, {order}: {p:?}, {q:?}");
+                    assert!((p.x.abs() - 30.0).abs() < 1e-5 && (p.y.abs() - 384.0_f64.sqrt()).abs() < 1e-5, "{name}, {order}: {p:?}");
+                    assert!((p.z.min(q.z)).abs().max((p.z.max(q.z) - 10.0).abs()) < 1e-5, "{name}, {order}: {p:?}, {q:?}");
+                    lengths[2] += length;
+                }
+            }
+            for (got, expected) in lengths.into_iter().zip([arc_length, arc_length, line_length]) {
+                assert!((got - expected).abs() < 1e-4, "{name}, {order}: {lengths:?}, expected {expected}");
+            }
+        }
+    }
+}
+
 /// #37151: a web whose foot steps down through the base. The base is z = 0 over x and y from -50 to
 /// 50; the web is y = 0, x from -40 to 40, up to z = 30, its foot at z = 0 where x < 0 and at z = -30
 /// where x > 0. They share (x, 0, 0) for x from -40 to 40: the web's own edge up to x = 0, then a

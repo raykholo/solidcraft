@@ -1,0 +1,1 @@
+sketch: Intersection Curve keeps a tube's clipped rim on a box in either pick order (#43348)
