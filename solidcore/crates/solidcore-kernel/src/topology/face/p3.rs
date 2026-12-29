@@ -4106,6 +4106,12 @@ pub fn face_intersect_breps_cached(
             )?;
         }
 
+        for (side, cc) in [(0, &cc1), (1, &cc2)] {
+            for ivl in cc.intervals() {
+                k.check_cancelled("topology::face::p3::probe")?;
+                eprintln!("DIAG face before extract faces=({f:?},{other:?}) curve={ii} side={side} interval={:?} classes=({:?},{:?},{:?})", ivl.interval, ivl.start.point_class(), ivl.mid.point_class(), ivl.end.point_class());
+            }
+        }
         let extract = ExtractOptions {
             uv_curves1: true,
             uv_curves2: true,
@@ -4139,6 +4145,12 @@ pub fn face_intersect_breps_cached(
         };
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
+        for (side, cc) in [(0, &cc1), (1, &cc2)] {
+            for ivl in cc.intervals() {
+                k.check_cancelled("topology::face::p3::probe")?;
+                eprintln!("DIAG face after extract faces=({f:?},{other:?}) curve={ii} side={side} interval={:?} classes=({:?},{:?},{:?})", ivl.interval, ivl.start.point_class(), ivl.mid.point_class(), ivl.end.point_class());
+            }
+        }
         let found = !ex.curves_3d.is_empty();
         out.curves_3d.extend(ex.curves_3d);
         if let Some(v) = out.this_uv_curves.as_mut() {

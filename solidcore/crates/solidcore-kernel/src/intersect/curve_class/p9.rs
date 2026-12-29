@@ -1226,7 +1226,9 @@ impl<O: ClassObject> CurveClassification<O> {
                 )
             };
             let found = find(tolerance)?;
+            eprintln!("DIAG edge raw seam={} reach={reach:?} source_zone={source_zone:.17e} edge_zone={edge_zone:.17e} tolerance={tolerance:.17e} summed={summed:.17e} count={}", edge.seam.is_some(), found.len());
             for s in found.as_slice() {
+                eprintln!("DIAG edge solution kind={:?} start={:?} end={:?} gap={:.17e}", s.solution_type, s.start.parameters, s.end.parameters, s.start.solution_value);
                 let mut s = *s;
                 crossing_of_a_short_line(
                     k,
@@ -1314,6 +1316,7 @@ impl<O: ClassObject> CurveClassification<O> {
                         };
                         in_reach_region(k, working, s.start.param(0)?, on_seam, own, across)?
                     };
+                    eprintln!("DIAG edge region keep={inside} start={:?} gap={:.17e}", s.start.parameters, s.start.solution_value);
                     if inside {
                         kept.push(s);
                     }
@@ -1372,6 +1375,7 @@ impl<O: ClassObject> CurveClassification<O> {
                 }
             }
         }
+        eprintln!("DIAG edge final seam={} count={} tolerance={tolerance:.17e}", edge.seam.is_some(), solutions.len());
         Ok((solutions, tolerance))
     }
 

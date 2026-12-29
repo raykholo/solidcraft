@@ -10167,6 +10167,66 @@ fn a_spline_plates_side_drafts_under_two_bosses_that_nearly_touch() {
     assert!((got - expected).abs() <= 1e-9 * expected, "{got} vs {expected}");
 }
 
+/// #21461: the original five commands, neighbouring gaps, and a half-turn about `Z`.
+/// Only z = 0.5..1 of the cutter overlaps the part: removed volume is positive and
+/// at most 0.5 * pi * 0.24^2 mm³. The precise spline/circle integral is in the lane's derivation.
+#[test]
+fn a_cylinder_cuts_at_the_tolerance_from_a_periodic_spline_seam() {
+    let mut wrong = Vec::new();
+    for turn in [1.0_f64, -1.0] {
+        for gap in [1.99e-5_f64, 2e-5, 2.01e-5] {
+            let case = format!("turn={turn}, gap={gap:.12e}");
+            eprintln!("DIAG case begin {case}");
+            let mut s = Session::default();
+            for (command, params) in [
+                ("sketch.create", json!({"name": "Outline", "plane": {
+                    "origin": [0, 0, 0], "x_dir": [turn, 0, 0], "y_dir": [0, turn, 0]
+                }})),
+                ("sketch.spline.fit_point", json!({"periodic": true, "points": [
+                    [500.0, 0.0], [379.0, 75.7], [0.0, 90.0], [-379.0, 75.7],
+                    [-500.0, 0.0], [-329.0, -65.7], [0.0, -110.0], [329.0, -65.7]
+                ]})),
+                ("sketch.finish", json!({})),
+                ("solid.extrude", json!({
+                    "sketch": "Outline", "distance": 1.0, "operation": "new", "body_name": "Part"
+                })),
+            ] {
+                s.execute(command, &params)
+                    .unwrap_or_else(|e| panic!("{case}, {command}: {e}"));
+            }
+            let measured = |s: &Session| {
+                let state = s.model.state();
+                let body = state.body("Part").unwrap_or_else(|| panic!("{case}: missing Part"));
+                solidcraft_kernel::measure(&body.body)
+                    .unwrap_or_else(|e| panic!("{case}: measure: {e}"))
+            };
+            let before = measured(&s).volume;
+            let result = s.execute("solid.cylinder", &json!({
+                "radius": 0.24, "height": 0.6,
+                "base": [500.0 * turn, (0.24 + gap) * turn, 0.5],
+                "axis": "Z", "operation": "cut", "targets": ["Part"]
+            }));
+            if let Err(error) = result {
+                eprintln!("DIAG case refused {case}: {error}");
+                wrong.push(format!("{case}: {error}"));
+                continue;
+            }
+            let after = measured(&s);
+            let removed = before - after.volume;
+            let state = s.model.state();
+            let body = state.body("Part").unwrap_or_else(|| panic!("{case}: cut lost Part"));
+            let maximum = 0.5 * std::f64::consts::PI * 0.24 * 0.24;
+            eprintln!("DIAG case built {case}: before={before:.12}, after={:.12}, removed={removed:.12}", after.volume);
+            if after.shells != 1 || !body.body.validity().is_empty()
+                || !(0.0..=maximum + 1e-4).contains(&removed) || removed == 0.0
+            {
+                wrong.push(format!("{case}: shells={}, removed={removed}, validity={:?}", after.shells, body.body.validity()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// #22803: a cylinder R 20 x 60 whose top edge is rounded 2, its side drafted 3° about its circle
 /// on XY, leaning in. The round follows the drafted side, as if the side had been drafted first
 /// and the edge rounded after. With t = tan 3°, q = sqrt(1 + t^2): the round's centre circle is

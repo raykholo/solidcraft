@@ -724,6 +724,7 @@ pub fn in_reach_region(
     }
     let along = (w.dot(tangent) / speed).abs();
     let off = (distance * distance - along * along).max(0.0).sqrt();
+    eprintln!("DIAG region point={point:?} on={on_curve:?} at={at:.17e} along={along:.17e} off={off:.17e} rounding={rounding:.17e} own={own:.17e} across={across:.17e} keep={}", along - rounding <= own && off - rounding <= across);
     Ok(along - rounding <= own && off - rounding <= across)
 }
 

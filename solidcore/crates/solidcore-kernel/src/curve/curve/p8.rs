@@ -314,6 +314,7 @@ fn move_contacts_to_curve_ends<O: SolutionObject>(
                 else {
                     continue;
                 };
+                eprintln!("DIAG move drop end={end_pt:?} from=({sol_on_end:.17e},{sol_on_drop:.17e}) success={} distance={:.17e} tol={dist_tol:.17e}", dropped.success, dropped.distance);
                 if !dropped.success || dropped.distance.is_nan() || dropped.distance > dist_tol {
                     continue;
                 }
@@ -364,6 +365,7 @@ fn move_contacts_to_curve_ends<O: SolutionObject>(
                 else {
                     continue;
                 };
+                eprintln!("DIAG move proof end={end_pt:?} within={within} tol={dist_tol:.17e}");
                 if !within {
                     continue;
                 }
@@ -576,10 +578,12 @@ pub fn curves_stay_within(
     let (Some(first), Some(last)) = (node(0.0, [s0, s1])?, node(1.0, [e0, e1])?) else {
         return Ok(false);
     };
+    eprintln!("DIAG stretch from={from:?} to={to:?} tol={tol:.17e} first=[{:.17e},{:.17e}] last=[{:.17e},{:.17e}]", first.below, first.above, last.below, last.above);
     let mut stack = vec![(first, last)];
     let mut pieces = 0_usize;
     while let Some((n0, n1)) = stack.pop() {
         if n0.below > tol || n1.below > tol {
+            eprintln!("DIAG stretch outside tol={tol:.17e} lower=({:.17e},{:.17e})", n0.below, n1.below);
             return Ok(false);
         }
         let lip = (speed_a * (n1.t[0] - n0.t[0]).abs() + speed_b * (n1.t[1] - n0.t[1]).abs())
@@ -609,6 +613,7 @@ pub fn curves_stay_within(
         pieces += 1;
         let mid = 0.5 * (n0.l + n1.l);
         if pieces > PATH_PIECES || !(n0.l < mid && mid < n1.l) {
+            eprintln!("DIAG stretch unresolved pieces={pieces} tol={tol:.17e} fractions=({:.17e},{:.17e}) upper=({:.17e},{:.17e})", n0.l, n1.l, n0.above, n1.above);
             return Ok(false);
         }
         // the new node: `a` at the path fraction, `b` at the point of its piece stretch
@@ -1160,6 +1165,7 @@ impl Curve {
             analytic: [None, None],
         };
 
+        eprintln!("DIAG cci begin native=({},{}) tol={dist_tol:.17e} intervals=({interval:?},{other_interval:?})", self.is_analytic(), other.is_analytic());
         // special case: Line/Line, Line/Ellipse, Ellipse/Ellipse intersections
         if self.is_analytic() && other.is_analytic() {
             // get Line/Line intersection
@@ -1179,6 +1185,7 @@ impl Curve {
                 sols.add(s);
             }
             needs_more_intersections = r.needs_more_intersections;
+            eprintln!("DIAG cci native count={} more={needs_more_intersections} tol={dist_tol:.17e}", sols.len());
 
             // Refine Range solutions.
             refine(k, &mut sols, &base_named)?;
@@ -1202,6 +1209,7 @@ impl Curve {
                 let mut bbox = root1;
                 bbox.expand_absolute(dist_tol);
                 if bbox.are_disjoint(&root2, 0.0) {
+                    eprintln!("DIAG cci memo boxes apart tol={dist_tol:.17e} boxes=({bbox:?},{root2:?})");
                     return Ok(sols);
                 }
             }
@@ -1235,6 +1243,7 @@ impl Curve {
             let mut bbox = root1.bbox;
             bbox.expand_absolute(dist_tol);
             if bbox.are_disjoint(&root2.bbox, 0.0) {
+                eprintln!("DIAG cci cache boxes apart tol={dist_tol:.17e} boxes=({bbox:?},{:?})", root2.bbox);
                 return Ok(sols);
             }
         }
@@ -1285,6 +1294,7 @@ impl Curve {
                     sols.add(s);
                 }
                 needs_more_intersections = r.needs_more_intersections;
+                eprintln!("DIAG cci recognized count={} more={needs_more_intersections} tol={dist_tol:.17e}", sols.len());
 
                 // exit when analytic/analytic intersection is complete
                 if !needs_more_intersections {
@@ -1344,6 +1354,7 @@ impl Curve {
             &mut sols,
         )?;
 
+        eprintln!("DIAG cci leaf candidates={} tol={dist_tol:.17e}", sols.len());
         // exit condition: no leafNode/leafNode possible solutions
         if sols.is_empty() {
             return Ok(sols);
