@@ -1986,15 +1986,18 @@ mod tests {
         assert_eq!(turn_room(&k, &b, f, &[[0.0, 10.0, 20.0]]), None);
     }
 
-    /// A face that is all of a half cylinder keeps its surface's own limit. Trimmed to a quarter
-    /// (s = 5 pi) within it, its side has three quarters of a turn, 15 pi, and no distance is
-    /// named: the surface is not the whole turn.
+    /// A face that is all of a half cylinder keeps its surface's exact full-turn limit, but
+    /// also names an open continuation 30 tolerances short of that for a target search. Trimmed
+    /// to a quarter (s = 5 pi) within it, its side has three quarters of a turn, 15 pi, and no
+    /// distance is named: the surface is not the whole turn.
     #[test]
     fn a_face_within_less_than_a_turn_names_no_distance() {
         let mut k = Kernel::default();
         let whole = [(0.0, 0.0), (10.0 * PI, 0.0), (10.0 * PI, 20.0), (0.0, 20.0)];
         let (b, f) = unrolled_face(&mut k, 20.0, &whole);
-        assert_eq!(turn_room(&k, &b, f, &[[-10.0, 0.0, 10.0]]), None);
+        let room = turn_room(&k, &b, f, &[[-10.0, 0.0, 10.0]]).unwrap();
+        assert!((room.limit - 10.0 * PI).abs() < 1e-9, "{room:?}");
+        assert!((room.builds.unwrap() - (10.0 * PI - 3e-5)).abs() < 1e-9, "{room:?}");
         let quarter = [(0.0, 0.0), (5.0 * PI, 0.0), (5.0 * PI, 20.0), (0.0, 20.0)];
         let (b, f) = unrolled_face(&mut k, 20.0, &quarter);
         let room = turn_room(&k, &b, f, &[[0.0, 10.0, 10.0]]).unwrap();

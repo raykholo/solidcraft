@@ -126,6 +126,8 @@ pub enum Measure {
     /// sets the final boundary. A closed planar rim trimmed on a cylinder then grows along its
     /// rulings instead of by a geodesic offset ([`extend_closed_cylindrical_rim`]), also past
     /// the distance at which a band of constant width would fold.
+    /// A natural continuation round a cylinder stays short of closing: joining its far edge
+    /// to the surface's other boundary would join regions the target cut must keep apart.
     ToTarget,
 }
 
@@ -578,6 +580,19 @@ fn one_face(
             }
             Err(e) => return Ok(Err(e)),
         };
+        // A full turn is a valid final sheet, but not a temporary extension: its new seam
+        // joins the far end to an unpicked boundary before the target can cut them apart.
+        if measure == Measure::ToTarget
+            && how == Continuity::Natural
+            && let Some(room) = room_to_a_turn(k, b, &[(f, picked)])?
+            && distance >= room.limit
+        {
+            eprintln!("DIAG target-closure-refused distance={distance:.17} room={room:?}");
+            return Ok(Err(Error::TooFar {
+                largest: room.builds,
+                why: ExtendRefusal::OverATurn,
+            }));
+        }
         if measure != Measure::AllAlong || surf.distance_is_uniform(k, grow, how)? {
             return Ok(surface_grown(
                 k,
@@ -1452,6 +1467,60 @@ mod tests {
         assert!((d.max().x - d.min().x - 90.0).abs() < 1e-12);
         // the input is unchanged
         assert!((step_box(&sheet).1.max().y - 20.0).abs() < 1e-12);
+    }
+
+    /// A quarter cylinder r = 10, h = 20 has 15 pi of room round its axis. An explicit
+    /// distance may close it (area 400 pi), but a temporary target trial must keep the far
+    /// edge apart from the unpicked start. Its named open distance still builds. An open
+    /// trial 25 tolerances short of closure also builds: the suggested 30-tolerance clearance
+    /// is not a new hard limit on otherwise valid extensions.
+    #[test]
+    fn target_trials_keep_the_cylindrical_growth_front_open() {
+        let (sheet, order) = quarter();
+        let side = edge_at(&sheet, &order, [0.0, 10.0, 10.0]);
+        let room = extend_room_to_a_turn(&sheet, &order, &[side]).unwrap().unwrap();
+        let explicit =
+            extend_sheet(&sheet, &order, side, room.limit, Continuation::Natural).unwrap();
+        let want = 400.0 * std::f64::consts::PI;
+        assert!((explicit.area(1e-9).unwrap() - want).abs() < 1e-6 * want);
+        for distance in [room.limit, room.limit + 1.0] {
+            let error = extend_sheet_measured(
+                &sheet,
+                &order,
+                side,
+                distance,
+                Continuation::Natural,
+                Measure::ToTarget,
+            )
+            .err();
+            assert_eq!(
+                error,
+                Some(Error::TooFar {
+                    largest: room.builds,
+                    why: ExtendRefusal::OverATurn,
+                }),
+                "distance {distance}"
+            );
+        }
+        for distance in [room.builds.unwrap(), room.limit - 25e-6] {
+            let (open, _) = extend_sheet_measured(
+                &sheet,
+                &order,
+                side,
+                distance,
+                Continuation::Natural,
+                Measure::ToTarget,
+            )
+            .unwrap_or_else(|e| panic!("distance {distance}: {e:?}"));
+            let (record, _) = open
+                .to_record()
+                .unwrap_or_else(|e| panic!("distance {distance}: {e:?}"));
+            assert_eq!(
+                record.edges.iter().filter(|e| e.uses.len() == 1).count(),
+                4,
+                "distance {distance}"
+            );
+        }
     }
 
     #[test]

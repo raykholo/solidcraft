@@ -1,0 +1,1 @@
+offset: an arc wall extended up to a partial-height sheet keeps its unpicked edge fixed instead of gaining a strip behind it (#43109)

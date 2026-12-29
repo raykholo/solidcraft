@@ -1,10 +1,11 @@
 //! How far an edge of a sheet round a cylinder may move out before the sheet meets itself again
 //! ([`room_to_a_turn`]).
 //!
-//! A face whose surface is less than a turn of a cylinder is continued to at most a turn by the
-//! surface itself (`surface/continued.rs`, `OverATurn`). A face trimmed within a closed cylinder
-//! has no such limit: its surface is the whole turn already, and [`super::curved`] only moves
-//! the trim round on it. The room there is what the trim took away: from the picked edge out to
+//! A face whose surface is less than a turn of a cylinder can close into a full cylinder by the
+//! surface's own continuation. Its room names that limit and a distance that stays open, for a
+//! caller building an extension only to cut it back to a target. A face trimmed within a closed
+//! cylinder has no such limit: its surface is the whole turn already, and [`super::curved`] only
+//! moves the trim round on it. The room there is what the trim took away: from the picked edge out to
 //! the first edge of the sheet itself on the same cylinder. It is read off the sheet's boundary
 //! in closed form, the radius times the angle between two rulings, before anything is built.
 //!
@@ -84,9 +85,9 @@ pub struct TurnRoom {
 /// The room of the sheet edges `picked` (each with its one face), all moved out by one distance
 /// across their faces continued naturally, before the sheet meets itself again round its
 /// cylinder (module docs): the least of theirs. An edge whose way round ends at another picked
-/// edge, which comes to meet it, has half of the way. `None` where no edge's room is certain,
-/// and for a face that is the whole box of a surface less than a turn round and ends its own
-/// way: the surface's own limit holds there.
+/// edge, which comes to meet it, has half of the way. `None` where no edge's room is certain.
+/// A face that fills its surface's box and closes onto its own other side keeps the exact turn
+/// as its limit (an explicit distance may close it), but names an open distance as building.
 ///
 /// # Errors
 ///
@@ -355,18 +356,26 @@ fn room_of(
         return Ok(None);
     };
     let whole = loops.len() == 1 && fills_box(k, surface, outer, &on, tol)?;
-    let reaches = match seam_of(k, surface)? {
-        // the surface's own limit is the same way's
-        None if whole && facing == f => return Ok(None),
+    let seam = seam_of(k, surface)?;
+    let closes = whole && facing == f && seam.is_none();
+    let reaches = match seam {
         None => whole,
         Some(p) => {
             let seam = way_to(p);
             seam >= way - near && turn - seam > near
         }
     };
-    let limit = (way - gap) * share;
+    // Closing a whole-box face is valid for an explicit distance. A target search instead
+    // needs an open distance: closing joins the moved edge to the unpicked start and changes
+    // which pieces are connected after a cut. The existing clearance supplies that distance.
+    let limit = if closes {
+        way * share
+    } else {
+        (way - gap) * share
+    };
     let builds = (way - gap - CLEAR * tol) * share;
     // an edge moved no farther than the tolerance has not moved, which an extension refuses
     let named = reaches && builds > tol;
+    eprintln!("DIAG turn whole={whole} closes={closes} way={way:.17} limit={limit:.17} builds={:?}", named.then_some(builds));
     Ok(Some((limit, named.then_some(builds))))
 }

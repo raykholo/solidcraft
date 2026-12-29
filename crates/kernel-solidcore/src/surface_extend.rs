@@ -2601,7 +2601,10 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
     let attempt = |length: f64| -> Attempted<Option<((Body, Vec<usize>), BTreeSet<usize>)>> {
         let (long, grown, free, _, _) = continued(body, at, picked, length, mode, false).inspect_err(|r| shortened |= too_long(r))?;
         let sides = sides_ending_on(body, &long, &grown)?;
-        match crate::surface_trim::stop_extension(&long, &sides, body, &inside, target) {
+        eprintln!("DIAG trial length={length:.17} free-boundary={} sides={sides:?}", boundary_edges(&long).len());
+        let stopped = crate::surface_trim::stop_extension(&long, &sides, body, &inside, target);
+        eprintln!("DIAG bounded-stop error={:?}", stopped.as_ref().err());
+        match stopped {
             Ok(cut) => Ok(Some(((crate::record::after(cut, &long, &crate::record::counts(&[body])), Vec::new()), free))),
             // a shortened extension, or one short of the longest, that misses part of the body
             // may be too short: the search goes on, the longest such kept
@@ -2666,6 +2669,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
 /// ([`stopping_faces`], [`past_the_body`]), with those faces.
 fn met_first(body: &Body, long: &Body, grown: &GrownPast, inside: &[Vec3], target: &Body, missed: KernelError) -> Result<(Body, Vec<usize>)> {
     let met = crate::surface_trim::faces_met_first(long, body, inside, target)?;
+    eprintln!("DIAG faces-met-first {met:?}");
     let StoppingFaces { kept, dropped } = stopping_faces(body, target, met, missed)?;
     let cut = past_the_body(body, long, grown, inside, target, &kept, &dropped)?;
     Ok((cut, kept.into_iter().map(|(f, _)| f).collect()))
@@ -2834,8 +2838,29 @@ fn past_the_body(
     // (the pieces kept are those the points inside the faces lie in)
     let near: Vec<Vec3> = grown.keys().filter_map(|f| inside.get(*f).copied()).collect();
     let apart = extension_apart(body, long, grown, &near, &sides)?;
+    // A plane label has an infinite domain. Use its existing exact bounded net so the face
+    // cutter continues only the sides that end inside the extension. Otherwise another
+    // intersection with the infinite plane can stop a curved extension where no target lies.
+    let planes: Vec<usize> = met
+        .iter()
+        .filter(|(face, _)| {
+            target.record().faces.get(*face).is_some_and(|f| matches!(f.surface, brep::Surface::Plane { .. } | brep::Surface::PlaneThrough { .. }))
+        })
+        .map(|(face, _)| *face)
+        .collect();
+    let bounded = if planes.is_empty() {
+        None
+    } else {
+        let (r, _) = solidcore_ops::surface_cvs::convert_faces(target.record(), &planes).map_err(|e| match e {
+            solidcore_ops::surface_cvs::ConvertRefusal::Failed(e) => crate::body::ops_failure("the bounded stopping faces", e),
+            e => KernelError::Invalid(format!("the stopping faces can't be put on their exact bounded surfaces: {e:?}")),
+        })?;
+        Some(Body::from_record(r)?)
+    };
+    let tool_target = bounded.as_ref().unwrap_or(target);
+    eprintln!("DIAG bounded-planar-faces {planes:?}");
     for (face, _) in met {
-        let tool = SplitTool::Face { body: target, face: *face };
+        let tool = SplitTool::Face { body: tool_target, face: *face };
         cut = match crate::surface_trim::trim_keep_apart_if_crossed(&cut, &tool, TrimKeep::Regions(inside), Some(&apart)) {
             Ok(Some(next)) => {
                 sides = edges_from(&next, &sides)?;
@@ -2850,6 +2875,7 @@ fn past_the_body(
     if !sides.is_empty() || keeps_far_edge(body, long, Some(grown), &cut, far_tolerance(body.size(), long.size()))? {
         return Err(runs_past_the_body());
     }
+    eprintln!("DIAG cut area={:?} boundary={}", cut.ops_body().map(|f| f.0.area(1e-9)), boundary_edges(&cut).len());
     let tol = on_tolerance(&cut, target);
     let points: Vec<Vec3> = met.iter().flat_map(|(_, p)| p.iter().copied()).collect();
     if !ends_on(&cut, &points, tol)? {
@@ -6067,6 +6093,69 @@ mod tests {
         let front = SplitTool::Face { body: &block, face };
         let one = extend_surface(&arc_wall(), &at, &with(ExtendMode::Natural, ExtendLimit::UpTo(&front), true)).unwrap();
         assert!(rel(area(&one), area(&out)) < 1e-6, "{} vs {}", area(&one), area(&out));
+    }
+
+    /// The reported arc wall and its mirror stop at the positive-x crossing of a sheet,
+    /// whether it covers part or all of their height. For radius R, height H and initial
+    /// sweep L, the area is R H (L + asin(0.15)): 4602.27309 for the report and 3001.36385
+    /// for the comment's R = 80, H = 30, L = 1.1. Keeping the other side of a closed trial
+    /// cylinder would instead give R H (pi + 2 asin(0.15)), and include (-R, 0, H/2).
+    #[test]
+    #[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+    fn an_arc_wall_up_to_a_sheet_only_grows_the_picked_edge() {
+        for (radius, height, sweep, low, partial, full) in [
+            (100.0, 40.0, 1.0, -8.0, 20.0, 60.0),
+            (80.0, 30.0, 1.1, -5.0, 14.0, 45.0),
+        ] {
+            for sign in [1.0, -1.0] {
+                for top in [partial, full] {
+                    let row = format!("r {radius}, h {height}, sweep {sweep}, sign {sign}, top {top}");
+                    let arc = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius, start: -sign * sweep, sweep: sign * sweep }];
+                    let wall = crate::extrude_sheet(&Plane::XY, &[arc], 0.0, height).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    let y = sign * 0.15 * radius;
+                    let line = vec![Seg2::Line { a: Vec2::new(50.0, y), b: Vec2::new(300.0, y) }];
+                    let target = crate::extrude_sheet(&Plane::XY, &[line], low, top).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    let out = extend_surface(
+                        &wall,
+                        &[Vec3::new(radius, 0.0, height * 0.5)],
+                        &with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true),
+                    )
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    let form = out.ops_body().unwrap_or_else(|| panic!("{row}: no exact body"));
+                    let got = form.0.area(1e-9).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    let want = radius * height * (sweep + 0.15f64.asin());
+                    assert!(rel(got, want) < 1e-6, "{row}: {got} vs {want}");
+                    assert!(
+                        out.faces_within(Vec3::new(-radius, 0.0, height * 0.5), 1e-5)
+                            .unwrap_or_else(|e| panic!("{row}: {e:?}"))
+                            .is_empty(),
+                        "{row}: grew past the other edge"
+                    );
+                    let start = Vec3::new(radius * sweep.cos(), -sign * radius * sweep.sin(), height * 0.5);
+                    let near = out.closest_to_point(&[], &boundary_edges(&out), start.into()).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    assert!(near.is_some_and(|p| p.distance < 1e-6), "{row}: lost the unpicked boundary");
+                }
+            }
+        }
+    }
+
+    /// The small positive-x sheet y = -86 is first hit at theta = 2 pi - asin(0.86),
+    /// before the unpicked start theta = 2 pi - 1. The negative-x plane crossing misses
+    /// the sheet. Area = 100 * 40 * (1 + 2 pi - asin(0.86)) = 24991.6625 mm².
+    #[test]
+    #[allow(clippy::disallowed_methods)] // the test's closed form
+    fn an_arc_wall_can_reach_a_sheet_just_before_its_other_edge() {
+        let line = vec![Seg2::Line { a: Vec2::new(45.0, -86.0), b: Vec2::new(60.0, -86.0) }];
+        let target = crate::extrude_sheet(&Plane::XY, &[line], -8.0, 20.0).unwrap();
+        let out = extend_surface(
+            &arc_wall(),
+            &[Vec3::new(100.0, 0.0, 20.0)],
+            &with(ExtendMode::Natural, ExtendLimit::UpToBody(&target), true),
+        )
+        .unwrap();
+        let got = out.ops_body().unwrap().0.area(1e-9).unwrap();
+        let want = 4000.0 * (1.0 + 2.0 * PI - 0.86f64.asin());
+        assert!(rel(got, want) < 1e-6, "{got} vs {want}");
     }
 
     /// The same block with a second one above it, set back to y = 60 over z 20..30: the wall runs on
