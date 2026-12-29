@@ -1,0 +1,1 @@
+offset: surface extensions, offsets and insets carry a unit physical tangent across surface knots instead of retaining the arriving span's parameter speed (#39057)

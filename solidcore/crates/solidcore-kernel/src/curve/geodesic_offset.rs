@@ -17,8 +17,9 @@
 //!   `(u, v)` and the parameter direction of `w`, each step cut where it meets one of the
 //!   surface's knot lines (its seam included) so that every step reads one span, where the
 //!   equation is smooth (a rational circle's second derivatives jump at its quarters). The
-//!   step count doubles from 16 until two
-//!   successive end points lie within a tenth of the tolerance of each other (at most
+//!   physical unit tangent is carried from the arriving span into the departing span at each
+//!   knot (a G1 join need not have equal parameter speeds). The step count doubles from 16
+//!   until two successive end points lie within a tenth of the tolerance of each other (at most
 //!   [`MAX_STEPS`]). A geodesic crosses a periodic surface's seam; one leaving the surface's
 //!   parameter box elsewhere is refused, and so is one whose steps run more than 2^20 times
 //!   round a periodic surface (past that a knot line's copy is not resolved).
@@ -334,6 +335,7 @@ fn fitted(
             );
         }
         if worst <= tolerance || count >= MAX_STATIONS {
+            eprintln!("DIAG fit stations={count} worst={worst:e} tolerance={tolerance:e}");
             return Ok(GeodesicOffset {
                 curve: fit,
                 worst,
@@ -435,6 +437,9 @@ pub fn geodesic_from(
                 (Some(x), Some(y)) => (x - y).abs() <= shoot.settle,
                 _ => false,
             };
+            if steps >= 2048 || (s - length).abs() <= f64::EPSILON {
+                eprintln!("DIAG corner from={from:?} direction={direction:?} length={s:e} steps={steps} residual={:e} settle={:e} same_stop={same_stop}", next.0.distance(last.0), shoot.settle);
+            }
             if next.0.distance(last.0) <= shoot.settle && same_stop {
                 return Ok(next);
             }
@@ -917,6 +922,22 @@ impl Shoot<'_> {
         Ok(((g * wu - f * wv) / det, (e * wv - f * wu) / det))
     }
 
+    /// Carry a knot's arriving physical tangent into its departing span. The geodesic's
+    /// parameter is arc length, so its physical speed is one: retaining the old parameter
+    /// rates across a G1 join changes that speed when the spans have different derivatives.
+    /// Normalising also removes the cut step's speed drift before the next span carries it.
+    fn across_knot(&self, s: [f64; 4]) -> Result<[f64; 4]> {
+        let [u, v, a, b] = s;
+        let uv = self.inside(Point2::new(u, v)).ok_or_else(leaves)?;
+        let arriving = self.derivs(uv, (-a, -b))?;
+        let tangent = (arriving.su * a + arriving.sv * b)
+            .unitize()
+            .map_err(|_| invalid("a surface singular on the offset's way"))?;
+        let departing = self.derivs(uv, (a, b))?;
+        let (a, b) = Self::parameter_direction(&departing, tangent)?;
+        Ok([u, v, a, b])
+    }
+
     /// The geodesic equation's right-hand side at state `(u, v, a, b)`: `(a, b, a', b')`, for a
     /// step from state `from`; `None` where the state lies outside the box. A step lives in one
     /// span (it is cut at knot lines): a stage rounded past a knot line from `from` is read on
@@ -1077,6 +1098,15 @@ impl Shoot<'_> {
                 if let Some(x) = s.get_mut(axis) {
                     *x = at;
                 }
+                let corrected = self.across_knot(s)?;
+                if steps >= 2048 {
+                    let [u, v, a, b] = s;
+                    let uv = self.inside(Point2::new(u, v)).ok_or_else(leaves)?;
+                    let incoming = self.derivs(uv, (-a, -b))?;
+                    let speed = (incoming.su * a + incoming.sv * b).length();
+                    eprintln!("DIAG knot distance={distance:e} steps={steps} axis={axis} at={at:e} arriving={s:?} departing={corrected:?} speed={speed:e}");
+                }
+                s = corrected;
                 left -= cut;
                 ran += cut;
             } else if out {
@@ -1207,6 +1237,9 @@ impl Shoot<'_> {
             // read on the spans the geodesic arrives from
             let d = self.derivs(end, (-a, -b))?;
             let next = d.p;
+            if steps >= 2048 {
+                eprintln!("DIAG offset start={start:?} source={t:e} distance={:e} steps={steps} residual={:e} settle={:e}", self.distance, next.distance(last), self.settle);
+            }
             if next.distance(last) <= self.settle {
                 let n =
                     d.su.cross(d.sv)

@@ -499,6 +499,7 @@ fn trim_on_surface(
     // the face lies to its outer loop's left about the surface's normal where the loop winds
     // counter-clockwise about it
     let left = winds_left(k, b, f, old_same)?;
+    eprintln!("DIAG trim edge={e:?} distance={distance:e} tolerance={tol:e} whole={whole:?} old_same={old_same} left={left}");
 
     // the sides the grown trim crosses, found on the surface continued as itself
     let probe = grown(
@@ -916,6 +917,7 @@ fn geodesic(
     tol: f64,
 ) -> Result<Curve> {
     let g = geodesic_from(k, s, dom, from, d, reach, 0.1 * tol).map_err(overran)?;
+    eprintln!("DIAG corner fit from={from:?} reach={reach:e} worst={:e} tolerance={:e}", g.worst, 0.1 * tol);
     #[allow(clippy::neg_cmp_op_on_partial_ord)] // refuses NaN too
     if !(g.worst <= 0.1 * tol) {
         // the geodesic is not within a tenth of the tolerance
@@ -1081,6 +1083,7 @@ fn offset_by_pieces(
         let between =
             geodesic_offset_between(k, s, dom, &part, &span, &off, distance, side, 0.1 * tol)
                 .map_err(overran)?;
+        eprintln!("DIAG moved edge side={side:?} span={span:?} distance={distance:e} stations={} worst={:e} between={between:e} tolerance={:e}", off.stations, off.worst, 0.1 * tol);
         #[allow(clippy::neg_cmp_op_on_partial_ord)] // refuses NaN too
         if !(off.worst.max(between) <= 0.1 * tol) {
             // the offset is not within a tenth of the tolerance

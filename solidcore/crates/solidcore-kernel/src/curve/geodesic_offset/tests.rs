@@ -312,6 +312,142 @@ fn a_periodic_knot_is_met_first_in_the_direction_of_travel() {
     );
 }
 
+/// A plane with a G1 knot at u = 1/4: x runs 0..1 on the first span and 1..3 on
+/// the second. The physical speeds per u are 4 and 8/3. A unit-speed geodesic must
+/// change its u rate from 1/4 to 3/8 there (and conversely going back), so two mm
+/// from x = 1/2 ends at 5/2, and two mm back from 5/2 ends at 1/2.
+#[test]
+fn a_geodesic_keeps_its_physical_speed_across_a_g1_knot() {
+    use crate::nurbs::b_spline_surface::BSplineSurface;
+    use crate::nurbs::math::CPoint;
+
+    let k = Kernel::default();
+    let controls: Vec<Vec<CPoint>> = [0.0, 1.0, 3.0]
+        .into_iter()
+        .map(|x| {
+            vec![
+                CPoint::new(x, 0.0, 0.0, 1.0),
+                CPoint::new(x, 1.0, 0.0, 1.0),
+            ]
+        })
+        .collect();
+    let s = Surface::from(
+        BSplineSurface::from_data(
+            2,
+            1,
+            1,
+            1,
+            4,
+            3,
+            &controls,
+            &[0.0, 0.0, 0.25, 1.0, 1.0],
+            &[0.0, 0.0, 1.0, 1.0],
+        )
+        .unwrap(),
+    );
+    let dom = s.natural_uv_domain_with_nurb(&k).unwrap();
+    for (from, direction) in [(0.5, 1.0), (2.5, -1.0)] {
+        let g = geodesic_from(
+            &k,
+            &s,
+            &dom,
+            Point3::new(from, 0.5, 0.0),
+            Vec3::X * direction,
+            2.0,
+            1e-7,
+        )
+        .unwrap_or_else(|e| panic!("from {from}, direction {direction}: {e:?}"));
+        assert!(g.worst <= 1e-7, "from {from}: {g:?}");
+        for i in 0..=16 {
+            let length = f64::from(i) / 8.0;
+            let p = g
+                .curve
+                .evaluate_point(&k, length)
+                .unwrap_or_else(|e| panic!("from {from}, length {length}: {e:?}"));
+            let want = Point3::new(from + direction * length, 0.5, 0.0);
+            assert!(
+                p.distance(want) <= 1e-7,
+                "from {from}, length {length}: {p:?} vs {want:?}"
+            );
+        }
+    }
+}
+
+/// The tube cut at x = 4.3122 in a radius-9.348 cylinder (#39057): the remaining
+/// sheet covers -alpha..alpha, alpha = acos(4.3122 / 9.348). Its missing width is
+/// 2 R (pi - alpha); 38.331216 mm is 0.0003 mm short of that width. The moved
+/// ruling is at angle +/- (alpha + d/R). Each corner follows the same circle,
+/// with arc-length parameter s and angle +/- (alpha + s/R), even beyond a turn.
+#[test]
+fn a_trimmed_tubes_ruling_and_corner_geodesics_keep_their_arc_lengths() {
+    let mut k = Kernel::default();
+    let (r, x, h) = (9.348, 4.3122, 23.619);
+    let b = create_cylinder(&mut k, Point3::ZERO, r, h).unwrap();
+    let (s, dom) = face_of(&b, |s, d| {
+        s.drop_point::<NoObject>(
+            &k,
+            Point3::new(r, 0.0, 0.5 * h),
+            d,
+            &DropPointOptions::default(),
+        )
+        .is_ok_and(|f| f.success && f.gap <= 1e-9)
+    });
+    let alpha = det::acos(x / r);
+    let y = det::sqrt(r * r - x * x);
+    for side in [-1.0, 1.0] {
+        for distance in [5.0, 0.9 * 38.331216, 38.331216] {
+            let ruling = Curve::from(
+                crate::primitive::api_curves::create_line_segment(
+                    Point3::new(x, side * y, 0.0),
+                    Point3::new(x, side * y, h),
+                )
+                .unwrap_or_else(|e| panic!("side {side}, distance {distance}: {e:?}")),
+            );
+            let offset_side = if side > 0.0 {
+                Side::Right
+            } else {
+                Side::Left
+            };
+            let (end, carried) =
+                geodesic_end(&k, &s, &dom, &ruling, 0.5, distance, offset_side, 1e-6)
+                    .unwrap_or_else(|e| panic!("side {side}, distance {distance}, ruling: {e:?}"));
+            let angle = alpha + distance / r;
+            let want = Point3::new(r * det::cos(angle), side * r * det::sin(angle), 0.5 * h);
+            assert!(
+                end.distance(want) <= 1e-6,
+                "side {side}, distance {distance}: {end:?} vs {want:?}"
+            );
+            assert!(
+                carried.distance(Vec3::Z) <= 1e-6,
+                "side {side}, distance {distance}: {carried:?}"
+            );
+            let g = geodesic_from(
+                &k,
+                &s,
+                &dom,
+                Point3::new(x, side * y, 0.0),
+                Vec3::new(-y, side * x, 0.0),
+                2.0 * distance,
+                1e-6,
+            )
+            .unwrap_or_else(|e| panic!("side {side}, distance {distance}, corner: {e:?}"));
+            assert!(g.worst <= 1e-6, "side {side}, distance {distance}: {g:?}");
+            for i in 0..=32 {
+                let length = 2.0 * distance * f64::from(i) / 32.0;
+                let angle = alpha + length / r;
+                let want = Point3::new(r * det::cos(angle), side * r * det::sin(angle), 0.0);
+                let p = g.curve.evaluate_point(&k, length).unwrap_or_else(|e| {
+                    panic!("side {side}, distance {distance}, length {length}: {e:?}")
+                });
+                assert!(
+                    p.distance(want) <= 2e-6,
+                    "side {side}, distance {distance}, length {length}: {p:?} vs {want:?}"
+                );
+            }
+        }
+    }
+}
+
 /// A way more than 2^20 periods from a knot is refused, not looped over: at 2^53 periods and
 /// past them `m + 1.0` is `m`, so the old lookup never ended.
 #[test]
