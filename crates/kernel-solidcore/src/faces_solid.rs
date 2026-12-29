@@ -18,11 +18,14 @@ use crate::{KernelError, Result};
 /// A solid that names an edge or vertex it does not have, has a coordinate that is not finite, does
 /// not close, is too large for the round trip ([`few_enough`], [`fits_the_reader`]), that the STEP import does
 /// not accept as one body, or that SMLib's check fails beyond its warnings ([`usable`]).
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 pub fn solid_from_faces(solid: &faces::Solid) -> Result<Body> {
+    eprintln!("DIAG faces_input {solid:?}");
     few_enough(solid.faces.len())?;
     let step = crate::guard("building a solid from its faces", || step_text(solid))?;
     fits_the_reader(step.len(), crate::step_max_bytes())?;
     let read = crate::step_in::step_import(&step)?;
+    eprintln!("DIAG faces_import bodies={} warnings={:?}", read.bodies.len(), read.warnings);
     let mut bodies = read.bodies.into_iter();
     match (bodies.next(), bodies.next()) {
         (Some(one), None) if one.closed => usable(one.body),
@@ -39,8 +42,14 @@ pub fn solid_from_faces(solid: &faces::Solid) -> Result<Body> {
 /// features after Convert Mesh (a split, a cut), and Repair Part, refuse it anyway (#31225). The
 /// import has run this check and keeps it with the body ([`crate::step_import`] waits for it),
 /// so it is not run again here. Work that was stopped stops here too.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 fn usable(body: Body) -> Result<Body> {
-    match crate::validation::failing_check(&body) {
+    let checked = crate::validation::failing_check(&body);
+    eprintln!("DIAG faces_checked status={checked:?} record={:?}", body.record());
+    if let Some(check) = crate::validation::known_check(&body) {
+        eprintln!("DIAG faces_check_text {}", check.text);
+    }
+    match checked {
         Ok(crate::validation::Checked::Failed(failure)) if crate::validation::fails_beyond_warnings(&failure) => Err(KernelError::Invalid(format!(
             "the reconstructed solid fails SMLib's check, so modelling features would refuse it ({failure}): convert the mesh with the Standard method instead"
         ))),

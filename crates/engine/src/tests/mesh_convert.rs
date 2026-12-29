@@ -3732,3 +3732,61 @@ fn reconstruct_keeps_a_shafts_straight_foot_under_a_ball() {
         assert!((got - exact).abs() < 0.1, "{name}: got {got} vs exact {exact}");
     }
 }
+
+/// Private replay only: `.lane/34306.sc` must contain the reported closed mesh. The reported
+/// 66,987.4 mm³ is printed for comparison, not asserted as a hand-derived geometric oracle.
+/// Keep this test in the diagnostic patch until the mesh has been reduced to a public case.
+#[cfg(feature = "mesh-convert")]
+#[test]
+fn diagnose_reconstruct_of_private_closed_mesh() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane/34306.sc");
+    let mut opened = Session::default();
+    run(&mut opened, "doc.open", json!({"path": path}));
+    let mesh = {
+        let state = opened.model.state();
+        let sources: Vec<_> = state
+            .bodies
+            .iter()
+            .filter(|source| source.body.triangle_mesh().is_some_and(|(_, triangles)| triangles.len() == 8_170))
+            .collect();
+        assert_eq!(sources.len(), 1, "the private replay needs exactly one mesh of 8,170 triangles before conversion");
+        let source = sources[0];
+        assert!(source.body.is_closed_mesh(), "the private replay needs the reported closed source mesh");
+        let (positions, triangles) = source.body.triangle_mesh().unwrap();
+        MeshData {
+            name: "Mesh".into(),
+            positions: positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>().into(),
+            triangles: triangles.iter().flatten().copied().collect::<Vec<_>>().into(),
+            color: None,
+            corner_normals: Default::default(),
+            fan_diagonals: Default::default(),
+        }
+    };
+    let mut doc = Document::default();
+    doc.add_feature(FeatureKind::MeshImport { file: "private.sc".into(), meshes: vec![mesh] }, None).unwrap();
+    let saved = doc.to_json();
+    let mut refusals = Vec::new();
+    for method in ["standard", "reconstruct"] {
+        let doc = Document::from_json(&saved).unwrap_or_else(|error| panic!("{method}: {error}"));
+        let mut session = Session::new(doc);
+        eprintln!("DIAG replay method={method} repair=true tolerance=0.05mm reported_volume=66987.4mm3");
+        match session.execute(
+            "mesh.convert",
+            &json!({"body": "Mesh", "method": method, "repair": true, "tolerance": "0.05 mm"}),
+        ) {
+            Ok(reply) => {
+                eprintln!("DIAG replay_reply method={method} {reply}");
+                let state = session.model.state();
+                let body = &state.body("Mesh").unwrap_or_else(|| panic!("{method}: converted body missing")).body;
+                assert!(!body.is_mesh(), "{method}: conversion must produce a solid");
+                let measured = solidcraft_kernel::measure(body).map(|measured| measured.volume);
+                eprintln!("DIAG replay_result method={method} measured_volume={measured:?} validity={:?}", body.validity());
+            }
+            Err(error) => {
+                eprintln!("DIAG replay_refusal method={method} {error}");
+                refusals.push(format!("{method}: {error}"));
+            }
+        }
+    }
+    assert!(refusals.is_empty(), "{}", refusals.join("\n"));
+}

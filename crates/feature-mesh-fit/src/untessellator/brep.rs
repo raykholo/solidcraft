@@ -164,6 +164,7 @@ const BUILDING_STEPS: usize = 4;
 ///
 /// # Errors
 /// [`Error::Cancelled`] when the watch said to stop; [`Error::Refused`] for what build refuses.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Brep, Error> {
     let step = |k: usize| -> Result<(), Error> {
         watch.check()?;
@@ -200,6 +201,7 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
         }
     }
     let tol = mesh.exact().max(1e-9 * mesh.diagonal);
+    eprintln!("DIAG layout_input diagonal={:.17e} tol={tol:.17e} vertices={verts:?} triangles={tv:?}", mesh.diagonal);
 
     // the faces that may keep a surface: each group on one it holds, one per connected part
     let mut cands = Vec::new();
@@ -241,6 +243,7 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
             Ok(l) => break l,
             // each set's weakest face, all in one round (a set one of whose faces already went is settled)
             Err(sets) => {
+                eprintln!("DIAG unmet sets={sets:?} candidates={cand_of:?}");
                 let mut gone = 0;
                 for (faces, _) in &sets {
                     let mut out: Vec<usize> = faces.iter().map(|&f| cand_of[f]).filter(|&c| c != NONE).collect();
@@ -249,6 +252,7 @@ pub fn build_watched(mesh: &Mesh, painted: &Painted, watch: &Watch) -> Result<Br
                     }
                     out.sort_by_key(|&c| (!cands[c].doubtful, cands[c].tris.len()));
                     if let Some(&c) = out.first() {
+                        eprintln!("DIAG demote candidate={c} surface={:?} triangles={:?}", cands[c].surface, cands[c].tris);
                         keep[c] = false;
                         gone += 1;
                     }
@@ -279,6 +283,7 @@ type Unmet = (Vec<usize>, V3);
 /// The faces' topology and geometry; Ok(Err(sets)) when some corners, edges or facets cannot lie on all their faces'
 /// surfaces near the mesh.
 #[allow(clippy::type_complexity)]
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 fn lay_out(
     verts: &[V3],
     tv: &[[u32; 3]],
@@ -332,7 +337,10 @@ fn lay_out(
     for v in (0..nv).filter(|&v| !out[v].is_empty()) {
         let on: Vec<Surface> = faces_at[v].iter().filter_map(|&f| surfaces[f]).collect();
         match snap(verts[v], &on, tol, 100.0 * tol) {
-            Some(p) => pos[v] = p,
+            Some(p) => {
+                eprintln!("DIAG corner vertex={v} from={:?} to={p:?} faces={:?} supports={on:?}", verts[v], faces_at[v]);
+                pos[v] = p;
+            }
             None => return Ok(Err(vec![(faces_at[v].clone(), verts[v])])),
         }
     }
@@ -449,13 +457,26 @@ fn lay_out(
         let (va, vb) = (c[0], c[c.len() - 1]);
         let p: Vec<V3> = c.iter().map(|&v| pos[v]).collect();
         let Some(k) = geo[fa].zip(geo[fb]).and_then(|(a, b)| Curve::meeting(&a, &b, &p, tol)) else {
+            eprintln!(
+                "DIAG meeting chain={} faces=({fa},{fb}) supports=({:?},{:?}) points={p:?} known=None",
+                known.len(), geo[fa], geo[fb]
+            );
             known.push(None);
             continue;
         };
         if va == vb && out[va].len() == 2 {
             pos[va] = k.project(pos[va]);
         }
-        known.push(k.through(pos[va], pos[vb], tol));
+        let through = k.through(pos[va], pos[vb], tol);
+        eprintln!(
+            "DIAG meeting chain={} faces=({fa},{fb}) supports=({:?},{:?}) vertices=({va},{vb}) endpoints=({:?},{:?}) points={p:?} known={k:?} through={through:?}",
+            known.len(),
+            geo[fa],
+            geo[fb],
+            pos[va],
+            pos[vb]
+        );
+        known.push(through);
     }
 
     // each edge's points on both its surfaces
@@ -514,6 +535,7 @@ fn lay_out(
 
 /// The solid from its layout: each edge's curve and each face's surface placed, the vertices numbered as the edges
 /// first reach them.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 fn assemble(tol: f64, tv: &[[u32; 3]], body: &[usize], bodies: usize, l: Layout, demoted: usize) -> Brep {
     let mut vertex_of = HashMap::new();
     let mut vertices = Vec::new();
@@ -530,6 +552,10 @@ fn assemble(tol: f64, tv: &[[u32; 3]], body: &[usize], bodies: usize, l: Layout,
             Some(k) => known_curve(k, p),
             None => curve_through(p, on.as_ref(), tol),
         };
+        eprintln!(
+            "DIAG edge index={} source_vertices=({va},{vb}) vertices=({start},{end}) known={k:?} supports={on:?}",
+            edges.len()
+        );
         edges.push(Edge { start, end, curve });
     }
     let nf = l.surfaces.len();
@@ -878,6 +904,7 @@ fn volume(verts: &[V3], tv: &[[u32; 3]], tris: &[usize]) -> f64 {
 /// point closer; least squares past three surfaces), or None when they do not meet within `reach` of it, to `tol`.
 /// Where a step cannot be solved, the point so far is judged.
 /// Steps stop short of the surfaces only where they are tangent and the point is on both already.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 fn snap(x0: V3, on: &[Surface], tol: f64, reach: f64) -> Option<V3> {
     let worst = |x: V3| on.iter().map(|f| f.distance(x).abs()).fold(0.0, f64::max);
     let mut x = x0;
@@ -921,7 +948,11 @@ fn snap(x0: V3, on: &[Surface], tol: f64, reach: f64) -> Option<V3> {
         x = add(x, dx);
         now = worst(x);
     }
-    (finite3(x) && now <= tol && norm(sub(x, x0)) <= reach).then_some(x)
+    let accepted = finite3(x) && now <= tol && norm(sub(x, x0)) <= reach;
+    eprintln!(
+        "DIAG snap from={x0:?} to={x:?} residual={now:.17e} tol={tol:.17e} reach={reach:.17e} accepted={accepted} supports={on:?}"
+    );
+    accepted.then_some(x)
 }
 
 /// Points along an edge on both surfaces: between each two, while the chord's middle strays from either by more
@@ -1036,6 +1067,7 @@ fn curve_through(p: &[V3], on: Option<&[Surface; 2]>, tol: f64) -> EdgeCurve {
 
 /// The cubic (or lower) B-spline through every point, at chord-length parameters with knots by averaging (The NURBS
 /// Book 9.8).
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 fn bspline(p: &[V3], on: Option<&[Surface; 2]>, tol: f64) -> EdgeCurve {
     let n = p.len();
     let deg = 3.min(n - 1);
@@ -1063,6 +1095,7 @@ fn bspline(p: &[V3], on: Option<&[Surface; 2]>, tol: f64) -> EdgeCurve {
             })
         })
     };
+    eprintln!("DIAG spline degree={deg} parameters={t:?} knots={knots:?} controls={ctrl:?} supports={on:?}");
     match ctrl {
         Some(control) => EdgeCurve::BSpline { degree: deg, control, knots },
         // a singular system, or a cubic that strays: the polyline through them, as close as the points are

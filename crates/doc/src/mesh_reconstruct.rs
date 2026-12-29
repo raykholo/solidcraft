@@ -34,10 +34,12 @@ pub(crate) struct Reconstructed {
 /// # Errors
 /// A malformed, too large, open or several-body mesh (the fitter's words), a solid the kernel does
 /// not build, or one whose volume is not the mesh's ([`holds_the_meshs_volume`]).
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 pub(crate) fn reconstruct(positions: &[Vec3], triangles: &[[u32; 3]], tolerance: f64) -> Result<Reconstructed, KernelError> {
     if triangles.len() > MAX_TRIANGLES {
         return Err(KernelError::Invalid(format!("the mesh has {} triangles, more than {MAX_TRIANGLES}", triangles.len())));
     }
+    eprintln!("DIAG reconstruct_input tolerance={tolerance:.17e} positions={positions:?} triangles={triangles:?}");
     let points: Vec<[f64; 3]> = positions.iter().map(|p| [p.x, p.y, p.z]).collect();
     // The kernel's watch is this thread's; the fitter asks it from the pool's threads too.
     let watching = solidcraft_kernel::watch::current();
@@ -62,7 +64,10 @@ pub(crate) fn reconstruct(positions: &[Vec3], triangles: &[[u32; 3]], tolerance:
     loop {
         // the first choice is the likeliest, so what is said of it is what the user reads
         let why = match built(&fitted) {
-            Err(why) if !cancelled() => refusal.take().unwrap_or(why),
+            Err(why) if !cancelled() => {
+                eprintln!("DIAG build_refusal {why}");
+                refusal.take().unwrap_or(why)
+            }
             made => return made,
         };
         fitted = match solidcraft_kernel::guard("mesh fitting", || fitted.or_else(&again).map_err(refused)) {
@@ -75,7 +80,17 @@ pub(crate) fn reconstruct(positions: &[Vec3], triangles: &[[u32; 3]], tolerance:
 }
 
 /// The fitter's solid as a body, with what was read of the mesh.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch only.
 fn built(fitted: &Reconstruction) -> Result<Reconstructed, KernelError> {
+    eprintln!(
+        "DIAG build_attempt tolerance={:.17e} demoted={} surfaces={} facets={} mesh_volume={:.17e} volume_gap={:.17e}",
+        fitted.brep.tolerance,
+        fitted.brep.demoted,
+        fitted.brep.surface_faces(),
+        fitted.brep.facet_faces(),
+        fitted.brep.mesh_volume,
+        fitted.brep.volume_gap
+    );
     let body = solidcraft_kernel::solid_from_faces(&solid(&fitted.brep))?;
     // A solid that cannot be measured is kept, as it was before its volume was compared.
     if let Ok(measured) = solidcraft_kernel::measure(&body) {
