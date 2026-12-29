@@ -1,0 +1,1 @@
+blend: smooth variable rounds on open edges ignore false fit joints, fit separately across radius-law knots to retain arc-length radii on arcs, and shorten unused run-on after a skin refusal (#42139)
