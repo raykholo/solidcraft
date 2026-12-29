@@ -3137,6 +3137,13 @@ fn c4_trace(
             ops.solver_mut().set_status(FilStatus::SurfTracingFailure);
         }
         let flushed = fi.take_flush_outcome();
+        eprintln!(
+            "DIAG43016 trace pass {loop_count}: {stat:?}, made={}, unmade={}, args={args:?}, domains={:?}, geometries={:?}",
+            flushed.made,
+            flushed.unmade,
+            st.trace.domains,
+            ops.solver().fillet_geoms
+        );
         unmade.after_pass(flushed.unmade, flushed.made, stat);
         // Check all points, after the first one, to make sure
         // that they were properly processed by DoPointIntersection().
