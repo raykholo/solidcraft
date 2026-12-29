@@ -1,0 +1,1 @@
+split: trims that extend a curved sheet carry the unit physical tangent across knots and preserve each periodic knot's exact identity when wrapping to read its departing span (#39057)

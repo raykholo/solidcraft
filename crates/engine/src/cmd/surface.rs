@@ -13253,6 +13253,66 @@ mod tests {
         run(s, "surface.trim", json!({"body": "Tube", "with": "Cut", "keep": [10, 0, 10], "keep_with": [0, 12, 10]}));
     }
 
+    /// #39057: R = 9.348, x = 4.3122, H = 23.619. Unrolled, the trimmed sheet is
+    /// 2 R acos(x/R) wide and H high. Moving either ruling d outward adds d H, so
+    /// A = H (2 R acos(x/R) + d). The other ruling stays put. The missing width
+    /// is 2 R (pi - acos(x/R)); the reported 38.331216 leaves a 0.0003 mm gap.
+    /// This is an open sheet: zero thickness gives zero material volume, not a
+    /// closed solid's volume to measure. Check its surface area and sheet kind.
+    /// Check the report, its reflection, an axis along x, and shorter extensions.
+    #[test]
+    fn a_trimmed_tube_builds_at_the_extension_distance_named_as_fitting() {
+        let alpha = (4.3122f64 / 9.348).det_acos();
+        for (plane, side, distance) in [
+            ("XY", 1.0, 38.331216),
+            ("XY", -1.0, 38.331216),
+            ("YZ", 1.0, 38.331216),
+            ("XY", 1.0, 0.9 * 38.331216),
+            ("XY", 1.0, 5.0),
+        ] {
+            let mut s = Session::default();
+            let point = |[x, y, z]: [f64; 3]| if plane == "YZ" { [z, x, y] } else { [x, y, z] };
+            let run_case = |s: &mut Session, command: &str, params: Value| {
+                s.execute(command, &params).unwrap_or_else(|e| panic!("{plane}, side {side}, distance {distance}, {command}: {e:?}"))
+            };
+            run_case(&mut s, "sketch.create", json!({"plane": plane, "name": "R"}));
+            run_case(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 9.348}));
+            run_case(&mut s, "sketch.finish", json!({}));
+            run_case(&mut s, "surface.extrude", json!({"sketch": "R", "curves": ["c1"], "distance": 23.619, "body_name": "Tube"}));
+            run_case(&mut s, "sketch.create", json!({"plane": plane, "name": "Cutl"}));
+            run_case(&mut s, "sketch.line", json!({"points": [[4.3122, -14.022000000000002], [4.3122, 14.022000000000002]]}));
+            run_case(&mut s, "sketch.finish", json!({}));
+            run_case(&mut s, "surface.extrude", json!({"sketch": "Cutl", "curves": ["l1"], "distance": 23.619, "body_name": "Cut"}));
+            run_case(
+                &mut s,
+                "surface.trim",
+                json!({"body": "Tube", "with": "Cut", "keep": point([9.348, 0.0, 11.8095]), "keep_with": point([4.3122, 11.157987917754284, 11.8095])}),
+            );
+            let edge = point([4.3122, side * 8.293976, 11.8095]);
+            let before = s.doc.features.len();
+            let too_far = s.execute("surface.extend", &json!({"body": "Tube", "edges": [edge], "distance": 39}));
+            let message = match too_far {
+                Ok(_) => panic!("{plane}, side {side}: 39 mm exceeds the missing width"),
+                Err(e) => e.to_string(),
+            };
+            assert!(message.contains("past a full turn"), "{plane}, side {side}: {message}");
+            assert_eq!(s.doc.features.len(), before, "{plane}, side {side}");
+            let named = solidcraft_kernel::named_fit(&message).unwrap_or_else(|| panic!("{plane}, side {side}: {message}"));
+            assert!((named - 38.331216).abs() < 1e-6, "{plane}, side {side}: {message}");
+            run_case(&mut s, "surface.extend", json!({"body": "Tube", "edges": [edge], "distance": distance, "name": "E"}));
+            let want = 23.619 * (2.0 * 9.348 * alpha + distance);
+            let got = area(&s, "Tube");
+            assert!((got - want).abs() < want * 1e-6, "{plane}, side {side}, distance {distance}: {got} vs {want}");
+            assert!(s.world_state().unwrap().body("Tube").unwrap().body.is_surface());
+            // Also consume the returned value itself, including the refusal's rounding.
+            run_case(&mut s, "edit.undo", json!({}));
+            run_case(&mut s, "surface.extend", json!({"body": "Tube", "edges": [edge], "distance": named}));
+            let want = 23.619 * (2.0 * 9.348 * alpha + named);
+            let got = area(&s, "Tube");
+            assert!((got - want).abs() < want * 1e-6, "{plane}, side {side}, named {named}: {got} vs {want}");
+        }
+    }
+
     /// A flat sheet standing 20 high on the line `points`.
     fn upright(s: &mut Session, name: &str, points: [[i32; 2]; 2]) {
         let sketch = format!("{name} line");

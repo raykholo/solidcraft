@@ -17,11 +17,13 @@
 //!   `(u, v)` and the parameter direction of `w`, each step cut where it meets one of the
 //!   surface's knot lines (its seam included) so that every step reads one span, where the
 //!   equation is smooth (a rational circle's second derivatives jump at its quarters). The
-//!   step count doubles from 16 until two
-//!   successive end points lie within a tenth of the tolerance of each other (at most
-//!   [`MAX_STEPS`]). A geodesic crosses a periodic surface's seam; one leaving the surface's
-//!   parameter box elsewhere is refused, and so is one whose steps run more than 2^20 times
-//!   round a periodic surface (past that a knot line's copy is not resolved).
+//!   physical unit tangent is carried from the arriving span into the departing span at each
+//!   knot (a G1 join need not have equal parameter speeds). Periodic copies of a knot retain
+//!   its exact parameter when wrapped, so rounding cannot choose the span behind it. The step
+//!   count doubles from 16 until two successive end points lie within a tenth of the tolerance
+//!   of each other (at most [`MAX_STEPS`]). A geodesic crosses a periodic surface's seam; one
+//!   leaving the surface's parameter box elsewhere is refused, and so is one whose steps run
+//!   more than 2^20 times round a periodic surface (past that a knot line's copy is not resolved).
 //! - Where neighbouring ends run back against the curve's direction carried along the
 //!   geodesics to them (the offset's own direction there), the offset folds over itself and is
 //!   refused.
@@ -334,6 +336,7 @@ fn fitted(
             );
         }
         if worst <= tolerance || count >= MAX_STATIONS {
+            eprintln!("DIAG fit stations={count} worst={worst:e} tolerance={tolerance:e}");
             return Ok(GeodesicOffset {
                 curve: fit,
                 worst,
@@ -435,6 +438,9 @@ pub fn geodesic_from(
                 (Some(x), Some(y)) => (x - y).abs() <= shoot.settle,
                 _ => false,
             };
+            if s == length || steps >= 2048 {
+                eprintln!("DIAG corner from={from:?} direction={direction:?} length={s:e} steps={steps} end={:?} residual={:e} settle={:e} same_stop={same_stop}", next.0, next.0.distance(last.0), shoot.settle);
+            }
             if next.0.distance(last.0) <= shoot.settle && same_stop {
                 return Ok(next);
             }
@@ -768,7 +774,44 @@ impl Shoot<'_> {
         let (inside, at) =
             self.domain
                 .contains_periodic_point(uv, self.periods.0, self.periods.1, 0.0);
-        inside.then_some(at)
+        if !inside {
+            return None;
+        }
+        // A cut pins the lifted parameter to `knot + turns * period`. Subtracting those
+        // periods need not recover the knot exactly: a value one rounding below it reads
+        // the arriving span even when the next step asks for the departing derivative.
+        // Recover only an exact copy made by knot_on_way, never a neighbourhood of a knot.
+        let knot_parameter = |x: f64, wrapped: f64, knots: &[f64], period: f64, side: Extent1d| {
+            if period > 0.0 && x != wrapped {
+                for &knot in knots {
+                    let turns = ((x - knot) / period).round();
+                    if knot >= side.min()
+                        && knot <= side.max()
+                        && turns.abs() <= MAX_TURNS
+                        && x == knot + turns * period
+                    {
+                        return knot;
+                    }
+                }
+            }
+            wrapped
+        };
+        Some(Point2::new(
+            knot_parameter(
+                uv.x,
+                at.x,
+                &self.knots.0,
+                self.periods.0,
+                self.domain.u_interval(),
+            ),
+            knot_parameter(
+                uv.y,
+                at.y,
+                &self.knots.1,
+                self.periods.1,
+                self.domain.v_interval(),
+            ),
+        ))
     }
 
     /// Whether the geodesics stop where they leave the box, across a side that is not a
@@ -915,6 +958,22 @@ impl Shoot<'_> {
         }
         let (wu, wv) = (w.dot(d.su), w.dot(d.sv));
         Ok(((g * wu - f * wv) / det, (e * wv - f * wu) / det))
+    }
+
+    /// Carry a knot's arriving physical tangent into its departing span. The geodesic's
+    /// parameter is arc length, so its physical speed is one: retaining the old parameter
+    /// rates across a G1 join changes that speed when the spans have different derivatives.
+    /// Normalising also removes the cut step's speed drift before the next span carries it.
+    fn across_knot(&self, s: [f64; 4]) -> Result<[f64; 4]> {
+        let [u, v, a, b] = s;
+        let uv = self.inside(Point2::new(u, v)).ok_or_else(leaves)?;
+        let arriving = self.derivs(uv, (-a, -b))?;
+        let tangent = (arriving.su * a + arriving.sv * b)
+            .unitize()
+            .map_err(|_| invalid("a surface singular on the offset's way"))?;
+        let departing = self.derivs(uv, (a, b))?;
+        let (a, b) = Self::parameter_direction(&departing, tangent)?;
+        Ok([u, v, a, b])
     }
 
     /// The geodesic equation's right-hand side at state `(u, v, a, b)`: `(a, b, a', b')`, for a
@@ -1077,6 +1136,20 @@ impl Shoot<'_> {
                 if let Some(x) = s.get_mut(axis) {
                     *x = at;
                 }
+                if steps >= 1024 && distance == self.distance {
+                    let [u, v, a, b] = s;
+                    let lifted = Point2::new(u, v);
+                    let (_, raw) = self.domain.contains_periodic_point(
+                        lifted, self.periods.0, self.periods.1, 0.0,
+                    );
+                    let restored = self.inside(lifted);
+                    let raw_second = self.derivs(raw, (a, b))
+                        .map(|d| (d.suu, d.suv, d.svv));
+                    let restored_second = restored.map(|uv| self.derivs(uv, (a, b))
+                        .map(|d| (d.suu, d.suv, d.svv)));
+                    eprintln!("DIAG knot wrap distance={distance:e} steps={steps} axis={axis} at={at:e} ran={ran:e} cut={cut:e} residual={:e} raw={raw:?} restored={restored:?} raw_second={raw_second:?} restored_second={restored_second:?}", part.get(axis).map_or(f64::NAN, |x| x - at));
+                }
+                s = self.across_knot(s)?;
                 left -= cut;
                 ran += cut;
             } else if out {
