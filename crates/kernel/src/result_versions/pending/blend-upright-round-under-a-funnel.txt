@@ -1,0 +1,1 @@
+blend: a round of an upright inside edge below a sloping one runs on to both sloping walls, where it left out the piece on one of them (#43921)

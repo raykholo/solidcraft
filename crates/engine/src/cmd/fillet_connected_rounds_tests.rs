@@ -75,6 +75,53 @@ fn rounds_of_two_inside_edges_in_line_build_in_either_order() {
     }
 }
 
+/// The rounds of a chamfered rim's sloping inside edge and of the upright edge below it, the first
+/// one the wider: the released 0.76.0 builds them, and they stay built. What they add is integrated
+/// as in `inside_corner_end_added` of `solidcore-ops/tests/blend.rs`.
+#[cfg(feature = "solidcore")]
+#[test]
+fn a_chamfered_rim_keeps_a_wider_round_of_its_slope_before_the_upright_one() {
+    let (height, half, chamfer) = (21.771_904_880_095_313, 8.882_236_973_341_75, 1.713_608_688_198_001_5);
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner":[-35,-35,0],"length":70,"width":70,"height":height,"operation":"new","body_name":"Block"}));
+    run(
+        &mut s,
+        "solid.box",
+        json!({"corner":[-half,-half,0],"length":2.0 * half,"width":2.0 * half,"height":height,"operation":"cut","targets":["Block"]}),
+    );
+    run(&mut s, "solid.chamfer", json!({"edges":[[half,0,height],[-half,0,height],[0,half,height],[0,-half,height]],"distance":chamfer}));
+    let before = volume(&mut s);
+    let slope = half + 0.5 * chamfer;
+    run(&mut s, "solid.fillet", json!({"edges":[[slope,slope,height - 0.5 * chamfer]],"radius":3.160_318_976_478_205}));
+    let first = valid_volume(&mut s, "Block") - before;
+    assert!((first - 1.424_491_6).abs() < 1e-5, "the slope's round: {first}");
+    run(&mut s, "solid.fillet", json!({"edges":[[half,half,0.5 * (height - chamfer)]],"radius":1.964_596_914_108_036_2}));
+    let both = valid_volume(&mut s, "Block") - before;
+    assert!((both - 18.206_109_5).abs() < 1e-5, "both rounds: {both}");
+}
+
+/// `funnel-outlet-rounds-0.77.0.sc` was saved by the released SolidCraft 0.77.0: the funnel of
+/// [`rounds_of_two_inside_edges_in_line_build_in_either_order`], its upright edge rounded first and
+/// the sloping one after it, 3 mm each. That release left out the piece between the upright edge's
+/// round and one of the two sloping walls (#43921). Opened now, the design is shown as saved at
+/// first, the rebuild says the body came out differently, and Undo shows it with both rounds whole.
+#[cfg(feature = "solidcore")]
+#[test]
+fn a_funnel_s_outlet_rounds_saved_by_0_77_0_say_they_came_out_differently() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/funnel-outlet-rounds-0.77.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    let saved = valid_volume(&mut s, "Hopper");
+    assert!((saved - 130_211.534_069_5).abs() < 1e-5, "shown as saved: {saved}");
+    let said = s.settle_recheck(true).join(" ");
+    assert!(said.contains("Hopper came out differently"), "{said}");
+    let kept = valid_volume(&mut s, "Hopper");
+    assert!((kept - saved).abs() < 1e-6, "kept as saved: {kept}");
+    run(&mut s, "edit.undo", json!({}));
+    let rebuilt = valid_volume(&mut s, "Hopper");
+    assert!((rebuilt - (390_400.0 / 3.0 + 87.967_879)).abs() < 1e-5, "rebuilt: {rebuilt}");
+}
+
 /// #36397. Only the edge common to both faces may be passed to the blend.
 #[test]
 fn between_faces_rounds_only_the_shared_edge_of_a_cube() {
