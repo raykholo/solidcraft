@@ -29,7 +29,7 @@ impl Walls {
     /// # Errors
     /// The kernel's refusal; a face no point names, where the kernel can't be told it by number.
     pub(crate) fn moved(&self, b: &Body, faces: &[usize], distance: f64) -> std::result::Result<Body, KernelError> {
-        if let Some(moved) = solidcraft_kernel::offset_faces_numbered(b, faces, distance)? {
+        if let Some(moved) = solidcraft_kernel::offset_face_surfaces_numbered(b, faces, distance)? {
             return Ok(moved);
         }
         let unnamed = |f: &usize| !self.on.iter().any(|(named, _)| named == f);
@@ -44,7 +44,7 @@ impl Walls {
             }
             points.push(p);
         }
-        solidcraft_kernel::offset_faces(b, &points, distance)
+        solidcraft_kernel::offset_face_surfaces(b, &points, distance)
     }
 
     /// The points of `open`'s faces to push out of the way of the cavity: not those of a face another

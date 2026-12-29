@@ -362,6 +362,9 @@ const MAX_COLLAPSED_ROUND_SIDES: usize = 64;
 /// the surface's.
 type Stretch<O> = (O, Extent2d, f64, [(f64, Point2); 2]);
 
+/// An original edge and the replacement supports beside its local step's rails.
+type StepWallSource<'a, O> = (O, &'a dyn Fn(O) -> Option<Surface>);
+
 /// (not upstream, solidcraft#16983) An extended edge's trim interval on its curve, and
 /// whether its offset is inverted: the trim point of the base edge use's start vertex
 /// lies past the one of its end vertex, as the edge use runs. The two faces' offsets
@@ -962,6 +965,12 @@ pub trait OffsetExecutive<O> {
     fn moves_face_surface(&self, face: O) -> bool {
         let _ = face;
         false
+    }
+    /// The replacement support of an original face in a local operation, including
+    /// copies of the supports that stay. Other operations supply no replacement.
+    fn local_face_surface(&self, face: O) -> Option<Surface> {
+        let _ = face;
+        None
     }
     /// Whether the executive has certified an exact thread move.
     fn refines_thread_corners(&self) -> bool {
@@ -11415,7 +11424,7 @@ impl OffsetGeometryCreation {
         brep: &mut impl OffsetBrep<O>,
         offset_edgeuse: O,
         other_offset_edgeuse: O,
-        original: Option<(O, &dyn Fn(O) -> bool)>,
+        original: Option<StepWallSource<'_, O>>,
     ) -> Result<O> {
         let mut rails = Vec::with_capacity(2);
         for eu in [offset_edgeuse, other_offset_edgeuse] {
@@ -11430,8 +11439,8 @@ impl OffsetGeometryCreation {
                 _ => return Err(dangling("trimmed NURBS curve is not a B-spline")),
             };
             let rail = match original {
-                Some((orig_edge, moves)) => {
-                    self.fit_rail_ends(k, brep, orig_edge, moves, edge, rail)?
+                Some((orig_edge, target)) => {
+                    self.fit_rail_ends(k, brep, orig_edge, target, edge, rail)?
                 }
                 None => rail,
             };
@@ -11462,6 +11471,11 @@ impl OffsetGeometryCreation {
         // the first's than the reversed ones do.
         let ivl1 = rail1.natural_interval();
         let ivl2 = rail2.natural_interval();
+        eprintln!(
+            "DIAG fitted step rails {:?} {:?} / {:?} {:?}",
+            rail1.evaluate_point(ivl1.min()), rail1.evaluate_point(ivl1.max()),
+            rail2.evaluate_point(ivl2.min()), rail2.evaluate_point(ivl2.max()),
+        );
         let mut same = 0.0;
         let mut reversed = 0.0;
         for kk in 1..=3 {
@@ -11482,7 +11496,8 @@ impl OffsetGeometryCreation {
 
     /// Not upstream (SCX catalogue 237, #34024): `rail`, the curve of a step wall's edge
     /// `edge` (of face `face`), with each end moved along the curve onto the surface of the
-    /// face beside the edge's vertex there. The edge's curve is the moved face's edge lifted
+    /// face beside the edge's vertex there, on that face's replacement support where
+    /// the local operation moves it. The edge's curve is the moved face's edge lifted
     /// along the face's normal, so its end lies on the moved face's new surface but, where
     /// the normal leans along the edge (a split cone face's edge reaching its top), not on
     /// the face it ends at: the wall would rise past that face. Each end whose vertex has
@@ -11500,7 +11515,7 @@ impl OffsetGeometryCreation {
         k: &Kernel,
         brep: &mut impl OffsetBrep<O>,
         orig_edge: O,
-        moves: &dyn Fn(O) -> bool,
+        target: &dyn Fn(O) -> Option<Surface>,
         edge: O,
         rail: BSplineCurve,
     ) -> Result<BSplineCurve> {
@@ -11534,8 +11549,8 @@ impl OffsetGeometryCreation {
                 }
                 None => o_start,
             };
-            // the one analytic surface of the faces at the original vertex beside the
-            // edge's own: faces the operation keeps on their surfaces
+            // The one analytic support beside the original edge at this end: the
+            // replacement where it moved, its own surface where it stayed.
             let mut beside: Option<Implicit> = None;
             let mut several = false;
             for other in brep.vertex_edges(orig_vertex)? {
@@ -11549,12 +11564,12 @@ impl OffsetGeometryCreation {
                     let Some(sh) = brep.face_surface(f)? else {
                         continue;
                     };
-                    let support = if moves(f) {
-                        None
-                    } else {
-                        AnalyticSupport::of(surface_of(brep, sh)?)
+                    let replacement = target(f);
+                    let surface = match replacement.as_ref() {
+                        Some(surface) => surface,
+                        None => surface_of(brep, sh)?,
                     };
-                    let Some(support) = support else {
+                    let Some(support) = AnalyticSupport::of(surface) else {
                         several = true;
                         continue;
                     };
@@ -11580,6 +11595,7 @@ impl OffsetGeometryCreation {
             };
             let p = if which == CurveEnd::Start { p0 } else { p1 };
             let off = surface.signed_distance(p);
+            eprintln!("DIAG rail end vertex={at:?} rail={p:?} support={surface:?} gap={off}");
             if off.abs() <= tol {
                 continue;
             }
@@ -11640,8 +11656,10 @@ impl OffsetGeometryCreation {
                 s_prev = s_now;
             }
             let Some((root, _)) = best else {
+                eprintln!("DIAG rail end has no crossing within reach={reach}");
                 continue;
             };
+            eprintln!("DIAG rail end fitted={:?}", ext.evaluate_point(root)?);
             let mut keep = if which == CurveEnd::Start {
                 Extent1d::from_min_max(root, far)
             } else {
@@ -11892,7 +11910,7 @@ impl OffsetGeometryCreation {
                             brep,
                             off,
                             other_off,
-                            Some((orig_edge, &|f| executive.moves_face_surface(f))),
+                            Some((orig_edge, &|f| executive.local_face_surface(f))),
                         )?);
                         out.closing_wall = true;
                         return Ok(out);

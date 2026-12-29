@@ -2815,6 +2815,9 @@ impl OffsetExecutive {
                     marked.insert(input_edgeuse_mate(original, across, OP_EXTENDED)?);
                 }
             }
+            // A local operation's certified separated tangent pair needs the same ordering:
+            // build its step only after the neighbouring mitres settle both rail ends.
+            // Tangencies whose new surfaces meet still run in the early pass.
             // On an inset shell with selected open faces (`shell_faces`), a tangent
             // edge between an open shell face (offset 0) and a kept face (offset inward
             // by `d`) becomes a `d`-wide step rather than a tangent intersection. Skip
@@ -2833,8 +2836,18 @@ impl OffsetExecutive {
                 .copied()
                 .filter(|&u| self.crosses_at_edgeuse(u))
                 .collect();
-            let is_shell_tangent =
+            let local_steps = if self.operation() == OffsetOperation::LocalOperation {
+                self.separated_edges.clone()
+            } else {
+                BTreeSet::new()
+            };
+            let is_deferred_tangent =
                 |k: &Kernel, orig: &mut Brep, eu: EdgeuseId, rad: EdgeuseId| -> Result<bool> {
+                    if let Some(edge) = eu::edge(orig, eu)? {
+                        if local_steps.contains(&edge) {
+                            return eu2::is_tangent_sector(k, orig, eu, tan_tol, false, true);
+                        }
+                    }
                     if !is_inset || shell_faces_list.is_empty() {
                         return Ok(false);
                     }
@@ -2869,7 +2882,7 @@ impl OffsetExecutive {
                     let Some(radial) = select_radial(original, radial, &mapped, &marked)? else {
                         continue;
                     };
-                    if is_shell_tangent(kernel, original, edgeuse, radial)? {
+                    if is_deferred_tangent(kernel, original, edgeuse, radial)? {
                         continue;
                     }
                     let edge = input_edgeuse_edge(original, edgeuse, OP_EXTENDED)?;
@@ -2939,7 +2952,7 @@ impl OffsetExecutive {
                 );
             }
 
-            let mut deferred_shell_tangents = Vec::new();
+            let mut deferred_tangents = Vec::new();
             let open_lenses = self.open_lens_candidates(original)?;
             let mut after_open_lenses = Vec::new();
             let mut opening_tubes = Vec::new();
@@ -2966,8 +2979,8 @@ impl OffsetExecutive {
                     opening_tubes.push(tube);
                     continue;
                 }
-                if is_shell_tangent(kernel, original, edgeuse, radial)? {
-                    deferred_shell_tangents.push((edgeuse, radial));
+                if is_deferred_tangent(kernel, original, edgeuse, radial)? {
+                    deferred_tangents.push((edgeuse, radial));
                     continue;
                 }
                 let mut spans = false;
@@ -3004,8 +3017,9 @@ impl OffsetExecutive {
                     notifications,
                 )?;
             }
-            for (edgeuse, radial) in deferred_shell_tangents {
+            for (edgeuse, radial) in deferred_tangents {
                 kernel.check_cancelled(OP_EXTENDED)?;
+                eprintln!("DIAG deferred tangent {edgeuse:?} / {radial:?}");
                 if self.around_open_lens(original, edgeuse, radial)? {
                     self.open_lens_steps.push((edgeuse, radial));
                     continue;

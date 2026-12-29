@@ -41911,13 +41911,13 @@ fn eval_feature_kind(
                         let hollowed = |numbered: Option<&crate::shell_outward::Walls>| -> Result<_> {
                             let grown = match numbered {
                                 Some(w) => w.moved(&mb.body, &w.free, out)?,
-                                None => kernel::offset_faces(&mb.body, &walls, out)?,
+                                None => kernel::offset_face_surfaces(&mb.body, &walls, out)?,
                             };
                             let outer = Traced::step(grown, &[&input]);
                             let mut cavity = if inn > 0.0 {
                                 let moved = match numbered {
                                     Some(w) => w.moved(&mb.body, &w.all, -inn),
-                                    None => kernel::offset_faces(&mb.body, &walls, -inn),
+                                    None => kernel::offset_face_surfaces(&mb.body, &walls, -inn),
                                 };
                                 let moved = moved.map_err(|e| both_shell_refusal(&mb, &open, inn, e))?;
                                 Traced::step(moved, &[&inner])
@@ -41982,10 +41982,12 @@ fn eval_feature_kind(
                             };
                             let cut = match made {
                                 Some((cut, clear)) => {
+                                    eprintln!("DIAG shell cavity push out={out} in={inn}");
                                     cavity = clear;
                                     cut
                                 }
                                 None => {
+                                    eprintln!("DIAG shell level difference out={out} in={inn}");
                                     stay?;
                                     #[cfg(test)]
                                     cost_tests::count(|c| c.level_shell_cuts += 1);

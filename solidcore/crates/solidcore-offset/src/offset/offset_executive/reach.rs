@@ -7688,6 +7688,7 @@ fn corner_passes_wall(
         return Ok(None);
     };
     let g = [gradient.x.v, gradient.y.v, gradient.z.v];
+    let mut missed = None;
     for (face, plane) in planes {
         let Some(face) = face.filter(|_| is_moved(face)) else {
             continue;
@@ -7709,13 +7710,29 @@ fn corner_passes_wall(
         let square = |v: [Ivl; 3]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
         let sine = (tangent_sine * tangent_sine).max(EFF_ZERO);
         let bound = Ivl::from(sine) * square(n) * square(g);
+        let crossing = square(cross);
+        let clear =
+            quadric::plane_apart_near(plane.point, plane.raw, &q, p).filter(|&h| h > b.tolerance());
+        eprintln!(
+            "DIAG corner {vertex:?} plane={face:?} old={:?} new={:?} wall={q:?}",
+            old.point, plane.point,
+        );
+        eprintln!("DIAG corner cross={crossing:?} tangent_bound={bound:?} clear={clear:?}");
+        // An originally tangent support moved off the wall leaves a step. The corner
+        // splits at that step: it need not be a common point of all three surfaces.
+        // In particular, a transverse end plane moved along a cylinder's axis must not
+        // turn that separation into a SideMissesFace refusal. Decide after both planes,
+        // independently of their order. The edge reach and the final solid check still
+        // have to certify the step and its ends.
+        if crossing.hi <= bound.lo && clear.is_some() {
+            eprintln!("DIAG corner split at tangent step");
+            return Ok(None);
+        }
         // (a bound not a number decides nothing: not transverse)
-        let transverse = square(cross).lo > bound.hi;
+        let transverse = crossing.lo > bound.hi;
         if !transverse {
             continue;
         }
-        let clear =
-            quadric::plane_apart_near(plane.point, plane.raw, &q, p).filter(|&h| h > b.tolerance());
         if let Some(clear) = clear {
             let why = OffsetFailure::SideMissesFace {
                 face,
@@ -7723,10 +7740,11 @@ fn corner_passes_wall(
                 vertex,
                 clear,
             };
-            return Ok(Some(Failure::new(LOCAL_OP, why).into_error()));
+            missed = Some(Failure::new(LOCAL_OP, why).into_error());
         }
     }
-    Ok(None)
+    eprintln!("DIAG corner named refusal={missed:?}");
+    Ok(missed)
 }
 
 /// A vertex of a face whose corner [`corner`] bounds, with the tolerances it decides by.
@@ -9455,6 +9473,36 @@ mod tests {
         for found in [at_side, at_round, at_bottom] {
             assert!(bounds(&b, found.shift, 0.1), "{found:?}");
             assert!(found.crossing.is_empty(), "{found:?}");
+        }
+    }
+
+    /// A step off the r 5 round of the 20 cube has two corners when its bottom
+    /// also moves: the bottom z = -0.2 meets each rail, not all three old neighbours
+    /// at once. With the bottom kept this already worked; moving it used to name
+    /// the bottom as missing the cylinder, although the cylinder runs on along z.
+    #[test]
+    fn a_tangent_step_reaches_a_moved_end_plane_in_either_face_order() {
+        let mut k = Kernel::default();
+        let (b, round, side, bottom) = rounded_cube(&mut k);
+        let off = plane_at_x(20.1);
+        for z in [0.0_f64, -0.2] {
+            let end = Surface::from(crate::surface::plane::Plane::from_normal(
+                Point3::new(0.0, 0.0, z),
+                Vec3::Z,
+            ));
+            for moved in [
+                vec![(side, &off), (bottom, &end)],
+                vec![(bottom, &end), (side, &off)],
+            ] {
+                for f in [round, side, bottom] {
+                    let found = reach_of(&k, &b, f, &moved);
+                    assert!(found.reach.is_finite(), "{f:?}: {found:?}");
+                    assert!(
+                        bounds(&b, found.shift, 0.1_f64.max(z.abs())),
+                        "{f:?}: {found:?}"
+                    );
+                }
+            }
         }
     }
 

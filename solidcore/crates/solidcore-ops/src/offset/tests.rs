@@ -5174,6 +5174,113 @@ fn a_box_with_a_rounded_top_edge_open_at_its_top_keeps_its_bridged_rim() {
     assert!(rel(volume(&b), want) < 1e-9, "{} {want}", volume(&b));
 }
 
+/// The pocket in solidcraft#43354. Its section is 50*35 - (4-pi)*7.5^2,
+/// 25 high. For d > 0 the void is a (50-2d)*(35-2d) rounded rectangle of
+/// radius R=7.5-d plus the 35*d strip back to the opening. For d < 0 the
+/// opening cuts the enlarged front rounds: additionally subtract the two half
+/// disc segments, together R^2*acos(7.5/R)-7.5*sqrt(R^2-7.5^2).
+/// The outer box is (100+2d)*(75+2d)*(40+2d); subtract 25 times the void area.
+/// Floor and top both move by d, so the pocket depth stays 25.
+/// Opposite openings mirror the construction; exchanging x and y changes no volume.
+#[test]
+fn a_pocket_wall_between_rounds_keeps_the_rounds_axes_in_a_surface_offset() {
+    all_fixes();
+    for swapped in [false, true] {
+        let xy = |[x, y, z]| if swapped { [y, x, z] } else { [x, y, z] };
+        for opening in [20.0, 55.0] {
+            for d in [5.0_f64, -5.0] {
+                let what = format!("opening {opening}, swapped {swapped}, offset {d}");
+                let block = make_box([0.0; 3], xy([100.0, 75.0, 40.0])).unwrap();
+                let pocket = make_box(xy([25.0, 20.0, 15.0]), xy([50.0, 35.0, 30.0])).unwrap();
+                let b = crate::boolean::boolean(block, pocket, crate::BooleanOp::Subtract)
+                    .unwrap()
+                    .unwrap();
+                let edges = [
+                    [25.0, 20.0, 27.5],
+                    [75.0, 20.0, 27.5],
+                    [25.0, 55.0, 27.5],
+                    [75.0, 55.0, 27.5],
+                ]
+                .map(|p| edge_at(&b, xy(p)));
+                blend(&b, Blend::Round, &edges, &[7.5; 4], &[], Corners::Filled).unwrap();
+                let o = order(&b);
+                let open = face(&b, &o, |bx| {
+                    let (lo, hi) = if swapped {
+                        (bx.min().x, bx.max().x)
+                    } else {
+                        (bx.min().y, bx.max().y)
+                    };
+                    (lo - opening).abs() < 1e-9 && (hi - opening).abs() < 1e-9
+                });
+                let closed: Vec<_> = (0..o.faces.len()).filter(|&f| f != open).collect();
+                super::offset_face_surfaces(&b, &o, &closed, d, Contract::Proved)
+                    .unwrap_or_else(|e| panic!("{what}: offset: {e}"));
+                let r = 7.5 - d;
+                let clipped = if d < 0.0 {
+                    disc_segment(r, 7.5)
+                } else {
+                    0.0
+                };
+                let void = (50.0 - 2.0 * d) * (35.0 - 2.0 * d) - (4.0 - PI) * r * r
+                    + 35.0 * d
+                    - clipped;
+                let want = (100.0 + 2.0 * d) * (75.0 + 2.0 * d) * (40.0 + 2.0 * d) - 25.0 * void;
+                let got = volume(&b);
+                assert!(rel(got, want) < 1e-9, "{what}: {got}, want {want}");
+                assert!(b.is_manifold_solid().unwrap(), "{what}");
+                let report = b.check(crate::CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "{what}: {}", report.text);
+            }
+        }
+    }
+}
+
+/// A 100*75*40 block rounded r 12 along its front top edge, with only that
+/// cylinder kept. For d > 0 the grown section replaces the (12+d)^2 corner
+/// square by the unchanged quarter disc 36*pi. For d < 0 the two moved planes
+/// cut that disc: subtract its two half segments, together `disc_segment(12,12+d)`.
+/// Extrude that section by 100+2d. Cycling the coordinates turns the rail axis.
+#[test]
+fn an_open_rounds_surface_offset_reaches_both_moved_end_planes() {
+    all_fixes();
+    for turned in [false, true] {
+        let turn = |[x, y, z]| if turned { [z, x, y] } else { [x, y, z] };
+        for d in [2.0_f64, -1.0] {
+            let b = make_box([0.0; 3], turn([100.0, 75.0, 40.0])).unwrap();
+            let rim = edge_at(&b, turn([50.0, 0.0, 40.0]));
+            blend(&b, Blend::Round, &[rim], &[12.0], &[], Corners::Filled).unwrap();
+            let o = order(&b);
+            let open = face(&b, &o, |bx| {
+                let [lo, hi] = [bx.min(), bx.max()].map(|p| {
+                    if turned {
+                        [p.y, p.z, p.x]
+                    } else {
+                        [p.x, p.y, p.z]
+                    }
+                });
+                lo[1].abs() < 1e-9
+                    && (hi[1] - 12.0).abs() < 1e-9
+                    && (lo[2] - 28.0).abs() < 1e-9
+                    && (hi[2] - 40.0).abs() < 1e-9
+            });
+            let closed: Vec<_> = (0..o.faces.len()).filter(|&f| f != open).collect();
+            super::offset_face_surfaces(&b, &o, &closed, d, Contract::Proved).unwrap();
+            let corner = 12.0 + d;
+            let disc = 36.0 * PI - disc_segment(12.0, corner);
+            let want = (100.0 + 2.0 * d)
+                * ((75.0 + 2.0 * d) * (40.0 + 2.0 * d) - corner * corner + disc);
+            assert!(
+                rel(volume(&b), want) < 1e-9,
+                "turned {turned}, d {d}: {} vs {want}",
+                volume(&b)
+            );
+            assert!(b.is_manifold_solid().unwrap());
+            let report = b.check(crate::CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "{}", report.text);
+        }
+    }
+}
+
 /// The capsule with its bottom rim rounded r 2, shelled 1 inward and open at both its dome
 /// and its bottom (#13704): two open faces, each with a wall running smoothly into it. The
 /// side's offset reaches the dome (the cylinder r 4 meets the sphere 3 above the dome's

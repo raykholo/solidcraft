@@ -326,6 +326,24 @@ pub fn draft_faces(b: &Body, faces: &[usize], neutral: &solidcore_record::Plane,
 /// # Errors
 /// A face number past the body's faces; those of [`offset_faces`].
 pub fn offset_faces_numbered(b: &Body, faces: &[usize], distance: f64) -> Result<Option<Body>> {
+    offset_numbered_by(b, faces, distance, crate::offset_backend::offset_faces_numbered)
+}
+
+/// Normal offsets of selected surfaces by face number; selected rounds keep their axes.
+/// `None` where the kernel does not know the body's face order.
+///
+/// # Errors
+/// Invalid face numbers or distance, or the kernel's refusal to meet the offset surfaces.
+pub fn offset_face_surfaces_numbered(b: &Body, faces: &[usize], distance: f64) -> Result<Option<Body>> {
+    offset_numbered_by(b, faces, distance, crate::offset_backend::offset_face_surfaces_numbered)
+}
+
+fn offset_numbered_by(
+    b: &Body,
+    faces: &[usize],
+    distance: f64,
+    move_faces: impl FnOnce(&Body, &[usize], f64) -> Result<Option<(Body, Vec<usize>)>>,
+) -> Result<Option<Body>> {
     use crate::history::FaceOrigin;
     let _span = solidcraft_profile::span("kernel", "offset_faces");
     b.require_brep("offset faces")?;
@@ -336,7 +354,7 @@ pub fn offset_faces_numbered(b: &Body, faces: &[usize], distance: f64) -> Result
     let Some(made) = healed.history() else { return Ok(None) };
     let wanted = |origins: &[FaceOrigin]| origins.iter().any(|o| matches!(o, FaceOrigin::Face { operand: 0, face } if faces.contains(face)));
     let numbers: Vec<usize> = made.faces.iter().enumerate().filter(|(_, f)| wanted(&f.origins)).map(|(i, _)| i).collect();
-    let Some(moved) = crate::offset_backend::offset_faces_numbered(&healed, &numbers, distance)? else { return Ok(None) };
+    let Some(moved) = move_faces(&healed, &numbers, distance)? else { return Ok(None) };
     Ok(Some(offset_carried(b, &healed, moved, distance)))
 }
 
@@ -344,6 +362,19 @@ pub fn offset_faces_numbered(b: &Body, faces: &[usize], distance: f64) -> Result
 /// the body), SMLib's offset of faces: the faces around them are extended or trimmed to meet them.
 /// The lines `b`'s faces were split along on purpose stay on the result, as a shell's do.
 pub fn offset_faces(b: &Body, at: &[Vec3], distance: f64) -> Result<Body> {
+    offset_at_by(b, at, distance, crate::offset_backend::offset_faces)
+}
+
+/// Normal offsets of the selected surfaces. Selected rounds keep their axes even where
+/// a supporting face stays in place. The result keeps the input's split lines and sources.
+///
+/// # Errors
+/// Invalid picks or distance, or the kernel's refusal to meet the offset surfaces.
+pub fn offset_face_surfaces(b: &Body, at: &[Vec3], distance: f64) -> Result<Body> {
+    offset_at_by(b, at, distance, crate::offset_backend::offset_face_surfaces)
+}
+
+fn offset_at_by(b: &Body, at: &[Vec3], distance: f64, move_faces: impl FnOnce(&Body, &[Vec3], f64) -> Result<(Body, Vec<usize>)>) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "offset_faces");
     b.require_brep("offset faces")?;
     if !distance.is_finite() {
@@ -353,7 +384,7 @@ pub fn offset_faces(b: &Body, at: &[Vec3], distance: f64) -> Result<Body> {
         return Err(KernelError::Invalid("the offset distance must be at most 1000000 mm either way".into()));
     }
     let healed = crate::boolean_record::healed(b)?.with_split_lines(b.splits.clone());
-    let moved = crate::offset_backend::offset_faces(&healed, at, distance)?;
+    let moved = move_faces(&healed, at, distance)?;
     Ok(offset_carried(b, &healed, moved, distance))
 }
 

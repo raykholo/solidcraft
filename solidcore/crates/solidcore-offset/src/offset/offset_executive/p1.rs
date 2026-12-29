@@ -347,6 +347,9 @@ pub struct OffsetExecutive {
     /// and of an inset shell's edges where a wall tangent to an open face has an offset that
     /// crosses the open face ([`Self::record_open_face_crossings`]).
     crossing_edgeuses: BTreeSet<EdgeuseId>,
+    /// The original edges whose local-operation surfaces are proved apart by the reach.
+    /// Their tangent step walls follow the neighbouring mitres, which set the rails' ends.
+    separated_edges: BTreeSet<EdgeId>,
     /// Not upstream (WR-346): the original faces of an inset whose offset collapses (a
     /// convex round thinner than the wall), mated across instead of offset
     /// (`m_sCollapsedFaces`).
@@ -655,6 +658,7 @@ impl OffsetExecutive {
             kept_edgeuses: BTreeSet::new(),
             kept_faceuses: BTreeSet::new(),
             crossing_edgeuses: BTreeSet::new(),
+            separated_edges: BTreeSet::new(),
             collapsed_faces: Vec::new(),
             collapsed_displacements: Vec::new(),
             open_collapsed_faces: Vec::new(),
@@ -1296,6 +1300,7 @@ impl OffsetExecutive {
         self.left_recesses.clear();
         self.closed_a_recess = false;
         self.crossing_edgeuses.clear();
+        self.separated_edges.clear();
         self.periodic_boundary_ends.clear();
         self.mated_edgeuses.clear();
         self.closed_edgeuses.clear();
@@ -1386,6 +1391,12 @@ impl OffsetExecutive {
                 &self.carries_round,
                 self.reads_tori,
             )?;
+            eprintln!(
+                "DIAG reach face={face:?}: {:?}",
+                found.as_ref().map(|r| (&r.apart, &r.crossing, r.reach, r.shift)),
+            );
+            self.separated_edges
+                .extend(found.iter().flat_map(|r| r.apart.iter().copied()));
             for &e in found.iter().flat_map(|r| &r.crossing) {
                 self.crossing_edgeuses
                     .extend(edge::edgeuses(original, e, None, None)?);

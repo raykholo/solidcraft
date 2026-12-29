@@ -1,0 +1,1 @@
+offset: Outside and Both shell walls keep round axes and end their tangent steps on the moved neighboring supports; tangent step corners split instead of falsely refusing a moved end plane (#43354)

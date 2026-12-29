@@ -1477,6 +1477,18 @@ impl CreatorExecutive<Handle> for Executive<'_> {
         }
     }
 
+    fn local_face_surface(&self, face: Handle) -> Option<Surface> {
+        let Object::Topology(Arena::Original, EntityRef::Face(f)) = face.object else {
+            return None;
+        };
+        self.inner
+            .local_faces
+            .iter()
+            .position(|&original| original == f)
+            .and_then(|i| self.inner.local_surfaces.get(i))
+            .cloned()
+    }
+
     fn refines_thread_corners(&self) -> bool {
         self.inner.has_thread_reach()
     }

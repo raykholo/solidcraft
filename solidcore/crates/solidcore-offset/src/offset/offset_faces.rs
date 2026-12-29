@@ -6295,6 +6295,47 @@ impl OffsetFacesExecutive {
         r
     }
 
+    /// Moves the selected surfaces along their normals without taking blends off or
+    /// rolling them again. A round keeps its axis even beside an unselected support.
+    /// Uses the same closing events and local operation as [`Self::move_faces`].
+    ///
+    /// # Errors
+    /// Those of marking the faces and [`Self::move_faces`], including a collapsed surface.
+    /// On error the caller must discard or roll back the working body, as for
+    /// [`Self::offset_faces`].
+    pub fn offset_surfaces(
+        &mut self,
+        k: &mut Kernel,
+        b: &mut Brep,
+        faces: &[FaceId],
+        distance: f64,
+    ) -> Result<()> {
+        self.refusal = OffsetFacesRefusal::None;
+        self.reason.clear();
+        self.followed = 0;
+        self.inward = distance < 0.0;
+        if faces.is_empty() || !distance.is_finite() || distance == 0.0 {
+            return Err(failed(OffsetFailure::FaceMoveEmpty {
+                faces: faces.len(),
+                distance,
+            }));
+        }
+        let tol = b.tolerance();
+        let editing = b.editing_enabled();
+        b.set_editing_enabled(true);
+        let made = (|| {
+            for &face in faces {
+                k.check_cancelled(OP)?;
+                FollowedBlendMark::add(b, Some(EntityRef::Face(face)), MARK_MOVED)?;
+            }
+            self.move_faces(k, b, distance, tol)
+        })();
+        let unmarked = FollowedBlendMark::remove_from_topology(b);
+        b.set_editing_enabled(editing);
+        b.refresh_cached_topology();
+        made.and(unmarked)
+    }
+
     /// Not in the fork: each face `faces[i]` moved onto `surfaces[i]` by the local operation
     /// (`SmBrep::LocalOperation`, as a draft moves its faces), the tangent blends on the moved
     /// faces following as they follow [`Self::offset_faces`]: the body is

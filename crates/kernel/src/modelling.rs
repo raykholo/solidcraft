@@ -681,6 +681,31 @@ pub fn offset_faces_numbered(b: &Body, faces: &[usize], distance: f64) -> Result
     }
 }
 
+/// Offsets the selected face surfaces, keeping rounds on their own axes. Used for shell
+/// walls, whose unselected faces are openings rather than supports to roll a round against.
+///
+/// # Errors
+/// The kernel's refusal to construct or meet the offset surfaces.
+pub fn offset_face_surfaces(b: &Body, at: &[Vec3], distance: f64) -> Result<Body> {
+    match which(OpKind::OffsetFaces) {
+        Which::Solidcore => {
+            crate::held_kernel::reran(OpKind::OffsetFaces.name(), || solidcraft_kernel_solidcore::offset_face_surfaces(b, at, distance))
+        }
+    }
+}
+
+/// [`offset_face_surfaces`] by face number; `None` where solidcore does not know that order.
+///
+/// # Errors
+/// An invalid face number or the kernel's refusal.
+pub fn offset_face_surfaces_numbered(b: &Body, faces: &[usize], distance: f64) -> Result<Option<Body>> {
+    match which(OpKind::OffsetFaces) {
+        Which::Solidcore => {
+            crate::held_kernel::reran(OpKind::OffsetFaces.name(), || solidcraft_kernel_solidcore::offset_face_surfaces_numbered(b, faces, distance))
+        }
+    }
+}
+
 /// The faces of `b` that look like a round resting on a sharp edge and that a move of the faces at
 /// `at` leaves behind (#42589); `motion` is [`transform_face`]'s translation, origin, axis and
 /// angle, none for [`offset_faces`]. An arc somebody drew can look the same. A body another

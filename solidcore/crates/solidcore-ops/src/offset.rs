@@ -1019,6 +1019,63 @@ pub fn offset_faces(body: &Body, order: &Order, faces: &[usize], distance: f64) 
     offset_faces_with(body, order, faces, distance, Contract::Proved).map(|_| ())
 }
 
+/// Offsets the surfaces of `faces`, keeping every other surface in place. Unlike
+/// [`offset_faces`], a selected round keeps its axis and takes its surface's offset;
+/// it is not removed and rolled again against its supports. Shell walls need this
+/// construction when one support is an opening (solidcraft#43354).
+///
+/// # Errors
+/// The argument, solid and room checks of [`offset_faces_with`], a surface that collapses,
+/// or the local operation's refusal to meet the new surfaces. `contract` has the same
+/// meaning as in [`offset_faces_with`].
+pub fn offset_face_surfaces(
+    body: &Body,
+    order: &Order,
+    faces: &[usize],
+    distance: f64,
+    contract: Contract,
+) -> Result<()> {
+    if !distance_ok(distance) || faces.is_empty() {
+        return Err(Error::Argument);
+    }
+    with_body_proof("OffsetFaceSurfaces", body, |k, b, proof, kept| {
+        let picked = match faces_of(b, order, faces) {
+            Ok(f) => f,
+            Err(e) => return Ok(Err(e)),
+        };
+        let expect = Expect::under(k, b, proof, contract)?;
+        if !expect.solid() {
+            return Ok(Err(Error::Argument));
+        }
+        if distance < 0.0 {
+            #[allow(clippy::float_arithmetic, reason = "the move's sign, not geometry")]
+            let inward = -distance;
+            if let Err(e) = bare(room_answer(
+                face_offset_room_of_proved(k, b, &picked, inward)?,
+                inward,
+            )) {
+                return Ok(Err(e));
+            }
+        }
+        let mut exec = OffsetFacesExecutive::new();
+        eprintln!("DIAG surface-offset faces={} distance={distance}", picked.len());
+        if let Err(e) = exec.offset_surfaces(k, b, &picked, distance) {
+            eprintln!("DIAG surface-offset kernel error: {e:?}");
+            let refused = faces_move_refused(&exec).unwrap_or_else(|| status(e, &in_order(order)));
+            return Ok(Err(refused));
+        }
+        eprintln!("DIAG surface-offset raw manifold={:?}", is_manifold_solid(b));
+        let moved = core::mem::take(b);
+        let finished = match contract {
+            Contract::Proved => replace_keeping(k, b, moved, expect, kept),
+            Contract::Closed => replace_closed(k, b, moved, expect),
+        };
+        eprintln!("DIAG surface-offset contract: {finished:?}");
+        finished
+    })??;
+    Ok(())
+}
+
 /// The axis of a round: a point on it and its direction.
 pub type RoundAxis = ([f64; 3], [f64; 3]);
 
