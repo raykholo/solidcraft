@@ -575,7 +575,9 @@ impl Contacts {
             if held.contains(&face) {
                 continue;
             }
-            match self.held_by(k, b, face) {
+            let asked = self.held_by(k, b, face);
+            eprintln!("P42589 held {face:?} {asked:?}");
+            match asked {
                 Ok(true) => return Ok(face),
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),
                 // (a face whose surface or edges cannot be read this way is another one)
@@ -612,6 +614,12 @@ impl Contacts {
         // The surface was proved to be the cylinder before the move; this only finds it again, so
         // within the tolerance is enough.
         let part = form.copy_sub_patch(&covered)?;
+        let whole = analytic_of_form(k, &form, tol);
+        eprintln!("P42589 {face:?} natural {:?} covered {covered:?}", form.natural_uv_domain());
+        eprintln!("P42589 whole {:?}", whole.map(|w| w.map(|w| (w.exact, w.implicit))));
+        let cut = analytic_of_form(k, &part, tol);
+        eprintln!("P42589 cut {:?}", cut.map(|w| w.map(|w| (w.exact, w.implicit))));
+        eprintln!("P42589 want {:?} {:?} {}", self.centre, self.axis, self.radius);
         let Some((origin, axis, radius)) =
             analytic_of_form(k, &part, tol)?.and_then(|found| cylinder_in(&found.implicit))
         else {
