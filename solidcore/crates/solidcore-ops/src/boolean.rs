@@ -23,6 +23,7 @@ use solidcore::boolean::operand_tolerances::{
     matched_tolerances, matched_tolerances_or_without_planes, sized_tolerances, CoarserTolerance,
     WithoutPlanes,
 };
+use solidcore::boolean::wall_strips::askew_walls_overlap_by_a_hair;
 use solidcore::error::boolean::BooleanFailure;
 use solidcore::error::topology::TopologyFailure;
 use solidcore::error::Reason;
@@ -534,6 +535,19 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
             read_balls(&mut ca, balls)?;
             read_balls(&mut cb, balls)?;
         }
+        // (#38726) the last try of a cut whose round walls cross by a hair
+        if op == BooleanOp::Subtract
+            && expect.solid()
+            && walls_cross_by_a_hair(k, &ca, &cb)?
+            && crate::session::meets_hair_crossing()
+        {
+            let done = cut_by_normals(k, ca, cb, expect)?;
+            return if balls == BallReading::USUAL {
+                Ok(done)
+            } else {
+                balls_put_back(done)
+            };
+        }
         sized_tolerances(k, &mut ca, &mut cb)?;
         let mut without_planes = matched_tolerances_or_without_planes(k, &mut ca, &mut cb)?;
         let done = pair_past_leaning_walls(k, ca, cb, |k, ca, cb| {
@@ -589,6 +603,49 @@ fn refused_or_unsound(k: &mut Kernel, done: &mut KernelResult<Done>) -> KernelRe
         Ok(Done::Empty) => false,
         Err(e) => !e.is_unported_or_cancelled() && !e.root_cause().is_not_certified(),
     })
+}
+
+/// Whether a round wall of `a` crosses one of `b` a hair past touching, their axes askew
+/// ([`askew_walls_overlap_by_a_hair`]); not where that cannot be told, which is no reason to refuse
+/// the boolean.
+///
+/// # Errors
+/// A stop of the work.
+fn walls_cross_by_a_hair(k: &Kernel, a: &Brep, b: &Brep) -> KernelResult<bool> {
+    match askew_walls_overlap_by_a_hair(k, a, b) {
+        Err(e) if sm::stopped(&e) => Err(e),
+        told => Ok(told.unwrap_or(false)),
+    }
+}
+
+/// `a` less `b`, two solids whose round walls cross by a hair ([`walls_cross_by_a_hair`]), with the
+/// side of each face at such a crossing read from the walls' normals
+/// ([`Kernel::with_crossing_cylinders_read_at_edge`], #38726). It is the last of a cut's tries
+/// ([`crate::session::settling_hair_crossings`]), so only a proved body that passes the check
+/// [`refused_or_unsound`] makes and has every piece of the operands ([`has_every_piece`]) is given.
+///
+/// # Errors
+/// The kernel's, from the matching, the boolean and the checks;
+/// [`BooleanFailure::IntersectionNotImprinted`] for any other answer.
+fn cut_by_normals(k: &mut Kernel, mut a: Brep, mut b: Brep, expect: Expect) -> KernelResult<Done> {
+    let op = BooleanOp::Subtract;
+    sized_tolerances(k, &mut a, &mut b)?;
+    matched_tolerances(k, &mut a, &mut b)?;
+    let (first, second) = (brep_copy(k, &a)?, brep_copy(k, &b)?);
+    let mut done = k.with_crossing_cylinders_read_at_edge(|k| {
+        matched_pair(k, a, b, op, expect, Contract::Proved)
+    });
+    if !refused_or_unsound(k, &mut done)? {
+        if let Done::Body(body, outward) = done? {
+            if has_every_piece(k, &body, &first, &second, op)? {
+                return Ok(Done::Body(body, outward));
+            }
+        }
+    }
+    Err(SolidError::boolean(
+        "SmApiBoolean",
+        BooleanFailure::IntersectionNotImprinted,
+    ))
 }
 
 /// The boolean of [`boolean_with`] on its operands as they were before a gap between two planes

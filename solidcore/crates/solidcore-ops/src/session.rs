@@ -914,6 +914,53 @@ pub(crate) fn note_narrow_gaps() {
     GAPS.with(|g| g.set((g.get().0, true)));
 }
 
+/// `attempt`, an operation that cuts, whose cut may be refused because a round wall of one body
+/// crosses one of the other a hair past touching, their axes askew (tangency-labs/solidcraft#38726).
+/// Between two such walls there is less room than the tolerance, and a step off their crossing
+/// lands past its far side. Where its answer does not stand (`stands`) and a cut in it met such a
+/// pair, it is made once more with the side of each face there read from the walls' normals
+/// ([`solidcore::kernel::Kernel::with_crossing_cylinders_read_at_edge`]). Which answer is returned,
+/// and what `stands` is to be, are as for [`settling_by`].
+///
+/// It is to be the outermost try of a cut: what any other way builds is to come out as before. The
+/// second is a later try ([`trying_again`]), and inside one `attempt` runs once, as it is.
+///
+/// `stands` is asked only where a cut met such a pair.
+pub fn settling_hair_crossings<T>(
+    mut attempt: impl FnMut() -> T,
+    stands: impl Fn(&T) -> bool,
+) -> T {
+    struct Restore((bool, bool));
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HAIR_CROSSINGS.with(|c| c.set(self.0));
+        }
+    }
+    if later_try() {
+        return attempt();
+    }
+    let mut reading = |by_normals| {
+        let _restore = Restore(HAIR_CROSSINGS.with(|c| c.replace((by_normals, false))));
+        let answer = attempt();
+        (answer, HAIR_CROSSINGS.with(Cell::get).1)
+    };
+    let (first, met) = reading(false);
+    if !met {
+        return first;
+    }
+    settling_by(first, || trying_again(|| reading(true).0), stands)
+}
+
+/// Notes that a cut of this thread has two round walls that cross by a hair, and tells whether it
+/// is to read their sides from their normals ([`settling_hair_crossings`]).
+pub(crate) fn meets_hair_crossing() -> bool {
+    HAIR_CROSSINGS.with(|c| {
+        let (by_normals, _) = c.get();
+        c.set((by_normals, true));
+        by_normals
+    })
+}
+
 /// `first`, an operation's answer, or where it does not stand (`stands`) the answer of `second`,
 /// the same operation made another way, where that one does. Where neither stands it is `first`,
 /// with its failure's words and code for [`take_failure_detail`] and [`take_failure_code`].
@@ -1595,6 +1642,9 @@ thread_local! {
     /// When this thread's shells close their narrow gaps, and whether one was refused with them
     /// left open ([`settling_narrow_gaps`]).
     static GAPS: Cell<(GapClosing, bool)> = const { Cell::new((GapClosing::AfterRefusal, false)) };
+    /// Whether this thread's cuts read the sides of two round walls that cross by a hair from their
+    /// normals, and whether one met such a pair ([`settling_hair_crossings`]).
+    static HAIR_CROSSINGS: Cell<(bool, bool)> = const { Cell::new((false, false)) };
     /// How this thread's calls read contacts ([`settling_contacts`]).
     static CONTACTS: std::cell::RefCell<ContactReadings> =
         std::cell::RefCell::new(ContactReadings::default());

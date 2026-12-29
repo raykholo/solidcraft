@@ -7,7 +7,7 @@
 //! (`crate::native::smlib_shared_operand_ordered`); where that fails, the operation is done again
 //! with the operands as the record keeps them, as before.
 
-pub(crate) use smlib::{boolean as smlib_boolean, cut_in_turn, stopped, union_all as smlib_union_all};
+pub(crate) use smlib::{boolean as smlib_boolean, cut_in_turn, cut_to_the_last, stopped, union_all as smlib_union_all};
 #[cfg(test)]
 pub(crate) use smlib::{boolean_as_read, refuse_ahead, tries};
 
@@ -140,6 +140,21 @@ mod smlib {
             }
         }
         Ok(left)
+    }
+
+    /// `b` cut from `a` by `cut` (a [`boolean`], however it is reached), and where that answer does
+    /// not stand and two round walls of theirs cross by a hair, once more with the side of each face
+    /// there read from the walls' normals ([`solidcore_ops::session::settling_hair_crossings`],
+    /// #38726). It comes after every other way the cut is made. So it is left out where a refusal
+    /// is dropped for a certified run of the feature, which makes those ways again and then this one.
+    pub(crate) fn cut_to_the_last(a: &Body, b: &Body, cut: &dyn Fn(&Body, &Body) -> Result<Option<Body>>) -> Result<Option<Body>> {
+        if crate::rigor::certified_retry_follows() {
+            return cut(a, b);
+        }
+        solidcore_ops::session::settling_hair_crossings(
+            || cut(a, b),
+            |r| leaving_no_form(r.as_ref().ok().and_then(Option::as_ref), || passes(r.as_ref().map(Option::as_ref), &[a, b])),
+        )
     }
 
     fn failed(what: &str, e: impl crate::Cause) -> KernelError {

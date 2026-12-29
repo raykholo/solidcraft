@@ -1755,6 +1755,35 @@ fn a_refusal_with_crossings_kept_apart_is_tried_with_one_vertex_for_both() {
     assert_eq!(trying_again(|| run(true, &[2], false, true)), (1, 1));
 }
 
+/// #38726: a cut that met two round walls crossing by a hair is made once more by the walls'
+/// normals only where its answer does not stand, and that is a later try: it starts no other and is
+/// not made inside one. The first answer is given where the second does not stand either.
+#[test]
+fn a_cut_that_met_a_hair_crossing_is_tried_last_by_the_walls_normals() {
+    let run = |met: bool, good: &[u8]| {
+        let mut ran = 0_u8;
+        let answer = settling_hair_crossings(
+            || {
+                ran += 1;
+                assert_eq!(later_try(), ran == 2);
+                if met {
+                    assert_eq!(meets_hair_crossing(), ran == 2);
+                }
+                ran
+            },
+            |r| good.contains(r),
+        );
+        assert!(!meets_hair_crossing(), "only inside the second");
+        (answer, ran)
+    };
+    assert_eq!(run(true, &[2]), (2, 2));
+    assert_eq!(run(true, &[1, 2]), (1, 1));
+    assert_eq!(run(true, &[]), (1, 2));
+    assert_eq!(run(false, &[2]), (1, 1));
+    let inside = || settling_hair_crossings(meets_hair_crossing, |_| false);
+    assert!(!trying_again(inside));
+}
+
 /// A ball met again turned about its centre (tangency-labs/solidcraft#32271) is the same ball
 /// with its poles elsewhere: what is left of it on one side of a plane half its radius from its
 /// centre is a cap of 5 pi r^3 / 24, or the ball less that, however it is turned, and its
