@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::fold_corner::FoldCorner;
 use super::p1::{forget_seconds, OffsetExecutive, OffsetOperation};
 use super::p2::OffsetNotifications;
 use crate::curve::curve::p1::GlobalPointSolveOptions;
@@ -1325,9 +1326,19 @@ impl OffsetExecutive {
         // where there is one. Both faces take the chord within the same tolerance, so that they
         // close the gap alike.
         //
-        // Only by the rules of a shell's second try: without them the chord on this face is
-        // taken.
-        let section = if pinched || (straight && !kernel.touching_wall_rules()) {
+        // The usual construction stands whenever it builds. A local move asks for the
+        // shared section only in its outer second attempt. It changes no corner or contact
+        // rules of the shell. The section must not run past a stationary fold.
+        let shared = kernel.touching_wall_rules() || kernel.local_shared_sections();
+        if !pinched
+            && straight
+            && !shared
+            && self.operation() == OffsetOperation::LocalOperation
+            && matches!(surface.kind(), SurfaceKind::Plane(_))
+        {
+            kernel.note_unasked_local_section();
+        }
+        let section = if pinched || (straight && !shared) {
             // (a face's outline touches itself at a pinched vertex: no section is sought there)
             None
         } else {
@@ -1344,9 +1355,17 @@ impl OffsetExecutive {
                 notifications,
             );
             match made {
-                // a section that cannot be made is no reason against a segment proved on this
-                // face: the result is judged with it. A defect is, and is passed on.
-                Err(e) if straight && !e.is_cancelled() && !e.is_defect() => None,
+                // A shell still judges its result with the proved chord when a section
+                // cannot be made. A local second attempt must pass its fold proof: using
+                // the chord after that proof refuses would undo the safety check.
+                Err(e)
+                    if straight
+                        && self.operation() != OffsetOperation::LocalOperation
+                        && !e.is_cancelled()
+                        && !e.is_defect() =>
+                {
+                    None
+                }
                 made => made?,
             }
         };
@@ -1741,7 +1760,16 @@ impl OffsetExecutive {
                 tol,
                 notifications,
             )? {
-                Held::One(piece) => return Ok(Some(piece)),
+                Held::One(piece) => {
+                    if self.operation() == OffsetOperation::LocalOperation
+                        && kernel.local_shared_sections()
+                        && !self
+                            .section_before_folds(kernel, original, g, f, v0, ends, &piece, tol)?
+                    {
+                        return Err(self.loop_gap_uncertified(original, f));
+                    }
+                    return Ok(Some(piece));
+                }
                 Held::Two => return Ok(None),
                 Held::None => {}
             }
@@ -1871,6 +1899,12 @@ impl OffsetExecutive {
                 return Ok(None);
             }
             if let Some(piece) = found {
+                if self.operation() == OffsetOperation::LocalOperation
+                    && kernel.local_shared_sections()
+                    && !self.section_before_folds(kernel, original, f, g, v0, ends, &piece, tol)?
+                {
+                    return Err(self.loop_gap_uncertified(original, f));
+                }
                 return Ok(Some(piece));
             }
         }
@@ -1920,12 +1954,185 @@ impl OffsetExecutive {
                 tol,
                 notifications,
             )? {
-                Held::One(piece) => return Ok(Some(piece)),
+                Held::One(piece) => {
+                    if self.operation() == OffsetOperation::LocalOperation
+                        && kernel.local_shared_sections()
+                        && !self
+                            .section_before_folds(kernel, original, g, f, v0, ends, &piece, tol)?
+                    {
+                        return Err(self.loop_gap_uncertified(original, f));
+                    }
+                    return Ok(Some(piece));
+                }
                 Held::Two => return Ok(None),
                 Held::None => {}
             }
         }
         Ok(None)
+    }
+
+    /// A second attempt's straight gap on a plane must stay on its original curved
+    /// neighbour, rather than on that neighbour's extension beyond a fold. All stationary
+    /// boundaries are considered, not just those incident to the old corner. On the plane,
+    /// positive-weight control hulls separate the section from every other boundary. At the
+    /// old corner an unchanged boundary must run away from the gap: mere contact at that
+    /// corner otherwise hides a change to the next support (a folded roof or floor).
+    /// On the curved face, the ends of folds on the plane come from curve/plane intersections
+    /// on the original definitions. Their parameters along the gap may not separate its ends.
+    /// An unproved separation refuses this attempt; it never changes the usual construction.
+    #[allow(clippy::too_many_arguments)]
+    fn section_before_folds(
+        &self,
+        kernel: &mut Kernel,
+        original: &Brep,
+        f: FaceId,
+        g: FaceId,
+        vertex: VertexId,
+        ends: [Point3; 2],
+        section: &BSplineCurve,
+        tol: f64,
+    ) -> Result<bool> {
+        let (Some(flat), Some(curved)) = (
+            self.original_face(original, f),
+            self.original_face(original, g),
+        ) else {
+            return Ok(false);
+        };
+        self.before_folds(kernel, original, [flat, curved], vertex, ends, section, tol)
+    }
+
+    /// [`Self::section_before_folds`] on the original's own faces `flat`, a plane, and `curved`.
+    ///
+    /// Where `flat` is the moved plane and runs into `curved` beside a fold
+    /// (solidcraft#41949, [`Self::fold_corner`]), its old boundary says nothing about its new
+    /// place, and the edges of `curved` are read against the plane it moved to: none crosses it
+    /// between the section's ends.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn before_folds(
+        &self,
+        kernel: &mut Kernel,
+        original: &Brep,
+        [flat, curved]: [FaceId; 2],
+        vertex: VertexId,
+        [from, to]: [Point3; 2],
+        section: &BSplineCurve,
+        tol: f64,
+    ) -> Result<bool> {
+        let Some(surface) = original.face(flat)?.surface.as_ref() else {
+            return Ok(false);
+        };
+        let SurfaceKind::Plane(plane) = surface.kind() else {
+            return Ok(false);
+        };
+        // A moving support would put the old folds on another plane. This proof is for
+        // stationary neighbours of the moved face, and for a moved plane that is known to end
+        // on the fold.
+        let moving = self.moved_faces.contains(&flat);
+        if self.moved_faces.contains(&curved) || (moving && !self.run_into_folds.contains(&vertex))
+        {
+            return Ok(false);
+        }
+        let (origin, normal) = if moving {
+            let Some(moved) = self.moved_plane(flat) else {
+                return Ok(false);
+            };
+            moved
+        } else {
+            let (origin, normal, _) = plane.is_planar();
+            (origin, normal)
+        };
+        let along = (to - from).unitize()?;
+        let across = normal.cross(along).unitize()?;
+        let old = original.vertex(vertex)?.point;
+        let Some(points) = positive_control_polygon(section)? else {
+            return Ok(false);
+        };
+        let span = projection_interval(&points, from, along)?;
+        let width = projection_interval(&points, from, across)?;
+        let ends = Extent1d::from_min_max(0.0, (to - from).dot(along));
+        if span.min() < ends.min() - tol || span.max() > ends.max() + tol {
+            return Ok(false);
+        }
+        let beside = if moving {
+            Vec::new()
+        } else {
+            face4::edges(original, flat, None, false, None)?
+        };
+        for e in beside {
+            kernel.check_cancelled(OP)?;
+            let neighbours = edge::faces(original, e, None)?;
+            if neighbours
+                .iter()
+                .all(|h| *h == flat || *h == curved || self.moved_faces.contains(h))
+            {
+                continue;
+            }
+            let Some(curve) = edge::create_trimmed_nurbs_curve(kernel, original, e)? else {
+                return Ok(false);
+            };
+            let CurveKind::BSpline(curve) = curve.kind() else {
+                return Ok(false);
+            };
+            let Some(boundary) = positive_control_polygon(curve)? else {
+                return Ok(false);
+            };
+            if edge::vertices(original, e, None)?.contains(&Some(vertex)) {
+                let toward = (from + (to - from) * 0.5 - old).unitize()?;
+                if projection_interval(&boundary, old, toward)?.max() > tol {
+                    return Ok(false);
+                }
+            }
+            let length = projection_interval(&boundary, from, along)?;
+            let side = projection_interval(&boundary, from, across)?;
+            if !separated_intervals(&length, &span, tol) && !separated_intervals(&side, &width, tol)
+            {
+                return Ok(false);
+            }
+        }
+        for e in face4::edges(original, curved, None, false, None)? {
+            kernel.check_cancelled(OP)?;
+            let neighbours = edge::faces(original, e, None)?;
+            if neighbours
+                .iter()
+                .all(|h| *h == curved || *h == flat || self.moved_faces.contains(h))
+            {
+                continue;
+            }
+            let Some(curve) = edge::curve(original, e)? else {
+                return Ok(false);
+            };
+            let interval = edge::interval(original, e)?;
+            let parameters = crate::intersect::api_intersectors::curve_plane_parameters(
+                kernel, curve, &interval, origin, normal,
+            )?;
+            // More than one parameter may bound a coplanar range, whose interior can
+            // turn back along the gap. Its endpoints alone are not an enclosure. Use the
+            // whole boundary's positive-weight hull; if it overlaps, this attempt is refused.
+            if parameters.len() > 1 {
+                let Some(trimmed) = edge::create_trimmed_nurbs_curve(kernel, original, e)? else {
+                    return Ok(false);
+                };
+                let CurveKind::BSpline(trimmed) = trimmed.kind() else {
+                    return Ok(false);
+                };
+                let Some(boundary) = positive_control_polygon(trimmed)? else {
+                    return Ok(false);
+                };
+                let length = projection_interval(&boundary, from, along)?;
+                if !separated_intervals(&length, &span, tol) {
+                    return Ok(false);
+                }
+            }
+            let mut crossings = Extent1d::new();
+            for t in parameters {
+                let p = curve.evaluate_point(kernel, t)?;
+                crossings = crossings.union(&projection_interval(&[p], from, along)?);
+            }
+            if !crossings.is_init() && !separated_intervals(&crossings, &span, tol) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// [`Self::plane_section_bridge`]'s section of offset face `f`'s extended surface `ext`
@@ -2714,7 +2921,7 @@ fn move_to_middle_line(
 /// # Errors
 ///
 /// Those of the topology and the curve queries.
-fn straight_ends(kernel: &Kernel, b: &Brep, e: EdgeId) -> Result<Option<[Point3; 2]>> {
+pub(super) fn straight_ends(kernel: &Kernel, b: &Brep, e: EdgeId) -> Result<Option<[Point3; 2]>> {
     let Some(trimmed) = edge::create_trimmed_nurbs_curve(kernel, b, e)? else {
         return Ok(None);
     };
@@ -3424,6 +3631,36 @@ fn farthest_quarter(
         farthest = farthest.max(nearest.solution_value);
     }
     Ok(farthest.is_finite().then_some(farthest))
+}
+
+/// A rational curve lies in its Euclidean control hull only with positive weights.
+fn positive_control_polygon(curve: &BSplineCurve) -> Result<Option<Vec<Point3>>> {
+    let (points, weights) = curve.control_polygon()?;
+    let finite = points
+        .iter()
+        .all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite());
+    Ok(
+        (finite && !points.is_empty() && weights.iter().all(|w| w.is_finite() && *w > 0.0))
+            .then_some(points),
+    )
+}
+
+/// Linear projection of a positive-weight control hull, with no tessellation or probes.
+fn projection_interval(points: &[Point3], origin: Point3, direction: Vec3) -> Result<Extent1d> {
+    let mut interval = Extent1d::new();
+    for p in points {
+        let t = (*p - origin).dot(direction);
+        if !t.is_finite() {
+            return Err(null("a gap boundary's projection is not finite"));
+        }
+        interval.add_value(t);
+    }
+    Ok(interval)
+}
+
+/// Disjoint interiors, allowing only the tolerance already carried by the gap's ends.
+fn separated_intervals(a: &Extent1d, b: &Extent1d, tol: f64) -> bool {
+    a.max() <= b.min() + tol || b.max() <= a.min() + tol
 }
 
 /// Whether intersection error `e` is the typed empty result
@@ -4478,7 +4715,7 @@ fn exactly_reversed(
 /// # Errors
 ///
 /// Those of the topology queries.
-fn pinches_an_outline(original: &Brep, v: VertexId) -> Result<bool> {
+pub(super) fn pinches_an_outline(original: &Brep, v: VertexId) -> Result<bool> {
     for f in crate::topology::vertex::faces(original, v)? {
         let Some(fu) = original.face(f)?.faceuse else {
             continue;
@@ -4679,7 +4916,17 @@ impl OffsetExecutive {
             }
             if let Some(split) = corner_split(original, b, v0, &sheet_of, tol)? {
                 corners.insert(v0, split);
-            } else if let Some(split) =
+                continue;
+            }
+            // (solidcraft#41949) beside a fold of the faces that stay, where the original's own edges
+            // tell on which of the two the corner is; only in a local move's second attempt
+            if kernel.local_shared_sections() {
+                if let Some(split) = self.fold_split(kernel, original, v0, tol)? {
+                    corners.insert(v0, split);
+                    continue;
+                }
+            }
+            if let Some(split) =
                 self.curved_corner_split(kernel, original, b, v0, &sheet_of, tol, notifications)?
             {
                 corners.insert(v0, split);
@@ -4958,9 +5205,49 @@ impl OffsetExecutive {
         Ok(())
     }
 
-    /// The caller's topology identified by the executive's provenance. A lookup that
-    /// fails or has no unique source leaves that slot empty: diagnostic context never
-    /// changes the operation's outcome or names an intermediate body's ids.
+    /// The split of the original's vertex `v0` beside a fold of the faces that stay
+    /// ([`Self::fold_corner`]). `None` where it is no such corner, where the new edge is no longer
+    /// than `tol`, or where another edge of its two faces is not proved clear of it
+    /// ([`Self::before_folds`]; a new edge on a cylinder is judged where its section is made).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::fold_corner`] and of the proof.
+    fn fold_split(
+        &mut self,
+        kernel: &mut Kernel,
+        original: &Brep,
+        v0: VertexId,
+        tol: f64,
+    ) -> Result<Option<CornerSplit>> {
+        let Some(FoldCorner {
+            faces,
+            ends,
+            on,
+            of_moved,
+            straight,
+            ..
+        }) = self.fold_corner(kernel, original, v0)?
+        else {
+            return Ok(None);
+        };
+        let [t_b, t_d] = ends;
+        if t_b.distance(t_d) <= tol {
+            return Ok(None);
+        }
+        if of_moved {
+            self.run_into_folds.insert(v0);
+        }
+        if straight {
+            let line = BSplineCurve::create_line_segment(3, t_b, t_d)?;
+            if !self.before_folds(kernel, original, faces, v0, ends, &line, tol)? {
+                self.run_into_folds.remove(&v0);
+                return Ok(None);
+            }
+        }
+        Ok(Some(CornerSplit { b: on, t_b, t_d }))
+    }
+
     /// Generalization of [`corner_split`] to a 4-face, 4-edge corner where one or more
     /// faces are curved (e.g. a chamfer blend meeting a plane, cylinder, and cone).
     /// The two ends of the new edge lie inside their fourth face's offset, by the normals of the
@@ -5403,6 +5690,9 @@ impl OffsetExecutive {
         Ok(())
     }
 
+    /// The caller's topology identified by the executive's provenance. A lookup that
+    /// fails or has no unique source leaves that slot empty: diagnostic context never
+    /// changes the operation's outcome or names an intermediate body's ids.
     fn gap_site(
         &self,
         original: &Brep,

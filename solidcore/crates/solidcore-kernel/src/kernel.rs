@@ -1522,6 +1522,14 @@ pub struct Caches {
     /// ([`Kernel::with_touching_wall_rules`]); every shell that builds without them keeps its
     /// result. A [`Cell`] as [`Self::refit_raising_trims`]. Crate-private: not a kernel option.
     pub(crate) touching_wall_rules: Cell<bool>,
+    /// A refused local operation may ask for the shared section even where this face holds
+    /// the chord. Independent of the shell's corner and contact rules; scoped by
+    /// [`Kernel::with_local_shared_sections`], never a kernel option.
+    pub(crate) local_shared_sections: Cell<bool>,
+    /// The usual local construction left a straight gap on a plane without asking for its
+    /// shared section, or moves a plane off a fold's corner. Collected by ops before returning
+    /// this call's kernel to the pool.
+    pub(crate) unasked_local_section: Cell<bool>,
     /// Not upstream (tangency-labs/solidcraft#38310): whether a round is run on past an end
     /// where a curved side comes back, and whether one was ([`Kernel::with_rim_reach`]).
     /// [`Cell`]s as [`Self::refit_raising_trims`]. Crate-private: not a kernel option.
@@ -1576,6 +1584,8 @@ impl Default for Caches {
             loose_vertex_reach: Cell::new(false),
             leaning_walls_apart: Cell::new(false),
             touching_wall_rules: Cell::new(false),
+            local_shared_sections: Cell::new(false),
+            unasked_local_section: Cell::new(false),
             no_rim_reach: Cell::new(false),
             took_rim_reach: Cell::new(false),
             loft_walls_remade: Cell::new(false),
@@ -1609,6 +1619,8 @@ impl Caches {
             loose_vertex_reach: Cell::new(self.loose_vertex_reach.get()),
             leaning_walls_apart: Cell::new(self.leaning_walls_apart.get()),
             touching_wall_rules: Cell::new(self.touching_wall_rules.get()),
+            local_shared_sections: Cell::new(self.local_shared_sections.get()),
+            unasked_local_section: Cell::new(self.unasked_local_section.get()),
             no_rim_reach: Cell::new(self.no_rim_reach.get()),
             trace_ends: self.trace_ends.clone(),
             side_pieces: self.side_pieces.clone(),
@@ -4721,6 +4733,7 @@ impl Kernel {
                 leaning_walls_apart: Cell::new(k.caches.leaning_walls_apart.get()),
                 // (an offset's workers offset as the offset does)
                 touching_wall_rules: Cell::new(k.caches.touching_wall_rules.get()),
+                local_shared_sections: Cell::new(k.caches.local_shared_sections.get()),
                 no_rim_reach: Cell::new(k.caches.no_rim_reach.get()),
                 // (its workers' traces end as its own do, and note into its record)
                 trace_ends: k.caches.trace_ends.clone(),
@@ -4817,7 +4830,7 @@ impl Kernel {
     /// doubt into records of its own: the operation's say which tries may help it, and a doubt
     /// about how two faces of one operand meet is none of the operation's
     /// (tangency-labs/solidcraft#42712).
-    pub(crate) fn asking_of_one_body(&self) -> (Self, f64, [bool; 17]) {
+    pub(crate) fn asking_of_one_body(&self) -> (Self, f64, [bool; 18]) {
         let mut view = self.metadata_view(&self.context);
         let own = &self.caches;
         view.caches.contacts = ContactReadings::by(ContactReading::Exact);
@@ -4856,6 +4869,7 @@ impl Kernel {
             own.close_trim_proofs_at_largest_gap.get(),
             own.loose_vertex_reach.get(),
             own.touching_wall_rules.get(),
+            own.local_shared_sections.get(),
             own.no_rim_reach.get(),
             own.trace_ends.closed,
             own.closing_hairs.carried_on,
@@ -5098,6 +5112,36 @@ impl Kernel {
     #[must_use]
     pub fn touching_wall_rules(&self) -> bool {
         self.caches.touching_wall_rules.get()
+    }
+
+    /// Runs `f` with local gaps closed by their shared sections, including straight gaps on
+    /// planes. Only the section decision and its stationary-fold proof read this scope;
+    /// the shell's corner and contact rules are unchanged. Restores the previous scope on
+    /// return, including an error return.
+    pub fn with_local_shared_sections<T>(&mut self, f: impl FnOnce(&mut Kernel) -> T) -> T {
+        let held = self.caches.local_shared_sections.replace(true);
+        let out = f(self);
+        self.caches.local_shared_sections.set(held);
+        out
+    }
+
+    /// Whether the local construction asks for shared sections on straight gaps as well.
+    #[must_use]
+    pub fn local_shared_sections(&self) -> bool {
+        self.caches.local_shared_sections.get()
+    }
+
+    /// Notes a straight local gap on a plane whose shared section was not asked for, or a corner
+    /// beside a fold of the faces that stay (solidcraft#41949): a refusal may then be worth a
+    /// second attempt by [`Self::with_local_shared_sections`].
+    pub fn note_unasked_local_section(&self) {
+        self.caches.unasked_local_section.set(true);
+    }
+
+    /// Takes and clears this call's record of such a gap. A pooled kernel starts each call
+    /// with this record empty, independently of earlier operations on it.
+    pub fn take_unasked_local_section(&self) -> bool {
+        self.caches.unasked_local_section.replace(false)
     }
 
     /// Runs `f` with rounds run on past an end where a curved side comes back (`on`) or not,
@@ -5458,6 +5502,39 @@ mod tests {
         assert!(readings.coincides_in_part());
         assert!(readings.only_asking(|| readings.coincides_in_part()));
         assert!(readings.along_in_part());
+    }
+
+    /// The section scope follows cache views and clearing, restores after errors and nesting,
+    /// and never enables shell rules. A skipped section observation survives cache clearing.
+    #[test]
+    fn local_sections_are_scoped_independently_of_shell_rules() {
+        let mut k = Kernel::default();
+        assert!(!k.local_shared_sections());
+        let result = k.with_local_shared_sections(|k| {
+            assert!(!k.touching_wall_rules());
+            k.with_local_shared_sections(|k| assert!(k.local_shared_sections()));
+            k.note_unasked_local_section();
+            k.caches.clear();
+            assert!(k.local_shared_sections());
+            assert!(k.take_unasked_local_section());
+            assert!(!k.take_unasked_local_section());
+            let view = k.metadata_view(&k.context);
+            assert!(view.local_shared_sections());
+            assert!(!view.touching_wall_rules());
+            let (asking, _, on) = k.asking_of_one_body();
+            assert!(asking.local_shared_sections());
+            let mut other = Kernel::default();
+            let (_, _, without) = other.asking_of_one_body();
+            assert_ne!(on, without);
+            other.with_touching_wall_rules(|k| {
+                assert!(k.touching_wall_rules());
+                assert!(!k.local_shared_sections());
+            });
+            Err::<(), _>(SolidError::invalid_input("section", "refused"))
+        });
+        assert!(result.is_err());
+        assert!(!k.local_shared_sections());
+        assert!(!k.touching_wall_rules());
     }
 
     #[test]

@@ -1909,7 +1909,7 @@ pub(crate) fn local_operation_for_thread(
     // use the corner join, and a failed join keeps the original refusal and its reason.
     let plain = surfaces.clone();
     let choices = Choices {
-        rounded_seam_joined,
+        moves,
         join_parted_corners: None,
     };
     let refused = match laddered(k, b, faces, plain, notifications, choices) {
@@ -1932,8 +1932,8 @@ pub(crate) fn local_operation_for_thread(
 /// What every [`Attempt`] of one try of [`local_operation`] shares.
 #[derive(Debug, Clone, Copy)]
 struct Choices<'a> {
-    /// Of a thread's move ([`local_operation_for_thread`]): its rounded seam is joined.
-    rounded_seam_joined: bool,
+    /// What the caller knows of its new surfaces.
+    moves: Moves,
     /// Join the faces parted at a moved corner, the cell telling whether any were found
     /// ([`OffsetExecutive::set_join_parted_corners`]).
     join_parted_corners: Option<&'a Cell<bool>>,
@@ -1971,13 +1971,7 @@ fn laddered(
     let closed_a_recess = Cell::new(false);
     let how = How {
         attempt: Attempt::BluntEndsExact(&blunt_end),
-<<<<<<< 5c402bbba657e901217f5e9de35871bd6cbc58bf
-        moves,
-||||||| ac20dbb7007e
-        rounded_seam_joined,
-=======
         choices,
->>>>>>> 28b72374faccb344201291aae080ee2ecd47a1e0
         closed_a_recess: &closed_a_recess,
     };
     let before = surfaces.clone();
@@ -2096,15 +2090,7 @@ enum Attempt<'a> {
 #[derive(Debug, Clone, Copy)]
 struct How<'a> {
     attempt: Attempt<'a>,
-<<<<<<< 5c402bbba657e901217f5e9de35871bd6cbc58bf
-    /// What the caller knows of its new surfaces.
-    moves: Moves,
-||||||| ac20dbb7007e
-    /// Of a thread's move ([`local_operation_for_thread`]): its rounded seam is joined.
-    rounded_seam_joined: bool,
-=======
     choices: Choices<'a>,
->>>>>>> 28b72374faccb344201291aae080ee2ecd47a1e0
     /// Set by an attempt as given: whether it closed a recess the move leaves behind, and so may
     /// have failed for that.
     closed_a_recess: &'a Cell<bool>,
@@ -2192,8 +2178,9 @@ fn attempted_once(
     }
 }
 
-/// A cylinder's placement and radius: an analytic cylinder, or a cone of semi-angle 0.
-pub(super) fn cylinder_axis(s: &Surface) -> Option<(Axis2Placement, f64)> {
+/// A cylinder's placement and radius: an analytic cylinder, or a cone of semi-angle 0, which is
+/// what a cylinder is read back as once its body was mirrored.
+pub(crate) fn cylinder_axis(s: &Surface) -> Option<(Axis2Placement, f64)> {
     match AnalyticSupport::of(s)? {
         AnalyticSupport::Cylinder { placement, radius } => Some((placement, radius)),
         AnalyticSupport::Cone {
@@ -2255,6 +2242,11 @@ fn local_operation_on(
     // (not upstream) the input as it was before anything changes, its standing measured only
     // where the final gate (`refuse_unsound`) needs it to hold the operation to what it adds
     let mut input = InputStanding::of(b)?;
+    let Moves {
+        rounded_seam_joined,
+        turned_over,
+        rigid,
+    } = how.choices.moves;
     // Make a new list of all surfaces in this Brep: for every face, the new surface if it
     // is in the list to be replaced (turned to the original's side), else a copy of its own.
     let all_faces = bp1::faces(b, None)?;
@@ -2340,12 +2332,12 @@ fn local_operation_on(
                 ),
                 _ => (None, None),
             };
-            let opposed = if how.moves.rigid && !how.moves.turned_over && is_ball_or_cylinder(old) {
+            let opposed = if rigid && !turned_over && is_ball_or_cylinder(old) {
                 // (not upstream, solidcraft#39008) moved as a whole, a ball's or a cylinder's
                 // outside stays its outside. Turned by a right angle, its normals at the same
                 // parameters are square to each other, and rounding would choose
                 false
-            } else if how.moves.rigid && !how.moves.turned_over {
+            } else if rigid && !turned_over {
                 // (not upstream, solidcraft#39008) the face's own surface moved as a whole and
                 // tilted by less than a right angle faces the way it did, as its normals at the
                 // same parameters tell. Nearest the old middle does not: a ball or a ring moved
@@ -2512,13 +2504,7 @@ fn local_operation_on(
                 "the screw offset's adjacent supports do not have a certified reach",
             )
         })?;
-<<<<<<< 5c402bbba657e901217f5e9de35871bd6cbc58bf
-        executive.set_thread_reach(reach, how.moves.rounded_seam_joined);
-||||||| ac20dbb7007e
-        executive.set_thread_reach(reach, how.rounded_seam_joined);
-=======
-        executive.set_thread_reach(reach, how.choices.rounded_seam_joined);
->>>>>>> 28b72374faccb344201291aae080ee2ecd47a1e0
+        executive.set_thread_reach(reach, rounded_seam_joined);
     }
     if drop_swallowed {
         executive.set_drop_swallowed();
@@ -2547,10 +2533,10 @@ fn local_operation_on(
         }
         meets = points;
     }
-    if how.moves.turned_over {
+    if turned_over {
         executive.set_turned_over();
     }
-    if how.moves.rigid {
+    if rigid {
         executive.set_moved_whole();
     }
     executive.set_local_surfaces(&all_faces, new_list, &moved);
@@ -2597,6 +2583,19 @@ fn local_operation_on(
                 creases.push((face, crossed));
             }
         }
+    }
+
+    // (not upstream, #41949) and the corners it makes beside a fold with a cylinder
+    let mut folds = Vec::new();
+    for &face in &moved {
+        for corner in executive.fold_corners_of(k, b, face)? {
+            folds.push((face, corner));
+        }
+    }
+    // (the outer second attempt puts such a corner on the right side of the fold: it is worth
+    // making whichever way this one is refused; where this one builds, nobody asks)
+    if !folds.is_empty() && !k.local_shared_sections() {
+        k.note_unasked_local_section();
     }
 
     // Build a new Brep by merging in all the faces with their new surfaces; (not upstream,
@@ -2686,6 +2685,14 @@ fn local_operation_on(
         if crease_run_past(b, &crossed)? {
             return Err(
                 Failure::new(OP, OffsetFailure::LoopGapUncertified { face: Some(face) })
+                    .into_error(),
+            );
+        }
+    }
+    for (face, corner) in &folds {
+        if corner.run_past(b)? {
+            return Err(
+                Failure::new(OP, OffsetFailure::LoopGapUncertified { face: Some(*face) })
                     .into_error(),
             );
         }
@@ -7250,7 +7257,7 @@ mod tests {
         let found = Cell::new(false);
         let built = with_notifications(&mut b, |b, notes| {
             let choices = Choices {
-                rounded_seam_joined: false,
+                moves: Moves::default(),
                 join_parted_corners: Some(&found),
             };
             local_operation_on(

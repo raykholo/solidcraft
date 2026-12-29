@@ -971,6 +971,27 @@ pub(crate) fn note_narrow_gaps() {
     GAPS.with(|g| g.set((g.get().0, true)));
 }
 
+/// Collects whether any kernel call in `attempt` skipped a straight local gap's shared
+/// section. The record is scoped to the complete attempt, including its diagnostics, and
+/// restored on exit. Nested attempts also contribute to the containing attempt; another
+/// operation inherits no record.
+pub(crate) fn noting_local_sections<T>(attempt: impl FnOnce() -> T) -> (T, bool) {
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UNASKED_LOCAL_SECTION.with(|s| {
+                s.set(self.0.map(|met| met || s.get().unwrap_or(false)));
+            });
+        }
+    }
+    let _restore = Restore(UNASKED_LOCAL_SECTION.with(|s| s.replace(Some(false))));
+    let answer = attempt();
+    (
+        answer,
+        UNASKED_LOCAL_SECTION.with(Cell::get).unwrap_or(false),
+    )
+}
+
 /// `first`, an operation's answer, or where it does not stand (`stands`) the answer of `second`,
 /// the same operation made another way, where that one does. Where neither stands it is `first`,
 /// with its failure's words and code for [`take_failure_detail`] and [`take_failure_code`].
@@ -1485,6 +1506,7 @@ fn take() -> Kernel {
 fn start_clean(k: &mut Kernel) {
     *k.blend_station_memo.borrow_mut() = StationMemo::default();
     k.context.set_doing_boolean(false);
+    let _ = k.take_unasked_local_section();
 }
 
 /// A call's kernel, fit to use again, back among the idle ones (dropped when [`most_idle`] wait
@@ -1711,6 +1733,8 @@ thread_local! {
     /// When this thread's shells close their narrow gaps, and whether one was refused with them
     /// left open ([`settling_narrow_gaps`]).
     static GAPS: Cell<(GapClosing, bool)> = const { Cell::new((GapClosing::AfterRefusal, false)) };
+    /// Whether this attempt skipped a straight local gap's shared section.
+    static UNASKED_LOCAL_SECTION: Cell<Option<bool>> = const { Cell::new(None) };
     /// How this thread's calls read contacts ([`settling_contacts`]).
     static CONTACTS: std::cell::RefCell<ContactReadings> =
         std::cell::RefCell::new(ContactReadings::default());
@@ -2218,6 +2242,9 @@ fn run_work(
         let _scope = profiling.then(|| k.profiler.scope(call));
         work.run(&mut k)
     }));
+    if k.take_unasked_local_section() {
+        UNASKED_LOCAL_SECTION.with(|s| s.set(s.get().map(|_| true)));
+    }
     // (its scope closed with the closure, a panic's unwinding included)
     #[cfg(feature = "profile")]
     if profiling {

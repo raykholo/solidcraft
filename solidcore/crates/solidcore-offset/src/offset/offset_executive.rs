@@ -27,6 +27,7 @@ mod empty;
 mod empty_lens;
 mod extinct_branches;
 mod face;
+mod fold_corner;
 mod foot_corner;
 mod isolated;
 mod left_recess;
