@@ -927,6 +927,7 @@ impl Assembly<'_> {
 
     /// [`Self::add_seams`], going on past each face with one bound around an open surface: its
     /// file face is added to `unclosed`.
+    #[allow(clippy::print_stderr)] // temporary diagnostic probe
     fn seam_faces(&mut self, shells: &mut [Vec<(u32, bool)>], unclosed: &mut Vec<u64>) -> R<(usize, usize)> {
         let mut added = 0;
         let mut split_faces = 0;
@@ -944,6 +945,7 @@ impl Assembly<'_> {
             // Periodic as the surface is, or as a spline closed on itself is (its knot width).
             let dom = eval.domain().period;
             let periods = [(natural[0], dom[0]), (natural[1], dom[1])].map(|(n, p)| if n { Some(TAU) } else { p });
+            eprintln!("DIAG seam_faces origin={} domain={:?} periods={periods:?} bounds={:?}", face.origin, eval.domain(), face.loops);
             if periods.iter().all(Option::is_none) {
                 fi += 1;
                 continue;
@@ -960,6 +962,7 @@ impl Assembly<'_> {
             for (li, l) in face.loops.iter().enumerate() {
                 let Bound::Edges(es) = l else { continue };
                 let mut w = self.winding(&eval, es, periods, &poles)?;
+                eprintln!("DIAG winding origin={} loop={li} turns={w:?} has_axis={}", face.origin, found.is_some());
                 // A spline closed in both directions has two possible seam curves. The rims of
                 // the band tell us which parameter wraps. Both rims must wrap the same way.
                 if dom.iter().all(Option::is_some)
@@ -1003,10 +1006,12 @@ impl Assembly<'_> {
                 }
             }
             if up.is_empty() && down.is_empty() {
+                eprintln!("DIAG no_seam_added origin={} reason=no_winding", face.origin);
                 fi += 1;
                 continue;
             }
             let step = face.origin;
+            eprintln!("DIAG add_seam origin={step} up={up:?} down={down:?} tube={tube} axis_turns={axis_turns}");
             if tube && axis_turns {
                 return Err(format!("face #{step}: {}", unsupported("a face with several loops around its axis")));
             }
