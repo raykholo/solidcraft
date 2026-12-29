@@ -1,0 +1,1 @@
+offset: open inward shells remove wall edges whose two trim points coincide before merging their faces (#25721)

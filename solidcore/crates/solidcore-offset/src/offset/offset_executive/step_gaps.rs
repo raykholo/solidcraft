@@ -170,6 +170,13 @@ fn closest_on(
 }
 
 impl OffsetExecutive {
+    /// A local move or an open sharp inset can consume an edge at one point.
+    /// The closed-face check still decides whether its incident faces survive.
+    fn closes_edges_at_points(&self) -> bool {
+        self.operation() == OffsetOperation::LocalOperation
+            || (self.inset() && self.extend_convex_edges() && !self.shell_faces().is_empty())
+    }
+
     /// Not upstream: in a local operation, each kept edge ([`Self::keep_unmoved_edges`])
     /// is the original edge on both of its faces. Each offset face lifts its edges from
     /// its own UV trim curves, so the two offset edges of one kept edge differ from the
@@ -401,6 +408,7 @@ impl OffsetExecutive {
         let mut closed_edges: Vec<(FaceId, Option<(EdgeId, FaceId)>)> = Vec::new();
         // (#26099) the edges that closed to a point, on the faces that keep their surfaces
         let points = self.squeeze_edges_closed_at_points(kernel, original, b, notifications)?;
+        eprintln!("DIAG close recorded={:?} made={points:?}", self.closed_edgeuses);
         let mut closing = self.close_gaps_of_faces(
             kernel,
             original,
@@ -477,7 +485,7 @@ impl OffsetExecutive {
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Vec<EdgeId>> {
         let mut made = Vec::new();
-        if self.operation() != OffsetOperation::LocalOperation {
+        if !self.closes_edges_at_points() {
             return Ok(made);
         }
         let closed: Vec<(EdgeuseId, Point3)> =
@@ -908,9 +916,11 @@ impl OffsetExecutive {
                 || across.is_some_and(|(_, a)| gone_orig.contains(&a))
                 || self.closed_on_both_sides(original, b, closed_edges, face, across)?;
             if !explained {
+                eprintln!("DIAG unexplained face={face:?} across={across:?} gone={gone_list:?}");
                 return Err(self.edge_vanishes(original, face, None));
             }
         }
+        eprintln!("DIAG closed faces={gone_list:?} edges={closed_edges:?}");
         Ok((gone_list, gone))
     }
 
@@ -1146,8 +1156,7 @@ impl OffsetExecutive {
             original_vertex,
             pinched,
         } = gap;
-        let close_edges =
-            self.operation() == OffsetOperation::LocalOperation || self.recharted_shell_triangles;
+        let close_edges = self.closes_edges_at_points() || self.recharted_shell_triangles;
         let e = eu::edge(b, u)?.ok_or_else(|| null("edge use without edge"))?;
         let surface = b
             .face(f)?
@@ -1563,7 +1572,7 @@ impl OffsetExecutive {
             Extent1d::from_min_max(ivl.min(), at)
         };
         if keep.length() <= EFF_ZERO * (1.0 + ivl.max_dimension()) {
-            if self.recharted_shell_triangles {
+            if self.closes_edges_at_points() || self.recharted_shell_triangles {
                 let at_start = edgeuse_vertex(b, other)? == v;
                 if self.squeeze_closed_edge(
                     kernel,
@@ -2116,7 +2125,14 @@ impl OffsetExecutive {
             if self.operation() != OffsetOperation::LocalOperation
                 && !adjacent.iter().any(|f| self.shell_faces().contains(f))
             {
-                return Ok(false);
+                // A wall can close below a round, away from the opening's rim. There
+                // the two trim points, not adjacency to the opening, prove the event.
+                let point_closed = edge::edgeuses(original, orig_edge, None, None)?
+                    .iter()
+                    .any(|u| self.closed_edgeuses.contains_key(u));
+                if !point_closed {
+                    return Ok(false);
+                }
             }
             for of in adjacent {
                 if Some(of) != orig_face {

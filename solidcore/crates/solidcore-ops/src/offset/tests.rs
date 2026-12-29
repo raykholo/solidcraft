@@ -17141,6 +17141,211 @@ fn edge_at(body: &Body, p: [f64; 3]) -> usize {
         .unwrap()
 }
 
+/// The notched, rounded plate of #25721, seed 198. The three-point arc has centre
+/// (125/16, 75/4) and radius 325/16, not a semicircle. Its end radii are (-5, +/-12)/13.
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn notched_plate_with_a_rounded_top(row: &str) -> Body {
+    use crate::sweep::{extrude, Curve, DraftCorner};
+
+    let points = [
+        [0.0, 0.0, 0.0],
+        [42.5, 0.0, 0.0],
+        [42.5, 37.5, 0.0],
+        [25.0, 37.5, 0.0],
+        [25.0, 20.0, 0.0],
+        [12.5, 20.0, 0.0],
+        [12.5, 37.5, 0.0],
+        [0.0, 37.5, 0.0],
+    ];
+    let mut profile: Vec<Curve> = points
+        .iter()
+        .zip(points.iter().skip(1))
+        .map(|(&start, &end)| Curve::Line { start, end })
+        .collect();
+    profile.push(Curve::Arc {
+        center: [7.8125, 18.75, 0.0],
+        axis: [0.0, 0.0, 1.0],
+        reference: [-5.0 / 13.0, 12.0 / 13.0, 0.0],
+        radius: 20.3125,
+        start: 0.0,
+        end: 2.0 * det::atan2(12.0, 5.0),
+    });
+    let b = extrude(
+        &profile,
+        [0.0, 0.0, 1.0],
+        5.0,
+        0.0,
+        DraftCorner::Round,
+        true,
+    )
+    .unwrap_or_else(|e| panic!("{row}: extrude: {e:?}"));
+    let picked = [
+        edge_at(&b, [33.75, 37.5, 5.0]),
+        edge_at(&b, [0.0, 0.0, 2.5]),
+        edge_at(&b, [12.5, 37.5, 2.5]),
+    ];
+    blend(&b, Blend::Round, &picked, &[3.0], &[], Corners::Filled)
+        .unwrap_or_else(|e| panic!("{row}: round: {e:?}"));
+    b
+}
+
+/// Seed 198: the top round is (y - 34.5)^2 + (z - 2)^2 = 3^2. Inset by t,
+/// its radius is 3 - t and its rail on the flat wall is (y, z) = (37.5 - t, 2).
+/// The floor is z = t, so that wall has height 2 - t: 0.01 at 1.99, zero at 2.
+/// At 2 its edge runs from x = 25 + 2 = 27 to 42.5 - 2 = 40.5, length 13.5.
+/// A zero-height wall must be removed or refused as an edge vanishing, never fail to
+/// relate two copies of its long side. A cyclic rotation must make the same decision.
+#[test]
+fn shell_whose_floor_reaches_a_top_round_closes_its_wall_edges() {
+    all_fixes();
+    for turned in [false, true] {
+        for t in [1.99, 2.0, 2.01] {
+            let row = format!("seed 198, turned {turned}, wall {t}");
+            let b = notched_plate_with_a_rounded_top(&row);
+            let placed = |[x, y, z]: [f64; 3]| {
+                if turned {
+                    [z, x, y]
+                } else {
+                    [x, y, z]
+                }
+            };
+            if turned {
+                b.transform(&[
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ])
+                .unwrap_or_else(|e| panic!("{row}: transform: {e:?}"));
+            }
+            let o = order(&b);
+            let open = through(
+                &b,
+                &o,
+                placed([15.828_682_761_497_04, 16.860_985_788_832_35, 5.0]),
+            );
+            match shell(&b, &o, &[open], -t) {
+                Ok(()) => {
+                    assert!(t <= 2.0, "{row}: the wall has negative height");
+                    let report = b
+                        .check(crate::CheckLevel::All)
+                        .unwrap_or_else(|e| panic!("{row}: check: {e:?}"));
+                    assert!(report.is_valid(), "{row}: {}", report.text);
+                    assert!(b
+                        .is_manifold_solid()
+                        .unwrap_or_else(|e| panic!("{row}: {e:?}")));
+                    let (low, high) = b.bounds().unwrap_or_else(|e| panic!("{row}: bounds: {e:?}"));
+                    for (got, want) in low
+                        .into_iter()
+                        .zip(placed([-12.5, 0.0, 0.0]))
+                        .chain(high.into_iter().zip(placed([42.5, 37.5, 5.0])))
+                    {
+                        assert!((got - want).abs() < 1e-7, "{row}: bound {got} vs {want}");
+                    }
+                    if t < 2.0 {
+                        let o = order(&b);
+                        let wall = through(&b, &o, placed([33.75, 37.5 - t, (t + 2.0) * 0.5]));
+                        let k = Kernel::default();
+                        let brep = b.lock();
+                        let bounds = face_bounding_box(&k, &brep, o.faces[wall], true)
+                            .unwrap_or_else(|e| panic!("{row}: wall bounds: {e:?}"));
+                        let height = if turned {
+                            bounds.max().x - bounds.min().x
+                        } else {
+                            bounds.max().z - bounds.min().z
+                        };
+                        assert!(
+                            (height - (2.0 - t)).abs() < 1e-7,
+                            "{row}: height {height}"
+                        );
+                    }
+                }
+                Err(Error::OffsetRefused {
+                    why: crate::OffsetRefusal::EdgeVanishes { .. },
+                    ..
+                }) => {
+                    assert!(t >= 2.0, "{row}: the positive-height wall must survive");
+                }
+                Err(e) => panic!("{row}: unexpected refusal: {e:?}"),
+            }
+        }
+    }
+}
+
+/// Seed 223 already builds: keep it so. For G(r, x) = integral sqrt(r^2 - x^2) dx,
+/// the outside is 22.5 (1000 + pi 12.5^2 / 2) + 12.5 Q, where
+/// Q = 50 - G(12.5, -7.5) + G(12.5, -12.5) is the box outside the arc.
+/// At wall t, r = 12.5 - t, the main cavity section is
+/// H = (40 - t)(25 - 2t) + pi r^2 / 2. The box adds
+/// B = 10 (r + a) - G(r, a) + G(r, -r), a = -sqrt(r^2 - 100),
+/// over height 12.5 - 2t. Subtract (22.5 - 2t) H + (12.5 - 2t) B.
+/// This gives 5386.064975150 mm^3 at 1 and 5436.351027885 mm^3 at 1.01.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn shell_of_a_plate_with_a_box_tangent_to_its_arc_keeps_its_volume() {
+    use crate::sweep::{extrude, Curve, DraftCorner};
+
+    all_fixes();
+    let g = |r: f64, x: f64| {
+        (x * (r * r - x * x).max(0.0).sqrt() + r * r * det::asin(x / r)) * 0.5
+    };
+    let outside = 22.5 * (1000.0 + PI * 12.5 * 12.5 * 0.5)
+        + 12.5 * (50.0 - g(12.5, -7.5) + g(12.5, -12.5));
+    for t in [1.0, 1.01] {
+        let row = format!("seed 223, wall {t}");
+        let profile = [
+            Curve::Line {
+                start: [0.0, 0.0, 0.0],
+                end: [40.0, 0.0, 0.0],
+            },
+            Curve::Line {
+                start: [40.0, 0.0, 0.0],
+                end: [40.0, 25.0, 0.0],
+            },
+            Curve::Line {
+                start: [40.0, 25.0, 0.0],
+                end: [0.0, 25.0, 0.0],
+            },
+            Curve::Arc {
+                center: [0.0, 12.5, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                reference: [0.0, 1.0, 0.0],
+                radius: 12.5,
+                start: 0.0,
+                end: PI,
+            },
+        ];
+        let b = extrude(
+            &profile,
+            [0.0, 0.0, 1.0],
+            22.5,
+            0.0,
+            DraftCorner::Round,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{row}: extrude: {e:?}"));
+        let box_ = make_box([-12.5, 2.5, 0.0], [7.5, 10.0, 12.5])
+            .unwrap_or_else(|e| panic!("{row}: box: {e:?}"));
+        let b = crate::boolean::boolean(b, box_, crate::BooleanOp::Union)
+            .unwrap_or_else(|e| panic!("{row}: union: {e:?}"))
+            .unwrap_or_else(|| panic!("{row}: empty union"));
+        let o = order(&b);
+        let open = through(&b, &o, [-10.0, 2.5, 6.25]);
+        shell(&b, &o, &[open], -t).unwrap_or_else(|e| panic!("{row}: shell: {e:?}"));
+        let r = 12.5 - t;
+        let a = -(r * r - 100.0).sqrt();
+        let h = (40.0 - t) * (25.0 - 2.0 * t) + PI * r * r * 0.5;
+        let extra = 10.0 * (r + a) - g(r, a) + g(r, -r);
+        let want = outside - (22.5 - 2.0 * t) * h - (12.5 - 2.0 * t) * extra;
+        let got = b.volume(1e-8).unwrap_or_else(|e| panic!("{row}: volume: {e:?}"));
+        assert!(rel(got, want) < 1e-9, "{row}: volume {got} vs {want}");
+        let report = b
+            .check(crate::CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{row}: check: {e:?}"));
+        assert!(report.is_valid(), "{row}: {}", report.text);
+    }
+}
+
 /// A shell over a 4 mm G2 corner names its largest wall, 0.9674 mm, rather than "not proved
 /// regular" (#17246).
 #[test]

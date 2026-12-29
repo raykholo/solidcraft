@@ -1117,7 +1117,8 @@ pub trait OffsetExecutive<O> {
     fn note_pending_periodic_mate(&mut self, original: O, other: O) {
         let _ = (original, other);
     }
-    /// Not upstream (#26099): in a local operation, the offset of `original`'s edge closes
+    /// Not upstream (#26099, #25721): in a local operation or an open inward shell,
+    /// the offset of `original`'s edge closes
     /// to the point `point`: both its trim points are there (`trim_extended_edge`), so the
     /// edge is not mated and the gap search squeezes it out. The default ignores it.
     fn note_closed_edgeuse(&mut self, original: O, point: Point3) {
@@ -6848,6 +6849,14 @@ impl OffsetGeometryCreation {
         // locals
         let mut trim_ivl = Extent1d::new();
         let tan_tol_deg = self.tangency_tol_degrees();
+        // An open inset can consume the short sides of a wall too: the floor reaches
+        // the rail of a round. Leaving those edges unmated retains the old wall loop,
+        // and the merge tries to relate both of its coincident long sides to one edge.
+        // Use the same point-closure construction as a local move, before that merge.
+        let closes_edges = executive.is_local_operation()
+            || (executive.inset()
+                && executive.extend_convex_edges()
+                && !executive.shell_faces().is_empty());
         let base_edge = brep
             .edgeuse_edge(base_edgeuse)?
             .ok_or(dangling("edge use without edge"))?;
@@ -8046,6 +8055,18 @@ impl OffsetGeometryCreation {
                     }
                 }
             }
+            if open_second {
+                let first = curve_of(brep, curve_3d)?.evaluate_point(k, trim_ivl.min())?;
+                let candidate = found.then(|| curve_of(brep, curve_3d)?.evaluate_point(k, found_param)).transpose()?;
+                eprintln!(
+                    "DIAG trim first={first:?} old_end={base_point:?} candidate={candidate:?} \
+                     again_dist={again_dist:?} found_dist={found_dist:?} found={found} \
+                     closes_edges={closes_edges} dropped={:?} solutions={}",
+                    dropped.get(i),
+                    solutions.as_slice().len(),
+                );
+            }
+
             let mut cut = found_at
                 .is_some_and(|ix| face_solutions.iter().any(|&(lo, hi)| lo <= ix && ix < hi));
 
@@ -8111,11 +8132,12 @@ impl OffsetGeometryCreation {
                 }
             }
 
-            // Not upstream (#26099): in a local operation, an open edge whose second end is
-            // nearest the first trim point (the candidate passed over above) closes to that
-            // point: a face moved to just where a short edge beside it shrinks to nothing (a
-            // wall moved onto the corner of a notch, which both of the edge's neighbours cut
-            // there). The candidate taken instead lies elsewhere on the curve (a closed curve's
+            // Not upstream (#26099, #25721): in a local operation or open inset, an open
+            // edge whose second end is nearest the first trim point (the candidate passed
+            // over above) closes to that point: a face moved to just where a short edge
+            // beside it shrinks to nothing (a wall moved onto the corner of a notch,
+            // which both of the edge's neighbours cut there). The candidate taken instead
+            // lies elsewhere on the curve (a closed curve's
             // other crossing with the same neighbours, on the far side of the face), and an
             // edge to it would run across the face. The edge is not mated: it is noted, and
             // the gap search squeezes it out where it stands (`squeeze_edges_closed_at_points`).
@@ -8128,7 +8150,7 @@ impl OffsetGeometryCreation {
             // onto the curve (no neighbour cuts it: a piece raised off a coplanar twin) says
             // nothing about where the edge ends, and the edge stays unmated as before.
             if open_second
-                && executive.is_local_operation()
+                && closes_edges
                 && again_dist < found_dist
                 && (found || dropped.get(i) != Some(&true))
             {

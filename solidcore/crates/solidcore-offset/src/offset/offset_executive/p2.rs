@@ -3293,7 +3293,16 @@ impl OffsetExecutive {
                 Some(offset) if self.shell_cavity => Some(vertex_balls(offset)?),
                 _ => None,
             };
-            let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            let mut result = match self.piecewise_merge(kernel, original, Some(&mut *notifications)) {
+                Ok(result) => {
+                    eprintln!("DIAG offset merge completed");
+                    result
+                }
+                Err(error) => {
+                    eprintln!("DIAG offset merge refused: {error:?}");
+                    return Err(error);
+                }
+            };
             let made_by_merge = match before_merge {
                 Some(before) => vertices_made(&result, &before)?,
                 None => Vec::new(),
