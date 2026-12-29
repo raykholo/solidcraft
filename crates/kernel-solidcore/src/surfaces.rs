@@ -3018,36 +3018,37 @@ pub fn thicken_opposite_sides(body: &Body, thickness: f64) -> Result<(Body, Hist
 ///
 /// Two offsets are sewn only along whole edges, and only where the faces they came from share
 /// an edge (#33587): one whose moved edge or corner only lands on another's is not welded to it
-/// ([`Sewing`]). Where the stitch sews otherwise, the faces are stitched again in the groups its
-/// sound seams join, put side by side unsewn; where that fails, the first stitch stands.
+/// ([`Sewing`]). Where the stitch sews otherwise, only corresponding whole edges of the original
+/// offsets are joined, using their source-edge history. This keeps smooth seams even when the
+/// moved sheet touches itself elsewhere.
 ///
 /// Faces whose sources share no edge are not meant to be sewn. Where the stitch of all the moved
 /// faces fails, the picked faces in two or more such components are offset component by
 /// component and put side by side unsewn (`components_apart`): a block's top and bottom moved
 /// in by half its height land exactly on each other, which the stitch refuses (#34218).
 pub fn offset_faces(body: &Body, picked: &[usize], distance: f64, tolerance: f64) -> Result<Body> {
-    offset_faces_sewn(body, picked, distance, tolerance, true, true)
+    offset_faces_sewn(body, picked, distance, tolerance, true)
 }
 
 /// [`offset_faces`] whose failed stitch is the answer, as before #34218: no component is offset
 /// on its own. For [`crate::offset_surface`], whose callers have their own way past a refused
 /// offset (Frame Trim's cope moves the member back along itself instead).
 pub(crate) fn offset_faces_as_stitched(body: &Body, picked: &[usize], distance: f64, tolerance: f64) -> Result<Body> {
-    offset_faces_sewn(body, picked, distance, tolerance, true, false)
+    offset_faces_sewn(body, picked, distance, tolerance, false)
 }
 
-/// [`offset_faces`]; a stitch that sews faces their sources do not join is stitched again in the
-/// groups of its sound seams when `regroup`, else face by face. A stitch that fails is an error,
+/// [`offset_faces`]; a stitch that sews faces their sources do not join is replaced by the
+/// identifications of corresponding source edges alone. A stitch that fails is an error,
 /// or with `apart_on_refusal` the components offset apart ([`components_apart`]).
-fn offset_faces_sewn(body: &Body, picked: &[usize], distance: f64, tolerance: f64, regroup: bool, apart_on_refusal: bool) -> Result<Body> {
+fn offset_faces_sewn(body: &Body, picked: &[usize], distance: f64, tolerance: f64, apart_on_refusal: bool) -> Result<Body> {
     let r = body.record();
     if distance == 0.0 {
         return taken(body, r, &picked.iter().map(|f| (*f, false)).collect::<Vec<_>>());
     }
     // SMLib offsets along the surface's normal, which its import turns to the face's side.
     let moved = picked.iter().map(|f| imp::offset_face(body, *f, distance)).collect::<Result<Vec<_>>>()?;
-    let (moved, unchecked): (Vec<Brep>, Vec<Vec<usize>>) = moved.into_iter().unzip();
-    let (parts, offsets) = Parts::joined(&moved.iter().collect::<Vec<_>>())?;
+    let unchecked: Vec<Vec<usize>> = moved.iter().map(|m| m.unchecked.clone()).collect();
+    let (parts, offsets) = Parts::joined(&moved.iter().map(|m| &m.record).collect::<Vec<_>>())?;
     let c = parts.with_unchecked(&offsets, &unchecked).canonical()?;
     let tol = tolerance.max(c.brep.tolerance);
     let (result, h) = match imp::stitched_offsets(&c, tol) {
@@ -3058,15 +3059,9 @@ fn offset_faces_sewn(body: &Body, picked: &[usize], distance: f64, tolerance: f6
     if picked.len() > 1 {
         let sewing = Sewing::of(body, picked, distance, tol, &c, &offsets, result.record(), h.as_ref());
         if !sewing.faithful {
-            let groups = if regroup { sewing.groups(picked.len()) } else { (0..picked.len()).map(|k| vec![k]).collect() };
-            match offsets_apart(body, picked, &groups, distance, tolerance) {
-                Ok(apart) => return Ok(apart),
-                // Where the groups cannot be put apart, the stitch of all of them stands; a stop
-                // is passed on.
-                Err(e) => {
-                    unless_stopped(e)?;
-                }
-            }
+            let pairs = offset_edge_pairs(body.record(), &c, &offsets, &moved);
+            eprintln!("DIAG offset reconstruction picked={picked:?} distance={distance} pairs={pairs:?}");
+            return imp::joined_offset_edges(body, picked, &c, &offsets, &pairs, tol);
         }
     }
     let offset = |k: usize, _: usize| FaceOrigin::Offset { operand: 0, face: picked.get(k).copied().unwrap_or(0) };
@@ -3102,29 +3097,25 @@ fn components_apart(e: KernelError, body: &Body, picked: &[usize], distance: f64
     side_by_side(body, made)
 }
 
-/// The offsets of the faces of `picked` in `groups` (positions in `picked`), each group stitched
-/// on its own ([`offset_faces_sewn`], face by face where that stitch sews what the sources do not
-/// join either), and the groups put side by side unsewn: no group's faces share an edge with
-/// another's in `body` along which they were sewn soundly. A group whose own stitch fails goes
-/// face by face; where a face cannot be offset on its own either, or the groups cannot be put side
-/// by side, this is an error and the caller keeps the stitch of all the faces, so nothing that
-/// stitch built is refused. A stop is passed on at once.
-fn offsets_apart(body: &Body, picked: &[usize], groups: &[Vec<usize>], distance: f64, tolerance: f64) -> Result<Body> {
-    let mut made = Vec::new();
-    for g in groups {
-        let faces: Vec<usize> = g.iter().filter_map(|k| picked.get(*k).copied()).collect();
-        match offset_faces_sewn(body, &faces, distance, tolerance, false, false) {
-            Ok(m) => made.push(m),
-            Err(e) if faces.len() > 1 => {
-                unless_stopped(e)?;
-                for f in &faces {
-                    made.push(offset_faces_sewn(body, &[*f], distance, tolerance, false, false)?);
-                }
-            }
-            Err(e) => return Err(e),
-        }
+/// The two moved images of a source edge shared by two faces. Missing or split history never
+/// invents a correspondence, and a seam a single face already holds is left alone.
+fn offset_edge_pairs(source: &Brep, c: &Canonical, offsets: &Offsets, moved: &[imp::MovedFace]) -> Vec<[usize; 2]> {
+    let mut images: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (edge, &part) in c.edges.iter().enumerate() {
+        let Some((sheet, own)) = owner(offsets, part, 1) else { continue };
+        let Some(src) = moved.get(sheet).and_then(|m| m.sources.get(own)).copied().flatten() else { continue };
+        images.entry(src).or_default().push(edge);
     }
-    side_by_side(body, made)
+    images
+        .into_iter()
+        .filter_map(|(src, images)| {
+            let [a, z] = images.as_slice() else { return None };
+            let [u, v] = source.edges.get(src)?.uses.as_slice() else { return None };
+            let [au] = c.brep.edges.get(*a)?.uses.as_slice() else { return None };
+            let [zu] = c.brep.edges.get(*z)?.uses.as_slice() else { return None };
+            (u.face != v.face && au.face != zu.face).then_some([*a, *z])
+        })
+        .collect()
 }
 
 /// Offsets of faces of `body` that share no edge, put in one body unsewn, each face with its
@@ -3157,9 +3148,6 @@ fn side_by_side(body: &Body, mut made: Vec<Body>) -> Result<Body> {
 /// smoothness test of the picked faces' shared edges.
 struct Sewing {
     faithful: bool,
-    /// The pairs of moved faces (positions in `picked`, ascending) sewn along an edge whose
-    /// sources share an edge: the sound seams, ascending, each once.
-    joined: Vec<[usize; 2]>,
 }
 
 impl Sewing {
@@ -3251,14 +3239,12 @@ impl Sewing {
             _ => false,
         };
         let mut up: Vec<usize> = (0..sewn.faces.len()).collect();
-        let mut joined = Vec::new();
         for e in &sewn.edges {
             match e.uses.as_slice() {
                 [u, v] if u.face != v.face => {
                     join(&mut up, u.face as usize, v.face as usize);
                     match (moved(u.face as usize), moved(v.face as usize)) {
-                        (Some(a), Some(z)) if a == z => {}
-                        (Some(a), Some(z)) if sources_meet(a, z) => joined.push([a.min(z), a.max(z)]),
+                        (Some(a), Some(z)) if a == z || sources_meet(a, z) => {}
                         // Faces whose sources share no edge the seam can be the image of, or
                         // a seam the history does not trace to its moved faces: not told sound,
                         // so not kept.
@@ -3276,28 +3262,7 @@ impl Sewing {
                 faithful = false;
             }
         }
-        joined.sort_unstable();
-        joined.dedup();
-        Sewing { faithful, joined }
-    }
-
-    /// The `n` moved faces in the groups the sound seams join, each group in ascending order, the
-    /// groups in the order of their first face.
-    fn groups(&self, n: usize) -> Vec<Vec<usize>> {
-        let mut up: Vec<usize> = (0..n).collect();
-        for &[a, z] in &self.joined {
-            join(&mut up, a, z);
-        }
-        let mut groups: Vec<Vec<usize>> = Vec::new();
-        let mut group_of: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
-        for k in 0..n {
-            let at = *group_of.entry(root(&mut up, k)).or_insert(groups.len());
-            match groups.get_mut(at) {
-                Some(g) => g.push(k),
-                None => groups.push(vec![k]),
-            }
-        }
-        groups
+        Sewing { faithful }
     }
 }
 
@@ -6296,14 +6261,22 @@ mod imp {
         }
     }
 
+    /// A face's offset, with its unproved faces and each moved edge's source edge in `body`.
+    pub(super) struct MovedFace {
+        pub record: Brep,
+        pub unchecked: Vec<usize>,
+        pub sources: Vec<Option<usize>>,
+    }
+
     /// The face `f` of `body` alone, offset by `d` along its normal (`smlib_offset_sheet`), checked
     /// unless the evaluation's validation mode is off (`crate::validation`); with the result's
     /// unproved faces. A face the body holds unproved goes in so: read as proved, its sampled bound
     /// is refused (#38550).
-    pub(super) fn offset_face(body: &Body, f: usize, d: f64) -> Result<(Brep, Vec<usize>)> {
+    pub(super) fn offset_face(body: &Body, f: usize, d: f64) -> Result<MovedFace> {
         let one = Parts::of_body(body, body.record(), &[(f, false)])?.canonical()?;
         let sheet = SmBrep::from_record_unchecked(&one.brep, true, &one.unchecked).map_err(sm("offset"))?;
-        let moved = sheet.offset_sheet(d).map_err(|e| offset_refused(d, e))?;
+        let tagged = sheet.tagged(0).map_err(sm("offset"))?;
+        let moved = tagged.offset_sheet(d).map_err(|e| offset_refused(d, e))?;
         if !crate::validation::skipped() {
             let check = moved.check(CheckLevel::All).map_err(sm("offset"))?;
             if !check.is_valid() {
@@ -6312,7 +6285,70 @@ mod imp {
         }
         let (record, order) = moved.to_native_ordered().map_err(|e| failed(format!("SMLib offset: {e}")))?;
         let unchecked = unproved(&moved, &order, &one.unchecked, "offset")?;
-        Ok((record, unchecked))
+        // Export only the disposable source, after the offset has consumed its tagged copy:
+        // numbering an operand can fill trims and change tolerances (#32959).
+        let input_order = sheet.to_native_ordered().ok().and_then(|(back, order)| crate::native::exported_numbering(&one.brep, &back, &order));
+        let history = input_order.and_then(|input| moved.history().ok().and_then(|raw| raw.history(&[input], &order).ok()));
+        let sources = (0..record.edges.len())
+            .map(|e| match history.as_ref()?.edges.get(e)?.origins.as_slice() {
+                [EdgeOrigin::Edge { operand: 0, edge }] => one.edges.get(*edge).copied(),
+                _ => None,
+            })
+            .collect();
+        eprintln!("DIAG moved face={f} sources={sources:?}");
+        Ok(MovedFace { record, unchecked, sources })
+    }
+
+    /// The original offsets joined only along `pairs`. No geometric stitch is run on the
+    /// reconstructed body, so a free edge landing on another face cannot split or weld it.
+    fn joined_offsets(c: &Canonical, pairs: &[[usize; 2]], tol: f64) -> Result<(Body, Vec<usize>)> {
+        let what = "join offset seams";
+        let fail = |e| crate::body::ops_failure(what, e);
+        let (sheet, order) = crate::watch::under_stop(|| solidcore_ops::Body::from_record_unchecked(&c.brep, true, &c.unchecked)).map_err(fail)?;
+        crate::watch::under_stop(|| solidcore_ops::stitch::stitch_edge_pairs(&sheet, &order, pairs, tol)).map_err(fail)?;
+        let checked = !crate::validation::skipped();
+        if checked {
+            let check = crate::watch::under_stop(|| sheet.check_scoped(solidcore_ops::CheckLevel::All, solidcore_ops::check::ValidityScope::Stitched))
+                .map_err(fail)?;
+            if !check.is_valid() {
+                return Err(failed(format!("join offset seams: the kernel's check refuses the result: {}", check.text)));
+            }
+        }
+        let (record, kept) = crate::watch::under_stop(|| sheet.to_record()).map_err(fail)?;
+        eprintln!("DIAG reconstructed faces={} edges={} vertices={} shells={} checked={checked}", record.faces.len(), record.edges.len(), record.vertices.len(), record.shells.len());
+        let lost = || failed("join offset seams: a face lost its source");
+        let before: BTreeMap<_, _> = order.faces.iter().enumerate().map(|(i, &f)| (f, i)).collect();
+        let faces = kept.faces.iter().map(|f| before.get(f).copied().ok_or_else(lost)).collect::<Result<Vec<_>>>()?;
+        let unchecked = unchecked_among(&faces, &c.unchecked);
+        let made = Body::from_smlib_record_unchecked(record, unchecked)?;
+        if checked {
+            crate::validation::know(&made, |k| k.stitch_passed = true);
+        }
+        Ok((made, faces))
+    }
+
+    /// [`joined_offsets`] with the offset faces' history over `body`.
+    pub(super) fn joined_offset_edges(
+        body: &Body,
+        picked: &[usize],
+        c: &Canonical,
+        offsets: &Offsets,
+        pairs: &[[usize; 2]],
+        tol: f64,
+    ) -> Result<Body> {
+        let (made, faces) = joined_offsets(c, pairs, tol)?;
+        let lost = || failed("join offset seams: a face lost its source");
+        let origins = faces
+            .iter()
+            .map(|&f| {
+                let part = *c.faces.get(f).ok_or_else(lost)?;
+                let (sheet, _) = owner(offsets, part, 0).ok_or_else(lost)?;
+                let face = *picked.get(sheet).ok_or_else(lost)?;
+                Ok(FaceProv { change: Change::Generated, origins: vec![FaceOrigin::Offset { operand: 0, face }] })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let history = record_history(made.record(), 1, origins, |_, between, faces| record::meeting(between, faces));
+        Ok(made.with_checked_history(Some(history), &record::counts(&[body])))
     }
 
     /// What [`offset_sheet_joined`] made of a component of the picked faces.
@@ -10954,13 +10990,14 @@ mod tests {
     }
 
     /// Without the stitch's history no seam can be traced to the moved faces it joins, so none is
-    /// told sound (#33587). A line (−20, 0)–(0, 0) and an arc tangent to it at (0, 0) (centre
+    /// told sound (#33587). The offsets' own source-edge history still joins their seam. A line
+    /// (−20, 0)–(0, 0) and an arc tangent to it at (0, 0) (centre
     /// (0, −10), radius 10), 10 high, moved by 2: the shared edge turns by 0, under the
     /// 2·asin(0.01 / 4) the stitch's tolerance allows at that distance, and the history traces the
     /// one seam to moved faces 0 and 1, so the stitch is faithful with that seam. The same stitch
-    /// read without its history is not, and its groups are the single faces.
+    /// read without its history is not faithful either.
     #[test]
-    fn a_stitch_without_its_history_keeps_no_seam() {
+    fn a_stitch_without_its_history_is_rebuilt_from_source_edges() {
         let plane = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Y };
         let segs = vec![
             Seg2::Line { a: Vec2::new(-20.0, 0.0), b: Vec2::new(0.0, 0.0) },
@@ -10969,16 +11006,18 @@ mod tests {
         let body = extrude_sheet(&plane, &[segs], 0.0, 10.0).unwrap();
         let (picked, d) = ([0, 1], 2.0);
         let moved = picked.iter().map(|f| imp::offset_face(&body, *f, d)).collect::<Result<Vec<_>>>().unwrap();
-        let (parts, offsets) = Parts::joined(&moved.iter().map(|(record, _)| record).collect::<Vec<_>>()).unwrap();
+        let (parts, offsets) = Parts::joined(&moved.iter().map(|m| &m.record).collect::<Vec<_>>()).unwrap();
         let c = parts.canonical().unwrap();
         let tol = 0.01f64.max(c.brep.tolerance);
         let (sewn, h) = imp::stitched_offsets(&c, tol).unwrap();
         assert!(h.is_some());
         let with = Sewing::of(&body, &picked, d, tol, &c, &offsets, sewn.record(), h.as_ref());
         assert!(with.faithful);
-        assert_eq!(with.joined, vec![[0, 1]]);
         let without = Sewing::of(&body, &picked, d, tol, &c, &offsets, sewn.record(), None);
         assert!(!without.faithful);
-        assert_eq!(without.groups(2), vec![vec![0], vec![1]]);
+        let pairs = offset_edge_pairs(body.record(), &c, &offsets, &moved);
+        assert_eq!(pairs.len(), 1, "one moved image on each side of the source seam");
+        let rebuilt = imp::joined_offset_edges(&body, &picked, &c, &offsets, &pairs, tol).unwrap();
+        assert_eq!((rebuilt.face_count(), rebuilt.shell_count(), rebuilt.edge_count(), rebuilt.record().vertices.len()), (2, 1, 7, 6));
     }
 }

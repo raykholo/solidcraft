@@ -85,6 +85,8 @@
 //!   is `topology::brep::p2::notify` on an empty notify state (no B-rep cache, no
 //!   attribute state on the heal path).
 
+use std::collections::BTreeSet;
+
 use crate::boolean::merge::p1::MergeState;
 use crate::boolean::merge::p2::MergeOperand;
 use crate::boolean::topology_intersector::p1::TopologyIntersector;
@@ -198,6 +200,128 @@ fn curve_of(b: &Brep, e: EdgeId) -> Result<&Curve> {
 /// The edge's (non-null) vertex `GetVertex` / `GetOtherVertex` result.
 fn vertex_of(v: Option<VertexId>) -> Result<VertexId> {
     v.ok_or_else(|| deref("edge without vertex"))
+}
+
+// ---- corresponding construction edges -----------------------------------------------
+
+/// Join only the stated pairs of lamina edges, where their entire curves and corresponding
+/// ends are proved within `tolerance`. Other contacts, including vertices on another edge,
+/// are left alone. A pair outside that distance stays apart. No edge is split or squeezed.
+///
+/// Each edge must occur in at most one pair. The caller supplies the correspondence from
+/// construction history; proximity never invents one. Bounds use the same outward-rounded
+/// enclosures as the stitch's closure reports, rather than sampled curve distances.
+///
+/// # Errors
+/// Invalid pairs or tolerance, an unsupported gap enclosure, topology errors or cancellation.
+pub fn join_edge_pairs(
+    k: &mut Kernel,
+    b: &mut Brep,
+    pairs: &[[EdgeId; 2]],
+    tolerance: f64,
+) -> Result<()> {
+    if !(tolerance.is_finite() && tolerance > 0.0) {
+        return Err(SolidError::invalid_input(OP, "invalid edge-pair tolerance"));
+    }
+    let mut seen = BTreeSet::new();
+    for &[a, z] in pairs {
+        k.check_cancelled(OP)?;
+        if !seen.insert(a)
+            || !seen.insert(z)
+            || !eu1::edge_is_lamina(b, a)?
+            || !eu1::edge_is_lamina(b, z)?
+        {
+            return Err(SolidError::invalid_input(
+                OP,
+                "edge pairs must be disjoint lamina edges",
+            ));
+        }
+    }
+    for &[keep, delete] in pairs {
+        k.check_cancelled(OP)?;
+        let matched = pair_gap(b, keep, delete, tolerance)?;
+        eprintln!("DIAG source edge pair {keep:?} {delete:?}: {matched:?}, tolerance={tolerance}");
+        let Some((orientation, gap)) = matched else {
+            continue;
+        };
+        crate::topology::brep::p3::with_kernel_callbacks(k, b, |k, b, env| {
+            // Read the ends again after each glue: a closed edge has one vertex, and an
+            // earlier pair may already have identified an end through another seam.
+            for end in [false, true] {
+                let [start, finish] = pair_ends(b, keep)?;
+                let [other_start, other_finish] = pair_ends(b, delete)?;
+                let survivor = if end { finish } else { start };
+                let reverse = orientation == OrientType::Opposite;
+                let deleted = if end == reverse {
+                    other_start
+                } else {
+                    other_finish
+                };
+                crate::topology::brep::p3::ready_for_next_edit(b, env);
+                crate::topology::brep::p5::glue_with_notifications(
+                    k,
+                    b,
+                    Some(survivor),
+                    Some(deleted),
+                    None,
+                    Some(&mut *env),
+                )?;
+            }
+            crate::topology::brep::p3::ready_for_next_edit(b, env);
+            crate::topology::brep::p7::glue_edges_general(
+                k,
+                b,
+                Some(keep),
+                orientation,
+                gap,
+                true,
+                Some(delete),
+                None,
+                env,
+            )
+        })?;
+    }
+    b.refresh_cached_topology();
+    Ok(())
+}
+
+/// The vertices at the increasing-parameter ends of an edge.
+fn pair_ends(b: &Brep, edge: EdgeId) -> Result<[VertexId; 2]> {
+    match (edge::start_vertex(b, edge)?, edge::end_vertex(b, edge)?) {
+        (Some(a), Some(z)) => Ok([a, z]),
+        _ => Err(deref("paired edge without its end vertices")),
+    }
+}
+
+/// A whole-curve and endpoint bound, in either possible parameter direction. Checking both
+/// directions is needed for closed edges, whose one vertex cannot distinguish them.
+fn pair_gap(b: &Brep, a: EdgeId, z: EdgeId, tolerance: f64) -> Result<Option<(OrientType, f64)>> {
+    let [a0, a1] = pair_ends(b, a)?;
+    let [z0, z1] = pair_ends(b, z)?;
+    let ai = edge::interval(b, a)?;
+    let zi = edge::interval(b, z)?;
+    for (orientation, vertices, parameters) in [
+        (OrientType::Same, [z0, z1], [zi.min(), zi.max()]),
+        (OrientType::Opposite, [z1, z0], [zi.max(), zi.min()]),
+    ] {
+        let [v0, v1] = vertices;
+        let ends = super::bounds::points(vertex::point(b, a0)?, vertex::point(b, v0)?)?
+            .max(super::bounds::points(vertex::point(b, a1)?, vertex::point(b, v1)?)?);
+        if ends > tolerance {
+            continue;
+        }
+        let gap = super::bounds::curves_within(
+            curve_of(b, a)?,
+            [ai.min(), ai.max()],
+            curve_of(b, z)?,
+            parameters,
+            tolerance,
+        )?;
+        if gap <= tolerance {
+            return Ok(Some((orientation, gap)));
+        }
+    }
+    Ok(None)
 }
 
 // ---- the stitch callback -------------------------------------------------------------

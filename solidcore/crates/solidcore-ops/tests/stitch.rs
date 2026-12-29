@@ -3,7 +3,7 @@
 
 use solidcore_ops::boolean::union_all;
 use solidcore_ops::stitch::{
-    edges_on_shared_edges, gather, open_edges, sew, stitch, stitch_sheets,
+    edges_on_shared_edges, gather, open_edges, sew, stitch, stitch_edge_pairs, stitch_sheets,
 };
 use solidcore_ops::sweep::{extrude, planar_faces, Curve, DraftCorner};
 use solidcore_ops::{make_box, session, Body, Error};
@@ -85,6 +85,75 @@ fn two_squares_sharing_an_edge_sew_into_one_open_sheet() {
     assert_eq!(gather(&[&a, &a]).unwrap().counts().unwrap()[..2], [1, 4]);
     assert_eq!(gather(&[]).unwrap_err(), Error::Argument);
 }
+
+/// Three unit squares, two coinciding and one beside them. Only one of the coinciding
+/// squares is to share the edge at x = 1 with the right square. There are 12 original edges
+/// and vertices; joining one edge pair gives 11 edges (10 free), 10 vertices and two shells.
+/// The third square's coinciding edges and corners must all remain separate.
+#[test]
+fn joining_edge_pairs_leaves_unlisted_contacts_apart() {
+    all_fixes();
+    let (a, b, c) = (square(0.0, 1.0), square(1.0, 1.0), square(0.0, 1.0));
+    let body = gather(&[&a, &b, &c]).unwrap();
+    let (record, order) = body.to_record().unwrap();
+    let on_right = |f: u32| {
+        record.edges.iter().any(|e| {
+            e.uses.iter().any(|u| u.face == f)
+                && e.vertices.iter().any(|&v| record.vertices[v as usize].point[0] == 2.0)
+        })
+    };
+    let at_seam: Vec<usize> = record
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.vertices.iter().all(|&v| record.vertices[v as usize].point[0] == 1.0))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(at_seam.len(), 3);
+    let right = *at_seam.iter().find(|&&e| on_right(record.edges[e].uses[0].face)).unwrap();
+    let left = *at_seam.iter().find(|&&e| !on_right(record.edges[e].uses[0].face)).unwrap();
+    assert!(!stitch_edge_pairs(&body, &order, &[[left, right]], 1e-6).unwrap());
+    let (sewn, _) = body.to_record().unwrap();
+    assert_eq!(
+        (
+            sewn.faces.len(),
+            sewn.edges.len(),
+            sewn.vertices.len(),
+            sewn.shells.len(),
+        ),
+        (3, 11, 10, 2)
+    );
+    assert_eq!(sewn.edges.iter().filter(|e| e.uses.len() == 1).count(), 10);
+    assert_eq!(sewn.edges.iter().filter(|e| e.uses.len() == 2).count(), 1);
+    let check = body.check(solidcore_ops::CheckLevel::All).unwrap();
+    assert!(check.is_valid(), "{}", check.text);
+}
+
+/// Two unit squares with their vertical edges 0.5 apart have no whole-edge coincidence at
+/// 0.01. Naming an edge pair does not authorize closing that gap: all 8 edges stay free.
+#[test]
+fn joining_edge_pairs_keeps_distant_images_open() {
+    all_fixes();
+    let (a, b) = (square(0.0, 1.0), square(1.5, 1.0));
+    let body = gather(&[&a, &b]).unwrap();
+    let (_, order) = body.to_record().unwrap();
+    let (_, a_edges) = record_edges(&body, 1.0, 1.0);
+    let (_, b_edges) = record_edges(&body, 1.5, 1.5);
+    assert_eq!((a_edges.len(), b_edges.len()), (1, 1));
+    assert!(!stitch_edge_pairs(&body, &order, &[[a_edges[0], b_edges[0]]], 0.01).unwrap());
+    let (record, _) = body.to_record().unwrap();
+    assert_eq!(
+        (
+            record.faces.len(),
+            record.edges.len(),
+            record.vertices.len(),
+            record.shells.len(),
+        ),
+        (2, 8, 8, 2)
+    );
+    assert!(record.edges.iter().all(|e| e.uses.len() == 1));
+}
+
 #[test]
 fn a_boxs_six_faces_as_six_sheets_sew_closed() {
     all_fixes();

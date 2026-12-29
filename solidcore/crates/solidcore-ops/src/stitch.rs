@@ -101,6 +101,44 @@ pub fn stitch(body: Body, tolerance: f64) -> Result<(Body, bool)> {
     stitch_with(body, How::construction(tolerance))
 }
 
+/// Join only the corresponding record edges in `pairs`, leaving every other contact apart.
+/// `order` names the entities of `body` before the edit. The kernel proves whole-edge
+/// coincidence within `tolerance`; pairs farther apart stay open. Faces are kept, then
+/// oriented as in [`stitch`]. Returns whether the result is a closed solid.
+///
+/// # Errors
+/// Invalid indices, repeated edges, a non-positive tolerance, or the kernel's refusal.
+pub fn stitch_edge_pairs(
+    body: &Body,
+    order: &Order,
+    pairs: &[[usize; 2]],
+    tolerance: f64,
+) -> Result<bool> {
+    if !positive(tolerance) {
+        return Err(Error::Argument);
+    }
+    let edges = pairs
+        .iter()
+        .map(|&[a, z]| Ok([order::edge(order, a)?, order::edge(order, z)?]))
+        .collect::<Result<Vec<_>>>()?;
+    with_body("join corresponding edges", body, |k, b| {
+        solidcore::heal::stitch::p1::join_edge_pairs(k, b, &edges, tolerance)?;
+        let mut lamina = false;
+        for &e in b.edge_list() {
+            k.check_cancelled("join corresponding edges")?;
+            lamina |= edge_is_lamina(b, e)?;
+        }
+        if !lamina {
+            fill_closed_shell(k, b)?;
+        }
+        with_kernel_callbacks(k, b, |k, b, env| {
+            orient_trimmed_surfaces(k, b, env, &mut Marks::default(), true, lamina, None)
+        })?;
+        b.refresh_cached_topology();
+        Ok(!lamina && is_manifold_solid(b)?)
+    })
+}
+
 /// Sew a body with the requested tolerance as a hard pairing distance.
 ///
 /// # Errors

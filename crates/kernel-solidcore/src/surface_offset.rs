@@ -909,14 +909,15 @@ mod tests {
     /// (20, 5), a line back to (5, 10), a quarter turn of radius 5 round (5, 5) and a line down
     /// to (0, 1), each tangent to the next, the normals outward. Moved in by 1, the last line's
     /// end edge goes to x = 1, y = 1, inside the first line's offset (y = 1, x 0…20), its corners
-    /// on that face's top and bottom edges. That weld is refused even inside a sheet whose faces
-    /// meet smoothly; the faces come apart (the smooth seams with them, a known limit), each its
-    /// own offset: 10 · (20 + 4π + 15 + 2π + 4) = 10 · (39 + 6π), radii 4.
+    /// on that face's top and bottom edges. Only the four source seams are sewn: 5 faces,
+    /// 16 edges (12 free), 12 vertices and one shell. The area is
+    /// 10 · (20 + 4π + 15 + 2π + 4) = 10 · (39 + 6π), radii 4. More generally the area is
+    /// 10 · (39 + (5 + d)·3π/2). At d = −0.5 the end clears the first face by 0.5; at d = +1
+    /// it clears it by 2. Both already sew correctly and must keep the same topology.
     #[test]
     fn a_smooth_sheet_whose_offset_meets_itself_is_not_welded() {
         use solidcore_record::{Plane, Seg2, Vec2};
         use std::f64::consts::{FRAC_PI_2, PI};
-        let plane = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Y };
         let segs = vec![
             Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(20.0, 0.0) },
             Seg2::Arc { center: Vec2::new(20.0, 5.0), radius: 5.0, start: -FRAC_PI_2, sweep: PI },
@@ -924,20 +925,26 @@ mod tests {
             Seg2::Arc { center: Vec2::new(5.0, 5.0), radius: 5.0, start: FRAC_PI_2, sweep: FRAC_PI_2 },
             Seg2::Line { a: Vec2::new(0.0, 5.0), b: Vec2::new(0.0, 1.0) },
         ];
-        let spiral = crate::surfaces::extrude_sheet(&plane, &[segs], 0.0, 10.0).unwrap();
-        let all: Vec<usize> = (0..spiral.face_count()).collect();
-        assert_eq!(all.len(), 5);
-        let out = offset_surface(&spiral, &all, -1.0, 0.01).unwrap();
-        let want = 10.0 * (39.0 + 6.0 * PI);
-        assert!(rel(measure(&out).unwrap().area, want) < 1e-3, "{} vs {want}", measure(&out).unwrap().area); // (measured on meshes)
-        // no edge cut where the last face's corners land: 5 faces of 4 edges, all free
-        assert_eq!(sewn_soundly(&out), (true, 20));
-        assert_eq!((out.face_count(), out.shell_count(), edges(&out)), (5, 5, 20));
-        offsets_of(&out, &all);
-        // Moved out by 1 nothing lands anywhere: the smooth seams stay sewn, one shell.
-        let out = offset_surface(&spiral, &all, 1.0, 0.01).unwrap();
-        assert_eq!((out.face_count(), out.shell_count()), (5, 1));
-        assert_eq!(sewn_soundly(&out), (true, 12));
+        // The second frame is a proper rotation and translation: (x, y, z) ->
+        // (8 + y, −4 + z, 3 + x). Its extrusion runs along y instead of z.
+        for (name, plane) in [
+            ("xy", Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Y }),
+            ("zx", Plane { origin: Vec3::new(8.0, -4.0, 3.0), x: Vec3::Z, y: Vec3::X }),
+        ] {
+            let spiral = crate::surfaces::extrude_sheet(&plane, &[segs.clone()], 0.0, 10.0).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let all: Vec<usize> = (0..spiral.face_count()).collect();
+            assert_eq!(all.len(), 5, "{name}");
+            for d in [-1.0, -0.5, 1.0] {
+                let (out, notes) = offset_surface_with(&spiral, &all, d, 0.01, OffsetCorners::Apart).unwrap_or_else(|e| panic!("{name}, d {d}: {e}"));
+                let want = 10.0 * (39.0 + (5.0 + d) * 1.5 * PI);
+                let area = measure(&out).unwrap_or_else(|e| panic!("{name}, d {d}, area: {e}")).area;
+                assert!(rel(area, want) < 1e-3, "{name}, d {d}: {area} vs {want}"); // (measured on meshes)
+                assert!(notes.is_empty(), "{name}, d {d}: {notes:?}");
+                assert_eq!(sewn_soundly(&out), (true, 12), "{name}, d {d}");
+                assert_eq!((out.face_count(), out.shell_count(), edges(&out), out.record().vertices.len()), (5, 1, 16, 12), "{name}, d {d}");
+                offsets_of(&out, &all);
+            }
+        }
     }
 
     /// Faces closed on their own seams, sharing a closed edge of one vertex, stay sewn as main

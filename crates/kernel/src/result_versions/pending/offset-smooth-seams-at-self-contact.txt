@@ -1,0 +1,1 @@
+offset: Surface Offset keeps smooth seams when another moved edge touches the sheet (#34219)
