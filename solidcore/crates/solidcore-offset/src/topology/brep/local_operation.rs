@@ -1911,8 +1911,10 @@ pub(crate) fn local_operation_for_thread(
         r => r,
     };
     let Err(refused) = result else {
+        eprintln!("LOCAL ordinary=built brep={:?} selected={faces:?}", b.key());
         return result;
     };
+    eprintln!("LOCAL ordinary={refused:?} brep={:?} selected={faces:?}", b.key());
     if !matches!(
         refused.offset_failure(),
         Some(OffsetFailure::LoopsCross {
@@ -1935,7 +1937,14 @@ pub(crate) fn local_operation_for_thread(
     match attempted(k, b, faces, merged, notifications, how) {
         Ok(Some(swallowed)) => Ok(swallowed),
         Err(e) if e.is_unported_or_cancelled() => Err(e),
-        Ok(None) | Err(_) => Err(refused),
+        Ok(None) => {
+            eprintln!("LOCAL merge=uncertified brep={:?}", b.key());
+            Err(refused)
+        }
+        Err(e) => {
+            eprintln!("LOCAL merge={e:?} brep={:?}", b.key());
+            Err(refused)
+        }
     }
 }
 
@@ -6378,15 +6387,17 @@ mod tests {
         (body, top)
     }
 
-    /// Lowering the duct block's top to 8 merges two INNER loops at
-    /// (14,6,8) and (12,9,8). Both duct walls leave the top below it, so
-    /// `walls_part_at_crossings` is false. A discarded inner stretch lies
-    /// inside the outer loop, so `stretch.floor` is false: the first guard
-    /// in `cut_passing_walls` refuses it as `Unmerged`. There is no
-    /// outer/inner lens for that restricted cutter to remove. The general
-    /// arrangement must cut both walls and take the union of the openings.
-    /// The expected volumes are derived in `block_with_crossing_ducts`.
-    /// Without the merge retry the final local operation must fail too.
+    /// Lowering the duct block's top to 8 joins its two openings. The walls
+    /// already meet below the old top, so their corner edges can close before
+    /// crossing-loop resolution. The upper corner spans heights 10 to 12 and
+    /// is wholly consumed at height 8, even if the other support bounds an
+    /// inverted patch instead of squeezing its copy. The moved face must cut
+    /// its supports before they discard those patches. Volumes are
+    /// derived in `block_with_crossing_ducts`, including the overlap integral.
+    /// Exercise both the given-surface API and Offset Face's distance API: the
+    /// latter constructs the surface through a face use and visits closing events.
+    /// Before the repairs the given-surface path was measured to stop at
+    /// `EdgeVanishes`. The distance path is checked independently on a copy.
     #[test]
     fn an_inward_plane_merges_crossing_inner_loops_in_every_placement() {
         use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
@@ -6418,11 +6429,14 @@ mod tests {
                 };
                 let (mut b, top) = block_with_crossing_ducts(&mut k, swapped);
                 transform_matrix(&mut k, &mut b, &matrix, false).unwrap();
-                assert!(
-                    validation::check_brep(&mut k, &mut b, validation::CheckLevel::Level2)
-                        .unwrap()
-                        .is_valid()
-                );
+                let input_check = validation::check_brep_full(
+                    &mut k,
+                    &mut b,
+                    validation::CheckLevel::Level2,
+                    validation::ValidityScope::Body,
+                )
+                .unwrap();
+                assert!(input_check.is_valid(), "{input_check:?}");
                 let (before, manifold) = volume_and_manifold(&k, &mut b);
                 assert!(manifold && (before - 5286.0).abs() < 1e-7, "{before}");
                 let fu = face_ops::outer_faceuse(&b, top).unwrap().unwrap();
@@ -6445,38 +6459,28 @@ mod tests {
                 assert!(!bound.accepts(&mut k, &mut unchanged).unwrap());
                 let mut too_small = create_box(&mut k, Point3::ZERO, 28.0, 18.0, 2.0).unwrap();
                 assert!(!bound.accepts(&mut k, &mut too_small).unwrap());
-                // Pin the old construction's refusal as well as the repaired result.
-                let mut plain = b.clone_standing_for_self().unwrap();
-                let old = with_notifications(&mut plain, |plain, notes| {
-                    laddered(
-                        &mut k,
-                        plain,
-                        &[top],
-                        vec![target.clone()],
-                        notes,
-                        Choices {
-                            rounded_seam_joined: false,
-                            join_parted_corners: None,
-                        },
-                    )
-                })
-                .unwrap_err();
-                assert!(
-                    matches!(
-                        old.offset_failure(),
-                        Some(OffsetFailure::LoopsCross {
-                            crossing: LoopCrossing::Unmerged,
-                            ..
-                        })
-                    ),
-                    "{old:?}"
-                );
+                let mut by_distance = b.clone_standing_for_self().unwrap();
                 local_operation_simple(&mut k, &mut b, &[top], vec![target]).unwrap();
                 let check =
                     validation::check_brep(&mut k, &mut b, validation::CheckLevel::Level2).unwrap();
                 assert!(check.is_valid(), "{check:?}");
                 let (after, manifold) = volume_and_manifold(&k, &mut b);
                 assert!(manifold && (after - 3552.0).abs() < 1e-7, "{after}");
+                crate::offset::offset_faces::OffsetFacesExecutive::new()
+                    .offset_faces(&mut k, &mut by_distance, &[top], -4.0)
+                    .unwrap();
+                let check = validation::check_brep(
+                    &mut k,
+                    &mut by_distance,
+                    validation::CheckLevel::Level2,
+                )
+                .unwrap();
+                assert!(check.is_valid(), "{check:?}");
+                let (distance_volume, manifold) = volume_and_manifold(&k, &mut by_distance);
+                assert!(
+                    manifold && (distance_volume - 3552.0).abs() < 1e-7,
+                    "{distance_volume}"
+                );
             }
         }
     }
@@ -6502,6 +6506,7 @@ mod tests {
             .create_offset_surface(&k, if same { -1.0 } else { 1.0 }, b.tolerance())
             .unwrap()
             .unwrap();
+        let mut by_distance = b.clone_standing_for_self().unwrap();
         let mut plain = b.clone_standing_for_self().unwrap();
         with_notifications(&mut plain, |plain, notes| {
             laddered(
@@ -6524,11 +6529,139 @@ mod tests {
         assert_eq!(old, after);
         assert_eq!(plain.face_list().len(), b.face_list().len());
         assert_eq!(plain.edge_list().len(), b.edge_list().len());
+        crate::offset::offset_faces::OffsetFacesExecutive::new()
+            .offset_faces(&mut k, &mut by_distance, &[top], -1.0)
+            .unwrap();
+        let (distance_volume, manifold) = volume_and_manifold(&k, &mut by_distance);
+        assert!(manifold);
+        assert_eq!(distance_volume, after);
+        assert_eq!(by_distance.face_list().len(), b.face_list().len());
+        assert_eq!(by_distance.edge_list().len(), b.edge_list().len());
         assert!(
             validation::check_brep(&mut k, &mut b, validation::CheckLevel::Level2)
                 .unwrap()
                 .is_valid()
         );
+    }
+
+    fn stitch_plane_by_distance(k: &mut Kernel, b: &mut Brep, face: FaceId, distance: f64) {
+        let fu = face_ops::outer_faceuse(b, face).unwrap().unwrap();
+        let same = b.faceuse(fu).unwrap().orientation
+            == crate::nurbs::b_spline_surface_n_lib::p2::OrientType::Same;
+        let target = face_ops::surface(b, face)
+            .unwrap()
+            .unwrap()
+            .create_offset_surface(k, if same { distance } else { -distance }, b.tolerance())
+            .unwrap()
+            .unwrap();
+        with_notifications(b, |b, notes| {
+            laddered(
+                k,
+                b,
+                &[face],
+                vec![target],
+                notes,
+                Choices {
+                    rounded_seam_joined: false,
+                    join_parted_corners: None,
+                },
+            )
+        })
+        .unwrap();
+    }
+
+    /// The duct block with a raised rectangular rim is a pocket whose floor has
+    /// both upward rim walls and downward duct walls. The rim's outer section is
+    /// 28 * 18 and its opening is 24 * 14, so the rim section is 168. From the
+    /// duct integrals in `block_with_crossing_ducts`, lowering the floor to h
+    /// leaves `V_duct(h) + 168 * (16 - h)`: 5958 initially, 4896 at h = 8,
+    /// and 5694 at h = 11. The latter still has separate openings. These volumes
+    /// include the rim below the original floor; clipping the entire body at h
+    /// would incorrectly remove the raised rim. A mirror changes no volume.
+    /// The crossing move was measured to fail with `LoopsCross(Unmerged)`:
+    /// classifying the negative boundary alone did not repair it. The moved
+    /// floor must cut its walls before their inverted runs are discarded.
+    /// The neighbour is a compatibility guard and must keep
+    /// its ordinary construction, including its face and edge counts.
+    #[test]
+    fn a_pocket_floor_keeps_its_rim_when_its_inner_openings_join() {
+        use crate::boolean::api_brep::{boolean_difference, boolean_union};
+        use crate::topology::brep::mirror::transform_matrix;
+        for (mirrored, swapped) in [(false, false), (false, true), (true, false), (true, true)] {
+            for (distance, expected) in [(-4.0, 4896.0), (-1.0, 5694.0)] {
+                let mut k = Kernel {
+                    fixes: UpstreamFixes::all(),
+                    ..Kernel::default()
+                };
+                let (base, _) = block_with_crossing_ducts(&mut k, swapped);
+                let rim =
+                    create_box(&mut k, Point3::new(0.0, 0.0, 12.0), 28.0, 18.0, 4.0).unwrap();
+                let opening =
+                    create_box(&mut k, Point3::new(2.0, 2.0, 11.0), 24.0, 14.0, 6.0).unwrap();
+                let rim = boolean_difference(&mut k, rim, opening).unwrap();
+                let mut b = boolean_union(&mut k, base, rim).unwrap();
+                b.refresh_cached_topology();
+                let floor = bp1::faces(&b, None)
+                    .unwrap()
+                    .into_iter()
+                    .find(|&f| {
+                        let s = b.face(f).unwrap().surface.as_ref().unwrap();
+                        matches!(s.kind(), SurfaceKind::Plane(p)
+                            if p.evaluate_normal().z.abs() > 0.99
+                                && (p.position().origin().z - 12.0).abs() < 1e-9)
+                    })
+                    .unwrap();
+                if mirrored {
+                    transform_matrix(
+                        &mut k,
+                        &mut b,
+                        &[
+                            [-1.0, 0.0, 0.0, 0.0],
+                            [0.0, 1.0, 0.0, 0.0],
+                            [0.0, 0.0, 1.0, 0.0],
+                            [0.0, 0.0, 0.0, 1.0],
+                        ],
+                        false,
+                    )
+                    .unwrap();
+                }
+                let input_check = validation::check_brep_full(
+                    &mut k,
+                    &mut b,
+                    validation::CheckLevel::Level2,
+                    validation::ValidityScope::Body,
+                )
+                .unwrap();
+                assert!(input_check.is_valid(), "{input_check:?}");
+                let (before, manifold) = volume_and_manifold(&k, &mut b);
+                assert!(manifold && (before - 5958.0).abs() < 1e-7, "{before}");
+                let mut neighbour =
+                    (distance == -1.0).then(|| b.clone_standing_for_self().unwrap());
+                if let Some(plain) = &mut neighbour {
+                    stitch_plane_by_distance(&mut k, plain, floor, distance);
+                }
+                crate::offset::offset_faces::OffsetFacesExecutive::new()
+                    .offset_faces(&mut k, &mut b, &[floor], distance)
+                    .unwrap();
+                let check = validation::check_brep_full(
+                    &mut k,
+                    &mut b,
+                    validation::CheckLevel::Level2,
+                    validation::ValidityScope::Body,
+                )
+                .unwrap();
+                assert!(check.is_valid(), "{check:?}");
+                let (after, manifold) = volume_and_manifold(&k, &mut b);
+                assert!(manifold && (after - expected).abs() < 1e-7, "{after}");
+                if let Some(mut plain) = neighbour {
+                    let (ordinary, manifold) = volume_and_manifold(&k, &mut plain);
+                    assert!(manifold);
+                    assert_eq!(ordinary, after);
+                    assert_eq!(plain.face_list().len(), b.face_list().len());
+                    assert_eq!(plain.edge_list().len(), b.edge_list().len());
+                }
+            }
+        }
     }
 
     /// DM-1.1 (tangency-labs/solidcraft#16449): a move of (0, 3, -4), length 5, turned by

@@ -3178,6 +3178,15 @@ impl OffsetExecutive {
             // Not upstream (WR-345, tangency-labs/solidcore#854): an offset face whose loops
             // cross (an inner loop's offset grown past the outer loop's) is rebuilt from the
             // stretches of its loops that bound it, before the merge sees it.
+            // Carry material direction through the rebuild, including patches that
+            // turn over. Deriving it afterwards from the source face loses that turn.
+            let material_winding = self.operation() == OffsetOperation::LocalOperation
+                && self.merge_results()
+                && notifications.merge_identities.is_some()
+                && brep_is_manifold_solid(original)?;
+            if material_winding {
+                super::breakthrough::mark_void_side_orientations(self, original, notifications)?;
+            }
             self.resolve_crossing_loops(kernel, original, notifications)?;
 
             // (not upstream) each kept edge is the original edge on both its faces
@@ -3248,7 +3257,13 @@ impl OffsetExecutive {
                         self, kernel, original,
                     )?);
             if breakthrough {
-                super::breakthrough::mark_void_side_orientations(self, original, notifications)?;
+                if !material_winding {
+                    super::breakthrough::mark_void_side_orientations(
+                        self,
+                        original,
+                        notifications,
+                    )?;
+                }
                 self.set_merge_results(true);
             }
             // (not upstream) stitched, not merged, a local operation's faces keep their ids

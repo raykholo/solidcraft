@@ -2829,7 +2829,17 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 };
                 let ((b0, id0), (b1, id1)) = (entity(v0)?, entity(v1)?);
                 let growths = absorbed_pair_growths([(b0, id0, raised0), (b1, id1, raised1)])?;
-                if let Some((_, needed, fits_below)) = first_reaching(&growths) {
+                if let Some((v, needed, fits_below)) = first_reaching(&growths) {
+            eprintln!("REACH needed={needed:?} fits={fits_below:?}");
+            for g in growths.iter().filter(|g| g.vertex == v) {
+                { let (b, entity) = g.vertex;
+                    eprintln!("REACH brep={b:?} entity={entity:?} tolerance={:?}", g.tolerance);
+                }
+                for &(far, apart, tolerance) in &g.reach {
+                    let entity = far;
+                    eprintln!("REACH far={entity:?} apart={apart:?} tolerance={tolerance:?}");
+                }
+            }
                     return Err(Failure::new(
                         OP_ABSORBED_PAIR,
                         BooleanFailure::MergedVertexReaches { needed, fits_below },
