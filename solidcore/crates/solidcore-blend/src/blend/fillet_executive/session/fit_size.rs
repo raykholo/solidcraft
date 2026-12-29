@@ -1767,6 +1767,9 @@ pub fn largest_size_on_its_faces(
             if found.is_none_or(|(r, _, _, _)| least < r) {
                 let t = ivl.evaluate(smos_max(0.0, smos_min(1.0, least_at)));
                 found = Some((least, face, Some(curve.evaluate_point(k, t)?), e));
+                eprintln!(
+                    "DIAG fit blended={blended:?} kind={kind:?} t={t} bound={found:?}"
+                );
             }
         }
     }

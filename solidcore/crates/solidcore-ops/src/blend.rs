@@ -2693,6 +2693,10 @@ fn pass_on(
         let mut step = prepared
             .and_then(|()| s.create_corners(k, None))
             .map(|()| Ok(Vec::new()));
+        eprintln!(
+            "DIAG corners prepared={prepared_ok} error={:?} info={:?}",
+            step.as_ref().err(), s.error_info()
+        );
         if s.rolled_past_a_wall() {
             note_wall_roll();
         }
@@ -2731,10 +2735,12 @@ fn pass_on(
             // the marks go with the session: read them before it drops
             Ok(Ok(set_back)) => match s.do_filleting(k, None) {
                 Ok(()) => {
+                    eprintln!("DIAG filleting built info={:?}", s.error_info());
                     note_carried_past(s.size_carried_past());
                     s.corner_patch_faces().map(|marked| Ok((set_back, marked)))
                 }
                 Err(e) => {
+                    eprintln!("DIAG filleting failed error={e:?} info={:?}", s.error_info());
                     if p.overflow.is_some()
                         && s.error_info().code == FilletErrorType::OverflowFirst as i32
                     {

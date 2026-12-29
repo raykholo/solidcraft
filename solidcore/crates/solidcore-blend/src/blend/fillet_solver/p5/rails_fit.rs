@@ -1477,6 +1477,10 @@ impl FilletSolver {
                 let intervals = intervals
                     .ok_or_else(|| SolidError::blend_null_defect(OP, LENT_CLASSIFICATION))?;
 
+                eprintln!(
+                    "DIAG rail edge={filleted:?} rail={rail:?} face={face:?} intervals={intervals:?}"
+                );
+
                 let run_on = match filleted {
                     Some(e) => run_on_edges(target, fillets, context.corners(), e, rail)?,
                     None => Vec::new(),
@@ -2064,6 +2068,9 @@ impl FilletSolver {
         if rides_edges {
             solver.solver_mut().ridden_edges = ridden_edges;
         }
+        eprintln!(
+            "DIAG rails edge={filleted:?} fit={fit} wraps={wraps_past_both_ends} into_material={into_material} exits={left_across:?} returns={return_across:?}"
+        );
         Ok((
             RailsFit {
                 fit,

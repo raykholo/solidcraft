@@ -22,6 +22,73 @@ fn bottom_rounds() -> Session {
     s
 }
 
+/// Diagnostic for #25071: retain the complete embossed glyph and identify the first failing
+/// blend stage with `.lane/PROBE.diff`. This deliberately records either blend outcome; it
+/// does not bless a refusal as the expected geometry.
+#[test]
+fn diagnose_rounds_on_an_m_embossed_on_a_cylinder() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius":40,"height":100,"body_name":"Cup"}));
+    run(&mut s, "sketch.create", json!({"plane":{"origin":[40,0,50],"x_dir":[0,1,0],"y_dir":[0,0,1]},"name":"Letter"}));
+    // Empty font selects the embedded regular Liberation Sans, independent of installed fonts.
+    run(&mut s, "sketch.text", json!({"text":"M","at":[0,-12],"height":24,"align":"center","font":""}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.emboss", json!({"sketch":"Letter","depth":1,"mode":"emboss","face":[40,0,50],"targets":["Cup"]}));
+
+    let faces = run(&mut s, "model.faces", json!({"body":"Cup"}));
+    let caps: Vec<usize> = faces["faces"]
+        .as_array()
+        .expect("listed faces")
+        .iter()
+        .filter(|f| f["cylinder"]["radius"].as_f64() == Some(41.0))
+        .map(|f| f["index"].as_u64().expect("cap index") as usize)
+        .collect();
+    assert_eq!(caps.len(), 1, "one raised cap: {faces}");
+    let edges = {
+        let state = s.model.state();
+        let body = &state.body("Cup").expect("embossed Cup").body;
+        assert!(body.validity().is_empty(), "{:?}", body.validity());
+        // Green's integral over the embedded M is -10777541/12 font units squared:
+        // chord terms -1793316.5/2, quadratic corrections -4410.5/3. The cap height is
+        // 1409 units, so A = 10777541/12 * (24/1409)^2 = 517321968/1985281 mm².
+        // The wrap's Jacobian is rho/40: V = 160000*pi + A*(41²-40²)/80.
+        let area = 517_321_968.0 / 1_985_281.0;
+        let expected = 160_000.0 * std::f64::consts::PI + area * 81.0 / 80.0;
+        let actual = solidcraft_kernel::measure(body).expect("emboss volume").volume;
+        assert!((actual - expected).abs() < 1e-3, "emboss volume {actual}, expected {expected}");
+        eprintln!("DIAG embossed_record {}", serde_json::to_string(body.try_record().expect("emboss record")).expect("record JSON"));
+        let query = solidcraft_kernel::query::Query::of(body);
+        (0..body.edge_count()).filter(|&e| query.edge_faces(e).iter().any(|f| caps.contains(f))).collect::<Vec<_>>()
+    };
+    assert_eq!(edges.len(), 23, "the reported glyph's top edges: {edges:?}");
+
+    let diagnose = |command: &str, radius: f64, picked: &[usize]| {
+        let mut copy = s.scratch();
+        let picks: Vec<Value> = picked.iter().map(|&index| json!({"body":"Cup","index":index})).collect();
+        let params = if command == "solid.fillet" {
+            json!({"edges":picks,"radius":radius,"tangent_chain":false})
+        } else {
+            json!({"edges":picks,"distance":radius,"tangent_chain":false})
+        };
+        eprintln!("DIAG begin {command} size={radius} edges={picked:?}");
+        match copy.execute(command, &params) {
+            Ok(reply) => {
+                eprintln!("DIAG built {command} size={radius} edges={picked:?} reply={reply}");
+                let state = copy.model.state();
+                let body = &state.body("Cup").unwrap_or_else(|| panic!("{command} {radius} {picked:?}: missing Cup")).body;
+                eprintln!("DIAG result validity={:?} measure={:?}", body.validity(), solidcraft_kernel::measure(body));
+            }
+            Err(error) => eprintln!("DIAG refused {command} size={radius} edges={picked:?}: {error}"),
+        }
+    };
+    diagnose("solid.fillet", 0.1, &edges);
+    diagnose("solid.fillet", 0.3, &edges);
+    diagnose("solid.chamfer", 0.3, &edges);
+    for &edge in &edges {
+        diagnose("solid.fillet", 0.3, &[edge]);
+    }
+}
+
 fn volume(s: &mut Session) -> f64 {
     let value = run(s, "inspect.measure", json!({}));
     assert_eq!(value["body_count"], 1);
