@@ -513,6 +513,125 @@ fn meshed(b: &brep::Brep, spec: &MeshSpec, size: f64, size_at: Option<&(dyn Fn(P
     }
 }
 
+/// The dimensions reported for the isolated cylindrical sheet: radius 0.9 mm, height 4.6 mm,
+/// angle 3.1448 rad. This reconstructs that geometry, not the unavailable STEP control net.
+/// Four exact rational quadratic arcs share their parameters with the surface; the two
+/// generators are degree-one B-splines, so they take the spline edge-sampling branch.
+fn small_cylindrical_sheet(sweep: f64, rotated: bool) -> brep::Brep {
+    let radius = 0.9;
+    let height = 4.6;
+    let orient = |[x, y, z]: [f64; 3]| if rotated { [z, y, -x] } else { [x, y, z] };
+    let control = |i: u32, z: f64| {
+        let angle = sweep * f64::from(i) / 8.0;
+        let weight = if i & 1 == 0 { 1.0 } else { det::cos(sweep / 8.0) };
+        let [x, y, z] = orient([radius * det::cos(angle), radius * det::sin(angle), z * weight]);
+        [x, y, z, weight]
+    };
+    let point = |angle: f64, z: f64| orient([radius * det::cos(angle), radius * det::sin(angle), z]);
+    let points = [point(0.0, 0.0), point(sweep, 0.0), point(sweep, height), point(0.0, height)];
+    let knots = vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0];
+    let arc = |z: f64| brep::Curve::RationalSpline {
+        knots: knots.clone(),
+        homogeneous: (0..=8).map(|i| control(i, z)).collect(),
+    };
+    let line = |a: usize, b: usize| brep::Curve::Spline {
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        points: vec![points[a], points[b]],
+    };
+    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let mut edges = Vec::new();
+    let mut uses = Vec::new();
+    for (position, (curve, vertices, forward)) in (0u32..).zip([
+        (arc(0.0), [0, 1], true),
+        (line(1, 2), [1, 2], true),
+        (arc(height), [3, 2], false),
+        (line(0, 3), [0, 3], false),
+    ]) {
+        edges.push(brep::Edge {
+            curve,
+            nurbs: None,
+            interval: [0.0, 1.0],
+            vertices,
+            tolerance: 1e-6,
+            uses: vec![brep::EdgeUseRef { face: 0, r#loop: 0, position, upper: !forward }],
+        });
+        uses.push(brep::OrientedEdge {
+            edge: position,
+            forward,
+            pcurve: brep::Curve2::Spline {
+                knots: vec![0.0, 0.0, 1.0, 1.0],
+                points: vertices.map(|i| uv[i as usize]).to_vec(),
+            }.into(),
+        });
+    }
+    brep::Brep {
+        version: brep::VERSION,
+        tolerance: 1e-6,
+        regions: vec![brep::Region { shells: vec![0], void: false }],
+        shells: vec![brep::Shell::Faces { faces: vec![brep::OrientedFace { face: 0, forward: true }], wires: Vec::new() }],
+        faces: vec![brep::Face {
+            surface: brep::Surface::Cylinder {
+                frame: brep::Frame { origin: [0.0; 3], x_axis: orient([1.0, 0.0, 0.0]), y_axis: orient([0.0, 1.0, 0.0]) },
+                radius,
+            },
+            nurbs: Some(brep::Surface::RationalSpline {
+                u_knots: knots,
+                v_knots: vec![0.0, 0.0, 1.0, 1.0],
+                homogeneous: (0..=8).map(|i| vec![control(i, 0.0), control(i, height)]).collect(),
+            }.into()),
+            domain: [[0.0, 1.0]; 2],
+            loops: vec![brep::Loop::Edges { edges: uses }],
+        }],
+        edges,
+        vertices: points.into_iter().map(|point| brep::Vertex { point, tolerance: 1e-6 }).collect(),
+    }
+}
+
+#[test]
+fn isolated_small_cylindrical_sheets_with_spline_sides_keep_their_chord() {
+    let chord = 0.001;
+    for (sweep, rotated) in [(3.1448, false), (3.1448, true), (std::f64::consts::FRAC_PI_2, false)] {
+        let case = format!("sweep {sweep}, rotated {rotated}");
+        let b = small_cylindrical_sheet(sweep, rotated);
+        b.validate().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let width = 0.9 * (1.0 - det::cos(sweep.min(std::f64::consts::PI)));
+        let depth = 0.9 * (1.0 - det::sin(sweep).min(0.0));
+        let diagonal = det::hypot(det::hypot(width, depth), 4.6);
+        let (plan, stats) = crate::mesh(&b, &MeshSpec::chord(chord), diagonal, None)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert!(stats.unmeshed.is_empty() && stats.over_tolerance.is_empty() && stats.edges_capped.is_empty(), "{case}: {stats:?}");
+        let (mesh, refused) = plan.welded().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert!(refused.is_empty() && !mesh.triangles.is_empty(), "{case}: {refused:?}");
+        let local = |p: P| if rotated { Vec3::new(-p.z, p.y, p.x) } else { Vec3::new(p.x, p.y, p.z) };
+        let mut area = 0.0;
+        let mut sides = BTreeMap::<(u32, u32), usize>::new();
+        for t in &mesh.triangles {
+            let [a, b, c] = t.map(|i| local(mesh.positions[i as usize]));
+            let normal = (b - a).cross(c - a);
+            assert!(normal.dot(Vec3::new(a.x + b.x + c.x, a.y + b.y + c.y, 0.0)) > 0.0, "{case}: inverted triangle {t:?}");
+            area += 0.5 * normal.len();
+            let [a, b, c] = [a, b, c].map(|p| Vec3::new(p.x, p.y, 0.0));
+            // All projected corners lie in one open half-plane. Thus the projected triangle's
+            // nearest point to the axis is on one of its sides, including degenerate projections.
+            // This bounds every point of the facet against the cylinder, not just its centroid.
+            assert!(a.dot(b) > 0.0 && a.dot(c) > 0.0, "{case}: facet spans the cylinder");
+            let nearest = Vec3::ZERO.dist_to_segment(a, b)
+                .min(Vec3::ZERO.dist_to_segment(b, c))
+                .min(Vec3::ZERO.dist_to_segment(c, a));
+            assert!(0.9 - nearest <= chord + 1e-12, "{case}: facet {t:?} sags {} mm", 0.9 - nearest);
+            for [i, j, _] in (0..3).map(|k| super::rot3(*t, k)) {
+                *sides.entry((i.min(j), i.max(j))).or_default() += 1;
+            }
+        }
+        assert!(sides.values().all(|&uses| uses <= 2), "{case}: non-manifold side");
+        // Integral of |S_u x S_v|: r * sweep * height = 13.019472 mm² for the reported sheet,
+        // 2.07*pi mm² for the quarter cylinder. A 0.001 mm sag on radius 0.9 spans <0.1 rad;
+        // sin(0.1)/0.1 > 0.998, so a one-percent area bound leaves room for faceting and rounding.
+        let expected = 0.9 * sweep * 4.6;
+        assert!((area - expected).abs() < 0.01 * expected, "{case}: area {area}, expected {expected} mm²");
+    }
+}
+
 /// The plate a ball is sunk into (#14915) on the mesh path: no needle on the plate's top face,
 /// nothing folded anywhere, and closed. The display path on this body (`plan` at
 /// `MeshTolerance::display_of(98.44)`, a chord of 0.098 mm) leaves needles on the top face round

@@ -16201,3 +16201,16 @@ fn each_narrow_side_goes_whatever_else_the_part_fails() {
         assert_eq!(issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), faces == 7, "{off}: {issues:?}");
     }
 }
+
+#[test]
+fn isolated_reported_spline_face_chord_diagnostic() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.lane/face_85.step");
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("original face_85 STEP at {path}: {e}"));
+    let imported = step_import(&text).unwrap_or_else(|e| panic!("original face_85 STEP: {e:?}"));
+    assert_eq!(imported.bodies.len(), 1, "{:?}", imported.warnings);
+    eprintln!("DIAG import warnings={:?}", imported.warnings);
+    let (mesh, stats) = imported.bodies[0].body.export_mesh(&crate::MeshSpec::chord(0.001))
+        .unwrap_or_else(|e| panic!("original face_85 export mesh: {e:?}"));
+    eprintln!("DIAG export vertices={} triangles={} stats={stats:#?}", mesh.positions.len(), mesh.triangles.len());
+    assert!(!mesh.triangles.is_empty());
+}

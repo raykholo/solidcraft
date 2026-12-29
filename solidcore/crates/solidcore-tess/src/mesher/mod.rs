@@ -347,6 +347,7 @@ fn plan_with_stations(
     purpose: Purpose<'_>,
     stations: &[Vec<f64>],
 ) -> Result<(TessPlan, PlanStats)> {
+    eprintln!("DIAG input tol={tol:.17e} record={b:#?}");
     let faces = &b.faces;
     let Prepared {
         rules,
@@ -471,6 +472,7 @@ fn plan_with_stations(
                         } else {
                             Sides::Split
                         };
+                        eprintln!("DIAG round face={fi} round={round} sides={sides:?}");
                         Purpose::Mesh(Shape { sides, inside: inside.get(fi).filter(|_| round >= CARRY_FROM).map_or(&[], Vec::as_slice), ..shape })
                     }
                     None => Purpose::Display,
@@ -5371,6 +5373,8 @@ fn plan_face_split(
         if matches!(purpose, Purpose::Display) {
             refinement.flip(s, tol, &poles, &all, &mut triangles);
         }
+        eprintln!("DIAG finished face={fi} kind={kind} tol={tol:.17e} caps={caps:?} shape={unshaped:?}");
+        sag::diagnose(s, &poles, &fixed, &all, &triangles, tol);
         // Measure finished triangles with their held positions when a bound or a remaining
         // departure involving the shared boundary can leave them outside the tolerance.
         if !caps.is_empty()

@@ -109,6 +109,7 @@ pub(crate) fn refine(s: &super::poles::Face, tol: f64, poles: &Poles, fixed: &[V
         split_side(tris, &mut sides, edge, vertex);
     }
     let mut queue: Vec<u32> = (0..tris.len() as u32).rev().collect();
+    let mut diagnosed_stops = 0usize;
     while let Some(ti) = queue.pop() {
         if uv.len() >= limit {
             return Refinement { capped: true, pos, displaced, sides: None };
@@ -163,7 +164,15 @@ pub(crate) fn refine(s: &super::poles::Face, tol: f64, poles: &Poles, fixed: &[V
                     continue;
                 }
             }
-            _ => continue,
+            _ => {
+                let center = (surface_corner(t[0], pa) + surface_corner(t[1], pb) + surface_corner(t[2], pc)) * (1.0 / 3.0);
+                let center_sag = off(mean(&[qa, qb, qc]), center);
+                if center_sag > tol && diagnosed_stops < 8 {
+                    eprintln!("DIAG low_inner_sag triangle={ti} uv={:?} inner={worst:?} center_sag={center_sag:.17e} tol={tol:.17e}", [qa, qb, qc]);
+                    diagnosed_stops += 1;
+                }
+                continue;
+            }
         };
         // Splitting a triangle's shorter side leaves a child with its long side and a wider
         // angle, and where the long side's middle lies on the surface (a section with an
@@ -313,6 +322,59 @@ fn triangle_sag(s: &super::poles::Face, poles: &Poles, uv: &[[f64; 2]], t: &[u32
         off(poles.mean(&[qb, qc]), (b + c) * 0.5),
         off(poles.mean(&[qc, qa]), (c + a) * 0.5),
     ]
+}
+
+/// Diagnostic only: compare the retained mesh with the same triangulation on its support.
+pub(super) fn diagnose(s: &super::poles::Face, poles: &Poles, fixed: &[Vec3], uv: &[[f64; 2]], tris: &[[u32; 3]], tol: f64) {
+    let actual = |i: u32| fixed.get(i as usize).copied().or_else(|| point_at(s, *uv.get(i as usize)?));
+    let support = |i: u32| point_at(s, *uv.get(i as usize)?);
+    let mut displaced = (0.0_f64, None);
+    for (i, (&held, &q)) in fixed.iter().zip(uv).enumerate() {
+        if let Some(on) = point_at(s, q) {
+            let gap = held.dist(on);
+            if gap > displaced.0 {
+                displaced = (gap, Some((i, q, held, on)));
+            }
+        }
+    }
+    eprintln!("DIAG boundary maximum_gap={displaced:?}");
+    let witness_point = point_at(s, [3.4829, 1.76173]);
+    let mut nearest = (f64::INFINITY, None);
+    let mut residuals = 0usize;
+    for (ti, t) in tris.iter().enumerate() {
+        let held = triangle_sag(s, poles, uv, t, &actual);
+        let intrinsic = triangle_sag(s, poles, uv, t, &support);
+        if held.into_iter().chain(intrinsic).any(|d| d.is_none_or(|d| d > tol)) {
+            if residuals < 8 {
+                let params = t.map(|i| uv.get(i as usize));
+                eprintln!("DIAG residual triangle={ti} ids={t:?} uv={params:?} held={held:?} support={intrinsic:?} positions={:?}", t.map(actual));
+            }
+            residuals += 1;
+        }
+        if let (Some(p), [Some(a), Some(b), Some(c)]) = (witness_point, t.map(actual)) {
+            let n = (b - a).cross(c - a);
+            let n2 = n.dot(n);
+            let inside = [(a, b), (b, c), (c, a)].into_iter().all(|(x, y)| n.dot((y - x).cross(p - x)) >= 0.0);
+            let distance = if n2 > 0.0 && inside {
+                (p - a).dot(n).abs() / n2.sqrt()
+            } else {
+                p.dist_to_segment(a, b).min(p.dist_to_segment(b, c)).min(p.dist_to_segment(c, a))
+            };
+            if distance < nearest.0 {
+                nearest = (distance, Some(ti));
+            }
+        }
+        // The issue's witness is in the native chart of a rational STEP surface.
+        // Log the containing chart triangle, not a claim that it is the nearest 3D triangle.
+        let [Some(a), Some(b), Some(c)] = t.map(|i| uv.get(i as usize).copied()) else { continue };
+        let witness = [3.4829, 1.76173];
+        let orient = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]) * (witness[1] - a[1]) - (b[1] - a[1]) * (witness[0] - a[0]);
+        let signs = [orient(a, b), orient(b, c), orient(c, a)];
+        if !flat_in_uv(a, b, c) && (signs.iter().all(|x| *x >= 0.0) || signs.iter().all(|x| *x <= 0.0)) {
+            eprintln!("DIAG witness triangle={ti} uv={:?} point={:?} positions={:?} held={held:?} support={intrinsic:?}", [a, b, c], witness_point, t.map(actual));
+        }
+    }
+    eprintln!("DIAG final residual_triangles={residuals} triangles={} witness_point={witness_point:?} witness_nearest={nearest:?}", tris.len());
 }
 
 /// Which parameter directions the surface is collapsed along at each node of a face's
