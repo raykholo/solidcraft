@@ -1,0 +1,1 @@
+blend: circular rounds whose sections close at nonzero radius keep a smooth tangent plane at the pole (#24642)

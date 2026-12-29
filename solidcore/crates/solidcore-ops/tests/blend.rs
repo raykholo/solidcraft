@@ -25848,6 +25848,93 @@ fn a_wing_through_its_cusps_rolls_over_alike_on_either_side() {
     }
 }
 
+/// A stadium base 40 x 24 between its radius-12 ends, 8 high, and a radius-12 boss
+/// another 8 high at one end (#24642). Before rounding, V = 7680 + 2304 pi.
+/// Rounding the top rim and boss foot at 2 leaves the extrema x = +/-32,
+/// y = +/-12, z = 0 and 16: size 64 x 24 x 16, also after an inward bottom-open
+/// shell. At each shrinking section the exact pole is (boss_x, +/-12, 6),
+/// with tangent plane y = +/-12 and principal radii 16 and -2, not a cone tip.
+#[test]
+fn a_stadium_with_both_rounds_shells_through_its_smooth_poles() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    rig_fixes();
+    for (case, boss_x, turned, foot, wall) in [
+        ("both rounds", -20.0, false, true, 1.5),
+        ("both rounds thin wall", -20.0, false, true, 0.3),
+        ("boss at other end", 20.0, false, true, 1.5),
+        ("quarter turn", -20.0, true, true, 1.5),
+        ("top rim alone", -20.0, false, false, 1.5),
+    ] {
+        let mut body = make_box([-20.0, -12.0, 0.0], [40.0, 24.0, 8.0])
+            .unwrap_or_else(|e| panic!("{case}: base: {e}"));
+        for x in [-20.0, 20.0] {
+            let cap = make_cylinder([x, 0.0, 0.0], 12.0, 8.0)
+                .unwrap_or_else(|e| panic!("{case}: cap {x}: {e}"));
+            body = boolean(body, cap, BooleanOp::Union)
+                .unwrap_or_else(|e| panic!("{case}: join cap {x}: {e}"))
+                .unwrap_or_else(|| panic!("{case}: cap {x} left no body"));
+        }
+        let boss = make_cylinder([boss_x, 0.0, 8.0], 12.0, 8.0)
+            .unwrap_or_else(|e| panic!("{case}: boss: {e}"));
+        body = boolean(body, boss, BooleanOp::Union)
+            .unwrap_or_else(|e| panic!("{case}: join boss: {e}"))
+            .unwrap_or_else(|| panic!("{case}: boss left no body"));
+        let want = 7680.0 + 2304.0 * PI;
+        let got = body
+            .volume(1e-10)
+            .unwrap_or_else(|e| panic!("{case}: unrounded volume: {e}"));
+        assert!((got - want).abs() < 1e-6, "{case}: {got} != {want}");
+        if turned {
+            body.transform(&[
+                [0.0, 1.0, 0.0, 0.0],
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{case}: turn: {e}"));
+        }
+        let point = |[x, y, z]: [f64; 3]| if turned { [-y, x, z] } else { [x, y, z] };
+        let rim_x = if boss_x < 0.0 { 32.0 } else { -32.0 };
+        let mut edges = vec![edge_at(&body, point([rim_x, 0.0, 8.0]))];
+        if foot {
+            let foot_x = if boss_x < 0.0 { -8.0 } else { 8.0 };
+            edges.push(edge_at(&body, point([foot_x, 0.0, 8.0])));
+        }
+        blend(&body, Blend::Round, &edges, &[2.0], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{case}: rounds: {e}"));
+        let (_, order) = body
+            .to_record()
+            .unwrap_or_else(|e| panic!("{case}: rounded record: {e}"));
+        let bottom = body
+            .face_at(&order, [0.0; 3], 1e-6)
+            .unwrap_or_else(|e| panic!("{case}: pick bottom: {e}"))
+            .unwrap_or_else(|| panic!("{case}: no bottom face"));
+        solidcore_ops::shell(&body, &order, &[bottom], -wall)
+            .unwrap_or_else(|e| panic!("{case}: shell {wall}: {e}"));
+        let check = body
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{case}: check: {e}"));
+        assert!(check.is_valid(), "{case}: {}", check.text);
+        let (lo, hi) = body
+            .bounds()
+            .unwrap_or_else(|e| panic!("{case}: bounds: {e}"));
+        let half = if turned { [12.0, 32.0] } else { [32.0, 12.0] };
+        for (axis, want_lo, want_hi) in [
+            (0, -half[0], half[0]),
+            (1, -half[1], half[1]),
+            (2, 0.0, 16.0),
+        ] {
+            assert!(
+                (lo[axis] - want_lo).abs() < 1e-6 && (hi[axis] - want_hi).abs() < 1e-6,
+                "{case}: axis {axis}: [{}, {}] != [{want_lo}, {want_hi}]",
+                lo[axis],
+                hi[axis]
+            );
+        }
+    }
+}
+
 /// The plate of tangency-labs/solidcore#3750 (a public test case from the in-app reporter): its
 /// kernel case's operand `b250` and the edges the case's blend picks, every edge of the plate's
 /// top face.

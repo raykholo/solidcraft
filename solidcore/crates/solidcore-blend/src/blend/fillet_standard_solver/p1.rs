@@ -3312,6 +3312,85 @@ fn equalise_singular_rows(
     Ok(surface)
 }
 
+/// A minor circular section closing at nonzero radius has a smooth pole: to first
+/// order its arc is its chord. Its leaving tangents therefore lie in the plane of
+/// the two rails' tangents, even when those tangents are not parallel. Interpolating
+/// sections without this constraint can put the inner control points off that plane,
+/// making a cone whose inward offsets fold at every distance.
+///
+/// Keep the rail columns and weights, and impose that plane on the first interior
+/// row. Only an exactly point-valued end section is taken; a ball whose radius
+/// vanishes is left alone (its point can really be sharp). The parallel-tangent case
+/// belongs to `equalise_singular_rows`.
+fn planar_point_section_rows(
+    k: &Kernel,
+    mut surface: BSplineSurface,
+    centre: &Curve,
+    sections: &[BSplineCurve],
+    params: &[f64],
+    tolerance: f64,
+) -> Result<BSplineSurface> {
+    const OP: &str = "blend::fillet_standard_solver::p1::planar_point_section_rows";
+    let form = ControlPointForm::EuclideanRational;
+    let nu = surface.number_control_points(SurfParamType::U);
+    let nv = surface.number_control_points(SurfParamType::V);
+    let (Some(last_u), Some(last_v), Some(before_last)) =
+        (nu.checked_sub(1), nv.checked_sub(1), nu.checked_sub(2))
+    else {
+        return Ok(surface);
+    };
+    for (section, t, boundary, row) in [
+        (sections.first(), params.first(), 0, 1),
+        (sections.last(), params.last(), last_u, before_last),
+    ] {
+        k.check_cancelled(OP)?;
+        let (Some(section), Some(&t)) = (section, t) else {
+            continue;
+        };
+        let (pole, _) = section.control_point(form, 0)?;
+        let mut point_section = true;
+        for j in 1..section.number_control_points()? {
+            point_section &= section.control_point(form, j)?.0 == pole;
+        }
+        let ball_centre = centre.evaluate_point(k, t)?;
+        eprintln!(
+            "DIAG pole-side boundary={boundary} row={row} point_section={point_section} pole={pole:?} centre={ball_centre:?} tolerance={tolerance:e}"
+        );
+        if !point_section || ball_centre.distance(pole) <= tolerance {
+            continue;
+        }
+        let (first, _) = surface.control_point(form, row, 0)?;
+        let (last, _) = surface.control_point(form, row, last_v)?;
+        let Ok(normal) = (first - pole).cross(last - pole).unitize() else {
+            eprintln!("DIAG pole-parallel pole={pole:?} first={first:?} last={last:?}");
+            continue;
+        };
+        let sphere_normal = (pole - ball_centre).unitize()?;
+        eprintln!(
+            "DIAG pole-plane pole={pole:?} normal={normal:?} sphere_normal={sphere_normal:?} rail_normal_components=({:e},{:e})",
+            (first - pole).dot(sphere_normal),
+            (last - pole).dot(sphere_normal),
+        );
+        for j in 0..nv {
+            k.check_cancelled(OP)?;
+            // The prescribed point section stays one point after the skin's solve.
+            let (_, weight) = surface.control_point(form, boundary, j)?;
+            surface.set_control_point(form, boundary, j, pole, weight)?;
+            if j != 0 && j != last_v {
+                let (point, weight) = surface.control_point(form, row, j)?;
+                let planar = point - normal * (point - pole).dot(normal);
+                eprintln!(
+                    "DIAG pole-row pole={pole:?} column={j} before={point:?} after={planar:?} off_plane={:e} corrected={:e}",
+                    (point - pole).dot(normal),
+                    (planar - pole).dot(normal),
+                );
+                surface.set_control_point(form, row, j, planar, weight)?;
+            }
+        }
+    }
+    Ok(surface)
+}
+
 /// Not upstream (WR-20446): makes a skin C1 across its seam when its first and last sections
 /// are one section (a round closing smoothly on itself along a closed edge). Upstream skins
 /// the ring as an open strip, so the rows next to its two ends come from independent end
@@ -3804,6 +3883,14 @@ impl CircularCrossSectionFsg {
             homogeneous_spacing: false,
         };
         let fillet_surface = BSplineSurface::create_skinned_surface(k, &sections, opts)?;
+        eprintln!(
+            "DIAG circular-skin approximate={} mirror={} complement={} varying={} sections={}",
+            self.approximate_arcs,
+            self.mirror,
+            self.complement,
+            ball_radius_varies,
+            sections.len(),
+        );
 
         // We have a case where the rail curves start off in the same direction,
         // because the surfaces are not only tangent at one end but also both locally
@@ -3812,6 +3899,22 @@ impl CircularCrossSectionFsg {
         // internal points on that first internal row that are not the same.  We fix this
         // by making them all the same.  This means that all of the u-derivatives at the
         // singularity will be parallel: that's legal and doesn't cause problems. [B597]
+        let fillet_surface = if !self.approximate_arcs
+            && !self.mirror
+            && !self.complement
+            && !ball_radius_varies
+        {
+            planar_point_section_rows(
+                k,
+                fillet_surface,
+                center_line,
+                &sections,
+                &params,
+                approx_tol_3d,
+            )?
+        } else {
+            fillet_surface
+        };
         let fillet_surface = equalise_singular_rows(k, fillet_surface, OP)?;
         equalise_closed_seam_rows(k, fillet_surface, approx_tol_3d, OP)
     }
@@ -4934,6 +5037,85 @@ mod tests {
         fs.set_fillet_law_interval(Extent1d::from_min_max(2.0, 3.0));
         assert_eq!(fs.fillet_law_interval().max(), 3.0);
         assert_eq!(fs.jacobian_size(), 5);
+    }
+
+    #[test]
+    fn a_closing_circle_keeps_a_planar_pole_row_without_moving_its_rails() {
+        use crate::nurbs::b_spline_surface::{BSplineSurfaceForm, CanonicalSurfaceData};
+
+        let k = Kernel::default();
+        for sign in [-1.0, 1.0] {
+            // A quadratic point row at the origin. The rail tangents span y = 0;
+            // the interpolated middle point's y = 0.001 would make a cone there.
+            let points = [
+                p(0.0, 0.0, 0.0),
+                p(0.0, 0.0, 0.0),
+                p(0.0, 0.0, 0.0),
+                p(sign, 0.0, 0.0),
+                p(0.5 * sign, 0.001, 0.5),
+                p(0.0, 0.0, 1.0),
+                p(2.0 * sign, 1.0, 0.0),
+                p(sign, 1.0, 1.0),
+                p(0.0, 1.0, 2.0),
+            ];
+            let surface = BSplineSurface::create_canonical(&CanonicalSurfaceData {
+                u_degree: 2,
+                v_degree: 2,
+                control_points: &points,
+                form: BSplineSurfaceForm::Unspecified,
+                u_multiplicities: &[3, 3],
+                v_multiplicities: &[3, 3],
+                u_knots: &[0.0, 1.0],
+                v_knots: &[0.0, 1.0],
+                knot_type: crate::nurbs::b_spline_curve::KnotType::Unspecified,
+                weights: Some(&[1.0, 0.9, 1.0, 1.0, 0.8, 1.0, 1.0, 0.9, 1.0]),
+                uv_domain: None,
+            })
+            .unwrap_or_else(|e| panic!("sign {sign}: net: {e}"));
+            let sections = [
+                BSplineCurve::create_point_curve(Vec3::ZERO)
+                    .unwrap_or_else(|e| panic!("sign {sign}: pole: {e}")),
+                line(points[6], points[8]),
+            ];
+            let centre = Curve::from(line(p(0.0, -2.0, 0.0), p(sign, -2.0, 1.0)));
+            let fixed = planar_point_section_rows(
+                &k,
+                surface.copy(),
+                &centre,
+                &sections,
+                &[0.0, 1.0],
+                1e-6,
+            )
+            .unwrap_or_else(|e| panic!("sign {sign}: smooth pole: {e}"));
+            let form = ControlPointForm::EuclideanRational;
+            for u in 0..3 {
+                for v in 0..3 {
+                    let before = surface
+                        .control_point(form, u, v)
+                        .unwrap_or_else(|e| panic!("sign {sign}: before ({u},{v}): {e}"));
+                    let after = fixed
+                        .control_point(form, u, v)
+                        .unwrap_or_else(|e| panic!("sign {sign}: after ({u},{v}): {e}"));
+                    if u == 1 && v == 1 {
+                        assert_eq!(after, (p(0.5 * sign, 0.0, 0.5), before.1));
+                    } else {
+                        assert_eq!(before, after, "sign {sign}: ({u},{v})");
+                    }
+                }
+            }
+            // A ball shrinking onto its centre may have a genuinely sharp pole.
+            let vanishing = Curve::from(line(Vec3::ZERO, p(sign, -2.0, 1.0)));
+            let unchanged = planar_point_section_rows(
+                &k,
+                surface.copy(),
+                &vanishing,
+                &sections,
+                &[0.0, 1.0],
+                1e-6,
+            )
+            .unwrap_or_else(|e| panic!("sign {sign}: sharp pole: {e}"));
+            assert_eq!(surface.gw_nurb(), unchanged.gw_nurb(), "sign {sign}");
+        }
     }
 
     #[test]
