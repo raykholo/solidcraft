@@ -2118,10 +2118,16 @@ pub fn chamfer_max_why(body: &Body, edges: &[Vec3], distance: f64, hint: Option<
     };
     // On a post's rim the largest size is known from the rim: it is built at once, without a search
     // (#38749). The search is run only where a refusal named a larger one.
-    let Some((size, round)) = largest_on_a_rim(distance, blend)? else { return search() };
+    eprintln!("DIAG chamfer_max begin requested={distance:?} hint={hint:?}");
+    let Some((size, round)) = largest_on_a_rim(distance, blend)? else {
+        eprintln!("DIAG chamfer_max no_rim_success general_search");
+        return search();
+    };
+    eprintln!("DIAG chamfer_max rim_success size={size:?} hint={hint:?}");
     if hint.is_none_or(|hint| hint <= size) {
         return Ok(round);
     }
+    eprintln!("DIAG chamfer_max larger_hint general_search");
     let search = search()?;
     let larger = search.found.as_ref().is_some_and(|(found, _)| *found > size);
     Ok(if larger { search } else { round })
@@ -2133,10 +2139,16 @@ pub fn chamfer_max_why(body: &Body, edges: &[Vec3], distance: f64, hint: Option<
 /// where the edges are no such pieces, or both sizes are refused.
 fn largest_on_a_rim(size: f64, blend: impl Fn(f64) -> Result<Body>) -> Result<Option<(f64, FitSearch)>> {
     use solidcore_ops::RimChamfers;
-    let Some(scales) = solidcore_ops::rim_chamfer_scales(|| blend(size)) else { return Ok(None) };
+    let Some(scales) = solidcore_ops::rim_chamfer_scales(|| blend(size)) else {
+        eprintln!("DIAG rim_plan none requested={size:?}");
+        return Ok(None);
+    };
+    eprintln!("DIAG rim_plan requested={size:?} scales={scales:?}");
     for (tried, scale, when) in [(1, scales[0], RimChamfers::Never), (2, scales[1], RimChamfers::Only)] {
         let Some(at) = solidcore_ops::candidate_under(scale * size, size, 0.0) else { continue };
+        eprintln!("DIAG rim_candidate begin at={at:?} mode={when:?}");
         let one = attempts::run("app.fit.rim_chamfer", || only_size(at, |d| solidcore_ops::with_rim_chamfers(when, || blend(d))))?;
+        eprintln!("DIAG rim_candidate end at={at:?} mode={when:?} built={}", one.found.is_some());
         if one.found.is_some() {
             return Ok(Some((at, FitSearch { tried, ..one })));
         }
@@ -2257,7 +2269,10 @@ fn largest_tried_then_proved(build: impl Fn(f64) -> Result<Body>) -> Result<FitS
 fn fit_candidate(at: f64, blend: impl Fn(f64) -> Result<Body>) -> Result<Body> {
     let mut a = attempts::begin("app.fit.candidate");
     a.note("size", &at);
+    let diag_started = std::time::Instant::now();
+    eprintln!("DIAG candidate begin at={at:?}");
     let outcome = crate::validation::validating(crate::Validation::EachStep, || blend(at)).0;
+    eprintln!("DIAG candidate end at={at:?} elapsed={:?} error={:?}", diag_started.elapsed(), outcome.as_ref().err());
     a.end(&outcome);
     outcome
 }
@@ -2774,7 +2789,10 @@ pub fn chamfer_carrying_face(body: &Body, edges: &[Vec3], distance: f64) -> Resu
     let mut op = attempts::begin("app.chamfer");
     op.note("picks", &edges.len());
     op.note("distance", &distance);
+    let diag_started = std::time::Instant::now();
+    eprintln!("DIAG requested begin distance={distance:?}");
     let out = or_hole_named(body, edges, ("chamfer", distance), |b| chamfer_carrying_face_tried(b, edges, distance));
+    eprintln!("DIAG requested end distance={distance:?} elapsed={:?} error={:?}", diag_started.elapsed(), out.as_ref().err());
     op.end(&out);
     out
 }

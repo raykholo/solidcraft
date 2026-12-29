@@ -65,6 +65,49 @@ fn chamfer_that_fits_still_builds() {
     }
 }
 
+/// #42880: the cut passes through the post's original top centre, leaving a flat half-disc
+/// beside a slanted half-disc. For radius R, top H and slope b/a, the post above the plate
+/// has volume `pi R^2 H - (2/3) (b/a) R^3`: the first moment of a half-disc is `2 R^3 / 3`.
+/// The same cut clips the plate: at height z its right side is `x = (H - z) a/b`, between
+/// the plate's sides for `-2 <= z <= 0`. Its volume is `16 * (16 + (2 H + 2) a/b)`.
+/// At the lowest rim the inward cylinder offset is `d (1 + b) / a`, so it collapses at
+/// `d = R a / (1 + b)`, about 0.368953 mm. The requested 0.855193 mm exceeds that bound.
+/// This pins the reproduction and its refusal, without a wall-clock assertion or treating a
+/// conservative size offered by a search as the exact geometric limit.
+#[test]
+fn a_chamfer_too_large_for_a_half_slanted_post_keeps_the_post() {
+    const RADIUS: f64 = 0.8466681127723931;
+    const TOP: f64 = 5.239739678925749;
+    const COSINE: f64 = 0.7324511662550166;
+    const SINE: f64 = 0.680819571583886;
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"corner": [-8, -8, -2], "length": 16, "width": 16, "height": 2, "body_name": "B"}));
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"base": [0, 0, -0.4], "radius": RADIUS, "height": 5.639739678925749, "axis": [0, 0, 1], "operation": "join"}),
+    );
+    run(
+        &mut s,
+        "sketch.create",
+        json!({"name": "k", "plane": {"origin": [0, 0, TOP], "x_dir": [COSINE, 0, -SINE], "y_dir": [0, 1, 0]}}),
+    );
+    run(&mut s, "sketch.line", json!({"points": [[-20, -20], [20, -20], [20, 20], [-20, 20]], "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "k", "distance": 32, "operation": "cut"}));
+    let plate = 16.0 * (16.0 + (2.0 * TOP + 2.0) * COSINE / SINE);
+    let want = plate + PI * RADIUS * RADIUS * TOP - 2.0 * SINE * RADIUS * RADIUS * RADIUS / (3.0 * COSINE);
+    let before = volume(&mut s);
+    assert!(rel(before, want) < 1e-9, "before chamfer: {before}, want {want}");
+    let error = s
+        .execute("solid.chamfer", &json!({"edges": [[RADIUS, 0, 4.452754486781562]], "distance": 0.855193}))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("the chamfer is larger than the faces beside its edges allow"), "{error}");
+    let after = volume(&mut s);
+    assert!(rel(after, want) < 1e-9, "refused chamfer changed the post: {after}, want {want}: {error}");
+}
+
 /// #12906: a window 30 mm wide cut through a wall 3 mm thick. The chamfer of the window's top
 /// edge runs across the window's top face, which is as wide as the wall is thick, so 3 mm fits
 /// and a wider one would leave the wall through its far side. It failed inside the blend

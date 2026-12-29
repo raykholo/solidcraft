@@ -5225,6 +5225,7 @@ fn blend_impl_tried(
             | (Blend::Chord, FitKind::Chord)
             | (Blend::Chamfer, FitKind::Distance)
     );
+    eprintln!("DIAG estimate kind={kind:?} asked={asked:?} estimate={estimate:?} estimated_only={} below={below:?}", estimated_sizes());
     let Some(asked) = asked.filter(|_| sized && !estimated_sizes()) else {
         return Err(too_large(estimate, false));
     };
@@ -5292,6 +5293,7 @@ fn blend_impl_tried(
         tried.note("size", &size);
         // as the blend asked was built, its retry with one offset included: a size that builds
         // only so is one that builds. How narrow it came out is not noted: the copy is dropped
+        eprintln!("DIAG estimate_verify begin size={size:?}");
         let verified = with_estimated_sizes(|| {
             not_noting_narrow_rims(|| {
                 held_or_one_offset(
@@ -5302,6 +5304,7 @@ fn blend_impl_tried(
                 )
             })
         });
+        eprintln!("DIAG estimate_verify end size={size:?} built={}", verified.is_ok());
         tried.end(&verified);
         match verified {
             // A size named is one the caller keeps: where it judges a result as it keeps it
@@ -15503,14 +15506,20 @@ fn held_or_one_offset<T>(
     // result only on the body still so (another call may change it between the two, and the
     // picks are indices into its lists)
     let edits = body.edits_now();
-    let again =
-        || crate::body::expecting_unchanged(body, edits, || with_open_chains_one_offset(attempt));
+    let again = || {
+        eprintln!("DIAG one_offset begin");
+        let result = crate::body::expecting_unchanged(body, edits, || with_open_chains_one_offset(attempt));
+        eprintln!("DIAG one_offset end built={}", result.is_ok());
+        result
+    };
     let rim_chamfers = rim_chamfers();
+    eprintln!("DIAG held begin mode={rim_chamfers:?} first_asked={first_asked} estimated_only={}", estimated_sizes());
     if matches!(rim_chamfers, RimChamfers::Only | RimChamfers::Asked) {
         return round_the_rim()?.ok_or(Error::Unsupported("no chamfer round the whole rim"));
     }
     let ((first, seam_to_clear), mut past_the_edge) =
         watching_traces_past_the_edge(|| watching_seams_to_clear(attempt));
+    eprintln!("DIAG held first built={} seam_to_clear={seam_to_clear} past_the_edge={past_the_edge} held_changed={}", first.is_ok(), open_chains_held_stationwise() != before);
     let refused = match first {
         Ok(built) => return Ok(built),
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {

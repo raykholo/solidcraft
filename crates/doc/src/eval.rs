@@ -1791,7 +1791,11 @@ fn chamfer_fit_search(
 ) -> std::result::Result<kernel::FitSearch, kernel::KernelError> {
     #[cfg(test)]
     CHAMFER_FIT_SEARCHES.with(|c| c.set(c.get().saturating_add(1)));
-    search()
+    let diag_started = std::time::Instant::now();
+    eprintln!("DIAG fit_search begin");
+    let result = search();
+    eprintln!("DIAG fit_search end elapsed={:?} found={:?}", diag_started.elapsed(), result.as_ref().ok().map(|s| (s.tried, s.found.as_ref().map(|(at, _)| *at))));
+    result
 }
 
 /// A blend's refusal as too large (`why`) with the largest `size` (radius, distance) that fits,
@@ -40327,6 +40331,7 @@ fn chamfer_with(
         None => match kernel::chamfer_carrying_face(b, edges, d) {
             Err(kernel::KernelError::TooLarge(why)) if !REFUSAL_UNREAD.get() => {
                 let hint = kernel::named_fit(&why);
+                eprintln!("DIAG equal_refusal distance={d:?} picks={edges:?} hint={hint:?} why={why}");
                 return Err(with_largest_fit(why, "distance", || chamfer_fit_search(|| kernel::chamfer_max_why(b, edges, d, hint))).into());
             }
             // As the two-sided chamfer above: an equal chamfer wider than a face beside its edge
