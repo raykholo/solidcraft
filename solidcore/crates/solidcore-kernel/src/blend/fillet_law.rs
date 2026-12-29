@@ -177,6 +177,9 @@ pub struct FilletLaw {
     /// ([`Self::along_arc_length`]) also sets it: where the law's slopes differ at the
     /// vertex one face need not close on itself, even though the interior joins are smooth.
     /// The existing split construction and its edge checks decide which pieces can be kept.
+    ///
+    /// It says only where the round is divided. Whether the law itself has a corner, and so
+    /// which parameter it is read by, does not depend on it ([`Self::own_corner_parameters`]).
     pub divides_at_rounding: bool,
     /// Not upstream: what tells the fillet that a joint was omitted as smooth or rounding.
     pub rounding_let_by: RoundingLetBy,
@@ -187,6 +190,11 @@ pub struct FilletLaw {
     /// [`FilletLaw::corner_parameters`] takes for a corner (a control radius rounds by about
     /// 1e-16, and the slope divides that by the piece's length).
     pub joins_smoothly: bool,
+    /// Not upstream: the knots of this fitted law ([`Self::joins_smoothly`]) that are the knots
+    /// of the law it was fitted from, where a round divided at rounding
+    /// ([`Self::divides_at_rounding`]) is divided, and nowhere else. Empty for a law that was not
+    /// fitted, or fitted from one without knots inside: its own joints are then looked at.
+    pub divided_at: Vec<f64>,
 }
 
 impl FilletLaw {
@@ -208,6 +216,7 @@ impl FilletLaw {
             divides_at_rounding: false,
             rounding_let_by: RoundingLetBy::default(),
             joins_smoothly: false,
+            divided_at: Vec::new(),
         }
     }
 
@@ -316,14 +325,34 @@ impl FilletLaw {
     /// smooth law along an open edge's arc length ([`Self::joins_smoothly`]) has no interior
     /// corners unless a split was requested ([`Self::divides_at_rounding`]): neither rounding
     /// of its control radii nor a jump of the edge's curvature creates one. Closed edges
-    /// retain the split and its checks that the pieces stay on their edges.
+    /// retain the split and its checks that the pieces stay on their edges. A split requested
+    /// of a law fitted from one with knots inside is at those knots ([`Self::divided_at`]).
     ///
     /// # Errors
     ///
     /// [`SolidError::InvalidInput`] for an edge interval or edge map that is not finite or
     /// has no length; those of the law curve's `GetKnots` and `Evaluate`.
     pub fn corner_parameters(&self, curve_interval: &Extent1d, reverse: bool) -> Result<Vec<f64>> {
-        self.corners_where(curve_interval, reverse, |_| true)
+        let corners =
+            self.corners_where(curve_interval, reverse, self.divides_at_rounding, |_| true)?;
+        Ok(corners.into_iter().map(|(at, _)| at).collect())
+    }
+
+    /// Not upstream: the corners of the law itself, those of [`Self::corner_parameters`] with a
+    /// jump that is only rounding let by, whether or not the round is to be divided there
+    /// ([`Self::divides_at_rounding`]). A law without one is smooth and is read along its edge's
+    /// arc length ([`Self::along_arc_length`]) by every try of its round alike.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::corner_parameters`].
+    pub fn own_corner_parameters(
+        &self,
+        curve_interval: &Extent1d,
+        reverse: bool,
+    ) -> Result<Vec<f64>> {
+        let corners = self.corners_where(curve_interval, reverse, false, |_| true)?;
+        Ok(corners.into_iter().map(|(at, _)| at).collect())
     }
 
     /// Not upstream: whether a corner of the law ([`Self::corner_parameters`]) lies within
@@ -341,18 +370,22 @@ impl FilletLaw {
         t: f64,
         tol: f64,
     ) -> Result<bool> {
-        let near = self.corners_where(curve_interval, reverse, |at| (t - at).abs() <= tol)?;
+        let near = self.corners_where(curve_interval, reverse, self.divides_at_rounding, |at| {
+            (t - at).abs() <= tol
+        })?;
         Ok(!near.is_empty())
     }
 
-    /// The corners of [`Self::corner_parameters`] whose edge parameter `wanted` takes; the
-    /// slopes at the other knots are not evaluated.
+    /// The corners of [`Self::corner_parameters`] whose edge parameter `wanted` takes, each with
+    /// its knot of the law curve; the slopes at the other knots are not evaluated. `divides`:
+    /// the round is divided at rounding ([`Self::divides_at_rounding`]).
     fn corners_where(
         &self,
         curve_interval: &Extent1d,
         reverse: bool,
+        divides: bool,
         wanted: impl Fn(f64) -> bool,
-    ) -> Result<Vec<f64>> {
+    ) -> Result<Vec<(f64, f64)>> {
         for (ivl, what) in [
             (
                 curve_interval,
@@ -402,8 +435,17 @@ impl FilletLaw {
             // The defining law is smooth here. Record the omitted joint before skipping
             // its slopes: reconstructing them can cancel the very rounding being omitted.
             // A requested strip build still uses the original classifier below.
-            if self.joins_smoothly && !self.divides_at_rounding {
+            if self.joins_smoothly && !divides {
                 self.rounding_let_by.0.store(true, Ordering::Relaxed);
+                continue;
+            }
+            // The strips of a law fitted from one with knots inside meet at those knots. The
+            // fit's other joints are its own: next to such a knot they can be so close that
+            // rounding alone would cut slivers there.
+            if self.joins_smoothly && !self.divided_at.is_empty() {
+                if self.divided_at.contains(&law_t) {
+                    corners.push((at, law_t));
+                }
                 continue;
             }
             // slopes in the lower and the upper interval at the knot
@@ -414,7 +456,7 @@ impl FilletLaw {
                 return Err(defect(OP_CORNERS, ONE_DERIVATIVE));
             };
             let (radius, d_left, d_right) = (radius.x, left.x, right.x);
-            let rounding = if self.divides_at_rounding {
+            let rounding = if divides {
                 0.0
             } else {
                 slope_rounding(degree, radius, d_left, law_t - before)
@@ -430,7 +472,7 @@ impl FilletLaw {
                 }
                 continue;
             }
-            corners.push(at);
+            corners.push((at, law_t));
         }
         if reverse {
             corners.reverse();

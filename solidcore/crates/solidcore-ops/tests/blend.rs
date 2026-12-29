@@ -53008,3 +53008,129 @@ fn a_smooth_variable_round_beside_a_spline_wall_has_no_artificial_law_corners() 
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Smooth rounds along the arc of a half disc, swept from a line and an arc and carried through
+/// its record as the program carries every body (#42139). For some radii the round was refused as
+/// one face and built by the try after it, which read the radius on the arc's own parameter (two
+/// rational quarter arcs), 0.37 to 1.57 mm3 off here, and said nothing.
+///
+/// The volumes are worked out apart from the kernel. The radius at the share `s` of the arc's
+/// length is the cubic through the points with, at each, the slope between its neighbours. The
+/// ball there has its centre `R - r` from the axis and `r` under the top, at the angle `pi s`. In
+/// the half plane through the axis at an angle, the material at each height reaches as far out as
+/// the furthest of all the balls does: `(R - r) cos d + sqrt(r^2 - (z - H + r)^2 -
+/// ((R - r) sin d)^2)`, the greatest over the angle `d` between ball and half plane, `r` the
+/// radius at that ball. The volume is `pi R^2 H / 2` less the integral of what lies outside. It
+/// is the same with 12 x 24 and 20 x 40 Gauss points a piece, to 1e-8.
+///
+/// A half disc is its own mirror image, so a round started at its other end takes as much, and so
+/// do those of the mirrored part and of the tilted one.
+#[test]
+fn smooth_rounds_of_a_swept_half_disc_have_their_radii_along_its_arc() {
+    type Place = [[f64; 4]; 4];
+    let rise: &[(f64, f64)] = &[(0.0, 1.88), (0.37, 4.02), (1.0, 2.67)];
+    let early: &[(f64, f64)] = &[(0.0, 1.88), (0.3, 4.02), (1.0, 2.67)];
+    let wave: &[(f64, f64)] = &[(0.0, 3.3), (0.42, 1.7), (0.71, 4.4), (1.0, 2.2)];
+    let rounds = [
+        (27.1, 15.0, rise, 17_098.971_656),
+        (27.1, 15.0, early, 17_095.519_245),
+        (23.4, 13.0, rise, 11_005.110_310),
+        (31.7, 14.0, early, 21_853.540_827),
+        (26.3, 12.0, wave, 12_882.782_499),
+        (29.9, 16.0, wave, 22_291.625_691),
+    ];
+    let as_made: Place = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mirrored: Place = [
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    // a turn: rows of unit length, square to each other, of determinant 1
+    let (one, two) = (1.0 / 3.0, 2.0 / 3.0);
+    let tilted: Place = [
+        [two, -one, two, 0.0],
+        [two, two, -one, 0.0],
+        [-one, two, two, 0.0],
+        [7.0, -11.0, 5.0, 1.0],
+    ];
+    let place = |m: &Place, p: [f64; 3]| {
+        [0, 1, 2].map(|j| p[0] * m[0][j] + p[1] * m[1][j] + p[2] * m[2][j] + m[3][j])
+    };
+    // the law the program makes of a smooth round's points
+    let law = |points: &[(f64, f64)]| {
+        let last = points.len() - 1;
+        let slope = |i: usize| {
+            let (a, b) = (points[i.saturating_sub(1)], points[(i + 1).min(last)]);
+            (b.1 - a.1) / (b.0 - a.0)
+        };
+        let mut knots = vec![0.0; 4];
+        let mut radii = vec![points[0].1];
+        for i in 0..last {
+            let ((t0, r0), (t1, r1)) = (points[i], points[i + 1]);
+            let h = t1 - t0;
+            radii.extend([r0 + slope(i) * h / 3.0, r1 - slope(i + 1) * h / 3.0, r1]);
+            knots.extend(std::iter::repeat_n(t1, if i + 1 == last { 4 } else { 3 }));
+        }
+        (knots, radii)
+    };
+    all_fixes();
+    let mut failures = Vec::new();
+    for (radius, height, points, want) in rounds {
+        let made = extrude(
+            &[
+                Curve::Arc {
+                    center: [0.0; 3],
+                    axis: [0.0, 0.0, 1.0],
+                    reference: [1.0, 0.0, 0.0],
+                    radius,
+                    start: 0.0,
+                    end: PI,
+                },
+                Curve::Line {
+                    start: [-radius, 0.0, 0.0],
+                    end: [radius, 0.0, 0.0],
+                },
+            ],
+            [0.0, 0.0, 1.0],
+            height,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap();
+        let (knots, radii) = law(points);
+        for (name, at, side) in [
+            ("as made", &as_made, 1.0),
+            ("from the other end", &as_made, -1.0),
+            ("mirrored", &mirrored, 1.0),
+            ("tilted", &tilted, 1.0),
+        ] {
+            let row = format!("R {radius}, middle at {}, {name}", points[1].0);
+            let (body, _) = Body::from_record(&made.to_record().unwrap().0, true).unwrap();
+            body.transform(at).unwrap();
+            let whole = 0.5 * PI * radius * radius * height;
+            assert!((volume(&body) - whole).abs() < 1e-6 * whole, "{row}");
+            let rim = edge_at(&body, place(at, [0.0, radius, height]));
+            let start = place(at, [side * radius, 0.0, height]);
+            if let Err(error) = fillet_variable_from(&body, rim, start, 3, &knots, &radii) {
+                failures.push(format!("{row}: {error:?}"));
+                continue;
+            }
+            let report = body.check(CheckLevel::All).unwrap();
+            if !report.is_valid() {
+                failures.push(format!("{row}: {}", report.text));
+            }
+            let found = volume(&body);
+            if (found - want).abs() > 0.01 {
+                failures.push(format!("{row}: {found}, by hand {want}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
