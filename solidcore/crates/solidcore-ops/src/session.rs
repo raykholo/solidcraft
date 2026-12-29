@@ -50,8 +50,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use solidcore::blend::fillet_section::definition::StationMemo;
 use solidcore::kernel::{
     AddedCrossings, CancelToken, ContactReading, ContactReadings, CornerEnds, Dip, GapClosing,
-    Grazes, HookTurns, KeptShort, Kernel, KernelOptions, MatedContacts, NodeEnds, PoleReading,
-    PoleReadings, UpstreamFixes,
+    Grazes, HookTurns, KeptShort, Kernel, KernelOptions, NodeEnds, PoleReading, PoleReadings,
+    UpstreamFixes,
 };
 pub use solidcore::surface::sphere::BallTurn;
 use solidcore::topology::brep::p3::{brep_copy, brep_copy_mapped};
@@ -346,6 +346,29 @@ pub(crate) fn trying_again<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Runs `attempt` as a later try ([`trying_again`]) of an operation that was refused: its answer
+/// where that stands (`stands`), else `None`, with what the refusal before it left to report put
+/// back ([`take_failure_detail`], [`take_failure_code`], and the notes its message is made of).
+/// `stands` is to be `true` for stopped work, which is then passed on.
+pub(crate) fn once_more<T>(
+    attempt: impl FnOnce() -> T,
+    stands: impl FnOnce(&T) -> bool,
+) -> Option<T> {
+    let failed = failed_so_far();
+    let noted = note();
+    let words = WORDS.with(|w| w.borrow().clone());
+    let findings = FINDINGS.with(|f| f.borrow().clone());
+    let answer = trying_again(attempt);
+    if stands(&answer) {
+        return Some(answer);
+    }
+    failure_back(failed);
+    note_back(noted);
+    WORDS.with(|w| w.replace(words));
+    FINDINGS.with(|f| f.replace(findings));
+    None
+}
+
 /// Whether this thread is in a later try of an operation: one of [`trying_again`], or the second
 /// of [`settling_grazes`].
 pub(crate) fn later_try() -> bool {
@@ -358,8 +381,7 @@ fn reading_contacts<R>(readings: ContactReadings, f: impl FnOnce() -> R) -> R {
     let own = CONTACTS.with(|c| c.borrow().clone());
     let readings = readings
         .with_poles(own.poles().clone())
-        .with_kept_short(own.kept_short().clone())
-        .with_mated_contacts(own.mated_contacts().clone());
+        .with_kept_short(own.kept_short().clone());
     with_readings(readings, f)
 }
 
@@ -584,55 +606,6 @@ fn settled<T>(
     }
     let others = readings.others().map(by).collect();
     settling(first, others, attempt, stands)
-}
-
-/// Runs a whole operation by the ordinary Boolean path first. Only after that
-/// answer is refused (`stands` is false), and a mated contact edge was encountered,
-/// does it run again with contact transfers and imprints. `stands` accepts every
-/// body and empty ordinary answer without a query; only the retry gets additional
-/// checks. If the retry fails, the first answer and its diagnostic state stand.
-///
-/// The caller retains its inputs before the consuming first attempt, reusing
-/// copies its result checks already need where possible. `stands` must accept
-/// stopped work so it is returned without retry.
-/// Nested calls inherit the attempt and do not start another contact retry.
-pub(crate) fn settling_mated_contacts<T>(
-    mut attempt: impl FnMut() -> T,
-    stands: impl Fn(&T) -> bool,
-) -> T {
-    let own = CONTACTS.with(|c| c.borrow().clone());
-    if later_try() || own.mated_contacts().is_active() {
-        return attempt();
-    }
-    let contacts = MatedContacts::ordinary();
-    let first = with_readings(
-        own.clone().with_mated_contacts(contacts.clone()),
-        &mut attempt,
-    );
-    if !contacts.met() || stands(&first) {
-        return first;
-    }
-    let failed = failed_so_far();
-    let noted = note();
-    let words = WORDS.with(|w| w.borrow().clone());
-    let findings = FINDINGS.with(|f| f.borrow().clone());
-    let _ = (take_failure_detail(), take_failure_code());
-    let second =
-        trying_again(|| with_readings(own.with_mated_contacts(contacts.retry()), &mut attempt));
-    if stands(&second) {
-        return second;
-    }
-    failure_back(failed);
-    note_back(noted);
-    WORDS.with(|w| w.replace(words));
-    FINDINGS.with(|f| f.replace(findings));
-    first
-}
-
-/// The enclosing whole operation's contact-edge attempt, for a consuming Boolean
-/// already inside a kernel call when its selector starts.
-pub(crate) fn mated_contacts() -> MatedContacts {
-    CONTACTS.with(|c| c.borrow().mated_contacts().clone())
 }
 
 /// Runs `attempt` with this thread's readings, and once more where its answer does not stand
