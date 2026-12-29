@@ -4828,6 +4828,55 @@ fn a_round_over_a_floor_with_a_blind_boss_hole_keeps_both_outer_rims() {
     }
 }
 
+/// A 4 mm wall stops at 28 mm along a 40 mm floor. The unrounded volume is
+/// 40*24*10 + 28*20*4 = 11840 mm³. The foot and outer edges enclose an 8 mm²
+/// triangle; the chord between those edges is sqrt(32) mm long. A circle through
+/// them has theta = 2*asin(sqrt(32)/(2*r)), so the area added is the triangle
+/// less the segment r²*(theta-sin(theta))/2. Multiplying by 28 gives
+/// 148.255887603056 mm³ at radius 6 and 169.078407637648 mm³ at radius 8.
+#[cfg(feature = "solidcore")]
+#[test]
+fn a_round_past_both_rims_stops_at_a_short_walls_end_through_commands() {
+    let mut failures = Vec::new();
+    for (radius, added) in [(6.0, 148.255_887_603_056), (8.0, 169.078_407_637_648)] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        run(&mut s, "sketch.line", json!({"points": [[4, 0], [0, 0], [0, 4], [-20, 4], [-20, -10], [4, -10]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 40, "operation": "new", "body_name": "P"}));
+        run(&mut s, "solid.box", json!({"corner": [-30, 0, 28], "length": 60, "width": 30, "height": 30, "operation": "cut", "targets": ["P"]}));
+        let before = volume(&mut s);
+        eprintln!("P43616 command input radius={radius} volume={before:.12}");
+        assert!((before - 11840.0).abs() < 1e-5, "{before}");
+        match s.execute("solid.fillet", &json!({"edges": [[0, 0, 14]], "radius": radius})) {
+            Ok(reply) => {
+                let got = volume(&mut s);
+                let want = 11840.0 + added;
+                eprintln!("P43616 command result radius={radius} volume={got:.12} expected={want:.12} reply={reply}");
+                if !got.is_finite() || (got - want).abs() >= 1e-5 {
+                    failures.push(format!("R{radius}: volume {got}, expected {want}"));
+                }
+                if !reply["warning"].is_null() {
+                    failures.push(format!("R{radius}: {reply}"));
+                }
+                if s.model.results.iter().any(|result| result.error.is_some()) {
+                    failures.push(format!("R{radius}: {:?}", s.model.results));
+                }
+                let state = s.model.state();
+                let body = &state.body("P").unwrap().body;
+                if body.shell_count() != 1 || !body.validity().is_empty() {
+                    failures.push(format!("R{radius}: shells {}, validity {:?}", body.shell_count(), body.validity()));
+                }
+            }
+            Err(error) => {
+                eprintln!("P43616 command result radius={radius} error={error:?}");
+                failures.push(format!("R{radius}: {error}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// `round-past-both-rims-ledge-0.75.0.sc` was saved by SolidCraft 0.75.0 (`solidcraft-cli run --save`)
 /// from the part above with the radius-8 round. The release kept the round on the floor's plane and cut
 /// it off at the floor's edge: its centre is (3.6, 8) in x,z, tangent to z = 0 and through (-1.2, 1.6),

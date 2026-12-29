@@ -423,6 +423,10 @@ impl FilletSession<'_> {
                 }
                 && sharp_far_edge(k, &*self.objects.target, inputs, &mut tangency)?;
             let onto_edge_only = sharp && closed.is_some();
+            eprintln!(
+                "P43616 decision solver={id:?} edge={:?} faces={:?} offsets={:?} lone={lone} closed={closed:?} sharp={sharp} onto_edge_only={onto_edge_only}",
+                inputs.edge, inputs.faces, inputs.offsets,
+            );
             let mut rollovers = if let Some(rollovers) = closed.filter(|_| !sharp) {
                 // the section is every section only on a face beyond that is prismatic
                 // along the edge too; elsewhere the rolled rails are proved after the trace
@@ -525,11 +529,20 @@ impl FilletSession<'_> {
                 }
             }
 
+            eprintln!(
+                "P43616 selected edge={:?} rollovers={rollovers:?}",
+                inputs.edge,
+            );
             for (rail, rollover) in rollovers.into_iter().enumerate() {
                 if let Some(rollover) = rollover {
                     self.roll_rail_over(k, id, rail, rollover)?;
                 }
             }
+            let base = self.objects.solver(id)?.base();
+            eprintln!(
+                "P43616 applied edge={:?} rolled_faces={:?} rolled_edges={:?}",
+                inputs.edge, base.rolled_faces, base.rolled_edges,
+            );
         }
         Ok(())
     }
@@ -894,6 +907,7 @@ fn sections(
             )?
         };
         let Some(section) = solved else {
+            eprintln!("P43616 rolled section absent t={t}");
             return Ok(None);
         };
         if !is_ball_at(k, target, solver, offsets, past_domain, curve, t, &section)? {
@@ -1063,10 +1077,18 @@ pub(super) fn is_ball_at(
         let radius = offsets.get(rail).map_or(f64::NAN, |o| o.abs());
         let miss = ((*centre - contact).length() - radius).abs();
         if miss.is_nan() || miss > tol {
+            eprintln!(
+                "P43616 not ball t={t} rail={rail} uv={uv:?} contact={contact:?} centre={centre:?} radius={radius} miss={miss} tolerance={tol}",
+            );
             return Ok(false);
         }
     }
     let [c0, c1] = centres;
+    eprintln!(
+        "P43616 ball t={t} centres={centres:?} centre_gap={} plane_miss={} tolerance={tol}",
+        (c0 - c1).length(),
+        (c0 - point).dot(normal).abs(),
+    );
     Ok((c0 - c1).length() <= tol && (c0 - point).dot(normal).abs() <= tol)
 }
 
@@ -1578,19 +1600,20 @@ fn rails_wholly_past(
     let none = [None, None];
     // the section solves set the solver's trace state: it is put back after the probe
     let saved = solver.base().clone();
-    let probed = probe(sides_wholly_off(
-        k,
-        target,
-        solver,
-        inputs,
-        onto_edge_only,
-        alone,
-        tangency,
-    ));
+    let probed = sides_wholly_off(k, target, solver, inputs, onto_edge_only, alone, tangency);
+    if let Err(error) = &probed {
+        eprintln!("P43616 sides error edge={:?} error={error:?}", inputs.edge);
+    }
+    let probed = probe(probed);
     *solver.base_mut() = saved.clone();
     let Some(Some(mut sides)) = probed? else {
+        eprintln!("P43616 sides absent edge={:?}", inputs.edge);
         return Ok((none, false));
     };
+    eprintln!(
+        "P43616 sides edge={:?} candidates={:?} wholly_off={:?} rims_together={rims_together}",
+        inputs.edge, sides.candidates, sides.wholly_off,
+    );
     for (rail, (off_face, found)) in sides
         .wholly_off
         .iter_mut()
@@ -1643,6 +1666,7 @@ fn rails_wholly_past(
                 let trial = [Some(a), Some(b)];
                 let on = copy_of(&mut copy, target)?;
                 if carried(k, on, solver, inputs, &sides, trial, true)? {
+                    eprintln!("P43616 pair carried edge={:?} trial={trial:?}", inputs.edge);
                     return Ok((trial, true));
                 }
             }
@@ -2126,6 +2150,10 @@ fn sides_wholly_off(
     let onto = candidates
         .each_ref()
         .map(|found| found.iter().any(|r| r.onto_edge));
+    eprintln!(
+        "P43616 candidates edge={:?} offsets={:?} onto={onto:?} candidates={candidates:?}",
+        inputs.edge, inputs.offsets,
+    );
     let over_smooth = candidates.iter().flatten().any(|r| !r.onto_edge);
     if onto_edge_only && k.fixes.fillet_trace_reaches_rails {
         let on: &mut Brep = if over_smooth {
@@ -2184,6 +2212,12 @@ fn sides_wholly_off(
                 previous.as_ref(),
                 SeamDomain::Extended,
             )?;
+            eprintln!(
+                "P43616 section edge={:?} t={t} solved={} past={past:?} reach_along={}",
+                inputs.edge,
+                found.is_some(),
+                solver.base().trace_reach_along,
+            );
             if let Some(found) = found {
                 if is_ball_at(k, on, solver, &inputs.offsets, past, &curve, t, &found)? {
                     past_a_wall = past_a_wall
@@ -2202,6 +2236,7 @@ fn sides_wholly_off(
                 }
             }
             if !may_reach {
+                eprintln!("P43616 section rejected edge={:?} t={t}", inputs.edge);
                 return Ok(None);
             }
             may_reach = false;
@@ -2232,6 +2267,10 @@ fn sides_wholly_off(
                         section.uv_pos(side_of(rail)),
                     )?;
                 *off_face = off(cl) || on_far_edge;
+                eprintln!(
+                    "P43616 own contact edge={:?} t={t} rail={rail} face={face:?} uv={:?} off={off_face}",
+                    inputs.edge, section.uv_pos(side_of(rail)),
+                );
             }
         }
         if wholly_off.iter().all(|&w| !w) {
@@ -2362,6 +2401,10 @@ fn clear_rails_entering_face_past_ends(
                     let on = copy_of(copy, target)?;
                     let cl = classify(k, on, face, section.uv_pos(side_of(rail)), tolerance)?;
                     if !off(cl) {
+                        eprintln!(
+                            "P43616 contact enters past end edge={:?} backward={backward} distance={dist} rail={rail} face={face:?}",
+                            inputs.edge,
+                        );
                         *off_face = false;
                     }
                 }
@@ -2437,12 +2480,21 @@ fn carried(
     let saved = solver.base().offsets_data()?;
     let saved_rolled = solver.base().rolled_faces;
     let saved_edges = solver.base().rolled_edges;
-    let trial = probe(carried_rolled(
-        k, target, solver, inputs, sides, rollovers, slight,
-    ));
+    let trial = carried_rolled(k, target, solver, inputs, sides, rollovers, slight);
+    if let Err(error) = &trial {
+        eprintln!(
+            "P43616 carried error edge={:?} rollovers={rollovers:?} error={error:?}",
+            inputs.edge,
+        );
+    }
+    let trial = probe(trial);
     solver.base_mut().set_offsets_data(&saved)?;
     solver.base_mut().rolled_faces = saved_rolled;
     solver.base_mut().rolled_edges = saved_edges;
+    eprintln!(
+        "P43616 carried edge={:?} rollovers={rollovers:?} result={trial:?}",
+        inputs.edge,
+    );
     Ok(trial?.unwrap_or(false))
 }
 
@@ -2780,8 +2832,16 @@ fn carried_rolled(
                 let centre =
                     crate::blend::fillet_solver::p2::eval_offset(k, solver.base_mut(), rail, uv)?;
                 if !in_fan(centre - contact, n0, n1, fan_margin)? {
+                    eprintln!(
+                        "P43616 fan rejected edge={:?} rail={rail} rim={:?} centre={centre:?} contact={contact:?} normals={:?} margin={fan_margin}",
+                        inputs.edge, rollover.edge, [n0, n1],
+                    );
                     return Ok(false);
                 }
+                eprintln!(
+                    "P43616 fan accepted edge={:?} rail={rail} rim={:?} centre={centre:?} contact={contact:?}",
+                    inputs.edge, rollover.edge,
+                );
                 continue;
             }
             if off(classify(k, target, rollover.face, uv, tolerance)?)

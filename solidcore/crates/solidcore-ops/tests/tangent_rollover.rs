@@ -8142,6 +8142,107 @@ fn a_round_past_both_faces_tries_the_two_sharp_rims_together() {
     }
 }
 
+/// The wall ends at z = 28 in a floor 40 mm long. The original volume is
+/// 40 * 24 * 10 + 28 * 20 * 4 = 11840 mm³. In section the foot O = (0, 0)
+/// and outer edges E = (4, 0), W = (0, 4) enclose a triangle of area 8.
+/// The chord EW has length sqrt(32), so its circle segment has angle
+/// theta = 2 asin(sqrt(32) / (2r)) and area r²(theta - sin(theta)) / 2.
+/// The round adds 28 times triangle minus segment: 148.255887603056 mm³
+/// at r = 6 and 169.078407637648 mm³ at r = 8, ending on the wall's end plane.
+#[test]
+fn a_round_past_both_rims_stops_at_a_short_walls_end() {
+    use solidcore::query::api_queries::brep_is_closed_manifold;
+    use solidcore::topology::edge;
+
+    fixes();
+    let plane = Plane {
+        origin: Vec3::new(0.0, 0.0, 0.0),
+        x: Vec3::new(1.0, 0.0, 0.0),
+        y: Vec3::new(0.0, 1.0, 0.0),
+    };
+    let points = [
+        (4.0, 0.0),
+        (0.0, 0.0),
+        (0.0, 4.0),
+        (-20.0, 4.0),
+        (-20.0, -10.0),
+        (4.0, -10.0),
+    ]
+    .map(|(x, y)| Vec2::new(x, y));
+    let region = Region2 {
+        outer: Loop2::polygon(&points),
+        holes: vec![],
+    };
+    let mut failures = Vec::new();
+    let mut completed = Vec::new();
+    for r in [6.0_f64, 8.0] {
+        let full =
+            extrude_planar_regions(&plane, std::slice::from_ref(&region), 0.0, 40.0).unwrap();
+        let cut = make_box([-30.0, 0.0, 28.0], [60.0, 30.0, 30.0]).unwrap();
+        let b = boolean(full, cut, BooleanOp::Subtract).unwrap().unwrap();
+        let pick = edge_at(&b, [0.0, 0.0, 14.0]);
+        let (_, brep) = common::kernel_copy(&b);
+        eprintln!(
+            "P43616 input radius={r} pick={pick} faces={:?}",
+            brep.face_list()
+        );
+        for (i, &e) in brep.edge_list().iter().enumerate() {
+            let (start, end) = edge::start_end_vertices(&brep, e).unwrap();
+            let points = [start, end].map(|v| v.map(|v| brep.vertex(v).unwrap().point));
+            let faces = edge::faces(&brep, e, None).unwrap();
+            eprintln!(
+                "P43616 input radius={r} index={i} edge={e:?} faces={faces:?} ends={points:?}"
+            );
+        }
+        match blend(&b, Blend::Round, &[pick], &[r], &[], Corners::Filled) {
+            Ok(_) => {
+                let theta = 2.0 * (32.0_f64.sqrt() / (2.0 * r)).asin();
+                let want = 11840.0 + 28.0 * (8.0 - r * r * (theta - theta.sin()) / 2.0);
+                match b.volume(1e-9) {
+                    Ok(got) => {
+                        eprintln!("P43616 result radius={r} volume={got:.12} expected={want:.12}");
+                        if !got.is_finite() || (got - want).abs() >= 1e-5 {
+                            failures.push(format!("R{r}: volume {got}, expected {want}"));
+                        }
+                    }
+                    Err(error) => failures.push(format!("R{r}: volume failed: {error:?}")),
+                }
+                completed.push((r, b));
+            }
+            Err(error) => {
+                eprintln!("P43616 result radius={r} error={error:?}");
+                failures.push(format!("R{r}: blend failed: {error:?}"));
+            }
+        }
+    }
+    for (r, b) in completed {
+        match b.check(CheckLevel::All) {
+            Ok(report) if report.is_valid() => {}
+            Ok(report) => failures.push(format!("R{r}: {report}")),
+            Err(error) => failures.push(format!("R{r}: validity failed: {error:?}")),
+        }
+        match b.solid_count() {
+            Ok(1) => {}
+            got => failures.push(format!("R{r}: expected one solid, got {got:?}")),
+        }
+        let (_, brep) = common::kernel_copy(&b);
+        eprintln!("P43616 output radius={r} faces={:?}", brep.face_list());
+        for (i, &e) in brep.edge_list().iter().enumerate() {
+            let (start, end) = edge::start_end_vertices(&brep, e).unwrap();
+            let points = [start, end].map(|v| v.map(|v| brep.vertex(v).unwrap().point));
+            let faces = edge::faces(&brep, e, None).unwrap();
+            eprintln!(
+                "P43616 output radius={r} index={i} edge={e:?} faces={faces:?} ends={points:?}"
+            );
+        }
+        match brep_is_closed_manifold(&brep) {
+            Ok(true) => {}
+            got => failures.push(format!("R{r}: expected closed manifold, got {got:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// An L-bracket whose inside faces are both 35 mm long (`40x20x5` joined with `5x20x40`) refuses
 /// a 36 mm concave round with `RailLeavesFace` just below 35 mm (matching
 /// `every-l-bracket-inside-bend-r36-refused`): rolling onto both sharp far edges at once lies
