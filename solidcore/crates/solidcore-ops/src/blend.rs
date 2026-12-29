@@ -928,6 +928,7 @@ fn session_refusal_in(
     names: Names<'_>,
 ) -> std::result::Result<SessionRefusal, SolidError> {
     let info = s.error_info();
+    eprintln!("P43616 kernel failure error={e:?} info={info:?} past_a_wall={}", s.rolled_past_a_wall());
     if let SolidError::BlendRefused {
         refusal: BlendRefusal::SetbackTooShort { vertex, least, why },
         ..
@@ -6455,6 +6456,7 @@ fn or_refused_at_the_wall<T>(run: impl Fn() -> Result<T>) -> Result<T> {
                 Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile
             ) =>
         {
+            eprintln!("P43616 rerun without wall rolls after error={e:?}");
             crate::session::note_back(note);
             crate::session::failure_back(failed);
             with_wall_rolls(WallRolls::Withheld, || {

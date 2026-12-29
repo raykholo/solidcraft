@@ -1483,8 +1483,11 @@ impl solidcore_ops::CarryOnOps for CarryOn<'_> {
                     }
                 }
             }
-            return solidcore_ops::any_edge_along(&jform.0, &jform.1, &contacts, c.along).map_err(|err| crate::body::ops_failure(what, err));
+            let kept = solidcore_ops::any_edge_along(&jform.0, &jform.1, &contacts, c.along).map_err(|err| crate::body::ops_failure(what, err));
+            eprintln!("P43616 survive face={} contacts={contacts:?} kept={kept:?}", c.face);
+            return kept;
         }
+        eprintln!("P43616 survive without history");
         solidcore_ops::plane_face_survives(&jform.0, c.origin, c.along, c.across).map_err(|err| crate::body::ops_failure(what, err))
     }
 }

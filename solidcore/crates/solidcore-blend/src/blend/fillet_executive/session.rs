@@ -4379,6 +4379,7 @@ impl<'target> FilletSession<'target> {
     /// and be refused as such a blend is, naming the size that fits. Set it before
     /// [`Self::create_corners`], which rolls the rounds over.
     pub fn withhold_rolls_past_walls(&mut self) {
+        eprintln!("P43616 withholding rolls past walls");
         self.objects.past_walls = PastWalls::Withheld;
     }
 
@@ -7744,6 +7745,20 @@ impl FaceConstructionAccess<FilletObject> for SessionObjects<'_> {
         // chamfers' surfaces are continued to their mitre point before the faces are made
         crate::blend::blend_corner::chamfer::continue_chamfer_surfaces(k, pseudo, corner)?;
         corner.calc_corner_geom_with(&mut (), |corner, ()| {
+            let cap_plane = corner.end_cap.as_ref().and_then(|s| match s.kind() {
+                crate::surface::surface::SurfaceKind::Plane(plane) => Some(plane.is_planar()),
+                _ => None,
+            });
+            eprintln!(
+                "P43616 corner patch id={id:?} kind={:?} vertex={:?} cap_plane={cap_plane:?} edges={:?}",
+                corner.kind, corner.filleted_vertex(), corner.edges,
+            );
+            for &edge in &corner.edges {
+                eprintln!(
+                    "P43616 corner rib edge={edge:?} face={:?}",
+                    pseudo.fillet_edge(edge).map(|record| record.original_face()),
+                );
+            }
             // SmFilletCorner::CreateCornerPatch, building into m_pFilletBrep.
             let body = intermediate
                 .as_mut()
