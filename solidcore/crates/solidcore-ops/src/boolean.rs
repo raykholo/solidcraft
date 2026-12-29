@@ -2224,6 +2224,85 @@ mod tests {
         session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
     }
 
+    /// Original records of the 4 mm arch and the web trimmed at it. Rebuilding an ideal
+    /// foot would erase the fitted foot's 3.73120535e-6 mm miss at the crest.
+    fn trimmed_arch_records() -> std::collections::BTreeMap<String, Record> {
+        use std::io::Read as _;
+
+        let bytes = include_bytes!(
+            "../../solidcore/tests/kernel_cases/booleans/37154-web-trimmed-at-an-arch-joins-the-arch.bodies.json.gz"
+        );
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(bytes.as_slice())
+            .read_to_string(&mut text)
+            .unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    /// The arch section interpolates (-50,0), (-25,7.5), (0,10), (25,7.5), (50,0).
+    /// With length L=102.609031854 and turn T=0.770199199, the inward 4 mm pad has
+    /// V=100(4L-8T)=40427.453383. The web has V=12073.503473; integrating the height
+    /// between its square foot and the arch gives overlap 3.053931 mm³. Hence union
+    /// 52497.902925 and pad less web 40424.399452. Translating the web changes the
+    /// overlap by at most its plan area times |h|: 400sqrt(1.01)|h| < 402|h|.
+    /// The original construction fits faces within 2e-5 mm over less than 28000 mm²:
+    /// allow 0.56 mm³ for that boundary displacement, rounded up to 0.6 including
+    /// the height band and numerical integration. No measured result sets the bound.
+    #[test]
+    fn a_trimmed_web_combines_with_the_arch_across_the_crest_height() {
+        all_fixes();
+        let records = trimmed_arch_records();
+        for h in [0.0, -2.25e-6, -1.75e-6, 6.0e-6, 7.25e-6, 7.75e-6, 1.0e-5] {
+            for turned in [false, true] {
+                for (op, reverse, want) in [
+                    (BooleanOp::Union, false, 52497.902925),
+                    (BooleanOp::Union, true, 52497.902925),
+                    (BooleanOp::Subtract, false, 40424.399452),
+                    (BooleanOp::Intersect, false, 3.053931),
+                ] {
+                    let label = format!("h={h}, turned={turned}, op={op:?}, reverse={reverse}");
+                    let operand = |name: &str| {
+                        Body::from_record(&records[name], true)
+                            .unwrap_or_else(|e| panic!("{label}, {name}: {e:?}"))
+                            .0
+                    };
+                    let (pad, web) = (operand("b10"), operand("b15"));
+                    web.transform(&[
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [0.0, 0.0, h, 1.0],
+                    ])
+                    .unwrap_or_else(|e| panic!("{label}: move: {e:?}"));
+                    if turned {
+                        let turn = [
+                            [0.0, 1.0, 0.0, 0.0],
+                            [-1.0, 0.0, 0.0, 0.0],
+                            [0.0, 0.0, 1.0, 0.0],
+                            [0.0, 0.0, 0.0, 1.0],
+                        ];
+                        for body in [&pad, &web] {
+                            body.transform(&turn)
+                                .unwrap_or_else(|e| panic!("{label}: turn: {e:?}"));
+                        }
+                    }
+                    let (a, b) = if reverse { (web, pad) } else { (pad, web) };
+                    let result = boolean_with(a, b, op, Contract::Proved)
+                        .unwrap_or_else(|e| panic!("{label}: boolean: {e:?}"))
+                        .unwrap_or_else(|| panic!("{label}: empty"));
+                    let check = result
+                        .check(CheckLevel::All)
+                        .unwrap_or_else(|e| panic!("{label}: check: {e:?}"));
+                    assert!(check.is_valid(), "{label}: {check:?}");
+                    let volume = result
+                        .volume(1e-8)
+                        .unwrap_or_else(|e| panic!("{label}: volume: {e:?}"));
+                    assert!((volume - want).abs() < 0.6, "{label}: {volume}, want {want}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn trim_and_union_reports_a_tool_consumed_by_successive_cuts() {
         // A bit for each region. Only the second tool disappears, on the second cut.

@@ -1,0 +1,1 @@
+boolean: Combine keeps crossing curves on their own branches when nearby parallel faces do not meet (#37927)
