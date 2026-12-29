@@ -1954,7 +1954,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     }
                     _ => tol,
                 };
-                let (mut are_coincident, _coincident_distance) =
+                let (mut are_coincident, coincident_distance) =
                     surface_coincidence_check(k, brep, surf1, surf2, coinc_tol, false)?;
                 // Not upstream (#36787): the check above compares whole surfaces, and two round
                 // walls whose axes lean apart by a hair part beyond the tolerance far from
@@ -2007,6 +2007,14 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     },
                     Some(are_coincident),
                 )?;
+
+                #[allow(clippy::print_stderr)] // temporary diagnostic probe
+                eprintln!(
+                    "DIAG pair primary={ii} other={jj} kinds={:?}/{:?} coincident={are_coincident} coincidence_distance={coincident_distance:.17e} coincidence_tolerance={coinc_tol:.17e} intersection_tolerance={tol:.17e} curves={}",
+                    brep.surface(surf1).map(|s| std::mem::discriminant(s.kind())),
+                    brep.surface(surf2).map(|s| std::mem::discriminant(s.kind())),
+                    fi.curves_3d.len(),
+                );
 
                 // All of the curves created in FaceIntersect() are copied into new
                 // EdgeDefinition objects and deleted here (SmObjsDelete).

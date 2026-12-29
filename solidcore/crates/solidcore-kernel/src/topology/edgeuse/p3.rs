@@ -1207,10 +1207,52 @@ pub fn create_uv_trim_curve(
     create_uv_trim_curve_fitted(k, b, eu, want_deviation, opt_drop_curve_fail, None)
 }
 
-/// [`create_uv_trim_curve`] with its drops fitted at `fit` where given, in place of the edge's
-/// fit tolerance ([`fit_tolerance`]).
-#[allow(clippy::too_many_lines)]
+/// Temporary observations for the close turned-part cut; never used as a model decision.
+#[allow(clippy::print_stderr)] // temporary diagnostic probe
+pub(crate) fn diagnose_trim(k: &Kernel, b: &Brep, eu: EdgeuseId, trim: &Curve, phase: &str) {
+    let observed = (|| -> Result<()> {
+        let Some((e, surface)) = trim_pair_surface(b, eu)? else {
+            return Ok(());
+        };
+        let rec = b.edge(e)?;
+        let Some(curve) = rec.curve.as_ref() else {
+            return Ok(());
+        };
+        for fraction in [0.0, 0.5, 1.0] {
+            k.check_cancelled(OP)?;
+            let t = rec.interval.evaluate(fraction);
+            let equal = same_parameter_gap_at(k, &surface, curve, trim, t);
+            let nearest = sampled_gap_at(k, &surface, curve, trim, &rec.interval, t);
+            eprintln!(
+                "DIAG {phase} eu={eu:?} edge={e:?} t={t:.17e} equal={equal:?} nearest={nearest:?} tolerance={:.17e} edge_interval={:?} trim_interval={:?}",
+                rec.tolerance,
+                rec.interval,
+                trim.natural_interval(),
+            );
+        }
+        Ok(())
+    })();
+    if let Err(error) = observed {
+        eprintln!("DIAG {phase} eu={eu:?} observation-error={error:?}");
+    }
+}
+
+/// [`create_uv_trim_curve`] with its drops fitted at `fit` where given.
 fn create_uv_trim_curve_fitted(
+    k: &Kernel,
+    b: &mut Brep,
+    eu: EdgeuseId,
+    want_deviation: bool,
+    opt_drop_curve_fail: Option<&mut DropCurveFail<ObjectHandle>>,
+    fit: Option<f64>,
+) -> Result<CreatedUvTrimCurve> {
+    let created = create_uv_trim_curve_inner(k, b, eu, want_deviation, opt_drop_curve_fail, fit)?;
+    diagnose_trim(k, b, eu, &created.curve, "created");
+    Ok(created)
+}
+
+#[allow(clippy::too_many_lines)]
+fn create_uv_trim_curve_inner(
     k: &Kernel,
     b: &mut Brep,
     eu: EdgeuseId,

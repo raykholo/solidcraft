@@ -212,6 +212,8 @@ fn within(record: Record, what: &'static str, gap: f64, tolerance: f64) -> Resul
     if gap <= tolerance {
         Ok(())
     } else {
+        #[allow(clippy::print_stderr)] // temporary diagnostic probe
+        eprintln!("DIAG portable {record}: {what} gap={gap:.17e} tolerance={tolerance:.17e}");
         Err(Mismatch {
             record,
             problem: Problem::Off {

@@ -290,6 +290,23 @@ pub fn to_record(k: &mut Kernel, b: &mut Brep) -> R<(r::Brep, Order)> {
                 }
                 let trim = &at(&bd.uv_curves, data_index(ud.uv_curve)?)?.object;
                 let from: &Extent1d = at(&kernel_intervals, e)?;
+                let kernel_edge = *at(&edge_ids, e)?;
+                if let Some(curve) = edge::curve(b, kernel_edge)? {
+                    for fraction in [0.0, 0.5, 1.0] {
+                        k.check_cancelled("close turned-part export probe")?;
+                        let t = from.evaluate(fraction);
+                        let gap = (|| -> solidcore::Result<f64> {
+                            let uv = trim.evaluate_point(k, t)?;
+                            let p = surface.evaluate_point(k, solidcore::math::Point2::new(uv.x, uv.y))?;
+                            Ok(p.distance(curve.evaluate_point(k, t)?))
+                        })();
+                        #[allow(clippy::print_stderr)] // temporary diagnostic probe
+                        eprintln!(
+                            "DIAG kernel-export face={fi} kernel_face={f:?} loop={l} use={j} edge={e} kernel_edge={kernel_edge:?} fraction={fraction} t={t:.17e} gap={gap:?} from={from:?} to={:?} scale={:?} tolerance={:?}",
+                            edge.interval, made.scale, tolerances.edges.get(e),
+                        );
+                    }
+                }
                 let pcurve = record_trim(k, trim, from, edge.interval, made.scale)?;
                 uses.push((index(e)?, ud.orientation == 1));
                 recs.push(u);
@@ -587,6 +604,11 @@ pub fn to_record(k: &mut Kernel, b: &mut Brep) -> R<(r::Brep, Order)> {
             .collect::<R<_>>()?,
         split_edges: order.split_edges,
     };
+    #[allow(clippy::print_stderr)] // temporary diagnostic probe
+    eprintln!(
+        "DIAG export-order faces={:?} edges={:?}",
+        kernel.faces, kernel.edges,
+    );
     Ok((brep, kernel))
 }
 

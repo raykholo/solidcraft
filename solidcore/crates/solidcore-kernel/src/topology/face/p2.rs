@@ -3905,8 +3905,36 @@ pub fn fix_uv_trim_curves(
 /// # Errors
 ///
 /// Those of [`fix_uv_trim_curves`]; those of the notifications.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)] // same arguments as the observed operation
 pub fn fix_uv_trim_curves_notified(
+    k: &Kernel,
+    b: &mut Brep,
+    eu_current: EdgeuseId,
+    eu_previous: EdgeuseId,
+    vertex: VertexId,
+    tol_3d: f64,
+    uv_dist_between: f64,
+    uv_domain: &Extent2d,
+    env: Option<&mut NotifyEnv<'_>>,
+) -> Result<bool> {
+    for eu in [eu_current, eu_previous] {
+        if let Ok((Some(trim), _)) = eu1::uv_trim_curve(b, eu) {
+            eu3::diagnose_trim(k, b, eu, trim, "edit-before");
+        }
+    }
+    let result = fix_uv_trim_curves_inner(
+        k, b, eu_current, eu_previous, vertex, tol_3d, uv_dist_between, uv_domain, env,
+    );
+    for eu in [eu_current, eu_previous] {
+        if let Ok((Some(trim), _)) = eu1::uv_trim_curve(b, eu) {
+            eu3::diagnose_trim(k, b, eu, trim, "edit-kept");
+        }
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn fix_uv_trim_curves_inner(
     k: &Kernel,
     b: &mut Brep,
     eu_current: EdgeuseId,

@@ -10538,3 +10538,48 @@ fn a_ring_with_a_bore_that_touches_its_wall_is_pulled() {
         }
     }
 }
+
+/// #42935: the exact command reproduction, including the cut at x = 250.
+/// With d = 2e-5, V = pi * (2*d*I + 250*d*d), where
+/// I = 885065/12 + 18000s + 300s² + 1950s³ - (2425/4)s⁴ + 90s⁵ - (625/12)s⁶
+/// and s is the positive root of s³ + 24s - 4 = 0. Thus V is about 9.64705 mm³.
+/// The volume check allows 0.001 mm³ for measurement; the failing assertion is
+/// Check Body's own error count, at the body's existing tolerances.
+#[test]
+fn close_turned_parts_cut_at_an_interior_plane_have_agreeing_trims() {
+    let script = r#"{"commands": [
+  {"command": "sketch.create", "params": {"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "SP"}},
+  {"command": "sketch.spline.control_point", "params": {"points": [[0.0, 200.0], [60.0, 240.0], [120.0, 170.0], [180.0, 230.0], [240.0, 180.0], [300.0, 250.0], [350.0, 210.0], [400.0, 200.0]]}},
+  {"command": "sketch.line", "params": {"points": [[400.0, 200.0], [400.0, 0]]}},
+  {"command": "sketch.line", "params": {"points": [[400.0, 0], [0.0, 0]]}},
+  {"command": "sketch.line", "params": {"points": [[0.0, 0], [0.0, 200.0]]}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.revolve", "params": {"sketch": "SP", "axis": {"origin": [0, -100.0, 0], "dir": [1, 0, 0]}, "operation": "new", "body_name": "P"}},
+  {"command": "sketch.create", "params": {"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "SQ"}},
+  {"command": "sketch.spline.control_point", "params": {"points": [[0.0, 200.00002], [60.0, 240.00002], [120.0, 170.00002], [180.0, 230.00002], [240.0, 180.00002], [300.0, 250.00002], [350.0, 210.00002], [400.0, 200.00002]]}},
+  {"command": "sketch.line", "params": {"points": [[400.0, 200.00002], [400.0, 0]]}},
+  {"command": "sketch.line", "params": {"points": [[400.0, 0], [0.0, 0]]}},
+  {"command": "sketch.line", "params": {"points": [[0.0, 0], [0.0, 200.00002]]}},
+  {"command": "sketch.finish", "params": {}},
+  {"command": "solid.revolve", "params": {"sketch": "SQ", "axis": {"origin": [0, -100.0, 0], "dir": [1, 0, 0]}, "operation": "new", "body_name": "Q"}},
+  {"command": "solid.box", "params": {"corner": [250.0, -1000.0, -1000.0], "length": 1000.0, "width": 2000.0, "height": 2000.0, "operation": "cut", "targets": ["Q"]}},
+  {"command": "solid.combine", "params": {"target": "Q", "tools": ["P"], "operation": "cut"}},
+  {"command": "inspect.check_body", "params": {}}
+]}"#;
+    let script: Value = serde_json::from_str(script).unwrap();
+    let commands = script["commands"].as_array().unwrap();
+    let mut s = crate::session();
+    for (step, item) in commands.iter().enumerate() {
+        let name = item["command"].as_str().unwrap_or_else(|| panic!("step {step}: command missing"));
+        eprintln!("DIAG command-start step={step} name={name}");
+        let reply = s.execute(name, &item["params"]).unwrap_or_else(|e| panic!("step {step} {name}: {e:?}"));
+        eprintln!("DIAG command-end step={step} name={name} reply={reply}");
+        if name == "inspect.check_body" {
+            let v = volume(&s, "Q");
+            eprintln!("DIAG result volume={v:.12} expected=9.64705");
+            assert!((v - 9.64705).abs() < 0.001, "step {step}: volume {v}");
+            assert_eq!(reply["complete"].as_bool(), Some(true), "step {step}: {reply}");
+            assert_eq!(reply["bodies"][0]["errors"].as_u64(), Some(0), "step {step}: {reply}");
+        }
+    }
+}

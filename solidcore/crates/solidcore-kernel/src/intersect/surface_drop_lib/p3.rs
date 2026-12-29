@@ -2826,6 +2826,11 @@ impl Surface {
             };
             start.drop_to_surf = iso.max_drop_to_surf;
             start.approx_dev = iso.max_approx_dev;
+            #[allow(clippy::print_stderr)] // temporary diagnostic probe
+            eprintln!(
+                "DIAG iso accepted={} drop={:.17e} fit={:.17e} tolerance={approx_tol_3d:.17e}",
+                iso.successful, iso.max_drop_to_surf, iso.max_approx_dev,
+            );
             if iso.successful {
                 if let Some(c) = iso.iso_uv_curve {
                     out.uv_curves.push(c);
