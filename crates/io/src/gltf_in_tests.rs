@@ -278,6 +278,98 @@ fn materials_give_looks() {
 }
 
 #[test]
+fn emissive_materials_give_glb_and_gltf_bodies_their_glow() {
+    let mut f = Fixture { materials: vec![json!({"emissiveFactor": [1.0, 0.25, 0.0]})], ..Default::default() };
+    let (p, t) = cube(0.013);
+    let m = f.mesh("Lamp", &[(&p, &t, Some(0))]);
+    f.roots = vec![f.node(json!({"mesh": m}))];
+    // sRGB encodes linear 1 and 0 as 255 and 0. The middle channel is
+    // round(255 * (1.055 * 0.25^(1/2.4) - 0.055)) = 137. Missing strength is 1.
+    for strength in [None, Some(0.4), Some(3.125000000000001), Some(10_000.0)] {
+        if let Some(strength) = strength {
+            f.materials[0]["extensions"] = json!({"KHR_materials_emissive_strength": {"emissiveStrength": strength}});
+        }
+        let expected = solidcraft_doc::emissive::Emissive::new([255, 137, 0], strength.unwrap_or(1.0)).unwrap();
+        let g = read(&f.glb()).unwrap();
+        assert_eq!(g.looks[0].as_ref().unwrap().emissive, expected);
+        assert!(g.feature.warnings.is_empty(), "{:?}", g.feature.warnings);
+        let text = f.json(Some("lamp.bin")).to_string();
+        let mut load = |name: &str| {
+            assert_eq!(name, "lamp.bin");
+            Ok(f.bin.clone())
+        };
+        let g = read_gltf(text.as_bytes(), "lamp.gltf", &mut load).unwrap();
+        assert_eq!(g.looks[0].as_ref().unwrap().emissive, expected);
+    }
+    for strength in [1.0, 4.0] {
+        f.materials[0] =
+            json!({"emissiveFactor": [0.0, 0.0, 0.0], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": strength}}});
+        let g = read(&f.glb()).unwrap();
+        // Zero linear channels encode as zero sRGB channels. The explicit strength retains
+        // this authored black glow, while the absent/default factor below remains off.
+        assert_eq!(g.looks[0].as_ref().unwrap().emissive, solidcraft_doc::emissive::Emissive::new([0; 3], strength).unwrap());
+    }
+}
+
+#[test]
+fn missing_zero_and_hostile_glow_values_are_off_or_refused() {
+    let mut f = Fixture { materials: vec![json!({})], ..Default::default() };
+    let (p, t) = cube(0.013);
+    let m = f.mesh("Lamp", &[(&p, &t, Some(0))]);
+    f.roots = vec![f.node(json!({"mesh": m}))];
+    for material in [
+        json!({}),
+        json!({"emissiveFactor": [0.0, 0.0, 0.0]}),
+        json!({"emissiveFactor": [1.0, 0.0, 0.0], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 0.0}}}),
+    ] {
+        f.materials[0] = material;
+        assert!(read(&f.glb()).unwrap().looks[0].as_ref().unwrap().emissive.is_none());
+    }
+    let mut materials = Vec::new();
+    // Factors are unit linear channels; strength is bounded by the look's 10,000 limit.
+    for bad in [json!(-1), json!(10001), json!(1e300), json!("bright"), json!(null), json!(true), json!([]), json!({})] {
+        materials.push(json!({"emissiveFactor": [1.0, 0.0, 0.0], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": bad}}}));
+        materials.push(json!({"emissiveFactor": [0.0, 0.0, 0.0], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": bad}}}));
+    }
+    for factor in [json!([-0.1, 0.0, 0.0]), json!([1.1, 0.0, 0.0]), json!([1e300, 0.0, 0.0]), json!([1, 0]), json!(["red", 0, 0])] {
+        materials.push(json!({"emissiveFactor": factor}));
+    }
+    for material in materials {
+        f.materials[0] = material.clone();
+        if let Ok(g) = read(&f.glb()) {
+            assert!(g.looks[0].as_ref().unwrap().emissive.is_none(), "{material}");
+        }
+    }
+    // JSON has no NaN or infinities. Refuse those tokens, and numbers beyond f64,
+    // before a material can reach the stored look. Test factors and strengths independently.
+    for token in ["NaN", "Infinity", "-Infinity", "1e400", "-1e400"] {
+        for material in [
+            json!({"emissiveFactor": ["invalid_number", 0.0, 0.0]}),
+            json!({"emissiveFactor": [1.0, 0.0, 0.0], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": "invalid_number"}}}),
+        ] {
+            f.materials[0] = material;
+            let json = f.json(None).to_string().replace("\"invalid_number\"", token);
+            assert!(read(&glb_container(json.as_bytes(), &f.bin)).is_err(), "{token}");
+        }
+    }
+}
+
+#[test]
+fn an_emissive_texture_warns_and_keeps_the_constant_glow() {
+    let mut f = Fixture { materials: vec![json!({"emissiveFactor": [0.0, 1.0, 0.0], "emissiveTexture": {"index": 0}})], ..Default::default() };
+    let (p, t) = cube(0.013);
+    let m = f.mesh("Lamp", &[(&p, &t, Some(0))]);
+    f.roots = vec![f.node(json!({"mesh": m}))];
+    let mut j = f.json(None);
+    j["images"] = json!([{"uri": "glow.png"}]);
+    j["textures"] = json!([{"source": 0}]);
+    let g = read(&glb_container(j.to_string().as_bytes(), &f.bin)).unwrap();
+    // A linear green channel of 1 is sRGB 255; the absent strength is 1.
+    assert_eq!(g.looks[0].as_ref().unwrap().emissive, solidcraft_doc::emissive::Emissive::new([0, 255, 0], 1.0).unwrap());
+    assert!(g.feature.warnings.iter().any(|w| w.contains("emissive textures are not imported")), "{:?}", g.feature.warnings);
+}
+
+#[test]
 fn gltf_with_external_and_embedded_buffers() {
     let mut f = Fixture::default();
     let m = f.cube_mesh("Cube", 0.01);
