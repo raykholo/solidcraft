@@ -521,27 +521,31 @@ pub fn move_with_edge_rounds(
                 let motion = match motion {
                     Some(motion) => motion,
                     None => {
-                        let plane = consumed::plane(b, face)?.ok_or_else(cannot_follow)?;
+                        let plane = consumed::plane(b, face)?.ok_or_else(|| { eprintln!("P42589 no at 524"); cannot_follow() })?;
                         offset =
                             FaceMotion::new(plane.normal * distance, Point3::ZERO, Vec3::Z, 0.0)?;
                         &offset
                     }
                 };
                 surfaces
-                    .push(transformed_face_surface(k, b, face, motion)?.ok_or_else(cannot_follow)?);
+                    .push(transformed_face_surface(k, b, face, motion)?.ok_or_else(|| { eprintln!("P42589 no at 531"); cannot_follow() })?);
             }
             let mut checks = Vec::new();
             for (round, ledges) in rounds {
                 let round = *round;
                 if moved.contains(&round) {
-                    return Err(cannot_follow());
+                    { eprintln!("P42589 no at 537"); return Err(cannot_follow()); }
                 }
-                let (surface, check) = rebuilt(k, b, round, ledges, faces, &surfaces)?;
+                let made = rebuilt(k, b, round, ledges, faces, &surfaces);
+                eprintln!("P42589 rebuilt round {round:?} ledges {ledges:?} -> {:?}", made.as_ref().map(|_| ()));
+                let (surface, check) = made?;
                 moved.push(round);
                 surfaces.push(surface);
                 checks.push(check);
             }
-            super::OffsetFacesExecutive::new().move_onto(k, b, &moved, surfaces)?;
+            let went = super::OffsetFacesExecutive::new().move_onto(k, b, &moved, surfaces);
+            eprintln!("P42589 move_onto {:?}", went.as_ref().map(|_| ()));
+            went?;
             let mut held = Vec::new();
             for check in checks {
                 let round = check.found(k, b, &held)?;
@@ -575,7 +579,9 @@ impl Contacts {
             if held.contains(&face) {
                 continue;
             }
-            match self.held_by(k, b, face) {
+            let asked = self.held_by(k, b, face);
+            eprintln!("P42589 held {face:?} {asked:?}");
+            match asked {
                 Ok(true) => return Ok(face),
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),
                 // (a face whose surface or edges cannot be read this way is another one)
@@ -664,8 +670,8 @@ impl Contacts {
 fn exact_cylinder(k: &Kernel, surface: &Surface, tol: f64) -> Result<(Point3, Vec3, f64)> {
     let found = analytic_of(k, surface, tol)?
         .filter(|found| found.exact)
-        .ok_or_else(cannot_follow)?;
-    cylinder_in(&found.implicit).ok_or_else(cannot_follow)
+        .ok_or_else(|| { eprintln!("P42589 no at 667"); cannot_follow() })?;
+    cylinder_in(&found.implicit).ok_or_else(|| { eprintln!("P42589 no at 668"); cannot_follow() })
 }
 
 /// The origin, axis and radius of the cylinder `shape` is.
@@ -686,7 +692,7 @@ fn straight(k: &Kernel, stretch: &Stretch, tol: f64) -> Result<(Point3, Point3, 
     let a = stretch.curve.evaluate_point(k, stretch.over.min())?;
     let z = stretch.curve.evaluate_point(k, stretch.over.max())?;
     let axis = (z - a).unitize()?;
-    let net = stretch.curve.bspline_part(k)?.ok_or_else(cannot_follow)?;
+    let net = stretch.curve.bspline_part(k)?.ok_or_else(|| { eprintln!("P42589 no at 689"); cannot_follow() })?;
     let data = net.canonical()?;
     if data.control_points.is_empty()
         || data.weights.iter().any(|&w| !w.is_finite() || w <= 0.0)
@@ -695,7 +701,7 @@ fn straight(k: &Kernel, stretch: &Stretch, tol: f64) -> Result<(Point3, Point3, 
             .iter()
             .any(|&p| (p - a).cross(axis).length() > tol)
     {
-        return Err(cannot_follow());
+        { eprintln!("P42589 no at 698"); return Err(cannot_follow()); }
     }
     Ok((a, z, axis))
 }
@@ -707,15 +713,15 @@ fn plane_onto(
     faces: &[FaceId],
     surfaces: &[Surface],
 ) -> Result<consumed::Plane> {
-    let mut plane = consumed::plane(b, face)?.ok_or_else(cannot_follow)?;
+    let mut plane = consumed::plane(b, face)?.ok_or_else(|| { eprintln!("P42589 no at 710"); cannot_follow() })?;
     if let Some(i) = faces.iter().position(|&f| f == face) {
         let Some(SurfaceKind::Plane(onto)) = surfaces.get(i).map(Surface::kind) else {
-            return Err(cannot_follow());
+            { eprintln!("P42589 no at 713"); return Err(cannot_follow()); }
         };
         let normal = onto.evaluate_normal().unitize()?;
         // A tilted wall needs a varying section, not this cylinder construction.
         if plane.normal.cross(normal).length() > crate::math::EFF_ZERO {
-            return Err(cannot_follow());
+            { eprintln!("P42589 no at 718"); return Err(cannot_follow()); }
         }
         plane.origin = onto.position().origin();
     }
@@ -763,21 +769,22 @@ fn rebuilt(
     use crate::nurbs::b_spline_surface::SurfParamType;
     use crate::surface::cone::p1::Cone;
     let tol = b.tolerance();
-    let rest = rest_of(k, b, round, tol)?.ok_or_else(cannot_follow)?;
+    let rest = rest_of(k, b, round, tol)?.ok_or_else(|| { eprintln!("P42589 no at 766"); cannot_follow() })?;
+    eprintln!("P42589 rest walls {:?} rim {:?} edge {:?} defined {:?} tol {tol}", rest.walls, rest.rim, rest.edge, defined_round(b, round));
     let [wall] = rest.walls.as_slice() else {
-        return Err(cannot_follow());
+        { eprintln!("P42589 no at 768"); return Err(cannot_follow()); }
     };
-    let old = b.face(round)?.surface.as_ref().ok_or_else(cannot_follow)?;
+    let old = b.face(round)?.surface.as_ref().ok_or_else(|| { eprintln!("P42589 no at 770"); cannot_follow() })?;
     let (origin, cylinder_axis, radius) = exact_cylinder(k, old, tol)?;
-    let rim = Stretch::of(b, rest.rim.ok_or_else(cannot_follow)?)?;
+    let rim = Stretch::of(b, rest.rim.ok_or_else(|| { eprintln!("P42589 no at 772"); cannot_follow() })?)?;
     let (mut a, mut z, axis) = straight(k, &rim, tol)?;
     if axis.cross(cylinder_axis).length() * radius > tol {
-        return Err(cannot_follow());
+        { eprintln!("P42589 no at 775"); return Err(cannot_follow()); }
     }
     let wall_plane = plane_onto(b, *wall, faces, surfaces)?;
     let n = wall_plane.normal;
     if axis.dot(n).abs() > crate::math::EFF_ZERO {
-        return Err(cannot_follow());
+        { eprintln!("P42589 no at 780"); return Err(cannot_follow()); }
     }
     let old_centre = origin + cylinder_axis * cylinder_axis.dot(a - origin);
     let from = old_centre - a;
@@ -789,7 +796,7 @@ fn rebuilt(
     };
     let hangs = hangs_on(k, b, round, &rest, faces, None, tol)?;
     if hangs.is_empty() {
-        return Err(cannot_follow());
+        { eprintln!("P42589 no at 792"); return Err(cannot_follow()); }
     }
     for moved in hangs.into_iter().flatten() {
         let mut floor = None;
@@ -804,13 +811,13 @@ fn rebuilt(
                 }
             }
         }
-        let floor = floor.ok_or_else(cannot_follow)?;
+        let floor = floor.ok_or_else(|| { eprintln!("P42589 no at 807"); cannot_follow() })?;
         let past = plane_onto(b, moved, faces, surfaces)?;
         // The edge must slide along the known ledge and stay parallel to its original line.
         let dir = floor.normal.cross(axis).unitize()?;
         let denominator = past.normal.dot(dir);
         if denominator.abs() <= crate::math::EFF_ZERO {
-            return Err(cannot_follow());
+            { eprintln!("P42589 no at 813"); return Err(cannot_follow()); }
         }
         let shift = dir * (past.normal.dot(past.origin - a) / denominator);
         a += shift;
@@ -818,7 +825,7 @@ fn rebuilt(
     }
     let strip = n.dot(a - wall_plane.origin);
     if !(strip > tol && strip < radius - tol) {
-        return Err(cannot_follow());
+        { eprintln!("P42589 no at 821"); return Err(cannot_follow()); }
     }
     // C is on the wall's radius-offset plane and on the edge's radius pipe. The old ball
     // chooses the side of the pipe; no ledge is needed to determine it for a wall move.

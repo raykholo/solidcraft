@@ -2136,6 +2136,7 @@ fn move_rounds_on_edges(
             .any(|round| holds.is_none_or(|face| named(face).into_iter().any(|face| crate::cut_later::was_there_first(doc, f, face, round))))
     };
     if left.iter().any(|&(round, holds)| stays_behind(round, holds)) {
+        eprintln!("P42589 app stays behind {left:?}");
         return Err(DocError::Invalid(ROUND_LEFT_ON_EDGE.into()));
     }
     // Compare names, not positions: only surviving pieces of the original supports may
@@ -2170,7 +2171,9 @@ fn move_rounds_on_edges(
         return Ok(None);
     }
     let rounds: Vec<_> = rounds.into_iter().collect();
-    match kernel::move_faces_with_edge_rounds(body, faces, distance, motion, &rounds) {
+    let went = kernel::move_faces_with_edge_rounds(body, faces, distance, motion, &rounds);
+    eprintln!("P42589 app at {faces:?} by {distance} {motion:?} rounds {rounds:?} -> {:?}", went.as_ref().map(|_| ()));
+    match went {
         Ok(body) => Ok(Some(body)),
         Err(e @ kernel::KernelError::Stopped(_)) => Err(e.into()),
         Err(_) => Err(DocError::Invalid(ROUND_LEFT_ON_EDGE.into())),

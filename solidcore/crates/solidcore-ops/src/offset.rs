@@ -1410,13 +1410,16 @@ pub fn move_faces_with_edge_rounds(
             motion.as_ref(),
             &rounds,
         ) {
+            eprintln!("P42589 ops {e:?}");
             return Ok(Err(status(e, &in_order(order))));
         }
         let moved = std::mem::take(b);
-        match contract {
+        let done = match contract {
             Contract::Proved => replace_keeping(k, b, moved, expect, kept),
             Contract::Closed => replace_closed(k, b, moved, expect),
-        }
+        };
+        eprintln!("P42589 contract {done:?}");
+        done
     })?
 }
 
