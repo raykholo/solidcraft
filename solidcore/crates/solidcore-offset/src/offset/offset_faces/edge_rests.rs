@@ -572,7 +572,9 @@ impl Contacts {
             if held.contains(&face) {
                 continue;
             }
-            match self.held_by(k, b, face) {
+            let r = self.held_by(k, b, face);
+            eprintln!("P42589 {face:?} {r:?}");
+            match r {
                 Ok(true) => return Ok(face),
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),
                 // (a face whose surface or edges cannot be read this way is another one)
@@ -598,6 +600,7 @@ impl Contacts {
         if ((p - self.centre).cross(self.axis).length() - self.radius).abs() > tol {
             return Ok(false);
         }
+        eprintln!("P42589 near {face:?} exact {:?}", exact_cylinder(k, surface, tol));
         let (origin, axis, radius) = exact_cylinder(k, surface, tol)?;
         if (radius - self.radius).abs() > tol
             || axis.cross(self.axis).length() * radius > tol
@@ -639,6 +642,7 @@ impl Contacts {
                     && wall.normal.dot(axis).abs() * radius <= tol
             });
         }
+        eprintln!("P42589 {face:?} wall {touches_wall} edge {through_edge}");
         Ok(touches_wall && through_edge)
     }
 }
