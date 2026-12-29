@@ -3595,6 +3595,7 @@ fn cached_face_has_seam(
 /// Those of [`face_intersect`].
 #[allow(clippy::too_many_lines)] // one upstream routine
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::print_stderr)] // unapplied diagnostic probe
 pub fn face_intersect_breps_cached(
     k: &Kernel,
     breps: FaceBreps<'_>,
@@ -3645,6 +3646,11 @@ pub fn face_intersect_breps_cached(
         coincidence_check(k, surface_of(b, f)?, surface_of(ob, other)?, approx_tol_3d)?
     };
 
+    eprintln!(
+        "DIAG face-pair {f:?}/{other:?} kinds={}/{} coincident={are_coincident} distance={coinc_dist} tol={approx_tol_3d}",
+        surface_of(b, f)?.type_string(),
+        surface_of(ob, other)?.type_string(),
+    );
     let mut have_curves = false;
     if are_coincident && coinc_dist < approx_tol_3d {
         have_curves = true;
@@ -3757,6 +3763,7 @@ pub fn face_intersect_breps_cached(
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
             )?;
+            eprintln!("DIAG raw-ssi {f:?}/{other:?} {r:#?}");
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
@@ -4139,6 +4146,10 @@ pub fn face_intersect_breps_cached(
         };
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
+        eprintln!(
+            "DIAG trimmed-ssi {f:?}/{other:?} curve={ii} kind={curve_type:?} curves={:#?}",
+            ex.curves_3d,
+        );
         let found = !ex.curves_3d.is_empty();
         out.curves_3d.extend(ex.curves_3d);
         if let Some(v) = out.this_uv_curves.as_mut() {

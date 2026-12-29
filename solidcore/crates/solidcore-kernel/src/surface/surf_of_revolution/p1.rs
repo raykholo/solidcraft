@@ -1959,6 +1959,7 @@ impl SurfOfRevolution {
     /// where it stays inside on both sides (`Plane::trim_curve_to_plane_domain_joined`).
     #[allow(clippy::too_many_lines)] // one upstream function
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::print_stderr)] // unapplied diagnostic probe
     pub(crate) fn intersect_with_plane_owned_using_into(
         &self,
         k: &Kernel,
@@ -1984,6 +1985,10 @@ impl SurfOfRevolution {
         let ang_tol_rad = EFF_ZERO_SQRT;
         let tol = approx_tol_3d.unwrap_or(EFF_ZERO_SQRT);
 
+        eprintln!(
+            "DIAG revolution-plane axis={axis:?} centre={:?} normal={plane_normal:?} origin={plane_origin:?} angular_tol={ang_tol_rad} tol={tol}",
+            self.position.origin(),
+        );
         // the generator's out-of-bounds flag is the surface's during the call
         // (SmTemporaryChangeValue)
         let mut gen = self.gen()?.clone();
@@ -2028,8 +2033,10 @@ impl SurfOfRevolution {
             let vec_between = self.position.origin() - plane_origin;
             let dist_plane_to_center = vec_between.dot(plane_normal);
             if dist_plane_to_center.abs() > tol {
+                eprintln!("DIAG revolution-plane general offset={dist_plane_to_center}");
                 return Ok(true);
             }
+            eprintln!("DIAG revolution-plane meridians offset={dist_plane_to_center}");
 
             let start_ang_rad = self.start_angle_deg() * PI / 180.0;
             let end_ang_rad = self.end_angle_deg() * PI / 180.0;
@@ -2084,6 +2091,7 @@ impl SurfOfRevolution {
         }
         // when RevolutionAxis is parallel to the plane normal
         else if axis.is_parallel_to(plane_normal, rad_to_deg(ang_tol_rad)) {
+            eprintln!("DIAG revolution-plane latitude-circles");
             let surf_param = if self.swap_uv {
                 SurfParamType::U
             } else {
@@ -2147,6 +2155,7 @@ impl SurfOfRevolution {
         }
         // Plane cuts RevolutionSurface at an angle
         else {
+            eprintln!("DIAG revolution-plane general oblique");
             return Ok(true);
         }
 

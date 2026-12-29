@@ -1867,3 +1867,99 @@ fn cylinder_cross_hole_reads_back() {
     assert!(body.check(CheckLevel::All).unwrap().is_valid());
     assert!((body.volume(1e-9).unwrap() - expected).abs() < tolerance);
 }
+
+/// Diagnostic only: the issue's attachment must be supplied locally, uncompressed.
+/// The report says every listed plane removes some, but not all, material. This
+/// checks that invariant, monotonicity and Level2, without treating another
+/// kernel's volume table as an oracle. The record dump supplies the missing
+/// coordinates for a subsequent closed-form derivation of the spool's volume.
+#[test]
+fn imported_revolved_spool_cut_diagnostics() {
+    use solidcore::mass::integrator::properties::brep_volume_default;
+    use solidcore::topology::brep::validation::{CheckLevel, check_brep};
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.lane/flanged_spool.step");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("supply the uncompressed issue attachment at {}: {e}", path.display()));
+    let exchange = p21::parse(&text).unwrap();
+    let read = solidcore_step::topology::read_solids(&exchange);
+    assert!(read.failures.is_empty(), "import: {:?}", read.failures);
+    assert_eq!(read.solids.len(), 1, "the issue reports one solid");
+    let record = &read.solids.first().unwrap().brep;
+    eprintln!("DIAG imported-record {record:#?}");
+    let mut k = Kernel::default();
+    let mut body = solidcore_convert::brep::to_kernel_body(&mut k, record, true).unwrap();
+    let input_check = check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap();
+    eprintln!("DIAG input-check {input_check:?}");
+    assert!(input_check.is_valid(), "input: {input_check:?}");
+    let before = brep_volume_default(&k, &mut body, 1e-7).unwrap();
+    eprintln!("DIAG input-volume {before}");
+    assert!(before.is_finite() && before > 0.0);
+    let mut problems = Vec::new();
+
+    // The issue's cylinder control, rebuilt from its exact coordinates:
+    // x^2+y^2 <= 100, 0 <= z <= 20. Half: 1000*pi. At x=3:
+    // 20*[100*pi - 100*acos(3/10) + 3*sqrt(91)]. No measured oracle.
+    for (axis, at, want) in [
+        (0, 0.0, 1000.0 * std::f64::consts::PI),
+        (1, 0.0, 1000.0 * std::f64::consts::PI),
+        (0, 3.0, 20.0 * (100.0 * std::f64::consts::PI - 100.0 * det::acos(0.3) + 3.0 * 91.0_f64.sqrt())),
+    ] {
+        eprintln!("DIAG cylinder-start axis={axis} at={at}");
+        let cylinder = api::create_cylinder(&mut k, Point3::ZERO, 10.0, 20.0)
+            .unwrap_or_else(|e| panic!("cylinder {axis}:{at}: {e:?}"));
+        let mut origin = [-1000.0; 3];
+        let mut size = [2000.0; 3];
+        origin[axis] = at;
+        size[axis] = 1000.0 - at;
+        let tool = api::create_box(&mut k, Point3::new(origin[0], origin[1], origin[2]), size[0], size[1], size[2])
+            .unwrap_or_else(|e| panic!("cylinder tool {axis}:{at}: {e:?}"));
+        match boolean_difference(&mut k, cylinder, tool) {
+            Ok(mut result) => {
+                let got = brep_volume_default(&k, &mut result, 1e-7)
+                    .unwrap_or_else(|e| panic!("cylinder volume {axis}:{at}: {e:?}"));
+                eprintln!("DIAG cylinder axis={axis} at={at} volume={got} want={want}");
+                if !got.is_finite() || (got - want).abs() > 1e-6 * want {
+                    problems.push(format!("cylinder {axis}:{at}: {got} vs {want}"));
+                }
+            }
+            Err(e) => problems.push(format!("cylinder {axis}:{at}: {e:?}")),
+        }
+    }
+
+    for (axis, cuts) in [
+        (0, &[-45.0, -26.0, -20.0, -10.0, 0.0, 10.0, 20.0, 45.0][..]),
+        (1, &[-60.0, -45.0, -30.0, -20.0, -10.0, -5.0, 0.0, 5.0, 10.0, 20.0, 30.0, 45.0, 60.0][..]),
+        (2, &[10.0, 40.0, 70.0, 100.0, 130.0][..]),
+    ] {
+        let mut previous = 0.0;
+        for &at in cuts {
+            eprintln!("DIAG spool-start axis={axis} at={at}");
+            let input = body.clone_standing_for_self()
+                .unwrap_or_else(|e| panic!("spool copy {axis}:{at}: {e:?}"));
+            let mut origin = [-1000.0; 3];
+            let mut size = [2000.0; 3];
+            origin[axis] = at;
+            size[axis] = 1000.0 - at;
+            let tool = api::create_box(&mut k, Point3::new(origin[0], origin[1], origin[2]), size[0], size[1], size[2])
+                .unwrap_or_else(|e| panic!("spool tool {axis}:{at}: {e:?}"));
+            match boolean_difference(&mut k, input, tool) {
+                Ok(mut result) => {
+                    result.refresh_cached_topology();
+                    let check = check_brep(&mut k, &mut result, CheckLevel::Level2)
+                        .unwrap_or_else(|e| panic!("spool check {axis}:{at}: {e:?}"));
+                    let got = brep_volume_default(&k, &mut result, 1e-7)
+                        .unwrap_or_else(|e| panic!("spool volume {axis}:{at}: {e:?}"));
+                    eprintln!("DIAG spool axis={axis} at={at} volume={got} check={check:?}");
+                    if !check.is_valid() || !got.is_finite() || got <= 0.0 || got >= before || got + 1e-6 * before < previous {
+                        problems.push(format!("spool {axis}:{at}: volume {got}, previous {previous}, input {before}, check {check:?}"));
+                    }
+                    previous = got;
+                }
+                Err(e) => eprintln!("DIAG spool axis={axis} at={at} refused={e:?}"),
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}

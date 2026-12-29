@@ -1940,6 +1940,7 @@ fn material_side(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<Option<(bool, Ve
 
 // One direction of the common-edge face classification. Coincidence is always
 // recorded primary-to-other, including when reached from an other edge use.
+#[allow(clippy::print_stderr)] // unapplied diagnostic probe
 fn classify_edge_faces(
     kernels: &mut BooleanKernels<'_>,
     primary: &mut Brep,
@@ -2142,6 +2143,10 @@ fn classify_edge_faces(
                 None,
             ))?
         };
+        eprintln!(
+            "DIAG sector face={source_face:?} reverse={reverse} edge={edge_id:?}/{other_edge:?} marked={source_marked} result={:?}",
+            sector.as_ref().map(|s| (s.coincident_faceuse, s.radial_edgeuse, s.zero_sector)),
+        );
         let Some(sector) = sector else {
             // A missing sector alone does not prove that a union or a closed cut
             // is invalid. Only an open difference needs this early cut refusal.
@@ -3811,6 +3816,7 @@ fn on_boundary_pair_deleted(
     Ok(true)
 }
 
+#[allow(clippy::print_stderr)] // unapplied diagnostic probe
 fn classify_remaining(
     kernels: &BooleanKernels<'_>,
     primary: &mut Brep,
@@ -3989,6 +3995,10 @@ fn classify_remaining(
                     faces.other_sets.push(collected.clone());
                 }
             }
+            eprintln!(
+                "DIAG remaining face={f:?} reverse={reverse} region={region:?} void={} flood={collected:?}",
+                void(opposite, region)?,
+            );
             if let Some(keep) = region_keep(operation, reverse, void(opposite, region)? != 0, None)
             {
                 match (reverse, keep) {
@@ -5257,6 +5267,7 @@ fn front_and_folds(b: &Brep, faces: &BTreeSet<FaceId>) -> Result<Option<Vec<Edge
 }
 
 // true means imprint-only or imprint/classify: preserve normal topology and exit.
+#[allow(clippy::print_stderr)] // unapplied diagnostic probe
 fn editing_stages(
     kernels: &mut BooleanKernels<'_>,
     primary: &mut Brep,
@@ -5396,6 +5407,10 @@ fn editing_stages(
         proofs.first().map(|p| p.conflict)
     };
     resolve_tangent_patches(kernels, state, faces, marks);
+    eprintln!(
+        "DIAG before-remaining closed={closed} common={:?}/{:?} keep={:?}/{:?} delete={:?}/{:?}",
+        state.edges, state.other_edges, faces.keep, faces.other_keep, faces.delete, faces.other_delete,
+    );
     let candidates = classify_remaining(kernels, primary, other, state, operation, marks, faces)?;
     if ((solid_operands && manifold) || touching_operands)
         && !options.cookie_cutter
@@ -5406,6 +5421,10 @@ fn editing_stages(
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
     }
+    eprintln!(
+        "DIAG selected keep={:?}/{:?} delete={:?}/{:?}",
+        faces.keep, faces.other_keep, faces.delete, faces.other_delete,
+    );
     if operation == BooleanOperation::ImprintClassify || options.imprint_and_classify_faces {
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);

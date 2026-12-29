@@ -1446,6 +1446,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
     /// `SetRelationships` or an editing imprint failed (upstream still runs that
     /// teardown); not after a failed `IntersectTopology` or `ResolveIntersections`,
     /// where upstream returns without deleting the manager.
+    #[allow(clippy::print_stderr)] // unapplied diagnostic probe
     pub fn intersect_insert_relate(
         &mut self,
         k: &mut Kernel,
@@ -1544,6 +1545,10 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     Ok(o.deleted)
                 }
             });
+        eprintln!(
+            "DIAG imprint dropped={} result={:?}",
+            dropped.is_some(), outcome.as_ref().map(Vec::len),
+        );
         self.dropped_definition = dropped;
         match outcome {
             Ok(d) => deleted.extend(d),
@@ -1602,6 +1607,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
     /// [`SolidError::InvalidInput`] without a manager or B-reps, or for a face without
     /// surface.
     #[allow(clippy::too_many_lines)]
+    #[allow(clippy::print_stderr)] // unapplied diagnostic probe
     pub fn intersect_topology(
         &mut self,
         k: &Kernel,
@@ -1808,6 +1814,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 pairs
             };
 
+        eprintln!("DIAG face-boxes primary={boxes1:?} other={boxes2:?}");
         // Finally, the Face-Face intersections: first every pair's curves and points (no
         // proto topology of theirs yet), so that the contacts a rule declares from them are
         // known before the first of their proto vertices is made.
@@ -1824,6 +1831,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 (Some(search), Some(box1)) => search.boxes_in_box(box1, self.this_approx_tol_3d()),
                 _ => (0..faces2.len()).collect(),
             };
+            eprintln!("DIAG candidate-pairs primary-index={ii} other-indices={pairs:?}");
             for jj in pairs {
                 k.check_cancelled(OP_INTERSECT_TOPOLOGY)?;
                 let Some(&f2) = faces2.get(jj) else {
@@ -1852,6 +1860,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 // tolerance cannot meet
                 if let (Some(box1), Some(box2)) = (boxes1.get(ii), boxes2.get(jj)) {
                     if box1.are_disjoint(box2, tol) {
+                        eprintln!("DIAG culled-box {ii}/{jj}");
                         continue;
                     }
                 }
@@ -1871,6 +1880,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     let (plane1, plane2) = (plane(surf1), plane(surf2));
                     let margin = tol + t1 + t2;
                     if pair_apart_off_planes(box1, box2, [plane1, plane2], tol, margin) {
+                        eprintln!("DIAG culled-plane {ii}/{jj}");
                         continue;
                     }
                     // Not upstream: a curved face meets the other only where a span of its
@@ -1908,6 +1918,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         };
                         if let (Some(p1), Some(p2)) = (p1, p2) {
                             if spans_apart(p1, p2, box1, box2, [plane1, plane2], tol, margin) {
+                                eprintln!("DIAG culled-spans {ii}/{jj}");
                                 continue;
                             }
                         }
