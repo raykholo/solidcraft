@@ -36,10 +36,14 @@ use solidcore::curve::line::Line;
 use solidcore::kernel::UpstreamFixes;
 use solidcore::math::Point3;
 use solidcore::offset::offset_executive::p2::{OffsetOptions, ShellOptions};
+use solidcore::offset::offset_faces::OffsetFacesExecutive;
+use solidcore::primitive::api_primitives::create_box;
 use solidcore::query::api_queries::brep_is_manifold_solid;
+use solidcore::topology::brep::p1 as bp1;
 use solidcore::topology::brep::p2::ArenaNotifyState;
 use solidcore::topology::brep::p5::{stitch_and_orient, StitchAndOrientOptions};
 use solidcore::topology::brep::p8::{create_planar_face_with_3d_curves, FaceBuildEnv};
+use solidcore::topology::brep::validation::{check_brep, CheckLevel};
 use solidcore::topology::topology_traverser::Marks;
 use solidcore::{Brep, Kernel};
 
@@ -458,4 +462,131 @@ fn a_duct_whose_loft_meets_its_extrusion_flush_shells_to_its_closed_form() {
     assert!((v - duct_volume(0.0, 0.0)).abs() <= 1e-9 * v, "{v}");
     let got = shell_duct(split()).unwrap();
     assert_closed_form(&got, duct_shell_volume(), 15, "duct");
+}
+
+/// The directions from #43012's sketch, normalized as a sketch plane's axes are.
+fn folded_top_direction() -> (f64, f64) {
+    let (c, s) = (0.939_692_621_f64, 0.342_020_143_f64);
+    let length = (c * c + s * s).sqrt();
+    (c / length, s / length)
+}
+
+/// #43012's intersected extrusions, built directly from their exact plane intersections.
+/// q = c(x - 20) - sy; the roof is max(60 - q/10, 60 + q/4), the floor z = 0.
+/// The tools' other faces lie outside the footprint and introduce no further boundary.
+fn folded_top_part(k: &mut Kernel, mirror: f64) -> Brep {
+    let (c, s) = folded_top_direction();
+    let point = |x_coord, y_coord, z_coord| Point3::new(mirror * x_coord, y_coord, z_coord);
+    let start = point(0.0, 0.0, 60.0 + 2.0 * c);
+    let corner = point(20.0, 0.0, 60.0);
+    let right = point(30.0, -25.0, 60.0 + (10.0 * c + 25.0 * s) / 4.0);
+    let crease = point(30.0, 10.0 * c / s, 60.0);
+    let back_right = point(30.0, 45.0, 60.0 - c + 4.5 * s);
+    let back_left = point(0.0, 45.0, 60.0 + 2.0 * c + 4.5 * s);
+    let start0 = point(0.0, 0.0, 0.0);
+    let corner0 = point(20.0, 0.0, 0.0);
+    let right0 = point(30.0, -25.0, 0.0);
+    let back_right0 = point(30.0, 45.0, 0.0);
+    let back_left0 = point(0.0, 45.0, 0.0);
+    polyhedron(
+        k,
+        &[
+            vec![start, corner, crease, back_right, back_left],
+            vec![corner, right, crease],
+            vec![back_left0, back_right0, right0, corner0, start0],
+            vec![start0, corner0, corner, start],
+            vec![corner0, right0, right, corner],
+            vec![right0, back_right0, back_right, crease, right],
+            vec![back_right0, back_left0, back_left, back_right],
+            vec![back_left0, start0, start, back_left],
+        ],
+        &[],
+    )
+}
+
+/// Integrate the roof over the pentagon (0,d),(20-.4d,d),(30,-25),(30,45),(0,45).
+/// Initially area = 1475, integral x = 70750/3, integral y = 88000/3. Relative to
+/// 60-q/10 the positive-q triangle adds 7(10c+25s)^2/(12s). For d >= 0 the removed
+/// strip 0 <= y <= d, 0 <= x <= 20-.4y lies entirely under 60-q/10, giving I below.
+/// For d < 0 its positive-q wedge adds -7(.4c+s)^2 d^3/(120c). At d=1.5 this gives
+/// 88806.68335 mm^3, independently of the offset construction.
+fn folded_top_volume(d: f64) -> f64 {
+    let (c, s) = folded_top_direction();
+    let v0 = 88_500.0
+        + (1775.0 * c + 8800.0 * s) / 3.0
+        + 7.0 * det::powi(10.0 * c + 25.0 * s, 2) / (12.0 * s);
+    let removed = (1200.0 + 20.0 * c) * d + (-12.0 + s) * d * d
+        - (0.04 * s + 0.008 * c) * d * d * d / 3.0;
+    let wedge = if d < 0.0 {
+        -7.0 * det::powi(0.4 * c + s, 2) * d * d * d / (120.0 * c)
+    } else {
+        0.0
+    };
+    v0 - removed + wedge
+}
+
+#[test]
+fn an_inside_wall_beside_a_folded_top_moves_without_a_spur() {
+    for (label, mirror, inward) in [
+        ("reported", 1.0, 1.5),
+        ("nearby inward", 1.0, 1.4),
+        ("mirror", -1.0, 1.4),
+        ("deep inward", 1.0, 40.0),
+        ("outward neighbour", 1.0, -1.5),
+    ] {
+        let mut k = Kernel::default();
+        let mut b = folded_top_part(&mut k, mirror);
+        let before = volume(&k, &mut b).unwrap_or_else(|e| panic!("{label} input: {e:?}"));
+        assert!(
+            (before - folded_top_volume(0.0)).abs() < 1e-9 * before,
+            "{label} input"
+        );
+        let wall = planar_faces_at(&k, &b, 1, 0.0);
+        assert_eq!(wall.len(), 1, "{label}: one moved wall");
+        OffsetFacesExecutive::new()
+            .offset_faces(&mut k, &mut b, &wall, -inward)
+            .unwrap_or_else(|e| panic!("{label} move: {e:?}"));
+        let got = volume(&k, &mut b).unwrap_or_else(|e| panic!("{label} volume: {e:?}"));
+        let want = folded_top_volume(inward);
+        assert!((got - want).abs() < 1e-9 * want, "{label}: {got} vs {want}");
+        assert!(brep_is_manifold_solid(&b).unwrap_or_else(|e| panic!("{label}: {e:?}")));
+        let check = check_brep(&mut k, &mut b, CheckLevel::Level2)
+            .unwrap_or_else(|e| panic!("{label} check: {e:?}"));
+        assert!(check.is_valid(), "{label}: {:?}", check.lines());
+        if inward > 0.0 {
+            // The top becomes a hexagon and a triangle; the floor stays a pentagon.
+            // Five walls, eight faces in total: Euler gives E=18 for V=12. No spur cap.
+            assert_eq!(b.face_list().len(), 8, "{label}: faces");
+            let edges = bp1::edges(&b, None).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            let vertices = bp1::vertices(&b, None).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert_eq!(edges.len(), 18, "{label}: edges");
+            assert_eq!(vertices.len(), 12, "{label}: vertices");
+            let (c, s) = folded_top_direction();
+            let false_point = Point3::new(mirror * (20.0 + s * inward / c), inward, 60.0);
+            for v in vertices {
+                let p = b
+                    .vertex(v)
+                    .unwrap_or_else(|e| panic!("{label}: {e:?}"))
+                    .point;
+                assert!(p.distance(false_point) > 1e-5, "{label}: false corner {p:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_plain_wall_keeps_its_existing_inward_move() {
+    // The everyday 60 x 40 x 30 block from the report: moving y=0 inward 1.5
+    // leaves 60 x 38.5 x 30 = 69300 mm^3, without changing its six faces.
+    let mut k = Kernel::default();
+    let mut b = create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 60.0, 40.0, 30.0).unwrap();
+    let wall = planar_faces_at(&k, &b, 1, 0.0);
+    assert_eq!(wall.len(), 1);
+    OffsetFacesExecutive::new()
+        .offset_faces(&mut k, &mut b, &wall, -1.5)
+        .unwrap();
+    let got = volume(&k, &mut b).unwrap();
+    assert!((got - 69_300.0).abs() < 1e-7, "{got}");
+    assert_eq!(b.face_list().len(), 6);
+    assert!(brep_is_manifold_solid(&b).unwrap());
 }

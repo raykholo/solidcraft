@@ -1,0 +1,1 @@
+offset: an inside wall moved inward beside a folded top or floor ends at its neighbours instead of leaving a spur (#43012)

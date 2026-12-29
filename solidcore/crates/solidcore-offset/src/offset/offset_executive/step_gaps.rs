@@ -22,6 +22,8 @@
 //! Not in the fork: `split_corner_vertices` (private, WR-657; the only path since
 //! #2981), run by `close_loop_gaps` before it closes any gap; the splits of
 //! `split_edges_at_step_corners` at the ends of the segments `close_loop_gaps` adds.
+//! A local inward move also splits a mixed planar corner before closing its loops
+//! (`inward_corner_split`), with the new convex edge certified at both endpoints.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1264,6 +1266,7 @@ impl OffsetExecutive {
             return Ok(None);
         }
 
+        eprintln!("DIAG gap bridge face={f:?} source_vertex={original_vertex:?} vertex={vertex_point:?} gap_end={gap_end:?}");
         // The straight segment must lie on the face's surface (as extended for the offset:
         // the face's own surface ends at its old boundary). Its far end is no farther past
         // the face than its length.
@@ -2661,6 +2664,7 @@ fn three_planes_within(planes: [(Point3, Vec3); 3], tol: f64) -> Option<Point3> 
 }
 
 /// An edge at a corner of four faces, as [`corner_edges`] reads it.
+#[derive(Clone, Copy)]
 struct CornerEdge {
     /// Its two faces, as places in the corner's list of faces.
     of: [usize; 2],
@@ -2765,6 +2769,66 @@ fn side_of_other(edges: &[CornerEdge], convex: &[Option<bool>], other: usize) ->
         .zip(convex)
         .any(|(e, &c)| c == Some(odd) && e.of.contains(&other));
     Some(if at_odd { odd } else { most })
+}
+
+/// Whether a proposed convex split edge leaves a valid trihedral corner. The two old
+/// rays keep their loop directions; the new ray closes those loops. At a trihedral corner
+/// the edge convexities determine which side of the third plane each ray must occupy
+/// (the same AND/OR rule as `side_of_other`, now with only three faces). Checking both
+/// endpoints distinguishes the physical corner from a continuation into the body.
+fn convex_split_end(
+    corner: &[CornerEdge],
+    rays: &[Vec3],
+    normals: &[Vec3; 4],
+    middle: usize,
+    pair: [usize; 2],
+    leaving: Vec3,
+    sine: f64,
+) -> bool {
+    let [one, two] = pair;
+    let mut local = Vec::new();
+    let mut directions = Vec::new();
+    let mut loop_leaves = None;
+    for (e, &ray) in corner.iter().zip(rays) {
+        if !e.of.contains(&middle) {
+            continue;
+        }
+        if e.of.contains(&one) {
+            let [first, _] = e.of;
+            let sign = if first == one { 1.0 } else { -1.0 };
+            loop_leaves = Some(e.along.dot(ray) * sign > 0.0);
+        }
+        local.push(*e);
+        directions.push(ray);
+    }
+    let Some(loop_leaves) = loop_leaves.filter(|_| local.len() == 2) else {
+        return false;
+    };
+    let new_edge = CornerEdge {
+        of: pair,
+        along: if loop_leaves { leaving * -1.0 } else { leaving },
+    };
+    if new_edge.convex(normals, sine) != Some(true) {
+        return false;
+    }
+    local.push(new_edge);
+    directions.push(leaving);
+    let convex: Vec<Option<bool>> = local.iter().map(|e| e.convex(normals, sine)).collect();
+    local.iter().zip(directions).all(|(e, ray)| {
+        let Some(other) = [one, middle, two].into_iter().find(|i| !e.of.contains(i)) else {
+            return false;
+        };
+        let (Some(normal), Some(inside)) = (normals.get(other), side_of_other(&local, &convex, other))
+        else {
+            return false;
+        };
+        let side = normal.dot(ray);
+        if inside {
+            side < -sine
+        } else {
+            side > sine
+        }
+    })
 }
 
 /// How a corner of the original splits in the offset (see
@@ -4411,6 +4475,150 @@ struct CornerEdits {
 }
 
 impl OffsetExecutive {
+    /// An inward translation at a reentrant four-plane corner (#43012). Its two incident
+    /// edges meet at one end of a new convex edge between its two neighbours. The other
+    /// end is the corner on the three stationary planes. The oriented edge rays at both
+    /// ends must certify those two trihedral corners (`convex_split_end`).
+    ///
+    /// This is not the convex split's intersection of four halfspaces: at a folded roof
+    /// beside an inside wall, both the wall crease and the roof crease are concave. The
+    /// stationary corner and the moved corner lie outside their respective fourth planes.
+    /// Closing the loops without splitting first instead extends the wall to the roof's
+    /// crease beyond its actual end, leaving a spur with four uses of one edge.
+    ///
+    /// Only one face translates, with all four planes' normals unchanged. The source edge
+    /// directions and their convexities certify the stationary corner; other arrangements
+    /// keep their existing construction. The caller's usual edge-vanishing check still
+    /// applies to both ends of every planned split.
+    #[allow(clippy::too_many_lines)] // certify the local face fan before planning either endpoint
+    fn inward_corner_split(
+        &self,
+        kernel: &Kernel,
+        original: &Brep,
+        b: &Brep,
+        v0: VertexId,
+        sheet_of: &BTreeMap<FaceId, FaceId>,
+        tol: f64,
+    ) -> Result<Option<CornerSplit>> {
+        if self.operation() != OffsetOperation::LocalOperation || pinches_an_outline(original, v0)?
+        {
+            return Ok(None);
+        }
+        kernel.check_cancelled(OP)?;
+        let mut edges = crate::topology::vertex::edges(original, v0, None)?;
+        eprintln!("DIAG inward entry vertex={v0:?} edges={edges:?} moved={:?}", self.moved_faces);
+        edges.sort_unstable();
+        edges.dedup();
+        if edges.len() != 4 {
+            return Ok(None);
+        }
+        let faces = crate::topology::vertex::faces(original, v0)?;
+        if faces.len() != 4 {
+            return Ok(None);
+        }
+        let moved: Vec<FaceId> = faces
+            .iter()
+            .copied()
+            .filter(|f| self.moved_faces.contains(f))
+            .collect();
+        eprintln!("DIAG inward faces vertex={v0:?} faces={faces:?} moved={moved:?}");
+        let [moved] = moved[..] else {
+            return Ok(None);
+        };
+        let Some((corner, signs)) = corner_edges(kernel, original, v0, &edges, &faces)? else {
+            return Ok(None);
+        };
+        let mut planes = Vec::new();
+        for (&f, sign) in faces.iter().zip(signs) {
+            let Some(&sheet) = sheet_of.get(&f) else {
+                return Ok(None);
+            };
+            let (Some(before), Some(after)) = (&original.face(f)?.surface, &b.face(sheet)?.surface)
+            else {
+                return Ok(None);
+            };
+            let (SurfaceKind::Plane(before), SurfaceKind::Plane(after)) =
+                (before.kind(), after.kind())
+            else {
+                return Ok(None);
+            };
+            let (_, was, _) = before.is_planar();
+            let (at, normal, _) = after.is_planar();
+            if normal != was {
+                eprintln!("DIAG inward normal mismatch vertex={v0:?} face={f:?} before={was:?} after={normal:?}");
+                return Ok(None);
+            }
+            planes.push((at, normal * sign));
+        }
+        let [pa, pb, pc, pd] = planes[..] else {
+            return Ok(None);
+        };
+        let normals = [pa.1, pb.1, pc.1, pd.1];
+        let sine = det::sin(self.tangency_tol_degrees().to_radians());
+        let convex: Vec<Option<bool>> = corner
+            .iter()
+            .map(|e| e.convex(&normals, sine))
+            .collect();
+        eprintln!("DIAG inward fan vertex={v0:?} faces={faces:?} planes={planes:?} convex={convex:?}");
+        if convex.iter().filter(|&&c| c == Some(true)).count() != 2
+            || convex.iter().filter(|&&c| c == Some(false)).count() != 2
+        {
+            return Ok(None);
+        }
+        let Some(index) = faces.iter().position(|&f| f == moved) else {
+            return Ok(None);
+        };
+        let Some(&(at, normal)) = planes.get(index) else {
+            return Ok(None);
+        };
+        let inward = normal.dot(original.vertex(v0)?.point - at) > tol;
+        eprintln!("DIAG inward side vertex={v0:?} at={at:?} normal={normal:?} inward={inward} tol={tol}");
+        if !inward {
+            return Ok(None);
+        }
+        let mut neighbours = Vec::new();
+        let mut rays = Vec::new();
+        for (&e, info) in edges.iter().zip(&corner) {
+            let Some(leaving) = edge_turn::leaving(kernel, original, e, v0)? else {
+                return Ok(None);
+            };
+            rays.push(leaving);
+            if info.of.contains(&index) {
+                neighbours.extend(info.of.iter().copied().filter(|&i| i != index));
+            }
+        }
+        let [one, two] = neighbours[..] else {
+            return Ok(None);
+        };
+        if one == two {
+            return Ok(None);
+        }
+        let Some(other) = (0..4).find(|&i| i != index && i != one && i != two) else {
+            return Ok(None);
+        };
+        let (Some(&a), Some(&c), Some(&d)) = (planes.get(one), planes.get(two), planes.get(other))
+        else {
+            return Ok(None);
+        };
+        let (Some(t_b), Some(t_d)) = (
+            three_planes_within([a, (at, normal), c], tol),
+            three_planes_within([a, d, c], tol),
+        ) else {
+            return Ok(None);
+        };
+        if t_b.distance(t_d) <= tol {
+            return Ok(None);
+        }
+        let Ok(leaving) = (t_d - t_b).unitize() else {
+            return Ok(None);
+        };
+        let pair = [one, two];
+        let opens = convex_split_end(&corner, &rays, &normals, index, pair, leaving, sine)
+            && convex_split_end(&corner, &rays, &normals, other, pair, leaving * -1.0, sine);
+        eprintln!("DIAG inward split vertex={v0:?} moved={moved:?} t_b={t_b:?} t_d={t_d:?} rays={rays:?} opens={opens}");
+        Ok(opens.then_some(CornerSplit { b: moved, t_b, t_d }))
+    }
+
     /// Not in the fork (the only path since #2981; WR-657, before the gaps are
     /// closed): a convex corner of the
     /// original where four plane faces meet, whose four offset planes no longer meet in
@@ -4467,6 +4675,11 @@ impl OffsetExecutive {
                 continue;
             }
             if let Some(split) = corner_split(original, b, v0, &sheet_of, tol)? {
+                corners.insert(v0, split);
+            } else if let Some(split) =
+                self.inward_corner_split(kernel, original, b, v0, &sheet_of, tol)?
+            {
+                eprintln!("DIAG inward accepted vertex={v0:?} face={:?} moved_end={:?} stationary_end={:?}", split.b, split.t_b, split.t_d);
                 corners.insert(v0, split);
             } else if let Some(split) =
                 self.curved_corner_split(kernel, original, b, v0, &sheet_of, tol, notifications)?
@@ -4653,6 +4866,7 @@ impl OffsetExecutive {
                 break lines;
             }
         };
+        eprintln!("DIAG corner plans candidates={:?} retained={:?}", corners.keys().collect::<Vec<_>>(), plans.keys().collect::<Vec<_>>());
         let mut moved: BTreeSet<EdgeId> = BTreeSet::new();
         let mut moved_curved: BTreeSet<(EdgeId, bool)> = BTreeSet::new();
         for plan in plans.values() {
@@ -6166,6 +6380,63 @@ mod tests {
         }
         let two = [Some(true), Some(false), Some(true), Some(false)];
         assert_eq!(side_of_other(&edges, &two, 0), None);
+    }
+
+    #[test]
+    fn a_folded_roof_and_an_inside_wall_split_along_their_neighbours() {
+        // Faces A, B, P1, P2 from #43012. The new edge runs from the moved corner
+        // (20-.4d,d,60+.1(.4c+s)d) to the stationary corner (20,0,60).
+        let (c, s) = (0.939_692_621, 0.342_020_143);
+        let normals = [
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(-2.5, -1.0, 0.0).unitize().unwrap(),
+            Vec3::new(0.1 * c, -0.1 * s, 1.0).unitize().unwrap(),
+            Vec3::new(-0.25 * c, 0.25 * s, 1.0).unitize().unwrap(),
+        ];
+        let rays = [
+            Vec3::new(0.0, 0.0, -1.0),
+            Vec3::new(-20.0, 0.0, 2.0 * c).unitize().unwrap(),
+            Vec3::new(10.0, -25.0, 0.25 * (10.0 * c + 25.0 * s))
+                .unitize()
+                .unwrap(),
+            Vec3::new(10.0, 10.0 * c / s, 0.0).unitize().unwrap(),
+        ];
+        let corner = [
+            CornerEdge {
+                of: [0, 1],
+                along: rays[0] * -1.0,
+            },
+            CornerEdge {
+                of: [0, 2],
+                along: rays[1],
+            },
+            CornerEdge {
+                of: [1, 3],
+                along: rays[2] * -1.0,
+            },
+            CornerEdge {
+                of: [2, 3],
+                along: rays[3],
+            },
+        ];
+        let leaving = Vec3::new(0.4, -1.0, -0.1 * (0.4 * c + s))
+            .unitize()
+            .unwrap();
+        let sine = det::sin(0.5_f64.to_radians());
+        for pair in [[1, 2], [2, 1]] {
+            assert!(
+                convex_split_end(&corner, &rays, &normals, 0, pair, leaving, sine),
+                "moved end {pair:?}"
+            );
+            assert!(
+                convex_split_end(&corner, &rays, &normals, 3, pair, leaving * -1.0, sine),
+                "stationary end {pair:?}"
+            );
+            assert!(
+                !convex_split_end(&corner, &rays, &normals, 0, pair, leaving * -1.0, sine),
+                "reversed edge {pair:?}"
+            );
+        }
     }
     /// The plane z = 3, the plane through (c, 2, 3) leaning `lean` from it about x, and the
     /// plane x = c meet in (c, 2, 3), with `|det|` = `lean`: (0, 0, 1) · ((0, lean, 1) ×
