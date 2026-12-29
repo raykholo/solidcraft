@@ -147,6 +147,7 @@ mod consume;
 mod exact_round;
 mod fill_past_flat;
 mod fill_to_mitre;
+pub use fill_to_mitre::rounds_to_go_first;
 mod flared_mouths;
 mod past_opening;
 mod past_voids;
@@ -5473,6 +5474,7 @@ fn blend_impl_tried(
                 }
             }
         };
+        fill_to_mitre::check_run_on(given, body, &planned.fills, options.contract)?;
         planned.install(given)?;
         return Ok(made);
     }

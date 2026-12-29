@@ -71,6 +71,13 @@ pub struct FillToMitre {
     pub walls: [[Vec3; 2]; 2],
     /// Where the round leaves the two walls in the plane square to its edge at the edge's end.
     pub leaves: [Point3; 2],
+    /// The place of the round's edge among the edges the plan was asked for.
+    pub pick: usize,
+    /// Whether the edge the two flats meet in is rounded too.
+    pub runs_on: bool,
+    /// With [`Self::runs_on`], the last stretch of the round before it leaves one of its walls: the
+    /// ball rolls on both there, whatever round follows. `None` where the edge is too short for one.
+    pub straight: Option<Prism>,
 }
 
 impl FillToMitre {
@@ -266,7 +273,7 @@ pub fn plan(
         return Ok(found);
     }
     let tol = (size * 1e-9).max(1e-9);
-    for (&e, &radius) in edges.iter().zip(each) {
+    for (pick, (&e, &radius)) in edges.iter().zip(each).enumerate() {
         k.check_cancelled(OP)?;
         let (Some(start), Some(end)) = (edge::start_vertex(b, e)?, edge::end_vertex(b, e)?) else {
             continue;
@@ -282,7 +289,18 @@ pub fn plan(
             let Some(w) = flat_wedge(k, b, e, tol)?.filter(|w| w.concave) else {
                 continue;
             };
-            pieces(k, b, &w, v, feet, radius, tol, &mut found)?;
+            let from = found.len();
+            let straight = pieces(k, b, &w, v, feet, radius, tol, &mut found)?;
+            let mut runs_on = false;
+            for &o in edges {
+                let faces = edge::faces(b, o, None)?;
+                runs_on |= o != e && feet.iter().all(|f| faces.contains(&f.flat));
+            }
+            for fill in found.iter_mut().skip(from) {
+                fill.pick = pick;
+                fill.runs_on = runs_on;
+                fill.straight = straight.clone().filter(|_| runs_on);
+            }
         }
     }
     Ok(found)
@@ -294,7 +312,8 @@ fn reach(f: Flat, out: Vec3, p: Point3) -> f64 {
     f.normal.dot(f.at - p) / f.normal.dot(out)
 }
 
-/// The pieces at the end `v` of `w`'s edge, whose corner is `feet`, added to `found`.
+/// The pieces at the end `v` of `w`'s edge, whose corner is `feet`, added to `found`, and the round's
+/// last stretch there ([`FillToMitre::straight`]).
 #[allow(clippy::too_many_arguments)]
 fn pieces(
     k: &mut Kernel,
@@ -305,7 +324,7 @@ fn pieces(
     radius: f64,
     tol: f64,
     found: &mut Vec<FillToMitre>,
-) -> Result<()> {
+) -> Result<Option<Prism>> {
     let [start, _] = w.vertices;
     let (at, out) = if v == start {
         (w.start, -w.along)
@@ -328,24 +347,24 @@ fn pieces(
     if !(leaves > tol && leaves.is_finite())
         || (centre - at - i1 * leaves - n1 * radius).length() > tol
     {
-        return Ok(());
+        return Ok(None);
     }
     let mut flats = Vec::new();
     let mut ends = Vec::new();
     for (foot, into) in feet.iter().zip(w.into) {
         let Some(on) = flat_wedge(k, b, foot.edge, tol)? else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(normal) = normal_on(&on, foot.flat) else {
-            return Ok(());
+            return Ok(None);
         };
         if normal.dot(out) <= CORNER {
-            return Ok(());
+            return Ok(None);
         }
         // the round leaves the wall within that edge
         let [from, to] = [on.start, on.end].map(|p| (p - at).dot(into));
         if leaves <= from.min(to) + tol || leaves >= from.max(to) - tol {
-            return Ok(());
+            return Ok(None);
         }
         ends.push(from.max(to) - tol);
         flats.push(Flat {
@@ -354,7 +373,7 @@ fn pieces(
         });
     }
     let ([e0, e1], [end0, end1]) = (&*flats, &*ends) else {
-        return Ok(());
+        return Ok(None);
     };
     let walls = [
         Wall {
@@ -383,7 +402,50 @@ fn pieces(
             found.push(p);
         }
     }
-    Ok(())
+    Ok(last_stretch(section, w0, w1, (w.end - w.start).length()))
+}
+
+/// The round of `section` up to where it leaves the first of its two walls, over no more than half
+/// of its edge, `length` long.
+fn last_stretch(section: Section, w0: Wall, w1: Wall, length: f64) -> Option<Prism> {
+    let Section {
+        at,
+        out,
+        centre,
+        radius,
+        leaves,
+    } = section;
+    let [from, to] = [w0, w1].map(|w| at + w.into * leaves);
+    let level = reach(w0.flat, out, from)
+        .min(reach(w1.flat, out, to))
+        .min(0.0);
+    let distance = leaves.min(0.5 * length + level);
+    // too little of the edge is left to tell the round by
+    if distance.is_nan() || distance <= 0.1 * leaves {
+        return None;
+    }
+    let lift = out * (level - distance);
+    let line = |start: Point3, end: Point3| Stroke::Line {
+        start: start + lift,
+        end: end + lift,
+    };
+    let (a, b) = (from - centre, to - centre);
+    let axis = a.cross(b);
+    Some(Prism {
+        profile: vec![
+            Stroke::Arc {
+                centre: centre + lift,
+                axis: axis * (1.0 / axis.length()),
+                reference: a * (1.0 / radius),
+                radius,
+                angle: det::atan2(axis.length(), a.dot(b)),
+            },
+            line(to, at),
+            line(at, from),
+        ],
+        direction: out,
+        distance,
+    })
 }
 
 /// The round's section at the edge's end `at`, seen along `out`, the edge's direction there.
@@ -558,6 +620,9 @@ fn piece(section: Section, own: Wall, other: Wall, tol: f64) -> Option<FillToMit
         wall,
         walls: [[at, own.normal], [at, other.normal]],
         leaves: [own_at, other_at],
+        pick: 0,
+        runs_on: false,
+        straight: None,
     })
 }
 
@@ -703,6 +768,8 @@ fn runs_into_a_round(
 pub struct Opening {
     /// Planes facing into the continued void.
     pub(in crate::blend) walls: Vec<[Vec3; 2]>,
+    /// A point of the plane the rim lies in, and that face's outward normal.
+    pub(in crate::blend) rim: [Vec3; 2],
 }
 
 /// The convex planar openings whose continued void may remove a planned piece, each as
@@ -717,7 +784,8 @@ pub fn openings(k: &Kernel, original: &Brep) -> Result<Vec<Opening>> {
 /// Whether all of `missing`, a part of `fill`'s piece, lies in one opening's continued void.
 /// An opening that has both of the edge's own walls among its walls is the channel the round
 /// stands in, as the outlet below a funnel is: the piece is material the round adds inside it,
-/// so that opening takes nothing from the piece and is left out. Every bounding face, edge
+/// so that opening takes from the piece only what lies past the rim's plane, off the part. Every
+/// bounding face, edge
 /// and vertex must be certified on the void's side of every wall of that same opening. A
 /// planar face is bounded by its boundary's hull; a curved face needs a certified surface
 /// hull over its entire trim domain. Where the opening cut `missing` off the rest, the two
@@ -790,10 +858,11 @@ pub fn in_opening(
     }
     Ok(openings.iter().any(|opening| {
         opening.walls.len() >= 3
-            && !fill
-                .walls
-                .iter()
-                .all(|&wall| opening.walls.iter().any(|&w| same_plane(w, wall, contact)))
+            && (past_rim(&hull, opening.rim, contact)
+                || !fill
+                    .walls
+                    .iter()
+                    .all(|&wall| opening.walls.iter().any(|&w| same_plane(w, wall, contact))))
             && opening.walls.iter().all(|&[at, normal]| {
                 hull.iter().all(|&(p, error)| {
                     let scale = p.length() + at.length();
@@ -809,6 +878,17 @@ pub fn in_opening(
                 })
             })
     }))
+}
+
+/// Whether every ball of `hull`, a centre and its radius each, lies past the plane `rim`, a point and
+/// the outward normal, to `tol`.
+fn past_rim(hull: &[(Point3, f64)], [at, normal]: [Vec3; 2], tol: f64) -> bool {
+    let length = normal.length();
+    length > 0.0
+        && hull.iter().all(|&(p, error)| {
+            let least = 1e-9 * (p - at).length() + 64.0 * f64::EPSILON * (p.length() + at.length());
+            (p - at).dot(normal) >= (error - tol - least) * length
+        })
 }
 
 /// Whether two planes `[point, outward normal]` are one, facing the same way: neither's point is

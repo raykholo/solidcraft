@@ -243,7 +243,7 @@ fn whole(
     fills: &[FillToMitre],
     contract: Contract,
 ) -> Result<bool> {
-    for fill in fills {
+    for fill in fills.iter().filter(|f| !f.runs_on) {
         let Some(piece) = piece(fill, contract)? else {
             return Ok(false);
         };
@@ -257,6 +257,77 @@ fn whole(
         }
     }
     Ok(true)
+}
+
+/// Checks the rounds that meet another round of the same pick in the line their two flats meet in.
+/// Such a round has no end of its own on the flats, so no piece tells whether it is whole; but up to
+/// where it leaves one of its walls it is the ball's, and that stretch must be there. Rounds that
+/// each end on the flats, with the space between them open, lack part of it.
+///
+/// # Errors
+/// A typed refusal where a stretch is missing and no opening takes it; cancellation, exhausted fuel
+/// or a concurrent change. Other errors are refusals, never acceptance.
+pub(super) fn check_run_on(
+    original: &Body,
+    rounded: &Body,
+    fills: &[FillToMitre],
+    contract: Contract,
+) -> Result<()> {
+    let there = |fill: &FillToMitre| -> Result<bool> {
+        let Some(straight) = &fill.straight else {
+            return Ok(false);
+        };
+        let Some(missing) = boolean_with(
+            prism(straight)?,
+            rounded.copy()?,
+            BooleanOp::Subtract,
+            contract,
+        )?
+        else {
+            return Ok(true);
+        };
+        Ok(fill.is_sliver(missing.volume(1e-6)?) || omitted_in_opening(original, &missing, fill)?)
+    };
+    for fill in fills.iter().filter(|f| f.runs_on) {
+        match there(fill) {
+            Ok(true) => {}
+            Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
+                return Err(e);
+            }
+            Ok(false) | Err(_) => {
+                return Err(Error::Refused {
+                    operation: CALL,
+                    reason: "a round stops short of the round it meets where the walls fold",
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The places in `edges` of those whose round goes before the others: one that ends on two flats
+/// whose common edge is picked too. Rounded first, it runs on to both flats, and the round of that
+/// edge then ends on it (tangency-labs/solidcraft#43921). Empty where there is none, or where the
+/// ends cannot be read. `body` is unchanged.
+///
+/// # Errors
+/// A stop; [`Error::ChangedMeanwhile`] where another call changed `body` meanwhile.
+pub fn rounds_to_go_first(
+    body: &Body,
+    order: &crate::Order,
+    edges: &[usize],
+    radius: f64,
+) -> Result<Vec<usize>> {
+    let mut first: Vec<usize> = plan(body, Some(order), edges, &[radius])?
+        .map(|p| p.fills)
+        .unwrap_or_default()
+        .iter()
+        .filter(|f| f.runs_on)
+        .map(|f| f.pick)
+        .collect();
+    first.sort_unstable();
+    first.dedup();
+    Ok(first)
 }
 
 /// Builds the kernel's whole planned piece, without clipping it to an opening.
@@ -301,7 +372,8 @@ fn unfilled_in_openings(
     fills: &[FillToMitre],
     contract: Contract,
 ) -> Result<bool> {
-    for fill in fills {
+    // a round that meets another one of the pick is [`check_run_on`]'s
+    for fill in fills.iter().filter(|f| !f.runs_on) {
         if read_body(CALL, rounded, |k, b| {
             Ok(Ok::<_, Error>(kernel::ends_elsewhere(k, b, fill)?))
         })?? {
