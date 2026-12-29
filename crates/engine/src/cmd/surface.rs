@@ -14518,6 +14518,54 @@ mod tests {
         }
     }
 
+    /// #43241: two natural cubic walls over the reported fit points, z = 3..20,
+    /// above a 40 by 40 floor. Their backward continuations meet near (2.51, 2.32).
+    /// A supported trim has wall heights 20, not 17, and zero volume throughout.
+    /// A construction refusal must leave all three original sheets intact. The route
+    /// and work regression is asserted separately in `solidcore-ops`' extension tests;
+    /// this case exercises the command's preliminary extensions and subsequent cuts.
+    #[test]
+    fn mutual_trim_of_three_spline_sheets_keeps_the_floor_cuts_or_explains_its_refusal() {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"name": "Ground", "plane": "XY"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 40]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "surface.patch", json!({"sketch": "Ground", "body_name": "Floor"}));
+        for (name, body, points) in [("SA", "WallA", json!([[5, 3], [20, 6], [40, 3]])), ("SB", "WallB", json!([[3, 5], [5, 20], [3, 40]]))] {
+            run(&mut s, "sketch.create", json!({"name": name, "plane": {"origin": [0, 0, 3], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
+            run(&mut s, "sketch.spline.fit_point", json!({"points": points}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "surface.extrude", json!({"sketch": name, "curves": ["s1"], "distance": 17, "body_name": body}));
+        }
+        let result = s.execute(
+            "surface.trim",
+            &json!({"body": "WallA", "with": ["WallB", "Floor"], "keep": [20, 6, 12],
+                "keep_with": [[5, 20, 12], [30, 30, 0]], "extend": true, "stitch": false}),
+        );
+        match result {
+            Ok(_) => {
+                for name in ["WallA", "WallB"] {
+                    let bb = bbox(&s, name);
+                    assert!(bb.min.z.abs() < 1e-6 && (bb.max.z - 20.0).abs() < 1e-6, "{name}: {bb:?}");
+                }
+                let (a, b, floor) = (bbox(&s, "WallA"), bbox(&s, "WallB"), bbox(&s, "Floor"));
+                assert!((2.45..2.61).contains(&a.min.x) && (a.max.x - 40.0).abs() < 1e-6, "{a:?}");
+                assert!((2.30..2.35).contains(&b.min.y) && (b.max.y - 40.0).abs() < 1e-6, "{b:?}");
+                assert!(floor.min.z.abs() < 1e-6 && floor.max.z.abs() < 1e-6, "{floor:?}");
+                assert!((floor.max.x - 40.0).abs() < 1e-6 && (floor.max.y - 40.0).abs() < 1e-6, "{floor:?}");
+            }
+            Err(e) => {
+                let error = e.to_string();
+                assert!(error.contains("extend") || error.contains("extension"), "{error}");
+                for name in ["WallA", "WallB"] {
+                    let bb = bbox(&s, name);
+                    assert!((bb.min.z - 3.0).abs() < 1e-6 && (bb.max.z - 20.0).abs() < 1e-6, "{name}: {bb:?}");
+                }
+                assert!((area(&s, "Floor") - 1600.0).abs() < 1e-6);
+            }
+        }
+    }
+
     /// #36215 with #41914: a sheet of a list that stops short at two sides is extended at both
     /// before its first cut, so whichever part is kept reaches the others. All over y = 2…8: a half
     /// cylinder of radius 5 about z = 1, short of the floor z = 0 at both its ends, which each run on

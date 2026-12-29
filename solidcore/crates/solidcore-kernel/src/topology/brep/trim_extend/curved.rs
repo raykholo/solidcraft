@@ -854,6 +854,44 @@ fn sides_crossed<'a>(
     Ok(crossed)
 }
 
+/// Check a rebuilt rectangular trim with the same boundary-crossing and validity
+/// checks as a grown geodesic trim. Uniform distance does not prove injectivity.
+///
+/// # Errors
+///
+/// `ExtendRefused` with [`ExtendRefusal::CrossesOutline`] where the boundary crosses
+/// itself; `Unsupported` for an invalid sheet; those of the loops and intersections.
+pub fn check_trim_outline(k: &mut Kernel, b: &mut Brep, f: FaceId) -> Result<()> {
+    let outer = loops_of(k, b, f)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| SolidError::invalid_input(OP, "a face without loops"))?;
+    let fresh = (0..outer.len()).collect();
+    let outer = outer
+        .into_iter()
+        .map(|u| NewCurve {
+            from: Some(u.edge),
+            orientation: u.orientation(),
+            curve: u.curve,
+        })
+        .collect();
+    let trim = Trim {
+        outer,
+        fresh,
+        run_on: Vec::new(),
+    };
+    if crosses_itself(k, &trim, b.tolerance())? {
+        return Err(too_long(ExtendRefusal::CrossesOutline));
+    }
+    let check = check_brep_with_keys(k, b, CheckLevel::Level2, &notify_ref)?;
+    if !check.is_valid() {
+        return Err(unsupported(
+            "the extended trim crosses the face's other edges or is not valid",
+        ));
+    }
+    Ok(())
+}
+
 /// Whether a new curve of the grown outer loop crosses another of its curves anywhere but at an
 /// end the two share (the loop's own corners), the two uses of one edge (a seam) apart.
 fn crosses_itself(k: &Kernel, trim: &Trim, tol: f64) -> Result<bool> {
