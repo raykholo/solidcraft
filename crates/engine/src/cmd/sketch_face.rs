@@ -167,6 +167,7 @@ fn capture_impl(
 ) -> Result<std::result::Result<PlaneRef, NoSuchFace>> {
     let FacePickForm { point, fixed, body: requested_body, index: requested_index, path: requested_path } =
         face_pick_form(value).map_err(|why| bad(cmd, why))?;
+    eprintln!("DIAG face-capture point={point:?} body={requested_body:?} index={requested_index:?} path={requested_path:?} fixed={fixed}");
     let requested_index = requested_index.filter(|_| use_index);
     let state = s.model.state();
     let doc = s.placed_document();
@@ -364,6 +365,7 @@ fn capture_impl(
     if fixed {
         return Ok(Ok(PlaneRef::Custom { plane }));
     }
+    eprintln!("DIAG face-captured body={} face={index} path={path:?} plane={plane:?}", body.name);
     let at = apply_point(&author_inverse, point);
     let name = solidcraft_doc::naming::face_names(body).get(index).cloned();
     let anchor = match doc.capture_face_anchor(body, index, &plane, &path, s.active_component, &author_path) {

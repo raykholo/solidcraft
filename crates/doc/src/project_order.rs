@@ -22,6 +22,7 @@ pub(super) fn join_tolerance(mesh: &Mesh) -> f64 {
 /// round's torus in halves) projects as the whole patch, since its seams are hidden.
 pub(super) fn face_edges(mesh: &Mesh, face: u32, plane: &Plane) -> Result<Vec<usize>> {
     let patch = mesh.surface_patch(face as usize);
+    eprintln!("DIAG face-patch face={face} patch={patch:?} raw_edges={:?}", mesh.face_edges(face));
     if patch.len() > 1 {
         return family_edges(mesh, &patch.into_iter().collect(), plane);
     }
@@ -76,6 +77,7 @@ fn boundary_edges(mesh: &Mesh, mut edges: Vec<usize>, faces: &BTreeSet<usize>, p
     if edges.len() > solidcraft_sketch::MAX_LINK_ENTITIES {
         return Err(DocError::Invalid("face projection exceeds the boundary edge limit".into()));
     }
+    eprintln!("DIAG boundary-input faces={faces:?} edges={edges:?} tol={tol:?} join={join:?}");
     let geometry_key = |e: usize| {
         let pts = mesh.edges.get(e).map(Vec::as_slice).unwrap_or_default();
         let b: Aabb3 = pts.iter().copied().collect();
@@ -83,7 +85,13 @@ fn boundary_edges(mesh: &Mesh, mut edges: Vec<usize>, faces: &BTreeSet<usize>, p
     };
     // A round that dies away at a corner leaves an edge from a point to itself: it bounds nothing,
     // and left in, it reads as a branch where the real edges meet.
-    edges.retain(|e| mesh.edges.get(*e).is_some_and(|p| p.len() > 2 || p.first().zip(p.last()).is_some_and(|(a, b)| a.dist(*b) > join)));
+    edges.retain(|e| {
+        let keep = mesh.edges.get(*e).is_some_and(|p| p.len() > 2 || p.first().zip(p.last()).is_some_and(|(a, b)| a.dist(*b) > join));
+        if !keep {
+            eprintln!("DIAG boundary-drop-short edge={e} points={:?}", mesh.edges.get(*e));
+        }
+        keep
+    });
     edges.sort_by_key(|e| geometry_key(*e));
     let mut at: BTreeMap<Key, Vec<usize>> = BTreeMap::new();
     for e in &edges {
@@ -121,6 +129,7 @@ fn boundary_edges(mesh: &Mesh, mut edges: Vec<usize>, faces: &BTreeSet<usize>, p
             }
             boundary.push(edge);
             if current.dist(start) <= join {
+                eprintln!("DIAG boundary-closed start_edge={start_edge} edge={edge} current={current:?} start={start:?} boundary={boundary:?}");
                 break;
             }
             // Neighbouring quantization cells cover points on either side of a rounding
@@ -144,6 +153,7 @@ fn boundary_edges(mesh: &Mesh, mut edges: Vec<usize>, faces: &BTreeSet<usize>, p
             incident.sort_by_key(|e| geometry_key(*e));
             incident.dedup();
             let mut candidates: Vec<usize> = incident.iter().copied().filter(|e| !used.get(*e).copied().unwrap_or(true)).collect();
+            eprintln!("DIAG boundary-junction start_edge={start_edge} edge={edge} current={current:?} incident={incident:?} candidates={candidates:?}");
             if candidates.len() > 1 {
                 // A closed edge contributes two ends at this vertex, even though it is
                 // only one candidate. Count incidences before deciding this is a branch.
@@ -155,7 +165,17 @@ fn boundary_edges(mesh: &Mesh, mut edges: Vec<usize>, faces: &BTreeSet<usize>, p
                             + usize::from(p.last().is_some_and(|b| b.dist(current) <= join))
                     })
                     .sum::<usize>();
+                eprintln!("DIAG boundary-degree current={current:?} degree={degree} distinct_edges={}", incident.len());
+                for e in &incident {
+                    let points = mesh.edges.get(*e);
+                    eprintln!(
+                        "DIAG boundary-incident edge={e} used={:?} start={:?} end={:?} distances={:?}",
+                        used.get(*e), points.and_then(|p| p.first()), points.and_then(|p| p.last()),
+                        points.map(|p| (p.first().map(|a| a.dist(current)), p.last().map(|b| b.dist(current)))),
+                    );
+                }
                 if degree % 2 != 0 {
+                    eprintln!("DIAG boundary-refused-odd current={current:?} degree={degree}");
                     return Err(DocError::Invalid("face projection has a branched boundary".into()));
                 }
                 let face_of = |e: usize| -> Vec<u32> {
@@ -173,6 +193,7 @@ fn boundary_edges(mesh: &Mesh, mut edges: Vec<usize>, faces: &BTreeSet<usize>, p
         boundary.sort_by_key(|e| geometry_key(*e));
         let closed = current.dist(start) <= join;
         if !closed || !twice_area.is_finite() {
+            eprintln!("DIAG boundary-refused-open start={start:?} current={current:?} twice_area={twice_area:?} boundary={boundary:?}");
             return Err(DocError::Invalid("face projection has an open or invalid boundary".into()));
         }
         // Equal-sized holes use their geometric key, not round-off from summing the
@@ -182,6 +203,7 @@ fn boundary_edges(mesh: &Mesh, mut edges: Vec<usize>, faces: &BTreeSet<usize>, p
         boundaries.push((area, first, boundary));
     }
     boundaries.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    eprintln!("DIAG boundary-success loops={}", boundaries.len());
     Ok(boundaries.into_iter().flat_map(|(_, _, edges)| edges).collect())
 }
 

@@ -543,6 +543,75 @@ fn rounded_enclosure_shell_side_and_floor_attach_through_width_wall_and_reopen()
 
 #[cfg(feature = "solidcore")]
 #[test]
+fn a_housing_rim_projects_from_another_component_at_the_reported_pick() {
+    // Diagnostic control for #24939, not a reconstruction of the unavailable design.
+    // Outer box: [-40,40] x [-30,30] x [0,37.8]. Pocket:
+    // [-36,36] x [-26,26] x [4,37.8]. Volume = 80*60*37.8 - 72*52*33.8
+    // = 54892.8 mm³. The top rim has area 80*60 - 72*52 = 1056 mm²
+    // and two rectangular loops, each with four exact straight edges.
+    let mut s = Session::default();
+    let part = run(&mut s, "component.create", json!({"name":"Housing","parent":0}));
+    let occurrence = part["occurrence"].as_u64().expect("housing occurrence");
+    run(&mut s, "solid.box", json!({"corner":[-40,-30,0],"length":80,"width":60,"height":37.8,"body_name":"Gehaeuse"}));
+    let pocket = run(&mut s, "sketch.create", json!({"plane":"XY","offset":4}))["sketch"].as_u64().expect("pocket sketch");
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[-36,-26],"p1":[36,26]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch":pocket,"distance":33.8,"operation":"cut"}));
+    run(&mut s, "component.activate", json!({"component":0}));
+    let pick = Vec3::new(-2.8359966479001404, -27.921909764903457, 37.799999999999955);
+    let (name, index) = {
+        let world = s.world_state().expect("housing world state");
+        let body = world.body("Gehaeuse").expect("housing body");
+        let face = body
+            .body
+            .faces(0.01)
+            .expect("housing faces")
+            .into_iter()
+            .find(|face| face.plane_normal.is_some_and(|normal| normal.dot(Vec3::Z) > 0.999) && (face.centroid.z - 37.8).abs() < 1e-6)
+            .expect("housing rim face");
+        (body.name.clone(), face.index)
+    };
+    let made = run(
+        &mut s,
+        "sketch.create",
+        json!({"plane":{"body":name,"face":[pick.x,pick.y,pick.z],"path":[occurrence],"index":index},"activate_part":false,"project_edges":true}),
+    );
+    assert_eq!(made["attachment"], json!("exact_face"), "{made}");
+    assert_eq!(s.active_component, 0);
+    let id = made["sketch"].as_u64().expect("rim sketch");
+    let state = s.model.state();
+    let solved = state.sketch(id).expect("resolved rim sketch");
+    let sketch = &solved.sketch;
+    assert_eq!(sketch.links.len(), 1, "one face projection");
+    assert!(sketch.links.iter().all(|link| link.auto_face && !link.lost));
+    assert_eq!(sketch.curves.len(), 8, "both rim loops retain all four sides");
+    let projected: Vec<_> = sketch
+        .curves
+        .iter()
+        .map(|curve| {
+            let solidcraft_sketch::CurveKind::Line { a, b } = curve.kind else { panic!("rim curve {} is not a line", curve.id) };
+            (
+                solved.plane.to_world(sketch.point(a).expect("rim line start")),
+                solved.plane.to_world(sketch.point(b).expect("rim line end")),
+            )
+        })
+        .collect();
+    for (label, x, y) in [("outer", 40., 30.), ("inner", 36., 26.)] {
+        let corners = [Vec3::new(-x, -y, 37.8), Vec3::new(x, -y, 37.8), Vec3::new(x, y, 37.8), Vec3::new(-x, y, 37.8)];
+        for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)).take(4) {
+            let matches = projected
+                .iter()
+                .filter(|(p, q)| (p.dist(*a) < 1e-6 && q.dist(*b) < 1e-6) || (p.dist(*b) < 1e-6 && q.dist(*a) < 1e-6))
+                .count();
+            assert_eq!(matches, 1, "{label} side {a:?} to {b:?}: {projected:?}");
+        }
+    }
+    let volume = solidcraft_kernel::measure(&state.body("Gehaeuse").expect("local housing body").body).expect("housing volume").volume;
+    assert!((volume - 54892.8).abs() < 1e-6, "{volume} mm³");
+}
+
+#[cfg(feature = "solidcore")]
+#[test]
 fn offset_rectangle_pocket_has_one_logical_outer_wall_and_closed_face_projection() {
     let mut s = Session::default();
     let base = run(&mut s, "sketch.create", json!({"plane":"XY"}))["sketch"].as_u64().unwrap();

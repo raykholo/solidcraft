@@ -3383,6 +3383,8 @@ fn resolve_named_face(
     let mut edge_names = Vec::new();
     let mut wires = Vec::new();
     let mut exact = Vec::new();
+    diagnose_projection_faces(target, &mesh, &[index as usize]);
+    eprintln!("DIAG named-face kind={kind:?} plane={plane:?}");
     let geom = if kind == LinkKind::Intersect {
         match exact_face_section(target, plane, index)? {
             Some(exact) => exact,
@@ -3429,12 +3431,35 @@ fn resolve_named_face(
     Ok(resolved)
 }
 
+/// Log stored topology beside display endpoints without changing projection decisions.
+fn diagnose_projection_faces(body: &crate::ModelBody, mesh: &Mesh, indices: &[usize]) {
+    let topology = body.body.topology();
+    eprintln!("DIAG projection-topology body={} mesh={} faces={indices:?}", body.name, body.body.is_mesh());
+    let faces: std::collections::BTreeSet<_> = indices.iter().copied().chain(indices.iter().flat_map(|face| mesh.surface_patch(*face))).collect();
+    for face in faces {
+        let loops = topology.face_edge_loops(face);
+        eprintln!("DIAG face-loops face={face} loops={loops:?}");
+        for (edge, forward) in loops.into_iter().flatten().flatten() {
+            let edge = edge as usize;
+            let vertices = topology.edge_vertices(edge);
+            let points = vertices.map(|ends| ends.map(|vertex| body.body.vertex_point(vertex as usize)));
+            let display = mesh.edges.get(edge);
+            eprintln!(
+                "DIAG face-edge face={face} edge={edge} forward={forward} vertices={vertices:?} points={points:?} seam={:?} faces={:?} display_faces={:?} start={:?} end={:?}",
+                mesh.seams.get(edge), topology.edge_faces(edge), mesh.edge_faces.get(edge),
+                display.and_then(|points| points.first()), display.and_then(|points| points.last()),
+            );
+        }
+    }
+}
+
 fn projection_face_edges(body: &crate::ModelBody, mesh: &Mesh, index: u32, plane: &Plane) -> Result<Vec<usize>> {
     let shell_plane = body
         .body
         .face_sources()
         .and_then(|sources| sources.get(index as usize))
         .is_some_and(|source| matches!(source, Some(solidcraft_kernel::FaceSource::ShellPlanar { .. })));
+    eprintln!("DIAG projection-order face={index} raw_shell={shell_plane} patch={:?}", mesh.surface_patch(index as usize));
     if shell_plane { order::raw_face_edges(mesh, index, plane) } else { order::face_edges(mesh, index, plane) }
 }
 
@@ -3559,6 +3584,8 @@ pub fn resolve_face_indices(
     if work > 10_000_000 {
         return Err(DocError::Invalid("anchored projection aggregate work limit exceeded".into()));
     }
+    diagnose_projection_faces(body, &mesh, indices);
+    eprintln!("DIAG selected-faces kind={kind:?} plane={plane:?} skip={skip:?}");
     let selected: std::collections::BTreeSet<_> = indices.iter().copied().collect();
     let mut section_mesh_faces = 0;
     let mut geometry = Vec::new();
