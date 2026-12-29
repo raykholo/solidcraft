@@ -1219,6 +1219,7 @@ fn polygon_bound(
     limit: f64,
 ) -> Result<Option<f64>> {
     let mut spent = 0.0_f64;
+    eprintln!("DIAG move-proof controls={} changed={}", traced.len(), traced != moved);
     for s in 0..traced.len() / 3 {
         k.check_cancelled(OP)?;
         let (Some(old), Some(new)) = (span_of(traced, s), span_of(moved, s)) else {
