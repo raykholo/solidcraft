@@ -1,0 +1,1 @@
+offset: a full-round end follows both drafted planar walls and keeps its tip instead of leaving creases (#22801)

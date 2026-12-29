@@ -13453,11 +13453,15 @@ fn a_tube_joined_to_a_flared_loft_shells_open_at_both_ends() {
 /// Drafts against closed forms (SolidCraft's `draft_*` cases, on record face indices), the oblique
 /// neutral plane's, and the refusals.
 mod drafts {
-    use super::{all_fixes, block, face, order, rel, top, volume, ABC};
+    use super::{
+        all_fixes, block, edge_closest_point, face, order, rel, top, volume, Kernel, Point3, ABC,
+    };
     use crate::offset::{draft, draft_with, drafted_plane, mark_moved, moved_faces};
     use crate::{make_box, make_cone, make_cylinder, Contract, Error, Order};
     use solidcore::geom::attribute::{ids, Attribute, Behavior};
     use solidcore::math::det;
+    use solidcore::surface::implicit::Implicit;
+    use solidcore::surface::recognise::analytic_of;
     use solidcore::EntityRef;
     use std::f64::consts::PI;
 
@@ -15075,6 +15079,143 @@ mod drafts {
             let report = b.check(crate::CheckLevel::All).unwrap();
             assert_eq!(report.failures, 0, "{}", report.text);
         }
+    }
+
+    fn full_round_rib() -> crate::Body {
+        let b = make_box([0.0, -5.0, 0.0], [20.0, 10.0, 15.0]).unwrap();
+        let cap = make_cylinder([0.0; 3], 5.0, 20.0).unwrap();
+        // Row vectors: the cylinder's Z axis becomes X, its base (0,0,15).
+        cap.transform(&[
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 15.0, 1.0],
+        ])
+        .unwrap();
+        crate::boolean::boolean(b, cap, crate::BooleanOp::Union)
+            .unwrap()
+            .unwrap()
+    }
+
+    /// #22801's remaining case: a 20-long rib, width 10, walls up to 15 and
+    /// an R5 semicircle up to T=20. With s=sin(theta), c=cos(theta), both walls
+    /// become +/-y+z tan(theta)=5. Tangency and the kept tip give
+    /// R=(5c-20s)/(1-s), h=20-R, z_rail=h+Rs. Below the rails the
+    /// section is a trapezoid, above them a circular segment:
+    /// V=20[10 z_rail-tan(theta) z_rail^2+R^2(pi/2-theta-sc)].
+    /// At +1 degree this is 3675.766 mm^3, rather than the old creased 3694.704.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+    fn a_full_round_follows_both_drafted_walls_and_keeps_its_tip() {
+        all_fixes();
+        for reversed in [false, true] {
+            for degrees in [1.0_f64, -1.0, 3.0] {
+                let case = format!("full round, {degrees} degrees, reversed {reversed}");
+                let b = full_round_rib();
+                let placed = |[x, y, z]: [f64; 3]| {
+                    if reversed {
+                        [x + 4.0, 8.0 - y, 30.0 - z]
+                    } else {
+                        [x, y, z]
+                    }
+                };
+                if reversed {
+                    b.transform(&[
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, -1.0, 0.0, 0.0],
+                        [0.0, 0.0, -1.0, 0.0],
+                        [4.0, 8.0, 30.0, 1.0],
+                    ])
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                }
+                let o = order(&b);
+                let walls = [5.0, -5.0].map(|y| super::through(&b, &o, placed([10.0, y, 7.0])));
+                let pull = if reversed { [0.0, 0.0, -1.0] } else { Z };
+                let theta = degrees.to_radians();
+                let (s, c) = (theta.sin(), theta.cos());
+                let r = (5.0 * c - 20.0 * s) / (1.0 - s);
+                let h = 20.0 - r;
+                let rail = h + r * s;
+                let want = 20.0
+                    * (10.0 * rail - theta.tan() * rail * rail
+                        + r * r * (PI / 2.0 - theta - s * c));
+                draft(&b, &o, &walls, placed([0.0; 3]), pull, pull, theta)
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                assert!(
+                    b.is_manifold_solid()
+                        .unwrap_or_else(|e| panic!("{case}: {e:?}")),
+                    "{case}"
+                );
+                let report = b
+                    .check(crate::CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                assert!(report.is_valid(), "{case}: {}", report.text);
+                let got = volume(&b);
+                assert!(rel(got, want) < 1e-9, "{case}: {got} != {want}");
+                // The volume alone would not certify the tip or the smooth rails.
+                let (lo, hi) = b.bounds().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let tip = if reversed { lo[2] } else { hi[2] };
+                assert!((tip - placed([0.0, 0.0, 20.0])[2]).abs() < 1e-8, "{case}");
+                let (_, now) = b.to_record().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let brep = b.lock();
+                let k = Kernel::default();
+                let mut cylinders = 0;
+                for &f in &now.faces {
+                    let surface = brep
+                        .face(f)
+                        .unwrap_or_else(|e| panic!("{case}: {e:?}"))
+                        .surface
+                        .as_ref()
+                        .unwrap_or_else(|| panic!("{case}: missing surface"));
+                    let analytic = analytic_of(&k, surface, 0.0)
+                        .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                    if let Some(Implicit::Cone { origin, radius, tan_angle, .. }) =
+                        analytic.map(|a| a.implicit)
+                    {
+                        cylinders += 1;
+                        assert!(tan_angle.abs() < 1e-12, "{case}");
+                        assert!((radius - r).abs() < 1e-8, "{case}");
+                        let centre = placed([0.0, 0.0, h]);
+                        assert!((origin.y - centre[1]).abs() < 1e-8, "{case}");
+                        assert!((origin.z - centre[2]).abs() < 1e-8, "{case}");
+                    }
+                }
+                assert!(cylinders > 0, "{case}: no cylindrical cap");
+                let tangent_points = [-1.0, 1.0].map(|sign| placed([10.0, sign * r * c, rail]));
+                for point in tangent_points {
+                    let at = Point3::new(point[0], point[1], point[2]);
+                    let touches = brep
+                        .edge_list()
+                        .iter()
+                        .filter(|&&e| {
+                            edge_closest_point(&k, &brep, e, at)
+                                .is_ok_and(|p| p.closest.distance < 1e-8)
+                        })
+                        .count();
+                    assert!(touches > 0, "{case}: no tangent rail at {point:?}");
+                }
+            }
+        }
+    }
+
+    /// An end plane cuts the same rib obliquely without changing its round.
+    /// Its new length is 20-z tan(theta). The section's first moment in z is
+    /// 10*15^2/2 + 15*(25*pi/2) + 2*5^3/3 (rectangle plus semicircle).
+    #[test]
+    #[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+    fn drafting_the_end_of_a_full_round_rib_keeps_the_cylinder() {
+        all_fixes();
+        let b = full_round_rib();
+        let o = order(&b);
+        let end = side(&b, &o, 0, 20.0);
+        let theta = THREE / 3.0;
+        let want = 20.0 * (150.0 + 25.0 * PI / 2.0)
+            - theta.tan() * (1125.0 + 187.5 * PI + 250.0 / 3.0);
+        draft(&b, &o, &[end], [0.0; 3], Z, Z, theta).unwrap();
+        let got = volume(&b);
+        assert!(rel(got, want) < 1e-9, "{got} != {want}");
+        let report = b.check(crate::CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{}", report.text);
     }
 
     /// A body of revolution about z, R 20 at z = 0, H 60 tall, its side drafted about its

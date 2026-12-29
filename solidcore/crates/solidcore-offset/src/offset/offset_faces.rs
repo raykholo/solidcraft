@@ -6507,8 +6507,19 @@ impl OffsetFacesExecutive {
         k: &mut Kernel,
         b: &mut Brep,
         faces: &[FaceId],
-        surfaces: Vec<Surface>,
+        mut surfaces: Vec<Surface>,
     ) -> Result<()> {
+        let mut following = faces.to_vec();
+        let draft = surfaces.first().and_then(|s| match s.procedural_blend() {
+            Some(crate::surface::procedural_blend::BlendRef::Draft { draft, .. }) => {
+                Some(*draft.draft())
+            }
+            _ => None,
+        });
+        if let Some(draft) = draft {
+            crate::offset::draft::full_round::following(k, b, &mut following, &mut surfaces, &draft)?;
+        }
+        let faces = following.as_slice();
         let ([face], [surface]) = (faces, surfaces.as_slice()) else {
             return self.move_onto(k, b, faces, surfaces);
         };

@@ -94,6 +94,7 @@ use crate::topology::face::p2::outer_faceuse;
 use crate::topology::{Brep, FaceId};
 use crate::{Result, SolidError};
 
+pub(crate) mod full_round;
 pub mod run_out;
 
 pub(crate) use definition::net_sense;

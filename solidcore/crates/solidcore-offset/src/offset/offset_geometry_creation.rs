@@ -319,6 +319,7 @@ use crate::query::edge::ClosestPoint;
 use crate::query::seam_bound::{curve_b_spline, seam_angle_enclosure};
 use crate::surface::implicit::{AnalyticSupport, Implicit};
 use crate::surface::offset_surface::{OffsetSurface, SS_UNKNOWN as OFFSET_SS_UNKNOWN};
+use crate::surface::recognise::analytic_of;
 use crate::surface::surface::p1::{SurfaceIntersectContext, SurfaceSolveContext};
 use crate::surface::surface::p2::{
     SurfaceIntersection, SurfaceKind, TsectCurveType, CONE_TYPE, CYLINDER_TYPE, PLANE_TYPE,
@@ -743,6 +744,132 @@ fn touch_along(
     };
     let angle = seam_angle_enclosure(k, spline, over, surfaces, limit)?;
     Ok(angle.is_some_and(|angle| angle.upper <= limit))
+}
+
+/// Only the analytic kinds and their degree-one/two extended forms can carry a
+/// plane/cylinder generator. Do not ask unrelated procedural surfaces to fit one.
+fn generator_support(k: &Kernel, s: &Surface) -> Result<Option<Implicit>> {
+    match s.kind() {
+        SurfaceKind::Plane(_) | SurfaceKind::Cone(_) => {
+            Ok(AnalyticSupport::of(s).map(|a| a.implicit()))
+        }
+        SurfaceKind::BSpline(net)
+            if matches!(
+                (net.degree(SurfParamType::U), net.degree(SurfParamType::V)),
+                (1, 1) | (2, 1) | (1, 2)
+            ) =>
+        {
+            Ok(analytic_of(k, s, 0.0)?.map(|a| a.implicit))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Put a straight tangent rail on the touching generator of its new plane and
+/// cylinder. Carrying the old UV line across is only right when that generator
+/// has not moved. The defining equations, not a sampled near-tangency, select it.
+fn move_touching_generator(
+    k: &Kernel,
+    first: &Surface,
+    second: &Surface,
+    domain: &Extent2d,
+    uv: &mut BSplineCurve,
+) -> Result<()> {
+    let Some(a) = generator_support(k, first)? else {
+        return Ok(());
+    };
+    let Some(b) = generator_support(k, second)? else {
+        return Ok(());
+    };
+    let (point, normal, centre, axis, radius) = match (a, b) {
+        (
+            Implicit::Plane { origin: p, normal: n },
+            Implicit::Cone { origin: c, axis: a, radius: r, tan_angle: 0.0 },
+        )
+        | (
+            Implicit::Cone { origin: c, axis: a, radius: r, tan_angle: 0.0 },
+            Implicit::Plane { origin: p, normal: n },
+        ) => (p, n, c, a, r),
+        _ => return Ok(()),
+    };
+    let distance = (point - centre).dot(normal);
+    let rounding = gamma(64) * (point.length() + centre.length() + radius);
+    if normal.dot(axis).abs() > gamma(64) || (distance.abs() - radius).abs() > rounding {
+        return Ok(());
+    }
+    // All defining control points must map to the generator. On a cylinder
+    // the angular parameter is constant; on a plane the map is affine. This
+    // proves the whole rail, including a line whose extension raised its degree.
+    if uv.is_rational()? {
+        return Ok(());
+    }
+    // Analytic extensions keep their rational forms, often without the label.
+    // The linear parameter must be the cylinder's ruling, not its angle.
+    let Some(form) = crate::blend::fillet_section::station::as_b_spline(k, first)? else {
+        return Ok(());
+    };
+    let u_round = if matches!(a, Implicit::Cone { .. }) {
+        match (form.degree(SurfParamType::U), form.degree(SurfParamType::V)) {
+            (2, 1) => Some(true),
+            (1, 2) => Some(false),
+            _ => return Ok(()),
+        }
+    } else {
+        if form.is_rational()
+            || form.degree(SurfParamType::U) != 1
+            || form.degree(SurfParamType::V) != 1
+        {
+            return Ok(());
+        }
+        None
+    };
+    let points = uv.control_points()?;
+    let Some(start) = points.first() else {
+        return Ok(());
+    };
+    let p = first.evaluate_point(k, Point2::new(start.x, start.y))?;
+    for point in points {
+        k.check_cancelled(OP_EXTEND)?;
+        if let Some(u_round) = u_round {
+            let iso = if u_round {
+                start.x == point.x
+            } else {
+                start.y == point.y
+            };
+            if !iso {
+                return Ok(());
+            }
+        }
+        let q = first.evaluate_point(k, Point2::new(point.x, point.y))?;
+        if (q - p).cross(axis).length() > gamma(64) * (q.length() + p.length()) {
+            return Ok(());
+        }
+    }
+    let middle = uv.natural_interval().evaluate(0.5);
+    let old = uv.evaluate_point(k, middle)?;
+    let old_uv = Point2::new(old.x, old.y);
+    let at = first.evaluate_point(k, old_uv)?;
+    let contact = centre + normal * distance + axis * (at - centre).dot(axis);
+    if (contact - at).length() <= rounding {
+        return Ok(());
+    }
+    let foot = first.drop_point::<NoObject>(
+        k,
+        contact,
+        domain,
+        &DropPointOptions {
+            guess_uv: Some(old_uv),
+            ..DropPointOptions::default()
+        },
+    )?;
+    if foot.success && foot.gap <= rounding {
+        eprintln!("DIAG touching-generator old={old_uv:?} new={:?} gap={:.17e} rounding={rounding:.17e}", foot.result_uv, foot.gap);
+        let delta = foot.result_uv - old_uv;
+        let mut shift = Axis2Placement::IDENTITY;
+        shift.translate(Vec3::new(delta.x, delta.y, 0.0));
+        uv.transform(&shift, None)?;
+    }
+    Ok(())
 }
 
 /// Whether `e` is the refusal of an end beside a crossing tangent edge
@@ -10022,6 +10149,17 @@ impl OffsetGeometryCreation {
 
         // Trim extended UVTrimCurve to pExtDomain
         let (ext_surf_h, ext_domain) = ext_surf.ok_or(dangling("no extended surface"))?;
+        if executive.is_local_operation() && !alone {
+            if let Some((other, _)) = other_ext_surf {
+                move_touching_generator(
+                    k,
+                    surface_of(brep, ext_surf_h)?,
+                    surface_of(brep, other)?,
+                    &ext_domain,
+                    &mut uv_curve_extended,
+                )?;
+            }
+        }
         let ext_curve = Curve::from(uv_curve_extended);
         let trim_extended = crate::surface::surface::p1::find_uv_curve_ivl_in_domain::<O>(
             k,
