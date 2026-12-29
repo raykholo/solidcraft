@@ -46830,6 +46830,96 @@ fn loft_to_circle(foot: &[[f64; 2]], centre: [f64; 3], r: f64) -> (Body, Vec<[f6
     (loft, at[..n].iter().map(|&a| on(a, r)).collect())
 }
 
+/// #41052: four radius-6 corner rounds on a square-to-circle loft, and its
+/// reflection in z = 0. With a = 13.39184405517339, R = 24.48337902090393,
+/// H = 10.635616341443855, the corner edges run from (+-a, +-a, 0) to
+/// (+-R/sqrt(2), +-R/sqrt(2), H). Their adjacent wall normals agree at the
+/// circle, where each round closes to a point. The top circle's cardinal
+/// extrema and both cap heights remain: the size is exactly 2R by 2R by H.
+/// The neighbouring radius-3 round must keep that same size too.
+///
+/// Independent volume bounds: at physical height `tH` each wall lies between
+/// its square side and its circle arc. The north wall has `y >= a`, and the other
+/// walls obey the rotated inequalities, so each section contains the square.
+/// Each section is also inside the disk of radius R: both ends of every ruling
+/// are inside that convex disk. Integrating `4a² <= A(t) <= pi R²` gives
+/// `4a²|H| <= V_input <= pi R²|H|`. Use `a = 13` and `R = 25` for strict enclosures
+/// of the supplied rounded coordinates, independent of arc reparameterization.
+/// Convex corner rounds remove material; `0 < V_round < V_input`. Reflection
+/// preserves `V_round`. These are bounds and an invariant, not an exact rounded
+/// volume oracle: joining arc pieces can change the line/arc correspondence.
+#[test]
+fn square_to_circle_corner_rounds_keep_their_size_in_both_orientations() {
+    all_fixes();
+    let foot = [
+        [13.391_844_055_173_39, 13.391_844_055_173_388],
+        [-13.391_844_055_173_388, 13.391_844_055_173_39],
+        [-13.391_844_055_173_392, -13.391_844_055_173_388],
+        [13.391_844_055_173_387, -13.391_844_055_173_392],
+    ];
+    let r: f64 = 24.483_379_020_903_93;
+    let h: f64 = 10.635_616_341_443_855;
+    let input_volume_bounds = (4.0 * 13.0 * 13.0 * h, PI * 25.0 * 25.0 * h);
+    let mut mirrored_volumes = Vec::new();
+    for (name, height, radius) in [("issue", h, 6.0), ("reflected", -h, 6.0), ("nearby", h, 3.0)] {
+        let (loft, tops) = loft_to_circle(&foot, [0.0, 0.0, height], r);
+        let before = loft
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("{name}: input volume: {e:?}"));
+        assert!(
+            before > input_volume_bounds.0 && before < input_volume_bounds.1,
+            "{name}: input volume {before}, expected between {input_volume_bounds:?}"
+        );
+        let edges: Vec<usize> = foot
+            .iter()
+            .zip(tops)
+            .map(|(p, top)| {
+                edge_at(
+                    &loft,
+                    [
+                        p[0] + (top[0] - p[0]) * 0.1,
+                        p[1] + (top[1] - p[1]) * 0.1,
+                        height * 0.1,
+                    ],
+                )
+            })
+            .collect();
+        let result = blend(&loft, Blend::Round, &edges, &[radius], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{name}: corner rounds: {e:?}"));
+        assert_eq!(result.dropped, [false; 4], "{name}");
+        assert!(
+            loft.check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{name}: check: {e:?}"))
+                .is_valid(),
+            "{name}"
+        );
+        let (lo, hi) = loft
+            .bounds()
+            .unwrap_or_else(|e| panic!("{name}: bounds: {e:?}"));
+        let expected_lo = [-r, -r, height.min(0.0)];
+        let expected_hi = [r, r, height.max(0.0)];
+        for ((got, want), side) in lo
+            .into_iter()
+            .zip(expected_lo)
+            .chain(hi.into_iter().zip(expected_hi))
+            .zip(["min x", "min y", "min z", "max x", "max y", "max z"])
+        {
+            assert!((got - want).abs() < 1e-5, "{name} {side}: {got}, expected {want}");
+        }
+        let after = loft
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("{name}: volume: {e:?}"));
+        assert!(after > 0.0 && after < before, "{name}: volume {after}");
+        if radius == 6.0 {
+            mirrored_volumes.push(after);
+        }
+    }
+    assert!(
+        rel(mirrored_volumes[0], mirrored_volumes[1]) < 1e-7,
+        "reflection preserves the rounded volume: {mirrored_volumes:?}"
+    );
+}
+
 /// How far the contact lines a chamfer of `made` leaves on the foot z = 0 lie from the points
 /// `stations` along the foot's edge from `p` to `q`: the least and the most.
 fn foot_setbacks(made: &Body, p: [f64; 2], q: [f64; 2], stations: &[f64]) -> [f64; 2] {

@@ -3330,7 +3330,8 @@ impl CircularCrossSectionFsg {
     /// meets the radius tolerance about the traced centre line. Knot insertion
     /// leaves the input rails' geometry unchanged. A trial is installed only
     /// after it passes the bound. If refinement cannot prove the bound, the
-    /// ordinary skin and its matching rails remain in place.
+    /// ordinary skin and its matching rails remain in place. Stop adding
+    /// sections when two measured fits no longer reduce the worst radius error.
     pub(crate) fn create_radius_checked_skin(
         &self,
         k: &Kernel,
@@ -3339,12 +3340,28 @@ impl CircularCrossSectionFsg {
         centre: &mut BSplineCurve,
         rails: [&mut BSplineCurve; 2],
     ) -> Result<BSplineSurface> {
-        use crate::blend::fillet_intersector::round_within_radius;
+        self.radius_checked_skin_by(k, tolerance, radius, centre, rails, |cl, a, b| {
+            self.create_surface(k, tolerance, FilletSolverType::ConstRadius, cl, a, b)
+        })
+    }
+
+    /// The bounded refinement policy, with the section fitter supplied by the caller.
+    fn radius_checked_skin_by(
+        &self,
+        k: &Kernel,
+        tolerance: f64,
+        radius: f64,
+        centre: &mut BSplineCurve,
+        rails: [&mut BSplineCurve; 2],
+        mut trial: impl FnMut(
+            &mut BSplineCurve,
+            &mut BSplineCurve,
+            &mut BSplineCurve,
+        ) -> Result<BSplineSurface>,
+    ) -> Result<BSplineSurface> {
+        use crate::blend::fillet_intersector::{round_radius_fit, RadiusFit};
         const FIT: &str = "blend::fillet_standard_solver::p2::create_radius_checked_skin";
         let [left, right] = rails;
-        let trial = |cl: &mut BSplineCurve, a: &mut BSplineCurve, b: &mut BSplineCurve| {
-            self.create_surface(k, tolerance, FilletSolverType::ConstRadius, cl, a, b)
-        };
         let span = left.natural_interval();
         let collapsed = !self.approximate_arcs
             && !self.mirror
@@ -3355,6 +3372,7 @@ impl CircularCrossSectionFsg {
                     .zip(right.evaluate_point(t).ok())
                     .is_some_and(|(a, b)| a.distance(b) < tolerance)
             });
+        eprintln!("DIAG radius-fit entry radius={radius:.17e} collapsed={collapsed}");
         if !collapsed {
             return trial(centre, left, right);
         }
@@ -3362,27 +3380,26 @@ impl CircularCrossSectionFsg {
         // knots or moves a shared endpoint.
         let [source, a, b] = [centre.copy(), left.copy(), right.copy()];
         let original = trial(centre, left, right)?;
-        let radius_check = |skin: &BSplineSurface, cl: &BSplineCurve| match round_within_radius(
+        let radius_check = |skin: &BSplineSurface, cl: &BSplineCurve| match round_radius_fit(
             k, skin, cl, radius, tolerance,
         ) {
-            Ok(within) => Ok(Some(within)),
+            Ok(fit) => Ok(fit),
             Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => Err(e),
-            Err(_) => Ok(None),
+            Err(_) => Ok(RadiusFit::UNKNOWN),
         };
-        if radius_check(&original, centre)? == Some(true) {
+        let mut previous = radius_check(&original, centre)?;
+        eprintln!("DIAG radius-fit original {previous:?}");
+        if previous.within {
             return Ok(original);
         }
         for parts in [2_u32, 4] {
             k.check_cancelled(FIT)?;
-            let refit = || -> Result<_> {
+            let mut refit = || -> Result<_> {
                 let mut cl = source.copy();
                 let [mut a, mut b] = [a.copy(), b.copy()];
                 for rail in [&mut a, &mut b] {
                     let (knots, _) = rail.knots(None)?;
-                    for pair in knots.windows(2) {
-                        let [first, last] = *pair else {
-                            continue;
-                        };
+                    for (&first, &last) in knots.iter().zip(knots.iter().skip(1)) {
                         for i in 1..parts {
                             let t = first + (last - first) * f64::from(i) / f64::from(parts);
                             if t > first && t < last {
@@ -3396,12 +3413,26 @@ impl CircularCrossSectionFsg {
             };
             match refit() {
                 Ok((skin, cl, a, b)) => {
-                    if radius_check(&skin, &cl)? == Some(true) {
+                    let fit = radius_check(&skin, &cl)?;
+                    eprintln!("DIAG radius-fit parts={parts} fit={fit:?} previous={previous:?}");
+                    if fit.within {
                         *centre = cl;
                         *left = a;
                         *right = b;
                         return Ok(skin);
                     }
+                    // An unknown enclosure is not evidence of stagnation. Compare
+                    // this failed fit with the preceding fit before building the
+                    // next denser skin; the ordinary skin counts as the first fit.
+                    // A passing fit above is always installed, even on a plateau.
+                    if previous.error.is_finite()
+                        && fit.error.is_finite()
+                        && fit.error >= previous.error
+                    {
+                        eprintln!("DIAG radius-fit stop parts={parts}");
+                        break;
+                    }
+                    previous = fit;
                 }
                 Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => {
                     return Err(e)
@@ -5610,19 +5641,131 @@ mod tests {
                 &mut right.copy(),
             )
             .unwrap();
-        assert!(!crate::blend::fillet_intersector::round_within_radius(
-            &k,
-            &original,
-            &original_centre,
-            radius,
-            tolerance
-        )
-        .unwrap());
+        assert!(
+            !crate::blend::fillet_intersector::round_radius_fit(
+                &k,
+                &original,
+                &original_centre,
+                radius,
+                tolerance
+            )
+            .unwrap()
+            .within
+        );
 
         let result = fsg
             .create_radius_checked_skin(&k, tolerance, radius, &mut centre, [&mut left, &mut right])
             .unwrap();
         assert_eq!(result.gw_nurb().unwrap(), original.gw_nurb().unwrap());
+    }
+
+    /// A fitter that returns the same net has made no progress, however many
+    /// section knots it was given. Count fits, not time, and keep its first net
+    /// and matching curves. The plane (2u, 2v, 0) has squared distance 4v² from
+    /// the spine (2u, 0, 0), so it cannot meet a unit-radius bound. Reflection,
+    /// a quarter turn and exchanging the rails preserve that squared distance.
+    #[test]
+    fn a_stagnant_radius_fit_stops_before_building_the_next_denser_skin() {
+        use crate::nurbs::b_spline_surface::SurfParamType;
+
+        let k = Kernel::default();
+        let fsg = CircularCrossSectionFsg {
+            approximate_arcs: false,
+            ..Default::default()
+        };
+        for placement in 0..3 {
+            let at = |x: f64, y: f64, z: f64| match placement {
+                0 => p(x, y, z),
+                1 => p(x, -y, z),
+                _ => p(z, y, -x),
+            };
+            let original = BSplineSurface::create_ruled_surface(
+                &line(at(0.0, 0.0, 0.0), at(2.0, 0.0, 0.0)),
+                &line(at(0.0, 2.0, 0.0), at(2.0, 2.0, 0.0)),
+                SurfParamType::V,
+            )
+            .unwrap();
+            for swapped in [false, true] {
+                let mut centre = line(at(0.0, 0.0, 0.0), at(2.0, 0.0, 0.0));
+                let a = line(at(0.0, 1.0, 0.0), at(2.0, 1.0, 0.0));
+                let b = line(at(0.0, 1.0, 0.0), at(2.0, 0.0, 1.0));
+                let (mut left, mut right) = if swapped { (b, a) } else { (a, b) };
+                let expected = [centre.copy(), left.copy(), right.copy()];
+                let mut fits = 0;
+                let skin = fsg
+                    .radius_checked_skin_by(
+                        &k,
+                        4e-5,
+                        1.0,
+                        &mut centre,
+                        [&mut left, &mut right],
+                        |_, _, _| {
+                            fits += 1;
+                            Ok(original.copy())
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(fits, 2, "the ordinary fit and one non-improving fit");
+                assert_eq!(skin.gw_nurb().unwrap(), original.gw_nurb().unwrap());
+                for (name, (actual, expected)) in ["centre", "left", "right"]
+                    .into_iter()
+                    .zip([centre, left, right].iter().zip(&expected))
+                {
+                    assert_eq!(actual.gw_nurb(), expected.gw_nurb(), "{name}");
+                }
+            }
+        }
+    }
+
+    /// Improving fits still reach the next refinement and publish its curves
+    /// only after it passes. The first plane has squared-radius error 3;
+    /// the second, (2u, 1, v), has error 1. The last is an exact unit cylinder.
+    #[test]
+    fn an_improving_radius_fit_reaches_and_installs_a_certified_skin() {
+        use crate::nurbs::b_spline_surface::SurfParamType;
+
+        let k = Kernel::default();
+        let fsg = CircularCrossSectionFsg {
+            approximate_arcs: false,
+            ..Default::default()
+        };
+        let mut centre = line(p(0.0, 0.0, 0.0), p(2.0, 0.0, 0.0));
+        let mut left = line(p(0.0, 1.0, 0.0), p(2.0, 1.0, 0.0));
+        let mut right = line(p(0.0, 1.0, 0.0), p(2.0, 0.0, 1.0));
+        let better = BSplineSurface::create_ruled_surface(
+            &left,
+            &line(p(0.0, 1.0, 1.0), p(2.0, 1.0, 1.0)),
+            SurfParamType::V,
+        )
+        .unwrap();
+        let exact = fsg
+            .create_surface(
+                &k,
+                4e-5,
+                FilletSolverType::ConstRadius,
+                &mut centre.copy(),
+                &mut left.copy(),
+                &mut line(p(0.0, 0.0, 1.0), p(2.0, 0.0, 1.0)),
+            )
+            .unwrap();
+        let mut skins = [rational_patch(2.0), better, exact.copy()].into_iter();
+        let mut fits = 0;
+        let skin = fsg
+            .radius_checked_skin_by(
+                &k,
+                4e-5,
+                1.0,
+                &mut centre,
+                [&mut left, &mut right],
+                |_, _, _| {
+                    fits += 1;
+                    Ok(skins.next().expect("one skin per bounded fit"))
+                },
+            )
+            .unwrap();
+        assert_eq!(fits, 3, "two improving refinements");
+        assert_eq!(skin.gw_nurb().unwrap(), exact.gw_nurb().unwrap());
+        assert!(left.knots(None).unwrap().0.len() > 2, "kept refined rails");
     }
 
     /// A rolling-ball corner: z = 0 (normal +z, offset up) and y = 0 (normal -y,

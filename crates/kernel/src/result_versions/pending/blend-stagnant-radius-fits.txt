@@ -1,0 +1,1 @@
+blend: collapsed rounds stop refining when the enclosed radius error no longer improves (#41052)
