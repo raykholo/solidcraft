@@ -10,40 +10,37 @@ use crate::prelude::*;
 
 /// The incoming end and outgoing start at a corner of two coplanar straight edges moved to
 /// their right by `moves`, about the unit `normal`. The edges run in loop order and meet at
-/// `previous[1] = next[0]`. Crossing carriers give one point twice. Exactly parallel carriers
-/// moved different distances keep both moved ends: a new straight edge must join them.
+/// `previous[1] = next[0]`. Crossing carriers give one point twice. Edges on one line moved
+/// different distances keep both moved ends: a new straight edge must join them.
 ///
-/// The nonparallel crossing keeps the planar extension's existing `1e-24` squared-cross cutoff;
-/// below it the outgoing start is kept. Parallelism for the two-end join is tested exactly on
-/// the original directions, before normalising them. `None` for a zero-length edge or non-finite
-/// result.
+/// Two edges are on one line when each one's far end is within `tol` of the other's carrier.
+/// Exact parallelism would not do: the halves of a split side in a turned plane differ by
+/// rounding, and their moved carriers then cross nowhere near the corner. `None` for a
+/// zero-length edge or a non-finite result.
 #[must_use]
 pub fn moved_line_corner(
     previous: [Vec3; 2],
     next: [Vec3; 2],
     normal: Vec3,
     moves: [f64; 2],
+    tol: f64,
 ) -> Option<[Vec3; 2]> {
     let ([a, z], [b, w], [previous_move, next_move]) = (previous, next, moves);
     let (u, v) = (z - a, w - b);
-    let parallel = crate::exact::diff_products_sign(u.y, v.z, u.z, v.y) == Some(0)
-        && crate::exact::diff_products_sign(u.z, v.x, u.x, v.z) == Some(0)
-        && crate::exact::diff_products_sign(u.x, v.y, u.y, v.x) == Some(0);
     let (d, e) = (u.normalized()?, v.normalized()?);
     let previous_shift = d.cross(normal) * previous_move;
     let p = a + previous_shift;
     let q = b + e.cross(normal) * next_move;
-    let ends = if parallel && previous_move != next_move {
-        [z + previous_shift, q]
-    } else {
-        let c = d.cross(e);
-        let cc = c.dot(c);
-        let corner = if cc >= 1e-24 {
-            p + d * ((q - p).cross(e).dot(c) / cc)
+    let c = d.cross(e);
+    let cc = c.dot(c);
+    let ends = if cc < 1e-24 || cc * u.dot(u).max(v.dot(v)) <= tol * tol {
+        if (previous_move - next_move).abs() > tol {
+            [z + previous_shift, q]
         } else {
-            q
-        };
-        [corner; 2]
+            [q; 2]
+        }
+    } else {
+        [p + d * ((q - p).cross(e).dot(c) / cc); 2]
     };
     ends.iter().all(|p| p.is_finite()).then_some(ends)
 }
@@ -330,11 +327,32 @@ mod tests {
             ([0.0, 0.0], [left[1]; 2]),
         ] {
             assert_eq!(
-                moved_line_corner(left, right, Vec3::Z, moves),
+                moved_line_corner(left, right, Vec3::Z, moves, 1e-6),
                 Some(wanted),
                 "moves {moves:?}"
             );
         }
+    }
+
+    /// The far end of the second half is 1e-13 to either side of the first half's line, as
+    /// rounding leaves it in a turned plane: still one line, so both moved ends stay, within
+    /// that rounding. 0.01 aside is a real corner: the unmoved line y = 0.001 (x - 10) and the
+    /// line y = -3 cross at x = 10 - 3000.
+    #[test]
+    fn halves_of_a_side_off_by_rounding_are_on_one_line() {
+        let left = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)];
+        for off in [1e-13, -1e-13] {
+            let right = [left[1], Vec3::new(20.0, off, 0.0)];
+            let [end, start] = moved_line_corner(left, right, Vec3::Z, [3.0, 0.0], 1e-6).unwrap();
+            assert!((end - Vec3::new(10.0, -3.0, 0.0)).dot(Vec3::X).abs() < 1e-12);
+            assert!(
+                (end.y + 3.0).abs() < 1e-12 && start == left[1],
+                "{end:?} {start:?}"
+            );
+        }
+        let right = [left[1], Vec3::new(20.0, 0.01, 0.0)];
+        let [end, start] = moved_line_corner(left, right, Vec3::Z, [3.0, 0.0], 1e-6).unwrap();
+        assert!(end == start && (end.x + 2990.0).abs() < 1e-6, "{end:?}");
     }
 
     /// Unequal consecutive lengths, turned into the YZ plane, use the same construction.
@@ -344,12 +362,12 @@ mod tests {
         let incoming = [Vec3::ZERO, Vec3::new(0.0, 10.0, 0.0)];
         let next = [incoming[1], Vec3::new(0.0, 30.0, 0.0)];
         assert_eq!(
-            moved_line_corner(incoming, next, Vec3::X, [3.0, 0.0]),
+            moved_line_corner(incoming, next, Vec3::X, [3.0, 0.0], 1e-6),
             Some([Vec3::new(0.0, 10.0, -3.0), incoming[1]])
         );
         let next = [incoming[1], Vec3::new(0.0, 10.0, 10.0)];
         assert_eq!(
-            moved_line_corner(incoming, next, Vec3::X, [3.0, 2.0]),
+            moved_line_corner(incoming, next, Vec3::X, [3.0, 2.0], 1e-6),
             Some([Vec3::new(0.0, 12.0, -3.0); 2])
         );
     }
@@ -706,14 +724,12 @@ mod tests {
             panic!("extended arc must be kept");
         };
         assert!((s_ext - 120.0_f64.to_radians()).abs() < 1e-12, "{s_ext}");
-        assert!(
-            arc_between(
-                &quarter,
-                pt(105.0_f64.to_radians()),
-                pt(-15.0_f64.to_radians())
-            )
-            .is_none()
-        );
+        assert!(arc_between(
+            &quarter,
+            pt(105.0_f64.to_radians()),
+            pt(-15.0_f64.to_radians())
+        )
+        .is_none());
 
         // Moving-gap extension: a 350° CCW unit arc closed through (0.4, 0) and offset by
         // d = 0.1 extends `start` past the original 355° gap midpoint (-5.216°) while `end`
@@ -769,14 +785,12 @@ mod tests {
         );
         assert!(arc_between(&almost_full_moved, b_ext, a_ext).is_none());
         // Over-extending past a full turn across the gap must still be rejected.
-        assert!(
-            arc_between(
-                &almost_full_moved,
-                pt(-6.0_f64.to_radians()) * 1.1,
-                pt(-5.0_f64.to_radians()) * 1.1,
-            )
-            .is_none()
-        );
+        assert!(arc_between(
+            &almost_full_moved,
+            pt(-6.0_f64.to_radians()) * 1.1,
+            pt(-5.0_f64.to_radians()) * 1.1,
+        )
+        .is_none());
     }
 
     /// A 10 x 4 plate with its right corners rounded by 1; then its top corner's round runs on

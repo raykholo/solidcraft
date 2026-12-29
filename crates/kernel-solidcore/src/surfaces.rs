@@ -3451,7 +3451,7 @@ pub fn extend(body: &Body, at: &[Vec3], distance: f64) -> Result<Body> {
     let mut sources = Vec::new();
     for i in 0..m {
         let (Some(prev), Some(cur)) = (lines.get((i + m - 1) % m), lines.get(i)) else { continue };
-        let [end, start] = cad_geom::loop_corner::moved_line_corner(prev.0, cur.0, n, [prev.1, cur.1])
+        let [end, start] = cad_geom::loop_corner::moved_line_corner(prev.0, cur.0, n, [prev.1, cur.1], r.tolerance)
             .ok_or_else(|| invalid("a zero-length edge or non-finite extended corner"))?;
         if end != start {
             parts.vertices.push(b::Vertex { point: a3(end), tolerance: r.tolerance });
@@ -10777,11 +10777,13 @@ mod tests {
     /// The issue's 20 by 10 sheet has bottom edges (0, 0)..(10, 0)..(20, 0). Moving either
     /// half out 3 adds a 10 by 3 rectangle: area 230, not the old triangular addition of 15
     /// (area 215). Both halves add 20 by 3: 260. No pick keeps 200. The exact outline and
-    /// edge origins are checked too, on XY and a turned, reflected plane, with the loop's
+    /// edge origins are checked too, on XY, a turned, reflected plane and an oblique one, with the loop's
     /// seam both at a perpendicular corner and at the split.
     #[test]
     fn extend_a_split_straight_side_keeps_the_full_distance() {
-        let frames = [("xy", Plane::XY), ("turned", Plane::new(Vec3::new(7.0, 11.0, 13.0), Vec3::Y, -Vec3::Z).unwrap())];
+        // In a plane along no axis, rounding leaves the two halves not exactly parallel.
+        let oblique = Plane::new(Vec3::new(-31.7, 48.3, 9.1), Vec3::new(1.0, 2.0, 3.0), Vec3::new(3.0, 0.0, -1.0)).unwrap();
+        let frames = [("xy", Plane::XY), ("turned", Plane::new(Vec3::new(7.0, 11.0, 13.0), Vec3::Y, -Vec3::Z).unwrap()), ("oblique", oblique)];
         let left = vec![[0.0, -3.0], [10.0, -3.0], [10.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]];
         let right = vec![[0.0, 0.0], [10.0, 0.0], [10.0, -3.0], [20.0, -3.0], [20.0, 10.0], [0.0, 10.0]];
         let both = vec![[0.0, -3.0], [10.0, -3.0], [20.0, -3.0], [20.0, 10.0], [0.0, 10.0]];
@@ -10831,10 +10833,7 @@ mod tests {
                         if origin.is_empty() {
                             joins += 1;
                             let (p, q) = (plane.to_world(Vec2::new(10.0, -3.0)), plane.to_world(Vec2::new(10.0, 0.0)));
-                            assert!(
-                                (a.dist(p) < 1e-9 && z.dist(q) < 1e-9) || (a.dist(q) < 1e-9 && z.dist(p) < 1e-9),
-                                "{label}: wrong new join"
-                            );
+                            assert!((a.dist(p) < 1e-9 && z.dist(q) < 1e-9) || (a.dist(q) < 1e-9 && z.dist(p) < 1e-9), "{label}: wrong new join");
                         } else {
                             let [EdgeOrigin::Edge { operand: 0, edge }] = origin.as_slice() else { panic!("{label}: {origin:?}") };
                             assert!(sources.insert(*edge), "{label}: repeated source {edge}");
