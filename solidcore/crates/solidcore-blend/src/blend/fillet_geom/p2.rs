@@ -4399,6 +4399,7 @@ pub(crate) fn rails_cross_beside_vertex(
     }
     let common = face_surface(target, Some(face), OP)?;
     let rails = rails_at_vertex(k, target, common, pairs, ends, OP)?;
+    eprintln!("DIAG rails vertex={vertex:?} common={face:?} rails={rails:#?}");
     Ok(crossings_ahead(rails).is_some_and(|ahead| ahead.iter().any(Option::is_some)))
 }
 

@@ -266,9 +266,16 @@ pub(crate) fn classify(
             s1.find_index_of_rail_on_face(target, Some(ring.common))?,
         ),
     ];
-    if rails_cross_beside_vertex(k, target, ring.common, on_common, vertex)? {
+    let crossing = rails_cross_beside_vertex(k, target, ring.common, on_common, vertex)?;
+    eprintln!(
+        "DIAG mitre vertex={:?} ring={ring:?} crossing={crossing}",
+        target.vertex(vertex)?.point
+    );
+    if crossing {
         for (&blended, &side) in ring.blended.iter().zip(&ring.ring_sides) {
-            if !same_convexity_edges(k, target, blended, side, vertex)? {
+            let same = same_convexity_edges(k, target, blended, side, vertex)?;
+            eprintln!("DIAG mitre blended={blended:?} side={side:?} same_convexity={same}");
+            if !same {
                 return Ok(Some(CornerStep::EndFaceMitreSideEdgeOtherConvexity));
             }
         }
@@ -283,13 +290,15 @@ pub(crate) fn classify(
         eu1::edge(target, b1)?,
         tangency_tol_deg,
     )?;
-    Ok(Some(if !continuing {
+    let step = if !continuing {
         CornerStep::EndFaceMitreRailsDoNotCrossAhead
     } else if leaving(k, target, b0, vertex)?.dot(leaving(k, target, b1, vertex)?) < 0.0 {
         CornerStep::EndFaceMitreRailsRunOn
     } else {
         CornerStep::EndFaceMitreEdgesTurnBack
-    }))
+    };
+    eprintln!("DIAG mitre continuing={continuing} step={step:?}");
+    Ok(Some(step))
 }
 
 /// How far inside an edge's interval, as a share of it, [`leaving`] reads the edge's direction:

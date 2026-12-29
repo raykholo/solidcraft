@@ -3227,6 +3227,14 @@ impl<'target> FilletSession<'target> {
         let mut pairs = Vec::new();
         for corner in corners.iter() {
             k.check_cancelled("blend::session::step_end_pairs")?;
+            eprintln!(
+                "DIAG step corner vertex={:?} nx2={} pinch={} solvers={:?} ring={:?}",
+                corner.vertex,
+                corner.kind == FilletCornerKind::NByTwo,
+                corner.pinch,
+                corner.solver_eus,
+                corner.all_eus
+            );
             // Preserve corners that already have a different construction.
             if corner.kind != FilletCornerKind::NByTwo
                 || corner.pinch
@@ -3267,15 +3275,16 @@ impl<'target> FilletSession<'target> {
                     .ok_or_else(|| invalid("step corner solver is not live"))
             };
             let [a, z] = ring.blended;
-            if classify(
+            let decision = classify(
                 k,
                 target,
                 vertex,
                 &ring,
                 [solver(a)?, solver(z)?],
                 crate::math::rad_to_deg(corner.tangency_tol_radians),
-            )? == Some(CornerStep::EndFaceMitreRailsRunOn)
-            {
+            )?;
+            eprintln!("DIAG step pair vertex={vertex:?} decision={decision:?}");
+            if decision == Some(CornerStep::EndFaceMitreRailsRunOn) {
                 let edge = |eu| {
                     eu1::edge(target, eu)?
                         .ok_or_else(|| invalid("step corner edge use has no edge"))

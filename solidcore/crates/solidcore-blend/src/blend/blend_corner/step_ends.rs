@@ -62,6 +62,7 @@ pub fn plan(
             }
         }
     }
+    eprintln!("DIAG step plan candidates={candidates:?} ordinary={ordinary:?} sizes={sizes:?}");
     if candidates.is_empty() {
         return Ok(None);
     }
@@ -82,6 +83,7 @@ pub fn plan(
         },
         |_| false,
     )?;
+    eprintln!("DIAG step plan concave={sign:?}");
     let Some(concave) = sign else {
         return Ok(None);
     };
@@ -105,8 +107,14 @@ pub fn plan(
             }
         }
         session.create_corners(k, None)?;
+        let note = session.error_info();
+        eprintln!(
+            "DIAG step plan corner_note code={} status={} location={:?} comment={}",
+            note.code, note.status, note.location, note.comment
+        );
         session.step_end_pairs(k)?
     };
+    eprintln!("DIAG step plan pairs={pairs:?}");
     let mut steps = Vec::new();
     for [i, j] in candidates {
         let pair = match (picked.get(i), picked.get(j)) {
@@ -122,7 +130,12 @@ pub fn plan(
     if steps.is_empty() {
         return Ok(None);
     }
-    Ok(groups(picked.len(), &ordinary, &steps, concave))
+    let plan = groups(picked.len(), &ordinary, &steps, concave);
+    eprintln!(
+        "DIAG step plan steps={steps:?} ordinary={ordinary:?} groups={:?}",
+        plan.as_ref().map(|p| (&p.groups, p.concave))
+    );
+    Ok(plan)
 }
 
 /// Preserve every ordinary joint corner when partitioning the independent Ends.

@@ -60,7 +60,9 @@ pub fn run_on_turns(k: &Kernel, b: &mut Brep, edges: &[EdgeId]) -> Result<Option
     if before.is_empty() {
         return Ok(None);
     }
-    Ok(in_order(edges.len(), &joined, &before))
+    let ordered = in_order(edges.len(), &joined, &before);
+    eprintln!("DIAG ordered steps joined={joined:?} before={before:?} groups={ordered:?}");
+    Ok(ordered)
 }
 
 /// Whether `e` is the edge to blend first of `e` and `f`, two edges at `v` that run on into
@@ -98,6 +100,7 @@ fn first_at_step(
         wedge_at(k, b, g, t)
     };
     let (we, wf) = (wedge(e)?, wedge(f)?);
+    eprintln!("DIAG ordered step vertex={v:?} edges={e:?},{f:?} wedges={we:.17e},{wf:.17e}");
     Ok((we != wf).then_some(we > wf))
 }
 

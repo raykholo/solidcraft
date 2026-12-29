@@ -51043,3 +51043,123 @@ fn a_round_rolls_onto_the_top_edge_of_a_leaning_or_peaked_low_wall() {
         );
     }
 }
+
+/// A comparison for SolidCraft #24681, not its missing original part. Revolve the
+/// rectangle 0 <= x <= 25, y = 0, 0 <= z <= 12 about z; join the extruded rectangle
+/// [-25, 25] x [-25, 0] at the same height. Its footprint is a rectangle and an
+/// upper semicircle. The top rim runs smoothly from a line onto the semicircle
+/// and back onto a line. These are three-edge vertices, not the report's four-edge
+/// vertex. Keeping this distinction is essential when reading the diagnostics.
+///
+/// Inward distances x and t from a square rim leave a square of side r less its
+/// quarter disk: A = (1 - pi/4) r^2. Its first moment in x is
+/// M = (5/6 - pi/4) r^3. The straight lengths remove 50 A and the semicircle
+/// removes pi (25 A - M). The whole volume is 12 (1250 + 625 pi/2).
+/// The cylinder alone is the neighbour: volume 7500 pi, removal 2 pi (25 A - M).
+/// A proper quarter turn about x tests the same construction in another orientation.
+#[test]
+fn revolved_rim_with_tangent_extrude_comparison() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_ops::sweep::revolve;
+
+    all_fixes();
+    let [a, b, c, d] = [
+        [0.0, 0.0, 0.0],
+        [25.0, 0.0, 0.0],
+        [25.0, 0.0, 12.0],
+        [0.0, 0.0, 12.0],
+    ];
+    let profile = [(a, b), (b, c), (c, d), (d, a)]
+        .map(|(start, end): ([f64; 3], [f64; 3])| Curve::Line { start, end });
+    let cylinder = revolve(&profile, [0.0; 3], [0.0, 0.0, 1.0], 2.0 * PI, true)
+        .unwrap_or_else(|e| panic!("comparison revolve: {e:?}"));
+    let [a, b, c, d] = [
+        [-25.0, -25.0, 0.0],
+        [25.0, -25.0, 0.0],
+        [25.0, 0.0, 0.0],
+        [-25.0, 0.0, 0.0],
+    ];
+    let profile = [(a, b), (b, c), (c, d), (d, a)]
+        .map(|(start, end): ([f64; 3], [f64; 3])| Curve::Line { start, end });
+    let prism = extrude(
+        &profile,
+        [0.0, 0.0, 1.0],
+        12.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap_or_else(|e| panic!("comparison extrude: {e:?}"));
+    let joined = boolean(
+        cylinder
+            .copy()
+            .unwrap_or_else(|e| panic!("copy cylinder: {e:?}")),
+        prism,
+        BooleanOp::Union,
+    )
+    .unwrap_or_else(|e| panic!("comparison join: {e:?}"))
+    .unwrap_or_else(|| panic!("comparison join is empty"));
+
+    for (name, source, straight, angle, whole) in [
+        ("tangent join", &joined, 50.0, PI, 15000.0 + 3750.0 * PI),
+        ("cylinder", &cylinder, 0.0, 2.0 * PI, 7500.0 * PI),
+    ] {
+        for turned in [false, true] {
+            for r in [0.5_f64, 2.0] {
+                let case = format!("{name}, turned={turned}, r={r}");
+                eprintln!("DIAG comparison {case}");
+                let body = source
+                    .copy()
+                    .unwrap_or_else(|e| panic!("{case}: copy: {e:?}"));
+                if turned {
+                    body.transform(&[
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [0.0, -1.0, 0.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ])
+                    .unwrap_or_else(|e| panic!("{case}: turn: {e:?}"));
+                }
+                let before = body
+                    .volume(1e-10)
+                    .unwrap_or_else(|e| panic!("{case}: volume: {e:?}"));
+                assert!(
+                    (before - whole).abs() < 1e-6,
+                    "{case}: {before}, expected {whole}"
+                );
+                let at = if turned {
+                    [0.0, -12.0, 25.0]
+                } else {
+                    [0.0, 25.0, 12.0]
+                };
+                let seed = edge_at(&body, at);
+                let edges = tangent_chain(&body, None, &[seed], &[], PI / 90.0)
+                    .unwrap_or_else(|e| panic!("{case}: chain: {e:?}"))
+                    .members;
+                eprintln!("DIAG comparison {case} seed={seed} chain={edges:?}");
+                let made = blend(&body, Blend::Round, &edges, &[r], &[], Corners::Filled)
+                    .unwrap_or_else(|e| panic!("{case}: round: {e:?}"));
+                assert!(
+                    made.dropped.iter().all(|&gone| !gone),
+                    "{case}: {:?}",
+                    made.dropped
+                );
+                let check = body
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{case}: check: {e:?}"));
+                assert!(check.is_valid(), "{case}: {check}");
+                let area = (1.0 - PI / 4.0) * r * r;
+                let moment = (5.0 / 6.0 - PI / 4.0) * r * r * r;
+                let removed = straight * area + angle * (25.0 * area - moment);
+                let after = body
+                    .volume(1e-10)
+                    .unwrap_or_else(|e| panic!("{case}: rounded volume: {e:?}"));
+                assert!(
+                    (before - after - removed).abs() < 1e-6,
+                    "{case}: removed {}, expected {removed}",
+                    before - after
+                );
+            }
+        }
+    }
+}

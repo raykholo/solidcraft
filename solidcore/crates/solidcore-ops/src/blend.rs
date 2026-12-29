@@ -6741,9 +6741,15 @@ fn blend_routes(
             edge_turns,
             split,
         };
-        match crate::attempts::run_opt("ops.blend.step_ends", || {
+        let planned = crate::attempts::run_opt("ops.blend.step_ends", || {
             step_ends_on_original(body, asked, kind, options)
-        }) {
+        });
+        eprintln!(
+            "DIAG step result made={} error={:?}",
+            matches!(&planned, Ok(Some(_))),
+            planned.as_ref().err()
+        );
+        match planned {
             Ok(Some(made)) => return Ok(made),
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
                 return Err(e)
@@ -17155,6 +17161,7 @@ fn step_ends_on_original(
     let Some(plan) = plan else {
         return Ok(None);
     };
+    eprintln!("DIAG step build groups={:?} concave={}", plan.groups, plan.concave);
     // what the result must be, as the input says: the blend's own contract and judge
     let expect = with_body("blend_step_ends", &snapshot, |k, b| {
         Ok(Ok::<_, Error>(
@@ -17164,6 +17171,7 @@ fn step_ends_on_original(
     let mut out = None;
     let mut dropped = vec![false; asked.edges.len()];
     for group in plan.groups {
+        eprintln!("DIAG step build group={group:?}");
         let part = snapshot.copy()?;
         let mut edges = Vec::new();
         let mut sizes = Vec::new();
