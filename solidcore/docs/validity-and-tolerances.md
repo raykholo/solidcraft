@@ -119,6 +119,10 @@ boolean's result is checked with `is_outward_touching_solids` instead, which all
 along an edge or at a vertex, and the boolean returns `None` for an empty result
 ([booleans.md](booleans.md) §3).
 `finish` runs level 0, so the tolerance tests of level 2 are not part of the result contract.
+The solid proof also rejects a vertex or edge incident to two proved disjoint plane
+supports: distinct parallel walls have no common point. This uses exact scalar triple
+products on the plane definitions, with no distance tolerance. A correct volume alone
+cannot certify a wall whose top corners have been identified and its top face lost.
 A blend is the one exception: where the body it is given is a solid that passes the check at
 level 2, its result must pass it too, else it is `Error::NotSolidBecause` naming the failed check
 (`Expect::with_valid`, `solidcore-ops/src/body.rs`). A blend that opens corners into holes

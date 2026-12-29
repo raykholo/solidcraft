@@ -1,0 +1,1 @@
+offset: solid proofs reject edges and vertices shared by disjoint exact plane supports (#39970)

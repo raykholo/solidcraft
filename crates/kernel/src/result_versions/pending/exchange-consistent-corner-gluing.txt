@@ -1,1 +1,1 @@
-exchange: corner gluing preserves separate walls whose far ends stay distinct (#39970)
+exchange: a refused Boolean can build with inconsistent corners separate after the usual gluing and result checks; valid usual results stay unchanged (#39970)

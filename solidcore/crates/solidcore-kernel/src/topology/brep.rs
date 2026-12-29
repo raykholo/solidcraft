@@ -131,6 +131,8 @@ pub enum SolidTest {
     /// The pointer check passed but the validity check's `AssertValid` did not: a B-spline
     /// face whose surface has an internal pole, for one.
     Invalid,
+    /// An edge or vertex joins distinct parallel plane supports: a wall was pinched away.
+    PinchedParallelWalls,
     /// A loop's certified area leaves its orientation undecided. No test of the solid check
     /// decides a loop's orientation by its area yet, so none of the checks here returns it;
     /// it is named so a caller's match already covers it when one does.
@@ -152,6 +154,7 @@ impl core::fmt::Display for SolidTest {
             }
             SolidTest::PointersInvalid => "its pointer check fails",
             SolidTest::Invalid => "its validity check fails",
+            SolidTest::PinchedParallelWalls => "an edge or vertex joins distinct parallel walls",
             SolidTest::LoopOrientationUndecided => "a loop's orientation is undecided",
             SolidTest::VolumeNegative => "it is inside out",
             SolidTest::VolumeUndecided => "its volume's sign is undecided",
@@ -272,6 +275,9 @@ pub fn solid_allowing_kinks_failure(
         KinkedValidity::Invalid(_) => return Ok(Some(SolidTest::Invalid)),
         KinkedValidity::Valid(_) => {}
     }
+    if pinched_parallel_walls(b)? {
+        return Ok(Some(SolidTest::PinchedParallelWalls));
+    }
     crate::mass::integrator::properties::no_unsure_region(b)?;
     Ok(match crate::mass::enclosure::volume_sign(k, b)? {
         crate::mass::enclosure::VolumeSign::Positive(_) => None,
@@ -328,8 +334,8 @@ pub fn is_valid_and_outward(
 }
 
 /// As [`is_valid_and_outward`], naming the test the body fails: [`SolidTest::PointersInvalid`],
-/// [`SolidTest::Invalid`], [`SolidTest::VolumeNegative`] or [`SolidTest::VolumeUndecided`], in
-/// that order; `None` where every one passes.
+/// [`SolidTest::Invalid`], [`SolidTest::PinchedParallelWalls`], [`SolidTest::VolumeNegative`]
+/// or [`SolidTest::VolumeUndecided`], in that order; `None` where every one passes.
 ///
 /// # Errors
 ///
@@ -351,8 +357,9 @@ pub fn valid_and_outward_failure(
 
 /// The validity check alone, the first tests of [`valid_and_outward_failure`]:
 /// [`SolidTest::PointersInvalid`] where the pointer check fails or leaves `AssertValid` unrun,
-/// [`SolidTest::Invalid`] where `AssertValid` fails (at `Level0`), `None` where both pass. No
-/// volume is computed, so its sign never decides the answer.
+/// [`SolidTest::Invalid`] where `AssertValid` fails (at `Level0`), then
+/// [`SolidTest::PinchedParallelWalls`] where an edge or vertex joins disjoint plane supports.
+/// No volume is computed, so its sign never decides the answer.
 ///
 /// # Errors
 ///
@@ -366,7 +373,40 @@ pub fn validity_failure(
     if !c.pointers.is_passed() || c.assert_valid.is_none() {
         return Ok(Some(SolidTest::PointersInvalid));
     }
-    Ok((c.assert_valid != Some(true)).then_some(SolidTest::Invalid))
+    if c.assert_valid != Some(true) {
+        return Ok(Some(SolidTest::Invalid));
+    }
+    Ok(pinched_parallel_walls(b)?.then_some(SolidTest::PinchedParallelWalls))
+}
+
+/// Both sorts of pinch matter: squeezing a strip can remove its face and leave one
+/// edge, or leave the face with its two corners identified. Neither topology can
+/// have a point on both disjoint exact plane supports, even with the right volume.
+fn pinched_parallel_walls(b: &crate::topology::Brep) -> crate::Result<bool> {
+    let incident = b
+        .edge_list()
+        .iter()
+        .map(|&e| crate::topology::edge::faces(b, e, None))
+        .chain(
+            b.vertex_list()
+                .iter()
+                .map(|&v| crate::topology::vertex::faces(b, v)),
+        );
+    for faces in incident {
+        let faces = faces?;
+        for (i, &a) in faces.iter().enumerate() {
+            for &c in faces.iter().skip(i + 1) {
+                if crate::topology::edge::separate_plane_supports(b, a, c)? {
+                    let _ = std::io::Write::write_fmt(
+                        &mut std::io::stderr(),
+                        format_args!("DIAG pinch incident={faces:?} disjoint_supports={a:?},{c:?}\n"),
+                    );
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
