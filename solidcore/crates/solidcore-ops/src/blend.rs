@@ -2673,7 +2673,9 @@ fn pass_on(
             ChamferCorner::Mitre => solidcore::blend::blend_corner::BlendChamferCorner::Mitre,
             ChamferCorner::Facet => solidcore::blend::blend_corner::BlendChamferCorner::Facet,
         });
+        eprintln!("DIAG pass prepare BEGIN edges={:?} sections={}", p.edges, k.work_counters.ball_sections());
         let prepared = prepare(k, &mut s, p.edges, p.section, p.laws);
+        eprintln!("DIAG pass prepare END error={:?} sections={}", prepared.as_ref().err(), k.work_counters.ball_sections());
         let prepared_ok = prepared.is_ok();
         // a set-back vertex is no Ball: its corner is the one the setback is set on
         if !p.section.chamfer() {
@@ -2693,6 +2695,7 @@ fn pass_on(
         let mut step = prepared
             .and_then(|()| s.create_corners(k, None))
             .map(|()| Ok(Vec::new()));
+        eprintln!("DIAG pass create_corners END error={:?} sections={}", step.as_ref().err(), k.work_counters.ball_sections());
         if s.rolled_past_a_wall() {
             note_wall_roll();
         }
@@ -2729,7 +2732,12 @@ fn pass_on(
         };
         let ran = match step {
             // the marks go with the session: read them before it drops
-            Ok(Ok(set_back)) => match s.do_filleting(k, None) {
+            Ok(Ok(set_back)) => match {
+                eprintln!("DIAG pass do_filleting BEGIN sections={}", k.work_counters.ball_sections());
+                let result = s.do_filleting(k, None);
+                eprintln!("DIAG pass do_filleting END error={:?} sections={} face_intersections={} trim_bisections={}", result.as_ref().err(), k.work_counters.ball_sections(), k.work_counters.face_intersections(), k.work_counters.same_parameter_bisections());
+                result
+            } {
                 Ok(()) => {
                     note_carried_past(s.size_carried_past());
                     s.corner_patch_faces().map(|marked| Ok((set_back, marked)))
@@ -15510,6 +15518,7 @@ fn held_or_one_offset<T>(
     }
     let ((first, seam_to_clear), mut past_the_edge) =
         watching_traces_past_the_edge(|| watching_seams_to_clear(&attempt));
+    eprintln!("DIAG held attempt error={:?} seam_to_clear={seam_to_clear} past_the_edge={past_the_edge}", first.as_ref().err());
     let refused = match first {
         Ok(built) => return Ok(built),
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {

@@ -22078,6 +22078,131 @@ fn both_edges_of_a_flat_beside_a_cone_s_axis_take_the_chamfer_asked() {
     }
 }
 
+/// The issue's frustum and oversized cylindrical cutter. Only the cutter's bottom
+/// cap meets the cone: in horizontal coordinates (u,v) along `horizontal` and its
+/// perpendicular, the retained solid is u <= c + q*z, u^2 + v^2 <= (r + s*z)^2.
+fn cone_cut_by_leaning_flat(
+    row: &str,
+    radii: [f64; 2],
+    height: f64,
+    flat: [f64; 2],
+    horizontal: [f64; 2],
+) -> Body {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_ops::sweep::revolve;
+
+    let [r, top] = radii;
+    let line = |start, end| Curve::Line { start, end };
+    let section = [
+        line([0.0; 3], [r, 0.0, 0.0]),
+        line([r, 0.0, 0.0], [top, 0.0, height]),
+        line([top, 0.0, height], [0.0, 0.0, height]),
+        line([0.0, 0.0, height], [0.0; 3]),
+    ];
+    // The command's half section revolved clockwise, including its seam at +X.
+    let cone = revolve(&section, [0.0; 3], [0.0, 0.0, -1.0], 2.0 * PI, true)
+        .unwrap_or_else(|e| panic!("{row}: cone: {e:?}"));
+    let cutter = make_cylinder([0.0; 3], 2000.0, 2000.0)
+        .unwrap_or_else(|e| panic!("{row}: cutter: {e:?}"));
+    let [c, q] = flat;
+    let [ex, ey] = horizontal;
+    let n = (1.0 + q * q).sqrt();
+    cutter
+        .transform(&[
+            [-ey, ex, 0.0, 0.0],
+            [q * ex / n, q * ey / n, 1.0 / n, 0.0],
+            [ex / n, ey / n, -q / n, 0.0],
+            [c * ex, c * ey, 0.0, 1.0],
+        ])
+        .unwrap_or_else(|e| panic!("{row}: cutter placement: {e:?}"));
+    let body = boolean(cone, cutter, BooleanOp::Subtract)
+        .unwrap_or_else(|e| panic!("{row}: flat cut: {e:?}"))
+        .unwrap_or_else(|| panic!("{row}: flat cut removed everything"));
+
+    // Hand enclosure of the original volume, independent of any measured output.
+    // Its section is half a disk plus 2*integral_0^L sqrt(R^2-u^2) du.
+    // 1-t^2 <= sqrt(1-t^2) <= 1-t^2/2 gives
+    // F + 2I - 2J/(3Rmin) <= V <= F + 2I - J/(3Rmax),
+    // where F is half the frustum, I=integral LR dz, J=integral L^3 dz.
+    let s = (top - r) / height;
+    let l_top = c + q * height;
+    let half = PI * height * (r * r + r * top + top * top) / 6.0;
+    let i =
+        height * (c * r + (c * s + q * r) * height / 2.0 + q * s * height * height / 3.0);
+    let j = (det::powi(l_top, 4) - det::powi(c, 4)) / (4.0 * q);
+    let lower = half + 2.0 * i - 2.0 * j / (3.0 * r.min(top));
+    let upper = half + 2.0 * i - j / (3.0 * r.max(top));
+    let actual = volume(&body);
+    assert!(
+        (lower..=upper).contains(&actual),
+        "{row}: {actual}, {lower}..{upper}"
+    );
+    body
+}
+
+/// #42941: the edges E=(L, +/-sqrt(R^2-L^2), z) are reflections in v=0.
+/// Reflection fixes all four faces, so single-edge chamfers must build isometric
+/// solids. Both reported parts are reproduced with their original edge picks.
+/// The original-volume enclosure above is hand-derived; the report's post-chamfer
+/// volumes are deliberately not used as oracles.
+#[test]
+fn chamfers_on_mirrored_edges_of_a_cones_leaning_flat_agree() {
+    all_fixes();
+    let mut failures = Vec::new();
+    for (row, radii, height, flat, horizontal, distance, picks) in [
+        (
+            "A",
+            [31.84, 45.119_351_5],
+            22.805,
+            [14.5976, 0.06729],
+            [0.808_496_403_819_590_1, 0.588_501_117_255_345_8],
+            17.636,
+            [
+                [31.963_386_026_798_936, -18.142_530_943_457_253, 8.43785],
+                [-7.441_070_909_554_417, 35.992_220_535_158_05, 8.43785],
+            ],
+        ),
+        (
+            "B",
+            [12.906, 9.295_825_6],
+            31.892,
+            [0.2134, 0.09366],
+            [0.0, 1.0],
+            1.218,
+            [
+                [11.494_853_834_818_992, 1.318_591_746_399_998_5, 11.80004],
+                [-11.494_853_834_818_992, 1.318_591_746_400_001_2, 11.80004],
+            ],
+        ),
+    ] {
+        let body = cone_cut_by_leaning_flat(row, radii, height, flat, horizontal);
+        let before = volume(&body);
+        let mut volumes = Vec::new();
+        for (side, pick) in picks.into_iter().enumerate() {
+            eprintln!("DIAG case={row} side={side} pick={pick:?} distance={distance} BEGIN");
+            let part = body.copy().unwrap_or_else(|e| panic!("{row} {side}: {e:?}"));
+            let edge = edge_at(&part, pick);
+            if let Err(e) = blend(&part, Blend::Chamfer, &[edge], &[distance], &[], Corners::Filled) {
+                eprintln!("DIAG case={row} side={side} REFUSED {e:?}");
+                failures.push(format!("{row} {side}: chamfer: {e:?}"));
+                continue;
+            }
+            let check = part
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{row} {side}: {e:?}"));
+            assert!(check.is_valid(), "{row} {side}: {check:?}");
+            let after = volume(&part);
+            eprintln!("DIAG case={row} side={side} BUILT volume={after} valid={}", check.is_valid());
+            assert!((0.0..before).contains(&after), "{row} {side}: {after}");
+            volumes.push(after);
+        }
+        if let [a, b] = volumes.as_slice() {
+            assert!(rel(*a, *b) < 1e-8, "{row}: {volumes:?}");
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The closed-form volume of a cylinder of radius 12.5 and height 50 on the origin, joined
 /// to a box 50 x 25 x 25 high that runs from the cylinder's axis along x, its side at
 /// y = 12.5 in the cylinder's tangent plane and its other side `d` inside the tangent plane

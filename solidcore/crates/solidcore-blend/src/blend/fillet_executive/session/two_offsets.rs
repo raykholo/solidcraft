@@ -1501,6 +1501,10 @@ impl FilletSession<'_> {
                 value(OP, chamfers, index)?
             };
             let r1 = value(OP, first, index)?;
+            eprintln!(
+                "DIAG solver choice edge={id:?} held={} offset={r1}",
+                chamfer.and_then(ChamferDefinition::station_size).is_some()
+            );
             let station = chamfer
                 .zip(chamfer.and_then(ChamferDefinition::station_size))
                 .map(|(c, size)| size.scale(-det::cos(c.wedge)));
@@ -1709,9 +1713,15 @@ impl FilletSession<'_> {
             .get_mut(solver.0 as usize)
             .and_then(Option::as_mut)
             .ok_or_else(|| defect(OP, "the chamfer's solver was just loaded"))?;
-        if let Some(fit) =
-            super::fit_size::largest_size_on_its_faces(k, self.objects.target, current, None)?
-        {
+        eprintln!("DIAG station room BEGIN edge={edge:?}");
+        let room =
+            super::fit_size::largest_size_on_its_faces(k, self.objects.target, current, None);
+        eprintln!(
+            "DIAG station room END edge={edge:?} size={:?} error={:?}",
+            room.as_ref().ok().and_then(Option::as_ref).map(|fit| fit.size),
+            room.as_ref().err()
+        );
+        if let Some(fit) = room? {
             if fit.kind == FitKind::Scale && fit.size < 1.0 {
                 let at = fit.face.map_or(EntityRef::Edge(edge), EntityRef::Face);
                 let reason = Some(NoRoomReason::RailLeavesFace);

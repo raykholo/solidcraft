@@ -4582,6 +4582,7 @@ impl super::p1::LinearCrossSectionFsg {
             }
         }
         let mut gn = GnSectionFsg::chord();
+        eprintln!("DIAG chord certificate BEGIN held={held} offsets={offsets:?}");
         let built = gn.build_chord(
             k,
             center_line,
@@ -4591,7 +4592,13 @@ impl super::p1::LinearCrossSectionFsg {
             uv,
             offsets,
             chamfer,
-        )?;
+        );
+        eprintln!(
+            "DIAG chord certificate END found={:?} error={:?}",
+            built.as_ref().ok().map(Option::is_some),
+            built.as_ref().err()
+        );
+        let built = built?;
         // on a round's net the chamfer is its own certified net alone: its definition would end
         // where the round's net does, and a later shell or fillet could not extend it past there
         Ok(built.map(|made| match made.kind() {

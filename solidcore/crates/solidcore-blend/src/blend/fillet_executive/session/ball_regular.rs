@@ -1036,6 +1036,14 @@ fn ball_section_solved(
     }
     let normal = tangent.unitize()?;
     let mut guesses = [Point2::UNDEF; 2];
+    let diag_first = k.work_counters.ball_sections() <= 8;
+    if diag_first {
+        eprintln!(
+            "DIAG section seeds BEGIN t={t} seam={seam:?} supports=[{:?}, {:?}]",
+            bases.first().map(Surface::type_string),
+            bases.get(1).map(Surface::type_string)
+        );
+    }
     let mut dropped = seeded;
     if seeded {
         let key = seeds.map(|_| Seeds::key(point, &domains));
@@ -1062,6 +1070,9 @@ fn ball_section_solved(
     // base across its seam, as a contact just past the seam lies on the same surface, where the
     // domain extended past the seam is no longer it; the solver's own flag back after, whatever
     // the solves did
+    if diag_first {
+        eprintln!("DIAG section seeds END t={t} dropped={dropped} guesses={guesses:?}");
+    }
     let saved = ops.solver().seam_domain;
     ops.solver_mut().seam_domain = seam;
     let solved = solve_section(
@@ -1074,6 +1085,13 @@ fn ball_section_solved(
         guess,
     );
     ops.solver_mut().seam_domain = saved;
+    if diag_first || !matches!(&solved, Ok(Some(_))) {
+        eprintln!(
+            "DIAG section solve END t={t} seam={seam:?} found={:?} error={:?}",
+            solved.as_ref().ok().map(Option::is_some),
+            solved.as_ref().err()
+        );
+    }
     solved
 }
 

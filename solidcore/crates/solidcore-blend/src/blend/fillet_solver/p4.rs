@@ -2478,6 +2478,20 @@ fn c3_trace_setup(
     ops.solver()
         .setup_offset_extension(cx.k, &st.base_surfaces[1], &mut domain2)?;
     st.trace.domains = [domain1, domain2];
+    eprintln!(
+        "DIAG trace setup supports=[{:?}, {:?}] domains={:?}",
+        st.base_surfaces.first().map(Surface::type_string),
+        st.base_surfaces.get(1).map(Surface::type_string),
+        st.trace.domains
+    );
+    for &r in st.tsect_pnts.iter().take(4) {
+        let p = st.store.get(cx.fillets, r)?;
+        eprintln!(
+            "DIAG trace through uv=[{:?}, {:?}]",
+            p.uv_pos(SrfIndex::First),
+            p.uv_pos(SrfIndex::Second)
+        );
+    }
 
     // *pOffsetSrf1, *pOffsetSrf2 (copies the intersector borrows)
     let surface1 = Surface::from(offset_surface(ops, 0)?.surface.clone());
