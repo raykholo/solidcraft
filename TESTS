@@ -1,0 +1,8 @@
+solidcore-kernel fillet_law
+solidcore-kernel law_corner
+solidcore-ops a_smooth_round_of_an_extruded_wall
+solidcore-ops a_smooth_variable_round
+solidcore-ops smooth_variable
+solidcore-blend fillet_solver
+solidcore-blend fillet_intersector
+solidcraft-engine variable
