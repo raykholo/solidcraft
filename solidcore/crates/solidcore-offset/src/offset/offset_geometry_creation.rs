@@ -43,6 +43,11 @@
 //! | `passages_on_one_turn`, `middle_passage` (private)          | not upstream: a vertex image the continued curve passes on several turns, taken on the edge's (WR-736) |
 //!
 //! Deviations:
+//! - **Mated tangent-rail corners.** A non-local offset takes corner candidates from
+//!   the mated rail's curve ends, since other edge replacements can move its shared
+//!   vertices. In an open inward shell, a transversal crossing of that rail counts
+//!   as a cut for edge inversion, just as a transversal surface cut does. The existing
+//!   inverted-loop construction handles faces consumed at these corners. No recursion.
 //! - **Disappearing periodic seams.** Genuine support roots bound each SSI
 //!   component's active interval. A seam outside that interval emits a boundary
 //!   event; its branch is identified by an already mated opposite boundary,
@@ -5822,6 +5827,7 @@ impl OffsetGeometryCreation {
                 .edgeuse_vertex(edgeuse)?
                 .ok_or(dangling("edge use without vertex"))?;
             let pnt = edgeuse_normalized_evaluate(k, brep, edgeuse, 0.0, false, false, true)?; // FALSE = 3d Eval
+            eprintln!("DIAG replace-vertex old={:?} new={pnt:?}", brep.vertex_point(v)?);
             brep.set_vertex_point(k, v, pnt)?;
 
             // Update the geometry of the other vertex
@@ -5832,6 +5838,7 @@ impl OffsetGeometryCreation {
                 .edgeuse_vertex(mate)?
                 .ok_or(dangling("edge use without vertex"))?;
             let pnt = edgeuse_normalized_evaluate(k, brep, edgeuse, 1.0, false, false, true)?;
+            eprintln!("DIAG replace-vertex old={:?} new={pnt:?}", brep.vertex_point(v)?);
             brep.set_vertex_point(k, v, pnt)?;
         } // end given 3DCurve check
 
@@ -5843,8 +5850,9 @@ impl OffsetGeometryCreation {
     /// pOtherOffsetEdgeuse, p3DCurve, pUVCurveBase, pUVCurveOtherBase, ..)`: the trim
     /// interval of the extended intersection curve, found end by end (the start vertex
     /// of the base edge use first, then its end vertex) from candidate trim points: the
-    /// offset vertices of a neighbouring tangent or lamina edge use that was already
-    /// mated, else the intersection of the base UV curve with the neighbour's UV trim
+    /// curve ends of a neighbouring tangent or lamina edge use that was already
+    /// mated (its vertices in a local operation), else the intersection of the base UV
+    /// curve with the neighbour's UV trim
     /// curve extended ten lengths each way; the intersections of the 3D curve with the
     /// extended surfaces of the offsets of non-tangent neighbours (non-grazing ones
     /// only; not upstream, #17514: a grazing one too at an end without a tangent
@@ -6912,6 +6920,10 @@ impl OffsetGeometryCreation {
             Some(other) if across => [brep.edgeuse_face(base_edgeuse)?, brep.edgeuse_face(other)?],
             _ => [None, None],
         };
+        let may_invert = executive.inset()
+            && !executive.shell_faces().is_empty()
+            && other_base_edgeuse.is_some()
+            && !brep.edge_is_closed(base_edge)?;
         // (not upstream) the trim point of the base edge use's start vertex, then its end's
         let mut ends = [0.0_f64; 2];
         // (not upstream) whether each trim point is a cut by a neighbour's offset surface
@@ -7378,6 +7390,9 @@ impl OffsetGeometryCreation {
             }
             // (not upstream) the points of the mated neighbours whose new surfaces cross
             let mut crossing_ends: Option<SolutionArray<O>> = None;
+            // Transversal crossings supplied by mated tangent rails, rather than by
+            // a third surface (which only touches the curve at such a corner).
+            let mut rail_cuts = Vec::new();
             // Tangent sector handling - extend parameter space and intersect it for one or two curves.
             for (itry, &tan_eu) in tan_eus.iter().enumerate() {
                 if vertex_image {
@@ -7446,59 +7461,81 @@ impl OffsetGeometryCreation {
                         let Some(off_eu) = executive.offset_edgeuse(eu) else {
                             continue;
                         };
-                        let mut v = brep
+                        let v = brep
                             .edgeuse_vertex(off_eu)?
                             .ok_or(dangling("edge use without vertex"))?;
-
-                        // get point on 3DCurve closest to pOffEu->StartVertex
-                        let tol_3d = self.this_approx_tol_3d * 10.0;
-                        let point = brep.vertex_point(v)?;
-                        let sols2 = Self::point_solve(
-                            k,
-                            brep,
-                            curve_3d,
-                            SolverOperation::Minimize,
-                            point,
-                            tol_3d,
-                            Some(tol_3d),
-                            SolutionRequested::All,
-                        )?;
-
-                        // save solutions
-                        if !sols2.is_empty() {
-                            solutions.append(&sols2);
-                            found_3d_vertex = true;
-                            if let Some(ends) = crossing_ends.as_mut().filter(|_| crossing) {
-                                ends.append(&sols2);
-                            }
-                        } // end found a solution check
-
-                        // not get point on 3DCurve closest to pOffEd0->EndVertex
                         let off_edge = brep
                             .edgeuse_edge(off_eu)?
                             .ok_or(dangling("edge use without edge"))?;
-                        let Some(other_v) = brep.edge_other_vertex(off_edge, v)? else {
-                            continue; // Closed Curve Case
-                        };
-                        v = other_v;
-                        let point = brep.vertex_point(v)?;
-                        let sols2 = Self::point_solve(
-                            k,
-                            brep,
-                            curve_3d,
-                            SolverOperation::Minimize,
-                            point,
-                            tol_3d,
-                            Some(tol_3d),
-                            SolutionRequested::All,
-                        )?;
-
-                        // save solutions
-                        if !sols2.is_empty() {
-                            solutions.append(&sols2);
-                            found_3d_vertex = true;
-                            if let Some(ends) = crossing_ends.as_mut().filter(|_| crossing) {
-                                ends.append(&sols2);
+                        let end = brep.edge_other_vertex(off_edge, v)?;
+                        for (at, vertex) in [(0.0, Some(v)), (1.0, end)] {
+                            k.check_cancelled(OP_TRIM)?;
+                            let Some(vertex) = vertex else {
+                                continue; // Closed Curve Case
+                            };
+                            // Another edge replacement can have moved the shared vertex
+                            // since this rail was trimmed (#25734). Its curve still ends
+                            // at the corner. Local moves retain their vertex candidates:
+                            // a moved face can leave a neighbour's curve behind.
+                            let local = executive.is_local_operation();
+                            let point = if local {
+                                brep.vertex_point(vertex)?
+                            } else {
+                                edgeuse_normalized_evaluate(
+                                    k, brep, off_eu, at, false, false, true,
+                                )?
+                            };
+                            let tol_3d = self.this_approx_tol_3d * 10.0;
+                            let sols2 = Self::point_solve(
+                                k,
+                                brep,
+                                curve_3d,
+                                SolverOperation::Minimize,
+                                point,
+                                tol_3d,
+                                Some(tol_3d),
+                                SolutionRequested::All,
+                            )?;
+                            let vertex_at = brep.vertex_point(vertex)?;
+                            if point.distance(vertex_at) > tol_3d {
+                                eprintln!("DIAG rail-source d={} base={:?} at={at} vertex={vertex_at:?} curve={point:?} solutions={}", self.offset_distance, brep.vertex_point(base_vertex)?, sols2.len());
+                            }
+                            if may_invert && !local && !sols2.is_empty() {
+                                let rail = brep
+                                    .edge_curve(off_edge)?
+                                    .ok_or(dangling("edge without curve"))?;
+                                let ivl = brep.edge_interval(off_edge)?;
+                                let same = brep.edgeuse_orientation(off_eu)? == OrientType::Same;
+                                let parameter = if (at == 0.0) == same {
+                                    ivl.min()
+                                } else {
+                                    ivl.max()
+                                };
+                                let rail_jet =
+                                    curve_of(brep, rail)?.evaluate(k, parameter, 1, true, true)?;
+                                let rail_tangent =
+                                    *rail_jet.get(1).ok_or(dangling("rail tangent"))?;
+                                let sine = det::sin(tan_tol_deg * PI / 180.0);
+                                for sol in sols2.as_slice() {
+                                    k.check_cancelled(OP_TRIM)?;
+                                    let parameter = sol.start.param(0)?;
+                                    let jet = curve_of(brep, curve_3d)?
+                                        .evaluate(k, parameter, 1, true, true)?;
+                                    let tangent = *jet.get(1).ok_or(dangling("curve tangent"))?;
+                                    if rail_tangent.cross(tangent).length()
+                                        > sine * rail_tangent.length() * tangent.length()
+                                    {
+                                        eprintln!("DIAG rail-cut d={} base={:?} rail-end={point:?} parameter={parameter}", self.offset_distance, brep.vertex_point(base_vertex)?);
+                                        rail_cuts.push(parameter);
+                                    }
+                                }
+                            }
+                            if !sols2.is_empty() {
+                                solutions.append(&sols2);
+                                found_3d_vertex = true;
+                                if let Some(ends) = crossing_ends.as_mut().filter(|_| crossing) {
+                                    ends.append(&sols2);
+                                }
                             }
                         }
                     }
@@ -8048,6 +8085,9 @@ impl OffsetGeometryCreation {
             }
             let mut cut = found_at
                 .is_some_and(|ix| face_solutions.iter().any(|&(lo, hi)| lo <= ix && ix < hi));
+            cut |= rail_cuts
+                .iter()
+                .any(|&parameter| are_same(parameter, found_param));
 
             // Not upstream (solidcraft#37302): a neighbour's offset that all but touches this
             // edge's face there cuts the curve more than once near the vertex (the rims of two
@@ -8190,6 +8230,9 @@ impl OffsetGeometryCreation {
                 }
             }
 
+            if may_invert {
+                eprintln!("DIAG selected-end d={} base={:?} end={i} at={:?} parameter={found_param} cut={cut} rails={rail_cuts:?} face-candidates={face_solutions:?}", self.offset_distance, brep.vertex_point(base_vertex)?, curve_of(brep, curve_3d)?.evaluate_point(k, found_param)?);
+            }
             // else set Interval
             trim_ivl.add_value(found_param);
             if let Some(end) = ends.get_mut(i) {
@@ -8208,20 +8251,21 @@ impl OffsetGeometryCreation {
 
         // (not upstream) whether the trim points come in the base edge use's order: an
         // open edge only (a closed curve's two arcs are chosen below), whose two ends are
-        // both cuts by its neighbours' offsets (they crossed over it); an end dropped from
-        // its vertex or taken from a mated neighbour's vertex says nothing of a crossing.
+        // both cuts by its neighbours' offsets (they crossed over it), including
+        // transversal cuts by their tangent rails. An end dropped from its vertex or
+        // taken from a mated neighbour without a transversal crossing says nothing of one.
         // Only in an inward shell with faces opened (a rib thinner than two walls), at an
         // edge between two faces, where the faces that turn inside out with it are
         // resolved before the merge (`resolve_crossing_loops`, which drops their inverted
         // regions); elsewhere (a solid offset, a sheet's thickening, a lamina edge) an edge
         // whose vertex moves past its other end is refused as vanishing, as before.
-        let inverted = executive.inset()
-            && !executive.shell_faces().is_empty()
-            && other_base_edgeuse.is_some()
+        let inverted = may_invert
             && cuts == [true, true]
-            && !brep.edge_is_closed(base_edge)?
             && Self::trim_points_inverted(k, brep, base_edgeuse, curve_3d, &trim_ivl, ends)?;
 
+        if may_invert {
+            eprintln!("DIAG edge-order d={} ends={ends:?} cuts={cuts:?} inverted={inverted}", self.offset_distance);
+        }
         // (WR-463, #403): on a closed curve the two trim points bound two arcs and the
         // interval between them is only one of them. The edge takes the arc that runs where
         // the base edge does; when a trim point lies on the curve's seam the other arc is an

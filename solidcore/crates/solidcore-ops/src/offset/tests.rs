@@ -42,6 +42,127 @@ fn order(b: &Body) -> Order {
     b.to_record().unwrap().1
 }
 
+/// The three-point arc through (0, 32.5), (-10, 16.25), (0, 0) has centre
+/// (8.203125, 16.25): c + 10 = sqrt(c^2 + 16.25^2), so c = 8.203125
+/// and R = 18.203125. The prism's size is 42.5 x 32.5 x 20. Rounding only
+/// the bottom arc leaves those extents. At z = 10 the round is below the section,
+/// so an inward wall t leaves a cavity 42.5 - 2t wide through y = 16.25,
+/// from x = -10 + t to x = 32.5 - t, with its floor at z = t.
+///
+/// #25734: a mated tangent rail must keep its curve's corner even when another
+/// edge has moved its vertex. Test the refused walls, a working neighbour (t = 1),
+/// and their reflections, including the smaller rounds refused at t = 1.5.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+#[allow(clippy::too_many_lines)] // Recipe, reflection, and independent size and cavity checks.
+fn an_arc_bottom_round_shells_without_losing_its_tangent_corners() {
+    use crate::measure::PointClass::{Inside, OnBoundary, Outside};
+    use crate::sweep::{extrude, Curve, DraftCorner};
+
+    all_fixes();
+    for (radius, wall) in [
+        (3.0, 1.5),
+        (3.0, 0.75),
+        (3.0, 1.0),
+        (3.0, 0.375),
+        (2.0, 1.5),
+        (2.5, 1.5),
+    ] {
+        for sign in [1.0, -1.0] {
+            let case = format!("arc bottom round r{radius}, wall {wall}, x sign {sign}");
+            let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
+                start: [a[0], a[1], 0.0],
+                end: [b[0], b[1], 0.0],
+            };
+            let profile = [
+                line([0.0, 0.0], [32.5, 0.0]),
+                line([32.5, 0.0], [32.5, 32.5]),
+                line([32.5, 32.5], [0.0, 32.5]),
+                Curve::Arc {
+                    center: [8.203_125, 16.25, 0.0],
+                    axis: [0.0, 0.0, 1.0],
+                    reference: [1.0, 0.0, 0.0],
+                    radius: 18.203_125,
+                    start: det::atan2(16.25, -8.203_125),
+                    end: 2.0 * PI - det::atan2(16.25, -8.203_125),
+                },
+            ];
+            let b = extrude(
+                &profile,
+                [0.0, 0.0, 1.0],
+                20.0,
+                0.0,
+                DraftCorner::Curvature,
+                true,
+            )
+            .unwrap_or_else(|e| panic!("{case}, extrude: {e:?}"));
+            let edge = edge_at(&b, [-10.0, 16.25, 0.0]);
+            blend(&b, Blend::Round, &[edge], &[radius], &[], Corners::Filled)
+                .unwrap_or_else(|e| panic!("{case}, round: {e:?}"));
+            b.transform(&[
+                [sign, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{case}, reflect: {e:?}"));
+            let o = order(&b);
+            let top = face(&b, &o, |bx| {
+                (bx.min().z - 20.0).abs() < 1e-9 && (bx.max().z - 20.0).abs() < 1e-9
+            });
+            shell(&b, &o, &[top], -wall)
+                .unwrap_or_else(|e| panic!("{case}, shell: {e:?}"));
+            b.check_solid()
+                .unwrap_or_else(|e| panic!("{case}, solid: {e:?}"));
+            let (lo, hi) = b.bounds().unwrap_or_else(|e| panic!("{case}, bounds: {e:?}"));
+            let want_lo = if sign > 0.0 { -10.0 } else { -32.5 };
+            let want_hi = if sign > 0.0 { 32.5 } else { 10.0 };
+            for (got, want) in lo.into_iter().zip([want_lo, 0.0, 0.0]) {
+                assert!(
+                    (got - want).abs() < 1e-5,
+                    "{case}, lower bound {got} != {want}"
+                );
+            }
+            for (got, want) in hi.into_iter().zip([want_hi, 32.5, 20.0]) {
+                assert!(
+                    (got - want).abs() < 1e-5,
+                    "{case}, upper bound {got} != {want}"
+                );
+            }
+            for (point, want) in [
+                ([16.0, 16.25, 10.0], Outside),
+                ([16.0, 16.25, 0.5 * wall], Inside),
+                ([16.0, 16.25, wall], OnBoundary),
+                ([-10.0 + wall, 16.25, 10.0], OnBoundary),
+                ([32.5 - wall, 16.25, 10.0], OnBoundary),
+                ([-10.0 + 0.5 * wall, 16.25, 10.0], Inside),
+                ([32.5 - 0.5 * wall, 16.25, 10.0], Inside),
+            ] {
+                let [x, y, z] = point;
+                let got = b
+                    .classify_point([sign * x, y, z])
+                    .unwrap_or_else(|e| panic!("{case}, point {point:?}: {e:?}"));
+                assert_eq!(got, want, "{case}, point {point:?}");
+            }
+            let major = 18.203_125 - radius;
+            let cap_end_y = 16.25 - (major * major - wall * wall).sqrt();
+            if cap_end_y < wall {
+                // The cap is gone. The floor rail now meets y=t on its left
+                // branch, x=c-sqrt(a^2-(h-t)^2). Moving right and up in y from
+                // there decreases rho below a: just above the floor is cavity,
+                // even though it is on the outside of the obsolete cap plane.
+                let side_radius = 16.25 - wall;
+                let end_x = 8.203_125 - (major * major - side_radius * side_radius).sqrt();
+                let point = [sign * (end_x + 0.2), wall + 0.2, wall + 0.1];
+                let got = b
+                    .classify_point(point)
+                    .unwrap_or_else(|e| panic!("{case}, extinct cap {point:?}: {e:?}"));
+                assert_eq!(got, Outside, "{case}, extinct cap {point:?}");
+            }
+        }
+    }
+}
+
 /// The record index (through `order`) of the face of `b` whose tight box `pick` accepts.
 fn face(b: &Body, order: &Order, pick: impl Fn(&Extent3d) -> bool) -> usize {
     let k = Kernel::default();

@@ -2599,6 +2599,7 @@ impl OffsetExecutive {
                 && inverted_edge
                 && face3::compute_loop_orientation(kernel, b, f, *at(&loops, 0)?, None, false)?
                     == OrientType::Opposite;
+            eprintln!("DIAG cap-orientation face={f:?} marked={inverted_edge} inverted={inverted}");
             if !inverted {
                 return Ok(Vec::new());
             }

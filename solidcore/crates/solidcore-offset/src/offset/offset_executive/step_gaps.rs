@@ -1562,6 +1562,7 @@ impl OffsetExecutive {
         } else {
             Extent1d::from_min_max(ivl.min(), at)
         };
+        eprintln!("DIAG gap-trim face={f:?} edge={e:?} vertex={vertex_point:?} gap={gap_end:?} keep={keep:?} interval={ivl:?}");
         if keep.length() <= EFF_ZERO * (1.0 + ivl.max_dimension()) {
             if self.recharted_shell_triangles {
                 let at_start = edgeuse_vertex(b, other)? == v;

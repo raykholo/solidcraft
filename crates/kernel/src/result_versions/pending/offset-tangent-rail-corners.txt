@@ -1,0 +1,1 @@
+offset: shell corners follow the mated tangent rail's curve ends when neighbouring edges have moved its vertices (#25734)
