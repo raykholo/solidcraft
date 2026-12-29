@@ -6688,6 +6688,9 @@ fn blend_routes(
     in_turn: InTurn,
     split: SplitEnds,
 ) -> Result<Blended> {
+    eprintln!(
+        "DIAG routes kind={kind:?} edges={edges:?} sizes={sizes:?} in_turn={in_turn:?} split={split:?}"
+    );
     let turn = options.turn;
     let one_size = sizes.len() == 1;
     // an index repeated is refused here, before any early construction (the threaded rim's
@@ -7545,6 +7548,7 @@ fn blend_routes(
                 && (kind != Blend::Chamfer || options.chamfer_corner == ChamferCorner::Mitre)
                 && setbacks.is_empty() =>
         {
+            eprintln!("DIAG routes refused={refused:?} crossing={crossing:?}");
             // a run-out that cannot be built (`body` untouched) leaves the kernel's refusal,
             // which says what to change, the answer
             match crate::attempts::run_opt("ops.blend.running_out", || {
@@ -8449,6 +8453,7 @@ fn crossing_in_turns(
     let Some(chain_of) = chain_of else {
         return Ok(None);
     };
+    eprintln!("DIAG crossing groups={chain_of:?} pairs={crossing:?} places={places:?}");
     let chain = |i: usize| chain_of.get(i).copied().unwrap_or(i);
     if crossing.iter().any(|&[a, b]| chain(a) == chain(b)) {
         return Ok(None);
@@ -8483,6 +8488,7 @@ fn crossing_in_turns(
         }
     }
     let turns = turn_of.iter().flatten().max().map_or(0, |&t| t + 1);
+    eprintln!("DIAG crossing turn_of={turn_of:?} turns={turns}");
     if turns < 2 {
         return Ok(None);
     }
@@ -8513,7 +8519,13 @@ fn crossing_in_turns(
             alone: false,
             later_contact: LaterContact::Allow,
         };
-        let built = match in_turns(&snapshot, turned, &sequence) {
+        let attempted = in_turns(&snapshot, turned, &sequence);
+        match &attempted {
+            Ok(Some(_)) => eprintln!("DIAG crossing sequence={sequence:?} built"),
+            Ok(None) => eprintln!("DIAG crossing sequence={sequence:?} not_built"),
+            Err(e) => eprintln!("DIAG crossing sequence={sequence:?} error={e:?}"),
+        }
+        let built = match attempted {
             // the other order is only a comparison: out of work, the one already built stands
             Err(Error::OutOfFuel { .. }) if held.is_some() => break,
             built => built?,

@@ -9141,6 +9141,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                 continue;
                             }
                             if !sample_off_face(k, self.target, *face_a, p)? {
+                                eprintln!("DIAG band rolled_off edges={edge_a:?},{edge_b:?} face={face_a:?} sample={p:?}");
                                 return Ok(false);
                             }
                         }
@@ -9271,6 +9272,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                     solvers,
                                 )?
                             {
+                                eprintln!("DIAG band planar edges={edge_a:?},{edge_b:?} face={face_a:?}");
                                 return Ok(false);
                             }
                         }
@@ -9577,6 +9579,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                         )? {
                                             continue;
                                         }
+                                        eprintln!("DIAG band corner edges={edge_a:?},{edge_b:?} face={face_a:?} sample={p:?}");
                                         return Ok(false);
                                     }
                                     // Not the fork's (#22798): past a free end of edge `b`
@@ -9594,6 +9597,9 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                         corner_ends.get(a).map_or(&[][..], Vec::as_slice),
                                         p,
                                         tol,
+                                    );
+                                    eprintln!(
+                                        "DIAG band past_end edges={edge_a:?},{edge_b:?} face={face_a:?} sample={p:?} past_a={past_a:?}"
                                     );
                                     if !matches!(past_a, Ok(true)) {
                                         return Ok(false);
@@ -9720,6 +9726,9 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                         ),
                                         Ok(true)
                                     );
+                                eprintln!(
+                                    "DIAG band interior edges={edge_a:?},{edge_b:?} face={face_a:?} sample={p:?} foot={foot_p:?} rail={r:?} width={width} near_a={near_a} near_b={near_b}"
+                                );
                                 if !near_a {
                                     return Ok(false);
                                 }

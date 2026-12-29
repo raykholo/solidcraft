@@ -2525,6 +2525,9 @@ fn refuse_end_overflowing_side_edge(
     }
     // the margin under the open bound: the part's own tolerance (the input's)
     let fit = (most - target.tolerance()).max(0.0);
+    eprintln!(
+        "DIAG end_overflow fil_eu={fil_eu:?} side_eus={side_eus:?} other_face={other_face:?} fit={fit}"
+    );
     Ok(EndRefusal {
         comment: describe_end_overflowing_side_edge(fit),
         fit,
@@ -4099,6 +4102,7 @@ pub fn calc_end_edge_geom(
             {
                 continue;
             }
+            eprintln!("DIAG mixed_end corner={:?} rail_vertex={fv:?} facing={:?}", corner.vertex, record.facing_end);
             let Some(EntityRef::Edgeuse(looked_on)) = record.point_class_object() else {
                 return Err(not_on_side_edge_use(fv));
             };

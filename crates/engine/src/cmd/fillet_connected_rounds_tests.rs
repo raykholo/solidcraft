@@ -31,6 +31,75 @@ fn volume(s: &mut Session) -> f64 {
     value["total"]["volume_mm3"].as_f64().unwrap()
 }
 
+/// Diagnostic only: preserve the report's command path and log every attempted end.
+/// The pocket removes `4 (200 + 25 pi / 2)` from the 6000 mm^3 block. After the lip,
+/// its cylinder centres are `(y, z) = (+/-sqrt(4.56), 0.5)`, radius 0.5. Their offsets
+/// by the foot radius first meet at `r = sqrt(4.56) - 0.5`: R1.5 is below that size,
+/// R2 above it. The lower R2 meeting ball is centred at `(-3, 0, -0.8)`.
+#[test]
+fn diagnose_pocket_foot_rounds_meeting_at_a_bore() {
+    let positive = [
+        [8.0, 5.0, 0.0],
+        [-3.5030644975484457, 3.567707825203131, 0.0],
+        [-4.597946359213176, 1.9644055787434278, 0.030153689607045786],
+    ];
+    let negative = positive.map(|[x, y, z]| [x, -y, z]);
+    for (case, radius, sides) in [("both", 2.0, 0), ("positive", 2.0, 1), ("negative", 2.0, -1), ("smaller", 1.5, 0)] {
+        eprintln!("DIAG case={case} begin radius={radius}");
+        let mut s = Session::default();
+        let mut command = |name: &str, params: Value| {
+            s.execute(name, &params).unwrap_or_else(|e| panic!("case {case}, {name}: {e}"));
+        };
+        command("solid.box", json!({"length": 30, "width": 20, "height": 10, "corner": [-10, -10, -4], "body_name": "Block", "name": "Block"}));
+        command("sketch.create", json!({"name": "Pocket", "plane": {"origin": [0, 0, -4], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
+        command("sketch.line", json!({"points": [[0, -5], [20, -5], [20, 5], [0, 5]]}));
+        command("sketch.arc.center_point", json!({"center": [0, 0], "start": [0, 5], "end": [0, -5]}));
+        command("sketch.finish", json!({}));
+        command("solid.extrude", json!({"sketch": "Pocket", "distance": 4, "operation": "cut", "name": "Pocket"}));
+        // End the closure's mutable borrow before measuring the session.
+        let pocket = volume(&mut s);
+        let want = 6000.0 - 4.0 * (200.0 + 12.5 * std::f64::consts::PI);
+        assert!((pocket - want).abs() < 1e-6, "case {case}: pocket {pocket}, expected {want}");
+        let mut command = |name: &str, params: Value| {
+            s.execute(name, &params).unwrap_or_else(|e| panic!("case {case}, {name}: {e}"));
+        };
+        command("sketch.create", json!({"name": "Bore", "plane": {"origin": [-10, 0, 1.8], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}}));
+        command("sketch.circle.center", json!({"center": [0, 0], "radius": 2}));
+        command("sketch.finish", json!({}));
+        command("solid.extrude", json!({"sketch": "Bore", "distance": 30, "operation": "cut", "name": "Bore"}));
+        command("solid.fillet", json!({"edges": [[5, 0.8717797887081346, 0], [5, -0.8717797887081346, 0]], "radius": 0.5, "name": "Lip"}));
+        let before = volume(&mut s);
+        eprintln!("DIAG case={case} lip_volume={before}");
+        let picks: Vec<_> = match sides {
+            1 => positive.to_vec(),
+            -1 => negative.to_vec(),
+            _ => positive.into_iter().chain(negative).collect(),
+        };
+        let result = s.execute("solid.fillet", &json!({"edges": picks, "radius": radius, "name": "Foot"}));
+        match result {
+            Ok(_) => {
+                let after = volume(&mut s);
+                eprintln!("DIAG case={case} built volume={after} added={}", after - before);
+                assert!(after > before && after < 6000.0, "case {case}: {before} -> {after}");
+                if sides != 0 {
+                    let other = if sides == 1 { negative } else { positive };
+                    let result = s.execute("solid.fillet", &json!({"edges": other, "radius": radius, "name": "OtherFoot"}));
+                    match result {
+                        Ok(_) => eprintln!("DIAG case={case} second built volume={}", volume(&mut s)),
+                        Err(e) => eprintln!("DIAG case={case} second refused {e:?}"),
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("DIAG case={case} refused {e:?}");
+                assert_eq!(sides, 0, "case {case}: a single side must still build: {e}");
+                assert_eq!(case, "both", "case {case}: the smaller control must still build: {e}");
+            }
+        }
+        eprintln!("DIAG case={case} end");
+    }
+}
+
 /// #36397. Only the edge common to both faces may be passed to the blend.
 #[test]
 fn between_faces_rounds_only_the_shared_edge_of_a_cube() {
