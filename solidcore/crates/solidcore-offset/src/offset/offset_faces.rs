@@ -5853,6 +5853,67 @@ fn grows_exactly(s: &Surface) -> Result<bool> {
     })
 }
 
+/// A closed ruled net also continues exactly under the defeature's `Tangent` extension:
+/// its closed direction is left alone, and each straight, constant-weight row continues
+/// along its own line. Check the net, not an extrusion label (records can lose that label).
+/// An open profile or unequal weights along a ruling do not supply this proof.
+fn closed_ruled_grows_exactly(k: &Kernel, s: &Surface) -> Result<bool> {
+    use crate::nurbs::math::NOW;
+    use crate::nurbs::nurbs_crv::is_clamped;
+
+    let ruled_kind = matches!(s.kind(), SurfaceKind::BSpline(_) | SurfaceKind::SurfOfExtrusion(_));
+    if !ruled_kind || s.net_is_fitted() || s.procedural_definition().is_some() {
+        return Ok(false);
+    }
+    let Some(form) = as_b_spline(k, s)? else {
+        return Ok(false);
+    };
+    let Some(net) = form.gw_nurb() else {
+        return Ok(false);
+    };
+    let (p, q) = net.degrees();
+    let (n, m, _, _) = net.array_sizes();
+    for along_u in [false, true] {
+        let (degree, last, knots, closed_degree, closed_knots, count) = if along_u {
+            (p, n, net.u_knots(), q, net.v_knots(), m)
+        } else {
+            (q, m, net.v_knots(), p, net.u_knots(), n)
+        };
+        if degree != 1
+            || last != 1
+            || !matches!(knots, [a, b, c, d] if a == b && c == d && b < c)
+            || !is_clamped(closed_knots, closed_degree)
+        {
+            continue;
+        }
+        let at = |i: usize, j: usize| {
+            if along_u {
+                net.cpt(j, i)
+            } else {
+                net.cpt(i, j)
+            }
+        };
+        if at(0, 0)? != at(count, 0)? || at(0, 1)? != at(count, 1)? {
+            continue;
+        }
+        let mut constant_weights = true;
+        for i in 0..=count {
+            k.check_cancelled(OP)?;
+            let (a, b) = (at(i, 0)?, at(i, 1)?);
+            let weight = |w: f64| if w == NOW { 1.0 } else { w };
+            let w = weight(a.w);
+            if !(w.is_finite() && w > 0.0 && w == weight(b.w)) {
+                constant_weights = false;
+                break;
+            }
+        }
+        if constant_weights {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl OffsetFacesExecutive {
     /// `OffsetFaces` step 3: each followed blend taken off, its faces met at the sharp
     /// edge it replaced (`SmRingFilletRemoval` for a ring, `SmFilletRemoval` exact only
@@ -5861,9 +5922,9 @@ impl OffsetFacesExecutive {
     /// round), and a blend neither removal takes (its rails or ends cut by other faces: a
     /// hole, a notch, a boss's wall), come off afterwards, each connected group at once,
     /// through [`FeatureExecutive`] (the faces round the group extended until they meet),
-    /// where every face round the group is a plane, a whole sphere or a cone; the
-    /// extended faces are joined again across the group's edges, and each blend's sharp
-    /// edge is found where its two faces meet and did not before (`sharp_edges_of`).
+    /// where every face round the group is a plane, a whole sphere, a cone or a closed
+    /// ruled surface. The extended faces are joined again across the group's edges, and each
+    /// blend's sharp edge is found where its two faces meet and did not before (`sharp_edges_of`).
     ///
     /// # Errors
     ///
@@ -5897,6 +5958,7 @@ impl OffsetFacesExecutive {
                 let removed = if RingFilletRemoval::is_ring(k, b, Some(blend), TANGENCY_TOL_DEG)? {
                     let mut removal = RingFilletRemoval::new(blend, face_tol);
                     let r = removal.remove_face(k, b);
+                    eprintln!("DIAG 18575 ring blend={blend:?} result={r:?} not_exact={}", removal.not_exact());
                     // (not upstream: the port's cached topology fields)
                     b.refresh_cached_topology();
                     match r {
@@ -5911,6 +5973,7 @@ impl OffsetFacesExecutive {
                     let mut removal = FilletRemoval::new(blend, face_tol);
                     removal.set_exact_only(true);
                     let r = removal.remove_face(k, b);
+                    eprintln!("DIAG 18575 open blend={blend:?} result={r:?} not_exact={}", removal.not_exact());
                     b.refresh_cached_topology();
                     match r {
                         Ok(()) => Some(removal.sharp_edge()),
@@ -5952,7 +6015,7 @@ impl OffsetFacesExecutive {
         // by one exactly: each one's end lies on the next one's surface. Each connected
         // group of them comes off at once (SmFeatureExecutive: the faces round the group
         // extended until they meet), where every face round it continues exactly: a
-        // plane, a whole sphere or a cone (`grows_exactly`). So does a blend alone that
+        // plane, a whole sphere, a cone or a closed ruled surface. So does a blend alone that
         // neither removal took: one whose contact edges or ends are cut by other faces (a
         // hole drilled through it, a notch, a boss's wall), which are extended or trimmed
         // to the sharp body with the blend's own two faces (#22810).
@@ -6017,7 +6080,10 @@ impl OffsetFacesExecutive {
                             let s = crate::topology::face::p2::surface(b, across)?.ok_or_else(
                                 || failed(OffsetFailure::FaceHasNoSurface { face: across }),
                             )?;
-                            if !grows_exactly(s)? {
+                            let analytic = grows_exactly(s)?;
+                            let ruled = !analytic && closed_ruled_grows_exactly(k, s)?;
+                            eprintln!("DIAG 18575 group={faces:?} neighbour={across:?} kind={} analytic={analytic} closed_ruled={ruled}", s.type_string());
+                            if !analytic && !ruled {
                                 exact = false;
                                 break 'faces;
                             }
@@ -6105,6 +6171,7 @@ impl OffsetFacesExecutive {
             };
             // (not upstream: the port's cached topology fields)
             b.refresh_cached_topology();
+            eprintln!("DIAG 18575 group={faces:?} applied={applied} refusal={refused:?}");
             if !applied {
                 return Err(self.refuse_after(
                     OffsetFacesRefusal::Unsupported,
@@ -8314,6 +8381,54 @@ mod tests {
     use crate::math::{Point3, Vec3};
     use crate::primitive::api_primitives::{create_box, create_cylinder};
     use crate::topology::vertex;
+
+    /// The closure must be exact, in either parameter direction, and the rulings affine.
+    /// An open profile and rational rulings with unequal end weights keep their old route.
+    #[test]
+    fn only_closed_affine_ruled_nets_pass_the_group_extension_check() {
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::math::{CPoint, NOW};
+        use crate::nurbs::srf_basic::Surface as Nurb;
+
+        let k = Kernel::default();
+        let rows: Vec<Vec<CPoint>> = [(2.0, 0.0), (2.0, 3.0), (-2.0, 3.0), (2.0, 0.0)]
+            .into_iter()
+            .map(|(x, y): (f64, f64)| {
+                vec![CPoint::new(x, y, 0.0, NOW), CPoint::new(x, y, 25.0, NOW)]
+            })
+            .collect();
+        let cubic = vec![0., 0., 0., 0., 1., 1., 1., 1.];
+        let linear = vec![0., 0., 1., 1.];
+        for (case, transpose, open, unequal) in [
+            ("closed in u", false, false, false),
+            ("closed in v", true, false, false),
+            ("open by one ulp", false, true, false),
+            ("unequal weights", false, false, true),
+        ] {
+            let mut rows = rows.clone();
+            if open {
+                rows[3][0].x = 2.0_f64.next_up();
+            }
+            if unequal {
+                rows[1][1].w = 2.0;
+            }
+            let (rows, p, q, u, v) = if transpose {
+                let across = (0..2).map(|j| rows.iter().map(|r| r[j]).collect()).collect();
+                (across, 1, 3, linear.clone(), cubic.clone())
+            } else {
+                (rows, 3, 1, cubic.clone(), linear.clone())
+            };
+            let net = Nurb::new(rows, p, q, u, v).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            let surface = Surface::from(BSplineSurface::from_nurb(net, false));
+            assert!(!grows_exactly(&surface).unwrap_or_else(|e| panic!("{case}: {e:?}")));
+            assert_eq!(
+                closed_ruled_grows_exactly(&k, &surface)
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}")),
+                !open && !unequal,
+                "{case}"
+            );
+        }
+    }
 
     /// The codes of `e`'s mark (empty without one).
     fn codes(b: &Brep, e: EntityRef) -> Vec<i64> {

@@ -17219,6 +17219,169 @@ fn closed_spline_through(q: &[[f64; 2]]) -> Vec<crate::sweep::Curve> {
     }]
 }
 
+/// The issue's chord-length periodic fit, and the area left outside its optional notch.
+/// Green's theorem integrates the cubic polynomials directly; no tessellation or measured
+/// body supplies the area. The notch's upper boundary is span 1, x decreasing from 22.7 to 0.
+#[allow(clippy::disallowed_methods)] // polynomial integral, not ops geometry
+fn notched_fit_outline(case: &str, notch: bool) -> (Vec<crate::sweep::Curve>, f64) {
+    use solidcore::curve::fit_projection::{fit_beziers, fit_splines};
+    use solidcore::math::Vec2;
+
+    let points = [
+        [30.0, 0.0],
+        [22.7, 15.1],
+        [0.0, 18.0],
+        [-22.7, 15.1],
+        [-30.0, 0.0],
+        [-19.7, -13.1],
+        [0.0, -22.0],
+        [19.7, -13.1],
+        [30.0, 0.0],
+    ]
+    .map(|[x, y]: [f64; 2]| Vec2::new(x, y));
+    let spans = fit_beziers(&points, true).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+    let power = |[a, b, c, d]: [Vec2; 4]| {
+        [
+            a,
+            (b - a) * 3.0,
+            (a - b * 2.0 + c) * 3.0,
+            d - c * 3.0 + b * 3.0 - a,
+        ]
+    };
+    let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
+    // For C = a + bt + ct² + dt³, integral(C x C')/2 on [0,1].
+    let area: f64 = spans
+        .iter()
+        .map(|&s| {
+            let [a, b, c, d] = power(s);
+            0.5 * (cross(a, b)
+                + cross(a, c)
+                + cross(a, d)
+                + cross(b, c) / 3.0
+                + cross(b, d) / 2.0
+                + cross(c, d) / 5.0)
+        })
+        .sum();
+    let removed = if notch {
+        let c = power(spans[1]);
+        let x = |t: f64| ((c[3].x * t + c[2].x) * t + c[1].x) * t + c[0].x;
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..60 {
+            let mid = (lo + hi) * 0.5;
+            if x(mid) > 1.9 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let t = (lo + hi) * 0.5;
+        // Symmetry: -2 integral_t^1 y x' dt, less the rectangle under y = 16.1.
+        let mut integral = 0.0;
+        for (i, a) in c.iter().enumerate() {
+            for (j, b) in c.iter().enumerate().skip(1) {
+                let degree = (i + j) as i32;
+                integral += a.y * j as f64 * b.x * (1.0 - t.powi(degree)) / f64::from(degree);
+            }
+        }
+        -2.0 * integral - 3.8 * 16.1
+    } else {
+        0.0
+    };
+    let outline = fit_splines(&points, true, 16_384)
+        .unwrap_or_else(|e| panic!("{case}: {e:?}"))
+        .into_iter()
+        .map(|s| {
+            assert!(s.weights.is_empty(), "{case}: polynomial fit");
+            crate::sweep::Curve::Nurbs {
+                degree: s.degree,
+                points: s.points.into_iter().map(|p| [p.x, p.y, 0.0, 1.0]).collect(),
+                knots: s.knots,
+            }
+        })
+        .collect();
+    (outline, area - removed)
+}
+
+/// The rounded spline prism of solidcraft#18575, with its notch cut AFTER rounding.
+/// The top 25 -> 35 and the clipped r1.6 round translate by 10, while the notch floor
+/// stays at 12.5: delta V = 10 area(D minus N). The lost round material is unchanged.
+/// The rotated row carries +Z to -X; the unbroken rim pins the already-working neighbour.
+#[test]
+fn a_notch_through_a_spline_rim_round_follows_the_offset_top() {
+    all_fixes();
+    for (case, notch, turned) in [
+        ("notched spline", true, false),
+        ("notched spline along -X", true, true),
+        ("unbroken spline rim", false, false),
+    ] {
+        let (outline, area) = notched_fit_outline(case, notch);
+        let b = crate::sweep::extrude(
+            &outline,
+            [0.0, 0.0, 1.0],
+            25.0,
+            0.0,
+            crate::sweep::DraftCorner::default(),
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let rim = edge_at(&b, [-30.0, 0.0, 25.0]);
+        blend(&b, Blend::Round, &[rim], &[1.6], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let b = if notch {
+            let tool = make_box([-1.9, 16.1, 12.5], [3.8, 3.8, 12.5])
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            crate::boolean::boolean(b, tool, crate::BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"))
+                .unwrap_or_else(|| panic!("{case}: empty notch result"))
+        } else {
+            b
+        };
+        if turned {
+            b.transform(&[
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        }
+        // Exercise the persisted representation as the command does (the extrusion may
+        // be read back as a plain B-spline; its ruling and closure still prove the extension).
+        let (record, _) = b.to_record().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let (b, o) = Body::from_record(&record, false).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let before = b.volume(1e-8).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let pick = if turned {
+            [-25.0, -10.0, 9.0]
+        } else {
+            [9.0, -10.0, 25.0]
+        };
+        let top = b
+            .face_at(&o, pick, 1e-5)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"))
+            .unwrap_or_else(|| panic!("{case}: no top face"));
+        offset_faces(&b, &o, &[top], 10.0).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let after = b.volume(1e-8).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let want = before + 10.0 * area;
+        assert!(rel(after, want) < 1e-7, "{case}: {after} vs {want}");
+        let check = b.check(crate::CheckLevel::All).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert!(check.is_valid(), "{case}: {}", check.text);
+        let (lo, hi) = b.bounds().unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let height = if turned { -lo[0] } else { hi[2] };
+        assert!((height - 35.0).abs() < 1e-7, "{case}: {lo:?} {hi:?}");
+        if notch {
+            let floor = if turned {
+                [-12.5, 17.0, 0.0]
+            } else {
+                [0.0, 17.0, 12.5]
+            };
+            let floor = b
+                .face_at(&order(&b), floor, 1e-5)
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert!(floor.is_some(), "{case}: the notch floor stays put");
+        }
+    }
+}
+
 /// solidcraft#18802, stress-corpus S7550: a 25 mm extrusion of the closed spline through
 /// (30, 0), (22.7, 15.1), (0, 18), (-22.7, 15.1), (-30, 0), (-19.7, -13.1), (0, -22),
 /// (19.7, -13.1), a 3.8 x 3.8 mm notch 12.5 mm deep centred on the top rim at (0, 18), the
