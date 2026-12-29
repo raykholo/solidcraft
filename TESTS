@@ -1,0 +1,4 @@
+solidcore-kernel arc_length
+solidcore-kernel fillet_law
+solidcore-ops smooth_rounds_of
+solidcore-ops a_smooth
