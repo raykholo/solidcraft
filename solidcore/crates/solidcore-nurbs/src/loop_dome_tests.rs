@@ -1,4 +1,5 @@
 use super::*;
+use crate::fill::inside_loop;
 
 type Side = Box<dyn Fn(f64) -> [f64; 2]>;
 
@@ -516,6 +517,113 @@ fn a_loop_no_dome_follows_says_so() {
     let slit = polygon(&[[0.0, 0.0], [40.0, 0.0], [2.0, 2.0], [0.0, 40.0]]);
     let refused = dome(&slit, 5e-5, 0.25, 1).unwrap_err().to_string();
     assert!(refused.contains("a smooth crown on this loop"), "{refused}");
+}
+
+/// The four lines of #39248 enclose
+/// (42.0711555512 + 109.2631415722)/2 = 75.6671485617 square mm.
+/// At C the turn is about -58 degrees, so its inside angle is about 238 degrees.
+const THIN_LOOP: [[f64; 2]; 4] = [
+    [0.0, 0.0],
+    [12.61774, 20.52694],
+    [-0.32067, 2.81261],
+    [-39.51017, 5.81145],
+];
+
+/// Keep the point-at-a-time ray cast as an independent reference for the row cache. The
+/// intersections retain the same arithmetic, half-open endpoints and strict comparison.
+fn pointwise_inside(p: [f64; 2], rim: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    for (a, b) in rim.iter().zip(rim.iter().cycle().skip(1)) {
+        if (a[1] > p[1]) != (b[1] > p[1])
+            && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+#[test]
+fn dome_lattice_rows_keep_crossings_instead_of_rescanning_the_rim() {
+    for (name, corners) in [
+        ("reported", THIN_LOOP),
+        ("mirrored", THIN_LOOP.map(|[x, y]| [-x, y])),
+        ("turned", THIN_LOOP.map(|[x, y]| [-y, x])),
+        ("square", [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]]),
+    ] {
+        let sides = polygon(&corners);
+        let mut point = |k: usize, t: f64| {
+            let [x, y] = sides.get(k)?(t);
+            Some(Vec3::new(x, y, 0.0))
+        };
+        let seats = sample(&[FRAME_POINTS; 4], &mut point)
+            .unwrap_or_else(|e| panic!("{name}: seats: {e:?}"));
+        let plan = Plan::new(&seats).unwrap_or_else(|e| panic!("{name}: plan: {e:?}"));
+        let grid = Grid::new(&plan, 8);
+        let counts = grid.loop_counts(&plan, &seats);
+        let sampled = sample(&counts, &mut point).unwrap_or_else(|e| panic!("{name}: rim: {e:?}"));
+        let rim: Vec<_> = sampled.iter().map(|p| plan.project(*p).0).collect();
+        let us = grid.u.lattice().unwrap_or_else(|e| panic!("{name}: u: {e:?}"));
+        let vs = grid.v.lattice().unwrap_or_else(|e| panic!("{name}: v: {e:?}"));
+        // With four straight sides a row crosses at most four segments, however many
+        // samples the fit needs. Each of its 32 u points used to visit the whole rim.
+        assert_eq!(us.len(), 32, "{name}");
+        assert!(rim.len() >= 64, "{name}");
+        for y in vs.iter().map(|(v, _)| *v).chain(rim.iter().map(|p| p[1])) {
+            let crossings: Vec<_> = loop_crossings(y, &rim).collect();
+            // At vertices a nominally horizontal side's projected samples may straddle
+            // the row by a rounding bit. Keep those crossings too; never coalesce them.
+            if vs.iter().any(|(v, _)| *v == y) {
+                assert!(crossings.len() <= 4, "{name}: row {y}: {crossings:?}");
+            }
+            for x in us.iter().map(|(u, _)| *u).chain(crossings.iter().copied()) {
+                let cached = crossings.iter().fold(false, |inside, at| inside ^ (x < *at));
+                let want = pointwise_inside([x, y], &rim);
+                assert_eq!(cached, want, "{name}: [{x}, {y}]");
+                assert_eq!(inside_loop([x, y], &rim), want, "{name}: [{x}, {y}]");
+            }
+        }
+    }
+}
+
+/// This is a sheet, so its enclosed volume is zero. Its requested height is 0.05 times
+/// its size. The equal-side sampling centroid is O = (-6.803275, 7.28775); D is farthest
+/// from O, so x is parallel to D-O and y = z cross x. The extrema are D/B along x and
+/// A/B along y: size = 1.02 hypot((D-B).x, (A-B).y), about 57.5 mm, height about 2.875 mm.
+/// A mirror has the same size. The neighbouring 20 mm square has size 40.8 mm and builds.
+#[test]
+fn the_thin_crowned_loop_keeps_its_height_or_explains_its_refusal() {
+    let x = Vec3::new(-32.706895, -1.4763, 0.0).normalized().unwrap();
+    let y = Vec3::Z.cross(x);
+    let size = 1.02
+        * Vec3::new(-52.12791, -14.71549, 0.0)
+            .dot(x)
+            .det_hypot(Vec3::new(-12.61774, -20.52694, 0.0).dot(y));
+    // B-D is the diameter of the smallest enclosing circle: A and C are inside it.
+    let tol = 1e-6 * 52.12791f64.det_hypot(14.71549);
+    for (name, corners, size, must_build) in [
+        ("reported", THIN_LOOP, size, false),
+        ("mirrored", THIN_LOOP.map(|[x, y]| [-x, y]), size, false),
+        (
+            "square",
+            [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]],
+            40.8,
+            true,
+        ),
+    ] {
+        // A smooth dome on this simple polygon is mathematically possible. The bounded
+        // fitter may refuse it; do not pin a numerical fitting failure as a geometric law.
+        match dome(&polygon(&corners), tol, 0.05, 1) {
+            Ok(made) => {
+                assert!(made.deviation <= tol, "{name}: {}", made.deviation);
+                assert!((made.height - 0.05 * size).abs() < 1e-9, "{name}: {}", made.height);
+            }
+            Err(SplineError::Unsupported(why)) if !must_build => {
+                assert!(why.contains("a smooth crown on this loop"), "{name}: {why}");
+            }
+            Err(e) => panic!("{name}: {e:?}"),
+        }
+    }
 }
 
 /// The power an inward corner needs is for loops with one. The equilateral triangle of side 20 has

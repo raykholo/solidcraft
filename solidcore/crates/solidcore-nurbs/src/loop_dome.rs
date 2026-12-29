@@ -26,7 +26,7 @@
 //! lightly, to lie flat on the plane it touches along the loop, and to bend little.
 
 use crate::basis::basis_derivatives_array;
-use crate::fill::{check_projectable, inside_loop, loop_frame};
+use crate::fill::{check_projectable, loop_crossings, loop_frame};
 use crate::fill::{LoopFrame, MAX_CROWN, MAX_LOOP_POINTS, MIN_CROWN};
 use crate::ordered_solve::Band;
 use crate::spline::{invalid, HPoint, NurbsSurface, SplineError, SplineResult};
@@ -207,6 +207,7 @@ fn dome(
     let plan = Plan::new(&seats)?;
     let height = crown * plan.size;
     let corner = inward_corner(&plan, sides, point);
+    eprintln!("DIAG dome sides={sides} contact={contact} tol={tol:e} height={height:e} corner={corner:?} corner_grids={corner_spans:?}");
     let mut fit = |level: &Level| fit(&plan, &seats, point, height, contact, level);
     let mut off = f64::INFINITY;
     // The finest dome so far that keeps the loop without folding: what is left when no grid is as
@@ -352,7 +353,9 @@ fn fit(
 ) -> SplineResult<Option<Fit>> {
     let grid = Grid::new(plan, level.spans);
     let counts = grid.loop_counts(plan, seats);
+    eprintln!("DIAG fit spans={}x{} hold={} bend={} power={:?} samples={:?}", grid.u.spans, grid.v.spans, level.hold, level.bend, level.power, counts);
     if counts.iter().sum::<usize>() > MAX_LOOP_POINTS / 2 {
+        eprintln!("DIAG fit skipped: sample cap");
         return Ok(None);
     }
     // Twice as many points as are fitted: the ones between are only checked.
@@ -360,13 +363,18 @@ fn fit(
     let all = sample(&doubled, point)?;
     let checked: Vec<([f64; 2], f64)> = all.iter().map(|p| plan.project(*p)).collect();
     let rim: Vec<[f64; 2]> = checked.iter().step_by(2).map(|(q, _)| *q).collect();
-    let Ok((net, miss)) = grid.dome(&rim, contact, level) else {
-        return Ok(None);
+    let (net, miss) = match grid.dome(&rim, contact, level) {
+        Ok(made) => made,
+        Err(e) => {
+            eprintln!("DIAG fit equations refused: {e:?}");
+            return Ok(None);
+        }
     };
     let deviation = checked
         .iter()
         .map(|(q, z)| (height * grid.value(&net, *q) - z).abs());
     let deviation = deviation.fold(0.0f64, f64::max);
+    eprintln!("DIAG fit deviation={deviation:e} miss={miss:e} folds={}", grid.folds(&net, height / plan.unit));
     if !deviation.is_finite() {
         return Ok(None);
     }
@@ -760,6 +768,8 @@ impl Grid {
         contact: usize,
         level: &Level,
     ) -> SplineResult<(Vec<f64>, f64)> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let diag_started = std::time::Instant::now();
         let area = self.u.step() * self.v.step();
         let step = area.sqrt();
         let share = area / (PER_CELL * PER_CELL) as f64;
@@ -767,13 +777,27 @@ impl Grid {
         let (us, vs) = (self.u.lattice()?, self.v.lattice()?);
         let (mut inside, mut outside) = (Vec::new(), Vec::new());
         for (v, bv) in &vs {
+            // Every point of this row casts the same ray, from a different x. Keep its
+            // crossings once: scanning the sampled rim per point costs O(us * vs * rim).
+            // The strict comparison preserves inside_loop's boundary convention exactly.
+            let crossings: Vec<f64> = loop_crossings(*v, rim).collect();
             for (u, bu) in &us {
-                if inside_loop([*u, *v], rim) {
+                if crossings.iter().fold(false, |inside, x| inside ^ (*u < *x)) {
                     inside.push(([*u, *v], bu, bv));
                 } else {
                     outside.push((bu, bv));
                 }
             }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("DIAG partition elapsed={:?} rows={} columns={} rim={} old_edge_visits={} row_edge_visits={} inside={} outside={}", diag_started.elapsed(), vs.len(), us.len(), rim.len(), us.len() * vs.len() * rim.len(), vs.len() * rim.len(), inside.len(), outside.len());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let diag_reference = std::time::Instant::now();
+            let diag_inside: usize = vs.iter().map(|(v, _)| {
+                us.iter().filter(|(u, _)| crate::fill::inside_loop([*u, *v], rim)).count()
+            }).sum();
+            eprintln!("DIAG pointwise elapsed={:?} same_partition={}", diag_reference.elapsed(), diag_inside == inside.len());
         }
         // Each loop point with its basis and the length of loop it stands for.
         let gap = |a: &[f64; 2], b: &[f64; 2]| (b[0] - a[0]).det_hypot(b[1] - a[1]);
@@ -805,7 +829,11 @@ impl Grid {
                 }
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("DIAG poisson assembled elapsed={:?}", diag_started.elapsed());
         let phi = poisson.solve()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("DIAG poisson solved elapsed={:?}", diag_started.elapsed());
         let depth: Vec<f64> = inside
             .iter()
             .map(|(_, u, v)| self.read(&phi, u, v, &[[0, 0]]).max(0.0))
@@ -837,7 +865,11 @@ impl Grid {
                 }
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("DIAG crown assembled elapsed={:?}", diag_started.elapsed());
         let mut net = dome.solve()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("DIAG crown solved elapsed={:?}", diag_started.elapsed());
         let mut miss = 0.0f64;
         let mut top = (f64::NEG_INFINITY, [0.0; 2]);
         for ((q, u, v), target) in inside.iter().zip(&shape) {

@@ -502,15 +502,17 @@ fn loop_gap(uv: &[[f64; 2]]) -> [f64; 2] {
 
 /// Whether `p` is inside the closed loop `uv` (ray casting).
 pub fn inside_loop(p: [f64; 2], uv: &[[f64; 2]]) -> bool {
-    let m = uv.len();
-    let mut inside = false;
-    for k in 0..m {
-        let (Some(a), Some(b)) = (uv.get(k).copied(), uv.get((k + 1) % m).copied()) else { continue };
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
-            inside = !inside;
-        }
-    }
-    inside
+    loop_crossings(p[1], uv).fold(false, |inside, x| inside ^ (p[0] < x))
+}
+
+/// The loop's intersections with a horizontal ray's line, in edge order. The half-open
+/// endpoint rule and the arithmetic are those of [`inside_loop`], including at vertices.
+/// A lattice row can keep these crossings instead of walking the loop at every point.
+pub(crate) fn loop_crossings(y: f64, uv: &[[f64; 2]]) -> impl Iterator<Item = f64> + '_ {
+    uv.iter()
+        .zip(uv.iter().cycle().skip(1))
+        .filter(move |(a, b)| (a[1] > y) != (b[1] > y))
+        .map(move |(a, b)| a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
 }
 
 /// Whether the segment `p`–`q` meets the rectangle `lo`–`hi` (Liang–Barsky clipping).
