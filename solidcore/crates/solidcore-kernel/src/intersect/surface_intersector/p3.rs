@@ -4619,9 +4619,9 @@ fn check_snapped_span_domains(
     for (i, s) in [SrfIndex::First, SrfIndex::Second].into_iter().enumerate() {
         let uv_span = HermiteCurve::from_2d(
             from.uv_pos(s),
-            from.uv_deriv(s) * step,
+            si.span_uv_deriv(from, s, step) * step,
             to.uv_pos(s),
-            to.uv_deriv(s) * step,
+            si.span_uv_deriv(to, s, step) * step,
             2,
         );
         let mut bounds = Extent3d::new();
@@ -4724,6 +4724,7 @@ pub fn test_point_with<'s, V: super::p4::IntersectorVirtuals<'s> + ?Sized>(
                 v.intersector().point(p1)?,
                 v.intersector().point(next)?,
                 tol,
+                &v.intersector().uv_domains,
             )?)
             && snap_trace_point(v, k, p1, next, through, Some(uvs))?
         {
@@ -4783,6 +4784,7 @@ pub fn test_point_with<'s, V: super::p4::IntersectorVirtuals<'s> + ?Sized>(
             v.intersector().point(p1)?,
             v.intersector().point(next)?,
             tol,
+            &v.intersector().uv_domains,
         )? && snap_trace_point(v, k, p1, next, start, None)?
         {
             // Remove the start point we just crossed (not singular or tangent ones)
@@ -4866,6 +4868,7 @@ pub fn test_point_with<'s, V: super::p4::IntersectorVirtuals<'s> + ?Sized>(
                         v.intersector().point(p1)?,
                         v.intersector().point(next)?,
                         tol,
+                        &v.intersector().uv_domains,
                     )?)
                 && snap_trace_point(v, k, p1, next, sp, None)?
             {
@@ -4885,6 +4888,7 @@ pub fn test_point_with<'s, V: super::p4::IntersectorVirtuals<'s> + ?Sized>(
             v.intersector().point(p1)?,
             v.intersector().point(next)?,
             tol,
+            &v.intersector().uv_domains,
         )? {
             let mut on_seam = false;
             if v.intersector().curve_points.first() == Some(&p1) {

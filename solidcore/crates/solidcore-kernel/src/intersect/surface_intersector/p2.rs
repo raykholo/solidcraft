@@ -102,7 +102,7 @@ use crate::surface::surface::p2::{drop_vectors, TsectCurveType, B_SPLINE_SURFACE
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::surface::surface_cache::PatchBoundaryBoundingPlanes;
 
-use super::folded_corner::{folded_corner, FoldedCorner};
+use super::folded_corner::{folded_corner, span_uv_deriv, FoldedCorner};
 use super::p1::{flush_crv, IntersectionPointType, SrfIndex, SurfaceIntersector, TsectPnt};
 use super::p4::IntersectorVirtuals;
 use super::sphere_span;
@@ -874,6 +874,14 @@ impl SurfaceIntersector<'_> {
         Ok(())
     }
 
+    /// The UV tangent used to build a span of length `step`. At a folded corner the
+    /// stored tangent is a predictor over the initial step, not a derivative by arc length:
+    /// the displacement grows as `sqrt(step)`. Recompute it for the span being built, including
+    /// a shortened or merged span. Regular points keep their evaluated derivatives.
+    pub(super) fn span_uv_deriv(&self, p: &TsectPnt, s: SrfIndex, step: f64) -> Vec2 {
+        span_uv_deriv(p, s, self.domain(s), step)
+    }
+
     /// Not upstream: places `point`, singular on surface `s` (collapsing along
     /// `sing_dir`), at the pole when it lies on that surface's degenerate boundary.
     ///
@@ -1188,8 +1196,8 @@ impl SurfaceIntersector<'_> {
             {
                 let pt1 = prev.uv_pos(s);
                 let pt4 = curr.uv_pos(s);
-                let drv1 = prev.uv_deriv(s) * scale;
-                let drv2 = curr.uv_deriv(s) * scale;
+                let drv1 = self.span_uv_deriv(prev, s, scale) * scale;
+                let drv2 = self.span_uv_deriv(curr, s, scale) * scale;
                 let pt2 = pt1 + drv1 / 3.0;
                 let pt3 = pt4 - drv2 / 3.0;
                 ctrl.extend([Vec3::from(pt2), Vec3::from(pt3), Vec3::from(pt4)]);
