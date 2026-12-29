@@ -1255,7 +1255,11 @@ fn settling_local<T>(mut by: impl FnMut(LocalRules) -> Result<T>) -> Result<T> {
     }
     crate::session::settling_by(
         first,
-        || crate::session::trying_again(|| by(LocalRules::SharedSections)),
+        || {
+            let r = crate::session::trying_again(|| by(LocalRules::SharedSections));
+            println!("PG second {}", r.as_ref().err().map_or_else(|| "ok".to_owned(), |e| format!("{e:?}")));
+            r
+        },
         |r| r.is_ok() || matches!(r, Err(Error::Cancelled | Error::OutOfFuel { .. })),
     )
 }

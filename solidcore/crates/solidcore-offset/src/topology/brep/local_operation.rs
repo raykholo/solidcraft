@@ -2643,6 +2643,11 @@ fn local_operation_on(
         }
     }
     for (face, round) in &rounds {
+        println!("PG round past={:?} shared={}", cylinder_run_past(b, round).ok(), k.local_shared_sections());
+        for e in face4::edges(b, *face, None, false, None)? {
+            let (s, t) = crate::topology::edge::start_end_vertices(b, e)?;
+            println!("PG   edge {:?} -> {:?}", s.map(|v| crate::topology::vertex::point(b, v)).transpose()?, t.map(|v| crate::topology::vertex::point(b, v)).transpose()?);
+        }
         if cylinder_run_past(b, round)? {
             // (the outer second attempt closes the corner with the faces' shared section)
             if !k.local_shared_sections() {
