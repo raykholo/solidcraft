@@ -933,6 +933,7 @@ pub fn find_radial_sector_between(
             let Some(sector) = sector_of_class(b, e, eu, class)? else {
                 continue;
             };
+            eprintln!("DIAG choice edge={e:?} classify={classify_eu:?} t={param:e} eu={eu:?} class={class:?} side={side:?} sector={sector:?} beyond={beyond:?} parted={parted:?}");
             match beyond {
                 None if side == SideRead::CrossedBack => beyond = Some(sector),
                 None => return Ok(sector),
@@ -949,6 +950,7 @@ pub fn find_radial_sector_between(
     }
 
     // No valid answers found is a valid case.
+    eprintln!("DIAG selected edge={e:?} classify={classify_eu:?} beyond={beyond:?} parted={parted:?}");
     parted
         .or(beyond)
         .ok_or_else(|| SolidError::topology(OP, TopologyFailure::NoRadialSectorBetween))

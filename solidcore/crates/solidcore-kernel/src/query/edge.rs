@@ -73,6 +73,8 @@
 //!   classification says so (`SideRead::CrossedBack`), and
 //!   [`crate::topology::edge::find_radial_sector_between`] asks the edge's other points for one
 //!   where the faces part on the side they leave the edge on.
+//!   This evidence needs the side of the step points: tangents can turn back before the
+//!   faces cross again, while the points are still within the coincidence reach.
 //! - **Loops.** The step-off loops of both classifications keep upstream's bound (20
 //!   rounds of growing step-offs). No recursion.
 
@@ -799,7 +801,17 @@ pub(crate) fn radial_sector_classify_stepped(
         OP_RADIAL,
         "the sector classification steps off the edge and so always classifies",
     ))?;
-    Ok((class, side_read(steps, class)))
+    let old_side = match (steps.at_edge, class) {
+        (Some(false), RadialSectorClass::Inside) => SideRead::CrossedBack,
+        (Some(true), RadialSectorClass::Inside) if steps.parted => SideRead::Parted,
+        _ => SideRead::Other,
+    };
+    let side = side_read(steps, class);
+    eprintln!(
+        "DIAG read edge={edge:?} eu={sector_eu:?} classify={classify_eu:?} t={normalized_param:e} class={class:?} edge-side={:?} point-side={:?} parted={} old={old_side:?} new={side:?}",
+        steps.at_edge, steps.by_points, steps.parted,
+    );
+    Ok((class, side))
 }
 
 /// [`radial_sector_classify_between`] where the binormals at the edge decide (not
@@ -1342,6 +1354,9 @@ struct Steps {
     /// Whether the classified face leaves the edge inside the sector, `None` where it leaves it
     /// parallel to one of the sector's faces and shows no side there.
     at_edge: Option<bool>,
+    /// The last successful step's side read from its points, not from its tangents. A tangent
+    /// can turn back before the points cross the sector boundary.
+    by_points: Option<bool>,
     /// Whether the last step has parted from the faces beside it, square to them, by more than
     /// the two edges may lie apart.
     parted: bool,
@@ -1378,10 +1393,15 @@ pub(crate) enum SideRead {
 /// part by more than the tolerance where it is wide ([`SideRead::Parted`]). A coil of wire radius
 /// 0.65 in a rod of 13 has κ = 1.46, and an edge 0.005 beside the contact is within 2e-5 of both,
 /// though the two leave it 0.4 degrees apart.
+///
+/// A change of tangent direction alone proves neither reading. In y(s) = -a s + b s²,
+/// the tangent turns at a/(2b), before the crossing at a/b. When the points remain within
+/// the coincidence reach, the directional answer is still returned to the caller, but is
+/// no evidence with which to replace another point's sector (solidcraft#38747).
 fn side_read(steps: Steps, class: RadialSectorClass) -> SideRead {
-    match (steps.at_edge, class) {
-        (Some(false), RadialSectorClass::Inside) => SideRead::CrossedBack,
-        (Some(true), RadialSectorClass::Inside) if steps.parted => SideRead::Parted,
+    match (steps.at_edge, steps.by_points, class) {
+        (Some(false), Some(true), RadialSectorClass::Inside) => SideRead::CrossedBack,
+        (Some(true), Some(true), RadialSectorClass::Inside) if steps.parted => SideRead::Parted,
         _ => SideRead::Other,
     }
 }
@@ -1568,6 +1588,10 @@ fn sector_classify(
 
         // if any StepOff calculation stepped off a surface
         if stepped_off_surface {
+            eprintln!(
+                "DIAG left edge={edge:?} round={count} step={round_step:e} off={off1},{off2},{off3} previous-inside={inside} previous-point-side={:?} previous-parted={}",
+                shown.by_points, shown.parted,
+            );
             // its an error to step off on first pass
             if count == 0 {
                 return Err(SolidError::query(
@@ -1646,6 +1670,11 @@ fn sector_classify(
             } else {
                 inside_by_steps(steps, [s1.binormal, s2.binormal, bin3], norm1, reach)
             };
+            shown.by_points = by_steps;
+            eprintln!(
+                "DIAG step edge={edge:?} eu={sector_eu:?} classify={classify_eu:?} round={count} step={round_step:e} gap={:e} bound={:e} reach={reach:e} left={left} point-side={by_steps:?} binormal-inside={}",
+                parting(steps), tolerance.max(reach), bin3.is_inside_sector(s1.binormal, norm1, s2.binormal),
+            );
             by_steps.unwrap_or_else(|| bin3.is_inside_sector(s1.binormal, norm1, s2.binormal))
         };
 
@@ -2446,7 +2475,16 @@ mod tests {
     #[test]
     fn a_side_is_compared_with_the_one_at_the_edge() {
         use RadialSectorClass::{CoincidentSector, Inside, Outside, ZeroSector};
-        let read = |at_edge, parted, class| side_read(Steps { at_edge, parted }, class);
+        let read = |at_edge, parted, class| {
+            side_read(
+                Steps {
+                    at_edge,
+                    by_points: Some(true),
+                    parted,
+                },
+                class,
+            )
+        };
         for parted in [true, false] {
             assert_eq!(read(Some(false), parted, Inside), SideRead::CrossedBack);
             assert_eq!(read(None, parted, Inside), SideRead::Other);
@@ -2458,6 +2496,60 @@ mod tests {
         }
         assert_eq!(read(Some(true), true, Inside), SideRead::Parted);
         assert_eq!(read(Some(true), false, Inside), SideRead::Other);
+    }
+
+    /// A shallow lens has a tangent reversal at its widest point, before its second crossing.
+    /// For y(s) = -a s + b s², a = 0.002 and b = 0.1, the roots are 0 and 0.02. At 0.015
+    /// the tangent points into y > 0, but the point is still at y = -7.5e-6, within the reach.
+    /// That directional reading cannot justify replacing the sector at another edge point.
+    #[test]
+    fn a_tangent_turn_inside_the_reach_is_not_a_crossing_back() {
+        let (x, back) = (Vec3::X, -Vec3::X);
+        let (a, b, s) = (0.002, 0.1, 0.015);
+        let point = Vec3::new(s, -a * s + b * s * s, 0.0);
+        let tangent = Vec3::new(1.0, -a + 2.0 * b * s, 0.0);
+        assert!(point.y < 0.0 && tangent.y > 0.0);
+        assert!(tangent.is_inside_sector(x, Vec3::Y, back));
+        let by_points = inside_by_steps(
+            [s * x, s * back, point],
+            [x, back, tangent],
+            Vec3::Y,
+            1e-5,
+        );
+        assert_eq!(by_points, None);
+        assert_eq!(
+            side_read(
+                Steps {
+                    at_edge: Some(false),
+                    by_points,
+                    parted: false,
+                },
+                RadialSectorClass::Inside,
+            ),
+            SideRead::Other,
+        );
+    }
+
+    /// A directional sector answer cannot borrow an unsigned gap from points on the other side,
+    /// or from a step for which the point-side test has no answer.
+    #[test]
+    fn only_points_on_the_classified_side_prove_a_parting() {
+        for at_edge in [Some(true), Some(false)] {
+            for by_points in [None, Some(false)] {
+                assert_eq!(
+                    side_read(
+                        Steps {
+                            at_edge,
+                            by_points,
+                            parted: true,
+                        },
+                        RadialSectorClass::Inside,
+                    ),
+                    SideRead::Other,
+                    "at edge {at_edge:?}, by points {by_points:?}",
+                );
+            }
+        }
     }
 
     /// The parting is square to the nearer face's step: 0.001 across for steps of 0.1 along x, one
