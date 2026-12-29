@@ -125,14 +125,15 @@ impl ProofWork {
     }
 }
 
-/// Not upstream: whether a law let a jump of its slope by as rounding ([`slope_rounding`]), where
-/// the fork's limit would have divided the round. The laws of one fillet and their clones share
-/// it, so a refused fillet can tell whether that limit would build another round (#39682).
+/// Not upstream: whether a law omitted a joint, by its smooth-fit construction or as rounding
+/// ([`slope_rounding`]). The laws of one fillet and their clones share it, so a refused fillet
+/// can try the existing split construction (#39682). A smooth fit records the omitted joint
+/// even when evaluating its rounded controls cancels the slope difference.
 #[derive(Debug, Clone, Default)]
 pub struct RoundingLetBy(Arc<AtomicBool>);
 
 impl RoundingLetBy {
-    /// Whether some law sharing this let such a jump by.
+    /// Whether some law sharing this omitted such a joint.
     #[must_use]
     pub fn any(&self) -> bool {
         self.0.load(Ordering::Relaxed)
@@ -171,17 +172,13 @@ pub struct FilletLaw {
     /// Not upstream: the work of the fillet's short proofs; `None`: each proof counts by itself.
     pub proof_work: Option<ProofWork>,
     /// Not upstream: the round is not built as one face, or was refused as one
-    /// ([`Self::dividing_at_rounding`]): the law keeps the fork's limit for a corner, without
-    /// [`slope_rounding`], and rounding in its slope divides the round as it always did (#39682).
-    /// Fitted along its edge ([`Self::along_arc_length`]), a law takes it for these edges:
-    ///
-    /// - A spline edge whose curvature jumps at a knot inside it. The balls' centres change speed
-    ///   there, so the round's surface has a joint, and as one face its sections can stop short
-    ///   of that joint. This does not put a corner at the knot itself.
-    /// - A closed edge, a cylinder's rim: where the law's slopes differ at its vertex one face
-    ///   does not close on itself, and a shell of one that does is refused.
+    /// ([`Self::dividing_at_rounding`]): the law keeps the fork's limit for a corner,
+    /// without [`slope_rounding`], including a fitted law. Fitting along a closed edge
+    /// ([`Self::along_arc_length`]) also sets it: where the law's slopes differ at the
+    /// vertex one face need not close on itself, even though the interior joins are smooth.
+    /// The existing split construction and its edge checks decide which pieces can be kept.
     pub divides_at_rounding: bool,
-    /// Not upstream: what tells the fillet that a jump was let by as rounding.
+    /// Not upstream: what tells the fillet that a joint was omitted as smooth or rounding.
     pub rounding_let_by: RoundingLetBy,
     /// Not upstream: the law was fitted along its edge's arc length
     /// ([`FilletLaw::along_arc_length`]) to a law without corners, so its pieces join with one
@@ -315,10 +312,11 @@ impl FilletLaw {
     /// Deviation from the fork: an edge interval or edge map that is not finite or has no
     /// length is refused, where the fork returns no corners. And a jump no larger than rounding
     /// makes between two spans as short as those beside the knot ([`slope_rounding`]) is no
-    /// corner, where the fork takes every jump over `1e-12` as one: a smooth law fitted in short
-    /// pieces ([`Self::along_arc_length`]) got a corner at one joint in ten. A law along a
-    /// closed edge, or one whose curvature jumps, keeps the fork's limit
-    /// ([`Self::divides_at_rounding`]).
+    /// corner, where the fork takes every jump over `1e-12` as one. A law fitted from a
+    /// smooth law along an open edge's arc length ([`Self::joins_smoothly`]) has no interior
+    /// corners unless a split was requested ([`Self::divides_at_rounding`]): neither rounding
+    /// of its control radii nor a jump of the edge's curvature creates one. Closed edges
+    /// retain the split and its checks that the pieces stay on their edges.
     ///
     /// # Errors
     ///
@@ -399,6 +397,13 @@ impl FilletLaw {
                 curve_interval.min() + t * curve_interval.length()
             };
             if !wanted(at) {
+                continue;
+            }
+            // The defining law is smooth here. Record the omitted joint before skipping
+            // its slopes: reconstructing them can cancel the very rounding being omitted.
+            // A requested strip build still uses the original classifier below.
+            if self.joins_smoothly && !self.divides_at_rounding {
+                self.rounding_let_by.0.store(true, Ordering::Relaxed);
                 continue;
             }
             // slopes in the lower and the upper interval at the knot
