@@ -1251,6 +1251,7 @@ impl Cone {
         if angle > PI / 2.0 {
             angle = PI - angle;
         }
+        eprintln!("DIAG cone pair angle {angle:e} radii {:?}/{:?} origins {origin:?}/{other_origin:?} tol {tol:e}", (self.bot_radius(), self.top_radius()), (other.bot_radius(), other.top_radius()));
         if angle < EFF_ZERO_SQRT {
             let param = line_closest_point(bottom, axis, other_bottom);
             let point = bottom + param * axis;
@@ -1478,6 +1479,7 @@ impl Cone {
                 return Ok(true);
             }
             let points = segment_segment_intersect(bottom, top, other_bottom, other_top, tol)?;
+            eprintln!("DIAG crossed-cylinder axes meet {points:?}");
             let [point] = points.as_slice() else {
                 return Ok(true);
             };
@@ -1487,6 +1489,7 @@ impl Cone {
                 self.top_radius(),
                 other.top_radius(),
             )?;
+            eprintln!("DIAG crossed-cylinder ellipse vectors {vec1:?}/{vec2:?}");
             let x = axis.cross(other_axis).unitize()?;
             let mut degenerate = Vec::new();
             for (vec, checked) in [(vec1, true), (vec2, false)] {
@@ -1883,6 +1886,7 @@ fn add_ellipse_intervals_trimmed_to_two_cones(
         tol,
         Lies::Beside,
     )?;
+    eprintln!("DIAG ellipse centre {center:?} radii {rx:e}/{ry:e} angles {angles:?} trim {intervals:?}/{other_intervals:?}");
     for interval in intervals {
         for other_interval in &other_intervals {
             for intersection in interval.intersect_periodic(other_interval, 360.0, false)? {

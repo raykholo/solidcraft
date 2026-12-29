@@ -40,6 +40,133 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-7 * b.abs().max(1.0)
 }
 
+/// #43027: the three reported pockets, their mirrors, and two neighbouring fills.
+/// In coordinates about the pocket's base, put `a = |lean|`, `q = sqrt(1 + a²)`.
+/// Its floor is `z = -a x`. Below the peg's flat bottom the missing volume is
+/// exactly `2 a r³ / 3`: integrate `a u` over the positive half of the tool's disc.
+/// Above it, a horizontal section is an ellipse of semiaxes `q r, r`, shifted by
+/// `a z`. A shifted radius-r disc loses at most `2 r a z` outside the peg, and the
+/// ellipse adds at most `PI r² (q - 1)`. Integrating to depth D gives the upper
+/// bound below. The lower bound subtracts the larger peg's annulus and bounds the
+/// equal-disc lens's cubic remainder by `a³ D⁴ / r`. No sampled volume is an oracle.
+/// The main row consequently has volume 19,671.2286 mm³ to four decimal places.
+/// A wider peg seals the floor wedge into a real cavity: its shell must stay.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn upright_pegs_join_leaning_round_pockets_without_empty_shells() {
+    all_fixes();
+    let mut failures = Vec::new();
+    // name, box side, top, base height, pocket radius/height, lean, peg radius/height
+    for (name, side, top, floor, r, height, lean, peg_r, peg_h) in [
+        ("reported", 40.0, 12.0, 10.0, 5.0, 4.0, 0.0001, 5.0, 8.0),
+        (
+            "formerly built",
+            100.0,
+            33.242,
+            29.326,
+            12.949,
+            7.249_333_333_333,
+            -4.318_235_711_245_71e-6,
+            12.949_002_487_138,
+            3.916,
+        ),
+        (
+            "extra shells",
+            40.0,
+            13.433,
+            10.516,
+            4.032,
+            4.250_333_333_333,
+            6.052_905_381_679_102e-6,
+            4.032_002_076_18,
+            2.917,
+        ),
+        ("upright neighbour", 40.0, 12.0, 10.0, 5.0, 4.0, 0.0, 5.0, 8.0),
+        ("wider neighbour", 40.0, 12.0, 10.0, 5.0, 4.0, 0.0001, 5.001, 8.0),
+    ] {
+        for mirror in [1.0, -1.0] {
+            let row = format!("{name}, mirror {mirror}");
+            eprintln!("DIAG case {row}");
+            let run = || -> Result<(), String> {
+                let base = [side * 0.5, side * 0.5, floor];
+                // Match SolidCraft's single swept circle, including its 0.6131 seam and
+                // Plane::from_normal's projected-X reference, rather than a stock primitive.
+                let cylinder = |radius, length, tilt| -> solidcore_ops::Result<Body> {
+                    let axis = unit([tilt, 0.0, 1.0]);
+                    let circle = Curve::Arc {
+                        center: base,
+                        axis,
+                        reference: pipe_reference(axis),
+                        radius,
+                        start: 0.6131,
+                        end: 0.6131 + TAU,
+                    };
+                    let body = extrude(&[circle], axis, length, 0.0, DraftCorner::default(), true)?;
+                    let (record, _) = body.to_record()?;
+                    Body::from_record(&record, false).map(|(body, _)| body)
+                };
+                let block = make_box([0.0; 3], [side, side, top])
+                    .map_err(|e| format!("box: {e:?}"))?;
+                let tool = cylinder(r, height, lean * mirror)
+                    .map_err(|e| format!("pocket tool: {e:?}"))?;
+                eprintln!("DIAG {row} cut begins");
+                let cut = boolean(block, tool, BooleanOp::Subtract)
+                    .map_err(|e| format!("cut: {e:?}"))?
+                    .ok_or("empty cut")?;
+                let (record, _) = cut.to_record().map_err(|e| format!("cut record: {e:?}"))?;
+                let cut = Body::from_record(&record, false)
+                    .map_err(|e| format!("read cut: {e:?}"))?
+                    .0;
+                let peg = cylinder(peg_r, peg_h, 0.0).map_err(|e| format!("peg: {e:?}"))?;
+                eprintln!("DIAG {row} join begins");
+                let joined = boolean(cut, peg, BooleanOp::Union)
+                    .map_err(|e| format!("join: {e:?}"))?
+                    .ok_or("empty join")?;
+                let (record, _) = joined.to_record().map_err(|e| format!("join record: {e:?}"))?;
+                eprintln!("DIAG {row} shells {:?}", record.shells);
+                let report = joined.check(CheckLevel::All).map_err(|e| format!("check: {e:?}"))?;
+                if !report.is_valid() {
+                    return Err(format!("invalid join: {}", report.text));
+                }
+                let a = lean.abs();
+                let q = (1.0 + a * a).sqrt();
+                let depth = top - floor;
+                let wedge = 2.0 * a * r * r * r / 3.0;
+                let crescent = r * a * depth * depth;
+                let upper = crescent + PI * r * r * depth * (q - 1.0);
+                let lower = (crescent
+                    - a.powi(3) * depth.powi(4) / r
+                    - PI * (peg_r * peg_r - r * r) * depth)
+                    .max(0.0);
+                let whole = side * side * top + PI * peg_r * peg_r * (peg_h - depth);
+                let got = joined.volume(1e-12).map_err(|e| format!("volume: {e:?}"))?;
+                let rounding = 1e-11 * whole;
+                let range = (whole - wedge - upper - rounding)..=(whole - wedge - lower + rounding);
+                if !range.contains(&got) {
+                    return Err(format!("volume {got:.12} outside {range:?}"));
+                }
+                let shells = 1 + usize::from(a > 0.0 && peg_r > r * q);
+                if record.shells.len() != shells
+                    || record.shells.iter().any(|s| {
+                        !matches!(s, solidcore_record::brep::Shell::Faces { faces, wires }
+                            if !faces.is_empty() && wires.is_empty())
+                    })
+                {
+                    return Err(format!(
+                        "expected {shells} closed face shells: {:?}",
+                        record.shells
+                    ));
+                }
+                Ok(())
+            };
+            if let Err(error) = run() {
+                failures.push(format!("{row}: {error}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The body in a gzipped `.smb` file.
 fn smb_gz(gz: &[u8]) -> Body {
     let mut smb = Vec::new();

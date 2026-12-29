@@ -114,6 +114,37 @@ pub use notification_keys::ManifoldNotificationKeys;
 
 const OP: &str = "boolean::merge::p4::manifold_boolean";
 
+fn diag_shells(k: &Kernel, b: &Brep, stage: &str) -> Result<()> {
+    for (id, s) in b.shells().iter() {
+        k.check_cancelled(OP)?;
+        eprintln!("DIAG {stage} shell {id:?} region {:?} type {:?} members {:?}", s.region, s.shell_type, s.members);
+    }
+    Ok(())
+}
+
+fn diag_pair(
+    k: &Kernel,
+    a: &Brep,
+    b: &Brep,
+    intersector: &impl ManifoldIntersector,
+    stage: &str,
+) -> Result<()> {
+    diag_shells(k, a, stage)?;
+    let (av, bv) = intersector.common_vertices(a, b)?;
+    let mates: BTreeMap<_, _> = av.into_iter().zip(bv).collect();
+    let (ae, be) = intersector.common_edges(a, b)?;
+    for (e, oe) in ae.into_iter().zip(be) {
+        k.check_cancelled(OP)?;
+        let ends = edge::vertices(a, e, None)?;
+        let other_ends = edge::vertices(b, oe, None)?;
+        let mapped: Vec<_> = ends.iter().map(|v| v.and_then(|v| mates.get(&v).copied())).collect();
+        let agrees = mapped.iter().all(|v| v.is_some() && other_ends.contains(v))
+            && other_ends.iter().all(|v| v.is_some() && mapped.contains(v));
+        eprintln!("DIAG {stage} edge {e:?}/{oe:?} endpoints {ends:?}/{other_ends:?} mapped {mapped:?} agrees {agrees}");
+    }
+    Ok(())
+}
+
 /// State written by `ManifoldBoolean`, retained across calls as upstream members.
 #[derive(Debug)]
 pub struct ManifoldState {
@@ -5242,6 +5273,7 @@ fn editing_stages(
             manifold,
             attributes,
         )?;
+        diag_pair(kernels.primary, primary, other, intersector, "after mark_common")?;
         if operation == BooleanOperation::Imprint || options.imprinting {
             return Ok(true);
         }
@@ -5405,6 +5437,7 @@ fn editing_stages(
         ) {
             remate_edges_beside(kernels, primary, other, intersector, attributes, faces)?;
         }
+        diag_pair(kernels.primary, primary, other, intersector, "before make_other_faces")?;
         make_other_faces(
             kernels,
             primary,
@@ -5414,6 +5447,7 @@ fn editing_stages(
             operation,
             faces,
         )?;
+        diag_shells(kernels.primary, primary, "after make_other_faces")?;
     }
     let infinite_current = update_infinite(primary, intersector, attributes)?;
     if operation == BooleanOperation::Intersection {
@@ -5443,6 +5477,7 @@ fn editing_stages(
         &faces.delete,
         Some(&keep_wires),
     )?;
+    diag_shells(kernels.primary, primary, "after delete_faces")?;
     for r in bp::regions(primary, None)? {
         if let Some(data) = merge_data(
             attributes,
@@ -5543,6 +5578,7 @@ fn editing_stages(
             intersector.delete_faces(kernels, primary, attributes, &faces, Some(&keep_wires))?;
         }
     }
+    diag_shells(kernels.primary, primary, "before post_process")?;
     if options.boolean_post_process
         && matches!(
             operation,
@@ -5555,6 +5591,7 @@ fn editing_stages(
     {
         intersector.post_process(kernels, primary, attributes, state, false)?;
     }
+    diag_shells(kernels.primary, primary, "after post_process")?;
     for leak in &leaks {
         if !leak_stays_solid(primary, leak)? {
             return Err(Failure::new(
@@ -6095,6 +6132,7 @@ fn manifold_boolean_translated(
             intersector.take_dropped_definition(),
         ));
     }
+    diag_pair(kernels.primary, a, b, intersector, "after intersect_insert_relate")?;
     let bind = kernels.mark_action(|contexts| lock.set_context_pair(contexts, 0, second));
     if let Err(error) = bind {
         a.set_editing_enabled(edit_a);

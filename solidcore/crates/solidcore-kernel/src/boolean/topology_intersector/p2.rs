@@ -1535,6 +1535,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         let outcome = self
             .imprint_intersections_reporting_edits(k, brep)
             .and_then(|o| {
+                eprintln!("DIAG imprint status {:?} edited {} dropped {:?}", o.status, o.failure_edited, o.dropped);
                 if o.failure_edited {
                     o.status.map(|()| o.deleted)
                 } else {
@@ -1566,6 +1567,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
 
         // Set relationship maps.
         let status = self.set_relationships(k, brep);
+        eprintln!("DIAG set_relationships status {status:?}");
 
         // all done - clean up and exit
         let mut reads_freed = false;
@@ -1956,6 +1958,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 };
                 let (mut are_coincident, _coincident_distance) =
                     surface_coincidence_check(k, brep, surf1, surf2, coinc_tol, false)?;
+                eprintln!("DIAG face pair indices {ii}/{jj} tol {coinc_tol:e} surface coincidence {are_coincident} walls_apart {}", k.caches.leaning_walls_apart.get());
                 // Not upstream (#36787): the check above compares whole surfaces, and two round
                 // walls whose axes lean apart by a hair part beyond the tolerance far from
                 // where the faces meet. The faces meet only where both their boxes reach: walls
@@ -1976,6 +1979,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     }
                 }
 
+                eprintln!("DIAG face pair indices {ii}/{jj} final coincidence {are_coincident}");
                 // Not upstream (#15718; replaces WR-614's removal after the fact): two planes
                 // whose crossing lies inside a coincident pair of their faces make no curve,
                 // no edge definition and no vertex definitions for it

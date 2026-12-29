@@ -647,6 +647,7 @@ fn orientation_to_find(
         } else if vb2 == Some(vb_rel) {
             Ok(reverse_orientation(eu::orientation(brep, prim)?))
         } else {
+            eprintln!("DIAG orientation mismatch other edge {other_edge:?}, primary {brep_edge:?}, other start {v:?} at {:?}, related {vb_rel:?} at {:?}, primary ends {vb:?}/{vb2:?}", other.vertex(v)?.point, brep.vertex(vb_rel)?.point);
             Err(SolidError::boolean_defect(
                 OP_FACEUSE,
                 BooleanStage::Merge,

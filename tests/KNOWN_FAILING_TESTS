@@ -20,3 +20,4 @@ solidcraft-engine::tests::fillet_fit_taper_closes_to_a_point fillet status 1001 
 solidcraft-kernel-solidcore::blend::corner_tests::a_round_ending_in_an_earlier_round_matches_both_together fillet status 1001 on the round that ends in the earlier one, as on C++
 solidcraft-kernel-solidcore::corner_g2::tests::a_long_setback_keeps_the_g2_patch_inside_the_box at set backs 11 to 15 the G2 corner patch bulges past the box, by 3.4e-6 (set back 13) to 1.28e-3 (set back 12), as on C++
 solidcraft-kernel-solidcore::corner_g2::tests::the_box_corner_g2_patch_is_a_closed_solid_curvature_continuous_to_its_neighbours the fitted G2 corner patch bulges 6.9e-6 past the box (top at z 20.0000069), as on C++
+solidcore-ops::boolean::upright_pegs_join_leaning_round_pockets_without_empty_shells leaning pocket fills are refused or retain empty shells; diagnostic regression, not yet run (#43027)
