@@ -1,0 +1,1 @@
+boolean: classify a planar groove-tip slit at its coincident bottom boundary before copying faces, avoiding an open bottom sheet when a slice contains a closed end (#39221)

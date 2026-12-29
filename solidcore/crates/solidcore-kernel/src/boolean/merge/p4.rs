@@ -40,6 +40,9 @@
 //! common edge is mated with that edge instead, proved within the sum of their tolerances
 //! (`remate_edges_beside`), so the copied face joins the faces kept there (`docs/booleans.md`
 //! §4.2).
+//! Not upstream: a planar interior slit with a coincident plane in the other operand takes no
+//! region class from its mate's radial ring, which can omit that plane's nonincident face.
+//! The existing coincident-boundary and point passes classify the face instead.
 //! Global cache queue limits are absent (the port has no global caches).
 //! The temporary origin shift goes through `merge_p1`, before any topology
 //! mutation. Its inverse token spans the entire operation,
@@ -113,6 +116,45 @@ pub use kernel_adapter::{KernelManifoldIntersector, ManifoldKernelAdapter};
 pub use notification_keys::ManifoldNotificationKeys;
 
 const OP: &str = "boolean::merge::p4::manifold_boolean";
+
+macro_rules! groove_probe {
+    ($($arg:tt)*) => {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), $($arg)*);
+        }
+    };
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn groove_probe_stage(stage: &str, operation: BooleanOperation, b: &Brep, faces: &Faces) {
+    groove_probe!(
+        "SELECT stage={stage} op={operation:?} keep={:?} delete={:?} other_keep={:?} other_delete={:?}",
+        faces.keep, faces.delete, faces.other_keep, faces.other_delete,
+    );
+    for (id, region) in b.regions().iter() {
+        groove_probe!("REGION stage={stage} id={id:?} record={region:?}");
+    }
+    for &e in b.edge_list() {
+        if let Ok(record) = b.edge(e) {
+            if record.edgeuses.len() == 2 {
+                groove_probe!(
+                    "OPEN stage={stage} edge={e:?} uses={:?} ends={:?}",
+                    record.edgeuses,
+                    edge::start_end_vertices(b, e),
+                );
+                for &use_id in &record.edgeuses {
+                    groove_probe!(
+                        "OPEN_USE stage={stage} eu={use_id:?} face={:?} fu={:?}",
+                        eu::face(b, use_id),
+                        eu::faceuse(b, use_id),
+                    );
+                }
+            }
+        }
+    }
+}
 
 /// State written by `ManifoldBoolean`, retained across calls as upstream members.
 #[derive(Debug)]
@@ -1932,6 +1974,41 @@ fn material_side(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<Option<(bool, Ve
     Ok((first != second).then_some((!first, normal)))
 }
 
+/// A slit inside a planar face is not a boundary separating that face from a
+/// neighbour. Its mate's radial ring can omit a coincident face that contains
+/// the contact in its interior. In that case a region read at the slit is not
+/// a class for the face: leave it for the coincident boundary or point pass.
+/// A periodic seam and a lamina boundary are not planar four-use slits.
+fn slit_needs_face_coincidence(
+    k: &Kernel,
+    source: &Brep,
+    source_face: FaceId,
+    source_edge: EdgeId,
+    opposite: &Brep,
+) -> Result<bool> {
+    use crate::surface::surface::{Surface, SurfaceKind};
+    if !edge::is_manifold(source, source_edge)?
+        || edge::faces(source, source_edge, None)?.as_slice() != [source_face]
+        || !matches!(
+            source.face(source_face)?.surface.as_ref().map(Surface::kind),
+            Some(SurfaceKind::Plane(_))
+        )
+    {
+        return Ok(false);
+    }
+    for &partner in opposite.face_list() {
+        if matches!(
+            opposite.face(partner)?.surface.as_ref().map(Surface::kind),
+            Some(SurfaceKind::Plane(_))
+        ) && crate::boolean::merge::coincident_edges::same_analytic_faces_coincide(
+            k, source, source_face, opposite, partner,
+        )? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 // One direction of the common-edge face classification. Coincidence is always
 // recorded primary-to-other, including when reached from an other edge use.
 fn classify_edge_faces(
@@ -2227,6 +2304,9 @@ fn classify_edge_faces(
                     .other_marks
                     .is_marked(kernels.other(), Entity::Face(of), marks.1)
             };
+            groove_probe!(
+                "PAIR reverse={reverse} primary={pf:?} other={of:?} partner_marked={partner_marked} same_side={same_side} non_solid={non_solid} keep={keep:?}",
+            );
             if partner_marked {
                 if tangent_patch {
                     faces.tangent_patches.push(TangentPatch {
@@ -2358,6 +2438,9 @@ fn classify_edge_faces(
             }
             let (compatible, other_compatible, modified) =
                 intersector.fix_face_coincidence(kernels, primary, other, attributes, pf, of)?;
+            groove_probe!(
+                "PAIRED reverse={reverse} primary={pf:?} other={of:?} compatible={compatible:?}/{other_compatible:?} modified={modified}",
+            );
             if modified {
                 return Ok(false);
             }
@@ -2413,6 +2496,36 @@ fn classify_edge_faces(
                     | BooleanOperation::Intersection
             ) && !edges_beside(k, opposite, mated)?.is_empty()
             {
+                continue;
+            }
+            // A planar slit can be mated to the tip between two walls while a
+            // third, coincident face of that operand contains the tip without
+            // using its edge. The radial ring then misses that face. Marking the
+            // slit face here would suppress its later coincident classification
+            // and leave a copied sheet after deleting the original bottom.
+            let (source, source_edge) = if reverse {
+                (&*other, other_edge)
+            } else {
+                (&*primary, edge_id)
+            };
+            if matches!(
+                operation,
+                BooleanOperation::Union
+                    | BooleanOperation::Difference
+                    | BooleanOperation::Intersection
+            ) && ignored(slit_needs_face_coincidence(
+                if reverse {
+                    kernels.other()
+                } else {
+                    &*kernels.primary
+                },
+                source,
+                source_face,
+                source_edge,
+                opposite,
+            ))? == Some(true)
+            {
+                groove_probe!("SLIT_DEFER reverse={reverse} face={source_face:?} edge={source_edge:?}");
                 continue;
             }
             // Not upstream (#20838): a lamina edge of the slicing sheet (an edge of the sheet
@@ -4046,6 +4159,9 @@ fn decide_live_faces(
                     else {
                         continue;
                     };
+                    groove_probe!(
+                        "LIVE_SAMPLE reverse={reverse} face={f:?} point={point:?} located={located:?}",
+                    );
                     let decision = match located.object() {
                         Some(EntityRef::Region(r)) => ignored(decided_void(opposite, r))?
                             .flatten()
@@ -4109,6 +4225,7 @@ fn decide_live_faces(
                         }
                         _ => None,
                     };
+                    groove_probe!("LIVE_DECISION reverse={reverse} face={f:?} decision={decision:?}");
                     // An inconclusive extra query supplies no decision, just as an
                     // inconclusive edge query did. It is not a new reason to refuse.
                     let Some(decision) = decision else {
@@ -5341,6 +5458,8 @@ fn editing_stages(
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    groove_probe_stage("selected", operation, primary, faces);
     if operation == BooleanOperation::ImprintClassify || options.imprint_and_classify_faces {
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
@@ -5415,6 +5534,8 @@ fn editing_stages(
             faces,
         )?;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    groove_probe_stage("copied", operation, primary, faces);
     let infinite_current = update_infinite(primary, intersector, attributes)?;
     if operation == BooleanOperation::Intersection {
         let (edges, _) = intersector.common_edges(primary, other)?;
@@ -5443,6 +5564,8 @@ fn editing_stages(
         &faces.delete,
         Some(&keep_wires),
     )?;
+    #[cfg(not(target_arch = "wasm32"))]
+    groove_probe_stage("deleted", operation, primary, faces);
     for r in bp::regions(primary, None)? {
         if let Some(data) = merge_data(
             attributes,
@@ -5588,6 +5711,8 @@ fn editing_stages(
             },
         ));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    groove_probe_stage("finished", operation, primary, faces);
     state.empty_crossing = crossing.filter(|_| primary.face_list().is_empty());
     Ok(false)
 }

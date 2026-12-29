@@ -347,10 +347,30 @@ fn contact_faces_fit<O: ClassObject + SolutionObject + Ord>(
     Ok(true)
 }
 
+/// Disjoint face uses of two manifold contact copies. A planar slit has one
+/// distinct face but two sides of that face; it is not a seam of a periodic
+/// surface. At least one copy must still separate two distinct faces.
+fn contact_face_layout<O: Copy + PartialEq>(
+    faces: &[O],
+    other_faces: &[O],
+    mut is_planar: impl FnMut(O) -> Result<bool>,
+) -> Result<bool> {
+    if other_faces.iter().any(|f| faces.contains(f)) {
+        return Ok(false);
+    }
+    match (faces, other_faces) {
+        ([a, b], [c, d]) => Ok(a != b && c != d),
+        ([face], [a, b]) | ([a, b], [face]) if a != b => is_planar(*face),
+        _ => Ok(false),
+    }
+}
+
 /// Join copies of a contact edge without losing either copy's faces. The shared
 /// vertices fix the orientation; the whole-curve bound proves coincidence within
-/// both existing tolerances. Each copy must bound two distinct faces, and no face
-/// may occur on both copies: neither copy can then be a seam or a removable slit.
+/// both existing tolerances. No face may occur on both copies. One copy may be a
+/// planar slit: the tip ends inside that face, whose two sides must move together
+/// with the walls. Its whole curve must fit every incident face at the kept zone.
+/// A periodic seam, two slits and redundant same-surface edges stay apart.
 ///
 /// # Errors
 ///
@@ -366,11 +386,10 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
     if !brep.edge_is_manifold(keep)? || !brep.edge_is_manifold(delete)? {
         return Ok(false);
     }
-    let ([first, last], [other_first, other_last]) = (faces.as_slice(), other_faces.as_slice())
-    else {
-        return Ok(false);
-    };
-    if first == last || other_first == other_last || other_faces.iter().any(|f| faces.contains(f)) {
+    if !contact_face_layout(&faces, &other_faces, |face| {
+        let surface = face_surface_of(brep, face)?.ok_or(dangling("face without surface"))?;
+        is_plane(brep, surface)
+    })? {
         return Ok(false);
     }
     // Leave the old successful deletion of redundant same-surface edges alone.
@@ -398,6 +417,20 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
     } else if start == other_end && end == other_start {
         OrientType::Opposite
     } else {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::io::Write;
+            let _ = writeln!(
+                std::io::stderr(),
+                "CONTACT_ENDPOINTS keep={:?} delete={:?} ends={:?}/{:?}/{:?}/{:?}",
+                brep.topology_entity(keep).map(|(_, entity)| entity),
+                brep.topology_entity(delete).map(|(_, entity)| entity),
+                brep.topology_entity(start).map(|(_, entity)| entity),
+                brep.topology_entity(end).map(|(_, entity)| entity),
+                brep.topology_entity(other_start).map(|(_, entity)| entity),
+                brep.topology_entity(other_end).map(|(_, entity)| entity),
+            );
+        }
         return Ok(false);
     };
     let (a, ia) = edge_curve_interval(brep, keep)?;
@@ -416,6 +449,14 @@ fn glue_contact_copy<O: ClassObject + SolutionObject + Ord>(
         .edge_brep_handle(keep)?
         .ok_or(dangling("edge without B-rep"))?;
     if brep.edge_brep_handle(delete)? != Some(body) {
+        return Ok(false);
+    }
+    // A slit contributes both sides of one face. Prove its incidence, even when
+    // no provisional zone needs reducing; a count of one face alone is no proof.
+    if (faces.len() == 1 || other_faces.len() == 1)
+        && (!contact_faces_fit(k, &*brep, keep, &faces, kept_tolerance)?
+            || !contact_faces_fit(k, &*brep, keep, &other_faces, kept_tolerance)?)
+    {
         return Ok(false);
     }
     // GlueEdgesGeneral takes the larger zone. Do not infer a required geometric
@@ -2528,6 +2569,30 @@ impl<O: Copy + Ord> SqueezedIndex<O> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A slit has one distinct planar face and four edge uses, whereas a seam
+    /// has one periodic face. The old two-distinct-faces guard rejected both.
+    /// Either operand can carry the slit; shared faces and two slits still refuse.
+    #[test]
+    fn contact_copies_keep_both_sides_of_a_planar_slit() {
+        for (faces, other) in [(vec![1, 2], vec![3]), (vec![3], vec![1, 2])] {
+            assert!(contact_face_layout(&faces, &other, |f| Ok(f == 3)).unwrap());
+            assert!(!contact_face_layout(&faces, &other, |_| Ok(false)).unwrap());
+        }
+        for (faces, other, want) in [
+            (vec![1, 2], vec![3, 4], true),
+            (vec![1, 2], vec![2], false),
+            (vec![2], vec![1, 2], false),
+            (vec![1], vec![2], false),
+            (vec![], vec![1, 2], false),
+            (vec![1, 2, 3], vec![4], false),
+        ] {
+            assert_eq!(
+                contact_face_layout(&faces, &other, |_| Ok(true)).unwrap(),
+                want
+            );
+        }
+    }
 
     /// Both operands can have edge zero. Their handles still belong to different
     /// arenas: asking the reverse map for a primary handle cannot find its mate.
