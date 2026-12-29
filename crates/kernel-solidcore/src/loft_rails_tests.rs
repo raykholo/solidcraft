@@ -91,10 +91,17 @@ fn a_guide_at_a_corner_on_an_even_station_still_lofts() {
     assert!((got - 2_116_202.28).abs() < 2_000.0, "{got}");
 }
 
-/// How many faces come from each side of a square section, and from that side alone.
-fn walls_of_each_side(b: &crate::Body) -> [usize; 4] {
+/// How many faces come from each side of a loft's two square sections, whose sides are numbered on
+/// through both. A wall comes from one side of each.
+fn walls_of_each_side(b: &crate::Body) -> [usize; 8] {
     let faces = &b.history().unwrap().faces;
-    [0, 1, 2, 3].map(|segment| faces.iter().filter(|f| f.origins == [crate::history::FaceOrigin::Profile { segment }]).count())
+    let side = |segment: usize| crate::history::FaceOrigin::Profile { segment };
+    let all = [0, 1, 2, 3, 4, 5, 6, 7];
+    for f in faces.iter().filter(|f| all.iter().any(|s| f.origins.contains(&side(*s)))) {
+        let [first, last] = f.origins.as_slice() else { panic!("a wall of one side of each section: {:?}", f.origins) };
+        assert!((0..4).any(|s| *first == side(s)) && (4..8).any(|s| *last == side(s)), "{first:?} {last:?}");
+    }
+    all.map(|s| faces.iter().filter(|f| f.origins.contains(&side(s))).count())
 }
 
 /// Cyclically turn the axes of the reported part at one tenth size: (x,y,z)->(z,x,y).
@@ -117,7 +124,7 @@ fn a_turned_rail_loft_splits_at_contacts_and_keeps_its_neighbour() {
         assert_eq!(body.face_count(), if neighbour { 6 } else { 14 });
         // Every strip keeps the name of the side it runs along.
         let strips = if neighbour { 1 } else { 3 };
-        assert_eq!(walls_of_each_side(&body), [strips; 4]);
+        assert_eq!(walls_of_each_side(&body), [strips; 8]);
         let got = measure(&body).unwrap().volume;
         if neighbour {
             assert!(close(got, 31_360.0 / 3.0, 1e-6), "{got}");
@@ -127,7 +134,7 @@ fn a_turned_rail_loft_splits_at_contacts_and_keeps_its_neighbour() {
         let sheet_sections: Vec<_> = sections.iter().map(|(plane, outline)| (*plane, outline.segs.clone())).collect();
         let sheet = loft_sheet_with_rails(&sheet_sections, &rails, RailFit::Scale).unwrap();
         assert_eq!(sheet.face_count(), if neighbour { 4 } else { 12 });
-        assert_eq!(walls_of_each_side(&sheet), [strips; 4]);
+        assert_eq!(walls_of_each_side(&sheet), [strips; 8]);
     }
 }
 
