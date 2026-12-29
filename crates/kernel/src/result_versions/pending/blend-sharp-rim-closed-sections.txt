@@ -1,0 +1,1 @@
+blend: a smooth rollover across a boss seam no longer suppresses sharp-rim contact on the other side of its foot round (#43460)

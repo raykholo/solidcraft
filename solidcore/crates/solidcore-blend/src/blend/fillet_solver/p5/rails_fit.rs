@@ -1477,6 +1477,12 @@ impl FilletSolver {
                 let intervals = intervals
                     .ok_or_else(|| SolidError::blend_null_defect(OP, LENT_CLASSIFICATION))?;
 
+                for interval in &intervals {
+                    let at = interval.interval.evaluate(0.5);
+                    eprintln!("DIAG traced-rail rail={rail:?} side={ii} face={face:?} interval={:?} class={:?} xyz={:?} rolled_faces={:?} rolled_edges={:?}",
+                        interval.interval, interval.mid.point_class(), curve.evaluate_point(k, at),
+                        solver.solver().rolled_faces, solver.solver().rolled_edges);
+                }
                 let run_on = match filleted {
                     Some(e) => run_on_edges(target, fillets, context.corners(), e, rail)?,
                     None => Vec::new(),
@@ -1961,6 +1967,7 @@ impl FilletSolver {
                             }
                         }
                     }
+                    eprintln!("DIAG rail-exit rail={rail:?} face={face:?} across={side:?} t={d_leave} xyz={:?} wraps={wraps}", curve.evaluate_point(k, d_leave));
                     fit = false;
                     left_across.push(side);
                     let leaves_into_material = judge_material

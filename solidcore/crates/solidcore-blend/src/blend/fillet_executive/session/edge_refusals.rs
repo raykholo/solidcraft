@@ -265,6 +265,7 @@ pub(super) fn untraced_round_leaves_its_face(
     executive: &mut FilletExecutive<FilletObject>,
     error: SolidError,
 ) -> Result<SolidError> {
+    eprintln!("DIAG untraced-refusal error={error:?} rolled_faces={:?} rolled_edges={:?}", solver.base().rolled_faces, solver.base().rolled_edges);
     if !matches!(
         error.root_cause().blend_failure(),
         Some(BlendFailure::Solver(SolverFailure::NoTracePoints))
