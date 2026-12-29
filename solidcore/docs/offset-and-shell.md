@@ -656,6 +656,15 @@ face's surface and intersects neighbouring offsets instead of filling convex edg
   edges share an end within the tolerance and their bend brings them across each other further
   on, that crossing splits neither (`crosses_beside_a_touch` in the kernel's `edge_touch.rs`;
   `a_post_that_parts_a_blocks_top_shells_with_one_part_open`, in the same tests).
+  The solve gives a straight edge the two crossings of a dip as one where they are closer together
+  than 1e-4 of the edge's length and of the surface's parameter range (a post of radius 60 less than
+  3e-6 proud of a side 400 long), and a curved edge both. The part's corner can then stand at one
+  crossing, off the touch, and its edges can end apart in the inset, with no length left between
+  them: the shell is refused as an edge vanishes. Where an edge had ended at a touch between two
+  single crossings, it is then made again with none ended so
+  (`DipTouches`), and kept where no hollow is lost and the wall is nowhere thinner than asked. An
+  edge that vanishes elsewhere on the part stays refused
+  (`a_large_post_barely_proud_under_an_open_sloping_top_shells`).
   Faces tangent only within the tangency angle θ (a Form's patches beside a star point) have
   offsets whose own edges agree where the normals do and lie up to 2 d sin(θ/2) apart between.
   Both faces then take the one curve lifted on the first face's offset: a face keeps its own

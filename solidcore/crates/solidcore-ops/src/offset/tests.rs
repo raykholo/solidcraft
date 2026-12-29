@@ -18035,6 +18035,135 @@ fn a_post_barely_proud_under_a_sloping_top_still_shells() {
     assert_eq!(b.counts().unwrap()[0], 17);
 }
 
+/// A block `[x, y]` in plan whose top falls or rises along y from height `z[0]` at y = 0 to `z[1]`,
+/// joined with a post of radius `r` and height `h` on z = 0 about `at`, the whole moved by `turn`
+/// (a matrix of rows, points on its left), through its record as in SolidCraft.
+fn sloping_block_with_post(
+    [x, y]: [f64; 2],
+    z: [f64; 2],
+    at: [f64; 2],
+    [r, h]: [f64; 2],
+    turn: &[[f64; 4]; 4],
+) -> (Body, Order) {
+    use crate::sweep::{extrude, Curve, DraftCorner};
+    let corners = [[0.0; 3], [0.0, y, 0.0], [0.0, y, z[1]], [0.0, 0.0, z[0]]];
+    let sides: Vec<Curve> = (0..4)
+        .map(|i| Curve::Line {
+            start: corners[i],
+            end: corners[(i + 1) % 4],
+        })
+        .collect();
+    let along_x = [1.0, 0.0, 0.0];
+    let block = extrude(&sides, along_x, x, 0.0, DraftCorner::default(), true).unwrap();
+    let post = turned_cylinder([at[0], at[1], 0.0], r, h);
+    let joined = crate::boolean::union_copies(&block, &post)
+        .unwrap()
+        .unwrap();
+    joined.transform(turn).unwrap();
+    let (record, _) = joined.to_record().unwrap();
+    Body::from_record(&record, true).unwrap()
+}
+
+/// solidcraft#43318: a large block with a sloping top and a wide post through it that stands 0, 1,
+/// 2 or 5 millionths proud of a side, shelled inward with the sloping top open. On a part of this
+/// size the two crossings of a dip of 1e-6 or 2e-6 are close enough together for a straight edge's
+/// solve to give them as one, while a curved edge's gives both. The shell was refused as an edge
+/// that vanishes: the one between the two crossings, which the hollow doesn't have. The post stands
+/// at either side, the slope falls or rises away from it (each the other's mirror image), and the
+/// part is turned about two axes.
+///
+/// The volume is the flush post's by hand; the slivers the post adds past the side are under 1e-4
+/// of its 22 million. The top is a plane, so its mean height over the block's plan, the hollow's,
+/// and the post's disc is its height over the middle of each. Outside: the block under its top, and
+/// the post over it. Hollow: the block's inset from the floor up to the open top, and the post's
+/// from there to a wall under its end.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
+fn a_large_post_barely_proud_under_an_open_sloping_top_shells() {
+    all_fixes();
+    let (x, y, low, high) = (380.0, 400.0, 190.0, 350.0);
+    let (r, h, wall, from_end) = (60.0, 430.0, 42.0, 92.0);
+    let mean = (low + high) / 2.0;
+    let level = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    // 0.4 about z, then 0.7 about x
+    let ((s, c), (t, k)) = (det::sin_cos(0.4), det::sin_cos(0.7));
+    let turned = [
+        [c, s * k, s * t, 0.0],
+        [-s, c * k, c * t, 0.0],
+        [0.0, -t, k, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let cases = [
+        ("at x = 0", false, false, &level),
+        ("at the far side", true, false, &level),
+        ("at x = 0, falling", false, true, &level),
+        ("at the far side, falling", true, true, &level),
+        ("turned", false, false, &turned),
+        ("turned, mirrored", true, false, &turned),
+    ];
+    let mut wrong = Vec::new();
+    for (what, far, falling, turn) in cases {
+        let (z, post_y) = if falling {
+            ([high, low], y - from_end)
+        } else {
+            ([low, high], from_end)
+        };
+        for out in [0.0, 1e-6, 2e-6, 5e-6] {
+            let post_x = if far { x - r + out } else { r - out };
+            let (b, o) = sloping_block_with_post([x, y], z, [post_x, post_y], [r, h], turn);
+            // the middle of the block's plan is clear of the post
+            let p = [x / 2.0, y / 2.0, mean];
+            let top = [0, 1, 2].map(|j| p[0] * turn[0][j] + p[1] * turn[1][j] + p[2] * turn[2][j]);
+            let picked = through(&b, &o, top);
+            if let Err(e) = shell(&b, &o, &[picked], -wall) {
+                wrong.push(format!("{what}, {out:e} proud: {e}"));
+                continue;
+            }
+            b.check_solid().unwrap();
+            assert!(b.is_manifold_solid().unwrap(), "{what}, {out:e} proud");
+            let at_post = low + (high - low) / y * from_end;
+            let inset = r - wall;
+            let outside = x * y * mean + PI * r * r * (h - at_post);
+            let hollow = (x - 2.0 * wall) * (y - 2.0 * wall) * (mean - wall)
+                + PI * inset * inset * (h - wall - at_post);
+            let (measured, want) = (volume(&b), outside - hollow);
+            if rel(measured, want) > 1e-9 {
+                wrong.push(format!("{what}, {out:e} proud: {measured} not {want}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// solidcraft#43318: the second try beside a post barely proud of a side takes no edge that really
+/// vanishes. The block is 20 to 36 high, lower than its wall of 42: the floor's inset lies over the
+/// whole open top, so every upright edge of the block's hollow ends below where it starts, and the
+/// opening leads nowhere. The shell is refused with the post flush and with it 2e-6 proud.
+#[test]
+fn a_block_lower_than_its_wall_stays_refused_beside_a_barely_proud_post() {
+    all_fixes();
+    let level = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for out in [0.0, 2e-6] {
+        let at = [60.0 - out, 92.0];
+        let (b, o) =
+            sloping_block_with_post([380.0, 400.0], [20.0, 36.0], at, [60.0, 430.0], &level);
+        let before = volume(&b);
+        let top = through(&b, &o, [190.0, 200.0, 28.0]);
+        assert!(shell(&b, &o, &[top], -42.0).is_err(), "{out:e} proud");
+        assert!(rel(volume(&b), before) <= 1e-12, "{out:e} proud");
+    }
+}
+
 /// solidcraft#31742: the 60 x 40 x 25 block with its upright edges rounded off by a ball about
 /// its centre, shelled inward open at its top. The ball's face at each upright edge is narrow
 /// half way up, and past a small wall the insets of the two sides meet there before the ball's
