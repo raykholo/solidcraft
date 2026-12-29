@@ -1,0 +1,1 @@
+boolean: a tangent turning within the coincidence reach no longer lets another edge point replace a shallow crossing's sector without point-side evidence (#38747)

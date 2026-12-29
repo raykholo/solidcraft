@@ -22750,6 +22750,190 @@ fn a_cylinder_leaving_two_leaning_sides_in_slivers_meets_the_block_in_their_comm
     }
 }
 
+/// An application cylinder in the xz plane, also turned cyclically to put its axis near x.
+#[allow(clippy::disallowed_methods)] // the test's frame, not ops geometry
+fn hair_overlap_cylinder(
+    base: [f64; 3],
+    axis: [f64; 3],
+    radius: f64,
+    height: f64,
+    turned: bool,
+    case: &str,
+) -> Body {
+    let axis = unit3(axis);
+    let turn = |p: [f64; 3]| if turned { [p[2], p[0], p[1]] } else { p };
+    let circle = Curve::Arc {
+        center: turn(base),
+        axis: turn(axis),
+        reference: turn([axis[2], 0.0, -axis[0]]),
+        radius,
+        start: 0.6131,
+        end: 0.6131 + TAU,
+    };
+    extrude(
+        &[circle],
+        turn(axis),
+        height,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap_or_else(|e| panic!("{case}: cylinder: {e}"))
+}
+
+/// #38747, Cut: R = 10.432, r = 2.948, H = 19.783. In a horizontal section the tool is
+/// (c (x - d) - s (z + 1))² + y² <= r². Its overlap depth is
+/// delta(z) = R + r/c - d - (s/c)(z + 1), at most 0.000158, vanishing before z = 17.187.
+/// Using sqrt(r²-y²) <= r-y²/(2r), the common area is at most
+/// (4/3) sqrt(2/K) delta^(3/2), K = 1/R + 1/(r c). Integrating gives
+/// (8 c/(15 s)) sqrt(2/K) delta(0)^(5/2) < 0.000040 mm³.
+/// Thus the Cut is within 0.000040 of pi R² H. The rectangle |y| <= 0.01, 0 <= z <= 2
+/// contributes over 0.0000046, putting the Cut at 6763.5885 to four decimals.
+/// The parallel neighbour has constant depth < 0.000167 and loses under 0.000123 mm³.
+/// Points in that removed crescent also exclude an unchanged target passing the volume bound.
+#[test]
+fn a_cut_of_cylinders_overlapping_by_a_hair_keeps_the_large_solid() {
+    all_fixes();
+    let (radius, height) = (10.432, 19.783);
+    let whole = PI * radius * radius * height;
+    for turned in [false, true] {
+        for (name, axis, length, loss_bound) in [
+            (
+                "leaning",
+                [9.172_114_295_293_407e-6, 0.0, 0.999_999_999_957_936_2],
+                21.783_000_000_916_278,
+                0.000_040,
+            ),
+            ("parallel neighbour", [0.0, 0.0, 1.0], 21.783, 0.000_123),
+        ] {
+            let case = format!("{name}, turned {turned}");
+            let a = hair_overlap_cylinder(
+                [0.0; 3],
+                [0.0, 0.0, 1.0],
+                radius,
+                height,
+                turned,
+                &case,
+            );
+            let b = hair_overlap_cylinder(
+                [13.379_833_192_971_471, 0.0, -1.0],
+                axis,
+                2.948,
+                length,
+                turned,
+                &case,
+            );
+            let cut = boolean(a, b, BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("{case}: {e}"))
+                .unwrap_or_else(|| panic!("{case}: empty Cut"));
+            let report = cut
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{case}: check: {e}"));
+            assert!(report.is_valid(), "{case}: {}", report.text);
+            assert_eq!(
+                cut.solid_count().unwrap_or_else(|e| panic!("{case}: {e}")),
+                1,
+                "{case}",
+            );
+            let got = cut.volume(1e-10).unwrap_or_else(|e| panic!("{case}: {e}"));
+            // 1e-6 allows integration rounding, well below either hand bound.
+            assert!(
+                (whole - loss_bound - 1e-6..=whole + 1e-6).contains(&got),
+                "{case}: {got}, whole {whole}, loss at most {loss_bound}",
+            );
+            for (point, want) in [
+                ([0.0, 0.0, 1.0], PointClass::Inside),
+                ([radius - 0.000_075, 0.0, 1.0], PointClass::Outside),
+            ] {
+                let point = if turned {
+                    [point[2], point[0], point[1]]
+                } else {
+                    point
+                };
+                assert_eq!(
+                    cut.classify_point(point)
+                        .unwrap_or_else(|e| panic!("{case}: {e}")),
+                    want,
+                    "{case}: {point:?}",
+                );
+            }
+        }
+    }
+}
+
+/// #38747, Intersect: the tool section through A is an ellipse of area pi r²/c, r = 1.797,
+/// H = 25.783. Its far edge exceeds R = 11.399 by epsilon(z) < 0.000225, decreasing at
+/// |s|/c. The outside cap has width bounded by epsilon - K y²/2, K = 1/(r c) - 1/R:
+/// its derivative in y² is decreasing. The same integral as the Cut gives an outside volume
+/// under 0.000073 mm³. Hence the common volume is pi r² H/c less at most that cap, about
+/// 261.5648 mm³. Both end caps of the tool lie clear of A's height interval. This already
+/// builds according to the issue's later comment and must keep building in both orientations.
+#[test]
+fn cylinders_overlapping_by_a_hair_keep_their_small_common_solid() {
+    all_fixes();
+    let (radius, height) = (11.399, 25.783);
+    let axis = [-1.162_977_230_864_645e-5, 0.0, 0.999_999_999_932_374_2];
+    let c = unit3(axis)[2];
+    let slab = PI * 1.797 * 1.797 * height / c;
+    for turned in [false, true] {
+        let case = format!("Intersect, turned {turned}");
+        let a = hair_overlap_cylinder(
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            radius,
+            height,
+            turned,
+            &case,
+        );
+        let b = hair_overlap_cylinder(
+            [9.602_235_843_046_417, 0.0, -1.0],
+            axis,
+            1.797,
+            27.783_000_001_878_85,
+            turned,
+            &case,
+        );
+        let common = boolean(a, b, BooleanOp::Intersect)
+            .unwrap_or_else(|e| panic!("{case}: {e}"))
+            .unwrap_or_else(|| panic!("{case}: empty Intersect"));
+        let report = common
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{case}: check: {e}"));
+        assert!(report.is_valid(), "{case}: {}", report.text);
+        assert_eq!(
+            common
+                .solid_count()
+                .unwrap_or_else(|e| panic!("{case}: {e}")),
+            1,
+            "{case}",
+        );
+        let got = common
+            .volume(1e-10)
+            .unwrap_or_else(|e| panic!("{case}: {e}"));
+        assert!(
+            (slab - 0.000_073 - 1e-6..=slab + 1e-6).contains(&got),
+            "{case}: {got}, slab {slab}",
+        );
+        for (point, want) in [
+            ([9.602, 0.0, 1.0], PointClass::Inside),
+            ([radius + 0.000_1, 0.0, 1.0], PointClass::Outside),
+        ] {
+            let point = if turned {
+                [point[2], point[0], point[1]]
+            } else {
+                point
+            };
+            assert_eq!(
+                common
+                    .classify_point(point)
+                    .unwrap_or_else(|e| panic!("{case}: {e}")),
+                want,
+                "{case}: {point:?}",
+            );
+        }
+    }
+}
+
 /// #34272: a Boolean whose face building finds no radial sector of an edge for a new face's edge
 /// use fails in `topology::brep::p6` with `TopologyFailure::NoSectorForNewEdgeuse`, caused by
 /// `topology::edge`'s `NoRadialSectorBetween` (the union of the coincident skins in
