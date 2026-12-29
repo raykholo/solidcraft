@@ -26,7 +26,7 @@
 //! lightly, to lie flat on the plane it touches along the loop, and to bend little.
 
 use crate::basis::basis_derivatives_array;
-use crate::fill::{check_projectable, inside_loop, loop_frame};
+use crate::fill::{check_projectable, loop_crossings, loop_frame};
 use crate::fill::{LoopFrame, MAX_CROWN, MAX_LOOP_POINTS, MIN_CROWN};
 use crate::ordered_solve::Band;
 use crate::spline::{invalid, HPoint, NurbsSurface, SplineError, SplineResult};
@@ -767,8 +767,12 @@ impl Grid {
         let (us, vs) = (self.u.lattice()?, self.v.lattice()?);
         let (mut inside, mut outside) = (Vec::new(), Vec::new());
         for (v, bv) in &vs {
+            // Every point of this row casts the same ray, from a different x. Keep its
+            // crossings once: scanning the sampled rim per point costs O(us * vs * rim).
+            // The strict comparison preserves inside_loop's boundary convention exactly.
+            let crossings: Vec<f64> = loop_crossings(*v, rim).collect();
             for (u, bu) in &us {
-                if inside_loop([*u, *v], rim) {
+                if crossings.iter().fold(false, |inside, x| inside ^ (*u < *x)) {
                     inside.push(([*u, *v], bu, bv));
                 } else {
                     outside.push((bu, bv));
