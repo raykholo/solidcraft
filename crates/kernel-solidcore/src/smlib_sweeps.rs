@@ -3327,6 +3327,7 @@ mod imp {
     /// where that one is ([`first_sound`]). A wall that runs through itself is made again (#38194)
     /// only where the loft was given with that wall before, or neither spacing's is sound: a sound
     /// loft of either spacing is never replaced by one made again.
+    #[allow(clippy::print_stderr)] // Unapplied diagnostic probe: record which spacing is accepted.
     fn loft_through(
         sections: &[(Plane, Vec<Piece>)],
         first: usize,
@@ -3337,6 +3338,7 @@ mod imp {
         options: solidcore_ops::sweep::LoftOptions,
     ) -> Result<Body> {
         let build = |homogeneous_spacing, walls| {
+            eprintln!("DIAG adapter build homogeneous={homogeneous_spacing} walls={walls:?} degree={degree}");
             let options = solidcore_ops::sweep::LoftOptions { homogeneous_spacing, walls, ..options };
             loft_through_spaced(sections, first, curves, degree, (leaves, ends), connected, options)
         };
@@ -3356,7 +3358,10 @@ mod imp {
             made => Ok(Some(made.map_err(KernelError::from))),
         };
         let natural = match unless_wall_folds(false)? {
-            Some(Ok(b)) if unless_stopped(sound(&b))? => return Ok(b),
+            Some(Ok(b)) if unless_stopped(sound(&b))? => {
+                eprintln!("DIAG adapter: natural accepted");
+                return Ok(b);
+            }
             natural => natural,
         };
         // The older spacing's, unless the first was given with its wall through itself: that one is
@@ -3367,11 +3372,15 @@ mod imp {
             Err(_) => Ok(false),
         };
         let other = match unless_wall_folds(true)? {
-            Some(Ok(b)) if !(natural.is_none() && given()?) && unless_stopped(surely(&b))? => return Ok(b),
+            Some(Ok(b)) if !(natural.is_none() && given()?) && unless_stopped(surely(&b))? => {
+                eprintln!("DIAG adapter: homogeneous accepted");
+                return Ok(b);
+            }
             other => other,
         };
         // Neither will do as it is: a wall that runs through itself is made again.
         let (natural_made, other_made) = (std::cell::Cell::new(natural), std::cell::Cell::new(other));
+        eprintln!("DIAG adapter: neither spacing accepted, entering remakes");
         let again = |homogeneous| {
             let made = if homogeneous { &other_made } else { &natural_made };
             made.take().unwrap_or_else(|| build(homogeneous, LoftWalls::MadeAgain).map_err(KernelError::from))

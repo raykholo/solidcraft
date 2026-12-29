@@ -847,6 +847,7 @@ enum ThroughStack {
 /// nor turn inside out ([`skinned_surfaces_through_stack`]), where one of `surfaces`, the skins
 /// as they are, is shown to ([`stack_skin_is_wrong`]) and none of the new ones is. The walls lean at
 /// the sections as their neighbours have them, or, where that is wrong too, stand square there.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe: identify the accepted construction.
 fn through_stack(
     a: &impl PrimitiveAccess,
     k: &crate::kernel::Kernel,
@@ -857,6 +858,7 @@ fn through_stack(
     walls: LoftWalls,
 ) -> Result<ThroughStack> {
     let Some(planes) = SectionPlanes::of(a, faces)? else {
+        eprintln!("DIAG through_stack: not parallel ordered planes");
         return Ok(ThroughStack::AsTheyAre);
     };
     let stack = Stack {
@@ -865,6 +867,11 @@ fn through_stack(
         last: planes.last,
         heights: planes.params(),
     };
+    eprintln!(
+        "DIAG through_stack heights={:?} last={:.17e} walls={walls:?}",
+        stack.heights, stack.last
+    );
+    eprintln!("DIAG stack origin={:?} unit={:?}", stack.origin, stack.unit);
     let wrong = |skins: &[MappedSkin]| -> Result<bool> {
         for (s, _) in skins {
             if stack_skin_is_wrong(k, s, &stack)? {
@@ -874,17 +881,22 @@ fn through_stack(
         stack_skins_cross(k, &skins.iter().map(|(s, _)| s).collect::<Vec<_>>(), &stack)
     };
     if !wrong(surfaces)? {
+        eprintln!("DIAG through_stack: input skin kept");
         return Ok(ThroughStack::AsTheyAre);
     }
     if walls == LoftWalls::Refused {
+        eprintln!("DIAG through_stack: input wrong, refusal requested");
         return Ok(ThroughStack::AllWrong);
     }
     for ease in [1.0, 0.0] {
+        eprintln!("DIAG through_stack: remake ease={ease}");
         let again = skinned_surfaces_through_stack(layer_curves, &stack, ease, want_maps)?;
         if !wrong(&again)? {
+            eprintln!("DIAG through_stack: remake kept ease={ease}");
             return Ok(ThroughStack::Again(again));
         }
     }
+    eprintln!("DIAG through_stack: both remakes wrong");
     Ok(ThroughStack::AllWrong)
 }
 
@@ -1132,6 +1144,7 @@ impl PrimitiveCreation {
     /// end with no side to leave to) and of
     /// [`crate::sweep::skin_ends::skin_with_end_tangents`].
     #[allow(clippy::too_many_arguments)] // upstream's arguments, the ends and the trace
+    #[allow(clippy::print_stderr)] // Unapplied diagnostic probe: record skin-plan decisions.
     pub fn create_skin_from_faces_traced(
         &mut self,
         a: &mut impl PrimitiveAccess,
@@ -1485,6 +1498,9 @@ impl PrimitiveCreation {
                         (lo, hi),
                         tol,
                     )?);
+            eprintln!(
+                "DIAG spacing chord_reach={chord:.17e} plane_reach={plane:.17e} closer={closer}"
+            );
             if closer {
                 return Ok(SkinPlan::PlaneDistances(again, planes.params().to_vec()));
             }
@@ -1508,10 +1524,12 @@ impl PrimitiveCreation {
         let mut made_at: Option<Vec<f64>> = None;
         match plan {
             Ok(SkinPlan::PlaneDistances(again, params)) => {
+                eprintln!("DIAG skin plan: plane distances params={params:?}");
                 surfaces = again;
                 made_at = Some(params);
             }
             Ok(SkinPlan::ChordEnds(left)) => {
+                eprintln!("DIAG skin plan: chord ends left={left:?}");
                 // (free ends only: no leave rebuilds this skin below, so it is never asked
                 // for its parameters)
                 let mut chord_ends = Vec::new();
@@ -1529,7 +1547,8 @@ impl PrimitiveCreation {
                 surfaces = chord_ends;
             }
             Err(e) if e.is_unported_or_cancelled() => return Err(e),
-            Ok(SkinPlan::ChordLength) | Err(_) => {}
+            Ok(SkinPlan::ChordLength) => eprintln!("DIAG skin plan: chord length"),
+            Err(e) => eprintln!("DIAG skin plan error kept chord length: {e:?}"),
         }
         // Not upstream: a skin shown to fold back through a section's plane or itself, or to turn
         // inside out between two sections, is made again as one that cannot, every layer alike
@@ -1537,6 +1556,7 @@ impl PrimitiveCreation {
         // the way there keeps the skins as they are.
         // The caller may ask for the skins as they are, or for the refusal at once.
         let walls = a.kernel(brep)?.caches.loft_walls.get();
+        eprintln!("DIAG guard free_ends={free_ends} degree={degree} walls={walls:?}");
         if free_ends && degree >= 3 && walls != LoftWalls::AsTheyAre {
             match through_stack(
                 &*a,
@@ -1555,7 +1575,8 @@ impl PrimitiveCreation {
                     return Err(SolidError::invalid_input(OP, WALLS_CROSS));
                 }
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                Ok(ThroughStack::AsTheyAre) | Err(_) => {}
+                Ok(ThroughStack::AsTheyAre) => {}
+                Err(e) => eprintln!("DIAG guard error kept skin: {e:?}"),
             }
         }
         // Not upstream: both ends conditioned against each layer's free skin as built, at the

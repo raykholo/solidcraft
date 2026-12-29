@@ -162,6 +162,7 @@ fn place(polygon: &[Flat], p: Flat) -> (bool, f64) {
 
 /// Whether the polygon crosses itself with more than [`MARGIN`] of its box on either side of the
 /// crossing.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe: record discarded candidates.
 fn crosses_itself(polygon: &[Flat]) -> bool {
     // (all turns one way, once round: convex)
     let corners = sides(polygon).zip(polygon.iter().copied().cycle().skip(2));
@@ -214,6 +215,10 @@ fn crosses_itself(polygon: &[Flat]) -> bool {
             let mut lobe = vec![(c.0 + t * (d.0 - c.0), c.1 + t * (d.1 - c.1))];
             lobe.extend(polygon.iter().skip(i + 1).take(j - i));
             let one = area(&lobe);
+            eprintln!(
+                "DIAG lobe sides={i},{j} area={one:.17e} other={:.17e} least={least:.17e} box={w:.17e},{h:.17e}",
+                whole - one
+            );
             if one.abs() > least && (whole - one).abs() > least {
                 return true;
             }
@@ -489,13 +494,17 @@ fn contours_at_each(columns: &[Column], heights: &[f64]) -> Vec<Contours> {
 /// shrinks to a point between sections, or its contour at some height crosses itself or bounds
 /// an inside turned out ([`MARGIN`]). `false` proves nothing: a wall of more than
 /// [`MOST_POINTS`] is not looked at.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe: identify the deciding grid.
 pub(crate) fn stack_skin_is_wrong(
     k: &Kernel,
     surface: &BSplineSurface,
     stack: &Stack<'_>,
 ) -> Result<bool> {
     for grid in GRIDS {
-        if !is_wrong_on(k, surface, stack, grid)? {
+        eprintln!("DIAG grid begin {grid:?}");
+        let wrong = is_wrong_on(k, surface, stack, grid)?;
+        eprintln!("DIAG grid end {grid:?} wrong={wrong}");
+        if !wrong {
             return Ok(false);
         }
     }
@@ -503,6 +512,7 @@ pub(crate) fn stack_skin_is_wrong(
 }
 
 /// [`stack_skin_is_wrong`] on one grid.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe: identify skipped contours.
 fn is_wrong_on(
     k: &Kernel,
     surface: &BSplineSurface,
@@ -510,13 +520,21 @@ fn is_wrong_on(
     grid: Grid,
 ) -> Result<bool> {
     let Some(columns) = columns_of(k, surface, stack, grid)? else {
+        eprintln!("DIAG grid skipped: MOST_POINTS");
         return Ok(false);
     };
+    eprintln!(
+        "DIAG columns={} rows={}",
+        columns.len(),
+        columns.first().map_or(0, Vec::len)
+    );
     let heights = || columns.iter().flatten().map(|(_, h)| *h);
     if columns.len() < 3 || !heights().all(f64::is_finite) {
+        eprintln!("DIAG grid skipped: too few columns or nonfinite height");
         return Ok(false);
     }
     if pinches(&columns) {
+        eprintln!("DIAG grid wrong: pinch");
         return Ok(true);
     }
     let gaps: Vec<f64> = stack
@@ -529,6 +547,7 @@ fn is_wrong_on(
         return Ok(false);
     };
     if heights().any(|h| h < -PAST * first || h > 1.0 + PAST * last) {
+        eprintln!("DIAG grid wrong: past an end plane");
         return Ok(true);
     }
     for ((below, above), at) in gaps
@@ -545,6 +564,7 @@ fn is_wrong_on(
                 .any(|c| c.len() > 1)
         };
         if folds(at - margin) && folds(at + margin) {
+            eprintln!("DIAG grid wrong: fold at normalized height={at:.17e}");
             return Ok(true);
         }
     }
@@ -561,6 +581,7 @@ fn is_wrong_on(
         .collect();
     let outward = ends.first().map_or(0.0, |a| a.signum());
     if ends.iter().any(|a| a * outward <= 0.0) {
+        eprintln!("DIAG grid skipped: opposite end winding areas={ends:?}");
         return Ok(false);
     }
     let Some(line) = columns.first() else {
@@ -573,8 +594,21 @@ fn is_wrong_on(
         .collect();
     for some in at_once(&middles) {
         k.check_cancelled(OP)?;
-        for contours in contours_at_each(&columns, some).into_iter().flatten() {
+        for (height, contours) in some.iter().zip(contours_at_each(&columns, some)) {
+            let Some(contours) = contours else {
+                eprintln!(
+                    "DIAG contour height={height:.17e} offset={:.17e} unmatched column counts",
+                    height * stack.last
+                );
+                continue;
+            };
+            eprintln!(
+                "DIAG contour height={height:.17e} offset={:.17e} count={}",
+                height * stack.last,
+                contours.len()
+            );
             if contours_are_wrong(&contours, outward) {
+                eprintln!("DIAG contour wrong height={height:.17e}");
                 return Ok(true);
             }
         }

@@ -580,6 +580,81 @@ fn run(s: &mut Session, id: &str, p: Value) -> Value {
     }
 }
 
+/// Diagnostic reproduction only: the report's 71 commands, with every digit retained.
+/// A successful build and its volume do not prove that this wall is simple. This test
+/// belongs to the unapplied probe until the accepting branch has been identified.
+#[test]
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe, not a regression expectation.
+fn diagnose_unequal_rounded_rectangle_loft() {
+    // Each row is (origin, [a, b, c, d, e, f]). The first corner arc is
+    // (a, -b) through (c, -d) to (e, -f); reflection gives the other three.
+    // Nominal half sizes are (e, b), and corner radius e-a = b-f. Thus the
+    // input section's nominal area is 4*e*b - (4-pi)*(e-a)^2, not a value
+    // measured from the loft. In particular S2 is 6.9922678402645806 by
+    // 3.6306310747819714 mm with R0.3859 corners; it is not a crossed section.
+    let sections = [
+        (
+            [12.436956673078132, 4.291927227931387, 0.0],
+            [37.53356770322393, 21.32123665422094, 45.14695106092043, 18.167670011917437, 48.30051770322393, 10.55428665422094],
+        ),
+        (
+            [1.3440794949908508, 11.303116275902866, 1.3037248011691829],
+            [20.32190081167811, 11.568276095805963, 24.265028743956304, 9.934979028084157, 25.89832581167811, 5.991851095805964],
+        ),
+        (
+            [-9.74879768309643, 18.314305323874347, 2.6074496023383658],
+            [3.1102339201322904, 1.8153155373909857, 3.383106426992179, 1.7022880442508743, 3.4961339201322903, 1.4294155373909856],
+        ),
+        (
+            [1.4040946860362755, -1.1123019355063768, 3.4084332595728433],
+            [2.5003513802236235, 2.9334655103915512, 3.225807582381962, 2.6329717125498897, 3.5263013802236234, 1.9075155103915513],
+        ),
+        (
+            [12.556987055168982, -20.5389091948871, 4.209416916807321],
+            [1.890468840314956, 4.051615483392117, 3.068508737771744, 3.5636553808489055, 3.556468840314956, 2.3856154833921175],
+        ),
+        (
+            [15.320420619330283, -19.42920966845316, 9.246433435742901],
+            [1.519111634064124, 3.6557031116501078, 2.5910678366734006, 3.2116843142593843, 3.035086634064124, 2.1397281116501077],
+        ),
+        (
+            [18.083854183491585, -18.31951014201922, 14.283449954678481],
+            [1.147754427813292, 3.259790739908098, 2.1136269355750565, 2.8597132476698626, 2.513704427813292, 1.893840739908098],
+        ),
+    ];
+    let mut commands = Vec::new();
+    for (i, (origin, [a, b, c, d, e, f])) in sections.into_iter().enumerate() {
+        commands.push((
+            "sketch.create",
+            json!({"plane": {"origin": origin, "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": format!("S{i}")}),
+        ));
+        // Four arcs and the line after each, in precisely the report's order.
+        for (start, through, end, next) in [
+            ([a, -b], [c, -d], [e, -f], [e, f]),
+            ([e, f], [c, d], [a, b], [-a, b]),
+            ([-a, b], [-c, d], [-e, f], [-e, -f]),
+            ([-e, -f], [-c, -d], [-a, -b], [a, -b]),
+        ] {
+            commands.push(("sketch.arc.three_point", json!({"start": start, "through": through, "end": end})));
+            commands.push(("sketch.line", json!({"points": [end, next]})));
+        }
+        commands.push(("sketch.finish", json!({})));
+    }
+    commands.push((
+        "solid.loft",
+        json!({"sections": [{"sketch": "S0"}, {"sketch": "S1"}, {"sketch": "S2"}, {"sketch": "S3"}, {"sketch": "S4"}, {"sketch": "S5"}, {"sketch": "S6"}], "operation": "new", "body_name": "L"}),
+    ));
+    assert_eq!(commands.len(), 71);
+    let mut s = Session::default();
+    for (i, (command, params)) in commands.iter().enumerate() {
+        let result = s.execute(command, params).unwrap_or_else(|e| panic!("command {i} {command}: {e:?}"));
+        if *command == "solid.loft" {
+            eprintln!("DIAG loft reply={result:?}");
+        }
+    }
+    eprintln!("DIAG built volume_mm3={:.17e}; this is not a validity assertion", body_volume(&s, "L"));
+}
+
 fn auto_emboss_params(mut p: Value, auto: bool) -> Value {
     if auto {
         if let Some(params) = p.get_mut("params").and_then(Value::as_object_mut) {
