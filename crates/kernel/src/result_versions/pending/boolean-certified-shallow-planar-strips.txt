@@ -1,0 +1,1 @@
+boolean: certify shallow planar strips at every resolvable angle so barely leaning stacked blocks join in either order (#42824)

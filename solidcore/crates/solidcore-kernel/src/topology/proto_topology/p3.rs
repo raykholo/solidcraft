@@ -2021,11 +2021,17 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let [box1, box2] = boxes;
         for (whole, bbox, ending) in [(pe1, box1, pe2), (pe2, box2, pe1)] {
             let ends = self.ends_inside(k, &*geometry, whole, ending, bbox)?;
-            if ends.is_empty() || !self.leaves_the_other(k, &*geometry, whole, ending)? {
+            if ends.is_empty() {
+                continue;
+            }
+            let leaves = self.leaves_the_other(k, &*geometry, whole, ending)?;
+            eprintln!("DIAG end-split whole={whole:?} ending={ending:?} ends={ends:?} leaves={leaves}");
+            if !leaves {
                 continue;
             }
             for (pv, t) in ends {
                 let (split_pv, _) = self.proto_edge_split(k, geometry, whole, t)?;
+                eprintln!("DIAG end-split t={t:e} end={pv:?} split={split_pv:?}");
                 if split_pv.is_some() {
                     self.combine_and_delete_pvs(Some(pv), split_pv)?;
                     return Ok(true);

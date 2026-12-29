@@ -92,7 +92,7 @@ use crate::geom::tol::{xsect_tol3d, xsect_tol_3d_from_zones, zone_tol3d, USE_DEF
 use crate::intersect::point_class::ClassGeometry;
 use crate::intersect::point_class::{object_zone_tol_3d, ClassObject, PointClassType};
 use crate::kernel::Kernel;
-use crate::math::{Point3, Vec3, EFF_ZERO, EFF_ZERO_SQRT};
+use crate::math::{Point3, Vec3, EFF_ZERO};
 use crate::nurbs::math::gamma;
 use crate::surface::normal_cone::{may_have_normal_cones, seam_strip_width};
 use crate::surface::surface::p2::SurfaceKind;
@@ -213,8 +213,7 @@ impl PlanePos {
 /// inside a coincident pair of their pieces (module docs): each face crosses the line, and
 /// on each side of the line one of the two faces lies, over its whole boundary, closer to
 /// the other face's plane than their intersection tolerance. `false` for any face that is
-/// not planar, for planes closer to parallel than `EFF_ZERO_SQRT`, and for a face that does
-/// not reach both sides of the line.
+/// not planar or for a face that does not provably reach both sides of the line.
 ///
 /// # Errors
 ///
@@ -239,16 +238,22 @@ pub(crate) fn crossing_inside_coincident_pair<O: ClassObject>(
         },
     };
     let sine = pa.unit_normal.cross(pb.unit_normal).length();
-    let crossing = sine > EFF_ZERO_SQRT;
-    if !crossing {
-        return Ok(false);
-    }
+    // No angular cutoff: this proof uses affine distances, not division by the sine.
+    // A shallower crossing can still bound a coincident strip (stacked blocks whose
+    // sides lean by 1.2e-7). `crosses_plane` proves both sides beyond their rounding
+    // and boundary slack; parallel or unresolved planes cannot pass that proof.
     // Each face crosses the line: a point of the face near one of its edge ends lies
     // strictly above the other face's plane and one strictly below (beyond the end's
     // `boundary_slack` and the distance's rounding). Faces that only meet the line
     // along their boundary, as two faces meeting along a shared edge from opposite sides,
     // have no piece on both sides of it: there is no coincident pair, whatever the angle.
-    if !crosses_plane(k, brep, fa, pa, pb, sine)? || !crosses_plane(k, brep, fb, pb, pa, sine)? {
+    let crosses_a = crosses_plane(k, brep, fa, pa, pb, sine)?;
+    let crosses_b = crosses_plane(k, brep, fb, pb, pa, sine)?;
+    eprintln!(
+        "DIAG planar-strip sine={sine:e} old_eligible={} crosses={crosses_a}/{crosses_b} origins={:?}/{:?}",
+        sine > 1e-6, pa.origin, pb.origin
+    );
+    if !crosses_a || !crosses_b {
         return Ok(false);
     }
     let tol = xsect_tol_3d_from_zones(
@@ -281,7 +286,9 @@ pub(crate) fn crossing_inside_coincident_pair<O: ClassObject>(
     // curves that end on the crossing, so it is an event and stays (a cube whose top lies
     // within the tolerance of a plane crossing it at 2e-6 was otherwise left with those
     // curves ending in nothing and refused as an open loop).
-    Ok((a_above && b_below) || (b_above && a_below))
+    let certified = (a_above && b_below) || (b_above && a_below);
+    eprintln!("DIAG planar-strip sine={sine:e} tol={tol:e} sides={sides:?} certified={certified}");
+    Ok(certified)
 }
 
 /// One edge's hull points, each with the error bound of its coordinates.

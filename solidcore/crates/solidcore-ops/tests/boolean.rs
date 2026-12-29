@@ -63,6 +63,122 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// #42824: numeric script angles are degrees. B leans by 3.58546e-7 radians; its x sides
+/// cross A's at 1.219e-7, below the old strip eligibility cutoff. Reversing the operands
+/// exchanged which order was refused.
+///
+/// By hand the penetration is max(0, alpha + beta*x + gamma*y). Its footprint integral is
+/// L*W*(alpha + beta*L/2 + gamma*W/2), plus the triangular slit correction
+/// (-alpha-beta*L)^3 / (6*(-beta)*gamma). The union is L*W*(H+T) minus that integral,
+/// about 37,321,806.8198 mm^3. B's side clipping changes it by less than 1e-8 mm^3.
+/// Filling the 4.44e-6-deep slit adds at most 3.56e-4 mm^3 at the existing tolerance;
+/// the assertion allows that plus the requested relative integration error.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_tall_block_and_a_barely_leaning_block_join_in_both_orders() {
+    all_fixes();
+    let (length, width, height, base, upper) = (
+        51.701_525_616_014_635,
+        1_125.351_840_913_247_5,
+        484.728_770_003_049_5,
+        484.728_730_952_189_9,
+        156.733_481_028_396_4,
+    );
+    let pivot = [38.090_992_222_732_63, 124.057_750_431_663_88, base];
+    let axis = [-0.940_419_670_476_980_3, -0.340_015_945_773_088_36, 0.0];
+    let angle = 2.054_319_220_056_708_3e-5_f64.to_radians();
+    let turn = solidcore_ops::affine::rotation(
+        [0.0; 3],
+        [
+            0.578_282_085_130_285_9,
+            0.140_314_888_608_969_3,
+            -0.459_715_800_458_477_15,
+        ],
+        173.725_689_765_625_08_f64.to_radians(),
+    )
+    .unwrap();
+    let move_by = solidcore_ops::affine::translation([
+        -145.997_883_444_762_12,
+        588.539_398_949_341_4,
+        0.0,
+    ])
+    .unwrap();
+    let mirror = solidcore_ops::affine::reflection([0.0; 3], [1.0, 0.0, 0.0]).unwrap();
+    let box_at = |z: f64, h: f64, label: &str| {
+        let points = [
+            [0.0, 0.0, z],
+            [length, 0.0, z],
+            [length, width, z],
+            [0.0, width, z],
+        ];
+        let edges = points
+            .into_iter()
+            .zip([points[1], points[2], points[3], points[0]])
+            .map(|(start, end)| Curve::Line { start, end })
+            .collect::<Vec<_>>();
+        extrude(&edges, [0.0, 0.0, 1.0], h, 0.0, DraftCorner::default(), true)
+            .unwrap_or_else(|e| panic!("{label}: box: {e:?}"))
+    };
+    // The app extrudes from base to base+upper, subtracting the two for its distance.
+    let upper = (base + upper) - base;
+    for (place, mirrored, tilted) in [
+        ("issue", false, true),
+        ("mirrored", true, true),
+        ("aligned neighbour", false, false),
+    ] {
+        let lean = if tilted { angle } else { 0.0 };
+        let rotation = solidcore_ops::affine::rotation(pivot, axis, lean)
+            .unwrap_or_else(|e| panic!("{place}: rotation: {e:?}"));
+        let penetration = if tilted {
+            let norm = det::sqrt(axis[0] * axis[0] + axis[1] * axis[1]);
+            let beta = axis[1] / norm * det::sin(lean) / det::cos(lean);
+            let gamma = -axis[0] / norm * det::sin(lean) / det::cos(lean);
+            let alpha = height - base - beta * pivot[0] - gamma * pivot[1];
+            let slit = -alpha - beta * length;
+            length * width * (alpha + beta * length * 0.5 + gamma * width * 0.5)
+                + slit * slit * slit / (6.0 * -beta * gamma)
+        } else {
+            length * width * (height - base)
+        };
+        let want = length * width * (height + upper) - penetration;
+        for swapped in [false, true] {
+            let label = format!("{place}, swapped {swapped}");
+            eprintln!("DIAG case={label} expected_volume={want:.10}");
+            let (a, b) = (box_at(0.0, height, &label), box_at(base, upper, &label));
+            b.transform(&rotation)
+                .unwrap_or_else(|e| panic!("{label}: lean: {e:?}"));
+            for body in [&a, &b] {
+                for map in [&turn, &move_by].into_iter().chain(mirrored.then_some(&mirror)) {
+                    body.transform(map)
+                        .unwrap_or_else(|e| panic!("{label}: placement: {e:?}"));
+                }
+            }
+            let (a, b) = if swapped { (b, a) } else { (a, b) };
+            // The consuming path reached by run, without union_copies' recovery.
+            let joined = boolean(a, b, BooleanOp::Union)
+                .unwrap_or_else(|e| panic!("{label}: join: {e:?}"))
+                .unwrap_or_else(|| panic!("{label}: empty join"));
+            let accuracy = 1e-12;
+            let got = joined
+                .volume(accuracy)
+                .unwrap_or_else(|e| panic!("{label}: volume: {e:?}"));
+            let allowed = if tilted { 3.56e-4 } else { 0.0 } + accuracy * want;
+            assert!((got - want).abs() <= allowed, "{label}: {got} against {want}");
+            let report = joined
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{label}: check: {e:?}"));
+            assert!(report.is_valid(), "{label}: {}", report.text);
+            let solids = joined
+                .solid_count()
+                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            assert_eq!(solids, 1, "{label}");
+            joined
+                .to_record()
+                .unwrap_or_else(|e| panic!("{label}: record: {e:?}"));
+        }
+    }
+}
+
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
 /// boxes made as the app makes them (tangency-labs/solidcraft#27209): each a rectangle extruded
 /// up, the pocket from z = 0.17 by 0.25 - 0.17 (a rounding under 0.08), and every tolerance
