@@ -1060,6 +1060,7 @@ pub fn offset_faces_with(
         }
         // faces moved in: the body must reach deeper than the move behind them
         if distance < 0.0 {
+            eprintln!("DIAG offset room start: distance={distance}, faces={picked:?}");
             #[allow(
                 clippy::float_arithmetic,
                 reason = "the asked distance's size: a sign, not geometry"
@@ -1071,8 +1072,10 @@ pub fn offset_faces_with(
                 face_offset_room_of_proved(k, b, &picked, inward)?,
                 inward,
             )) {
+                eprintln!("DIAG offset room refused: {e:?}");
                 return Ok(Err(e));
             }
+            eprintln!("DIAG offset room passed");
         }
         // (#27064) a whole cylinder wall between two planes square to its axis (a drilled hole,
         // a turned boss) moves by one Boolean with the ring between its radii, not by the
@@ -1148,7 +1151,9 @@ pub fn offset_faces_with(
             // start from this copy of the body as it was)
             let before = b.clone_standing_for_self()?;
             let mut exec = OffsetFacesExecutive::new();
+            eprintln!("DIAG offset executive start: distance={distance}");
             if let Err(e) = exec.offset_faces(k, b, &picked, distance) {
+                eprintln!("DIAG offset executive failed: {e:?}");
                 let cancelled = e.is_cancelled();
                 let refused =
                     faces_move_refused(&exec).unwrap_or_else(|| status(e, &in_order(order)));
@@ -1196,6 +1201,7 @@ pub fn offset_faces_with(
                     };
                 }
             }
+            eprintln!("DIAG offset executive route completed");
             rounds_kept.extend(
                 exec.rounds_kept()
                     .iter()

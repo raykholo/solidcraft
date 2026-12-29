@@ -1607,11 +1607,16 @@ impl OffsetFacesExecutive {
         tol: f64,
         over: &[FaceId],
     ) -> Result<Recognised> {
+        eprintln!(
+            "DIAG recognise {blend:?}: min={:?}, max={:?}",
+            id.rail_edges_min, id.rail_edges_max
+        );
         // (each contact line one edge, or pieces of one line, `one_line_rail`, `rail_over`)
         let (Some(rail0), Some(rail1)) = (
             rail_over(b, blend, &id.rail_edges_min, over)?,
             rail_over(b, blend, &id.rail_edges_max, over)?,
         ) else {
+            eprintln!("DIAG recognise {blend:?}: contact line not joined");
             return Ok(Recognised::Unsupported(
                 "a blend on a moved face has its contact line in pieces: it cannot be taken off and put back",
             ));
