@@ -1750,6 +1750,12 @@ impl<'t> Assembly<'t> {
                 self.tol
             ));
         }
+        // A closed spline has an outside as a sphere does. Settle it before making faces
+        // ahead: completing it adds a seam edge and can reuse a boundary's pole vertex.
+        let spline_outsides = self.complete_spline_outsides(&shells)?;
+        if spline_outsides > 0 {
+            notes.push(format!("{spline_outsides} faces on closed spline surfaces given their outside seams"));
+        }
         // Each face's pcurves; a face whose loops disagree with its same_sense is turned over.
         let mut pcs: Vec<Vec<Vec<Curve2>>> = Vec::with_capacity(self.faces.len());
         let mut face_forms: Vec<Option<BSurface>> = Vec::with_capacity(self.faces.len());
@@ -1789,6 +1795,7 @@ impl<'t> Assembly<'t> {
                     domains.push(domain);
                 }
                 Err(m) => {
+                    eprintln!("DIAG final-pcurves face={fi} failed={m}");
                     failed += 1;
                     let origin = self.faces.get(fi).map_or(0, |f| f.origin);
                     if failed_faces.len() < MAX_NAMED_FAILURES {
@@ -3149,6 +3156,7 @@ impl<'t> Assembly<'t> {
         // the face's side. One running clockwise is run the other way; the face keeps its side.
         let seams_only = edge_loops.iter().all(|l| seam_only(l));
         let flip = can_turn && clockwise && !seams_only;
+        eprintln!("DIAG face-pcurves face={fi} areas={sizes:?} outer={outer} flip={flip} seams-only={seams_only}");
         let rerun = flip || (clockwise && seams_only);
         if rerun {
             for l in &mut face.loops {

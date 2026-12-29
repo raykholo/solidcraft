@@ -2150,6 +2150,7 @@ impl Assembly<'_> {
         for fi in 0..self.faces.len() {
             let Some(face) = self.faces.get(fi) else { continue };
             if let BSurface::Sphere { frame, radius } = face.surface.clone() {
+                eprintln!("DIAG analytic-sphere face={}", face.origin);
                 if !self.turn_sphere_to_its_seam(fi, &frame, radius)? && self.complete_sphere_outside(fi, &frame, radius, &users, sides)? {
                     completed += 1;
                 }
@@ -2238,6 +2239,157 @@ impl Assembly<'_> {
             face.loops.insert(0, bound);
             face.outer = Some(0);
             face.extent = None;
+            completed += 1;
+        }
+        Ok(completed)
+    }
+
+    /// Complete a closed spline's exterior around one clockwise rim. A closed parameter and
+    /// two collapsed sides have the topology of a sphere, even after an affine map has made
+    /// its geometry neither a sphere nor a surface of revolution. The neighbouring faces must
+    /// confirm the rim, as for an analytic sphere. Its existing pcurve construction measures
+    /// the patch on a copy; a clockwise patch is a hole, not a face to turn over.
+    ///
+    /// The seam is an exact boundary isocurve, seated in a gap proved by the pcurves' control
+    /// hulls. Pole vertices already on the rim are reused so that touching loops can be joined.
+    /// No seam is added where the rim's side or a free isocurve cannot be established.
+    pub(super) fn complete_spline_outsides(&mut self, shells: &[Vec<(u32, bool)>]) -> R<usize> {
+        let sides: HashMap<usize, bool> = shells.iter().flatten().map(|&(f, side)| (f as usize, side)).collect();
+        let users = self.edge_users();
+        let mut completed = 0;
+        for fi in 0..self.faces.len() {
+            super::go_on()?;
+            let Some(face) = self.faces.get(fi) else { continue };
+            eprintln!("DIAG spline-outside face={} support={:?} loops={}", face.origin, std::mem::discriminant(&face.surface), face.loops.len());
+            if !sides.contains_key(&fi) || !matches!(face.surface, BSurface::Spline { .. } | BSurface::RationalSpline { .. }) {
+                continue;
+            }
+            let Some(mut loops) = edge_bounds(face) else { continue };
+            // A producer may have joined the hole to its seam already. The seam's two uses
+            // bound no patch; classify the actual rim, as for analytic sphere completion.
+            if loops.iter().any(|l| !both_ways(l).is_empty()) {
+                let Ok(Some((rings, seams, _))) = self.rings_and_seams(&loops) else { continue };
+                if seams.iter().any(|e| users.get(e).is_none_or(|u| u.len() != 2 || u.iter().any(|&(g, _)| g != fi))) {
+                    continue;
+                }
+                loops = rings;
+            }
+            if loops.len() != 1 {
+                continue;
+            }
+            let Ok(eval) = SurfaceEval::new(&face.surface) else { continue };
+            let dom = eval.domain();
+            eprintln!("DIAG closed face={} periods={:?} range={:?}", face.origin, dom.period, dom.range);
+            let d = match dom.period {
+                [Some(_), None] => 0,
+                [None, Some(_)] => 1,
+                _ => continue,
+            };
+            let Some([[u0, u1], [v0, v1]]) = natural_box(&face.surface) else { continue };
+            let (along, across) = if d == 0 { ([u0, u1], [v0, v1]) } else { ([v0, v1], [u0, u1]) };
+            let at = |a, b| if d == 0 { [a, b] } else { [b, a] };
+            let poles = across.map(|b| {
+                let uv = at(along[0], b);
+                let p = eval.point(uv)?;
+                (eval.iso_reach(uv, d, (along[0], along[1]), p, self.tol).ok()? == Some(true)).then_some(p)
+            });
+            eprintln!("DIAG poles face={} points={poles:?}", face.origin);
+            let [Some(low), Some(high)] = poles else { continue };
+            let confirmed = self.patch_beside(fi, &loops, &users, &sides, |_| false);
+            eprintln!("DIAG neighbour face={} confirmed={confirmed}", face.origin);
+            if low.dist(high) <= self.tol || !confirmed {
+                continue;
+            }
+            // Ask the one pcurve implementation which patch this rim bounds. Nothing that
+            // construction writes (including a turned face or raised tolerances) is retained.
+            let mut patch = self.clone();
+            let Some(patch_face) = patch.faces.get_mut(fi) else { continue };
+            patch_face.loops = loops.iter().cloned().map(Bound::Edges).collect();
+            patch_face.outer = Some(0);
+            patch_face.extent = None;
+            patch_face.given = None;
+            let classified = patch.face_pcurves(fi);
+            match &classified {
+                Ok((_, domain, flip, _)) => eprintln!("DIAG patch face={} flip={flip} domain={domain:?}", face.origin),
+                Err(why) => eprintln!("DIAG patch face={} failed={why}", face.origin),
+            }
+            let Ok((pcs, _, true, _)) = classified else { continue };
+            let Some(patch_face) = patch.faces.get(fi) else { continue };
+            let Some(patch_loops) = edge_bounds(patch_face) else { continue };
+            let measured = patch_loops.iter().zip(&pcs).all(|(l, pc)| {
+                super::loop_area(l, pc, [false; 2])
+                    .and_then(|scale| super::loop_area_integrated(l, pc, scale.abs()))
+                    .is_some_and(|(area, error)| area > error)
+            });
+            if !measured {
+                continue;
+            }
+            let Some(range) = natural_box(&patch_face.surface).and_then(|b| b.get(d).copied()) else { continue };
+            let spans: Option<Vec<[f64; 2]>> = pcs.iter().flatten().map(|c| super::pcurve_span(c, d)).collect();
+            let Some(spans) = spans else { continue };
+            eprintln!("DIAG hole-hulls face={} measured={measured} range={range:?} spans={spans:?}", face.origin);
+            let surface = if let Some(at) = super::reseam::gap_middle_of(&spans, range) {
+                let Some(surface) = super::reseam::reseamed(&patch_face.surface, d, at) else { continue };
+                surface
+            } else if spans.iter().all(|s| s[0] > range[0] && s[1] < range[1]) {
+                patch_face.surface.clone()
+            } else {
+                continue;
+            };
+            let mut vertices = Vec::new();
+            for &(e, _) in loops.iter().flatten() {
+                for &v in &self.edges.get(e as usize).ok_or("edge reference")?.vertices {
+                    if (self.at(v, low)? || self.at(v, high)?) && !vertices.contains(&v) {
+                        vertices.push(v);
+                    }
+                }
+            }
+            // A rim through both poles needs one joined boundary, not an outer seam and a
+            // hole touching it twice. It remains the existing lune/seam construction's job.
+            eprintln!("DIAG pole-contacts face={} vertices={vertices:?}", face.origin);
+            if vertices.len() > 1 {
+                continue;
+            }
+            let bounds: Vec<Bound> = vertices.into_iter().map(Bound::Vertex).collect();
+            let edge_count = self.edges.len();
+            let vertex_count = self.vertices.len();
+            let Ok((mut seam, repaired)) = patch.whole_spline(&surface, &bounds) else { continue };
+            eprintln!("DIAG seam face={} bounds={} repaired={}", face.origin, seam.len(), repaired.is_some());
+            seam.extend(loops.iter().cloned().map(Bound::Edges));
+            if !bounds.is_empty() {
+                let starts: R<Vec<Vec<u32>>> = seam
+                    .iter()
+                    .map(|l| match l {
+                        Bound::Edges(es) => es.iter().map(|&u| patch.start(u)).collect(),
+                        Bound::Vertex(_) => Err("a spline seam's edge loop".into()),
+                    })
+                    .collect();
+                let Ok(starts) = starts else { continue };
+                // At the one certified pole all longitudes name the same place. Join by the
+                // existing topology walk before pcurves can mistake them for distinct places.
+                let joins = super::touching::join(&starts, Some(0), &[true, true], &|_, _| true);
+                eprintln!("DIAG pole-join face={} joins={joins:?}", face.origin);
+                let [(_, walk)] = joins.walks.as_slice() else { continue };
+                let joined: Option<Vec<(u32, bool)>> = walk
+                    .iter()
+                    .map(|&(l, k)| match seam.get(l)? {
+                        Bound::Edges(es) => es.get(k).copied(),
+                        Bound::Vertex(_) => None,
+                    })
+                    .collect();
+                let Some(joined) = joined else { continue };
+                seam = vec![Bound::Edges(joined)];
+            }
+            // Only the new seam topology is taken, not the patch's orientation or tolerances.
+            self.edges.extend(patch.edges.into_iter().skip(edge_count));
+            self.vertices.extend(patch.vertices.into_iter().skip(vertex_count));
+            let face = self.faces.get_mut(fi).ok_or("face reference")?;
+            face.loops = seam;
+            face.surface = repaired.unwrap_or(surface);
+            face.outer = Some(0);
+            face.extent = None;
+            face.given = None;
+            eprintln!("DIAG completed face={} loops={}", face.origin, face.loops.len());
             completed += 1;
         }
         Ok(completed)
@@ -2580,10 +2732,8 @@ impl Assembly<'_> {
             r == Some(true)
                 && self.faces.get(gi).is_some_and(|g| {
                     (kin(g) && *agree.get_or_insert_with(|| self.kin_agree(fi, users, sides, &kin)))
-                        || (matches!(
-                            g.surface,
-                            BSurface::Plane { .. } | BSurface::PlaneThrough { .. } | BSurface::Cylinder { .. } | BSurface::Cone { .. }
-                        ) && self.runs_right(gi, &rim) == Some(true))
+                        || (matches!(g.surface, BSurface::Cylinder { .. } | BSurface::Cone { .. }) && self.runs_right(gi, &rim) == Some(true))
+                        || flat(&g.surface, self.tol).ok().flatten().is_some_and(|plane| self.runs_right_on(gi, &rim, &plane) == Some(true))
                 })
         })
     }
@@ -2660,6 +2810,12 @@ impl Assembly<'_> {
     /// (an error of the pcurve maker, such as a face past its limit on edge uses) there is none,
     /// and the import goes on with the face as read.
     fn runs_right(&self, gi: usize, rim: &HashSet<u32>) -> Option<bool> {
+        let surface = &self.faces.get(gi)?.surface;
+        self.runs_right_on(gi, rim, surface)
+    }
+
+    /// [`Self::runs_right`] on the given support, including a flat spline's proved plane.
+    fn runs_right_on(&self, gi: usize, rim: &HashSet<u32>, surface: &BSurface) -> Option<bool> {
         let g = self.faces.get(gi)?;
         let loops: Vec<Vec<(u32, bool)>> = g
             .loops
@@ -2669,9 +2825,9 @@ impl Assembly<'_> {
                 Bound::Vertex(_) => None,
             })
             .collect();
-        let areas = match g.surface {
+        let areas = match surface {
             BSurface::Cylinder { .. } | BSurface::Cone { .. } => self.wall_areas(&g.surface, &loops)?,
-            _ => self.plane_areas(&g.surface, &loops)?.into_iter().enumerate().map(|(li, size)| (vec![li], size)).collect(),
+            _ => self.plane_areas(surface, &loops)?.into_iter().enumerate().map(|(li, size)| (vec![li], size)).collect(),
         };
         let outer = super::largest_loop(&areas.iter().map(|(_, size)| *size).collect::<Vec<_>>())?;
         for (i, (together, size)) in areas.iter().enumerate() {
