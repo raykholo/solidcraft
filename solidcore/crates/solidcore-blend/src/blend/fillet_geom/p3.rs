@@ -853,6 +853,7 @@ impl FilletBrep {
     /// # Errors
     /// As [`Self::calc_edge_fillet_int_fillet`], with `context`'s resolution failures.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one upstream routine
+    #[allow(clippy::print_stderr)] // temporary diagnostic probe
     pub fn calc_edge_fillet_int_fillet_with_context_and_error_info(
         &mut self,
         k: &Kernel,
@@ -886,6 +887,9 @@ impl FilletBrep {
             .ok_or_else(|| broken_link(OP_FIF, FE_NO_VERTEX))?;
         let start_processed = self.fillet_vertex(start_fv)?.is_processed();
         let end_processed = self.fillet_vertex(end_fv)?.is_processed();
+        eprintln!(
+            "DIAG fillet pair edge={e:?} geoms={fillet_geom1:?},{fillet_geom2:?} processed={start_processed},{end_processed}",
+        );
 
         // check state - at least one FilletEdge->Vertex is processed
         if !start_processed && !end_processed {
@@ -943,6 +947,9 @@ impl FilletBrep {
             // last resort
             let start_pnt = self.vertex_point(start_fv)?;
             let end_pnt = self.vertex_point(end_fv)?;
+            eprintln!(
+                "DIAG fillet intersection edge={e:?} geoms={fillet_geom1:?},{fillet_geom2:?} start={start_pnt:?} end={end_pnt:?}",
+            );
             let mut dir = end_pnt - start_pnt;
             // m_cpCorner->GetContext(): the edge's own corner is dereferenced
             self.fillet_edge(e)?
@@ -989,6 +996,10 @@ impl FilletBrep {
                     uv_curve2,
                 }) => (c, uv_curve1, uv_curve2),
                 other => {
+                    match &other {
+                        Err(cause) => eprintln!("DIAG fillet intersection edge={e:?} error={cause:?}"),
+                        Ok(_) => eprintln!("DIAG fillet intersection edge={e:?} returned no curve"),
+                    }
                     // error: sm_SrfSrfIntersection() failed or failed to produce a p3DCurve
                     self.fillet_edge_mut(e)?
                         .set_status(FilStatus::SurfIntFailure);

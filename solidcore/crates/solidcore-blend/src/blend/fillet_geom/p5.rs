@@ -1485,6 +1485,7 @@ impl FilletBrep {
     /// # Errors
     /// As [`Self::calc_fillet_int_fillet`], with `context`'s resolution failures.
     #[allow(clippy::too_many_lines)] // one upstream routine
+    #[allow(clippy::print_stderr)] // temporary diagnostic probe
     pub fn calc_fillet_int_fillet_with_context(
         &mut self,
         k: &Kernel,
@@ -1580,6 +1581,9 @@ impl FilletBrep {
             // set sDir = fillet chord (vector connecting intersection endPoints)
             let fv = filleted_vertex.ok_or_else(|| broken_link(OP_INT_FILLET, CORNER_NO_VERTEX))?;
             let mut dir = target.vertex(fv)?.point - other_pnt;
+            eprintln!(
+                "DIAG one-end intersection edge={curr_edge:?} vertex={v:?} start={other_pnt:?} dir={dir:?}",
+            );
 
             // find the surface/surface intersection curve knowing only 1 end-point
             let result = srf_srf_intersection(
@@ -1604,6 +1608,10 @@ impl FilletBrep {
                     uv_curve2,
                 }) => (c, uv_curve1, uv_curve2),
                 failed => {
+                    match &failed {
+                        Err(cause) => eprintln!("DIAG one-end intersection edge={curr_edge:?} error={cause:?}"),
+                        Ok(_) => eprintln!("DIAG one-end intersection edge={curr_edge:?} returned no curve"),
+                    }
                     // error: sm_SrfSrfIntersection() failed or failed to produce a p3DCurve
                     self.fillet_vertex_mut(v)?
                         .set_status(FilStatus::SurfIntFailure);

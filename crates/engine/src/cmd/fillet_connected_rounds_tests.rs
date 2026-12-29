@@ -11,6 +11,88 @@ fn run(s: &mut Session, command: &str, params: Value) -> Value {
     s.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e}"))
 }
 
+/// The reported decagon has apothem `a = 5 cot(18 deg)` and top apothem `a - 6`.
+/// Prism plus frustum volume is `4000 cot(18 deg) - 1800 + 720 tan(18 deg)` mm³.
+/// On the front slope the groove cylinder has radius nearly 3 and axis distance
+/// nearly 2.5: its sharp rims are at `x = ±sqrt(2.75)`. A radius-1 round's plane
+/// rail is at `sqrt(3.75)`, whereas the hip's rail at z = 16 is
+/// `5 - 6 tan(18 deg) - 5 tan(18 deg) / sqrt(2)`, about 1.90172.
+/// Radius 0.5 leaves its plane rail at `sqrt(3.25)`, clear of that hip rail.
+/// These are straight-strip limits; the top and bottom Turn corners must also build.
+#[test]
+fn two_rounds_beside_a_decagon_groove_build_in_both_orders() {
+    let base = [
+        ("parameters.add", json!({"name":"side", "expression":"10 mm"})),
+        ("sketch.create", json!({"plane":"XY", "name":"Plan"})),
+        (
+            "sketch.draw.dimensioned",
+            json!({"command":"sketch.polygon.inscribed",
+                   "params":{"center":[0,0], "radius":16.18, "sides":10, "angle":0},
+                   "dimensions":{"radius":"side / (2 * sin(18 deg))"}}),
+        ),
+        ("sketch.constraint.horizontal_vertical", json!({"points":["origin","p1"], "mode":"horizontal"})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch":"Plan", "distance":10, "name":"Prism", "body_name":"Node"})),
+        ("solid.extrude", json!({"face":[0,0,10], "distance":6, "taper":"-45 deg", "operation":"join", "name":"Top"})),
+    ];
+    let groove = [
+        ("sketch.create", json!({"plane":"YZ", "name":"GrooveSketch"})),
+        (
+            "sketch.line",
+            json!({"closed":true, "points":[[0,28.92395],[-31.36774,-2.44379],[-33.48906,-0.32247],[-2.12132,31.04527]]}),
+        ),
+        ("sketch.finish", json!({})),
+        ("solid.revolve", json!({"sketch":"GrooveSketch", "axis":"l1", "operation":"cut", "targets":["Node"], "name":"Groove"})),
+    ];
+    let hips = json!({"edges":[[13.02595,0.0,13],[10.53822,7.65646,13],[4.02524,12.38842,13],
+                              [-4.02524,12.38842,13],[-10.53822,7.65646,13],[-13.02595,0.0,13],
+                              [-10.53822,-7.65646,13],[-4.02524,-12.38842,13],[4.02524,-12.38842,13],
+                              [10.53822,-7.65646,13]], "radius":5, "name":"HipRounds"});
+    let tangent = 18_f64.to_radians().det_tan();
+    let plain_volume = 4000.0 / tangent - 1800.0 + 720.0 * tangent;
+    let mut failures = Vec::new();
+    for radius in [1.0, 0.5] {
+        for hips_first in [true, false] {
+            let case = format!("groove radius {radius}, hips_first {hips_first}");
+            let execute = |s: &mut Session, command: &str, params: &Value| {
+                s.execute(command, params).unwrap_or_else(|e| panic!("{case}, {command}: {e}"))
+            };
+            let rounds = json!({"edges":[[1.6583,-12.388,13],[-1.6583,-12.388,13],
+                                         [0,-8.682,16],[0,-15.388,9.294]], "radius":radius, "name":"GrooveRounds"});
+            let mut s = Session::default();
+            for (command, params) in &base {
+                execute(&mut s, command, params);
+            }
+            let actual = valid_volume(&mut s, "Node");
+            assert!((actual - plain_volume).abs() < 1e-6, "{case}: plain volume {actual}, expected {plain_volume}");
+            eprintln!("DIAG begin {case}");
+            if hips_first {
+                execute(&mut s, "solid.fillet", &hips);
+                eprintln!("DIAG {case}: hips alone volume {}", valid_volume(&mut s, "Node"));
+            }
+            for (command, params) in &groove {
+                execute(&mut s, command, params);
+            }
+            if !hips_first {
+                execute(&mut s, "solid.fillet", &rounds);
+                eprintln!("DIAG {case}: groove rounds alone volume {}", valid_volume(&mut s, "Node"));
+            }
+            let before = valid_volume(&mut s, "Node");
+            let second = if hips_first { &rounds } else { &hips };
+            let result = s.execute("solid.fillet", second);
+            eprintln!("DIAG end {case}: second={result:?}");
+            match result {
+                Ok(_) => {
+                    let after = valid_volume(&mut s, "Node");
+                    assert!(after > 0.0 && after < before, "{case}: volume {before} became {after}");
+                }
+                Err(e) => failures.push(format!("{case}: {e}")),
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn bottom_rounds() -> Session {
     let mut s = Session::default();
     run(&mut s, "parameters.change", json!({"name":"corner_radius", "expression":"2 mm"}));

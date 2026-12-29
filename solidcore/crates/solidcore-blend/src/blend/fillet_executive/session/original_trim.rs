@@ -250,6 +250,8 @@ impl OriginalSurfaceTrimAccess<FilletObject, FaceId> for TrimAccess<'_, '_> {
         // 'leaked' outside the fillet's boundaries are an error. The trim used to be
         // dropped then, and the fillet's faces merged into the body left whole.
         if leaked {
+            #[allow(clippy::print_stderr)] // temporary diagnostic probe
+            eprintln!("DIAG trim geometry leak geom={geom:?} solver={id:?}");
             executive.error.note_error(
                 FilletErrorType::BadMerge,
                 Some(
@@ -380,6 +382,8 @@ impl FilletSession<'_> {
             .collect();
         selected?;
         if self.leaks_past_sheet_rail(&matched_faces, &kept_side, &selected_deleted)? {
+            #[allow(clippy::print_stderr)] // temporary diagnostic probe
+            eprintln!("DIAG trim other-rail leak matched={matched_faces:?} kept={kept_side:?} deleted={selected_deleted:?}");
             self.executive.error.note_error(
                 FilletErrorType::BadMerge,
                 Some(
@@ -468,6 +472,8 @@ impl FilletSession<'_> {
             }
         }
         if self.takes_the_whole_body(&output.deleted)? {
+            #[allow(clippy::print_stderr)] // temporary diagnostic probe
+            eprintln!("DIAG trim deleted the whole body");
             self.executive.error.note_error(
                 FilletErrorType::BadMerge,
                 Some(

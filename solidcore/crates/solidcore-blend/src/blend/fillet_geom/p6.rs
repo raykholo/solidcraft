@@ -3305,6 +3305,7 @@ impl FilletBrep {
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(clippy::print_stderr)] // temporary diagnostic probe
     fn trim_original_surfaces_resolved<'s>(
         &self,
         k: &Kernel,
@@ -3592,6 +3593,9 @@ impl FilletBrep {
                     };
                     Ok(other.and_then(|o| fillet_side_at_rail(mid_pnt, fillet_eval.tangent, o)))
                 })?;
+                eprintln!(
+                    "DIAG trim geom={g:?} side={ii} rail={main_rail:?} fillet_edge={fb_edge:?} target_edge={brep_edge:?} orig={orig_face:?} split={splt_faces:?} point={mid_pnt:?} candidates={pieces:?} inside={inside:?}",
+                );
                 // (a loop, not a lookup, so the marking below keeps upstream's shape)
                 for (index, &eu) in edgeuses.iter().enumerate().step_by(2) {
                     // The inside piece (and all Faces connected to it) get marked for
@@ -3649,6 +3653,9 @@ impl FilletBrep {
                         for &f in &collected_faces {
                             // check for faces that 'leaked out' of the closed loop
                             if Some(f) == adj_orig_face {
+                                eprintln!(
+                                    "DIAG trim flood leaked geom={g:?} side={ii} seed={matched_orig_face:?} kept={adj_orig_face:?} collected={collected_faces:?}",
+                                );
                                 bad_trim = true;
                             }
 

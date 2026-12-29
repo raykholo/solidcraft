@@ -4092,6 +4092,7 @@ const fn rolls_over_tangent_edge(io: &RolloverSideEdge) -> bool {
 /// second edge as over the first. Upstream takes the vertex for a corner of the rollover, which
 /// gives the crossing no point to be sought from, and can find another one of the same edge, on
 /// the far side of a tank.
+#[allow(clippy::print_stderr)] // temporary diagnostic probe
 pub fn find_rollover_side_edge<O: ClassObject>(
     k: &Kernel,
     pseudo: &FilletBrep,
@@ -4134,6 +4135,7 @@ pub fn find_rollover_side_edge<O: ClassObject>(
             && !is_processed(start_v)?
             && ivl.start.point_class() == PointClassType::Unknown
         {
+            eprintln!("DIAG rollover skipped start rail={rail:?} index={}", io.curr_index);
             io.curr_index += 1; // Skip this interval, move on to next.
             skipped_start = true;
             continue;
@@ -4169,6 +4171,11 @@ pub fn find_rollover_side_edge<O: ClassObject>(
             let off_at_end =
                 io.curr_index == 0 && start_pc.point_class() == PointClassType::Unknown;
             let convex_side_edge = io.is_side_edge_convex(k, b, side_edge, off_at_end)?;
+            eprintln!(
+                "DIAG rollover rail={rail:?} index={} edge={side_edge:?} convex={convex_fillet} side_convex={convex_side_edge} tangent={tangent} opposite={opposite} mid={:?}",
+                io.curr_index,
+                ivl.mid.point_class(),
+            );
 
             // Same convexity: the fillet crashes into the adjoining face (trim it);
             // otherwise it hangs over a cliff.
@@ -4303,6 +4310,7 @@ pub fn find_rollover_side_edge<O: ClassObject>(
             if io.curr_index + 2 == total_intervals {
                 let next_ivl = interval_at(cc, io.curr_index + 1)?;
                 if next_ivl.end.point_class() == PointClassType::Unknown && !is_processed(end_v)? {
+                    eprintln!("DIAG rollover deferred end rail={rail:?} index={}", io.curr_index);
                     io.curr_index += 1;
                     return Ok(());
                 }
@@ -4323,6 +4331,7 @@ pub fn find_rollover_side_edge<O: ClassObject>(
             ));
         }
         if ivl.end.point_class() == PointClassType::Unknown && !is_processed(end_v)? {
+            eprintln!("DIAG rollover last deferred end rail={rail:?} index={}", io.curr_index);
             return Ok(());
         }
         // not upstream (#30375): the rail comes back onto its face here from the skipped
@@ -4346,6 +4355,11 @@ pub fn find_rollover_side_edge<O: ClassObject>(
         // corner has processed returned above)
         let off_at_end = end_pc.point_class() == PointClassType::Unknown;
         let convex_side_edge = io.is_side_edge_convex(k, b, side_edge, off_at_end)?;
+        eprintln!(
+            "DIAG rollover last rail={rail:?} index={} edge={side_edge:?} convex={convex_fillet} side_convex={convex_side_edge} tangent={tangent} opposite={opposite} mid={:?}",
+            io.curr_index,
+            ivl.mid.point_class(),
+        );
 
         // Cliff or crash (comment above).
         if convex_fillet == convex_side_edge && !rolls_over_tangent_edge(io) {
