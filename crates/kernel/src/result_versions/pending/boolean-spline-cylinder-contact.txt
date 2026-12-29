@@ -1,0 +1,1 @@
+boolean: intersect distinct cylindrical and spline walls at high-order contact instead of treating their boundaries as a shared face

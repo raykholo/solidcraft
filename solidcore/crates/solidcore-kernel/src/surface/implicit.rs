@@ -2000,6 +2000,10 @@ pub(crate) struct SideBound {
     /// patch; `None` where none is shown (a weight not proved positive, a bound that is not
     /// finite).
     pub residual: Option<f64>,
+    /// At least one coefficient of `W^d F` excludes zero, including the rounding of
+    /// decomposition and composition. Thus this patch shares no open region with the
+    /// implicit surface. False means unproved, not identity.
+    pub not_identically_zero: bool,
 }
 
 /// A polynomial in Bernstein form over a patch with interval coefficients, degrees
@@ -2127,13 +2131,30 @@ pub(crate) fn side_bounds(
             (origin, Some(frame))
         }
     };
+    let frame = frame.map(|rows| rows.map(|v| [v.x, v.y, v.z].map(Ivl::from)));
+    side_bounds_in_frame(net, rev, (origin, frame), cancel)
+}
+
+/// [`side_bounds`] with an enclosed coordinate frame. The cylinder coincidence
+/// proof supplies the inverse of its stored placement, so its polynomial describes
+/// that cylinder even when the placement is not exactly orthonormal.
+///
+/// # Errors
+///
+/// Cancellation, as in [`side_bounds`].
+pub(crate) fn side_bounds_in_frame(
+    net: &crate::nurbs::srf_basic::Surface,
+    rev: &Revolution,
+    (origin, frame): (Vec3, Option<[[Ivl; 3]; 3]>),
+    cancel: Option<&CancelToken>,
+) -> Result<Vec<SideBound>> {
     // (the work of reading the net and decomposing it bounded before it starts: past it, no
     // patch has a bound)
     if side_points(net).is_none_or(|n| n > MAX_SIDE_POINTS) {
         return Ok(Vec::new());
     }
     let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
-    let frame_ok = frame.is_none_or(|f| f.iter().all(|&a| finite(a)));
+    let frame_ok = frame.is_none_or(|f| f.iter().flatten().all(|a| a.is_finite()));
     let Some(net_size) = net_size(net, origin).filter(|_| finite(origin) && frame_ok) else {
         // (no patch with a bound: a component reads none as no bound)
         return Ok(Vec::new());
@@ -2157,10 +2178,11 @@ pub(crate) fn side_bounds(
                 // (a patch left out would leave its points unbounded: no patch has a bound)
                 return Ok(Vec::new());
             };
-            let residual = patch_residual(&patch, rev, (origin, frame), net_size);
+            let proof = patch_residual(&patch, rev, (origin, frame), net_size);
             out.push(SideBound {
                 span: [su, sv],
-                residual,
+                residual: proof.map(|(bound, _)| bound),
+                not_identically_zero: proof.is_some_and(|(_, nonzero)| nonzero),
             });
         }
     }
@@ -2243,9 +2265,9 @@ fn bezier_points(net: &crate::nurbs::srf_basic::Surface, reads: &mut usize) -> O
 fn patch_residual(
     patch: &crate::nurbs::srf_basic::Surface,
     rev: &Revolution,
-    (origin, frame): (Vec3, Option<[Vec3; 3]>),
+    (origin, frame): (Vec3, Option<[[Ivl; 3]; 3]>),
     (net_absolute, net_wmax): (f64, f64),
-) -> Option<f64> {
+) -> Option<(f64, bool)> {
     let (p, q) = patch.degrees();
     let own = net_size(patch, origin)?;
     let g = gamma(rounding_index(p, q));
@@ -2274,9 +2296,9 @@ fn patch_residual(
         ];
         let x = match frame {
             None => moved,
-            Some(rows) => rows.map(|a| {
+            Some(rows) => rows.map(|[a0, a1, a2]| {
                 let [m0, m1, m2] = moved;
-                Ivl::from(a.x) * m0 + Ivl::from(a.y) * m1 + Ivl::from(a.z) * m2
+                a0 * m0 + a1 * m1 + a2 * m2
             }),
         };
         for (slot, xi) in coords.iter_mut().zip(x) {
@@ -2319,6 +2341,13 @@ fn patch_residual(
             )
         }
     };
+    // A polynomial that vanishes on an open set is identically zero. This is a
+    // coefficient witness, not a distance sample: the zero set may still contain
+    // intersection curves, including ones with fourth-order contact.
+    let not_identically_zero = f
+        .c
+        .iter()
+        .any(|c| c.is_finite() && (c.lo > 0.0 || c.hi < 0.0));
     let top = f.mag();
     let w0i = Ivl::new(w0, w0);
     let power = if degree == 2 {
@@ -2331,7 +2360,7 @@ fn patch_residual(
         return None;
     }
     let bound = (Ivl::from(top) / Ivl::new(power.lo, power.lo)).hi;
-    bound.is_finite().then_some(bound)
+    bound.is_finite().then_some((bound, not_identically_zero))
 }
 
 /// The longest chain of knot-insertion levels behind a point of [`off_surface_bound`]'s

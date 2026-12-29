@@ -184,7 +184,9 @@ impl crate::session::Answer for Done {
 /// an edge or at a vertex allowed; under [`Contract::Proved`] the result keeps the proof its
 /// solid test made, for the next operation that takes it as an operand.
 fn finished(k: &mut Kernel, r: Brep, expect: Expect, contract: Contract) -> KernelResult<Done> {
-    Ok(match finish_under(k, r, expect.touching(), contract)? {
+    let checked = finish_under(k, r, expect.touching(), contract)?;
+    eprintln!("DIAG boolean result contract: {:?}", checked.as_ref().err());
+    Ok(match checked {
         Ok((b, outward)) => Done::Body(Box::new(b), outward),
         Err(Error::Empty) => Done::Empty,
         Err(e) => Done::Refused(e),

@@ -43,6 +43,137 @@ use solidcore_ops::{make_box, Body, CheckLevel, Contract, Error};
 
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
 
+/// The lead cutter of #15702, in world XZ (the sketch's positive v is negative Z).
+/// Use its exact R5/45-degree join, rather than the report's rounded arc endpoint.
+fn lead_cutter(y: f64, shift: f64) -> Vec<Curve> {
+    let c = -3.25 - 5.0 * 2.0_f64.sqrt();
+    let d = 5.0 / 2.0_f64.sqrt();
+    let p = |x: f64, z: f64| [x, y, z + shift];
+    vec![
+        line(p(-9.0, -21.0), p(-7.0, -21.0)),
+        line(p(-7.0, -21.0), p(-7.0, c)),
+        Curve::Arc {
+            center: p(-2.0, c),
+            axis: [0.0, 1.0, 0.0],
+            reference: [-1.0, 0.0, 0.0],
+            radius: 5.0,
+            start: 0.0,
+            end: PI / 4.0,
+        },
+        line(p(-2.0 - d, c + d), p(-0.3, -1.55)),
+        line(p(-0.3, -1.55), p(-0.3, 5.0)),
+        line(p(-0.3, 5.0), p(-9.0, 5.0)),
+        line(p(-9.0, 5.0), p(-9.0, -21.0)),
+    ]
+}
+
+/// A parallel sweep of the lead cutter over its earlier straight cut. The cylinder
+/// and swept arc share a second-order jet, but no open patch. The natural fit spline
+/// is q(y)=a(3s²/2-s³/2), s=|y|/19, not a parabola. Its integral over ±H is
+/// a(H³/19²-H⁴/(4*19³)). The cut removes width 6.7 times that integral.
+///
+/// The initial volume is 35(128.37-25√2+25π/8)=3599.1248294; the full tool
+/// volume is 38(93.33+25√2-25π/8)=4516.9787566. The spline cut leaves
+/// 3396.2250453 for exact contact, about 3396.2251234 for the report's rounded
+/// placement (delta=3.33e-7). The central uncut strip's correction is below 1e-7.
+#[test]
+#[allow(clippy::too_many_lines)] // One construction and its reflected and neighbouring controls.
+fn a_spline_sweep_cuts_faces_left_by_the_same_profile() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    let a = 2.650_071_333;
+    let h: f64 = 17.5;
+    let l: f64 = 19.0;
+    let initial = 35.0 * (128.37 - 25.0 * 2.0_f64.sqrt() + 25.0 * PI / 8.0);
+    let area = 93.33 + 25.0 * 2.0_f64.sqrt() - 25.0 * PI / 8.0;
+    let spline_integral = a * (h.powi(3) / l.powi(2) - h.powi(4) / (4.0 * l.powi(3)));
+    for (name, prior_cut, mirror, polyline, delta) in [
+        ("reported placement", true, false, false, 0.000_000_333),
+        ("exact contact", true, false, false, 0.0),
+        ("reflected contact", true, true, false, 0.0),
+        ("plain box control", false, false, false, 0.0),
+        ("polyline control", true, false, true, 0.0),
+    ] {
+        let mut nose = make_box([-7.0, -17.5, -15.6], [8.5, 35.0, 17.6])
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        if prior_cut {
+            let straight = extrude(
+                &lead_cutter(-25.0, 0.0),
+                [0.0, 1.0, 0.0],
+                50.0,
+                0.0,
+                DraftCorner::Round,
+                true,
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            nose = boolean(nose, straight, BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"))
+                .unwrap_or_else(|| panic!("{name}: the straight cut removed everything"));
+            let volume = nose.volume(1e-9).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert!((volume - initial).abs() < 1e-3, "{name}: {volume}");
+        }
+        let path = if polyline {
+            vec![
+                line([-7.0, -l, -a], [-7.0, 0.0, 0.0]),
+                line([-7.0, 0.0, 0.0], [-7.0, l, -a]),
+            ]
+        } else {
+            vec![Curve::Nurbs {
+                degree: 3,
+                points: vec![
+                    [-7.0, -l, -a, 1.0],
+                    [-7.0, -2.0 * l / 3.0, -a / 2.0, 1.0],
+                    [-7.0, -l / 3.0, 0.0, 1.0],
+                    [-7.0, 0.0, 0.0, 1.0],
+                    [-7.0, l / 3.0, 0.0, 1.0],
+                    [-7.0, 2.0 * l / 3.0, -a / 2.0, 1.0],
+                    [-7.0, l, -a, 1.0],
+                ],
+                knots: vec![0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0],
+            }]
+        };
+        let (tool, _, _) = sweep_placed(
+            &lead_cutter(-l, -a + delta),
+            &path,
+            SweepFrame::Translate,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let tool_volume = tool.volume(1e-9).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert!(
+            (tool_volume - 38.0 * area).abs() < 1e-3,
+            "{name}: {tool_volume}"
+        );
+        if mirror {
+            let reflection = solidcore_ops::affine::reflection([0.0; 3], [1.0, 0.0, 0.0])
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            nose.transform(&reflection)
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            tool.transform(&reflection)
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
+        let result = boolean(nose, tool, BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"))
+            .unwrap_or_else(|| panic!("{name}: the spline cut removed everything"));
+        let check = result
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert!(check.is_valid(), "{name}: {}", check.text);
+        // The polyline's integral is a H²/19; neither tool reaches the box bottom.
+        let integral = if polyline {
+            a * h * h / l
+        } else {
+            spline_integral
+        };
+        let want = initial - 6.7 * integral + 35.0 * 6.7 * delta;
+        let volume = result.volume(1e-9).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert!(
+            (volume - want).abs() < 1e-3,
+            "{name}: {volume}, want {want}"
+        );
+    }
+}
+
 fn line(a: [f64; 3], b: [f64; 3]) -> Curve {
     Curve::Line { start: a, end: b }
 }

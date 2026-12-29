@@ -1590,6 +1590,7 @@ impl<O: ClassObject> PointClassification<O> {
 
                 // still no solutions - return an error (none or several: rule 7)
                 if solutions.len() != 1 {
+                    eprintln!("DIAG NotOneFoot point={point:?} domain={uv_domain:?} feet={} tol={:?}", solutions.len(), self.src_zone_tol_3d);
                     return Err(SolidError::intersect(
                         OP_COMPUTE,
                         IntersectFailure::NotOneFoot {

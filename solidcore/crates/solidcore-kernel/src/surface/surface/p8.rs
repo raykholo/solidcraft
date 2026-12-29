@@ -24,6 +24,9 @@
 //! The partial coincidence check excludes isolated tangent rulings of parallel
 //! extrusions (#32311) and distinguishes cones and tori by their analytic
 //! definitions, including at a contact where the second-order shapes agree.
+//! An exact B-spline and a cylinder also keep their intersection when every span's
+//! implicit polynomial is proved nonzero and an enclosed part of the overlap is
+//! proved farther apart than the coincidence tolerance.
 //! [`SpGlobalSolver::local_solve_branch`] counts the leaves it solves or skips without
 //! an enclosure excluding them ([`SpGlobalSolver::leaves_solved`], #23057).
 //!
@@ -566,6 +569,171 @@ fn extrusions_touch_only_at_boundary(a: &Surface, b: &Surface, tol: f64) -> bool
     a.step_uv_domain().u_interval() == c.natural_interval()
         && b.step_uv_domain().u_interval() == d.natural_interval()
         && tangent_end(c, ea, d, eb, tol).is_some()
+}
+
+/// A matching second-order jet is not an open overlap: a translated circular arc
+/// can leave its cylinder only at fourth order. Compose the cylinder equation with
+/// every exact B-spline span instead. One coefficient excluding zero proves that
+/// span has no open overlap; every span must have a witness. An undecided span
+/// leaves the ordinary coincidence test in charge, as does a tolerance-close wall.
+fn cylinder_and_net_are_distinct(
+    k: &Kernel,
+    a: &Surface,
+    b: &Surface,
+    tol: f64,
+) -> Result<bool> {
+    use crate::surface::bspline_coincide::is_exact_bspline_definition;
+    use crate::surface::implicit::{side_bounds_in_frame, Revolution};
+
+    if !tol.is_finite() || tol < 0.0 {
+        return Ok(false);
+    }
+    let (cylinder, net) = match (a.kind(), b.kind()) {
+        (SurfaceKind::Cone(c), SurfaceKind::BSpline(s))
+        | (SurfaceKind::BSpline(s), SurfaceKind::Cone(c))
+            if c.cylinder && c.semi_angle_deg == 0.0 && c.base_radius > 0.0 =>
+        {
+            (c, s)
+        }
+        _ => return Ok(false),
+    };
+    if !is_exact_bspline_definition(a) || !is_exact_bspline_definition(b) {
+        return Ok(false);
+    }
+    let Some(nurb) = net.gw_nurb() else {
+        return Ok(false);
+    };
+    let p = &cylinder.rev.position;
+    let Some(inverse) = enclosed_inverse_frame(p) else {
+        return Ok(false);
+    };
+    let equation = Revolution::Cone {
+        origin: p.origin(),
+        frame: [p.x_axis(), p.y_axis(), p.z_axis()],
+        radius: cylinder.base_radius,
+        slope: 0.0,
+    };
+    let spans = side_bounds_in_frame(
+        nurb,
+        &equation,
+        (p.origin(), Some(inverse)),
+        k.cancel_token(),
+    )?;
+    if spans.is_empty() || spans.iter().any(|span| !span.not_identically_zero) {
+        eprintln!("DIAG cylinder/net identity undecided: spans={} nonzero={}", spans.len(), spans.iter().filter(|s| s.not_identically_zero).count());
+        return Ok(false);
+    }
+    let apart = cylinder_overlap_is_apart(k, cylinder, nurb, inverse, tol)?;
+    eprintln!("DIAG cylinder/net no common patch: spans={} tol={tol:?} overlap_apart={apart}", spans.len());
+    Ok(apart)
+}
+
+/// The inverse of the placement's column matrix, with every operation enclosed.
+fn enclosed_inverse_frame(p: &Axis2Placement) -> Option<[[Ivl; 3]; 3]> {
+    let iv = |v: Vec3| [v.x, v.y, v.z].map(Ivl::from);
+    let (x, y, z) = (iv(p.x_axis()), iv(p.y_axis()), iv(p.z_axis()));
+    let determinant = dot(x, cross(y, z));
+    if !determinant.is_finite() || (determinant.lo <= 0.0 && determinant.hi >= 0.0) {
+        return None;
+    }
+    Some([cross(y, z), cross(z, x), cross(x, y)].map(|row| row.map(|v| v / determinant)))
+}
+
+/// A lower distance witness inside the cylinder's natural domain. Nonidentity alone
+/// does not exclude tolerance coincidence. Invert the stored frame with intervals,
+/// enclose rational Bézier subpatches by their positive-weight control hulls, and
+/// require an entire hull's radial projection to lie inside the cylinder domain.
+/// The radial coordinate is Lipschitz with constant at most the sum of the first
+/// two inverse-row norms, so a radial gap larger than `tol` times that bound proves
+/// a physical gap larger than `tol`. This works for skew stored frames too.
+///
+/// The angular enclosure handles a full turn or a sector of at most half a turn;
+/// other domains leave coincidence undecided. There are at most 64
+/// restrictions per span, all exact enclosures, never point samples or retries.
+#[allow(clippy::too_many_lines)]
+fn cylinder_overlap_is_apart(
+    k: &Kernel,
+    cylinder: &crate::surface::cone::Cone,
+    net: &crate::nurbs::srf_basic::Surface,
+    inverse: [[Ivl; 3]; 3],
+    tol: f64,
+) -> Result<bool> {
+    use crate::blend::fillet_section::interval::sin_cos_certified;
+    use crate::geom::interval_vector::{norm, square};
+    use crate::surface::bspline_coincide::{restrict_cell, SurfaceNet};
+
+    let p = &cylinder.rev.position;
+    let iv = |v: Vec3| [v.x, v.y, v.z].map(Ivl::from);
+    let [row_x, row_y, _] = inverse;
+    let threshold = (Ivl::from(tol) * (norm(row_x) + norm(row_y))).hi;
+    let domain = cylinder.rev.step_uv_domain();
+    let angles = domain.u_interval();
+    let heights = domain.v_interval();
+    let full_turn = angles.length() >= 360.0;
+    let sector = angles.length() > 0.0 && angles.length() <= 180.0;
+    if !(full_turn || sector) || !threshold.is_finite() {
+        return Ok(false);
+    }
+    let ray = |degrees: f64| {
+        sin_cos_certified(Ivl::from(degrees) * Ivl::checked(PI, PI) / Ivl::from(180.0))
+    };
+    let ((sin_a, cos_a), (sin_b, cos_b)) = (ray(angles.min()), ray(angles.max()));
+    // side_bounds already bounded the input and its decomposition before this call.
+    let Some(decomposed) = SurfaceNet::from_nurb(net) else {
+        return Ok(false);
+    };
+    let origin = iv(p.origin());
+    for cell in &decomposed.pieces {
+        for i in 0..8 {
+            for j in 0..8 {
+                k.check_cancelled(OP_COINC)?;
+                let u = |n: i32| cell.u0 + (cell.u1 - cell.u0) * f64::from(n) / 8.0;
+                let v = |n: i32| cell.v0 + (cell.v1 - cell.v0) * f64::from(n) / 8.0;
+                let Some(part) = restrict_cell(cell, u(i), u(i + 1), v(j), v(j + 1)) else {
+                    continue;
+                };
+                let spread = Ivl::new(-part.err_xyz, part.err_xyz);
+                let wspread = Ivl::new(-part.err_w, part.err_w);
+                let mut hull = [Ivl::new(f64::INFINITY, f64::NEG_INFINITY); 3];
+                let mut finite = !part.c.is_empty();
+                for &[cx, cy, cz, cw] in &part.c {
+                    let weight = Ivl::from(cw) + wspread;
+                    if !weight.is_finite() || weight.lo <= 0.0 {
+                        finite = false;
+                        break;
+                    }
+                    let point = [cx, cy, cz].map(|c| (Ivl::from(c) + spread) / weight);
+                    let [px, py, pz] = point;
+                    let [ox, oy, oz] = origin;
+                    let relative = [px - ox, py - oy, pz - oz];
+                    let local = inverse.map(|row| dot(row, relative));
+                    for (box_, coordinate) in hull.iter_mut().zip(local) {
+                        finite &= coordinate.is_finite();
+                        box_.lo = box_.lo.min(coordinate.lo);
+                        box_.hi = box_.hi.max(coordinate.hi);
+                    }
+                }
+                if !finite {
+                    continue;
+                }
+                let [hx, hy, hz] = hull;
+                let within_height = hz.lo > heights.min() && hz.hi < heights.max();
+                let within_sector = full_turn
+                    || ((cos_a * hy - sin_a * hx).lo > 0.0
+                        && (sin_b * hx - cos_b * hy).lo > 0.0);
+                if !(within_height && within_sector) {
+                    continue;
+                }
+                let radial = (square(hx) + square(hy)).sqrt();
+                let gap = radial - Ivl::from(cylinder.base_radius);
+                if gap.is_finite() && (gap.lo > threshold || gap.hi < -threshold) {
+                    eprintln!("DIAG cylinder/net apart hull: uv=({:?},{:?},{:?},{:?}) local={hull:?} gap={gap:?} threshold={threshold:?} domain={domain:?}", part.u0, part.u1, part.v0, part.v1);
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// A regular cone's rulings preclude a shared open patch with a torus. This also covers
@@ -1249,6 +1417,7 @@ impl Surface {
 
         if cone_and_torus_are_distinct(self, other)
             || extrusions_touch_only_at_boundary(self, other, tol_3d)
+            || cylinder_and_net_are_distinct(k, self, other, tol_3d)?
         {
             return Ok(res);
         }
@@ -5929,6 +6098,59 @@ mod tests {
             let bound = revolved_separation_bound(wall(2.0), wall(2.0 + step), &part);
             assert!(bound > step && bound < step * (1.0 + 1e-6), "{bound}");
         }
+    }
+
+    #[test]
+    fn cylindrical_nets_keep_identity_and_tolerance_proximity_separate() {
+        use crate::surface::cone::Cone;
+
+        let k = Kernel::default();
+        let cylinder = |radius: f64| {
+            let mut c = Cone::new_cylinder_bounded(
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::Y,
+                radius,
+                0.0,
+                90.0,
+                35.0,
+                false,
+                false,
+                true,
+            );
+            c.make_nurb(&k)
+                .unwrap_or_else(|e| panic!("cylinder radius {radius}: {e:?}"));
+            c
+        };
+        let support = Surface::from(cylinder(5.0));
+        for (name, radius, distinct) in [
+            ("same wall", 5.0, false),
+            ("tolerance-close wall", 5.0 + 1e-6, false),
+            ("near wall with a loose upper bound", 5.0 + 7.5e-6, false),
+            ("separate wall", 6.0, true),
+        ] {
+            let net = Surface::from(cylinder(radius).rev.base.copy());
+            for (a, b) in [(&support, &net), (&net, &support)] {
+                let answer = cylinder_and_net_are_distinct(&k, a, b, 1e-5)
+                    .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+                assert_eq!(answer, distinct, "{name}");
+            }
+        }
+        // A large slanted patch is close to the short cylinder only where their
+        // domains overlap. Its distant upper end cannot disprove that proximity.
+        let mut short = cylinder(5.0);
+        short.rev.anal_uv_domain = Extent2d::from_bounds(0.0, 0.0, 90.0, 1e-6);
+        let short = Surface::from(short);
+        let patch = Surface::from(
+            BSplineSurface::create_bilinear_surface(
+                Vec3::new(5.0, 0.0, 0.0),
+                Vec3::new(5.0, 1e-3, 0.0),
+                Vec3::new(40.0, 0.0, 35.0),
+                Vec3::new(40.0, 1e-3, 35.0),
+            )
+            .unwrap(),
+        );
+        assert!(!cylinder_and_net_are_distinct(&k, &short, &patch, 1e-5).unwrap());
     }
 
     #[test]
