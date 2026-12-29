@@ -1,0 +1,9 @@
+solidcraft-engine a_round_across_a_draft_s_fold
+solidcraft-engine fillet_connected_rounds
+solidcore-ops inside_corner_s_round
+solidcore-ops foot_chamfers
+solidcore-ops missing_piece
+solidcore-ops drop_its_foot
+solidcore-ops round_s_foot
+solidcore-ops the_other_foot
+solidcore-blend fill_to_mitre
