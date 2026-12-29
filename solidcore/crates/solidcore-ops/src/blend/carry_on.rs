@@ -9,6 +9,8 @@
 //! itself; this module holds the order of the steps and what each keeps. It computes no
 //! geometry of its own.
 
+#![allow(clippy::print_stderr)] // temporary branch diagnostics
+
 use std::cell::RefCell;
 
 use cad_geom::Aabb3;
@@ -523,6 +525,13 @@ pub fn blend_over_holes<O: CarryOnOps>(
         .map(|c| ops.raised(c).map(|r| (c, r)))
         .collect::<Result<Vec<_>, _>>()
         .map_err(failed("reading the holes in the flat faces"))?;
+    for (c, r) in &faces {
+        eprintln!(
+            "DIAG over_holes face={} short={} ledge={} lids={} square={} aside={} feet={} unopened={}",
+            c.face, r.short, r.ledge, r.lids.len(), r.open.len(), r.open_aside.len(),
+            r.aside_feet.len(), r.unopened,
+        );
+    }
     if !faces.iter().any(|(_, r)| r.short) || faces.iter().all(|(_, r)| r.lids.is_empty()) {
         return Ok(OverHoles::No);
     }
@@ -531,7 +540,15 @@ pub fn blend_over_holes<O: CarryOnOps>(
         .filter(|(_, r)| !r.ledge)
         .map(|&(c, _)| *c)
         .collect();
-    match over_holes(ops, body, &faces, size, &blend) {
+    let result = over_holes(ops, body, &faces, size, &blend);
+    let outcome = match &result {
+        Ok(OverHoles::Built(_)) => "built",
+        Ok(OverHoles::Refused) => "refused",
+        Ok(OverHoles::No) => "no",
+        Err(failure) => failure.what,
+    };
+    eprintln!("DIAG over_holes outcome={outcome} whole={} found={}", whole.len(), faces.len());
+    match result {
         out @ Ok(OverHoles::No | OverHoles::Built(_)) => out,
         // over a hole that leans, past what covers it in part: made with the hole open, the blend is
         // open over all of the hole
@@ -991,10 +1008,15 @@ pub fn carry_on<O: CarryOnOps>(
     };
     let mut first = None;
     for c in found {
+        eprintln!("DIAG carry try_face={} contact={:?}", c.face, c.contact);
         match carry(c) {
-            Ok(b) => return Ok(Some(b)),
-            Err(None) => {}
+            Ok(b) => {
+                eprintln!("DIAG carry built_face={}", c.face);
+                return Ok(Some(b));
+            }
+            Err(None) => eprintln!("DIAG carry skipped_face={}", c.face),
             Err(Some(f)) => {
+                eprintln!("DIAG carry failed_face={} step={}", c.face, f.what);
                 first.get_or_insert(f);
             }
         }

@@ -19,6 +19,8 @@
 //! ([`slab_outline`]). The directions are evaluated at the edge's middle ([`outward`]); the
 //! squareness is compared at [`SQUARE`].
 
+#![allow(clippy::print_stderr)] // temporary branch diagnostics
+
 use crate::blend::chamfer_side::outward;
 use crate::blend::fillet_solver::p5::is_concave_edge;
 use crate::eval::Frame;
@@ -1061,6 +1063,10 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
             }
         }
     }
+    eprintln!(
+        "DIAG raised face={:?} feet={} mouths={} short={} ledge={}",
+        c.face, feet.len(), mouths.len(), out.short, out.ledge,
+    );
     if feet.is_empty() && mouths.is_empty() {
         return Ok(out);
     }
@@ -1362,7 +1368,9 @@ fn leaning_beside_a_foot(
     if !square_walls(k, b, c, &feet)? {
         return Ok(None);
     }
-    let Some(axis) = hole_axis(k, b, c, &mouth.falls)?.filter(|a| {
+    let read_axis = hole_axis(k, b, c, &mouth.falls)?;
+    eprintln!("DIAG raised mixed_mouth axis={read_axis:?}");
+    let Some(axis) = read_axis.filter(|a| {
         let aside = a.cross(c.along.cross(c.across)).length();
         aside > SQUARE && aside <= 2.0 * BORE_ASIDE
     }) else {

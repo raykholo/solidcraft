@@ -40,6 +40,8 @@
 //! [`FilletSession::set_do_piecewise_merge`] selects the piecewise merge after it.
 //! No recursion.
 
+#![allow(clippy::print_stderr)] // temporary branch diagnostics
+
 use super::original_trim::OriginalSurfaceDeletion;
 use super::{invalid, FilletBody, FilletObject, FilletSession, SessionObjects};
 use crate::blend::fillet_cliff_overflow::Refusal;
@@ -1598,6 +1600,11 @@ impl FilletSession<'_> {
             // the round is trimmed round it in place and sewn in instead of merged.
             // (not with an open G1 setback corner: the fork's ef57570)
             let open_setback = session.has_open_setback();
+            eprintln!(
+                "DIAG finish cliff={} sectioned={} open_setback={open_setback}",
+                session.executive.cliff_overflow,
+                session.executive.open_ends.iter().any(|end| end.section),
+            );
             if !session.executive.cliff_overflow
                 && !session.executive.open_ends.iter().any(|end| end.section)
                 && !open_setback

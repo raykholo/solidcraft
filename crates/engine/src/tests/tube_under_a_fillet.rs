@@ -1681,3 +1681,137 @@ fn a_round_past_a_low_step_s_flat_fills_no_hole_in_a_boss_beside_it() {
         }
     }
 }
+
+/// Independently enclose the addition in #42703. The radius-12 circle through the top
+/// edge has centre (y,z)=(60-8sqrt(2),32), so its added section is
+/// A=80sqrt(2)-72acos(1/3). The boss occupies 9pi/8 of 100A.
+/// At u=z-20 above the boss, the bore's horizontal section between Y(u) and y=60
+/// has area (F(q1)-F(q0))/az, F(q)=q sqrt(1-q^2)+asin(q), clipped to the unit disc;
+/// Y=60-8sqrt(2)+sqrt(144-(u-12)^2), q=(az(y-57)-ay*u)/sqrt(1-ax^2).
+/// Integrate from u=0.5 to 8. q0 is concave, with its only maximum at
+/// 12-12ay/sqrt(1-ax^2); q1 decreases. These extrema give lower and upper sums,
+/// rather than taking expected numbers from a kernel run or midpoint quadrature.
+fn covered_bore_addition_bounds(axis: [f64; 3], bore: bool) -> (f64, f64) {
+    let area = 80.0 * 2.0_f64.sqrt() - 72.0 * (1.0_f64 / 3.0).det_acos();
+    let whole = 100.0 * area - 9.0 * PI / 8.0;
+    if !bore {
+        return (whole, whole);
+    }
+    let norm = axis.iter().map(|a| a * a).sum::<f64>().sqrt();
+    let [ax, ay, az] = axis.map(|a| a / norm);
+    let k = (1.0 - ax * ax).sqrt();
+    let centre = 60.0 - 8.0 * 2.0_f64.sqrt();
+    let q0 = |u: f64| {
+        let y = centre + (144.0 - (u - 12.0) * (u - 12.0)).sqrt();
+        (az * (y - 57.0) - ay * u) / k
+    };
+    let q1 = |u: f64| (3.0 * az - ay * u) / k;
+    let primitive = |q: f64| {
+        let q = q.clamp(-1.0, 1.0);
+        q * (1.0 - q * q).max(0.0).sqrt() + q.det_asin()
+    };
+    let critical = 12.0 - 12.0 * ay / k;
+    let steps = 20_000_u32;
+    let step = 7.5 / f64::from(steps);
+    let (mut lower, mut upper) = (0.0, 0.0);
+    for i in 0..steps {
+        let from = 0.5 + f64::from(i) * step;
+        let to = 0.5 + f64::from(i + 1) * step;
+        let least = q0(from).min(q0(to));
+        let most = q0(critical.clamp(from, to));
+        lower += (primitive(q1(to)) - primitive(most)).max(0.0) * step / az;
+        upper += (primitive(q1(from)) - primitive(least)).max(0.0) * step / az;
+    }
+    (whole - upper, whole - lower)
+}
+
+/// One run records all five rows, a reflected copy, and the working boss-only neighbour.
+/// A two-mm slice at x=2..4 is exactly 2A mm^3, away from the boss and bore. A ledge
+/// instead adds 16(12-8sqrt(2)) there. Keep running after a refusal or mismatch so that
+/// every branch can be compared in one log. This test is intentionally in the unapplied
+/// probe: it must accompany a fix before being installed as a normal regression test.
+#[test]
+#[allow(clippy::too_many_lines)] // one diagnostic command recipe and its case-labelled outcomes
+fn low_wall_covered_bore_branch_probe() {
+    let cases = [
+        ("15/0", 15.0_f64, 0.0_f64, true, false, Some(2432.505)),
+        ("25/0", 25.0, 0.0, true, false, Some(2428.072)),
+        ("25/40", 25.0, 40.0, true, false, Some(2428.614)),
+        ("15/25", 15.0, 25.0, true, false, Some(2433.486)),
+        ("15/40", 15.0, 40.0, true, false, Some(2434.611)),
+        ("mirror 25/0", 25.0, 0.0, true, true, None),
+        ("boss only", 0.0, 0.0, false, false, None),
+    ];
+    let area = 80.0 * 2.0_f64.sqrt() - 72.0 * (1.0_f64 / 3.0).det_acos();
+    let mut failed = Vec::new();
+    for (label, degrees, turn, bore, mirrored, reported) in cases {
+        eprintln!("DIAG case={label} BEGIN");
+        let lean = degrees.to_radians();
+        let turn = turn.to_radians();
+        let axis = [lean.det_sin() * turn.det_sin(), lean.det_sin() * turn.det_cos(), lean.det_cos()];
+        let base = [50.0 - 5.0 * axis[0], 57.0 - 5.0 * axis[1], 20.0 - 5.0 * axis[2]];
+        // Preserve the report's literal eight-decimal inputs for its command reproduction.
+        let (base, axis) = if label == "25/0" {
+            ([50.0, 54.886_908_69, 15.468_461_06], [0.0, 0.422_618_26, 0.906_307_79])
+        } else {
+            (base, axis)
+        };
+        let expected = covered_bore_addition_bounds(axis, bore);
+        eprintln!("DIAG case={label} axis={axis:?} expected={expected:?} reported={reported:?}");
+        if let Some(reported) = reported {
+            let agrees = (expected.0 - 0.0005..=expected.1 + 0.0005).contains(&reported);
+            if !agrees {
+                failed.push(format!("{label}: report disagrees with the independent integral"));
+            }
+        }
+        let point = |[x, y, z]: [f64; 3]| [x, if mirrored { 80.0 - y } else { y }, z];
+        let vector = |[x, y, z]: [f64; 3]| [x, if mirrored { -y } else { y }, z];
+        let box_params = |at: [f64; 3], size: [f64; 3], operation: &str| {
+            let a = point(at);
+            let b = point([at[0] + size[0], at[1] + size[1], at[2] + size[2]]);
+            let mut params = json!({"corner": [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])],
+                "length": size[0], "width": size[1], "height": size[2], "operation": operation});
+            if operation == "new" {
+                params["body_name"] = json!("B");
+            } else {
+                params["targets"] = json!(["B"]);
+            }
+            params
+        };
+        let measure = |s: &mut Session| -> Result<f64> {
+            let measured = s.execute("inspect.measure", &json!({}))?;
+            Ok(measured["total"]["volume_mm3"].as_f64().unwrap_or_else(|| panic!("{label}: no measured volume")))
+        };
+        let made = (|| -> Result<(f64, f64)> {
+            let mut s = Session::default();
+            s.execute("solid.box", &box_params([0.0; 3], [100.0, 80.0, 20.0], "new"))?;
+            s.execute("solid.box", &box_params([0.0, 60.0, 20.0], [100.0, 20.0, 8.0], "join"))?;
+            if bore {
+                s.execute("solid.cylinder", &json!({"base": point(base), "axis": vector(axis), "radius": 1,
+                    "height": 60, "operation": "cut", "targets": ["B"]}))?;
+            }
+            s.execute("solid.cylinder", &json!({"base": point([50.0, 57.0, 19.0]), "axis": vector([0.0, 0.0, 1.0]),
+                "radius": 1.5, "height": 1.5, "operation": "join", "targets": ["B"]}))?;
+            let before = measure(&mut s)?;
+            s.execute("solid.fillet", &json!({"edges": [point([3.0, 60.0, 20.0])], "radius": 12}))?;
+            let addition = measure(&mut s)? - before;
+            s.execute("solid.box", &box_params([2.0, 40.0, 20.0], [2.0, 20.0, 8.0], "intersect"))?;
+            Ok((addition, measure(&mut s)?))
+        })();
+        match made {
+            Ok((addition, slice)) => {
+                eprintln!("DIAG case={label} added={addition} slice={slice} expected_slice={}", 2.0 * area);
+                let right = (expected.0 - 1e-3..=expected.1 + 1e-3).contains(&addition);
+                if !right || (slice - 2.0 * area).abs() > 1e-3 {
+                    failed.push(format!("{label}: addition={addition}, expected={expected:?}, slice={slice}"));
+                }
+            }
+            Err(error) => {
+                eprintln!("DIAG case={label} REFUSED: {error}");
+                failed.push(format!("{label}: {error}"));
+            }
+        }
+        eprintln!("DIAG case={label} END");
+    }
+    assert!(failed.is_empty(), "rows: {failed:?}");
+}

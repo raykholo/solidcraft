@@ -7,6 +7,8 @@
 //! The helpers here read a body's schema 4 record: planar faces' outward normals, the direction
 //! into a face across an edge, an edge's tangent at its ends.
 
+#![allow(clippy::print_stderr)] // temporary branch diagnostics
+
 use solidcraft_geom::prelude::*;
 use std::collections::BTreeSet;
 
@@ -557,6 +559,7 @@ fn rounds_overlap(body: &Body, edges: &[Vec3], radius: f64) -> bool {
 /// of a single edge or of a closed loop carried on past its flat face.
 fn fillet_carrying(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Result<(Body, Vec<Vec3>)> {
     let first = attempts::run("app.fillet.smlib", || crate::blend_smlib::fillet_removing(body, edges, radius, turn));
+    eprintln!("DIAG original first_ok={} error={:?}", first.is_ok(), first.as_ref().err());
     let one = |b: &Body| crate::blend_smlib::fillet(b, edges, radius, turn);
     let straight = |b: &Body, made: Body| straight_over_mouths(b, made, edges, (Reaches::Round(radius), Beside::Read), &one);
     match first {
@@ -1020,6 +1023,7 @@ fn carried_on_round(
     if found.is_empty() {
         return Ok(None);
     }
+    eprintln!("DIAG carried faces={found:?} rolls={rolls}");
     let rec = Faces::of(body)?;
     // the blend of the edge on a body the recipe made, with what each of its faces came from
     let blend = |carried: &Traced| carried.blended(&[pick], &[e], &blend);

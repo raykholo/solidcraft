@@ -121,6 +121,8 @@
 //! - **Ordering.** The fork's `std::set` and `std::map` of faces are ordered by address; here
 //!   by id, used for membership and per-face lists only.
 
+#![allow(clippy::print_stderr)] // temporary branch diagnostics
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::cliff_overflow::SOLVER_EDGE;
@@ -1322,6 +1324,7 @@ impl FilletSession<'_> {
         // (#2715; a clone's surfaces have no owner, so the caller's body would save none)
         let saved = self.objects.target.snapshot()?;
         let result = self.keep_features_steps(k);
+        eprintln!("DIAG keep result={result:?}");
         if result.is_err() {
             self.objects.target.restore(saved);
         }
@@ -1527,6 +1530,9 @@ impl FilletSession<'_> {
         // (or another boss's that the caller doesn't watch)
         let mut filled: Vec<Site> = Vec::new();
         let mut any_tube = false;
+        eprintln!(
+            "DIAG keep supports={supports:?} reach={reach:?} filling={filling:?} keep_all={keep_all}"
+        );
         for &support in supports {
             // not the fork's: each judged against the rounds that take material off and, where a
             // concave one rolls on the face, against those that add it (`Feature::fills`)
@@ -1630,6 +1636,10 @@ impl FilletSession<'_> {
             }
             // a footprint whose rim is all of one kind: a boss's, or a cut's
             if !manifold || (concave != 0 && concave != rim.len()) {
+                eprintln!(
+                    "DIAG keep mixed_rim support={support:?} concave={concave} edges={} manifold={manifold}",
+                    rim.len(),
+                );
                 continue;
             }
             let boss = concave != 0;
@@ -1772,6 +1782,7 @@ impl FilletSession<'_> {
             }
             if stands_on.is_some() && !leans_within(most, depth, tol) {
                 // (a bore that leans to its mouth: which way it goes on from there is not told)
+                eprintln!("DIAG keep skipped_mouth support={support:?} lean={most} depth={depth}");
                 continue;
             }
             // (a hole under a concave round goes straight up from its mouth however its own
@@ -1816,6 +1827,13 @@ impl FilletSession<'_> {
                 opens: fills.then_some(stands_on.unwrap_or((at, up))),
                 mouth: stands_on.is_some(),
             });
+        }
+        eprintln!("DIAG keep features={}", features.len());
+        for feature in &features {
+            eprintln!(
+                "DIAG keep feature support={:?} fills={} continued={} mouth={} opens={:?}",
+                feature.support, feature.fills, feature.continued, feature.mouth, feature.opens,
+            );
         }
         if features.is_empty() {
             return Ok(false);
