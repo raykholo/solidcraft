@@ -63,6 +63,114 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// A full turn of the rectangle r = 0..3, z = -1..11 makes a cylinder of volume
+/// 108 pi. Only z = 0..10 meets the box [-13, 3] x [-13, 13] x [0, 10], so the
+/// remainder is 16 * 26 * 10 - 90 pi, not 4160 - 108 pi (#23821). Turning the
+/// sketch about z changes only the seam. The reflected sketch, a quarter turn and
+/// the opposite sweep have the same answer; radius 2.5 is clear of the side.
+#[test]
+fn a_revolved_bore_tangent_to_a_box_is_clipped_to_the_box_height() {
+    all_fixes();
+    let mut failures = Vec::new();
+    for (name, radial, radius, axis_z) in [
+        ("unturned", [1.0, 0.0], 3.0, -1.0),
+        (
+            "turned 1e-6",
+            [0.999_999_999_999_5, 9.999_999_999_998_333e-7],
+            3.0,
+            -1.0,
+        ),
+        (
+            "mirrored turn",
+            [0.999_999_999_999_5, -9.999_999_999_998_333e-7],
+            3.0,
+            -1.0,
+        ),
+        ("quarter turn", [0.0, 1.0], 3.0, -1.0),
+        (
+            "opposite sweep",
+            [0.999_999_999_999_5, 9.999_999_999_998_333e-7],
+            3.0,
+            1.0,
+        ),
+        (
+            "clear of the side",
+            [0.999_999_999_999_5, 9.999_999_999_998_333e-7],
+            2.5,
+            -1.0,
+        ),
+    ] {
+        eprintln!("DIAG case {name}: radial={radial:?}, radius={radius}, axis_z={axis_z}");
+        // Map the sketch's (r, z) coordinates through its x direction and world Z.
+        let point = |r: f64, z: f64| [r * radial[0], r * radial[1], z];
+        let points = [
+            point(0.0, -1.0),
+            point(radius, -1.0),
+            point(radius, 11.0),
+            point(0.0, 11.0),
+        ];
+        let profile: Vec<Curve> = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(&start, &end)| Curve::Line { start, end })
+            .collect();
+        // The adapter turns toward the sketch normal, hence about -Z here.
+        let tool = revolve(&profile, [0.0; 3], [0.0, 0.0, axis_z], TAU, true)
+            .unwrap_or_else(|e| panic!("{name}: revolve: {e:?}"));
+        let tool_volume = tool
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("{name}: tool volume: {e:?}"));
+        assert!(
+            (tool_volume - 12.0 * PI * radius * radius).abs() < 1e-5,
+            "{name}: tool volume {tool_volume}"
+        );
+        eprintln!("DIAG case {name}: tool volume={tool_volume}");
+        let block = make_box([-13.0, -13.0, 0.0], [16.0, 26.0, 10.0])
+            .unwrap_or_else(|e| panic!("{name}: box: {e:?}"));
+        let cut = match boolean(block, tool, BooleanOp::Subtract) {
+            Ok(Some(cut)) => cut,
+            outcome => {
+                failures.push(format!("{name}: cut: {outcome:?}"));
+                continue;
+            }
+        };
+        let got = cut
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("{name}: cut volume: {e:?}"));
+        let want = 4160.0 - 10.0 * PI * radius * radius;
+        let report = cut
+            .check(CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{name}: check: {e:?}"));
+        let (record, _) = cut
+            .to_record()
+            .unwrap_or_else(|e| panic!("{name}: record: {e:?}"));
+        let z_min = record
+            .vertices
+            .iter()
+            .map(|v| v.point[2])
+            .fold(f64::INFINITY, f64::min);
+        let z_max = record
+            .vertices
+            .iter()
+            .map(|v| v.point[2])
+            .fold(f64::NEG_INFINITY, f64::max);
+        eprintln!(
+            "DIAG case {name}: volume={got}, expected={want}, z={z_min}..{z_max}, check={}",
+            report.text
+        );
+        if (got - want).abs() >= 1e-5 || !got.is_finite() || !report.is_valid() {
+            failures.push(format!(
+                "{name}: volume={got}, expected={want}: {}",
+                report.text
+            ));
+        }
+        if z_min.abs() > 1e-8 || (z_max - 10.0).abs() > 1e-8 {
+            failures.push(format!("{name}: cut extends over z={z_min}..{z_max}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
 /// boxes made as the app makes them (tangency-labs/solidcraft#27209): each a rectangle extruded
 /// up, the pocket from z = 0.17 by 0.25 - 0.17 (a rounding under 0.08), and every tolerance

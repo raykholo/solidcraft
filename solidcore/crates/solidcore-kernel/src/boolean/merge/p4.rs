@@ -2142,6 +2142,9 @@ fn classify_edge_faces(
                 None,
             ))?
         };
+        eprintln!(
+            "DIAG sector other={reverse} face={source_face:?} edge={edge_id:?}/{other_edge:?} result={sector:?}"
+        );
         let Some(sector) = sector else {
             // A missing sector alone does not prove that a union or a closed cut
             // is invalid. Only an open difference needs this early cut refusal.
@@ -2598,6 +2601,9 @@ fn classify_edge_faces(
                         state.against.unproved.push(set);
                     }
                 }
+                eprintln!(
+                    "DIAG flood other={reverse} face={source_face:?} region={r:?} keep={keep} set={collected:?}"
+                );
                 match (reverse, keep) {
                     (false, true) => faces.keep.extend(collected),
                     (false, false) => faces.delete.extend(collected),
@@ -3991,6 +3997,9 @@ fn classify_remaining(
             }
             if let Some(keep) = region_keep(operation, reverse, void(opposite, region)? != 0, None)
             {
+                eprintln!(
+                    "DIAG remaining other={reverse} face={f:?} region={region:?} keep={keep} set={collected:?}"
+                );
                 match (reverse, keep) {
                     (false, true) => faces.keep.extend(collected),
                     (false, false) => faces.delete.extend(collected),
@@ -5320,6 +5329,12 @@ fn editing_stages(
             }
         }
         refresh_common(intersector, primary, other, state)?;
+        eprintln!(
+            "DIAG common closed={} edges={:?} other_edges={:?}",
+            state.intersection_loop_closed,
+            state.edges,
+            state.other_edges
+        );
         if matches!(
             operation,
             BooleanOperation::Union | BooleanOperation::Difference | BooleanOperation::Intersection
@@ -5406,6 +5421,10 @@ fn editing_stages(
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
     }
+    eprintln!(
+        "DIAG select op={operation:?} keep={:?} delete={:?} other_keep={:?} other_delete={:?}",
+        faces.keep, faces.delete, faces.other_keep, faces.other_delete
+    );
     if operation == BooleanOperation::ImprintClassify || options.imprint_and_classify_faces {
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
@@ -6159,6 +6178,24 @@ fn manifold_boolean_translated(
             error,
             intersector.take_dropped_definition(),
         ));
+    }
+    for (reverse, source, kernel) in [(false, &*a, &*kernels.primary), (true, &*b, kernels.other())] {
+        for &f in source.face_list() {
+            kernel.check_cancelled("DIAG imprint")?;
+            let edges = traverser::face_edges(source, f)?;
+            eprintln!("DIAG imprint other={reverse} face={f:?} edges={edges:?}");
+            for e in edges {
+                let record = source.edge(e)?;
+                if let Some(curve) = &record.curve {
+                    eprintln!(
+                        "DIAG imprint edge={e:?} start={:?} middle={:?} end={:?}",
+                        curve.evaluate_point(kernel, record.interval.min()),
+                        curve.evaluate_point(kernel, record.interval.mid()),
+                        curve.evaluate_point(kernel, record.interval.max())
+                    );
+                }
+            }
+        }
     }
     let bind = kernels.mark_action(|contexts| lock.set_context_pair(contexts, 0, second));
     if let Err(error) = bind {

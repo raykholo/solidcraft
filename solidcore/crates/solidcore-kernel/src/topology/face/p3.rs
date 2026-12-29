@@ -3645,6 +3645,18 @@ pub fn face_intersect_breps_cached(
         coincidence_check(k, surface_of(b, f)?, surface_of(ob, other)?, approx_tol_3d)?
     };
 
+    {
+        use crate::surface::surface::SurfaceKind;
+        let plane = |s: &Surface| match s.kind() {
+            SurfaceKind::Plane(p) => Some((p.position().origin(), p.evaluate_normal())),
+            _ => None,
+        };
+        eprintln!(
+            "DIAG pair f={f:?} other={other:?} planes={:?}/{:?} coincident={are_coincident}",
+            plane(surface_of(b, f)?),
+            plane(surface_of(ob, other)?)
+        );
+    }
     let mut have_curves = false;
     if are_coincident && coinc_dist < approx_tol_3d {
         have_curves = true;
@@ -3757,6 +3769,11 @@ pub fn face_intersect_breps_cached(
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
             )?;
+            eprintln!(
+                "DIAG ssi f={f:?} other={other:?} count={} types={:?}",
+                r.curves_3d.len(),
+                r.curve_types
+            );
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
@@ -4106,6 +4123,26 @@ pub fn face_intersect_breps_cached(
             )?;
         }
 
+        eprintln!(
+            "DIAG curve f={f:?} other={other:?} index={ii} kind={curve_type:?} middle={:?}",
+            curve.evaluate_point(k, ivl.evaluate(0.5))
+        );
+        for (side, cc) in [(0, &cc1), (1, &cc2)] {
+            for index in 0..cc.size() {
+                k.check_cancelled("DIAG curve classes")?;
+                let piece = cc.at(index)?;
+                eprintln!(
+                    "DIAG class side={side} interval={:?} start={:?}/{:?} mid={:?}/{:?} end={:?}/{:?}",
+                    piece.interval,
+                    piece.start.point_class(),
+                    piece.start.object(),
+                    piece.mid.point_class(),
+                    piece.mid.object(),
+                    piece.end.point_class(),
+                    piece.end.object()
+                );
+            }
+        }
         let extract = ExtractOptions {
             uv_curves1: true,
             uv_curves2: true,
@@ -4139,6 +4176,11 @@ pub fn face_intersect_breps_cached(
         };
         cc1.set_tangency_partner(None);
         cc2.set_tangency_partner(None);
+        eprintln!(
+            "DIAG extract f={f:?} other={other:?} index={ii} curves={} points={}",
+            ex.curves_3d.len(),
+            ex.points_3d.len()
+        );
         let found = !ex.curves_3d.is_empty();
         out.curves_3d.extend(ex.curves_3d);
         if let Some(v) = out.this_uv_curves.as_mut() {

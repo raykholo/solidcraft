@@ -1831,6 +1831,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 };
                 // (the SolidCraft fork's work count)
                 k.work_counters.add_face_pair();
+                eprintln!(
+                    "DIAG candidate f1={f1:?} f2={f2:?} boxes={:?}/{:?}",
+                    boxes1.get(ii),
+                    boxes2.get(jj)
+                );
                 let s1 = brep
                     .face_surface(f1)
                     .ok_or(invalid(OP_INTERSECT_TOPOLOGY, "face handle is unknown"))?;
