@@ -74,6 +74,10 @@
 //!   other error is passed on.
 //! - **Not ported here.** The `SM_DEBUG_CODE` blocks (graphics, dumps) and the
 //!   `SM_ASSERT`s (no-ops in release builds).
+//! - **Near a branch point.** A common-normal candidate is refined by the contact
+//!   equations and checked for incidence at counted rounding before it replaces a
+//!   crossing. A minimum across a gap is not a node. Unsupported evaluation bounds
+//!   keep the existing singularity handling.
 
 use core::cmp::Ordering;
 
@@ -106,6 +110,7 @@ use super::folded_corner::{folded_corner, FoldedCorner};
 use super::p1::{flush_crv, IntersectionPointType, SrfIndex, SurfaceIntersector, TsectPnt};
 use super::p4::IntersectorVirtuals;
 use super::sphere_span;
+use super::tangent_tracer::{SolveMode, TangentTracer};
 
 const OP_CPV: &str = "intersect::surface_intersector::p2::SurfaceIntersector::compute_point_values";
 const OP_SING: &str =
@@ -797,7 +802,7 @@ impl SurfaceIntersector<'_> {
             if point.point_type == IntersectionPointType::Crossing
                 && point.tangent_plane_angle_rad < deg2rad(3.0)
             {
-                let mut found: Option<[f64; 4]> = None;
+                let mut found = None;
 
                 // skip Previous Points of unknown or singular type
                 if prev.point_type != IntersectionPointType::Unknown
@@ -825,15 +830,67 @@ impl SurfaceIntersector<'_> {
                         EFF_ZERO_SQRT,
                         uv_domain1.evaluate(0.5, 0.5),
                         uv_domain2.evaluate(0.5, 0.5),
-                    )?;
+                    )?
+                    .map(|uv| (uv, [uv_domain1, uv_domain2]));
                 }
 
-                if let Some([a, b, c, d]) = found {
+                eprintln!("DIAG normal found={found:?} crossing={:?} angle={}", point.crv_pos(), point.tangent_plane_angle_rad);
+                if let Some(([a, b, c, d], domains)) = found {
+                    // A common normal also exists across a nonzero gap. It is not a
+                    // branch point: keep tracing the crossing instead of replacing it
+                    // with the midpoint of two separated surface points. Use the same
+                    // counted-rounding incidence test as the contact tracer; its solve
+                    // tolerance does not decide whether the branches actually meet.
+                    // Normalize solves stationarity, not incidence, and stops at a
+                    // parameter tolerance. Refine with the contact equations before
+                    // asking for incidence at counted rounding. Surfaces without a
+                    // counted evaluation bound keep their existing handling.
+                    let mut contact = TangentTracer::new(
+                        [self.surface(SrfIndex::First), self.surface(SrfIndex::Second)],
+                        domains,
+                        self.this_approx_tol_3d,
+                        point.crv_pos().distance(prev.crv_pos()),
+                    );
+                    contact.sign = if point
+                        .srf_norm(SrfIndex::First)
+                        .dot(point.srf_norm(SrfIndex::Second))
+                        < 0.0
+                    {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    let mut candidate = [a, b, c, d];
+                    let incidence = contact.meets(k, &candidate)?;
+                    eprintln!("DIAG candidate uv={candidate:?} incidence={incidence:?}");
+                    if incidence.is_some() {
+                        let Some(refined) = contact.solve(
+                            k,
+                            &mut candidate,
+                            SolveMode::Free,
+                            Vec3::ZERO,
+                            Vec3::ZERO,
+                            None,
+                            0.0,
+                        )? else {
+                            eprintln!("DIAG contact solve absent, keep crossing {:?}", point.crv_pos());
+                            return Ok(());
+                        };
+                        let refined_incidence = contact.meets(k, &refined.x)?;
+                        eprintln!("DIAG contact uv={:?} gap={} incidence={refined_incidence:?}", refined.x, refined.gap);
+                        if refined_incidence == Some(false) {
+                            eprintln!("DIAG separated contact, keep crossing {:?}", point.crv_pos());
+                            return Ok(());
+                        }
+                        candidate = refined.x;
+                    }
                     // the values of the parallel point (no previous point: no
                     // further recursion)
+                    let [a, b, c, d] = candidate;
                     let uvs_found = [Point2::new(a, b), Point2::new(c, d)];
                     point.point_type = IntersectionPointType::Unknown;
                     self.compute_point_values(k, uvs_found, point, None, None)?;
+                    eprintln!("DIAG promoted uv={uvs_found:?} type={:?} point={:?}", point.point_type, point.crv_pos());
 
                     // opposite tangents: invert and recompute the UV tangents
                     if prev.crv_deriv().dot(point.crv_deriv()) < 0.0 {
@@ -2493,6 +2550,82 @@ mod tests {
             plane([0.0, -0.5, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
             plane([0.0, 0.0, -0.5], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
         )
+    }
+
+    /// A quadratic arch and a square-ended web foot, the local form of the trimmed
+    /// arch: A = (x, y, 10 - y²/250), W = (x, x/10 + s, 10 - x²/25000 + h).
+    /// Their common part satisfies y² - x²/100 = -250h. At h != 0 these are
+    /// separate branches, not a node at the origin. The control nets below are the
+    /// exact Bernstein forms on x,y in [-50,50], s in [-2,2].
+    fn arch_and_web_foot(h: f64, turned: bool) -> (Surface, Surface) {
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::math::{CPoint, NOW};
+        use crate::nurbs::srf_basic::Surface as Patch;
+
+        let cp = |x, y, z| {
+            if turned {
+                CPoint::new(-y, x, z, NOW)
+            } else {
+                CPoint::new(x, y, z, NOW)
+            }
+        };
+        let linear = vec![0.0, 0.0, 1.0, 1.0];
+        let quadratic = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let arch = [-50.0, 50.0]
+            .into_iter()
+            .map(|x| vec![cp(x, -50.0, 0.0), cp(x, 0.0, 20.0), cp(x, 50.0, 0.0)])
+            .collect();
+        let foot = [(-50.0, 9.9), (0.0, 10.1), (50.0, 9.9)]
+            .into_iter()
+            .map(|(x, z)| vec![cp(x, x * 0.1 - 2.0, z + h), cp(x, x * 0.1 + 2.0, z + h)])
+            .collect();
+        let arch = Patch::new(arch, 1, 2, linear.clone(), quadratic.clone()).unwrap();
+        let foot = Patch::new(foot, 2, 1, quadratic, linear).unwrap();
+        (
+            Surface::from(BSplineSurface::from_gw_nurb(&arch)),
+            Surface::from(BSplineSurface::from_gw_nurb(&foot)),
+        )
+    }
+
+    #[test]
+    fn a_common_normal_across_a_gap_does_not_replace_a_crossing() {
+        let k = Kernel::default();
+        let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+        // The fitted issue foot misses the crest by 3.73120535e-6. Include its
+        // translated positions and a true node, which must still reach the base
+        // intersector's singularity handler (a refusal, not a crossing).
+        for (h, turned) in [-5.98120535e-6, -3.73120535e-6, 2.26879465e-6, 0.0]
+            .into_iter()
+            .flat_map(|h| [(h, false), (h, true)])
+        {
+            let label = format!("h={h}, turned={turned}");
+            let (arch, foot) = arch_and_web_foot(h, turned);
+            let si = SurfaceIntersector::new(&k, &arch, &domain, &foot, &domain, false)
+                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            let uv = |x: f64| {
+                let y = (0.01 * x * x - 250.0 * h).sqrt();
+                [
+                    Point2::new((x + 50.0) * 0.01, (y + 50.0) * 0.01),
+                    Point2::new((x + 50.0) * 0.01, (y - 0.1 * x + 2.0) * 0.25),
+                ]
+            };
+            let mut prev = TsectPnt::new();
+            si.compute_point_values(&k, uv(-3.0), &mut prev, None, None)
+                .unwrap_or_else(|e| panic!("{label}: previous: {e:?}"));
+            let mut next = TsectPnt::new();
+            let result = si.compute_point_values(&k, uv(-1.0), &mut next, Some(&prev), None);
+            if h == 0.0 {
+                let error = result
+                    .err()
+                    .unwrap_or_else(|| panic!("{label}: a true node must reach the handler"));
+                assert!(is_tangent_refusal(&error), "{label}: {error:?}");
+            } else {
+                result.unwrap_or_else(|e| panic!("{label}: crossing: {e:?}"));
+                assert_eq!(next.point_type, IntersectionPointType::Crossing, "{label}");
+                assert_eq!(next.uv_pos(SrfIndex::First), uv(-1.0)[0], "{label}");
+                assert!(next.deviation < 1e-12, "{label}: {}", next.deviation);
+            }
+        }
     }
 
     #[test]

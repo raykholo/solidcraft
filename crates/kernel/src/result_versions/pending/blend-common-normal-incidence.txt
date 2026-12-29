@@ -1,0 +1,1 @@
+blend: surface intersections promote a common-normal point only after checking incidence (#37927)

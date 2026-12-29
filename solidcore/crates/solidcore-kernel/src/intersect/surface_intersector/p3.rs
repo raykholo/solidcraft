@@ -4777,14 +4777,22 @@ pub fn test_point_with<'s, V: super::p4::IntersectorVirtuals<'s> + ?Sized>(
         }
 
         // if StartTsp is on xsect curve segment
-        if is_point_on_tsect_curve(
+        let on_span = is_point_on_tsect_curve(
             k,
             v.intersector().point(start)?,
             v.intersector().point(p1)?,
             v.intersector().point(next)?,
             tol,
-        )? && snap_trace_point(v, k, p1, next, start, None)?
+        )?;
+        if on_span {
+            let si = v.intersector();
+            eprintln!("DIAG snap candidate prev={p1:?} next={next:?} start={start:?} from={:?} next_pos={:?} target={:?} target_type={:?} distance={}",
+                si.point(p1)?.crv_pos(), si.point(next)?.crv_pos(), si.point(start)?.crv_pos(),
+                si.point(start)?.point_type, si.point(next)?.crv_pos().distance(si.point(start)?.crv_pos()));
+        }
+        if on_span && snap_trace_point(v, k, p1, next, start, None)?
         {
+            eprintln!("DIAG snapped prev={p1:?} next={next:?} start={start:?}");
             // Remove the start point we just crossed (not singular or tangent ones)
             let next_type = v.intersector().point(next)?.point_type;
             let start_tsp = v.intersector().point(start)?.clone();
