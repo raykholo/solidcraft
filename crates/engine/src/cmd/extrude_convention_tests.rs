@@ -885,6 +885,33 @@ fn extrude_to_next_stops_on_a_filleted_wall_at_a_tangent_crest() {
     assert_eq!(s.model.state().bodies.len(), 1);
 }
 
+#[test]
+fn cut_to_next_accepts_a_profile_extending_past_a_chamfered_or_rounded_wall() {
+    for treatment in ["solid.chamfer", "solid.fillet"] {
+        let mut s = Session::default();
+        let mut command = |cmd: &str, params: Value| {
+            s.execute(cmd, &params).unwrap_or_else(|e| panic!("{treatment}, {cmd}: {e}"));
+        };
+        command("solid.box", json!({"length":4,"width":40,"height":40,"corner":[0,0,0],"body_name":"Wall"}));
+        let size = if treatment == "solid.chamfer" { json!({"distance":2}) } else { json!({"radius":2}) };
+        let mut params = json!({"edges":[[0,20,40]],"body":"Wall"});
+        params
+            .as_object_mut()
+            .unwrap_or_else(|| panic!("{treatment}: blend params"))
+            .extend(size.as_object().unwrap_or_else(|| panic!("{treatment}: size params")).clone());
+        command(treatment, params);
+        command("sketch.create", json!({"plane":{"origin":[0,0,0],"x_dir":[0,1,0],"y_dir":[0,0,1]},"name":"Cut"}));
+        command("sketch.rectangle.two_point", json!({"p0":[10,20],"p1":[30,45]}));
+        command("sketch.finish", json!({}));
+        command("solid.extrude", json!({"sketch":"Cut","operation":"cut","to_next":true,"targets":["Wall"]}));
+        // The footprint in material is y=10..30, z=20..38; remove 4*20*18 = 1440.
+        // Chamfer stock: 6400 - 40*2 = 6320. Round stock: 6400 - 40*(4-pi).
+        let expected = if treatment == "solid.chamfer" { 4880.0 } else { 4800.0 + 40.0 * std::f64::consts::PI };
+        let volume = volume_of(&s, "Wall");
+        assert!((volume - expected).abs() < 1e-5, "{treatment}: {volume}");
+    }
+}
+
 /// Refs #6750: replay the reported command workflow with hand-checkable dimensions.
 #[test]
 fn negative_distance_cut_from_cube_face_makes_a_through_hole() {

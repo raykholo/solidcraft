@@ -813,6 +813,39 @@ pub fn create_curve_sweep_from_faces(
     })
 }
 
+/// Translate the trimmed `face` along `direction` for `distance`, keeping its position and
+/// all of its boundary loops. This is the straight-path form of
+/// [`create_curve_sweep_from_faces`], including its caps; it never projects or fits the trims.
+///
+/// # Errors
+/// [`SolidError::InvalidInput`] for a non-finite or non-positive distance or an unusable
+/// direction; the errors of [`create_curve_sweep_from_faces`].
+pub fn create_linear_sweep_from_face(
+    k: &mut Kernel,
+    brep: &Brep,
+    face: FaceId,
+    direction: Vec3,
+    distance: f64,
+) -> Result<Brep> {
+    if !distance.is_finite() || distance <= 0.0 {
+        return Err(SolidError::invalid_input(
+            OP_FROM_FACES,
+            "invalid sweep distance",
+        ));
+    }
+    let direction = crate::query::api_queries::unit_direction(direction)?;
+    let path = crate::curve::line::Line::from_points(Point3::ZERO, direction * distance, 3);
+    let path = Curve::from(path);
+    let options = SweepOptions {
+        cap_ends: true,
+        translational_sweep: true,
+        profile_at_path_start: true,
+        ..SweepOptions::default()
+    };
+    create_curve_sweep_from_faces(k, &[(brep, face)], Some(&path), None, None, Some(&options))
+        .map(|sweep| sweep.brep)
+}
+
 /// The solid swept by the curves of `edges` (each with its B-rep) along
 /// `path_curve` (`SmApiCreateCurveSweepFromEdges`), scaled and optioned as
 /// [`create_curve_sweep`]. The edges and their curves are not changed.

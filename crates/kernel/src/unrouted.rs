@@ -259,6 +259,12 @@ pub fn trim_sheet_keep(body: &Body, sheet: &Body, keep: TrimKeep) -> Result<Body
     solidcraft_kernel_solidcore::trim_sheet_keep(body, sheet, keep)
 }
 
+/// [`solidcraft_kernel_solidcore::extrude_cut_to_next`], marking the Split operation's family used.
+pub fn extrude_cut_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<ToNextEnd> {
+    let _ = which(OpKind::Split);
+    solidcraft_kernel_solidcore::extrude_cut_to_next(prism, bodies, along)
+}
+
 /// [`solidcraft_kernel_solidcore::extrude_to_next`], marking the Split operation's family used.
 #[allow(clippy::too_many_arguments)]
 pub fn extrude_to_next(prism: &Body, bodies: &[&Body], along: Vec3) -> Result<ToNextEnd> {

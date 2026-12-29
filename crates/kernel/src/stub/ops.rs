@@ -3024,6 +3024,14 @@ pub fn extrude_to_next(_prism: &Body, _bodies: &[&Body], _along: Vec3) -> Result
     refused("the extrude To Next")
 }
 
+/// A Cut To Next restricted to the portion of the profile starting in material.
+///
+/// # Errors
+/// Always, in the stub build.
+pub fn extrude_cut_to_next(_prism: &Body, _bodies: &[&Body], _along: Vec3) -> Result<ToNextEnd> {
+    refused("the extrude Cut To Next")
+}
+
 /// A straight wall run To Next: the solid between the planes of `wall`, its long sides leaning by
 /// `draft`, cut where each part of it first meets the material of `bodies`.
 ///

@@ -900,6 +900,7 @@ pub use surface_ruled::ruled_surface_noted;
 pub use surface_trim::ToNextEnd;
 pub use surface_trim::TrimKeep;
 pub use surface_trim::extended_to_meet;
+pub use surface_trim::extrude_cut_to_next;
 pub use surface_trim::extrude_to_next;
 pub use surface_trim::further_ends;
 pub use surface_trim::kept_ends_to_meet;

@@ -31,13 +31,13 @@ use solidcore::topology::{edge, face, EdgeId};
 use solidcore::{EntityRef, Point3, Vec3};
 use solidcore_record::brep::Brep as Record;
 
-use crate::body::Body;
+use crate::body::{finish_closed, Body, Expect};
 use crate::boolean::{boolean, imprint, imprint_edges, intersect_copies, union_all, BooleanOp};
 use crate::measure::{box_max_distance_to_point, points_meet};
 use crate::order::{self, Order};
 use crate::pick::{self, Miss};
 use crate::provenance::{self, Carrier, Provenance, FIRST_ID};
-use crate::session::with_body;
+use crate::session::{read_body, with_body};
 use crate::trim::remove_faces;
 use crate::{Error, Result};
 
@@ -1124,10 +1124,11 @@ impl Provenance for Origin {
     }
 }
 
-/// What a face of an extrude To Next ([`Next`]) is a piece of.
+/// What a face of an extrude To Next ([`Next`]) comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NextFace {
-    /// Record face `.0` of the prism: a wall or the start cap.
+    /// Record face `.0` of the prism: a wall, the start cap, or a wall swept from a trimmed
+    /// boundary of that start cap.
     Prism(usize),
     /// Record face `face` of body `body` (its position in the bodies given): where the
     /// extrude ends.
@@ -1144,7 +1145,7 @@ pub enum NextFace {
 pub struct Next {
     /// The kept solid.
     pub record: Record,
-    /// For each face of `record`, what it is a piece of.
+    /// For each face of `record`, what it comes from.
     pub from: Vec<NextFace>,
     /// The bodies (positions in the bodies given) the ends lie on, least first.
     pub hit: Vec<usize>,
@@ -1223,6 +1224,35 @@ pub fn extrude_to_next(
     along: [f64; 3],
 ) -> Result<ToNext> {
     runs(bodies, along)?;
+    let ends = straight_ends(prism, order, along)?;
+    prism_to_next(prism, order, &ends, bodies, along)
+}
+
+/// A Cut To Next keeps only the rays whose start lies in material. The trimmed material
+/// start cap is swept forward and the intersection restricted to that footprint before its
+/// lumps are checked. Portions starting in air cut nothing, including material behind a
+/// round or chamfer beside the footprint. The ordinary exit checks still reject later entries
+/// inside the footprint. A profile wholly in air has [`extrude_to_next`]'s outcome, so the
+/// caller can explain that it cuts nothing.
+///
+/// # Errors
+/// Those of [`extrude_to_next`] and the sweep of the trimmed start cap.
+pub fn extrude_cut_to_next(
+    prism: &Body,
+    order: &Order,
+    bodies: &[(&Body, &Order)],
+    along: [f64; 3],
+) -> Result<ToNext> {
+    runs(bodies, along)?;
+    let ends = straight_ends(prism, order, along)?;
+    prism_to_next_select(prism, order, &ends, bodies, along, |air, inside| match inside {
+        Some(kept) => Ok(Ok((within_start_footprint(kept, prism, along)?, true))),
+        None => choose_start(air, None),
+    })
+}
+
+/// The caps of a straight prism, recognised by their proved normals.
+fn straight_ends(prism: &Body, order: &Order, along: [f64; 3]) -> Result<PrismEnds> {
     let mut ends = PrismEnds::default();
     for i in 0..order.faces.len() {
         let Some([lo, hi]) = prism.face_normal_angle_interval(order, i, along)? else {
@@ -1235,7 +1265,7 @@ pub fn extrude_to_next(
             ends.far.push(i);
         }
     }
-    prism_to_next(prism, order, &ends, bodies, along)
+    Ok(ends)
 }
 
 /// Where a To Next prism starts and ends ([`prism_to_next`]), as whoever built it knows: neither
@@ -1265,6 +1295,36 @@ pub fn prism_to_next(
     ends: &PrismEnds,
     bodies: &[(&Body, &Order)],
     along: [f64; 3],
+) -> Result<ToNext> {
+    prism_to_next_select(prism, order, ends, bodies, along, choose_start)
+}
+
+/// A chosen start piece, a geometric refusal, or an operation error.
+type ChosenStart = Result<std::result::Result<(Kept, bool), Box<ToNext>>>;
+
+/// Whole-profile extrusions must start wholly in air or wholly in material.
+fn choose_start(air: Option<Kept>, inside: Option<Kept>) -> ChosenStart {
+    Ok(Ok(match (air, inside) {
+        (Some(_), Some(_)) => return Ok(Err(Box::new(ToNext::Mixed))),
+        (Some(k), None) => (k, false),
+        (None, Some(k)) => (k, true),
+        (None, None) => {
+            return Err(Error::Internal(
+                "extrude_to_next: no piece of the prism's start cap is left in air or in material"
+                    .into(),
+            ));
+        }
+    }))
+}
+
+/// The same boolean construction and exit checks, with the operation's start selection.
+fn prism_to_next_select(
+    prism: &Body,
+    order: &Order,
+    ends: &PrismEnds,
+    bodies: &[(&Body, &Order)],
+    along: [f64; 3],
+    choose: impl FnOnce(Option<Kept>, Option<Kept>) -> ChosenStart,
 ) -> Result<ToNext> {
     runs(bodies, along)?;
     let past = |of: &[usize], count: usize| of.iter().any(|&i| i >= count);
@@ -1314,16 +1374,14 @@ pub fn prism_to_next(
     let inside = intersect_copies(&cur, &material)?;
     let air = air.map(starting).transpose()?.flatten();
     let inside = inside.map(starting).transpose()?.flatten();
-    let (kept, is_inside) =
-        match (air, inside) {
-            (Some(_), Some(_)) => return Ok(ToNext::Mixed),
-            (Some(k), None) => (k, false),
-            (None, Some(k)) => (k, true),
-            (None, None) => return Err(Error::Internal(
-                "extrude_to_next: no piece of the prism's start cap is left in air or in material"
-                    .into(),
-            )),
-        };
+    eprintln!("DIAG starts air={} material={}", air.is_some(), inside.is_some());
+    let (kept, is_inside) = match choose(air, inside)? {
+        Ok(chosen) => chosen,
+        Err(refused) => {
+            eprintln!("DIAG start refusal {refused:?}");
+            return Ok(*refused);
+        }
+    };
     let Kept {
         body,
         record,
@@ -1367,7 +1425,9 @@ pub fn prism_to_next(
                 "extrude_to_next: a face comes from neither the prism nor a body".into(),
             ));
         };
-        match body.face_normal_angle_interval_on_arcs(&rorder, f, along)? {
+        let angle = body.face_normal_angle_interval_on_arcs(&rorder, f, along)?;
+        eprintln!("DIAG exit face={f} source={b}:{bf} angle={angle:?}");
+        match angle {
             None => return Ok(ToNext::Unproved { body: b, face: bf }),
             Some([_, hi]) if hi > BLOCKING_ANGLE => {
                 return Ok(ToNext::RunsOnPast { body: b, face: bf });
@@ -1405,6 +1465,77 @@ pub fn prism_to_next(
         hit: hit.into_iter().collect(),
         inside: is_inside,
     }))
+}
+
+/// Restrict material to the rays that start in it, rather than keeping an entire connected
+/// overhang beside those rays. The exact trimmed start faces, including their holes, are
+/// swept past the prism; their union is a mask, not another stopping body. Its new walls
+/// derive from the prism's start cap and therefore do not count as body faces facing back.
+/// The ordinary checks still reject later entries inside this footprint.
+fn within_start_footprint(kept: Kept, prism: &Body, along: [f64; 3]) -> Result<Kept> {
+    // A piece whose only backward-facing faces are its start cap already lies within the
+    // footprint. Leave those previously accepted pieces, including their history, untouched.
+    let mut enters = false;
+    for &f in &kept.faces {
+        if kept
+            .origins
+            .get(f)
+            .is_some_and(|o| !o.start && !o.body.is_empty() && o.prism.is_empty())
+        {
+            let angle = kept.body.face_normal_angle_interval_on_arcs(&kept.rorder, f, along)?;
+            eprintln!("DIAG material face={f} angle={angle:?} origin={:?}", kept.origins.get(f));
+            if matches!(angle, Some([_, hi]) if hi > BLOCKING_ANGLE) {
+                eprintln!("DIAG footprint needed at face={f}");
+                enters = true;
+                break;
+            }
+        }
+    }
+    if !enters {
+        eprintln!("DIAG footprint unchanged");
+        return Ok(kept);
+    }
+    let (lo, hi) = prism.loose_bounds()?;
+    // No straight segment within the prism is longer than its enclosing box's diagonal.
+    let distance = box_max_distance_to_point(lo, hi, lo)?;
+    let mut masks = Vec::new();
+    for &f in &kept.faces {
+        let Some(origin) = kept.origins.get(f).filter(|o| o.start) else {
+            continue;
+        };
+        eprintln!("DIAG footprint start face={f} origin={origin:?}");
+        let face = order::face(&kept.rorder, f)?;
+        let swept = read_body("to_next_start_footprint", &kept.body, |k, b| {
+            k.check_cancelled("to_next_start_footprint")?;
+            let swept = solidcore::sweep::api_brep::create_linear_sweep_from_face(
+                k,
+                b,
+                face,
+                Vec3::new(along[0], along[1], along[2]),
+                distance,
+            )?;
+            finish_closed(k, swept, Expect::SOLID)
+        })??;
+        let mask = Body::new(swept);
+        let (_, mapped) = mask.to_record()?;
+        let from = Origin {
+            prism: origin.prism.clone(),
+            ..Origin::default()
+        };
+        let tags = (0..mapped.faces.len())
+            .map(|i| (Carrier::Face(i), from.clone()))
+            .collect();
+        mask.attach(&mapped, tags)?;
+        masks.push(mask);
+    }
+    let mask = union_all(masks)?;
+    intersect_copies(&kept.body, &mask)?
+        .map(starting)
+        .transpose()?
+        .flatten()
+        .ok_or_else(|| {
+            Error::Internal("extrude_to_next: the start footprint lost its material".into())
+        })
 }
 
 /// The lumps of a boolean's result that hold a piece of a To Next prism's start cap
@@ -1445,6 +1576,7 @@ fn starting(body: Body) -> Result<Option<Kept>> {
             .faces
             .iter()
             .any(|&f| origins.get(f as usize).is_some_and(|o| o.start));
+        eprintln!("DIAG region={r} starts={starts} faces={:?}", part.faces);
         if starts {
             regions.push(r);
             faces.extend(part.faces.iter().map(|&f| f as usize));
@@ -2497,6 +2629,129 @@ mod tests {
             extrude_to_next(&column, &order, &[(&block, &border)], [0.0; 3]).unwrap_err(),
             Error::Argument
         );
+    }
+
+    /// A 4 x 40 x 40 wall with a 2 mm treatment on (0, y, 40). Its start face ends at
+    /// z = 38. For y = 10..30, z = 20..45 the cut therefore removes exactly
+    /// 4 * 20 * (38 - 20) = 1440 mm^3, leaving the material above z = 38 standing.
+    /// A neighbouring profile ending at z = 37 removes 4 * 20 * 17 = 1360 mm^3.
+    /// Chamfer stock: 6400 - 40 * (2 * 2 / 2) = 6320 mm^3.
+    /// Round stock: 6400 - 40 * (4 - pi) = 6240 + 40 pi mm^3.
+    #[test]
+    fn a_cut_to_next_past_a_treated_edge_keeps_only_its_material_start_footprint() {
+        use crate::blend::{blend_ordered, Blend, BlendOptions, Corners};
+
+        all_fixes();
+        for kind in [Blend::Chamfer, Blend::Round] {
+            for reverse in [false, true] {
+                let row = format!("{kind:?}, reverse={reverse}");
+                let wall = make_box([0.0; 3], [4.0, 40.0, 40.0])
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                let (_, order) = wall.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                let edge = (0..order.edges.len())
+                    .find(|&i| {
+                        wall.edge_closest_point(&order, i, [0.0, 20.0, 40.0])
+                            .unwrap_or_else(|e| panic!("{row}: {e:?}"))
+                            .is_some_and(|p| p.distance < 1e-8)
+                    })
+                    .unwrap_or_else(|| panic!("{row}: no top edge"));
+                blend_ordered(
+                    &wall,
+                    &order,
+                    kind,
+                    &[edge],
+                    &[2.0],
+                    &[],
+                    Corners::Filled,
+                    BlendOptions::default(),
+                )
+                .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                // Turn 180 degrees about Z, translating in the LAST ROW: the start is
+                // now x = 4, travelling in -X. The y = 10..30 interval is unchanged.
+                let turn = [
+                    [-1.0, 0.0, 0.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [4.0, 40.0, 0.0, 1.0],
+                ];
+                if reverse {
+                    wall.transform(&turn).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                }
+                let stock = if kind == Blend::Chamfer {
+                    6320.0
+                } else {
+                    6240.0 + 40.0 * std::f64::consts::PI
+                };
+                let volume = wall.volume(1e-9).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                assert!((volume - stock).abs() < 1e-5, "{row}: stock volume {volume}");
+                let (_, border) = wall.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                for top in [37.0, 45.0] {
+                    let row = format!("{row}, profile top={top}");
+                    let prism = make_box([0.0, 10.0, 20.0], [10.0, 20.0, top - 20.0])
+                        .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    if reverse {
+                        prism
+                            .transform(&turn)
+                            .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    }
+                    let (_, order) = prism.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    let along = if reverse {
+                        [-1.0, 0.0, 0.0]
+                    } else {
+                        [1.0, 0.0, 0.0]
+                    };
+                    let found = extrude_cut_to_next(&prism, &order, &[(&wall, &border)], along)
+                        .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    let ToNext::Stopped(next) = found else {
+                        panic!("{row}: {found:?}");
+                    };
+                    assert!(next.inside && next.hit == [0], "{row}: {next:?}");
+                    assert_eq!(next.from.len(), next.record.faces.len(), "{row}");
+                    let (tool, _) = Body::from_record(&next.record, true)
+                        .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    let expected_top = if top > 38.0 { 38.0 } else { top };
+                    let removed = 80.0 * (expected_top - 20.0);
+                    let volume = tool.volume(1e-9).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    assert!((volume - removed).abs() < 1e-5, "{row}: {volume}");
+                    let (lo, hi) = tool.bounds().unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    assert!(
+                        points_meet(lo, [0.0, 10.0, 20.0], 1e-7)
+                            .unwrap_or_else(|e| panic!("{row}: {e:?}"))
+                            && points_meet(hi, [4.0, 30.0, expected_top], 1e-7)
+                                .unwrap_or_else(|e| panic!("{row}: {e:?}")),
+                        "{row}: {lo:?}..{hi:?}"
+                    );
+                    let cut = boolean(
+                        wall.copy().unwrap_or_else(|e| panic!("{row}: {e:?}")),
+                        tool,
+                        BooleanOp::Subtract,
+                    )
+                    .unwrap_or_else(|e| panic!("{row}: {e:?}"))
+                    .unwrap_or_else(|| panic!("{row}: cut removed the entire wall"));
+                    let volume = cut.volume(1e-9).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                    assert!((volume - (stock - removed)).abs() < 1e-5, "{row}: {volume}");
+                }
+            }
+        }
+    }
+
+    /// The start footprint fills this column. An upper shelf connected along its left side
+    /// must still be refused: keeping its underside would pass the first exit at z = 10.
+    #[test]
+    fn a_cut_to_next_does_not_keep_a_later_entry_within_its_start_footprint() {
+        all_fixes();
+        let column = make_box([0.0; 3], [10.0, 10.0, 50.0]).unwrap();
+        let wall = union_all(vec![
+            make_box([-1.0, -1.0, -5.0], [12.0, 12.0, 15.0]).unwrap(),
+            make_box([-1.0, -1.0, 20.0], [12.0, 12.0, 5.0]).unwrap(),
+            make_box([-1.0, -1.0, 10.0], [3.0, 12.0, 10.0]).unwrap(),
+        ])
+        .unwrap();
+        let (_, order) = column.to_record().unwrap();
+        let (_, border) = wall.to_record().unwrap();
+        let found =
+            extrude_cut_to_next(&column, &order, &[(&wall, &border)], [0.0, 0.0, 1.0]).unwrap();
+        assert!(matches!(found, ToNext::RunsOnPast { .. }), "{found:?}");
     }
 
     /// A round column run down over the top of a ball stops on it, however wide a cap of it lies under
