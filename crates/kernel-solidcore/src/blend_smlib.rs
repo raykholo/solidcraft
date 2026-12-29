@@ -592,6 +592,7 @@ mod imp {
         };
         // Constant-radius rounds: the body keeps what they were made on, and a later round at a
         // corner where they meet blends them again with it (crate::blend_corner).
+        eprintln!("DIAG round input points={:?} edges={:?} sizes={sizes:?}", picked.points, picked.edges);
         let fillet_turn = turn;
         let turn = smlib_turn(fillet_turn);
         match crate::blend_corner::later_corners(body, &picked.edges, sizes, fillet_turn, on_record)? {
@@ -725,6 +726,7 @@ mod imp {
         // The new edges are the last of `later.edges`.
         let dropped_new = dropped.get(dropped.len().saturating_sub(later.new_count())..).map(<[bool]>::to_vec).unwrap_or_default();
         let history = out.history().and_then(|h| crate::blend_corner::rebase(h, later, body));
+        eprintln!("DIAG reblend output history={} rebased={}", out.history().is_some(), history.is_some());
         Ok((out.with_checked_history(history, &record::counts(&[body])).inherit_regularization_protection(body), dropped_new))
     }
 

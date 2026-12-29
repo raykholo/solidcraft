@@ -17587,3 +17587,77 @@ fn a_mirror_over_a_skipped_instance_saved_by_0_69_0_is_built() {
     assert_eq!(centres(&mut s).len(), 6);
     assert!(rel(volume(&mut s), 6000.0) < 1e-9, "rebuilt: {}", volume(&mut s));
 }
+
+/// #30937: disjoint pockets remove four times the material of one, including their
+/// rounds. This is volume additivity under rigid motions, not an oracle from a run.
+/// Integrating (30 - 2 t u)(20 - 2 t u), u = 0..5, gives the unrounded pocket size.
+/// This diagnostic stays in the unapplied probe until the deciding branch is known.
+#[test]
+fn circular_drafted_pocket_rounds_diagnostic() {
+    let mut failures = Vec::new();
+    for (draft, mirrored, vertical_case) in [(1.0_f64, false, false), (1.0, true, false), (0.0, false, true)] {
+        let row = format!("draft {draft}, mirrored {mirrored}");
+        eprintln!("DIAG case {row}");
+        let t = draft.to_radians().det_tan();
+        let (fx, fy) = (15.0 - 5.0 * t, 10.0 - 5.0 * t);
+        let sign = if mirrored { -1.0 } else { 1.0 };
+        let x = |u: f64| sign * (30.0 + u);
+        let mut s = Session::default();
+        let commands = [
+            ("solid.box", json!({"length":120,"width":120,"height":10,"center":[0,0,5],"body_name":"Block"})),
+            ("sketch.create", json!({"plane":{"origin":[0,0,10],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Pocket Plan"})),
+            ("sketch.rectangle.two_point", json!({"p0":[x(-15.0),-10],"p1":[x(15.0),10]})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"sketch":"Pocket Plan","distance":5,"direction":"negative","operation":"cut","targets":["Block"],"taper":format!("{} deg",-draft),"name":"Pocket"})),
+        ];
+        for (command, params) in commands {
+            s.execute(command, &params).unwrap_or_else(|e| panic!("{row}: {command}: {e}"));
+        }
+        let plain = volume(&mut s);
+        let removed = 3000.0 - 1250.0 * t + 500.0 * t * t / 3.0;
+        assert!((144000.0 - removed - plain).abs() < 1e-6, "{row}: plain {plain}");
+        // Explicit legacy overflow isolates the report from today's new-fillet default.
+        let floor = json!({"edges":[[x(fx),0,5],[x(-fx),0,5],[x(0.0),fy,5],[x(0.0),-fy,5]],"radius":1,"body":"Block","overflow":"roll_past","name":"Floor"});
+        s.execute("solid.fillet", &floor).unwrap_or_else(|e| panic!("{row}: floor: {e}"));
+        let floored = volume(&mut s);
+        let doc = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap_or_else(|e| panic!("{row}: document: {e}"));
+        let mut floor_copies = Session::new(doc);
+        let pattern = json!({"features":["Pocket","Floor"],"axis":"Z","count":4});
+        floor_copies.execute("solid.pattern.circular", &pattern).unwrap_or_else(|e| panic!("{row}: floor pattern: {e}"));
+        let all_floored = volume(&mut floor_copies);
+        let floor_want = 144000.0 - 4.0 * (144000.0 - floored);
+        eprintln!("DIAG floor {row}: one={floored:.12} all={all_floored:.12} want={floor_want:.12}");
+        // The surviving upright begins at h = 1 - sin(draft) above z=5.
+        let h = 1.0 - draft.to_radians().det_sin();
+        let mid = (h + 5.0) * 0.5;
+        let corner = json!({"edges":[[x(fx+t*mid),fy+t*mid,5.0+mid]],"radius":2,"tangent_chain":false,"body":"Block","overflow":"roll_past","name":"Corner"});
+        s.execute("solid.fillet", &corner).unwrap_or_else(|e| panic!("{row}: corner: {e}"));
+        let one = volume(&mut s);
+        if vertical_case {
+            // Vertical walls: floor inset delta = 1 - sqrt(2u-u^2), 0 <= u <= 1.
+            // Integrate 4(15-delta)(10-delta) - (1-pi/4)(2-delta)^2 there,
+            // then 600 - 4(1-pi/4) for the other four millimetres of depth.
+            let vertical = 144000.0 - (2400.0 + 4.0 * (14.0 * 9.0 + 23.0 * PI / 4.0 + 2.0 / 3.0))
+                + (1.0 - PI / 4.0) * (17.0 + PI / 2.0 + 2.0 / 3.0);
+            if (one - vertical).abs() >= 1e-3 || !one.is_finite() {
+                failures.push(format!("{row}: vertical source {one} vs {vertical}"));
+            }
+        }
+        let pattern = json!({"features":["Pocket","Floor","Corner"],"axis":"Z","count":4});
+        s.execute("solid.pattern.circular", &pattern).unwrap_or_else(|e| panic!("{row}: corner pattern: {e}"));
+        let (all, closed) = closed_body(&s, "Block");
+        let want = 144000.0 - 4.0 * (144000.0 - one);
+        eprintln!("DIAG corner {row}: one={one:.12} all={all:.12} want={want:.12} difference={:.12} closed={closed}", all - want);
+        // Accumulate failures so one run captures all three cases' decision paths.
+        if rel(all_floored, floor_want) >= 1e-7
+            || !closed
+            || rel(all, want) >= 1e-7
+            || !all.is_finite()
+            || !all_floored.is_finite()
+            || !want.is_finite()
+        {
+            failures.push(format!("{row}: floor {all_floored} vs {floor_want}; corner {all} vs {want}; closed {closed}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

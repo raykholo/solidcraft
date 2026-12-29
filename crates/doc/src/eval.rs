@@ -35564,9 +35564,11 @@ fn fillet_copies_together(
     // holes on a plate's top) are blended together too, and their result is kept only where
     // each copy's blend stayed apart from the others' ([`blends_kept_apart`], #6478).
     let apart = copies_apart(&before.body, &copies.concat(), found.len());
+    eprintln!("DIAG batch copies={copies:?} apart={apart}");
     // The first copy on its own: the faces one copy adds.
     let Some(made) = blend(&before, first)? else { return Ok(false) };
     let one = before.remade(made);
+    eprintln!("DIAG batch first built rounds={} history={}", one.body.rounds().is_some(), one.body.history().is_some());
     // The other copies together, on that result: `None` where a check below does not hold.
     let all = || -> Option<ModelBody> {
         let added = one.body.face_count().checked_sub(before.body.face_count())?;
@@ -37152,6 +37154,7 @@ fn replay_planned(
             // Only the edges found are exact points on them; a pick may lie off its edge.
             let copied = (blends_only && st.blend_edges.contains_key(&src.id))
                 .then(|| CopiedEdges::new(inputs.before(sources, src).ok(), body.as_deref(), &found));
+            eprintln!("DIAG replay {}: radius={r} found={found:?} copies={}", src.name, mats.len());
             let picks = PickFrames::new(doc, st, own, src);
             let per_instance = instance_body_targets(doc, st, f.id, src.id, body, mats, true);
             // Copies that cannot meet: blended together, not one by one (#27889), in a pattern made
@@ -37194,6 +37197,7 @@ fn replay_planned(
                     }
                     _ => false,
                 };
+            eprintln!("DIAG replay {}: together={together}", src.name);
             if together {
                 continue;
             }

@@ -448,6 +448,7 @@ fn picked_corner(
 ) -> Result<Option<PickedCorner>> {
     let incident = vertex::edges(b, v, None)?;
     let &[e0, e1, e2] = incident.as_slice() else {
+        eprintln!("DIAG corner {v:?}: valence={}", incident.len());
         return Ok(None);
     };
     if e0 == e1 || e1 == e2 || e0 == e2 {
@@ -468,14 +469,17 @@ fn picked_corner(
             return Ok(None);
         };
         if !(rad.is_finite() && rad > 0.0 && is_straight_manifold(b, e)?) {
+            eprintln!("DIAG corner {v:?}: edge={e:?} not straight/manifold, radius={rad}");
             return Ok(None);
         }
         let Some(fp) = planar_face_pair(b, e)? else {
+            eprintln!("DIAG corner {v:?}: edge={e:?} not between planes");
             return Ok(None);
         };
         *r_dst = rad;
         *f_dst = fp;
     }
+    eprintln!("DIAG corner {v:?}: picks={picks:?} radii={radii:?}");
     let concave = [
         is_concave_edge(k, b, e0)?,
         is_concave_edge(k, b, e1)?,
@@ -670,6 +674,7 @@ pub fn mixed_saddle_plan(
         });
     }
 
+    eprintln!("DIAG saddle candidates={candidates:?}");
     if candidates.is_empty() {
         return Ok(MixedSaddlePlan::NotApplicable);
     }

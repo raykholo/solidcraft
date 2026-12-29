@@ -342,12 +342,18 @@ fn round_levels(body: &Body) -> Vec<(Rounds, History)> {
     let mut levels: Vec<(Rounds, History)> = Vec::new();
     let mut at = body.clone();
     while let Some(rounds) = at.rounds.as_deref().and_then(RoundsOf::get).cloned() {
-        let Some(step) = rounds.step.as_deref().or(at.history()).filter(|h| h.operands == 1) else { break };
+        let Some(step) = rounds.step.as_deref().or(at.history()).filter(|h| h.operands == 1) else {
+            eprintln!("DIAG round_levels missing step after {} levels", levels.len());
+            break;
+        };
         let composed = match levels.last() {
             None => step.clone(),
             Some((_, above)) => match compose_rounds(above, step) {
                 Some(h) => h,
-                None => break,
+                None => {
+                    eprintln!("DIAG round_levels compose failed after {} levels", levels.len());
+                    break;
+                }
             },
         };
         let before = rounds.before.clone();
@@ -467,6 +473,7 @@ fn later_over(
     sizes: &[f64],
     turn: crate::FilletTurn,
 ) -> Result<Option<Found>> {
+    eprintln!("DIAG later_over levels={} own={own} picked={picked:?} sizes={sizes:?}", levels.len());
     let Some((_, deepest)) = levels.last() else { return Ok(Some(None)) };
     let rounds = rounds_of(deepest);
     let topology = body.topology();
@@ -482,6 +489,7 @@ fn later_over(
             return Ok(None);
         }
     }
+    eprintln!("DIAG later_over new={new:?} seams={seams:?}");
     if seams.is_empty() {
         return Ok(Some(None));
     }
@@ -505,17 +513,24 @@ fn later_over(
                 None => Some(*e),
                 Some(h) => edge_origin(h, *e),
             };
-            let Some(at) = at else { return Ok(Some(None)) };
+            let Some(at) = at else {
+                eprintln!("DIAG later_over old edge mapping failed: level={level} step={step} edge={e}");
+                return Ok(Some(None));
+            };
             edges.push((at, *radius, r.turn, group));
         }
     }
     let new_group = u32::try_from(level + 1).unwrap_or(u32::MAX);
     let mut mapped = Vec::with_capacity(new.len());
     for (e, radius) in &new {
-        let Some(at) = edge_origin(&chain, *e) else { return Ok(Some(None)) };
+        let Some(at) = edge_origin(&chain, *e) else {
+            eprintln!("DIAG later_over new edge mapping failed: level={level} edge={e}");
+            return Ok(Some(None));
+        };
         mapped.push((*e, at));
         edges.push((at, *radius, turn, new_group));
     }
+    eprintln!("DIAG reblend selected level={level} edges={edges:?}");
     Ok(Some(Some((Later { base, edges, chain, new: mapped, seams, carried: level >= own }, new))))
 }
 

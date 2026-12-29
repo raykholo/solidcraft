@@ -3197,6 +3197,7 @@ fn mixed_saddle_passes(
     planner: SaddlePlanner,
 ) -> solidcore::Result<Option<Result<Blended>>> {
     let MixedSaddlePlan::Passes(plan) = planner(k, b, picked, sizes)? else {
+        eprintln!("DIAG saddle not applicable picked={picked:?} sizes={sizes:?}");
         return Ok(None);
     };
     let mitres = plan.continues_mitres();
@@ -3205,6 +3206,7 @@ fn mixed_saddle_passes(
     }
     plan.tag_before_first(k, b)?;
     let (first_edges, first_sizes) = plan.first_pass();
+    eprintln!("DIAG saddle first={first_edges:?} sizes={first_sizes:?}");
     let (first_turn, first_turns) = if mitres {
         let turns: Vec<_> = picked
             .iter()
@@ -3324,6 +3326,7 @@ fn mixed_saddle_passes(
             }
         }
     }
+    eprintln!("DIAG saddle second={pass2_indices:?} sizes={pass2_sizes:?}");
     if pass2_indices.is_empty() {
         return Ok(Some(done(k, b, expect, options.contract)?.map(|()| {
             if let (Some(log), Some(first)) = (k.blend_face_log.as_mut(), first_log) {
@@ -10870,6 +10873,7 @@ fn blend_on_body_inner(
 ) -> solidcore::Result<Result<Blended>> {
     let turn = options.turn;
     let has_swept = any_swept(turn, edge_turns);
+    eprintln!("DIAG core allow_mixed_saddle={allow_mixed_saddle} has_swept={has_swept} edges={edges:?} sizes={each:?}");
     let edge_order = order.map_or_else(|| b.edge_list(), |o| o.edges.as_slice());
     let picked = match each_once(edge_order, edges) {
         Ok(p) => p,
