@@ -54,7 +54,7 @@ use solidcore::offset::offset_executive::past_axis::torus_grown_past_its_hole;
 use solidcore::offset::offset_executive::tube_pinch::offset_with_pinched_rims;
 use solidcore::offset::offset_faces::{
     may_rest_on_edges, outward_move, rounds_left_on_edges as rounds_left_on_edges_of,
-    slide_out_with_fillets, OffsetFacesExecutive, OffsetFacesRefusal,
+    slide_with_tangent_faces, OffsetFacesExecutive, OffsetFacesRefusal,
 };
 use solidcore::offset::thin_features::shell_brep_with_walls;
 use solidcore::offset::wall_room::{
@@ -1238,8 +1238,10 @@ fn carry_face_attributes(b: &Brep, f: FaceId, made: &mut Brep) -> solidcore::Res
 /// then translate it. Lengths are in mm. The remaining faces stay on their supports and
 /// extend or trim to meet it, except the fillets in the inside corners of a flat face moved
 /// straight out, or straight in where the body reaches deeper behind the face than the move: they
-/// follow it at their sizes, as in [`offset_faces`]. Returns `false` without rebuilding for an
-/// invariant support.
+/// follow it at their sizes, as in [`offset_faces`]. Smooth curved neighbours also translate
+/// with a flat where their boundaries slide on invariant walls and nothing obstructs the move,
+/// preserving their sections even without blend definitions. Returns `false` without rebuilding
+/// for an invariant support.
 ///
 /// # Errors
 /// [`Error::Argument`] for an invalid record face, a body that is not an outward solid,
@@ -1479,20 +1481,28 @@ fn transform_face_once(
         if angle == 0.0 && matches!(surface.kind(), SurfaceKind::Plane(_)) {
             let by = Vec3::from_array(translate);
             match moved_with_fillets(k, b, picked, by, &surface, contract, expect, kept) {
-                Ok(Ok(false)) => {}
-                Ok(stop) => return Ok(stop),
+                Ok(Ok(false)) => eprintln!("DIAG reblend did not take the face"),
+                Ok(stop) => {
+                    eprintln!("DIAG reblend returning {stop:?}");
+                    return Ok(stop);
+                }
                 Err(e) if e.is_cancelled() => return Ok(Err(status(e, &in_order(order)))),
                 Err(_) => {}
             }
-            // (solidcraft#38382) a slot or a notch through the fillet stops that: the flat and
-            // the pieces of fillet beside it then move as one, where nothing is in the way
-            match slid_out_with_fillets(k, b, picked, by, contract, expect, kept) {
-                Ok(Ok(false)) => {}
-                Ok(stop) => return Ok(stop),
+            // Smooth curved patches can move with the flat without reconstructing a fillet:
+            // also an imported curvature round, inward or outward (solidcraft#43144), and
+            // pieces cut by a slot or notch (solidcraft#38382). The kernel proves clearance.
+            match slid_with_tangent_faces(k, b, picked, by, contract, expect, kept) {
+                Ok(Ok(false)) => eprintln!("DIAG slide contract did not accept the move"),
+                Ok(stop) => {
+                    eprintln!("DIAG slide contract returning {stop:?}");
+                    return Ok(stop);
+                }
                 Err(e) if e.is_cancelled() => return Ok(Err(status(e, &in_order(order)))),
-                Err(_) => {}
+                Err(e) => eprintln!("DIAG slide error {e:?}"),
             }
         }
+        eprintln!("DIAG transform using top-only local operation");
         if let Err(e) = local_operation_simple(k, b, &[picked], vec![surface]) {
             return Ok(Err(status(e, &in_order(order))));
         }
@@ -1562,14 +1572,14 @@ fn moved_with_fillets(
     )
 }
 
-/// Moves the flat face `picked` of `b` out by `by` as one with the pieces of fillet in its inside
-/// corners ([`slide_out_with_fillets`]). `false`, with `b` as it came in, where that move does not
+/// Moves the flat face `picked` of `b` by `by` as one with its smooth curved neighbours
+/// ([`slide_with_tangent_faces`]). `false`, with `b` as it came in, where that move does not
 /// apply or the body made does not meet `expect` under `contract`; the operation's error only
 /// where the check of the body made was cancelled or ran out of fuel.
 ///
 /// # Errors
 /// The kernel's, from finding the fillets, the move or the proof; `b` is then as it came in.
-fn slid_out_with_fillets(
+fn slid_with_tangent_faces(
     k: &mut Kernel,
     b: &mut Brep,
     picked: FaceId,
@@ -1580,7 +1590,7 @@ fn slid_out_with_fillets(
 ) -> solidcore::Result<Result<bool>> {
     b.with_rollback(
         |b| {
-            if !slide_out_with_fillets(k, b, picked, by)? {
+            if !slide_with_tangent_faces(k, b, picked, by)? {
                 return Ok(Ok(false));
             }
             let moved = std::mem::take(b);

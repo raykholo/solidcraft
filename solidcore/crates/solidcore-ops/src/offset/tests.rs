@@ -7906,6 +7906,155 @@ fn transform_face_retrims_two_tangent_step_rounds() {
     }
 }
 
+/// The issue's 60 x 40 x 30 block with one top edge blended at size 4, read as an
+/// imported surface: the definition is replaced by its NURBS form, as STEP carries it.
+fn block_with_imported_top_blend(kind: Blend) -> Body {
+    use solidcore_record::brep::Surface;
+
+    let b = make_box([0.0; 3], [60.0, 40.0, 30.0]).unwrap();
+    let e = edge_at(&b, [60.0, 20.0, 30.0]);
+    blend(&b, kind, &[e], &[4.0], &[], Corners::Filled)
+        .unwrap_or_else(|e| panic!("{kind:?}: blend: {e:?}"));
+    let (mut record, _) = b.to_record().unwrap();
+    let mut nets = 0;
+    for f in &mut record.faces {
+        if matches!(f.surface, Surface::Blend { .. }) {
+            f.surface = f
+                .nurbs
+                .take()
+                .unwrap_or_else(|| panic!("{kind:?}: no net"))
+                .into_inner();
+            nets += 1;
+        }
+    }
+    assert_eq!(nets, 1, "{kind:?}: one blend definition removed");
+    Body::from_record(&record, true)
+        .unwrap_or_else(|e| panic!("{kind:?}: import: {e:?}"))
+        .0
+}
+
+/// solidcraft#43144: the top and the imported G2 face must translate together. Equal-area
+/// curvature and circular rounds both remove 40 * (1 - pi/4) * 4^2 from the block. At height
+/// 24 the volume is 57_462.6548245744 mm^3, with 7 faces, 15 edges and 10 vertices, not the
+/// 58_422.6548245744 mm^3 and 8 faces of the old 4 x 6 x 40 strip. The rails move from
+/// (56, y, 30), (60, y, 26) to (56, y, 24), (60, y, 20). Raising the top preserves the same
+/// section too. A quarter turn about x checks an inward move in the positive-y direction.
+#[test]
+#[allow(clippy::disallowed_methods)] // placement and closed-form oracle, not ops geometry
+fn transform_face_carries_an_imported_curvature_round_without_rebuilding_its_section() {
+    use solidcore::offset::offset_faces::slide_with_tangent_faces;
+
+    all_fixes();
+    for (kind, turned, direct) in [
+        (Blend::Curvature, false, true),
+        (Blend::Curvature, false, false),
+        (Blend::Curvature, true, false),
+        (Blend::Round, false, false),
+    ] {
+        for d in [-6.0, 2.0] {
+            let case = format!("{kind:?}, turned {turned}, direct {direct}, move {d}");
+            let b = block_with_imported_top_blend(kind);
+            let place = |[x, y, z]| if turned { [x, -z, y] } else { [x, y, z] };
+            if turned {
+                b.transform(&[
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ])
+                .unwrap_or_else(|e| panic!("{case}: turn: {e:?}"));
+            }
+            let o = order(&b);
+            let f = through(&b, &o, place([30.0, 20.0, 30.0]));
+            let by = place([0.0, 0.0, d]);
+            let moved = if direct {
+                session::with_body("SlideWithTangentFaces", &b, |k, b| {
+                    slide_with_tangent_faces(k, b, o.faces[f], Point3::from_array(by))
+                })
+            } else {
+                transform_face_with(
+                    &b,
+                    &o,
+                    f,
+                    Motion {
+                        translate: by,
+                        origin: [0.0; 3],
+                        axis: place([0.0, 0.0, 1.0]),
+                        angle: 0.0,
+                    },
+                    Contract::Closed,
+                )
+            }
+            .unwrap_or_else(|e| panic!("{case}: move: {e:?}"));
+            assert!(moved, "{case}: moved");
+            b.check_solid()
+                .unwrap_or_else(|e| panic!("{case}: check: {e:?}"));
+            let want = 60.0 * 40.0 * (30.0 + d) - 40.0 * (1.0 - PI / 4.0) * 16.0;
+            let got = volume(&b);
+            assert!(rel(got, want) < 1e-8, "{case}: {got} not {want}");
+            assert_eq!(
+                b.counts()
+                    .unwrap_or_else(|e| panic!("{case}: counts: {e:?}")),
+                [7, 15, 10],
+                "{case}"
+            );
+            let (record, _) = b
+                .to_record()
+                .unwrap_or_else(|e| panic!("{case}: record: {e:?}"));
+            for y in [0.0, 40.0] {
+                for p in [[56.0, y, 30.0 + d], [60.0, y, 26.0 + d]] {
+                    let p = place(p);
+                    assert!(
+                        record
+                            .vertices
+                            .iter()
+                            .any(|v| v.point.iter().zip(p).all(|(a, b)| (a - b).abs() < 1e-7)),
+                        "{case}: missing rail end {p:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A neighbouring sharp transition must still trim on its own support. The 4 x 4 chamfer
+/// at the same top edge lies on x + z = 86. Lowering the top by 1 leaves the triangle with
+/// legs 3 at the corner, not the original triangle translated: V = 60*40*29 - 40*3*3/2.
+#[test]
+fn transform_face_keeps_a_chamfer_on_its_own_plane() {
+    all_fixes();
+    let b = make_box([0.0; 3], [60.0, 40.0, 30.0]).unwrap();
+    let e = edge_at(&b, [60.0, 20.0, 30.0]);
+    blend(&b, Blend::Chamfer, &[e], &[4.0], &[], Corners::Filled).unwrap();
+    let o = order(&b);
+    let f = through(&b, &o, [30.0, 20.0, 30.0]);
+    assert!(transform_face(
+        &b,
+        &o,
+        f,
+        [0.0, 0.0, -1.0],
+        [0.0; 3],
+        [0.0, 0.0, 1.0],
+        0.0,
+    )
+    .unwrap());
+    b.check_solid().unwrap();
+    assert!(rel(volume(&b), 69_420.0) < 1e-10);
+    assert_eq!(b.counts().unwrap(), [7, 15, 10]);
+    let (record, _) = b.to_record().unwrap();
+    for y in [0.0, 40.0] {
+        assert!(
+            record.vertices.iter().any(|v| {
+                v.point
+                    .iter()
+                    .zip([57.0, y, 29.0])
+                    .all(|(a, b)| (a - b).abs() < 1e-7)
+            }),
+            "y {y}: chamfer end"
+        );
+    }
+}
+
 #[test]
 fn transform_face_on_an_invariant_plane_preserves_topology_and_origins() {
     use crate::history::{recorded, Change, FaceOrigin, Made};
@@ -29509,7 +29658,7 @@ fn a_flat_face_moved_out_takes_a_fillet_along_that_a_seam_and_a_slot_part() {
 #[test]
 #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
 fn a_flat_face_and_its_cut_fillet_move_as_one_only_where_nothing_is_in_the_way() {
-    use solidcore::offset::offset_faces::slide_out_with_fillets;
+    use solidcore::offset::offset_faces::slide_with_tangent_faces;
     all_fixes();
     let join = |a: Body, b: Body, op| crate::boolean::boolean(a, b, op).unwrap().unwrap();
     let block = make_box([-20.0, -15.0, -20.0], [40.0, 30.0, 20.0]).unwrap();
@@ -29530,7 +29679,7 @@ fn a_flat_face_and_its_cut_fillet_move_as_one_only_where_nothing_is_in_the_way()
     for (d, moves) in [(2.0, false), (0.5, true)] {
         let up = Point3::new(0.0, 0.0, d);
         let made = session::with_body("SlideOutWithFillets", &part, |k, b| {
-            slide_out_with_fillets(k, b, f, up)
+            slide_with_tangent_faces(k, b, f, up)
         })
         .unwrap();
         assert_eq!(made, moves, "moved {d}");
@@ -29557,7 +29706,7 @@ fn a_flat_face_and_its_cut_fillet_move_as_one_only_where_nothing_is_in_the_way()
 #[test]
 #[allow(clippy::disallowed_methods, clippy::too_many_lines)] // derived oracle and paired routes
 fn a_raised_plate_takes_both_clipped_rib_feet_and_their_end_edges_along() {
-    use solidcore::offset::offset_faces::slide_out_with_fillets;
+    use solidcore::offset::offset_faces::slide_with_tangent_faces;
 
     #[derive(Clone, Copy)]
     struct Part {
@@ -29665,7 +29814,7 @@ fn a_raised_plate_takes_both_clipped_rib_feet_and_their_end_edges_along() {
             let by = place([0.0, 0.0, p.rise]);
             let moved = if direct {
                 session::with_body("SlideOutWithFillets", &body, |k, b| {
-                    slide_out_with_fillets(k, b, o.faces[face], Point3::from_array(by))
+                    slide_with_tangent_faces(k, b, o.faces[face], Point3::from_array(by))
                 })
                 .unwrap()
             } else {
