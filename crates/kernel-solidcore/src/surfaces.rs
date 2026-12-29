@@ -7234,9 +7234,16 @@ mod imp {
         let how =
             solidcore_ops::sweep::railed::RailLoft { cap: false, homogeneous_spacing, ..solidcore_ops::sweep::railed::RailLoft::relative(1e-4) };
         let skin = crate::watch::under_stop(|| solidcore_ops::sweep::railed::skin_rail_stations(&rows, &stations.contacts, &how, leaves))
-            .map_err(|e| failed(format!("surface loft: {e}")))?;
-        let (record, _) = skin.to_record().map_err(|e| failed(format!("surface loft: {e}")))?;
-        Ok((record, None))
+            .map_err(|e| crate::body::ops_failure("surface loft", e))?;
+        let ops = |e| crate::body::ops_failure("surface loft", e);
+        let (record, order) = skin.to_record().map_err(ops)?;
+        // Each face by the curves whose middle, at a row where the skin is split, lies on it.
+        let middles = stations.contact_middles()?;
+        let points: Vec<[f64; 3]> = middles.iter().map(|(_, p)| [p.x, p.y, p.z]).collect();
+        let size = middles.iter().zip(middles.iter().cycle().skip(1)).map(|((_, p), (_, q))| p.dist(*q)).fold(0.0, f64::max);
+        let near = skin.face_distances_within(&order, &points, 1e-6 * size).map_err(ops)?;
+        let sources = near.iter().map(|face| face.iter().zip(&middles).filter(|(d, _)| d.is_some()).map(|(_, (k, _))| *k).collect()).collect();
+        Ok((record, Some(sources)))
     }
 
     /// Whether every strip of the sheet [`lofted`] skins through its rows `sections` has no area

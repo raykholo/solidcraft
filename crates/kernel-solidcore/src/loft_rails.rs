@@ -275,6 +275,23 @@ pub(crate) struct RailedRows {
     pub contacts: Vec<usize>,
 }
 
+impl RailedRows {
+    /// The middle of every curve of every contact row, with the curve's place in its row. Each wall
+    /// of the pieces the skin is split into ends at such a row, so these points tell which curves a
+    /// wall comes from.
+    pub(crate) fn contact_middles(&self) -> Result<Vec<(usize, Vec3)>> {
+        let lost = || KernelError::Failed("loft: a contact row's curve has no middle".into());
+        let rows = self.contacts.iter().map(|i| self.curves.get(*i).ok_or_else(lost));
+        let mut out = Vec::new();
+        for row in rows {
+            for (k, c) in row?.iter().enumerate() {
+                out.push((k, point_at(c, 0.5).ok_or_else(lost)?));
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// [`railed`] with the contact rows the skin must split at. The shared kernel computes
 /// those events only for the whole-height bounded turn; other constructions keep their rows.
 pub(crate) fn railed_with_contacts(

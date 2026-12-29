@@ -2064,7 +2064,8 @@ fn kept_direction_lost(
         .map_err(|_| invalid("two loft sections sit on top of each other"))?;
     for (&lo, &hi) in cuts.iter().zip(cuts.iter().skip(1)) {
         k.check_cancelled(OP)?;
-        let loci = guides.map(|(start, delta)| polygon_guide(a, b, start, delta, lo, hi));
+        let loci =
+            guides.map(|(start, delta)| polygon_guide(a, b, [start, delta], closed, [lo, hi]));
         let [Some(p), Some(q)] = loci else {
             return Err(invalid("a polygon guide's edge"));
         };
@@ -2123,14 +2124,19 @@ fn homothetic_lines(a: &[(Plain, NurbCurve)], b: &[(Plain, NurbCurve)]) -> bool 
 fn polygon_guide(
     a: &[(Plain, NurbCurve)],
     b: &[(Plain, NurbCurve)],
-    start: f64,
-    delta: f64,
-    lo: f64,
-    hi: f64,
+    [start, delta]: [f64; 2],
+    closed: bool,
+    [lo, hi]: [f64; 2],
 ) -> Option<[[Ivl; 3]; 3]> {
     #[allow(clippy::cast_precision_loss)] // at most MAX_CURVES
     let count = a.len() as f64;
     let lifted = (start + delta * (0.5 * (lo + hi))).floor();
+    // An open wire's last end belongs to its last edge; a closed one goes on at the first.
+    let lifted = if closed {
+        lifted
+    } else {
+        lifted.min(count - 1.0)
+    };
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // reduced to one lap
     let edge = lifted.rem_euclid(count) as usize;
     let (p, q) = (
@@ -3204,6 +3210,36 @@ fn certify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wire of the three sides (0,-1) (1,-1) (1,1) (-1,1/2). A guide that stays on its last
+    /// end, wire parameter 3, is at (-1,1/2) where the wire is open. The same parameter of a
+    /// closed wire of three curves is its first point again.
+    #[test]
+    fn a_guide_on_the_last_end_of_an_open_wire_stays_there() {
+        let corners = [[0.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 0.5]];
+        let wire: Vec<_> = corners
+            .iter()
+            .zip(corners.iter().skip(1))
+            .map(|(p, q)| {
+                let points = vec![[p[0], p[1], 0.0, 1.0], [q[0], q[1], 0.0, 1.0]];
+                let plain = plain_of(&SectionCurve {
+                    degree: 1,
+                    knots: vec![0.0, 0.0, 1.0, 1.0],
+                    points,
+                })
+                .unwrap();
+                let nurb = plain.nurb().unwrap();
+                (plain, nurb)
+            })
+            .collect();
+        for (closed, [x, y]) in [(false, [-1.0, 0.5]), (true, [0.0, -1.0])] {
+            let net = polygon_guide(&wire, &wire, [3.0, 0.0], closed, [0.0, 1.0]).unwrap();
+            for [gx, gy, _] in net {
+                assert!((gx.mid() - x).abs() < 1e-12, "closed {closed}: {gx:?}");
+                assert!((gy.mid() - y).abs() < 1e-12, "closed {closed}: {gy:?}");
+            }
+        }
+    }
 
     /// The moving contact crosses vertices 1 and 0 on its shorter lift, at 7/88 and
     /// 57/88. Reversing the loft complements the fractions; swapping guides or

@@ -3808,6 +3808,12 @@ mod imp {
     /// `body`, a loft through `sections` (`first` as [`loft`] takes it), with the roles and the
     /// history its faces and walls have.
     fn loft_roles(body: Body, sections: &[(Plane, Vec<Piece>)], first: usize) -> Result<Body> {
+        loft_roles_past(body, sections, first, &[])
+    }
+
+    /// [`loft_roles`] of a loft whose walls are split between its sections: `inside` has a point on
+    /// each part of a wall that doesn't reach the first section.
+    fn loft_roles_past(body: Body, sections: &[(Plane, Vec<Piece>)], first: usize, inside: &[Seed]) -> Result<Body> {
         let (Some((start, lead)), Some(last)) = (sections.get(first), sections.get(if first == 0 { sections.len().saturating_sub(1) } else { 0 }))
         else {
             return Err(KernelError::Invalid("loft sections".into()));
@@ -3826,7 +3832,7 @@ mod imp {
                 Piece { seg: x.seg, numbers: all.into_iter().collect(), drawn: x.drawn, joins_previous: false }
             })
             .collect();
-        let roles = roles(&body, start, Some(&last.0), &seeds(start, &columns, |q| q), &[], false)?;
+        let roles = roles(&body, start, Some(&last.0), &seeds(start, &columns, |q| q), inside, false)?;
         with_history(body, &roles, &columns)
     }
 
@@ -3875,9 +3881,10 @@ mod imp {
             let rows: Vec<Vec<_>> = all.curves.iter().map(|row| row.iter().map(crate::loft_rails::loft_curve).collect()).collect();
             let how = RailLoft { cap: true, ends, homogeneous_spacing, ..RailLoft::relative(1e-4) };
             let skin = crate::watch::under_stop(|| solidcore_ops::sweep::railed::skin_rail_stations(&rows, &all.contacts, &how, PLAIN_ENDS.0))
-                .map_err(|e| KernelError::Failed(format!("loft: {e}")))?;
-            let (record, _) = skin.to_record().map_err(|e| KernelError::Failed(format!("loft: {e}")))?;
-            return loft_roles(body_from_record(&record, "loft")?, sections, first);
+                .map_err(|e| crate::body::ops_failure("loft", e))?;
+            let (record, _) = skin.to_record().map_err(|e| crate::body::ops_failure("loft", e))?;
+            let inside: Vec<Seed> = all.contact_middles()?.into_iter().map(|(piece, at)| Seed { at, piece, exact: false }).collect();
+            return loft_roles_past(body_from_record(&record, "loft")?, sections, first, &inside);
         }
         let curves: Vec<Vec<_>> = all.curves.iter().map(|row| row.iter().map(rows_curve).collect()).collect();
         let options = solidcore_ops::sweep::LoftOptions { homogeneous_spacing, ..Default::default() };
