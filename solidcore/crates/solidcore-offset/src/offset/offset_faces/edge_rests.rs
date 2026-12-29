@@ -496,7 +496,9 @@ fn lies_on(k: &Kernel, points: &[Point3], surface: &Surface, tol: f64) -> Result
 
 const FOLLOW: &str = "offset::offset_faces::edge_rests::follow";
 
+#[track_caller]
 fn cannot_follow() -> SolidError {
+    eprintln!("P42589 cannot_follow {}", core::panic::Location::caller());
     SolidError::invalid_input(
         FOLLOW,
         "the fillet beside this face rests on an edge, so it cannot follow the face",
@@ -588,7 +590,9 @@ impl Contacts {
             if held.contains(&face) {
                 continue;
             }
-            match self.held_by(k, b, face) {
+            let answer = self.held_by(k, b, face);
+            eprintln!("P42589 held_by {face:?} {answer:?}");
+            match answer {
                 Ok(true) => return Ok(face),
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),
                 // (a face whose surface or edges cannot be read this way is another one)
