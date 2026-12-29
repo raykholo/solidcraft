@@ -4377,6 +4377,22 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             if access.geometry_edge(solver)? != edge {
                 continue;
             }
+            // A partial tangent rollover changes the supports after the pretrace ball
+            // check. Recovery retains those supports when its retrace fails. Judge them
+            // before sizing the original faces: their smooth boundary marks where the
+            // rollover starts, not where a ball rolling on the face beyond stops fitting.
+            // Only an already failed rollover is diagnosed here; a built round keeps its
+            // result. Reuse the regularity refusal's geometry and sizing, not a second
+            // construction or a search by building at other radii.
+            let judged = ignore(access.creation_ball_is_regular(k, solver))?;
+            eprintln!("DIAG rollover refusal: station={judged:?}, failure={failed:?}");
+            if let Some((station, _)) = judged
+                && station.ball
+                && !station.law
+                && station.check == BallCheck::NotEnclosed
+            {
+                self.refuse_irregular_balls(k, access)?;
+            }
             let Some(fit) = access.creation_solver_fit(solver)? else {
                 break;
             };
@@ -5284,6 +5300,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 continue;
             }
             let (mut first, const_radius) = access.creation_ball_is_regular(k, solver)?;
+            eprintln!("DIAG regularity refusal: index={index}, station={first:?}, constant={const_radius}");
             // (#16768) a collapsed offset whose ball zone is open at an end of the edge is the
             // collapsed-offset refusal's (#2401, `refuse_collapsed_offsets`), which names the
             // size that builds: left to it; one whose zone closes at both ends onto a single

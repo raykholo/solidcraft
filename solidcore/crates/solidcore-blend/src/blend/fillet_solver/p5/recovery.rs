@@ -1998,11 +1998,14 @@ impl Recovery<'_> {
                     }
                 }
                 let ends = self.end_sections(current_geom)?;
-                if ends.iter().all(Option::is_none) {
+                eprintln!("DIAG rollover retrace: geom={current_geom:?}, type={geom_type:?}, first={first}, last={last}");
+                let retraced = if ends.iter().all(Option::is_none) {
                     ops.recalc(self, current_geom, analytic, direction)
                 } else {
                     ops.recalc_through(self, current_geom, analytic, direction, &ends)
-                }?;
+                };
+                eprintln!("DIAG rollover retrace: geom={current_geom:?}, result={retraced:?}");
+                retraced?;
                 for &vertex in &end_vertices {
                     ops.end_vertex(self, vertex, current_geom)?;
                 }

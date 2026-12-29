@@ -2061,6 +2061,22 @@ fn a_rim_round_partly_on_the_top_rolls_onto_the_foot_round_partway() {
     }
 }
 
+/// A post of radius 10, height 20, with a side boss of radius 5.8 at z = 10 and its foot rounded 4.
+fn post_with_rounded_side_boss() -> Body {
+    use solidcore_ops::affine::{rotation, translation};
+    let boss = make_cylinder([0.0; 3], 5.8, 20.0).unwrap();
+    // its axis turned from +Z to -Y
+    boss.transform(&rotation([0.0; 3], [1.0, 0.0, 0.0], PI / 2.0).unwrap())
+        .unwrap();
+    boss.transform(&translation([0.0, 0.0, 10.0]).unwrap())
+        .unwrap();
+    let post = make_cylinder([0.0; 3], 10.0, 20.0).unwrap();
+    let b = boolean(post, boss, BooleanOp::Union).unwrap().unwrap();
+    let foot = edge_near(&b, [0.0, -10.0, 15.8]);
+    blend(&b, Blend::Round, &[foot], &[4.0], &[], Corners::Filled).unwrap();
+    b
+}
+
 /// SolidCraft #36528: a post of radius 10 from z = 0 to 20 with a side boss of radius 5.8 about
 /// the line x = 0, z = 10, out to y = -20, its foot rounded 4, then both rims of the post rounded
 /// `r`.
@@ -2087,19 +2103,9 @@ fn a_rim_round_partly_on_the_top_rolls_onto_the_foot_round_partway() {
 /// along the contact line. What the intersection traced beside the line was a crease to trim
 /// the round at.
 fn assert_rims_past_a_rounded_side_boss_build(sizes: &[f64]) {
-    use solidcore_ops::affine::{rotation, translation};
     fixes();
     for &r in sizes {
-        let boss = make_cylinder([0.0; 3], 5.8, 20.0).unwrap();
-        // its axis turned from +Z to -Y
-        boss.transform(&rotation([0.0; 3], [1.0, 0.0, 0.0], PI / 2.0).unwrap())
-            .unwrap();
-        boss.transform(&translation([0.0, 0.0, 10.0]).unwrap())
-            .unwrap();
-        let post = make_cylinder([0.0; 3], 10.0, 20.0).unwrap();
-        let b = boolean(post, boss, BooleanOp::Union).unwrap().unwrap();
-        let foot = edge_near(&b, [0.0, -10.0, 15.8]);
-        blend(&b, Blend::Round, &[foot], &[4.0], &[], Corners::Filled).unwrap();
+        let b = post_with_rounded_side_boss();
         let rims = [
             edge_at(&b, [-8.0, -6.0, 20.0]),
             edge_at(&b, [-8.0, -6.0, 0.0]),
@@ -2143,6 +2149,70 @@ fn rim_rounds_that_roll_onto_a_side_boss_s_foot_round_partway_sew_in() {
 #[test]
 fn rim_rounds_that_roll_onto_a_side_boss_s_foot_round_partway_close() {
     assert_rims_past_a_rounded_side_boss_build(&[1.0, 3.5, 3.9]);
+}
+
+/// Past the foot round, the ball must still fit the support it rolls onto. At x = 0 the
+/// foot's spine is S = (0, -14, 19.8), its second derivative with respect to x is
+/// (0, 1/14, -1/9.8), and the upper rim ball's centre is C = (0, -14 + A, 20 - r),
+/// A = sqrt(8.4 r + 15.96). The second derivative of |C - S(x)|² / 2 there is
+/// (10 - r)/9.8 - A/14. It vanishes at the smaller root of
+/// 196 r² - 4726.736 r + 18067.2016 = 0, between 4.763 and 4.764 mm; beyond it this
+/// contact is a distance maximum, not a ball enclosed by the foot. The regularity refusal
+/// must size that obstruction, not the 0.2 mm at which rollover first starts. A smaller
+/// round of 4.5 mm remains regular and builds. Turned half a turn about Z, the same part
+/// checks the opposite boss orientation; the bottom rim is the mirror in z = 10.
+#[test]
+fn rim_rounds_past_a_side_boss_name_the_rolled_support_limit() {
+    use solidcore_ops::affine::rotation;
+    fixes();
+    for (turn, sign) in [(0.0, 1.0), (PI, -1.0)] {
+        for r in [4.5, 4.9, 5.0] {
+            let case = format!("turn {turn}, r {r}");
+            let b = post_with_rounded_side_boss();
+            let matrix = rotation([0.0; 3], [0.0, 0.0, 1.0], turn)
+                .unwrap_or_else(|e| panic!("{case}: rotation: {e:?}"));
+            b.transform(&matrix)
+                .unwrap_or_else(|e| panic!("{case}: transform: {e:?}"));
+            let rims = [
+                edge_at(&b, [-8.0 * sign, -6.0 * sign, 20.0]),
+                edge_at(&b, [-8.0 * sign, -6.0 * sign, 0.0]),
+            ];
+            let made = blend(&b, Blend::Round, &rims, &[r, r], &[], Corners::Filled);
+            if r < 4.9 {
+                made.unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let report = b
+                    .check(CheckLevel::All)
+                    .unwrap_or_else(|e| panic!("{case}: check: {e:?}"));
+                assert!(report.is_valid(), "{case}: {report}");
+                // At the symmetry plane, the contact is r/(4+r) from C towards S.
+                let reach = 4.0 + r;
+                let a = (8.4 * r + 15.96).sqrt();
+                let y = (-14.0 + 4.0 * a / reach) * sign;
+                let z = 20.0 - r + r * (r - 0.2) / reach;
+                edge_near(&b, [0.0, y, z]);
+                edge_near(&b, [0.0, y, 20.0 - z]);
+                continue;
+            }
+            match made {
+                Err(Error::TooLarge {
+                    size,
+                    kind: FitKind::Radius,
+                    why: Some(RoomReason::BallDoesNotFit),
+                    below,
+                    ..
+                }) => {
+                    // `below` is the geometric bound; `size` may be 0 when the existing
+                    // fit validation cannot build immediately below that bound.
+                    let limit = below.unwrap_or(size);
+                    assert!(
+                        (4.5..4.764).contains(&limit),
+                        "{case}: limit {limit}, fitted size {size}; 4.5 builds"
+                    );
+                }
+                other => panic!("{case}: expected the foot's curvature limit, got {other:?}"),
+            }
+        }
+    }
 }
 
 /// A real miss between the sections that propose the rollover (#15767 review): the foot round

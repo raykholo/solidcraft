@@ -1,0 +1,1 @@
+blend: a failed tangent rollover sizes the ball against the support it reached before reporting the original face boundary (#36528)
