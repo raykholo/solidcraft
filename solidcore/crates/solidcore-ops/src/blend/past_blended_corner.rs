@@ -46,7 +46,7 @@ pub(super) fn fill(
         _ => return Ok(None),
     };
     if each.len() != edges.len() || !each.iter().all(|r| r.is_finite() && *r > 0.0) {
-        return Ok(None);
+        return { eprintln!("P42647 fill no at {}", line!()); Ok(None) };
     }
     let may = read_body(CALL, body, |_, b| {
         let all = order.map_or_else(|| b.edge_list(), |o| o.edges.as_slice());
@@ -58,7 +58,7 @@ pub(super) fn fill(
         }
     })?;
     if !may {
-        return Ok(None);
+        return { eprintln!("P42647 fill no at {}", line!()); Ok(None) };
     }
     let (copy, copy_order, planned_on) = copied(body, order)?;
     let fills = with_body(CALL, &copy, |k, b| {
@@ -71,7 +71,7 @@ pub(super) fn fill(
         }
     })?;
     let Some(fills) = fills else {
-        return Ok(None);
+        return { eprintln!("P42647 fill no at {}", line!()); Ok(None) };
     };
     // planning may have built trims on the first copy
     let (mut out, seen) = body.copy_counted()?;
@@ -86,29 +86,36 @@ pub(super) fn fill(
     })??;
     for fill in &fills {
         let Some(piece) = piece(fill, contract)? else {
-            return Ok(None);
+            return { eprintln!("P42647 fill no at {}", line!()); Ok(None) };
         };
         // it stands on the walls and in the open: anything of the part inside it is not planned for
-        if boolean_with(piece.copy()?, out.copy()?, BooleanOp::Intersect, contract)?.is_some() {
-            return Ok(None);
+        eprintln!("P42647 piece volume={:?} counts={:?} part={:?}", piece.volume(1e-9), piece.counts(), out.counts());
+        let inside = boolean_with(piece.copy()?, out.copy()?, BooleanOp::Intersect, contract);
+        eprintln!("P42647 inside {:?}", inside.as_ref().map(|b| b.as_ref().map(|b| (b.volume(1e-9).ok(), b.counts().ok()))).map_err(|e| format!("{e:?}")));
+        if inside?.is_some() {
+            return { eprintln!("P42647 fill no at {}", line!()); Ok(None) };
         }
         let [made, hidden] = read_body(CALL, &piece, |k, b| {
             Ok(Ok::<_, Error>(kernel::faces_of(k, b, fill)?))
         })??;
         tag_step_end_faces(&piece, &made)?;
         hide(&piece, &hidden)?;
-        let Some(joined) = boolean_with(out, piece, BooleanOp::Union, contract)? else {
-            return Ok(None);
+        let joined = boolean_with(out, piece, BooleanOp::Union, contract);
+        eprintln!("P42647 joined {:?}", joined.as_ref().map(|b| b.as_ref().map(|b| (b.volume(1e-9).ok(), b.counts().ok()))).map_err(|e| format!("{e:?}")));
+        let Some(joined) = joined? else {
+            return { eprintln!("P42647 fill no at {}", line!()); Ok(None) };
         };
         out = joined;
         if any_hidden(&out)? {
-            return Ok(None);
+            return { eprintln!("P42647 fill no at {}", line!()); Ok(None) };
         }
     }
     if out.solid_count()? != solids {
-        return Ok(None);
+        return { eprintln!("P42647 fill no at {}", line!()); Ok(None) };
     }
-    with_body(CALL, &out, |k, b| done(k, b, expect, contract))??;
+    let finished = with_body(CALL, &out, |k, b| done(k, b, expect, contract));
+    eprintln!("P42647 done {:?}", finished.as_ref().map(|r| r.as_ref().map(|_| ()).map_err(|e| format!("{e:?}"))).map_err(|e| format!("{e:?}")));
+    finished??;
     let made = take_step_end_faces(&out)?;
     if !body.take_from_unchanged(&out, seen) {
         return Err(Error::ChangedMeanwhile);
