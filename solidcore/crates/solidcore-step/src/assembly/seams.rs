@@ -914,8 +914,34 @@ impl Assembly<'_> {
     /// refusal names every such face (up to [`MAX_NAMED_FAILURES`]), the first first, so a reader
     /// that leaves out the faces a refusal names leaves them out together.
     pub(crate) fn add_seams(&mut self, shells: &mut [Vec<(u32, bool)>]) -> R<(usize, usize)> {
+        self.add_seams_measured(shells, |_, _, _| None)
+    }
+
+    /// After a refused reading, use the existing hull sweep for spherical rims. A finite
+    /// sampling walk can alias a turn beside a pole; a positive-weight Bézier hull clear of
+    /// the axis proves the angular branch of its whole piece. Other surfaces, and rims whose
+    /// hulls cannot prove a turn, keep the original walk. Seam construction itself is shared.
+    pub(super) fn add_seams_certified(&mut self, shells: &mut [Vec<(u32, bool)>]) -> R<(usize, usize)> {
+        self.add_seams_measured(shells, Self::spherical_winding)
+    }
+
+    fn spherical_winding(&self, surface: &BSurface, es: &[(u32, bool)]) -> Option<i64> {
+        if !matches!(surface, BSurface::Sphere { .. }) {
+            return None;
+        }
+        let ax = axis(surface)?;
+        let swept = self.sweep(es, &Perpendicular::new(&ax)).map(|s| s.turns);
+        eprintln!("POLE certified sphere winding {swept:?}, uses {es:?}");
+        swept
+    }
+
+    fn add_seams_measured(
+        &mut self,
+        shells: &mut [Vec<(u32, bool)>],
+        measure: fn(&Self, &BSurface, &[(u32, bool)]) -> Option<i64>,
+    ) -> R<(usize, usize)> {
         let mut unclosed = Vec::new();
-        let done = self.seam_faces(shells, &mut unclosed);
+        let done = self.seam_faces(shells, &mut unclosed, measure);
         let Some(first) = unclosed.first() else { return done };
         let mut why = format!("face #{first}: a face around an open surface of revolution with one bound");
         if unclosed.len() > 1 {
@@ -927,7 +953,12 @@ impl Assembly<'_> {
 
     /// [`Self::add_seams`], going on past each face with one bound around an open surface: its
     /// file face is added to `unclosed`.
-    fn seam_faces(&mut self, shells: &mut [Vec<(u32, bool)>], unclosed: &mut Vec<u64>) -> R<(usize, usize)> {
+    fn seam_faces(
+        &mut self,
+        shells: &mut [Vec<(u32, bool)>],
+        unclosed: &mut Vec<u64>,
+        measure: fn(&Self, &BSurface, &[(u32, bool)]) -> Option<i64>,
+    ) -> R<(usize, usize)> {
         let mut added = 0;
         let mut split_faces = 0;
         let mut splits = 0;
@@ -959,7 +990,11 @@ impl Assembly<'_> {
             let mut axis_turns = false;
             for (li, l) in face.loops.iter().enumerate() {
                 let Bound::Edges(es) = l else { continue };
-                let mut w = self.winding(&eval, es, periods, &poles)?;
+                let mut w = match measure(self, &surface, es) {
+                    Some(turns) => [turns, 0],
+                    None => self.winding(&eval, es, periods, &poles)?,
+                };
+                eprintln!("POLE seam face #{} loop {li} count {w:?}", face.origin);
                 // A spline closed in both directions has two possible seam curves. The rims of
                 // the band tell us which parameter wraps. Both rims must wrap the same way.
                 if dom.iter().all(Option::is_some)

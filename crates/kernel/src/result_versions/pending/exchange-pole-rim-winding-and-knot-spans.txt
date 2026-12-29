@@ -1,0 +1,1 @@
+exchange: STEP balls whose sampled rim winding misses a turn use certified hull winding after refusal; refused cone and cylinder extents are measured on exact spline knot spans (#43425)

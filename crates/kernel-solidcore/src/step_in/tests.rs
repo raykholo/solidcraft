@@ -68,6 +68,158 @@ fn rel(a: f64, b: f64) -> f64 {
     (a - b).abs() / b.abs().max(1e-9)
 }
 
+/// Simpson integration of the analytic volume oracles below, independently of any body.
+fn pole_volume_integral(f: impl Fn(f64) -> f64, a: f64, b: f64, steps: u32) -> f64 {
+    let h = (b - a) / f64::from(steps);
+    let sum: f64 = (1..steps).zip([4.0, 2.0].into_iter().cycle()).map(|(k, weight)| weight * f(a + h * f64::from(k))).sum();
+    h * (f(a) + f(b) + sum) / 3.0
+}
+
+/// Integrating along Z removes `2 sqrt(R² − |q|²)` over the union of the bore discs.
+/// For `s = sqrt(R² − |q|²)`, the planar field `q g(|q|)` has that divergence when
+/// `g = (2/3)(R³ − s³)/|q|² = (2/3)(R² + Rs + s²)/(R + s)` (also finite at zero).
+/// Green's theorem therefore gives the removed volume as the sum, over the EXPOSED circle
+/// arcs, of `r g(|c + r e(t)|) (r + c·e(t)) dt`. The overlap is counted once: the arc inside
+/// the other disc is excluded, with endpoints given by the cosine law. This is an independent
+/// one-dimensional integral, not a volume taken from the boolean or the report.
+fn ball_bore_volume(radius: f64, holes: &[(Vec3, f64)], steps: u32) -> f64 {
+    let tau = std::f64::consts::TAU;
+    let mut removed = 0.0;
+    for (i, &(c, r)) in holes.iter().enumerate() {
+        let mut arc = [0.0, tau];
+        if let Some(&(other, other_r)) = holes.iter().enumerate().find(|(j, _)| *j != i).map(|(_, h)| h) {
+            let delta = other - c;
+            let distance = delta.dot(delta).sqrt();
+            assert!(distance > (r - other_r).abs() && distance < r + other_r, "the oracle's two discs must overlap without containment");
+            let alpha = delta.y.det_atan2(delta.x);
+            let beta = ((r * r + distance * distance - other_r * other_r) / (2.0 * r * distance)).det_acos();
+            arc = [alpha + beta, alpha + tau - beta];
+        }
+        removed += pole_volume_integral(
+            |t| {
+                let (sin, cos) = t.det_sin_cos();
+                let p = c + Vec3::new(r * cos, r * sin, 0.0);
+                let s = (radius * radius - p.dot(p)).sqrt();
+                let g = (2.0 / 3.0) * (radius * radius + radius * s + s * s) / (radius + s);
+                r * g * (r + c.x * cos + c.y * sin)
+            },
+            arc[0],
+            arc[1],
+            steps,
+        );
+    }
+    (2.0 / 3.0) * tau * radius.det_powi(3) - removed
+}
+
+/// The cone height above `q` is `H(1 − |q|/R)`, hence
+/// `V = πR²H/3 − Hπr² + (H/R)J`, `J = integral_disc |q| dA`.
+/// Since `div(q |q|) = 3|q|`, Green's theorem gives
+/// `J = (r/3) integral_0^2π |c + r e(t)| (r + c·e(t)) dt`.
+/// Rotate `c` to `(d, 0)` for evaluation; rotation and reflection preserve the integral.
+fn cone_bore_volume(radius: f64, height: f64, centre: Vec3, r: f64, steps: u32) -> f64 {
+    let d = centre.dot(centre).sqrt();
+    let pi = std::f64::consts::PI;
+    let j = (r / 3.0)
+        * pole_volume_integral(
+            |t| {
+                let (sin, cos) = t.det_sin_cos();
+                let x = d + r * cos;
+                let y = r * sin;
+                (x * x + y * y).sqrt() * (r + d * cos)
+            },
+            0.0,
+            2.0 * pi,
+            steps,
+        );
+    pi * radius * radius * height / 3.0 - height * pi * r * r + (height / radius) * j
+}
+
+/// Both reported parts retain the sphere's poles / cone's apex and all axial extrema.
+/// The ball's bores overlap, so subtracting two separate bore volumes is wrong; the exposed-arc
+/// integral in `ball_bore_volume` derives the union volume. The cone's derivation is in
+/// `cone_bore_volume`. Each integral is evaluated at two resolutions as an oracle sanity check.
+/// Neither expected volume uses the model's output. The original read loses the sphere/cone
+/// face, giving an open body and zero volume; this test therefore fails without the correction.
+/// The known working single-bore neighbour guards the first reading (including its notes).
+#[test]
+fn holes_beside_poles_read_back_whole() {
+    let ball_holes = [
+        (Vec3::new(-10.486_513_090_531_433, 3.720_247_033_499_846_5, 0.0), 11.126),
+        (Vec3::new(4.798_695_824_796_868_5, 0.103_586_383_998_323_11, 0.0), 4.7993),
+    ];
+    let cone_hole = Vec3::new(4.174_554_972_487_97, 0.105_255_132_585_656_6, 0.0);
+    let neighbour = [(Vec3::new(0.0, 2.4999, 0.0), 2.5)];
+    let ball_volume = ball_bore_volume(40.997, &ball_holes, 8192);
+    let cone_volume = cone_bore_volume(24.066, 59.233, cone_hole, 4.1748, 16384);
+    assert!((ball_volume - ball_bore_volume(40.997, &ball_holes, 4096)).abs() < 1e-5);
+    assert!((cone_volume - cone_bore_volume(24.066, 59.233, cone_hole, 4.1748, 8192)).abs() < 1e-5);
+    let mut failed = Vec::new();
+    // Identity, reflection in YZ, and a proper quarter turn about Y. The last ball is also
+    // cut in reverse order: the boundary union and its volume are independent of order.
+    for (what, is_ball, pose, swapped, working) in [
+        ("ball", true, 0, false, false),
+        ("cone", false, 0, false, false),
+        ("mirrored ball", true, 1, false, false),
+        ("mirrored cone", false, 1, false, false),
+        ("turned ball, swapped bores", true, 2, true, false),
+        ("turned cone", false, 2, false, false),
+        ("working neighbour", true, 0, false, true),
+    ] {
+        let place = |p: Vec3| match pose {
+            1 => Vec3::new(-p.x, p.y, p.z),
+            2 => Vec3::new(p.z, p.y, -p.x),
+            _ => p,
+        };
+        let (mut body, mut holes, reach, size, want) = if is_ball {
+            let radius = if working { 10.0 } else { 40.997 };
+            (
+                sphere(Vec3::ZERO, radius).unwrap(),
+                if working { neighbour.to_vec() } else { ball_holes.to_vec() },
+                if working { 30.0 } else { 122.991 },
+                Vec3::new(2.0 * radius, 2.0 * radius, 2.0 * radius),
+                if working { ball_bore_volume(radius, &neighbour, 8192) } else { ball_volume },
+            )
+        } else {
+            let section = [Vec2::ZERO, Vec2::new(24.066, 0.0), Vec2::new(0.0, 59.233)];
+            // Reversing the plane's x direction mirrors the cone without inverting its side.
+            let plane = Plane { origin: Vec3::ZERO, x: place(Vec3::X), y: place(Vec3::Z) };
+            let region = Region2 { outer: Loop2::polygon(&section), holes: Vec::new() };
+            let mut bodies = revolve(&plane, &[region], Vec2::ZERO, Vec2::Y, std::f64::consts::TAU).unwrap();
+            assert_eq!(bodies.len(), 1);
+            let expected = if pose == 2 { Vec3::new(59.233, 48.132, 48.132) } else { Vec3::new(48.132, 48.132, 59.233) };
+            (bodies.pop().unwrap(), vec![(cone_hole, 4.1748)], 177.699, expected, cone_volume)
+        };
+        if swapped {
+            holes.reverse();
+        }
+        for (centre, radius) in holes {
+            let tool = cylinder(place(centre - Vec3::Z * reach), place(Vec3::Z), radius, 2.0 * reach).unwrap();
+            body = boolean(&body, &tool, BoolOp::Cut).unwrap().unwrap();
+        }
+        let before = measure(&body).unwrap();
+        assert!(rel(before.volume, want) < 1e-6, "{what}: source volume {} vs analytic {want}", before.volume);
+        let text = step_export(&[&body], what).unwrap();
+        let imported = step_import_with_workers(&text, 1).unwrap();
+        let [read] = imported.bodies.as_slice() else {
+            failed.push(format!("{what}: {} bodies, {:?}", imported.bodies.len(), imported.warnings));
+            continue;
+        };
+        let after = measure(&read.body).unwrap();
+        let actual_size = after.bbox.max - after.bbox.min;
+        eprintln!("{what}: closed {}, volume {}, expected {want}, size {actual_size:?}, {:?}", read.closed, after.volume, imported.warnings);
+        if !read.closed || rel(after.volume, want) >= 1e-6 || actual_size.dist(size) >= 1e-4 {
+            failed.push(format!(
+                "{what}: closed {}, volume {} vs {want}, size {actual_size:?} vs {size:?}, {:?}",
+                read.closed, after.volume, imported.warnings
+            ));
+        }
+        if working {
+            assert!(!imported.warnings.iter().any(|w| w.contains("repair")), "{:?}", imported.warnings);
+        }
+    }
+    assert!(failed.is_empty(), "{} cases failed:\n{}", failed.len(), failed.join("\n"));
+}
+
 /// A single spherical face bounded by one meridian edge used in both directions.
 /// `end_angle` is measured from the north pole toward the seam; PI is the south pole.
 fn seam_sphere_step(center: Vec3, radius: f64, axis: Vec3, reference: Vec3, azimuth: f64, reverse_edge: bool, end_angle: f64) -> String {

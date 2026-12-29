@@ -10,6 +10,60 @@ use crate::math::det;
 use crate::math::Vec3;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+/// A degree-one spline crosses from y=-1 to y=1 at x=0.01 in a millionth of its
+/// parameter interval. Its projection onto the cylinder spans exactly
+/// `[-atan2(1, 0.01), atan2(1, 0.01)] × [0, 1]`, less than half a turn.
+/// The whole-edge angular-rate estimate asks for more than 16384 samples and returns
+/// no extent without the knot-span retry. Reversing traversal preserves the box.
+/// A neighbouring ordinary line loop, with the same corners, must retain its extent.
+#[test]
+fn a_short_knot_span_beside_the_axis_is_not_a_many_turn_edge() {
+    let surface = Surface::Cylinder {
+        frame: Frame {
+            origin: [0.0; 3],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 1.0, 0.0],
+        },
+        radius: 1.0,
+    };
+    let points = vec![
+        [1.0, -1.0, 0.0],
+        [0.01, -1.0, 1.0],
+        [0.01, 1.0, 1.0],
+        [1.0, 1.0, 0.0],
+    ];
+    let spline = Curve::Spline {
+        knots: vec![0.0, 0.0, 0.5, 0.500_001, 1.0, 1.0],
+        points: points.clone(),
+    };
+    let back = Curve::Line {
+        start: [1.0, 1.0, 0.0],
+        end: [1.0, -1.0, 0.0],
+    };
+    let lines: Vec<Curve> = points
+        .windows(2)
+        .map(|p| Curve::Line { start: p[0], end: p[1] })
+        .collect();
+    let mut neighbour: Vec<(&Curve, [f64; 2], bool)> =
+        lines.iter().map(|c| (c, [0.0, 1.0], true)).collect();
+    neighbour.push((&back, [0.0, 1.0], true));
+    let expected_width = 2.0 * det::atan2(1.0, 0.01);
+    for forward in [true, false] {
+        let mut boundary = vec![
+            (&spline, [0.0, 1.0], forward),
+            (&back, [0.0, 1.0], forward),
+        ];
+        if !forward {
+            boundary.reverse();
+        }
+        for l in [boundary, neighbour.clone()] {
+            let [u, v] = form::extent(&surface, &[l], 1e-9).unwrap().expect("a bounded projection");
+            assert!((u[1] - u[0] - expected_width).abs() < 1e-6, "{u:?}");
+            assert!(v[0].abs() < 1e-9 && (v[1] - 1.0).abs() < 1e-9, "{v:?}");
+        }
+    }
+}
+
 fn close(a: Vec3, b: Vec3, tol: f64) -> bool {
     a.dist(b) <= tol * (1.0 + a.len().max(b.len()))
 }

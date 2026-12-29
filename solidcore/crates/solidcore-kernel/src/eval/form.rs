@@ -1092,6 +1092,64 @@ fn extent_of(
     reach: f64,
     sided: bool,
 ) -> Result<Option<[[f64; 2]; 2]>, EvalError> {
+    let first = extent_whole(label, loops, reach, sided)?;
+    eprintln!("POLE extent first {first:?}, loops {}", loops.len());
+    if first.is_some() || !matches!(label, Surface::Cylinder { .. } | Surface::Cone { .. }) {
+        return Ok(first);
+    }
+    // A short knot span beside the axis can have a large angular rate relative to the
+    // whole edge's parameter interval, without winding even once. Before refusing its
+    // extent, measure on the exact spans already present in its spline. The curves,
+    // intervals covered, traversal and distance tolerance are unchanged.
+    let mut split = false;
+    let spans: Vec<Vec<(&Curve, [f64; 2], bool)>> = loops
+        .iter()
+        .map(|l| {
+            let mut out = Vec::new();
+            for &(c, [lo, hi], forward) in l {
+                let knots = match c {
+                    Curve::Spline { knots, .. } | Curve::RationalSpline { knots, .. } => knots,
+                    _ => {
+                        out.push((c, [lo, hi], forward));
+                        continue;
+                    }
+                };
+                let mut cuts = vec![lo];
+                cuts.extend(knots.iter().copied().filter(|t| *t > lo && *t < hi));
+                cuts.push(hi);
+                cuts.dedup();
+                split |= cuts.len() > 2;
+                let mut pieces = Vec::new();
+                let mut start = lo;
+                for end in cuts.iter().copied().skip(1) {
+                    pieces.push((c, [start, end], forward));
+                    start = end;
+                }
+                if !forward {
+                    pieces.reverse();
+                }
+                out.extend(pieces);
+            }
+            out
+        })
+        .collect();
+    if split {
+        let second = extent_whole(label, &spans, reach, sided);
+        eprintln!("POLE extent knot spans {:?}, result {second:?}", spans.iter().map(Vec::len).collect::<Vec<_>>());
+        second
+    } else {
+        eprintln!("POLE extent refused: no interior spline knots");
+        Ok(None)
+    }
+}
+
+/// The original extent walk, before a refused spline is measured on its knot spans.
+fn extent_whole(
+    label: &Surface,
+    loops: &[Vec<(&Curve, [f64; 2], bool)>],
+    reach: f64,
+    sided: bool,
+) -> Result<Option<[[f64; 2]; 2]>, EvalError> {
     let mut refused = None;
     // On a cylinder or cone the box depends on which loop is placed first: a hole across the
     // seam, placed before the loop that goes round the axis, pulls the box a turn to the wrong
@@ -1195,8 +1253,15 @@ fn extent_raw(
             let curve = CurveEval::new(c).ok()?;
             // The point at `t` on the label, a periodic parameter unwrapped next to `near`.
             let at = |t: f64, near: Option<[f64; 2]>| -> Option<[f64; 2]> {
-                let mut q =
-                    eval.project_with(&project_starts, curve.point(t)?, near, f64::INFINITY)?;
+                let Some(point) = curve.point(t) else {
+                    eprintln!("POLE extent curve evaluation failed at {t}, interval {t0} {t1}");
+                    return None;
+                };
+                let found = eval.project_with(&project_starts, point, near, f64::INFINITY);
+                if found.is_none() {
+                    eprintln!("POLE extent projection failed at {t}, point {point:?}, near {near:?}");
+                }
+                let mut q = found?;
                 if let Some(p) = near {
                     for d in 0..2 {
                         if let Some(Some(per)) = period.get(d) {
@@ -1292,6 +1357,7 @@ fn extent_raw(
                 // Eight samples a turn: no step is more than an eighth.
                 let needed = (8.0 * turns).ceil();
                 if !needed.is_finite() || needed > MAX_EXTENT_POINTS as f64 {
+                    eprintln!("POLE extent rate refusal interval {t0} {t1}, turns {turns}, needed {needed}, at_apex {at_apex}");
                     return None;
                 }
                 points = points.max(needed as usize);

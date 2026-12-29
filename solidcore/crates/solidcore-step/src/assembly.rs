@@ -485,6 +485,9 @@ struct Reading {
     inside_out: Vec<u64>,
 }
 
+/// The seam builder used throughout one complete reading, including existing repairs.
+type MakeSeams<'t> = fn(&mut Assembly<'t>, &mut [Vec<(u32, bool)>]) -> R<(usize, usize)>;
+
 /// Faces, edges and vertices being assembled into a record ([`Assembly::finish`]).
 #[derive(Clone)]
 pub struct Assembly<'t> {
@@ -1464,8 +1467,24 @@ impl<'t> Assembly<'t> {
     /// ([`Self::finish_as_closed`]): with a face of a ring's four back that way, the ring came in
     /// closed with a quarter of its volume.
     pub fn finish(self, item: u64, name: String, shells: Vec<Vec<(u32, bool)>>, kind: Kind) -> R<Solid> {
+        if !self.faces.iter().any(|f| matches!(f.surface, BSurface::Sphere { .. })) {
+            return self.finish_with_seams(item, name, shells, kind, Self::add_seams);
+        }
+        // Try the whole established reader, including its repairs, first. A successful
+        // result keeps its geometry and notes; only a refusal warrants another measure.
+        self.clone().finish_with_seams(item, name.clone(), shells.clone(), kind, Self::add_seams).or_else(|refusal| {
+            eprintln!("POLE certified winding retry item #{item}, first refusal {refusal}");
+            self.finish_with_seams(item, name, shells, kind, Self::add_seams_certified).map_err(|second| {
+                eprintln!("POLE certified winding retry refusal: {second}");
+                refusal
+            })
+        })
+    }
+
+    /// One complete reading with a chosen measure of round rims' winding.
+    fn finish_with_seams(self, item: u64, name: String, shells: Vec<Vec<(u32, bool)>>, kind: Kind, make_seams: MakeSeams<'t>) -> R<Solid> {
         if matches!(kind, Kind::Open { .. }) || !self.faces.iter().any(|f| f.closed) {
-            return self.finish_as_closed(item, name, shells, kind);
+            return self.finish_closed_with_seams(item, name, shells, kind, make_seams);
         }
         let mut one_way = self.clone();
         one_way.splines_closed = 0;
@@ -1478,8 +1497,8 @@ impl<'t> Assembly<'t> {
                 one_way.splines_closed += usize::from(closed);
             }
         }
-        self.finish_as_closed(item, name.clone(), shells.clone(), kind)
-            .or_else(|refusal| one_way.finish_as_closed(item, name, shells, kind).map_err(|_| refusal))
+        self.finish_closed_with_seams(item, name.clone(), shells.clone(), kind, make_seams)
+            .or_else(|refusal| one_way.finish_closed_with_seams(item, name, shells, kind, make_seams).map_err(|_| refusal))
     }
 
     /// [`Self::finish`], each spline surface closed as far as it meets itself or the body refused.
@@ -1491,11 +1510,16 @@ impl<'t> Assembly<'t> {
     /// where no shell of it has the wrong sign. All such faces of the wrong shells are turned
     /// together: the sign of a volume does not say which of them to turn.
     pub fn finish_as_closed(self, item: u64, name: String, shells: Vec<Vec<(u32, bool)>>, kind: Kind) -> R<Solid> {
+        self.finish_closed_with_seams(item, name, shells, kind, Self::add_seams)
+    }
+
+    /// [`Self::finish_as_closed`] within one reading's seam measurement.
+    fn finish_closed_with_seams(self, item: u64, name: String, shells: Vec<Vec<(u32, bool)>>, kind: Kind, make_seams: MakeSeams<'t>) -> R<Solid> {
         let mut reading = Reading::default();
         if !self.has_spindle_inner_sheet() {
-            return self.finish_slivers(item, name, shells, kind, &mut reading);
+            return self.finish_slivers(item, name, shells, kind, &mut reading, make_seams);
         }
-        let first = self.clone().finish_slivers(item, name.clone(), shells.clone(), kind, &mut reading);
+        let first = self.clone().finish_slivers(item, name.clone(), shells.clone(), kind, &mut reading, make_seams);
         let patches = match &first {
             Ok(_) => reading.inside_out,
             Err(_) => reading.completed,
@@ -1506,18 +1530,26 @@ impl<'t> Assembly<'t> {
         let mut second = self;
         second.read_as_patch = patches;
         let mut reading = Reading::default();
-        match second.finish_slivers(item, name, shells, kind, &mut reading) {
+        match second.finish_slivers(item, name, shells, kind, &mut reading, make_seams) {
             Ok(solid) if reading.inside_out.is_empty() => Ok(solid),
             Ok(_) | Err(_) => first,
         }
     }
 
     /// [`Self::finish`] of one reading of the faces.
-    fn finish_slivers(mut self, item: u64, name: String, shells: Vec<Vec<(u32, bool)>>, kind: Kind, reading: &mut Reading) -> R<Solid> {
+    fn finish_slivers(
+        mut self,
+        item: u64,
+        name: String,
+        shells: Vec<Vec<(u32, bool)>>,
+        kind: Kind,
+        reading: &mut Reading,
+        make_seams: MakeSeams<'t>,
+    ) -> R<Solid> {
         if !self.has_slivers()? {
-            return self.finish_as_given(item, name, shells, kind, reading);
+            return self.finish_as_given(item, name, shells, kind, reading, make_seams);
         }
-        let refusal = match self.clone().finish_as_given(item, name.clone(), shells.clone(), kind, reading) {
+        let refusal = match self.clone().finish_as_given(item, name.clone(), shells.clone(), kind, reading, make_seams) {
             Ok(solid) => return Ok(solid),
             Err(m) => m,
         };
@@ -1532,7 +1564,7 @@ impl<'t> Assembly<'t> {
         let mut note = format!("{} faces narrower than {} mm left out, their two sides made one edge", dropped.len(), self.tol);
         let faces = dropped.iter().map(|(origin, _)| format!("#{origin}")).collect::<Vec<_>>().join(", ");
         note += &format!(" (face {faces}: it encloses no area; the faces beside it meet where it was)");
-        let mut solid = match self.finish_as_given(item, name, shells, kind, reading) {
+        let mut solid = match self.finish_as_given(item, name, shells, kind, reading, make_seams) {
             Ok(solid) => solid,
             Err(_) if wide => return Err(refusal),
             Err(e) => return Err(e),
@@ -1562,7 +1594,15 @@ impl<'t> Assembly<'t> {
 
     /// [`Self::finish`] with the faces as the reader gave them. The file faces a refusal names
     /// are added to `reading`'s `named`, and the one a loop of no area refuses to its `empty`.
-    fn finish_as_given(mut self, item: u64, name: String, shells: Vec<Vec<(u32, bool)>>, kind: Kind, reading: &mut Reading) -> R<Solid> {
+    fn finish_as_given(
+        mut self,
+        item: u64,
+        name: String,
+        shells: Vec<Vec<(u32, bool)>>,
+        kind: Kind,
+        reading: &mut Reading,
+        make_seams: MakeSeams<'t>,
+    ) -> R<Solid> {
         let mut notes = Vec::new();
         let mut shells = shells;
         let before_shells = shells.clone();
@@ -1638,7 +1678,7 @@ impl<'t> Assembly<'t> {
         // A face whose seam goes round its axis on the way is opened there, to get a straight one
         // with the faces that have none. Its seam is moved, not added, so it is not noted.
         let moved = self.open_bent_seams()?;
-        let (seams, split_bands) = self.add_seams(&mut shells)?;
+        let (seams, split_bands) = make_seams(&mut self, &mut shells)?;
         let seams = seams.saturating_sub(moved);
         if split_bands > 0 {
             notes.push(format!("{split_bands} faces on a periodic surface with several bands split into one face per band"));
@@ -1779,6 +1819,7 @@ impl<'t> Assembly<'t> {
                     }
                 }
             }
+            eprintln!("POLE face index {fi} result {:?}", read.as_ref().map(|(_, domain, _, _)| domain));
             match read {
                 Ok((pc, domain, flipped, form)) => {
                     face_forms.push(form);
@@ -2823,6 +2864,7 @@ impl<'t> Assembly<'t> {
                     Some(e) => Some(e),
                     None => self.face_extent(fi)?,
                 };
+                eprintln!("POLE face #{} label {label:?}, extent {extent:?}", face.origin);
                 let extent = extent.ok_or_else(|| unsupported("a face whose boundary does not lie on its surface"))?;
                 let turns = (extent[0][1] - extent[0][0]) / TAU;
                 let (f, d) = if crate::kernel::form::winds(extent) {
@@ -2943,7 +2985,9 @@ impl<'t> Assembly<'t> {
                             .ok_or_else(|| unsupported("a face on an unbounded surface without closed-form pcurves"))?,
                     },
                 };
-                Some(trims.trims(&self.trim_face(&label, form.as_ref(), domain, &edge_loops, exact)?)?)
+                let made = trims.trims(&self.trim_face(&label, form.as_ref(), domain, &edge_loops, exact)?);
+                eprintln!("POLE face index {fi} trims {:?}", made.as_ref().map(|ls| ls.iter().map(Vec::len).collect::<Vec<_>>()));
+                Some(made?)
             }
             _ => None,
         };
