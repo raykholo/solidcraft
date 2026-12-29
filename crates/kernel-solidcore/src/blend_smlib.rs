@@ -1042,6 +1042,7 @@ mod imp {
                 _ => &[],
             };
             let edge_ids = smlib_edges_for_blend(edges, order.as_ref());
+            eprintln!("DIAG blend what={what} record_edges={edges:?} mapped={edge_ids:?} own_form={own_form}");
             let tagged = sb.tagged(0).map_err(|e| failed(what, "tag", e))?;
             // The body's own SMLib form passed its whole check (its feature's end check, kept with
             // its record), or is valid by construction (a straight prism over a region proven
@@ -1056,10 +1057,14 @@ mod imp {
                     KernelError::Invalid("This open rim belongs to only one face. Pick an edge shared by two faces, or thicken the surface first.".into())
                 }
                 // solidcore's refusals of an edge, named by a point on it (its record edge, by `order`).
-                SmError::Refused(solidcore_ops::Error::EdgeNotBlendable { edge, reason: solidcore_ops::Unblendable::Smooth }) => KernelError::Invalid(format!(
-                    "the edge at {} is smooth: its faces meet tangentially, so there is nothing to round",
-                    edge_at(body, order.as_ref(), edge)
-                )),
+                SmError::Refused(solidcore_ops::Error::EdgeNotBlendable { edge, reason: solidcore_ops::Unblendable::Smooth }) => {
+                    let record = order.as_ref().map(|o| &o.edges);
+                    eprintln!("DIAG refused what={what} edge={edge} record_order={record:?} at={}", edge_at(body, order.as_ref(), edge));
+                    KernelError::Invalid(format!(
+                        "the edge at {} is smooth: its faces meet tangentially, so there is nothing to round",
+                        edge_at(body, order.as_ref(), edge)
+                    ))
+                }
                 SmError::Refused(solidcore_ops::Error::ContinuesInto { edge, continues_into }) => KernelError::Invalid(format!(
                     "the {what} cannot end on the edge at {}: it continues tangentially into the edge at {}, which is not blended with it (with \
                      tangent propagation on, tangent_chain: true, its tangent chain is blended as one)",

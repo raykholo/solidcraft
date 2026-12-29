@@ -3492,9 +3492,12 @@ pub fn blend_edgeuse_or_why(
     b: &mut Brep,
     e: EdgeId,
 ) -> Result<core::result::Result<EdgeuseId, NotBlendable>> {
-    Ok(match blend_edgeuse_unless(k, b, e)? {
+    let initial = blend_edgeuse_unless(k, b, e)?;
+    eprintln!("DIAG sector edge={e:?} initial={initial:?}");
+    Ok(match initial {
         // smooth where the faces are tangent all along it, at the same angle
         Err(NotBlendable::Tangent) if is_tangent_edge(k, b, e, 90.0 - CREASE_ANGLE, false)? => {
+            eprintln!("DIAG sector edge={e:?} all-stations-smooth=true");
             Err(NotBlendable::Smooth)
         }
         r => r,
@@ -3611,6 +3614,7 @@ fn blend_edgeuse_unless(
     let cusp = k.fixes.fillet_knife_edge_rounds && bin_vec.dot(bin_vec2) > 0.0;
     let dot1 = bin_vec2.dot(fu_normal);
     let dot2 = bin_vec.dot(fu_normal2);
+    eprintln!("DIAG sector-vectors edge={e:?} param={test_param} cusp={cusp} dots=({dot1},{dot2}) threshold={max_dot}");
     if !cusp && (dot1.abs() < max_dot || dot2.abs() < max_dot) {
         return Ok(Err(NotBlendable::Tangent)); // Tangent: unable to fillet
     }

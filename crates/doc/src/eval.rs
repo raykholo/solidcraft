@@ -1666,7 +1666,9 @@ fn without_smooth(st: &ModelState, groups: Vec<(usize, Vec<Vec3>)>, notes: &mut 
     let mut smooth = Vec::with_capacity(groups.len());
     for (ti, picks) in &groups {
         let mb = st.bodies.get(*ti).ok_or_else(|| DocError::Invalid("body".into()))?;
-        smooth.push(kernel::smooth_picks(&mb.body, picks)?);
+        let decided = kernel::smooth_picks(&mb.body, picks)?;
+        eprintln!("DIAG pre-chain body={ti} picks={picks:?} smooth={decided:?}");
+        smooth.push(decided);
     }
     if smooth.iter().flatten().all(|s| *s) || !smooth.iter().flatten().any(|s| *s) {
         return Ok(groups);
@@ -43568,6 +43570,7 @@ fn eval_feature_kind(
                 let carried = res.points.iter().filter(|(i, _)| res.by_proximity.contains(i));
                 resolved_picks.extend(carried.filter_map(|&(i, q)| Some((*ti, edges.get(i)?.0, q))));
                 found_picks.extend(res.points.iter().map(|&(i, q)| (*ti, i, q)));
+                eprintln!("DIAG resolved body={ti} picked={:?} names={:?} result={:?}", edges, f.edge_names, res.points);
                 picks.push((*ti, res.points.into_iter().map(|(_, p)| p).collect()));
             }
             // Face picks retain their intent: cuts earlier in the timeline can add new
@@ -43587,6 +43590,7 @@ fn eval_feature_kind(
                             points.push(p);
                         }
                     }
+                    eprintln!("DIAG face body={ti} slot={slot} face={fi} boundary={points:?}");
                     if each_r.is_some() {
                         for p in &points {
                             // Explicit picks keep their radius and ordering when also on a face.
@@ -43629,6 +43633,7 @@ fn eval_feature_kind(
                 notes.push(format!("{suppressed_count} edge reference(s) skipped: {list} {verb} suppressed"));
             }
             let active_groups = without_smooth(st, picks, &mut notes)?;
+            eprintln!("DIAG kept={active_groups:?} notes={notes:?} chain={chain}");
             // A reduced fillet another version saved: the radii it has for this round, and how many
             // edges it rounds in all.
             let saved: Option<(&[crate::SavedRadii], usize)> = match &f.kind {
@@ -43673,6 +43678,7 @@ fn eval_feature_kind(
                 let edges = if chain { kernel::tangent_chain(&mb.body, picked_edges)? } else { picked_edges.to_vec() };
                 let mut note = None;
                 let propagated = edges.len() > picked;
+                eprintln!("DIAG expanded body={ti} radius={r} picked={picked_edges:?} expanded={edges:?}");
                 // This body's edges' own radii, found by their resolved points.
                 let each: Option<Vec<f64>> =
                     each_r.as_ref().map(|_| edges.iter().map(|e| radius_of.get(&key(ti, e)).map_or(r, |(_, x)| *x)).collect());

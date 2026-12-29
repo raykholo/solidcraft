@@ -3418,3 +3418,45 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
         assert!((v - 13_968.616_885).abs() < 1e-4, "{v}");
     });
 }
+
+/// Diagnostic replay only: the original design is required in `.lane/testpart2.sc`.
+/// The pick points do not define its faces, so this asserts no guessed volume or outcome.
+#[test]
+fn testpart2_inner_fillet_diagnostic() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.lane/testpart2.sc");
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("testpart2 design at {path}: {e}"));
+    let doc = crate::io::read_design(&bytes).unwrap_or_else(|e| panic!("testpart2 design: {e}"));
+    let mut s = Session::opened_at(doc, None, Some(path));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "testpart2 rebuild: {:?}", s.model.results);
+    {
+        let state = s.model.state();
+        let body = state.body("Body2").unwrap_or_else(|| panic!("testpart2: Body2 is missing"));
+        eprintln!("DIAG rebuilt features={} bounds={:?}", s.doc.features.len(), body.body.exact_bounds());
+    }
+    let result = s.execute(
+        "solid.fillet",
+        &json!({
+            "body": "Body2",
+            "edges": [
+                [12.376532863389805, 40.54224697899735, -2.778725954560472e-15],
+                [12.343026094324568, 53.65419468616717, -2.5070437260276064e-15],
+                [13.251186195755684, 24.100199521166846, 8.433068071701194e-15],
+                [1.3628635997520178e-09, 56.49999999992657, 1.0817981519133542e-13],
+                [26.499452648715735, -0.17002289067114423, -3.2452469865406574e-15],
+                [-12.343026235781021, 53.65419468847464, 1.0101990693091636e-16],
+                [13.518507836000376, -23.374769021529094, 1.5766832522207745e-14],
+                [-12.376533030346401, 40.54224946552746, -2.212051451216776e-15],
+                [12.324345165133535, -25.678611327668673, 1.061088695465461e-11],
+                [-13.251183778953017, 24.100200502563503, 1.301558691479797e-14],
+                [1.236280411376356e-09, -28.499999999940883, -1.5140074872795855e-25],
+                [-26.499451837705152, -0.17002284397573186, 3.2452468872205056e-15],
+                [-12.32434517919115, -25.678611307348625, 1.0617440642066568e-11],
+                [-13.518502393564095, -23.374764907554205, 2.072963165593185e-15],
+                [6.215909777495517, 30.020437685418297, 22.565420449237944],
+            ],
+            "faces": ["F18:inner(F14:side:a1)#[F18:inner(F14:side:a1#[F11:end]#2),F33:side:a12]"],
+            "radius": "1"
+        }),
+    );
+    eprintln!("DIAG replay result={result:?}");
+}

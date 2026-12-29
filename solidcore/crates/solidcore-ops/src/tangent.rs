@@ -104,6 +104,7 @@ impl Smooth {
         tests::DECIDED.with(|n| n.set(n.get() + 1));
         give_trims(k, b, e)?;
         let t = tangent_all_along(k, b, e, angle)?;
+        eprintln!("DIAG smooth edge={e:?} angle={angle} answer={t:?}");
         self.known.insert(e, t);
         Ok(t)
     }
@@ -240,7 +241,9 @@ pub(crate) fn edge_walk(
                 if turns_over {
                     continue;
                 }
-                match smooth.of(k, b, f, angles.smooth)? {
+                let answer = smooth.of(k, b, f, angles.smooth)?;
+                eprintln!("DIAG chain from={:?} candidate={:?} edge={f:?} answer={answer:?}", index.get(&e), index.get(&f));
+                match answer {
                     Some(Tangency::NotTangent) => chain.push(f),
                     Some(Tangency::Undecided { .. }) => {
                         if !undecided.contains(&f) {
@@ -456,7 +459,9 @@ pub fn edges_smooth_ordered(
             let Some(&e) = mapped.edges.get(i) else {
                 return Ok(Err(Error::Argument));
             };
-            out.push(match smooth.of(k, b, e, angle)? {
+            let answer = smooth.of(k, b, e, angle)?;
+            eprintln!("DIAG ordered-smooth record={i} edge={e:?} answer={answer:?}");
+            out.push(match answer {
                 Some(Tangency::Tangent) => Some(true),
                 Some(Tangency::NotTangent) | None => Some(false),
                 Some(Tangency::Undecided { .. }) => None,
@@ -492,6 +497,7 @@ pub fn blend_finds_smooth_ordered(
                 return Ok(Err(Error::Argument));
             };
             let why = edge::blend_edgeuse_or_why(k, b, e)?;
+            eprintln!("DIAG blend-smooth record={i} edge={e:?} answer={why:?}");
             out.push(why == Err(edge::NotBlendable::Smooth));
         }
         Ok(Ok(out))
