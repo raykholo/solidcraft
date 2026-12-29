@@ -97,6 +97,8 @@
 //!   feature is then judged against the concave rounds in those roles (`Feature::fills`) and
 //!   against the others as before. A boss that ends within the round is cut by its top too, so
 //!   every face of it is a wall.
+//!   An enclosed cut crossed by a concave rail is kept in its fill without the option: the
+//!   rail judge records its complete loop, and proves its walls continue along the floor normal.
 //! - **A tube in a concave round.** A boss whose bore goes on through the floor is kept whether
 //!   the caller asks or not, for it is no island a caller can watch (`unwatched`). Its outside
 //!   cuts the round; where the round stands over its top, its bore goes on up from its mouth
@@ -1321,7 +1323,9 @@ impl FilletSession<'_> {
         // a snapshot, not a clone: the target put back must still own its geometry
         // (#2715; a clone's surfaces have no owner, so the caller's body would save none)
         let saved = self.objects.target.snapshot()?;
+        eprintln!("FLOOR-CUT keeper entry loops {:?}", self.executive.cut_loops);
         let result = self.keep_features_steps(k);
+        eprintln!("FLOOR-CUT keeper result {result:?}");
         if result.is_err() {
             self.objects.target.restore(saved);
         }
@@ -1552,6 +1556,17 @@ impl FilletSession<'_> {
                     stands_on: None,
                 };
                 if in_fill {
+                    // A rail crossing an enclosed cut is not a cliff overflow. Continue
+                    // its whole footprint, including walls the rail never crosses.
+                    if self.executive.cut_loops.contains(&l) {
+                        eprintln!("FLOOR-CUT keeper selected loop {l:?}, rim {:?}", site.rim);
+                        sites.push(Site {
+                            fills: true,
+                            ..site.clone()
+                        });
+                        sites.push(site);
+                        continue;
+                    }
                     // asked for or not, a tube is kept: the merge has no other end for it, and the
                     // caller doesn't watch it (`unwatched`). A hole right through is kept with
                     // it: alone, the caller fills it, rounds, and cuts it again
@@ -2120,6 +2135,13 @@ impl FilletSession<'_> {
             }
             for wall in feature.walls.clone() {
                 let Some(curves) = wall_creases.get(&wall) else {
+                    // A cut can straddle the contact rail. Its wall patches outside the
+                    // added material meet no round and need no upward continuation.
+                    if feature.fills {
+                        eprintln!("FLOOR-CUT no crease on continued cut wall {wall:?}");
+                        delete(k, sheet, wall)?;
+                        continue;
+                    }
                     self.note_keep_refusal(FilletErrorType::BadMerge, NO_ROUND);
                     return Err(not_built(KeepStop::WallMeetsNoRound));
                 };

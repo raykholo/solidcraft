@@ -1598,6 +1598,12 @@ impl FilletSession<'_> {
             // the round is trimmed round it in place and sewn in instead of merged.
             // (not with an open G1 setback corner: the fork's ef57570)
             let open_setback = session.has_open_setback();
+            eprintln!(
+                "FLOOR-CUT finish cliff {}, section {}, setback {open_setback}, loops {:?}",
+                session.executive.cliff_overflow,
+                session.executive.open_ends.iter().any(|end| end.section),
+                session.executive.cut_loops,
+            );
             if !session.executive.cliff_overflow
                 && !session.executive.open_ends.iter().any(|end| end.section)
                 && !open_setback

@@ -8680,14 +8680,17 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
             executive,
             extended: None,
         };
-        FilletSolver::rails_fit_their_faces_judged_with_ops(
+        eprintln!("FLOOR-CUT rail judge entry {id:?}");
+        let judged = FilletSolver::rails_fit_their_faces_judged_with_ops(
             live_solver_ops(solver),
             k,
             self.target,
             &mut self.pseudo,
             &mut context,
             true,
-        )
+        );
+        eprintln!("FLOOR-CUT rail judge result {id:?}: {judged:?}");
+        judged
     }
     fn geometry_mixed_end_run(
         &mut self,

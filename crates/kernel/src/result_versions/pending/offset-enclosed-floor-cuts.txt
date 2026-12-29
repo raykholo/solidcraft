@@ -1,0 +1,1 @@
+offset: Move and Offset Faces rebuild concave rounds with complete enclosed floor openings through their fill (#42848)

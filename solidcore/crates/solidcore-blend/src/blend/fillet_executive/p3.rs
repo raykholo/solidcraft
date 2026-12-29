@@ -690,6 +690,8 @@ pub struct FilletExecutive<O> {
     /// Rail crossings on continued walls, retained with the solver that supplied them.
     pub(crate) continued_cliffs:
         BTreeMap<O, Vec<(crate::topology::EdgeId, crate::topology::FaceId)>>,
+    /// Enclosed cuts crossed by concave rails, kept as complete footprints in the fill.
+    pub(crate) cut_loops: BTreeSet<crate::topology::LoopId>,
     /// `m_vOpenEnds` (the fork's, WR-631): the fillet's ends the Nx1 corner there left
     /// uncut, in a cliff overflow.
     pub open_ends: Vec<OpenEnd<O>>,
@@ -3647,6 +3649,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         // count: beside another concave blend that run stays refused
         let mut unbounded_overflow = false;
         self.end_runs.clear();
+        self.cut_loops.clear();
         let mut rolls_over = false;
         let mut wraps = false;
         let mut overflowing = Vec::new();
@@ -3658,6 +3661,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         while let Some(solver) = self.solvers.get(index).copied() {
             index += 1;
             let judged = access.geometry_rails_fit_judged(k, solver, self)?;
+            self.cut_loops.extend(judged.cut_loops.iter().copied());
             let continued = !judged.continued_cliffs.is_empty();
             self.passed_end_rim |= judged.end_rim_passed;
             if judged.concave_overflow_trim {

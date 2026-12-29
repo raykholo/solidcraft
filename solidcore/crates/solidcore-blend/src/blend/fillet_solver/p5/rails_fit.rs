@@ -39,7 +39,9 @@
 //! fork's `IsKnifeEdge` ([`is_knife_edge`], `e418750`, WR-665) is here too, used by
 //! `SmFilletCorner::Create`. The
 //! nearest-edge search of `sm_InsideMaterial` keeps the first of equally near edges, in
-//! the face's edge order, as the fork's strict `<` does. There is no recursion.
+//! the face's edge order, as the fork's strict `<` does. An enclosed upright cut crossed
+//! by a concave round's rail is kept as a complete footprint by the feature keeper
+//! ([`concave_cut_loop`]), not clipped against independent infinite walls. There is no recursion.
 
 use super::edge_ride::{edge_ride, ride_beyond};
 use super::{RailClassificationContext, LENT_CLASSIFICATION, OP};
@@ -64,15 +66,15 @@ use crate::math::Point3;
 use crate::math::BIG_DOUBLE;
 use crate::topology::edgeuse::p2 as eu2;
 use crate::topology::face::p4 as face_p4;
-use crate::topology::{edge, edgeuse::p1 as eu, Brep, EdgeId, FaceId};
+use crate::topology::{edge, edgeuse::p1 as eu, loopuse, Brep, EdgeId, FaceId, LoopId};
 
 /// What [`FilletSolver::rails_fit_their_faces_judged_with_ops`] finds of a solver's rails
 /// (the fork's `RailsFitTheirFaces(rbFit, rbRollsOver, rbIntoMaterial)`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // the fork's out-flags and the same runs' wrap/material judgements
 pub struct RailsFit {
-    /// `rbFit`: every rail stays on its face (`false` = a rail leaves its face between
-    /// the filleted edge's ends, or is nowhere on it).
+    /// `rbFit`: every rail stays on its face or has a recorded trim construction
+    /// (`false` = an unhandled run leaves the face between the edge's ends, or is nowhere on it).
     pub fit: bool,
     /// `rbRollsOver`: a rail rolls over a tangent edge onto the next face.
     pub rolls_over: bool,
@@ -92,6 +94,9 @@ pub struct RailsFit {
     pub return_across: Vec<Option<EdgeId>>,
     /// Rail crossings handed to a cliff joined to the next blend span.
     pub continued_cliffs: Vec<(EdgeId, FaceId)>,
+    /// Inner cut loops crossed by a concave round's rail. Their complete walls must be
+    /// continued together by the feature keeper, rather than clipped as separate cliffs.
+    pub cut_loops: Vec<LoopId>,
     /// Not the fork's (tangency-labs/solidcore#2175): a closed rail leaves its face past
     /// one end of the filleted edge and comes back onto it past the other, round the far
     /// side of the rail. On an open edge only a run off its face across the whole span,
@@ -582,6 +587,101 @@ fn concave_blend_walls_past(
         }
     }
     Ok(past.then_some(walls))
+}
+
+/// An off-face run through an enclosed cut in a planar support. Both crossings must
+/// belong to the same inner loop, whose upright walls all bound a cut. The feature keeper
+/// extends that complete footprint: the union of the outward half-spaces of individual walls
+/// is not the cut's void (opposing slot walls would remove the entire round).
+fn concave_cut_loop(
+    solver: &FilletSolver,
+    k: &Kernel,
+    target: &mut Brep,
+    face: FaceId,
+    ends: &[&PointClassification<FilletClassObject>],
+) -> Result<Option<LoopId>> {
+    use crate::blend::fillet_overflow::{plane_of, ContinuedWall};
+    use crate::geom::expansion;
+
+    let source = filleted_edge(solver, target)?;
+    eprintln!("FLOOR-CUT candidate {source:?}, face {face:?}, ends {}", ends.len());
+    if ends.len() != 2
+        || !solver.fsg.as_ref().is_some_and(|g| {
+            g.fillet_surface_generator_type() == FilletSurfaceGeneratorType::Circular
+        })
+        || !is_concave_edge(k, target, source)?
+    {
+        return Ok(None);
+    }
+    let Some(surface) = crate::topology::face::p2::surface(target, face)? else {
+        return Ok(None);
+    };
+    let Some((_, normal)) = plane_of(k, surface)? else {
+        return Ok(None);
+    };
+    eprintln!("FLOOR-CUT planar support normal {normal:?}");
+    let mut crossed = Vec::new();
+    for at in ends {
+        let (PointClassType::Edge, Some(object)) = (at.point_class(), at.object()) else {
+            return Ok(None);
+        };
+        let EntityRef::Edge(rim) = object.target_entity()? else {
+            return Ok(None);
+        };
+        if is_concave_edge_at(k, target, rim, at.t_param())? {
+            return Ok(None);
+        }
+        eprintln!("FLOOR-CUT crossing {rim:?}, t {}", at.t_param());
+        crossed.push(rim);
+    }
+    for loop_ in crate::topology::face::p2::loops(target, face, false, None)? {
+        if loopuse::is_outer_loop(target, loop_)? {
+            continue;
+        }
+        let rims = loopuse::loop_edges(target, loop_)?;
+        eprintln!("FLOOR-CUT inner loop {loop_:?}, rims {rims:?}, crossings {crossed:?}");
+        if !crossed.iter().all(|rim| rims.contains(&Some(*rim))) {
+            continue;
+        }
+        for rim in rims {
+            let Some(rim) = rim else {
+                return Ok(None);
+            };
+            if !edge::is_manifold(target, rim)? {
+                return Ok(None);
+            }
+            let faces = edge::faces(target, rim, None)?;
+            let wall = match faces.as_slice() {
+                [a, b] if *a == face && *b != face => *b,
+                [a, b] if *b == face && *a != face => *a,
+                _ => return Ok(None),
+            };
+            // The keeper sweeps the footprint along the floor's normal. Prove that this
+            // is the wall's own continuation, not a straight replacement for a leaning wall.
+            let upright = match ContinuedWall::of(k, target, wall)? {
+                Some(ContinuedWall::Plane { outward, .. }) => {
+                    expansion::dot(outward, normal).is_some_and(|d| expansion::is_zero(&d))
+                }
+                Some(ContinuedWall::Cone {
+                    axis,
+                    tan_angle: 0.0,
+                    ..
+                }) => expansion::cross(axis, normal)
+                    .is_some_and(|c| c.iter().all(|d| expansion::is_zero(d))),
+                _ => false,
+            };
+            // These surfaces meet the floor at a constant right angle along the whole rim;
+            // its material-side wedge at any parameter establishes which side is the cut.
+            let at = edge::interval(target, rim)?.evaluate(0.5);
+            eprintln!("FLOOR-CUT rim {rim:?}, wall {wall:?}, upright {upright}");
+            if !upright || is_concave_edge_at(k, target, rim, at)? {
+                return Ok(None);
+            }
+        }
+        eprintln!("FLOOR-CUT selected {loop_:?}");
+        return Ok(Some(loop_));
+    }
+    Ok(None)
 }
 
 /// The walls a concave chamfer's rail that is nowhere on its face is trimmed by (not the
@@ -1385,6 +1485,7 @@ impl FilletSolver {
         let mut left_across = Vec::new();
         let mut return_across = Vec::new();
         let mut continued_cliffs = Vec::new();
+        let mut cut_loops = Vec::new();
         let mut across_cliff_join = false;
         let mut crosses_gap = false;
         let mut wraps_past_both_ends = false;
@@ -1414,6 +1515,7 @@ impl FilletSolver {
                         left_across: Vec::new(),
                         return_across: Vec::new(),
                         continued_cliffs: Vec::new(),
+                        cut_loops: Vec::new(),
                         wraps_past_both_ends: false,
                         concave_overflow_trim: false,
                         end_rim_passed: false,
@@ -1909,6 +2011,14 @@ impl FilletSolver {
                                 vec![&ivl.start, &last.end]
                             };
                         if !ends.is_empty() {
+                            if let Some(loop_) =
+                                concave_cut_loop(solver.solver(), k, target, face, &ends)?
+                            {
+                                if !cut_loops.contains(&loop_) {
+                                    cut_loops.push(loop_);
+                                }
+                                continue;
+                            }
                             if let Some(walls) = concave_blend_walls_past(
                                 solver.solver(),
                                 k,
@@ -2073,6 +2183,7 @@ impl FilletSolver {
                 left_across,
                 return_across,
                 continued_cliffs,
+                cut_loops,
                 wraps_past_both_ends,
                 concave_overflow_trim,
                 end_rim_passed,
