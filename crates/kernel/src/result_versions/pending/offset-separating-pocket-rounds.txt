@@ -1,0 +1,1 @@
+offset: refuse a wall move that separates two rolled rounds until the flat between them can be restored, instead of undercutting the wall (#43491)

@@ -7812,6 +7812,125 @@ fn a_large_bores_wall_moved_sideways_keeps_its_seam() {
     }
 }
 
+/// The issue's through pocket, with the upper corner rounded first. For `lower_y = 13.534`
+/// the 6.466-high step is shorter than R + r = 6.731: the lower round rolls onto the upper.
+fn round_touching_step_pocket(lower_y: f64) -> Body {
+    let outside = make_box([-4.0, -4.0, 0.0], [48.0, 28.0, 14.475]).unwrap();
+    let low = make_box([0.0; 3], [40.0, lower_y, 14.475]).unwrap();
+    let high = make_box([12.652, 0.0, 0.0], [27.348, 20.0, 14.475]).unwrap();
+    let cut = crate::boolean::boolean(low, high, crate::BooleanOp::Union)
+        .unwrap()
+        .unwrap();
+    let b = crate::boolean::boolean(outside, cut, crate::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    for (y, radius) in [(20.0, 4.074), (lower_y, 2.657)] {
+        blend(
+            &b,
+            Blend::Round,
+            &[edge_at(&b, [12.652, y, 7.2375])],
+            &[radius],
+            &[],
+            Corners::Filled,
+        )
+        .unwrap_or_else(|e| panic!("lower wall {lower_y}, round {radius} at y {y}: {e:?}"));
+    }
+    b
+}
+
+/// With the flat restored, the section is 544 + a(20 - b + d) + (R²-r²)(1-π/4).
+/// At d = 1.4874 its extrusion is 9360.5953 mm³. The cylindrical-support continuation
+/// instead gives 9365.8204 mm³: its contact has gone behind the upper round. The current
+/// reblend cannot restore the vanished plane, so it must explain the separation at
+/// d = R + r - (20 - b) = 0.265 mm and leave the input intact.
+#[test]
+fn offset_face_names_the_flat_missing_between_separating_rounds() {
+    all_fixes();
+    for turned in [false, true] {
+        for d in [0.3, 1.4874] {
+            let b = round_touching_step_pocket(13.534);
+            let at = if turned {
+                b.transform(&[
+                    [0.0, 1.0, 0.0, 0.0],
+                    [-1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [100.0, -50.0, 3.0, 1.0],
+                ])
+                .unwrap_or_else(|e| panic!("turned {turned}, move {d}: transform: {e:?}"));
+                [86.466, -49.2, 10.2375]
+            } else {
+                [0.8, 13.534, 7.2375]
+            };
+            let o = order(&b);
+            let moved = through(&b, &o, at);
+            let before = b
+                .to_smb(false)
+                .unwrap_or_else(|e| panic!("turned {turned}, move {d}: snapshot: {e:?}"));
+            let result = offset_faces(&b, &o, &[moved], d);
+            assert!(
+                matches!(&result, Err(Error::BlendsNotFollowed { exact: false, why })
+                    if why.contains("restoring the flat wall") && why.contains("0.265000 mm")),
+                "turned {turned}, move {d}: {result:?}"
+            );
+            assert_eq!(
+                b.to_smb(false)
+                    .unwrap_or_else(|e| panic!("turned {turned}, move {d}: output: {e:?}")),
+                before,
+                "turned {turned}, move {d}: refused move changed the body"
+            );
+        }
+    }
+}
+
+/// Green's theorem, integrating x dy along the two arcs: U=(a+R,20-R),
+/// L=(U.x-q,b-d+r), v=R+r-(20-b+d), q²=(R+r)²-v², θ=asin(v/(R+r)).
+/// Their integral is (U.x R + L.x r)(v/(R+r)-1)
+/// + (R²-r²)(π/4-θ/2-sin(2θ)/4). Subtract it from 544 for the solid's area.
+/// On the separated side the two quarter circles instead give the ordinary fillet formula.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn offset_face_keeps_rounds_on_the_rolled_side_and_beside_an_existing_flat() {
+    all_fixes();
+    let (a, upper, lower, height) = (12.652, 4.074, 2.657, 14.475);
+    for (wall, d) in [(13.534, 0.1), (13.534, 0.2), (11.0, 1.4874)] {
+        let b = round_touching_step_pocket(wall);
+        let tol = b.lock().tolerance();
+        let o = order(&b);
+        let moved = through(&b, &o, [0.8, wall, height * 0.5]);
+        offset_faces(&b, &o, &[moved], d)
+            .unwrap_or_else(|e| panic!("wall {wall}, move {d}: {e:?}"));
+        let sum = upper + lower;
+        let step = 20.0 - wall + d;
+        let area = if step < sum {
+            let v = sum - step;
+            let q = det::sqrt(sum * sum - v * v);
+            let theta = det::asin(v / sum);
+            let ux = a + upper;
+            let lx = ux - q;
+            let integral = (ux * upper + lx * lower) * (v / sum - 1.0)
+                + (upper * upper - lower * lower)
+                    * (PI / 4.0 - theta / 2.0 - det::sin(2.0 * theta) / 4.0);
+            544.0 - integral
+        } else {
+            544.0 + a * step + (upper * upper - lower * lower) * (1.0 - PI / 4.0)
+        };
+        let want = height * area;
+        let got = b
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("wall {wall}, move {d}: volume: {e:?}"));
+        // A boundary displacement of tol changes the section by at most its perimeter
+        // times tol; 152 + 120 bounds the straight pieces of the outer and inner loops,
+        // 2π(R+r) the two curved pieces. Use the input tolerance.
+        let bound = height * tol * (272.0 + 2.0 * PI * sum);
+        assert!(
+            (got - want).abs() <= bound,
+            "wall {wall}, move {d}: volume {got}, expected {want} within {bound}"
+        );
+        b.check_solid()
+            .unwrap_or_else(|e| panic!("wall {wall}, move {d}: solid: {e:?}"));
+    }
+}
+
 #[test]
 #[allow(clippy::disallowed_methods)] // placement and closed-form oracle, not ops geometry
 fn transform_face_retrims_two_tangent_step_rounds() {

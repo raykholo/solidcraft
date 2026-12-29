@@ -7540,6 +7540,17 @@ impl OffsetFacesExecutive {
         mut blends: Vec<Followed>,
         how: Move<'_>,
     ) -> Result<()> {
+        if let Move::By { distance, tol } = how
+            && let Some(limit) = separating_rounds(k, b, &blends, distance, tol)?
+        {
+            return Err(self.refuse(
+                OffsetFacesRefusal::Unsupported,
+                &format!(
+                    "the two rounds separate after a move of {limit:.6} mm: restoring the flat wall between them is not supported yet; continuing on the cylindrical support would undercut the wall"
+                ),
+                None,
+            ));
+        }
         let hanging = if blends.is_empty() {
             0
         } else {
@@ -7572,6 +7583,112 @@ impl OffsetFacesExecutive {
         Self::restore(k, b, &blends)?;
         FollowedBlendMark::remove_from_topology(b)
     }
+}
+
+/// A followed round rolling off another round, where the missing flat must return.
+///
+/// In the normal section, externally tangent circles have centre distance R + r. The
+/// parallel planes at their other rails fix the centres' heights. While the moving centre
+/// is on the kept plane's side of the kept centre, the contact lies on the kept round.
+/// Past equal heights it lies behind that round's quarter turn: the right construction
+/// restores their common tangent plane between two separate rounds. Taking only the
+/// followed round off and putting it back on the kept cylinder cannot make that plane.
+///
+/// Only exact cylinders with parallel unit axes and parallel planes are considered. The
+/// radius and tangency identities are checked at the body's existing tolerance; no points
+/// are sampled. Other support kinds and moves of several faces keep their construction.
+/// The signed distance returned is the separation event, not a smaller trial move.
+fn separating_rounds(
+    k: &Kernel,
+    b: &Brep,
+    blends: &[Followed],
+    distance: f64,
+    tol: f64,
+) -> Result<Option<f64>> {
+    eprintln!("DIAG separating_rounds blends={} distance={distance} tol={tol}", blends.len());
+    let moved = marked_moved(b)?;
+    let [picked] = moved.as_slice() else {
+        return Ok(None);
+    };
+    let Some(plane) = consumed::plane(b, *picked)? else {
+        return Ok(None);
+    };
+    for rb in blends {
+        k.check_cancelled(OP)?;
+        let Some(round) = rb.blend else {
+            continue;
+        };
+        if rb.chamfer || rb.solver != FilletSolverType::ConstRadius {
+            continue;
+        }
+        let Some(ball) = holes::cylinder_of(k, b, round, tol)? else {
+            eprintln!("DIAG followed round is not an exact cylinder");
+            continue;
+        };
+        if ball.axis.length_squared() != 1.0
+            || plane.normal.dot(ball.axis) != 0.0
+            || (rb.size - ball.radius).abs() > tol
+        {
+            continue;
+        }
+        let height = plane.normal.dot(ball.origin - plane.origin);
+        let sense = if height < 0.0 { 1.0 } else { -1.0 };
+        if (height + sense * ball.radius).abs() > tol {
+            continue;
+        }
+        let supports = rb
+            .rails
+            .iter()
+            .flatten()
+            .map(|&e| face_across(b, e, round))
+            .collect::<Result<Vec<_>>>()?;
+        if !supports.contains(&Some(*picked)) {
+            continue;
+        }
+        for kept in supports.into_iter().flatten().filter(|f| f != picked) {
+            eprintln!("DIAG cylinder support follows={}", blends.iter().any(|x| x.blend == Some(kept)));
+            if blends.iter().any(|x| x.blend == Some(kept)) {
+                continue;
+            }
+            let Some(other) = holes::cylinder_of(k, b, kept, tol)? else {
+                continue;
+            };
+            if other.axis.length_squared() != 1.0
+                || ball.axis.cross(other.axis).length_squared() != 0.0
+            {
+                continue;
+            }
+            let delta = ball.origin - other.origin;
+            let radial = delta - ball.axis * delta.dot(ball.axis);
+            if (radial.length() - ball.radius - other.radius).abs() > tol {
+                continue;
+            }
+            let before = plane.normal.dot(delta);
+            let after = before + distance;
+            eprintln!("DIAG centres before={before} after={after} sense={sense} r={} R={}", ball.radius, other.radius);
+            let separates = sense * before <= tol && sense * after > tol;
+            if !separates {
+                continue;
+            }
+            for edge in face_edges(b, kept)? {
+                k.check_cancelled(OP)?;
+                let Some(far) = face_across(b, edge, kept)? else {
+                    continue;
+                };
+                let Some(end) = consumed::plane(b, far)? else {
+                    continue;
+                };
+                let far_height = plane.normal.dot(other.origin - end.origin);
+                if end.normal == plane.normal
+                    && (far_height - sense * other.radius).abs() <= tol
+                {
+                    eprintln!("DIAG separation matched limit={}", -before);
+                    return Ok(Some(-before));
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 // ---- features standing on a followed blend ----------------------------------------------
