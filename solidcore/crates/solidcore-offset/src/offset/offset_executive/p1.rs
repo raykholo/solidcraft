@@ -1189,6 +1189,7 @@ impl OffsetExecutive {
         } else if self.is_collapsed_rail(kernel, original, edgeuse)? {
             let loopuse = present(eu::loopuse(original, edgeuse)?, EU_NO_LOOPUSE)?;
             let uses = eu::loopuse_edgeuses(original, loopuse)?;
+            eprintln!("DIAG executive rail={edgeuse:?} sides={}", uses.len());
             if uses.len() == 4 {
                 let ccw = present(eu::ccw_edgeuse(original, edgeuse)?, EU_NO_NEIGHBOUR)?;
                 eu::ccw_edgeuse(original, ccw)?
@@ -1204,10 +1205,12 @@ impl OffsetExecutive {
                         Some(r) if r != u => eu::face(original, r)?,
                         _ => None,
                     };
+                    eprintln!("DIAG executive candidate={u:?} beyond={beyond:?}");
                     if beyond.is_some_and(|f| !self.is_collapsed_face(f)) {
                         rails.push(u);
                     }
                 }
+                eprintln!("DIAG executive rail={edgeuse:?} candidates={rails:?}");
                 match rails.as_slice() {
                     [rail] => Some(*rail),
                     _ => None,

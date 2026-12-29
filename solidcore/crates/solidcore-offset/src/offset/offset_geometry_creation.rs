@@ -9702,6 +9702,7 @@ impl OffsetGeometryCreation {
                     .edgeuse_ccw(cur)?
                     .ok_or(dangling("edge use without CCW"))?;
             }
+            eprintln!("DIAG creator sides={sides} from_vertex={}", from.is_some());
             if sides == 4 {
                 let ccw = brep
                     .edgeuse_ccw(edgeuse)?
@@ -9735,6 +9736,7 @@ impl OffsetGeometryCreation {
                         .edgeuse_ccw(cur)?
                         .ok_or(dangling("edge use without CCW"))?;
                 }
+                eprintln!("DIAG creator candidate_count={}", rails.len());
                 match rails.as_slice() {
                     [rail] => Some(*rail),
                     _ => None,

@@ -30797,3 +30797,121 @@ fn a_leaning_neighbour_with_its_cap_in_the_sweep_does_not_take_the_cut_fillet_al
     part.check_solid().unwrap();
     assert_eq!(part.to_record().unwrap().0, before);
 }
+
+/// Diagnostic reconstruction of the patterned pocket crossing a rounded rim (#25733).
+/// The input volume is between B - 2 pi r^2 h - pi and B, B = 57.5 * 10 * 37.5.
+/// Two full cylinders bound the cuts above; the round removes less than its half-annulus
+/// bounding slab, pi (4.25^2 - 3.75^2) * 0.5 / 2 = pi. No measured shell volume is an oracle.
+/// This test reports the disputed outcomes; passing it does not establish that they are fixed.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form and diagnostic reads, not ops geometry
+#[allow(clippy::too_many_lines)] // one reconstruction shared by the labeled diagnostic rows
+fn diagnose_shell_of_a_pocket_cutting_a_rounded_rim() {
+    all_fixes();
+    for (label, spacing, wall, mirrored, must_build) in [
+        ("tangent", 7.5, 2.0, false, false),
+        ("crossing thick", 7.75, 2.0, false, false),
+        ("clear control", 8.25, 2.0, false, true),
+        ("before contact", 7.75, 0.1, false, true),
+        ("after contact", 7.75, 0.3, false, false),
+        ("mirrored crossing", 7.75, 2.0, true, false),
+    ] {
+        eprintln!("DIAG begin row={label} spacing={spacing} wall={wall}");
+        let cut = |body: Body, y: f64| {
+            let tool = make_cylinder([0.0; 3], 3.75, 2.5)
+                .unwrap_or_else(|e| panic!("row {label}: cylinder: {e:?}"));
+            // A proper half turn about X: +Z becomes -Z, the base moves to the top.
+            tool.transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, -1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [52.5, y, 37.5, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("row {label}: cylinder frame: {e:?}"));
+            crate::boolean::boolean(body, tool, crate::BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("row {label}: cut at y={y}: {e:?}"))
+                .unwrap_or_else(|| panic!("row {label}: empty cut at y={y}"))
+        };
+        let block = make_box([0.0; 3], [57.5, 10.0, 37.5])
+            .unwrap_or_else(|e| panic!("row {label}: box: {e:?}"));
+        let part = cut(block, 0.0);
+        let k = Kernel::default();
+        let rim = {
+            let b = part.lock();
+            b.edge_list()
+                .iter()
+                .position(|&e| {
+                    edge_closest_point(&k, &b, e, Point3::new(52.5, 3.75, 37.5))
+                        .is_ok_and(|c| c.closest.distance < 1e-9)
+                })
+                .unwrap_or_else(|| panic!("row {label}: no rim edge"))
+        };
+        blend(&part, Blend::Round, &[rim], &[0.5], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("row {label}: round: {e:?}"));
+        let part = cut(part, spacing);
+        if mirrored {
+            part.transform(&[
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [57.5, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("row {label}: mirror: {e:?}"));
+        }
+        let input_volume = part
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("row {label}: input volume: {e:?}"));
+        let box_volume = 57.5 * 10.0 * 37.5;
+        let lower = box_volume - 2.0 * PI * 3.75 * 3.75 * 2.5 - PI;
+        assert!(
+            input_volume > lower && input_volume < box_volume,
+            "row {label}: input volume {input_volume} outside ({lower}, {box_volume})"
+        );
+        let o = part
+            .to_record()
+            .unwrap_or_else(|e| panic!("row {label}: record: {e:?}"))
+            .1;
+        let mut open = Vec::new();
+        {
+            let b = part.lock();
+            for (index, &f) in o.faces.iter().enumerate() {
+                let bounds = face_bounding_box(&k, &b, f, true)
+                    .unwrap_or_else(|e| panic!("row {label}: face {f:?}: {e:?}"));
+                let radii = b
+                    .face(f)
+                    .unwrap_or_else(|e| panic!("row {label}: face {f:?}: {e:?}"))
+                    .surface
+                    .as_ref()
+                    .and_then(|s| match s.kind() {
+                        solidcore::surface::surface::SurfaceKind::Torus(t) => {
+                            Some((t.major_radius(), t.minor_radius()))
+                        }
+                        _ => None,
+                    });
+                eprintln!(
+                    "DIAG input face={f:?} index={index} bounds={bounds:?} torus={radii:?}"
+                );
+                if bounds.min().y.abs() < 1e-9 && bounds.max().y.abs() < 1e-9 {
+                    open.push(index);
+                }
+            }
+        }
+        assert_eq!(open.len(), 1, "row {label}: front face {open:?}");
+        let result = super::shell_with_walls(
+            &part,
+            &o,
+            &open,
+            -wall,
+            Contract::Closed,
+            super::ShellRules::Usual,
+        );
+        eprintln!("DIAG end row={label} result={result:?}");
+        assert!(!must_build || result.is_ok(), "row {label}: {result:?}");
+        if result.is_ok() {
+            let report = part
+                .check(crate::CheckLevel::All)
+                .unwrap_or_else(|e| panic!("row {label}: result check: {e:?}"));
+            assert!(report.is_valid(), "row {label}: {}", report.text);
+        }
+    }
+}

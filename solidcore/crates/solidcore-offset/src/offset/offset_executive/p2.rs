@@ -2781,6 +2781,10 @@ impl OffsetExecutive {
                         self.edgeuse_across_collapsed_face(kernel, original, Some(radial), None)?;
                     let offset_edgeuse = self.offset_edgeuse(edgeuse);
                     let offset_across = across.and_then(|a| self.offset_edgeuse(a));
+                    eprintln!(
+                        "DIAG pair collapsed={collapsed:?} rail={radial:?} across={across:?} \
+                         offset={offset_edgeuse:?} offset_across={offset_across:?}"
+                    );
                     let (Some(across), Some(offset_edgeuse), Some(offset_across)) =
                         (across, offset_edgeuse, offset_across)
                     else {
@@ -2805,6 +2809,7 @@ impl OffsetExecutive {
                             &mut stores,
                             notifications.result_key_of,
                         ))?;
+                    eprintln!("DIAG pair mated={} face={collapsed:?}", mated.is_some());
                     if mated.is_none() {
                         unbridged = unbridged.or(Some(collapsed));
                         continue;
@@ -3065,6 +3070,7 @@ impl OffsetExecutive {
                     }
                 }
                 if let Some(face) = unbridged {
+                    eprintln!("DIAG unbridged face={face:?}");
                     let distance = self.offset_distance();
                     let displacement = self
                         .collapsed_displacements
@@ -4054,6 +4060,14 @@ impl OffsetExecutive {
             OP_EXTENDED,
             EDGE_NO_VERTEX,
         )?;
+        eprintln!(
+            "DIAG end input={edgeuse:?} offset={offset_edge:?} \
+             from={:?} to={:?} distance={} limit={}",
+            offset.vertex(v1)?.point,
+            offset.vertex(v2)?.point,
+            offset.vertex(v1)?.point.distance(offset.vertex(v2)?.point),
+            10.0 * offset.edge(offset_edge)?.tolerance
+        );
         if v1 == v2
             || offset.vertex(v1)?.point.distance(offset.vertex(v2)?.point)
                 > 10.0 * offset.edge(offset_edge)?.tolerance
@@ -4955,6 +4969,15 @@ impl OffsetExecutive {
                 surface = Some(moved);
             }
         }
+        eprintln!(
+            "DIAG face={id:?} wall={} has_surface={} implicit={}",
+            self.offset_distance(),
+            surface.is_some(),
+            matches!(
+                surface.as_ref().map(crate::surface::surface::Surface::kind),
+                Some(crate::surface::surface::SurfaceKind::OffsetSurface(_))
+            )
+        );
         // Not upstream (#2350): a face whose offset provably collapses (a round offset by
         // its radius) is refused, never built into an unsound body; one whose offset folds
         // (WR-718, S1) is refused, naming the largest wall that works
@@ -7064,6 +7087,10 @@ fn run_shell_offset_closing(
             crate::offset::offset_faces::sharpen_inside_rounds(kernel, &mut source, &open, t)
         })?;
         let seams = super::spline_seams::clear_crossed_seams(kernel, &mut source, &open, t)?;
+        eprintln!(
+            "DIAG source wall={t} clipped={was_clipped} joined={joined} \
+             sharpened={sharpened} seams={seams}"
+        );
         // A closed shell needs the planes too: offset as a net, a flat triangle drawn to a
         // point gives a wall that is too thin beside that point.
         let triangles = chart_planar_triangles(kernel, &mut source, &open)?;

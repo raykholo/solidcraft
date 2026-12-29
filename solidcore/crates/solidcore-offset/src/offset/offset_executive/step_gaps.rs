@@ -1321,6 +1321,13 @@ impl OffsetExecutive {
                 made => made?,
             }
         };
+        eprintln!(
+            "DIAG gap face={f:?} original={:?} edgeuse={u:?} other={other:?} \
+             vertex={original_vertex:?} from={vertex_point:?} to={gap_end:?} \
+             tol={tol} straight={straight} pinched={pinched} section={}",
+            self.original_face(original, f),
+            section.is_some()
+        );
         let (mut segment, bridge) = 'bridge: {
             match section {
                 Some(c) => (c.clone(), Some(c)),
