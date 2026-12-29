@@ -7,6 +7,75 @@ use solidcraft_derive::json;
 use super::*;
 use crate::Session;
 
+/// Temporary diagnostic replay of #25684, including the R1 control that now builds.
+/// The untouched wall ends and fold extrema keep the size 40 by 10 by 20 mm.
+/// No final volume is asserted: the mixed corner's volume has not been derived.
+#[test]
+fn concave_round_over_a_convex_round_beside_a_draft_fold_trace() {
+    const SCRIPT: &str = r#"{"commands":[
+{"command":"sketch.create","params":{"plane":"YZ"}},
+{"command":"sketch.line","params":{"points":[[0,0],[4,0],[4,20],[0,20]],"closed":true}},
+{"command":"sketch.finish","params":{}},
+{"command":"solid.extrude","params":{"distance":20,"direction":"positive","operation":"new_body","taper":"-2 deg"}},
+{"command":"sketch.create","params":{"plane":"YZ"}},
+{"command":"sketch.line","params":{"points":[[0,0],[4,0],[4,20],[0,20]],"closed":true}},
+{"command":"sketch.finish","params":{}},
+{"command":"solid.extrude","params":{"distance":20,"direction":"negative","operation":"join","taper":"-2 deg","targets":["Body1"]}},
+{"command":"sketch.create","params":{"plane":"YZ"}},
+{"command":"sketch.line","params":{"points":[[2,4],[10,4],[10,12],[2,12]],"closed":true}},
+{"command":"sketch.finish","params":{}},
+{"command":"solid.extrude","params":{"distance":10,"direction":"positive","operation":"join","taper":"-2 deg","targets":["Body1"]}},
+{"command":"sketch.create","params":{"plane":"YZ"}},
+{"command":"sketch.line","params":{"points":[[2,4],[10,4],[10,12],[2,12]],"closed":true}},
+{"command":"sketch.finish","params":{}},
+{"command":"solid.extrude","params":{"distance":0.5,"direction":"negative","operation":"join","taper":"-2 deg","targets":["Body1"]}},
+{"command":"solid.fillet","params":{"body":"Body1","radius":0.5,"name":"ConvexFront","edges":[[-0.5,7,11.98254],[-0.5,9.98254,8]]}},
+{"command":"solid.fillet","params":{"body":"Body1","radius":1,"name":"ConcaveJunction","edges":[[5,3.825396,11.825396],[-0.5,3.98254,7.5]]}}
+]}"#;
+    let mut failures = Vec::new();
+    for (case, radius) in [("reported R1 control", 1.0), ("remaining R1.5", 1.5)] {
+        let mut script: Value = serde_json::from_str(SCRIPT).unwrap_or_else(|e| panic!("{case}: {e}"));
+        let commands = script["commands"].as_array_mut().unwrap_or_else(|| panic!("{case}: commands"));
+        let last = commands.last_mut().unwrap_or_else(|| panic!("{case}: last command"));
+        last["params"]["radius"] = json!(radius);
+        let mut s = Session::default();
+        let mut failed = false;
+        for (index, entry) in commands.iter().enumerate() {
+            let step = index + 1;
+            let command = entry["command"].as_str().unwrap_or_else(|| panic!("{case}: step {step}: command"));
+            eprintln!("DIAG case={case} step={step} command={command}");
+            if let Err(e) = s.execute(command, &entry["params"]) {
+                eprintln!("DIAG case={case} step={step} error={e:?}");
+                failures.push(format!("{case}: step {step}: {e}"));
+                failed = true;
+                break;
+            }
+        }
+        if failed {
+            continue;
+        }
+        let measured = s.execute("inspect.measure", &json!({"bodies":["Body1"]})).unwrap_or_else(|e| panic!("{case}: measure: {e}"));
+        eprintln!("DIAG case={case} built={measured}");
+        assert_eq!(measured["body_count"], 1, "{case}");
+        assert_eq!(measured["bodies"][0]["closed"], true, "{case}");
+        let state = s.model.state();
+        let body = &state.body("Body1").unwrap_or_else(|| panic!("{case}: Body1 missing")).body;
+        assert!(body.validity().is_empty(), "{case}: {:?}", body.validity());
+        let bounds = body.exact_bounds().unwrap_or_else(|e| panic!("{case}: bounds: {e}"));
+        for (got, want) in [
+            (bounds.min.x, -20.0),
+            (bounds.min.y, 0.0),
+            (bounds.min.z, 0.0),
+            (bounds.max.x, 20.0),
+            (bounds.max.y, 10.0),
+            (bounds.max.z, 20.0),
+        ] {
+            assert!((got - want).abs() < 1e-6, "{case}: bound {got} vs {want}");
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn run(s: &mut Session, command: &str, params: Value) -> Value {
     s.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e}"))
 }

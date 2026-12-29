@@ -1287,6 +1287,7 @@ impl FilletBrep {
     /// round), the rail run on past the seam meets the opposite fillet a second time,
     /// about as far the other side of the seam, on the continuation of its face's surface
     /// over the wall: no end of this rail.
+    #[allow(clippy::print_stderr)] // temporary, unapplied diagnostic probe
     fn calc_rail_limited_fillet_pair(
         &mut self,
         k: &Kernel,
@@ -1337,12 +1338,19 @@ impl FilletBrep {
         // each end the nearest crossing, the fillets intersected between them, and a side
         // cut's end at a seam no tangent end
         let seam = pair.seam_ends(self, k)?;
+        eprintln!(
+            "DIAG pair edge={e:?} ends={:?} geoms={:?} from={:?} seam={seam:?} tol={tol}",
+            pair.ends, pair.geoms, pair.from
+        );
         let first = self.rail_limited_section(k, &pair, target, true);
+        eprintln!("DIAG pair edge={e:?} split_turn_error={:?}", first.as_ref().err());
         let curves = or_mains_route(first, || {
             for &far in &seam {
                 self.fillet_vertex_mut(far)?.set_tangent_end(false);
             }
-            self.rail_limited_section(k, &pair, target, false)
+            let result = self.rail_limited_section(k, &pair, target, false);
+            eprintln!("DIAG pair edge={e:?} mains_error={:?}", result.as_ref().err());
+            result
         })?;
         let curve = curves
             .curve_3d
@@ -1364,6 +1372,7 @@ impl FilletBrep {
     /// end at a tangent seam takes its crossing on its own face and the pair the split
     /// mitre (#14073), and an end off the seam the crossing on its face where there is one;
     /// without, each end the nearest crossing and the fillets' intersection, as before.
+    #[allow(clippy::print_stderr)] // temporary, unapplied diagnostic probe
     fn rail_limited_section(
         &mut self,
         k: &Kernel,
@@ -1392,6 +1401,9 @@ impl FilletBrep {
                 return Err(broken_link(OP_INT_FILLET, SPLIT_END_OFF_FACE));
             };
             // an empty search: the rail may not reach the opposite fillet surface
+            eprintln!(
+                "DIAG rail vertex={v:?} rail={rail:?} own={own:?} face={face:?} from={point:?} split_turn={split_turn}"
+            );
             let found = if split_turn {
                 let (crossings, or_nearest) =
                     if let Some((span, _)) = self.tangent_seam_span(k, v)? {
@@ -1411,6 +1423,7 @@ impl FilletBrep {
                 super::p4::rail_crossing_nearest(k, curve, opposite, *point, tol)?
                     .map(|(_, crossing)| crossing)
             };
+            eprintln!("DIAG rail vertex={v:?} found={found:?}");
             *point = found.ok_or_else(|| {
                 SolidError::blend(
                     OP_INT_FILLET,

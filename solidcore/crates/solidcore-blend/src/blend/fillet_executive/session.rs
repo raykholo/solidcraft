@@ -1459,6 +1459,7 @@ impl CornerSolverStore for SessionSolvers<'_> {
 /// vertices whose main vertex is being computed (bounded by
 /// [`crate::blend::fillet_geom::p3::MAX_MATE_DEPTH`]).
 #[allow(clippy::too_many_arguments)] // the session's borrowed object stores
+#[allow(clippy::print_stderr)] // temporary, unapplied diagnostic probe
 fn live_corner_vert_geom(
     k: &Kernel,
     target: &mut Brep,
@@ -1473,6 +1474,12 @@ fn live_corner_vert_geom(
     if vertex.is_processed() {
         return Ok(());
     }
+    eprintln!(
+        "DIAG vertex={fv:?} type={:?} corner={:?} point={:?}",
+        vertex.fillet_vertex_type(),
+        vertex.fillet_corner(),
+        pseudo.vertex_point(fv)
+    );
     match vertex.fillet_vertex_type() {
         FilletVertexType::OnVertex => pseudo.calc_vert_on_vert(fv, target),
         FilletVertexType::RailXEdgeuse => {
@@ -1887,6 +1894,7 @@ fn end_running_on_past_end_face(
 /// plane takes the rail's traced end for now
 /// ([`crate::blend::blend_corner::end::place_rolled_rail_end`]).
 #[allow(clippy::too_many_arguments)] // the session's borrowed object stores
+#[allow(clippy::print_stderr)] // temporary, unapplied diagnostic probe
 fn live_corner_vertices_geom(
     k: &Kernel,
     target: &mut Brep,
@@ -1900,6 +1908,13 @@ fn live_corner_vertices_geom(
     let corner = corners
         .get(id.0 as usize)
         .ok_or_else(|| invalid("corner is not live"))?;
+    eprintln!(
+        "DIAG corner={id:?} type={:?} bevel={} closed_turn={} original={:?}",
+        corner.corner_type(),
+        corner.is_bevel_corner(),
+        corner.is_closed_turn(),
+        corner.filleted_vertex()
+    );
     // Not the fork's (#17346 / solidcore#2546): a tight-corner Join places its wall vertex at
     // U_i = V_i + R n_F and its base vertex at the exact sharp-corner apex P in closed form.
     if corner
@@ -1925,26 +1940,26 @@ fn live_corner_vertices_geom(
     corner.calc_corner_vert_geom_with(
         &mut context,
         |(_, _, pseudo, _, _, _), fv| Ok(pseudo.fillet_vertex(fv)?.is_processed()),
-        |(k, target, pseudo, solvers, corners, extended_surfaces), fv| match live_corner_vert_geom(
-            k,
-            target,
-            pseudo,
-            solvers,
-            corners,
-            extended_surfaces,
-            fv,
-            0,
-        ) {
-            Err(e) if rolled_end && !e.is_unported_or_cancelled() => {
-                if crate::blend::blend_corner::end::place_rolled_rail_end(
-                    k, target, pseudo, corner, fv,
-                )? {
-                    Ok(())
-                } else {
-                    Err(e)
+        |(k, target, pseudo, solvers, corners, extended_surfaces), fv| {
+            let result = live_corner_vert_geom(
+                k, target, pseudo, solvers, corners, extended_surfaces, fv, 0,
+            );
+            eprintln!(
+                "DIAG corner={id:?} vertex={fv:?} error={:?}",
+                result.as_ref().err()
+            );
+            match result {
+                Err(e) if rolled_end && !e.is_unported_or_cancelled() => {
+                    if crate::blend::blend_corner::end::place_rolled_rail_end(
+                        k, target, pseudo, corner, fv,
+                    )? {
+                        Ok(())
+                    } else {
+                        Err(e)
+                    }
                 }
+                result => result,
             }
-            result => result,
         },
         |(_, target, pseudo, solvers, _, _), corner, processed| {
             corner.adjust_vertex_law_intervals(pseudo, target, &mut **solvers, processed)

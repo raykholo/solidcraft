@@ -277,6 +277,7 @@ pub(crate) fn rail_crossings(
 }
 
 /// Rail crossings on a specified part of the rail.
+#[allow(clippy::print_stderr)] // temporary, unapplied diagnostic probe
 pub(crate) fn rail_crossings_in(
     k: &Kernel,
     rail: &Curve,
@@ -284,24 +285,36 @@ pub(crate) fn rail_crossings_in(
     interval: &Extent1d,
     tol: f64,
 ) -> Result<Vec<(f64, Point3)>> {
+    let domain = surface.natural_uv_domain_with_nurb(k)?;
+    eprintln!("DIAG crossing rail_interval={interval:?} surface_domain={domain:?} tol={tol}");
     let solutions = surface.global_curve_intersect(
         k,
         [
             super::p1::CliffHandle::Curve(rail),
             super::p1::CliffHandle::Surface(surface),
         ],
-        &surface.natural_uv_domain_with_nurb(k)?,
+        &domain,
         rail,
         interval,
         tol,
-    )?;
+    );
+    eprintln!("DIAG crossing error={:?}", solutions.as_ref().err());
+    let solutions = solutions?;
+    eprintln!("DIAG crossing count={}", solutions.as_slice().len());
     solutions
         .as_slice()
         .iter()
         .map(|sol| {
             k.check_cancelled("blend::fillet_geom::p4::rail_crossings")?;
             let t = sol.start.param(0)?;
-            Ok((t, rail.evaluate_point(k, t)?))
+            let point = rail.evaluate_point(k, t)?;
+            eprintln!(
+                "DIAG crossing t={t} uv=({:?},{:?}) point={:?}",
+                sol.start.param(1),
+                sol.start.param(2),
+                point
+            );
+            Ok((t, point))
         })
         .collect()
 }
@@ -593,6 +606,7 @@ pub(super) fn srf_srf_intersection(
 /// ([`super::p2::srf_srf_intersection_with_context`]). Also used by
 /// `blend.fillet_geom_p5`.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::print_stderr)] // temporary, unapplied diagnostic probe
 pub(super) fn srf_srf_intersection_with_context(
     k: &Kernel,
     fb: &FilletBrep,
@@ -610,6 +624,7 @@ pub(super) fn srf_srf_intersection_with_context(
 ) -> Result<SrfSrfCurves> {
     let start = start_fv.map(|v| fb.vertex_point(v)).transpose()?;
     let end = end_fv.map(|v| fb.vertex_point(v)).transpose()?;
+    eprintln!("DIAG ssi start={start:?} end={end:?} approx_tol={approx_tol} ang_tol={ang_tol}");
     let r = super::p2::srf_srf_intersection_with_context(
         k,
         start,
@@ -627,7 +642,9 @@ pub(super) fn srf_srf_intersection_with_context(
             heading_side_only: false,
         },
         context,
-    )?;
+    );
+    eprintln!("DIAG ssi error={:?}", r.as_ref().err());
+    let r = r?;
     let part = |c: Option<Curve>| c.filter(|curve| as_b_spline(curve).is_some());
     Ok(SrfSrfCurves {
         curve_3d: part(r.curve_3d),
