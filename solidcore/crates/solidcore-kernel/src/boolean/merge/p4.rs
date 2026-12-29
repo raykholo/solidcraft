@@ -5410,6 +5410,7 @@ fn editing_stages(
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
     }
+    eprintln!("DIAG selected op={operation:?} settled={settled} closed={closed} keep={:?} delete={:?} other-keep={:?} other-delete={:?}", faces.keep, faces.delete, faces.other_keep, faces.other_delete);
     // A difference has no union-leak refusal to give priority to. Once a
     // classified face has a proved witness across the open cut, copying the
     // other faces cannot repair it: it can only try to insert inconsistent
@@ -6152,6 +6153,18 @@ fn manifold_boolean_translated(
                 .extend(intersector.mapped_vertices()?);
             Ok(())
         });
+    eprintln!("DIAG imprint op={operation:?} outcome={intersect:?} edges={:?} vertices={:?}", state.intersection_edges, state.intersection_vertices);
+    if intersect.is_ok() {
+        for &e in &state.intersection_edges {
+            kernels.primary.check_cancelled(OP)?;
+            let rec = a.edge(e)?;
+            let ends = rec.curve.as_ref().map(|c| (
+                c.evaluate_point(kernels.primary, rec.interval.min()),
+                c.evaluate_point(kernels.primary, rec.interval.max()),
+            ));
+            eprintln!("DIAG imprinted-edge {e:?} ends={ends:?}");
+        }
+    }
     if let Err(error) = intersect {
         a.set_editing_enabled(edit_a);
         b.set_editing_enabled(edit_b);
@@ -6181,6 +6194,7 @@ fn manifold_boolean_translated(
         &mut faces,
         orig_slots,
     );
+    eprintln!("DIAG editing op={operation:?} outcome={result:?}");
     let left_out = intersector.take_dropped_definition();
     let result = result.map_err(|error| rooted_in_left_out_edge(error, left_out));
     if matches!(result, Ok(true)) {

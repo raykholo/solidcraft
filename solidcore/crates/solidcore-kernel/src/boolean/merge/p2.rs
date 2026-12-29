@@ -1005,6 +1005,7 @@ fn make_faceuse_attempt_with_precomputed(
                 relations,
             )?;
 
+            eprintln!("DIAG copy-sector face={face_to_make:?} region={region:?} other-edge={other_edge:?} primary-edge={brep_edge:?} orient={orient:?}");
             // classify Edgeuse->Face against BrepEdge
             let found = match edge::find_radial_sector_between(
                 ctx.kernel(),
@@ -1016,9 +1017,12 @@ fn make_faceuse_attempt_with_precomputed(
                 orient,
                 None,
             ) {
-                Ok(sector) => sector.radial_edgeuse.ok_or_else(|| {
-                    SolidError::boolean(OP_FACEUSE, BooleanFailure::NoRadialEdgeUse)
-                }),
+                Ok(sector) => {
+                    eprintln!("DIAG copy-sector-result radial={:?} coincident={:?}", sector.radial_edgeuse, sector.coincident_faceuse);
+                    sector.radial_edgeuse.ok_or_else(|| {
+                        SolidError::boolean(OP_FACEUSE, BooleanFailure::NoRadialEdgeUse)
+                    })
+                }
                 Err(
                     e @ (SolidError::Unported { .. }
                     | SolidError::Cancelled { .. }

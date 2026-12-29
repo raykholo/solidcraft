@@ -311,8 +311,11 @@ pub fn faces_coincide(
         tol,
     )?;
     if along == Some(false) {
-        return Ok(k.contact_readings().coincides_in_part());
+        let kept = k.contact_readings().coincides_in_part();
+        eprintln!("DIAG coincidence {face:?}/{other_face:?} strip-only kept={kept} tol={tol:e}");
+        return Ok(kept);
     }
+    eprintln!("DIAG coincidence {face:?}/{other_face:?} along={along:?} analytic={:?}", a.same_analytic_surface(b, tol, &region));
     // Two quadrics of one kind part where the sector cannot see: decided from their
     // definitions. The sector decides the rest: two planes (their gap is what its step-off
     // measures), two different kinds (tangent, they can stay within the tolerance over a

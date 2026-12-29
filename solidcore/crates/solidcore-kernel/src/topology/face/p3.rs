@@ -3645,6 +3645,10 @@ pub fn face_intersect_breps_cached(
         coincidence_check(k, surface_of(b, f)?, surface_of(ob, other)?, approx_tol_3d)?
     };
 
+    eprintln!(
+        "DIAG face-pair {f:?}/{other:?} coincident={are_coincident} distance={coinc_dist:e} tol={approx_tol_3d:e} kinds={:?}/{:?}",
+        surface_of(b, f)?.kind(), surface_of(ob, other)?.kind(),
+    );
     let mut have_curves = false;
     if are_coincident && coinc_dist < approx_tol_3d {
         have_curves = true;
@@ -3757,6 +3761,7 @@ pub fn face_intersect_breps_cached(
                 Some(approx_tol_3d),
                 Some(ang_tol_rad),
             )?;
+            eprintln!("DIAG ssi {f:?}/{other:?} curves={} types={:?}", r.curves_3d.len(), r.curve_types);
             curves_3d = r.curves_3d;
             uv_curves1 = r.surface1_uv_curves;
             uv_curves2 = r.surface2_uv_curves;
@@ -3801,14 +3806,17 @@ pub fn face_intersect_breps_cached(
                         };
                         match verdict {
                             CapVerdict::Collapse(centre) => {
+                                eprintln!("DIAG cap {f:?}/{other:?} curve={ii} collapse={centre:?}");
                                 k.work_counters.add_cap_enclosure_collapsed();
                                 Some(centre)
                             }
                             CapVerdict::KeepCrossing => {
+                                eprintln!("DIAG cap {f:?}/{other:?} curve={ii} keep-crossing");
                                 k.work_counters.add_cap_enclosure_proved_crossing();
                                 None
                             }
                             CapVerdict::Undecided => {
+                                eprintln!("DIAG cap {f:?}/{other:?} curve={ii} undecided");
                                 k.work_counters.add_cap_enclosure_undecided();
                                 None
                             }
@@ -4106,6 +4114,7 @@ pub fn face_intersect_breps_cached(
             )?;
         }
 
+        eprintln!("DIAG classify {f:?}/{other:?} curve={ii} first={:?} other={:?}", cc1.intervals(), cc2.intervals());
         let extract = ExtractOptions {
             uv_curves1: true,
             uv_curves2: true,
@@ -4127,6 +4136,7 @@ pub fn face_intersect_breps_cached(
                 edited: false,
             };
             let ex = cc1.extract_geometry_mut(k, &mut objects, &mut cc2, extract);
+            eprintln!("DIAG extract {f:?}/{other:?} curve={ii} outcome={:?} first={:?} other={:?}", ex.as_ref().map(|ex| ex.curves_3d.len()), cc1.intervals(), cc2.intervals());
             // an edit of the B-reps (not a query) may change what the kept face
             // caches were made from
             if objects.edited {

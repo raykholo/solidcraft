@@ -16695,6 +16695,68 @@ fn combine_tube_and_overlapping_quarter_sector() {
     assert!(rel(volume, want) < 1e-9, "{volume} vs {want}");
 }
 
+/// #40608: replay the reported commands, preserving the chamfer construction and rotation.
+/// In sketch coordinates the tube has R=7.84, r=3.79, H=13.5, and a lower inner
+/// chamfer c=1.15. The box is [-a,10.192] x [d,10.192] x [-1.3,h],
+/// a=2.54, d=3.789999, h=11.88. If Q(t) is the disk area above d and right
+/// of -a, the cut is Vtube - h Q(R) + (h-c) Q(r) + integral_r^(r+c) Q(t) dt.
+/// The two primitive branches below meet at t0=sqrt(a*a+d*d); there is no quadrature.
+#[test]
+fn combine_a_box_side_inside_a_chamfered_bore_diagnostic() {
+    let (outer, inner, height, chamfer, a, d, h) = (7.84_f64, 3.79_f64, 13.5, 1.15, 2.54_f64, 3.789999_f64, 11.88);
+    let t0 = (a * a + d * d).sqrt();
+    let section = |t: f64| {
+        let k = (t * t - d * d).sqrt();
+        if t <= t0 {
+            t * t * (d / t).det_acos() - d * k
+        } else {
+            0.5 * (t * t * ((d / t).det_acos() + (a / t).det_asin()) - d * k + a * (t * t - a * a).sqrt()) - a * d
+        }
+    };
+    let cap_primitive = |t: f64| {
+        let k = (t * t - d * d).sqrt();
+        t * t * t / 3.0 * (d / t).det_acos() - 2.0 * d * t / 3.0 * k + d * d * d / 3.0 * ((t + k) / d).det_ln()
+    };
+    let corner_primitive = |t: f64| {
+        let b = (t * t - a * a).sqrt();
+        let g = t * t * t / 3.0 * (a / t).det_asin() + 2.0 * a * t / 3.0 * b - a * a * a / 3.0 * ((t + b) / a).det_ln();
+        0.5 * (cap_primitive(t) + g) - a * d * t
+    };
+    let tube = PI * ((outer * outer - inner * inner) * height - inner * chamfer * chamfer - chamfer * chamfer * chamfer / 3.0);
+    let expected = tube - h * section(outer) + (h - chamfer) * section(inner)
+        + cap_primitive(t0) - cap_primitive(inner) + corner_primitive(inner + chamfer) - corner_primitive(t0);
+    eprintln!("DIAG oracle tube={tube:.12} cut={expected:.12} reported=1629.7328");
+    let mut s = Session::default();
+    for (command, params) in [
+        ("solid.cylinder", json!({"base": [0, 0, 0], "radius": 7.84, "height": 13.5, "operation": "new", "body_name": "T"})),
+        ("solid.cylinder", json!({"base": [0, 0, -2], "radius": 3.79, "height": 17.5, "operation": "cut", "targets": ["T"]})),
+        ("solid.chamfer", json!({"body": "T", "edges": [[2.8987518898082114, 2.441585034630849, 0]], "distance": 1.15})),
+        ("sketch.create", json!({"plane": {"origin": [0, 0, -1.3], "x_dir": [0.7774334075069163, -0.6289652588912882, 0], "y_dir": [0.6289652588912882, 0.7774334075069163, 0]}, "name": "S"})),
+        ("sketch.line", json!({"points": [[-2.54, 3.789999], [10.192, 3.789999], [10.192, 10.192], [-2.54, 10.192]], "closed": true})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "S", "distance": 13.180000000000001, "operation": "new", "body_name": "B"})),
+    ] {
+        eprintln!("DIAG command {command} {params}");
+        run(&mut s, command, params);
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "after {command}: {:?}", s.model.results);
+    }
+    let before = run(&mut s, "inspect.measure", json!({"bodies": ["T"]}));
+    eprintln!("DIAG before-combine {before}");
+    let before_volume = before["total"]["volume_mm3"].as_f64().unwrap();
+    assert!(rel(before_volume, tube) < 1e-7, "tube before combine: {before_volume}, expected {tube}");
+    eprintln!("DIAG command solid.combine cut T B");
+    let reply = s.execute("solid.combine", &json!({"target": "T", "tools": ["B"], "operation": "cut"}));
+    eprintln!("DIAG combine reply={reply:?} features={:?}", s.model.results);
+    reply.unwrap_or_else(|e| panic!("reported tube cut: {e:?}"));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    eprintln!("DIAG after-combine {measured}");
+    assert_eq!(measured["body_count"], 1, "{measured}");
+    assert_eq!(measured["bodies"][0]["closed"], json!(true), "{measured}");
+    let got = measured["total"]["volume_mm3"].as_f64().unwrap();
+    assert!(rel(got, expected) < 1e-7, "reported tube cut: {got:.12}, expected {expected:.12}");
+}
+
 /// Combine keeps its tools on request and can put its result in a new component.
 #[test]
 fn combine_keep_tools_and_new_component() {
