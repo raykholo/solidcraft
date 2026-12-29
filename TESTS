@@ -1,0 +1,4 @@
+solidcore-ops curvature_fillet
+solidcore-ops transform_face
+solidcore-kernel tangent_edge
+solidcraft-engine transform_face
