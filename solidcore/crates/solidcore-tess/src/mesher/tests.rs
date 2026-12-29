@@ -1194,8 +1194,9 @@ fn terminal_touch_keeps_a_strictly_interior_near_end_node() {
             .iter()
             .position(|&seg| seg == (0, 0))
             .expect("first edge");
+        let candidates = touch_candidates(&fb, &nodes[0], 0).unwrap_or_else(|| panic!("reversed {reversed}: boundary segments"));
         assert_eq!(
-            touch(&fb, &nodes, (0, at), (0, 0), 0.0),
+            touch(&fb, &nodes[0], (0, at), 0, &candidates, 0.0),
             Some((f, nodes[4].points[0]))
         );
         let s = poles::Face::new(
@@ -1211,6 +1212,84 @@ fn terminal_touch_keeps_a_strictly_interior_near_end_node() {
                 .iter()
                 .any(|event| event.at == (0, at) && event.end.is_some())
         );
+    }
+}
+
+/// The terminal snapping stage of a thin rim can already share thousands of points between
+/// its two edges. A receiving rail from (0, 0, 0) to (1, 0, 0), in 16384 equal pieces, closes
+/// through (1, -2, 0) and (0, -2, 0): a 1 x 2 rectangle, area 2. A second loop has copies of
+/// all its rail nodes: those copies are never new snap targets. Its only foreign finite nodes
+/// are at x = 1/2 + 1/32768, y = +/-1/1024, z = 0. Both project halfway along
+/// rail segment 8192, at the same distance, so the first one in loop order wins. Reflecting y
+/// changes neither that parameter nor membership. At tolerance zero neither node qualifies.
+/// This isolates the repeated membership search reported for the carved top's coarse chords.
+#[test]
+fn terminal_touch_filters_shared_rail_nodes_once_for_all_its_chords() {
+    let count = 16_384u32;
+    let rail = edges::Nodes {
+        points: (0..=count).map(|i| Vec3::new(f64::from(i) / 16_384.0, 0.0, 0.0)).collect(),
+        params: (0..=count).map(|i| f64::from(i) / 16_384.0).collect(),
+        ..Default::default()
+    };
+    let x = 0.5 + 1.0 / 32_768.0;
+    for sign in [1.0, -1.0] {
+        let first = Vec3::new(x, sign / 1024.0, 0.0);
+        let second = Vec3::new(x, -sign / 1024.0, 0.0);
+        let mut pts = rail.points.clone();
+        // Signed zero is equal to zero; non-finite points cannot pass the chord's tests.
+        pts.extend([Vec3::new(0.0, -0.0, 0.0), first, second, Vec3::new(f64::NAN, 0.0, 0.0)]);
+        let lp = seam::Loop { uv: pts.iter().map(|p| [p.x, p.y]).collect(), pts };
+        let corners = [Vec3::new(1.0, -2.0 * sign, 0.0), Vec3::new(0.0, -2.0 * sign, 0.0)];
+        let mut pts = rail.points.clone();
+        pts.extend(corners);
+        let outer = seam::Loop { uv: pts.iter().map(|p| [p.x, p.y]).collect(), pts };
+        let mut segments: Vec<(u32, u32)> = (0..count).map(|j| (0, j)).collect();
+        segments.extend([(2, 0), (3, 0), (4, 0)]);
+        let fb = Boundary {
+            segments: vec![segments, vec![(1, 0); lp.pts.len()]],
+            loops: vec![outer, lp],
+            ..Default::default()
+        };
+        let candidates = touch_candidates(&fb, &rail, 0).unwrap_or_else(|| panic!("reflection {sign}: boundary"));
+        assert_eq!(candidates, vec![
+            (0, count as usize + 1, corners[0]), (0, count as usize + 2, corners[1]),
+            (1, count as usize + 2, first), (1, count as usize + 3, second),
+        ]);
+        // The face scan and indexed membership happen once. All 16384 chord queries together
+        // visit just 65536 candidates; a linear membership scan per face node per chord needs
+        // at least 16384 * (1 + ... + 16385) = 2199425925120 point comparisons here.
+        let mut hits = Vec::new();
+        for j in 0..count {
+            if let Some(hit) = touch(&fb, &rail, (0, j as usize), j, &candidates, 1.0 / 1024.0) {
+                hits.push((j, hit));
+            }
+        }
+        assert_eq!(hits, vec![(8192, (x, first))], "reflection {sign}");
+        assert_eq!(touch(&fb, &rail, (0, 8192), 8192, &candidates, 0.0), None, "reflection {sign}: neighbour");
+        assert_eq!(count as usize * candidates.len(), 65_536);
+    }
+}
+
+/// Incident nodes are excluded through either side of a vertex, including a loop's closing
+/// side. Other nodes keep loop order, even if their coordinates run the opposite way.
+#[test]
+fn terminal_touch_candidates_keep_incidence_and_loop_order() {
+    let nodes = crossing_test_nodes(0.25);
+    for reversed in [false, true] {
+        let fb = crossing_test_boundary(&nodes, reversed, [1.0; 2]);
+        let candidates = touch_candidates(&fb, &nodes[0], 0).unwrap_or_else(|| panic!("reversed {reversed}: boundary"));
+        let mut expected = Vec::new();
+        for (l, lp) in fb.loops.iter().enumerate() {
+            let segs = &fb.segments[l];
+            let m = lp.pts.len();
+            for (k, &p) in lp.pts.iter().enumerate() {
+                let incident = [segs[k].0, segs[(k + m - 1) % m].0];
+                if !incident.contains(&0) && !nodes[0].points.contains(&p) {
+                    expected.push((l, k, p));
+                }
+            }
+        }
+        assert_eq!(candidates, expected, "reversed {reversed}");
     }
 }
 

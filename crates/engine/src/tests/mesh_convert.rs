@@ -1438,6 +1438,52 @@ fn stl_export_is_closed_where_faces_meet() {
     }
 }
 
+/// The public reproduction of #29441: a slab at z = 35 extruded 5 mm, joined to a loft
+/// through z = 40, 40.6, 43.2, 46.4, 48.8 and 50. Its full height is therefore
+/// (40 - 35) + (50 - 40) = 15 mm. The chord 6 export finished; chords 7 and 20 stalled
+/// in boundary snapping. Reflection in x keeps that height and exercises the opposite loop
+/// orientation. Export STL in memory, including the neighbouring chord 6.
+#[test]
+fn a_carved_tops_coarse_stl_keeps_its_full_height() {
+    let recipe = include_str!("../../../../examples/regressions/loft_join_carved_top_on_slab.json");
+    let original: Value = serde_json::from_str(recipe).expect("the carved top recipe");
+    for mirror in [false, true] {
+        let mut script = original.clone();
+        if mirror {
+            let commands = script["commands"].as_array_mut().unwrap_or_else(|| panic!("mirror {mirror}: commands"));
+            for step in commands {
+                if step["command"] != "sketch.spline.fit_point" {
+                    continue;
+                }
+                let points = step["params"]["points"].as_array_mut().unwrap_or_else(|| panic!("mirror {mirror}: fit points"));
+                for point in points {
+                    let x = point[0].as_f64().unwrap_or_else(|| panic!("mirror {mirror}: x coordinate"));
+                    point[0] = json!(-x);
+                }
+            }
+        }
+        let mut s = Session::default();
+        s.run_script(&script).unwrap_or_else(|e| panic!("mirror {mirror}: build: {e:?}"));
+        let state = s.model.state();
+        for chord in [6.0, 7.0, 20.0] {
+            let bytes = solidcraft_io::export_with_quality(
+                &state,
+                &["Top".to_string()],
+                solidcraft_io::Format::STL_BINARY,
+                "Top",
+                &s.doc.metadata,
+                solidcraft_io::MeshQuality::Chord(chord),
+            )
+            .unwrap_or_else(|e| panic!("mirror {mirror}, chord {chord}: export: {e:?}"));
+            let triangles = solidcraft_io::read_stl(&bytes).unwrap_or_else(|e| panic!("mirror {mirror}, chord {chord}: STL: {e:?}"));
+            assert!(!triangles.is_empty(), "mirror {mirror}, chord {chord}");
+            let heights = triangles.iter().flatten().map(|p| p[2]);
+            let (low, high) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), z| (low.min(z), high.max(z)));
+            assert_eq!((low, high), (35.0, 50.0), "mirror {mirror}, chord {chord}: full 15 mm height");
+        }
+    }
+}
+
 #[test]
 fn save_mesh_rejects_unknown_format_and_slicer_without_writing() {
     let mut s = imported_box();

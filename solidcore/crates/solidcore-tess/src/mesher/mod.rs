@@ -2015,6 +2015,7 @@ fn untangle(
         .filter(|(_, c)| !c.is_empty())
         .collect();
     for round in 0..=MAX_UNTANGLE {
+        eprintln!("DIAG untangle chord={tol} round={round} faces={} crossings={}", tangled.len(), tangled.iter().map(|(_, c)| c.len()).sum::<usize>());
         if tangled.is_empty() {
             return Ok(Vec::new());
         }
@@ -2295,7 +2296,8 @@ fn snap_touches(
         tangle::crossing(s, fb.reach, &fb.loops)
     };
     let mut tangled: Vec<usize> = faces.to_vec();
-    for _ in 0..MAX_SNAP {
+    for round in 0..MAX_SNAP {
+        eprintln!("DIAG snap chord={tol} round={round} faces={}", tangled.len());
         // In edge order, so the first edge that cannot take its nodes is the same every run.
         let mut add: std::collections::BTreeMap<u32, Vec<(f64, Vec3)>> =
             std::collections::BTreeMap::new();
@@ -2303,13 +2305,27 @@ fn snap_touches(
             let Some(fb) = boundaries.get(fi) else {
                 continue;
             };
+            // An edge's existing points and the face's other nodes do not change while this
+            // round collects snaps. Filter them once per receiving edge, not once per chord:
+            // the latter searched the whole edge for every face node for every crossing.
+            let mut chords: std::collections::BTreeMap<u32, Vec<((usize, usize), u32)>> =
+                std::collections::BTreeMap::new();
             for (l, k) in crossing(fi, fb) {
                 let Some(&(e, j)) = fb.segments.get(l).and_then(|s| s.get(k)) else {
                     continue;
                 };
-                if let Some((t, p)) = touch(fb, nodes, (l, k), (e, j), tol) {
-                    add.entry(e).or_default().push((t, p));
+                chords.entry(e).or_default().push(((l, k), j));
+            }
+            for (e, chords) in chords {
+                let Some(n) = nodes.get(e as usize) else { continue };
+                let Some(candidates) = touch_candidates(fb, n, e) else { continue };
+                eprintln!("DIAG touch begin face={fi} edge={e} crossings={} edge_points={} face_points={} candidates={}", chords.len(), n.points.len(), fb.loops.iter().map(|lp| lp.pts.len()).sum::<usize>(), candidates.len());
+                for (at, j) in chords {
+                    if let Some((t, p)) = touch(fb, n, at, j, &candidates, tol) {
+                        add.entry(e).or_default().push((t, p));
+                    }
                 }
+                eprintln!("DIAG touch end face={fi} edge={e} snaps={}", add.get(&e).map_or(0, Vec::len));
             }
         }
         if add.is_empty() {
@@ -2367,54 +2383,72 @@ fn snap_touches(
         .collect())
 }
 
+/// The finite nodes of `fb` on neither a use of edge `e` nor an existing point of that edge.
+/// Membership is indexed once per edge per face per snapping round, as in
+/// [`touch_inverted_cycle`]. Signed zero compares equal, just as with `Vec3` equality. Loop and
+/// node order is retained so equally near candidates keep the same winner in [`touch`].
+fn touch_candidates(
+    fb: &Boundary,
+    n: &edges::Nodes,
+    e: u32,
+) -> Option<Vec<(usize, usize, Vec3)>> {
+    let key = |p: Vec3| [(p.x + 0.0).to_bits(), (p.y + 0.0).to_bits(), (p.z + 0.0).to_bits()];
+    let mut existing: Vec<[u64; 3]> = n.points.iter().copied().filter(|p| p.is_finite()).map(key).collect();
+    existing.sort_unstable();
+    existing.dedup();
+    let mut out = Vec::new();
+    for (l, lp) in fb.loops.iter().enumerate() {
+        let segs = fb.segments.get(l)?;
+        // Carry the previous segment rather than wrapping an input-derived node index.
+        let mut previous = lp.pts.len().checked_sub(1).and_then(|k| segs.get(k)).map(|s| s.0);
+        for (k, &p) in lp.pts.iter().enumerate() {
+            let current = segs.get(k).map(|s| s.0);
+            let on_edge = previous == Some(e) || current == Some(e);
+            previous = current;
+            if p.is_finite() && !on_edge && existing.binary_search(&key(p)).is_err() {
+                out.push((l, k, p));
+            }
+        }
+    }
+    Some(out)
+}
+
 /// The node of face boundary `fb` nearest the crossing chord `at` (loop, node) of its boundary,
-/// segment `seg` (edge, segment from its start) of that edge, within `tol` of the chord strictly
+/// segment `j` from the start of edge `n`, within `tol` of the chord strictly
 /// between its ends, on another edge, and not yet on this one; with the parameter on the edge
 /// where it projects onto the chord. `None` when there is none, or snapping it would turn part
-/// of its loop inside out by more than the tolerance (see [`snap_touches`]).
+/// of its loop inside out by more than the tolerance (see [`snap_touches`]). `candidates` comes
+/// from [`touch_candidates`] for this edge and face, in the face's loop and node order.
 fn touch(
     fb: &Boundary,
-    nodes: &[edges::Nodes],
+    n: &edges::Nodes,
     at: (usize, usize),
-    seg: (u32, u32),
+    j: u32,
+    candidates: &[(usize, usize, Vec3)],
     tol: f64,
 ) -> Option<(f64, Vec3)> {
-    let (e, j) = seg;
-    let n = nodes.get(e as usize)?;
     let j = j as usize;
     let (a, c) = (*n.points.get(j)?, *n.points.get(j + 1)?);
     let (ta, tc) = (*n.params.get(j)?, *n.params.get(j + 1)?);
     let ac = c - a;
     let len2 = ac.dot(ac);
-    if !(len2 > 0.0) {
+    let has_length = len2 > 0.0;
+    if !has_length {
         return None;
     }
     let mut best: Option<(f64, f64, Vec3)> = None;
-    for (l, lp) in fb.loops.iter().enumerate() {
-        let segs = fb.segments.get(l)?;
-        let m = lp.pts.len();
-        for (k, &p) in lp.pts.iter().enumerate() {
-            // The node's edges: the segment starting at it and the one ending there.
-            let edges_at = [
-                segs.get(k).map(|s| s.0),
-                segs.get((k + m - 1) % m).map(|s| s.0),
-            ];
-            if edges_at.contains(&Some(e)) || n.points.contains(&p) {
-                continue;
-            }
-            let f = (p - a).dot(ac) / len2;
-            let d = p.dist_to_segment(a, c);
-            let t = ta + f * (tc - ta);
-            if !(f > 0.0 && f < 1.0 && t > ta && t < tc && p != a && p != c && d <= tol)
-                || best.is_some_and(|(bd, _, _)| bd <= d)
-            {
-                continue;
-            }
-            if l == at.0 && inside_out(lp, at.1, k, tol) {
-                continue;
-            }
-            best = Some((d, t, p));
+    for &(l, k, p) in candidates {
+        let f = (p - a).dot(ac) / len2;
+        let d = p.dist_to_segment(a, c);
+        let t = ta + f * (tc - ta);
+        let within = f > 0.0 && f < 1.0 && t > ta && t < tc && p != a && p != c && d <= tol;
+        if !within || best.is_some_and(|(bd, _, _)| bd <= d) {
+            continue;
         }
+        if l == at.0 && inside_out(fb.loops.get(l)?, at.1, k, tol) {
+            continue;
+        }
+        best = Some((d, t, p));
     }
     best.map(|(_, t, p)| (t, p))
 }
