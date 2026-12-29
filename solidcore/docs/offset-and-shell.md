@@ -574,6 +574,17 @@ ball's, and the two are mated across the band in the same way (`smooth_section`,
 `a_shell_past_the_straight_side_under_a_dome_or_a_round_keeps_its_hollow`). Where the floor's
 inset passes the round's as well, nothing is decided here and the shell is refused.
 
+A plane wall moved off the corner of a fold ends on the face that is really there
+(`offset_executive/fold_corner.rs`, solidcraft#41949). At that corner the wall M meets a wall A and
+a roof of two faces, C beside A and B beside M, with a straight crease between them. Where the moved
+M still crosses A's edge with C, the new corner is on C and M gets an edge with C up to the crease;
+where it does not, the corner is on B and A gets an edge with B from the old corner. Reading the
+corner off the fourth face's normals can't tell the two apart where the fold is smooth: carried on
+past the crease, a round roof of radius r is only s² / 2r off at a distance s. A finished body with
+its corner on such an extension is refused, and the move is made a second time with the corner put
+on the right face. It is done for planes and cylinders; a fold of two planes has its own check
+(`kept_creases_crossed`).
+
 The corner of a boss's foot round goes past its own axis in an inset thicker than the round of the
 boss's upright edge (`offset_executive/foot_corner.rs`). The corner is a piece of the torus of
 radii R = r + f and f about the upright's axis, r the upright's radius and f the foot's. Its inset
