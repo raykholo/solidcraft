@@ -1,0 +1,6 @@
+solidcraft-engine bore_rim_box_side
+solidcore-ops slot
+solidcore-ops oval
+solidcore-kernel proto_topology
+solidcore-kernel topology::brep
+solidcore-ops pinch
