@@ -780,6 +780,7 @@ fn heal_ring_groove(body: &Body, selected: &BTreeSet<usize>, neighbours: &BTreeS
 pub fn delete_faces(body: &Body, faces: &[usize]) -> Result<Body> {
     let refused = match delete_faces_plain(body, faces) {
         Err(e @ KernelError::Internal(_)) => return Err(e),
+        Err(e) if crossed_heal(&e) || is_cone_unchecked(&e) => return Err(e),
         Err(e) => e,
         healed => return healed,
     };
@@ -844,7 +845,7 @@ pub type Grown = solidcraft_kernel_api::op_values::Grown<Body>;
 pub fn delete_faces_grown(body: &Body, faces: &[usize]) -> Result<Grown> {
     let refused = match delete_faces_plain(body, faces) {
         Ok(body) => return Ok(Grown { body, added: Vec::new(), growth: None }),
-        Err(e) if ends_in_the_gap(&e) => return Err(e),
+        Err(e) if ends_in_the_gap(&e) || crossed_heal(&e) || is_cone_unchecked(&e) => return Err(e),
         Err(e) => e,
     };
     let Ok(rec) = crate::native::shared_brep_record(body) else { return Err(refused) };
@@ -1572,7 +1573,9 @@ fn rejoin_split_pieces(body: &Body, rec: &Brep, del: &BTreeSet<usize>, size: f64
 /// (SmFace test #38). The check runs on every planar heal, as the heal's own test of its
 /// result, under every validation mode: the result is made here, by no step whose check a
 /// feature's validation would run. It is the check of the faces and edges the heal changed
-/// ([`checked_locally`]), all the heal can break, so it takes their time and not the body's. A
+/// ([`checked_locally`]). With flat neighbours it also checks for edges crossing other faces:
+/// the neighbours can close at a point beyond an unchanged face (a boss under a roof, or a
+/// pocket above a thin floor), without any individual face or loop failing its own check. A
 /// result that fails it is closed instead by taking the gap's wedge away from the body (or adding
 /// it) where the gap is one face between two walls ([`heal_by_wedge`]; `walls` are the
 /// neighbours' planes where every neighbour is a plane); any other is refused, saying why. A
@@ -1586,7 +1589,33 @@ fn confirm_planar_heal(
     walls: Option<&HashMap<usize, (Vec3, f64)>>,
     healed: Body,
 ) -> Result<Body> {
-    let unverified = match checked_locally(body, &healed) {
+    let checked = checked_locally(body, &healed).and_then(|failure| {
+        eprintln!("DIAG planar local={failure:?} flat={}", walls.is_some());
+        if failure.is_some() || walls.is_none() {
+            return Ok(failure);
+        }
+        eprintln!("DIAG old downstream={:?}", clear_of_the_rest(body, healed.clone()).map(|b| b.face_count()));
+        // The exact edge/face test lives in solidcore. In particular, a line through a plane
+        // needs no surface/surface solve, whose failure can leave the later check inconclusive.
+        let find = || crate::validity::crossing(&healed);
+        let crossing = match solidcraft_smlib::stop::token() {
+            Some(token) => solidcore_ops::cancel::within(&token, find),
+            None => find(),
+        }
+        .map_err(KernelError::Failed)?;
+        eprintln!("DIAG exact crossing={crossing:?}");
+        Ok(crossing.map(|c| crate::validation::CheckFailure {
+            failures: 1,
+            tests: vec![crate::validation::FailedTest {
+                name: format!("{CROSSED_HEAL}: face {:?} at {:?} (edge {:?})", c.face, c.at, c.edge),
+                number: None,
+                owners: vec!["SmFace".into()],
+                edges: Vec::new(),
+                times: 1,
+            }],
+        }))
+    });
+    let unverified = match checked {
         Ok(None) => return Ok(healed),
         Ok(Some(failure)) => Unverified::Failed(failure),
         Err(e) if stopped() => return Err(e),
@@ -1606,6 +1635,15 @@ fn confirm_planar_heal(
             "closing the gap left by face {f} could not be checked against the rest of the part ({e}). Edit the feature that made the face in the timeline instead"
         ),
     }))
+}
+
+/// A geometrically closed gap that crosses the part is no incomplete pick: taking off more
+/// faces could erase a feature the user did not select. The wedge has already had its chance
+/// to trim the extension before this refusal leaves [`confirm_planar_heal`].
+const CROSSED_HEAL: &str = "an edge crosses another face";
+
+fn crossed_heal(e: &KernelError) -> bool {
+    matches!(e, KernelError::Invalid(m) if m.contains(CROSSED_HEAL))
 }
 
 /// Why a heal's result was not taken: its check failed, or could not run.
@@ -1838,6 +1876,7 @@ const CONE_OVERLAP: &str = "the chamfer's cone would run on into other material 
 
 /// Why a cone run on is refused where nothing can tell whether it would overlap the part.
 const CONE_UNCHECKED: &str = "it could not be checked whether the chamfer's cone would run on into other material of the part";
+const FLOOR_UNCHECKED: &str = "the chamfer's cone past the hole's floor could not be checked against the rest of the part";
 
 /// The refusal where a step of that check failed. A failure, not a wrong pick.
 fn cone_unchecked() -> KernelError {
@@ -1845,7 +1884,7 @@ fn cone_unchecked() -> KernelError {
 }
 
 fn is_cone_unchecked(e: &KernelError) -> bool {
-    matches!(e, KernelError::Failed(m) if m.ends_with(CONE_UNCHECKED))
+    matches!(e, KernelError::Failed(m) if m.ends_with(CONE_UNCHECKED) || m.ends_with(FLOOR_UNCHECKED))
 }
 
 /// Where `p`, a point of the cone's plug, lies in the part. Without an answer the way cannot be
@@ -1887,18 +1926,18 @@ fn heal_by_cone(body: &Body, faces: &[usize]) -> Result<Option<Body>> {
 /// tip came out through the underside untrimmed, and a hole crossing the cone's way stayed whole
 /// inside it. Where the cone past the floor is not all inside the part's material, the heal by
 /// booleans ([`heal_by_cone`]) is the answer instead, or, where that does not build, a refusal.
-/// Any other selection's `healed` is given back as it is, as is one where the cone's way cannot
-/// be tested.
+/// Any other selection's `healed` is given back as it is. Where the cone's way cannot be tested,
+/// the pick fails with the check's reason: the plain heal has not proved containment.
 fn cone_past_floor(body: &Body, faces: &[usize], healed: Body) -> Result<Body> {
     let clear = guard("delete face", || {
         let Some(run) = cone_run_on(body, faces)?.filter(|run| !run.blocked) else { return Ok(true) };
         let Some(cut) = &run.plug.cut else { return Ok(true) };
-        if body.classify_point(Vec3::from(run.plug.origin))? == crate::PointClass::Outside {
+        if plug_point(body, run.plug.origin)? == crate::PointClass::Outside {
             return Ok(false);
         }
-        let Some(cone) = run.turned(cut)? else { return Ok(true) };
+        let cone = run.turned(cut)?.ok_or_else(|| fail("the cone past the hole's floor could not be built for its containment check"))?;
         // All in material, what the part and the cone share is the cone as it stands.
-        let Some(shared) = crate::boolean(body, &cone, crate::BoolOp::Intersect)? else { return Ok(false) };
+        let Some(shared) = plug_boolean(body, &cone, crate::BoolOp::Intersect)? else { return Ok(false) };
         let (whole, inside) = (cone.measured_volume()?, shared.measured_volume()?);
         Ok(shared.face_count() == cone.face_count() && (whole - inside).abs() <= 1e-6 * whole)
     });
@@ -1906,8 +1945,8 @@ fn cone_past_floor(body: &Body, faces: &[usize], healed: Body) -> Result<Body> {
         Ok(true) => return Ok(healed),
         Err(e) if stopped() => return Err(e),
         Err(e) => {
-            log::debug!("delete_faces: the cone's way past the floor could not be tested: {e}");
-            return Ok(healed);
+            eprintln!("DIAG floor containment error={e}");
+            return Err(KernelError::Failed(format!("Delete Face: {e}; {FLOOR_UNCHECKED}")));
         }
         Ok(false) => {}
     }
@@ -5373,6 +5412,165 @@ mod tests {
         assert_eq!(top.len(), 1, "{top:?}");
         let outcome = |r: crate::Result<crate::Body>| r.map(|b| (b.face_count(), b.volume_at(1e-3).unwrap())).map_err(|e| e.to_string());
         assert_eq!(outcome(delete_faces(&chamfered, &top)), outcome(super::heal_selection(&chamfered, &top)));
+    }
+
+    fn chamfered_square_boss() -> crate::Body {
+        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 5.0)).unwrap();
+        let boss = box_solid(Vec3::new(15.0, 10.0, 5.0), Vec3::new(25.0, 20.0, 15.0)).unwrap();
+        let bossed = boolean(&plate, &boss, BoolOp::Union).unwrap().unwrap();
+        let rim = [Vec3::new(20.0, 10.0, 15.0), Vec3::new(20.0, 20.0, 15.0), Vec3::new(15.0, 15.0, 15.0), Vec3::new(25.0, 15.0, 15.0)];
+        chamfer(&bossed, &rim, 1.0).unwrap()
+    }
+
+    fn blind_chamfered_square_pocket(thick: f64) -> crate::Body {
+        let plate = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, thick)).unwrap();
+        let tool = box_solid(Vec3::new(10.0, 5.0, thick - 4.0), Vec3::new(30.0, 25.0, thick + 6.0)).unwrap();
+        let pocketed = boolean(&plate, &tool, BoolOp::Cut).unwrap().unwrap();
+        let rim = [Vec3::new(20.0, 5.0, thick), Vec3::new(20.0, 25.0, thick), Vec3::new(10.0, 15.0, thick), Vec3::new(30.0, 15.0, thick)];
+        chamfer(&pocketed, &rim, 1.0).unwrap()
+    }
+
+    /// A quarter turn about Y plus a translation, exactly representable and with determinant 1.
+    fn square_heal_placement(body: &crate::Body, sideways: bool) -> crate::Body {
+        if !sideways {
+            return body.clone();
+        }
+        crate::transform_matrix(
+            body,
+            [[0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [7.0, 11.0, 23.0, 1.0]],
+        )
+        .unwrap()
+    }
+
+    fn square_heal_point(p: Vec3, sideways: bool) -> Vec3 {
+        if sideways { Vec3::new(7.0 + p.z, 11.0 + p.y, 23.0 - p.x) } else { p }
+    }
+
+    fn square_heal_volume(body: &crate::Body, expected: f64, case: &str) {
+        let volume = body.volume_at(1e-6).unwrap_or_else(|e| panic!("{case}: {e}"));
+        assert!((volume - expected).abs() < 1e-4, "{case}: {volume} vs {expected}");
+    }
+
+    /// The planar healer itself must reject the crossed body, even if a later check of the
+    /// public operation could also find it. Another construction may still trim it correctly.
+    fn crossed_square_heal(body: &crate::Body, picks: &[usize], clipped_volume: f64, case: &str) {
+        let why = super::heal_selection(body, picks).expect_err(case).to_string();
+        assert!(why.contains("would run its neighbouring faces through the rest of the part"), "{case}: {why}");
+        assert!(why.contains(super::CROSSED_HEAL), "{case}: {why}");
+        let why = super::delete_faces_grown(body, picks).expect_err(case).to_string();
+        assert!(why.contains(super::CROSSED_HEAL), "{case}: {why}");
+        match delete_faces(body, picks) {
+            Err(e) => assert!(matches!(e, crate::KernelError::Invalid(_) | crate::KernelError::Failed(_)), "{case}: {e}"),
+            Ok(healed) => {
+                square_heal_volume(&healed, clipped_volume, case);
+                assert_eq!(crate::validity::crossing(&healed).unwrap_or_else(|e| panic!("{case}: {e}")), None, "{case}");
+                sound(&healed);
+            }
+        }
+    }
+
+    /// The top 8 x 8 square at z = 15 grows to (20, 15, 19). Its pyramid is 8² * 4 / 3,
+    /// but the last 2² * 1 / 3 lies inside the roof at z = 18..20. Only 84 mm³ can be added
+    /// to the bracket's 6000 + 900 + (100 + 80 + 64)/3 + 2250 + 2100 mm³.
+    #[test]
+    fn a_square_boss_cannot_heal_through_a_roof() {
+        let wall = box_solid(Vec3::new(0.0, 0.0, 5.0), Vec3::new(5.0, 30.0, 20.0)).unwrap();
+        let roof = box_solid(Vec3::new(0.0, 0.0, 18.0), Vec3::new(40.0, 30.0, 20.0)).unwrap();
+        let walled = boolean(&chamfered_square_boss(), &wall, BoolOp::Union).unwrap().unwrap();
+        let bracket = boolean(&walled, &roof, BoolOp::Union).unwrap().unwrap();
+        for sideways in [false, true] {
+            let case = format!("square boss, sideways={sideways}");
+            let body = square_heal_placement(&bracket, sideways);
+            square_heal_volume(&body, 33994.0 / 3.0, &case);
+            let top = picked_faces(&body, &[square_heal_point(Vec3::new(20.0, 15.0, 15.0), sideways)]);
+            crossed_square_heal(&body, &top, 34246.0 / 3.0, &case);
+        }
+    }
+
+    /// The mouth is 22 x 22 at z = 5, so its four chamfers meet at z = -6. In the plate
+    /// the opening would be a frustum, 22 x 22 above and 12 x 12 below: the valid volume is
+    /// 6000 - 5 * (484 + 264 + 144)/3 = 13540/3, not the untrimmed 12676/3 mm³.
+    #[test]
+    fn a_square_pocket_cannot_heal_through_the_underside() {
+        let pocket = blind_chamfered_square_pocket(5.0);
+        let points = [
+            Vec3::new(20.0, 5.0, 2.0),
+            Vec3::new(20.0, 25.0, 2.0),
+            Vec3::new(10.0, 15.0, 2.0),
+            Vec3::new(30.0, 15.0, 2.0),
+            Vec3::new(20.0, 15.0, 1.0),
+        ];
+        for sideways in [false, true] {
+            let case = format!("square pocket, sideways={sideways}");
+            let body = square_heal_placement(&pocket, sideways);
+            // The original cut is 400 * 3 + (400 + 440 + 484)/3 = 4924/3 mm³.
+            square_heal_volume(&body, 13076.0 / 3.0, &case);
+            let picks = picked_faces(&body, &points.map(|p| square_heal_point(p, sideways)));
+            crossed_square_heal(&body, &picks, 13540.0 / 3.0, &case);
+        }
+    }
+
+    /// Free space above the boss preserves its whole pyramid: 6000 + 900 + 100 * 5 / 3.
+    /// In a 20 mm plate the pocket's 11 mm deep pyramid ends at z = 9, inside material:
+    /// the answer stays 24000 - 22² * 11 / 3. Neither valid heal may become a refusal.
+    #[test]
+    fn square_heals_with_room_for_their_points_keep_their_volumes() {
+        let boss = chamfered_square_boss();
+        let pocket = blind_chamfered_square_pocket(20.0);
+        for sideways in [false, true] {
+            let case = format!("free square boss, sideways={sideways}");
+            let body = square_heal_placement(&boss, sideways);
+            let top = picked_faces(&body, &[square_heal_point(Vec3::new(20.0, 15.0, 15.0), sideways)]);
+            let healed = delete_faces(&body, &top).unwrap_or_else(|e| panic!("{case}: {e}"));
+            square_heal_volume(&healed, 21200.0 / 3.0, &case);
+            let apex = square_heal_point(Vec3::new(20.0, 15.0, 19.0), sideways);
+            assert_eq!(healed.classify_point(apex).unwrap_or_else(|e| panic!("{case}: {e}")), crate::PointClass::OnBoundary, "{case}");
+            sound(&healed);
+
+            let case = format!("deep square pocket, sideways={sideways}");
+            let body = square_heal_placement(&pocket, sideways);
+            let points = [
+                Vec3::new(20.0, 5.0, 17.0),
+                Vec3::new(20.0, 25.0, 17.0),
+                Vec3::new(10.0, 15.0, 17.0),
+                Vec3::new(30.0, 15.0, 17.0),
+                Vec3::new(20.0, 15.0, 16.0),
+            ];
+            let picks = picked_faces(&body, &points.map(|p| square_heal_point(p, sideways)));
+            let healed = delete_faces(&body, &picks).unwrap_or_else(|e| panic!("{case}: {e}"));
+            square_heal_volume(&healed, 66676.0 / 3.0, &case);
+            let apex = square_heal_point(Vec3::new(20.0, 15.0, 9.0), sideways);
+            assert_eq!(healed.classify_point(apex).unwrap_or_else(|e| panic!("{case}: {e}")), crate::PointClass::OnBoundary, "{case}");
+            sound(&healed);
+        }
+    }
+
+    /// A failed containment check cannot certify the raw heal. The thin plate's chamfer
+    /// would continue six millimetres below it; its correct trimmed volume is
+    /// 6000 - 5 pi (11² + 11 * 6 + 6²) / 3, already covered by the following test.
+    #[test]
+    fn a_blind_holes_failed_containment_check_is_a_refusal() {
+        let blind = blind_chamfered_hole(5.0, None);
+        let mut picks = cylinder_faces(&blind);
+        picks.extend(faces_where(&blind, |p| (p.z - 1.0).abs() < 1e-6));
+        assert_eq!(picks.len(), 2);
+        let raw = super::heal_selection(&blind, &picks).unwrap();
+        let why = with_plug_points_failing(|| super::cone_past_floor(&blind, &picks, raw.clone())).unwrap_err().to_string();
+        assert!(why.contains("past the hole's floor could not be checked"), "{why}");
+        a_stop_is_never_no_heal(|| super::cone_past_floor(&blind, &picks, raw.clone()).map(Some));
+
+        // The plain thin plate's apex is outside, which decides containment without an
+        // intersection. A post under it puts the apex inside material, so that check must run.
+        let post = cylinder(Vec3::new(20.0, 15.0, -8.0), Vec3::Z, 2.0, 8.0).unwrap();
+        let footed = boolean(&blind, &post, BoolOp::Union).unwrap().unwrap();
+        assert_eq!(footed.classify_point(Vec3::new(20.0, 15.0, -6.0)).unwrap(), crate::PointClass::Inside);
+        let picks = picked_faces(&footed, &[Vec3::new(30.0, 15.0, 2.0), Vec3::new(20.0, 15.0, 1.0)]);
+        let raw = super::heal_selection(&footed, &picks).unwrap();
+        let why = with_plug_failing(&[BoolOp::Intersect], || super::cone_past_floor(&footed, &picks, raw.clone())).unwrap_err().to_string();
+        assert!(why.contains("past the hole's floor could not be checked"), "{why}");
+        assert!(why.contains("the plug's boolean failed"), "{why}");
+        let why = with_plug_failing(&[BoolOp::Intersect], || delete_faces(&footed, &picks)).unwrap_err().to_string();
+        assert!(why.contains("past the hole's floor could not be checked"), "{why}");
     }
 
     /// #36310: a blind hole (r 10, 4 deep) under a 1 mm chamfer, its wall and floor deleted, or its
