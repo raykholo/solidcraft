@@ -16,6 +16,9 @@
 //! where it lies, so a split one is the piece the reference's point lies on (see
 //! [`locate_level_face_on_body`], #22281). A face whose name was worked out from
 //! geometry, found where the reference's point no longer lies, is reported: only geometry decided.
+//! A whole copied face split after an edge was picked can also keep that edge: only one verified
+//! edge may join a piece of that same copy to the other exact face
+//! ([`WantedEdge::unique_edge_of_split_copy`]).
 //! Saved numbered Project links also have a compatibility check for a whole face that
 //! contains the saved pick and comes directly from its original construction feature.
 //! This check is local to manual sketch projection. A thread alone also finds a round side
@@ -169,6 +172,8 @@ pub(crate) fn locate_edge_off_corners(b: &ModelBody, name: &str, near: Vec3) -> 
 /// A name with a face named after neighbours it no longer has, or answering to several faces, is
 /// the one edge between faces answering to it that the reference's point lies on (see
 /// [`resuffixed_edge`]).
+/// A whole copied face split since the pick also keeps its one intact edge against the other
+/// exact face, even when it moved; see [`WantedEdge::unique_edge_of_split_copy`].
 /// `Err` explains when there is none: no such edge, the named edge split into several, one of
 /// several edges whose faces now bound one edge elsewhere, or a name saved before format 14.
 /// It also reports an exact distance query that was stopped.
@@ -245,15 +250,28 @@ fn locate_edge_for(b: &ModelBody, name: &str, near: Vec3, line_only: bool) -> Re
         if let Some(hit) = reconverted_edge(b, &faces, wanted, near) {
             return Ok(hit);
         }
+        // A copied face split since the pick has its qualifier after the instance. Recover
+        // only an intact unique edge, after every existing recovery has had its choice.
+        let split_copy = || {
+            if numbered || b.body.is_mesh() {
+                return None;
+            }
+            let candidate = read.unique_edge_of_split_copy(&faces, lookup.faces());
+            eprintln!("DIAG split-copy-candidate wanted={wanted} near={near:?} candidate={candidate:?}");
+            let i = candidate?;
+            Some(on_edge(i).and_then(|on| exact(i, on)))
+        };
         if loose {
             return resuffixed_edge(b, lookup.faces(), &faces, wanted, near, !numbered, line_only)
                 .map(resuffixed)
+                .or_else(split_copy)
                 .unwrap_or_else(|| Err(format!("edge `{name}` no longer exists")));
         }
         return renamed_edge(b, &faces, wanted, near)
             .map(at_pick)
             .map(Ok)
             .or_else(|| resuffixed_edge(b, lookup.faces(), &faces, wanted, near, false, line_only).map(resuffixed))
+            .or_else(split_copy)
             .unwrap_or_else(|| Err(format!("edge `{name}` no longer exists")));
     };
     // When the faces of several numbered edges bound one edge now, every one of their names
@@ -2441,6 +2459,45 @@ impl<'a> WantedEdge<'a> {
             }
         }
         best
+    }
+
+    /// A unique intact edge of a whole copied face split after the pick (#25455). The other
+    /// face must answer exactly, and both faces must have verified history. Full-name descent
+    /// removes piece suffixes only, so it cannot substitute the source or another instance.
+    /// Called only when the ordinary edge lookup and its recoveries found nothing.
+    fn unique_edge_of_split_copy(&self, faces: &Names, edge_faces: &[Vec<u32>]) -> Option<usize> {
+        let piece_of_copy = |face: usize, saved: Option<&FaceName>| {
+            let Some(saved) = saved else { return false };
+            // A saved piece needs its original context, not the whole copied face.
+            if saved.suffixes.is_empty() || !saved.suffixes.iter().all(|s| matches!(s, Suffix::Copy { .. })) {
+                return false;
+            }
+            let Some(own) = faces.faces.get(face) else { return false };
+            let today = crate::persistent_name::written_now(own);
+            let whole = saved.to_string();
+            today.as_ref() != whole.as_str() && crate::history_names::descends(&today, &whole)
+        };
+        let mut found = None;
+        for (edge, fs) in edge_faces.iter().enumerate() {
+            let [a, b] = fs.as_slice() else { continue };
+            if !faces.verified(*a as usize) || !faces.verified(*b as usize) {
+                eprintln!("DIAG split-copy-unverified edge={edge} faces={fs:?}");
+                continue;
+            }
+            let fits = self.splits.iter().any(|[(x, xr), (y, yr)]| {
+                [(*a as usize, *b as usize), (*b as usize, *a as usize)].into_iter().any(|(p, q)| {
+                    (crate::history_names::matches_read(faces, p, x, xr.as_ref()).is_some_and(exactly) && piece_of_copy(q, yr.as_ref()))
+                        || (piece_of_copy(p, xr.as_ref()) && crate::history_names::matches_read(faces, q, y, yr.as_ref()).is_some_and(exactly))
+                })
+            });
+            if fits {
+                eprintln!("DIAG split-copy-incidence edge={edge} a={:?} b={:?} previous={found:?}", faces.faces.get(*a as usize), faces.faces.get(*b as usize));
+            }
+            if fits && found.replace(edge).is_some() {
+                return None;
+            }
+        }
+        found
     }
 }
 
@@ -6212,6 +6269,44 @@ mod tests {
             let (origin, _) = measured_axis(&doc, &st, &pick).unwrap();
             assert!((origin.x - 45.01).abs() < 1e-9 && (origin.y - 20.0).abs() < 1e-9, "{order:?}: {origin}");
         }
+    }
+
+    #[test]
+    fn a_unique_edge_of_a_split_copy_keeps_the_copy_but_not_a_sibling_edge() {
+        use crate::history_names::FaceInfo;
+
+        // The battery's split front face has four pieces. Only its large piece meets l2;
+        // the three isolated strips meet pleat walls instead. The copy and source on the
+        // same side are deliberately included: neither may stand for the saved copy.
+        let mut faces = Names::new(
+            [
+                "F2:side:l2@F5.1",
+                "F2:start@F5.1#[F11:side:l2,F2:side:l2@F5.1]",
+                "F2:start@F5.1#[F11:side:l11,F11:side:l12]",
+                "F2:start@F5.1#[F11:side:l13,F11:side:l14]",
+                "F2:start@F5.1#[F11:side:l15,F11:side:l16]",
+                "F11:side:l11",
+                "F2:start@F5.2#[F11:side:l2]",
+                "F2:start#[F11:side:l2]",
+            ]
+            .map(str::to_string)
+            .into(),
+            vec![FaceInfo { verified: true, ..FaceInfo::default() }; 8],
+        );
+        let edges = vec![vec![0, 1], vec![2, 5], vec![3, 5], vec![4, 5], vec![0, 6], vec![0, 7]];
+        for name in ["F2:side:l2@F5.1|F2:start@F5.1", "F2:start@F5.1|F2:side:l2@F5.1"] {
+            let read = WantedEdge::read(name);
+            assert_eq!(read.unique_edge_of_split_copy(&faces, &edges), Some(0), "{name}");
+            let mut split_edge = edges.clone();
+            split_edge.push(vec![0, 2]);
+            assert_eq!(read.unique_edge_of_split_copy(&faces, &split_edge), None, "two descendant edges: {name}");
+        }
+        let saved_piece = WantedEdge::read("F2:side:l2@F5.1|F2:start@F5.1#[F11:side:l2]");
+        assert_eq!(saved_piece.unique_edge_of_split_copy(&faces, &edges), None, "a saved piece needs its own context");
+        let read = WantedEdge::read("F2:side:l2@F5.1|F2:start@F5.1");
+        assert_eq!(read.unique_edge_of_split_copy(&faces, &edges[1..]), None, "neither another copy nor the source");
+        faces.info[1].verified = false;
+        assert_eq!(read.unique_edge_of_split_copy(&faces, &edges), None, "an unverified descendant is not exact history");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! #1669: a window cut through a battery case's wall and a lofted pleat joined into it, mirrored
 //! to the case's far end, and the same features built directly there.
 
+use cad_values::Vec3;
 use serde_json::{Value, json};
 use solidcraft_engine::Session;
 
@@ -58,6 +59,80 @@ fn mirrored_pleat_joins_into_a_thick_case_wall() {
     let s = replay(include_str!("../../../examples/regressions/battery_case_pleats.json"));
     let errors = feature_errors(&s);
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// #25455: once the wall passes the window's fixed 3.5 mm depth, the joined pleat splits the
+/// copied end faces. The original edge references still identify the outer rounds at both ends.
+#[test]
+fn battery_case_outer_rounds_keep_their_saved_edges_when_the_wall_thickens() {
+    let mut s = replay(include_str!("../../../examples/regressions/battery_case_pleats.json"));
+    let saved = ["FilletFrontOuter", "FilletRearOuter"].map(|name| {
+        let feature = s.doc.find_feature(name).unwrap_or_else(|| panic!("missing {name}"));
+        assert!(!feature.suppressed, "{name}");
+        assert_eq!(feature.edge_names.len(), 5, "{name}");
+        (name, feature.edge_names.clone())
+    });
+    assert_eq!(saved[0].1[0], "F2:side:l2@F5.1|F2:start@F5.1");
+    assert_eq!(saved[1].1[0], "F2:side:l3@F5.1|F4:side:l3@F5.1");
+    for wall in ["3 mm", "3.5 mm", "4 mm"] {
+        s.execute("parameters.change", &json!({"name": "wall", "expression": wall})).unwrap_or_else(|e| panic!("wall {wall}: {e}"));
+        let errors = feature_errors(&s);
+        assert!(errors.is_empty(), "wall {wall}: {errors:?}");
+        for (name, edges) in &saved {
+            let feature = s.doc.find_feature(name).unwrap_or_else(|| panic!("wall {wall}: missing {name}"));
+            assert!(!feature.suppressed, "wall {wall}: {name}");
+            assert_eq!(&feature.edge_names, edges, "wall {wall}: {name}");
+            let result = s.model.result(feature.id).unwrap_or_else(|| panic!("wall {wall}: no result for {name}"));
+            assert!(result.error.is_none(), "wall {wall}: {name}: {:?}", result.error);
+        }
+    }
+}
+
+/// The same saved references before any rounding: the pleats alone split the copied end faces.
+#[test]
+fn battery_case_end_edges_resolve_on_the_offset_faces_after_the_pleats_join() {
+    let mut script: Value = serde_json::from_str(include_str!("../../../examples/regressions/battery_case_pleats.json")).unwrap();
+    let commands = script["commands"].as_array_mut().expect("the battery replay's commands");
+    let fillet = commands.iter().position(|c| c["params"]["feature"]["id"] == 14).expect("FilletBig in the battery replay");
+    commands.truncate(fillet);
+    let mut s = crate::session();
+    s.run_script(&script).unwrap();
+    for (wall, expression) in [(3.0, "3 mm"), (3.5, "3.5 mm"), (4.0, "4 mm")] {
+        s.execute("parameters.change", &json!({"name": "wall", "expression": expression})).unwrap_or_else(|e| panic!("wall {wall}: {e}"));
+        let errors = feature_errors(&s);
+        assert!(errors.is_empty(), "wall {wall}: {errors:?}");
+        let state = s.model.state();
+        let body = state.body("Case").unwrap_or_else(|| panic!("wall {wall}: missing Case"));
+        // In XZ, l2 joins (145,92) to (155,65): 27x + 10z = 4835. Its outward
+        // offset is 4835 + wall*sqrt(829). l3 joins (155,65) to (145,0):
+        // 65x - 10z = 9425, offset to 9425 + wall*sqrt(4325).
+        // The front is y=wall; mirroring about y=-99 gives the rear y=-198-wall.
+        // Hence the case's size between these intact end edges is exactly 198+2*wall mm.
+        let edges = [
+            ("F2:side:l2@F5.1|F2:start@F5.1", Vec3::new(152.5857, 3.0, 80.1563), [27.0, 10.0, 4835.0, 829.0], wall),
+            ("F2:side:l3@F5.1|F4:side:l3@F5.1", Vec3::new(153.0593, -201.0, 32.6563), [65.0, -10.0, 9425.0, 4325.0], -198.0 - wall),
+        ];
+        let points = edges.map(|(name, pick, [a, b, c, norm_squared], y)| {
+            let hit = solidcraft_doc::naming::locate_edge(body, name, pick).unwrap_or_else(|e| panic!("wall {wall}: {name}: {e}"));
+            if expression == "4 mm" {
+                assert!(hit.verified && !hit.on_point, "wall {wall}: {name}: {hit:?}");
+                assert!(
+                    solidcraft_doc::naming::locate_edge(body, &format!("{name}~1"), pick).is_err(),
+                    "a numbered edge cannot follow a moved pick: {name}"
+                );
+            }
+            // The saved pick is rounded to four decimal places; measure the exact curve.
+            let point = solidcraft_kernel::edge_middle(&body.body, hit.edge)
+                .unwrap_or_else(|e| panic!("wall {wall}: {name}: {e}"))
+                .unwrap_or_else(|| panic!("wall {wall}: {name}: no exact midpoint"));
+            let norm = f64::sqrt(norm_squared);
+            let side_distance = (a * point.x + b * point.z - c) / norm;
+            assert!((side_distance - wall).abs() < 1e-6, "wall {wall}: {name}: {point:?}");
+            assert!((point.y - y).abs() < 1e-6, "wall {wall}: {name}: {point:?}");
+            point
+        });
+        assert!((points[0].y - points[1].y - (198.0 + 2.0 * wall)).abs() < 1e-6, "wall {wall}: {points:?}");
+    }
 }
 
 /// #1669: at 3 mm, the same window and pleat built directly at the far end of the finished case
