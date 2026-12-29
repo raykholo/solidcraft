@@ -154,6 +154,147 @@ fn a_start_in_the_air_over_the_bore_starts_where_it_is() {
     assert_eq!(hole_surface_start(&st, f, p, Vec3::new(0.0, 0.0, -1.0)), (p, false));
 }
 
+/// The report gives the hole centres and heights, but not the cover's placement or the posts'
+/// outlines. Use round posts of radius 5 and a D with a 35.5 x 45 rectangular portion and a
+/// radius-22.5 right end. Every radius-4 mouth is wholly inside its cover and post.
+#[cfg(feature = "solidcore")]
+fn covered_posts(turned: bool) -> ModelState {
+    use crate::kernel::profiles::{ProfileCurve, extrude_curves};
+
+    let mut state = ModelState::default();
+    for (i, (x, y)) in [(-11.8, -17.5), (-11.8, 17.5), (-35.5, 17.5)].into_iter().enumerate() {
+        let post = kernel::cylinder(Vec3::new(x, y, 0.0), Vec3::Z, 5.0, 8.0).unwrap_or_else(|e| panic!("post {i}: {e:?}"));
+        state.bodies.push(ModelBody::new(format!("Post{i}"), post, 0));
+    }
+    let cover = extrude_curves(
+        &[
+            ProfileCurve::Line { start: [-40.5, -22.5, 1.0], end: [-5.0, -22.5, 1.0] },
+            ProfileCurve::Arc {
+                center: [-5.0, 0.0, 1.0],
+                axis: [0.0, 0.0, 1.0],
+                reference: [1.0, 0.0, 0.0],
+                radius: 22.5,
+                start: -std::f64::consts::FRAC_PI_2,
+                end: std::f64::consts::FRAC_PI_2,
+            },
+            ProfileCurve::Line { start: [-5.0, 22.5, 1.0], end: [-40.5, 22.5, 1.0] },
+            ProfileCurve::Line { start: [-40.5, 22.5, 1.0], end: [-40.5, -22.5, 1.0] },
+        ],
+        [0.0, 0.0, 1.0],
+        11.0,
+        true,
+    )
+    .unwrap();
+    // Put the cover last: the old scan takes a post's forward hit before it sees the cover.
+    state.bodies.push(ModelBody::new("Cover".into(), cover, 0));
+    if turned {
+        // Row vectors: a quarter turn about X sends (x,y,z) to (x,-z,y).
+        let turn = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        for b in &mut state.bodies {
+            b.body = kernel::transform_matrix(&b.body, turn).unwrap_or_else(|e| panic!("turn {}: {e:?}", b.name));
+        }
+    }
+    state
+}
+
+#[cfg(feature = "solidcore")]
+#[test]
+fn countersinks_inside_a_cover_keep_the_covers_entry_above_the_posts() {
+    use solidcraft_sketch::Sketch;
+
+    for (label, turned, height, diameter) in [
+        ("reported", false, 10.0, "3.332"),
+        ("turned", true, 9.5, "3.332"),
+        ("3.3 inside", false, 10.0, "3.3"),
+        ("on face control", false, 12.0, "3.3"),
+    ] {
+        let place = |p: Vec3| if turned { Vec3::new(p.x, -p.z, p.y) } else { p };
+        let plane = Plane { origin: place(Vec3::new(0.0, 0.0, height)), x: Vec3::X, y: place(Vec3::Y) };
+        let mut doc = Document::new(label);
+        let mut sketch = Sketch::new();
+        let mut ids = Vec::new();
+        for (x, y) in [(-11.8, -17.5), (-11.8, 17.5), (-35.5, 17.5)] {
+            let i = sketch.add_point(Vec2::new(x, y), None).unwrap_or_else(|e| panic!("{label} point ({x},{y}): {e:?}"));
+            ids.push(sketch.points[i].id.clone());
+        }
+        let sketch = doc
+            .add_feature(FeatureKind::Sketch { plane: PlaneRef::Custom { plane }, sketch }, Some("Centres"))
+            .unwrap_or_else(|e| panic!("{label} sketch: {e:?}"));
+        let mut model = Model::new();
+        model.evaluate(&doc);
+        assert!(model.results.iter().all(|r| r.error.is_none()), "{label}: {:?}", model.results);
+        let mut state = (*model.state()).clone();
+        state.bodies = covered_posts(turned).bodies;
+        let hole = feature(serde_json::json!({
+            "type": "hole", "position": [-11.8, -17.5, 10], "direction": [0, 0, -1],
+            "diameter": diameter, "depth": "11", "points": {"sketch": sketch, "ids": ids},
+            "hole": {"type": "countersink", "cs_diameter": "8", "cs_angle": "90 deg", "tip_angle": "118 deg"},
+        }));
+        let id = doc.add_feature(hole, Some("Hole")).unwrap_or_else(|e| panic!("{label} hole: {e:?}"));
+        let f = doc.feature(id).unwrap_or_else(|| panic!("{label} missing hole"));
+        let vals = evaluation_values(&doc).0;
+        let (spots, dir, mut report) = hole_spots(&doc, &vals, &state, f).unwrap_or_else(|e| panic!("{label} starts: {e:?}"));
+        assert_eq!(spots.len(), 3, "{label}");
+        assert_eq!(dir, place(-Vec3::Z), "{label}");
+        for (i, spot) in spots.iter().enumerate() {
+            let local_height = if turned { -spot.at.y } else { spot.at.z };
+            assert!((local_height - 12.0).abs() < 1e-9, "{label} centre {i}: {:?}", spot.at);
+        }
+        let (tools, _) =
+            hole_feature_tools(&doc, &vals, &state, f, &mut report, Some((&spots, dir))).unwrap_or_else(|e| panic!("{label} tools: {e:?}"));
+
+        // r = d/2, h = 4-r. The sink adds E = pi*[h*(16+4r+r²)/3-r²h]
+        // to a straight bore. The cover loses 3*(11*pi*r²+E).
+        // Each post loses 7*pi*r² plus the drill tip below z=1. Its height is
+        // q = r/tan(59°); if q>1, subtract the small cone beyond z=0.
+        let r: f64 = diameter.parse::<f64>().unwrap_or_else(|e| panic!("{label} diameter: {e:?}")) / 2.0;
+        let h = 4.0 - r;
+        let pi = std::f64::consts::PI;
+        let extra = pi * (h * (16.0 + 4.0 * r + r * r) / 3.0 - r * r * h);
+        let q = r / 59.0_f64.to_radians().det_tan();
+        let past = (q - 1.0).max(0.0);
+        let post_loss = pi * r * r * (7.0 + q / 3.0 - past * past * past / (3.0 * q * q));
+        for b in &state.bodies {
+            let mut cut = b.body.clone();
+            for (i, tool) in tools.iter().enumerate() {
+                cut = kernel::boolean(&cut, &tool.traced.body, BoolOp::Cut)
+                    .unwrap_or_else(|e| panic!("{label} {} tool {i}: {e:?}", b.name))
+                    .unwrap_or_else(|| panic!("{label} {} tool {i} removed the body", b.name));
+            }
+            let faults = cut.validity();
+            assert!(faults.is_empty(), "{label} {}: {faults:?}", b.name);
+            let volume = kernel::measure(&cut).unwrap_or_else(|e| panic!("{label} {} volume: {e:?}", b.name)).volume;
+            let expected = if b.name == "Cover" {
+                // D area = 35.5*45 + pi*22.5²/2; thickness = 11.
+                (35.5 * 45.0 + pi * 22.5 * 22.5 / 2.0) * 11.0 - 3.0 * (11.0 * pi * r * r + extra)
+            } else {
+                pi * 25.0 * 8.0 - post_loss
+            };
+            assert!((volume - expected).abs() < 1e-6 * expected, "{label} {}: {volume} != {expected}", b.name);
+        }
+    }
+}
+
+#[cfg(feature = "solidcore")]
+#[test]
+fn covered_starts_respect_body_order_scope_and_explicit_plane_starts() {
+    let mut state = covered_posts(false);
+    let p = Vec3::new(-11.8, 17.5, 9.5);
+    let dir = -Vec3::Z;
+    for order in ["posts first", "cover first"] {
+        let start = hole_on_surface_in(&state, p, dir, &[], true);
+        assert!(start.dist(Vec3::new(p.x, p.y, 12.0)) < 1e-9, "{order}: {start:?}");
+        // An explicit plane inside the cover stays inside; a hole aimed only at a post
+        // still starts on that post. A point already on a face stays on it.
+        assert_eq!(hole_on_surface_in(&state, p, dir, &[], false), p, "{order}");
+        let scoped = hole_on_surface_in(&state, p, dir, &["Post1".into()], true);
+        assert!(scoped.dist(Vec3::new(p.x, p.y, 8.0)) < 1e-9, "{order}: {scoped:?}");
+        let boundary = Vec3::new(p.x, p.y, 12.0);
+        assert_eq!(hole_on_surface_hit(&state, boundary, dir, &[], true), (boundary, true), "{order}");
+        state.bodies.reverse();
+    }
+}
+
 /// A drilled hole works out its spots once: its tools are drilled at the spots its evaluation
 /// found, not at spots found again (#28866), and they are the same tools, bit for bit.
 pub(super) mod spots_once {

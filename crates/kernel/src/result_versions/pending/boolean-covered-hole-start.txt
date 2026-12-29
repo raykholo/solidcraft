@@ -1,0 +1,1 @@
+boolean: holes inside a cover start at its entry face rather than a nearer post beneath it (#25293)

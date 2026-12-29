@@ -20150,7 +20150,8 @@ fn line_meets_box(p: Vec3, dir: Vec3, b: &solidcraft_geom::Aabb3) -> bool {
 }
 
 /// A hole stays on its face when the model changes: a position now inside a body moves back
-/// against the drilling direction to the surface, one now above it moves down onto it. Only the
+/// against the drilling direction to that body's surface, even with another body nearer ahead;
+/// one outside every body moves down onto the first surface ahead. Only the
 /// bodies in `scope` count (every body when it is empty, see [`hole_scope`]). Edit Hole seeds from
 /// this point so the dialog's face pick matches where evaluation drills (#10689).
 pub fn hole_on_surface(st: &ModelState, p: Vec3, dir: Vec3, scope: &[String]) -> Vec3 {
@@ -20176,6 +20177,7 @@ fn hole_on_surface_hit(st: &ModelState, p: Vec3, dir: Vec3, scope: &[String], fr
 
 /// [`hole_on_surface_hit`], with `class` saying where `p` lies against each body it asks about
 /// (given with its index in `st.bodies`), so a caller that already has the answer reuses it.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch, not for merging.
 fn hole_on_surface_hit_by(
     st: &ModelState,
     p: Vec3,
@@ -20185,12 +20187,15 @@ fn hole_on_surface_hit_by(
     mut class: impl FnMut(usize, &ModelBody) -> kernel::Result<kernel::PointClass>,
 ) -> (Vec3, bool) {
     let eps = hole_surface_eps(st);
-    let mut best: Option<Vec3> = None;
+    let mut inside_start: Option<Vec3> = None;
+    let mut outside_start: Option<Vec3> = None;
     for (i, b) in st.bodies.iter().enumerate().filter(|(_, b)| in_hole_scope(scope, b)) {
         if hole_axis_misses(b, p, dir, eps) {
             continue;
         }
-        let inside = match class(i, b) {
+        let classified = class(i, b);
+        eprintln!("DIAG start body={} p={p:?} dir={dir:?} from_inside={from_inside} class={classified:?}", b.name);
+        let inside = match classified {
             // Within the body's boundary tolerance of a face: snap along the drill axis onto the
             // exact surface so a sub-tolerance offset off a curved face does not leave a
             // countersink rim slicing a microscopic sliver of that face.
@@ -20204,13 +20209,19 @@ fn hole_on_surface_hit_by(
         // Inside, back against the drilling direction to where the drill enters; outside, on
         // along it to the face it meets.
         let hit = b.body.fire_ray(p, if inside { -dir } else { dir });
+        eprintln!("DIAG hit body={} inside={inside} point={:?}", b.name, hit.as_ref().map(|h| h.as_ref().map(|h| h.point)));
+        // A containing body's entry takes precedence over a body further down the drill axis.
+        // Otherwise a post under a cover can take a start inside the cover onto its own top:
+        // the two distances can even tie, making the choice depend on body order or rounding.
+        let best = if inside { &mut inside_start } else { &mut outside_start };
         if let Ok(Some(h)) = hit
             && best.is_none_or(|bq| h.point.dist(p) < bq.dist(p))
         {
-            best = Some(h.point);
+            *best = Some(h.point);
         }
     }
-    (best.unwrap_or(p), false)
+    eprintln!("DIAG chosen p={p:?} inside={inside_start:?} outside={outside_start:?}");
+    (inside_start.or(outside_start).unwrap_or(p), false)
 }
 
 /// Whether a copy's start `at` lies on a face of a bore hole `src` itself drilled: the floor, a step
@@ -24092,6 +24103,7 @@ fn modelled_crest(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, d
 /// straight cylinder (see [`hole_tools_reaching`]). Any snap is measured in the frame of
 /// the cutting tools, against the bodies where the hole meets them. `known`: the spots and
 /// direction [`hole_spots`] gave on the model as shown, with `report` holding what it found.
+#[allow(clippy::print_stderr)] // Temporary diagnostic patch, not for merging.
 fn hole_feature_tools(
     doc: &Document,
     vals: &BTreeMap<String, Value>,
@@ -24153,6 +24165,7 @@ fn hole_feature_tools(
             (d, _) => d,
         };
         let hole = &hole_kind_shifted(vals, hole, shift)?;
+        eprintln!("DIAG tool hole={} centre={i} start={:?} dir={dir:?} shift={shift} depth={:?}", f.name, spot.at, depth.as_ref().map(|d| d.as_str()));
         let prefix = spot.point.map(hole_point_role);
         let free = from_position.then_some(targets.as_slice());
         let reach = hole_reach(vals, st, &spot.at, dir, &diameter, &depth, hole, far, kept_inside, mesh_scope, free, starts_inside, bore, &cut)?;
