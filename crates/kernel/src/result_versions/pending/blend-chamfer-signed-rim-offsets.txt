@@ -1,0 +1,1 @@
+blend: two-distance and distance-angle chamfers on a varying wedge keep signed station offsets through zero instead of silently changing their sizes (#42377)

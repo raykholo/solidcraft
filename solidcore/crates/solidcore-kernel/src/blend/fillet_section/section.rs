@@ -1940,12 +1940,11 @@ impl GnSectionFsg {
                 None => 0.0,
             };
             let rl: [&BSplineCurve; 2] = [&*rail1, &*rail2];
-            // a held distance and angle: the centre may lie on or behind the distance's face
-            // (`HeldAngle`), so a face's side is the other foot's, and its offset may be 0
-            let on_angle = matches!(
-                chamfer.and_then(ChamferDefinition::station_size),
-                Some(StationSize::Angle(_))
-            );
+            // Unequal held offsets can cross zero without the chord vanishing. The other
+            // contact gives each support's inward side even when the centre lies behind it.
+            let signed = chamfer
+                .and_then(ChamferDefinition::station_size)
+                .is_some_and(|size| !size.one_offset());
             let across = [
                 rail2.evaluate_point(s_first)?,
                 rail1.evaluate_point(s_first)?,
@@ -1962,7 +1961,7 @@ impl GnSectionFsg {
                 let rho = rail.evaluate_point(s_first)?;
                 let w = uv.evaluate_point(s_first)?;
                 let nrm = unit_normal(k, face, Point2::new(w.x, w.y))?;
-                if on_angle {
+                if signed {
                     *rf = radius.abs();
                     *sf = if (across - rho).dot(nrm) >= 0.0 {
                         1.0
@@ -3596,6 +3595,88 @@ mod tests {
             Vec2::new(1.0, 1.0),
             &Extent2d::from_bounds(-10.0, -10.0, 10.0, 10.0),
         ))
+    }
+
+    /// In a section square to Y, take inward normals Z and `(h,0,p)`, `h=sqrt(1-p²)`.
+    /// Setbacks a and b put the feet at `(a,0,0)` and `(-pb,0,hb)`. Their normal
+    /// intersection is `(a,0,(b+pa)/h)`, which crosses the first plane at `p=-b/a`.
+    /// The chord is still the straight interpolation of those feet, and the triangular
+    /// prism it removes per unit Y has volume `a*b*h/2`. Using the centre to orient a
+    /// support flips its side for negative offsets and rejects the zero-offset station.
+    #[test]
+    fn signed_chord_support_sides_follow_the_contacts_through_zero() {
+        use crate::surface::procedural_blend::chamfer::ChamferSize;
+
+        let k = Kernel::default();
+        for p in [-0.8_f64, -0.5, -0.2] {
+            let h = (1.0 - p * p).sqrt();
+            for b in [0.5, 1.0] {
+                // The equal-setback neighbour retains its two positive offsets.
+                for (mirror, turned, swapped) in [(1.0, false, false), (-1.0, true, true)] {
+                    let place = |v: Vec3| {
+                        let x = mirror * v.x;
+                        if turned {
+                            Vec3::new(v.z, v.y, -x)
+                        } else {
+                            Vec3::new(x, v.y, v.z)
+                        }
+                    };
+                    let supports = [
+                        plane(place(Vec3::X), place(Vec3::Y)),
+                        plane(place(Vec3::new(p, 0.0, -h)), place(Vec3::Y)),
+                    ];
+                    let feet = [Vec3::X, Vec3::new(-p * b, 0.0, h * b)].map(place);
+                    let make_line =
+                        |a: Vec3, z: Vec3| BSplineCurve::create_line_segment(3, a, z).unwrap();
+                    let tangent = place(Vec3::Y);
+                    let center = place(Vec3::new(1.0, 0.0, (b + p) / h));
+                    let center = make_line(center, center + tangent);
+                    let mut rails = feet.map(|f| make_line(f, f + tangent));
+                    let mut uv = [1.0, -b]
+                        .map(|u| make_line(Vec3::new(u, 0.0, 0.0), Vec3::new(u, 1.0, 0.0)));
+                    let distances = if swapped { [b, 1.0] } else { [1.0, b] };
+                    let chamfer = ChamferDefinition::new(
+                        ChamferSize::Distances(distances),
+                        det::acos(-p),
+                    )
+                    .unwrap()
+                    .at_every_station()
+                    .unwrap();
+                    let [r0, r1] = &mut rails;
+                    let [w0, w1] = &mut uv;
+                    let (rails, uv, faces, feet) = if swapped {
+                        (
+                            [r1, r0],
+                            [w1, w0],
+                            [&supports[1], &supports[0]],
+                            [feet[1], feet[0]],
+                        )
+                    } else {
+                        ([r0, r1], [w0, w1], [&supports[0], &supports[1]], feet)
+                    };
+                    let made = GnSectionFsg::chord()
+                        .build_chord(
+                            &k,
+                            &center,
+                            rails,
+                            1e-7,
+                            faces,
+                            uv,
+                            chamfer.offsets().unwrap(),
+                            chamfer,
+                        )
+                        .unwrap()
+                        .unwrap();
+                    for t in [0.0, 0.5, 1.0] {
+                        for u in [0.0, 0.5, 1.0] {
+                            let want = feet[0] * (1.0 - u) + feet[1] * u + t * tangent;
+                            let got = made.evaluate_point(&k, Point2::new(t, u)).unwrap();
+                            assert!(got.distance(want) < 1e-7, "{p} {b} {swapped}: {got:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// `EqualAreaThumbweight` for orders 2 to 4 over wedges from 0.3 to 3 radians: the

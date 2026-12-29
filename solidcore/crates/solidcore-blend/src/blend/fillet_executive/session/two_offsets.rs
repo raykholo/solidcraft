@@ -1509,7 +1509,7 @@ impl FilletSession<'_> {
                 // The constant-distance solver seeds a radius of chord / sqrt(2).
                 // Use the radius from this edge's reference wedge as the seed.
                 let seed = match (chamfer.and_then(ChamferDefinition::station_size), scale) {
-                    (Some(StationSize::Angle(_)), Ok(scale)) => scale.radius,
+                    (Some(size), Ok(scale)) if !size.one_offset() => scale.radius,
                     _ => r1,
                 };
                 self.new_constant_distance_solver(
@@ -1545,9 +1545,7 @@ impl FilletSession<'_> {
                     }
                 }
                 retained.base_mut().chamfer = Some(definition);
-                if let (Some(StationSize::Angle(_)), Some(Ok(scale))) =
-                    (definition.station_size(), &station)
-                {
+                if let Some(Ok(scale)) = &station {
                     retained.base_mut().station_weights = scale.weights;
                 }
                 retained.base_mut().chamfer_keeps_own_offset = keeps_own_offset;
@@ -2310,24 +2308,25 @@ impl FilletSession<'_> {
             let equal_chamfer = uniform
                 && match size {
                     ChamferSize::Distances([a, b]) if a == b => true,
-                    // two setbacks that differ at a wedge sharper than `acos(smaller/larger)`
-                    // put one offset at or below 0 (#31223): the chain keeps its one offset
-                    ChamferSize::Distances(_) => on_chain.iter().all(|&other| {
-                        wedges.get(other).copied().is_some_and(|w| {
-                            matches!(
-                                ChamferDefinition::new(size, w).and_then(|c| c.offsets()),
-                                Ok([r1, r2]) if r1 > 0.0 && r2 > 0.0
-                            )
-                        })
-                    }),
-                    // a distance and an angle, between planes whose wedges ask for different
-                    // offsets: both held at every station of the edges between them (#37076),
-                    // where the angle fits every edge. The offset on the distance's face may be
-                    // 0 or negative (`HeldAngle`: an angle at or below a wall's lean)
+                    // A straight chord remains well defined where its normal intersection
+                    // crosses a support. Only a conic needs the old positive-offset domain.
+                    ChamferSize::Distances(_) => {
+                        !conic
+                            || on_chain.iter().all(|&other| {
+                                wedges.get(other).copied().is_some_and(|w| {
+                                    matches!(
+                                        ChamferDefinition::new(size, w).and_then(|c| c.offsets()),
+                                        Ok([r1, r2]) if r1 > 0.0 && r2 > 0.0
+                                    )
+                                })
+                            })
+                    }
+                    // A distance and an angle held wherever the wedge varies, including a
+                    // closed rim without planar anchors, where the angle fits every edge.
+                    // The offset on the distance's face may be 0 or negative (`HeldAngle`:
+                    // an angle at or below a wall's lean)
                     ChamferSize::DistanceAngle { .. } => {
                         !conic
-                            && conflicting_planes
-                            && !super::open_chains_one_offset()
                             && on_chain.iter().all(|&other| {
                                 wedges.get(other).copied().is_some_and(|w| {
                                     matches!(
@@ -2361,7 +2360,9 @@ impl FilletSession<'_> {
                 if creased {
                     super::note_open_chain_stationwise();
                 }
-                if !(creased && super::open_chains_one_offset()) {
+                if !(creased && super::open_chains_one_offset())
+                    || !matches!(size, ChamferSize::Distances([a, b]) if a == b)
+                {
                     varying_chain = true;
                     wedge = wedges
                         .get(index)
@@ -2385,16 +2386,13 @@ impl FilletSession<'_> {
                 && equal_chamfer
                 && !varying_chain
                 && (!super::open_chains_one_offset()
-                    || matches!(size, ChamferSize::Distances([a, b]) if a != b))
+                    || !matches!(size, ChamferSize::Distances([a, b]) if a == b))
             {
                 let tol = 0.5 * target.tolerance();
                 let mut low = [f64::INFINITY; 2];
                 let mut high = [f64::NEG_INFINITY; 2];
-                // a wedge the size has no positive offsets at: the faces tangent (the chain runs
-                // out into a tangent end, where no setback can be held: its offsets grow
-                // without bound there), or, for two setbacks that differ, a wedge so sharp that
-                // the offsets' meeting point lies on a face (#31223: no ball touches both feet).
-                // The chain keeps its one offset there, as before.
+                // Parallel tangent planes have no finite station section. A signed offset
+                // through zero is not such an end: the chord still joins two positive setbacks.
                 let mut runs_out = false;
                 // COMPROMISE (T-7073): a chain that shares a face with another blend of the call
                 // near enough for their bands to meet, other than at a corner of both, keeps its
@@ -2435,7 +2433,7 @@ impl FilletSession<'_> {
                         // a planar edge's wedge is its middle's all along it
                         if let Some(w) = wedges.get(other).copied() {
                             match ChamferDefinition::new(size, w).and_then(|c| c.offsets()) {
-                                Ok([r, r2]) if r > 0.0 && r2 > 0.0 => {
+                                Ok([r, r2]) => {
                                     low[0] = low[0].min(r);
                                     high[0] = high[0].max(r);
                                     low[1] = low[1].min(r2);
@@ -2466,7 +2464,7 @@ impl FilletSession<'_> {
                         match ChamferDefinition::new(size, w).and_then(|c| c.offsets()) {
                             // a tangent end is one however its angle rounds (#39425)
                             Ok(_) if faces_tangent(w) => runs_out = true,
-                            Ok([r, r2]) if r > 0.0 && r2 > 0.0 => {
+                            Ok([r, r2]) => {
                                 low[0] = low[0].min(r);
                                 high[0] = high[0].max(r);
                                 low[1] = low[1].min(r2);
@@ -2516,6 +2514,19 @@ impl FilletSession<'_> {
                 && on_chain.first() == Some(&index)
             {
                 note_narrow_rim(k, target, edges, &on_chain, size, wedge)?;
+            }
+            // The other selection path (different wedges on a closed chain or planar
+            // anchors) must preserve the same refusal as the per-edge variation path.
+            if !conic
+                && varying_chain
+                && equal_chamfer
+                && !matches!(size, ChamferSize::Distances([a, b]) if a == b)
+                && super::open_chains_one_offset()
+            {
+                return Err(SolidError::Unsupported {
+                    operation: OP_ALONG,
+                    reason: "a constant-offset retry cannot preserve the requested sizes along this varying wedge",
+                });
             }
             let stationwise = varying_chain && equal_chamfer && !planes(&index);
             if stationwise && matches!(size, ChamferSize::DistanceAngle { .. }) {
@@ -2949,6 +2960,62 @@ mod tests {
             session.prepare_chamfers(&k, &[id], &[ChamferSize::Distances([0.45, 0.3])])
         })
         .unwrap();
+    }
+
+    /// A 50-degree R10 bore through a plate has wedges from 40 to 140 degrees. The
+    /// 1x0.5 section is valid throughout, including where one offset changes sign; a held
+    /// distance 1 and angle `atan(0.5)` also fits. Neither may retry on one constant pair.
+    /// Before the fix preparation silently succeeded on such a pair, even inside the retry.
+    #[test]
+    fn a_closed_bore_retry_cannot_discard_signed_station_sizes() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::primitive::api_primitives::{create_box, create_cylinder_on};
+
+        let mut k = Kernel::default();
+        let (s, c) = det::sin_cos(50.0_f64.to_radians());
+        let frame = Axis2Placement::new(
+            Point3::new(-50.0 * s, 0.0, -50.0 * c),
+            Vec3::new(c, 0.0, -s),
+            Vec3::Y,
+        );
+        for size in [
+            ChamferSize::Distances([1.0, 0.5]),
+            ChamferSize::DistanceAngle {
+                distance: 1.0,
+                angle: det::atan(0.5_f64),
+            },
+        ] {
+            let plate = create_box(
+                &mut k,
+                Point3::new(-60.0, -60.0, -20.0),
+                120.0,
+                120.0,
+                20.0,
+            )
+            .unwrap();
+            let hole = create_cylinder_on(&mut k, &frame, 10.0, 100.0).unwrap();
+            let mut body = crate::boolean::api_brep::boolean_difference(&mut k, plate, hole)
+                .unwrap();
+            let rim = body
+                .edge_list()
+                .iter()
+                .copied()
+                .find(|&id| {
+                    let curve = edge::curve(&body, id).unwrap().unwrap();
+                    let interval = edge::interval(&body, id).unwrap();
+                    let p = curve.evaluate_point(&k, interval.evaluate(0.5)).unwrap();
+                    p.z.abs() < 1e-7 && p.x.abs() < 30.0 && p.y.abs() < 30.0
+                })
+                .unwrap();
+            let mut session = FilletSession::new(&mut k, &mut body).unwrap();
+            session.prepare_chamfers(&k, &[rim], &[size]).unwrap();
+            let error = super::super::with_open_chains_one_offset(|| {
+                session.prepare_chamfers(&k, &[rim], &[size])
+            })
+            .unwrap_err();
+            assert!(matches!(error, SolidError::Unsupported { .. }), "{error:?}");
+            assert!(error.to_string().contains("cannot preserve"), "{error:?}");
+        }
     }
 
     /// The preparations' refusals of their values are typed, with the status of the bare

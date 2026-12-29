@@ -4408,9 +4408,17 @@ impl super::p1::LinearCrossSectionFsg {
             let normal = face
                 .evaluate_normal(k, Point2::new(p.x, p.y), Side::Left, Side::Left)?
                 .unitize()?;
-            // a held angle's centre may lie on or behind the distance's face (`HeldAngle`); the
-            // other foot is always on the face's inward side
-            let to = if on_angle { across } else { m };
+            // Unequal held offsets can cross zero: their centre then lies behind a support.
+            // The other contact still identifies the inward side of its setback ray.
+            let to = if ball
+                .chamfer
+                .and_then(ChamferDefinition::station_size)
+                .is_some_and(|size| !size.one_offset())
+            {
+                across
+            } else {
+                m
+            };
             let off = to - rail.evaluate_point(s0)?;
             *n = if off.dot(normal) >= 0.0 {
                 normal
@@ -5363,6 +5371,89 @@ mod tests {
             3,
             false,
         )
+    }
+
+    /// Normals Z and `(0.6,0,-0.8)` meet at a wedge with sine 0.6. Setbacks 1 and
+    /// 0.5 give feet `(1,y,0)` and `(0.4,y,0.3)`, and centre `(1,y,-0.5)`.
+    /// The removed triangular prism has volume `1*0.5*0.6/2=0.15` per unit Y.
+    /// Orienting towards that centre reverses the first normal, reads the supplementary
+    /// wedge and rejects these exact rails. Exchanging supports must preserve the chord.
+    #[test]
+    fn a_signed_chord_reads_its_wedge_from_the_contacts_in_either_support_order() {
+        use crate::surface::offset_surface::OffsetSurface as SurfaceOffset;
+        use crate::surface::procedural_blend::chamfer::{ChamferDefinition, ChamferSize};
+
+        let k = Kernel::default();
+        let domain = Extent2d::from_bounds(-10.0, -10.0, 10.0, 10.0);
+        let supports = [
+            Plane::new(Vec3::ZERO, Vec3::X, Vec3::Y, Vec2::new(1.0, 1.0), &domain),
+            Plane::new(
+                Vec3::ZERO,
+                Vec3::new(-0.8, 0.0, -0.6),
+                Vec3::Y,
+                Vec2::new(1.0, 1.0),
+                &domain,
+            ),
+        ]
+        .map(Surface::from);
+        let feet = [Vec3::X, Vec3::new(0.4, 0.0, 0.3)];
+        let center = line(p(1.0, 0.0, -0.5), p(1.0, 1.0, -0.5));
+        for swapped in [false, true] {
+            let chamfer = ChamferDefinition::new(
+                ChamferSize::Distances(if swapped { [0.5, 1.0] } else { [1.0, 0.5] }),
+                det::acos(0.8_f64),
+            )
+            .unwrap()
+            .at_every_station()
+            .unwrap();
+            let mut rails = feet.map(|f| line(f, f + Vec3::Y));
+            let mut uv = [1.0, -0.5].map(|u| line(p(u, 0.0, 0.0), p(u, 1.0, 0.0)));
+            let offsets = [-0.5, 1.0];
+            let surfaces = supports.clone().into_iter().zip(offsets).map(|(s, r)| {
+                Surface::from(SurfaceOffset::new(&k, r, s, true, SS_UNKNOWN).unwrap())
+            });
+            let surfaces: Vec<_> = surfaces.collect();
+            let [r0, r1] = &mut rails;
+            let [w0, w1] = &mut uv;
+            let (rails, uv, surfaces, feet) = if swapped {
+                (
+                    [r1, r0],
+                    [w1, w0],
+                    [&surfaces[1], &surfaces[0]],
+                    [feet[1], feet[0]],
+                )
+            } else {
+                ([r0, r1], [w0, w1], [&surfaces[0], &surfaces[1]], feet)
+            };
+            let ball = CircleBall {
+                radii: None,
+                chord: None,
+                chamfer: Some(chamfer),
+                keeps_own_offset: false,
+                ang_tol_rad: 1e-3,
+                law: None,
+            };
+            let made = super::super::p1::LinearCrossSectionFsg
+                .definition_surface(
+                    &k,
+                    1e-7,
+                    FilletSolverType::ConstDist,
+                    &center,
+                    rails,
+                    surfaces,
+                    uv,
+                    &ball,
+                )
+                .unwrap()
+                .unwrap();
+            for t in [0.0, 0.5, 1.0] {
+                for u in [0.0, 0.5, 1.0] {
+                    let want = feet[0] * (1.0 - u) + feet[1] * u + t * Vec3::Y;
+                    let got = made.evaluate_point(&k, Point2::new(t, u)).unwrap();
+                    assert!(got.distance(want) < 1e-7, "{swapped}: {got:?}");
+                }
+            }
+        }
     }
 
     /// #36730: a bar's top drawn as one spline, flat up to y = 0.7925 and bent up from there. Under

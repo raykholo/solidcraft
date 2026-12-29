@@ -115,7 +115,7 @@
 //!   the local solve made is handed back to the solver's offset. The `SmTemporaryChangeValue` on the
 //!   other base's `GetOutOfBoundsEnabled()` changes the solver's surface (and
 //!   `crSurface1` when it has the same base) in place and restores it on every exit.
-//!   Held chamfers seed the other foot on the base supports, before computing the
+//!   Unequal held chamfers seed the other foot on the base supports, before computing the
 //!   station's offsets; a previous Newton trial's offsets cannot choose that seed.
 //! - **Arguments.** Out-params become return values; `SmContext` arguments are dropped.
 //!   `LoadJacobian` takes the base-surface identities of `rpSurface1` / `rpSurface2`
@@ -1537,7 +1537,9 @@ impl ConstantDistanceFs {
             let c_r = w0 * n_f - w1 * n_g;
             // the first offset point `F + w0 R nF`, beyond its motion at a fixed offset
             self.solver.station_rates = unequal
-                .filter(|size| matches!(size, StationSize::Angle(_)))
+                .filter(|size| {
+                    size.radius_support() != 0 || matches!(size, StationSize::Angle(_))
+                })
                 .map(|_| {
                     let turned = |dp: f64| radius * dw0 * dp * n_f;
                     [
@@ -1602,7 +1604,7 @@ impl ConstantDistanceFs {
     /// `SmConstantDistanceFS::LoadInitialValues`. With `do_surf2_calcs`: the point of
     /// `surface1` at the guess `rGuessT[surface1_index..+2]` is carried to the other
     /// rail's offset surface (through the other edge use's UV trim curve when it has
-    /// one on that surface, else by a global point solve). Held chamfers first zero the
+    /// one on that surface, else by a global point solve). Unequal held chamfers first zero the
     /// offsets on both supports and `surface1`, so their seed is independent of a preceding
     /// trial's radius and weights. That surface's base domain
     /// extended by the extension factor becomes two new intervals at
@@ -1638,7 +1640,11 @@ impl ConstantDistanceFs {
         let mut surface2_rail = None;
         let mut surface2_index = surface2_index;
         if do_surf2_calcs {
-            if self.solver.station_size().is_some() {
+            if self
+                .solver
+                .station_size()
+                .is_some_and(|size| !size.one_offset())
+            {
                 // The current station's offsets are computed from its two feet below.
                 // Offsetting this guess first would instead use the preceding trial's
                 // radius and weights, including those of a rejected remote root.
@@ -5165,9 +5171,10 @@ mod tests {
 
     /// On z = 0 and y = 0, the base point (2, 3, 0) drops to UV (2, 0) on
     /// the other plane. Offsetting it by an inherited radius r instead gives
-    /// UV (2, r); reversing the supports gives (2, -r). A held chamfer must
-    /// initialize from the bases before its current radius is known.
-    /// Reflection and a quarter turn preserve the base UVs.
+    /// UV (2, r); reversing the supports gives (2, -r). An unequal held chamfer must
+    /// initialize from the bases before its current radius is known. Equal setbacks and
+    /// the chord keep their existing offset guesses, including on the creased loft neighbour.
+    /// Clearing equal offsets changed that construction. Reflection and a turn preserve UVs.
     #[test]
     fn held_chamfer_initial_feet_do_not_inherit_a_previous_trial_s_offsets() {
         use crate::surface::plane::Plane;
@@ -5175,10 +5182,6 @@ mod tests {
 
         let k = Kernel::default();
         let domain = Extent2d::from_bounds(-10.0, -10.0, 10.0, 10.0);
-        let definition = ChamferDefinition::new(ChamferSize::Distances([2.0, 1.0]), PI / 2.0)
-            .unwrap()
-            .at_every_station()
-            .unwrap();
         for turned in [false, true] {
             for mirror in [-1.0, 1.0] {
                 let place = |v: Vec3| {
@@ -5191,9 +5194,14 @@ mod tests {
                 };
                 for rail in 0..2 {
                     for inherited in [0.25, 4.0] {
-                        for held in [false, true] {
+                        for setbacks in [None, Some([2.0, 1.0]), Some([1.0, 1.0])] {
                             let mut solver = FilletSolver::new(1e-7, 0.35, 0.175);
-                            solver.chamfer = held.then_some(definition);
+                            solver.chamfer = setbacks.map(|d| {
+                                ChamferDefinition::new(ChamferSize::Distances(d), PI / 2.0)
+                                    .unwrap()
+                                    .at_every_station()
+                                    .unwrap()
+                            });
                             for (i, across) in [Vec3::Y, Vec3::Z].into_iter().enumerate() {
                                 let plane = Plane::new(
                                     Vec3::ZERO,
@@ -5235,16 +5243,24 @@ mod tests {
                                 &mut guess,
                             )
                             .unwrap();
-                            // The chord neighbour keeps its fixed-offset initialization.
-                            let expected_v = if held {
+                            // Equal setbacks and the chord keep main's initialization.
+                            let expected_v = if setbacks == Some([2.0, 1.0]) {
                                 0.0
                             } else {
                                 mirror * inherited * if rail == 0 { 1.0 } else { -1.0 }
                             };
                             assert!((guess[2] - 2.0).abs() < 1e-12, "{guess:?}");
                             assert!((guess[3] - expected_v).abs() < 1e-12, "{guess:?}");
-                            // At a right wedge [2, 1] has offset 1 on support 0.
-                            assert!((guess[4] - 1.0).abs() < 1e-12, "{guess:?}");
+                            // [2, 1] uses support 1's offset 2 as its positive radius.
+                            let expected_radius = if setbacks == Some([2.0, 1.0]) {
+                                2.0
+                            } else {
+                                1.0
+                            };
+                            assert!(
+                                (guess[4] - expected_radius).abs() < 1e-12,
+                                "{guess:?}"
+                            );
                         }
                     }
                 }
