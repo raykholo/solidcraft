@@ -340,6 +340,7 @@ pub(crate) fn plan_at(
     plan_with_stations(b, tol, turn, purpose, &[])
 }
 
+#[allow(clippy::print_stderr)] // Temporary diagnostic probe, removed after the private-file run.
 fn plan_with_stations(
     b: &brep::Brep,
     tol: f64,
@@ -398,6 +399,15 @@ fn plan_with_stations(
             purpose,
             may_split && matches!(purpose, Purpose::Display),
         );
+        if result.is_err() {
+            eprintln!("DIAG record face={fi} value={face:?} map={:?}", params.get(fi));
+            for oe in face_edges(face) {
+                if let Some(edge) = b.edges.get(oe.edge as usize) {
+                    eprintln!("DIAG record face={fi} edge={} value={edge:?} vertices={:?}", oe.edge,
+                        edge.vertices.map(|v| b.vertices.get(v as usize)));
+                }
+            }
+        }
         // A point whose poles the kernel could not tell refuses the face: nothing is taken for
         // its answer. Read before the plan's own error, which may be a later symptom of it.
         if let Some(why) = eval.refusal() {
@@ -4706,6 +4716,7 @@ fn plan_face(
 /// to constrained Delaunay ([`cdt::mesh`]), however it suits a cheaper layout. `may_split`: a
 /// display face that may halve its turned boundary sides asks for that before its sag refinement.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::print_stderr)] // Temporary diagnostic probe, removed after the private-file run.
 fn plan_face_split(
     fi: usize,
     kind: &str,
@@ -4722,6 +4733,11 @@ fn plan_face_split(
 ) -> Result<Planned> {
     let tol = rules.tol;
     let (h, speed) = size;
+    let diagnostic = matches!(kind, "cone" | "rational spline");
+    if diagnostic {
+        eprintln!("DIAG plan face={fi} kind={kind} mesh={} lenient={} may_split={may_split} tol={tol:?} size={size:?} max_len={:?} reach={reach:?}",
+            matches!(purpose, Purpose::Mesh(_)), lenient == Lenient::Yes, rules.max_len);
+    }
     // The memory bounds that limit this face, if any ([`crate::Cap`]).
     let mut caps: Vec<crate::Cap> = Vec::new();
     let fail = |why: &str| unsupported(format!("face {fi} ({kind}): {why}"));
@@ -4862,24 +4878,26 @@ fn plan_face_split(
                         ring_segments(turn, ring_angle),
                     );
                     let far = ring_too_far(cap, &fixed, reach);
+                    if diagnostic {
+                        eprintln!("DIAG cap face={fi} copies={:?} before={} after={} reach={reach:?} far={}",
+                            cap.copies, cap.before, cap.after, far.len());
+                    }
                     if !far.is_empty() {
                         return Ok(far);
                     }
                     let off = ring_off_boundary(cap, &uvs, &fixed, &ranges);
                     // A ring on the boundary by construction, whatever the rounding of the
                     // nodes there says: moved inward as one the boundary meets.
-                    Ok(
-                        if off.is_empty()
-                            && ring_on_boundary(cap, &fixed, &ranges, lines, || {
-                                cap_ring(s, cap, &uvs, &fixed, tol, ring_angle)
-                                    .is_ok_and(|ring| !ring.is_empty())
-                            })
-                        {
-                            into_pole(cap, &fixed)
-                        } else {
-                            off
-                        },
-                    )
+                    let on = off.is_empty()
+                        && ring_on_boundary(cap, &fixed, &ranges, lines, || {
+                            cap_ring(s, cap, &uvs, &fixed, tol, ring_angle)
+                                .is_ok_and(|ring| !ring.is_empty())
+                        });
+                    if diagnostic {
+                        eprintln!("DIAG ring face={fi} off={} on_boundary={on} before={:?} after={:?} lines={lines:?}",
+                            off.len(), fixed.get(cap.before), fixed.get(cap.after));
+                    }
+                    Ok(if on { into_pole(cap, &fixed) } else { off })
                 })
                 .collect::<std::result::Result<Vec<Vec<SplitSide>>, String>>()
                 .map_err(|why| fail(&why))?
@@ -5315,6 +5333,10 @@ fn plan_face_split(
     // imported sliver, its short sides within the vertices' tolerance) is made of them alone:
     // both edges have the same nodes, and the faces either side of it meet there.
     if lenient == Lenient::No && !closed_boundary(&ranges, &fixed, &uvs, &triangles) {
+        eprintln!("DIAG failed face={fi} mesh={} tol={tol:?} size={size:?} reach={reach:?} seamed={seamed} layouts=({},{},{})",
+            matches!(purpose, Purpose::Mesh(_)), stats.planar, stats.structured, stats.delaunay);
+        eprintln!("DIAG failed face={fi} surface={:?} loops={loops:?} lines={lines:?}", **s);
+        eprintln!("DIAG failed face={fi} ranges={ranges:?} uvs={uvs:?} fixed={fixed:?} extra={extra:?} triangles={triangles:?}");
         return Err(fail("triangulation does not follow the boundary"));
     }
     // At a pole the boundary has two copies of one node: a triangle on both copies has two
@@ -5744,6 +5766,7 @@ fn graded(a: [f64; 2], b: [f64; 2], sa: f64, sb: f64, h: f64, speed: [f64; 2], f
 /// the very same (u, v), which the triangulation takes as one point: two loops touching at a vertex
 /// they share (a ring standing on a perforated plate, tangent to the holes beside it). A seam's two
 /// uses are at one point in space but a period apart in (u, v), and stay two.
+#[allow(clippy::print_stderr)] // Temporary diagnostic probe, removed after the private-file run.
 fn closed_boundary(
     ranges: &[std::ops::Range<usize>],
     fixed: &[Vec3],
@@ -5843,7 +5866,7 @@ fn closed_boundary(
             .count();
         crossed % 2 == 0
     };
-    runs.iter().all(|(k, &(fwd, bwd, ends))| match sides.get(k) {
+    let valid = runs.iter().all(|(k, &(fwd, bwd, ends))| match sides.get(k) {
         Some(&t) => {
             if fwd + bwd == 1 {
                 t == 1
@@ -5854,7 +5877,20 @@ fn closed_boundary(
         None => fwd == bwd && outside(*k, ends),
     }) && sides
         .iter()
-        .all(|(k, &m)| runs.contains_key(k) || m == 2)
+        .all(|(k, &m)| runs.contains_key(k) || m == 2);
+    if !valid {
+        eprintln!("DIAG roots={one:?}");
+        for (key, &(fwd, bwd, ends)) in &runs {
+            eprintln!("DIAG boundary side={key:?} runs=({fwd},{bwd}) ends={ends:?} triangles={:?} outside={}",
+                sides.get(key), outside(*key, ends));
+        }
+        for (key, count) in &sides {
+            if !runs.contains_key(key) && *count != 2 {
+                eprintln!("DIAG interior side={key:?} triangles={count}");
+            }
+        }
+    }
+    valid
 }
 
 #[cfg(test)]

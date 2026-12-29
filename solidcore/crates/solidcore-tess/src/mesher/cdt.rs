@@ -217,6 +217,7 @@ pub(crate) struct Meshed {
 /// adding at most `budget` points (`None`: not refined here, the seeds as they are). Constraint
 /// edges are never split, so the boundary stays the shared edge nodes; the triangles are shaped after, in 3D ([`super::shape`]). `None` when a loop
 /// cannot be kept as constraints. Nothing is filled leniently.
+#[allow(clippy::print_stderr)] // Temporary diagnostic probe, removed after the private-file run.
 pub(crate) fn mesh(
     boundary: &[[f64; 2]],
     loops: &[std::ops::Range<usize>],
@@ -248,6 +249,12 @@ pub(crate) fn mesh(
     for s in seeds {
         if s.iter().all(|x| x.is_finite()) {
             let _ = cdt.insert(to(s, scale));
+        }
+    }
+    for (k, &other) in merged.iter().enumerate() {
+        if k != other as usize && boundary.get(k) != boundary.get(other as usize) {
+            eprintln!("DIAG metric_alias node={k} other={other} scale={scale:?} uv={:?} other_uv={:?}",
+                boundary.get(k), boundary.get(other as usize));
         }
     }
     let constraints = cdt.num_constraints();

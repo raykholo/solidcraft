@@ -2757,6 +2757,94 @@ fn a_cones_pole_ring_on_its_circles_pcurve_splits_the_seam() {
     assert!(area <= exact * (1.0 + 1e-9) && area >= least, "area {area}, the cone's {exact}, at least {least}");
 }
 
+/// Diagnostic construction for #24664, not a reproduction of the unavailable STEP file:
+/// a radius-12 bar, 1047 mm long, with a radius-6 blind hole, 20 mm of cylinder and a
+/// 118-degree drill point. In local coordinates the rim is (6 cos u, 6 sin u, 20), the
+/// apex (0, 0, 20 + h), h = 6 / tan(59 degrees). Its cone area is pi * 36 / sin(59
+/// degrees) = 131.943 mm², as reported; material volume is
+/// pi * (144 * 1047 - 36 * (20 + h / 3)). The turned copy has the same volume.
+#[test]
+fn a_long_bar_with_a_118_degree_blind_hole_meshes_at_coarse_chords() {
+    use solidcore_ops::make_cone;
+
+    let angle = 59.0_f64.to_radians();
+    let height = 6.0 * det::cos(angle) / det::sin(angle);
+    let expected = std::f64::consts::PI * (144.0 * 1047.0 - 36.0 * (20.0 + height / 3.0));
+    for turned in [false, true] {
+        let case = format!("118-degree blind hole, turned {turned}");
+        let bar = make_cylinder([0.0; 3], 12.0, 1047.0)
+            .unwrap_or_else(|e| panic!("{case}: bar: {e:?}"));
+        // The cutter starts 1 mm outside the bar; exactly 20 mm of its cylindrical
+        // portion is inside it. The cone and cylinder share their radius-6 rim.
+        let cylinder = make_cylinder([0.0, 0.0, -1.0], 6.0, 21.0)
+            .unwrap_or_else(|e| panic!("{case}: cylindrical cutter: {e:?}"));
+        let cone = make_cone([0.0, 0.0, 20.0], 6.0, 0.0, height)
+            .unwrap_or_else(|e| panic!("{case}: drill point: {e:?}"));
+        let cutter = boolean(cylinder, cone, BooleanOp::Union)
+            .unwrap_or_else(|e| panic!("{case}: join cutter: {e:?}"))
+            .unwrap_or_else(|| panic!("{case}: empty cutter"));
+        let body = boolean(bar, cutter, BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("{case}: cut hole: {e:?}"))
+            .unwrap_or_else(|| panic!("{case}: empty bar"));
+        if turned {
+            // Row vectors: (x, y, z) -> (z - 250, y + 30, 100 - x).
+            body.transform(&[
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [-250.0, 30.0, 100.0, 1.0],
+            ])
+            .unwrap_or_else(|e| panic!("{case}: turn: {e:?}"));
+        }
+        let mass = body
+            .mass_properties(1e-8)
+            .unwrap_or_else(|e| panic!("{case}: mass: {e:?}"));
+        assert!(
+            (mass.volume - expected).abs() <= expected * 1e-7,
+            "{case}: volume {}, closed form {expected}",
+            mass.volume
+        );
+        let mut b = body
+            .to_record()
+            .unwrap_or_else(|e| panic!("{case}: record: {e:?}"))
+            .0;
+        // The report's accuracy, and the same rational parameters used by the
+        // tessellator for an analytic cone; changing the label changes no geometry.
+        b.tolerance = 0.01;
+        for vertex in &mut b.vertices {
+            vertex.tolerance = 0.01;
+        }
+        for edge in &mut b.edges {
+            edge.tolerance = 0.01;
+        }
+        let mut cones = 0;
+        for face in &mut b.faces {
+            if matches!(face.surface, brep::Surface::Cone { .. }) {
+                face.surface = face.parameters().clone();
+                face.nurbs = None;
+                assert!(
+                    matches!(face.surface, brep::Surface::RationalSpline { .. }),
+                    "{case}: rational cone"
+                );
+                cones += 1;
+            }
+        }
+        assert_eq!(cones, 1, "{case}: one drill-point cone");
+        for chord in [0.15, 0.2, 0.3, 1.0] {
+            let what = format!("{case}, chord {chord}");
+            let (plan, stats) = crate::mesh(&b, &MeshSpec::chord(chord), 1047.0, None)
+                .unwrap_or_else(|e| panic!("{what}: mesh: {e:?}"));
+            assert!(stats.unmeshed.is_empty(), "{what}: {:?}", stats.unmeshed);
+            let (mesh, refused) = plan
+                .welded()
+                .unwrap_or_else(|e| panic!("{what}: weld: {e:?}"));
+            assert!(refused.is_empty(), "{what}: {refused:?}");
+            assert_closed(&mesh, &what);
+            assert!(enclosed_volume(&mesh) > 0.0, "{what}: outward winding");
+        }
+    }
+}
+
 /// A cone clipped by a square must stay inside the four planes, even where an
 /// almost straight cut crosses a large angle in the cone's parameter space.
 #[test]
