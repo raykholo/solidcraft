@@ -584,8 +584,18 @@ fn boolean_as_one(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Result
 /// The kernel's from the check of the body, a cancellation among them.
 fn refused_or_unsound(k: &mut Kernel, done: &mut KernelResult<Done>) -> KernelResult<bool> {
     Ok(match done {
-        Ok(Done::Body(b, _)) => level2(k, b)?.is_some_and(|check| !check.is_valid()),
-        Ok(Done::Refused(_)) => true,
+        Ok(Done::Body(b, _)) => {
+            let check = level2(k, b)?;
+            let unsound = check.as_ref().is_some_and(|check| !check.is_valid());
+            if unsound {
+                eprintln!("DIAG unsound-result {check:?}");
+            }
+            unsound
+        }
+        Ok(Done::Refused(e)) => {
+            eprintln!("DIAG refused-result {e:?}");
+            true
+        }
         Ok(Done::Empty) => false,
         Err(e) => !e.is_unported_or_cancelled() && !e.root_cause().is_not_certified(),
     })
@@ -605,6 +615,7 @@ fn without_the_gap(
     op: BooleanOp,
     expect: Expect,
 ) -> KernelResult<Option<Done>> {
+    eprintln!("DIAG without-the-gap begin");
     let (a, b) = operands.matched(k)?;
     let (first, second) = (brep_copy(k, &a)?, brep_copy(k, &b)?);
     let mut done = matched_pair(k, a, b, op, expect, Contract::Proved);
@@ -717,6 +728,12 @@ fn matched_pair(
         BooleanOp::Union => misplaced_as_refusal(done),
         _ => done,
     };
+    match &done {
+        Ok(Done::Body(..)) => eprintln!("DIAG matched-pair body"),
+        Ok(Done::Empty) => eprintln!("DIAG matched-pair empty"),
+        Ok(Done::Refused(e)) => eprintln!("DIAG matched-pair refused={e:?}"),
+        Err(e) => eprintln!("DIAG matched-pair error={e:?}"),
+    }
     done.and_then(|d| match held.operands.as_slice() {
         [a, b] => other_order(k, d, a, b, expect),
         _ => Ok(d),
