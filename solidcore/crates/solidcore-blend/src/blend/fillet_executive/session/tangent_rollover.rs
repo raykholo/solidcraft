@@ -861,16 +861,20 @@ fn sections(
 ) -> Result<Option<Vec<TsectPnt>>> {
     let mut out: Vec<TsectPnt> = Vec::new();
     let mut previous_t: Option<f64> = None;
+    let seam = if solver.base().rolled_edges.iter().any(Option::is_some) {
+        SeamDomain::Wrapped
+    } else {
+        SeamDomain::Extended
+    };
     for &t in ts {
         k.check_cancelled(OP)?;
-        // on the trace's domain, extended past a closed surface's seam, as on main: a proposal
-        // that fires and is not accepted after the trace is refused (`RailLeavesFace`), not
-        // left to the rollover recovery after the trace, and the acceptance
-        // ([`rail_within_face`]) refuses a rolled rail that comes within the gap of a face
-        // across its face's edges, as one does that ends on such a face; wrapped, the sections
-        // would propose rails rolled across a seam onto the rest of their surface, which the
-        // recovery builds on main. A piece of an edge split at a tangent seam walks from the
-        // section before ([`section_walked`]); every other round takes the solve as main does
+        // Smooth rollover keeps the trace's extended chart: wrapping could propose
+        // a rail the post-trace clearance check refuses instead of leaving that
+        // seam crossing to partial recovery. Split pieces still walk from the
+        // preceding section to stay on the same branch.
+        // A sharp-rim contact belongs to the body's closed support, not its
+        // polynomial continuation beyond a seam. The pipe's open fan remains
+        // bounded: `Wrapped` changes only periodic directions.
         let solved = if walk {
             section_walked(
                 k,
@@ -889,12 +893,14 @@ fn sections(
                 curve,
                 t,
                 out.last(),
-                SeamDomain::Extended,
+                seam,
             )?
         };
         let Some(section) = solved else {
             return Ok(None);
         };
+        eprintln!("DIAG carried section seam={seam:?} t={t} uv0={:?} uv1={:?}",
+            section.uv_pos(side_of(0)), section.uv_pos(side_of(1)));
         if !is_ball_at(k, target, solver, offsets, past_domain, curve, t, &section)? {
             return Ok(None);
         }
@@ -930,6 +936,11 @@ fn section_walked(
     t: f64,
     previous: Option<(f64, &TsectPnt)>,
 ) -> Result<Option<TsectPnt>> {
+    let seam = if solver.base().rolled_edges.iter().any(Option::is_some) {
+        SeamDomain::Wrapped
+    } else {
+        SeamDomain::Extended
+    };
     let first = ball_section_at(
         k,
         target,
@@ -937,7 +948,7 @@ fn section_walked(
         curve,
         t,
         previous.map(|(_, s)| s),
-        SeamDomain::Extended,
+        seam,
     )?;
     let Some((t0, start)) = previous else {
         return Ok(first);
@@ -973,9 +984,7 @@ fn section_walked(
     }
     // solved from the previous section's contacts alone: the solve from the edge's point
     // dropped on each face can converge on another ball in the same plane
-    if let Some(section) =
-        ball_section_from(k, target, solver, curve, t, start, SeamDomain::Extended)?
-    {
+    if let Some(section) = ball_section_from(k, target, solver, curve, t, start, seam)? {
         if near(k, solver, start, t0, &section, t)? {
             return Ok(Some(section));
         }
@@ -987,8 +996,7 @@ fn section_walked(
         let mut walked = true;
         for step in 1..=steps {
             let next_t = t0 + (t - t0) * f64::from(step) / f64::from(steps);
-            let Some(next) =
-                ball_section_from(k, target, solver, curve, next_t, &at, SeamDomain::Extended)?
+            let Some(next) = ball_section_from(k, target, solver, curve, next_t, &at, seam)?
             else {
                 walked = false;
                 break;
@@ -1539,7 +1547,8 @@ const LIMIT_BISECTIONS: usize = 40;
 /// whole length of its edge, or `None` on a side where it touches its own face.
 ///
 /// The ball's section is solved at the ends of the edge and [`SAMPLES`] - 1 points between
-/// ([`ball_section_at`], on the faces' surfaces extended as the trace extends them). A side
+/// ([`ball_section_at`], on the trace's extended chart for smooth rollovers and
+/// wrapping periodic directions for sharp-rim contacts). A side
 /// rolls over when its contact lies off its face (`inputs.faces`) at every one, and some edge of
 /// that face, tangent to the face beyond within `inputs.tangency`
 /// (`sm_TestManifoldTangentRollover`), has a face beyond that carries the ball at every one
@@ -2104,6 +2113,14 @@ fn sides_wholly_off(
         .each_ref()
         .map(|found| found.iter().any(|r| r.onto_edge));
     let over_smooth = candidates.iter().flatten().any(|r| !r.onto_edge);
+    // Smooth rollover proposals retain the trace's extended chart: their
+    // partial recovery may need its continuation. A probe exclusively for
+    // sharp-rim contact must find the ball on the closed supports themselves.
+    let seam = if over_smooth {
+        SeamDomain::Extended
+    } else {
+        SeamDomain::Wrapped
+    };
     if onto_edge_only && k.fixes.fillet_trace_reaches_rails {
         let on: &mut Brep = if over_smooth {
             &mut *target
@@ -2151,6 +2168,33 @@ fn sides_wholly_off(
             }
         }
         // on the trace's domain, as in [`sections`]
+        if seam == SeamDomain::Wrapped {
+            let saved = solver.base().clone();
+            let mut original = on.clone_standing_for_self()?;
+            let old = ball_section_at(
+                k, &mut original, solver, &curve, t, previous.as_ref(), SeamDomain::Extended,
+            );
+            let old_ball = match &old {
+                Ok(Some(found)) => {
+                    eprintln!("DIAG original section t={t} uv0={:?} uv1={:?}",
+                        found.uv_pos(side_of(0)), found.uv_pos(side_of(1)));
+                    for (rail, &face) in inputs.faces.iter().enumerate() {
+                        let uv = found.uv_pos(side_of(rail));
+                        let class = classify(k, &mut original, face, uv, tolerance);
+                        eprintln!("DIAG original contact rail={rail} face={face:?} class={class:?}");
+                    }
+                    is_ball_at(k, &original, solver, &inputs.offsets, past, &curve, t, found)
+                }
+                Ok(None) => Ok(false),
+                Err(error) => {
+                    eprintln!("DIAG original section t={t} error={error:?}");
+                    Ok(false)
+                }
+            };
+            *solver.base_mut() = saved;
+            eprintln!("DIAG sharp proposal edge={:?} t={t} original_ball={old_ball:?} candidates={:?}",
+                inputs.edge, candidates);
+        }
         let section = loop {
             let found = ball_section_at(
                 k,
@@ -2159,10 +2203,13 @@ fn sides_wholly_off(
                 &curve,
                 t,
                 previous.as_ref(),
-                SeamDomain::Extended,
+                seam,
             )?;
             if let Some(found) = found {
-                if is_ball_at(k, on, solver, &inputs.offsets, past, &curve, t, &found)? {
+                let ball = is_ball_at(k, on, solver, &inputs.offsets, past, &curve, t, &found)?;
+                eprintln!("DIAG proposal seam={seam:?} t={t} ball={ball} uv0={:?} uv1={:?}",
+                    found.uv_pos(side_of(0)), found.uv_pos(side_of(1)));
+                if ball {
                     past_a_wall = past_a_wall
                         || (past != boxed
                             && !is_ball_at(
@@ -2193,6 +2240,7 @@ fn sides_wholly_off(
                     &mut *target
                 };
                 let cl = classify(k, on, face, section.uv_pos(side_of(rail)), tolerance)?;
+                eprintln!("DIAG own contact rail={rail} face={face:?} class={cl:?}");
                 // an end's contact on the face's edge onto a face beyond: the edge split where
                 // the contact crosses a tangent seam ([`crate::blend::contact_crossings`])
                 let at_end = index == 0 || index == last;
@@ -2304,6 +2352,11 @@ fn clear_rails_entering_face_past_ends(
     };
     let line = Curve::from(crate::curve::line::Line::infinite(p0, dir, 3, false));
     let past = read_past(solver, inputs, onto)?;
+    let seam = if over_smooth {
+        SeamDomain::Extended
+    } else {
+        SeamDomain::Wrapped
+    };
     let probe_reach = 0.5 * reach_along;
     for (backward, seed) in [(true, first_section), (false, last_section)] {
         if !has_onto_off(wholly_off) {
@@ -2326,7 +2379,7 @@ fn clear_rails_entering_face_past_ends(
                 &line,
                 s,
                 prev_ext.as_ref(),
-                SeamDomain::Extended,
+                seam,
             )?
             else {
                 break;
@@ -2420,6 +2473,7 @@ fn carried(
     solver.base_mut().set_offsets_data(&saved)?;
     solver.base_mut().rolled_faces = saved_rolled;
     solver.base_mut().rolled_edges = saved_edges;
+    eprintln!("DIAG carried rollovers={rollovers:?} trial={trial:?}");
     Ok(trial?.unwrap_or(false))
 }
 

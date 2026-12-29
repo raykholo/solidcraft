@@ -6734,6 +6734,95 @@ fn a_round_wider_than_a_counterbore_floor_rolls_on_the_hole_s_sharp_rim() {
     );
 }
 
+/// SolidCraft #43460: a boss centred at (0, 0.024), radius 2.359, meets y = 0 at
+/// x = e = sqrt(R² - d²) = 2.358877911211176. The slot starts at a = e + 1.598.
+/// At r = 4.154 the free ball centre is (5.036096603521422, r), past the slot.
+/// The ball resting on the rim instead solves |C - (0,d)| = R+r, |C - (a,0)| = r:
+/// C = (5.182151376954594, 3.969183912864849). Its contact with the boss is
+/// T = (R C.x/(R+r), d + R(C.y-d)/(R+r)). Write
+/// F(q,x) = (x sqrt(q²-x²) + q² asin(x/q))/2. The added section area is
+/// C.y(a-T.x) - F(r,a-C.x) + F(r,T.x-C.x) - F(R,e) + F(R,T.x) - d(e-T.x),
+/// 0.6926610892060352 mm²: 10.004104111402766 mm³ over the height 14.443.
+/// Keeping the ball on the plane and clipping at the slot gives the wrong 12.64116697.
+/// At r = 1 its free contact x = 3.214079183840995 is before the slot: 1.887728554239236
+/// mm³ is added. The same primitive at another seam, mirrored, and at larger scales must agree.
+#[test]
+fn a_boss_beside_a_slot_rests_on_its_rim_with_the_seam_beside_its_foot() {
+    let near = [0.9999956728953384, -0.0029418005709470037, 0.0];
+    for (reference, mirror, scale, radius) in [
+        (near, false, 1.0_f64, 4.154_f64),
+        (near, true, 1.0, 4.154),
+        ([0.0, -1.0, 0.0], false, 1.0, 4.154),
+        (near, false, 1.0, 1.0),
+        (near, false, 2.5, 4.154),
+        (near, false, 10.0, 4.154),
+    ] {
+        fixes();
+        let case = format!("seam {reference:?}, mirror {mirror}, scale {scale}, radius {radius}");
+        let plate = make_box([-19.821, -12.513, 0.0], [38.96587791121118, 12.513, 14.443])
+            .unwrap_or_else(|err| panic!("{case}: plate: {err:?}"));
+        let slot = make_box([3.9568779112111763, -3.253, -1.0], [11.188, 8.0, 16.443])
+            .unwrap_or_else(|err| panic!("{case}: slot: {err:?}"));
+        let plate = boolean(plate, slot, BooleanOp::Subtract)
+            .unwrap_or_else(|err| panic!("{case}: slot cut: {err:?}"))
+            .unwrap_or_else(|| panic!("{case}: slot left no plate"));
+        let boss = extrude(
+            &[Curve::Arc {
+                center: [0.0, 0.024, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                reference,
+                radius: 2.359,
+                start: 0.0,
+                end: std::f64::consts::TAU,
+            }],
+            [0.0, 0.0, 1.0],
+            14.443,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap_or_else(|err| panic!("{case}: boss: {err:?}"));
+        let b = boolean(plate, boss, BooleanOp::Union)
+            .unwrap_or_else(|err| panic!("{case}: join: {err:?}"))
+            .unwrap_or_else(|| panic!("{case}: join left no body"));
+        let sx = if mirror { -scale } else { scale };
+        if mirror || scale != 1.0 {
+            b.transform(&[
+                [sx, 0.0, 0.0, 0.0],
+                [0.0, scale, 0.0, 0.0],
+                [0.0, 0.0, scale, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap_or_else(|err| panic!("{case}: transform: {err:?}"));
+        }
+        let before = b
+            .volume(1e-10)
+            .unwrap_or_else(|err| panic!("{case}: volume: {err:?}"));
+        let e = edge_at(&b, [sx * 2.358877911211176, 0.0, scale * 7.2215]);
+        blend(&b, Blend::Round, &[e], &[scale * radius], &[], Corners::Filled)
+            .unwrap_or_else(|err| panic!("{case}: round: {err:?}"));
+        let report = b
+            .check(CheckLevel::All)
+            .unwrap_or_else(|err| panic!("{case}: check: {err:?}"));
+        assert!(report.is_valid(), "{case}: {report}");
+        b.check_solid()
+            .unwrap_or_else(|err| panic!("{case}: solid: {err:?}"));
+        let after = b
+            .volume(1e-10)
+            .unwrap_or_else(|err| panic!("{case}: volume: {err:?}"));
+        let added = (after - before) / (scale * scale * scale);
+        let want = if radius == 1.0 {
+            1.887728554239236
+        } else {
+            10.004104111402766
+        };
+        assert!(
+            (added - want).abs() < 2e-7,
+            "{case}: added {added}, expected {want}"
+        );
+    }
+}
+
 /// A concave round (r 3) wider than the strip beside its wall rolls on the strip's sharp rim
 /// (w 1.5) onto the cliff: the volume is the L step's plus the closed-form fill.
 #[test]
