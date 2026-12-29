@@ -7128,6 +7128,162 @@ fn matched_sections_on_turned_planes_keep_their_starts_through_the_skin() {
     }
 }
 
+/// The four tangent-continuous cubic quarters through (25, 0), (0, 15), (-25, 0), (0, -20),
+/// and a diameter-40 circle rotated about (100, y, 0). The report omits the cubic handles;
+/// these use the standard ellipse handles, k = 4(sqrt(2)-1)/3, with equal parameter quarters.
+/// The circle's start direction is already paired with the spline's start by the caller.
+fn smooth_outline_circle_sections(angle: f64, start: [f64; 2]) -> [Vec<Curve>; 2] {
+    let k = 4.0 * (2.0_f64.sqrt() - 1.0) / 3.0;
+    let points = [
+        [25.0, 0.0],
+        [25.0, 15.0 * k],
+        [25.0 * k, 15.0],
+        [0.0, 15.0],
+        [-25.0 * k, 15.0],
+        [-25.0, 15.0 * k],
+        [-25.0, 0.0],
+        [-25.0, -20.0 * k],
+        [-25.0 * k, -20.0],
+        [0.0, -20.0],
+        [25.0 * k, -20.0],
+        [25.0, -20.0 * k],
+        [25.0, 0.0],
+    ];
+    let outline = Curve::Nurbs {
+        degree: 3,
+        points: points.into_iter().map(|[x, y]| [x, y, 0.0, 1.0]).collect(),
+        knots: vec![
+            0.0, 0.0, 0.0, 0.0, 0.25, 0.25, 0.25, 0.5, 0.5, 0.5, 0.75, 0.75, 0.75, 1.0, 1.0, 1.0,
+            1.0,
+        ],
+    };
+    let (sin, cos) = det::sin_cos(angle);
+    let round = circle(
+        [100.0 * (1.0 - cos), 0.0, 100.0 * sin],
+        [sin, 0.0, cos],
+        [start[0] * cos, start[1], -start[0] * sin],
+        20.0,
+    );
+    [vec![outline], vec![round]]
+}
+
+/// For A=(x,y,0), B=(100+(u-100)cos(theta),v,(100-u)sin(theta)), integrate the
+/// ruled walls and caps by divergence. Reflection in x cancels the first-moment terms:
+/// V = 100*sin(theta)/3 * (area(A)+area(B)+mixed(A,B)). One cubic unit quarter has
+/// area K=4*sqrt(2)/3-11/10; the four give 1750*K. The rational circle gives 400*pi;
+/// its mixed area with the cubics is 425*pi (integral f*G' = pi/4 for these handles).
+/// Thus V=132221.5194916*|sin(theta)| mm^3. At 90 degrees the start (25,0,0) goes to
+/// (100,0,80), rather than (100,+/-20,100). Fifty degrees is the working neighbour;
+/// the negative turn reflects the whole solid, and reversing the sections changes no volume.
+#[test]
+fn a_matched_smooth_outline_and_circle_keep_their_rulings_on_turned_planes() {
+    use solidcore_ops::sweep::{loft_with, LoftOptions};
+    rig_fixes();
+    let area = 1750.0 * (4.0 * 2.0_f64.sqrt() / 3.0 - 1.1);
+    let coefficient = 100.0 / 3.0 * (area + 825.0 * PI);
+    let options = LoftOptions {
+        turns_matched: true,
+        ..LoftOptions::default()
+    };
+    for degrees in [50.0_f64, 70.0, 90.0, 110.0, -90.0] {
+        let angle = degrees.to_radians();
+        let expected = coefficient * det::sin(angle).abs();
+        for reversed in [false, true] {
+            let row = format!("angle {degrees}, reversed {reversed}");
+            let mut sections = smooth_outline_circle_sections(angle, [1.0, 0.0]);
+            if reversed {
+                sections.reverse();
+            }
+            let body =
+                loft_with(&sections, 1, true, options).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            let check = body
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            assert!(check.is_valid(), "{row}: {}", check.text);
+            let volume = body.volume(1e-9).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            assert!(
+                (volume - expected).abs() < 1e-3,
+                "{row}: {volume} vs {expected}"
+            );
+        }
+    }
+}
+
+/// A smooth section can be paired at a start other than the nearest one. Keeping that
+/// supplied correspondence must work with a circle too: the same part with its circle
+/// deliberately paired +/-90 degrees on. The mixed area is then zero and the first moment
+/// is +/-20*25*(20-15)*J/3, where J=pi*(1+2*sqrt(2))/4+14*sqrt(2)/15-10/3.
+/// These volumes are 86887.75776797 and 88543.48936357 mm^3 at 90 degrees. Realigning
+/// either mixed pair instead gives the untwisted part, violating the supplied correspondence.
+#[test]
+fn a_circle_keeps_the_start_paired_with_a_smooth_outline_in_either_section_order() {
+    use solidcore_ops::sweep::{loft_with, LoftOptions};
+    rig_fixes();
+    let root = 2.0_f64.sqrt();
+    let area = 1750.0 * (4.0 * root / 3.0 - 1.1);
+    let baseline = 100.0 / 3.0 * (area + 400.0 * PI);
+    let moment = 2500.0 / 3.0 * (PI * (1.0 + 2.0 * root) / 4.0 + 14.0 * root / 15.0 - 10.0 / 3.0);
+    let options = LoftOptions {
+        turns_matched: true,
+        ..LoftOptions::default()
+    };
+    for sign in [-1.0, 1.0] {
+        for reversed in [false, true] {
+            let row = format!("quarter {sign}, reversed {reversed}");
+            let mut sections = smooth_outline_circle_sections(FRAC_PI_2, [0.0, sign]);
+            if reversed {
+                sections.reverse();
+            }
+            let expected = baseline - sign * moment;
+            let body =
+                loft_with(&sections, 1, true, options).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            let check = body
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            assert!(check.is_valid(), "{row}: {}", check.text);
+            let volume = body.volume(1e-9).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+            assert!(
+                (volume - expected).abs() < 1e-3,
+                "{row}: {volume} vs {expected}"
+            );
+        }
+    }
+}
+
+/// Two radius-20 circles, the second drawn from +y, keep automatic seam alignment when
+/// both are circles. The paired radial rulings give V=100*pi*20^2*|sin(theta)| mm^3.
+/// This neighbour keeps the same complete record with and without `turns_matched`.
+#[test]
+fn pairs_of_circles_on_turned_planes_keep_their_automatic_alignment() {
+    use solidcore_ops::sweep::{loft_with, LoftOptions};
+    rig_fixes();
+    let options = LoftOptions {
+        turns_matched: true,
+        ..LoftOptions::default()
+    };
+    for degrees in [50.0_f64, 90.0, -90.0, 110.0] {
+        let angle = degrees.to_radians();
+        let row = format!("circle pair at {degrees}");
+        let [_, upper] = smooth_outline_circle_sections(angle, [0.0, 1.0]);
+        let lower = vec![circle([0.0; 3], Z, [1.0, 0.0, 0.0], 20.0)];
+        let sections = [lower, upper];
+        let automatic = loft(&sections, 1, true).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+        let kept =
+            loft_with(&sections, 1, true, options).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+        let volume = kept.volume(1e-9).unwrap_or_else(|e| panic!("{row}: {e:?}"));
+        let expected = 40000.0 * PI * det::sin(angle).abs();
+        assert!(
+            (volume - expected).abs() < 1e-3,
+            "{row}: {volume} vs {expected}"
+        );
+        let automatic = automatic
+            .to_record()
+            .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+        let kept = kept.to_record().unwrap_or_else(|e| panic!("{row}: {e:?}"));
+        assert_eq!(automatic.0, kept.0, "{row}");
+    }
+}
+
 /// Creases along the connector edges of a sheet lofted through a circle (z = 0), a closed
 /// spline (z = 10) and a square (z = 20), four runs each meeting at the square's corners
 /// (10, 10)-wise: the circle's quarters and the spline's four cubics are tangent there, the

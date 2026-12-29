@@ -2782,8 +2782,9 @@ pub struct LoftOptions {
     pub homogeneous_spacing: bool,
     /// The sections come matched ([`match_loft_section_runs`]), and one whose plane turns from the
     /// one before keeps its start as given. `false` (the default and [`loft`]'s) compares its
-    /// starts with the section before, laid over it. Full circles, the sections after them, and
-    /// sections on parallel planes are started alike either way (the kernel's
+    /// starts with the section before, laid over it. A circle beside another outline keeps its
+    /// matched directions too. Pairs of full circles and sections on parallel planes are
+    /// started alike either way (the kernel's
     /// `sweep::skin_ends::SectionMatch::Turns`).
     pub turns_matched: bool,
     /// What becomes of a loft whose wall runs through itself: made again by default.
