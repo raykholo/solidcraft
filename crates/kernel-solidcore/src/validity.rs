@@ -46,6 +46,16 @@ pub fn crossing(body: &Body) -> Result<Option<solidcraft_kernel_api::validation:
     Ok(found.map(|c| solidcraft_kernel_api::validation::Crossing { edge: c.edge, face: c.face, at: c.at }))
 }
 
+/// A crossing for an explicit check or certified export, including a closed loop inside two
+/// faces ([`solidcore_ops::Body::first_body_crossing`]). A face-interior witness has no edge.
+///
+/// # Errors
+/// The record cannot be made or imported; the test could not run.
+pub(crate) fn body_crossing(body: &Body) -> Result<Option<solidcraft_kernel_api::validation::Crossing>, String> {
+    let found = crossing_by(body, solidcore_ops::Body::first_body_crossing)?;
+    Ok(found.map(|c| solidcraft_kernel_api::validation::Crossing { edge: c.edge, face: c.face, at: c.at }))
+}
+
 /// Whether an edge of the sheet `body` runs through the inside of one of its faces
 /// ([`solidcore_ops::Body::first_sheet_crossing`]): [`crossing`] asks a solid's faces only, and
 /// says nothing of a sheet's.

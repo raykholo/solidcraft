@@ -23,6 +23,37 @@ fn near(a: f64, b: f64, tol: f64) -> bool {
     (a - b).abs() <= tol * b.abs().max(1.0)
 }
 
+/// A unit sphere overlaps [-2, -4/5] x [-2, 2]^2 by a cap of height 1/5 and volume
+/// pi h^2 (1 - h/3) = 14 pi / 375. The crossing circle has radius 3/5; no edge meets it.
+/// The public diagnostic names a record face and a point, with no invented edge index.
+#[test]
+fn a_closed_face_crossing_is_reported_in_record_order_without_an_edge() {
+    use solidcore::boolean::apart::finish_side_by_side_tail;
+    use solidcore::boolean::merge::p3::combine_brep;
+    use solidcore::kernel::Kernel;
+    use solidcore::math::Vec3;
+    use solidcore::primitive::api_primitives::{create_box, create_sphere};
+
+    let mut k = Kernel::default();
+    let sphere = create_sphere(&mut k, Vec3::ZERO, 1.0).unwrap();
+    let mut b = create_box(&mut k, Vec3::new(-2.0, -2.0, -2.0), 1.2, 4.0, 4.0).unwrap();
+    combine_brep(&mut k, &mut b, &sphere, None, None, true).unwrap();
+    finish_side_by_side_tail(&mut k, &mut b).unwrap();
+    let source = Body::new(b);
+    let (record, _) = source.to_record().unwrap();
+    let (body, order) = Body::from_record(&record, true).unwrap();
+    assert!(body.first_crossing(&order).unwrap().is_none());
+    let crossing = body
+        .first_body_crossing(&order)
+        .unwrap()
+        .expect("the interior circle");
+    assert_eq!(crossing.edge, None);
+    assert!(crossing.face.is_some_and(|f| f < order.faces.len()));
+    let [x, y, z] = crossing.at;
+    assert!((x + 0.8).abs() < 1e-6, "{crossing:?}");
+    assert!((y * y + z * z - 0.36).abs() < 1e-6, "{crossing:?}");
+}
+
 /// #38453: the tip a block leaves of a cone (#32208's intersect) at size 1000 and 2000 measures.
 /// The cone of radius 15s and height 20s based at (30s, 20s, 0), the block 60s x 40s x 25s from
 /// z = 20s - d: the tip is a cone of height d = 0.00002 and radius 15d/20, volume pi/3 r^2 d

@@ -84,14 +84,14 @@ impl std::fmt::Display for CheckReport {
     }
 }
 
-/// An edge of a body that runs through the inside of one of its faces ([`Body::first_crossing`]).
+/// A crossing of a body ([`Body::first_body_crossing`]), with an edge witness where one exists.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Crossing {
-    /// The edge's index in the body's record.
+    /// The edge's index in the body's record; `None` for a face-interior witness or an unnamed edge.
     pub edge: Option<usize>,
     /// The face's index in the body's record.
     pub face: Option<usize>,
-    /// A point where the edge passes through the face, in mm.
+    /// A point where the faces cross, in mm.
     pub at: [f64; 3],
 }
 
@@ -276,6 +276,34 @@ impl Body {
         )
     }
 
+    /// The first crossing for a check on request, including a closed loop inside two faces
+    /// ([`solidcore::topology::brep::validation::crossing::first_body_crossing`]). An edge witness
+    /// has its record index; a face-interior witness has `edge: None`. Sheets are included in the
+    /// face pass. Shared edges and touching are not crossing witnesses.
+    ///
+    /// Unlike [`Body::first_crossing`], this can cost a surface/surface solve for every pair of
+    /// faces whose boxes meet. It is not part of [`Body::check`] or a construction's edge query.
+    ///
+    /// # Errors
+    /// Those of the session's call on the body, reading the topology or copying it.
+    pub fn first_body_crossing(&self, order: &Order) -> Result<Option<Crossing>> {
+        use solidcore::topology::brep::validation::crossing::{first_body_crossing, BodyCrossing};
+
+        read_body("body crossing", self, |k, b| {
+            Ok(first_body_crossing(k, b)?.map(|crossing| {
+                let (edge, face, at) = match crossing {
+                    BodyCrossing::Edge(c) => (Some(c.edge), c.face, c.at),
+                    BodyCrossing::Faces(c) => (None, c.face, c.at),
+                };
+                Crossing {
+                    edge: edge.and_then(|e| order.edges.iter().position(|id| *id == e)),
+                    face: order.faces.iter().position(|f| *f == face),
+                    at: [at.x, at.y, at.z],
+                }
+            }))
+        })
+    }
+
     /// [`Body::first_crossing`] of every face, a sheet's too
     /// ([`solidcore::topology::brep::validation::crossing::first_crossing_of_any_face`]): of a sheet
     /// body, whose faces bound no solid, [`Body::first_crossing`] tells nothing.
@@ -348,8 +376,8 @@ impl Body {
 
     /// Where each of the record faces `faces` passes through another face of the body, a sheet's
     /// included ([`solidcore::topology::brep::validation::crossing::faces_through_others`]): one
-    /// for each curve in which two of them cross. Faces that share an edge, touch, or end on one
-    /// another do not cross. It costs a surface/surface solve for each pair whose boxes meet, so
+    /// for each curve in which two of them cross. A shared boundary alone, touching, or ending on
+    /// one another is no crossing. It costs a surface/surface solve for each pair whose boxes meet, so
     /// it is asked for the faces an operation changed, not after every feature for all.
     ///
     /// # Errors

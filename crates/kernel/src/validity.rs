@@ -43,8 +43,8 @@ pub fn largest_gap(body: &Body) -> Result<Option<f64>, String> {
     }
 }
 
-/// The first edge of `body` that runs through the inside of one of its faces: two of its faces
-/// cross ([`BodyChecks::crossing`]). Not part of [`validity`], the check a feature's result gets:
+/// A crossing of two faces of `body`, also along a closed loop inside both
+/// ([`BodyChecks::crossing`]). Not part of [`validity`], the check a feature's result gets:
 /// asked for on its own, by a check on request and a certified export. The build without
 /// solidcore finds none.
 ///

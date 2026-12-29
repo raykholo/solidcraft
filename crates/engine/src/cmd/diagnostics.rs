@@ -103,9 +103,9 @@ pub static COMMANDS: &[CommandSpec] = &[
              (each_feature, the default; a body it refuses still fails its feature, with the check's reason), or never (off, \
              experimental). Results already there stand until their features are computed again (timeline.compute_all). \
              The app's preference of the same name sets it. prove?: bool (default false: check the bodies now, proving the faces \
-             built with Certify Geometry off first, and finding bodies two of whose faces cross: an edge that runs through the \
-             inside of a face). Returns {mode, previous, proved?: {bodies, proved, checked, unchecked, not_proved}, crossings?: \
-             [{body, edge, face, at}]}",
+             built with Certify Geometry off first, and finding bodies two of whose faces cross, including closed loops \
+             inside both faces; edge is null for a face-interior witness). Returns {mode, previous, proved?: \
+             {bodies, proved, checked, unchecked, not_proved}, crossings?: [{body, edge, face, at}]}",
         ),
     CommandSpec::new("diagnostics.crash_test", "Crash Test", crate::checked!("diagnostics.crash_test", crash_test))
         .any_part()
@@ -235,9 +235,9 @@ fn prove_bodies(s: &Session, cmd: &str) -> Result<crate::schema::diagnostics::Fa
     Ok(out)
 }
 
-/// Each body of the design two of whose faces cross ([`solidcraft_kernel::crossing`]: an edge
-/// runs through the inside of a face), with the first such edge found. Asked for here, not after
-/// every feature: it costs a solve for each edge lying against a face it does not bound.
+/// Each body of the design two of whose faces cross ([`solidcraft_kernel::crossing`]), with an
+/// edge or face-interior witness. Asked for here, not after every feature: it can cost a
+/// surface/surface solve for each pair of faces whose boxes meet.
 fn crossing_bodies(s: &Session, cmd: &str) -> Result<Vec<crate::schema::diagnostics::BodyCrossing>> {
     let mut out = Vec::new();
     for b in &s.model.state().bodies {

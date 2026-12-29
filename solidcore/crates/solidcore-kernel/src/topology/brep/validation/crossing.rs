@@ -38,8 +38,11 @@
 //!
 //! [`faces_through_others`] asks the same of a few faces, sheets included: it intersects them with
 //! the rest of the body face by face, so it also finds a crossing that no edge runs through.
+//! [`first_body_crossing`] includes that test in the check on request, stopping at its first
+//! crossing. The edge-only queries keep their contract for the constructions that use them.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 
 use crate::curve::curve::Curve;
 use crate::error::intersect::IntersectFailure;
@@ -723,6 +726,41 @@ pub struct FacesThrough {
     pub unread: Vec<(FaceId, FaceId)>,
 }
 
+/// A crossing of a body, with an edge witness where one exists, or a face-interior witness.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BodyCrossing {
+    /// An edge passes through a face.
+    Edge(Crossing),
+    /// Two faces cross strictly inside both, possibly along a closed interior loop.
+    Faces(FaceCrossing),
+}
+
+/// The first crossing of `b` for a check on request: [`first_crossing`]'s edge witness, or a
+/// face-interior witness from the same face intersection and classification as
+/// [`faces_through_others`]. The face pass includes sheets, stops at its first crossing and
+/// excludes shared boundaries by classifying the witness strictly inside both faces, rather
+/// than skipping every pair that shares an edge. It therefore also finds a loop entirely inside
+/// both faces. Touching is not crossing. Nothing is written on `b`.
+///
+/// This costs a surface/surface solve for each face pair not settled by its boxes or plane side,
+/// so it is not part of [`super::check_brep`] or the edge-only construction queries.
+///
+/// # Errors
+///
+/// A cancellation; those of reading or copying the topology. As [`faces_through_others`], a pair
+/// whose intersection fails supplies no crossing witness.
+pub fn first_body_crossing(k: &Kernel, b: &Brep) -> Result<Option<BodyCrossing>> {
+    if let Some(crossing) = first_crossing(k, b)? {
+        return Ok(Some(BodyCrossing::Edge(crossing)));
+    }
+    let mut found = None;
+    let _unread = visit_face_crossings(k, b, b.face_list(), |crossing| {
+        found = Some(BodyCrossing::Faces(crossing));
+        false
+    })?;
+    Ok(found)
+}
+
 /// Where along a curve in which two faces meet they are tested for crossing, as fractions of its
 /// interval.
 const CURVE_POINTS: [f64; 3] = [0.5, 0.21, 0.83];
@@ -731,7 +769,7 @@ const CURVE_POINTS: [f64; 3] = [0.5, 0.21, 0.83];
 /// intersected as faces ([`crate::intersect::api_intersectors::intersect_faces`]), and a curve in
 /// which they meet is a crossing where a point of it lies inside both faces, not on an edge or
 /// vertex of either, with their tangent planes more than [`MIN_CROSSING_ANGLE_DEG`] apart. So
-/// faces that share an edge, touch, lie on one another, or end on one another do not cross.
+/// a shared boundary alone, touching, lying on one another, or ending on one another is no crossing.
 /// Unlike [`first_crossing`] this needs no edge that runs through the inside of a face (two walls
 /// of one height crossed over their whole height have none), and it costs a surface/surface solve
 /// for each pair not settled without one: faces whose boxes miss each other, and a planar face
@@ -741,7 +779,23 @@ const CURVE_POINTS: [f64; 3] = [0.5, 0.21, 0.83];
 ///
 /// A cancellation; those of reading the topology and of copying the body; a face not of `b`.
 pub fn faces_through_others(k: &Kernel, b: &Brep, faces: &[FaceId]) -> Result<FacesThrough> {
-    let mut out = FacesThrough::default();
+    let mut crossings = Vec::new();
+    let unread = visit_face_crossings(k, b, faces, |crossing| {
+        crossings.push(crossing);
+        true
+    })?;
+    Ok(FacesThrough { crossings, unread })
+}
+
+/// Visits crossing witnesses in face order until `visit` returns false; returns the pairs whose
+/// intersection failed. Both the all-crossings query and the first-crossing query use this walk.
+fn visit_face_crossings(
+    k: &Kernel,
+    b: &Brep,
+    faces: &[FaceId],
+    mut visit: impl FnMut(FaceCrossing) -> bool,
+) -> Result<Vec<(FaceId, FaceId)>> {
+    let mut unread = Vec::new();
     let mut all = Vec::new();
     for &f in b.face_list() {
         k.check_cancelled(OP)?;
@@ -749,14 +803,20 @@ pub fn faces_through_others(k: &Kernel, b: &Brep, faces: &[FaceId]) -> Result<Fa
         all.push((f, face_box(k, b, f)?, face_plane(b, f)?, reach));
     }
     let mut copy: Option<Brep> = None;
-    for (n, &f) in faces.iter().enumerate() {
+    let mut seen = BTreeSet::new();
+    for &f in faces {
+        k.check_cancelled(OP)?;
+        if !seen.insert(f) {
+            continue;
+        }
         let tol = fp2::tolerance(b, f)?;
         let Some((_, own_box, own_plane, own_reach)) = all.iter().find(|x| x.0 == f) else {
             continue;
         };
         for (g, bbox, plane, reach) in &all {
-            // A pair of two of the faces asked about is read once.
-            if *g == f || faces.iter().take(n).any(|x| x == g) {
+            // Leave out this face and pairs already visited, without scanning a prefix of
+            // `faces` for every pair when the whole body is asked about.
+            if seen.contains(g) {
                 continue;
             }
             k.check_cancelled(OP)?;
@@ -775,19 +835,23 @@ pub fn faces_through_others(k: &Kernel, b: &Brep, faces: &[FaceId]) -> Result<Fa
             };
             let tol = tol.max(fp2::tolerance(b, *g)?);
             match pair_crossings(k, copy, [f, *g], tol) {
-                Ok(points) => out
-                    .crossings
-                    .extend(points.into_iter().map(|at| FaceCrossing {
-                        face: f,
-                        through: *g,
-                        at,
-                    })),
+                Ok(points) => {
+                    for at in points {
+                        if !visit(FaceCrossing {
+                            face: f,
+                            through: *g,
+                            at,
+                        }) {
+                            return Ok(unread);
+                        }
+                    }
+                }
                 Err(e) if e.is_cancelled() => return Err(e),
-                Err(_) => out.unread.push((f, *g)),
+                Err(_) => unread.push((f, *g)),
             }
         }
     }
-    Ok(out)
+    Ok(unread)
 }
 
 /// Whether box `x` stays on one side of `plane`, but for `reach`: what it holds may touch a face
@@ -815,8 +879,16 @@ fn pair_crossings(k: &Kernel, b: &mut Brep, pair: [FaceId; 2], tol: f64) -> Resu
         }
         Err(e) => return Err(e),
     };
+    let own = face_edges(b, f)?;
+    let shared: Vec<_> = face_edges(b, g)?
+        .into_iter()
+        .filter(|e| own.contains(e))
+        .collect();
     let mut points = Vec::new();
     for curve in &curves {
+        if on_shared_edge(k, b, curve, &shared)? {
+            continue;
+        }
         points.extend(crossing_on(
             k,
             b,
@@ -827,6 +899,29 @@ fn pair_crossings(k: &Kernel, b: &mut Brep, pair: [FaceId; 2], tol: f64) -> Resu
         )?);
     }
     Ok(points)
+}
+
+/// Whether the entire intersection curve is proved inside a shared edge's existing tolerance
+/// tube. Such a curve is a boundary, even if the intersection's rounding puts a witness just
+/// inside a trim. Other curves of the same face pair are still tested for interior crossings.
+fn on_shared_edge(k: &Kernel, b: &Brep, curve: &Curve, shared: &[EdgeId]) -> Result<bool> {
+    for &e in shared {
+        k.check_cancelled(OP)?;
+        let Some(edge_curve) = tedge::curve(b, e)? else {
+            continue;
+        };
+        if curve.proved_near(
+            k,
+            &curve.natural_interval(),
+            edge_curve,
+            &tedge::interval(b, e)?,
+            tedge::tolerance(b, e)?,
+            &[],
+        )? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The first point at `parts` of `curve`, in which faces `f` and `g` of `b` meet, that `inside`
@@ -881,12 +976,157 @@ fn normal_inside(
 
 #[cfg(test)]
 mod tests {
-    use super::{faces_run_into, faces_through_others, first_crossing};
+    use super::{
+        faces_run_into, faces_through_others, first_body_crossing, first_crossing, BodyCrossing,
+    };
     use crate::boolean::apart::finish_side_by_side_tail;
     use crate::boolean::merge::p3::combine_brep;
     use crate::kernel::Kernel;
     use crate::math::Vec3;
     use crate::primitive::api_primitives::create_box;
+    use crate::topology::Brep;
+
+    /// A unit-sphere dome, longitude 90..270 degrees and latitude -60..60, and a square plane
+    /// at `along` along its X axis. Each dome boundary has X >= -1/2, and the square's sides
+    /// have Y or Z = +/-2, so at X = -4/5 no edge meets the other face. The intersection is the
+    /// circle Y^2 + Z^2 = 9/25, strictly inside both. Its diameter is 6/5 and its disk area is
+    /// 9 pi / 25. The enclosed spherical cap has height 1/5 and volume
+    /// pi h^2 (1 - h/3) = 14 pi / 375; a transverse crossing must be reported.
+    fn dome_and_plane(k: &mut Kernel, case: &str, x_axis: Vec3, y_axis: Vec3, along: f64) -> Brep {
+        use crate::geom::extent2d::Extent2d;
+        use crate::geom::tol::USE_DEFAULT;
+        use crate::math::Vec2;
+        use crate::surface::plane::Plane;
+        use crate::surface::sphere::{Sphere, SphereOptions};
+        use crate::surface::surface::Surface;
+        use crate::topology::brep::p2::ArenaNotifyState;
+        use crate::topology::brep::p3::new_brep;
+        use crate::topology::brep::p8::{create_face_from_surface, FaceBuildEnv};
+        use crate::topology::brep_cache::{arena_identity, CacheObject};
+        use crate::topology::topology_traverser::Marks;
+
+        let mut dome = Sphere::new(
+            k,
+            Vec3::ZERO,
+            x_axis,
+            y_axis,
+            Extent2d::from_bounds(90.0, -60.0, 270.0, 60.0),
+            1.0,
+            SphereOptions::default(),
+        )
+        .unwrap_or_else(|e| panic!("{case}: dome: {e:?}"));
+        dome.make_nurb(k)
+            .unwrap_or_else(|e| panic!("{case}: dome net: {e:?}"));
+        let plane = Plane::new(
+            x_axis * along,
+            y_axis,
+            x_axis.cross(y_axis),
+            Vec2::new(1.0, 1.0),
+            &Extent2d::from_bounds(-2.0, -2.0, 2.0, 2.0),
+        );
+        let mut b = new_brep(k, USE_DEFAULT, USE_DEFAULT)
+            .unwrap_or_else(|e| panic!("{case}: body: {e:?}"));
+        for surface in [Surface::from(dome), Surface::from(plane)] {
+            let domain = surface.natural_uv_domain_if_built();
+            let mut state = ArenaNotifyState::new(&b);
+            let mut env = state.env(None);
+            let mut marks = Marks::default();
+            let keys = |f| arena_identity(CacheObject::Face(f));
+            let mut fenv = FaceBuildEnv {
+                env: &mut env,
+                marks: &mut marks,
+                this_face: &keys,
+            };
+            create_face_from_surface(k, &mut b, Some(surface), &domain, &mut fenv)
+                .unwrap_or_else(|e| panic!("{case}: face: {e:?}"));
+        }
+        b
+    }
+
+    #[test]
+    fn a_closed_crossing_inside_both_faces_is_found_without_an_edge_witness() {
+        use super::first_crossing_of_any_face;
+
+        for (case, x_axis, y_axis) in [
+            ("dome toward negative X", Vec3::X, Vec3::Y),
+            ("mirror toward positive X", -Vec3::X, Vec3::Y),
+            ("dome toward negative Z", Vec3::Z, Vec3::Y),
+        ] {
+            let mut k = Kernel::default();
+            let b = dome_and_plane(&mut k, case, x_axis, y_axis, -0.8);
+            assert_eq!(b.face_list().len(), 2, "{case}");
+            assert_eq!(
+                first_crossing_of_any_face(&k, &b)
+                    .unwrap_or_else(|e| panic!("{case}: edge query: {e:?}")),
+                None,
+                "{case}: the circle reaches no boundary"
+            );
+            let found = first_body_crossing(&k, &b)
+                .unwrap_or_else(|e| panic!("{case}: body query: {e:?}"));
+            let Some(BodyCrossing::Faces(c)) = found else {
+                panic!("{case}: expected a face-interior crossing, got {found:?}");
+            };
+            assert_ne!(c.face, c.through, "{case}");
+            assert!((c.at.dot(x_axis) + 0.8).abs() < 1e-6, "{case}: {c:?}");
+            assert!((c.at.dot(c.at) - 1.0).abs() < 1e-6, "{case}: {c:?}");
+            let y = c.at.dot(y_axis);
+            let z = c.at.dot(x_axis.cross(y_axis));
+            assert!((y * y + z * z - 0.36).abs() < 1e-6, "{case}: {c:?}");
+        }
+    }
+
+    /// The same circle on closed solid shells: a unit sphere and the box
+    /// [-2, -4/5] x [-2, 2]^2 combined without a boolean. The sphere's only edge is its
+    /// meridian at X >= 0. The other box faces miss the sphere, so only X = -4/5 crosses it,
+    /// along the closed circle of radius 3/5. The two solids overlap by 14 pi / 375, the cap
+    /// volume derived above; their uncut boundaries cannot be one valid solid boundary.
+    #[test]
+    fn a_sphere_and_box_cross_along_an_interior_circle_without_crossing_edges() {
+        use crate::primitive::api_primitives::create_sphere;
+
+        let mut k = Kernel::default();
+        let sphere = create_sphere(&mut k, Vec3::ZERO, 1.0).unwrap();
+        let mut b = create_box(&mut k, Vec3::new(-2.0, -2.0, -2.0), 1.2, 4.0, 4.0).unwrap();
+        combine_brep(&mut k, &mut b, &sphere, None, None, true).unwrap();
+        finish_side_by_side_tail(&mut k, &mut b).unwrap();
+        assert_eq!(b.face_list().len(), 7);
+        assert_eq!(first_crossing(&k, &b).unwrap(), None);
+        let found = first_body_crossing(&k, &b).unwrap();
+        let Some(BodyCrossing::Faces(c)) = found else {
+            panic!("expected an interior circle between solid faces, got {found:?}");
+        };
+        assert!((c.at.x + 0.8).abs() < 1e-6, "{c:?}");
+        assert!((c.at.y * c.at.y + c.at.z * c.at.z - 0.36).abs() < 1e-6, "{c:?}");
+    }
+
+    #[test]
+    fn a_tangent_or_separate_dome_and_shared_curved_edges_do_not_cross() {
+        use crate::primitive::api_primitives::create_cylinder;
+
+        for (case, along) in [("tangent", -1.0), ("separate", -1.1)] {
+            let mut k = Kernel::default();
+            let b = dome_and_plane(&mut k, case, Vec3::X, Vec3::Y, along);
+            assert_eq!(
+                first_body_crossing(&k, &b)
+                    .unwrap_or_else(|e| panic!("{case}: body query: {e:?}")),
+                None,
+                "{case}"
+            );
+        }
+        // A radius-1, height-2 cylinder has volume 2 pi. Its cap circles are shared
+        // boundaries of its faces, not interior crossings; the box has volume 8.
+        let mut k = Kernel::default();
+        let cylinder = create_cylinder(&mut k, Vec3::ZERO, 1.0, 2.0).unwrap();
+        let boxed = create_box(&mut k, Vec3::ZERO, 2.0, 2.0, 2.0).unwrap();
+        for (case, b) in [("cylinder", cylinder), ("box", boxed)] {
+            assert_eq!(
+                first_body_crossing(&k, &b)
+                    .unwrap_or_else(|e| panic!("{case}: body query: {e:?}")),
+                None,
+                "{case}: shared boundaries do not cross"
+            );
+        }
+    }
 
     /// A face quadratic in U and linear in V with an interior V knot at 0.5, its 3 x 3 net flat
     /// at z = 0 but for the middle point at z = 2, reaches z = 1 at (0.5, 0.5) (the quadratic

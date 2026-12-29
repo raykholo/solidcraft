@@ -88,10 +88,11 @@ pub trait BodyChecks: crate::Backend {
     /// # Errors
     /// The record cannot be made, or the check refuses it other than by a gap.
     fn largest_gap(&self, body: &Self::Form) -> Result<Option<f64>, String>;
-    /// The first edge of `body` that runs through the inside of one of its faces: two of its faces
-    /// cross. Not part of [`BodyChecks::validity`], the check a feature's result gets: asked for
-    /// on its own (a check on request, a certified export), as it costs a solve for each edge that
-    /// lies against a face it does not bound. A kernel without the test answers `Ok(None)`.
+    /// A crossing of two faces of `body`, including a closed loop inside both. An edge witness
+    /// names its edge; a face-interior witness has no edge. Not part of [`BodyChecks::validity`],
+    /// the check a feature's result gets: asked for on its own (a check on request, a certified
+    /// export), as it can cost a surface/surface solve for each pair of faces whose boxes meet.
+    /// A kernel without the test answers `Ok(None)`.
     ///
     /// # Errors
     /// The record cannot be made, or the test could not run.
@@ -101,14 +102,14 @@ pub trait BodyChecks: crate::Backend {
     }
 }
 
-/// An edge of a body that runs through the inside of one of its faces ([`BodyChecks::crossing`]).
+/// A crossing inside a body's face ([`BodyChecks::crossing`]), with an edge witness where present.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Crossing {
-    /// The edge's index in the body's record (`None` where the record does not name it).
+    /// The edge's index in the body's record (`None` for a face-interior witness or unnamed edge).
     pub edge: Option<usize>,
     /// The face's index in the body's record (`None` where the record does not name it).
     pub face: Option<usize>,
-    /// A point where the edge passes through the face, in mm.
+    /// A point where the faces cross, in mm.
     pub at: [f64; 3],
 }
 
@@ -116,6 +117,23 @@ impl std::fmt::Display for Crossing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let index = |i: Option<usize>| i.map_or_else(|| "?".to_owned(), |i| i.to_string());
         let [x, y, z] = self.at;
-        write!(f, "edge {} runs through face {} at ({x:.6}, {y:.6}, {z:.6})", index(self.edge), index(self.face))
+        if let Some(edge) = self.edge {
+            write!(f, "edge {edge} runs through face {} at ({x:.6}, {y:.6}, {z:.6})", index(self.face))
+        } else {
+            write!(f, "faces cross inside face {} at ({x:.6}, {y:.6}, {z:.6})", index(self.face))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Crossing;
+
+    #[test]
+    fn a_face_interior_crossing_is_reported_without_an_edge() {
+        let mut crossing = Crossing { edge: None, face: Some(2), at: [-0.8, 0.6, 0.0] };
+        assert_eq!(crossing.to_string(), "faces cross inside face 2 at (-0.800000, 0.600000, 0.000000)");
+        crossing.edge = Some(3);
+        assert_eq!(crossing.to_string(), "edge 3 runs through face 2 at (-0.800000, 0.600000, 0.000000)");
     }
 }

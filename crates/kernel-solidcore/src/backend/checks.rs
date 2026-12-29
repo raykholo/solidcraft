@@ -16,6 +16,6 @@ impl BodyChecks for Solidcore {
     }
 
     fn crossing(&self, body: &Body) -> Result<Option<Crossing>, String> {
-        crate::validity::crossing(body)
+        crate::validity::body_crossing(body)
     }
 }
