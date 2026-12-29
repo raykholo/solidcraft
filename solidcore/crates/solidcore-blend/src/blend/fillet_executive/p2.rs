@@ -843,6 +843,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                     .min(stored)
             };
             let approx_tol = TOL_FACTOR * accuracy * self.tolerance_factor;
+            eprintln!(
+                "DIAG solver radius_type={radius_type:?} radius={radius:.15e} stored={stored:.15e} body={brep_tol:.15e} accuracy={accuracy:.15e} factor={} approx={approx_tol:.15e}",
+                self.tolerance_factor
+            );
 
             let spec = match radius_type {
                 FilletSolverType::ConstRadius => {

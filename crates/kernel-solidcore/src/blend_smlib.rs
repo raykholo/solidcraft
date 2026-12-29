@@ -596,6 +596,7 @@ mod imp {
         let turn = smlib_turn(fillet_turn);
         match crate::blend_corner::later_corners(body, &picked.edges, sizes, fillet_turn, on_record)? {
             Some((later, new)) => {
+                eprintln!("DIAG adapter route=reblend carried={} new={new:?}", later.carried);
                 let (b, dropped_new) = reblend(body, what, &later, turn)?;
                 // Left open, a blend with carried rounds has failed here, where the copy's own
                 // rounds are still to be tried ([`blend_dropping`]), not in the caller's check.

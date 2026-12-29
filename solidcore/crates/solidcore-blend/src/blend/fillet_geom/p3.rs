@@ -642,6 +642,10 @@ impl FilletBrep {
         let corner = edge
             .fillet_corner()
             .ok_or_else(|| broken_link(OP_CORNER_EDGE, FE_NO_CORNER))?;
+        eprintln!(
+            "DIAG corner edge={e:?} corner={corner:?} route={:?}",
+            edge.fillet_edge_type()
+        );
         match edge.fillet_edge_type() {
             FilletEdgeType::CrossSection => self.calc_cross_section_with_lookup_live(
                 k,

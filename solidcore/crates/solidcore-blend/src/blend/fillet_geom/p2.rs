@@ -3245,6 +3245,11 @@ pub fn srf_srf_intersection_with_context(
     let surf2 = &*with_lazy_nurb(surf2);
 
     let ssi_tol = approx_tol;
+    eprintln!(
+        "DIAG ssi inputs surfaces=({}, {}) start={start:?} end={end:?} opts={opts:?} approx={approx_tol:.15e} domains=({domain1:?}, {domain2:?})",
+        surf1.type_string(),
+        surf2.type_string()
+    );
 
     // find intersection endPoints from naturalBoundary/Surface intersections
     let use_surface_edges = [true, true];
@@ -3321,6 +3326,8 @@ pub fn srf_srf_intersection_with_context(
         );
     }
 
+    eprintln!("DIAG ssi plane_dispatch candidates={}", curves_3d.len());
+
     // The fork's sm_SurfacePlaneCurve: a surface and a plane between two given points that lie
     // on both, where they cross: the plane goes on as itself past the face it was made for, so
     // its domain does not end the curve. A flat surface meets the plane in a line, which the
@@ -3364,6 +3371,7 @@ pub fn srf_srf_intersection_with_context(
                             None => true,
                         };
                         if headed {
+                            eprintln!("DIAG ssi route=surface_plane curves={c:?}");
                             let (uv1, uv2) = if plane_first {
                                 (c.uv_plane, c.uv_surface)
                             } else {
@@ -3437,6 +3445,9 @@ pub fn srf_srf_intersection_with_context(
                 if let Some(curve_3d) = traced {
                     let uv1 = pi.surface1_uv_curve;
                     let uv2 = pi.surface2_uv_curve;
+                    eprintln!(
+                        "DIAG ssi route=two_points_candidate c3={curve_3d:?} uv1={uv1:?} uv2={uv2:?}"
+                    );
 
                     // skip cases where pEndV was not given
                     let Some(end_pnt) = end else {
@@ -3453,6 +3464,11 @@ pub fn srf_srf_intersection_with_context(
                     let p2 = curve_3d.evaluate_point(k, trim_ivl.max())?;
                     let at_start = p1.distance(start_pnt) < 100.0 * approx_tol;
                     let near_end = p2.distance(end_pnt) < 100.0 * approx_tol;
+                    eprintln!(
+                        "DIAG ssi two_points at_start={at_start} near_end={near_end} start_gap={:.15e} end_gap={:.15e}",
+                        p1.distance(start_pnt),
+                        p2.distance(end_pnt)
+                    );
                     // Not upstream (solidcraft#27122): a trace that stopped on the seam of a
                     // closed surface the end does not lie on stopped at its domain's side, short
                     // of the end however near the end it stopped; it runs on across the seam
@@ -3586,6 +3602,10 @@ pub fn srf_srf_intersection_with_context(
             )?,
             _ => xs,
         };
+        eprintln!(
+            "DIAG ssi route=global c3={:?} uv1={:?} uv2={:?}",
+            xs.curves_3d, xs.surface1_uv_curves, xs.surface2_uv_curves
+        );
         curves_3d.extend(xs.curves_3d);
         surface1_uv_curves.extend(xs.surface1_uv_curves);
         surface2_uv_curves.extend(xs.surface2_uv_curves);
@@ -3876,6 +3896,9 @@ pub fn srf_srf_intersection_with_context(
     // drop's failure, as for any other curve (`on_closed_seam`)
     let through = best.through;
 
+    eprintln!(
+        "DIAG ssi chosen_before_drop c3={curve_3d:?} uv1={uv_curve1:?} uv2={uv_curve2:?}"
+    );
     // generate surf1 UVTrimCurve if it's missing (some intersectors don't make them)
     if uv_curve1.is_none() {
         let uv_curves = surface_drop_curve(k, surf1, &domain1, &curve_3d, &trim_ivl, approx_tol)?;
@@ -3902,6 +3925,9 @@ pub fn srf_srf_intersection_with_context(
         uv_curve2 = first;
     }
 
+    eprintln!(
+        "DIAG ssi route=selected c3={curve_3d:?} uv1={uv_curve1:?} uv2={uv_curve2:?}"
+    );
     // all done
     Ok(SrfSrfCurves {
         curve_3d: Some(curve_3d),

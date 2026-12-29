@@ -2386,6 +2386,11 @@ impl FilletBrep {
             // (`tangent_end_rib`), never intersected into it.
             let start_tangent = self.fillet_vertex(start_fv)?.is_tangent_end();
             let end_tangent = self.fillet_vertex(end_fv)?.is_tangent_end();
+            eprintln!(
+                "DIAG side edge={e:?} source={surface2_id:?} surfaces=({}, {:?}) start={start_pnt:?} end={end_pnt:?} start_tangent={start_tangent} end_tangent={end_tangent} approx={approx_tol:.15e}",
+                fillet_surface1.type_string(),
+                surface.as_ref().map(|s| s.type_string())
+            );
             let mut split_turn_rib = false;
             let intersection = if start_tangent || end_tangent {
                 if start_tangent && end_tangent {

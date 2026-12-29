@@ -1542,6 +1542,12 @@ impl<'s> SurfaceIntersector<'s> {
             let dist_sq = pnt0.distance_squared(pnt1);
             let dist_sq_c0 = pnt0.distance_squared(crv_pnt);
             let dist_sq_c1 = pnt1.distance_squared(crv_pnt);
+            eprintln!(
+                "DIAG span surfaces=({}, {}) tol={:.15e} fraction={param:.15e} c3={crv_pnt:?} image1={pnt0:?} image2={pnt1:?} image_gap_sq={dist_sq:.15e} c3_gap1_sq={dist_sq_c0:.15e} c3_gap2_sq={dist_sq_c1:.15e}",
+                self.surface(SrfIndex::First).type_string(),
+                self.surface(SrfIndex::Second).type_string(),
+                self.this_approx_tol_3d
+            );
 
             // get max curve/surface distance
             let dist_sq = max3(dist_sq, dist_sq_c0, dist_sq_c1);

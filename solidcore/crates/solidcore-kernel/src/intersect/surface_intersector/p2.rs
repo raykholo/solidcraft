@@ -1225,6 +1225,12 @@ impl SurfaceIntersector<'_> {
             }
         }
 
+        eprintln!(
+            "DIAG flush surfaces=({}, {}) tol={:.15e} deviation={max_deviation:.15e} knots={knots:?} c3={ctrl_3d:?} uv={ctrl_uv:?}",
+            self.surface(SrfIndex::First).type_string(),
+            self.surface(SrfIndex::Second).type_string(),
+            self.this_approx_tol_3d
+        );
         // build the B-spline curves
         flush_crv(3, &ctrl_3d, &knots, &mut out.curves_3d)?;
         let [uv0, uv1] = &ctrl_uv;

@@ -303,3 +303,54 @@ fn corner_blends_hold_at_any_scale() {
         }
     }
 }
+
+/// Build the reported part without changing its tolerances, and distinguish drift of the
+/// B-rep from drift of its display mesh. This is a diagnostic, not an accuracy regression:
+/// the existing scale regression above remains the acceptance test.
+#[test]
+fn curved_wall_round_scale_diagnostic() {
+    let cases = [("arc then back", [arc_top(), BACK]), ("back then tip", [BACK, TIP])];
+    for (name, picks) in cases {
+        for turned in [false, true] {
+            let orient = |p: Vec3| if turned { Vec3::new(p.z, p.x, p.y) } else { p };
+            let mut reference = None;
+            for scale in [1.0, 0.01, 100.0] {
+                let row = format!("{name}, turned={turned}, scale={scale}");
+                let cube = scale * scale * scale;
+                let mut body = scaled_arc_part(scale);
+                if turned {
+                    // Row vectors: (x, y, z) -> (z, x, y), a proper rotation.
+                    let matrix = [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+                    body = crate::transform_matrix(&body, matrix).unwrap_or_else(|e| panic!("{row}: rotate input: {e}"));
+                }
+                // Rectangle [0, 373/6] x [-21, 0] minus a quarter disk of radius 21,
+                // extruded 10: V = 10 * (21 * 373/6 - 441*pi/4).
+                let want_input = 13_055.0 - 1_102.5 * std::f64::consts::PI;
+                let input = body.measured_volume().unwrap_or_else(|e| panic!("{row}: input volume: {e}")) / cube;
+                assert!((input - want_input).abs() < want_input * 1e-6, "{row}: input {input} vs {want_input}");
+                let mesh_volume = |b: &Body| {
+                    let plan = b.mesh_plan(&crate::MeshTolerance::chord(2e-4 * scale)).unwrap_or_else(|e| panic!("{row}: mesh plan: {e}"));
+                    plan.evaluate_mesh().measure().volume / cube
+                };
+                let input_mesh = mesh_volume(&body);
+                for (step, pick) in picks.iter().enumerate() {
+                    eprintln!("DIAG begin {row}, step={step}, pick={pick:?}");
+                    body = crate::fillet(&body, &[orient(*pick * scale)], 2.0 * scale).unwrap_or_else(|e| panic!("{row}, step={step}: round: {e}"));
+                    let validity = body.validity();
+                    assert!(validity.is_empty(), "{row}, step={step}: {validity:?}");
+                    let volume = body.measured_volume().unwrap_or_else(|e| panic!("{row}, step={step}: volume: {e}")) / cube;
+                    eprintln!("DIAG result {row}, step={step}, volume={volume:.15e}, record={:#?}", body.record.topology());
+                }
+                let removed = input - body.measured_volume().unwrap_or_else(|e| panic!("{row}: final volume: {e}")) / cube;
+                let removed_mesh = input_mesh - mesh_volume(&body);
+                assert!(removed > 0.0 && removed < input, "{row}: removed {removed} from {input}");
+                let (full, full_mesh) = *reference.get_or_insert((removed, removed_mesh));
+                let drift = (removed - full) / full;
+                let mesh_drift = (removed_mesh - full_mesh) / full_mesh;
+                eprintln!(
+                    "DIAG summary {row}, removed={removed:.15e}, mesh_removed={removed_mesh:.15e}, drift={drift:.15e}, mesh_drift={mesh_drift:.15e}"
+                );
+            }
+        }
+    }
+}
