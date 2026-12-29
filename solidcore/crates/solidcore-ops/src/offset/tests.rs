@@ -17141,6 +17141,196 @@ fn edge_at(body: &Body, p: [f64; 3]) -> usize {
         .unwrap()
 }
 
+/// The issue's smooth law, two cubic Hermite pieces through 1.608, 1.784, 1.608.
+/// Its endpoint slopes are +0.352 and -0.352; the middle slope is zero. With
+/// `periodic`, the endpoint slopes are zero too, a neighbouring smooth seam.
+fn smooth_rim_for_shell(periodic: bool, label: &str) -> Body {
+    let b = make_cylinder([0.0; 3], 30.9, 28.45)
+        .unwrap_or_else(|e| panic!("{label}: cylinder: {e:?}"));
+    let rim = edge_at(&b, [14.016_120_151_259_999, 27.538_307_427_09, 28.45]);
+    let end_control = if periodic {
+        1.608
+    } else {
+        1.608 + (1.784 - 1.608) / 3.0
+    };
+    let radii = [1.608, end_control, 1.784, 1.784, 1.784, end_control, 1.608];
+    let knots = [0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0];
+    crate::fillet_variable_from(&b, rim, [30.9, 0.0, 28.45], 3, &knots, &radii)
+        .unwrap_or_else(|e| panic!("{label}: fillet: {e:?}"));
+    // Shell receives the persisted part, as the app does between commands.
+    let record = b.to_record().unwrap_or_else(|e| panic!("{label}: record: {e:?}")).0;
+    Body::from_record(&record, true)
+        .unwrap_or_else(|e| panic!("{label}: read: {e:?}"))
+        .0
+}
+
+/// #41064: the entire R30.9 x 28.45 rim has the smooth law above. Offsetting
+/// each side of its closing crease opens a gap `d (n0 - n1)`. A split in the
+/// private source gives those sides an ordinary mitre without changing the fillet.
+///
+/// Hand-derived sizes: the unchanged cylindrical band has inner radius 30.257
+/// for the 0.643 inward wall, and its inner ceiling is z = 27.807. The outward
+/// wall has radius 31.543 and ceiling z = 29.093. The round reaches no lower
+/// than H - max(r) = 26.666, so the mid-height radial section is exactly an
+/// annulus. The inside shell keeps the box [-30.9, 30.9]^2 x [0, 28.45].
+#[test]
+fn a_smooth_round_whose_law_turns_at_its_seam_shells_in_both_directions() {
+    all_fixes();
+    for turned in [false, true] {
+        for distance in [-0.643, 0.643] {
+            let label = format!("turned {turned}, wall {distance}");
+            let b = smooth_rim_for_shell(false, &label);
+            let at = |[x, y, z]: [f64; 3]| {
+                if turned {
+                    [13.0 - z, y - 7.0, x + 5.0]
+                } else {
+                    [x, y, z]
+                }
+            };
+            if turned {
+                b.transform(&[
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [-1.0, 0.0, 0.0, 0.0],
+                    [13.0, -7.0, 5.0, 1.0],
+                ])
+                .unwrap_or_else(|e| panic!("{label}: transform: {e:?}"));
+            }
+            let o = order(&b);
+            let bottom = through(&b, &o, at([0.0; 3]));
+            shell(&b, &o, &[bottom], distance)
+                .unwrap_or_else(|e| panic!("{label}: shell: {e:?}"));
+            let report = b
+                .check(crate::CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{label}: check: {e:?}"));
+            assert!(report.is_valid(), "{label}: {}", report.text);
+            let inner = 30.9 + distance.min(0.0);
+            let outer = 30.9 + distance.max(0.0);
+            let ceiling = 28.45 + distance.min(0.0);
+            let midway = (inner + outer) * 0.5;
+            for (point, class) in [
+                ([inner, 0.0, 14.0], crate::PointClass::OnBoundary),
+                ([outer, 0.0, 14.0], crate::PointClass::OnBoundary),
+                ([midway, 0.0, 14.0], crate::PointClass::Inside),
+                ([inner - 0.01, 0.0, 14.0], crate::PointClass::Outside),
+                ([0.0, 0.0, ceiling], crate::PointClass::OnBoundary),
+                ([0.0, 0.0, ceiling - 0.01], crate::PointClass::Outside),
+            ] {
+                let got = b
+                    .classify_point(at(point))
+                    .unwrap_or_else(|e| panic!("{label}: point {point:?}: {e:?}"));
+                assert_eq!(got, class, "{label}: point {point:?}");
+            }
+            if distance < 0.0 {
+                let (lo, hi) = b
+                    .bounds()
+                    .unwrap_or_else(|e| panic!("{label}: bounds: {e:?}"));
+                let (want_lo, want_hi) = if turned {
+                    ([-15.45, -37.9, -25.9], [13.0, 23.9, 35.9])
+                } else {
+                    ([-30.9, -30.9, 0.0], [30.9, 30.9, 28.45])
+                };
+                for (got, want) in [(lo, want_lo), (hi, want_hi)] {
+                    for (got, want) in got.into_iter().zip(want) {
+                        assert!((got - want).abs() < 1e-5, "{label}: bound {got} vs {want}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A law with equal closing slopes and a constant toroidal round already shell.
+/// They keep doing so. For the constant round, subtract from a cylinder the corner
+/// volume pi [(2 - pi/2) (R - r) r^2 + r^3/3], obtained by revolving the square
+/// minus its quarter disk. A parallel changes R, H and r by the signed wall,
+/// leaving the torus's major radius R - r fixed. Subtract the two rounded solids.
+#[test]
+fn smooth_periodic_and_constant_rim_rounds_keep_their_shells() {
+    all_fixes();
+    for distance in [-0.643, 0.643] {
+        let label = format!("periodic law, wall {distance}");
+        let b = smooth_rim_for_shell(true, &label);
+        let o = order(&b);
+        let bottom = through(&b, &o, [0.0; 3]);
+        shell(&b, &o, &[bottom], distance)
+            .unwrap_or_else(|e| panic!("{label}: shell: {e:?}"));
+        let report = b
+            .check(crate::CheckLevel::All)
+            .unwrap_or_else(|e| panic!("{label}: check: {e:?}"));
+        assert!(report.is_valid(), "{label}: {}", report.text);
+
+        let label = format!("constant radius, wall {distance}");
+        let b = make_cylinder([0.0; 3], 30.9, 28.45)
+            .unwrap_or_else(|e| panic!("{label}: cylinder: {e:?}"));
+        let rim = edge_at(&b, [0.0, 30.9, 28.45]);
+        blend(&b, Blend::Round, &[rim], &[1.608], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{label}: round: {e:?}"));
+        let o = order(&b);
+        let bottom = through(&b, &o, [0.0; 3]);
+        shell(&b, &o, &[bottom], distance)
+            .unwrap_or_else(|e| panic!("{label}: shell: {e:?}"));
+        let whole = |radius: f64, height: f64, round: f64| {
+            PI * (radius * radius * height
+                - (2.0 - PI * 0.5) * (radius - round) * round * round
+                - round * round * round / 3.0)
+        };
+        let want = (whole(30.9 + distance, 28.45 + distance, 1.608 + distance)
+            - whole(30.9, 28.45, 1.608))
+        .abs();
+        let got = b
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("{label}: volume: {e:?}"));
+        assert!(rel(got, want) < 1e-7, "{label}: volume {got} vs {want}");
+    }
+}
+
+/// The app grows an outside shell by moving every wall except its opening, then
+/// subtracts the original part. Check both steps, in addition to the signed shell
+/// above: radius R + 0.643, top H + 0.643, bottom still z = 0.
+#[test]
+fn a_smooth_round_with_a_creased_seam_moves_with_its_supporting_walls() {
+    all_fixes();
+    let label = "outward shell walls";
+    let b = smooth_rim_for_shell(false, label);
+    let record = b.to_record().unwrap_or_else(|e| panic!("{label}: record: {e:?}")).0;
+    let cavity = Body::from_record(&record, true)
+        .unwrap_or_else(|e| panic!("{label}: cavity: {e:?}"))
+        .0;
+    let o = order(&b);
+    let bottom = through(&b, &o, [0.0; 3]);
+    let moved: Vec<usize> = (0..o.faces.len()).filter(|&f| f != bottom).collect();
+    offset_faces(&b, &o, &moved, 0.643).unwrap_or_else(|e| panic!("{label}: offset: {e:?}"));
+    let report = b
+        .check(crate::CheckLevel::All)
+        .unwrap_or_else(|e| panic!("{label}: check: {e:?}"));
+    assert!(report.is_valid(), "{label}: {}", report.text);
+    for point in [[31.543, 0.0, 14.0], [0.0, 0.0, 29.093], [0.0; 3]] {
+        let got = b
+            .classify_point(point)
+            .unwrap_or_else(|e| panic!("{label}: point {point:?}: {e:?}"));
+        assert_eq!(got, crate::PointClass::OnBoundary, "{label}: {point:?}");
+    }
+    let wall = crate::boolean::boolean(b, cavity, crate::BooleanOp::Subtract)
+        .unwrap_or_else(|e| panic!("{label}: difference: {e:?}"))
+        .unwrap_or_else(|| panic!("{label}: empty wall"));
+    let report = wall
+        .check(crate::CheckLevel::All)
+        .unwrap_or_else(|e| panic!("{label}: wall check: {e:?}"));
+    assert!(report.is_valid(), "{label}: {}", report.text);
+    for (point, class) in [
+        ([31.2, 0.0, 14.0], crate::PointClass::Inside),
+        ([0.0, 0.0, 14.0], crate::PointClass::Outside),
+        ([0.0, 0.0, 28.45], crate::PointClass::OnBoundary),
+        ([0.0, 0.0, 28.77], crate::PointClass::Inside),
+    ] {
+        let got = wall
+            .classify_point(point)
+            .unwrap_or_else(|e| panic!("{label}: wall point {point:?}: {e:?}"));
+        assert_eq!(got, class, "{label}: wall point {point:?}");
+    }
+}
+
 /// A shell over a 4 mm G2 corner names its largest wall, 0.9674 mm, rather than "not proved
 /// regular" (#17246).
 #[test]

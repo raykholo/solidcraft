@@ -1,0 +1,1 @@
+offset: split a round's closing radius-law corner on the private shell source so its offset sides meet at a mitre (#41064)

@@ -5,6 +5,8 @@
 //! the old seam and the intersection no longer end at the same vertex. Construct the
 //! cavity in a chart clear of the intersection, not by bridging to the old vertex.
 //! Only the private offset source is edited; the shell difference keeps the outer skin.
+//! A round whose law turns at its self seam instead needs two charts: split it at a
+//! second isoline so that its old seam is an ordinary edge to mitre across.
 //!
 //! Upstream: none. Bounded walks of the faces, their edges and the profile's knot spans.
 
@@ -12,9 +14,10 @@ use std::collections::BTreeSet;
 
 use super::p2::{faceuse_offset, select_offset_faceuse};
 use crate::blend::fillet_section::interval::{box3, Ivl};
-use crate::error::{native_failure, Result};
+use crate::error::{native_failure, Result, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
+use crate::geom::object::ObjectRef;
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3, EFF_ZERO};
 use crate::nurbs::b_spline_surface::p1::SurfParamType;
@@ -24,8 +27,13 @@ use crate::query::normal::surface_point;
 use crate::surface::spline_seam::spline_seam_at;
 use crate::surface::surf_of_extrusion::SurfOfExtrusion;
 use crate::surface::surface::{Surface, SurfaceKind};
+use crate::topology::brep::p10::subdivide_face_at_knots;
+use crate::topology::edge::NotifyEnv;
+use crate::topology::edgeuse::p1 as eu;
+use crate::topology::face::p1::{calculate_uv_domain_from_uv_trim_curves, shrink_geometry};
 use crate::topology::face::p4 as face;
-use crate::topology::{edge, Brep, FaceId};
+use crate::topology::trimming_tools::is_iso_curve;
+use crate::topology::{edge, Brep, EdgeId, FaceId};
 
 const OP: &str = "offset::offset_executive::spline_seams";
 
@@ -215,4 +223,167 @@ pub(super) fn clear_crossed_seams(
         }
     }
     Ok(changed)
+}
+
+/// A round whose law turns where its one face closes. The slopes are read from the
+/// definition, in length along its leader, just as a law corner on a closed edge is
+/// read before the blend. Interior law knots and the fitted display net decide nothing.
+fn law_seam(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<Option<SurfParamType>> {
+    let Some(surface) = b.face(f)?.surface.as_ref() else {
+        return Ok(None);
+    };
+    let SurfaceKind::ProceduralBlend(round) = surface.kind() else {
+        return Ok(None);
+    };
+    let Some(law) = round.law().filter(|_| round.order() == 1) else {
+        return Ok(None);
+    };
+    let domain = surface.natural_uv_domain_with_nurb(k)?;
+    let side = if round.definition().swapped {
+        SurfParamType::V
+    } else {
+        SurfParamType::U
+    };
+    let lo = round.definition_parameters(domain.min()).x;
+    let hi = round.definition_parameters(domain.max()).x;
+    let slope = |at: f64, from_left: bool| -> Result<Option<f64>> {
+        let radius = law.evaluate(at, 1, from_left, false)?;
+        let leader = round.leader().evaluate(at, 1, from_left, false)?;
+        let (Some(dr), Some(tangent)) = (radius.get(1), leader.get(1)) else {
+            return Ok(None);
+        };
+        let speed = tangent.length();
+        if speed > 0.0 {
+            Ok(Some(dr.x / speed))
+        } else {
+            Ok(None)
+        }
+    };
+    let (Some(first), Some(last)) = (slope(lo, lo > hi)?, slope(hi, hi > lo)?) else {
+        return Ok(None);
+    };
+    // The same comparison as blend_refusal::law_corner_where_it_closes: a smooth
+    // periodic law must keep its existing chart, including rounding in its end jets.
+    let turns = (first - last).abs() > EFF_ZERO * (1.0 + first.abs() + last.abs());
+    eprintln!("DIAG law face={f:?} side={side:?} s={lo:?}..{hi:?} slopes={first:?},{last:?} turns={turns}");
+    if !turns {
+        return Ok(None);
+    }
+    for e in face::edges(b, f, None, false, None)? {
+        k.check_cancelled(OP)?;
+        if edge::faces(b, e, None)?.as_slice() == [f] && edge::is_seam(k, b, e)? {
+            for &use_id in &b.edge(e)?.edgeuses {
+                k.check_cancelled(OP)?;
+                if let (Some(trim), _) = eu::uv_trim_curve(b, use_id)? {
+                    if is_iso_curve(k, trim)?.is_some_and(|(direction, _)| direction == side) {
+                        eprintln!("DIAG law seam face={f:?} edge={e:?} side={side:?}");
+                        return Ok(Some(side));
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Whether an offset needs two faces on either side of a round's closing law corner.
+/// Open faces are kept in place, so their seams need no mitre.
+pub(super) fn has_law_seams(k: &Kernel, b: &mut Brep, open: &[FaceId]) -> Result<bool> {
+    for f in b.face_list().to_vec() {
+        k.check_cancelled(OP)?;
+        if !open.contains(&f) && law_seam(k, b, f)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Split only the private offset source at a second isoline of a creased round.
+/// Its old seam then lies between distinct faces: their parallel sheets are extended
+/// and intersected as at every other crease, instead of lifting both uses of a seam
+/// onto one offset surface which opens there by `d (n_lo - n_hi)`.
+///
+/// Knot insertion and restriction keep the same definition and point set. The second
+/// cut is inside the widest knot span, away from the round's other joints. Restrict
+/// each surface as well as its face, so the offset cannot wrap across the old crease.
+/// The outer operand and its face names are never split.
+pub(super) fn split_law_seams(
+    k: &mut Kernel,
+    b: &mut Brep,
+    open: &[FaceId],
+    env: &mut NotifyEnv<'_>,
+    curve_ref: &dyn Fn(EdgeId, i64) -> ObjectRef,
+) -> Result<()> {
+    for f in b.face_list().to_vec() {
+        k.check_cancelled(OP)?;
+        if open.contains(&f) {
+            continue;
+        }
+        let Some(side) = law_seam(k, b, f)? else {
+            continue;
+        };
+        let surface = b.face(f)?.surface.as_ref().ok_or_else(|| {
+            SolidError::invalid_input(OP, "a round selected for splitting has no surface")
+        })?;
+        let domain = surface.natural_uv_domain_with_nurb(k)?;
+        let (knots, _) = surface.knots_with_nurb(k, side, None)?;
+        let interval = if side == SurfParamType::U {
+            domain.u_interval()
+        } else {
+            domain.v_interval()
+        };
+        let mut previous = interval.min();
+        let mut widest = Extent1d::from_min_max(previous, previous);
+        for end in knots.iter().copied().chain(std::iter::once(interval.max())) {
+            k.check_cancelled(OP)?;
+            let end = end.min(interval.max());
+            if end > previous {
+                if end - previous > widest.length() {
+                    widest = Extent1d::from_min_max(previous, end);
+                }
+                previous = end;
+            }
+        }
+        let cut = widest.evaluate(0.5);
+        let knots = [cut];
+        let (u, v): (&[f64], &[f64]) = if side == SurfParamType::U {
+            (&knots, &[])
+        } else {
+            (&[], &knots)
+        };
+        let mut pieces = subdivide_face_at_knots(k, b, env, curve_ref, f, u, v)?;
+        eprintln!("DIAG split face={f:?} side={side:?} cut={cut:?} pieces={pieces:?}");
+        if !pieces.contains(&f) {
+            pieces.push(f);
+        }
+        for piece in pieces {
+            k.check_cancelled(OP)?;
+            let bounds =
+                calculate_uv_domain_from_uv_trim_curves(k, b, piece, true, false, false)?.domain;
+            let mut restricted = domain;
+            let low = if side == SurfParamType::U {
+                bounds.mid().x < cut
+            } else {
+                bounds.mid().y < cut
+            };
+            let span = if low {
+                Extent1d::from_min_max(interval.min(), cut)
+            } else {
+                Extent1d::from_min_max(cut, interval.max())
+            };
+            if side == SurfParamType::U {
+                restricted.set_u_interval(&span);
+            } else {
+                restricted.set_v_interval(&span);
+            }
+            b.face_mut(piece)?
+                .surface
+                .as_mut()
+                .ok_or_else(|| SolidError::invalid_input(OP, "a split round has no surface"))?
+                .trim_with_domain(k, &mut restricted)?;
+            shrink_geometry(k, b, piece, env.key_of)?;
+        }
+    }
+    b.refresh_cached_topology();
+    Ok(())
 }

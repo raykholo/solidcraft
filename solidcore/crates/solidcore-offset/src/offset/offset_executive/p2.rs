@@ -6092,6 +6092,66 @@ fn offset_brep_plain(
     result
 }
 
+/// A parallel of the selected faces containing a round with a creased self seam.
+/// All neighbours of each picked blend must move too, preserving the local move's
+/// radius edits beside fixed supports. The unselected faces stay on their surfaces.
+/// Decompose the seam before any surface is offset, as for a shell's cavity; the
+/// ordinary local move otherwise lifts its two sides onto one open offset surface.
+pub(crate) fn offset_law_seams(
+    kernel: &mut Kernel,
+    original: &mut Brep,
+    faces: &[FaceId],
+    distance: f64,
+) -> Result<Option<Brep>> {
+    let open: Vec<FaceId> = bp1::faces(original, None)?
+        .into_iter()
+        .filter(|f| !faces.contains(f))
+        .collect();
+    if !super::spline_seams::has_law_seams(kernel, original, &open)? {
+        return Ok(None);
+    }
+    for &f in faces {
+        kernel.check_cancelled(OP_OFFSET)?;
+        let blend = original
+            .face(f)?
+            .surface
+            .as_ref()
+            .is_some_and(|s| s.procedural_blend().is_some());
+        if !blend {
+            continue;
+        }
+        for e in crate::topology::face::p4::edges(original, f, None, false, None)? {
+            kernel.check_cancelled(OP_OFFSET)?;
+            if edge::faces(original, e, None)?
+                .iter()
+                .any(|g| !faces.contains(g))
+            {
+                return Ok(None);
+            }
+        }
+    }
+    let mut source = original.clone_standing_for_self_keeping_definitions()?;
+    let options = ShellOptions {
+        offset: OffsetOptions {
+            distance,
+            extend_convex_edges: true,
+            merge_results: true,
+        },
+        create_offset_solid: true,
+        merge_sheet_side_walls: true,
+    };
+    let mut made = super::isolated::private_cavity(
+        kernel,
+        &mut source,
+        options,
+        &open,
+        false,
+        LoopGaps::default(),
+    )?;
+    made.set_key(original.key());
+    Ok(Some(made))
+}
+
 /// Whether [`offset_brep_simple`] by `distance`, its convex edges extended, leaves out a face of
 /// `original` whose surface has no offset there: a bend moved in by its radius or more. The
 /// sheet it makes no longer shows where that face was, so nothing built from it can bring
@@ -7019,6 +7079,8 @@ fn run_shell_offset_closing(
     splits: OpenSplits,
     gaps: LoopGaps,
 ) -> Result<Brep> {
+    let law_seams = super::spline_seams::has_law_seams(kernel, original, faces)?;
+    eprintln!("DIAG law seams distance={:?} selected={law_seams}", options.offset.distance);
     // Both a consumed protrusion and a chart seam crossed by an expanding bore
     // change the cavity's boundary, not the skin shell_difference subtracts from.
     let regularized = if options.offset.distance < 0.0
@@ -7079,11 +7141,21 @@ fn run_shell_offset_closing(
         {
             return super::isolated::adopt(cavity, notifications);
         }
-        (was_clipped || joined || sharpened || seams || triangles || again).then_some((
+        (was_clipped || joined || sharpened || seams || triangles || again || law_seams).then_some((
             source,
             open,
             rim_triangles,
         ))
+    } else if law_seams {
+        // The same decomposition is needed for an outward wall. Only the offset
+        // source is split; shell_difference keeps the input's outer face whole.
+        let mut source = original.clone_standing_for_self_keeping_definitions()?;
+        attributes::write_back_attributes(
+            &mut source,
+            notifications.original_key_of,
+            notifications.attributes,
+        )?;
+        Some((source, faces.to_vec(), false))
     } else {
         None
     };
@@ -8071,6 +8143,7 @@ fn choose_extended_domain_with_extension_tol(
     extension_tolerance: f64,
     restore_original: impl FnOnce() -> Result<()>,
 ) -> Result<ExtendedDomainChoice> {
+    eprintln!("DIAG trim={trim:?} original={original:?} extension={extension:?}");
     if trim.is_contained_by(original, original_tolerance) {
         restore_original()?;
         Ok(ExtendedDomainChoice::Original)

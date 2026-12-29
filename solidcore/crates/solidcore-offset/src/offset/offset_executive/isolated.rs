@@ -17,6 +17,7 @@ use crate::error::{EntityRef, Result};
 use crate::geom::attribute::AttributeStore;
 use crate::kernel::Kernel;
 use crate::topology::brep::p3;
+use crate::topology::edge::{NotificationStores, NotifyState};
 use crate::topology::{Brep, BrepId, FaceId, NamingScheme};
 
 pub(super) fn shell_offset(
@@ -91,16 +92,27 @@ pub(super) fn private_cavity(
             private.original_key_of,
             private.attributes,
         )?;
+        let curve_ref = private.original_curve_ref;
+        let mut stores = NotificationStores {
+            records: &mut *private.records,
+            attributes: &mut *private.attributes,
+            key_of: private.original_key_of,
+        };
+        NotifyState::from_kernel_stores(&mut stores).with_kernel_env(kernel, |kernel, env| {
+            super::spline_seams::split_law_seams(kernel, source, open, env, curve_ref)
+        })?;
         let mut executive = configured_shell_executive(source, options, open);
         executive.recharted_shell_triangles = recharted_shell_triangles;
         executive.loop_gaps = loop_gaps;
         executive.use_creator_tangency_tol(kernel);
-        executive.do_solid_offset(
+        let result = executive.do_solid_offset(
             kernel,
             Some(&mut *source),
             SolidOffsetOptions::default(),
             &mut private,
-        )
+        );
+        eprintln!("DIAG private offset distance={:?} failure={:?}", options.offset.distance, result.as_ref().err());
+        result
     })();
     source.set_key(saved_key);
     let mut cavity = outcome?;

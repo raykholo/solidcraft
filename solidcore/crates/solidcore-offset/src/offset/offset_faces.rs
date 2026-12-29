@@ -6275,6 +6275,12 @@ impl OffsetFacesExecutive {
                 distance,
             }));
         }
+        if let Some(made) =
+            crate::offset::offset_executive::p2::offset_law_seams(k, b, faces, distance)?
+        {
+            *b = made;
+            return Ok(());
+        }
         // (SmTemporaryChangeValue on m_bEditingEnabled)
         let editing = b.editing_enabled();
         b.set_editing_enabled(true);
