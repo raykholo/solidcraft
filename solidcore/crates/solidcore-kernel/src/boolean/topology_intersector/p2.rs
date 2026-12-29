@@ -2059,23 +2059,28 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         // Not upstream (tangency-labs/solidcraft#29265): a run along an edge that the
         // classification splits where it enters a neighbour edge's zone is one run along
         // that edge (module docs of `duplicate_edge_run`).
+        super::duplicate_edge_run::probe_intervals(k, &*brep, &intersections, "before-neighbour")?;
         merge_runs_read_on_neighbour_edges(k, &*brep, &mut intersections)?;
+        super::duplicate_edge_run::probe_intervals(k, &*brep, &intersections, "after-neighbour")?;
 
         // Not upstream (WR-647): a curve's run along part of an edge that another curve of
         // the same pair is from end to end is a second copy of that edge, no event
         // (module docs of `duplicate_edge_run`).
         drop_duplicate_edge_runs(k, &*brep, &mut intersections)?;
+        super::duplicate_edge_run::probe_intervals(k, &*brep, &intersections, "after-duplicate")?;
 
         // Not upstream (tangency-labs/solidcore#3655): a curve's run along an edge whose
         // other face is the same analytic surface as the pair's other face, and copied onto
         // it by their coincident pair, is a second copy of that edge (module docs of
         // `coincident_copy_run`).
         drop_runs_along_coincident_copies(k, &*brep, &mut intersections, approx_tol)?;
+        super::duplicate_edge_run::probe_intervals(k, &*brep, &intersections, "after-copies")?;
 
         // Not upstream (tangency-labs/solidcraft#30355): a grazing stub along a boundary edge E
         // whose UV piece is certified outside E's trim on the face right before E's vertex V,
         // unsupported by E's other faces Z or any other event at its free end, is no edge.
         drop_grazing_edge_spurs(k, brep, &mut intersections)?;
+        super::duplicate_edge_run::probe_intervals(k, &*brep, &intersections, "after-spurs")?;
 
         // Not upstream: the contact points the strip rule proves (module docs of
         // `coincident_strip`), declared before any proto vertex of a face pair is made.

@@ -145,6 +145,54 @@ const OP_MERGE: &str =
     "boolean::topology_intersector::duplicate_edge_run::merge_runs_read_on_neighbour_edges";
 const OP_SPUR: &str = "boolean::topology_intersector::duplicate_edge_run::drop_grazing_edge_spurs";
 
+/// Prints the classified intersection graph without changing it.
+///
+/// # Errors
+///
+/// Cancellation or an invalid classification interval.
+pub(super) fn probe_intervals<O: ClassObject>(
+    k: &Kernel,
+    g: &impl ClassGeometry<O>,
+    all: &[FacePairIntersection<O>],
+    stage: &str,
+) -> Result<()> {
+    for (pi, (_, _, coincident, fi, pts)) in all.iter().enumerate() {
+        eprintln!("DIAG {stage} pair={pi} coincident={coincident} contacts={pts:?}");
+        for (ci, (a, b)) in fi.cc1.iter().zip(&fi.cc2).enumerate() {
+            for (side, cc) in [(0, a), (1, b)] {
+                for ll in 0..cc.size() {
+                    k.check_cancelled(OP_MERGE)?;
+                    let ivl = cc.at(ll)?;
+                    for (end, t, pc) in [
+                        ("start", ivl.interval.min(), &ivl.start),
+                        (
+                            "parameter-middle",
+                            0.5 * (ivl.interval.min() + ivl.interval.max()),
+                            &ivl.mid,
+                        ),
+                        ("end", ivl.interval.max(), &ivl.end),
+                    ] {
+                        let entity = pc
+                            .object()
+                            .and_then(|o| g.topology_entity(o))
+                            .map(|(_, e)| e);
+                        let point = point_of(k, g, cc, t);
+                        let classified_point = pc.find_obj_point_3d(k, g);
+                        let tol = pc.obj_zone_tol_3d(k, g);
+                        eprintln!(
+                            "DIAG {stage} pair={pi} curve={ci} side={side} interval={ll} \
+                             {end} t={t:.17e} point={point:?} classified-point={classified_point:?} \
+                             class={:?} entity={entity:?} tol={tol:?}",
+                            pc.point_class(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The edge a classification object names (an edge or its use), with its B-rep.
 pub(super) fn edge_of<O: ClassObject>(g: &impl ClassGeometry<O>, o: O) -> Option<(&Brep, EdgeId)> {
     match g.topology_entity(o)? {
@@ -706,6 +754,7 @@ fn same_edge_split_on_neighbour<O: ClassObject>(
     if !core::ptr::eq(eb, eb1) || e_id != e_id1 || !same_class(&b0.end, &b1.start) {
         return Ok(false);
     }
+    eprintln!("DIAG same-edge candidate={at:?} edge={e_id:?}");
     let Some((gb, g_id)) = edge_class(g, &b0.end) else {
         return Ok(false);
     };
@@ -729,6 +778,7 @@ fn same_edge_split_on_neighbour<O: ClassObject>(
     }
     let base_tol = e_tol.max(split_tol);
     if other_event_at_point(k, g, intersections, at, p, base_tol)? {
+        eprintln!("DIAG same-edge blocked-by-event={at:?} point={p:?}");
         return Ok(false);
     }
     if b1.interval.min() != b0.interval.max() {
@@ -744,6 +794,7 @@ fn same_edge_split_on_neighbour<O: ClassObject>(
             return Ok(false);
         }
     }
+    eprintln!("DIAG same-edge merge={at:?} point={p:?}");
     Ok(true)
 }
 

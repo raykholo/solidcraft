@@ -6956,6 +6956,89 @@ fn a_band_cut_by_a_cylinder_with_a_full_depth_chamfered_round_pocket_builds() {
     );
 }
 
+/// #29753, diagnostic reproduction including the remaining asymmetric cut and its reflection
+/// in z = 15. The pocket's extreme heights are 15 ± 0.36, so the result's z extent must be
+/// [max(lo, 14.64), min(hi, 15.36)]. At z = 15 the rim reaches x = ±0.36. These are size
+/// expectations from the input, not measurements of a previous result. The unchamfered pocket
+/// is bounded above by a radius-0.36 prism 0.201 mm deep: its volume is below 0.082 mm³.
+/// Keep all diagnostic rows running when a combine fails, so one invocation compares them.
+#[test]
+fn a_shortened_band_cut_at_a_full_depth_pocket_rim() {
+    let mut failures = Vec::new();
+    let mut volumes = Vec::new();
+    'cases: for (case, lo, hi, chamfer) in [
+        ("shortened", 14.64_f64, 15.35_f64, 0.2_f64),
+        ("reflected", 14.65, 15.36, 0.2),
+        ("touching", 14.64, 15.36, 0.2),
+        ("inside", 14.7, 15.3, 0.2),
+        ("wide", 14.5, 15.5, 0.2),
+        ("half chamfer", 14.64, 15.35, 0.1),
+        ("no chamfer", 14.64, 15.35, 0.0),
+    ] {
+        let mut s = Session::default();
+        for (command, params) in [
+            ("solid.cylinder", json!({"radius": 30.0, "height": 40.0, "body_name": "Sleeve"})),
+            ("sketch.create", json!({"plane": {"origin": [0, 30, 0], "x_dir": [-1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Dots"})),
+            ("sketch.circle.center", json!({"center": [0.0, 15.0], "radius": 0.36})),
+            ("sketch.finish", json!({})),
+            (
+                "solid.emboss",
+                json!({"sketch": "Dots", "profiles": "all", "face": [0, 30, 15], "depth": 0.2, "mode": "deboss", "targets": ["Sleeve"]}),
+            ),
+            ("solid.chamfer", json!({"body": "Sleeve", "edges": [[0.0, 29.8, 15.36]], "distance": format!("{chamfer} mm")})),
+            ("sketch.create", json!({"plane": "XZ", "name": "Ring"})),
+            ("sketch.line", json!({"points": [[29, -lo], [30, -lo], [30, -hi], [29, -hi]], "closed": true})),
+            ("sketch.finish", json!({})),
+            (
+                "solid.revolve",
+                json!({"sketch": "Ring", "axis": "y", "angle": "360 deg", "operation": "new", "body_name": "Band", "profiles": [{"point": [29.5, -(lo + hi) / 2.0]}]}),
+            ),
+            ("solid.combine", json!({"operation": "cut", "target": "Band", "tools": ["Sleeve"], "keep_tools": true})),
+        ] {
+            if command == "solid.chamfer" && chamfer == 0.0 {
+                continue;
+            }
+            eprintln!("DIAG case={case} command={command}");
+            let result = s.execute(command, &params);
+            if let Err(e) = result {
+                if command == "solid.combine" {
+                    failures.push(format!("{case}: {e:?}"));
+                    eprintln!("DIAG case={case} combine-refused={e:?}");
+                    continue 'cases;
+                }
+                panic!("{case}, construction command {command}: {e:?}");
+            }
+        }
+        let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
+        if !errors.is_empty() {
+            failures.push(format!("{case}: {errors:?}"));
+            continue;
+        }
+        let state = s.model.state();
+        let body = &state.body("Band").unwrap_or_else(|| panic!("{case}: missing Band")).body;
+        let validity = body.validity();
+        assert!(validity.is_empty(), "{case}: {validity:?}");
+        assert_eq!(body.shell_count(), 1, "{case}");
+        assert!(state.body("Sleeve").is_some(), "{case}: tool was not kept");
+        let m = solidcraft_kernel::measure(body).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        eprintln!("DIAG case={case} measure={m:?}");
+        assert!((m.bbox.min.z - lo.max(14.64)).abs() < 1e-3, "{case}: {m:?}");
+        assert!((m.bbox.max.z - hi.min(15.36)).abs() < 1e-3, "{case}: {m:?}");
+        assert!((m.bbox.min.x + 0.36).abs() < 1e-3, "{case}: {m:?}");
+        assert!((m.bbox.max.x - 0.36).abs() < 1e-3, "{case}: {m:?}");
+        assert!(m.volume > 0.0 && m.volume < 0.082, "{case}: {m:?}");
+        volumes.push((case, m.volume));
+    }
+    for (a, b) in [("shortened", "reflected"), ("touching", "wide")] {
+        let va = volumes.iter().find(|(case, _)| *case == a).map(|(_, v)| *v);
+        let vb = volumes.iter().find(|(case, _)| *case == b).map(|(_, v)| *v);
+        if let (Some(va), Some(vb)) = (va, vb) {
+            assert!((va - vb).abs() < 1e-6, "{a}={va} vs {b}={vb}");
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// #28719: cutting a revolved ring with a coaxial cylinder whose debossed slot's floor chamfer
 /// meets the outer rim (depth == chamfer distance == 0.2 mm). During intersection-loop closing,
 /// `IIREdgeBrep` split the rim B-spline edge while both classifications still pointed to the

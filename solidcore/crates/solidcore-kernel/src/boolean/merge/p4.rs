@@ -2142,6 +2142,10 @@ fn classify_edge_faces(
                 None,
             ))?
         };
+        eprintln!(
+            "DIAG sector reverse={reverse} face={source_face:?} \
+             edges={edge_id:?}/{other_edge:?} marked={source_marked} sector={sector:?}"
+        );
         let Some(sector) = sector else {
             // A missing sector alone does not prove that a union or a closed cut
             // is invalid. Only an open difference needs this early cut refusal.
@@ -5406,6 +5410,11 @@ fn editing_stages(
     if operation != BooleanOperation::ExtractSeparate {
         repair_lists(primary, other, operation, faces)?;
     }
+    eprintln!(
+        "DIAG selected operation={operation:?} closed={closed} \
+         keep={:?} other-keep={:?} delete={:?} other-delete={:?}",
+        faces.keep, faces.other_keep, faces.delete, faces.other_delete,
+    );
     if operation == BooleanOperation::ImprintClassify || options.imprint_and_classify_faces {
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
@@ -5514,6 +5523,10 @@ fn editing_stages(
             intersector.object_key(false, MergeEntity::Region(r)),
         ) {
             let solid = result_solid(operation, data, void(primary, r)? == 0);
+            eprintln!(
+                "DIAG result-region={r:?} primary-solid={} other-solid={} result-solid={solid}",
+                data.has_any_solid(1), data.has_any_solid(2),
+            );
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         } else if let (true, Some(solid)) = (joined.contains(&r), deleted_face_sides(operation)) {
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
@@ -5575,6 +5588,10 @@ fn editing_stages(
         primary.region_mut(r)?.set_is_void(flag);
     }
     intersector.propagate_regions(kernels, primary, other, attributes, operation)?;
+    for r in bp::regions(primary, None)? {
+        kernels.primary.check_cancelled(OP)?;
+        eprintln!("DIAG after-propagation region={r:?} void={:?}", void(primary, r));
+    }
     // #2963: remove only an extraneous cone sheet in an otherwise solid result.
     // Region flags alone are provisional during extrusion and cannot prove this.
     if solid_operands
@@ -5603,6 +5620,7 @@ fn editing_stages(
         )
     {
         for (region, faces) in hairline_solids(kernels.primary, primary)? {
+            eprintln!("DIAG hairline-deletion region={region:?} faces={faces:?}");
             // both sides are outside once the faces are gone, whichever region stays
             primary.region_mut(region)?.set_is_void(1);
             intersector.delete_faces(kernels, primary, attributes, &faces, Some(&keep_wires))?;
@@ -5654,6 +5672,10 @@ fn editing_stages(
         ));
     }
     state.empty_crossing = crossing.filter(|_| primary.face_list().is_empty());
+    for r in bp::regions(primary, None)? {
+        kernels.primary.check_cancelled(OP)?;
+        eprintln!("DIAG merge-finished region={r:?} void={:?}", void(primary, r));
+    }
     Ok(false)
 }
 

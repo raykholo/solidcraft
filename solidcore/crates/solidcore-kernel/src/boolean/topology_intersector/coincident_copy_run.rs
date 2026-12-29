@@ -128,7 +128,18 @@ impl<O: ClassObject> CoincidentSide<'_, O> {
         for (bc, tc) in self.on_b.iter().zip(self.on_t) {
             for m in 0..bc.size().min(tc.size()) {
                 let (bi, ti) = (bc.at(m)?, tc.at(m)?);
-                if is_whole_edge(g, bi, ends)
+                let whole = is_whole_edge(g, bi, ends);
+                let on_edge = bi.mid.object().and_then(|o| edge_ends(g, o));
+                if on_edge.is_some_and(|(b, e, _, _)| core::ptr::eq(b, ends.0) && e == ends.1) {
+                    eprintln!(
+                        "DIAG coincident-copy edge={:?} whole={whole} \
+                         class-match={} object-match={}",
+                        ends.1,
+                        ti.mid.point_class() == mid_on_t.mid.point_class(),
+                        ti.mid.object() == mid_on_t.mid.object(),
+                    );
+                }
+                if whole
                     && ti.mid.point_class() == mid_on_t.mid.point_class()
                     && ti.mid.object() == mid_on_t.mid.object()
                 {
