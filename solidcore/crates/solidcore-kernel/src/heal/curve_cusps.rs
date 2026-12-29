@@ -17,6 +17,11 @@
 //!    when `assert_valid_on_edge` passes, both endpoints stay within half their vertices'
 //!    tolerances, every incident face gap is certified within `0.5 * edge.tolerance`, and all
 //!    UV trims remain (or rebuild) within `edge.tolerance`.
+//! 4. **The bend as an edge of its own**, only where the caller asks for it
+//!    ([`heal_curve_cusps_and_bends`]): where none of those answers, split the edge a little on
+//!    both sides of the bend ([`bend_window`]). `Test #14` holds a radius to the size of its
+//!    curve, so the short piece round the bend passes by its own size, and the long ones no longer
+//!    hold the bend. The geometry is exact, under the certificate of step 2 (solidcraft#38747).
 //!
 //! ## 2D UV trim curves (`SmBSplineCurve::Test #13`)
 //! When a 2D UV trim fails `Test #13` (for example due to a spurious drop spike, micro-oscillation,
@@ -172,7 +177,24 @@ pub fn heal_curve_cusps(
     env: &mut NotifyEnv<'_>,
 ) -> Result<CurveCuspHealed> {
     let mut out = CurveCuspHealed::default();
-    heal_3d_edge_cusps(k, b, env, &mut out)?;
+    heal_3d_edge_cusps(k, b, env, false, &mut out)?;
+    heal_2d_uv_trim_cusps(k, b, env, &[13], false, &mut out)?;
+    Ok(out)
+}
+
+/// [`heal_curve_cusps`], and a 3D edge none of its ways heals split on both sides of its bend
+/// (step 4 of the module docs): for a boolean whose curve is known to turn in a tight hairpin
+/// (tangency-labs/solidcraft#38747).
+///
+/// # Errors
+/// Those of [`heal_curve_cusps`].
+pub fn heal_curve_cusps_and_bends(
+    k: &mut Kernel,
+    b: &mut Brep,
+    env: &mut NotifyEnv<'_>,
+) -> Result<CurveCuspHealed> {
+    let mut out = CurveCuspHealed::default();
+    heal_3d_edge_cusps(k, b, env, true, &mut out)?;
     heal_2d_uv_trim_cusps(k, b, env, &[13], false, &mut out)?;
     Ok(out)
 }
@@ -188,7 +210,7 @@ pub fn heal_fitted_curves(
     env: &mut NotifyEnv<'_>,
 ) -> Result<CurveCuspHealed> {
     let mut out = CurveCuspHealed::default();
-    heal_3d_edge_cusps(k, b, env, &mut out)?;
+    heal_3d_edge_cusps(k, b, env, false, &mut out)?;
     heal_2d_uv_trim_cusps(k, b, env, &[13, 7], false, &mut out)?;
     Ok(out)
 }
@@ -930,11 +952,13 @@ fn try_reparameterize_edge_cusp(
     )
 }
 
-/// Phase 1: repairs 3D edge curves failing `SmBSplineCurve::Test #14`.
+/// Phase 1: repairs 3D edge curves failing `SmBSplineCurve::Test #14`, with `cut_bends` also by
+/// strategy 14.4.
 fn heal_3d_edge_cusps(
     k: &mut Kernel,
     b: &mut Brep,
     env: &mut NotifyEnv<'_>,
+    cut_bends: bool,
     out: &mut CurveCuspHealed,
 ) -> Result<()> {
     let edges = p1::edges(b, None)?;
@@ -1009,10 +1033,106 @@ fn heal_3d_edge_cusps(
             continue;
         }
 
+        // Strategy 14.4: the bend cut out as a short edge of its own.
+        if cut_bends {
+            if let Some(split) = try_cut_out_bend(k, b, e, orig_bs, ivl, &t_fails, edge_tol, env)? {
+                out.split_edges.push(split);
+                continue;
+            }
+        }
+
         out.refused_edges
             .push((e, CuspRefusal::NotCertifiedWithinTolerance));
     }
     Ok(())
+}
+
+/// How often [`bend_window`] halves its window: past it the piece is a millionth of its curve.
+const BEND_HALVINGS: usize = 20;
+
+/// How many windows of one bend [`try_cut_out_bend`] tries.
+const BEND_WINDOWS: usize = 4;
+
+/// Splits `e` on both sides of its bend at the first of `t_fails` inside it ([`bend_window`]),
+/// keeping exact edge geometry and zero tolerance growth ([`split_3d_edge_at`]). A window is chosen
+/// by the 3D curve alone, and a UV trim, measured on its surface, can turn a little more tightly:
+/// where the split is not certified, narrower windows are tried. `None`, `b` as it was, where no
+/// window or no certificate is found.
+fn try_cut_out_bend(
+    k: &mut Kernel,
+    b: &mut Brep,
+    e: EdgeId,
+    orig_bs: &BSplineCurve,
+    ivl: Extent1d,
+    t_fails: &[f64],
+    edge_tol: f64,
+    env: &mut NotifyEnv<'_>,
+) -> Result<Option<SplitCuspEdge>> {
+    for &bend in t_fails {
+        let mut within = (bend - ivl.min()).min(ivl.max() - bend);
+        for _ in 0..BEND_WINDOWS {
+            let Some(half) = bend_window(k, orig_bs, ivl, bend, within, edge_tol)? else {
+                break;
+            };
+            if let Some(split) = split_3d_edge_at(k, b, e, &[bend - half, bend + half], env)? {
+                return Ok(Some(split));
+            }
+            within = half;
+        }
+    }
+    Ok(None)
+}
+
+/// The widest `w` such that the piece of `curve` between `bend - w` and `bend + w` and the two
+/// pieces beside it on `ivl` all pass the curve's own tests, `w` halved from half of `within`, which
+/// reaches no farther than the nearer end. `None` where there is none, or where the piece would be
+/// shorter than `least`.
+///
+/// Two walls that lean apart by an angle of sine `s` cross in a hairpin that turns on a radius
+/// `s / K` ([`crate::query::face::p1::hairpin_witnesses`]): 2.1e-5 for cylinders of 10.4 and 2.9
+/// that lean by 9.2e-6, on a curve 17 long. The test asks a ten-thousandth of the curve's size. Cut
+/// at the tip, each half still ends in the bend and is as long. A length `l` from the tip the radius
+/// has grown to about `(s / K) (2 l K / s)^1.5`, 19 at 0.1, so three pieces do where two do not.
+fn bend_window(
+    k: &Kernel,
+    curve: &BSplineCurve,
+    ivl: Extent1d,
+    bend: f64,
+    within: f64,
+    least: f64,
+) -> Result<Option<f64>> {
+    let (lo, hi) = (ivl.min(), ivl.max());
+    let mut half = within;
+    if half.is_nan() || half <= EFF_ZERO_PARAM * (1.0 + lo.abs().max(hi.abs())) {
+        return Ok(None);
+    }
+    let passes = |from: f64, to: f64| -> Result<bool> {
+        let Some(piece) = curve.trimmed(k, from, to)? else {
+            return Ok(false);
+        };
+        let (ok, list) = check_bspline(k, &piece, ObjectKey(0), None, None)?;
+        Ok(!has_any_failure(ok, &list))
+    };
+    for _ in 0..BEND_HALVINGS {
+        k.check_cancelled(OP)?;
+        half *= 0.5;
+        let [from, to] = [bend - half, bend + half];
+        let (Some(start), Some(middle), Some(end)) = (
+            ignored(curve.evaluate_point(from))?,
+            ignored(curve.evaluate_point(bend))?,
+            ignored(curve.evaluate_point(to))?,
+        ) else {
+            return Ok(None);
+        };
+        let long = start.distance(middle) + middle.distance(end);
+        if long.is_nan() || long <= least {
+            return Ok(None);
+        }
+        if passes(from, to)? && passes(lo, from)? && passes(to, hi)? {
+            return Ok(Some(half));
+        }
+    }
+    Ok(None)
 }
 
 /// Attempts to split `e` at interior `Test #14` parameters and/or `split_sharp_ends`,
@@ -3020,6 +3140,60 @@ mod tests {
                     assert!(a.distance(b) <= most, "{t}: {a:?} {b:?}");
                 }
             }
+        }
+    }
+
+    /// The parabola `(a (2t - 1), c (2t - 1)², 0)`, `c = 10`, turns at `t = 1/2` on the radius
+    /// `(2a)² / (8c) = a² / (2c)`. For `a = 0.02` that is 2e-5, and the check asks a ten-thousandth of
+    /// the curve's size: 1e-3 of the whole curve and of each half. The piece `1/2 ± w` is `4 c w²`
+    /// high, `4 a w` wide: at `w = 1/8` that is 0.625 and asks 6.3e-5, at `1/16` 0.1563 and asks 1.6e-5.
+    /// So the window reaches `1/16` either way, and the next one within it `1/32`. Beside the first
+    /// the radius is `|v|³ / |v × a|`, with `v = (0.04, 5)` there and `v × a = 0.04 · 80`: 39, and
+    /// beside the second, with `v = (0.04, 2.5)`, 4.9. Turned end for end or mirrored the curve is
+    /// the same size.
+    /// With `a = 0.2` the bend's radius is 2e-3 and the whole curve passes.
+    #[test]
+    fn a_tight_bend_is_cut_out_where_a_cut_at_its_tip_does_not_do() {
+        let k = Kernel::default();
+        let c = 10.0;
+        let of = |a: f64, [x, y]: [f64; 2]| {
+            let curve = NlCurve::new(
+                vec![
+                    CPoint::new(-a * x, c * y, 0.0, NOW),
+                    CPoint::new(0.0, -c * y, 0.0, NOW),
+                    CPoint::new(a * x, c * y, 0.0, NOW),
+                ],
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            )
+            .unwrap();
+            BSplineCurve::from_nurb(curve, 3, false)
+        };
+        let passes = |curve: &BSplineCurve| {
+            let (ok, list) = check_bspline(&k, curve, ObjectKey(0), None, None).unwrap();
+            !has_any_failure(ok, &list)
+        };
+        let whole = Extent1d::from_min_max(0.0, 1.0);
+        assert!(passes(&of(0.2, [1.0, 1.0])));
+        for signs in [[1.0, 1.0], [-1.0, 1.0], [1.0, -1.0]] {
+            let tight = of(0.02, signs);
+            assert!(!passes(&tight), "{signs:?}");
+            for [from, to] in [[0.0, 0.5], [0.5, 1.0]] {
+                let half = tight.trimmed(&k, from, to).unwrap().unwrap();
+                assert!(!passes(&half), "{signs:?}, {from} to {to}");
+            }
+            let window = bend_window(&k, &tight, whole, 0.5, 0.5, 1e-5).unwrap();
+            assert_eq!(window, Some(0.0625), "{signs:?}");
+            let narrower = bend_window(&k, &tight, whole, 0.5, 0.0625, 1e-5).unwrap();
+            assert_eq!(narrower, Some(0.03125), "{signs:?}");
+            // the piece is 0.31 long along both branches: not where an edge must be longer
+            let longer = bend_window(&k, &tight, whole, 0.5, 0.5, 0.4).unwrap();
+            assert_eq!(longer, None, "{signs:?}");
+            // no room beside a bend at an end
+            assert_eq!(
+                bend_window(&k, &tight, whole, 0.0, 0.0, 1e-5).unwrap(),
+                None
+            );
         }
     }
 

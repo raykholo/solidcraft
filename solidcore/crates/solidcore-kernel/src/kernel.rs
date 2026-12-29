@@ -1253,6 +1253,13 @@ pub struct Caches {
     /// one ([`Kernel::with_leaning_walls_apart`]). A [`Cell`] as [`Self::refit_raising_trims`].
     /// Crate-private: not a kernel option.
     pub(crate) leaning_walls_apart: Cell<bool>,
+    /// Not upstream (tangency-labs/solidcraft#38747): whether the first point of an edge at which
+    /// a face's side is read settles it, also where that side is read past a second crossing of
+    /// the two faces (`topology::edge::find_radial_sector_between`). Set only for a later try of a
+    /// boolean of two round walls that lean apart by a hair, after its first answer did not stand
+    /// ([`Kernel::with_first_sector_reading`]). A [`Cell`] as [`Self::refit_raising_trims`].
+    /// Crate-private: not a kernel option.
+    pub(crate) first_sector_reading: Cell<bool>,
     /// Not upstream (tangency-labs/solidcore#3776): whether an offset takes its rules for a
     /// curved wall that touches its neighbours at a corner of four faces: how the corner opens
     /// (`curved_corner_split`), what closes the gap it leaves (`close_loop_gap`), and which way
@@ -1311,6 +1318,7 @@ impl Default for Caches {
             close_trim_proofs_at_largest_gap: Cell::new(false),
             loose_vertex_reach: Cell::new(false),
             leaning_walls_apart: Cell::new(false),
+            first_sector_reading: Cell::new(false),
             touching_wall_rules: Cell::new(false),
             no_rim_reach: Cell::new(false),
             took_rim_reach: Cell::new(false),
@@ -1343,6 +1351,7 @@ impl Caches {
             ),
             loose_vertex_reach: Cell::new(self.loose_vertex_reach.get()),
             leaning_walls_apart: Cell::new(self.leaning_walls_apart.get()),
+            first_sector_reading: Cell::new(self.first_sector_reading.get()),
             touching_wall_rules: Cell::new(self.touching_wall_rules.get()),
             no_rim_reach: Cell::new(self.no_rim_reach.get()),
             trace_ends: self.trace_ends.clone(),
@@ -4435,6 +4444,7 @@ impl Kernel {
                 // (a boolean's workers classify as the boolean does)
                 loose_vertex_reach: Cell::new(k.caches.loose_vertex_reach.get()),
                 leaning_walls_apart: Cell::new(k.caches.leaning_walls_apart.get()),
+                first_sector_reading: Cell::new(k.caches.first_sector_reading.get()),
                 // (an offset's workers offset as the offset does)
                 touching_wall_rules: Cell::new(k.caches.touching_wall_rules.get()),
                 no_rim_reach: Cell::new(k.caches.no_rim_reach.get()),
@@ -4795,6 +4805,16 @@ impl Kernel {
         let held = self.caches.leaning_walls_apart.replace(true);
         let out = f(self);
         self.caches.leaning_walls_apart.set(held);
+        out
+    }
+
+    /// Runs `f` with a face's side at an edge settled by the first point that shows one
+    /// ([`Caches::first_sector_reading`]), then restores the previous mode, whether `f` returns a
+    /// value or an error (tangency-labs/solidcraft#38747).
+    pub fn with_first_sector_reading<T>(&mut self, f: impl FnOnce(&mut Kernel) -> T) -> T {
+        let held = self.caches.first_sector_reading.replace(true);
+        let out = f(self);
+        self.caches.first_sector_reading.set(held);
         out
     }
 
