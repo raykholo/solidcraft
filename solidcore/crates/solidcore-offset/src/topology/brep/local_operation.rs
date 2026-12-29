@@ -2644,6 +2644,10 @@ fn local_operation_on(
     }
     for (face, round) in &rounds {
         if cylinder_run_past(b, round)? {
+            // (the outer second attempt closes the corner with the faces' shared section)
+            if !k.local_shared_sections() {
+                k.note_unasked_local_section();
+            }
             return Err(
                 Failure::new(OP, OffsetFailure::LoopGapUncertified { face: Some(*face) })
                     .into_error(),
