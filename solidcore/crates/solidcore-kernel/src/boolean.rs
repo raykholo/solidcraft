@@ -11,5 +11,6 @@ mod gathered;
 pub mod merge;
 pub mod operand_tolerances;
 pub mod screw_edge_run;
+pub mod self_contact;
 pub mod topology_intersector;
 pub mod wall_strips;

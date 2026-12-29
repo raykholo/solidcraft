@@ -13,7 +13,7 @@ use std::io::Read as _;
 use serde_json::Value;
 use solidcore::topology::vertex::corner;
 use solidcore_ops::boolean::{
-    boolean, imprint, imprint_edges, union_all, union_all_with, union_copies,
+    boolean, imprint, imprint_edges, intersect_copies, union_all, union_all_with, union_copies,
 };
 use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::sweep::{
@@ -5447,6 +5447,61 @@ fn a_block_cuts_across_a_groove_closed_at_both_ends() {
     }
 }
 
+/// #39221, the groove above with one or both of its ends inside the slice, so its tip ends inside
+/// the slice's bottom face too. Over 0.5 < y < 5.5 the slice takes the whole groove and leaves two
+/// plain blocks of 10 * 0.5 * 3 = 15 mm³. Over 3 < y < 5.5 it leaves the block's far end, 15 mm³,
+/// and 0 < y < 3 with the groove from y = 1: 90 - 2 * 3.6 = 82.8 mm³. A slice one mm deeper takes
+/// the same material.
+#[test]
+fn a_slice_over_an_end_of_a_closed_groove_cuts() {
+    all_fixes();
+    for (from, to, want) in [(0.5, 5.5, [15.0, 15.0]), (3.0, 5.5, [15.0, 82.8])] {
+        for vertical in [false, true] {
+            for bottom in [-1.0, 0.0] {
+                let case = format!("{from} < y < {to}, vertical={vertical} bottom={bottom}");
+                let at = |[x, y, z]: [f64; 3]| if vertical { [x, z, y] } else { [x, y, z] };
+                let grooved = closed_groove(vertical, false);
+                let size = at([10.0, to - from, 3.0 - bottom]);
+                let slice = make_box(at([-5.0, from, bottom]), size).unwrap();
+                let cut = boolean(grooved, slice, BooleanOp::Subtract)
+                    .unwrap_or_else(|e| panic!("{case}: {e:?}"))
+                    .unwrap_or_else(|| panic!("{case}: nothing left"));
+                let report = cut.check(CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "{case}:\n{}", report.text);
+                assert_eq!(cut.solid_count().unwrap(), 2, "{case}");
+                let want: f64 = want.iter().sum();
+                let got = volume(&cut);
+                assert!(near(got, want), "{case}: {got} vs {want}");
+            }
+        }
+    }
+}
+
+/// #39221: the copying entry points, which the application joins and intersects with, on the
+/// grooved block and a block level with its bottom. What it has in common with the slice
+/// 2 < y < 4 is the 52.8 mm³ the cut above takes off, in two pieces that touch along the tip. A
+/// block 10 x 6 x 1 mm under it adds its 60 mm³: 225.6 mm³ in one solid.
+#[test]
+fn a_block_level_with_a_closed_groove_joins_and_intersects_by_copies() {
+    all_fixes();
+    for vertical in [false, true] {
+        let at = |[x, y, z]: [f64; 3]| if vertical { [x, z, y] } else { [x, y, z] };
+        let sized = |corner, size| make_box(at(corner), at(size)).unwrap();
+        let grooved = closed_groove(vertical, false);
+        let slice = sized([-5.0, 2.0, 0.0], [10.0, 2.0, 3.0]);
+        let under = sized([-5.0, 0.0, -1.0], [10.0, 6.0, 1.0]);
+        let common = intersect_copies(&grooved, &slice).unwrap().unwrap();
+        let joined = union_copies(&grooved, &under).unwrap().unwrap();
+        for (b, solids, want) in [(&common, 2, 52.8), (&joined, 1, 225.6)] {
+            let report = b.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "{want} {vertical}:\n{}", report.text);
+            assert_eq!(b.solid_count().unwrap(), solids, "{want} {vertical}");
+            let got = volume(b);
+            assert!(near(got, want), "{vertical}: {got} vs {want}");
+        }
+    }
+}
+
 /// Reflection in y = 0 and exchanging y and z preserve the triangle's area,
 /// the one-mm end webs and both 56.4 mm³ pieces. The deeper slice is checked first:
 /// its overlap with the block is identical, so it must still leave 112.8 mm³.
@@ -5466,7 +5521,9 @@ fn a_block_cuts_across_a_groove_closed_at_both_ends_when_reflected() {
     }
 }
 
-fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, swapped: bool) {
+/// The 10 x 6 x 3 block of #39221 with its groove over 1 < y < 5, reflected in y = 0, or turned to
+/// have its contact face upright.
+fn closed_groove(vertical: bool, reflected: bool) -> Body {
     let at = |[x, y, z]: [f64; 3]| {
         let y = if reflected { -y } else { y };
         if vertical {
@@ -5475,10 +5532,11 @@ fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, 
             [x, y, z]
         }
     };
-    let sized = |[x, y, z]: [f64; 3], [dx, dy, dz]: [f64; 3]| {
-        let corner = at([x, if reflected { y + dy } else { y }, z]);
-        let size = if vertical { [dx, dz, dy] } else { [dx, dy, dz] };
-        make_box(corner, size).unwrap()
+    let corner = at([-5.0, if reflected { 6.0 } else { 0.0 }, 0.0]);
+    let size = if vertical {
+        [10.0, 3.0, 6.0]
+    } else {
+        [10.0, 6.0, 3.0]
     };
     let corners = [[0.0, 1.0, 0.0], [2.0, 1.0, 5.0], [-2.0, 1.0, 5.0]];
     let outline = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| Curve::Line {
@@ -5494,13 +5552,22 @@ fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, 
         true,
     )
     .unwrap();
-    let grooved = boolean(
-        sized([-5.0, 0.0, 0.0], [10.0, 6.0, 3.0]),
-        vee,
-        BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
+    boolean(make_box(corner, size).unwrap(), vee, BooleanOp::Subtract)
+        .unwrap()
+        .unwrap()
+}
+
+fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, swapped: bool) {
+    let grooved = closed_groove(vertical, reflected);
+    let slice_at = |y: f64, [dx, dy, dz]: [f64; 3]| {
+        let y = if reflected { -y - dy } else { y };
+        let (corner, size) = if vertical {
+            ([-5.0, bottom, y], [dx, dz, dy])
+        } else {
+            ([-5.0, y, bottom], [dx, dy, dz])
+        };
+        make_box(corner, size).unwrap()
+    };
     let grade = |b: &Body, solids, want| {
         let report = b.check(CheckLevel::All).unwrap();
         let case =
@@ -5516,7 +5583,7 @@ fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, 
         } else {
             grooved.copy().unwrap()
         };
-        let slice = sized([-5.0, 2.0, bottom], [10.0, 2.0, 3.0 - bottom]);
+        let slice = slice_at(2.0, [10.0, 2.0, 3.0 - bottom]);
         let (primary, other, solids, want) = if swapped {
             let solids = if bottom < 0.0 { 2 } else { 1 };
             (slice, operand, solids, 7.2 - 20.0 * bottom)
@@ -5540,7 +5607,7 @@ fn check_cut_across_closed_groove(vertical: bool, reflected: bool, bottom: f64, 
 /// Turning about x preserves this volume and puts the contact face upright.
 /// The consuming union leaked in the swapped row. The application uses
 /// `union_copies`, which already recovers that refusal in the other order; the
-/// consuming entry point must share that recovery before a contact-edge retry.
+/// consuming entry point tries that order too.
 #[test]
 fn a_block_filling_part_of_a_closed_groove_still_joins() {
     all_fixes();
@@ -5574,7 +5641,7 @@ fn a_block_filling_part_of_a_closed_groove_still_joins() {
 /// one mm below the bottom already worked: the same volume in two separate solids.
 /// The consuming union refused the exact-contact row with `NotSolid`. The
 /// application's `union_copies` already tries the other order for that refusal;
-/// the consuming entry point must share it before a contact-edge retry.
+/// so does the consuming entry point.
 #[test]
 fn a_block_under_a_closed_groove_still_joins() {
     all_fixes();
