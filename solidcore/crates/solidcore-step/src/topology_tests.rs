@@ -13251,6 +13251,75 @@ fn a_round_pocket_whose_wall_the_file_leaves_out_gets_it_back() {
     }
 }
 
+/// The report's tolerant 20 x 20 x 2 plate: the straight pocket wall is one
+/// mid-depth edge, and the cylindrical wall is a lens between two rational arcs.
+fn pocket_with_lens_wall(depth: f64, quarter_turn: bool) -> p21::Exchange {
+    let mut w = W::default();
+    let middle = 2.0 - 0.5 * depth;
+    // A proper rotation about the plate's centre keeps all face orientations.
+    let place = |[x, y, z]: V| if quarter_turn { [20.0 - y, x, z] } else { [x, y, z] };
+    let (p0, p1) = (place([15.0, 10.0, middle]), place([5.0, 10.0, middle]));
+    let (v0, v1) = (w.vertex(p0), w.vertex(p1));
+    let weight = det::sqrt(0.5);
+    let mut arcs = Vec::new();
+    for sign in [-1.0, 1.0] {
+        let poles: Vec<_> = [(5.0, 0.0), (5.0, 5.0), (0.0, 5.0), (-5.0, 5.0), (-5.0, 0.0)]
+            .into_iter()
+            .map(|(x, y)| w.pt(place([10.0 + x, 10.0 + y, middle + sign * 0.1 * depth * y])))
+            .collect();
+        let curve = w.add(format!(
+            "(BOUNDED_CURVE()B_SPLINE_CURVE(2,({}),.UNSPECIFIED.,.F.,.F.)B_SPLINE_CURVE_WITH_KNOTS((3,2,3),(0.,0.5,1.),.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE((1.,{},1.,{},1.))REPRESENTATION_ITEM(''))",
+            list(&poles), real(weight), real(weight)
+        ));
+        arcs.push(w.add(format!("EDGE_CURVE('',#{v0},#{v1},#{curve},.T.)")));
+    }
+    let (floor_arc, top_arc) = (arcs[0], arcs[1]);
+    let diameter = w.line_edge((v1, p1), (v0, p0), true, 1.0);
+    let mut faces = box_faces(&mut w, [0.0; 3], [20.0, 20.0, 2.0], BoxStyle::default(), &mut |w, sign| {
+        if sign < 0.0 {
+            return Vec::new();
+        }
+        let ring = [w.oe(top_arc, false), w.oe(diameter, false)];
+        vec![w.bound(&ring, false, true)]
+    });
+    let ring = [w.oe(diameter, true), w.oe(floor_arc, true)];
+    let bound = w.bound(&ring, true, true);
+    let floor = w.plane([10.0, 10.0, 2.0 - depth], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    faces.push(w.face(&[bound], floor, true));
+    let ring = [w.oe(top_arc, true), w.oe(floor_arc, false)];
+    let bound = w.bound(&ring, true, true);
+    let x = if quarter_turn { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+    let axis = w.axis([10.0, 10.0, 0.0], [0.0, 0.0, 1.0], x);
+    let cylinder = w.add(format!("CYLINDRICAL_SURFACE('',#{axis},5.)"));
+    faces.push(w.face(&[bound], cylinder, false));
+    let shell = closed_shell(&mut w, &faces);
+    let solid = w.add(format!("MANIFOLD_SOLID_BREP('lens pocket',#{shell})"));
+    w.file_with_uncertainty(&[solid], 1e-6)
+}
+
+/// Wall area = R integral(depth sin(u), u = 0..pi) = 10 depth.
+/// Top plus floor area is 400; bottom is 400; outside walls total 160.
+/// Thus the report's lens adds 0.2 mm² to 960. The faces' geometric gaps
+/// make this a tolerant B-rep, so area is a cleaner oracle than volume.
+#[test]
+fn a_pocket_wall_between_rational_arcs_keeps_its_lens() {
+    for (depth, quarter_turn) in [(0.02, false), (0.02, true), (0.04, false)] {
+        let case = format!("depth {depth}, quarter turn {quarter_turn}");
+        let imported = read_solids(&pocket_with_lens_wall(depth, quarter_turn));
+        assert!(imported.failures.is_empty(), "{case}: {:?}", imported.failures);
+        assert_eq!(imported.solids.len(), 1, "{case}");
+        let solid = &imported.solids[0];
+        assert!(!solid.sheet, "{case}: {:?}", solid.notes);
+        assert_eq!(solid.brep.faces.len(), 8, "{case}: {:?}", solid.notes);
+        solidcore_ops::record_check::validate(&solid.brep).unwrap_or_else(|e| panic!("{case}: {e}"));
+        solidcore_ops::record_check::agreement(&solid.brep).unwrap_or_else(|e| panic!("{case}: {e}"));
+        let (body, _) = solidcore_ops::body::Body::from_record(&solid.brep, true).unwrap_or_else(|e| panic!("{case}: {e}"));
+        let properties = body.mass_properties(1e-9).unwrap_or_else(|e| panic!("{case}: {e}"));
+        let expected_area = 960.0 + 10.0 * depth;
+        assert!((properties.area - expected_area).abs() < 1e-5, "{case}: area {} for {expected_area}", properties.area);
+    }
+}
+
 /// Formula-generated exact half-revolution walls and planar caps.
 /// `transpose` swaps the parameter directions and compensates the face sense.
 fn revolution_half_fixture(profile: [([f64; 2], f64); 3], meridian_circle: Option<(f64, f64, f64)>, transpose: bool) -> p21::Exchange {

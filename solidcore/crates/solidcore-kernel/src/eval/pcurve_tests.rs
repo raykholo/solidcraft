@@ -2146,6 +2146,75 @@ fn a_spline_edge_ending_on_a_closed_forms_seam_gets_the_segment_between_its_ends
     }
 }
 
+/// The pocket wall's exact rational arcs share endpoints but not height in between.
+/// In angle-height coordinates its lens area is integral(0.02 sin(u), u = 0..pi)
+/// = 0.04; at radius 5 its physical area is 0.2 mm². A 0.03 mm edge allowance
+/// must not flatten it, whatever the form's profile parameter.
+#[test]
+fn rational_height_on_a_translated_profile_is_preserved_before_a_tolerant_line() {
+    for down in [false, true] {
+        let case = format!("axis down {down}");
+        let cylinder = Surface::Cylinder {
+            frame: about_z([10., 10., 0.], down),
+            radius: 5.,
+        };
+        let (surface, domain) = form::surface(&cylinder, [[0., PI], [1.98, 2.]])
+            .unwrap_or_else(|| panic!("{case}: cylinder form"));
+        let weight = det::sqrt(0.5);
+        let mut pcs = Vec::new();
+        for sign in [-1., 0., 1.] {
+            let pole = |[x, y]: [f64; 2], w: f64| {
+                let z = 1.99 + sign * 0.002 * y;
+                [
+                    (10. + x) * w,
+                    (10. + if down { -y } else { y }) * w,
+                    if down { -z * w } else { z * w },
+                    w,
+                ]
+            };
+            // The surface's height is along its axis, so use -z in world space
+            // when the cylinder is turned over.
+            let edge = Curve::RationalSpline {
+                knots: vec![0., 0., 0., 0.5, 0.5, 1., 1., 1.],
+                homogeneous: vec![
+                    pole([5., 0.], 1.),
+                    pole([5., 5.], weight),
+                    pole([0., 5.], 1.),
+                    pole([-5., 5.], weight),
+                    pole([-5., 0.], 1.),
+                ],
+            };
+            let mut uses = one(&edge, [0., 1.]);
+            uses[0][0].tolerance = 0.03;
+            let made = exact_pcurves(&surface, &uses, 1e-6, Some(domain))
+                .unwrap_or_else(|e| panic!("{case}, sign {sign}: {e}"));
+            let pc = made[0][0]
+                .clone()
+                .unwrap_or_else(|| panic!("{case}, sign {sign}: no exact pcurve"));
+            if sign == 0. {
+                // Neighbour: a level rim keeps its previous straight pcurve.
+                assert!(
+                    matches!(&pc, Curve2::Spline { points, .. } if points.len() == 2),
+                    "{case}: {pc:?}"
+                );
+            }
+            let error = lift_error(&surface, &edge, [0., 1.], &pc);
+            assert!(error < 1e-10, "{case}, sign {sign}: lift error {error}");
+            let middle =
+                eval(&pc, 0.5).unwrap_or_else(|| panic!("{case}, sign {sign}: no midpoint"));
+            assert!(
+                (middle[1] - (1.99 + sign * 0.01)).abs() < 1e-12,
+                "{case}, sign {sign}: {middle:?}"
+            );
+            pcs.push(pc);
+        }
+        let k = crate::Kernel::default();
+        let clockwise = loop_is_clockwise(&k, &[(&pcs[2], true), (&pcs[0], false)])
+            .unwrap_or_else(|e| panic!("{case}: {e}"));
+        assert_eq!(clockwise, Some(true), "{case}");
+    }
+}
+
 /// The B-spline of degree `p` through `points` at `params` (knots by averaging, NURBS Book §9.2.1).
 fn interpolate(params: &[f64], points: &[[f64; 3]], p: usize) -> (Vec<f64>, Vec<[f64; 3]>) {
     let m = points.len();

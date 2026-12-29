@@ -10,8 +10,10 @@
 //! way); a line along a ruling of a cylinder or cone (u constant, v linear). Each exact pcurve is
 //! checked by lifting it. On a spline face, an edge that is a whole boundary curve of a polynomial
 //! patch is taken as the straight (u, v) line along that boundary where a certified bound
-//! ([`boundary_iso`]) puts it within the tolerance of the edge; any other straight (u, v) line
-//! is taken where it lifts onto the edge within the tolerance. Anything else, and any exact one that misses, is refused
+//! ([`boundary_iso`]) puts it within the tolerance of the edge. An edge on a translated
+//! profile keeps its rational height law when control identities prove the pullback; any other
+//! straight (u, v) line is taken where it lifts onto the edge within the tolerance.
+//! Anything else, and any exact one that misses, is refused
 //! (`Failed`, "no exact pcurve"): nothing is fitted.
 //!
 //! Periodic parameters are unwrapped along each curve, and each loop's uses are moved by whole
@@ -402,6 +404,148 @@ pub fn exact_pcurves(
         .into_iter()
         .map(|l| l.into_iter().map(Result::ok).collect())
         .collect())
+}
+
+/// Pull back an edge on a translated profile, preserving its rational height law.
+///
+/// A degree-(p, 1) patch with equal weights on its two rows and one translation `D`
+/// between them is `S(u, v) = B(u) + D (v - v0)/(v1 - v0)`. If the edge has `B`'s
+/// knots (affinely mapped, possibly reversed) and weights, and each control point
+/// `E_i = B_i + D h_i`, then `E(t) = B(u(t)) + D sum(R_i(t) h_i)`. These are control
+/// identities, checked to the rounding of the coordinates, independent of any edge
+/// tolerance. No projected samples decide whether this construction applies.
+///
+/// The height numerator and denominator keep the edge's rational basis. Multiplying
+/// the denominator by the affine `u(t)`, and elevating the other two numerators once,
+/// gives a degree-(p + 1) rational UV curve (the Bernstein product formula).
+/// Anything without these identities retains the existing pcurve construction.
+fn translation_pcurve(n: &Nurbs, record: &Curve, interval: [f64; 2]) -> Option<Curve2> {
+    let [count, rows] = n.count();
+    let [degree, across] = n.degree();
+    if rows != 2 || across != 1 || count > MAX_BOUNDARY_POINTS || degree >= 16 {
+        return None;
+    }
+    let [[u0, u1], [v0, v1]] = patch_box(n.nl_surface()?)?;
+    let (edge, _) = edge_form(record, interval)?;
+    if edge.degree() != degree || edge.cpts().len() != count {
+        return None;
+    }
+    let place = |q: &[f64; 4]| -> Option<Vec3> {
+        (q[3].is_finite() && q[3] > 0.0)
+            .then(|| Vec3::new(q[0] / q[3], q[1] / q[3], q[2] / q[3]))
+    };
+    let origin = place(n.ctrl().first()?)?;
+    let shift = place(n.ctrl().get(count)?)? - origin;
+    let length2 = shift.dot(shift);
+    if !length2.is_finite() || length2 <= 0.0 {
+        return None;
+    }
+    let size = n
+        .ctrl()
+        .iter()
+        .filter_map(place)
+        .chain(edge.cpts().iter().filter_map(point_of))
+        .flat_map(|p| [p.x.abs(), p.y.abs(), p.z.abs()])
+        .fold(1.0_f64, f64::max);
+    // Quotients, differences, dot products, a division and reconstruction: fewer
+    // than 64 roundings per coordinate, including both rows' Cartesian points.
+    let rounding = gamma(64) * size;
+    let length = det::sqrt(length2);
+    let height_rounding = rounding / length;
+    if !height_rounding.is_finite() || height_rounding > 1.0 {
+        return None;
+    }
+    for i in 0..count {
+        let (a, b) = (n.ctrl().get(i)?, n.ctrl().get(count + i)?);
+        let translated = (place(b)? - place(a)? - shift).len() <= rounding;
+        if a[3] != b[3] || !translated {
+            return None;
+        }
+    }
+    for reversed in [false, true] {
+        let knots = mapped_knots(n.knots().first()?, reversed, interval)?;
+        if knots.as_slice() != edge.knots() {
+            continue;
+        }
+        let mut heights = Vec::new();
+        for (i, e) in edge.cpts().iter().enumerate() {
+            let j = if reversed { count.checked_sub(i + 1)? } else { i };
+            let base = n.ctrl().get(j)?;
+            let weight = if e.w == NOW { 1.0 } else { e.w };
+            let delta = point_of(e)? - place(base)?;
+            let h = delta.dot(shift) / length2;
+            let residual = (delta - shift * h).len();
+            let agrees = weight == base[3]
+                && h.is_finite()
+                && (-height_rounding..=1.0 + height_rounding).contains(&h)
+                && residual <= rounding;
+            if !agrees {
+                break;
+            }
+            heights.push(CPoint::new(0.0, (v0 + (v1 - v0) * h) * weight, 0.0, weight));
+        }
+        if heights.len() != count {
+            continue;
+        }
+        // Constant height already has the existing straight pcurve. Keep it to the bit.
+        let first = point_of(heights.first()?)?.y;
+        let constant = heights.iter().all(|p| {
+            point_of(p).is_some_and(|q| (q.y - first).abs() * length / (v1 - v0) <= rounding)
+        });
+        if constant {
+            return None;
+        }
+        let height = NlCurve::new(heights, degree, knots).ok()?;
+        let (from, to) = if reversed { (u1, u0) } else { (u0, u1) };
+        return translation_uv(&height, interval, [from, to]);
+    }
+    None
+}
+
+/// Bernstein product of an affine profile parameter with the height's denominator;
+/// the height numerator and denominator are elevated to the same degree.
+fn translation_uv(height: &NlCurve, [t0, t1]: [f64; 2], [u0, u1]: [f64; 2]) -> Option<Curve2> {
+    let degree = height.degree() + 1;
+    let order = degree as f64;
+    let at = |t: f64| u0 + (u1 - u0) * ((t - t0) / (t1 - t0));
+    let mut knots = Vec::new();
+    let mut homogeneous = Vec::new();
+    for piece in height.decompose_bez().ok()? {
+        let (a, b) = (*piece.knots().first()?, *piece.knots().last()?);
+        if a < t0 || b > t1 || a >= b {
+            return None;
+        }
+        let (ua, ub) = (at(a), at(b));
+        // Degree-fold internal knots retain the edge's C0 joins between pieces.
+        if knots.is_empty() {
+            knots.push(a);
+        }
+        knots.extend(std::iter::repeat_n(a, degree));
+        for i in 0..=degree {
+            let f = i as f64 / order;
+            let a = piece.cpts().get(i);
+            let b = i.checked_sub(1).and_then(|j| piece.cpts().get(j));
+            let (aw, ay) = a.map_or((0.0, 0.0), |p| (p.w, p.y));
+            let (bw, by) = b.map_or((0.0, 0.0), |p| (p.w, p.y));
+            let point = [
+                (1.0 - f) * ua * aw + f * ub * bw,
+                (1.0 - f) * ay + f * by,
+                (1.0 - f) * aw + f * bw,
+            ];
+            if point.iter().any(|x| !x.is_finite()) || point[2] <= 0.0 {
+                return None;
+            }
+            if i == 0 && !homogeneous.is_empty() {
+                continue;
+            }
+            homogeneous.push(point);
+            if homogeneous.len() > MAX_BOUNDARY_POINTS {
+                return None;
+            }
+        }
+    }
+    knots.extend(std::iter::repeat_n(t1, degree + 1));
+    Some(Curve2::RationalSpline { knots, homogeneous })
 }
 
 /// The most control points along a direction of a patch or an edge [`boundary_iso`] proves
@@ -1857,6 +2001,15 @@ impl On {
                 Some(segment([u, height(t0)?], [u, height(t1)?]))
             }
             (SurfaceEval::Eval(..), _) => {
+                // A translated profile can carry a rational height law even when both ends
+                // have the same height. Preserve that law before considering a line within
+                // the edge's tolerance: two such lines can erase a thin but nonzero face.
+                if let SurfaceEval::Eval(EvalSurface::Nurbs(n), _) = &self.surface
+                    && let Some(pc) = translation_pcurve(n, record, [t0, t1])
+                    && self.lifts(&pc, curve, [t0, t1], 0.5 * tol)
+                {
+                    return Ok(Some(pc));
+                }
                 // The straight line the tolerance already accepts, as always (so a face the
                 // file's own tolerance reads is read exactly as before, to the bit); failing
                 // that, a whole boundary curve of a polynomial patch by its proved bound (the

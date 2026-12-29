@@ -1,0 +1,1 @@
+exchange: preserve rational edge heights on translated surface profiles instead of flattening thin walls to tolerant UV lines (#26293)
