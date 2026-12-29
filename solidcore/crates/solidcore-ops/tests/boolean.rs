@@ -13,7 +13,7 @@ use std::io::Read as _;
 use serde_json::Value;
 use solidcore::topology::vertex::corner;
 use solidcore_ops::boolean::{
-    boolean, imprint, imprint_edges, intersect_copies, union_all, union_all_with, union_copies,
+    boolean, imprint, imprint_edges, union_all, union_all_with, union_copies,
 };
 use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::sweep::{
@@ -5618,7 +5618,7 @@ fn a_block_level_with_a_closed_groove_joins_and_intersects_by_copies() {
         let grooved = closed_groove(vertical, false);
         let slice = sized([-5.0, 2.0, 0.0], [10.0, 2.0, 3.0]);
         let under = sized([-5.0, 0.0, -1.0], [10.0, 6.0, 1.0]);
-        let common = intersect_copies(&grooved, &slice)
+        let common = solidcore_ops::boolean::intersect_copies(&grooved, &slice)
             .unwrap_or_else(|e| panic!("common, vertical={vertical}: {e:?}"))
             .unwrap_or_else(|| panic!("common, vertical={vertical}: nothing left"));
         let joined = union_copies(&grooved, &under)
