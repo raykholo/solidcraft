@@ -1,0 +1,3 @@
+solidcraft-kernel-solidcore extend_a_split_straight_side_keeps_the_full_distance
+cad-geom parallel_lines_moved_apart_keep_both_ends
+cad-geom moved_line_corners_follow_the_plane_and_keep_crossings
