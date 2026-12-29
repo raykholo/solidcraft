@@ -9,6 +9,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
+      - name: Swap
+        run: |
+          sudo fallocate -l 24G /mnt/swap2 || sudo fallocate -l 10G /mnt/swap2
+          sudo chmod 600 /mnt/swap2; sudo mkswap /mnt/swap2; sudo swapon /mnt/swap2; free -g; df -h / /mnt
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
@@ -21,6 +25,8 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build the web app
         working-directory: apps/solidcraft-web
+        env:
+          CARGO_BUILD_JOBS: 2
         run: trunk build --release --public-url ./
       - uses: actions/upload-artifact@v4
         with:
