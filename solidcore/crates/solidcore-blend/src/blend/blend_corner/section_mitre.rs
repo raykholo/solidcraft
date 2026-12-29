@@ -129,7 +129,7 @@ fn meet(
         non_zero_tangents: false,
     };
     let [s1, s2] = surfaces;
-    for _ in 0..STEPS {
+    for iteration in 0..STEPS {
         k.check_cancelled(OP)?;
         let d1 = s1.evaluate(k, Point2::new(u[0], v[0]), 1, 1, flags)?;
         let d2 = s2.evaluate(k, Point2::new(u[1], v[1]), 1, 1, flags)?;
@@ -142,6 +142,10 @@ fn meet(
         let r = p1 - p2;
         let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
         let det = aa * bb - ab * ab;
+        eprintln!(
+            "DIAG meet iteration={iteration} u={u:?} v={v:?} gap={:e} agree={agree:e} rank={:e}",
+            r.length(), det / (aa * bb),
+        );
         if det <= EFF_ZERO * aa * bb {
             return Ok(None);
         }
@@ -163,6 +167,7 @@ fn meet(
             }));
         }
     }
+    eprintln!("DIAG meet exhausted u={u:?} v={v:?}");
     Ok(None)
 }
 

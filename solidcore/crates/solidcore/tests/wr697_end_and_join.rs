@@ -730,6 +730,77 @@ fn kinked_plate(k: &mut Kernel, kink: f64, convex: bool) -> (Brep, [[f64; 3]; 2]
     )
 }
 
+/// Two 50 x 60 x 1 plates, the second turned about world Y. With t=tan(theta/2),
+/// their lower edges meet at (-t/2,0,-1/2), each of length 50-t/2. The overlap
+/// is a prism of volume 15t, so the joined volume is 6000-15t. A radius-r Mitre
+/// removes (100-t)r²(1-pi/4)+tr³(5/3-pi/2), integrating the two edge strips
+/// and their corner quadrilateral. No expected value comes from a kernel run.
+#[test]
+fn shallow_joined_plates_front_round_diagnostic() {
+    use solidcore::blend::blend_corner::TurnChoice;
+
+    let mut failures = Vec::new();
+    for degrees in [0.03_f64, 0.05, 0.1, 2.0] {
+        for chain in [false, true] {
+            let row = format!("turn={degrees} chain={chain}");
+            eprintln!("DIAG begin {row}");
+            let mut k = all_fixes();
+            let made = (|| -> solidcore::Result<Brep> {
+                let theta = degrees.to_radians();
+                let (c, s) = (det::cos(theta), det::sin(theta));
+                let left = create_box(&mut k, Point3::new(-50.0, 0.0, -0.5), 50.0, 60.0, 1.0)?;
+                let mut right = create_box(&mut k, Point3::new(0.0, 0.0, -0.5), 50.0, 60.0, 1.0)?;
+                let mut rotation = Axis2Placement::default();
+                rotation.set_canonical(Point3::ZERO, Vec3::new(c, 0.0, -s), Vec3::Y)?;
+                transform(&mut k, &mut right, &rotation, None, false)?;
+                let mut b = boolean_union(&mut k, left, right)?;
+                eprintln!("DIAG joined {row} tol={:e}", b.tolerance());
+                let mut edges = vec![pick(&k, &b, [-5.0, 0.0, -0.5])];
+                if chain {
+                    edges.push(pick(&k, &b, [5.0 * c - 0.5 * s, 0.0, -5.0 * s - 0.5 * c]));
+                }
+                {
+                    let mut session = FilletSession::new(&mut k, &mut b)?;
+                    session.set_turns(TurnChoice::Auto);
+                    session.prepare_per_edge_constant_radius(
+                        &mut k, &edges, &[0.2], &[FilletSurfaceGeneratorType::Circular], 1, 1.0,
+                    )?;
+                    session.create_corners(&k, None)?;
+                    for id in session.fillet_corners()? {
+                        let corner = session.corner(id)?;
+                        let point = corner.filleted_vertex()
+                            .map(|v| vertex::point(session.target(), v)).transpose()?;
+                        eprintln!("DIAG created {row} at={point:?} event={:?}", corner.blend);
+                    }
+                    let built = session.do_filleting(&mut k, None);
+                    eprintln!("DIAG finished {row} error={:?}", session.error_info());
+                    built?;
+                }
+                stitch_and_orient(&mut k, &mut b, &StitchAndOrientOptions::default())?;
+                Ok(b)
+            })();
+            match made {
+                Ok(mut b) => {
+                    clean(&mut k, &mut b);
+                    if chain {
+                        let t = det::tan(0.5 * degrees.to_radians());
+                        let r = 0.2;
+                        let want = 6000.0 - 15.0 * t
+                            - (100.0 - t) * r * r * (1.0 - PI / 4.0)
+                            - t * r * r * r * (5.0 / 3.0 - PI / 2.0);
+                        eprintln!("DIAG volume {row} want_mitre={want:.12} got={:.12}", volume(&k, &mut b));
+                    }
+                }
+                Err(error) => {
+                    eprintln!("DIAG refused {row} {error:?}");
+                    failures.push(row);
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "refused rows: {failures:?}");
+}
+
 /// The largest gap the check measures between a vertex within 3 of `near` and its faces
 /// (`SmVertex::IsWithinXSectTol3dOfFaces`, recomputed).
 fn joint_gap(k: &Kernel, b: &mut Brep, near: [f64; 3]) -> f64 {

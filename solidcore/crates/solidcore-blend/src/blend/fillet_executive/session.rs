@@ -3887,6 +3887,7 @@ impl<'target> FilletSession<'target> {
                     {
                         *auto_turn_asked = true;
                     }
+                    eprintln!("DIAG turn vertex={vertex:?} choice={corner_turn:?} swept={refusal:?}");
                     let refusal = refusal?;
                     match refusal {
                         None => blend.turn = crate::blend::blend_corner::BlendTurn::Swept,
@@ -5124,6 +5125,10 @@ impl CornerEdgeAccess<FilletObject> for SessionObjects<'_> {
         let corner = corners
             .get_mut(id.0 as usize)
             .ok_or_else(|| invalid("corner is not live"))?;
+        eprintln!(
+            "DIAG corner id={id:?} vertex={:?} kind={:?} blend={:?} tol={:e} edges={:?}",
+            corner.filleted_vertex(), corner.kind, corner.blend, corner.approx_tol_3d, corner.edges,
+        );
         // Not the fork's: the Mitre turn that ends on its end face places Q, where its
         // crease meets that face, once both rounds are traced; its mitre and end ribs are
         // then built between placed ends by their own kinds. A corner whose crease does not
@@ -5175,6 +5180,7 @@ impl CornerEdgeAccess<FilletObject> for SessionObjects<'_> {
                 let exact = crate::blend::blend_corner::exact_mitre_curve(
                     k, target, pseudo, corner, e, &mut live,
                 )?;
+                eprintln!("DIAG exact_mitre edge={e:?} built={exact}");
                 // Not the fork's (#23151): which construction a mitre takes is read off its
                 // two rounds. Cylinders take the plane conic above. Two rounds of one radius
                 // on one plane, their other faces square to it, take the mitre section by
@@ -5183,6 +5189,7 @@ impl CornerEdgeAccess<FilletObject> for SessionObjects<'_> {
                 if !exact {
                     use crate::blend::blend_corner::section_mitre;
                     if let Some(pair) = section_mitre::section_pair(k, pseudo, e)? {
+                        eprintln!("DIAG section_pair edge={e:?} order={}", pair.order());
                         // a G2 pair keeps its trace, as on main, wherever the section mitre
                         // is not made (not proved, or any other failure but a cancel: pseudo
                         // is written only once the mitre is made)
@@ -5192,6 +5199,8 @@ impl CornerEdgeAccess<FilletObject> for SessionObjects<'_> {
                             Err(err) if g2 && !err.is_cancelled() => {}
                             made => made?,
                         }
+                    } else {
+                        eprintln!("DIAG section_pair edge={e:?} absent; SSI remains");
                     }
                 }
             }

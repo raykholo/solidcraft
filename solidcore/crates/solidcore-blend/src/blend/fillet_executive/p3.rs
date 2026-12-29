@@ -4809,6 +4809,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         noted_before: i32,
         cause: SolidError,
     ) -> Result<()> {
+        eprintln!("DIAG corner_edges_failure cause={cause:?}");
         // SolidCraft change (the fork's, 41a39ec): a corner that noted why it refused,
         // or one refused as one the blends cannot pass (SM_FILERR_NO_ROOM, noted by
         // the corner), keeps that reason

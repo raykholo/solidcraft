@@ -631,9 +631,11 @@ pub fn exact_mitre_curve(
     // both rounds constant circular ones on straight spines (cylinders), of one radius; the
     // balls' centres at X and the spines' directions
     let Some(round0) = mitre_round(k, target, pseudo, solvers, x, prim, tol)? else {
+        eprintln!("DIAG exact_mitre first round not a cylinder");
         return Ok(false);
     };
     let Some(round1) = mitre_round(k, target, pseudo, solvers, x, mate, tol)? else {
+        eprintln!("DIAG exact_mitre second round not a cylinder");
         return Ok(false);
     };
     let geoms = [round0.geom, round1.geom];
@@ -652,6 +654,7 @@ pub fn exact_mitre_curve(
     let d = c1 - c0;
     let ab = a0.dot(a1);
     let den = 1.0 - ab * ab;
+    eprintln!("DIAG axes centres={centre:?} axes={axis:?} denominator={den:e} tol={tol:e}");
     if den <= EFF_ZERO {
         return Ok(false); // parallel axes: no turn
     }
@@ -659,6 +662,7 @@ pub fn exact_mitre_curve(
     let s2 = (ab * d.dot(a0) - d.dot(a1)) / den;
     let c = c0 + a0 * s1;
     let c2 = c1 + a1 * s2;
+    eprintln!("DIAG axes crossing={c:?} other={c2:?} gap={:e}", c.distance(c2));
     if c.distance(c2) > tol {
         return Ok(false);
     }
@@ -774,6 +778,12 @@ pub fn exact_mitre_curve(
         || x_pnt.distance(pseudo.vertex_point(x)?) > tol
         || s_pnt.distance(pseudo.vertex_point(s)?) > tol
     {
+        eprintln!(
+            "DIAG exact_mitre end mismatch side={:e} crossing={:e} far={:e}",
+            s_pnt1.distance(s_pnt),
+            x_pnt.distance(pseudo.vertex_point(x)?),
+            s_pnt.distance(pseudo.vertex_point(s)?),
+        );
         return Ok(false);
     }
 
@@ -789,6 +799,7 @@ pub fn exact_mitre_curve(
         }
     }
     let Some(m) = m else {
+        eprintln!("DIAG exact_mitre no symmetry plane holding both ends");
         return Ok(false);
     };
     let a = a0;
@@ -869,6 +880,7 @@ pub fn exact_mitre_curve(
         let dropped = surface
             .drop_curve::<NoObject>(k, &domain, &curve, &curve_ivl, tol, false, None, true)?;
         let ([drop], false) = (dropped.uv_curves.as_slice(), dropped.max_drop_to_surf > tol) else {
+            eprintln!("DIAG exact_mitre drop round={ii} gap={:e}", dropped.max_drop_to_surf);
             return Ok(false); // not on that round: its certified intersection
         };
         let at_s = [0.0, 0.5, 1.0, 0.25, 0.75, 0.125, 0.875];
@@ -879,6 +891,7 @@ pub fn exact_mitre_curve(
             let p = curve.evaluate_point(k, curve_ivl.evaluate(s_at))?;
             let Some(found) = foot_on_surface(k, &surface, p, Point2::new(guess.x, guess.y))?
             else {
+                eprintln!("DIAG exact_mitre foot absent round={ii} at={s_at}");
                 return Ok(false);
             };
             if let (Some(uv_slot), Some(on_slot)) = (uv_at.get_mut(kk), on.get_mut(kk)) {
@@ -955,6 +968,7 @@ pub fn exact_mitre_curve(
             }
         }
         let Some(exact) = exact else {
+            eprintln!("DIAG exact_mitre UV form absent round={ii} uv={uv_at:?}");
             return Ok(false); // the round is not parameterized so: its certified intersection
         };
         if let Some(slot) = uvs.get_mut(ii) {
