@@ -7,6 +7,7 @@
 //! | Rust               | Upstream |
 //! |--------------------|----------|
 //! | [`span_bound`]     | (none)   |
+//! | [`one_sided_curve_bound`] | (none) |
 //! | [`turn_about_axis`] | (none)  |
 //! | [`on_circle`]      | (none)   |
 //! | [`meridian_collapse`] | (none) |
@@ -95,20 +96,24 @@
 //! Deviations: not upstream. No recursion: the intervals wait on a work list ([`on_circle`]'s
 //! pieces too, at most [`MAX_CIRCLE_HALVINGS`] deep and [`MAX_CIRCLE_PIECES`] in all, and
 //! [`meridian_collapse`]'s, at most [`MAX_COLLAPSE_HALVINGS`] deep and
-//! [`MAX_COLLAPSE_PIECES`] in all).
+//! [`MAX_COLLAPSE_PIECES`] in all). [`one_sided_curve_bound`] uses at most [`MAX_HALVINGS`]
+//! levels and [`MAX_SEGMENTS`] correspondence pieces.
 
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 use crate::error::{Result, SolidError};
+use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::vector2d::Point2;
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
 use crate::nurbs::b_spline_surface::SurfParamType;
 use crate::nurbs::crv_basic::Curve as NurbCurve;
+use crate::nurbs::knots::MAX_DEGREE as MAX_CURVE_DEGREE;
 use crate::nurbs::math::{gamma, CPoint, NOW};
 use crate::offset::construction::bernstein::{Bernstein2, Binomials, MAX_DEGREE};
+use crate::query::api_queries::curve_closest_point;
 use crate::query::distance_bound::{BezierPatches, Piece};
 use crate::surface::surface::Surface;
 
@@ -692,6 +697,164 @@ pub fn span_bound(
 ) -> Result<f64> {
     let rail_at = |t| rail_curve.evaluate_point(k, t);
     Ok(bound_reaching(k, surf, patches, &rail_at, rail, p, a, b, tol)?.0)
+}
+
+/// A one-sided bound: every point of `a` over `ia` is within the returned distance of
+/// some point of `b` over `ib`. The intervals and parameterisations may differ, and either
+/// curve may be rational with positive weights. This does not bound `b`'s distance to `a`.
+///
+/// Projected nodes only choose a correspondence: between them `b`'s parameter is linear in
+/// `a`'s. Each correspondence is cut at both curves' knots and bounded by `interval_bound`,
+/// treating `b`'s span as a patch constant in its second variable. Thus the same homogeneous
+/// difference, positive-weight hull and rounding bounds as [`span_bound`] certify every point,
+/// independently of the projection's accuracy. A loose correspondence is halved and its new
+/// node projected again. Knot cuts are local to a bound, so a cut's sliding node does not pin
+/// the next correspondence away from the curve.
+///
+/// Returns infinity when the correspondence cannot be proved within `tol` in
+/// [`MAX_HALVINGS`] levels or [`MAX_SEGMENTS`] pieces. No deletion may rely on that result.
+///
+/// # Errors
+///
+/// `Unsupported` without exact 3D B-spline forms, finite increasing intervals inside their
+/// domains, finite nonnegative `tol`, or positive weights; those of decomposition, projection
+/// and the bound. Cancellation is polled before extraction and at every piece.
+pub fn one_sided_curve_bound(
+    k: &Kernel,
+    a: &crate::curve::curve::Curve,
+    ia: &Extent1d,
+    b: &crate::curve::curve::Curve,
+    ib: &Extent1d,
+    tol: f64,
+) -> Result<f64> {
+    k.check_cancelled(OP)?;
+    if !tol.is_finite() || tol < 0.0 {
+        return Err(failed("a curve bound's tolerance must be finite and nonnegative"));
+    }
+    for (curve, interval) in [(a, ia), (b, ib)] {
+        let domain = curve.natural_interval();
+        let lo = interval.min();
+        let hi = interval.max();
+        if !lo.is_finite()
+            || !hi.is_finite()
+            || lo >= hi
+            || !domain.contains_value(lo, 0.0)
+            || !domain.contains_value(hi, 0.0)
+            || curve.dim() != 3
+        {
+            return Err(failed("a curve bound's interval is outside a finite 3D curve"));
+        }
+    }
+    let (Some(a_form), Some(b_form)) = (a.bspline_part(k)?, b.bspline_part(k)?) else {
+        return Err(failed("a curve bound needs exact B-spline forms"));
+    };
+    for nurb in [a_form.nurb_ref()?, b_form.nurb_ref()?] {
+        let degree = nurb.degree();
+        let expected = nurb
+            .cpts()
+            .len()
+            .checked_add(degree)
+            .and_then(|n| n.checked_add(1));
+        if degree > MAX_CURVE_DEGREE || expected != Some(nurb.knots().len()) {
+            return Err(failed("a curve bound's knots do not fit a supported degree"));
+        }
+        let mut previous = f64::NEG_INFINITY;
+        for &t in nurb.knots() {
+            if !t.is_finite() || t < previous {
+                return Err(failed("a curve bound's knots must be finite and ordered"));
+            }
+            previous = t;
+        }
+    }
+    let p = a.evaluate_point(k, ia.min())?;
+    let a_spans = RailSpans::about(a_form.nurb_ref()?, p)?;
+    let b_spans = RailSpans::about(b_form.nurb_ref()?, p)?;
+    let a_knots = a_spans.knots();
+    let lines = [b_spans.knots(), Vec::new()];
+    let node = |t: f64| -> Result<Point2> {
+        let q = a.evaluate_point(k, t)?;
+        let found = curve_closest_point(k, b, q)?.parameter;
+        if !found.is_finite() {
+            return Err(failed("a curve bound's projected parameter is not finite"));
+        }
+        // A point of the trimmed target, even when projection finds a point outside it.
+        Ok(Point2::new(ib.clamp_value(found), 0.0))
+    };
+    let mut work = vec![Segment {
+        uv0: node(ia.min())?,
+        t0: ia.min(),
+        uv1: node(ia.max())?,
+        t1: ia.max(),
+        depth: 0,
+    }];
+    let bi = Binomials::new();
+    let mut budget = MAX_SEGMENTS;
+    let mut worst = 0.0_f64;
+    while let Some(seg) = work.pop() {
+        k.check_cancelled(OP)?;
+        let parts = cut(seg, &lines, &a_knots, false).unwrap_or_else(|| vec![seg]);
+        let mut bound = 0.0_f64;
+        for part in parts {
+            k.check_cancelled(OP)?;
+            let Some(left) = budget.checked_sub(1) else {
+                return Ok(f64::INFINITY);
+            };
+            budget = left;
+            let ta = 0.5 * part.t0 + 0.5 * part.t1;
+            let tb = 0.5 * part.uv0.x + 0.5 * part.uv1.x;
+            let (range, span) = a_spans
+                .spans
+                .iter()
+                .find(|(ab, _)| (ab[0]..=ab[1]).contains(&ta))
+                .ok_or_else(|| failed("a curve bound's source is outside its spans"))?;
+            let (br, bh) = b_spans
+                .spans
+                .iter()
+                .find(|(ab, _)| (ab[0]..=ab[1]).contains(&tb))
+                .ok_or_else(|| failed("a curve bound's target is outside its spans"))?;
+            let piece = Piece {
+                h: bh.clone(),
+                err: b_spans.err,
+                lower: 0.0,
+                depth: 0,
+                uv: [br[0], br[1], 0.0, 1.0],
+            };
+            bound = bound.max(interval_bound(
+                &piece,
+                span,
+                *range,
+                a_spans.err,
+                part.uv0,
+                part.uv1,
+                part.t0,
+                part.t1,
+                &bi,
+            )?);
+        }
+        if bound <= tol {
+            worst = worst.max(bound);
+            continue;
+        }
+        let middle = 0.5 * seg.t0 + 0.5 * seg.t1;
+        if seg.depth >= MAX_HALVINGS || middle <= seg.t0 || middle >= seg.t1 {
+            return Ok(f64::INFINITY);
+        }
+        let uv = node(middle)?;
+        let depth = seg.depth + 1;
+        work.push(Segment {
+            t0: middle,
+            uv0: uv,
+            depth,
+            ..seg
+        });
+        work.push(Segment {
+            t1: middle,
+            uv1: uv,
+            depth,
+            ..seg
+        });
+    }
+    Ok(worst)
 }
 
 /// [`span_bound`], and how many of the surface's patches it translated about `p`; `rail_at` the

@@ -33,17 +33,11 @@
 //! that one vertex for both). So dropping the run removes no imprint or split of B that
 //! C1 does not make too. An interval already dropped never justifies a drop.
 //!
-//! Within the tolerance C2's run and C1 are then one intersection. ARGUED, not proven:
-//! the run's ends and middle are on E within the classification tolerance, and C1 is E
-//! from vertex to vertex, so the run lies within the tolerance of a part of C1 wherever
-//! the run's classification samples it; between samples it rests on the curve staying
-//! within the tolerance of E, which the classification does not check pointwise. No
-//! certified bound covers it today: `coincidence_bound` bounds only two lines or two
-//! B-splines, comparing them at equal parameter values and refusing rational ones, and in
-//! #18166 the whole-edge curve is a rational B-spline parametrised apart from the run (it
-//! gives no bound). Without the
-//! drop that case fails with `RelateConflict`, so a gate on that bound would refuse valid
-//! input again. On B,
+//! Finally, every point of C2's run must be certified within E's zone tolerance of C1's
+//! whole-edge interval by [`crate::nurbs::certificate::one_sided_curve_bound`]. Its
+//! positive-weight rational hull bounds a piecewise correspondence, independent of the two
+//! parameterisations. Classification samples alone never justify deletion. A missing bound
+//! keeps the run, and cancellation propagates. On B,
 //! C1's interval covers the same part of 3D space up to the tolerance, so B keeps E's
 //! imprint from C1. The interval is removed from both faces' classifications; C2's
 //! other intervals (where it leaves E) stay, with the end they share with the run.
@@ -108,8 +102,8 @@
 //! intersection: the curve over the merged run lies within E's zone of E, as the
 //! interval read on E does by its classification. ARGUED, not proven: between test points
 //! the curve is assumed to stay within E's zone (the same assumption the classification
-//! makes between its samples; no certified curve/curve bound covers a rational E, see
-//! above). Where any test point is farther, a classification differs, or another event
+//! makes between its samples; this merge does not use the duplicate-deletion certificate).
+//! Where any test point is farther, a classification differs, or another event
 //! meets P, the intervals stay as they were.
 //!
 //! | Rust | Upstream |
@@ -129,6 +123,7 @@ use crate::intersect::point_class::{
 };
 use crate::kernel::Kernel;
 use crate::math::{Point2, Point3, Vec3, EFF_ZERO};
+use crate::nurbs::certificate::one_sided_curve_bound;
 use crate::nurbs::math::gamma;
 use crate::query::api_queries::curve_closest_point;
 use crate::surface::surface::p2::SurfaceKind;
@@ -348,6 +343,31 @@ fn is_vertex_edge_vertex<O: ClassObject>(ivl: &CurveInterval<O>) -> bool {
         && ivl.end.point_class() == PointClassType::Vertex
 }
 
+/// Proves coverage of the entire run by the retained curve, not just its classification
+/// samples. Missing geometry or an unproved bound keeps the run; cancellation propagates.
+fn run_is_covered<O: ClassObject>(
+    k: &Kernel,
+    g: &impl ClassGeometry<O>,
+    run: &CurveClassification<O>,
+    ivl: &CurveInterval<O>,
+    whole: &CurveClassification<O>,
+    mate: &CurveInterval<O>,
+) -> Result<bool> {
+    let (Some(a), Some(b)) = (
+        run.curve().and_then(|h| g.curve(h)),
+        whole.curve().and_then(|h| g.curve(h)),
+    ) else {
+        return Ok(false);
+    };
+    let Some(tol) = optional_check(ivl.mid.obj_zone_tol_3d(k, g))? else {
+        return Ok(false);
+    };
+    let bound = optional_check(one_sided_curve_bound(
+        k, a, &ivl.interval, b, &mate.interval, tol,
+    ))?;
+    Ok(bound.is_some_and(|d| d.is_finite() && d <= tol))
+}
+
 /// Drops from each face pair that is not coincident every curve interval that runs along
 /// part of an edge of one of the pair's faces when another curve of the same pair has an
 /// interval that is that whole edge on the same face, and keeps every edge or vertex end
@@ -406,6 +426,7 @@ pub(super) fn drop_duplicate_edge_runs<O: ClassObject>(
                             }
                             if is_whole_edge(g, other.at(m)?, ends)
                                 && kept_by(k, g, (run_b, run_a), ll, (other_b, other), m)?
+                                && run_is_covered(k, g, run_a, ivl, other, other.at(m)?)?
                             {
                                 duplicate = true;
                             }
@@ -1494,8 +1515,313 @@ pub(super) fn drop_grazing_edge_spurs<O: ClassObject>(
 
 #[cfg(test)]
 mod tests {
-    use super::optional_check;
-    use crate::error::SolidError;
+    use super::*;
+    use crate::boolean::topology_intersector::p1::FaceIntersection;
+    use crate::intersect::point_class::ClassObjectKind;
+    use crate::nurbs::b_spline_curve::BSplineCurve;
+    use crate::nurbs::crv_basic::Curve as NurbCurve;
+    use crate::nurbs::math::{CPoint, NOW};
+    use crate::surface::surface::Surface;
+    use crate::surface::volume::Volume;
+    use crate::topology::{Edgeuse, EdgeuseOwner, Vertexuse, VertexuseOwner};
+
+    const TOL: f64 = 1e-5;
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Handle {
+        Curve(usize),
+        Edge,
+        Vertex(VertexId),
+        Face,
+    }
+
+    impl ClassObject for Handle {
+        fn class_kind(&self) -> ClassObjectKind {
+            match self {
+                Self::Curve(_) => ClassObjectKind::Curve,
+                Self::Edge => ClassObjectKind::Edge,
+                Self::Vertex(_) => ClassObjectKind::Vertex,
+                Self::Face => ClassObjectKind::Face,
+            }
+        }
+    }
+
+    struct Geometry {
+        brep: Brep,
+        edge: EdgeId,
+        curves: [Curve; 2],
+    }
+
+    impl ClassGeometry<Handle> for Geometry {
+        fn curve(&self, o: Handle) -> Option<&Curve> {
+            if let Handle::Curve(i) = o {
+                self.curves.get(i)
+            } else {
+                None
+            }
+        }
+
+        fn surface(&self, _: Handle) -> Option<&Surface> {
+            None
+        }
+
+        fn volume(&self, _: Handle) -> Option<&Volume> {
+            None
+        }
+
+        fn point(&self, _: Handle) -> Option<Point3> {
+            None
+        }
+
+        fn topology_entity(&self, o: Handle) -> Option<(&Brep, EntityRef)> {
+            let entity = match o {
+                Handle::Edge => EntityRef::Edge(self.edge),
+                Handle::Vertex(v) => EntityRef::Vertex(v),
+                _ => return None,
+            };
+            Some((&self.brep, entity))
+        }
+
+        fn topology_zone_tol_3d(&self, _: Handle) -> Option<f64> {
+            Some(TOL)
+        }
+    }
+
+    fn spline(points: Vec<CPoint>, degree: usize, knots: Vec<f64>) -> Curve {
+        let nurb = NurbCurve::new(points, degree, knots).unwrap();
+        Curve::from(BSplineCurve::from_nurb(nurb, 3, true))
+    }
+
+    fn geometry(curves: [Curve; 2]) -> Result<(Geometry, VertexId, VertexId)> {
+        let mut brep = Brep::new();
+        let v0 = brep.add_vertex(Point3::new(0.0, 0.0, 0.0))?;
+        let v1 = brep.add_vertex(Point3::new(24.0, 0.0, 0.0))?;
+        let edge = brep.add_edge(v0, v1)?;
+        // Edge getters follow the mated edgeuses and their vertexuses, not cached vertices.
+        for vertex in [v0, v1] {
+            let vu = brep.add_vertexuse_record(Vertexuse {
+                vertex: Some(vertex),
+                ..Vertexuse::default()
+            })?;
+            let eu = brep.add_edgeuse_record(Edgeuse {
+                edge: Some(edge),
+                owner: EdgeuseOwner::Shell(None),
+                vertexuse: Some(vu),
+                ..Edgeuse::default()
+            })?;
+            brep.vertexuse_mut(vu)?.owner = VertexuseOwner::Edgeuse(Some(eu));
+            brep.vertex_mut(vertex)?.vertexuses.push(vu);
+            brep.edge_mut(edge)?.edgeuses.push(eu);
+        }
+        Ok((Geometry { brep, edge, curves }, v0, v1))
+    }
+
+    /// E is [0,24] on the X axis. With v = (t-12)/23.65 its whole-edge curve is
+    /// x = 48v/(1+v), weights 1 and 2: a rational curve with a different speed and domain.
+    /// The run has u = (s-0.35)/23.65, x = 0.35+23.65u and
+    /// y = offset + bulge*u*(u-1/2)*(u-1). Its three classification samples have y=offset,
+    /// but at u=1/4 the excursion is 3*bulge/64, and its maximum is
+    /// |bulge|/(12*sqrt(3)). For bulge=0.001 this exceeds TOL, while bulge=0 lies on E.
+    /// These coordinates fully specify the edge/run subproblem; no surface samples certify it.
+    fn curves(bulge: f64, offset: f64, reverse: bool) -> [Curve; 2] {
+        let run = spline(
+            vec![
+                CPoint::new(0.35, offset, 0.0, NOW),
+                CPoint::new(0.35 + 23.65 / 3.0, offset + bulge / 6.0, 0.0, NOW),
+                CPoint::new(0.35 + 2.0 * 23.65 / 3.0, offset - bulge / 6.0, 0.0, NOW),
+                CPoint::new(24.0, offset, 0.0, NOW),
+            ],
+            3,
+            vec![0.35, 0.35, 0.35, 0.35, 24.0, 24.0, 24.0, 24.0],
+        );
+        let p = CPoint::new(0.0, 0.0, 0.0, 1.0);
+        let q = CPoint::new(48.0, 0.0, 0.0, 2.0);
+        let whole = spline(
+            if reverse { vec![q, p] } else { vec![p, q] },
+            1,
+            vec![12.0, 12.0, 35.65, 35.65],
+        );
+        [run, whole]
+    }
+
+    fn classified_pair(
+        k: &Kernel,
+        v0: VertexId,
+        v1: VertexId,
+        reverse: bool,
+    ) -> FacePairIntersection<Handle> {
+        let mut run = CurveClassification::with_curve_interval(
+            k,
+            Handle::Curve(0),
+            Extent1d::from_min_max(0.35, 24.0),
+            TOL,
+        );
+        let mut whole = CurveClassification::with_curve_interval(
+            k,
+            Handle::Curve(1),
+            Extent1d::from_min_max(12.0, 35.65),
+            TOL,
+        );
+        // Face B has no additional imprint or split at either interval's ends.
+        let mut on_b = [run.clone(), whole.clone()];
+        for (i, cc) in on_b.iter_mut().enumerate() {
+            let ivl = cc.at_mut(0).unwrap_or_else(|e| panic!("curve {i}: {e:?}"));
+            for pc in [&mut ivl.start, &mut ivl.mid, &mut ivl.end] {
+                pc.set_class_object(PointClassType::Nothing, Some(Handle::Face));
+            }
+        }
+        let ivl = run.at_mut(0).unwrap();
+        ivl.start
+            .set_class_object(PointClassType::Edge, Some(Handle::Edge));
+        ivl.mid
+            .set_class_object(PointClassType::Edge, Some(Handle::Edge));
+        ivl.end
+            .set_class_object(PointClassType::Vertex, Some(Handle::Vertex(v1)));
+        let (first, last) = if reverse { (v1, v0) } else { (v0, v1) };
+        let ivl = whole.at_mut(0).unwrap();
+        ivl.start
+            .set_class_object(PointClassType::Vertex, Some(Handle::Vertex(first)));
+        ivl.mid
+            .set_class_object(PointClassType::Edge, Some(Handle::Edge));
+        ivl.end
+            .set_class_object(PointClassType::Vertex, Some(Handle::Vertex(last)));
+        let fi = FaceIntersection {
+            curves_3d: vec![Handle::Curve(0), Handle::Curve(1)],
+            cc1: vec![run, whole],
+            cc2: Vec::from(on_b),
+            cc_curves: [Vec::new(), Vec::new(), Vec::new()],
+            this_uv_curves: Vec::new(),
+            other_uv_curves: Vec::new(),
+            points_3d: Vec::new(),
+        };
+        (Handle::Face, Handle::Face, false, fi, Vec::new())
+    }
+
+    #[test]
+    fn duplicate_runs_need_coverage_between_the_classification_samples() {
+        let k = Kernel::default();
+        for (name, bulge, offset, reverse, want) in [
+            ("excursion", 0.001, 0.0, false, 0),
+            ("mirror", -0.001, 0.0, false, 0),
+            ("same edge", 0.0, 0.0, false, 1),
+            ("reversed whole edge", 0.0, 0.0, true, 1),
+            ("nearby within zone", 0.0, 0.25 * TOL, false, 1),
+        ] {
+            let (g, v0, v1) = geometry(curves(bulge, offset, reverse))
+                .unwrap_or_else(|e| panic!("{name}: topology: {e:?}"));
+            let first = edge::vertex(&g.brep, g.edge)
+                .unwrap_or_else(|e| panic!("{name}: first vertex: {e:?}"));
+            let last = edge::other_vertex(&g.brep, g.edge, first)
+                .unwrap_or_else(|e| panic!("{name}: last vertex: {e:?}"));
+            assert_eq!((first, last), (Some(v0), Some(v1)), "{name}: edge ends");
+            let mut pairs = [classified_pair(&k, v0, v1, reverse)];
+            let dropped = drop_duplicate_edge_runs(&k, &g, &mut pairs)
+                .unwrap_or_else(|e| panic!("{name}: delete: {e:?}"));
+            assert_eq!(dropped, want, "{name}");
+            let (_, _, _, fi, _) = &pairs[0];
+            assert_eq!(fi.cc1[0].size(), 1 - want, "{name}: face A");
+            assert_eq!(fi.cc2[0].size(), 1 - want, "{name}: face B");
+            assert_eq!(fi.cc1[1].size(), 1, "{name}: whole edge stays");
+        }
+    }
+
+    #[test]
+    fn one_sided_coverage_keeps_the_target_trim_and_direction() {
+        let k = Kernel::default();
+        let [run, whole] = curves(0.0, 0.0, false);
+        let ia = run.natural_interval();
+        let ib = whole.natural_interval();
+        let d = one_sided_curve_bound(&k, &run, &ia, &whole, &ib, TOL).unwrap();
+        assert!(d <= TOL, "partial run in whole edge: {d}");
+        // E starts at x=0, but the run starts at x=0.35: the opposite direction is not close.
+        let d = one_sided_curve_bound(&k, &whole, &ib, &run, &ia, TOL).unwrap();
+        assert!(d > TOL, "whole edge is not contained in the run: {d}");
+        // Half the target's parameter interval ends at x=48*(1/2)/(1+1/2)=16.
+        // The run still reaches x=24, so its distance to this trim reaches 8.
+        let trim = Extent1d::from_min_max(12.0, 23.825);
+        let d = one_sided_curve_bound(&k, &run, &ia, &whole, &trim, TOL).unwrap();
+        assert!(d > TOL, "the untrimmed target must not justify deletion: {d}");
+    }
+
+    #[test]
+    fn rational_arcs_are_covered_across_target_knots_in_both_orientations() {
+        let k = Kernel::default();
+        let w = 0.5_f64.sqrt();
+        for sign in [1.0, -1.0] {
+            // The target is the upper (or mirrored lower) unit semicircle, two exact
+            // rational quadratic quarters. The source is the same semicircle in reverse,
+            // with its interior knot at 12.175 instead of the target's 23.825.
+            // Both radii are 1 and their one-sided distance is exactly zero.
+            let target = spline(
+                vec![
+                    CPoint::new(1.0, 0.0, 0.0, 1.0),
+                    CPoint::new(w, sign * w, 0.0, w),
+                    CPoint::new(0.0, sign, 0.0, 1.0),
+                    CPoint::new(-w, sign * w, 0.0, w),
+                    CPoint::new(-1.0, 0.0, 0.0, 1.0),
+                ],
+                2,
+                vec![12.0, 12.0, 12.0, 23.825, 23.825, 35.65, 35.65, 35.65],
+            );
+            let source = spline(
+                vec![
+                    CPoint::new(-1.0, 0.0, 0.0, 1.0),
+                    CPoint::new(-w, sign * w, 0.0, w),
+                    CPoint::new(0.0, sign, 0.0, 1.0),
+                    CPoint::new(w, sign * w, 0.0, w),
+                    CPoint::new(1.0, 0.0, 0.0, 1.0),
+                ],
+                2,
+                vec![0.35, 0.35, 0.35, 12.175, 12.175, 24.0, 24.0, 24.0],
+            );
+            let d = one_sided_curve_bound(
+                &k,
+                &source,
+                &source.natural_interval(),
+                &target,
+                &target.natural_interval(),
+                TOL,
+            )
+            .unwrap_or_else(|e| panic!("arc mirror {sign}: {e:?}"));
+            assert!(d <= TOL, "arc mirror {sign}: {d}");
+        }
+    }
+
+    #[test]
+    fn a_curve_bound_rejects_invalid_inputs_and_polls_cancellation() {
+        let mut k = Kernel::default();
+        let [run, whole] = curves(0.0, 0.0, false);
+        let ia = run.natural_interval();
+        let ib = whole.natural_interval();
+        for tol in [f64::NAN, f64::INFINITY, -1.0] {
+            assert!(
+                one_sided_curve_bound(&k, &run, &ia, &whole, &ib, tol).is_err(),
+                "{tol}"
+            );
+        }
+        for weight in [0.0, -1.0, f64::NAN] {
+            let bad = spline(
+                vec![
+                    CPoint::new(0.0, 0.0, 0.0, weight),
+                    CPoint::new(24.0, 0.0, 0.0, 1.0),
+                ],
+                1,
+                vec![12.0, 12.0, 35.65, 35.65],
+            );
+            assert!(
+                one_sided_curve_bound(&k, &run, &ia, &bad, &ib, TOL).is_err(),
+                "weight {weight}"
+            );
+        }
+        let outside = Extent1d::from_min_max(0.0, 24.0);
+        assert!(one_sided_curve_bound(&k, &run, &outside, &whole, &ib, TOL).is_err());
+        let token = crate::kernel::CancelToken::new();
+        token.cancel();
+        k.set_cancel_token(token);
+        assert!(one_sided_curve_bound(&k, &run, &ia, &whole, &ib, TOL)
+            .unwrap_err()
+            .is_cancelled());
+    }
 
     #[test]
     fn optional_check_maps_non_cancel_errors_and_propagates_cancellation() {
