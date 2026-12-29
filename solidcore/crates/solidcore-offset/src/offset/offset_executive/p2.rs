@@ -2084,6 +2084,84 @@ pub(crate) struct CrossedCrease {
     pub(crate) kept: (Vec3, Vec3),
 }
 
+/// A vertex of four faces, one of them moved: in the cycle `moved, a, c, b`, `c` touches the moved
+/// face only there.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FourFaces {
+    /// Where the vertex is.
+    pub(crate) point: Vec3,
+    /// `a` and `b`, each with the far end of its edge on the moved face.
+    pub(crate) beside: [(FaceId, Vec3); 2],
+    /// `c`.
+    pub(crate) across: FaceId,
+    /// The edges `c` has with `a` and with `b`.
+    pub(crate) creases: [EdgeId; 2],
+}
+
+impl FourFaces {
+    /// The corner at vertex `v` of face `moved`; `None` where it is no such vertex, or where a
+    /// second face of `all_moved` is at it.
+    pub(crate) fn at(
+        b: &Brep,
+        v: VertexId,
+        moved: FaceId,
+        all_moved: &[FaceId],
+    ) -> Result<Option<Self>> {
+        let incident = crate::topology::vertex::faces(b, v)?;
+        let [_, _, _, _] = incident.as_slice() else {
+            return Ok(None);
+        };
+        if incident
+            .iter()
+            .any(|&f| f != moved && all_moved.contains(&f))
+        {
+            return Ok(None);
+        }
+        let point = crate::topology::vertex::point(b, v)?;
+        let mut sides = Vec::new();
+        let mut spokes = Vec::new();
+        for e in crate::topology::vertex::edges(b, v, None)? {
+            let faces = crate::topology::edge::faces(b, e, None)?;
+            let &[f, g] = faces.as_slice() else {
+                continue;
+            };
+            if f != moved && g != moved {
+                spokes.push((e, [f, g]));
+                continue;
+            }
+            let other = if f == moved { g } else { f };
+            let (start, end) = crate::topology::edge::start_end_vertices(b, e)?;
+            if let Some(far) = [start, end].into_iter().flatten().find(|&w| w != v) {
+                sides.push((other, crate::topology::vertex::point(b, far)?));
+            }
+        }
+        let &[first, second] = sides.as_slice() else {
+            return Ok(None);
+        };
+        let Some(&across) = incident
+            .iter()
+            .find(|&&f| f != moved && f != first.0 && f != second.0)
+        else {
+            return Ok(None);
+        };
+        let crease = |f: FaceId| {
+            spokes
+                .iter()
+                .find(|(_, pair)| pair.contains(&f) && pair.contains(&across))
+                .map(|&(e, _)| e)
+        };
+        let (Some(at_first), Some(at_second)) = (crease(first.0), crease(second.0)) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            point,
+            beside: [first, second],
+            across,
+            creases: [at_first, at_second],
+        }))
+    }
+}
+
 impl OffsetExecutive {
     /// Name the planar face of an unmated plane/cylinder edge when the outward offset
     /// supports are disjoint around that edge. The merge can remove an unmated edge
@@ -4199,8 +4277,8 @@ impl OffsetExecutive {
     }
 
     /// Where continuing the moved face's old neighbours crosses a kept plane at a
-    /// four-face vertex: the corner they would meet the moved face in, past that plane. In the cycle `moved, a, c, b`, `c` touches `moved` only
-    /// at the vertex. Its crease with `a` or `b` must become a new edge of the moved
+    /// four-face vertex: the corner they would meet the moved face in, past that plane. In the
+    /// cycle `moved, a, c, b`, `c` touches `moved` only at the vertex. Its crease with `a` or `b` must become a new edge of the moved
     /// face if the new intersection of `a` and `b` lies across `c` from that old edge.
     /// Joining a different corner does not construct that edge: leave this move to
     /// the operation without the join. Ordinary three-face corners and the five-face
@@ -4233,47 +4311,15 @@ impl OffsetExecutive {
         let mut crossed = Vec::new();
         for v in crate::topology::face::p4::vertices(original, moved, None, false, None)? {
             kernel.check_cancelled(OP_EXTENDED)?;
-            let incident = crate::topology::vertex::faces(original, v)?;
-            let [_, _, _, _] = incident.as_slice() else {
+            let Some(corner) = FourFaces::at(original, v, moved, &self.moved_faces)? else {
                 continue;
             };
-            if incident
-                .iter()
-                .any(|&f| f != moved && self.moved_faces.contains(&f))
-            {
-                continue;
-            }
-            let point = crate::topology::vertex::point(original, v)?;
-            let mut sides = Vec::new();
-            let mut spokes = Vec::new();
-            for e in crate::topology::vertex::edges(original, v, None)? {
-                let faces = crate::topology::edge::faces(original, e, None)?;
-                let &[a, b] = faces.as_slice() else {
-                    continue;
-                };
-                if a != moved && b != moved {
-                    spokes.push([a, b]);
-                    continue;
-                }
-                let other = if a == moved { b } else { a };
-                let (start, end) = crate::topology::edge::start_end_vertices(original, e)?;
-                if let Some(far) = [start, end].into_iter().flatten().find(|&w| w != v) {
-                    sides.push((other, crate::topology::vertex::point(original, far)?));
-                }
-            }
-            let &[(a, pa), (b, pb)] = sides.as_slice() else {
-                continue;
-            };
-            let Some(&c) = incident.iter().find(|&&f| f != moved && f != a && f != b) else {
-                continue;
-            };
-            if ![a, b].iter().all(|&f| {
-                spokes
-                    .iter()
-                    .any(|pair| pair.contains(&f) && pair.contains(&c))
-            }) {
-                continue;
-            }
+            let FourFaces {
+                point,
+                beside: [(a, pa), (b, pb)],
+                across: c,
+                ..
+            } = corner;
             let mut normals = Vec::new();
             for f in [a, b, c] {
                 if let Some(SurfaceKind::Plane(plane)) =

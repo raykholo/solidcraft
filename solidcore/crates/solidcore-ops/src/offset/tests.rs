@@ -31710,7 +31710,7 @@ fn a_local_refusal_without_an_unasked_section_runs_once() {
     assert_eq!(got, Err(Error::Unsupported("no gap")));
     assert_eq!(calls, 1);
     // No observation leaks from a completed attempt into the next operation.
-    let (_, met) = session::noting_local_sections(|| {
+    let ((), met) = session::noting_local_sections(|| {
         run("unasked section", |k| {
             k.note_unasked_local_section();
             Ok(())
@@ -31728,8 +31728,8 @@ fn a_local_refusal_without_an_unasked_section_runs_once() {
     assert_eq!(got, Err(Error::Unsupported("no gap")));
     assert!(!met);
     assert_eq!(calls, 2);
-    let (_, outer_met) = session::noting_local_sections(|| {
-        let (_, nested_met) = session::noting_local_sections(|| {
+    let ((), outer_met) = session::noting_local_sections(|| {
+        let ((), nested_met) = session::noting_local_sections(|| {
             run("nested unasked section", |k| {
                 k.note_unasked_local_section();
                 Ok(())
