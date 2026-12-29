@@ -6260,6 +6260,52 @@ mod tests {
         assert!((merged[1].area() - 6.0).abs() < 1e-12);
     }
 
+    fn probe_rect(lines: [f64; 2], splines: &[Vec<Vec2>]) -> (Vec<Region2>, Vec<Region2>) {
+        let [w, h] = lines;
+        let mut sk = Sketch::new();
+        for (a, b) in [((0.0, 0.0), (w, 0.0)), ((w, 0.0), (w, h)), ((w, h), (0.0, h)), ((0.0, h), (0.0, 0.0))] {
+            sk.add_line(Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), None, None, None).unwrap();
+        }
+        for pts in splines {
+            let pts = pts.iter().map(|p| sk.add_point(*p, None).unwrap()).collect();
+            sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None).unwrap();
+        }
+        let found: Vec<Region2> = find_profiles_checked(&sk).profiles.into_iter().map(|p| p.region).collect();
+        let merged = merge_regions(&found);
+        (found, merged)
+    }
+    fn probe_show(rs: &[Region2]) -> String {
+        rs.iter().map(|r| format!("[{:.9} h{} {}]", r.area(), r.holes.len(), r.outer.segs.iter().map(|s| match s { Seg2::Line { a, b } => format!("L{:.7},{:.7}>{:.7},{:.7} ", a.x, a.y, b.x, b.y), s => format!("C{:.7},{:.7}>{:.7},{:.7} ", s.start().x, s.start().y, s.end().x, s.end().y) }).collect::<String>())).collect::<Vec<_>>().join(" ")
+    }
+    #[test]
+    fn probe_39699_union() {
+        let v = Vec2::new;
+        let one = [vec![v(0.0, 27.185215353063974), v(18.30710599014137, 30.814665385846464), v(36.61421198028274, 26.101579228897457), v(54.921317970424106, 43.16779848980592)],
+            vec![v(0.0, 27.185215353063974), v(18.30710599014137, 30.814655970849877), v(36.61421198028274, 26.10157617890356), v(54.921317970424106, 43.16779848980592)]];
+        let (f, m) = probe_rect([54.921317970424106, 74.68165052872297], &one);
+        println!("PG ONE found {} merged {}", probe_show(&f), probe_show(&m));
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut r = move || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 11) as f64 / (1u64 << 53) as f64 };
+        let (mut bad, mut shown) = (0, 0);
+        for i in 0..4000 {
+            let (w, h) = (20.0 + 100.0 * r(), 20.0 + 100.0 * r());
+            let n = 3 + (r() * 3.0) as usize;
+            let copies = if r() < 0.7 { 2 } else { 3 };
+            let shared = r() < 0.6;
+            let size = 10f64.powf(-6.5 + 3.5 * r());
+            let base: Vec<Vec2> = (0..n).map(|k| v(w * k as f64 / (n - 1) as f64, h * (0.25 + 0.5 * r()))).collect();
+            let sp: Vec<Vec<Vec2>> = (0..copies).map(|c| base.iter().enumerate().map(|(k, p)| if c == 0 || (shared && (k == 0 || k == n - 1)) { *p } else { v(p.x, p.y + size * (2.0 * r() - 1.0)) }).collect()).collect();
+            let (f, m) = probe_rect([w, h], &sp);
+            let on = |s: &Seg2| matches!(s, Seg2::Line { .. }); let ok = m.len() == 1 && m[0].holes.is_empty() && m[0].outer.segs.iter().all(on) && (m[0].outer.segs.iter().map(Seg2::length).sum::<f64>() - 2.0 * (w + h)).abs() < 1e-6 && (m[0].area() - w * h).abs() < 1e-6;
+            if !ok {
+                bad += 1;
+                println!("PG BAD {i} n={n} copies={copies} shared={shared} size={size:.2e} found={} merged={} area {:.2e}", f.len(), m.len(), m.iter().map(Region2::area).sum::<f64>() - w * h);
+                if shown < 8 { shown += 1; println!("PG   found {}\nPG   merged {}", probe_show(&f), probe_show(&m)); }
+            }
+        }
+        println!("PG TOTAL bad {bad}");
+    }
+
     /// The same profiles, in the same order, with the same curves, holes, geometry and ids.
     fn assert_same(got: &[Profile], want: &[Profile]) {
         assert_eq!(got.len(), want.len());
