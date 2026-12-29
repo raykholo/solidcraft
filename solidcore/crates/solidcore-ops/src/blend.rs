@@ -14478,6 +14478,10 @@ fn leaving_what_stands(
             let leans = stands_leaning(k, b, &f.frame, deep, p.tolerance)?;
             Ok(Ok::<_, Error>((there, leans)))
         })??;
+        eprintln!(
+            "DIAG standing footprints={} leans={leans} frame={:?} across={:?} keep_all={keep_all}",
+            footprints.len(), f.frame, f.across
+        );
         // (whole, past the band's edges too: a side of the layer is none of its own)
         let columns = if leans {
             let whole = crate::boolean::boolean(
@@ -14510,12 +14514,19 @@ fn leaving_what_stands(
             // (with `keep_all` too, nothing the leaning columns leave may come loose: the caller
             // refuses such a result, where the square ones can still give one)
             Ok(Some(made)) if holds(&made)? && (!keep_all || made.solid_count()? <= most) => {
+                eprintln!("DIAG leaning accepted solids={:?}", made.solid_count());
                 return Ok(Some(made))
             }
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
-            Ok(_) | Err(_) => {}
+            Ok(Some(made)) => eprintln!(
+                "DIAG leaning rejected solids={:?} loose={loose} most={most} keep_all={keep_all}",
+                made.solid_count()
+            ),
+            Ok(None) => eprintln!("DIAG leaning construction empty"),
+            Err(e) => eprintln!("DIAG leaning construction error={e:?}"),
         }
     }
+    eprintln!("DIAG square continuation");
     let Some(made) = less_what_stands(out, pieces, p, &found, &[])? else {
         return Ok(None);
     };
@@ -14570,6 +14581,7 @@ fn less_what_stands(
 ) -> Result<Option<Body>> {
     let mut kept = Vec::new();
     let mut slanted = Vec::new();
+    let mut result = out.copy()?;
     for (i, (f, footprints)) in found.iter().enumerate() {
         // the layer first, so no side of what stands is left for its column's sides to meet
         kept.push(layer_past(p, f, f.across)?);
@@ -14583,13 +14595,31 @@ fn less_what_stands(
         }
         for c in columns {
             if footprints.iter().any(|x| c.stands_on(x)) {
+                // A starting cap can cut the footprint. Carry its missing corner down to
+                // the support plane too: keeping only the old material leaves a notch there.
+                if let Some(levels) = c.fill {
+                    eprintln!("DIAG fill begin levels={levels:?}");
+                    let below = crate::prism::extrude_in_frame(&c.frame, &c.region, levels)?;
+                    if let Some(gap) = crate::boolean::boolean(
+                        below,
+                        layer_past(p, f, f.across)?,
+                        crate::BooleanOp::Intersect,
+                    )? {
+                        eprintln!("DIAG fill gap volume={:?}", gap.volume(1e-12));
+                        let Some(filled) =
+                            crate::boolean::boolean(result, gap, crate::BooleanOp::Union)?
+                        else {
+                            return Ok(None);
+                        };
+                        result = filled;
+                    }
+                }
                 let column = crate::prism::extrude_in_frame(&c.frame, &c.region, c.levels)?;
                 slanted.push((f, column));
             }
         }
     }
     // the pieces the cut took, whole: what is kept can cover the inside point, or part one
-    let mut result = out.copy()?;
     for piece in pieces {
         let mut taken = Some(piece.copy()?);
         for k in &kept {
