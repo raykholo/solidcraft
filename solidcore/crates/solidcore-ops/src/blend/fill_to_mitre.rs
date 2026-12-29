@@ -175,9 +175,12 @@ pub(super) fn join(
         // The other end alternative can already be present except for an opening.
         // Filling that void would put the pocket back and can discard a needed fill
         // joined earlier in this loop. Certify the omission before attempting the union.
+        eprintln!("P42647 join missing volume={:?} counts={:?} bounds={:?} piece={:?}", missing.volume(1e-9), missing.counts(), missing.bounds(), piece.volume(1e-9));
         let failed = crate::session::failed_so_far();
         let note = crate::session::note();
-        match omitted_in_opening(original, &missing, fill) {
+        let omitted = omitted_in_opening(original, &missing, fill);
+        eprintln!("P42647 join omitted {omitted:?}");
+        match omitted {
             Ok(true) => continue,
             Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
                 return Err(e);
@@ -197,6 +200,7 @@ pub(super) fn join(
             return Ok(None);
         };
         out = joined;
+        eprintln!("P42647 join joined volume={:?} counts={:?} hidden={:?}", out.volume(1e-9), out.counts(), any_hidden(&out));
         if any_hidden(&out)? {
             return Ok(None);
         }
@@ -204,7 +208,9 @@ pub(super) fn join(
     if out.solid_count()? != solids {
         return Ok(None);
     }
-    with_body(CALL, &out, |k, b| done(k, b, expect, options.contract))??;
+    let finished = with_body(CALL, &out, |k, b| done(k, b, expect, options.contract));
+    eprintln!("P42647 join done {}", matches!(finished, Ok(Ok(_))));
+    finished??;
     let made = take_step_end_faces(&out)?;
     if !body.take_from_unchanged(&out, seen) {
         return Err(Error::ChangedMeanwhile);
@@ -258,9 +264,11 @@ fn unfilled_in_openings(
     contract: Contract,
 ) -> Result<bool> {
     for fill in fills {
-        if read_body(CALL, rounded, |k, b| {
+        let elsewhere = read_body(CALL, rounded, |k, b| {
             Ok(Ok::<_, Error>(kernel::ends_elsewhere(k, b, fill)?))
-        })?? {
+        })??;
+        eprintln!("P42647 check elsewhere={elsewhere} runs_on={}", fill.runs_on);
+        if elsewhere {
             continue;
         }
         let Some(piece) = piece(fill, contract)? else {
@@ -277,6 +285,7 @@ fn unfilled_in_openings(
         };
         // A pocket may cut a corner off a piece that is otherwise there: only what is
         // missing has to be the pocket's.
+        eprintln!("P42647 check missing volume={:?} counts={:?} bounds={:?}", missing.volume(1e-9), missing.counts(), missing.bounds());
         if omitted_in_opening(original, &missing, fill)? {
             continue;
         }

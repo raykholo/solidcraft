@@ -62,16 +62,12 @@ pub struct FillToMitre {
     /// The same of the wall that runs on down to that flat, where the two flats meet past the
     /// round's contact with it.
     pub wall: Option<[Vec3; 2]>,
-<<<<<<< HEAD
     /// A point of each of the two walls the edge stands between, and that wall's outward normal.
     pub walls: [[Vec3; 2]; 2],
-||||||| ac20dbb7007e
-=======
     /// Where the round leaves the two walls in the plane square to its edge at the edge's end.
     pub leaves: [Point3; 2],
     /// Whether the edge the two flats meet in is rounded too: the round runs on along it.
     pub runs_on: bool,
->>>>>>> refs/fork-heads/pr43929
 }
 
 /// One wall of the corner where the edge ends: the wall, the flat its foot runs onto, and the
@@ -565,13 +561,9 @@ fn piece(section: Section, own: Wall, other: Wall, tol: f64) -> Option<FillToMit
         inside,
         end: [over.at, over.normal],
         wall,
-<<<<<<< HEAD
         walls: [[at, own.normal], [at, other.normal]],
-||||||| ac20dbb7007e
-=======
         leaves: [own_at, other_at],
         runs_on: false,
->>>>>>> refs/fork-heads/pr43929
     })
 }
 
@@ -746,6 +738,12 @@ pub fn in_opening(
                 return Ok(false);
             }
         }
+    }
+    eprintln!("P42647 fill walls {:?}", fill.walls);
+    for o in openings {
+        let own = fill.walls.iter().all(|&wall| o.walls.iter().any(|&w| same_plane(w, wall, contact)));
+        let least = o.walls.iter().map(|&[at, n]| hull.iter().map(|&(p, _)| (p - at).dot(n) / n.length()).fold(f64::INFINITY, f64::min)).collect::<Vec<_>>();
+        eprintln!("P42647 opening walls={} own={own} contact={contact} least={least:?}", o.walls.len());
     }
     Ok(openings.iter().any(|opening| {
         opening.walls.len() >= 3

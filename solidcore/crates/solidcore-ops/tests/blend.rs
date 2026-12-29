@@ -277,6 +277,33 @@ fn blends_of_two_inside_edges_in_line_meet_in_either_order() {
     }
 }
 
+/// One logged run.
+#[test]
+fn rim_rounds_logged() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    all_fixes();
+    let (h, w, c) = (21.771904880095313, 8.88223697334175, 1.7136086881980015);
+    let (big, small) = (3.160318976478205, 1.9645969141080362);
+    for (order, big) in [([0, 1], big), ([1, 0], big), ([0, 1], 1.5)] {
+        let body = make_box([-35.0, -35.0, 0.0], [70.0, 70.0, h]).unwrap();
+        let tool = make_box([-w, -w, 0.0], [2.0 * w, 2.0 * w, h]).unwrap();
+        let body = boolean(body, tool, BooleanOp::Subtract).unwrap().unwrap();
+        let rim = [[w, 0.0, h], [-w, 0.0, h], [0.0, w, h], [0.0, -w, h]].map(|p| edge_at(&body, p));
+        blend(&body, Blend::Chamfer, &rim, &[c], &[], Corners::Filled).unwrap();
+        let before = volume(&body);
+        for i in order {
+            let mid = w + 0.5 * c;
+            let at = [[mid, mid, h - 0.5 * c], [w, w, 0.5 * (h - c)]][i];
+            let size = [big, small][i];
+            eprintln!("P42647 RIM {order:?} step {i} size {size}");
+            match blend(&body, Blend::Round, &[edge_at(&body, at)], &[size], &[], Corners::Filled) {
+                Ok(_) => eprintln!("P42647 RIM added {} valid {}", volume(&body) - before, body.check(CheckLevel::All).unwrap().is_valid()),
+                Err(e) => { eprintln!("P42647 RIM REFUSED {e:?}"); break; }
+            }
+        }
+    }
+}
+
 /// An upright round wider than the walls it stands between stays refused beside a rounded
 /// sloping edge, and leaves the part as it was.
 #[test]
