@@ -778,6 +778,7 @@ mod imp {
         let end_cap: Vec<bool> = r.faces.iter().map(|face| end.is_some_and(|e| on(face, e))).collect();
         let mut swept: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
         for (e, piece) in &matched {
+            eprintln!("P907 edge {e} piece {piece} faces {:?}", faces_on(*e).collect::<Vec<_>>());
             for f in faces_on(*e) {
                 if !start_cap.get(f).copied().unwrap_or(false)
                     && !end_cap.get(f).copied().unwrap_or(false)
@@ -801,6 +802,7 @@ mod imp {
             for (j, s) in inside.iter().enumerate() {
                 let d = |f: usize| ds.get(f).and_then(|d| d.get(j).copied().flatten()).unwrap_or(f64::INFINITY);
                 let nearest = (0..n).map(d).fold(f64::INFINITY, f64::min);
+                eprintln!("P907 seed {j} piece {} at {:?} reach {reach:e} tol {tol:e} near {:?}", s.piece, s.at, (0..n).map(|f| (f, d(f))).filter(|x| x.1.is_finite()).collect::<Vec<_>>());
                 for f in (0..n).filter(|f| d(*f) <= reach && d(*f) <= nearest + tol) {
                     if !start_cap.get(f).copied().unwrap_or(false)
                         && !end_cap.get(f).copied().unwrap_or(false)
@@ -3833,6 +3835,10 @@ mod imp {
             })
             .collect();
         let roles = roles(&body, start, Some(&last.0), &seeds(start, &columns, |q| q), inside, false)?;
+        eprintln!("P907 columns {:?}", columns.iter().map(|c| (c.numbers.clone(), start.to_world(c.seg.point_at(0.5)))).collect::<Vec<_>>());
+        for (f, r) in roles.iter().enumerate() {
+            eprintln!("P907 face {f} {r:?} {:?}", body.kernel_record().faces.get(f).map(|x| crate::body::v3(body.kernel_record().vertices[0].point).dist(Vec3::ZERO)).is_some());
+        }
         with_history(body, &roles, &columns)
     }
 
