@@ -2239,16 +2239,20 @@ fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, 
     let mut reached = Vec::new();
     let attempt = |length: f64| -> Attempted<_> {
         // built long to be cut back to the target: no distance to say anything about
+        eprintln!("DIAG up-to attempt length={length}, picks={at:?}, faces={}", body.face_count());
         let (long, grown, free, _, _) = continued(body, at, picked, length, mode, false)?;
+        eprintln!("DIAG up-to continued length={length}");
         let cut = match cut_back(body, &long, &grown, tool) {
             Ok(cut) => cut,
             Err(e @ KernelError::Invalid(_)) => {
+                eprintln!("DIAG up-to cut missed length={length}: {e}");
                 missed.get_or_insert(e);
                 return Ok(None);
             }
             Err(e) => return Err(e.into()),
         };
         let tol = far_tolerance(body.size(), length);
+        eprintln!("DIAG up-to cut ready length={length}");
         if keeps_far_edge(body, &long, Some(&grown), &cut, tol)? {
             if matches!(tool, SplitTool::Face { .. }) {
                 remember_cut(&cut, &mut reached)?;

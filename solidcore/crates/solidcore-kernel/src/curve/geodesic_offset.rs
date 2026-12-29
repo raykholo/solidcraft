@@ -333,6 +333,7 @@ fn fitted(
                     .distance(truth(mid)?),
             );
         }
+        eprintln!("DIAG geodesic fit stations={count}, worst={worst}, tolerance={tolerance}");
         if worst <= tolerance || count >= MAX_STATIONS {
             return Ok(GeodesicOffset {
                 curve: fit,
@@ -436,10 +437,12 @@ pub fn geodesic_from(
                 _ => false,
             };
             if next.0.distance(last.0) <= shoot.settle && same_stop {
+                eprintln!("DIAG corner integration length={s}, steps={steps}, stopped={stopped:?}");
                 return Ok(next);
             }
             last = next;
         }
+        eprintln!("DIAG corner integration unsettled length={s}, steps={steps}");
         Err(GeodesicError::Kernel(SolidError::NotConverged {
             operation: OP,
             iterations: u32::try_from(MAX_STEPS).unwrap_or(u32::MAX),
@@ -1208,6 +1211,7 @@ impl Shoot<'_> {
             let d = self.derivs(end, (-a, -b))?;
             let next = d.p;
             if next.distance(last) <= self.settle {
+                eprintln!("DIAG offset integration distance={}, station={t}, steps={steps}", self.distance);
                 let n =
                     d.su.cross(d.sv)
                         .unitize()
@@ -1223,6 +1227,7 @@ impl Shoot<'_> {
             }
             last = next;
         }
+        eprintln!("DIAG offset integration unsettled distance={}, station={t}, steps={steps}", self.distance);
         Err(GeodesicError::Kernel(SolidError::NotConverged {
             operation: OP,
             iterations: u32::try_from(MAX_STEPS).unwrap_or(u32::MAX),

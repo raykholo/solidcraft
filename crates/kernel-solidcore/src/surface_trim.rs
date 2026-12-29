@@ -937,7 +937,10 @@ pub fn extended_to_meet(a: &Body, b: &Body, keep_a: TrimKeep, keep_b: TrimKeep, 
     match mutual_trim_noted(a, b, keep_a, keep_b, true, sides) {
         Ok((ta, tb, further)) => Ok(([a_short.then_some(ta), b_short.then_some(tb)], further)),
         Err(e) if work_stopped(&e) => Err(e),
-        Err(_) => Ok(none),
+        Err(e) => {
+            eprintln!("DIAG preliminary extension suppressed: short=({a_short},{b_short}), {e}");
+            Ok(none)
+        }
     }
 }
 

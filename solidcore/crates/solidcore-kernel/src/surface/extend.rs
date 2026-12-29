@@ -277,6 +277,48 @@ impl Surface {
             && n.max().x == dom.max().x
             && n.max().y == dom.max().y)
     }
+
+    /// Whether a rectangular subface can grow naturally past `side` by the whole-box
+    /// construction. Only shortening perpendicular to the growth is allowed: both ends
+    /// along the growth must still be the support's ends. On an orthogonal translation
+    /// product, the parameter lines are geodesics square to the boundary, so this is
+    /// also the constant-distance trim construction. The caller must establish that
+    /// the face really is the rectangle `dom`, without holes.
+    ///
+    /// # Errors
+    ///
+    /// Those of the natural box and exact uniform-distance queries.
+    pub fn can_extend_rectangular_side(
+        &self,
+        k: &Kernel,
+        dom: &Extent2d,
+        side: BoxSide,
+        how: Continuity,
+    ) -> Result<bool> {
+        if how != Continuity::Natural
+            || !matches!(
+                self.kind(),
+                SurfaceKind::BSpline(_) | SurfaceKind::SurfOfExtrusion(_)
+            )
+        {
+            return Ok(false);
+        }
+        let n = self.natural_uv_domain_with_nurb(k)?;
+        let inside = n.min().x <= dom.min().x
+            && n.min().y <= dom.min().y
+            && dom.max().x <= n.max().x
+            && dom.max().y <= n.max().y
+            && dom.min().x < dom.max().x
+            && dom.min().y < dom.max().y;
+        let full = if side.is_u() {
+            dom.min().x == n.min().x && dom.max().x == n.max().x
+        } else {
+            dom.min().y == n.min().y && dom.max().y == n.max().y
+        };
+        let accepted = inside && full && self.distance_is_uniform(k, side, how)?;
+        eprintln!("DIAG rectangle side={side:?}, inside={inside}, full={full}, accepted={accepted}, face={dom:?}, support={n:?}");
+        Ok(accepted)
+    }
 }
 
 impl Surface {

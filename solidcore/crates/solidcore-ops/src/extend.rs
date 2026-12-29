@@ -33,6 +33,9 @@
 //! surface as a trimmed face does (below), and where that cannot be built grows its surface as
 //! before, said so ([`ExtendNote::MiddleOnly`]). A caller that grows a sheet's faces one by one
 //! and sews them asks the middle ([`Measure::AtMiddle`]).
+//! A rectangular trim shortened only along the side grows the same way for a Natural
+//! continuation of a B-spline or extrusion with exactly orthogonal translated rows: the picked side
+//! still lies at the support's end, and the other three trim bounds stay fixed.
 //!
 //! A face on a curved surface that is not its surface's whole box, or whose edge is not all of
 //! one side of it (a trimmed edge), or that has holes, grows its trim within the surface the
@@ -64,12 +67,13 @@ use solidcore::surface::surface::Surface;
 use solidcore::topology::brep::p1 as brep_p1;
 use solidcore::topology::brep::p3 as brep_p3;
 use solidcore::topology::brep::sheet::{
-    merged_faces, one_surface, preserve_side_splits, sheet_of, sheet_on, Pieces,
+    merged_faces, one_surface, preserve_side_splits, sheet_of, sheet_on, sheet_on_box, Pieces,
 };
 use solidcore::topology::brep::side_extend::{extended_side, faces_of};
 use solidcore::topology::brep::trim_extend::corner::corner_distances;
 use solidcore::topology::brep::trim_extend::curved::{
-    extend_closed_cylindrical_rim, extend_trim_on_surface, extend_trim_past_the_sides_told,
+    check_trim_outline, extend_closed_cylindrical_rim, extend_trim_on_surface,
+    extend_trim_past_the_sides_told,
 };
 use solidcore::topology::brep::trim_extend::turn::room_to_a_turn;
 /// The room a sheet's edges have round their cylinder ([`extend_room_to_a_turn`]).
@@ -554,7 +558,7 @@ fn one_face(
         // within the surface, the surface continued past its box where the trim needs it
         // (a flat run-off is not the trim grown along the bending surface: it is refused with
         // its own reason, for the caller to build from the edge)
-        let grow = match whole_box_side(k, b, f, &surf, &dom, holed, picked)? {
+        let grow = match whole_box_side(k, b, f, &surf, &dom, holed, picked, how)? {
             Ok(s) => s,
             Err(e) if trimmed_within(&e) && how == Continuity::Ruled => {
                 return Ok(Err(Error::Unsupported(FLAT_RUN_OFF_OF_A_TRIMMED_EDGE)))
@@ -610,7 +614,7 @@ fn one_face(
     // does when it is the surface's whole box (the plane widened); otherwise, or where that is
     // refused, it grows its trim within the surface, the same for every continuation, its holes
     // kept
-    if let Ok(grow) = whole_box_side(k, b, f, &surf, &dom, holed, picked)? {
+    if let Ok(grow) = whole_box_side(k, b, f, &surf, &dom, holed, picked, how)? {
         // a distance below the side's resolution is the answer whatever the route: there is no
         // extension that short (the trim's route would only refuse it otherwise)
         if let r @ (Ok(_) | Err(Error::NoEffect)) = surface_grown(
@@ -788,8 +792,10 @@ fn finish_curved_trim(
     trim_finished(k, b, f, picked, made)
 }
 
-/// The side of the box `dom` of face `f`'s surface `surf` that `picked` runs along all of, the
-/// face that surface's whole box, without holes ([`surface_grown`]'s face).
+/// The side of the rectangle `dom` of face `f` that `picked` runs along all of, without
+/// holes. A subface is accepted only where the kernel proves the same box construction
+/// gives its geodesic trim ([`Surface::can_extend_rectangular_side`]).
+#[allow(clippy::too_many_arguments)] // the face, its cached geometry and the requested continuation
 fn whole_box_side(
     k: &Kernel,
     b: &Brep,
@@ -798,6 +804,7 @@ fn whole_box_side(
     dom: &Extent2d,
     holed: bool,
     picked: EdgeId,
+    how: Continuity,
 ) -> solidcore::Result<Result<BoxSide>> {
     if holed {
         return Ok(Err(Error::Unsupported(HOLED)));
@@ -806,17 +813,38 @@ fn whole_box_side(
     if !edges.contains(&picked) {
         return Ok(Err(Error::Argument));
     }
-    // the face is its surface's whole box, as the kernel's extension decides it
-    if !surf.is_whole_box(k, dom)? {
+    let whole = surf.is_whole_box(k, dom)?;
+    if !whole {
+        // Leave every other trimmed construction on its existing route before asking
+        // whether its boundary is rectangular (which need not be decidable there).
+        let mut eligible = false;
+        for side in BoxSide::ALL {
+            if surf.can_extend_rectangular_side(k, dom, side, how)? {
+                eligible = true;
+                break;
+            }
+        }
+        if !eligible {
+            return Ok(Err(Error::Unsupported(NOT_WHOLE_BOX)));
+        }
+    }
+    let grow = match grown_side(k, b, surf, dom, &edges, picked, near(b))? {
+        Ok(grow) => grow,
+        // An undecided rectangle is still the old trimmed-face construction, not a
+        // new refusal from a classification the trimmed route never needed.
+        Err(_) if !whole => return Ok(Err(Error::Unsupported(NOT_WHOLE_BOX))),
+        Err(e) => return Ok(Err(e)),
+    };
+    if !whole && !surf.can_extend_rectangular_side(k, dom, grow, how)? {
         return Ok(Err(Error::Unsupported(NOT_WHOLE_BOX)));
     }
-    grown_side(k, b, surf, dom, &edges, picked, near(b))
+    Ok(Ok(grow))
 }
 
 /// [`one_face`] by its surface `surf` (the face's box `dom`) extended past side `grow`
-/// ([`whole_box_side`]), the distance met at the side's middle; the extension given back its
-/// analytic kind where it has one ([`Surface::copy_and_add_analytics`]: a B-spline that is a
-/// plane, a plane).
+/// ([`whole_box_side`]), the distance met at the side's middle. A whole-box extension is
+/// given back its analytic kind where it has one ([`Surface::copy_and_add_analytics`]);
+/// a subface keeps its B-spline support and the other three trim bounds.
 #[allow(clippy::too_many_arguments)]
 fn surface_grown(
     k: &mut Kernel,
@@ -832,6 +860,7 @@ fn surface_grown(
 ) -> solidcore::Result<Result<Brep>> {
     let edges = face_p4::edges(b, f, None, false, None)?;
     let on = near(b);
+    eprintln!("DIAG box extension start side={grow:?}, distance={distance}, face={dom:?}");
     let (grown, mapped) = match extension(surf.extended_by_distance(k, dom, grow, how, distance))? {
         Ok(made) => made,
         Err(e) => return Ok(Err(e)),
@@ -839,8 +868,25 @@ fn surface_grown(
     // the extension's sides are found on it as the kernel made it, whatever kind it is given
     let grown_dom = grown.natural_uv_domain_with_nurb(k)?;
     let grown_eval = grown.copy(k)?;
-    let grown = grown.copy_and_add_analytics(k)?;
-    let (mut r, nf) = sheet_on(k, grown, b.tolerance())?;
+    let whole = surf.is_whole_box(k, dom)?;
+    let face_dom = if whole {
+        grown_dom
+    } else {
+        grow.extended_box(dom, &grown_dom)
+    };
+    eprintln!("DIAG box extension built whole={whole}, face={face_dom:?}, support={grown_dom:?}");
+    let (mut r, nf) = if whole {
+        let grown = grown.copy_and_add_analytics(k)?;
+        sheet_on(k, grown, b.tolerance())?
+    } else {
+        // Keep the B-spline's parameters and support. Only the selected boundary moves;
+        // rebuilding its whole support would undo the earlier cuts on the other sides.
+        let (mut r, nf) = sheet_on_box(k, grown, &face_dom, b.tolerance())?;
+        eprintln!("DIAG rectangle sheet ready distance={distance}");
+        check_trim_outline(k, &mut r, nf)?;
+        eprintln!("DIAG rectangle checked distance={distance}");
+        (r, nf)
+    };
     // the face and each side stand for the face and side they continue
     copy_attributes(b, EntityRef::Face(f), &mut r, EntityRef::Face(nf))?;
     let made = face_p4::edges(&r, nf, None, false, None)?;
@@ -851,7 +897,7 @@ fn surface_grown(
         edges: &edges,
         on,
     };
-    carry_sides(k, &was, &mut r, (&grown_eval, &grown_dom, &made), mapped)?;
+    carry_sides(k, &was, &mut r, (&grown_eval, &face_dom, &made), mapped)?;
     let (mut r, nf) = if keep_side_splits {
         let grown_to = BoxSide::ALL
             .into_iter()
@@ -1237,7 +1283,7 @@ fn grows_its_trim(
     }
     let dom = face_p2::uv_domain(b, f)?;
     if !surf.is_whole_box(k, &dom)? {
-        return Ok(true);
+        return Ok(whole_box_side(k, b, f, &surf, &dom, false, picked, how)?.is_err());
     }
     let edges = face_p4::edges(b, f, None, false, None)?;
     if surf.reaches_past_trims() {
@@ -1310,6 +1356,160 @@ mod tests {
         let f = b.face_list()[0];
         let s = face_p2::surface(&b, f).unwrap().unwrap();
         (s.kind().clone(), s.step_uv_domain_with_nurb(&k).unwrap())
+    }
+
+    /// The two #43241 profiles, mirrored too. A natural cubic's first span is
+    /// P0 + (D0 - E)t + Et^3, E = h0/(2(h0+h1)) ((h0/h1)D1 - D0).
+    /// The walls start at z = 3 and end at 20. After extending to the floor, the
+    /// face is z = 0..20 while its support still reaches below zero. Extending
+    /// sideways by d adds exactly height*d of area (volume stays zero), with
+    /// the horizontal boundaries on the same cubic and the heights unchanged.
+    #[test]
+    fn a_floor_cut_spline_wall_extends_as_a_rectangle_without_fitting_geodesics() {
+        use solidcore::curve::fit_projection::fit_beziers;
+        use solidcore::math::Vec2;
+        use solidcore::nurbs::b_spline_surface::BSplineSurface;
+        use solidcore::nurbs::math::{CPoint, NOW};
+        use solidcore::nurbs::srf_basic::Surface as Net;
+
+        let profiles = [
+            [[5.0, 3.0], [20.0, 6.0], [40.0, 3.0]],
+            [[3.0, 5.0], [5.0, 20.0], [3.0, 40.0]],
+        ];
+        for (profile, points) in profiles.iter().enumerate() {
+            for mirror in [1.0, -1.0] {
+                for cut in [true, false] {
+                    let row = format!("profile {profile}, mirror {mirror}, cut {cut}");
+                    let points = points.map(|[x, y]| Vec2::new(mirror * x, y));
+                    let spans = fit_beziers(&points, false)
+                        .unwrap_or_else(|e| panic!("{row}: fit: {e:?}"));
+                    let controls: Vec<_> = spans
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(i, span)| span.iter().skip(usize::from(i != 0)))
+                        .collect();
+                    let rows = controls
+                        .iter()
+                        .map(|p| {
+                            vec![
+                                CPoint::new(p.x, p.y, 3.0, NOW),
+                                CPoint::new(p.x, p.y, 20.0, NOW),
+                            ]
+                        })
+                        .collect();
+                    let net = Net::new(
+                        rows,
+                        3,
+                        1,
+                        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0],
+                        vec![0.0, 0.0, 1.0, 1.0],
+                    )
+                    .unwrap_or_else(|e| panic!("{row}: net: {e:?}"));
+                    let mut k = Kernel::default();
+                    let surface = Surface::from(BSplineSurface::from_gw_nurb(&net));
+                    let surface = if cut {
+                        surface
+                            .extended_by_distance(
+                                &k,
+                                &Extent2d::from_bounds(0.0, 0.0, 2.0, 1.0),
+                                BoxSide::VMin,
+                                Continuity::Natural,
+                                5.0,
+                            )
+                            .unwrap_or_else(|e| panic!("{row}: floor extension: {e:?}"))
+                            .unwrap_or_else(|| panic!("{row}: no floor extension"))
+                            .surface
+                            .copy_and_add_analytics(&k)
+                            .unwrap_or_else(|e| panic!("{row}: floor support: {e:?}"))
+                    } else {
+                        surface
+                    };
+                    // z = 3 + 17v; the support reaches -2, the trim stops at zero.
+                    let v0 = if cut { -3.0 / 17.0 } else { 0.0 };
+                    let dom = Extent2d::from_bounds(0.0, v0, 2.0, 1.0);
+                    let (b, f) = sheet_on_box(&mut k, surface.clone(), &dom, 1e-6)
+                        .unwrap_or_else(|e| panic!("{row}: sheet: {e:?}"));
+                    let edges = face_p4::edges(&b, f, None, false, None)
+                        .unwrap_or_else(|e| panic!("{row}: edges: {e:?}"));
+                    let picked = edges
+                        .into_iter()
+                        .find(|&edge| {
+                            on_edges(&k, &b, &surface, &dom, BoxSide::UMin, &[edge], 1e-6)
+                                .unwrap_or_else(|e| panic!("{row}: side: {e:?}"))
+                        })
+                        .unwrap_or_else(|| panic!("{row}: no minimum-u edge"));
+                    // This is the regression's work check: the old code rejects the cut
+                    // rectangle here and shoots/fits geodesics instead of growing its box.
+                    assert_eq!(
+                        whole_box_side(
+                            &k,
+                            &b,
+                            f,
+                            &surface,
+                            &dom,
+                            false,
+                            picked,
+                            Continuity::Natural,
+                        )
+                        .unwrap_or_else(|e| panic!("{row}: route: {e:?}"))
+                        .unwrap_or_else(|e| panic!("{row}: rectangle refused: {e:?}")),
+                        BoxSide::UMin,
+                        "{row}"
+                    );
+                    let distance = if cut { 6000.0 } else { 3.0 };
+                    let (grown, note) = one_face(
+                        &mut k,
+                        &b,
+                        f,
+                        picked,
+                        Continuity::Natural,
+                        distance,
+                        Measure::AllAlong,
+                        false,
+                    )
+                    .unwrap_or_else(|e| panic!("{row}: kernel: {e:?}"))
+                    .unwrap_or_else(|e| panic!("{row}: extension: {e:?}"));
+                    assert!(note.is_none(), "{row}: {note:?}");
+                    if cut {
+                        let face = grown.face_list()[0];
+                        let on = face_p2::surface(&grown, face)
+                            .unwrap_or_else(|e| panic!("{row}: surface: {e:?}"))
+                            .unwrap_or_else(|| panic!("{row}: no surface"));
+                        let bx = face_p2::uv_domain(&grown, face)
+                            .unwrap_or_else(|e| panic!("{row}: domain: {e:?}"));
+                        assert_eq!((bx.min().y, bx.max().y), (v0, 1.0), "{row}");
+                        let [p0, p1, p2] = points;
+                        let (d0, d1) = (p1 - p0, p2 - p1);
+                        let (h0, h1) = (d0.length(), d1.length());
+                        let e = (d1 * (h0 / h1) - d0) * (h0 / (2.0 * (h0 + h1)));
+                        for t in [bx.min().x, 0.5 * bx.min().x, 0.0] {
+                            let want = p0 + (d0 - e) * t + e * (t * t * t);
+                            for v in [v0, 0.5 * (v0 + 1.0), 1.0] {
+                                let p = on
+                                    .evaluate_point(&k, Vec2::new(t, v))
+                                    .unwrap_or_else(|e| panic!("{row}: point: {e:?}"));
+                                assert!(
+                                    (p.x - want.x).abs() < 1e-6 && (p.y - want.y).abs() < 1e-6,
+                                    "{row}: {p:?}, {want:?}"
+                                );
+                                assert!((p.z - (3.0 + 17.0 * v)).abs() < 1e-8, "{row}: {p:?}");
+                            }
+                        }
+                    }
+                    let before = Body::new(b)
+                        .area(1e-8)
+                        .unwrap_or_else(|e| panic!("{row}: old area: {e:?}"));
+                    let after = Body::new(grown)
+                        .area(1e-8)
+                        .unwrap_or_else(|e| panic!("{row}: new area: {e:?}"));
+                    let added = (if cut { 20.0 } else { 17.0 }) * distance;
+                    assert!(
+                        (after - before - added).abs() < 1e-7 * added,
+                        "{row}: {before} -> {after}, added {added}"
+                    );
+                }
+            }
+        }
     }
 
     /// #38058: a ruled loft between two cubic splines (30 long, 10 apart), its offset by 2, that
