@@ -420,28 +420,47 @@ fn quotient_range(n: &Poly, d: &Poly, bi: &Binomials) -> Result<Option<(f64, f64
     Ok((lo.is_finite() && hi.is_finite()).then_some((lo, hi)))
 }
 
+/// The radius check and its progress measure, over the whole fitting domain.
+/// An unmeasurable fit has infinite error; it proves neither acceptance nor stagnation.
+#[derive(Debug)]
+pub(crate) struct RadiusFit {
+    /// Whether every piece meets the original squared-radius limits.
+    pub(crate) within: bool,
+    /// An upper bound on `abs(|skin - centre|² - radius²)`, in length squared.
+    pub(crate) error: f64,
+}
+
+impl RadiusFit {
+    /// No bound was proved over the whole fitting domain.
+    pub(crate) const UNKNOWN: Self = Self {
+        within: false,
+        error: f64::INFINITY,
+    };
+}
+
 /// Encloses the radius about the stored centre curve at the same longitudinal
-/// parameter over the skin's full natural domain. This checks the NURBS fit
-/// against the traced spine, including the portions used for trimming.
-pub(crate) fn round_within_radius(
+/// parameter over the skin's full natural domain, including the portions used
+/// for trimming. Keep the worst error over every piece: the first piece that
+/// misses the tolerance cannot measure whether another fit made progress.
+pub(crate) fn round_radius_fit(
     k: &Kernel,
     skin: &crate::nurbs::b_spline_surface::BSplineSurface,
     centre: &crate::nurbs::b_spline_curve::BSplineCurve,
     radius: f64,
     tolerance: f64,
-) -> Result<bool> {
+) -> Result<RadiusFit> {
     use crate::nurbs::b_spline_surface::BSplineSurface;
     use crate::nurbs::srf_basic::Surface as Net;
     if !(tolerance > 0.0 && radius > tolerance && radius.is_finite()) {
-        return Ok(false);
+        return Ok(RadiusFit::UNKNOWN);
     }
     let Some(curve) = centre.gw_nurb() else {
-        return Ok(false);
+        return Ok(RadiusFit::UNKNOWN);
     };
     let extent = skin.natural_uv_domain();
     let span = centre.natural_interval();
     if extent.min().x < span.min() || extent.max().x > span.max() {
-        return Ok(false);
+        return Ok(RadiusFit::UNKNOWN);
     }
     // A tensor net constant in v represents the centre in its original u
     // parameters, without fitting or reparameterising it.
@@ -470,6 +489,14 @@ pub(crate) fn round_within_radius(
     let upper = next_down(radius + tolerance);
     let limit_lo = next_up(lower * lower);
     let limit_hi = next_down(upper * upper);
+    let square_radius = radius * radius;
+    if !square_radius.is_finite() {
+        return Ok(RadiusFit::UNKNOWN);
+    }
+    let mut fit = RadiusFit {
+        within: true,
+        error: 0.0,
+    };
     let bi = Binomials::new();
     let mut pairs = 0;
     for patch in &skin {
@@ -483,11 +510,12 @@ pub(crate) fn round_within_radius(
             if axis.uv[0] >= end {
                 break;
             }
+            k.check_cancelled(OP)?;
             let lo = start.max(axis.uv[0]);
             let hi = end.min(axis.uv[1]);
             pairs += 1;
             if lo > covered || hi <= lo || pairs > crate::query::distance_bound::MAX_PATCHES {
-                return Ok(false);
+                return Ok(RadiusFit::UNKNOWN);
             }
             let [x, y, z, w] = over_radius_span(patch, lo, hi);
             let [a, b, c, d] = over_radius_span(axis, lo, hi);
@@ -499,18 +527,28 @@ pub(crate) fn round_within_radius(
             let distance = square(&x, &a)?
                 .add_scaled(&square(&y, &b)?, 1.0, &bi)?
                 .add_scaled(&square(&z, &c)?, 1.0, &bi)?;
-            if !quotient_range(&distance, &weight.mul(&weight, &bi)?, &bi)?
-                .is_some_and(|(min, max)| min >= limit_lo && max <= limit_hi)
-            {
-                return Ok(false);
-            }
+            let Some((min, max)) = quotient_range(&distance, &weight.mul(&weight, &bi)?, &bi)?
+            else {
+                return Ok(RadiusFit::UNKNOWN);
+            };
+            fit.within &= min >= limit_lo && max <= limit_hi;
+            // The coefficient quotient already carries its rounding. Enclose
+            // subtracting the rounded radius squared, and that square's rounding.
+            let error = (min - square_radius).abs().max((max - square_radius).abs());
+            fit.error = fit
+                .error
+                .max(next_up(next_up(error) + gamma(1) * square_radius));
             covered = hi;
         }
         if covered != end {
-            return Ok(false);
+            return Ok(RadiusFit::UNKNOWN);
         }
     }
-    Ok(!skin.is_empty())
+    Ok(if skin.is_empty() {
+        RadiusFit::UNKNOWN
+    } else {
+        fit
+    })
 }
 
 /// Restriction to the common knot span. The two ratios used by de Casteljau
@@ -1177,10 +1215,76 @@ pub(super) mod tests {
                 panic!("the tube has a B-spline net");
             };
             assert_eq!(
-                round_within_radius(&k, surface, &spine, 0.5, 4e-5).unwrap(),
+                round_radius_fit(&k, surface, &spine, 0.5, 4e-5)
+                    .unwrap()
+                    .within,
                 inside
             );
         }
+    }
+
+    /// The cubic tube's greatest radial deviation is bump / (12 sqrt(3)),
+    /// attained between sections. Its squared-radius deviation there is
+    /// 2 r delta + delta². An exact tube has only rounding in its bound.
+    #[test]
+    fn radius_fit_reports_an_enclosed_error_between_sections() {
+        use crate::nurbs::b_spline_curve::BSplineCurve;
+        use crate::surface::surface::SurfaceKind;
+
+        let k = Kernel::default();
+        let spine = BSplineCurve::create_line_segment(
+            3,
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let delta = 0.004 / (12.0 * crate::math::det::sqrt(3.0));
+        for bump in [0.0, 0.004] {
+            let tube = bulged_tube(0.5, bump);
+            let SurfaceKind::BSpline(skin) = tube.kind() else {
+                panic!("tube {bump}: expected a spline");
+            };
+            let fit = round_radius_fit(&k, skin, &spine, 0.5, 4e-5)
+                .unwrap_or_else(|e| panic!("tube {bump}: {e:?}"));
+            assert!(fit.error.is_finite(), "tube {bump}");
+            if bump == 0.0 {
+                assert!(fit.within && fit.error < 1e-10, "exact tube");
+            } else {
+                assert!(!fit.within, "bulged tube");
+                assert!(fit.error >= delta + delta * delta, "bulged tube");
+            }
+        }
+    }
+
+    /// The tube is (u, .5 sin(v), .5 cos(v)) but its stored centre is
+    /// (.5u, 0, 0). Thus the squared-radius error is .25u², greatest at
+    /// the last span, even though the first span already fails the check.
+    #[test]
+    fn radius_fit_keeps_measuring_after_the_first_failed_span() {
+        use crate::nurbs::b_spline_curve::BSplineCurve;
+        use crate::nurbs::crv_basic::Curve;
+        use crate::nurbs::math::{CPoint, NOW};
+        use crate::surface::surface::SurfaceKind;
+
+        let k = Kernel::default();
+        let curve = Curve::new(
+            vec![
+                CPoint::new(0.0, 0.0, 0.0, NOW),
+                CPoint::new(0.05, 0.0, 0.0, NOW),
+                CPoint::new(0.5, 0.0, 0.0, NOW),
+            ],
+            1,
+            vec![0.0, 0.0, 0.1, 1.0, 1.0],
+        )
+        .unwrap();
+        let spine = BSplineCurve::from_gw_nurb(3, &curve);
+        let tube = bulged_tube(0.5, 0.0);
+        let SurfaceKind::BSpline(skin) = tube.kind() else {
+            panic!("a tube has a spline net");
+        };
+        let fit = round_radius_fit(&k, skin, &spine, 0.5, 4e-5).unwrap();
+        assert!(!fit.within);
+        assert!((0.25..0.251).contains(&fit.error), "{}", fit.error);
     }
 
     fn ball(x: f64, r: f64) -> Ball {

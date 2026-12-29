@@ -442,6 +442,7 @@ impl FilletSurfaceGenerator {
         if let (Self::Circular(g), Some(ball), Some(center)) =
             (&*self, ball, center_line.as_deref_mut())
         {
+            eprintln!("DIAG circular-generator entry constant={} square_to_edge={}", solver_type == FilletSolverType::ConstRadius, ball.square_to_edge());
             if let Some(s) = g.definition_surface(
                 k,
                 approx_tol_3d,
@@ -453,6 +454,7 @@ impl FilletSurfaceGenerator {
                 [&mut *uv1, &mut *uv2],
                 ball,
             )? {
+                eprintln!("DIAG circular-generator definition");
                 return Ok((s, None));
             }
             // the fork's `SmGnSectionFSG::CircleSurface` (6eecf04, 5fbffc9): where the
@@ -460,6 +462,7 @@ impl FilletSurfaceGenerator {
             // piece by piece and joined
             let corners = round_corners(center, rail1, rail2, points, ball)?;
             if !corners.is_empty() {
+                eprintln!("DIAG circular-generator piecewise corners={}", corners.len());
                 // (each piece by its definition where it is one, #430)
                 let definition = crate::blend::fillet_standard_solver::p2::PieceDefinitionInputs {
                     points,
@@ -487,6 +490,7 @@ impl FilletSurfaceGenerator {
                     matches!(s.kind(), SurfaceKind::OffsetSurface(offset)
                         if matches!(offset.base_surface().kind(), SurfaceKind::BSpline(_)))
                 });
+                eprintln!("DIAG circular-generator fitted-support={has_fitted_support} radii={:?}", ball.radii);
                 if let Some([r, _]) = ball
                     .radii
                     .filter(|[a, b]| has_fitted_support && a == b && *a > approx_tol_3d)
