@@ -218,7 +218,9 @@ pub(crate) fn edge_walk(
                 }
                 // the cheap questions first: does it continue this edge, and on the same
                 // side; only then is its smoothness certified
-                if !turn_at(k, b, e, f, v)?.is_some_and(|turn| turn < angles.join) {
+                let turn = turn_at(k, b, e, f, v)?;
+                eprintln!("DIAG walk e={:?} f={:?} vertex={v:?} turn={turn:?} join={:?}", index.get(&e), index.get(&f), angles.join);
+                if !turn.is_some_and(|turn| turn < angles.join) {
                     continue;
                 }
                 // the same two faces past a point where they touch: the crease closes there
@@ -228,19 +230,21 @@ pub(crate) fn edge_walk(
                         closings = Some(crease_closings(k, b, angles.smooth)?);
                     }
                     if closings.as_ref().is_some_and(|c| c.contains(&v)) {
+                        eprintln!("DIAG walk stop=closing e={:?} f={:?} vertex={v:?}", index.get(&e), index.get(&f));
                         continue;
                     }
                 }
                 give_trims(k, b, e)?;
                 give_trims(k, b, f)?;
-                let turns_over = matches!(
-                    (convex_at(k, b, e, v, angles.smooth)?, convex_at(k, b, f, v, angles.smooth)?),
-                    (Some(a), Some(c)) if a != c
-                );
+                let convex = (convex_at(k, b, e, v, angles.smooth)?, convex_at(k, b, f, v, angles.smooth)?);
+                eprintln!("DIAG walk convex e={:?} f={:?} vertex={v:?} sides={convex:?}", index.get(&e), index.get(&f));
+                let turns_over = matches!(convex, (Some(a), Some(c)) if a != c);
                 if turns_over {
                     continue;
                 }
-                match smooth.of(k, b, f, angles.smooth)? {
+                let tangency = smooth.of(k, b, f, angles.smooth)?;
+                eprintln!("DIAG walk smooth f={:?} tangency={tangency:?}", index.get(&f));
+                match tangency {
                     Some(Tangency::NotTangent) => chain.push(f),
                     Some(Tangency::Undecided { .. }) => {
                         if !undecided.contains(&f) {

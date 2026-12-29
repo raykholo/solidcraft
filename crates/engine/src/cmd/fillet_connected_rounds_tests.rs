@@ -11,6 +11,50 @@ fn run(s: &mut Session, command: &str, params: Value) -> Value {
     s.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e}"))
 }
 
+// Diagnostic replay only: the report contains no profile or complete pick list.
+// Keep both private inputs in .lane, outside the tracked test fixtures.
+#[test]
+fn private_curved_end_fillet_diagnostic() {
+    let lane = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane");
+    let bytes = std::fs::read(lane.join("33718-before-fillet.sc")).expect("private design immediately before the refused fillet");
+    let doc = solidcraft_io::read_design(&bytes).expect("read private design");
+    let bytes = std::fs::read(lane.join("33718-fillet-params.json")).expect("complete original solid.fillet params");
+    let params: Value = serde_json::from_slice(&bytes).expect("fillet params object");
+    let picks = params["edges"].as_array().expect("original edge picks");
+    assert_eq!(picks.len(), 10, "the report describes ten picks");
+    let session = Session::new(doc);
+    let body_name = params["body"].as_str().expect("the reported body name");
+    let state = session.model.state();
+    let body = state.body(body_name).expect("private design must be saved before the fillet");
+    eprintln!("DIAG input body={body_name} validity={:?}", body.body.validity());
+    // Test the picks separately so the first refusal does not hide the second one.
+    let mut accepted = Vec::new();
+    for (i, pick) in picks.iter().enumerate() {
+        let mut one = params.clone();
+        one["edges"] = json!([pick]);
+        match super::edge_points(&session, &one, "solid.fillet") {
+            Ok(found) => {
+                eprintln!("DIAG replay pick={} accepted={:?}", i + 1, found.points);
+                accepted.push(pick.clone());
+            }
+            Err(e) => eprintln!("DIAG replay pick={} refused={e:?}", i + 1),
+        }
+    }
+    // Each construction starts from the same unmodified body. These are reported
+    // diagnostic radii, never a retry that returns a different radius as success.
+    let mut original = session.scratch();
+    eprintln!("DIAG replay original={:?}", original.execute("solid.fillet", &params));
+    if !accepted.is_empty() {
+        for radius in [0.1, 0.05, 0.01] {
+            let mut copy = session.scratch();
+            let mut subset = params.clone();
+            subset["edges"] = json!(accepted);
+            subset["radius"] = json!(radius);
+            eprintln!("DIAG replay accepted_only radius={radius} result={:?}", copy.execute("solid.fillet", &subset));
+        }
+    }
+}
+
 fn bottom_rounds() -> Session {
     let mut s = Session::default();
     run(&mut s, "parameters.change", json!({"name":"corner_radius", "expression":"2 mm"}));

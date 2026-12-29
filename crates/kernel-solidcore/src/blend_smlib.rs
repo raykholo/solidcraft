@@ -281,6 +281,7 @@ mod imp {
     /// join (a seam where a face meets itself, or faces meeting tangentially: never a blend's
     /// edge) as to a sharp edge, such as one at the vertex where a cylinder's seam meets its rim,
     /// takes the sharp edge.
+    #[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
     pub(super) fn resolve(body: &Body, picks: &[Vec3]) -> Result<Picked> {
         if picks.iter().any(|p| !p.is_finite()) {
             return Err(KernelError::Invalid("edge picks must be finite points".into()));
@@ -331,6 +332,7 @@ mod imp {
                 (Some((d, _)), Some(e)) if e.0 <= d + tie => Some(e),
                 (a, _) => a,
             };
+            eprintln!("DIAG resolve pick={p:?} nearest_any={any:?} nearest_sharp={edge:?} chosen={chosen:?} tie={tie:.17e} reach={reach:.17e}");
             let Some((_, i)) = chosen.filter(|(d, _)| *d <= reach) else {
                 return Err(KernelError::Invalid(format!("{} at ({:.3}, {:.3}, {:.3})", super::NO_EDGE_NEAR, p.x, p.y, p.z)));
             };
@@ -1022,6 +1024,7 @@ mod imp {
 
     /// [`run`] for an `op` that also gives something of its own, with where SMLib's faces and
     /// edges of the result are in the body's orders.
+    #[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
     fn run_with<T>(
         body: &Body,
         what: &str,
@@ -1050,6 +1053,9 @@ mod imp {
             // shaft's copy).
             let checked = own_form && (crate::validation::known_now(body).is_some_and(|c| c.is_valid()) || crate::validation::constructed_now(body));
             let blended = if checked { tagged.with_input_checked(|| op(&tagged, edge_ids.as_deref())) } else { op(&tagged, edge_ids.as_deref()) };
+            if let Err(e) = &blended {
+                eprintln!("DIAG blend what={what} edges={edges:?} mapped={edge_ids:?} refusal={e:?}");
+            }
             let (r, extra) = blended.map_err(|e| crate::failure::translated(e, |e| match e {
                 SmError::Unsupported => super::unsupported(&format!("this {what}, which SMLib cannot build exactly")),
                 SmError::Refused(solidcore_ops::Error::EdgeNotBlendable { reason: solidcore_ops::Unblendable::NotTwoFaces, .. }) => {

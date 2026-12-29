@@ -4132,6 +4132,7 @@ pub(crate) fn edge_reach(size: f64) -> f64 {
 /// whose edge is in the same place only in its own frame is not in the way, and two bodies
 /// with an edge there make it ambiguous. The polylines short-list the edges; which body a pick
 /// means is decided on the exact curves.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
 pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks> {
     let a = p.get("edges").and_then(Value::as_array).ok_or_else(|| bad(cmd, "`edges` must be a list"))?;
     if a.is_empty() || a.len() > crate::schema::MAX_EDGE_PICKS {
@@ -4149,6 +4150,7 @@ pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks
     let chained = matches!(cmd, "solid.fillet" | "solid.chamfer")
         && bool_(p, "tangent_chain").unwrap_or(true)
         && !matches!(str_(p, "type").map(str::to_ascii_lowercase).as_deref(), Some("variable" | "spline"));
+    eprintln!("DIAG picks cmd={cmd} chained={chained} params={p}");
     let st = s.model.state();
     // A picked point must lie on an edge (within the distance the kernel re-finds an edge from)
     // of the body the feature names, or of any body: a pick far from every edge would round
@@ -4328,6 +4330,16 @@ pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks
                     foots.insert(i, foot);
                 }
             }
+            for &(i, poly, seam, dir) in &near {
+                let ends = b.body.edge_curve(i).map(|c| {
+                    let [t0, t1] = c.interval();
+                    (c.interval(), c.point(t0), c.point(t1))
+                });
+                eprintln!(
+                    "DIAG candidate pick={} body={} q={q:?} edge={i} poly={poly:.17e} foot={:?} seam={seam} dir={dir:?} vertices={:?} faces={:?} ends={ends:?}",
+                    entry + 1, r.name, foots.get(&i), b.body.topology().edge_vertices(i), b.body.topology().edge_faces(i)
+                );
+            }
             // Refine near-pick distances to the exact curves so a small or shallow curved edge
             // isn't tied with an adjacent tangent edge by chord sag.
             let near = near.into_iter().map(|(i, d, seam, dir)| (foots.get(&i).map_or(d, |(exact, _)| *exact), seam, dir, i)).collect();
@@ -4413,6 +4425,7 @@ pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks
             );
             meeting.push(*dir);
         }
+        eprintln!("DIAG groups pick={} body={} nearest={nearest:.17e} chosen={:?} wholes={wholes:?} directions={meeting:?}", entry + 1, row.name, hit.edge);
         let mut chains = 0usize;
         while let Some(dir) = meeting.pop() {
             chains += 1;
@@ -4426,7 +4439,9 @@ pub(super) fn edge_points(s: &Session, p: &Value, cmd: &str) -> Result<EdgePicks
         // a sliver edge a fraction of a micrometre long sits in a spline rim, its middle (all an
         // app can record for it) within the pick's reach of both its ends (T-4536).
         let in_one_chain = || st.bodies.get(row.body).is_some_and(|b| one_tangent_chain(b, hit.q, &wholes.concat()));
-        if chains > 1 && !(chained && in_one_chain()) {
+        let accepted_chain = chains > 1 && chained && in_one_chain();
+        eprintln!("DIAG decision pick={} chains={chains} chained={chained} accepted_chain={accepted_chain}", entry + 1);
+        if chains > 1 && !accepted_chain {
             return Err(bad(cmd, format!("[{}, {}, {}] {}", shown.x, shown.y, shown.z, tied_edges(chains, nearest))));
         }
         // Store the accepted edge point, not the nearby cursor position. In particular a
@@ -4545,6 +4560,7 @@ fn tell_moved_picks(reply: &mut Value, moved: &[MovedPick], picked: usize) {
 /// fillet or chamfer with tangent propagation blends whole
 /// ([`solidcraft_doc::ModelBody::blend_chain`]). The chain is walked from the exact middle of the
 /// edge whose middle lies farthest from `at`: inside that edge, clear of the vertex they share.
+#[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
 fn one_tangent_chain(b: &solidcraft_doc::ModelBody, at: Vec3, meeting: &[usize]) -> bool {
     if meeting.len() < 2 {
         return false;
@@ -4558,6 +4574,7 @@ fn one_tangent_chain(b: &solidcraft_doc::ModelBody, at: Vec3, meeting: &[usize])
         return false;
     };
     let chain = b.blend_chain(seed, from);
+    eprintln!("DIAG chain at={at:?} meeting={meeting:?} seed={seed} from={from:?} members={chain:?}");
     meeting.iter().all(|i| chain.contains(i))
 }
 

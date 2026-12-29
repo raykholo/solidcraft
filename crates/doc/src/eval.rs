@@ -982,9 +982,12 @@ impl ModelBody {
     /// concave edge runs on as a convex one). The kernel names the chain by the record's edge
     /// indices, which are the display edges'. `at` is the picked point on `edge`. Just `edge`
     /// when the kernel cannot walk the chain.
+    #[allow(clippy::print_stderr)] // Unapplied diagnostic probe.
     pub fn blend_chain(&self, edge: usize, at: Vec3) -> Vec<usize> {
         let mut out = vec![edge];
-        if let Ok(chain) = kernel::tangent_chain_edges(&self.body, &[at]) {
+        let result = kernel::tangent_chain_edges(&self.body, &[at]);
+        eprintln!("DIAG blend_chain body={} seed={edge} at={at:?} result={result:?}", self.name);
+        if let Ok(chain) = result {
             for i in chain {
                 if !out.contains(&i) {
                     out.push(i);
