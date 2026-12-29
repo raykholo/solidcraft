@@ -3418,3 +3418,44 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
         assert!((v - 13_968.616_885).abs() < 1e-4, "{v}");
     });
 }
+
+/// The rounded tab starts 1e-6 mm before the old round's tangent line (SolidCraft #43368).
+/// Before the last round the volume is 600*300*450 minus the R31.4429 spandrel
+/// times 300, plus the tab's rounded rectangle times 31.4429. The solids share
+/// only y=300, so no overlap volume is subtracted. No timing assertion belongs here.
+#[test]
+#[allow(clippy::print_stderr)] // unapplied diagnostic
+fn a_large_tab_beside_the_end_of_an_older_round_builds() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"name":"A","plane":{"origin":[0,0,0],"x_dir":[1,0,0],"y_dir":[0,1,0]}}));
+    run(&mut s, "sketch.line", json!({"points":[[0,0],[0,300],[-600,300],[-600,0]],"closed":true,"infer":false}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch":"A","distance":450,"operation":"new","body_name":"P"}));
+    run(&mut s, "solid.fillet", json!({"body":"P","edges":[[0.0,150.0,450]],"radius":31.4429}));
+    run(&mut s, "sketch.create", json!({"name":"B","plane":{"origin":[0,0,418.5571],"x_dir":[1,0,0],"y_dir":[0,1,0]}}));
+    run(
+        &mut s,
+        "sketch.line",
+        json!({"points":[[-31.442899,300.0],[-31.442899,315.4963],[-570.0,315.4963],[-570,300]],"closed":true,"infer":false}),
+    );
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch":"B","distance":31.4429,"operation":"join","targets":["P"]}));
+    run(&mut s, "solid.fillet", json!({"body":"P","edges":[[-31.442899,315.4963,434.27855]],"radius":6.9733}));
+    let old_radius = 31.4429;
+    let tab_radius = 6.9733;
+    let spandrel = 1.0 - std::f64::consts::PI / 4.0;
+    let expected =
+        600.0 * 300.0 * 450.0 - 300.0 * old_radius * old_radius * spandrel
+            + old_radius * ((570.0 - 31.442899) * 15.4963 - tab_radius * tab_radius * spandrel);
+    let before = valid_volume(&mut s, "P");
+    assert!((before - expected).abs() < 0.01, "before final round: {before}, expected {expected}");
+    eprintln!("DIAG final begin: input volume {before}");
+    let made = s.execute("solid.fillet", &json!({"body":"P","edges":[[-31.442899,300.0,434.27855]],"radius":24.0622}));
+    eprintln!("DIAG final result {made:?}");
+    made.unwrap_or_else(|e| panic!("R24.0622 beside the rounded tab: {e}"));
+    let after = valid_volume(&mut s, "P");
+    // The concave round adds material within a footprint smaller than r*r and
+    // between z=418.5571 and z=450: its added volume lies strictly in (0, R*r*r).
+    // This is a diagnostic sanity bound, not a full final-shape regression oracle.
+    assert!(after > before && after < before + old_radius * 24.0622 * 24.0622, "before {before}, after {after}");
+}

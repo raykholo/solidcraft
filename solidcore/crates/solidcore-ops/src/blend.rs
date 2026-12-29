@@ -2604,6 +2604,7 @@ fn seam_crossing(e: &Error) -> bool {
 /// [`pass`] on `b` as it is, with the seams `turned` (none, or [`turn_seams`]'s) put back once
 /// the pass is stitched, and a refusal's entities named by their places in `names` (the body
 /// as [`pass`] was given it), or with none, in the session's body.
+#[allow(clippy::print_stderr)] // unapplied diagnostic
 fn pass_on(
     k: &mut Kernel,
     b: &mut Brep,
@@ -2612,6 +2613,13 @@ fn pass_on(
     turned: &[TurnedSeam],
     names: Option<Names<'_>>,
 ) -> solidcore::Result<std::result::Result<Made, Refused>> {
+    eprintln!(
+        "DIAG pass begin edges={:?} keep={} trim={} seam_split={}",
+        p.edges,
+        p.trim.keep_edges.get(),
+        p.trim.on,
+        p.seam_split,
+    );
     p.trim.unmapped_edge.set(false);
     let before = face_set(b);
     let mut fit_edge = None;
@@ -2674,6 +2682,11 @@ fn pass_on(
             ChamferCorner::Facet => solidcore::blend::blend_corner::BlendChamferCorner::Facet,
         });
         let prepared = prepare(k, &mut s, p.edges, p.section, p.laws);
+        eprintln!(
+            "DIAG prepared error={:?} balls={}",
+            prepared.as_ref().err(),
+            k.work_counters.ball_sections(),
+        );
         let prepared_ok = prepared.is_ok();
         // a set-back vertex is no Ball: its corner is the one the setback is set on
         if !p.section.chamfer() {
@@ -2693,6 +2706,11 @@ fn pass_on(
         let mut step = prepared
             .and_then(|()| s.create_corners(k, None))
             .map(|()| Ok(Vec::new()));
+        eprintln!(
+            "DIAG corners error={:?} balls={}",
+            step.as_ref().err(),
+            k.work_counters.ball_sections(),
+        );
         if s.rolled_past_a_wall() {
             note_wall_roll();
         }
@@ -2809,6 +2827,17 @@ fn pass_on(
         p.trim.limit.set(limit);
         ran
     };
+    eprintln!(
+        "DIAG pass done ok={:?} error={:?} balls={} band_faces={} band_edges={} intersections={} booleans={} definition={:?}",
+        done.as_ref().map(|r| r.is_ok()),
+        done.as_ref().err(),
+        k.work_counters.ball_sections(),
+        k.work_counters.band_face_solves(),
+        k.work_counters.band_edge_solves(),
+        k.work_counters.face_intersections(),
+        k.work_counters.booleans(),
+        k.blend_counts.get(),
+    );
     let (set_back, marked) = match done? {
         Ok(d) => d,
         Err(refusal) => {

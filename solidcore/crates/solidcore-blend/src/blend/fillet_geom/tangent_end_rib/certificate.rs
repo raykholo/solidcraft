@@ -1061,6 +1061,7 @@ impl Rib<'_, '_> {
     /// `LEVELS` times (and a piece whose box contracts weakly up to [`CONTRACTION_LEVELS`]
     /// more, #25641); [`Bound::Over`] or [`Bound::Unenclosed`] where one is not bounded
     /// within it after that. `solve` finds the roots inside it.
+    #[allow(clippy::print_stderr)] // unapplied diagnostic
     pub(super) fn span_bound(
         &self,
         solve: &Solve<'_>,
@@ -1085,7 +1086,9 @@ impl Rib<'_, '_> {
         let mut pieces = self.first_pieces(solve, a, b)?;
         // the coarsest depth a piece was proved at
         let mut coarsest = u32::MAX;
+        let mut visited = 0usize;
         while let Some((a, b, depth)) = pieces.pop() {
+            visited += 1;
             self.kernel.check_cancelled(OP)?;
             if off(&a) || off(&b) {
                 return Ok(Bound::Over);
@@ -1113,13 +1116,25 @@ impl Rib<'_, '_> {
                 // bounded only in the scaled norm (the plain `q` 1 or more over the box, where
                 // the plain norm refuses every solve): unenclosed, as in the plain norm, so a
                 // regular start's first span still goes on to its graded pieces (#28037)
-                Some(_) if q.is_some_and(|q| q >= 1.0) => return Ok(Bound::Unenclosed),
-                Some(_) => return Ok(Bound::Over),
-                None => return Ok(Bound::Unenclosed),
+                Some(_) if q.is_some_and(|q| q >= 1.0) => {
+                    eprintln!("DIAG rib_span unenclosed visited={visited} depth={depth} q={q:?}");
+                    return Ok(Bound::Unenclosed);
+                }
+                Some(_) => {
+                    eprintln!("DIAG rib_span over visited={visited} depth={depth} q={q:?}");
+                    return Ok(Bound::Over);
+                }
+                None => {
+                    eprintln!("DIAG rib_span unenclosed visited={visited} depth={depth} q={q:?}");
+                    return Ok(Bound::Unenclosed);
+                }
             }
         }
         if coarsest != u32::MAX {
             self.start.set(coarsest.saturating_sub(1));
+        }
+        if visited >= 64 {
+            eprintln!("DIAG rib_span within visited={visited} coarsest={coarsest} worst={worst}");
         }
         Ok(Bound::Within(worst))
     }

@@ -763,6 +763,7 @@ impl BezierPatches {
     /// # Errors
     ///
     /// As [`surface_distance_lower_bound`]'s, but for making the patches.
+    #[allow(clippy::print_stderr)] // unapplied diagnostic
     pub fn distance_lower_bound(
         &self,
         uv_box: Option<&Extent2d>,
@@ -783,6 +784,13 @@ impl BezierPatches {
                 .pop()
                 .ok_or_else(|| SolidError::query(OP, QueryFailure::NoPatchInBox))?;
             if nearest.lower >= want_net || made >= MAX_PATCHES {
+                if made >= 64 {
+                    eprintln!(
+                        "DIAG distance_bound made={made} want={want} lower={} capped={}",
+                        off(nearest.lower),
+                        made >= MAX_PATCHES,
+                    );
+                }
                 return Ok(off(nearest.lower));
             }
             // the piece's centre is a point of the net over the box: nearer than the target,

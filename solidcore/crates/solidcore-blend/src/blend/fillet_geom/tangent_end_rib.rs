@@ -1012,6 +1012,7 @@ type RibSolveWith<'a> =
 /// named. [`rib_of`] passes the solve on as it is; a test stops chosen
 /// solves to reach the refinement's ends.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one upstream routine
+#[allow(clippy::print_stderr)] // unapplied diagnostic
 fn tangent_end_rib_with(
     k: &Kernel,
     fillet: &Surface,
@@ -1026,6 +1027,10 @@ fn tangent_end_rib_with(
     enclose: bool,
     solve_with: &RibSolveWith<'_>,
 ) -> Result<TangentEndRib> {
+    eprintln!(
+        "DIAG rib begin order={order} tangent={tangent_end:?} other={other_end:?} stop={stop:?} tol={approx_tol} enclose={enclose} standoff={}",
+        standoff.is_some(),
+    );
     // both ends on the fillet surface and on the end surface
     let fil_dom = fillet.natural_uv_domain_with_nurb(k)?;
     let end_dom = end.natural_uv_domain_with_nurb(k)?;
@@ -1340,6 +1345,9 @@ fn tangent_end_rib_with(
     // point: no fit was built, or the one built was not measured against the tolerance
     let mut stations_stopped = false;
     while spans <= max_spans {
+        eprintln!(
+            "DIAG rib fit spans={spans} halvings={halvings} adaptive={adaptive} zero_speed={zero_speed}",
+        );
         if !stations {
             // stations t = j / spans, solved from the tangent end outward
             ts.clear();
@@ -1489,6 +1497,9 @@ fn tangent_end_rib_with(
                 } else {
                     rib.span_bound(&rib_newton, ends.0, ends.1, approx_tol)?
                 };
+                if jj == 0 {
+                    eprintln!("DIAG rib first_span t1={t1} result={within:?}");
+                }
                 match within {
                     certificate::Bound::Within(d) if d <= approx_tol => {
                         bound = bound.max(d);
@@ -1557,6 +1568,10 @@ fn tangent_end_rib_with(
             off.push((jj, alpha, uv, exact));
         }
 
+        eprintln!(
+            "DIAG rib fit_result spans={spans} solved={solved} off={} bound={bound} open={open}",
+            off.len(),
+        );
         if solved && off.is_empty() {
             c_fil.convert_to_2d()?;
             c_end.convert_to_2d()?;
@@ -1635,6 +1650,9 @@ fn tangent_end_rib_with(
     // fit measured
     // on enclosed faces, every failure here but a zero-speed rib's stopped midpoint is one
     // with no certified rib
+    eprintln!(
+        "DIAG rib exhausted spans={spans} halvings={halvings} unsolved={unsolved} stations_stopped={stations_stopped}",
+    );
     not_certified.set(faces.is_some() && !unsolved);
     let unsolved = unsolved || stations_stopped;
     // no station count certifies the rib within the tolerance (#17744); upstream's check:

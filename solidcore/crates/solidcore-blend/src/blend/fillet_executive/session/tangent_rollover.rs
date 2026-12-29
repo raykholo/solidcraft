@@ -303,6 +303,7 @@ impl FilletSession<'_> {
     /// # Errors
     /// Those of the topology queries, of the tangency test, of [`tangent_rollover_supports`] and
     /// of [`rails_wholly_past`].
+    #[allow(clippy::print_stderr)] // unapplied diagnostic
     pub(super) fn roll_over_tangent_edges(&mut self, k: &Kernel) -> Result<()> {
         let lone = self.executive.solvers.len() == 1;
         let ids: Vec<FilletSolverId> = self
@@ -412,6 +413,7 @@ impl FilletSession<'_> {
             } else {
                 None
             };
+            eprintln!("DIAG rollover solver={id:?} lone={lone} closed={closed:?}");
             // a round main leaves unrolled (its closed form rolls no side, or a straight
             // edge it does not decide) goes to its sections only by a sharp far edge
             let sharp = !self.executive.classify_only
@@ -3454,6 +3456,7 @@ impl SessionObjects<'_> {
     ///
     /// # Errors
     /// [`SolidError::Unported`] and a cancellation from the proofs; those of the lookups.
+    #[allow(clippy::print_stderr)] // unapplied diagnostic
     pub(super) fn rolled_rails_on_their_faces(
         &mut self,
         k: &Kernel,
@@ -3472,6 +3475,7 @@ impl SessionObjects<'_> {
                 base.seam_split,
             )
         };
+        eprintln!("DIAG rollover_proof solver={id:?} proof={proof:?} rolled={rolled:?}");
         if proof == RolloverProof::ClosedForm || rolled.iter().all(Option::is_none) {
             return Ok(true);
         }
@@ -4462,6 +4466,7 @@ fn trimmed_box(k: &Kernel, target: &mut Brep, face: FaceId) -> Result<Option<Ext
 ///
 /// # Errors
 /// Those of the bound; a cancellation.
+#[allow(clippy::print_stderr)] // unapplied diagnostic
 fn rail_clear_of_within(
     k: &Kernel,
     target: &Brep,
@@ -4477,6 +4482,7 @@ fn rail_clear_of_within(
         k.check_cancelled(OP)?;
         bounded += 1;
         if bounded > RAIL_PIECES {
+            eprintln!("DIAG rail_clear budget face={face:?} bounded={bounded} gap={gap}");
             return Ok(false);
         }
         let Some((centre, radius)) = piece.ball() else {
@@ -4509,12 +4515,16 @@ fn rail_clear_of_within(
             continue;
         }
         if piece.depth >= RAIL_DEPTH {
+            eprintln!(
+                "DIAG rail_clear depth face={face:?} bounded={bounded} gap={gap} radius={radius} lower={lower}",
+            );
             return Ok(false);
         }
         let (left, right) = piece.halves();
         stack.push(right);
         stack.push(left);
     }
+    eprintln!("DIAG rail_clear proved face={face:?} bounded={bounded} gap={gap}");
     Ok(true)
 }
 

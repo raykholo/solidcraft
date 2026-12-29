@@ -1446,6 +1446,7 @@ impl FilletSession<'_> {
 
     /// `DoFilletingSteps` (the fork's name for upstream's `DoFilleting` body): see
     /// [`Self::do_filleting`].
+    #[allow(clippy::print_stderr)] // unapplied diagnostic
     fn do_filleting_steps(
         &mut self,
         k: &mut Kernel,
@@ -1553,7 +1554,14 @@ impl FilletSession<'_> {
         // WR-661: the boundary an open result must keep to be kept.
         self.objects.open_input = OpenInput::capture(self.objects.target)?;
         self.with_filleting_context(k, |session, k| {
+            eprintln!("DIAG create_fillet_brep begin definition={:?}", k.blend_counts.get());
             let made = session.create_fillet_brep(k, error_out.as_deref_mut());
+            eprintln!(
+                "DIAG create_fillet_brep end error={:?} definition={:?}",
+                made.as_ref().err(),
+                k.blend_counts.get(),
+            );
+
             if let Err(error) = &made {
                 // (not upstream, #11360) a failure never leaves the error info unset: a step
                 // that failed without noting why (a rollover's missing classification) notes
@@ -1602,7 +1610,9 @@ impl FilletSession<'_> {
                 && !session.executive.open_ends.iter().any(|end| end.section)
                 && !open_setback
             {
+                eprintln!("DIAG keep_features begin");
                 let kept = session.keep_features_in_bands(k);
+                eprintln!("DIAG keep_features end result={kept:?}");
                 if !matches!(kept, Ok(false)) {
                     session.objects.target.set_editing_enabled(editing);
                     if let Some(output) = error_out {
@@ -1630,7 +1640,12 @@ impl FilletSession<'_> {
                 } else {
                     Ok(())
                 }
-                .and_then(|()| session.trim_at_creases(k));
+                .and_then(|()| {
+                    eprintln!("DIAG trim_at_creases begin");
+                    let result = session.trim_at_creases(k);
+                    eprintln!("DIAG trim_at_creases end result={result:?}");
+                    result
+                });
                 // not the fork's (#27668): an overflow into the material at an end of mixed
                 // convexity that does not trim names the size that stays on its face
                 let result = session.refuse_end_overflow_not_trimmed(k, result);
@@ -1640,7 +1655,18 @@ impl FilletSession<'_> {
                 }
                 return result;
             }
+            eprintln!(
+                "DIAG merge_fillet begin intersections={} booleans={}",
+                k.work_counters.face_intersections(),
+                k.work_counters.booleans(),
+            );
             let result = session.merge_fillet(k);
+            eprintln!(
+                "DIAG merge_fillet end result={result:?} intersections={} booleans={}",
+                k.work_counters.face_intersections(),
+                k.work_counters.booleans(),
+            );
+
             session.objects.target.set_editing_enabled(editing);
             result?;
             if let Some(output) = error_out {
