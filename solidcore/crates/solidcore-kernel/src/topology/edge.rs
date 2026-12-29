@@ -868,6 +868,9 @@ pub fn find_radial_sector_between(
         }
     }
 
+    eprintln!(
+        "DIAG sectors edge={e:?} use={classify_eu:?} region={region:?} candidates={cands:?}"
+    );
     // no work - no candidate edgeuses after culling
     if cands.is_empty() {
         return Err(SolidError::topology(OP, TopologyFailure::NoRadialCandidate));
@@ -930,6 +933,9 @@ pub fn find_radial_sector_between(
                 }
             };
 
+            eprintln!(
+                "DIAG sector edge={e:?} candidate={eu:?} at={param} class={class:?} side={side:?}"
+            );
             let Some(sector) = sector_of_class(b, e, eu, class)? else {
                 continue;
             };

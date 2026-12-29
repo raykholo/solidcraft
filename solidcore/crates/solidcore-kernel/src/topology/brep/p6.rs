@@ -1348,6 +1348,7 @@ fn find_sector(
         Err(error) => return Err(error),
     }
 
+    eprintln!("DIAG insert face={face:?} edge={edge:?} region={region:?} use={tmp:?}");
     // Now do sectoring
     let found = crate::topology::edge::find_radial_sector(
         k,

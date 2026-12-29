@@ -459,7 +459,9 @@ fn crossed_cylinder_lens_witness(
     own: &Cylinder,
     opposite: &Brep,
 ) -> Result<Option<Point3>> {
-    if face::loops(source, f, false, None)?.len() != 1 {
+    let loops = face::loops(source, f, false, None)?.len();
+    eprintln!("DIAG lens face={f:?} loops={loops} radius={:?}", own.radius);
+    if loops != 1 {
         return Ok(None);
     }
     let zone = source.tolerance().max(opposite.tolerance());
@@ -487,6 +489,9 @@ fn crossed_cylinder_lens_witness(
             distance = -distance;
         }
         let overlap = own.radius + wall.radius - distance;
+        eprintln!(
+            "DIAG lens pair={f:?}/{g:?} sine={sin_theta:e} overlap={overlap:e} reach={reach:e}"
+        );
         if !(distance > 0.0 && overlap > 0.0 && overlap <= 2.0 * reach) {
             continue;
         }
@@ -521,10 +526,12 @@ fn crossed_cylinder_lens_witness(
         let m2 = p2 - wall.radius * n;
         candidates.push((g, wall, overlap, n, p1, p2, m1, m2));
     }
+    eprintln!("DIAG lens face={f:?} candidates={}", candidates.len());
     if candidates.is_empty() {
         return Ok(None);
     }
     let Some(hull) = lens_boundary_hull(k, source, f)? else {
+        eprintln!("DIAG lens face={f:?} unsupported boundary hull");
         return Ok(None);
     };
     for (g, wall, overlap, n, p1, p2, m1, m2) in candidates {
@@ -538,6 +545,7 @@ fn crossed_cylinder_lens_witness(
             |m, p| m.max(p.max_dimension()),
         ) + own.radius.max(wall.radius);
         if within_contact_tol(overlap, contact, size) {
+            eprintln!("DIAG lens pair={f:?}/{g:?} overlap within contact={contact:e}");
             continue;
         }
         let in_lens = hull.iter().all(|p| {
@@ -545,19 +553,32 @@ fn crossed_cylinder_lens_witness(
             let v = *p - p2;
             let rho = (v - v.dot(wall.axis) * wall.axis).length();
             let in_wall = rho <= wall.radius || within_contact_tol(rho - wall.radius, reach, size);
+            if !on_near_side || !in_wall {
+                eprintln!(
+                    "DIAG lens hull={f:?}/{g:?} point={p:?} near={on_near_side} rho={rho:e}"
+                );
+            }
             on_near_side && in_wall
         });
+        eprintln!("DIAG lens pair={f:?}/{g:?} hull={in_lens} centres={m1:?}/{m2:?}");
         if !in_lens {
             continue;
         }
         let antipode = p1 - own.radius * n;
-        if !points_in_face(k, source, f, &[m1], reach)?
-            || points_in_face(k, source, f, &[antipode], reach)?
-            || !points_in_face(k, opposite, g, &[m2], reach)?
-        {
+        if !points_in_face(k, source, f, &[m1], reach)? {
+            eprintln!("DIAG lens pair={f:?}/{g:?} own centre outside face");
+            continue;
+        }
+        if points_in_face(k, source, f, &[antipode], reach)? {
+            eprintln!("DIAG lens pair={f:?}/{g:?} antipode inside face");
+            continue;
+        }
+        if !points_in_face(k, opposite, g, &[m2], reach)? {
+            eprintln!("DIAG lens pair={f:?}/{g:?} other centre outside face");
             continue;
         }
         let step = (WITNESS_STEP * reach).min(0.5 * wall.radius);
+        eprintln!("DIAG lens accepted pair={f:?}/{g:?} witness={:?}", m1 + step * n);
         return Ok(Some(m1 + step * n));
     }
     Ok(None)

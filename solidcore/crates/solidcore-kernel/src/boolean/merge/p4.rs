@@ -1997,6 +1997,9 @@ fn classify_edge_faces(
                 other,
             )?
         };
+        eprintln!(
+            "DIAG classify face={source_face:?} other={reverse} strip={strip:?} marked={source_marked}"
+        );
         if let Some(r) = strip {
             if source_marked {
                 continue;
@@ -4679,6 +4682,7 @@ fn make_other_faces(
                 other_keep_void(operation),
             )?
         };
+        eprintln!("DIAG copy face={f:?} op={operation:?} region={original:?}");
         let original_void = if let Some(r) = original {
             void(primary, r)?
         } else {
@@ -5363,6 +5367,10 @@ fn editing_stages(
             ));
         }
     }
+    eprintln!(
+        "DIAG selection op={operation:?} keep={:?} delete={:?} other_keep={:?} other_delete={:?}",
+        faces.keep, faces.delete, faces.other_keep, faces.other_delete
+    );
     let mut keep_wires = Vec::new();
     if !options.cookie_cutter && operation != BooleanOperation::PartialMerge {
         intersector.process_wires(
@@ -6087,6 +6095,10 @@ fn manifold_boolean_translated(
                 .extend(intersector.mapped_vertices()?);
             Ok(())
         });
+    eprintln!(
+        "DIAG imprint op={operation:?} result={intersect:?} primary={:?} other={:?}",
+        a.face_list(), b.face_list()
+    );
     if let Err(error) = intersect {
         a.set_editing_enabled(edit_a);
         b.set_editing_enabled(edit_b);

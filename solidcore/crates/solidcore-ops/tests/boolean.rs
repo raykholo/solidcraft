@@ -25897,3 +25897,97 @@ fn a_hole_ending_a_hair_before_a_bore_s_wall_ends_keeps_its_rim_once() {
         assert!(distance <= 1e-9, "{at:?} is {distance:e} off the result");
     }
 }
+
+/// #38726: the supplied slanted hole clips only the crown of a rod joined across a block.
+/// The block ends at t = -3 + height, approximately -r/2. Above it the rod adds
+/// 4 * (r² acos(t/r) - t sqrt(r² - t²)). The hole stays above the block.
+/// Its overlap with the rod is between
+/// π δ² sqrt((r - δ/2)(q - δ/2)) / s and π δ² sqrt(r q) / s,
+/// where δ = r + q - h = 1.5e-5 and s is the axes' sine: about 6.42e-10 mm³.
+/// Thus the volume rounds to 46.889181 with or without the lens; the ninth face is essential.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_slanted_hole_clipping_a_small_rods_crown_keeps_the_lens() {
+    all_fixes();
+    let r = 0.17962668175333066_f64;
+    let q = 0.3914873224446935_f64;
+    let height = 2.9101866591233345;
+    let h = 0.5710990041980242;
+    let c = 0.9564621910074325;
+    let s = 0.29185626115137886;
+    let t = -3.0 + height;
+    let whole = 16.0 * height
+        + 4.0 * (r * r * det::acos(t / r) - t * (r * r - t * t).sqrt());
+    let delta = r + q - h;
+    let upper = PI * delta * delta * (r * q).sqrt() / s;
+    let lower = PI * delta * delta * ((r - delta / 2.0) * (q - delta / 2.0)).sqrt() / s;
+    eprintln!(
+        "DIAG expected volume in [{}, {}], 9 faces",
+        whole - upper,
+        whole - lower
+    );
+    let cylinder = |base, axis, reference, radius, length| {
+        extrude(
+            &[Curve::Arc {
+                center: base,
+                axis,
+                reference,
+                radius,
+                start: 0.6131,
+                end: 0.6131 + TAU,
+            }],
+            axis,
+            length,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap_or_else(|e| panic!("cylinder at {base:?}: {e:?}"))
+    };
+    let rod = cylinder(
+        [-2.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        r,
+        4.0,
+    );
+    let block = extrude_planar_regions(
+        &Plane::XY,
+        &[Region2 {
+            outer: Loop2::polygon(&[
+                Vec2::new(-2.0, -2.0),
+                Vec2::new(2.0, -2.0),
+                Vec2::new(2.0, 2.0),
+                Vec2::new(-2.0, 2.0),
+            ]),
+            holes: vec![],
+        }],
+        -3.0,
+        t,
+    )
+    .unwrap_or_else(|e| panic!("block: {e:?}"));
+    let part = boolean(rod, block, BooleanOp::Union)
+        .unwrap_or_else(|e| panic!("rod joined to block: {e:?}"))
+        .expect("the join holds material");
+    assert_eq!(part.counts().unwrap()[0], 8, "before the cut");
+    let hole = cylinder(
+        [-5.738773146044595, -1.7511375669082732, h],
+        [c, s, 0.0],
+        [-s, c, 0.0],
+        q,
+        12.0,
+    );
+    let cut = boolean(part, hole, BooleanOp::Subtract)
+        .unwrap_or_else(|e| panic!("slanted hole: {e:?}"))
+        .expect("the cut leaves the block and rod");
+    assert_eq!(cut.counts().unwrap()[0], 9, "the lens must survive");
+    assert_eq!(cut.solid_count().unwrap(), 1);
+    let report = cut.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{}", report.text);
+    let got = volume(&cut);
+    assert!(
+        (got - (whole - upper)).abs() <= 1e-6,
+        "volume {got}, bound {}",
+        whole - upper
+    );
+}

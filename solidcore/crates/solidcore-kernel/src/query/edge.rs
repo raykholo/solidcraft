@@ -1566,6 +1566,12 @@ fn sector_classify(
         let bin3 = s1.tangent.cross(s3.binormal).cross(s1.tangent);
         s3.binormal = bin3;
 
+        if step {
+            eprintln!(
+                "DIAG step edge={edge:?} use={classify_eu:?} round={count} distance={round_step:e} \
+                 tolerance={tolerance:e} reach={reach:e} off={off1}/{off2}/{off3}"
+            );
+        }
         // if any StepOff calculation stepped off a surface
         if stepped_off_surface {
             // its an error to step off on first pass
@@ -1711,6 +1717,12 @@ fn sector_classify(
             shown.at_edge = Some(inside);
         }
 
+        if step {
+            eprintln!(
+                "DIAG step side edge={edge:?} round={count} gap={min_dist:e} \
+                 angles={ang1:e}/{ang2:e}/{ang3:e} inside={inside} held={held} zero={zero_sector:?}"
+            );
+        }
         // when any of the binormal angles are less than 10 degrees then classify the
         // surfaces at an increased step off distance from the edge
         if ang1 < SECTOR_CLEAR_ANGLE || ang2 < SECTOR_CLEAR_ANGLE || ang3 < SECTOR_CLEAR_ANGLE {
