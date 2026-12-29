@@ -41,6 +41,8 @@ use solidcore::query::face_normal_angle::{
     normal_angle_interval, normal_angle_interval_on_arcs, normal_angle_interval_on_rounds,
 };
 use solidcore::query::farthest_point::farthest_point;
+use solidcore::surface::implicit::plane_of_net;
+use solidcore::surface::surface::SurfaceKind;
 use solidcore::topology::brep::mirror::transform_matrix;
 use solidcore::topology::brep::p3::{
     brep_copy_mapped, merge_brep, notify_serial, topology_ref, with_kernel_callbacks,
@@ -3469,8 +3471,8 @@ impl Body {
 
     /// The outward unit normal of record face `face` if the face is planar, with its proved
     /// bound; `None` for a face that is not. Planar is the kernel's test of the face's surface
-    /// at the face's own tolerance (`SmSurface::IsPlanar`: a plane always is; another surface
-    /// when its control net's box is that flat). The normal is the one
+    /// at the face's own tolerance (`SmSurface::IsPlanar`), or a certificate that a B-spline
+    /// lies on a plane to rounding ([`plane_of_net`]). The normal is the one
     /// [`Body::face_normal_at_edge`] gives at the first edge the kernel lists for the face: the
     /// sense of its use that faces out of its material, or for a sheet its upward use.
     /// An existing trim can be read directly. If evaluating the edge needs to prepare the
@@ -4195,7 +4197,26 @@ fn plane_normal(
     let b = brep.get();
     let surface = face::surface(b, f)?
         .ok_or_else(|| solidcore::SolidError::null_pointer("ops::face_plane_normal"))?;
-    if !surface.is_planar(k, face::tolerance(b, f)?)?.is_planar {
+    // A thin box proves planarity, but a thick one does not disprove it: a closed
+    // ring's repeated corners cannot orient that box to the ring's plane. Certify
+    // the spline itself, without sampling or changing the face's tolerance.
+    let box_planarity = surface.is_planar(k, face::tolerance(b, f)?)?;
+    let boxed = box_planarity.is_planar;
+    eprintln!(
+        "DIAG face_plane_normal face={f:?} box={boxed} spline={} centre={:?}",
+        matches!(surface.kind_with_nurb(k)?, SurfaceKind::BSpline(_)),
+        box_planarity.point
+    );
+    let planar = boxed
+        || match surface.kind_with_nurb(k)? {
+            SurfaceKind::BSpline(net) => {
+                let certified = plane_of_net(net)?.is_some();
+                eprintln!("DIAG face_plane_normal face={f:?} certificate={certified}");
+                certified
+            }
+            _ => false,
+        };
+    if !planar {
         return Ok(Ok(None));
     }
     let Some(&e) = face::edges(b, f, None, false, None)?.first() else {
@@ -4206,6 +4227,7 @@ fn plane_normal(
         Err(e) => return Ok(Err(e)),
     };
     let n = q::face_normal_at_edge_in(k, &mut brep, e, f, fu)?.normal;
+    eprintln!("DIAG face_plane_normal face={f:?} outward={:?}", n.value);
     Ok(Ok(Some(Normal {
         value: array(n.value),
         bound: n.bound,
@@ -4975,7 +4997,6 @@ fn normal_or_none(f: FaceIn<'_>, p: [f64; 3]) -> Result<Option<[f64; 3]>> {
 pub(crate) mod tests {
     use super::*;
     use crate::{make_box, session};
-    use solidcore::surface::surface::SurfaceKind;
 
     /// A diagonal starts at the top corner. Its perpendicular run goes toward
     /// negative X, where a second plate can support the end of the run.
@@ -6313,6 +6334,56 @@ pub(crate) mod tests {
         for (actual, expected) in n.value.into_iter().zip([0.0, 0.0, 1.0]) {
             assert!((actual - expected).abs() <= n.bound + 1e-15, "{n:?}");
         }
+    }
+
+    /// A quadratic spline roof whose boundary stays on the box top but whose middle
+    /// control point is 0.25 higher is not planar: at the middle of its domain the
+    /// Bernstein basis gives a rise of 0.25 * (1/2) * (1/2) = 1/16.
+    #[test]
+    fn a_spline_roof_with_flat_edges_has_no_plane_normal() {
+        use solidcore_record::brep::Surface;
+
+        all_fixes();
+        let (mut record, _) = make_box([0.0; 3], [1.0, 2.0, 3.0])
+            .unwrap()
+            .to_record()
+            .unwrap();
+        let top = record
+            .faces
+            .iter()
+            .position(|f| {
+                matches!(f.surface, Surface::Plane { origin, u_axis, v_axis }
+                    if origin[2] == 3.0 && u_axis[2] == 0.0 && v_axis[2] == 0.0)
+            })
+            .unwrap();
+        let face = &mut record.faces[top];
+        let Surface::Plane {
+            origin,
+            u_axis,
+            v_axis,
+        } = face.surface
+        else {
+            panic!("the box top is a plane");
+        };
+        let [[u0, u1], [v0, v1]] = face.domain;
+        let mut points: Vec<Vec<[f64; 3]>> = [u0, (u0 + u1) * 0.5, u1]
+            .into_iter()
+            .map(|u: f64| {
+                [v0, (v0 + v1) * 0.5, v1]
+                    .into_iter()
+                    .map(|v: f64| [0, 1, 2].map(|i| origin[i] + u * u_axis[i] + v * v_axis[i]))
+                    .collect()
+            })
+            .collect();
+        points[1][1][2] += 0.25;
+        face.surface = Surface::Spline {
+            u_knots: vec![u0, u0, u0, u1, u1, u1],
+            v_knots: vec![v0, v0, v0, v1, v1, v1],
+            points,
+        };
+        face.nurbs = None;
+        let (b, order) = Body::from_record(&record, true).unwrap();
+        assert!(b.face_plane_normal(&order, top).unwrap().is_none());
     }
 
     /// A cylinder r 2, h 5 and a ball r 3: the side's area 2πrh and centroid on the axis at mid

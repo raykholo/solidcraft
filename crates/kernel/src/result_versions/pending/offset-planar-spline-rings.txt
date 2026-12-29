@@ -1,0 +1,1 @@
+offset: exact planar spline sheets take the flat-wall volume check when thickened (#43497)

@@ -9004,6 +9004,70 @@ mod tests {
         assert!(s.execute("surface.revolve", &json!({"sketch": "S", "curves": ["side"], "axis": "y", "angle": "400 deg"})).is_err());
     }
 
+    /// #43497: the circle (10, 40), r 5, turned about X and thickened outwards by 1.5.
+    /// Each end is a flat annulus of area π(6.5² - 5²) = 17.25π. Its centre follows
+    /// (10, 40 cos θ, 40 sin θ). The volume is 40 |θ| * 17.25π = 690π |θ|.
+    /// Its outward normal at the turning end is
+    /// sign(θ) (0, -sin θ, cos θ). A mirror and the already working quarter turn keep this.
+    #[test]
+    fn a_thickened_bent_tubes_end_takes_a_sketch_between_quarter_turns() {
+        use std::f64::consts::PI;
+
+        for degrees in [60, -60, 90, 120] {
+            let run_case = |s: &mut Session, command: &str, params: Value| {
+                s.execute(command, &params).unwrap_or_else(|e| panic!("{degrees} degrees, {command}: {e}"))
+            };
+            let mut s = Session::default();
+            run_case(&mut s, "sketch.create", json!({"plane": "XY", "name": "Profile"}));
+            run_case(&mut s, "sketch.line", json!({"points": [[-60, 0], [60, 0]], "construction": true, "ids": ["axis"]}));
+            let circle = run_case(&mut s, "sketch.circle.center", json!({"center": [10, 40], "radius": 5}));
+            run_case(&mut s, "sketch.finish", json!({}));
+            run_case(
+                &mut s,
+                "surface.revolve",
+                json!({"sketch": "Profile", "curves": circle["created"]["curves"], "axis": "axis", "angle": format!("{degrees} deg"), "name": "Turn", "body_name": "Tube"}),
+            );
+            run_case(&mut s, "surface.thicken", json!({"bodies": ["Tube"], "thickness": 1.5, "operation": "new_body", "body_name": "Wall"}));
+            let angle = f64::from(degrees) * PI / 180.0;
+            let (sin, cos) = (angle.det_sin(), angle.det_cos());
+            {
+                let state = s.model.state();
+                let wall = &state.body("Wall").unwrap_or_else(|| panic!("{degrees} degrees: no wall")).body;
+                let measured = solidcraft_kernel::measure(wall).unwrap_or_else(|e| panic!("{degrees} degrees: measure: {e}"));
+                let expected_volume = 690.0 * PI * angle.abs();
+                assert!((measured.volume - expected_volume).abs() < 1e-7 * expected_volume, "{degrees} degrees: {measured:?}");
+                let faces = wall.faces(1e-6).unwrap_or_else(|e| panic!("{degrees} degrees: faces: {e}"));
+                let flat: Vec<_> = faces.iter().filter_map(|f| f.plane_normal.map(|n| (f, n))).collect();
+                assert_eq!(flat.len(), 2, "{degrees} degrees: only the two end rings are planar");
+                for (face, normal) in flat {
+                    assert!((face.area - 17.25 * PI).abs() < 1e-6, "{degrees} degrees: {face:?}");
+                    let expected = if face.centroid.z.abs() < 1e-6 {
+                        cad_values::Vec3::new(0.0, 0.0, -angle.signum())
+                    } else {
+                        cad_values::Vec3::new(0.0, -sin * angle.signum(), cos * angle.signum())
+                    };
+                    assert!(normal.dist(expected) < 1e-9, "{degrees} degrees: {normal:?}, expected {expected:?}");
+                }
+            }
+            // A point inside the ring, not on either circular rim. At 60 degrees this is
+            // the report's (15.75, 20, 34.641016), with its last coordinate unrounded.
+            run_case(&mut s, "sketch.create", json!({"plane": {"face": [15.75, 40.0 * cos, 40.0 * sin]}, "name": "OnEnd"}));
+            run_case(&mut s, "sketch.finish", json!({}));
+            if degrees == 90 {
+                run_case(&mut s, "timeline.edit", json!({"feature": "Turn", "set": {"angle": "120 deg"}}));
+                let state = s.model.state();
+                let attached = state
+                    .sketches
+                    .iter()
+                    .find(|sketch| sketch.name == "OnEnd")
+                    .unwrap_or_else(|| panic!("{degrees} degrees edited to 120: attached sketch missing"));
+                let turned = 2.0 * PI / 3.0;
+                let expected = cad_values::Vec3::new(0.0, -turned.det_sin(), turned.det_cos());
+                assert!(attached.plane.normal().dist(expected) < 1e-9, "the attached plane follows the turn: {:?}", attached.plane);
+            }
+        }
+    }
+
     /// A surface revolve's walls face out of the profile, as Surface Extrude's do: the end faces
     /// of a rectangle turned half a turn face away from each other. A design saved before `faced`
     /// keeps the faces it built (both ends facing -Z) through an edit, a redefine and reopening,
