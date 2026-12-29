@@ -5392,6 +5392,7 @@ impl CornerEdgeAccess<FilletObject> for SessionObjects<'_> {
                 &mut note_open_end,
             )?;
             executive.open_ends.append(&mut open_ends);
+            eprintln!("DIAG end_edges cliff={cliff_overflow} rolls_over={rolls_over} result={refusal:?}");
             let refusal = match refusal {
                 crate::blend::blend_corner::end::EndEdges::Built => None,
                 crate::blend::blend_corner::end::EndEdges::GlobalMerge => {

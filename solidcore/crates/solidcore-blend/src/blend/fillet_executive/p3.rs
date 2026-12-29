@@ -3699,6 +3699,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                     end_fit = false;
                 }
             }
+            eprintln!(
+                "DIAG overflow solver={} rails={judged:?} end_fit={end_fit} end_run={} global_merge={}",
+                index, end_run.is_some(), self.options.global_merge,
+            );
             if judged.fit && end_fit && !continued {
                 continue;
             }
@@ -3883,6 +3887,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 }
             }
             if let Some((reason, why)) = why {
+                eprintln!("DIAG overflow refusal reason={reason:?} why={why}");
                 // the fork's 49f393d (WR-696): the largest radius at which the overflowing
                 // blends' rails stay on their faces (where a boundary of a face first meets a
                 // rail): open, so less the fit margin (NoteOpenFit)
@@ -3950,6 +3955,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 }
                 return refused;
             }
+            eprintln!("DIAG overflow accepted at creases");
             self.cliff_overflow = true;
         }
         Ok(())
@@ -5936,30 +5942,38 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         // Not upstream (T-4583): a round of several whose rail rolls over onto a face that no
         // face at an open end of its edge meets, which has no face to end on there, refused
         // naming the largest radius that rolls no rail.
+        eprintln!("DIAG executive before refuse_rolled_ends_unbuilt");
         self.refuse_rolled_ends_unbuilt(access)?;
         // Not upstream (WR-696; the fork's tangency-labs/smlib#79, 410dfe1 to a34b5e8 and
         // a3d6d81, which replaced its `BallFitsItsFaces`): the rolling ball's local regularity
         // along each blend's edge, refused naming the radius that works.
+        eprintln!("DIAG executive before refuse_irregular_balls");
         self.refuse_irregular_balls(k, access)?;
         // not the fork's (#2401): a ball as wide as a face, whose zone has no section at an
         // end of its edge
+        eprintln!("DIAG executive before refuse_collapsed_offsets");
         self.refuse_collapsed_offsets(k, access)?;
         // not the fork's (#14846): a ball whose every position on the edge's faces lies past
         // an end of its edge
+        eprintln!("DIAG executive before refuse_balls_past_an_end");
         self.refuse_balls_past_an_end(k, access)?;
         // the fork's 862971f, e568e45 and aac4288: a convex blend that would cut the part
         // into pieces, refused naming the largest size that keeps it whole
+        eprintln!("DIAG executive before refuse_blends_cutting_the_part");
         self.refuse_blends_cutting_the_part(k, access)?;
         // not the fork's (WR-707, #2299): a convex blend whose section would break through a
         // wall into the hollow behind, refused naming the largest size that does not (a
         // hollow that a concave round of the same blend fills is no break-through)
+        eprintln!("DIAG executive before refuse_blends_breaking_through");
         self.refuse_blends_breaking_through(k, access)?;
         // not the fork's (#2401): a polygon face its blends take whole, refused before the
         // trace that its rails of no length would fail
+        eprintln!("DIAG executive before refuse_polygons_taken_whole");
         self.refuse_polygons_taken_whole(k, access)?;
 
         // Not the fork's (#2546, WR-739): a rail whose ends would be one vertex, or that
         // lies past its arc's axis
+        eprintln!("DIAG executive before refuse_rails_below_resolution");
         self.refuse_rails_below_resolution(k, access)?;
 
         let mut has_tight_corner = false;
@@ -5970,35 +5984,52 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             }
         }
         let build_result: Result<()> = (|| {
+            eprintln!("DIAG executive before create_corner_vertices");
             if let Err(failed) = self.create_corner_vertices(k, access) {
                 return self.refuse_corner_past_its_fit(k, access, failed);
             }
+            eprintln!("DIAG executive before adjust_corner_topology");
             self.adjust_corner_topology(k, access)?;
+            eprintln!("DIAG executive before calculate_solver_geometry");
             if let Err(failed) = self.calculate_solver_geometry(k, access) {
                 return self.refuse_unseeded_round_past_its_faces(k, access, failed);
             }
+            eprintln!("DIAG executive before refuse_blends_larger_than_faces");
             self.refuse_blends_larger_than_faces(k, access)?;
+            eprintln!("DIAG executive before refuse_face_consuming_blends");
             self.refuse_face_consuming_blends(k, access)?;
             self.refuse_overlapping_bands(k, access)?;
+            eprintln!("DIAG executive before ease_set_back_sections");
             self.ease_set_back_sections(k, access)?;
+            eprintln!("DIAG executive before calculate_corner_edges");
             self.calculate_corner_edges(k, access)?;
+            eprintln!("DIAG executive before refuse_end_short_of_its_face");
             self.refuse_end_short_of_its_face(k, access)?;
+            eprintln!("DIAG executive before trim_solver_rails");
             if let Err(failed) = self.trim_solver_rails(k, access) {
                 return self.refuse_corner_past_its_face(k, access, failed);
             }
+            eprintln!("DIAG executive before classify_solver_rails");
             if let Err(failed) = self.classify_solver_rails(k, access) {
                 return match self.refuse_rollover_past_its_fit(k, access, failed) {
                     Err(failed) => self.refuse_end_run_not_built(k, access, failed),
                     refused => refused,
                 };
             }
+            eprintln!("DIAG executive before build_fillet_faces");
             let fillet = match self.build_fillet_faces(k, access) {
                 Ok(fillet) => fillet,
                 Err(failed) => return self.refuse_end_run_not_built(k, access, failed),
             };
+            eprintln!("DIAG executive before stitch_fillet_faces");
             self.stitch_fillet_faces(k, access, fillet)?;
             Ok(())
         })();
+        eprintln!(
+            "DIAG executive build_ok={} cliff={} global_merge={} code={} reason={:?} comment={}",
+            build_result.is_ok(), self.cliff_overflow, self.options.global_merge,
+            self.error.code, self.error.no_room, self.error.comment,
+        );
         if let Err(err) = build_result {
             if has_tight_corner
                 && !err.is_unported_or_cancelled()

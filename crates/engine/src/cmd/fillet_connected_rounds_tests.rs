@@ -3418,3 +3418,91 @@ fn a_round_wider_than_a_notchs_chamfer_on_a_spline_side_builds() {
         assert!((v - 13_968.616_885).abs() < 1e-4, "{v}");
     });
 }
+
+/// Diagnostic for an arc beside a narrow end face. Before rounding, the D section is
+/// a rear rectangle of area 2 R^2 plus a front semicircle of area pi R^2 / 2.
+/// The opening removes 22 times that semicircle; the transverse bore removes
+/// half a cylinder of length 2 R from the rear rectangle. Thus
+/// V = R^2 (120 + 19 pi) - R pi a^2 for a <= 11, independently of the seam.
+/// For the clear a=9 control, a square-edge round of radius r removes
+/// pi [a (1-pi/4) r^2 + (5/6-pi/4) r^3]: integrate the half-annulus
+/// b(t)^2-a^2, b(t)=a+r-sqrt(r^2-(t-r)^2), for 0 <= t <= r.
+/// The thin-face outcomes are printed, not blessed as correct refusals.
+#[test]
+fn diagnose_arc_round_beside_a_thin_end_face() {
+    fn measured(s: &mut Session, row: &str) -> f64 {
+        let value = s.execute("inspect.measure", &json!({})).unwrap_or_else(|e| panic!("{row}: measure: {e}"));
+        assert_eq!(value["body_count"], 1, "{row}: {value}");
+        let state = s.model.state();
+        let body = state.body("D").unwrap_or_else(|| panic!("{row}: missing D"));
+        assert!(body.body.validity().is_empty(), "{row}: {:?}", body.body.validity());
+        value["total"]["volume_mm3"].as_f64().unwrap_or_else(|| panic!("{row}: no volume in {value}"))
+    }
+
+    let big = 31.1225;
+    let pi = std::f64::consts::PI;
+    // Default means the command's actual default, not an explicit keep_edges override.
+    let cases = [
+        ("thin right default", 10.95, 1.0, 1.0, None),
+        ("thin right roll_past", 10.95, 1.0, 1.0, Some("roll_past")),
+        ("thin left default", 10.95, 1.0, -1.0, None),
+        ("thin left roll_past", 10.95, 1.0, -1.0, Some("roll_past")),
+        ("clear right default", 9.0, 1.0, 1.0, None),
+        ("clear right roll_past", 9.0, 1.0, 1.0, Some("roll_past")),
+        ("small right default", 10.95, 0.05, 1.0, None),
+        ("touch right default", 11.0, 1.0, 1.0, None),
+    ];
+    let mut clear_failures = Vec::new();
+    for (row, bore, radius, side, overflow) in cases {
+        eprintln!("DIAG row={row} bore={bore} radius={radius} side={side} overflow={overflow:?}");
+        let mut s = Session::default();
+        let commands = [
+            ("solid.cylinder", json!({"radius":big,"height":60,"base":[0,0,0],"body_name":"D"})),
+            ("solid.box", json!({"length":62.245,"width":big,"height":60,"corner":[-big,0,0],"operation":"join","targets":["D"]})),
+            ("solid.box", json!({"length":72.245,"width":36.1225,"height":22,"corner":[-36.1225,-36.1225,3],"operation":"cut","targets":["D"]})),
+            ("solid.cylinder", json!({"radius":bore,"height":80,"base":[-40,0,14],"axis":"X","operation":"cut","targets":["D"]})),
+        ];
+        let mut input_failed = false;
+        for (index, (command, params)) in commands.into_iter().enumerate() {
+            if let Err(e) = s.execute(command, &params) {
+                eprintln!("DIAG row={row} input_step={} error={e}", index + 1);
+                // The tangent boolean is a separate historical failure. All other inputs
+                // must build, or this is not a reproduction of the reported fillet.
+                assert!(row.starts_with("touch"), "{row}: {command}: {e}");
+                input_failed = true;
+                break;
+            }
+        }
+        if input_failed {
+            continue;
+        }
+        let before = measured(&mut s, row);
+        let expected = big * big * (120.0 + 19.0 * pi) - big * pi * bore * bore;
+        assert!((before - expected).abs() < 1e-3, "{row}: input volume {before}, expected {expected}");
+        // Preserve the issue's rounded pick, rather than choosing a new edge midpoint.
+        let at = if row.starts_with("clear") { 6.3639 } else { 7.7427 };
+        let mut params = json!({"edges":[[side * big,at,14.0 + at]],"radius":radius});
+        if let Some(overflow) = overflow {
+            params["overflow"] = json!(overflow);
+        }
+        match s.execute("solid.fillet", &params) {
+            Ok(reply) => {
+                let after = measured(&mut s, row);
+                eprintln!("DIAG row={row} builds before={before} after={after} reply={reply}");
+                assert!(after < before, "{row}: the round removed no material");
+                if row.starts_with("clear") {
+                    let removed = pi * (bore * (1.0 - pi / 4.0) * radius * radius
+                        + (5.0 / 6.0 - pi / 4.0) * radius * radius * radius);
+                    assert!((before - after - removed).abs() < 1e-3, "{row}: removed {}, expected {removed}", before - after);
+                }
+            }
+            Err(e) => {
+                eprintln!("DIAG row={row} refused={e}");
+                if row.starts_with("clear") {
+                    clear_failures.push(format!("{row}: {e}"));
+                }
+            }
+        }
+    }
+    assert!(clear_failures.is_empty(), "clear controls failed: {clear_failures:?}");
+}

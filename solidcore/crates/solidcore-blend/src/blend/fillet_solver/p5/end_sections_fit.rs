@@ -1041,6 +1041,7 @@ impl FilletSolver {
                 else {
                     continue;
                 };
+                eprintln!("DIAG end vertex={v:?} point={v_point:?} sides={sides:?} end_face={shared_end:?} concave={concave}");
                 let end_face = Some(shared_end);
                 // where each rail crosses its side edge
                 let mut cross = [Point3::default(); 2];
@@ -1155,6 +1156,7 @@ impl FilletSolver {
                                     rail_at_end_surface(k, target, g, &curve, v_point, approx_tol)?
                                 }
                             };
+                            eprintln!("DIAG end missing_side rail={ii} face={face:?} run={run:?} crossing={crossing:?}");
                             // Not the fork's: a convex blend's rail that leaves its face into the
                             // air before it meets the end face's surface at all (a chamfer
                             // between two chamfered notches, its rail on the notch's wall
@@ -1197,7 +1199,7 @@ impl FilletSolver {
                                 // (`RailsFitTheirFaces`' rollover, `ProcessRollOver`): its
                                 // crossing past P is the rail continued on its face's
                                 // surface, not the rolled rail, and judges no end section
-                                if leaves_across_tangent_edge_at(
+                                let rolls = leaves_across_tangent_edge_at(
                                     k,
                                     target,
                                     &intervals,
@@ -1206,7 +1208,9 @@ impl FilletSolver {
                                     ball_slot.as_ref().map(|(base, d)| (base, *d)),
                                     far,
                                     tangency_tol,
-                                )? {
+                                )?;
+                                eprintln!("DIAG end rail={ii} far={far:?} tangent_rollover={rolls}");
+                                if rolls {
                                     continue;
                                 }
                                 let p = vertex::point(target, far)?;
@@ -1400,6 +1404,7 @@ impl FilletSolver {
                 }
             }
         }
+        eprintln!("DIAG end fit={fit} past_corner={past_corner:?}");
         Ok((fit, past_corner))
     }
 }

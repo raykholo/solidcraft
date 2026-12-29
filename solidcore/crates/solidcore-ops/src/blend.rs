@@ -4502,6 +4502,7 @@ fn blend_impl(
     corners: Corners,
     options: BlendOptions,
 ) -> Result<Blended> {
+    eprintln!("DIAG ops blend kind={kind:?} edges={edges:?} sizes={sizes:?} overflow={:?}", options.edge_overflow);
     let mut op = crate::attempts::begin("ops.blend");
     if crate::attempts::enabled() {
         attempt_features::note_blend_features(
