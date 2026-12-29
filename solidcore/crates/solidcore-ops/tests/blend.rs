@@ -47,6 +47,83 @@ use solidcore_ops::{
     EdgeOverflow, Error, FitKind, Order, SetBack, Turn, Unblendable,
 };
 
+/// A stand-in for the two batches of 20 groove rounds in SolidCraft #36898 (the
+/// reporter's design and dimensions were not supplied). Turn a radius-10 shaft
+/// of height `4 n` with `n` annular grooves, radius 8, between z = `4 i + 1`
+/// and `4 i + 3`. Its unrounded volume is pi (400 n - 72 n) = 328 n pi.
+///
+/// Each concave root round adds the revolution of a square minus a quarter disc.
+/// Its area is A = r² (1 - pi/4); its first radial moment from the sharp corner
+/// is Q = r³ (5/6 - pi/4), since the quarter disc's moment is pi r³/4 - r³/3.
+/// Thus each root adds 2 pi (8 A + Q). Each convex lip removes 2 pi (10 A - Q).
+/// The second batch has radius 0.25, the first 0.5: their rails remain disjoint.
+#[test]
+fn two_batches_of_small_groove_rounds_keep_the_turned_volume_in_either_orientation() {
+    all_fixes();
+    for (grooves, along_x) in [(1, false), (10, false), (10, true)] {
+        let case = format!("{grooves} grooves, along x {along_x}");
+        let point = |rho, z| {
+            if along_x {
+                [z, rho, 0.0]
+            } else {
+                [rho, 0.0, z]
+            }
+        };
+        let height = 4.0 * f64::from(grooves);
+        let mut corners = vec![point(0.0, 0.0), point(10.0, 0.0)];
+        let mut levels = Vec::new();
+        for i in 0..grooves {
+            let lo = 4.0 * f64::from(i) + 1.0;
+            let hi = lo + 2.0;
+            corners.extend([
+                point(10.0, lo),
+                point(8.0, lo),
+                point(8.0, hi),
+                point(10.0, hi),
+            ]);
+            levels.extend([lo, hi]);
+        }
+        corners.extend([point(10.0, height), point(0.0, height)]);
+        let section: Vec<_> = corners
+            .iter()
+            .zip(corners.iter().cycle().skip(1))
+            .map(|(&start, &end)| Curve::Line { start, end })
+            .collect();
+        let axis = if along_x {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let body = solidcore_ops::sweep::revolve(&section, [0.0; 3], axis, 2.0 * PI, true)
+            .unwrap_or_else(|e| panic!("{case}: revolve: {e:?}"));
+        let mut expected = 328.0 * f64::from(grooves) * PI;
+        assert!(rel(volume(&body), expected) < 1e-9, "{case}: stock");
+        for (rho, radius, concave) in [(8.0, 0.5_f64, true), (10.0, 0.25_f64, false)] {
+            // Pick opposite the meridian's seam, anew after the previous batch
+            // changed the edge list, so a seam's endpoint cannot be selected.
+            let picks: Vec<_> = levels
+                .iter()
+                .map(|&z| edge_at(&body, point(-rho, z)))
+                .collect();
+            blend(&body, Blend::Round, &picks, &[radius], &[], Corners::Filled)
+                .unwrap_or_else(|e| panic!("{case}, rho {rho}: round: {e:?}"));
+            let area = radius * radius * (1.0 - PI / 4.0);
+            let moment = radius * radius * radius * (5.0 / 6.0 - PI / 4.0);
+            let signed_area = if concave { area } else { -area };
+            expected += 4.0 * f64::from(grooves) * PI * (rho * signed_area + moment);
+            let report = body
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{case}, rho {rho}: check: {e:?}"));
+            assert!(report.is_valid(), "{case}, rho {rho}: {report}");
+            let actual = volume(&body);
+            assert!(
+                rel(actual, expected) < 1e-8,
+                "{case}, rho {rho}: volume {actual}, expected {expected}"
+            );
+        }
+    }
+}
+
 /// A knob of radius 20 and height 15 with `count` scallops: cylinders of radius 8 centred
 /// on its side at `phase` plus whole turns of 2 pi / `count` from +Y, cut from z = 2 up,
 /// each scallop's floor edge rounded at 5.

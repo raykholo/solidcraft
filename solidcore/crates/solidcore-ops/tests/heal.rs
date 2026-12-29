@@ -691,10 +691,9 @@ fn hair_steps_on_ridges(step: f64, steps: usize, teeth: usize, tols: Tols) -> Re
 }
 
 /// The heal of three hair steps copies, to be able to put a refused edit back, the records its
-/// nine edits write and not the body for each of them (#36256). A body with 112 faces more
-/// adds only the two uses of each of these faces, copied once for the whole heal: the first
-/// face a shell loses gives every face use of the shell its links
-/// (`topology::shell::faceuse_sibling_links`). The steps heal the same way on both bodies:
+/// nine edits write and not the body for each of them (#36256). The 112 extra faces on the
+/// bottom keep their derived sibling links: removing a top face changes only its neighbours.
+/// No extra face-use records need copying. The steps heal the same way on both bodies:
 /// their six end edges squeezed, the three risers collapsed.
 #[test]
 fn the_records_a_heal_copies_to_undo_its_edits_do_not_grow_with_edits_times_body() {
@@ -718,7 +717,7 @@ fn the_records_a_heal_copies_to_undo_its_edits_do_not_grow_with_edits_times_body
     let (large, copied_large) = heal(64);
     assert_eq!((small, large), (27, 139));
     assert!(copied > 0);
-    assert_eq!(copied_large - copied, 2 * (large - small));
+    assert_eq!(copied_large, copied);
     // and the whole heal: three faces fewer, the check passes
     heals(&hair_steps_on_ridges(3e-4, 3, 8, TOLS), [24, 66, 44]);
 }
