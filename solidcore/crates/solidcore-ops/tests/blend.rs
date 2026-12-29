@@ -18827,6 +18827,111 @@ fn turn_about(axis: usize, degrees: f64) -> [[f64; 4]; 4] {
     m
 }
 
+/// The literal construction of #33988. With row vectors the rib's end is
+/// `c*y+s*z = 30*c-16*s`, so it overlaps the boss rather than touching it tangentially.
+/// At the far corners its two root rounds meet over a real rail of length `r*(1-c)`:
+/// 4.569e-5 at R0.3 and 7.615e-5 at R0.5, between one and two reported zone tolerances.
+/// Those rails must not become edges used once with both ends at the same vertex.
+#[test]
+fn a_leaning_ribs_root_rounds_close_across_short_corner_rails() {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
+
+    all_fixes();
+    let (s, c) = det::sin_cos(1.0_f64.to_radians());
+    let d = 30.0 * c - 16.0 * s;
+    let plate = make_box([-40.0, -40.0, 0.0], [80.0, 150.0, 16.0]).unwrap();
+    let boss = make_cylinder([0.0; 3], 30.0, 46.0).unwrap();
+    let rib = make_box([-3.0, d, -5.0], [6.0, 74.0, 65.0]).unwrap();
+    rib.transform(&turn_about(0, 1.0)).unwrap();
+    let base = boolean(plate, boss, BooleanOp::Union).unwrap().unwrap();
+    let base = boolean(base, rib, BooleanOp::Union).unwrap().unwrap();
+    let (k, native) = kernel_copy(&base);
+    // Keep the report's own-order picks, including all seam-split pieces of the boss root.
+    let roots: Vec<usize> = native
+        .edge_list()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &e)| {
+            let edge = native.edge(e).unwrap_or_else(|e| panic!("root {i}: {e:?}"));
+            let curve = edge
+                .curve
+                .as_ref()
+                .unwrap_or_else(|| panic!("root {i}: no curve"));
+            let points = [0.0, 0.5, 1.0].map(|t| {
+                curve
+                    .evaluate_point(&k, edge.interval.evaluate(t))
+                    .unwrap_or_else(|e| panic!("root {i} t {t}: {e:?}"))
+            });
+            (points.iter().all(|p| (p.z - 16.0).abs() < 1e-6)
+                && points[1].x.abs() < 35.0
+                && (-35.0..105.0).contains(&points[1].y))
+            .then_some(i)
+        })
+        .collect();
+    assert_eq!(roots.len(), 5, "root picks: {roots:?}");
+
+    // Plate 192000 + boss above it 27000*pi + rib 28860 - plate/rib overlap 7104/c.
+    // Boss/rib overlap above the plate is 30*I - 5400 + 8460*s/c, where
+    // I = integral[-3..3] sqrt(900-x*x) dx = 3*sqrt(891)+900*asin(0.1).
+    let strip = 3.0 * det::sqrt(891.0) + 900.0 * det::asin(0.1);
+    let before = 226_260.0 + 27_000.0 * PI - 7104.0 / c - 30.0 * strip - 8460.0 * s / c;
+    assert!((volume(&base) - before).abs() < 1e-3);
+    // The rounds add material inside the plate's footprint and cannot reach the rib's
+    // top or bottom: its extrema remain s*d-5*c and s*(d+74)+60*c, including its tail
+    // BELOW the plate. A quarter turn about z maps (x,y,z) to (-y,x,z).
+    let low_z = s * d - 5.0 * c;
+    let high_z = s * (d + 74.0) + 60.0 * c;
+    let mut failures = Vec::new();
+    for turn in [0.0, 90.0] {
+        for r in [0.2, 0.25, 0.3, 0.4, 0.5, 0.55, 0.6, 2.0] {
+            let row = || -> Result<(), Error> {
+                let body = base.copy()?;
+                body.transform(&turn_about(2, turn))?;
+                eprintln!("DIAG row begin turn={turn} radius={r}");
+                blend(
+                    &body,
+                    Blend::Round,
+                    &roots,
+                    &vec![r; roots.len()],
+                    &[],
+                    Corners::Filled,
+                )?;
+                body.check_solid()?;
+                let report = body.check(CheckLevel::All)?;
+                assert!(report.is_valid(), "turn {turn} R{r}: {report}");
+                assert!(
+                    body.volume(1e-8)? > before,
+                    "turn {turn} R{r}: root round lost material"
+                );
+                let (lo, hi) = body.bounds()?;
+                let (want_lo, want_hi) = if turn == 0.0 {
+                    ([-40.0, -40.0, low_z], [40.0, 110.0, high_z])
+                } else {
+                    ([-110.0, -40.0, low_z], [40.0, 40.0, high_z])
+                };
+                for (got, want) in lo
+                    .into_iter()
+                    .zip(want_lo)
+                    .chain(hi.into_iter().zip(want_hi))
+                {
+                    assert!(
+                        (got - want).abs() < 1e-6,
+                        "turn {turn} R{r}: bound {got}, want {want}"
+                    );
+                }
+                eprintln!("DIAG row success turn={turn} radius={r}");
+                Ok(())
+            };
+            if let Err(error) = row() {
+                eprintln!("DIAG row failure turn={turn} radius={r} error={error:?}");
+                failures.push(format!("turn {turn} R{r}: {error:?}"));
+            }
+        }
+    }
+    // Collect refusals across the matrix so one diagnostic run includes the working controls.
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The relative accuracy the rim-round tests ask of the volume integrator.
 const RIM_VOLUME_ACCURACY: f64 = 1e-12;
 

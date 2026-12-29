@@ -1926,6 +1926,9 @@ impl Stitch<'_> {
                 }
 
                 let (do_glue, do_squeeze, squeeze_edge) = glue_or_squeeze(k, b, v, cv, dist_to_v)?;
+                if do_squeeze {
+                    eprintln!("DIAG stitch_squeeze edge={squeeze_edge:?} vertices={v:?},{cv:?} gap={dist_to_v:.17e} limit={this_tol:.17e} enabled={}", self.squeeze_small_edges);
+                }
 
                 // skip squeezing vertices when m_bSqueezeSmallEdges is set to FALSE
                 if do_squeeze && !self.squeeze_small_edges {

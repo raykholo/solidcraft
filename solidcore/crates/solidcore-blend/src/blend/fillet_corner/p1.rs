@@ -1006,6 +1006,7 @@ impl FilletCorner {
     /// [`SolidError::InvalidInput`] where upstream dereferences null; those of the
     /// deletions.
     pub fn squeeze_edge(&mut self, pseudo: &mut FilletBrep, edge_to_squeeze: EdgeId) -> Result<()> {
+        eprintln!("DIAG corner_squeeze_begin edge={edge_to_squeeze:?}");
         let null = || SolidError::invalid_input(OP_SQUEEZE, NULL_DEREF);
         // Get the vertex that will be deleted
         let mut surviving = edge::vertex(pseudo.brep(), edge_to_squeeze)?.ok_or_else(null)?;
@@ -2330,6 +2331,7 @@ impl FilletCorner {
                 }
             }
             if let Err(cause) = calc {
+                eprintln!("DIAG corner_calculation_failed edge={curr_edge:?} cause={cause:?}");
                 // CalcCornerEdgeGeom() failed
 
                 // Error out if m_bDoGlobalMerge is FALSE or the type of edge is not
