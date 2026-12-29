@@ -1717,7 +1717,9 @@ impl Held {
         };
         let points: Vec<([f64; 3], f64)> =
             self.points.iter().map(|&(p, tol, _)| (p, tol)).collect();
+        eprintln!("DIAG union-held begin points={} faces={} edges={}", points.len(), result.face_list().len(), result.edge_list().len());
         let located = locate_points_with_tolerances(k, &result, &points);
+        eprintln!("DIAG union-held end points={}", points.len());
         let at: Vec<_> = points.iter().map(|&(p, tol)| (p.into(), tol)).collect();
         // a read that fails is no evidence
         let hollow = sm::held_between_voids_only(k, &result, &at).unwrap_or_default();

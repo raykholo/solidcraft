@@ -63,6 +63,79 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// The report's ball generator at R = 2, S = 4, phase = 0: the poles are at z = ±20
+/// and the equator is (±q, 0, 0), (0, ±q, 0), q = binary32(20.6) as written to STL.
+/// This is an octahedron, |x|/q + |y|/q + |z|/20 <= 1, with volume V = 4 q² 20 / 3.
+/// Two copies d apart along x intersect in an octahedron scaled by s = 1 - d/(2q),
+/// centred at x = d/2. Their union is 2V - V s³, or 2V when d > 2q.
+#[test]
+fn joins_of_converted_ball_facets_keep_their_volume_in_both_orientations() {
+    all_fixes();
+    let q = f64::from(20.6_f32);
+    let one = 4.0 * q * q * 20.0 / 3.0;
+    let triangles = [
+        [4, 0, 1],
+        [4, 1, 2],
+        [4, 2, 3],
+        [4, 3, 0],
+        [5, 1, 0],
+        [5, 2, 1],
+        [5, 3, 2],
+        [5, 0, 3],
+    ];
+    // The mirror also turns the separation axis onto y. The separated pair is a
+    // neighbouring case whose two solids must still be kept, with no intersection.
+    for (distance, turned) in [(23.0_f64, false), (-23.0, true), (50.0, false)] {
+        let make = |offset| {
+            let points = [
+                [q, 0.0, 0.0],
+                [0.0, q, 0.0],
+                [-q, 0.0, 0.0],
+                [0.0, -q, 0.0],
+                [0.0, 0.0, 20.0],
+                [0.0, 0.0, -20.0],
+            ]
+            .map(|[x, y, z]| {
+                let p = if turned {
+                    [z, x + offset, y]
+                } else {
+                    [x + offset, y, z]
+                };
+                solidcore_record::Vec3::new(p[0], p[1], p[2])
+            });
+            let converted = solidcore_ops::mesh_fit::reconstruct_mesh(&points, &triangles, 0.05)
+                .unwrap_or_else(|e| {
+                    panic!("convert {distance}, turned {turned}, at {offset}: {e:?}")
+                });
+            assert_eq!(converted.body.faces.len(), 8);
+            Body::from_record(&converted.body, true)
+                .unwrap_or_else(|e| panic!("read {distance}, turned {turned}: {e:?}"))
+                .0
+        };
+        let joined = boolean(make(0.0), make(distance), BooleanOp::Union)
+            .unwrap_or_else(|e| panic!("join {distance}, turned {turned}: {e:?}"))
+            .unwrap_or_else(|| panic!("empty join {distance}, turned {turned}"));
+        let s = (1.0 - distance.abs() / (2.0 * q)).max(0.0);
+        let expected = one * (2.0 - s * s * s);
+        let got = joined
+            .volume(1e-8)
+            .unwrap_or_else(|e| panic!("volume {distance}, turned {turned}: {e:?}"));
+        assert!(
+            near(got, expected),
+            "{distance}, turned {turned}: {got} for {expected}"
+        );
+        assert!(
+            joined.is_manifold_solid()
+                .unwrap_or_else(|e| panic!("solid {distance}, turned {turned}: {e:?}"))
+        );
+        assert_eq!(
+            joined.solid_count()
+                .unwrap_or_else(|e| panic!("count {distance}, turned {turned}: {e:?}")),
+            if distance.abs() > 2.0 * q { 2 } else { 1 }
+        );
+    }
+}
+
 /// A pocket cut into a block's top that stops a wall `w` short of the block's side, the two
 /// boxes made as the app makes them (tangency-labs/solidcraft#27209): each a rectangle extruded
 /// up, the pocket from z = 0.17 by 0.25 - 0.17 (a rounding under 0.08), and every tolerance

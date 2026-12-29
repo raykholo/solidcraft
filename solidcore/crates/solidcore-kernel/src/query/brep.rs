@@ -106,7 +106,7 @@ pub use ray::{
     LiveBrepObjects, SideObject, SidedFaceServices,
 };
 
-use core::cell::OnceCell;
+use core::cell::{OnceCell, RefCell};
 
 use crate::curve::curve::Curve;
 use crate::error::intersect::IntersectFailure;
@@ -133,11 +133,14 @@ use crate::query::edge as qe;
 use crate::query::face::{p1 as qf1, p3 as qf3};
 use crate::query::faces_continue::void_side_orientation;
 use crate::surface::surface::{Surface, SurfaceKind};
+use crate::topology::brep::validation::spatial::SpatialIndex;
 use crate::topology::brep::{p1 as bp1, p2 as bp2};
 use crate::topology::brep_cache::{
     arena_identity, make_brep_cache, BrepCache, BrepObjects, CacheObject, CacheSource,
 };
-use crate::topology::{edge, face, vertex, Brep, BrepEdit, BrepId, FaceId, NamingScheme, RegionId};
+use crate::topology::{
+    edge, face, vertex, Brep, BrepEdit, BrepId, FaceId, NamingScheme, RegionId, WriteStamps,
+};
 
 const OP_TIGHT_BOX: &str = "query::brep::calculate_tight_bounding_box";
 const OP_CLASSIFY: &str = "query::brep::BrepQuery::point_3d_classify";
@@ -994,7 +997,7 @@ const EDGE_PASS_MAX_PIECES: usize = 256;
 /// # Errors
 ///
 /// Those of reading `b`'s edges; the kernel's unported and cancelled statuses.
-fn edge_boxes(k: &Kernel, b: &Brep) -> Result<Vec<(crate::topology::EdgeId, Extent3d)>> {
+fn edge_boxes(k: &Kernel, b: &Brep) -> Result<EdgePassBoxes> {
     let mut boxes = Vec::new();
     for e in bp1::edges(b, None)? {
         let record = b.edge(e)?;
@@ -1004,7 +1007,58 @@ fn edge_boxes(k: &Kernel, b: &Brep) -> Result<Vec<(crate::topology::EdgeId, Exte
         let bbox = ignored(curve.certified_bounding_box(k, &record.interval))?.flatten();
         boxes.extend(bbox.map(|bbox| (e, bbox)));
     }
-    Ok(boxes)
+    Ok(EdgePassBoxes {
+        boxes,
+        index: RefCell::new(None),
+        #[cfg(test)]
+        native_tests: core::cell::Cell::new(0),
+    })
+}
+
+/// The certified curve boxes, with a broad phase for the passed-edge test. The native test
+/// still reads each candidate's current tolerance and subdivides its curve as before.
+struct EdgePassBoxes {
+    boxes: Vec<(crate::topology::EdgeId, Extent3d)>,
+    index: RefCell<Option<(WriteStamps, SpatialIndex)>>,
+    #[cfg(test)]
+    native_tests: core::cell::Cell<usize>,
+}
+
+impl EdgePassBoxes {
+    fn candidates(&self, b: &Brep, point: Point3, direction: Vec3) -> Vec<usize> {
+        let stamps = b.write_stamps();
+        let mut kept = self.index.borrow_mut();
+        if kept.as_ref().is_none_or(|(before, _)| *before != stamps) {
+            // A ray can make a missing trim and raise an edge's tolerance. Rebuild after any
+            // write, including those lazy writes, rather than keeping a stale search band.
+            let boxes = self.boxes.iter().map(|&(e, mut bbox)| {
+                let tolerance = b.edge(e).ok()?.tolerance;
+                if !tolerance.is_finite() || tolerance < 0.0 || !bbox.is_bounded() {
+                    return None;
+                }
+                bbox.expand_absolute(tolerance);
+                bbox.is_bounded().then_some(bbox)
+            });
+            *kept = Some((stamps, SpatialIndex::new(boxes)));
+            eprintln!("DIAG edge-pass-index rebuilt edges={}", self.boxes.len());
+        }
+        kept.as_ref().map_or_else(
+            || (0..self.boxes.len()).collect(),
+            |(_, index)| {
+                index.select(|zone| {
+                    // Classification fires unit axis rays. Their box-clipped midpoint is
+                    // bounded by the box and origin coordinates. Include IntersectLine's
+                    // EFF_ZERO * (1 + |mid|) rounding band in the broad phase; meets_ray's
+                    // padding only adds candidates. No tolerance or native decision changes.
+                    let size = point
+                        .max_dimension()
+                        .max(zone.min().max_dimension())
+                        .max(zone.max().max_dimension());
+                    zone.meets_ray(point, direction, EFF_ZERO * (1.0 + size))
+                })
+            },
+        )
+    }
 }
 
 /// Whether the ray from `point` along the unit `direction` passes an edge of `boxes`
@@ -1017,17 +1071,30 @@ fn edge_boxes(k: &Kernel, b: &Brep) -> Result<Vec<(crate::topology::EdgeId, Exte
 fn passes_an_edge(
     k: &Kernel,
     b: &Brep,
-    boxes: &[(crate::topology::EdgeId, Extent3d)],
+    boxes: &EdgePassBoxes,
     point: Point3,
     direction: Vec3,
     reach: f64,
     met: Option<crate::topology::EdgeId>,
 ) -> Result<bool> {
-    for (e, bbox) in boxes {
+    k.check_cancelled(OP_CLASSIFY)?;
+    let candidates = boxes.candidates(b, point, direction);
+    let mut tested = 0usize;
+    eprintln!("DIAG edge-pass edges={} candidates={} point={point:?} direction={direction:?} reach={reach} met={met:?}", boxes.boxes.len(), candidates.len());
+    for i in candidates {
+        k.check_cancelled(OP_CLASSIFY)?;
+        let Some((e, bbox)) = boxes.boxes.get(i) else {
+            continue;
+        };
+        #[cfg(test)]
+        boxes.native_tests.set(boxes.native_tests.get() + 1);
+        tested += 1;
         if passes_edge(k, b, *e, *bbox, point, direction, reach, met == Some(*e))? {
+            eprintln!("DIAG edge-pass passed=true tested={tested}");
             return Ok(true);
         }
     }
+    eprintln!("DIAG edge-pass passed=false tested={tested}");
     Ok(false)
 }
 
@@ -1819,7 +1886,7 @@ pub struct BrepQuery<'a> {
     cylinders: OnceCell<Vec<(Point3, Vec3, f64)>>,
     /// The body's edges with their curves' boxes ([`edge_boxes`]), read and kept as `cylinders`
     /// is (not upstream).
-    edge_boxes: OnceCell<Vec<(crate::topology::EdgeId, Extent3d)>>,
+    edge_boxes: OnceCell<EdgePassBoxes>,
 }
 
 impl core::fmt::Debug for BrepQuery<'_> {
@@ -2939,6 +3006,234 @@ mod tests {
             Vec2::new(1.0, 1.0),
             &Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0),
         ))
+    }
+
+    /// The edges of the report's ball, with the STL's binary32 coordinates. Only the
+    /// source edges are needed to exercise the ray broad phase; they are not display data.
+    #[allow(clippy::cast_possible_truncation)] // the source STL stores binary32 coordinates
+    fn reported_ball_edges(rings: u32, slices: u32, offset: f64, phase: f64) -> Brep {
+        use std::collections::BTreeSet;
+        use std::f64::consts::{PI, TAU};
+
+        let mut b = Brep::new();
+        let mut vertices = Vec::new();
+        vertices.push(b.add_vertex(Point3::new(offset, 0.0, 20.0)).unwrap());
+        for i in 1..rings {
+            let a = PI * f64::from(i) / f64::from(rings);
+            for j in 0..slices {
+                let angle = TAU * f64::from(j) / f64::from(slices) + phase;
+                let radius = 20.0 * (1.0 + 0.03 * det::sin(5.0 * a) * det::cos(4.0 * angle));
+                let p = [
+                    offset + radius * det::sin(a) * det::cos(angle),
+                    radius * det::sin(a) * det::sin(angle),
+                    radius * det::cos(a),
+                ]
+                .map(|x| f64::from(x as f32));
+                let v = b.add_vertex(p.into()).unwrap_or_else(|e| {
+                    panic!("ball {rings} by {slices}, vertex {i}, {j}: {e:?}")
+                });
+                vertices.push(v);
+            }
+        }
+        vertices.push(b.add_vertex(Point3::new(offset, 0.0, -20.0)).unwrap());
+        let vertex = |i: u32, j: u32| {
+            if i == 0 {
+                0
+            } else if i == rings {
+                vertices.len() - 1
+            } else {
+                (1 + (i - 1) * slices + j % slices) as usize
+            }
+        };
+        let mut edges = BTreeSet::new();
+        for i in 0..rings {
+            for j in 0..slices {
+                let (a, c) = (vertex(i, j), vertex(i + 1, j + 1));
+                let triangles = [
+                    (i < rings - 1).then_some([a, vertex(i + 1, j), c]),
+                    (i > 0).then_some([a, c, vertex(i, j + 1)]),
+                ];
+                for [x, y, z] in triangles.into_iter().flatten() {
+                    for (s, t) in [(x, y), (y, z), (z, x)] {
+                        edges.insert((s.min(t), s.max(t)));
+                    }
+                }
+            }
+        }
+        for (s, t) in edges {
+            let (start, end) = (vertices[s], vertices[t]);
+            let p = b
+                .vertex(start)
+                .unwrap_or_else(|e| panic!("edge {s} to {t}, start: {e:?}"))
+                .point;
+            let q = b
+                .vertex(end)
+                .unwrap_or_else(|e| panic!("edge {s} to {t}, end: {e:?}"))
+                .point;
+            let line = create_line_segment(p, q)
+                .unwrap_or_else(|e| panic!("ball {rings} by {slices}, edge {s} to {t}: {e:?}"));
+            let e = b
+                .add_edge(start, end)
+                .unwrap_or_else(|e| panic!("add edge {s} to {t}: {e:?}"));
+            let record = b
+                .edge_mut(e)
+                .unwrap_or_else(|e| panic!("write edge {s} to {t}: {e:?}"));
+            record.interval = Extent1d::from_raw(0.0, 1.0);
+            record.curve = Some(line.into());
+        }
+        b
+    }
+
+    /// A closed triangulated sphere has E = 3 F / 2, hence 13,860 and 29,862 edges for
+    /// the report's two inputs. An axis ray from its centre can reach only a small strip
+    /// of those edges. Count the native tests avoided, without a timing assertion.
+    #[test]
+    fn reported_ball_rays_do_not_scan_every_edge() {
+        let k = Kernel::default();
+        for (rings, slices, offset, phase, count) in
+            [(56, 84, 0.0, 0.0, 13_860), (80, 126, 23.0, 0.05, 29_862)]
+        {
+            let b = reported_ball_edges(rings, slices, offset, phase);
+            let boxes = edge_boxes(&k, &b)
+                .unwrap_or_else(|e| panic!("ball {rings} by {slices}: {e:?}"));
+            assert_eq!(boxes.boxes.len(), count);
+            // An all-clear ray is the worst case of the old scan: every edge was
+            // tested although the entire solid is behind its start. Pin actual calls.
+            let outside = Point3::new(offset + 100.0, 0.0, 0.0);
+            let passed = passes_an_edge(&k, &b, &boxes, outside, Point3::X, f64::INFINITY, None)
+                .unwrap_or_else(|e| panic!("ball {rings} by {slices}, clear ray: {e:?}"));
+            assert!(!passed);
+            assert_eq!(boxes.native_tests.get(), 0, "ball {rings} by {slices}");
+            let point = Point3::new(offset, 0.0, 0.0);
+            for (forward, backward) in CLASSIFY_RAYS {
+                for direction in [forward, backward] {
+                    let candidates = boxes.candidates(&b, point, direction);
+                    assert!(
+                        candidates.len() < count / 10,
+                        "{rings} {slices}: {}",
+                        candidates.len()
+                    );
+                    // Every root box the old scan enters must still be a candidate, including
+                    // a tangency at a pole or an equator vertex and either ray orientation.
+                    for (i, &(e, mut zone)) in boxes.boxes.iter().enumerate() {
+                        let tolerance = b
+                            .edge(e)
+                            .unwrap_or_else(|err| panic!("ball {rings}, edge {i}: {err:?}"))
+                            .tolerance;
+                        zone.expand_absolute(tolerance);
+                        let enters = match zone.intersect_line(point, direction) {
+                            Ok(LineHit::Through { exit, .. }) => exit >= 0.0,
+                            Ok(LineHit::Touch { t }) => t >= 0.0,
+                            _ => false,
+                        };
+                        if enters {
+                            assert!(
+                                candidates.binary_search(&i).is_ok(),
+                                "ball {rings}, edge {i}, {direction:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The index follows a tolerance raised while making trims. Invalid search boxes stay
+    /// candidates, leaving their handling to the native test rather than losing an edge.
+    #[test]
+    fn passed_edge_candidates_follow_lazy_tolerance_writes() {
+        let mut b = reported_ball_edges(2, 4, 0.0, 0.0);
+        let k = Kernel::default();
+        let boxes = edge_boxes(&k, &b).unwrap();
+        let (e, bbox) = boxes.boxes[0];
+        let point = bbox.max() + Point3::new(0.0, 1.0, 1.0);
+        assert!(!boxes.candidates(&b, point, Point3::X).contains(&0));
+        b.edge_mut(e).unwrap().tolerance = 2.0;
+        assert!(boxes.candidates(&b, point, Point3::X).contains(&0));
+        b.edge_mut(e).unwrap().tolerance = f64::NAN;
+        assert!(boxes.candidates(&b, point, Point3::X).contains(&0));
+    }
+
+    /// `IntersectLine`'s rounding allowance follows world coordinates. Pruning must keep
+    /// its root hits at a large origin too, as well as invalid/unbounded boxes.
+    #[test]
+    fn passed_edge_candidates_keep_root_hits_at_every_scale() {
+        let b = reported_ball_edges(2, 4, 0.0, 0.0);
+        let e = b.edges().ids().next().unwrap();
+        for scale in [1e-100, 1.0, 1e100] {
+            for origin in [0.0, 1e5, 1e100] {
+                let point = Point3::new(origin, origin, origin);
+                let raw = [
+                    Extent3d::from_points(point, point + Point3::new(scale, scale, scale)),
+                    Extent3d::from_point(point + Point3::new(scale, 0.0, 0.0)),
+                    Extent3d::new(),
+                    Extent3d::from_point(Point3::new(f64::NAN, 0.0, 0.0)),
+                ];
+                let boxes = EdgePassBoxes {
+                    boxes: raw.into_iter().map(|bbox| (e, bbox)).collect(),
+                    index: RefCell::new(None),
+                    native_tests: core::cell::Cell::new(0),
+                };
+                for (forward, backward) in CLASSIFY_RAYS {
+                    for direction in [forward, backward] {
+                        let candidates = boxes.candidates(&b, point, direction);
+                        for (i, mut zone) in raw.into_iter().enumerate() {
+                            let tolerance = b
+                                .edge(e)
+                                .unwrap_or_else(|err| {
+                                    panic!("{scale} at {origin}, edge {i}: {err:?}")
+                                })
+                                .tolerance;
+                            zone.expand_absolute(tolerance);
+                            let enters = match zone.intersect_line(point, direction) {
+                                Ok(LineHit::Through { exit, .. }) => exit >= 0.0,
+                                Ok(LineHit::Touch { t }) => t >= 0.0,
+                                _ => false,
+                            };
+                            assert!(
+                                !enters || candidates.contains(&i),
+                                "{scale} at {origin}, box {i}, {direction:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn passed_edge_pruning_keeps_the_native_answer() {
+        let k = Kernel::default();
+        let b = reported_ball_edges(4, 8, 0.0, 0.0);
+        let boxes = edge_boxes(&k, &b).unwrap();
+        for point in [
+            Point3::ZERO,
+            Point3::new(-30.0, 0.0, 0.0),
+            Point3::new(0.0, 0.01, 19.0),
+        ] {
+            for (forward, backward) in CLASSIFY_RAYS {
+                for direction in [forward, backward] {
+                    for reach in [10.0, 40.0, f64::INFINITY] {
+                        for met in [None, boxes.boxes.first().map(|&(e, _)| e)] {
+                            let scan = boxes.boxes.iter().any(|&(e, bbox)| {
+                                passes_edge(
+                                    &k, &b, e, bbox, point, direction, reach, met == Some(e),
+                                )
+                                .unwrap_or_else(|err| {
+                                    panic!("scan {point:?} {direction:?} {reach}, {e:?}: {err:?}")
+                                })
+                            });
+                            let indexed =
+                                passes_an_edge(&k, &b, &boxes, point, direction, reach, met)
+                                    .unwrap_or_else(|err| {
+                                        panic!("indexed {point:?} {direction:?} {reach}: {err:?}")
+                                    });
+                            assert_eq!(indexed, scan, "{point:?} {direction:?} {reach} {met:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
