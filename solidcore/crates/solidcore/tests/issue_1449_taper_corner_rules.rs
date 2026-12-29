@@ -1245,6 +1245,153 @@ fn a_web_closing_between_two_slots_is_refused_where_it_closes() {
     assert!(at.distance(refusal.corner) <= 1e-6, "{refusal:?}");
 }
 
+/// The block of #39470: its sharp outline, with the replay's twelve tangent quarter rounds.
+/// A quarter turn keeps the same construction with the closing web along the other axis.
+fn rounded_tabbed_block(k: &Kernel, turned: bool) -> Vec<Curve> {
+    let at = |x: f64, y: f64| if turned { p(-y, x) } else { p(x, y) };
+    rounded_outline(
+        k,
+        &[
+            (at(0.0, 0.0), 0.0),
+            (at(23.655, 0.0), 0.0),
+            (at(23.655, -8.113), 1.276),
+            (at(29.882, -8.113), 1.276),
+            (at(29.882, 0.0), 0.0),
+            (at(39.857, 0.0), 0.0),
+            (at(39.857, 11.012), 0.662),
+            (at(43.194, 11.012), 0.0),
+            (at(43.194, 16.363), 0.0),
+            (at(39.857, 16.363), 0.662),
+            (at(39.857, 23.08), 0.127),
+            (at(29.83, 23.08), 2.001),
+            (at(29.83, 16.107), 2.94),
+            (at(23.181, 16.107), 2.94),
+            (at(23.181, 23.08), 2.001),
+            (at(0.0, 23.08), 0.271),
+            (at(0.0, 11.431), 0.647),
+            (at(-2.538, 11.431), 0.0),
+            (at(-2.538, 5.424), 0.0),
+            (at(0.0, 5.424), 0.647),
+        ],
+    )
+}
+
+/// At 45 degrees the web between y = 0 and the notch floor y = 16.107 has thickness
+/// 16.107 - 2z. It closes at z = 8.0535, along the floor's x interval [26.121, 26.890].
+/// The full profile used to reach the finished-solid check and fail with "Bad Loop Orient".
+#[test]
+fn a_rounded_tabbed_block_names_its_closing_web() {
+    for turned in [false, true] {
+        let mut k = kernel();
+        let curves = rounded_tabbed_block(&k, turned);
+        let refs: Vec<Option<&Curve>> = curves.iter().map(Some).collect();
+        for height in [8.054, 10.36521, 11.5169] {
+            let result = create_taper_extrude_with_corner(
+                &mut k,
+                &refs,
+                height,
+                45.0,
+                3,
+                OffsetCornerType::CurveExtension,
+            )
+            .unwrap_or_else(|e| panic!("turned {turned}, height {height}: {e:?}"));
+            let TaperExtrude::Refused(refusal) = result else {
+                panic!("turned {turned}, height {height}: built {result:?}");
+            };
+            assert_eq!(
+                refusal.reason,
+                TaperCornerRefusal::WallCloses,
+                "turned {turned}, height {height}: {refusal:?}"
+            );
+            let q = refusal.corner;
+            let q = if turned { Vec3::new(q.y, -q.x, q.z) } else { q };
+            assert!(
+                (26.121 - 1e-6..=26.890 + 1e-6).contains(&q.x)
+                    && (q.y - 8.0535).abs() <= 1e-6
+                    && (q.z - 8.0535).abs() <= 1e-6,
+                "turned {turned}, height {height}: {refusal:?}"
+            );
+        }
+    }
+}
+
+/// Below the first event (the 0.127 round running out), let d = z at 45 degrees.
+/// The sharp outline has area A = 39.857*23.08 + 6.227*8.113 + 3.337*5.351
+/// + 2.538*6.007 - 6.649*6.973 and perimeter P = 167.796. Its inset area is
+/// A - Pd + 4d^2. Each convex quarter round subtracts (1 - pi/4)(r - d)^2;
+/// each concave one adds (1 - pi/4)(r + d)^2. Integrating from 0 to 0.1 gives
+/// the volume below. The report's 5.75845 and the neighbouring 8.053 must also
+/// stay full-height solids, passing the finished-solid check.
+#[test]
+fn a_rounded_tabbed_block_keeps_its_short_taper() {
+    let height = 0.1;
+    let cube = |x: f64| x * x * x;
+    let area = 39.857 * 23.08 + 6.227 * 8.113 + 3.337 * 5.351 + 2.538 * 6.007 - 6.649 * 6.973;
+    let convex: f64 = [1.276, 1.276, 0.127, 2.001, 2.001, 0.271]
+        .into_iter()
+        .map(|r| (cube(r) - cube(r - height)) / 3.0)
+        .sum();
+    let concave: f64 = [0.662, 0.662, 2.94, 2.94, 0.647, 0.647]
+        .into_iter()
+        .map(|r| (cube(r + height) - cube(r)) / 3.0)
+        .sum();
+    let want = area * height - 0.5 * 167.796 * height * height + 4.0 * cube(height) / 3.0
+        + (1.0 - 0.25 * std::f64::consts::PI) * (concave - convex);
+    for turned in [false, true] {
+        let mut k = kernel();
+        let curves = rounded_tabbed_block(&k, turned);
+        let refs: Vec<Option<&Curve>> = curves.iter().map(Some).collect();
+        for height in [height, 5.75845, 8.053] {
+            let result = create_taper_extrude_with_corner(
+                &mut k,
+                &refs,
+                height,
+                45.0,
+                3,
+                OffsetCornerType::CurveExtension,
+            )
+            .unwrap_or_else(|e| panic!("turned {turned}, height {height}: {e:?}"));
+            let TaperExtrude::Solid(mut b) = result else {
+                panic!("turned {turned}, height {height}: refused {result:?}");
+            };
+            assert!(
+                is_manifold_solid(&b)
+                    .unwrap_or_else(|e| panic!("turned {turned}, height {height}: {e:?}")),
+                "turned {turned}, height {height}: not manifold"
+            );
+            let lines = solidcore::topology::brep::validation::check_brep(
+                &mut k,
+                &mut b,
+                solidcore::topology::brep::validation::CheckLevel::Level2,
+            )
+            .unwrap_or_else(|e| panic!("turned {turned}, height {height}: {e:?}"))
+            .lines();
+            assert!(lines.is_empty(), "turned {turned}, height {height}: {lines:?}");
+            let top = b
+                .vertex_list()
+                .iter()
+                .map(|&v| {
+                    b.vertex(v)
+                        .unwrap_or_else(|e| panic!("turned {turned}, height {height}: {e:?}"))
+                        .point
+                        .z
+                })
+                .fold(0.0, f64::max);
+            assert!(
+                (top - height).abs() <= 1e-6,
+                "turned {turned}, height {height}: top {top}"
+            );
+            if height < 0.127 {
+                let got = volume(&k, &mut b);
+                assert!(
+                    (got - want).abs() <= 1e-9 * want,
+                    "turned {turned}, height {height}: volume {got} vs {want}"
+                );
+            }
+        }
+    }
+}
+
 /// #38852: a star of five points, 30 to its tips and 12 to its inside corners, its corners given
 /// to six decimals, drafted in to its middle. Every wall lies as far from the middle as any other,
 /// `a`, so the star only shrinks and is a pyramid of height a / tan(angle). The inside corners all
