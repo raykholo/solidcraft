@@ -4503,6 +4503,10 @@ fn extend_from_base(
     // generator is a circle (a round's cross section revolved, as SMLib's concave round of an
     // arc is): its generator carried on as its own circle.
     let as_itself = extends_as_itself(k, base);
+    eprintln!(
+        "DIAG offset_extension kind={} as_itself={as_itself} domain={domain:?} uv={uv_out:?} current={current:?}",
+        base.type_string(),
+    );
     // WR-650 (the fork's tangency-labs/smlib@b298cc2): round the axis such a surface is a
     // circle, and its extension reaches no further than closing the turn (half the gap past
     // either end, `sm_RotTurn`); from there on that direction is periodic, its parameters

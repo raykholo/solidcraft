@@ -1,6 +1,70 @@
 use super::*;
 use solidcraft_derive::json;
 
+/// Diagnostic reproduction of #42113, including the one-step and R0.05 neighbours and a
+/// half turn about Y. Both moves change the same plane's constant by d * sec(6.29 deg), so
+/// their final unrounded volumes must agree. The intended closing circle has centre
+/// (-36.956, -12.8277), R3.6624; the top cone radius is R - 3.8391 * tan(6.29 deg).
+/// For r <= 0.3 the top contacts are r * (sec(theta) - tan(theta)) < r inward and less
+/// than r down. The section perimeter is less than 400 mm throughout that top strip;
+/// even allowing 600 mm for all corner overlaps bounds the removed volume by 1000*r*r.
+/// This is a diagnostic bound, not an expected fillet volume. Keep the refusal as a failure.
+#[test]
+fn a_drafted_plates_top_round_builds_after_two_side_offsets() {
+    let mut failures = Vec::new();
+    for facing in [1.0, -1.0] {
+        for radius in [0.05, 0.1, 0.3] {
+            let mut unrounded = None::<f64>;
+            for split in [false, true] {
+                let row = format!("facing {facing}, radius {radius}, split {split}");
+                eprintln!("DIAG row={row}");
+                let mut s = Session::default();
+                let commands = [
+                    ("sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [facing, 0, 0], "y_dir": [0, 1, 0]}, "name": "S"})),
+                    ("sketch.line", json!({"points": [[-34.959924951930525, -15.898344584199616], [-26.7242, -28.5677], [-10.3884, -37.7144], [38.2859, -8.0303], [39.1161, 0.4732], [11.4738, 37.3985], [-34.41386880043891, -10.191273872793307]]})),
+                    ("sketch.arc.three_point", json!({"start": [-34.41386880043891, -10.191273872793307], "through": [-40.60174999317784, -12.478872324429688], "end": [-34.959924951930525, -15.898344584199616]})),
+                    ("sketch.finish", json!({})),
+                    ("solid.extrude", json!({"sketch": "S", "profiles": "all", "distance": 3.8391, "operation": "new", "body_name": "B", "taper": "-6.290000000000 deg"})),
+                ];
+                for (command, params) in commands {
+                    s.execute(command, &params).unwrap_or_else(|e| panic!("{row}, {command}: {e:?}"));
+                }
+                let steps: &[([f64; 3], f64)] = if split {
+                    &[
+                        ([-11.317724936206938, 13.456751129389062, 1.91955], -0.8644),
+                        ([-10.691706817143393, 12.853123295656395, 1.91955], -0.6876),
+                    ]
+                } else {
+                    &[([-11.317724936206938, 13.456751129389062, 1.91955], -1.552)]
+                };
+                for &([x, y, z], distance) in steps {
+                    let params = json!({"faces": [[facing * x, y, facing * z]], "distance": distance});
+                    s.execute("solid.offset_face", &params).unwrap_or_else(|e| panic!("{row}, offset {distance}: {e:?}"));
+                }
+                let before = volume(&mut s);
+                eprintln!("DIAG row={row} unrounded_volume={before:.12} reported_volume=11005.787540");
+                if let Some(one) = unrounded {
+                    assert!((before - one).abs() < 1e-6, "{row}: two moves {before}, one move {one}");
+                }
+                unrounded = Some(before);
+                let params = json!({"faces": [[facing * 15.745450000000002, 2.4442999999999993, facing * 3.8391]], "radius": radius});
+                match s.execute("solid.fillet", &params) {
+                    Ok(_) => {
+                        let after = volume(&mut s);
+                        eprintln!("DIAG row={row} rounded_volume={after:.12} removed={}", before - after);
+                        assert!((0.0..1000.0 * radius * radius).contains(&(before - after)), "{row}: {before} -> {after}");
+                    }
+                    Err(e) => {
+                        eprintln!("DIAG row={row} failure={e:#?}");
+                        failures.push(format!("{row}: {e:#?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// The radius of the round at the foot of the wall.
 const R: f64 = 2.0;
 /// The radius of the pins and holes.

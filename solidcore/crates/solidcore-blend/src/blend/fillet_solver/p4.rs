@@ -472,12 +472,23 @@ impl FilletSolver {
         };
 
         // :1495-1553 SetExtensionFlags, edge, curve end points, surfaces, geometry 0
+        eprintln!("DIAG stage=c1_setup edge={:?}", ops.solver().edgeuse(0)?);
         let mut st = c1_setup(ops, &mut cx)?;
+        let [first, second] = &st.base_surfaces;
+        eprintln!(
+            "DIAG supports=({}, {}) edge_interval={:?} ends=({:?}, {:?})",
+            first.type_string(),
+            second.type_string(),
+            st.ivl,
+            st.pv_start,
+            st.pv_end,
+        );
 
         // :1582-1867 build the ordered sTsectPnts on one of the two edge uses
         let edge_closed = st.edge_curve.is_closed(cx.k, &st.ivl, 0.0)?;
         let sides = c1_sides_to_sort_on(ops, edge_closed);
         for (tried, which_surf) in sides.into_iter().enumerate() {
+            eprintln!("DIAG stage=collect side={which_surf} tried={tried}");
             st.tsect_pnts.clear();
             // :1587-1752 trim curve, closed test, split parameter, G1 points, rail ends
             let Some(pass) = c1_collect_points(ops, &mut cx, &mut st, which_surf, tried == 0)?
@@ -499,10 +510,12 @@ impl FilletSolver {
 
         // From smlib#82 (WR-697): at an end its corner does not blend, a trace that stops
         // short of the edge's end runs on to it first
+        eprintln!("DIAG stage=edge_ends seeds={}", st.tsect_pnts.len());
         c2_trace_to_edge_ends(ops, &mut cx, &mut st)?;
 
         // :1872-1920 no points; drop near-duplicate end points
         c2_clean_ends(ops, &mut cx, &mut st)?;
+        eprintln!("DIAG stage=classify seeds={}", st.tsect_pnts.len());
 
         // :1955-2011 analytic fillet (WR-669, opt-in: the round's exact class instead)
         let conic = matches!(
@@ -515,21 +528,25 @@ impl FilletSolver {
             c3_try_analytic(ops, &mut cx, &mut st)?
         };
         if exact {
+            eprintln!("DIAG stage=exact_built");
             return Ok(());
         }
 
         // :2028-2034 domains (and the intersector's surfaces)
         let surfaces = c3_trace_setup(ops, &mut cx, &mut st)?;
+        eprintln!("DIAG stage=trace_setup domains={:?}", st.trace.domains);
         {
             // :2037-2052 SmFilletIntersector sFI(..), extension distance
             let mut fi = c3_make_intersector(ops, cx.k, &st, &surfaces)?;
             // :2054-2090 trace locals, reversal at a tangent last point
             c3_trace_start(ops, &mut cx, &mut st)?;
+            eprintln!("DIAG stage=trace");
             // :2093-2467 while (!bFoundAllPoints)
             c4_trace(ops, &mut cx, &mut st, &mut fi)?;
         }
 
         // :2470-2671 split, self-intersection patches, undo the reversal
+        eprintln!("DIAG stage=post_process");
         c5_post_process(ops, &mut cx, &mut st)
     }
 
@@ -2427,6 +2444,7 @@ fn c3_exact_by_class(
         return Ok(false);
     };
     let blend = classify_exact_blend(ops, cx.k, cx.target, first)?;
+    eprintln!("DIAG exact_class={blend:#?}");
     calc_exact_fillet_geom(
         ops, cx.k, cx.target, cx.fillets, &blend, &tsects, None, false,
     )

@@ -1048,6 +1048,7 @@ impl SessionObjects<'_> {
     ) -> Result<()> {
         let mut note = ErrorInfo::default();
         let result = self.calc_solver_geometry_noting(k, id, executive, &mut note);
+        eprintln!("DIAG solver={id:?} result={result:#?} note={note:#?}");
         replay_solver_error(&mut executive.error, &note);
         let Err(error) = result else {
             return self.apply_end_plans(k, id, executive);
