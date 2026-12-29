@@ -1730,6 +1730,7 @@ impl RimReach {
     /// Runs `f` in this mode, noting whether it ran a round on so.
     fn run<T>(&self, k: &mut Kernel, f: impl FnOnce(&mut Kernel) -> T) -> T {
         let (out, taken) = k.with_rim_reach(self.on, f);
+        eprintln!("DIAG rim_reach on={} taken={taken}", self.on);
         self.taken.set(self.taken.get() || taken);
         out
     }
@@ -16371,7 +16372,18 @@ fn held_run_on_first<T>(
 ) -> Result<T> {
     let curved = std::cell::Cell::new(false);
     let work = ProofWork::default();
-    let held = match f(RunOn::Held, &curved, &work) {
+    let run = |mode: RunOn| {
+        let attempt = crate::attempts::begin("diag.rim.run_on");
+        let out = f(mode, &curved, &work);
+        eprintln!(
+            "DIAG run_on={mode:?} curved={} error={:?}",
+            curved.get(),
+            out.as_ref().err()
+        );
+        attempt.end(&out);
+        out
+    };
+    let held = match run(RunOn::Held) {
         Err(
             e @ (Error::Cancelled
             | Error::OutOfFuel { .. }
@@ -16385,7 +16397,7 @@ fn held_run_on_first<T>(
         Err(e) if curved.get() => e,
         other => return other,
     };
-    match f(RunOn::PerEnd, &curved, &work) {
+    match run(RunOn::PerEnd) {
         Err(
             e @ (Error::Cancelled
             | Error::OutOfFuel { .. }
@@ -16476,6 +16488,7 @@ fn fillet_variable_impl(
         Err(e) => e,
         made => return made,
     };
+    eprintln!("DIAG outer_variable error={refused:?}");
     let Some(failed) = as_it_closes.failed.take() else {
         return Err(refused);
     };
@@ -16688,6 +16701,10 @@ fn law_corners_or_as_before<T>(
         return made;
     }
     let cornered = law_only_corners_found() != before;
+    eprintln!(
+        "DIAG law_corners divides={divides} cornered={cornered} smooth_knots={}",
+        smooth_law_knots_found() != knots
+    );
     if !divides && smooth_law_knots_found() != knots {
         let whole = again(&|| with_smooth_laws_whole(|| attempt(&SmoothRound::held())));
         if ended(&whole) {
@@ -16885,6 +16902,11 @@ fn fillet_variable_once(
                             .map(|piece| piece.edge),
                     );
                     curved.set(beside_a_curved_face(b, &chain)?);
+                    eprintln!(
+                        "DIAG variable reversed={reversed} divides={divides} pieces={} smooth={}",
+                        chain.len(),
+                        smooth.held
+                    );
                     let laws = if chain.len() == 1 {
                         vec![law.clone()]
                     } else {

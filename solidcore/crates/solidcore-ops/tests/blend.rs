@@ -51043,3 +51043,174 @@ fn a_round_rolls_onto_the_top_edge_of_a_leaning_or_peaked_low_wall() {
         );
     }
 }
+
+/// Diagnostic reproduction of the three notched rims in SolidCraft #43298.
+/// Apply with the deciding-branch probe and enable the `attempts` feature. This is
+/// deliberately not a regression assertion that any particular refusal is correct.
+#[test]
+fn variable_round_on_notched_rims_diagnostic() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+
+    struct Case {
+        name: &'static str,
+        radius: f64,
+        height: f64,
+        bore: Option<f64>,
+        start: [f64; 3],
+        knots: &'static [f64],
+        radii: &'static [f64],
+    }
+
+    assert!(
+        solidcore::attempts::enabled(),
+        "enable the attempts feature for this probe"
+    );
+    all_fixes();
+    let cases = [
+        Case {
+            name: "triangle R90",
+            radius: 90.0,
+            height: 54.0,
+            bore: None,
+            start: [89.944_364_06, 3.164_075_54, 54.0],
+            knots: &[0.0, 0.0, 0.37, 1.0, 1.0],
+            radii: &[2.7, 4.05, 5.4],
+        },
+        Case {
+            name: "round R30",
+            radius: 30.0,
+            height: 18.0,
+            bore: Some(5.1),
+            start: [29.5665, 5.081_542_85, 18.0],
+            knots: &[0.0, 0.0, 0.37, 1.0, 1.0],
+            radii: &[0.9, 1.35, 1.8],
+        },
+        Case {
+            name: "round R165",
+            radius: 165.0,
+            height: 99.0,
+            bore: Some(13.2),
+            start: [164.472, 13.189_435_77, 99.0],
+            knots: &[0.0, 0.0, 1.0, 1.0],
+            radii: &[9.9, 8.25],
+        },
+    ];
+    for case in cases {
+        for sign in [1.0, -1.0] {
+            let label = format!("{} start-y sign {sign}", case.name);
+            let _ = solidcore::attempts::take_jsonl();
+            eprintln!("DIAG begin {label}");
+            let r = case.radius;
+            let h = case.height;
+            let cylinder = make_cylinder([0.0; 3], r, h)
+                .unwrap_or_else(|e| panic!("{label} cylinder: {e:?}"));
+            let (tool, notch_area, endpoint) = if let Some(bore) = case.bore {
+                // Intersect x²+y²=R² with (x-R)²+y²=b²:
+                // x=R-b²/(2R), y=sqrt(R²-x²). The removed lens area is
+                // R² acos(x/R) + b² acos(b/(2R)) - R y (two sectors less triangles).
+                let x = r - bore * bore / (2.0 * r);
+                let y = (r * r - x * x).sqrt();
+                let area =
+                    r * r * (x / r).acos() + bore * bore * (bore / (2.0 * r)).acos() - r * y;
+                let tool = make_cylinder([r, 0.0, 0.0], bore, h)
+                    .unwrap_or_else(|e| panic!("{label} cutter: {e:?}"));
+                (tool, area, [x, y])
+            } else {
+                // The notch sides are y=±m(x-a), a=72, m=46.885/265.898.
+                // Their circle crossing is the positive root below. Integration
+                // gives notch area R² atan2(y,x) - a y; the far triangle edge
+                // x=337.898 lies wholly outside the cylinder.
+                let a = 72.0;
+                let m = 46.885 / 265.898;
+                let x = (m * m * a + ((1.0 + m * m) * r * r - m * m * a * a).sqrt())
+                    / (1.0 + m * m);
+                let y = m * (x - a);
+                let points = [
+                    [a, 0.0, 0.0],
+                    [337.898, -46.885, 0.0],
+                    [337.898, 46.885, 0.0],
+                ];
+                let profile = [
+                    Curve::Line {
+                        start: points[0],
+                        end: points[1],
+                    },
+                    Curve::Line {
+                        start: points[1],
+                        end: points[2],
+                    },
+                    Curve::Line {
+                        start: points[2],
+                        end: points[0],
+                    },
+                ];
+                let tool = extrude(&profile, [0.0, 0.0, 1.0], h, 0.0, DraftCorner::default(), true)
+                    .unwrap_or_else(|e| panic!("{label} cutter: {e:?}"));
+                (tool, r * r * y.atan2(x) - a * y, [x, y])
+            };
+            // The printed triangle vertices and printed start point are rounded
+            // independently; start chooses the nearer endpoint, not a new vertex.
+            assert!((endpoint[0] - case.start[0]).abs() < 2e-5, "{label}: x");
+            assert!((endpoint[1] - case.start[1]).abs() < 2e-5, "{label}: y");
+            let body = boolean(cylinder, tool, BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("{label} cut: {e:?}"))
+                .unwrap_or_else(|| panic!("{label}: empty cut"));
+            let before = body.volume(1e-8).unwrap_or_else(|e| panic!("{label} volume: {e:?}"));
+            let want = h * (PI * r * r - notch_area);
+            assert!(rel(before, want) < 1e-7, "{label}: {before} vs {want}");
+            let rim = edge_at(&body, [-r, 0.0, h]);
+            let mut start = case.start;
+            start[1] *= sign;
+            // The cut is symmetric in y. Reversing the start reflects the law
+            // and the requested round, without introducing a transform or a seam.
+            let result = fillet_variable_from(&body, rim, start, 1, case.knots, case.radii);
+            eprintln!("DIAG end {label}: {result:?}");
+            eprintln!("DIAG attempts {label}\n{}", solidcore::attempts::take_jsonl());
+            let after = body
+                .volume(1e-8)
+                .unwrap_or_else(|e| panic!("{label} result volume: {e:?}"));
+            let check = body
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{label} check: {e:?}"));
+            assert!(check.is_valid(), "{label}: {check:?}");
+            if result.is_ok() {
+                // A convex rim round of at most s changes only the annular slab
+                // R-s <= rho <= R, H-s <= z <= H. This conservative size bound
+                // is derived from its two rails, not from an observed result.
+                let s = case.radii.iter().copied().fold(0.0_f64, f64::max);
+                let bound = PI * (r * r - (r - s) * (r - s)) * s;
+                assert!(after < before && after > before - bound, "{label}: {after}");
+            } else {
+                assert_eq!(before, after, "{label}: refused operation changed the volume");
+            }
+        }
+    }
+
+    // Known successful neighbour: #29712's Ø40 x 60 rim, notched by the
+    // 4.8 x 4.8 box only over z=40..60. Its 1 -> 2 -> 1 law must stay buildable.
+    // ∫[-a,a] (sqrt(R²-x²)-y0) dx gives the notch area below.
+    let label = "box-notch neighbour";
+    eprintln!("DIAG begin {label}");
+    let cylinder = make_cylinder([0.0; 3], 20.0, 60.0).expect("neighbour cylinder");
+    let tool = make_box([-2.4, 17.6, 40.0], [4.8, 4.8, 20.0]).expect("neighbour cutter");
+    let body = boolean(cylinder, tool, BooleanOp::Subtract)
+        .expect("neighbour cut")
+        .expect("neighbour body");
+    let a = 2.4_f64;
+    let area = a * (400.0 - a * a).sqrt() + 400.0 * (a / 20.0).asin() - 2.0 * a * 17.6;
+    let want = PI * 400.0 * 60.0 - 20.0 * area;
+    assert!(rel(volume(&body), want) < 1e-7, "neighbour volume");
+    let rim = edge_at(&body, [0.0, -20.0, 60.0]);
+    let result = fillet_variable_from(
+        &body,
+        rim,
+        [2.4, 19.8555, 60.0],
+        1,
+        &[0.0, 0.0, 0.5, 1.0, 1.0],
+        &[1.0, 2.0, 1.0],
+    );
+    eprintln!("DIAG end {label}: {result:?}");
+    eprintln!("DIAG attempts {label}\n{}", solidcore::attempts::take_jsonl());
+    result.expect("the successful box-notch neighbour must still build");
+    assert!(body.check(CheckLevel::All).expect("neighbour check").is_valid());
+}

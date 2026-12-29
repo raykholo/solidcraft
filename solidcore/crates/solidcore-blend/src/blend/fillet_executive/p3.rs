@@ -3498,6 +3498,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         while let Some(solver) = self.solvers.get(index).copied() {
             k.check_cancelled(OP)?;
             if let Err(stage) = caught(access.geometry_calculate(k, solver, self))? {
+                eprintln!("DIAG solver_geometry index={index} cause={stage:?}");
                 // Not upstream (#18506): a round refused as larger than its faces where its
                 // trace found no point (noted with `FilletErrorType::NoRoom` by the access)
                 // keeps that refusal

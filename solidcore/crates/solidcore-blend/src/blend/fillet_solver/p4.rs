@@ -473,6 +473,13 @@ impl FilletSolver {
 
         // :1495-1553 SetExtensionFlags, edge, curve end points, surfaces, geometry 0
         let mut st = c1_setup(ops, &mut cx)?;
+        eprintln!(
+            "DIAG solver_setup interval={:?} extension={} before={} after={}",
+            st.ivl,
+            ops.solver().extension_factor(),
+            ops.solver().extend_before,
+            ops.solver().extend_after
+        );
 
         // :1582-1867 build the ordered sTsectPnts on one of the two edge uses
         let edge_closed = st.edge_curve.is_closed(cx.k, &st.ivl, 0.0)?;
@@ -526,11 +533,15 @@ impl FilletSolver {
             // :2054-2090 trace locals, reversal at a tangent last point
             c3_trace_start(ops, &mut cx, &mut st)?;
             // :2093-2467 while (!bFoundAllPoints)
-            c4_trace(ops, &mut cx, &mut st, &mut fi)?;
+            crate::attempts::run("diag.rim.trace_and_flush", || {
+                c4_trace(ops, &mut cx, &mut st, &mut fi)
+            })?;
         }
 
         // :2470-2671 split, self-intersection patches, undo the reversal
-        c5_post_process(ops, &mut cx, &mut st)
+        crate::attempts::run("diag.rim.post_process", || {
+            c5_post_process(ops, &mut cx, &mut st)
+        })
     }
 
     /// `ComputePointValues(aUVValues, crUVDomain1, crUVDomain2, dCurveTraceDirection,
@@ -3118,7 +3129,9 @@ fn c4_trace(
             ang_tol_rad: st.trace.angle_tol,
         };
         let mut points = st.store.snapshot(cx.fillets, &st.tsect_pnts)?;
-        let stat = do_point_intersection(fi, ops, cx, &mut points, args);
+        let stat = crate::attempts::run("diag.rim.point_intersection", || {
+            do_point_intersection(fi, ops, cx, &mut points, args)
+        });
         // Not upstream (tangency-labs/solidcraft#41907): for the attempt that ends the traces at the
         // edge. On the first pass only: a later one goes on from a point the pass before did not
         // reach, inside the edge, and always runs back past its start
@@ -3137,6 +3150,13 @@ fn c4_trace(
             ops.solver_mut().set_status(FilStatus::SurfTracingFailure);
         }
         let flushed = fi.take_flush_outcome();
+        eprintln!(
+            "DIAG trace_pass={loop_count} seeds={} unmade={} made={} error={:?}",
+            points.len(),
+            flushed.unmade,
+            flushed.made,
+            stat.as_ref().err()
+        );
         unmade.after_pass(flushed.unmade, flushed.made, stat);
         // Check all points, after the first one, to make sure
         // that they were properly processed by DoPointIntersection().

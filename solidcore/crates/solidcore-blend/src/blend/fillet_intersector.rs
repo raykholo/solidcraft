@@ -1989,6 +1989,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
         };
         if let Some(r) = tsect_radius {
             if !r.is_finite() || r <= 0.0 {
+                eprintln!("DIAG extension_nonpositive r={r}");
                 out.terminal_contact = true;
                 return Ok(out);
             }
@@ -1996,6 +1997,7 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                 if let Some(&before) = si.curve_points().iter().rev().nth(1) {
                     if let Some(prev_r) = solver.offset_radius_at(si.point(before)?)? {
                         if prev_r >= tsect_floor {
+                            eprintln!("DIAG extension_floor r={r} floor={tsect_floor}");
                             out.terminal_contact = true;
                             return Ok(out);
                         }
@@ -2083,6 +2085,9 @@ impl<'s, 't, O: SolutionObject + 't, G: Clone> FilletIntersector<'s, 't, O, G> {
                     || next_r <= 0.0
                     || (next_r < next_floor && tsect_radius.is_some_and(|r| r >= next_floor));
                 if pinched {
+                    eprintln!(
+                        "DIAG extension_next r={next_r} floor={next_floor} reversed={reversed}"
+                    );
                     out.terminal_contact = true;
                     return Ok(out);
                 }

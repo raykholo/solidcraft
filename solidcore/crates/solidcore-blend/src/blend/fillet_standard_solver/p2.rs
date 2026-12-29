@@ -1863,6 +1863,10 @@ impl VariableRadiusFs {
             _ => return Ok(()),
         }
         let mut factor = self.curve_based.solver.extension_factor();
+        eprintln!(
+            "DIAG cap_start mode={:?} interval={ivl:?} factor={factor}",
+            self.law.run_on
+        );
         // the edge's turn
         {
             let mut turn = 0.0;
@@ -1889,6 +1893,7 @@ impl VariableRadiusFs {
                 last = Some(tangent);
             }
             let left = 2.0 * PI - turn;
+            eprintln!("DIAG cap_turn turn={turn} left={left}");
             if turn > 0.0 && left > 0.0 {
                 let room = left / (4.0 * turn);
                 if room < factor {
@@ -1907,6 +1912,7 @@ impl VariableRadiusFs {
                     };
                     if slope * outward < 0.0 && r.abs() > tol {
                         let room = LAW_RUN_ON_SHARE * r.abs() / slope.abs() / length;
+                        eprintln!("DIAG cap_law end={t} r={r} slope={slope} room={room}");
                         if room < factor {
                             factor = room;
                         }
@@ -1914,6 +1920,7 @@ impl VariableRadiusFs {
                 }
             }
         }
+        eprintln!("DIAG cap_end factor={factor}");
         self.curve_based.solver.set_extension_factor(factor);
         Ok(())
     }
