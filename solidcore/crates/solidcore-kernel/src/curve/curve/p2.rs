@@ -4908,6 +4908,62 @@ impl<'t, O: SolutionObject + 't> CurvePropertyGs<'t, O> {
 }
 
 impl<O: SolutionObject> CurvePropertyGs<'_, O> {
+    /// The exact extremum between two nearby ellipse/plane crossings. The signed distance is
+    /// `c + a cos θ + b sin θ`; over less than half a turn, opposite endpoint derivatives
+    /// enclose exactly one extremum, of value `c ± sqrt(a² + b²)`. This tests the excursion,
+    /// rather than requiring a fixed fraction of the cap to leave the plane's band.
+    fn ellipse_leaves_plane_between(
+        &self,
+        curve: &Curve,
+        normal: Vec3,
+        offset: f64,
+        parameters: [f64; 2],
+        bound: f64,
+    ) -> Result<Option<bool>> {
+        let CurveKind::Ellipse(ellipse) = curve.kind() else {
+            return Ok(None);
+        };
+        let [t1, t2] = parameters;
+        let (lo, hi) = (t1.min(t2), t1.max(t2));
+        let (a1, exact1) = ellipse.convert_t_from_nurbs_to_step_exact(self.kernel, lo)?;
+        let (a2, exact2) = ellipse.convert_t_from_nurbs_to_step_exact(self.kernel, hi)?;
+        if !exact1 || !exact2 || !(0.0..180.0).contains(&(a2 - a1).abs()) {
+            return Ok(Some(false));
+        }
+        let slope = |t: f64| -> Result<f64> {
+            Ok(curve
+                .evaluate(self.kernel, t, 1, false, true)?
+                .get(1)
+                .map_or(0.0, |v| v.dot(normal)))
+        };
+        let (d1, d2) = (slope(lo)?, slope(hi)?);
+        let sign = if d1 > 0.0 && d2 < 0.0 {
+            1.0
+        } else if d1 < 0.0 && d2 > 0.0 {
+            -1.0
+        } else {
+            return Ok(Some(false));
+        };
+        let frame = ellipse.position();
+        let x = ellipse.x_radius() * frame.x_axis().dot(normal);
+        let y = ellipse.y_radius() * frame.y_axis().dot(normal);
+        let support = (x * x + y * y).sqrt();
+        let center = frame.origin();
+        let gap = sign * (center.dot(normal) + offset) + support;
+        // Bound cancellation in the support and the plane offset, including the dot products
+        // before the square root. Absolute products bound even nearly perpendicular axes.
+        let dot_size = |v: Vec3| {
+            (v.x * normal.x).abs() + (v.y * normal.y).abs() + (v.z * normal.z).abs()
+        };
+        let terms = dot_size(center)
+            + offset.abs()
+            + ellipse.x_radius().abs() * dot_size(frame.x_axis())
+            + ellipse.y_radius().abs() * dot_size(frame.y_axis());
+        let rounding = gamma(32) * terms;
+        eprintln!("DIAG ellipse params={parameters:?} slopes={d1:e},{d2:e} gap={gap:e} bound={bound:e} rounding={rounding:e}");
+        Ok(Some(gap.is_finite() && gap > bound + rounding))
+    }
+
     /// Not upstream (tangency-labs/solidcraft#31834): for
     /// [`CurvePropertyType::PlaneIntersection`], whether the curve lies farther from the plane
     /// than two bodies' tolerances together over the middle of the way between two of its
@@ -4929,12 +4985,10 @@ impl<O: SolutionObject> CurvePropertyGs<'_, O> {
     /// ever read from a point that is not past the limit: with any such reading, or a curve
     /// kind without a rounding bound, the two stay one solution, as before.
     ///
-    /// Any one reading is a proof. All of 1/4, 1/2 and 3/4 of the way are asked for only to keep
-    /// more thin stretches as they were: with the middle alone, a plane 2.02e-5 to 2.2e-5
-    /// inside a torus of tube radius 8000 gave both circles and the boolean then refused, where
-    /// it had left the torus whole. It fits how a boolean places faces, by stepping off the
-    /// crossing into the stretch beside it, where faces no farther apart than the limit read as
-    /// lying on each other.
+    /// An ellipse uses its exact extremum between the roots, with rounding bounded in the
+    /// support function. Requiring its quarter points to clear the band as well discarded a
+    /// cap that leaves it only near its middle. Other curve kinds retain the three readings
+    /// at 1/4, 1/2 and 3/4 of the way, each with its evaluation bound.
     ///
     /// On a closed curve two crossings either side of its ends have parameters a whole interval
     /// apart and are never called identical, so the way between them never runs through the
@@ -4952,6 +5006,11 @@ impl<O: SolutionObject> CurvePropertyGs<'_, O> {
         let (k, normal) = (self.kernel, self.opt(0)?);
         let bound = xsect_tol_3d(k, SmallTopoType::NormalSize).max(self.base.tolerance_3d);
         let (t1, t2) = (sol1.start.param(0)?, sol2.start.param(0)?);
+        if let Some(leaves) =
+            self.ellipse_leaves_plane_between(curve, normal, offset, [t1, t2], bound)?
+        {
+            return Ok(leaves);
+        }
         for f in [0.25, 0.5, 0.75] {
             let t = t1 + (t2 - t1) * f;
             let Some(point) = ignored(curve.evaluate_point(k, t))? else {

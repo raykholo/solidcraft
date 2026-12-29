@@ -799,6 +799,7 @@ pub(crate) fn radial_sector_classify_stepped(
         OP_RADIAL,
         "the sector classification steps off the edge and so always classifies",
     ))?;
+    eprintln!("DIAG sector edge={edge:?} eu={classify_eu:?} at={normalized_param} class={class:?} at_edge={:?} parted={} side={:?}", steps.at_edge, steps.parted, side_read(steps, class));
     Ok((class, side_read(steps, class)))
 }
 

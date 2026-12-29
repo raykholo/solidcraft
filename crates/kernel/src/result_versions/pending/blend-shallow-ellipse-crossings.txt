@@ -1,0 +1,1 @@
+blend: preserve distinct ellipse-plane roots when the exact excursion leaves the intersection band (#40057)

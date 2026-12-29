@@ -2109,6 +2109,7 @@ impl SurfOfRevolution {
                 )?
                 .solutions;
 
+            eprintln!("DIAG revolution axis={axis:?} plane_normal={plane_normal:?} plane_origin={plane_origin:?} roots={:?}", sols.as_slice());
             let is_closed = gen.is_closed(k, &gen_ivl, 0.0)?;
 
             for sol in sols.as_slice() {

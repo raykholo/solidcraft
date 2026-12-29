@@ -99,11 +99,13 @@ use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::extent3d::Extent3d;
 use crate::geom::geom_utility::p2::{line_coplanar_ellipse_intersect, CoplanarEllipse};
-use crate::geom::global_solver::{GlobalSolve, GlobalSolver, SolverOperation};
+use crate::geom::global_solver::{
+    GlobalSolve, GlobalSolver, PreferredSolution, SolutionPairType, SolverOperation,
+};
 use crate::geom::matrix::Matrix;
 use crate::geom::pseudo_box::PseudoBox;
 use crate::geom::solution_array::{
-    ObjectKind, SolutionArray, SolutionObject, SolutionType, SortKey,
+    ObjectKind, Solution, SolutionArray, SolutionObject, SolutionType, SortKey,
 };
 use crate::geom::tol::{are_same, is_zero, is_zero_to_tol, within_contact_tol, ZONE_TOL_3D};
 use crate::geom::vector2d::{Point2, Vec2};
@@ -211,6 +213,41 @@ impl SolutionObject for CurveHandle {
 
     fn natural_interval(&self) -> Option<Extent1d> {
         Some(self.1)
+    }
+}
+
+/// Each boundary solve has already resolved its own roots. Accumulating the four solves may
+/// identify a corner found on two sides, but must not identify distinct roots of the same side
+/// again by a fraction of the whole curve's parameter range: a large circle's short cap can
+/// have well separated endpoints within that fraction.
+struct ClipSolutions<'a> {
+    base: GlobalSolver<'a, CurveHandle>,
+}
+
+impl<'a> GlobalSolve<'a, CurveHandle> for ClipSolutions<'a> {
+    fn solver(&self) -> &GlobalSolver<'a, CurveHandle> {
+        &self.base
+    }
+
+    fn solver_mut(&mut self) -> &mut GlobalSolver<'a, CurveHandle> {
+        &mut self.base
+    }
+
+    fn identical_solutions(
+        &self,
+        one: &Solution<CurveHandle>,
+        other: &Solution<CurveHandle>,
+    ) -> Result<(SolutionPairType, Option<PreferredSolution>)> {
+        if one.solution_type == SolutionType::SingleValue
+            && other.solution_type == SolutionType::SingleValue
+            && one.objects.get(1).is_some_and(Option::is_some)
+            && one.objects.get(1) == other.objects.get(1)
+            && one.start.param(0)? != other.start.param(0)?
+        {
+            eprintln!("DIAG clip preserve one={one:?} other={other:?}");
+            return Ok((SolutionPairType::DiffParameters, None));
+        }
+        self.base.identical_solutions(one, other)
     }
 }
 
@@ -1243,10 +1280,13 @@ impl Plane {
                 continue;
             };
 
+            eprintln!("DIAG clip line={line_id} raw={:?}", t_solutions.as_slice());
             // accumulate the solutions - sorted by crCurve parameter
-            let mut gs: GlobalSolver<'_, CurveHandle> = GlobalSolver::new();
-            gs.set_solutions(core::mem::take(&mut solutions));
-            gs.set_num_variables(1);
+            let mut gs = ClipSolutions {
+                base: GlobalSolver::new(),
+            };
+            gs.base.set_solutions(core::mem::take(&mut solutions));
+            gs.base.set_num_variables(1);
             for solution in t_solutions.as_slice() {
                 let line_parameter = solution.start.param(1)?;
                 proper_crossings &= solution.solution_type == SolutionType::SingleValue
@@ -1273,7 +1313,8 @@ impl Plane {
                     true,
                 ))?;
             }
-            solutions = gs.set_solutions(SolutionArray::new());
+            solutions = gs.base.set_solutions(SolutionArray::new());
+            eprintln!("DIAG clip line={line_id} accumulated={:?}", solutions.as_slice());
         }
 
         // get all intervals to be turned into curves
@@ -2958,6 +2999,63 @@ mod tests {
                 output[0].kind(),
                 CurveKind::Line(_) | CurveKind::Ellipse(_)
             ));
+        }
+    }
+
+    /// The meridian of #40057, in the side plane's coordinates. Its two crossings are
+    /// 2 sqrt(d (2r - d)) apart: 0.43818 mm for r = 1000 and d = 0.000024, despite
+    /// occupying less than 1e-4 of the whole circle's parameter interval.
+    #[test]
+    fn trimming_a_large_circle_keeps_both_ends_of_a_short_cap() {
+        let k = Kernel::default();
+        let r = 1000.0;
+        for base in [999.999_976, 999.999] {
+            for sign in [-1.0, 1.0] {
+                let row = format!("base {base}, sign {sign}");
+                let domain = if sign > 0.0 {
+                    Extent2d::from_bounds(-12000.0, base, 12000.0, base + 1000.0)
+                } else {
+                    Extent2d::from_bounds(-12000.0, -base - 1000.0, 12000.0, -base)
+                };
+                let plane = Plane::new(
+                    Vec3::ZERO,
+                    Vec3::X,
+                    Vec3::Y,
+                    Vec2::new(1.0, 1.0),
+                    &domain,
+                );
+                let circle = Ellipse::new_circle(
+                    &k,
+                    Vec3::new(3000.0, 0.0, 0.0),
+                    Vec3::X,
+                    Vec3::Y,
+                    Extent1d::from_min_max(0.0, 360.0),
+                    r,
+                    &EllipseOptions::default(),
+                )
+                .unwrap_or_else(|e| panic!("{row}: circle: {e}"));
+                let arcs = plane
+                    .trim_curve_to_plane_domain(&k, &domain, &Curve::from(circle), 1e-5)
+                    .unwrap_or_else(|e| panic!("{row}: trim: {e}"));
+                assert_eq!(arcs.len(), 1, "{row}");
+                let arc = &arcs[0];
+                let ivl = arc.natural_interval();
+                let mut ends = Vec::new();
+                for t in [ivl.min(), ivl.max()] {
+                    let point = arc
+                        .evaluate_point(&k, t)
+                        .unwrap_or_else(|e| panic!("{row}: endpoint {t}: {e}"));
+                    assert!((point.y - sign * base).abs() < 1e-8, "{row}: {point:?}");
+                    ends.push(point);
+                }
+                let depth: f64 = r - base;
+                let width = 2.0 * (depth * (2.0 * r - depth)).sqrt();
+                assert!((ends[0].distance(ends[1]) - width).abs() < 1e-5, "{row}");
+                let middle = arc
+                    .evaluate_point(&k, ivl.mid())
+                    .unwrap_or_else(|e| panic!("{row}: middle: {e}"));
+                assert!((middle.y - sign * r).abs() < 1e-8, "{row}: {middle:?}");
+            }
         }
     }
 

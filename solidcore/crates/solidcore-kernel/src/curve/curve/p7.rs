@@ -1817,15 +1817,15 @@ mod tests {
     /// A plane a depth `g` below the farthest point of a circle of radius `r` crosses it at two
     /// points `2 √(g (2r − g))` apart, however small a part of the circle lies between them
     /// (tangency-labs/solidcraft#31834: at `r` 8000 and `g` 1e-4 they are 5.6e-5 of the
-    /// circle's interval apart, and one was lost). Both are kept where the circle is more than
-    /// the intersection tolerance (2e-5) off the plane a quarter of the way in, `3g / 4`; the
+    /// circle's interval apart, and one was lost). Both are kept where the circle's exact
+    /// extremum is more than the intersection tolerance (2e-5) off the plane; the
     /// depths are also either side of the one where the two are 1e-4 of the interval apart.
     /// The farthest point is at a knot (the plane's normal along the axis), inside a span (at
     /// 45 degrees), and at the circle's closing point (square to the axis), where the two lie
     /// either side of its ends and are kept at any depth. A plane under the tolerance keeps one
     /// at a knot, as does one that touches the circle there or at its closing point.
-    /// So does one whose readings the rounding of a circle 3e9 from the origin could account for:
-    /// at `g` 1e-4 they are 7.5e-5 and 1e-4, and a point's bound there is 9e-5.
+    /// A circle translated 3e9 along x still has the same excursion along z: the exact support
+    /// bound excludes coordinates perpendicular to the plane normal.
     #[test]
     fn a_plane_just_inside_a_large_circle_keeps_both_crossings() {
         use crate::surface::torus::{Torus, TorusOptions};
@@ -1836,11 +1836,15 @@ mod tests {
         // the points where the circle of a torus of radii `major` and `r` meets the plane
         // square to `normal` a depth below the circle's farthest point along it
         let crossings = |major: f64, r: f64, normal: Vec3, depth: f64| -> Vec<Point3> {
+            let row = format!("major {major}, r {r}, normal {normal:?}, depth {depth}");
             let frame = Axis2Placement::default();
             let torus =
                 Torus::create_canonical(&k, &frame, major, r, TorusOptions::default(), None)
-                    .unwrap();
-            let circle = torus.base().gen_curve().unwrap();
+                    .unwrap_or_else(|e| panic!("{row}: torus: {e}"));
+            let circle = torus
+                .base()
+                .gen_curve()
+                .unwrap_or_else(|| panic!("{row}: missing generator"));
             let opts = PropertyAnalysisOptions::<Obj> {
                 property_value: Some(-(major * normal.x + r - depth)),
                 opt_vectors: &[normal],
@@ -1850,13 +1854,17 @@ mod tests {
             let plane = CurvePropertyType::PlaneIntersection;
             let found = circle
                 .global_property_analysis(&k, &ivl, plane, 1e-5, &opts)
-                .unwrap()
+                .unwrap_or_else(|e| panic!("{row}: plane crossings: {e}"))
                 .solutions;
             let mut points: Vec<Point3> = Vec::new();
             for s in found.as_slice() {
+                let t = s
+                    .start
+                    .param(0)
+                    .unwrap_or_else(|e| panic!("{row}: crossing parameter: {e}"));
                 let p = circle
-                    .evaluate_point(&k, s.start.param(0).unwrap())
-                    .unwrap();
+                    .evaluate_point(&k, t)
+                    .unwrap_or_else(|e| panic!("{row}: crossing point: {e}"));
                 // (a contact at the closing point is found at both of the circle's ends)
                 if points.iter().all(|q| q.distance(p) > 1e-5) {
                     points.push(p);
@@ -1866,9 +1874,9 @@ mod tests {
         };
         let mut wrong = Vec::new();
         for (major, r, depths) in [
-            (30000.0, 8000.0, [2.8e-5, 1e-4, 3.1e-4, 3.4e-4]),
-            (3000.0, 1000.0, [2.8e-5, 3.9e-5, 4.2e-5, 1e-4]),
-            (3000.0, 400.0, [1.7e-5, 2e-5, 2.8e-5, 1e-4]),
+            (30000.0, 8000.0, [2.4e-5, 2.8e-5, 1e-4, 3.1e-4, 3.4e-4]),
+            (3000.0, 1000.0, [2.4e-5, 2.8e-5, 3.9e-5, 4.2e-5, 1e-4]),
+            (3000.0, 400.0, [1.7e-5, 2e-5, 2.4e-5, 2.8e-5, 1e-4]),
         ] {
             let mut pairs = Vec::new();
             for depth in depths {
@@ -1898,7 +1906,7 @@ mod tests {
             }
         }
         let far = crossings(3e9, 8000.0, knot, 1e-4);
-        if far.len() != 1 {
+        if far.len() != 2 {
             wrong.push(format!("3e9 from the origin: {far:?}"));
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));

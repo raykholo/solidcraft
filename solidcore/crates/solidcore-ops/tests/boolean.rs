@@ -11202,6 +11202,57 @@ fn a_plane_a_hair_below_a_large_toruss_top_cuts_its_ring() {
     assert_eq!(left.counts().unwrap()[0], 1);
 }
 
+/// #40057: the block retains x >= 0 and z >= b of the torus R = 3000, r = 1000.
+/// At height z its half-annulus has area 2 pi R sqrt(r² - z²). Hence its volume is
+/// pi R times the tube's circular-segment area. With d = r - b, integrating
+/// 2 sqrt(2 r t - t²), t in [0,d], gives
+/// A = (4/3) sqrt(2r) d^(3/2) [1 - 3d/(20r) - 3d²/(224r²) + O((d/r)³)].
+/// For b = 999.999976 this is about 0.06608 mm³, not the torus's 6e9 pi² mm³.
+/// At d <= 0.001 the omitted relative term is below 3e-21. The mirror has the same
+/// volume; the deeper cut is the neighbouring case that must keep working.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed form, not ops geometry
+fn a_block_just_inside_a_large_toruss_top_keeps_only_the_shared_half_cap() {
+    all_fixes();
+    let (major, r) = (3000.0, 1000.0);
+    for base in [999.999_976, 999.999] {
+        for mirrored in [false, true] {
+            let row = format!("base {base}, mirrored {mirrored}");
+            let ring = solidcore_ops::make_torus([0.0; 3], major, r)
+                .unwrap_or_else(|e| panic!("{row}: torus: {e}"));
+            let x = if mirrored { -12000.0 } else { 0.0 };
+            let block = make_box([x, -12000.0, base], [12000.0, 24000.0, 1000.0])
+                .unwrap_or_else(|e| panic!("{row}: block: {e}"));
+            let cap = boolean(ring, block, BooleanOp::Intersect)
+                .unwrap_or_else(|e| panic!("{row}: intersect: {e}"))
+                .unwrap_or_else(|| panic!("{row}: lost the cap"));
+            let d: f64 = r - base;
+            let ratio = d / r;
+            let area = (4.0 / 3.0)
+                * d
+                * (2.0 * r * d).sqrt()
+                * (1.0 - 3.0 * ratio / 20.0 - 3.0 * ratio * ratio / 224.0);
+            let want = PI * major * area;
+            let got = cap
+                .volume(1e-11)
+                .unwrap_or_else(|e| panic!("{row}: volume: {e}"));
+            eprintln!("DIAG half-cap {row}: volume={got:e} expected={want:e}");
+            // The integral subtracts face contributions of order R*r². Allow one percent
+            // of the cap for that cancellation, while rejecting a whole ring or half ring.
+            assert!((got - want).abs() < 0.01 * want, "{row}: {got}, want {want}");
+            assert!(
+                cap.is_manifold_solid()
+                    .unwrap_or_else(|e| panic!("{row}: closure: {e}")),
+                "{row}"
+            );
+            let checked = cap
+                .check(CheckLevel::All)
+                .unwrap_or_else(|e| panic!("{row}: check: {e}"));
+            assert_eq!(checked.failures, 0, "{row}: {checked:?}");
+        }
+    }
+}
+
 /// The blind coaxial cut in issue #29913 leaves one connected solid. Its two cylinder walls,
 /// two full discs and top annulus make five faces. Four circles and two cylinder seams make
 /// six edges and put one vertex on each circle.
