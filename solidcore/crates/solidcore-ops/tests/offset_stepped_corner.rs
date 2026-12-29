@@ -12,6 +12,249 @@ use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::{draft, offset_faces, Body, BooleanOp, CheckLevel};
 use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
 
+/// Hand-derived volume of the solid in #40516, without B-rep operations. Its plan is
+/// `(0,0), (b,0), (c,46.969), (64.821,59.569), (64.821,99.569), (0,99.569)`,
+/// where `b=16.747`, `c=35.303`. The side profile gives
+/// `U(x)=max(32.477693986-.926*x, -.212884014)` and `L(x)=min(0,-.5*(x-b))`:
+/// `.926=217.890578/235.303`, `.5=91.6265/183.253`. Thus the height is
+/// `32.477693986-.926*x+.5*max(x-b,0)+.926*max(x-c,0)`.
+///
+/// For unit wall directions u, v and outward normals n, q, an offset d moves the
+/// corner C to `C+d*v/(n dot v)` and the front vertex to `(b+d/n.x,0)`. The round's
+/// centre is `C+d*v/(n dot v)+r*(n+q)/(1+n dot q)`; its feet are `O-r*n`, `O-r*q`.
+/// Green's theorem gives `V=integral F(x) dy`, with F the primitive of the height:
+/// `F=32.477693986*x-.463*x^2+.25*max(x-b,0)^2+.463*max(x-c,0)^2`.
+/// On each straight piece split at b and c, Simpson's expression is an identity for
+/// this quadratic. On the clockwise arc, `x=O.x+r*cos(theta)`, `dy=r*cos(theta)dtheta`;
+/// the primitive uses integrals of cos, cos squared and cos cubed. Splitting the arc
+/// at the roof hinge keeps both cap planes, including on the original input.
+fn folded_corner_volume(distance: f64, radius: f64) -> f64 {
+    let (b, c, high) = (16.747, 35.303, 32.477_693_986);
+    let (l, m) = (
+        (18.556_f64 * 18.556 + 46.969 * 46.969).sqrt(),
+        (29.518_f64 * 29.518 + 12.6 * 12.6).sqrt(),
+    );
+    let n = [46.969 / l, -18.556 / l];
+    let q = [12.6 / m, -29.518 / m];
+    let v = [29.518 / m, 12.6 / m];
+    let sine = n[0] * v[0] + n[1] * v[1];
+    let cosine = n[0] * q[0] + n[1] * q[1];
+    let corner = [
+        c + distance * v[0] / sine,
+        46.969 + distance * v[1] / sine,
+    ];
+    let center = [
+        corner[0] + radius * (n[0] + q[0]) / (1.0 + cosine),
+        corner[1] + radius * (n[1] + q[1]) / (1.0 + cosine),
+    ];
+    let first = [center[0] - radius * n[0], center[1] - radius * n[1]];
+    let last = [center[0] - radius * q[0], center[1] - radius * q[1]];
+    let a = [0.0, 0.0];
+    let start = [b + distance / n[0], 0.0];
+    let d = [64.821, 59.569];
+    let e = [64.821, 99.569];
+    let f = [0.0, 99.569];
+    let mut volume: f64 = [(a, start), (start, first), (last, d), (d, e), (e, f), (f, a)]
+        .into_iter()
+        .map(|(from, to)| folded_corner_line(from, to))
+        .sum();
+    if radius == 0.0 {
+        return volume;
+    }
+    // On this outline the outward normals put both ends in the second quadrant;
+    // x increases monotonically along the clockwise arc, so each hinge has at most one cut.
+    let lo = (-q[1]).atan2(-q[0]);
+    let hi = (-n[1]).atan2(-n[0]);
+    let mut cuts = vec![hi];
+    for x in [b, c] {
+        let cos = (x - center[0]) / radius;
+        if (-1.0..1.0).contains(&cos) {
+            let angle = cos.acos();
+            if (lo..hi).contains(&angle) {
+                cuts.push(angle);
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    let mut from = lo;
+    for to in cuts {
+        let middle_x = center[0] + radius * ((from + to) / 2.0).cos();
+        let (mut f0, mut f1, mut f2) = (0.0, high, -0.463);
+        for (hinge, coefficient) in [(b, 0.25), (c, 0.463)] {
+            if middle_x > hinge {
+                f0 += coefficient * hinge * hinge;
+                f1 -= 2.0 * coefficient * hinge;
+                f2 += coefficient;
+            }
+        }
+        let k0 = f0 + f1 * center[0] + f2 * center[0] * center[0];
+        let k1 = radius * (f1 + 2.0 * f2 * center[0]);
+        let k2 = f2 * radius * radius;
+        let arc = |theta: f64| {
+            let s = theta.sin();
+            radius
+                * (k0 * s
+                    + k1 * (theta / 2.0 + (2.0 * theta).sin() / 4.0)
+                    + k2 * (s - s * s * s / 3.0))
+        };
+        volume -= arc(to) - arc(from);
+        from = to;
+    }
+    volume
+}
+
+/// Exact integral of the height primitive along a straight plan edge, split at both hinges.
+fn folded_corner_line(a: [f64; 2], z: [f64; 2]) -> f64 {
+    let primitive = |x: f64| {
+        let low = (x - 16.747).max(0.0);
+        let top = (x - 35.303).max(0.0);
+        32.477_693_986 * x - 0.463 * x * x + 0.25 * low * low + 0.463 * top * top
+    };
+    let mut cuts = vec![1.0];
+    if z[0] != a[0] {
+        for x in [16.747, 35.303] {
+            let t = (x - a[0]) / (z[0] - a[0]);
+            if (0.0..1.0).contains(&t) {
+                cuts.push(t);
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    let mut from = 0.0;
+    let mut volume = 0.0;
+    for to in cuts {
+        let x0 = a[0] + (z[0] - a[0]) * from;
+        let x1 = a[0] + (z[0] - a[0]) * to;
+        volume += (z[1] - a[1]) * (to - from)
+            * (primitive(x0) + 4.0 * primitive((x0 + x1) / 2.0) + primitive(x1))
+            / 6.0;
+        from = to;
+    }
+    volume
+}
+
+/// Intersection of the two extrusions in the issue, before the corner is rounded.
+fn folded_corner_sharp() -> Body {
+    let plan = [
+        [0.0, 0.0],
+        [16.747, 0.0],
+        [35.303, 46.969],
+        [64.821, 59.569],
+        [64.821, 99.569],
+        [0.0, 99.569],
+    ];
+    let side = [
+        [-200.0, 0.0],
+        [16.747, 0.0],
+        [200.0, -91.6265],
+        [200.0, -0.212_884_014],
+        [35.303, -0.212_884_014],
+        [-200.0, 217.677_693_986],
+    ];
+    let upright = Plane {
+        origin: Vec3::new(0.0, 0.0, 0.0),
+        x: Vec3::new(1.0, 0.0, 0.0),
+        y: Vec3::new(0.0, 0.0, 1.0),
+    };
+    combine(
+        prism(&Plane::XY, &plan, -600.0, 600.0),
+        prism(&upright, &side, -450.0, 450.0),
+        BooleanOp::Intersect,
+    )
+}
+
+/// The issue's inward wall move, its reflection, a quarter turn and swapped x/y axes
+/// have the same volume from [`folded_corner_volume`]. Transform before the initial
+/// round so both its cap construction and its reconstruction are exercised. The sharp
+/// inward move is the already-working neighbour: its result must stay the same. The
+/// outward rounded move additionally pins the refusal seen in the diagnostic run.
+/// Without the fix the initial cap already loses material below the sloping roof,
+/// both inward rounded results are too small, and the outward move is refused.
+#[test]
+fn a_wall_beside_a_rounded_inside_corner_and_two_height_hinges_moves() {
+    let sharp = folded_corner_sharp();
+    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let reflected = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let turned = [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]];
+    let swapped = [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut failures = Vec::new();
+    for (name, radius, axes, distance) in [
+        ("sharp neighbour", 0.0, identity, -1.037),
+        ("report", 3.828, identity, -1.037),
+        ("reflection", 3.828, reflected, -1.037),
+        ("quarter turn", 3.828, turned, -1.037),
+        ("swapped axes", 3.828, swapped, -1.037),
+        ("outward", 3.828, identity, 1.037),
+    ] {
+        let at = |p: [f64; 3]| axes.map(|row| row[0] * p[0] + row[1] * p[1] + row[2] * p[2]);
+        let attempt = || -> Result<(), String> {
+            let b = sharp.copy().map_err(|e| format!("copy: {e:?}"))?;
+            let [x, y, z] = axes;
+            b.transform(&[
+                [x[0], x[1], x[2], 0.0],
+                [y[0], y[1], y[2], 0.0],
+                [z[0], z[1], z[2], 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .map_err(|e| format!("transform: {e:?}"))?;
+            if radius > 0.0 {
+                let picks = solidcore_ops::pick::edges(
+                    &b,
+                    &[at([35.303, 46.969, -4.745_442_007_166_824])],
+                    1e-6,
+                )
+                .map_err(|e| format!("edge query: {e:?}"))?
+                .ok_or("inside edge not found")?;
+                solidcore_ops::blend::blend(
+                    &b,
+                    solidcore_ops::blend::Blend::Round,
+                    &picks,
+                    &[radius],
+                    &[],
+                    solidcore_ops::blend::Corners::Filled,
+                )
+                .map_err(|e| format!("initial round: {e:?}"))?;
+            }
+            let before = b.volume(1e-10).map_err(|e| format!("volume before: {e:?}"))?;
+            let initial = folded_corner_volume(0.0, radius);
+            let before_check = b.check(CheckLevel::All).map_err(|e| format!("input check: {e:?}"))?;
+            let order = b.to_record().map_err(|e| format!("record: {e:?}"))?.1;
+            let face = b
+                .face_at(&order, at([26.025, 23.4845, 1.87]), 1e-6)
+                .map_err(|e| format!("pick: {e:?}"))?
+                .ok_or("wall not found")?;
+            let moved = solidcore_ops::offset::offset_faces_with(
+                &b,
+                &order,
+                &[face],
+                distance,
+                solidcore_ops::Contract::Closed,
+            );
+            eprintln!("{name}: before={before}, hand={initial}; move={moved:?}");
+            moved.map_err(|e| format!("move: {e:?}; initial volume error={}", before - initial))?;
+            let report = b.check(CheckLevel::All).map_err(|e| format!("check: {e:?}"))?;
+            let got = b.volume(1e-10).map_err(|e| format!("volume after: {e:?}"))?;
+            let want = folded_corner_volume(distance, radius);
+            eprintln!("{name}: after={got}, hand={want}; {report}");
+            if !before_check.is_valid()
+                || !report.is_valid()
+                || (before - initial).abs() > 1e-4
+                || (got - want).abs() > 1e-4
+            {
+                return Err(format!(
+                    "before={before}/{initial}, after={got}/{want}; {}",
+                    report.text
+                ));
+            }
+            Ok(())
+        };
+        if let Err(e) = attempt() {
+            failures.push(format!("{name}: {e}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The solid over the polygon `points` of `plane`, from `start` to `end` along its normal.
 fn prism(plane: &Plane, points: &[[f64; 2]], start: f64, end: f64) -> Body {
     let corners: Vec<Vec2> = points.iter().map(|p| Vec2::new(p[0], p[1])).collect();

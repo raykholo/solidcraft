@@ -1,0 +1,1 @@
+blend: a concave round crossing a transverse end crease keeps both cap planes instead of extending one plane across the roof (#40516)

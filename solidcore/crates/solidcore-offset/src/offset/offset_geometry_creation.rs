@@ -7580,6 +7580,7 @@ impl OffsetGeometryCreation {
             let mut last_face: Option<O> = None;
             // (WR-666) each adjacent face's candidates in `solutions`
             let mut face_solutions: Vec<(usize, usize)> = Vec::new();
+            let mut cut_faces = Vec::new();
             let mut crossing_surfaces = Vec::new();
             // The adjacent faces' extended surfaces that cut the curve nowhere,
             // together with any span across a collapsed face to that neighbour.
@@ -7631,6 +7632,7 @@ impl OffsetGeometryCreation {
                 // Note that the adjacent surface intersection overrides tangent intersections
                 // Test the solutions to see if they are not nearly tangent.
                 face_solutions.push((solutions.len(), solutions.len()));
+                cut_faces.push(f);
                 let mut grazes: Vec<(f64, Point2)> = Vec::new();
                 let mut runs_along = false;
                 for sol in sols2.as_slice() {
@@ -7792,6 +7794,7 @@ impl OffsetGeometryCreation {
             if touch.is_some() {
                 solutions = SolutionArray::new();
                 face_solutions.clear();
+                cut_faces.clear();
                 crossing_surfaces.clear();
                 uncut.clear();
             }
@@ -7811,6 +7814,7 @@ impl OffsetGeometryCreation {
                 }
                 solutions = ends;
                 face_solutions.clear();
+                cut_faces.clear();
                 crossing_surfaces.clear();
             }
 
@@ -7833,6 +7837,7 @@ impl OffsetGeometryCreation {
                 )? {
                     solutions = met;
                     face_solutions.clear();
+                    cut_faces.clear();
                     crossing_surfaces.clear();
                 }
             }
@@ -7889,6 +7894,7 @@ impl OffsetGeometryCreation {
                 if !known.is_empty() {
                     solutions = known;
                     face_solutions.clear();
+                    cut_faces.clear();
                     crossing_surfaces.clear();
                 }
             }
@@ -8103,6 +8109,8 @@ impl OffsetGeometryCreation {
                     &trim_ivl,
                     &solutions,
                     &face_solutions,
+                    &cut_faces,
+                    &*executive,
                     tan_tol_deg,
                 )? {
                     found_param = param;
@@ -8563,7 +8571,9 @@ impl OffsetGeometryCreation {
     /// first trim point again round a closed curve, [`is_first_point_again`]), and the two
     /// cuts are apart, the one nearer along the
     /// curve to where the base edge's middle drops onto it; for the edge across the vertex
-    /// from the unlike one, the other. `None` keeps the nearest.
+    /// from the unlike one, the other. A planar saddle in a local operation instead uses
+    /// the unique cut in the neighbour's half-plane, when its supports stay parallel
+    /// ([`Self::cut_in_planar_face`]). `None` keeps the nearest.
     #[allow(clippy::too_many_arguments)]
     fn first_cut_from_far_end<O: ClassObject + SolutionObject>(
         &self,
@@ -8577,6 +8587,8 @@ impl OffsetGeometryCreation {
         trim_ivl: &Extent1d,
         solutions: &SolutionArray<O>,
         face_solutions: &[(usize, usize)],
+        cut_faces: &[O],
+        executive: &impl OffsetExecutive<O>,
         tan_tol_deg: f64,
     ) -> Result<Option<f64>> {
         // an open edge's second trim point is never the first one again reached round a
@@ -8647,15 +8659,21 @@ impl OffsetGeometryCreation {
             None
         };
 
+        let planar_saddle =
+            sided && kinds.len() == 4 && convex_count == 2 && executive.is_local_operation();
+        if planar_saddle {
+            eprintln!("DIAG saddle entered: vertex={:?}", brep.vertex_point(base_vertex)?);
+        }
+        if last.is_none() && !planar_saddle {
+            return Ok(None);
+        }
+
         // Each face's cut nearest the vertex, and which comes first from the edge's other
         // end: the cut nearer, along the curve, to the base edge's middle.
         let mut face_param = [0.0, 0.0];
         let mut face_found = [false, false];
         let base_point = brep.vertex_point(base_vertex)?;
         for ff in 0..2 {
-            if last.is_none() {
-                break;
-            }
             let &(lo, hi) = face_solutions
                 .get(ff)
                 .ok_or(dangling("adjacent face candidates"))?;
@@ -8695,6 +8713,27 @@ impl OffsetGeometryCreation {
         if distance(cut0, cut1) <= same_tol {
             return Ok(None);
         }
+        // At a saddle, convexity alone does not pick a diagonal. A planar neighbour's
+        // domain does: its side edge leaves the fourth edge into one half-plane. Test the
+        // cut against that half-plane on the new supports, rather than the old vertex's
+        // distance. This also covers the reversed move and a reversed surface normal.
+        if planar_saddle {
+            if let Some(param) = Self::cut_in_planar_face(
+                brep,
+                executive,
+                base_vertex,
+                shell,
+                &v_edges,
+                &base_faces,
+                cut_faces,
+                [(p0, cut0), (p1, cut1)],
+            )? {
+                return Ok(Some(param));
+            }
+        }
+        if last.is_none() {
+            return Ok(None);
+        }
         let mid = edgeuse_normalized_evaluate(k, brep, base_edgeuse, 0.5, false, false, true)?; // FALSE = 3d Eval
         let tol = brep.brep_tolerance(base_edge)?;
         let m_solutions = Self::point_solve(
@@ -8717,6 +8756,148 @@ impl OffsetGeometryCreation {
         } else {
             p0
         }))
+    }
+
+    /// A unique cut in the planar neighbour's domain at a four-face saddle. Each neighbour
+    /// has a straight side edge into a base face and shares the fourth edge with the other
+    /// neighbour. On its plane that fourth edge bounds a half-plane: the sign of the other
+    /// plane on the side edge tells which one. Both offset cuts are tested against those
+    /// half-planes, using the new planes' positions and the original domain's signs.
+    /// No choice is made when both or neither qualify, or the topology is not this one.
+    ///
+    /// # Errors
+    /// Those of topology and geometry lookups.
+    #[allow(clippy::too_many_arguments)]
+    fn cut_in_planar_face<O: ClassObject + SolutionObject>(
+        brep: &impl OffsetBrep<O>,
+        executive: &impl OffsetExecutive<O>,
+        vertex: O,
+        shell: Option<O>,
+        edges: &[O],
+        base_faces: &[O],
+        cut_faces: &[O],
+        cuts: [(f64, Point3); 2],
+    ) -> Result<Option<f64>> {
+        let [first, second] = cuts;
+        eprintln!("DIAG domain candidates: {first:?}, {second:?}");
+        let [off0, off1] = cut_faces else {
+            return Ok(None);
+        };
+        let Some([(face0, into0), (face1, into1)]) =
+            Self::planar_face_sides(brep, executive, vertex, shell, edges, base_faces, cut_faces)?
+        else {
+            return Ok(None);
+        };
+        eprintln!("DIAG domain side directions: {into0:?}, {into1:?}");
+        let mut planes = Vec::new();
+        for face in [face0, face1, *off0, *off1] {
+            let Some(surface) = brep.face_surface(face)? else {
+                return Ok(None);
+            };
+            eprintln!(
+                "DIAG domain plane kind: {}",
+                matches!(surface_of(brep, surface)?.kind(), SurfaceKind::Plane(_))
+            );
+            let SurfaceKind::Plane(plane) = surface_of(brep, surface)?.kind() else {
+                return Ok(None);
+            };
+            let (origin, normal, _) = plane.is_planar();
+            planes.push((origin, normal));
+        }
+        let [(_, n0), (_, n1), (new0, m0), (new1, m1)] = planes.as_slice() else {
+            return Ok(None);
+        };
+        eprintln!("DIAG domain planes: {planes:?}");
+        let [(t0, p0), (t1, p1)] = cuts;
+        // Parallel supports preserve the half-plane's direction. A draft that rotates a
+        // support needs its transported domain instead; this test makes no choice there.
+        if m0.cross(*n0).length_squared() != 0.0 || m1.cross(*n1).length_squared() != 0.0 {
+            return Ok(None);
+        }
+        let sense0 = n1.dot(into0) * m1.dot(*n1);
+        let sense1 = n0.dot(into1) * m0.dot(*n0);
+        if !(sense0.is_finite() && sense1.is_finite() && sense0 != 0.0 && sense1 != 0.0) {
+            return Ok(None);
+        }
+        let in0 = (p0 - *new1).dot(*m1) * sense0 > 0.0;
+        let in1 = (p1 - *new0).dot(*m0) * sense1 > 0.0;
+        eprintln!("DIAG domain choice: t0={t0}, t1={t1}, sense0={sense0}, sense1={sense1}, in0={in0}, in1={in1}");
+        Ok(match (in0, in1) {
+            (true, false) => Some(t0),
+            (false, true) => Some(t1),
+            _ => None,
+        })
+    }
+
+    /// The two straight side edges of the neighbours, leaving the original vertex.
+    ///
+    /// # Errors
+    /// Those of the topology lookups.
+    #[allow(clippy::too_many_arguments)]
+    fn planar_face_sides<O: ClassObject + SolutionObject>(
+        brep: &impl OffsetBrep<O>,
+        executive: &impl OffsetExecutive<O>,
+        vertex: O,
+        shell: Option<O>,
+        edges: &[O],
+        base_faces: &[O],
+        cut_faces: &[O],
+    ) -> Result<Option<[(O, Vec3); 2]>> {
+        let [off0, off1] = cut_faces else {
+            return Ok(None);
+        };
+        let mut sides = [None, None];
+        for &edge in edges {
+            let faces = brep.edge_faces(edge)?;
+            if !faces.iter().any(|f| base_faces.contains(f)) {
+                continue;
+            }
+            let Some(curve) = brep.edge_curve(edge)? else {
+                return Ok(None);
+            };
+            if !matches!(curve_of(brep, curve)?.kind(), CurveKind::Line(_)) {
+                return Ok(None);
+            }
+            for eu in brep.edge_edgeuses(edge)? {
+                let Some(fu) = brep.edgeuse_faceuse(eu)? else {
+                    continue;
+                };
+                if brep.faceuse_shell(fu)? != shell {
+                    continue;
+                }
+                let Some(face) = brep.edgeuse_face(eu)? else {
+                    continue;
+                };
+                if base_faces.contains(&face) {
+                    continue;
+                }
+                let Some(off_eu) = executive.offset_edgeuse(eu) else {
+                    return Ok(None);
+                };
+                let off_face = brep.edgeuse_face(off_eu)?;
+                let slot = if off_face == Some(*off0) {
+                    sides.first_mut()
+                } else if off_face == Some(*off1) {
+                    sides.get_mut(1)
+                } else {
+                    return Ok(None);
+                };
+                let Some(slot) = slot else {
+                    return Ok(None);
+                };
+                if slot.is_some() {
+                    return Ok(None);
+                }
+                let Some(far) = brep.edge_other_vertex(edge, vertex)? else {
+                    return Ok(None);
+                };
+                *slot = Some((face, brep.vertex_point(far)? - brep.vertex_point(vertex)?));
+            }
+        }
+        Ok(match sides {
+            [Some(first), Some(second)] => Some([first, second]),
+            _ => None,
+        })
     }
 
     /// Not upstream: where the middle of `base_edgeuse`'s edge drops onto `curve_3d`, for a

@@ -1,0 +1,1 @@
+offset: a moved wall at a planar saddle ends in its neighbour's half-plane rather than at the nearest cut on a cap extension (#40516)
