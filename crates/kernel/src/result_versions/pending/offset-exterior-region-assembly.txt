@@ -1,0 +1,1 @@
+offset: resolve a split exterior before publishing its region pointer and list head; locate it geometrically when no unique exterior child is recorded

@@ -1699,7 +1699,14 @@ impl BSplineCurve {
             }
 
             // remember when ivl is degenerate
-            rtn |= test && confirm(cp_index)?;
+            let confirmed = test && confirm(cp_index)?;
+            if confirmed {
+                #[allow(clippy::print_stderr)]
+                eprintln!("PROBE pole-span degree={degree} knot-index={ii} cp-index={cp_index} interval={:?} next={:?} controls={:?}",
+                    unique_knots.get(ii), unique_knots.get(ii + 1),
+                    pw.get(cp_index..cp_index + degree + 1));
+            }
+            rtn |= confirmed;
             ii += 1;
         }
         Ok(rtn)
