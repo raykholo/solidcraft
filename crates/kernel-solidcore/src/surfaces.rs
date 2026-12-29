@@ -2402,8 +2402,11 @@ pub(crate) fn thicken_walls(body: &Body, thickness: f64, symmetric: bool, every_
             return Err(refused_where_sheet_comes_back(body, m.at));
         }
         if sheets.count > 1 {
+            eprintln!("DIAG thicken sheets={} thickness={thickness} symmetric={symmetric}", sheets.count);
             let walls =
                 thicken_sheet_by_sheet(body, &sheets, thickness, symmetric, every_wall).map_err(|refused| with_ways_out(body, symmetric, refused))?;
+            eprintln!("DIAG union regions={} shells={} volume={:?} meetings={}",
+                walls.material_region_count(), walls.shell_count(), walls.validated_volume(), meetings.len());
             // Only a centred wall can recover a mitre across an open seam. Keep
             // junctions (#37023) and walls that stayed apart sheet by sheet.
             if !symmetric || !meetings.is_empty() || walls.material_region_count() >= sheets.count {
@@ -2902,6 +2905,8 @@ fn refused_where_sheet_comes_back(body: &Body, at: Vec3) -> KernelError {
 /// [`thicken_walls`] has it.
 fn mitred_walls(body: &Body, thickness: f64, walls: &Body, every_wall: bool) -> Result<Option<Body>> {
     let whole = imp::thicken(body, thickness, true, every_wall)?;
+    eprintln!("DIAG candidate regions={} shells={} volume={:?}",
+        whole.material_region_count(), whole.shell_count(), whole.validated_volume());
     if whole.is_surface() || whole.material_region_count() != walls.material_region_count() || whole.shell_count() != walls.shell_count() {
         return Ok(None);
     }
@@ -2914,6 +2919,7 @@ fn mitred_walls(body: &Body, thickness: f64, walls: &Body, every_wall: bool) -> 
         }
     }
     let both = |face| skins.contains(&FaceOrigin::Face { operand: 0, face }) && skins.contains(&FaceOrigin::Offset { operand: 0, face });
+    eprintln!("DIAG candidate both_skins={} origins={skins:?}", (0..body.face_count()).all(both));
     if !(0..body.face_count()).all(both) || whole.validated_volume()? < walls.validated_volume()? || !whole.validity().is_empty() {
         return Ok(None);
     }
@@ -2942,6 +2948,7 @@ fn thicken_sheet_by_sheet(body: &Body, sheets: &Pieces, thickness: f64, symmetri
     for picked in &groups {
         let part = taken(body, r, picked)?;
         let wall = thicken_walls(&part, thickness, symmetric, every_wall)?;
+        eprintln!("DIAG individual faces={picked:?} volume={:?}", wall.validated_volume());
         // The wall's history over `body`, through the sheet taken from it.
         let history = wall.history().cloned().zip(part.history()).and_then(|(mut h, inner)| h.substitute(0, inner).ok().map(|()| h));
         let wall = wall.with_checked_history(history, &record::counts(&[body]));
@@ -9739,6 +9746,126 @@ mod tests {
         let apart = open_rectangle(y * g, y, z, 25.0, 18.5);
         check_open_walls(&stitch(&[&a, &b], 1e-5).unwrap(), 1.0, true, (legs + 2.0 * g) * 18.5, (8, 1, 1));
         check_open_walls(&stitch(&[&a, &apart], 1e-5).unwrap(), 1.0, true, (legs - (0.5 - g) * (0.5 - g)) * 18.5, (10, 1, 1));
+    }
+
+    /// A wall of disconnected sheets must keep their union, including its separate solids and
+    /// cavities. Check the exact volume as well as closure: a missing wall can still be closed.
+    fn check_open_seam_volume(case: &str, sheet: &Body, thickness: f64, symmetric: bool, want: f64, regions: usize) {
+        let case = format!("{case}, thickness={thickness}, symmetric={symmetric}");
+        assert!(Pieces::of(sheet.record(), &[]).count > 1, "{case}: the seam was sewn shut");
+        let wall = thicken(sheet, thickness, symmetric).unwrap_or_else(|e| panic!("{case}: {e}"));
+        crate::validation::check_kept(&wall).unwrap_or_else(|e| panic!("{case}: validation: {e}"));
+        assert!(!wall.is_surface() && wall.validity().is_empty(), "{case}: {:?}", wall.validity());
+        let got = measure(&wall).unwrap_or_else(|e| panic!("{case}: measure: {e}")).volume;
+        assert!(rel(got, want) < 1e-9, "{case}: {got} vs {want}");
+        assert_eq!(wall.material_region_count(), regions, "{case}");
+    }
+
+    /// The report's 31 × 18.5 and 25 × 18.5 sheets (#40614), each starting g = 0.0001 from
+    /// the virtual fold line. For half-width h and angle a, the two rectangular slabs overlap
+    /// in h² cot(a/2) − 2hg + g² tan(a/2). Subtract that area once from (31 + 25)·1, then
+    /// multiply by 18.5. At 135° this gives 1034.086111827… mm³, not the single wall's 462.5.
+    /// A mirror reverses the fold. To either one side the slabs are disjoint: 1036 mm³.
+    #[test]
+    #[allow(clippy::approx_constant, reason = "the sketch frame's exact input doubles from the report")]
+    fn thicken_the_reported_oblique_open_fold_keeps_both_walls() {
+        let g = 0.0001;
+        let h = 0.5;
+        let root_two = 2f64.sqrt();
+        let root_three = 3f64.sqrt();
+        let reported_direction = Vec3::new(-0.707_106_781_186_547_5, 0.707_106_781_186_547_6, 0.0);
+        let reported_origin = Vec3::new(-7.071_067_811_865_475e-5, 7.071_067_811_865_475e-5, 0.0);
+        let angles = [
+            ("135 degrees", reported_direction, reported_origin, root_two - 1.0),
+            ("90 degrees", Vec3::Y, Vec3::Y * g, 1.0),
+            ("60 degrees", Vec3::new(0.5, root_three * 0.5, 0.0), Vec3::new(0.5 * g, root_three * 0.5 * g, 0.0), root_three),
+        ];
+        for (angle, direction, origin, cot_half) in angles {
+            let overlap = h * h * cot_half - 2.0 * h * g + g * g / cot_half;
+            let want = (56.0 - overlap) * 18.5;
+            for mirror in [1.0, -1.0] {
+                let case = format!("{angle}, mirror={mirror}");
+                let direction = Vec3::new(direction.x, mirror * direction.y, 0.0);
+                let origin = Vec3::new(origin.x, mirror * origin.y, 0.0);
+                let a = open_rectangle(Vec3::X * g, Vec3::X, Vec3::Z, 31.0, 18.5);
+                let b = open_rectangle(origin, direction, Vec3::Z, 25.0, 18.5);
+                let sheet = stitch_sheets_at_requested_tolerance(&[&a, &b], 1e-5).unwrap_or_else(|e| panic!("{case}: stitch: {e}"));
+                assert_eq!(sheet.open_edge_count().unwrap_or_else(|e| panic!("{case}: edges: {e}")), 8, "{case}");
+                check_open_seam_volume(&case, &sheet, 1.0, true, want, 1);
+                if angle == "135 degrees" {
+                    for thickness in [1.0, -1.0] {
+                        check_open_seam_volume(&case, &sheet, thickness, false, 1036.0, 2);
+                    }
+                }
+            }
+        }
+    }
+
+    /// An open step in XY extruded 18.5 along Z: legs 31 and 25, rise 10, each end g short
+    /// of its corner. Both right-angle overlaps are squares of side 0.5 − g, so the volume is
+    /// [31 + 10 + 25 − 2(0.5 − g)²]·18.5. Alternating face sides must not subtract a leg.
+    #[test]
+    fn thicken_an_open_step_keeps_all_three_walls() {
+        let g = 0.0001;
+        let overlap = (0.5 - g) * (0.5 - g);
+        for mirror in [1.0, -1.0] {
+            let case = format!("open step, mirror={mirror}");
+            let y = Vec3::Y * mirror;
+            let a = open_rectangle(Vec3::X * g, Vec3::X, Vec3::Z, 31.0, 18.5);
+            let b = open_rectangle(y * g, y, Vec3::Z, 10.0, 18.5);
+            let c = open_rectangle(y * (10.0 + 2.0 * g) - Vec3::X * g, Vec3::Z, -Vec3::X, 18.5, 25.0);
+            let sheet = stitch_sheets_at_requested_tolerance(&[&a, &b, &c], 1e-5).unwrap_or_else(|e| panic!("{case}: stitch: {e}"));
+            assert_eq!(Pieces::of(sheet.record(), &[]).count, 3, "{case}");
+            check_open_seam_volume(&case, &sheet, 1.0, true, (66.0 - 2.0 * overlap) * 18.5, 1);
+        }
+    }
+
+    /// A 31 × 18.5 floor with a 25 × 18.5 web at x = 15, its foot g above the floor.
+    /// Centred slabs share 1·(0.5 − g)·18.5. Along the normals they stay apart; against them
+    /// they share 1·(1 − g)·18.5. The open T must keep the floor on both sides of its web.
+    #[test]
+    fn thicken_an_open_tee_keeps_the_floor_and_web() {
+        let g = 0.0001;
+        for mirror in [1.0, -1.0] {
+            let case = format!("open tee, mirror={mirror}");
+            let y = Vec3::Y * mirror;
+            let floor = open_rectangle(Vec3::ZERO, Vec3::X, Vec3::Z, 31.0, 18.5);
+            let web = open_rectangle(Vec3::X * 15.0 + y * g, y, Vec3::Z, 25.0, 18.5);
+            let sheet = stitch_sheets_at_requested_tolerance(&[&floor, &web], 1e-5).unwrap_or_else(|e| panic!("{case}: stitch: {e}"));
+            check_open_seam_volume(&case, &sheet, 1.0, true, (56.0 - (0.5 - g)) * 18.5, 1);
+            check_open_seam_volume(&case, &sheet, mirror, false, 1036.0, 2);
+            check_open_seam_volume(&case, &sheet, -mirror, false, (56.0 - (1.0 - g)) * 18.5, 1);
+        }
+    }
+
+    /// Two parallel radius-10 cylindrical sheets, 18.5 tall, with axes d = 20.0001 apart.
+    /// Centred walls have radii 9.5 and 10.5. Since d > 9.5 + 10.5, neither bore intersects
+    /// the other wall. Only the outer discs overlap: lens = 2R² acos(d/2R) − d√(4R² − d²)/2.
+    /// Thus V = [2π(10.5² − 9.5²) − lens]·18.5, with two bores. At d = 22 the walls stay apart.
+    #[test]
+    fn thicken_separate_tubes_keeps_both_walls_and_bores() {
+        let outer = 10.5;
+        let inner = 9.5;
+        for (x, y) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z)] {
+            for distance in [20.0001, 22.0] {
+                let case = format!("tubes, x={x:?}, y={y:?}, distance={distance}");
+                let circle = vec![Seg2::Arc { center: Vec2::ZERO, radius: 10.0, start: 0.0, sweep: std::f64::consts::TAU }];
+                let a = extrude_sheet(&Plane { origin: Vec3::ZERO, x, y }, std::slice::from_ref(&circle), 0.0, 18.5)
+                    .unwrap_or_else(|e| panic!("{case}: first tube: {e}"));
+                let b = extrude_sheet(&Plane { origin: x * distance, x, y }, &[circle], 0.0, 18.5)
+                    .unwrap_or_else(|e| panic!("{case}: second tube: {e}"));
+                let b = reverse_faces(&b, &[]).unwrap_or_else(|e| panic!("{case}: reverse: {e}"));
+                let sheet = stitch_sheets_at_requested_tolerance(&[&a, &b], 1e-5).unwrap_or_else(|e| panic!("{case}: stitch: {e}"));
+                let lens = if distance < 2.0 * outer {
+                    2.0 * outer * outer * (distance / (2.0 * outer)).det_acos() - 0.5 * distance * (4.0 * outer * outer - distance * distance).sqrt()
+                } else {
+                    0.0
+                };
+                let want = (2.0 * std::f64::consts::PI * (outer * outer - inner * inner) - lens) * 18.5;
+                let regions = if distance < 2.0 * outer { 1 } else { 2 };
+                check_open_seam_volume(&case, &sheet, 1.0, true, want, regions);
+            }
+        }
     }
 
     /// The first fold of `thicken_across_an_open_fold_keeps_both_walls`, thickened half each way and
