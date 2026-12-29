@@ -153,8 +153,9 @@ pub struct AssertReportLabel {
 }
 
 /// `SM_GetAssertLabelList`: the label table for checks run by an object of type
-/// `type_code`; `list_index` picks one of several tables (only `SmPolarConversion`,
-/// `SmBrep` and `SmTrimmingTools` have more than one). Unknown types and list indices
+/// `type_code`; `list_index` picks one of several tables for `SmPolarConversion`,
+/// `SmBrep` and `SmTrimmingTools`. `SmBSplineCurve` also uses a separate list for its
+/// surface-image speed warning, with the same labels. Unknown types and list indices
 /// give [`labels::DEFAULT`].
 #[must_use]
 pub fn assert_label_list(type_code: i64, list_index: u64) -> &'static [AssertReportLabel] {
@@ -670,9 +671,8 @@ mod tests {
         }
     }
 
-    /// Only `SmBrep` test 21 of list 0 (#2013) and test 147 of list 1 (#21105) are
-    /// warnings: the labels whose text says "Warning" are failures, and another list's
-    /// test 21 is not the warning.
+    /// Warnings are identified by their list and test, including the surface-image
+    /// speed diagnostic. The raw curve checks retain their existing failure severity.
     #[test]
     fn warnings_are_classified_by_label_not_text() {
         let warning = |t, list, i| {
@@ -693,11 +693,24 @@ mod tests {
         assert!(!warning(labels::EDGEUSE_TYPE, 0, 9));
         assert!(warning(labels::BREP_TYPE, 1, 147));
         assert!(!warning(labels::BREP_TYPE, 1, 146));
+        assert!(warning(
+            labels::B_SPLINE_CURVE_TYPE,
+            labels::TRIM_IMAGE_SPEED_LIST,
+            11
+        ));
+        assert!(!warning(
+            labels::B_SPLINE_CURVE_TYPE,
+            labels::TRIM_IMAGE_SPEED_LIST,
+            12
+        ));
         let names: Vec<_> = labels::WARNINGS
             .iter()
             .map(|&(t, list, i)| assert_label_list(t, list).get(i as usize).unwrap().name)
             .collect();
-        assert_eq!(names, ["Suspicious Shell Count", "Warn Reversed End"]);
+        assert_eq!(
+            names,
+            ["Suspicious Shell Count", "Warn Reversed End", "Bad SpeedPt"]
+        );
     }
 
     #[test]

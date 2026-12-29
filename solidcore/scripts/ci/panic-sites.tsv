@@ -750,6 +750,7 @@ crates/solidcore-kernel/src/nurbs/b_spline_curve/p3.rs	BSplineCurve::assert_vali
 crates/solidcore-kernel/src/nurbs/b_spline_curve/p3.rs	BSplineCurve::assert_valid_with	int-rem	2	proven	n % 1024	constant non-zero divisor
 crates/solidcore-kernel/src/nurbs/b_spline_curve/p3.rs	BSplineCurve::assert_valid_with	with_capacity	1	open	Vec::with_capacity(solutions.len())	
 crates/solidcore-kernel/src/nurbs/b_spline_curve/p3.rs	BSplineCurve::has_internal_pole	int-rem	1	proven	ii % 1024	constant non-zero divisor
+crates/solidcore-kernel/src/nurbs/b_spline_curve/trim_image.rs	image_data	chunks	1	proven	chunks(4)	constant non-zero size 4; moved from image_clears into shared data preparation
 crates/solidcore-kernel/src/nurbs/b_spline_curve_n_lib.rs	BSplineCurve::create_interpolating_curve_with_params	windows	1	proven	windows(2)	constant non-zero size
 crates/solidcore-kernel/src/nurbs/b_spline_curve_n_lib.rs	BSplineCurve::dampen_knot_spacing	Vec::insert	1	open	insert(i + 1, split_knot)	
 crates/solidcore-kernel/src/nurbs/b_spline_curve_n_lib.rs	BSplineCurve::deform_to_end_point_targets	int-div	1	proven	DISP_INSIDE_KNT_CNT / 2	constant non-zero divisor

@@ -3095,8 +3095,12 @@ pub fn label_list(type_code: i64, list_index: u64) -> &'static [AssertReportLabe
     }
 }
 
-/// Every `(type code, list index)` pair with its own table in [`label_list`], in
-/// upstream `switch` order.
+/// The surface-image speed diagnostic uses test 11's label in its own warning list.
+/// List 0 retains the existing raw UV speed failures.
+pub const TRIM_IMAGE_SPEED_LIST: u64 = 1;
+
+/// Every `(type code, list index)` pair with a table in [`label_list`], in upstream
+/// `switch` order, plus the surface-image speed warning's list.
 pub const LABELLED: &[(i64, u64)] = &[
     (AXIS2_PLACEMENT_TYPE, 0),
     (POLAR_CONVERSION_TYPE, 0),
@@ -3105,6 +3109,7 @@ pub const LABELLED: &[(i64, u64)] = &[
     (ELLIPSE_TYPE, 0),
     (ATTRIBUTE_TYPE, 0),
     (B_SPLINE_CURVE_TYPE, 0),
+    (B_SPLINE_CURVE_TYPE, TRIM_IMAGE_SPEED_LIST),
     (CURVE_TYPE, 0),
     (A_OBJECT_TYPE, 0),
     (LINE_TYPE, 0),
@@ -3189,15 +3194,21 @@ pub const LABELLED: &[(i64, u64)] = &[
 /// label: the `AssertValid` method running one adds its report (`m_bOK` false) but does
 /// not fold it into its return value.
 ///
-/// Only `SmBrep` test 21 ("Suspicious Shell Count") is one: `SmBrep::AssertValid`
+/// `SmBrep` test 21 ("Suspicious Shell Count") is one: `SmBrep::AssertValid`
 /// (`source/SMLib/src/SmBrep.cpp`) reports it without `bRtn &=`, under "this is a
 /// warning, so don't change the bRtn value". Labels whose text merely says "Warning"
-/// (`SmBSplineCurve` tests 5-8 and 11-14, `SmEdgeuse` test 9) are failures: their
-/// methods fold them into the return value.
+/// (`SmBSplineCurve` list 0 tests 5-8 and 11-14, `SmEdgeuse` test 9) are failures:
+/// their methods fold them into the return value. The additional surface-image speed
+/// diagnostic (test 11 in [`TRIM_IMAGE_SPEED_LIST`]) is a warning: slow image speed
+/// alone does not make a regular face or edge invalid.
 ///
 /// Not upstream (it has no severity field): kept by hand, not generated with the
 /// tables above.
-pub const WARNINGS: &[(i64, u64, u64)] = &[(BREP_TYPE, 0, 21), (BREP_TYPE, 1, 147)];
+pub const WARNINGS: &[(i64, u64, u64)] = &[
+    (BREP_TYPE, 0, 21),
+    (BREP_TYPE, 1, 147),
+    (B_SPLINE_CURVE_TYPE, TRIM_IMAGE_SPEED_LIST, 11),
+];
 
 /// The checks that find a kink, as `(type code, list index, test index)` of their label (not
 /// upstream, kept by hand): `SmBSplineCurve` tests 7 and 8 (`"Bad CurveKink"`, a 2D or 3D curve

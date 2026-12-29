@@ -7,6 +7,7 @@
 //! |------|----------|
 //! | [`radius_clears_on_surface`] | none |
 //! | [`speed_clears_on_surface`] (tangency-labs/solidcraft#23062) | none |
+//! | [`slow_speed_on_surface`] (tangency-labs/solidcraft#23318) | none |
 //!
 //! **The bound.** Take a piece `[a, b]` of the trim inside one of its knot spans, with
 //! `t = m + h s`, `s` in `[-1, 1]`, `m` the piece's middle and `h` half its length rounded
@@ -38,6 +39,9 @@
 //! lower bound). A piece clears the speed tolerance where that is at least it. A corner
 //! at a knot changes no speed on either side, so a C0 knot does not refuse it (each
 //! piece lies inside one knot span, and both sides are bounded).
+//! [`slow_speed_on_surface`] also retains a certified upper speed below the tolerance
+//! at an interior piece's middle. Test 11 can therefore diagnose a slow image even
+//! where the raw UV speed clears. An inconclusive enclosure is never a diagnostic.
 //!
 //! The bounds are
 //! taken from the composed coefficients, never from enclosures of the surface's partials
@@ -171,6 +175,40 @@ pub(crate) fn speed_clears_on_surface(
     image_clears(k, trim, surface, lo, hi, ImageBound::Speed(tol), &mut 0)
 }
 
+/// An interior parameter and a certified upper bound on its image speed below `tol`.
+/// Uses the same composed intervals and bounded subdivision as the clearing test, even
+/// where the trim's raw UV speed clears its own tolerance. An unsupported composition
+/// or an exhausted budget reports no slow point; failure to prove a lower bound alone
+/// is never evidence of a slow image.
+///
+/// # Errors
+///
+/// Cancellation. Unsupported image data gives no diagnostic.
+pub(crate) fn slow_speed_on_surface(
+    k: &Kernel,
+    trim: &BSplineCurve,
+    surface: &Surface,
+    lo: f64,
+    hi: f64,
+    tol: f64,
+) -> Result<Option<(f64, f64)>> {
+    let bound = ImageBound::Speed(tol);
+    let data = match image_data(k, trim, surface, lo, hi, bound) {
+        Ok(data) => data,
+        Err(e) if e.is_cancelled() => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    let Some((curve, net)) = data else {
+        return Ok(None);
+    };
+    // The Boolean memo does not retain the refuting point. Recompute the witness rather
+    // than lose the diagnostic on a repeated check of the same trim.
+    match image_clears_on(k, &curve, &net, lo, hi, bound, &mut 0)? {
+        ImageCheck::Below { param, upper } => Ok(Some((param, upper))),
+        ImageCheck::Clears | ImageCheck::NotCleared => Ok(None),
+    }
+}
+
 /// What a trim's image must clear on every piece: a radius of curvature or a speed in the
 /// trim's parameter, at least the tolerance given.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -202,42 +240,8 @@ fn image_clears(
     bound: ImageBound,
     enclosed: &mut usize,
 ) -> Result<bool> {
-    // (written to accept: a NaN fails)
-    let ordered = lo <= hi;
-    if !ordered || !bound.tol().is_finite() {
+    let Some((curve, net)) = image_data(k, trim, surface, lo, hi, bound)? else {
         return Ok(false);
-    }
-    let curve = match NurbsCurve::of(trim) {
-        Ok(c) => c,
-        Err(e) if e.is_unported_or_cancelled() => return Err(e),
-        Err(_) => return Ok(false),
-    };
-    let polynomial = curve.pw.chunks(4).all(|c| c.get(3) == Some(&1.0));
-    if !polynomial {
-        return Ok(false);
-    }
-    // a knot of full multiplicity inside the trim can carry a tangent jump (a C0 corner)
-    // that the pieces, cut at the knots, never see: not certified unless its two tangents
-    // are certified parallel (a corner has a radius of 0; its speed on either side is
-    // bounded by the pieces)
-    if matches!(bound, ImageBound::Radius(_)) && has_corner_knot(&curve, lo, hi) {
-        return Ok(false);
-    }
-    // a procedural blend's net only approximates its positions: a bound on the net is no
-    // bound on the surface, so its trims are not certified
-    match surface.kind_with_nurb(k) {
-        Err(e) if e.is_unported_or_cancelled() => return Err(e),
-        Ok(SurfaceKind::ProceduralBlend(_)) | Err(_) => return Ok(false),
-        Ok(_) => {}
-    }
-    let net = match as_b_spline(k, surface) {
-        Ok(Some(bs)) => match Nurbs::of(&bs) {
-            Ok(n) => n,
-            Err(e) if e.is_unported_or_cancelled() => return Err(e),
-            Err(_) => return Ok(false),
-        },
-        Err(e) if e.is_unported_or_cancelled() => return Err(e),
-        Ok(None) | Err(_) => return Ok(false),
     };
     let key = memo::key(k, &curve, Some(&net), lo, hi, bound);
     if let Some(hit) = memo::get(k, key)? {
@@ -245,9 +249,70 @@ fn image_clears(
     }
     // (each piece enclosed polls the stop once)
     let before = *enclosed;
-    let clears = image_clears_on(k, &curve, &net, lo, hi, bound, enclosed)?;
+    let check = image_clears_on(k, &curve, &net, lo, hi, bound, enclosed)?;
+    let clears = matches!(check, ImageCheck::Clears);
     memo::put(k, key, clears, *enclosed - before);
     Ok(clears)
+}
+
+/// The exact polynomial data both the clearing test and the slow-point search use.
+fn image_data(
+    k: &Kernel,
+    trim: &BSplineCurve,
+    surface: &Surface,
+    lo: f64,
+    hi: f64,
+    bound: ImageBound,
+) -> Result<Option<(NurbsCurve, Nurbs)>> {
+    // (written to accept: a NaN fails)
+    let ordered = lo <= hi;
+    if !ordered || !bound.tol().is_finite() {
+        return Ok(None);
+    }
+    let curve = match NurbsCurve::of(trim) {
+        Ok(c) => c,
+        Err(e) if e.is_unported_or_cancelled() => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    let polynomial = curve.pw.chunks(4).all(|c| c.get(3) == Some(&1.0));
+    if !polynomial {
+        return Ok(None);
+    }
+    // a knot of full multiplicity inside the trim can carry a tangent jump (a C0 corner)
+    // that the pieces, cut at the knots, never see: not certified unless its two tangents
+    // are certified parallel (a corner has a radius of 0; its speed on either side is
+    // bounded by the pieces)
+    if matches!(bound, ImageBound::Radius(_)) && has_corner_knot(&curve, lo, hi) {
+        return Ok(None);
+    }
+    // a procedural blend's net only approximates its positions: a bound on the net is no
+    // bound on the surface, so its trims are not certified
+    match surface.kind_with_nurb(k) {
+        Err(e) if e.is_unported_or_cancelled() => return Err(e),
+        Ok(SurfaceKind::ProceduralBlend(_)) | Err(_) => return Ok(None),
+        Ok(_) => {}
+    }
+    let net = match as_b_spline(k, surface) {
+        Ok(Some(bs)) => match Nurbs::of(&bs) {
+            Ok(n) => n,
+            Err(e) if e.is_unported_or_cancelled() => return Err(e),
+            Err(_) => return Ok(None),
+        },
+        Err(e) if e.is_unported_or_cancelled() => return Err(e),
+        Ok(None) | Err(_) => return Ok(None),
+    };
+    Ok(Some((curve, net)))
+}
+
+/// A whole-image bound, an inconclusive bound, or a witnessed slow image point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ImageCheck {
+    Clears,
+    NotCleared,
+    Below {
+        param: f64,
+        upper: f64,
+    },
 }
 
 /// [`image_clears`]' pieces, on the trim's and the surface's data.
@@ -259,7 +324,7 @@ fn image_clears_on(
     hi: f64,
     bound: ImageBound,
     enclosed: &mut usize,
-) -> Result<bool> {
+) -> Result<ImageCheck> {
     let mut cuts = vec![lo];
     for &x in &curve.u {
         if x > lo && x < hi && cuts.last().is_some_and(|&l| x > l) {
@@ -279,7 +344,7 @@ fn image_clears_on(
         *enclosed += 1;
         // (each piece still in the queue is one more to enclose)
         if *enclosed + pieces.len() > MAX_PIECES {
-            return Ok(false);
+            return Ok(ImageCheck::NotCleared);
         }
         // a piece whose rounded (u, v) range runs off the surface's knots (easy near a pole
         // on the domain's boundary) is halved like one that does not clear
@@ -296,18 +361,24 @@ fn image_clears_on(
             // both halves hold the middle, and so does one half of each piece halved from
             // them; none of those can clear ([`middle_refutes`]), so the halving would end
             // not certified too, only at the budget or the halvings
-            Verdict::Refuted => return Ok(false),
+            Verdict::Refuted(upper) => {
+                let param = 0.5 * (a + b);
+                return Ok(match upper {
+                    Some(upper) if lo < param && param < hi => ImageCheck::Below { param, upper },
+                    _ => ImageCheck::NotCleared,
+                });
+            }
             Verdict::Halve => {}
         }
         let m = 0.5 * (a + b);
         let splits = a < m && m < b;
         if halvings >= MAX_HALVINGS || !splits {
-            return Ok(false);
+            return Ok(ImageCheck::NotCleared);
         }
         pieces.push_back((a, m, halvings + 1));
         pieces.push_back((m, b, halvings + 1));
     }
-    Ok(true)
+    Ok(ImageCheck::Clears)
 }
 
 /// How many pieces [`pieces_ahead`] works out at once.
@@ -644,7 +715,7 @@ fn jacobian_over(net: &Nurbs, ur: Ivl, vr: Ivl) -> Option<f64> {
 }
 
 /// What [`piece_clears`] shows of one piece of the trim.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Verdict {
     /// The bound clears its tolerance on every surface piece the trim's points can lie on.
     Clears,
@@ -653,7 +724,8 @@ enum Verdict {
     Halve,
     /// The image at the piece's middle is certified to miss the tolerance on a surface
     /// piece that holds the middle's (u, v) point ([`middle_refutes`]).
-    Refuted,
+    /// An image-speed upper bound is retained only where the image itself uses this patch.
+    Refuted(Option<f64>),
 }
 
 /// One piece `[a, b]` of the trim (inside one of its knot spans), as [`Verdict`] says.
@@ -952,11 +1024,18 @@ fn patch_clears(
     };
     // (written to accept: a NaN fails)
     let on_patch = pu.lo >= u_a && pu.hi <= u_b && pv.lo >= v_a && pv.hi <= v_b;
-    if on_patch && middle_refutes(&q, &w, h, bound) {
-        Verdict::Refuted
-    } else {
-        Verdict::Halve
+    if on_patch {
+        if let Some(upper) = middle_refutes(&q, &w, h, bound) {
+            // A patch touching the point bounds one surface side, but the trim may
+            // only run on the other. A new diagnostic needs the actual image: either
+            // the point is strictly inside the patch or the whole piece lies on it.
+            let interior = pu.lo > u_a && pu.hi < u_b && pv.lo > v_a && pv.hi < v_b;
+            let contained = ur.lo >= u_a && ur.hi <= u_b && vr.lo >= v_a && vr.hi <= v_b;
+            let witnessed = matches!(bound, ImageBound::Speed(_)) && (interior || contained);
+            return Verdict::Refuted(witnessed.then_some(upper));
+        }
     }
+    Verdict::Halve
 }
 
 fn polynomial_image_clears(q: &[Poly; 3], w: &Poly, h: Ivl, bound: ImageBound) -> bool {
@@ -1042,7 +1121,9 @@ fn polynomial_image_clears(q: &[Poly; 3], w: &Poly, h: Ivl, bound: ImageBound) -
 /// `t` for the speed). Where `c(m)` lies on the box's edge the composition is the
 /// surface from that side only, and that side is enough: every such trim piece meets the
 /// box and does not clear on it, whatever it does on the box beyond the edge.
-fn middle_refutes(q: &[Poly; 3], w: &Poly, h: Ivl, bound: ImageBound) -> bool {
+/// Returns the certified upper speed for a speed refutation, zero for a radius
+/// refutation (which supplies no speed witness), and `None` where neither is proved.
+fn middle_refutes(q: &[Poly; 3], w: &Poly, h: Ivl, bound: ImageBound) -> Option<f64> {
     let c = |p: &Poly, j: usize| p.get(j).copied().unwrap_or_else(|| Ivl::from(0.0));
     let (w0, w1, w2) = (c(w, 0), c(w, 1), c(w, 2));
     let two = Ivl::from(2.0);
@@ -1052,7 +1133,7 @@ fn middle_refutes(q: &[Poly; 3], w: &Poly, h: Ivl, bound: ImageBound) -> bool {
     // (written to accept: a NaN fails)
     let positive = w0.lo > 0.0;
     if !finite || !positive {
-        return false;
+        return None;
     }
     // W(0)^2 is at least this
     let w_sq = Ivl::from(w0.lo) * Ivl::from(w0.lo);
@@ -1068,7 +1149,7 @@ fn middle_refutes(q: &[Poly; 3], w: &Poly, h: Ivl, bound: ImageBound) -> bool {
         ImageBound::Speed(tol) => {
             // |g'| in t at m: |N| / (W^2 h), h the exact scale of s
             let in_t = (speed_hi / (w_sq * h)).hi;
-            in_t.is_finite() && in_t < tol
+            (in_t.is_finite() && in_t < tol).then_some(in_t)
         }
         ImageBound::Radius(tol) => {
             let cross = [
@@ -1080,7 +1161,7 @@ fn middle_refutes(q: &[Poly; 3], w: &Poly, h: Ivl, bound: ImageBound) -> bool {
             let turn_lo = Ivl::from(norm(&cross, Ivl::mig).lo);
             let lhs = (speed_hi * speed_hi * speed_hi).hi;
             let rhs = (Ivl::from(tol) * w_sq * turn_lo).lo;
-            lhs.is_finite() && rhs.is_finite() && lhs < rhs
+            (lhs.is_finite() && rhs.is_finite() && lhs < rhs).then_some(0.0)
         }
     }
 }

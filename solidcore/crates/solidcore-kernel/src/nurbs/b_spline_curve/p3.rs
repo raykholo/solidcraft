@@ -112,6 +112,10 @@
 //!   10000) over the whole trim. In raw (u, v) a trim along a parameter whose unit step
 //!   is long on the surface reads as nearly stopped. The search, the solutions and what
 //!   is reported are upstream's; the fork maps tests 13 and 15 only.
+//!   Not upstream (#23318): where the raw search finds no slow point, a requested
+//!   report list also receives test 11's surface-image warning if the composed intervals
+//!   certify a below-threshold interior speed. This uses a separate warning list and
+//!   leaves the curve's validity unchanged: a regular image can have uneven speed.
 //! - **Back-edges.** `HasInternalPole` calls `IsDegenerate` (`p2`); `IsSegmentLine`,
 //!   `IsOnPlane` and `JoinWith` test `IsKindOf(SmLine_TYPE)` (false for a
 //!   `BSplineCurve`; a line is a [`crate::curve::line::Line`], whose `JoinWith`
@@ -157,7 +161,7 @@ use crate::nurbs::b_spline_curve::analysis::analysis_key;
 use crate::nurbs::b_spline_curve::p1::BSplineCurve;
 use crate::nurbs::b_spline_curve::p2::{BoundingBoxRequest, ControlPointForm};
 use crate::nurbs::b_spline_curve::trim_image::{
-    radius_clears_on_surface, sliver_within, speed_clears_on_surface,
+    radius_clears_on_surface, sliver_within, slow_speed_on_surface, speed_clears_on_surface,
 };
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::geom::dist_cpt_cpt;
@@ -2561,7 +2565,8 @@ impl BSplineCurve {
     /// [`BSplineCurve::assert_valid`] of a UV trim on `trim_surface`, its face's
     /// surface: the first derivative (11), radius of curvature (13) and coincident
     /// control point (15) tests measure the trim on that surface (WR-560; test 11,
-    /// tangency-labs/solidcraft#23062).
+    /// tangency-labs/solidcraft#23062). A slow image missed by the raw UV search adds
+    /// a warning to `list` without failing the check (tangency-labs/solidcraft#23318).
     ///
     /// # Errors
     ///
@@ -3057,6 +3062,28 @@ impl BSplineCurve {
                     }
                     // only need to report one problem
                     break;
+                }
+            }
+
+            // A raw UV speed bound says nothing about the image's speed (#23318).
+            // Search the image even when the raw analysis found no slow solution.
+            // This is a parameterisation warning: a regular image can move slowly,
+            // so the added finding must not turn a valid shape into a refusal.
+            if speed_whole_clears.is_none() && list.is_some() {
+                if let Some((surface, surface_tol)) = surface_speed_tol {
+                    if let Some((param, upper)) = slow_speed_on_surface(
+                        k,
+                        self,
+                        surface,
+                        domain.min(),
+                        domain.max(),
+                        surface_tol,
+                    )? {
+                        report(&mut list, key, 11, false, surface_tol, upper, |r| {
+                            r.list_index = labels::TRIM_IMAGE_SPEED_LIST;
+                            r.set_owner_param(Point2::new(param, 0.0));
+                        })?;
+                    }
                 }
             }
 
@@ -4021,6 +4048,146 @@ mod tests {
         assert!(idx.contains(&11), "{idx:?}");
         let idx = failed_tests(&k, &trim, None);
         assert!(idx.contains(&11), "{idx:?}");
+    }
+
+    /// `S(u,v) = (sign (u + a/3 (u-1/4)^3), v, 0)` on the unit square.
+    fn varying_speed_surface(a: f64, sign: f64) -> Surface {
+        use crate::nurbs::b_spline_curve::KnotType as SurfaceKnotType;
+        use crate::nurbs::b_spline_surface::{
+            BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData,
+        };
+        // The cubic's power coefficients are -a/192, 1+a/16, -a/4, a/3.
+        // Converting to Bernstein coefficients gives these four x coordinates.
+        let xs = [
+            -a / 192.0,
+            1.0 / 3.0 + a / 64.0,
+            2.0 / 3.0 - 3.0 * a / 64.0,
+            1.0 + 9.0 * a / 64.0,
+        ];
+        let control: Vec<Point3> = xs
+            .iter()
+            .flat_map(|&x| {
+                [
+                    Point3::new(sign * x, 0.0, 0.0),
+                    Point3::new(sign * x, 1.0, 0.0),
+                ]
+            })
+            .collect();
+        Surface::from(
+            BSplineSurface::create_canonical(&CanonicalSurfaceData {
+                u_degree: 3,
+                v_degree: 1,
+                control_points: &control,
+                form: BSplineSurfaceForm::Unspecified,
+                u_multiplicities: &[4, 4],
+                v_multiplicities: &[2, 2],
+                u_knots: &[0.0, 1.0],
+                v_knots: &[0.0, 1.0],
+                knot_type: SurfaceKnotType::Unspecified,
+                weights: None,
+                uv_domain: None,
+            })
+            .unwrap_or_else(|e| panic!("surface a={a}, sign={sign}: {e:?}")),
+        )
+    }
+
+    /// #23318: `c(t)=(t,1/2)` has raw speed 1, but on the surface its speed is
+    /// `1+a(t-1/4)^2`, with minimum 1 away from the middle. For `a=1e7` the
+    /// midpoint metric sizes the trim at 625001, so test 11's threshold is 62.5001.
+    /// The actual image is a straight segment of length `1+7a/48 = 1458334 1/3`;
+    /// the face is a regular planar rectangle of that width and unit height.
+    /// A speed diagnostic must not refuse that shape. Reflection preserves the
+    /// speed, reversal moves its minimum to 3/4. The neighbour `a=100` has length
+    /// `187/12` and threshold 0.000725, below its minimum speed 1.
+    #[test]
+    #[allow(clippy::field_reassign_with_default)] // exercises both memoisation settings
+    fn a_trim_fast_in_uv_but_slow_on_its_surface_warns_without_refusing() {
+        use crate::topology::brep::validation::{BrepCheck, PointerCheck};
+
+        for (case, a, sign, reverse, slow_at) in [
+            ("reported", 1e7, 1.0, false, Some(0.25)),
+            ("reflected", 1e7, -1.0, false, Some(0.25)),
+            ("reversed", 1e7, 1.0, true, Some(0.75)),
+            ("neighbour", 100.0, 1.0, false, None),
+            ("uniform", 0.0, 1.0, false, None),
+        ] {
+            let surface = varying_speed_surface(a, sign);
+            let points = if reverse {
+                [[1.0, 0.5], [0.0, 0.5]]
+            } else {
+                [[0.0, 0.5], [1.0, 0.5]]
+            };
+            let trim = uv_bezier(&points);
+            let start = surface
+                .evaluate_point(&Kernel::default(), Point2::new(0.0, 0.5))
+                .unwrap_or_else(|e| panic!("{case}: start: {e:?}"));
+            let end = surface
+                .evaluate_point(&Kernel::default(), Point2::new(1.0, 0.5))
+                .unwrap_or_else(|e| panic!("{case}: end: {e:?}"));
+            let length = 1.0 + 7.0 * a / 48.0;
+            // Endpoint evaluation and the closed form differ only by counted rounding:
+            // 64 ulps of the span cover the cubic's sums and the subtraction.
+            assert!(
+                ((end.x - start.x).abs() - length).abs() <= 64.0 * f64::EPSILON * length,
+                "{case}: {start:?}, {end:?}, length {length}"
+            );
+            for memoize in [true, false] {
+                let mut k = Kernel::default();
+                k.memoize_curve_caches = memoize;
+                // A plain UV curve retains its existing verdict and has no speed fault.
+                let mut raw = AssertArray::new();
+                let raw_valid = trim
+                    .assert_valid_on(&k, Some(&mut raw), true, ObjectKey(5), None)
+                    .unwrap_or_else(|e| panic!("{case}, memo={memoize}: raw curve: {e:?}"));
+                assert!(
+                    raw_valid && raw.is_empty(),
+                    "{case}, memo={memoize}: {:?}",
+                    raw.reports()
+                );
+                // Repeated checks must retain the witness as well as the verdict.
+                for repeat in 0..2 {
+                    let mut list = AssertArray::new();
+                    let valid = trim
+                        .assert_valid_on(&k, Some(&mut list), true, ObjectKey(5), Some(&surface))
+                        .unwrap_or_else(|e| {
+                            panic!("{case}, memo={memoize}, repeat={repeat}: {e:?}")
+                        });
+                    assert!(valid, "{case}, memo={memoize}: {:?}", list.reports());
+                    let warnings: Vec<_> = list
+                        .reports()
+                        .iter()
+                        .filter(|r| r.test_index == 11)
+                        .collect();
+                    if let Some(param) = slow_at {
+                        assert_eq!(warnings.len(), 1, "{case}, memo={memoize}");
+                        let report = warnings[0];
+                        assert!(report.is_warning(), "{case}: {report:?}");
+                        assert_eq!(report.list_index, labels::TRIM_IMAGE_SPEED_LIST, "{case}");
+                        assert_eq!(report.owner_param.x, param, "{case}");
+                        assert!(
+                            report.value.is_finite() && report.value < report.tol3d,
+                            "{case}: {report:?}"
+                        );
+                        assert!((report.tol3d - 62.5001).abs() < 1e-6, "{case}: {report:?}");
+                    } else {
+                        assert!(warnings.is_empty(), "{case}: {warnings:?}");
+                    }
+                    // The body-level summary must preserve that same valid verdict.
+                    let checked = BrepCheck {
+                        pointers: PointerCheck::Passed,
+                        pointer_reports: AssertArray::new(),
+                        assert_valid: Some(valid),
+                        reports: list,
+                    };
+                    assert!(checked.is_valid(), "{case}: {:?}", checked.lines());
+                    assert_eq!(
+                        checked.warnings().count(),
+                        usize::from(slow_at.is_some()),
+                        "{case}"
+                    );
+                }
+            }
+        }
     }
 
     /// A rational quadratic B-spline of dimension `dim` with `points`, `weights` and the
