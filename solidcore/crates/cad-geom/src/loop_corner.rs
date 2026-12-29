@@ -3,10 +3,50 @@
 //! moved square to itself, so the corner goes to where their moved carriers cross, nearest the
 //! old corner, and each arc is cut there.
 
-use cad_values::{Seg2, Vec2};
+use cad_values::{Seg2, Vec2, Vec3};
 
 use crate::det::DetMath;
 use crate::prelude::*;
+
+/// The incoming end and outgoing start at a corner of two coplanar straight edges moved to
+/// their right by `moves`, about the unit `normal`. The edges run in loop order and meet at
+/// `previous[1] = next[0]`. Crossing carriers give one point twice. Exactly parallel carriers
+/// moved different distances keep both moved ends: a new straight edge must join them.
+///
+/// The nonparallel crossing keeps the planar extension's existing `1e-24` squared-cross cutoff;
+/// below it the outgoing start is kept. Parallelism for the two-end join is tested exactly on
+/// the original directions, before normalising them. `None` for a zero-length edge or non-finite
+/// result.
+#[must_use]
+pub fn moved_line_corner(
+    previous: [Vec3; 2],
+    next: [Vec3; 2],
+    normal: Vec3,
+    moves: [f64; 2],
+) -> Option<[Vec3; 2]> {
+    let ([a, z], [b, w], [previous_move, next_move]) = (previous, next, moves);
+    let (u, v) = (z - a, w - b);
+    let parallel = crate::exact::diff_products_sign(u.y, v.z, u.z, v.y) == Some(0)
+        && crate::exact::diff_products_sign(u.z, v.x, u.x, v.z) == Some(0)
+        && crate::exact::diff_products_sign(u.x, v.y, u.y, v.x) == Some(0);
+    let (d, e) = (u.normalized()?, v.normalized()?);
+    let previous_shift = d.cross(normal) * previous_move;
+    let p = a + previous_shift;
+    let q = b + e.cross(normal) * next_move;
+    let ends = if parallel && previous_move != next_move {
+        [z + previous_shift, q]
+    } else {
+        let c = d.cross(e);
+        let cc = c.dot(c);
+        let corner = if cc >= 1e-24 {
+            p + d * ((q - p).cross(e).dot(c) / cc)
+        } else {
+            q
+        };
+        [corner; 2]
+    };
+    ends.iter().all(|p| p.is_finite()).then_some(ends)
+}
 
 /// The carrier a segment is moved onto: the circle of its moved arc, or its line moved `d` to its
 /// right (its moved end nearest the corner, and its unit direction).
@@ -275,6 +315,44 @@ pub fn past_rounds(segs: &[Seg2], a: Vec2, b: Vec2, tol: f64) -> [Option<bool>; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two consecutive halves of the bottom side of a 20 by 10 sheet, moved 3 to the right
+    /// of their +X directions. Moving only one half requires a join 3 long at the split;
+    /// moving both keeps their shared corner at (10, -3, 0).
+    #[test]
+    fn parallel_lines_moved_apart_keep_both_ends() {
+        let left = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)];
+        let right = [left[1], Vec3::new(20.0, 0.0, 0.0)];
+        for (moves, wanted) in [
+            ([3.0, 0.0], [Vec3::new(10.0, -3.0, 0.0), left[1]]),
+            ([0.0, 3.0], [left[1], Vec3::new(10.0, -3.0, 0.0)]),
+            ([3.0, 3.0], [Vec3::new(10.0, -3.0, 0.0); 2]),
+            ([0.0, 0.0], [left[1]; 2]),
+        ] {
+            assert_eq!(
+                moved_line_corner(left, right, Vec3::Z, moves),
+                Some(wanted),
+                "moves {moves:?}"
+            );
+        }
+    }
+
+    /// Unequal consecutive lengths, turned into the YZ plane, use the same construction.
+    /// A perpendicular corner still meets at one point on both moved carriers.
+    #[test]
+    fn moved_line_corners_follow_the_plane_and_keep_crossings() {
+        let incoming = [Vec3::ZERO, Vec3::new(0.0, 10.0, 0.0)];
+        let next = [incoming[1], Vec3::new(0.0, 30.0, 0.0)];
+        assert_eq!(
+            moved_line_corner(incoming, next, Vec3::X, [3.0, 0.0]),
+            Some([Vec3::new(0.0, 10.0, -3.0), incoming[1]])
+        );
+        let next = [incoming[1], Vec3::new(0.0, 10.0, 10.0)];
+        assert_eq!(
+            moved_line_corner(incoming, next, Vec3::X, [3.0, 2.0]),
+            Some([Vec3::new(0.0, 12.0, -3.0); 2])
+        );
+    }
 
     /// A square corner turning left, (1, 0) then (0, 1), at the origin, the walls moved 1 to the
     /// right (outwards, so they open out): the incoming end moves to (0, -1) and the outgoing start
