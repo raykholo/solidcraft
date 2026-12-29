@@ -1601,6 +1601,150 @@ fn a_sweep_past_three_short_pieces_loses_only_the_first() {
     }
 }
 
+/// The volume of a sweep along `points` whose section is `height(d)` high at the distance `d` to the
+/// left of the path, up to `width`, where the runs `order` lose their length one after another at
+/// `levels`.
+///
+/// By hand: at the distance `d` the body is as long as the path moved `d` to the left, so its volume
+/// is the integral of that length times `height(d)`. With `a` and `b` the turns at its ends (0 at a
+/// free end), positive to the left, a moved run is `tan(a/2) + tan(b/2)` shorter for each unit of
+/// `d`. A run that has come to nothing is left out, and its neighbours meet in a corner that turns
+/// by `a + b`, so the length is linear between two losses and Simpson's rule is exact for a height
+/// that is linear too. The order is given, and checked: no run is ever shorter than nothing.
+fn volume_past_lost_runs(points: &[[f64; 2]], closed: bool, order: &[usize], levels: &[f64], width: f64, height: impl Fn(f64) -> f64) -> f64 {
+    let mut corners = points.to_vec();
+    if closed {
+        corners.push(points[0]);
+    }
+    let ways: Vec<Vec2> = corners.windows(2).map(|p| Vec2::new(p[1][0] - p[0][0], p[1][1] - p[0][1])).collect();
+    let mut lengths: Vec<f64> = ways.iter().map(|w| w.len()).collect();
+    // The turn at the end of each run.
+    let mut turns: Vec<f64> = ways.iter().zip(ways.iter().cycle().skip(1)).map(|(v, w)| v.cross(*w).det_atan2(v.dot(*w))).collect();
+    if !closed {
+        *turns.last_mut().unwrap() = 0.0;
+    }
+    let mut left: Vec<usize> = (0..ways.len()).collect();
+    let (mut from, mut volume) = (0.0, 0.0);
+    for lost in order.iter().map(Some).chain([None]) {
+        let shorter: Vec<f64> = (0..left.len())
+            .map(|k| {
+                let before = left[(k + left.len() - 1) % left.len()];
+                (turns[before] / 2.0).det_tan() + (turns[left[k]] / 2.0).det_tan()
+            })
+            .collect();
+        let place = lost.map(|run| left.iter().position(|i| i == run).unwrap());
+        let gone = place.map_or(f64::INFINITY, |k| from + lengths[left[k]] / shorter[k]);
+        if let Some(k) = place {
+            let level = levels[order.iter().position(|i| *i == left[k]).unwrap()];
+            assert!((gone - level).abs() < 1e-6, "{points:?}: run {} is lost at {gone}", left[k]);
+        }
+        let to = gone.min(width);
+        let length = |d: f64| left.iter().zip(&shorter).map(|(i, s)| lengths[*i] - s * (d - from)).sum::<f64>();
+        let middle = 0.5 * (from + to);
+        volume += (to - from) / 6.0 * (length(from) * height(from) + 4.0 * length(middle) * height(middle) + length(to) * height(to));
+        for (i, s) in left.iter().zip(&shorter) {
+            lengths[*i] -= s * (to - from);
+            assert!(lengths[*i] > -1e-9, "{points:?}: run {i} is {} long at {to}", lengths[*i]);
+        }
+        let Some(k) = place.filter(|_| gone < width) else { break };
+        let before = left[(k + left.len() - 1) % left.len()];
+        turns[before] += turns[left[k]];
+        left.remove(k);
+        from = to;
+    }
+    volume
+}
+
+/// Paths whose three middle runs are lost beside each other, one path for each order they can go in.
+type ThreeLost = ([[f64; 2]; 6], [usize; 3], [f64; 3]);
+
+#[rustfmt::skip]
+const THREE_LOST: [ThreeLost; 6] = [
+    ([[0.0, 0.0], [30.0, 0.0], [33.0, -1.0], [31.0, 3.0], [31.0, 9.0], [42.0, 40.0]], [1, 2, 3], [1.404_249, 2.427_051, 10.871_676]),
+    ([[0.0, 0.0], [30.0, 0.0], [29.0, -4.0], [35.0, 1.0], [36.0, 1.0], [54.0, 35.0]], [1, 3, 2], [2.313_087, 4.166_120, 6.959_871]),
+    ([[0.0, 0.0], [30.0, 0.0], [36.0, 3.0], [34.0, 5.0], [35.0, 8.0], [40.0, 39.0]], [2, 1, 3], [3.676_185, 4.814_061, 10.516_540]),
+    ([[0.0, 0.0], [30.0, 0.0], [35.0, 2.0], [39.0, 1.0], [37.0, 6.0], [52.0, 36.0]], [2, 3, 1], [2.525_791, 5.392_889, 9.401_775]),
+    ([[0.0, 0.0], [30.0, 0.0], [32.0, 1.0], [35.0, 3.0], [36.0, 3.0], [42.0, 39.0]], [3, 1, 2], [1.837_048, 7.495_391, 9.185_242]),
+    ([[0.0, 0.0], [30.0, 0.0], [33.0, -2.0], [34.0, -6.0], [39.0, -9.0], [45.0, 21.0]], [3, 2, 1], [3.180_718, 4.174_516, 9.620_699]),
+];
+
+/// What is wrong with the sweep of `outline` (x to the left of the path, y up) along `points` from
+/// the first of them, mirrored where `mirror` is -1: `None` where its volume is `want` and it is one
+/// valid body.
+fn wrong_along(points: &[Vec2], mirror: f64, outline: &[Vec2], want: f64) -> Option<String> {
+    let at = |p: Vec2| Vec3::new(p.x, mirror * p.y, 0.0);
+    let path: Vec<_> = points.windows(2).map(|p| crate::PathSeg::Line { a: at(p[0]), b: at(p[1]) }).collect();
+    let along = (path[0].end() - path[0].start()).normalized().unwrap();
+    let plane = Plane { origin: path[0].start(), x: Vec3::Z.cross(along) * mirror, y: Vec3::Z };
+    let b = match crate::sweep(&plane, &region(Loop2::polygon(outline)), &path) {
+        Ok(b) => b,
+        Err(e) => return Some(e.to_string()),
+    };
+    let found = match crate::measure_mass(&b) {
+        Ok(m) => m.volume,
+        Err(e) => return Some(e.to_string()),
+    };
+    let whole = (b.shell_count(), b.validity()) == (1, Vec::<String>::new());
+    ((found - want).abs() > 1e-8 * want || !whole).then(|| format!("{found} vs analytic {want}, {} shells, {:?}", b.shell_count(), b.validity()))
+}
+
+/// Two and three runs lost beside each other, in every order, for a block that also reaches 2 to the
+/// right of the path (no run is lost there, so the path mirrored gives that part) and for a wedge
+/// whose top falls to the path's height at its left side. The volumes are
+/// [`volume_past_lost_runs`]'s.
+#[test]
+fn a_sweep_past_two_or_three_lost_runs_meets_the_runs_that_are_left() {
+    let (right, height) = (2.0, 5.0);
+    let mut wrong = Vec::new();
+    for (points, order, levels) in &THREE_LOST {
+        let mirrored = points.map(|[x, y]| [x, -y]);
+        let two = 0.5 * (levels[1] + levels[2]);
+        for (what, width) in [("two lost", two), ("three lost", 12.0)] {
+            let block = [Vec2::new(-right, 0.0), Vec2::new(width, 0.0), Vec2::new(width, height), Vec2::new(-right, height)];
+            let wedge = [Vec2::ZERO, Vec2::new(width, 0.0), Vec2::new(0.0, height)];
+            let beside = volume_past_lost_runs(&mirrored, false, &[], &[], right, |_| height);
+            let of_block = beside + volume_past_lost_runs(points, false, order, levels, width, |_| height);
+            let of_wedge = volume_past_lost_runs(points, false, order, levels, width, |d| height * (1.0 - d / width));
+            for mirror in [1.0, -1.0] {
+                for (section, outline, want) in [("block", &block[..], of_block), ("wedge", &wedge[..], of_wedge)] {
+                    let path = points.map(Vec2::from);
+                    let row = wrong_along(&path, mirror, outline, want);
+                    wrong.extend(row.map(|w| format!("order {order:?}, {what}, mirror {mirror}, {section}: {w}")));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The first and the fourth of those paths closed round a block's inner side, from each corner and
+/// from the middle of each side. A path that starts halfway along a run that is lost has that run in
+/// two parts, each with an end of its own there; the body is the same.
+#[test]
+fn a_closed_sweep_past_three_lost_runs_is_the_same_wherever_the_path_starts() {
+    let (width, height) = (12.0, 5.0);
+    let outline = [Vec2::ZERO, Vec2::new(width, 0.0), Vec2::new(width, height), Vec2::new(0.0, height)];
+    let mut wrong = Vec::new();
+    for ((points, order, levels), mirror) in [(&THREE_LOST[0], 1.0), (&THREE_LOST[3], -1.0)] {
+        let mut corners = points.to_vec();
+        corners.extend([[points[5][0], 60.0], [0.0, 60.0]]);
+        let want = volume_past_lost_runs(&corners, true, order, levels, width, |_| height);
+        for from in 0..corners.len() {
+            for middle in [false, true] {
+                let mut path: Vec<Vec2> = corners.iter().cycle().skip(from).take(corners.len() + 1).copied().map(Vec2::from).collect();
+                if middle {
+                    let half = (path[0] + path[1]) * 0.5;
+                    path[0] = half;
+                    path.push(half);
+                }
+                let row = wrong_along(&path, mirror, &outline, want);
+                wrong.extend(row.map(|w| format!("order {order:?}, from corner {from}, middle {middle}: {w}")));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_wide_sweep_meets_the_surviving_runs_after_a_short_offset_run_disappears() {
     // For (0,0)->(L,0)->(L,s)->(L+t,s+t), at width w the offset
