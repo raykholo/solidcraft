@@ -41,7 +41,8 @@ use crate::nurbs::b_spline_curve::{BSplineCurve, NurbCircleParam};
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::query::api_queries::face_bounding_box;
-use crate::surface::surface::SurfaceKind;
+use crate::surface::implicit::{AnalyticSupport, SupportKind};
+use crate::surface::surface::{Surface, SurfaceKind};
 use crate::sweep::directed;
 use crate::topology::brep::p1 as bp1;
 use crate::topology::brep::p2::{is_manifold_solid, ArenaNotifyState};
@@ -572,6 +573,32 @@ fn carry_attributes(b: &Brep, f: FaceId, made: &mut Brep) -> Result<()> {
     Ok(())
 }
 
+/// Copies a rebuilt face's surface, keeping a cylindrical tube analytic even when the offset
+/// supplied its rational net. Derivation reads the control circles; `build` proves the implicit
+/// equation and the parametrisation before installing the label. A net without that proof keeps
+/// its own surface, including any procedural definition: rebuilding its boundary changes no
+/// surface geometry. An exact round keeps its definition on the analytic copy.
+fn rebuilt_surface(k: &Kernel, surface: &Surface) -> Result<Surface> {
+    eprintln!("DIAG rebuilt input={} fitted={} definition={}", surface.class_string(), surface.net_is_fitted(), surface.procedural_definition().is_some());
+    if !surface.net_is_fitted() {
+        if let SurfaceKind::BSpline(net) = surface.kind() {
+            let cylinder = AnalyticSupport::derive(k, SupportKind::Cylinder, net)
+                .and_then(|support| support.build(k, net.copy()));
+            match cylinder {
+                Ok(cylinder) => {
+                    eprintln!("DIAG cylinder proved={}", cylinder.class_string());
+                    if let Some(placed) = surface.in_its_place(cylinder) {
+                        return Ok(placed);
+                    }
+                }
+                Err(e) if e.is_cancelled() => return Err(e),
+                Err(e) => eprintln!("DIAG cylinder not proved: {e:?}"),
+            }
+        }
+    }
+    surface.copy(k)
+}
+
 /// `b` with `edits` made: the faces to rebuild remade on their surfaces from their loops' edited
 /// curves, the faces to delete gone, the sheets merged, all sewn into a solid; `None` where it
 /// does not close into a manifold solid. The faces may bound a cavity of `b`: they are put back
@@ -585,6 +612,7 @@ fn rebuild(k: &mut Kernel, b: &Brep, edits: Edits) -> Result<Option<Brep>> {
         let Some(surface) = face2::surface(b, f)? else {
             return Ok(None);
         };
+        eprintln!("DIAG rebuilding face={f:?} input={}", surface.class_string());
         let planar = matches!(surface.kind(), SurfaceKind::Plane(_));
         let Some(fu) = face2::outer_faceuse(b, f)? else {
             return Ok(None);
@@ -628,7 +656,7 @@ fn rebuild(k: &mut Kernel, b: &Brep, edits: Edits) -> Result<Option<Brep>> {
                 loops.push(ordered);
             }
         }
-        made.push((Some(surface.copy(k)?), loops, planar));
+        made.push((Some(rebuilt_surface(k, surface)?), loops, planar));
     }
     // the copy's faces to remove: found again by matching boxes (the copy numbers afresh)
     let mut wanted: Vec<Extent3d> = Vec::new();
@@ -710,6 +738,11 @@ fn rebuild(k: &mut Kernel, b: &Brep, edits: Edits) -> Result<Option<Brep>> {
         fresh.set_editing_enabled(false);
         fresh.refresh_cached_topology();
         built?;
+        for f in bp1::faces(&fresh, None)? {
+            if let Some(s) = face2::surface(&fresh, f)? {
+                eprintln!("DIAG sheet source={source:?} kind={}", s.class_string());
+            }
+        }
         if edits.keep_attributes {
             carry_attributes(b, source, &mut fresh)?;
         }
@@ -733,6 +766,11 @@ fn rebuild(k: &mut Kernel, b: &Brep, edits: Edits) -> Result<Option<Brep>> {
     }
     let sewn = crate::heal::stitch::p2::stitch_into_solid(k, &mut x)?;
     x.refresh_cached_topology();
+    for f in bp1::faces(&x, None)? {
+        if let Some(s) = face2::surface(&x, f)? {
+            eprintln!("DIAG sewn face={f:?} kind={}", s.class_string());
+        }
+    }
     Ok((sewn.produces_a_solid && is_manifold_solid(&x)?).then_some(x))
 }
 
@@ -969,6 +1007,7 @@ pub(in crate::offset::offset_executive) fn cornered(
         ) else {
             return Ok(None);
         };
+        eprintln!("DIAG corner rho={rho} tube={d} top={top:?} cylinders={cyl0:?},{cyl1:?}");
         edits.moves.push((l0, kk, ends[0]));
         edits.moves.push((l1, kk, ends[1]));
         // (none of it where the apex is its end)

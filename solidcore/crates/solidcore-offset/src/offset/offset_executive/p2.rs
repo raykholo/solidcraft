@@ -6048,6 +6048,7 @@ fn with_foot_corners<B: std::borrow::Borrow<Brep>>(
         return Ok(None);
     }
     let arcs = super::foot_corner::foot_arcs(kernel, original.borrow(), -distance, open)?;
+    eprintln!("DIAG foot arcs={} wall={}", arcs.len(), -distance);
     if arcs.is_empty() {
         return Ok(None);
     }
@@ -6055,13 +6056,16 @@ fn with_foot_corners<B: std::borrow::Borrow<Brep>>(
     let made = make(kernel, &mut original);
     kernel.foot_corners.set_mitred(false);
     let Some(made) = super::tube_pinch::or_none(made.map(Some))? else {
+        eprintln!("DIAG mitred shell did not build");
         return Ok(None);
     };
     let whole =
         super::foot_corner::restored(kernel, original.borrow(), &made, &arcs, -distance, open)?;
     let Some(mut whole) = whole else {
+        eprintln!("DIAG restored shell did not build");
         return Ok(None);
     };
+    eprintln!("DIAG restored shell built");
     let grown = update_result_tolerances(kernel, &mut whole);
     Ok(super::tube_pinch::or_none(grown.map(Some))?.map(|()| whole))
 }
