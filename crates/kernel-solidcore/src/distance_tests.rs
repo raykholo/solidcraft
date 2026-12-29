@@ -441,6 +441,53 @@ fn the_pieces_of_a_stitched_hollow_solid_keep_their_voids() {
     }
 }
 
+/// #43304: P = [0,40] x [0,24] x [0,12], Q = [8,36] x [0,24] x
+/// [4.88183,16.88183]. Their intersection is 28 x 24 x 7.11817 = 4783.41024 mm³,
+/// so their union is 11520 + 8064 - 4783.41024 = 14800.58976 mm³. Sewing the uncut
+/// skins cannot make that boundary; reading Q as a cavity instead gives the wrong 3456 mm³.
+/// The cyclic permutation (x,y,z) -> (z,x,y) keeps the same dimensions and crossings.
+#[test]
+fn a_stitched_shell_that_protrudes_is_not_taken_for_a_cavity() {
+    for (pose, p_end, q_start, q_end) in [
+        ("upright", v(40.0, 24.0, 12.0), v(8.0, 0.0, 4.88183), v(36.0, 24.0, 16.88183)),
+        ("on its side", v(12.0, 40.0, 24.0), v(4.88183, 8.0, 0.0), v(16.88183, 36.0, 24.0)),
+    ] {
+        let p = box_solid(v(0.0, 0.0, 0.0), p_end).unwrap_or_else(|e| panic!("{pose}, P: {e}"));
+        let q = box_solid(q_start, q_end).unwrap_or_else(|e| panic!("{pose}, Q: {e}"));
+        let (p, _) = crate::unstitch(&p, &[]).unwrap_or_else(|e| panic!("{pose}, unstitch P: {e}"));
+        let (q, _) = crate::unstitch(&q, &[]).unwrap_or_else(|e| panic!("{pose}, unstitch Q: {e}"));
+        for reverse in [false, true] {
+            let faces: Vec<&Body> = if reverse { q.iter().chain(&p).collect() } else { p.iter().chain(&q).collect() };
+            let sewn =
+                crate::stitch_sheets_at_requested_tolerance(&faces, 0.0).unwrap_or_else(|e| panic!("{pose}, reversed {reverse}, stitch: {e}"));
+            let overlaps = pieces_overlap(&sewn, 0.0).unwrap_or_else(|e| panic!("{pose}, reversed {reverse}, overlap: {e}"));
+            assert!(overlaps, "{pose}, reversed {reverse}");
+        }
+    }
+}
+
+/// Neighbours of the protruding-shell case: a true cavity, one flush at two sides, and a
+/// second solid above P. None has a transverse crossing. Volumes are P minus the enclosed
+/// box (11520 - 28*16*6 or 11520 - 28*24*6), and P plus the separate box (11520 + 8064).
+#[test]
+fn stitched_cavities_and_separate_shells_still_have_their_derived_volumes() {
+    for (what, start, end, want) in [
+        ("inside", v(8.0, 4.0, 3.0), v(36.0, 20.0, 9.0), 8832.0),
+        ("inside with flush sides", v(8.0, 0.0, 3.0), v(36.0, 24.0, 9.0), 7488.0),
+        ("above", v(8.0, 0.0, 14.0), v(36.0, 24.0, 26.0), 19584.0),
+    ] {
+        let p = box_solid(v(0.0, 0.0, 0.0), v(40.0, 24.0, 12.0)).unwrap_or_else(|e| panic!("{what}, P: {e}"));
+        let q = box_solid(start, end).unwrap_or_else(|e| panic!("{what}, Q: {e}"));
+        let (p, _) = crate::unstitch(&p, &[]).unwrap_or_else(|e| panic!("{what}, unstitch P: {e}"));
+        let (q, _) = crate::unstitch(&q, &[]).unwrap_or_else(|e| panic!("{what}, unstitch Q: {e}"));
+        let faces: Vec<&Body> = p.iter().chain(&q).collect();
+        let sewn = crate::stitch_sheets_at_requested_tolerance(&faces, 0.0).unwrap_or_else(|e| panic!("{what}, stitch: {e}"));
+        assert!(!pieces_overlap(&sewn, 0.0).unwrap_or_else(|e| panic!("{what}, overlap: {e}")), "{what}");
+        let got = crate::measure_mass(&sewn).unwrap_or_else(|e| panic!("{what}, volume: {e}")).volume;
+        assert!((got - want).abs() < 1e-6, "{what}: {got} against {want}");
+    }
+}
+
 /// A boolean that misreads solids that only touch hands back one of them whole (#21553). Such a part
 /// is not taken for one the two share: outside where their boxes meet for a block on another's
 /// side, and for a pin in its bore, whose box lies in the plate's, by points of the pin. What the

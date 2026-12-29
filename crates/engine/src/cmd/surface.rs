@@ -8115,6 +8115,51 @@ mod tests {
         }
     }
 
+    /// #43304: the reported boxes overlap by 28*24*(12-4.88183) = 4783.41024 mm³,
+    /// giving a union of 14800.58976, not the cavity reading 11520-8064 = 3456 mm³.
+    /// The comment's boxes give 24000+16320-34*30*9.7 = 30426, and
+    /// 24000+10880-34*20*9.7 = 28284 mm³. None can be sewn from the uncut skins.
+    #[test]
+    fn stitch_refuses_a_protruding_shell_in_either_face_order_and_orientation() {
+        for (what, p_size, q_corner, q_size) in [
+            ("reported", [40.0, 24.0, 12.0], [8.0, 0.0, 4.88183], [28.0, 24.0, 12.0]),
+            ("two flush sides", [50.0, 30.0, 16.0], [9.0, 0.0, 6.3], [34.0, 30.0, 16.0]),
+            ("no flush sides", [50.0, 30.0, 16.0], [9.0, 4.0, 6.3], [34.0, 20.0, 16.0]),
+        ] {
+            for sideways in [false, true] {
+                let pose = |[x, y, z]: [f64; 3]| if sideways { [z, x, y] } else { [x, y, z] };
+                let mut s = Session::default();
+                for (command, params) in [block("P", [0.0; 3], pose(p_size)), block("Q", pose(q_corner), pose(q_size))] {
+                    s.execute(command, &params).unwrap_or_else(|e| panic!("{what}, sideways {sideways}, make: {e}"));
+                }
+                for name in ["P", "Q"] {
+                    s.execute("surface.unstitch", &json!({"body": name}))
+                        .unwrap_or_else(|e| panic!("{what}, sideways {sideways}, unstitch {name}: {e}"));
+                }
+                let state = s.world_state().unwrap_or_else(|e| panic!("{what}, sideways {sideways}, state: {e}"));
+                let mut names: Vec<String> = state.bodies.iter().map(|b| b.name.clone()).collect();
+                assert_eq!(names.len(), 12, "{what}, sideways {sideways}");
+                let before = s.doc.features.len();
+                for reverse in [false, true] {
+                    if reverse {
+                        names.reverse();
+                    }
+                    let e = match s.execute("surface.stitch", &json!({"bodies": names, "body_name": "Sewn"})) {
+                        Ok(_) => panic!("{what}, sideways {sideways}, reversed {reverse}: crossing shells must be refused"),
+                        Err(e) => e.to_string(),
+                    };
+                    assert!(
+                        e.contains("the surfaces close into solids that overlap"),
+                        "{what}, sideways {sideways}, reversed {reverse}: {e}"
+                    );
+                    assert_eq!(s.doc.features.len(), before, "{what}: refusal leaves the features unchanged");
+                    let state = s.world_state().unwrap_or_else(|e| panic!("{what}, state after refusal: {e}"));
+                    assert_eq!(state.bodies.len(), 12, "{what}: faces kept");
+                }
+            }
+        }
+    }
+
     /// The faces of two boxes that cross close into two shells, kept one surface body when asked: it
     /// holds no material, so nothing is counted twice. 12 faces, of 2 (600 + 300 + 200) = 2200 and
     /// 2 (300 + 180 + 60) = 1080 mm². So do two closed surface bodies, which without the option

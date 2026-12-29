@@ -1,0 +1,1 @@
+exchange: Stitch refuses crossing shells mistaken for a cavity instead of keeping their volume difference (#43304)

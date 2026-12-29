@@ -2561,6 +2561,7 @@ fn is_inner_shell_of_holding(
                     continue;
                 }
             }
+            eprintln!("DIAG containment inner={id:?} outer={outer:?} source={source:?} origin={line_pnt:?} direction={line_vec:?} answer={answer}");
             return Ok(answer);
         }
         ii += 1;

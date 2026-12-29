@@ -1364,6 +1364,7 @@ impl Stitch<'_> {
             // solid, which a defeature then refuses). With two regions both settings give
             // the same flags.
             let nested = loose && regions > 2 && out.lamina_edges == 0 && every_shell_closed(b)?;
+            eprintln!("DIAG stitch nesting loose={loose} regions={regions} lamina={} nested={nested}", out.lamina_edges);
             let void_setting = if nested {
                 SetRegionVoidType::NestedSolid
             } else {

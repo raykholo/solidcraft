@@ -937,13 +937,24 @@ pub fn first_overlap(bodies: &[&Body], tol: f64) -> Result<Option<[usize; 2]>> {
 
 /// Whether two pieces of `body` share material: a solid closed inside another's by a stitch of
 /// loose faces at `tol`. `false` too where they only touch or it could not be worked out, as for
-/// [`first_overlap`].
+/// [`first_overlap`]. A shell read as a cavity must not cross its enclosing skin: containment's
+/// first deciding ray alone cannot establish that. Each hollow piece is checked for crossings
+/// before its cavity is accepted as void; when the pieces cannot be recovered, the shells are checked
+/// together. Separate positive pieces keep [`first_overlap`]'s allowance for shallow contact.
 ///
 /// # Errors
 ///
 /// The watch's or the caller's stop.
 pub fn pieces_overlap(body: &Body, tol: f64) -> Result<bool> {
-    let Some(pieces) = solid_pieces(body)? else { return Ok(false) };
+    let recovered = solid_pieces(body)?;
+    eprintln!("DIAG pieces_overlap shells={} regions={} recovered={:?}", body.shell_count(), body.material_region_count(), recovered.as_ref().map(Vec::len));
+    let Some(pieces) = recovered else { return shells_cross(body) };
+    for piece in &pieces {
+        eprintln!("DIAG piece shells={} regions={}", piece.shell_count(), piece.material_region_count());
+        if shells_cross(piece)? {
+            return Ok(true);
+        }
+    }
     for [i, j] in crate::ops::overlapping_piece_pairs(&pieces) {
         if let (Some(a), Some(b)) = (pieces.get(i), pieces.get(j))
             && share_material(a, b, tol)?
@@ -954,12 +965,44 @@ pub fn pieces_overlap(body: &Body, tol: f64) -> Result<bool> {
     Ok(false)
 }
 
+/// Whether the shells held together in one piece cross. The intersection and the interior
+/// classification are solidcore's, on the trimmed faces, not on a display mesh or containment
+/// samples. A query that cannot be read proves no crossing; a stop is passed on.
+fn shells_cross(body: &Body) -> Result<bool> {
+    if body.is_mesh() || body.shell_count() < 2 {
+        return Ok(false);
+    }
+    let found = body
+        .ops_body_result("crossing shells", || KernelError::Invalid("crossing shells need an exact body".into()))
+        .and_then(|form| {
+            let (ops, order) = &*form;
+            let faces: Vec<usize> = (0..body.face_count()).collect();
+            crate::watch::under_stop(|| ops.faces_through_others(order, &faces)).map_err(|e| crate::body::ops_failure("crossing shells", e))
+        });
+    match found {
+        Ok(found) => {
+            eprintln!("DIAG shell_crossings unread={:?}", found.unread);
+            for c in &found.crossings {
+                eprintln!("DIAG crossing faces=({}, {}) at={:?}", c.face, c.through, c.at);
+            }
+            Ok(!found.crossings.is_empty())
+        }
+        Err(e) if stop(&e) => Err(e),
+        Err(e) => {
+            eprintln!("DIAG shell_crossings failed: {e}");
+            log::debug!("overlap: the shells could not be checked for crossing: {e}");
+            Ok(false)
+        }
+    }
+}
+
 /// The solids `body` is made of, each with its voids, or `None` where they can't be told. Errors
 /// only on a stop.
 fn solid_pieces(body: &Body) -> Result<Option<Vec<Body>>> {
     match pieces_with_voids(body) {
         Err(e) if stop(&e) => Err(e),
         Err(e) => {
+            eprintln!("DIAG recovery failed: {e}");
             log::debug!("overlap: a body could not be cut into its solids: {e}");
             Ok(None)
         }
